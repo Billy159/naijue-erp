@@ -1,13 +1,17 @@
-# 奈爵服饰 8877 Demo 冻结基线入口
+# 奈爵 ERP 本地接手工程入口
 
-全局行为规则以 `/Users/billy/Desktop/Workspace/agents.md` 为准。
+全局规则唯一权威：`/Users/billy/Desktop/Workspace/agents.md`。新任务先完整阅读；按其继续任务和冲突规则执行。
 
-本项目唯一 Demo 目录为当前 `奈爵服饰-8877-Demo/`。当前工程、启动、清洗、恢复与导入口径先读根 README 和 `data-cleaning/README.md`；业务需求与历史决策按需读 `data-cleaning/docs/PROJECT_BRAIN.md`、`DEMO_REQUIREMENTS.md`、`OPEN_QUESTIONS.md`，并结合已确认最新的 `IMPORT_CONTINUATION_20260930.md`、`data-cleaning/inventory-cutover-policy.json` 和当前源码 / 数据回读。旧文档中的路径、阶段状态和零期初方案不能覆盖现行裁决。
+本工程为 `work/erp-local-source-20261022`，当前文件归属、状态和证据分别以同级 `local-takeover-20261021-control/OWNERSHIP.md`、`STATUS.json`、`EVIDENCE-MATRIX.json` 为准，先读最新本地接手补充。仅 GPT-6.1-sol / xhigh；不用 Astra。
 
-2026-10-01 已按用户明确要求最终冻结为 `8877-final-baseline`。本工程是正式 ERP V2 唯一产品需求 / UI / 交互参考，原则上停止日常开发、UI 优化、代码清理、性能重构与新增业务。正式系统在独立 `naijue-erp-v2` 工程推进。基线确有需求错误时须按用户明确指令记录 `baseline correction`，保留原因、授权和局部验证；不得静默修改或移动正式基线标签。
+保留当前 WIP 分支及全部未提交改动，不 reset/clean、不覆盖 main、不删除旧证据。冻结 Demo 和旧正式工程只读，不在其中构建。
 
-用户2026-10-01已将后续输入改为整套新T+文件夹，复用确认裁定，在独立新库重建；不再默认后续只做增量。接收入口为 `data-cleaning/intake/receive.py`，默认 `inputs/tplus-current/`，目前完成原件、结构与规则接收，整批清洗和新库导入需据下一批实际内容完成。完整全仓期初库存及共同截止时点仍待提供；零期初重建不得作为当前上线默认口径。历史零期初模型仅在隔离库诊断复跑，不能成为当前库存或正式上线入口。原 SKU 身份、历史尺码含义、精确条码及手工旧条码兼容必须保留。历史人员和操作身份有依赖；登录账号是否重整尚未裁定，不得全删或将历史人员改成新管理员。
+前端独占 apps/web（排除锁定的 src/application/contracts.ts），后端独占登记的后端源码，公共合同及根配置由主控登记唯一 owner。不得双写，发现其他 writer 先保全并暂停受影响范围。UI 实现读取旧正式工程 `.agents/skills/arco-design/SKILL.md`，使用现有 React19/Arco2.66.16，不引入第二套组件系统。
 
-前端基础组件体系继续使用 Arco Design React；涉及 UI、交互或布局实现时，先完整读取 `.agents/skills/arco-design/SKILL.md` 和所需 references。其他前端技能只辅助层级和布局，不引入第二套组件体系，不覆盖业务规则。
+sealed18 run2 已实际通过9场景（含父测试10/10）并停库，禁止重复同目标。新PG需主控协调，隔离合成目标并保留停止证据。历史人员/时间未知保持空；库存未知/零/缺失/读失败分开，金额和数量保留精确字符串，不猜授权、映射或零值。
 
-正式开发参考 `8877-final-baseline`。实际业务库禁止执行回归、历史清洗重放或测试写入；获准的基线修正若需要后端测试，使用已恢复的 `demo_8877_*` 隔离库，并运行与范围相称的已有检查。不要为了代码形式合并语义不同的业务组件。当前运行包保留以供启动、Git 忽略可重新生成的 bundle；重新生成使用根目录 `npm run build`，对照最终冻结资源摘要核验。
+优先交付最新整合构建与冻结 Demo 逐页对比，绑定源文件hash、版本、实际时间、截图、问题和未测项。局部测试不是整页或完整验收；线上版本未绑定要明确记录。正式切换前仍须具体影响、备份、回退和必要确认。
+
+## 2026-10-22 rapid-launch nine-role current authority
+
+Current C=01a161ca-f5d5-7de1-a8ad-1cdd43c96915. User explicitly replaced the old three-slot/broad frontend/backend ownership with the nine roles in docs/rapid-launch-20261022/TASKS.json and exact WRITE-OWNERSHIP.json. Previous entries remain historical. Writes activate on C checkpoint message. New fields/constraints/dependent writes require explicit user approval. Current user authorization permits phased testing/replacement/deployment at the existing public address, superseding old general production-not-authorized wording; backup, rollback and data protection remain required. Current progress lives only in that docs directory.

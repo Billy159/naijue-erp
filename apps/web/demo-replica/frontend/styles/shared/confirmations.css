@@ -1,0 +1,23 @@
+/* Decision-only shell. Native carrier ids remain for the established close/focus lifecycle. */
+:is(#tc-dialog,#sale-dialog).erp-confirm{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);padding:0;overflow:hidden;border:1px solid var(--ca-popover-border);border-radius:var(--ca-radius-card);background:var(--ca-surface);color:var(--ca-ink);box-shadow:var(--ca-shadow-dialog);font-family:var(--ca-font-sans);font-size:14px}
+:is(#tc-dialog,#sale-dialog).erp-confirm[open]{display:flex;flex-direction:column}
+:is(#tc-dialog,#sale-dialog).erp-confirm::backdrop{background:var(--ca-overlay)}
+:is(#tc-dialog,#sale-dialog).erp-confirm>header{display:flex;flex:none;align-items:center;justify-content:space-between;gap:16px;min-height:0;padding:20px 24px 0;border:0;background:var(--ca-surface);position:static}
+:is(#tc-dialog,#sale-dialog).erp-confirm>header h2{margin:0;color:var(--ca-ink);font-size:17px;font-weight:600;line-height:26px;overflow-wrap:anywhere}
+:is(#tc-dialog,#sale-dialog).erp-confirm>header .btn{flex:0 0 auto;display:grid;place-items:center;width:28px;height:28px;min-width:28px!important;min-height:28px!important;padding:4px!important;border:0;background:transparent;color:var(--ca-ink-3);font-size:0}
+:is(#tc-dialog,#sale-dialog).erp-confirm>header .btn:hover{background:var(--ca-surface-muted)!important;color:var(--ca-ink)}
+:is(#tc-dialog,#sale-dialog).erp-confirm>:is(.tc-dialog-body,.sale-dialog-body){min-height:0;padding:10px 24px 18px;max-height:none;overflow:auto;color:var(--ca-ink-2);line-height:1.65}
+:is(#tc-dialog,#sale-dialog).erp-confirm>:is(.tc-dialog-body,.sale-dialog-body) p{margin:0 0 8px;overflow-wrap:anywhere}
+:is(#tc-dialog,#sale-dialog).erp-confirm>:is(.tc-dialog-body,.sale-dialog-body) p:last-child{margin-bottom:0}
+:is(#tc-dialog,#sale-dialog).erp-confirm>footer{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:8px;margin:0;padding:0 24px 20px;border:0;background:var(--ca-surface)}
+:is(#tc-dialog,#sale-dialog).erp-confirm>footer .btn{min-height:32px;height:32px;padding:0 14px;border-radius:var(--ca-radius-control);font-family:inherit;font-size:14px;white-space:nowrap}
+:is(#tc-dialog,#sale-dialog).erp-confirm [data-confirm-action]:not(:disabled){background:var(--ca-primary-fill);border-color:var(--ca-primary-fill);color:var(--ca-on-primary)}
+:is(#tc-dialog,#sale-dialog).erp-confirm [data-confirm-action]:not(:disabled):hover{background:var(--ca-primary-hover);border-color:var(--ca-primary-hover)}
+:is(#tc-dialog,#sale-dialog).erp-confirm-danger [data-confirm-action]:not(:disabled){background:var(--ca-critical);border-color:var(--ca-critical)}
+:is(#tc-dialog,#sale-dialog).erp-confirm-danger [data-confirm-action]:not(:disabled):hover{background:var(--ca-critical);border-color:var(--ca-critical);filter:brightness(.94)}
+:is(#tc-dialog,#sale-dialog).erp-confirm :focus-visible{outline:2px solid var(--ca-primary);outline-offset:2px}
+@media (max-width:480px){
+ :is(#tc-dialog,#sale-dialog).erp-confirm>header{padding:16px 16px 0}
+ :is(#tc-dialog,#sale-dialog).erp-confirm>:is(.tc-dialog-body,.sale-dialog-body){padding:8px 16px 16px}
+ :is(#tc-dialog,#sale-dialog).erp-confirm>footer{padding:0 16px 16px}
+}
