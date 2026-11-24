@@ -20,11 +20,34 @@ const detailApprovalArchive=` CROSS JOIN LATERAL (
 `;
 const detailApprovalDigest=`   AND encode(sha256(convert_to(selected_approval.utf8,'UTF8')),'hex')=selected_approval.sha256`;
 
+const legacyCaptureCoverage=`   AND NOT EXISTS(SELECT 1 FROM jsonb_object_keys(c.captures) k WHERE NOT EXISTS(SELECT 1 FROM jsonb_array_elements(s.source_audit_values->'records') x
+    WHERE x->>'id'=k AND x->>'entity_type'='SALES_HEADER' AND x->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
+     AND x->'historical_hall_evidence'->'target_snapshot'->'captured_at'='null'::jsonb))
+   AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(s.source_audit_values->'records') x WHERE x->>'entity_type'='SALES_HEADER'
+    AND x->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
+    AND x->'historical_hall_evidence'->'target_snapshot'->'captured_at'='null'::jsonb AND NOT(c.captures ? (x->>'id')))`;
+// Match the two legacy existence predicates, with duplicate and SQL NULL
+// record IDs retaining the original set-membership meaning.
+const detailCaptureCoverage=`   AND (WITH eligible_capture_ids AS MATERIALIZED (
+     SELECT DISTINCT x->>'id' AS id FROM jsonb_array_elements(s.source_audit_values->'records') x
+     WHERE x->>'entity_type'='SALES_HEADER'
+      AND x->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
+      AND x->'historical_hall_evidence'->'target_snapshot'->'captured_at'='null'::jsonb
+      AND x->>'id' IS NOT NULL
+   )
+   SELECT NOT EXISTS (
+     SELECT k.id FROM jsonb_object_keys(c.captures) k(id)
+     EXCEPT SELECT id FROM eligible_capture_ids
+   ) AND NOT EXISTS (
+     SELECT id FROM eligible_capture_ids
+     EXCEPT SELECT k.id FROM jsonb_object_keys(c.captures) k(id)
+   ))`;
+
 /** Fixed SQL after header authorization. Existing runtime import_record SELECT
  * and publication RLS locate exact source chunk operation IDs before expansion.
  * Work is bounded by the selected page and its chunks, not the entire batch.
  * No new grant, security-definer or current warehouse inference occurs. */
-const migrationRows=(approvalLookup:string,approvalDigest:string,approvalArchive='')=>`hall_migration AS MATERIALIZED (
+const migrationRows=(approvalLookup:string,approvalDigest:string,captureCoverage:string,approvalArchive='')=>`hall_migration AS MATERIALIZED (
  SELECT h.id AS document_id,to_jsonb(h)->>'import_batch_id' AS current_batch_id,
   m.*,r.result_data,r.status AS receipt_status,r.actor_account_id AS receipt_actor,r.completed_at,
   m.after_values->'header' AS original_header,m.after_values->>'sourceRecordId' AS source_record_id
@@ -115,12 +138,7 @@ const migrationRows=(approvalLookup:string,approvalDigest:string,approvalArchive
    AND jsonb_typeof(c.captures)='object' AND c.captures<>'{}'
    AND s.source_audit_values->>'phase'='DOCUMENTS'
    AND s.source_receipt_result->>'historicalHallTargetCapturesSha256'=encode(sha256(convert_to(c.captures::text,'UTF8')),'hex')
-   AND NOT EXISTS(SELECT 1 FROM jsonb_object_keys(c.captures) k WHERE NOT EXISTS(SELECT 1 FROM jsonb_array_elements(s.source_audit_values->'records') x
-    WHERE x->>'id'=k AND x->>'entity_type'='SALES_HEADER' AND x->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
-     AND x->'historical_hall_evidence'->'target_snapshot'->'captured_at'='null'::jsonb))
-   AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(s.source_audit_values->'records') x WHERE x->>'entity_type'='SALES_HEADER'
-    AND x->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
-    AND x->'historical_hall_evidence'->'target_snapshot'->'captured_at'='null'::jsonb AND NOT(c.captures ? (x->>'id')))
+${captureCoverage}
    AND jsonb_typeof(c.capture)='object'
    AND c.capture-ARRAY['warehouse_source_record_id','warehouse_operation_id','input_source_record_hash','warehouse_id','hall_id','version','captured_at']='{}'
    AND c.capture ?& ARRAY['warehouse_source_record_id','warehouse_operation_id','input_source_record_hash','warehouse_id','hall_id','version','captured_at']
@@ -266,9 +284,9 @@ ${approvalArchive} CROSS JOIN LATERAL (SELECT s.source_audit_values->'historical
 /** Page scope/pagination precedes immutable record pointers and exact chunk IDs.
  * Each selected source chunk is expanded once; unrelated batch chunks are absent.
  * Query-plan/engine performance still requires separate PostgreSQL acceptance. */
-export const HISTORICAL_SALES_HALL_BATCH_CTES=`authorized_hall_headers AS MATERIALIZED (SELECT * FROM page_headers),${migrationRows(legacyApprovalLookup,legacyApprovalDigest)}`;
+export const HISTORICAL_SALES_HALL_BATCH_CTES=`authorized_hall_headers AS MATERIALIZED (SELECT * FROM page_headers),${migrationRows(legacyApprovalLookup,legacyApprovalDigest,legacyCaptureCoverage)}`;
 /** Detail use is one authorized header. */
-export const HISTORICAL_SALES_HALL_PROJECTION_SQL=`(WITH authorized_hall_headers AS (SELECT h.*),${migrationRows(detailApprovalLookup,detailApprovalDigest,detailApprovalArchive)}
+export const HISTORICAL_SALES_HALL_PROJECTION_SQL=`(WITH authorized_hall_headers AS (SELECT h.*),${migrationRows(detailApprovalLookup,detailApprovalDigest,detailCaptureCoverage,detailApprovalArchive)}
  SELECT coalesce((SELECT historical_hall_proofs FROM hall_results),'[]'::jsonb)) AS historical_hall_proofs`;
 
 /** Provenance is optional for old records. Malformed/present but unverified
