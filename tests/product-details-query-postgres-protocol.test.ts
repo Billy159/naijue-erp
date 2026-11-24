@@ -67,7 +67,10 @@ test("SKU page: real zero-binding and disabled SKUs remain; bounded summaries ma
       assert.match(sql, /ORDER BY s.sku_code COLLATE "C" NULLS LAST, s.id LIMIT \$2 OFFSET \$3/);
     } }, { sql: /^WITH ranked AS/, rows: [{ sku_id: filteredSkuId, binding_count: "4", enabled_main_count: "1", disabled_main_count: "1", confirmed_old_count: "2", enabled_main: summaryBinding(bindings[0]!), first_confirmed_old: summaryBinding(bindings[2]!) }], inspect(sql, values) {
       assert.deepEqual(values, [[filteredSkuId, disabledSku]]); assert.match(sql, /WHERE b.sku_id=ANY\(\$1::uuid\[\]\)/);
-      assert.match(sql, /row_number\(\) OVER/); assert.match(sql, /state_order=1/); assert.match(sql, /kind_order=1/);
+      assert.equal((sql.match(/row_number\(\) OVER/g) ?? []).length, 1);
+      assert.match(sql, /CASE WHEN b.barcode_kind='MAIN' THEN b.enabled END DESC NULLS LAST,b.barcode COLLATE "C",b.id/);
+      assert.match(sql, /barcode_kind='MAIN' AND enabled AND kind_order=1/);
+      assert.match(sql, /barcode_kind='CONFIRMED_OLD' AND kind_order=1/);
     } }, commit()]);
   const result = await f.reader.readBarcodes(skuPageRead());
   assert.equal(result!.kind, "SKU_PAGE"); assert.equal(result!.totalSkus, 2); assert.equal(Object.hasOwn(result!, "total"), false);
