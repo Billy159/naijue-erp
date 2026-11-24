@@ -50,10 +50,10 @@ const sku = () => ({ category_id: sid('category',901),category_name:'SYNTHETIC C
   color_name: "SYNTHETIC CURRENT COLOR", fit_id: catalogIds.fit, fit_name: "SYNTHETIC CURRENT FIT", size_id: catalogIds.size, size_group_id: catalogIds.group });
 const member = () => ({ size_group_id: catalogIds.group, group_code: "GROUP", group_name: "SYNTHETIC CURRENT GROUP", size_id: catalogIds.size,
   size_code: null, size_name: "SYNTHETIC CURRENT SIZE", display_order: -1 });
-const catalogSteps = (): Step[] => [{ sql: /^SELECT s.id AS sku_id/, rows: [sku(), { ...sku(), sku_id: ids.sku2, size_id: catalogIds.size2 }], inspect(values, sql) {
+const catalogSteps = (historical=false): Step[] => [{ sql: /^SELECT s.id AS sku_id/, rows: [sku(), { ...sku(), sku_id: ids.sku2, size_id: catalogIds.size2 }], inspect(values, sql) {
   assert.deepEqual(values, [[ids.sku], TRANSFER_DETAIL_MAX_CATALOG_SKUS + 1]); assert.match(sql, /SELECT DISTINCT product_id, color_id, fit_id/);
   assert.match(sql, /present.product_id = s.product_id AND present.color_id = s.color_id AND present.fit_id = s.fit_id/);
-  assert.ok(!/inventory_balance|stock|enabled =|LATERAL/.test(sql));assert.match(sql,/LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id/);
+  assert.ok(!/inventory_balance|stock|enabled =|LATERAL/.test(sql));if(historical)assert.doesNotMatch(sql,/product_category|category_id|category_name/);else assert.match(sql,/LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id/);
 } }, { sql: /^SELECT g.id AS size_group_id/, rows: [member(), { ...member(), size_id: catalogIds.size2, display_order: 0 }, { ...member(), size_id: catalogIds.size3, display_order: 1 }], inspect(values, sql) {
   assert.deepEqual(values, [[catalogIds.group], TRANSFER_DETAIL_MAX_SIZE_MEMBERS + 1]); assert.match(sql, /ORDER BY g.id, m.display_order, z.id LIMIT \$2/);
 } }];
@@ -104,7 +104,7 @@ test("transfer pg query: empty out-of-range page retains exact total without glo
 test("transfer pg query: saved snapshots stay separate from bounded current canonical metadata", async () => {
   const client = new ProtocolClient([begin(), { sql: /^SELECT h.id/, rows: [{ ...header(), stock_basis: "CUTOFF_HISTORY" }], inspect(values, sql) { scoped(values, sql); assert.equal(values[4], ids.transfer); } },
     { sql: /FROM naijue_erp.transfer_line/, rows: [line()], inspect(values, sql) { assert.deepEqual(values, [ids.transfer, TRANSFER_DETAIL_MAX_CURRENT_LINES + 1]);
-      assert.match(sql, /WHERE transfer_id = \$1 AND is_current ORDER BY line_no, id LIMIT \$2/); assert.ok(!/JOIN|naijue_erp.product|naijue_erp.sku/.test(sql)); } }, ...catalogSteps(), commit()]);
+      assert.match(sql, /WHERE transfer_id = \$1 AND is_current ORDER BY line_no, id LIMIT \$2/); assert.ok(!/JOIN|naijue_erp.product|naijue_erp.sku/.test(sql)); } }, ...catalogSteps(true), commit()]);
   const result = await reader(client).readDetail(read({ transferId: ids.transfer })); assert.equal(result.document.lines[0]!.quantity, 9007199254740993n);
   assert.equal(result.document.lines[0]!.snapshot.productName, "SYNTHETIC OLD PRODUCT"); assert.equal(result.document.lines[0]!.snapshot.barcode, "001234560000");
   assert.equal(result.references.fromWarehouseName, "SYNTHETIC CURRENT SOURCE"); assert.equal(result.stockBasis, "CUTOFF_HISTORY"); assert.equal(result.catalog.skus[0]!.productName, "SYNTHETIC CURRENT PRODUCT");
@@ -332,7 +332,7 @@ test('category expansion does not relax native detail negative-quantity rejectio
 test('CUTOFF_HISTORY detail categories are unknown, not current classifications or a fabricated zero', async () => {
   for (const empty of [false, true]) {
     const client = new ProtocolClient([begin(), { sql: /^SELECT h.id/, rows: [{ ...header(), stock_basis: 'CUTOFF_HISTORY' }] },
-      { sql: /FROM naijue_erp.transfer_line/, rows: empty ? [] : [line()] }, ...(empty ? [] : catalogSteps()), commit()]);
+      { sql: /FROM naijue_erp.transfer_line/, rows: empty ? [] : [line()] }, ...(empty ? [] : catalogSteps(true)), commit()]);
     const result = await reader(client).readDetail(read({ transferId: ids.transfer }));
     assert.equal(result.stockBasis, 'CUTOFF_HISTORY');
     assert.deepEqual(result.categorySummary, { basis: 'UNKNOWN', metric: 'PRODUCT_COUNT', categoryCount: null, items: [], hasMore: false });
@@ -346,7 +346,7 @@ test('CUTOFF_HISTORY detail categories are unknown, not current classifications 
 });
 
 test('historical category unknown does not decode irrelevant current category facts or weaken native catalog checks', async () => {
-  const steps = catalogSteps();
+  const steps = catalogSteps(true);
   const client = new ProtocolClient([begin(), { sql: /^SELECT h.id/, rows: [{ ...header(), stock_basis: 'CUTOFF_HISTORY' }] },
     { sql: /FROM naijue_erp.transfer_line/, rows: [line()] },
     { ...steps[0]!, rows: [{ ...sku(), category_id: 'not-a-category-id', category_name: undefined }, { ...sku(), sku_id: ids.sku2, size_id: catalogIds.size2, category_id: 'not-a-category-id', category_name: undefined }] }, steps[1]!, commit()]);

@@ -121,11 +121,12 @@ async function readCatalog(query: ReadQuery, lines: readonly TransferLineRow[], 
   const unknownCategories: import("../../../packages/application/src/sales-query-ports.ts").DocumentCategorySummary = {basis:'UNKNOWN',metric:'PRODUCT_COUNT',items:[],hasMore:false,categoryCount:null};
   if (!lines.length) return {catalog:{skus:[],sizeGroups:[]},categorySummary:stockBasis==='CUTOFF_HISTORY'?unknownCategories:{basis:'CURRENT',metric:'PRODUCT_COUNT',items:[],hasMore:false,categoryCount:0n}};
   const actualSkuIds = [...new Set(lines.map(line => line.skuId))];
+  const currentCategories = stockBasis !== 'CUTOFF_HISTORY';
   const rows = (await query(`SELECT s.id AS sku_id, s.product_id, p.product_code, p.name AS product_name, s.color_id, c.name AS color_name,
-    s.fit_id, f.name AS fit_name, s.size_id, p.size_group_id,pc.id AS category_id,pc.name AS category_name FROM naijue_erp.sku s
+    s.fit_id, f.name AS fit_name, s.size_id, p.size_group_id${currentCategories ? ',pc.id AS category_id,pc.name AS category_name' : ''} FROM naijue_erp.sku s
     JOIN (SELECT DISTINCT product_id, color_id, fit_id FROM naijue_erp.sku WHERE id = ANY($1::uuid[])) present
       ON present.product_id = s.product_id AND present.color_id = s.color_id AND present.fit_id = s.fit_id
-    JOIN naijue_erp.product p ON p.id = s.product_id LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
+    JOIN naijue_erp.product p ON p.id = s.product_id${currentCategories ? ' LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id' : ''} JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
     ORDER BY s.product_id, s.color_id, s.fit_id, s.size_id, s.id LIMIT $2`, [actualSkuIds, TRANSFER_DETAIL_MAX_CATALOG_SKUS + 1])).rows;
   requireDomain(rows.length <= TRANSFER_DETAIL_MAX_CATALOG_SKUS, "TRANSFER_READ_TOO_LARGE", "Transfer native SKU availability exceeds bounded response limit");
   const skus = rows.map(decodeCatalogSku); const bySku = new Map(skus.map(sku => [sku.skuId, sku]));

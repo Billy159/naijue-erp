@@ -26,7 +26,7 @@ class Client {
   else if(sql.includes('ordinary-detail:ready'))rows=[{business_ready:this.ready}];
   else if(sql.startsWith('SELECT h.id')){assert.match(sql,/standard_business_ready\(\)/);assert.match(sql,/b.status='IMPORTED'/);assert.match(sql,/fw.hall_id=\$\d+::uuid OR tw.hall_id=\$\d+::uuid OR \(h.created_hall_id=\$\d+::uuid AND h.created_role='SALESPERSON'\)/);assert.ok(values.includes(ids.hall));rows=this.hidden?[]:[{...header(),stock_basis:this.basis,created_by_account_id:null,created_by_name:null,created_at:null,updated_at:null,created_hall_id:null,created_role:null,unified_staff_columns:true,created_by_staff_id:null,approved_by_staff_id:null}];}
   else if(sql.includes('FROM naijue_erp.transfer_line')){assert.deepEqual(values,[ids.transfer,2001]);rows=Array.from({length:this.count},(_,i)=>({...line(),id:sid('transferLine',1000+i),line_no:i+1,product_name_snapshot:null}));}
-  else if(sql.startsWith('SELECT s.id AS sku_id')){assert.deepEqual(values,[[ids.sku],20001]);rows=[sku()];}
+  else if(sql.startsWith('SELECT s.id AS sku_id')){assert.deepEqual(values,[[ids.sku],20001]);if(this.basis==='CUTOFF_HISTORY'){assert.doesNotMatch(sql,/product_category|category_id|category_name/); const {category_id,category_name,...facts}=sku();rows=[facts];}else{assert.match(sql,/LEFT JOIN naijue_erp.product_category/);rows=[sku()];}}
   else if(sql.startsWith('SELECT g.id AS size_group_id')){assert.deepEqual(values,[[catalogIds.group],20001]);rows=[member()];}
   else assert.match(sql,/^(BEGIN|COMMIT|ROLLBACK)/);return {rows,rowCount:rows.length};
  }
