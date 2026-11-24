@@ -88,3 +88,56 @@ test('pure return list proof uses all visible lines, including gifts, and never 
   assert.match(relevant,/bool_and\(quantity<0\) AS pure_return_lines/);
   assert.match(relevant,/JOIN naijue_erp.sales_line l ON l.sales_id=p.id AND l.is_current/);
 });
+
+test('App21 transfer native page keeps one scoped count, bounded page and no sales historical approval or totals', async () => {
+  const c = new Client();
+  // Native options are a closed bag; use the same capability type with native-only fields.
+  const reader27 = new PostgresOrdinaryDocumentListReader({ async connect(){return c;} }, {
+    profile:'source-confirmed-unified-native-v1',
+    runtime27:{profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(actual,purpose){assert.equal(actual,c);assert.equal(purpose,'ORDINARY_DOCUMENT_READ');}}
+  });
+  const input=transfer();
+  input.parameters.filter={...transferFilter, statuses:['DRAFT'], startDate:'2026-01-02',number:"调拨%_字面"} as never;
+  c.exactTotal='1'; c.pageRows=[transferRow()];
+  const result=await reader27.readTransferList(input);
+  assert.equal(result.exactTotal,1n);
+  const list=c.calls.filter(call=>call.sql.includes('ordinary-document:count:')||call.sql.includes('ordinary-document:page:'));
+  assert.equal(list.length,2);
+  const [count,page]=list;
+  assert.match(count!.sql,/ordinary-document:count:transfers/);
+  assert.match(page!.sql,/ordinary-document:page:transfers/);
+  assert.doesNotMatch(count!.sql,/transfer_line|page_headers|hall_results/);
+  assert.match(page!.sql,/FROM page_headers p JOIN naijue_erp\.transfer_line l ON l\.transfer_id=p\.id AND l\.is_current/);
+  for(const call of list){
+    assert.match(call.sql,/standard_business_ready\(\)/);
+    assert.match(call.sql,/\(fw\.hall_id=\$\d+::uuid OR tw\.hall_id=\$\d+::uuid OR \(h\.created_hall_id=\$\d+::uuid AND h\.created_role='SALESPERSON'\)\)/);
+    assert.match(call.sql,/strpos\(lower\(h\.number\),lower\(\$\d+::text\)\)>0/);
+    assert.ok(!call.sql.includes(input.parameters.filter.number!));
+    assert.doesNotMatch(call.sql,/historical_hall_proofs|hall_results|ordinary-document:totals/);
+  }
+  assert.deepEqual(page!.values,[...count!.values,20,'0']);
+  assert.equal(c.calls.at(-1)!.sql,'COMMIT');
+});
+
+test('App21 transfer keeps original driver failure and rolls back; COUNT and PAGE remain distinguishable', async()=>{
+  for(const phase of ['count','page']){
+    const c=new Client(), failure=Object.assign(new Error('synthetic timeout'),{code:'57014'});
+    c.exactTotal='1'; c.pageRows=[transferRow()];
+    c.failure=sql=>sql.includes('ordinary-document:'+phase+':transfers')?failure:undefined;
+    await assert.rejects(reader(c).reader.readTransferList(transfer()),error=>error===failure);
+    assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');
+    assert.ok(!c.calls.some(call=>call.sql==='COMMIT'||call.sql.includes('ordinary-document:totals:')));
+    assert.equal(c.calls.some(call=>call.sql.includes('ordinary-document:page:transfers')),phase==='page');
+    assert.equal(c.released,true);
+  }
+});
+
+test('App21 transfer mismatched authorized count and hydrated page refuses delivery', async()=>{
+  const c=new Client();
+  // Models a header counted through warehouses whose PAGE hall join supplies no row.
+  c.exactTotal='1'; c.pageRows=[];
+  await assert.rejects(reader(c).reader.readTransferList(transfer()),error=>rejected(error,'INVALID_DATABASE_VALUE'));
+  assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');
+  assert.ok(!c.calls.some(call=>call.sql==='COMMIT'));
+  assert.equal(c.released,true);
+});
