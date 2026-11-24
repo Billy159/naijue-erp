@@ -318,9 +318,9 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
       const paging = p.page(parameters.page, parameters.pageSize);
       const rows = (await query(`SELECT a.id, a.operation_id, a.actor_account_id, a.action, ${stamp("a.occurred_at")} AS occurred_at,
         a.old_version, a.new_version ${source} ORDER BY a.occurred_at DESC, a.id DESC ${paging}`, p.values)).rows;
-      requireDomain(rows.length <= parameters.pageSize && (rows.length === 0
-        || BigInt((parameters.page - 1) * parameters.pageSize) + BigInt(rows.length) <= exactTotal),
-        "INVALID_DATABASE_VALUE", "Transfer history exceeds exact authorized page");
+      const remaining = exactTotal - (BigInt(parameters.page) - 1n) * BigInt(parameters.pageSize);
+      const expected = remaining < 0n ? 0n : remaining > BigInt(parameters.pageSize) ? BigInt(parameters.pageSize) : remaining;
+      requireDomain(BigInt(rows.length) === expected, "INVALID_DATABASE_VALUE", "Transfer history differs from exact authorized page");
       const items = rows.map(row => ({ id: id("audit", row.id), operationId: id("operation", row.operation_id),
         actorAccountId: id("account", row.actor_account_id), action: choice(row.action, ["SAVE", "APPROVE", "UNAPPROVE", "VOID"]),
         occurredAt: stringValue(row.occurred_at), oldVersion: row.old_version === null ? null : versionFromSql(row.old_version), newVersion: versionFromSql(row.new_version) }));

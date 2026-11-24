@@ -19,7 +19,7 @@ function fixture(options: { ordinary?: boolean; missing?: boolean; total?: unkno
     else if(sql.includes('ordinary-detail:ready')) rows=[{business_ready:true}];
     else if(sql.startsWith('SELECT h.id')) rows=options.missing?[]:[{id:ids.transfer}];
     else if(sql.startsWith('SELECT COUNT')) { if(options.failure) throw Error('PRIVATE_SQL_DETAIL'); rows=[{exact_total:options.total??'9007199254740993'}]; options.abort?.abort(); }
-    else if(sql.startsWith('SELECT a.id')) rows=options.rows??[audit()];
+    else if(sql.startsWith('SELECT a.id')) rows=options.rows??Array.from({length:20},(_,i)=>({...audit(),id:sid('audit',801-i)}));
     else assert.match(sql,/^(BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY|COMMIT|ROLLBACK)$/);
     return {rows,rowCount:rows.length};
   },release(error?: Error|boolean) {releases.push(error);} };} }, options.ordinary ? {
@@ -71,7 +71,7 @@ test('transfer operation history unavailable target stops before audit count and
   assert.equal(result.exactTotal,0n);assert.deepEqual(result.items,[]);assert.deepEqual(empty.calls[1]!.values,[ids.transfer]);
 });
 test('transfer operation history malformed counts duplicate audit and missing actual metadata fail closed',async()=>{
-  for(const options of [{total:3},{total:'20'},{rows:[audit(),audit()]},{rows:[{...audit(),occurred_at:null}]},{rows:[{...audit(),action:'IMPORT_PUBLISH'}]}]) {
+  for(const options of [{total:3},{total:'20'},{total:'22',rows:[audit(),audit()]},{total:'21',rows:[{...audit(),occurred_at:null}]},{total:'21',rows:[{...audit(),action:'IMPORT_PUBLISH'}]}]) {
     const f=fixture(options);await assert.rejects(f.reader.readHistory(read()),{code:'INVALID_DATABASE_VALUE'});
     assert.equal(f.calls.at(-1)!.sql,'ROLLBACK');assert.equal(f.releases.length,1);
   }

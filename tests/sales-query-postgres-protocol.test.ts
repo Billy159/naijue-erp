@@ -182,11 +182,11 @@ test("sales query pg protocol: oversized detail fails closed rather than truncat
 });
 test("sales query pg protocol: audit metadata exact count/page reapply current scope and SALES kind with stable tie-break", async () => {
   const client = new ProtocolClient([begin(), { sql: /^SELECT h.id/, rows: [{ id: ids.sales }], inspect: scoped },
-    { sql: /^SELECT COUNT/, rows: [{ exact_total: "81" }], inspect(values, sql) { scoped(values, sql); assert.match(sql, /a.object_type = 'SALES' AND/); assert.equal(values[3], ids.sales); } },
+    { sql: /^SELECT COUNT/, rows: [{ exact_total: "21" }], inspect(values, sql) { scoped(values, sql); assert.match(sql, /a.object_type = 'SALES' AND/); assert.equal(values[3], ids.sales); } },
     { sql: /^SELECT a.id/, rows: [{ id: sid("audit", 90), operation_id: sid("operation", 91), actor_account_id: ids.account, action: "UNAPPROVE", occurred_at: time, old_version: 2, new_version: 3 }], inspect(values, sql) {
       scoped(values, sql); assert.match(sql, /ORDER BY a.occurred_at DESC, a.id DESC LIMIT/); assert.ok(!/before_values|after_values|request_hash/.test(sql)); assert.deepEqual(values.slice(-2), [20, "20"]);
     } }, commit()]);
-  const result = await reader(client).readHistory(read({ salesId: ids.sales, page: 2, pageSize: 20 as const })); assert.equal(result.exactTotal, 81n); assert.equal(result.items[0]!.oldVersion, 2); client.done();
+  const result = await reader(client).readHistory(read({ salesId: ids.sales, page: 2, pageSize: 20 as const })); assert.equal(result.exactTotal, 21n); assert.equal(result.items[0]!.oldVersion, 2); client.done();
 });
 test("sales query pg protocol: settlement summary includes approved full scope only and exact unbounded numeric sums, account page separately", async () => {
   const input = parameters(); Object.assign(input, { page: 2 }); Object.assign(input.filter, { statuses: ["DRAFT"] });
