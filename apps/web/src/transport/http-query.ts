@@ -39,7 +39,7 @@ const serverCodes: Readonly<Record<number, readonly string[]>> = {
   400: ['INVALID_INVENTORY_INPUT', 'INVALID_PRODUCT_QUERY', 'INVALID_JSON'], 401: ['UNAUTHENTICATED'],
   403: ['FORBIDDEN'], 404: ['PRODUCT_IMAGE_NOT_FOUND'], 408: ['INVENTORY_READ_ABORTED', 'PRODUCT_READ_ABORTED'],
   409: ['CONFLICT'], 413: ['BODY_TOO_LARGE', 'PRODUCT_READ_TOO_LARGE'], 415: ['UNSUPPORTED_MEDIA_TYPE'],
-  500: ['INTERNAL_ERROR'], 501: ['PRODUCT_MEDIA_NOT_IMPLEMENTED'], 503: ['INVENTORY_NOT_READY', 'SERVICE_UNAVAILABLE'],
+  500: ['INTERNAL_ERROR'], 501: ['PRODUCT_MEDIA_NOT_IMPLEMENTED'], 503: ['INVENTORY_NOT_READY', 'PRODUCT_MEDIA_NOT_READY', 'SERVICE_UNAVAILABLE'],
 };
 function statusError(status: number, code?: string): HttpQueryError {
   const kinds: Readonly<Record<number, HttpQueryErrorKind>> = { 400: 'invalid-request', 401: 'unauthenticated',

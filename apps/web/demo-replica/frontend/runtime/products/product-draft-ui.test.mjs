@@ -7,7 +7,7 @@ import {build} from 'esbuild';
 import {JSDOM} from 'jsdom';
 const here=path.dirname(fileURLToPath(import.meta.url)),temp=await mkdtemp(path.join(here,'.draft-ui-'));
 const dom=new JSDOM('<div id="host"></div>',{url:'https://synthetic.invalid',pretendToBeVisual:true});
-for(const key of ['window','document','HTMLElement','HTMLInputElement','HTMLDialogElement','HTMLTextAreaElement','HTMLSelectElement','HTMLButtonElement','HTMLIFrameElement','HTMLFormElement','Node','Event','MouseEvent','KeyboardEvent','Element','SVGElement','MutationObserver','ShadowRoot','getComputedStyle','requestAnimationFrame','cancelAnimationFrame'])Object.defineProperty(globalThis,key,{configurable:true,value:dom.window[key]});
+for(const key of ['window','document','HTMLElement','HTMLInputElement','HTMLDialogElement','HTMLTextAreaElement','HTMLSelectElement','HTMLButtonElement','HTMLIFrameElement','HTMLFormElement','Node','Event','MouseEvent','KeyboardEvent','Element','SVGElement','MutationObserver','ShadowRoot','getComputedStyle','requestAnimationFrame','cancelAnimationFrame','localStorage'])Object.defineProperty(globalThis,key,{configurable:true,value:dom.window[key]});
 Object.defineProperty(globalThis,'navigator',{configurable:true,value:dom.window.navigator});
 dom.window.matchMedia=media=>({matches:false,media,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}});
 globalThis.pageXOffset=0;globalThis.pageYOffset=0;globalThis.innerWidth=1470;globalThis.innerHeight=724;dom.window.scrollTo=()=>{};
@@ -16,8 +16,8 @@ dom.window.HTMLCanvasElement.prototype.getContext=()=>({measureText:text=>({widt
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 let root;
 try{
- const target=path.join(temp,'test.mjs');await build({stdin:{contents:"export {createElement,act} from 'react';export {createRoot} from 'react-dom/client';export {EditorBarcodes} from './editor-barcodes.tsx';export {SpecSelection} from './editor-fields.tsx';export {ProductPhotos} from './photos.tsx';export {ProductCandidatePreview} from './preview.tsx';export {ReadContext} from '../../../../src/loading/read-scope.ts';",resolveDir:here,sourcefile:'test.tsx',loader:'tsx'},outfile:target,bundle:true,platform:'browser',format:'esm',jsx:'automatic',external:['react','react-dom','react-dom/*'],banner:{js:"import {createRequire} from 'node:module';const require=createRequire(import.meta.url);"},plugins:[{name:'test-css',setup(b){b.onResolve({filter:/\.css(?:\?inline)?$/},a=>({path:a.path,namespace:'css'}));b.onLoad({filter:/.*/,namespace:'css'},()=>({loader:'js',contents:'export default "";'}));}}],logLevel:'warning'});
- const {createElement:h,act,createRoot,EditorBarcodes,SpecSelection,ProductPhotos,ProductCandidatePreview,ReadContext}=await import(pathToFileURL(target).href);
+ const target=path.join(temp,'test.mjs');await build({stdin:{contents:"export {createElement,act} from 'react';export {createRoot} from 'react-dom/client';export {EditorBarcodes} from './editor-barcodes.tsx';export {SpecSelection} from './editor-fields.tsx';export {ProductPhotos} from './photos.tsx';export {ProductCandidatePreview} from './preview.tsx';export {ReadContext} from '../../../../src/loading/read-scope.ts';export {createProductHttpReader} from '../../../../src/transport/product-http-reader.ts';export {CandidateSelect} from '../inventory/candidates.tsx';export {ProductFilter} from './filters.tsx';export {ProposalPopup} from '../documents/proposal-picker.tsx';export {TransferProducts} from '../documents/transfer-proposal-form.tsx';",resolveDir:here,sourcefile:'test.tsx',loader:'tsx'},outfile:target,bundle:true,platform:'browser',format:'esm',jsx:'automatic',external:['react','react-dom','react-dom/*'],banner:{js:"import {createRequire} from 'node:module';const require=createRequire(import.meta.url);"},plugins:[{name:'test-css',setup(b){b.onResolve({filter:/\.css(?:\?inline)?$/},a=>({path:a.path,namespace:'css'}));b.onLoad({filter:/.*/,namespace:'css'},()=>({loader:'js',contents:'export default "";'}));}}],logLevel:'warning'});
+ const {createElement:h,act,createRoot,EditorBarcodes,SpecSelection,ProductPhotos,ProductCandidatePreview,ReadContext,createProductHttpReader,CandidateSelect,ProductFilter,ProposalPopup,TransferProducts}=await import(pathToFileURL(target).href);
  const host=document.getElementById('host'),context=new ReadContext({accountId:'00000000-0000-4000-8000-000000000001',sessionRevision:'1',permissionRevision:'1'}),scope=context.createScope('draft-ui');
  const settle=async()=>{for(let i=0;i<4;i++)await act(async()=>new Promise(r=>setTimeout(r,20)));};
  const mount=async element=>{root=createRoot(host);await act(async()=>root.render(element));await settle();};
@@ -56,5 +56,95 @@ try{
  const reads=[];await mount(h(ProductCandidatePreview,{productId:'p',scope,portal:host,onAccessFailure(){},reader:{readProductBasics:async read=>{reads.push(['basic',read]);return {productId:'p',code:'SYN',name:'合成',categoryLabel:'西服',yearLabel:null,seasonLabel:'秋',supplierLabel:'合成供应商',systemCode:null,retailPrice:'568.00'};},readProductImages:async read=>{reads.push(['images',read]);return {productId:'p',images:[]};},readProductSpecifications:async read=>{reads.push(['specs',read]);return {productId:'p',sizeGroup:null,colors:[{id:'c',label:'青'}],fits:[{id:'f',label:'A版（标准）'}],sizes:[],skus:[]};},readProductImage:async()=>{throw Error('original not requested');}}}));
  assert.deepEqual(reads.map(x=>x[0]).sort(),['basic','images','specs']);assert.ok(reads.every(x=>x[1].parameters.productId==='p'&&x[1].identity.accountId===scope.identity.accountId));
  const fields=[...host.querySelectorAll('.inv-preview-field')];assert.deepEqual(fields.slice(0,8).map(row=>row.querySelector('small').textContent),['款号','商品名称','颜色','商品分类','季节','版型','供应商','零售价']);assert.match(fields[2].textContent,/1 色/);assert.match(fields[5].textContent,/A版（标准）/);assert.match(fields[7].textContent,/568.00/);assert.match(host.querySelector('style').textContent,/data-product-candidate-preview[\s\S]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);await unmount();
+ // Actual Fastify product routes, actual HTTP reader and mounted production preview.
+ // Inject synthetic source rows; no socket, PostgreSQL, media bytes or real account.
+ const {default:Fastify}=await import('fastify');
+ const {createProductQueryHttpPlugin}=await import('../../../../../../apps/api/src/product-query-http.ts');
+ const {DomainError}=await import('../../../../../../packages/domain/src/errors.ts');
+ const {actor,sid}=await import('../../../../../../tests/support/synthetic-fixtures.ts');
+ const productId=sid('product',170),sizeGroup=sid('sizeGroup',171);
+ const imageId=sid('product',172),colorId=sid('color',173),fitId=sid('fit',174),sizeId=sid('size',175),skuId=sid('sku',176);
+ const traces=[],previewApi=Fastify({logger:false});
+ let imagesMode='missing-provider',specsMode='ready';
+ previewApi.register(createProductQueryHttpPlugin({authenticate:async()=>actor,dependencies:{
+  authorization:{async authorize(_who,intent){if(intent.kind==='specifications'&&specsMode==='forbidden')throw new DomainError('FORBIDDEN','unsafe synthetic detail');return {productId};}},
+  reader:{
+   async readBasics(){return {productId,code:'SYN-PREVIEW',name:'预览基础资料',categoryLabel:'西服',yearLabel:null,seasonLabel:'秋',supplierLabel:null,systemCode:null,retailPrice:'568.00'};},
+   async readImages(){if(imagesMode==='error')throw Error('unsafe synthetic detail');if(imagesMode==='unready')throw new DomainError('PRODUCT_MEDIA_NOT_READY','unsafe synthetic detail');
+    return {productId,productName:'预览基础资料',images:imagesMode==='missing-provider'?[{id:imageId,productId,fileRef:'SYNTHETIC/PRIVATE',mime:'image/png',byteSize:1n,displayOrder:1}]:[]};},
+   async readSpecifications(){if(specsMode==='error')throw Error('unsafe synthetic detail');return {productId,sizeGroup:{id:sizeGroup,label:'标准尺码'},colors:[{id:colorId,label:'青'}],
+    fits:[{id:fitId,label:'标准版'}],sizes:[{id:sizeId,label:'165/S'}],skus:[{id:skuId,colorId,fitId,sizeId}]};},
+   async readImage(){assert.fail('preview must not request original media');}
+  },media:null
+ }}));
+ const reader=createProductHttpReader({origin:'https://synthetic.invalid',basePath:'/api',fetch:async(url,init)=>{
+   const pathname=new URL(url).pathname.slice(4),kind=pathname.split('/').at(-2),started=performance.now();
+   assert.equal(JSON.parse(init.body).productId,productId);
+   const response=await previewApi.inject({method:'POST',url:pathname,payload:init.body,headers:{'content-type':'application/json'}});
+   traces.push({kind,status:response.statusCode,code:response.json()?.error?.code??null,ms:Number((performance.now()-started).toFixed(2))});
+   return new Response(response.body,{status:response.statusCode,headers:{'content-type':'application/json'}});
+ }});
+ try{
+  await mount(h(ProductCandidatePreview,{productId,scope,portal:host,onAccessFailure(){assert.fail('media capability is not permission denial');},reader}));
+  console.log('Preview first response batch: '+JSON.stringify(traces));
+  const failedPart=host.querySelector('[data-preview-source=images]');
+  assert.ok(failedPart,'identifies the failed product images branch');
+  assert.equal(failedPart.dataset.previewHttpStatus,'501');
+  assert.equal(failedPart.dataset.previewErrorCode,'PRODUCT_MEDIA_NOT_IMPLEMENTED');
+  assert.match(host.textContent,/预览基础资料/,'successful basics remain usable');
+  assert.match(host.textContent,/标准版/,'successful specifications remain usable');
+  assert.doesNotMatch(host.textContent,/unsafe synthetic detail|该商品尚未提供图片/);
+  imagesMode='unready';
+  await act(async()=>host.querySelector('[data-preview-source=images] button').click());await settle();
+  assert.equal(host.querySelector('[data-preview-source=images]').dataset.previewErrorCode,'PRODUCT_MEDIA_NOT_READY');
+  imagesMode='empty';specsMode='error';
+  await act(async()=>host.querySelector('[data-preview-source=images] button').click());await settle();
+  assert.match(host.textContent,/该商品尚未提供图片/);assert.doesNotMatch(host.textContent,/0 色|标准版/);
+  assert.equal(host.querySelector('[data-preview-source=specifications]').dataset.previewHttpStatus,'500');
+  specsMode='ready';
+  await act(async()=>host.querySelector('[data-preview-source=specifications] button').click());await settle();
+  assert.match(host.textContent,/标准版/);assert.equal(host.querySelector('[data-preview-source]'),null);
+  assert.deepEqual(traces.filter(t=>t.kind==='images').map(t=>t.status),[501,503,200,200]);
+  await unmount();
+  // All four user entry components mount the SAME preview implementation; only candidate/HTTP facts are synthetic.
+  const deniedInEntry=e=>assert.fail('unexpected access error '+e.code);
+  const product={id:productId,code:'MS-001',name:'候选入口商品',sizeGroupId:sizeGroup,retailPrice:'568.00'};
+  const candidates={readCandidates:async read=>({page:read.parameters.page,items:[{...product,label:'MS-001 候选入口商品'}],exactTotal:1,total:1})};
+  const session={getSnapshot:()=>({sizeGroups:{groups:[]}}),closePicker(){},retry(){},page(){}};
+  const picker={kind:'product',phase:'ready',page:1,result:{page:1,pageSize:20,exactTotal:1n,items:[product]}};
+  for(const entry of ['inventory','sales','transfer','products']){
+   imagesMode='missing-provider';specsMode='ready';
+   const entryScope=context.createScope('preview-'+entry);
+   let chosen;const choose=id=>{chosen=id;};
+   const fixture={scope:entryScope,reader,productReader:reader,session,picker,choose,denied:deniedInEntry};
+   const element=entry==='sales'?h(ProposalPopup,{...fixture,owner:'synthetic-sale'})
+    :entry==='transfer'?h(TransferProducts,{...fixture,compact:false,anchorWidth:520,width:850})
+    :entry==='inventory'?h(CandidateSelect,{...fixture,reader:candidates,onAccessFailure:deniedInEntry,kind:'product',value:null,categoryIds:[],onChange(){}})
+    :h(ProductFilter,{...fixture,reader:candidates,onAccessFailure:deniedInEntry,kind:'product',value:null,onChange(){}});
+   await mount(element);
+   const surface=entry==='inventory'||entry==='products'?host.firstElementChild.shadowRoot:host;
+   if(surface!==host){
+    await act(async()=>surface.querySelector('.arco-select-view').click());
+    const input=surface.querySelector('input');
+    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'MS');input.dispatchEvent(new Event('input',{bubbles:true,composed:true}));});
+    await act(async()=>new Promise(resolve=>setTimeout(resolve,270)));await settle();
+   }
+   assert.match(surface.querySelector('[data-product-candidate-preview]')?.textContent??'',/预览基础资料/,entry+' keeps authorized preview');
+   assert.equal(surface.querySelector('[data-preview-source=images]')?.dataset.previewHttpStatus,'501',entry+' marks failing endpoint');
+   imagesMode='empty';
+   await act(async()=>surface.querySelector('[data-preview-source=images] button').click());await settle();
+   assert.match(surface.querySelector('[data-product-candidate-preview]')?.textContent??'',/标准版/,entry+' retry preserves real specifications');
+   assert.equal(surface.querySelector('[data-preview-source=images]'),null,entry+' recovers after retry');
+   if(surface===host){await act(async()=>surface.querySelector('[role=option]').click());assert.equal(chosen,productId,entry+' forwards the same selected product');}
+   await unmount();entryScope.dispose();console.log('Preview real consumer synthetic pass: '+entry);
+  }
+  const deniedScope=context.createScope('preview-denied');
+  imagesMode='error';specsMode='forbidden';let denied;
+  await mount(h(ProductCandidatePreview,{productId,scope:deniedScope,portal:host,onAccessFailure:e=>{denied=e;},reader}));
+  assert.equal(denied?.status,403,'authorization failure must win over an earlier non-auth read failure');
+  assert.equal(deniedScope.active,false);assert.doesNotMatch(host.textContent,/预览基础资料/);
+  await unmount();
+ }finally{await previewApi.close();}
+ assert.equal(previewApi.server.listening,false);console.log('Preview synthetic Fastify observations: '+JSON.stringify(traces));
  scope.dispose();context.clear();console.log('PASS synthetic draft tuples, native barcode preservation, closed visible color/photo entry and scoped real-spec read. Not host/API/DB/browser evidence.');
 }finally{if(root)root.unmount();dom.window.close();await rm(temp,{recursive:true,force:true});}
