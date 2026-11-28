@@ -67,3 +67,19 @@ The CLI is deliberately unable to claim ready or perform activation. The
 loopback test server uses a synthetic row and synthetic auth context. The real
 release archive can additionally be staged offline without running its code.
 Neither result constitutes formal service/production simultaneous acceptance.
+
+## Signed cutover window
+
+The protected T45 START can call `ops.release.observer_public_carrier.render`
+with its existing signed phase, control, and registrar. The phase binds the
+reviewed worker bytes and both observed timer definitions. Use the signed
+release-workflow public operation key. This step follows independent
+receipt and withdrawal verification.
+
+The worker waits for existing monitor runs, then arms and checks independent
+systemd restoration before deferring T16 and T48. The original START still
+checks other ERP jobs, backup, database, request identity and timing. Use
+`close_command` with the same plan and signed implementation pin for early
+`restore`, then `verify-recovered` to confirm a fresh successful run for each
+timer. The independent timeout covers caller loss. Reception never opens a
+cutover window.
