@@ -459,7 +459,7 @@ async function verifyGraph(kind, component, context) {
     inputs: [...explicitInputs.values()].sort((a, b) => a.path.localeCompare(b.path)), outputs: [...outputs.keys()].sort() };
 }
 
-export function publicOriginMode(configuration, buildId) {
+export function publicOriginMode(configuration, buildId, fixedOriginError = 'INVALID_FIXED_RELEASE_ORIGIN') {
   if (configuration?.http?.originMode === 'same-origin') {
     requireRelease(Object.keys(configuration.http).length === 2 && !Object.hasOwn(configuration.http, 'origin')
       && configuration.http.basePath === '/api' && configuration.assets?.basePath === '/assets/' + buildId + '/',
@@ -468,7 +468,7 @@ export function publicOriginMode(configuration, buildId) {
   }
   requireRelease(configuration?.http?.origin === 'https://1n5635n614.goho.co'
     && !Object.hasOwn(configuration.http, 'originMode')
-    && ['/api', '/__naijue_candidate/replica-private-01/api'].includes(configuration.http.basePath), 'INVALID_FIXED_RELEASE_ORIGIN');
+    && ['/api', '/__naijue_candidate/replica-private-01/api'].includes(configuration.http.basePath), fixedOriginError);
   return 'fixed';
 }
 

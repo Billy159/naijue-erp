@@ -111,7 +111,7 @@ function checkPublicConfiguration(value, buildId) {
   requireRelease(value?.kind === 'naijue-erp-production-host'
     && value.routes?.documentListProfile === 'source-confirmed-ordinary-documents-v1'
     && value.session?.verifyOnMount === true, 'EXPLICIT_PRODUCTION_PUBLIC_CONFIGURATION_REQUIRED');
-  publicOriginMode(value, buildId);
+  publicOriginMode(value, buildId, 'EXPLICIT_PRODUCTION_PUBLIC_CONFIGURATION_REQUIRED');
   const walk = object => {
     if (!object || typeof object !== 'object') return;
     for (const [key, item] of Object.entries(object)) {
