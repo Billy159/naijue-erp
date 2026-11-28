@@ -28,14 +28,99 @@ test('ordinary constructor is inert; absent/fake26/malformed capabilities fail c
 test('ordinary invalid parameters, malformed scope and prior abort never connect',async()=>{const c=new Client(),f=reader(c);for(const input of [{...sales(),parameters:{...sales().parameters,page:0}},{...sales(),scope:{kind:'restricted',clauses:[{}]}},{...sales(),signal:AbortSignal.abort()}])await assert.rejects(f.reader.readSalesList(input as never));assert.equal(f.connects(),0);});
 test('ordinary sales old+new share native page, current-page previews, exact bigint and nullable creator/time',async()=>{const c=new Client();c.exactTotal='2';c.pageRows=[salesRow(),salesRow({id:id(15),number:'新单0015',quantity:'9007199254740993',incoming_quantity:'0',outgoing_quantity:'9007199254740993'})];const f=reader(c),result=await f.reader.readSalesList(sales());assert.equal(f.checks(),1);assert.equal(result.profile,'ORDINARY_DOCUMENT_LIST_V1');assert.equal(result.exactTotal,2n);assert.equal(result.items[1]!.quantity,9007199254740993n);assert.equal(result.items[0]!.createdByName,null);assert.equal(result.items[0]!.updatedAt,null);assert.ok(result.items.every(row=>row.dataset==='LIVE'&&row.batchId===null));assert.ok(!('totals'in result)&&!('historyCoverage'in result));assert.match(result.readRevision,/^[a-f0-9]{64}$/);assert.ok(!result.readRevision.includes(c.snapshot));assert.equal(c.calls.filter(x=>x.sql.includes('ordinary-document:totals')).length,0);const sql=c.calls.find(x=>x.sql.includes('ordinary-document:page'))!.sql;assertOrdinary(sql);assert.match(sql,/page_headers AS MATERIALIZED \(SELECT h\.\*/);assert.doesNotMatch(sql,/page_keys/);assert.match(sql,/FROM page_headers p JOIN naijue_erp\.sales_line/);assert.match(sql,/ORDER BY h\.created_at DESC NULLS LAST,h\.id ASC/);assert.doesNotMatch(sql,/FROM matched|all_lines|total_metrics/);assert.match(sql,/h\.created_by_staff_id/);assert.doesNotMatch(sql,/creator_account|COALESCE\(h\.created_by_staff_id/);assert.equal(c.calls.at(-1)!.sql,'COMMIT');assert.equal(c.released,true);});
 test('ordinary transfer page applies endpoint/creator hall scope before count and bounded children',async()=>{const c=new Client();c.exactTotal='1';c.pageRows=[transferRow()];const r=await reader(c).reader.readTransferList(transfer());assert.equal(r.items[0]!.totalQuantity,2n);assert.equal(r.items[0]!.createdByAccountId,null);for(const call of c.calls.filter(x=>/ordinary-document:(count|page)/.test(x.sql))){assertOrdinary(call.sql);assert.match(call.sql,/fw\.hall_id/);assert.match(call.sql,/tw\.hall_id/);assert.match(call.sql,/h\.created_hall_id/);assert.match(call.sql,/h\.created_role/);}assert.match(c.calls.find(x=>x.sql.includes('ordinary-document:page'))!.sql,/FROM page_headers p JOIN naijue_erp\.transfer_line/);});
-test('ordinary exact snapshot revision excludes paging but changes for snapshot,target,kind,filter and identity scope',async()=>{const c=new Client(),f=reader(c);const a=await f.reader.readSalesList(sales()),b=await f.reader.readSalesList({...sales(),parameters:{...sales().parameters,page:2,pageSize:100}});assert.equal(a.readRevision,b.readRevision);c.snapshot='101:112:103';assert.notEqual((await f.reader.readSalesList(sales())).readRevision,a.readRevision);c.snapshot='100:110:101';assert.notEqual((await f.reader.readTransferList(transfer())).readRevision,a.readRevision);assert.notEqual((await f.reader.readSalesList({...sales(),parameters:{...sales().parameters,filter:{...salesFilter,number:'new'}}})).readRevision,a.readRevision);assert.notEqual((await f.reader.readSalesList({...sales(),scope:{kind:'restricted',clauses:[{warehouseId:entityId('warehouse',id(7))}]}})).readRevision,a.readRevision);assert.notEqual((await reader(c,{databaseGeneration:'other-target'}).reader.readSalesList(sales())).readRevision,a.readRevision);c.started='2026-02-01 00:00:00+00';assert.notEqual((await f.reader.readSalesList(sales())).readRevision,a.readRevision);});
+test('ordinary revision binds pagination, target, kind, filter and identity scope', async () => {
+  const c = new Client(), f = reader(c), input = sales();
+  const list = () => f.reader.readSalesList(input);
+  const { readRevision } = await list();
+  assert.equal((await list()).readRevision, readRevision);
+  assert.notEqual((await f.reader.readSalesList({ ...input, parameters: { ...input.parameters, page: 2, pageSize: 100 } })).readRevision, readRevision);
+  c.snapshot = '101:112:103';
+  assert.notEqual((await list()).readRevision, readRevision);
+  c.snapshot = '100:110:101';
+  assert.notEqual((await f.reader.readTransferList(transfer())).readRevision, readRevision);
+  assert.notEqual((await f.reader.readSalesList({ ...input, parameters: { ...input.parameters, filter: { ...salesFilter, number: 'new' } } })).readRevision, readRevision);
+  const scope = { kind: 'restricted' as const, clauses: [{ warehouseId: entityId('warehouse', id(7)) }] };
+  assert.notEqual((await f.reader.readSalesList({ ...input, scope })).readRevision, readRevision);
+  assert.notEqual((await reader(c, { databaseGeneration: 'other-target' }).reader.readSalesList(input)).readRevision, readRevision);
+  c.started = '2026-02-01 00:00:00+00';
+  assert.notEqual((await list()).readRevision, readRevision);
+});
 test('ordinary filter values stay bound, are intersections, and precede count/page',async()=>{const c=new Client(),input=sales();input.parameters.filter={...salesFilter,number:"%'_\\ OR TRUE",statuses:['DRAFT'],hallIds:[actor.hallId]} as never;await reader(c).reader.readSalesList(input);for(const call of c.calls.filter(x=>/ordinary-document:(count|page)/.test(x.sql))){assert.ok(call.values.includes(input.parameters.filter.number));assert.ok(!call.sql.includes(input.parameters.filter.number!));assert.match(call.sql,/strpos\(lower\(h.number\),lower\(\$\d+::text\)\)>0/);assert.match(call.sql,/h.status=ANY\(\$\d+::text\[\]\)/);assert.match(call.sql,/h.hall_id=ANY\(\$\d+::uuid\[\]\)/);assert.doesNotMatch(call.sql,/\bLIKE\b/);}});
 test('ordinary unknown gift classification never becomes zero or partial known category',async()=>{const c=new Client();c.exactTotal='1';c.pageRows=[salesRow({quantity:null,incoming_quantity:null,outgoing_quantity:null})];const result=await reader(c).reader.readSalesList(sales());assert.equal(result.items[0]!.quantity,null);assert.deepEqual(result.items[0]!.categorySummary,{basis:'UNKNOWN',metric:'QUANTITY',items:[],hasMore:false,categoryCount:null});assert.match(c.calls.find(x=>x.sql.includes('ordinary-document:page'))!.sql,/count\(\*\) FILTER\(WHERE is_gift IS NULL\)>0 THEN NULL/);});
 test('ordinary malformed/duplicate/page-count/partial-null summary facts roll back rather than fake zero',async()=>{for(const rows of [[salesRow(),salesRow()],[salesRow({incoming_quantity:null})],[salesRow({quantity:'3'})],[salesRow({product_count:'0'})],[salesRow({category_count:'0'})],[]]){const c=new Client();c.exactTotal=rows.length===2?'2':'1';c.pageRows=rows;await assert.rejects(reader(c).reader.readSalesList(sales()));assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');assert.equal(c.released,true);}});
 test('ordinary empty out-of-range page preserves exact total without detail or totals hydration',async()=>{const c=new Client();c.exactTotal='5';const result=await reader(c).reader.readSalesList({...sales(),parameters:{...sales().parameters,page:2}});assert.equal(result.exactTotal,5n);assert.deepEqual(result.items,[]);assert.equal(c.calls.length,6);});
-test('ordinary separate sales totals preserve arbitrary-precision sums and same auth/filter/snapshot revision',async()=>{const c=new Client(),f=reader(c);const page=await f.reader.readSalesList(sales());c.totals={exact_total:'9007199254740993',quantity:'900719925474099312345',incoming_quantity:'123',outgoing_quantity:'900719925474099312468',gross_amount:'900719925474099312346.99',order_discount:'1.01',net_due:'900719925474099312345.98'};c.calls=[];const result=await f.reader.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision:page.readRevision}});assert.equal(result.profile,'ORDINARY_DOCUMENT_TOTALS_V1');assert.equal(result.readRevision,page.readRevision);assert.equal(result.totals.quantity,900719925474099312345n);assert.equal(result.totals.netDue,90071992547409931234598n);const sql=c.calls.find(x=>x.sql.includes('ordinary-document:totals'))!.sql;assertOrdinary(sql);assert.match(sql,/matched AS MATERIALIZED \(SELECT h\.id,h\.gross_amount,h\.order_discount,h\.net_due FROM/);assert.doesNotMatch(sql,/page_headers|LIMIT|OFFSET|product_category|JOIN naijue_erp.sku/);assert.equal(c.calls.length,5);});
-test('ordinary transfer totals are independent from page and never signed historical quantities',async()=>{const c=new Client(),f=reader(c),page=await f.reader.readTransferList(transfer());c.totals={exact_total:'3',quantity:'900719925474099312345'};const result=await f.reader.readTransferTotals({...transfer(),parameters:{filter:transferFilter,expectedRevision:page.readRevision}});assert.equal(result.totals.totalQuantity,900719925474099312345n);c.totals.quantity='-1';await assert.rejects(f.reader.readTransferTotals({...transfer(),parameters:{filter:transferFilter,expectedRevision:page.readRevision}}));});
-test('ordinary page/summary revision race rejects before matched-line scan, including other-client commit',async()=>{const c=new Client(),f=reader(c),page=await f.reader.readSalesList(sales());c.snapshot='110:120:';c.calls=[];await assert.rejects(f.reader.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision:page.readRevision}}),e=>rejected(e,'DOCUMENT_READ_CHANGED'));assert.equal(c.calls.filter(x=>x.sql.includes('ordinary-document:totals')).length,0);assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');});
+test('ordinary sales totals keep exact counts, arbitrary-precision amounts and the original page revision', async () => {
+  const c = new Client(), f = reader(c);
+  c.exactTotal = '9007199254740993';
+  c.pageRows = Array.from({ length: 20 }, (_, index) => salesRow({ id: id(index + 10) }));
+  const page = await f.reader.readSalesList(sales());
+  c.totals = {
+    exact_total: c.exactTotal, quantity: '900719925474099312345', incoming_quantity: '123', outgoing_quantity: '900719925474099312468',
+    gross_amount: '900719925474099312346.99', order_discount: '1.01', net_due: '900719925474099312345.98',
+  };
+  c.calls = [];
+  const result = await f.reader.readSalesTotals({ ...sales(), parameters: { filter: salesFilter, expectedRevision: page.readRevision } });
+  assert.equal(result.profile, 'ORDINARY_DOCUMENT_TOTALS_V1');
+  assert.equal(result.readRevision, page.readRevision);
+  assert.equal(result.exactTotal, page.exactTotal);
+  assert.equal(result.totals.quantity, 900719925474099312345n);
+  assert.equal(result.totals.netDue, 90071992547409931234598n);
+  const sql = c.calls.find(x => x.sql.includes('ordinary-document:totals'))!.sql;
+  assertOrdinary(sql);
+  assert.match(sql, /header_totals AS/);
+  assert.match(sql, /line_totals AS/);
+  assert.doesNotMatch(sql, /LIMIT|OFFSET/);
+});
+test('ordinary transfer totals verify the requested page and sum all matches outside of pagination', async () => {
+  const c = new Client(), f = reader(c), input = transfer();
+  c.exactTotal = '22';
+  c.pageRows = [transferRow(), transferRow({ id: id(6) })];
+  const page = await f.reader.readTransferList({ ...input, parameters: { ...input.parameters, page: 2 } });
+  c.totals = { exact_total: c.exactTotal, quantity: '900719925474099312345' };
+  c.calls = [];
+  const totalsInput = { ...input, parameters: { filter: transferFilter, expectedRevision: page.readRevision } };
+  const result = await f.reader.readTransferTotals(totalsInput);
+  assert.equal(result.totals.totalQuantity, 900719925474099312345n);
+  assert.deepEqual(c.calls.find(x => x.sql.includes('ordinary-document:page'))?.values.slice(-2), [20, '20']);
+  const totalQuery = c.calls.find(x => x.sql.includes('ordinary-document:totals'))!;
+  const countQuery = c.calls.find(x => x.sql.includes('ordinary-document:count'))!;
+  assert.deepEqual(totalQuery.values, countQuery.values);
+  assert.doesNotMatch(totalQuery.sql, /LIMIT|OFFSET/);
+  c.totals.quantity = '-1';
+  await assert.rejects(f.reader.readTransferTotals(totalsInput));
+});
+test('ordinary totals stay available across unrelated transactions and use fresh off-page matches', async () => {
+  const c = new Client(), f = reader(c);
+  c.exactTotal = '21';
+  c.pageRows = Array.from({ length: 20 }, (_, index) => salesRow({ id: id(index + 10) }));
+  const page = await f.reader.readSalesList(sales());
+  c.snapshot = '110:120:';
+  c.totals = { exact_total: '21', quantity: '80', incoming_quantity: '0', outgoing_quantity: '80', gross_amount: '80.00', order_discount: '1.00', net_due: '79.00' };
+  c.calls = [];
+  const result = await f.reader.readSalesTotals({ ...sales(), parameters: { filter: salesFilter, expectedRevision: page.readRevision } });
+  assert.equal(result.readRevision, page.readRevision);
+  assert.equal(result.totals.netDue, 7900n);
+  assert.deepEqual(c.calls.flatMap(x => x.sql.match(/ordinary-document:(?:count|page|totals)/g) ?? []),
+    ['ordinary-document:count', 'ordinary-document:page', 'ordinary-document:totals']);
+  assert.equal(c.calls.at(-1)!.sql, 'COMMIT');
+});
+
+test('ordinary totals reject a relevant displayed edit or cardinality change before scanning matched lines', async () => {
+  for (const change of ['visible row', 'count']) {
+    const c = new Client(), f = reader(c);
+    c.exactTotal = '21';
+    c.pageRows = Array.from({ length: 20 }, (_, index) => salesRow({ id: id(index + 10) }));
+    const page = await f.reader.readSalesList(sales());
+    c.snapshot = '110:120:';
+    if (change === 'count') c.exactTotal = '22';
+    else c.pageRows[0] = salesRow({ id: id(10), version: 2, gross_amount: '7.00', net_due: '7.00' });
+    c.calls = [];
+    await assert.rejects(f.reader.readSalesTotals({ ...sales(), parameters: { filter: salesFilter, expectedRevision: page.readRevision } }),
+      e => rejected(e, 'DOCUMENT_READ_CHANGED'));
+    assert.ok(!c.calls.some(x => x.sql.includes('ordinary-document:totals')));
+    assert.equal(c.calls.at(-1)!.sql, 'ROLLBACK');
+  }
+});
 test('ordinary totals cannot reuse a revision across filters and invalid tokens never connect',async()=>{const c=new Client(),f=reader(c),page=await f.reader.readSalesList(sales());await assert.rejects(f.reader.readSalesTotals({...sales(),parameters:{filter:{...salesFilter,number:'different'},expectedRevision:page.readRevision}}),e=>rejected(e,'DOCUMENT_READ_CHANGED'));const fresh=reader(new Client());for(const expectedRevision of ['', 'a'.repeat(63),'G'.repeat(64)])await assert.rejects(fresh.reader.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision}}));assert.equal(fresh.connects(),0);});
 test('ordinary current identity denial and failed runtime proof prevent document scans',async()=>{const c=new Client();c.identity.login_enabled=false;await assert.rejects(reader(c).reader.readSalesList(sales()),e=>rejected(e,'FORBIDDEN'));assert.equal(c.calls.filter(x=>/ordinary-document:(count|page|totals)/.test(x.sql)).length,0);const d=new Client();await assert.rejects(reader(d,{runtime27:{profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(){return true;}}}).reader.readSalesList(sales()));assert.equal(d.calls.filter(x=>x.sql.includes('read-authorization')).length,0);});
 test('ordinary abort after in-flight SQL stops delivery and rolls back',async()=>{const c=new Client(),controller=new AbortController();c.onQuery=sql=>{if(sql.includes('ordinary-document:count'))controller.abort();};await assert.rejects(reader(c).reader.readSalesList({...sales(),signal:controller.signal}),e=>rejected(e,'SALES_READ_ABORTED'));assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');assert.equal(c.calls.filter(x=>x.sql.includes('ordinary-document:page')).length,0);});
@@ -43,7 +128,22 @@ test('ordinary successful commit followed by abort never issues fictitious rollb
 test('ordinary commit failure discards client; rollback failure retains both causes; no retry',async()=>{const c=new Client();c.failure=sql=>sql==='COMMIT'?Error('commit failed'):undefined;const f=reader(c);await assert.rejects(f.reader.readSalesList(sales()));assert.equal(f.connects(),1);assert.ok(c.releaseError instanceof Error);const d=new Client();d.failure=sql=>sql.includes('ordinary-document:count')?Error('query failed'):sql==='ROLLBACK'?Error('rollback failed'):undefined;await assert.rejects(reader(d).reader.readSalesList(sales()),AggregateError);assert.ok(d.releaseError instanceof Error);});
 test('ordinary adapter source has no raw source/proof/history import, xid allocator, sequence, cache or lock',()=>{const source=readFileSync(new URL('../adapters/postgres/src/ordinary-document-list-reader.ts',import.meta.url),'utf8');assert.doesNotMatch(source,/from ["'][^"']*(?:history|sales-query-reader)|pg_current_xact_id\(|nextval\(|FOR UPDATE|FOR SHARE|new Map|import_source_row/);});
 test('ordinary revisions canonicalize equivalent selected sets and authorization clause unions',async()=>{const c=new Client(),f=reader(c),a=sales(),b=sales();a.parameters.filter={...salesFilter,statuses:['DRAFT','APPROVED'],hallIds:[actor.hallId,entityId('hall',id(22))]} as never;b.parameters.filter={...salesFilter,statuses:['APPROVED','DRAFT'],hallIds:[entityId('hall',id(22)),actor.hallId]} as never;assert.equal((await f.reader.readSalesList(a)).readRevision,(await f.reader.readSalesList(b)).readRevision);const t=transfer(),u=transfer();u.scope.clauses.reverse();assert.equal((await f.reader.readTransferList(t)).readRevision,(await f.reader.readTransferList(u)).readRevision);});
-test('ordinary sums distinguish actual empty/gift-only zero from unknown gift facts',async()=>{const c=new Client(),f=reader(c),page=await f.reader.readSalesList(sales());for(const expected of [0n,null]){c.totals={exact_total:'1',quantity:expected===null?null:'0',incoming_quantity:expected===null?null:'0',outgoing_quantity:expected===null?null:'0',gross_amount:'0.00',order_discount:'0.00',net_due:'0.00'};const result=await f.reader.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision:page.readRevision}});assert.equal(result.totals.quantity,expected);}const sql=c.calls.find(x=>x.sql.includes('ordinary-document:totals'))!.sql;assert.match(sql,/bool_or\(l\.is_gift IS NULL\)/);assert.match(sql,/CASE WHEN q\.unknown_gift THEN NULL ELSE q\.quantity::text END/);assert.doesNotMatch(sql,/GROUP BY document_id/);});
+test('ordinary sums distinguish actual empty/gift-only zero from unknown gift facts', async () => {
+  const c = new Client(), f = reader(c);
+  c.exactTotal = '1';
+  c.pageRows = [salesRow()];
+  const page = await f.reader.readSalesList(sales());
+  for (const expected of [0n, null]) {
+    c.totals = { exact_total: '1', quantity: expected === null ? null : '0', incoming_quantity: expected === null ? null : '0',
+      outgoing_quantity: expected === null ? null : '0', gross_amount: '0.00', order_discount: '0.00', net_due: '0.00' };
+    const result = await f.reader.readSalesTotals({ ...sales(), parameters: { filter: salesFilter, expectedRevision: page.readRevision } });
+    assert.equal(result.totals.quantity, expected);
+  }
+  const sql = c.calls.find(x => x.sql.includes('ordinary-document:totals'))!.sql;
+  assert.match(sql, /bool_or\(l\.is_gift IS NULL\)/);
+  assert.match(sql, /CASE WHEN q\.unknown_gift THEN NULL ELSE q\.quantity::text END AS quantity/);
+  assert.doesNotMatch(sql, /GROUP BY document_id/);
+});
 test('ordinary abort after readiness, identity or revision stops subsequent scans',async()=>{for(const stage of ['read-authorization:identity','ordinary-document:revision']){const c=new Client(),controller=new AbortController();c.onQuery=sql=>{if(sql.includes(stage))controller.abort();};await assert.rejects(reader(c).reader.readTransferList({...transfer(),signal:controller.signal}),e=>rejected(e,'TRANSFER_READ_ABORTED'));assert.ok(!c.calls.some(x=>x.sql.includes('ordinary-document:count')));assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');}});
 test('ordinary caller mutation during readiness does not change the captured actor, filter or scope',async()=>{const c=new Client(),input=sales();let resume!:()=>void;const blocked=new Promise<void>(resolve=>{resume=resolve;});const f=reader(c,{runtime27:{profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(){await blocked;}}});const pending=f.reader.readSalesList(input);await Promise.resolve();input.parameters.filter={...salesFilter,number:'MUTATED'} as never;input.scope.clauses[0]!.hallId=entityId('hall',id(222));resume();await pending;const count=c.calls.find(x=>x.sql.includes('ordinary-document:count'))!;assert.ok(!count.values.includes('MUTATED'));assert.ok(!count.values.includes(id(222)));assert.ok(count.values.includes(actor.hallId));});
 

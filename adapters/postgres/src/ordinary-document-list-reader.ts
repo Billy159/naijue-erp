@@ -57,7 +57,15 @@ type Kind = 'sales' | 'transfers';
 type Scope = SalesReadScope | TransferReadScope;
 type Parameters = SalesListQuery | TransferListQuery;
 type Query = (sql: string, values?: unknown[]) => Promise<PgOrdinaryDocumentResult>;
+type RevisionContext = { readonly queryIdentity: readonly unknown[]; readonly snapshot: string };
+type PageRows = { readonly exactTotal: bigint; readonly rows: readonly Record<string, unknown>[] };
 const revisionPattern = /^[a-f0-9]{64}$/;
+const pageRevisionVersion = '02';
+const pageNumberWidth = 14; // A safe JSON integer can occupy up to fourteen hexadecimal digits.
+const pageSizeWidth = 2; // Both document lists cap the page size at 200.
+const pageNumberEnd = pageRevisionVersion.length + pageNumberWidth;
+const pageSizeEnd = pageNumberEnd + pageSizeWidth;
+const cacheSuffixWidth = 14;
 const stamp = (column: string) => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const salesFrom = 'naijue_erp.sales_header h';
 const transferFrom = 'naijue_erp.transfer_header h JOIN naijue_erp.warehouse fw ON fw.id=h.from_warehouse_id JOIN naijue_erp.warehouse tw ON tw.id=h.to_warehouse_id';
@@ -129,6 +137,7 @@ function transferSummary(row: Record<string, unknown>): OrdinaryTransferSummary 
     dataset: 'LIVE', batchId: null, documentId, effectiveVersion: version, productSummary: products(row), categorySummary: categories(row, 'transfers', false) };
 }
 function canonical(value: unknown): unknown {
+  if (typeof value === 'bigint') return value.toString();
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => [key, canonical(item)]));
   return value;
@@ -136,6 +145,16 @@ function canonical(value: unknown): unknown {
 function unordered(values: readonly unknown[]): unknown[] { return values.map(canonical).sort((a, b) => { const x = JSON.stringify(a), y = JSON.stringify(b); return x < y ? -1 : x > y ? 1 : 0; }); }
 function revisionScope(scope: Scope): unknown { return scope.kind === 'all' ? scope : { kind: scope.kind, clauses: unordered(scope.clauses) }; }
 function revisionFilter(filter: Parameters['filter']): unknown { return Object.fromEntries(Object.entries(filter).map(([key, value]) => [key, Array.isArray(value) ? unordered(value) : value])); }
+function pageRevision(context: RevisionContext, parameters: Parameters, page: PageRows): string {
+  const position = pageRevisionVersion
+    + parameters.page.toString(16).padStart(pageNumberWidth, '0')
+    + parameters.pageSize.toString(16).padStart(pageSizeWidth, '0');
+  const content = JSON.stringify(canonical([context.queryIdentity, page.exactTotal, page.rows]));
+  const proof = createHash('sha256').update(content).digest('hex').slice(0, 64 - position.length - cacheSuffixWidth);
+  // Snapshot changes keep the client's cached totals fresh when it rereads an unchanged page.
+  const cache = createHash('sha256').update(context.snapshot).digest('hex').slice(0, cacheSuffixWidth);
+  return position + proof + cache;
+}
 function actorCopy(actor: ActorContext): ActorContext {
   requireDomain(actor !== null && typeof actor === 'object' && Object.hasOwn(actor, 'hallId'), 'FORBIDDEN', 'Explicit current actor required');
   const base = { accountId: entityId('account', actor.accountId), hallId: actor.hallId === null ? null : entityId('hall', actor.hallId) };
@@ -201,7 +220,7 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters): string {
     : 'JOIN naijue_erp.warehouse fw ON fw.id=h.from_warehouse_id JOIN naijue_erp.warehouse tw ON tw.id=h.to_warehouse_id JOIN naijue_erp.hall fh ON fh.id=fw.hall_id JOIN naijue_erp.hall th ON th.id=tw.hall_id LEFT JOIN naijue_erp.staff approver ON approver.id=h.approved_by_staff_id';
   const from = kind === 'sales' ? salesFrom : transferFrom;
   const headerTable = kind === 'sales' ? 'sales_header' : 'transfer_header';
-  const limit = p.bind(parameters.pageSize), offset = p.bind(((BigInt(parameters.page) - 1n) * BigInt(parameters.pageSize)).toString());
+  const limit = `$${p.values.length + 1}`, offset = `$${p.values.length + 2}`;
   const authorizedPage = `FROM ${from} WHERE ${p.where()} ORDER BY h.created_at DESC NULLS LAST,h.id ASC LIMIT ${limit} OFFSET ${offset}::bigint`;
   // Keep the first-page top-N plan; later pages sort keys rather than wide headers.
   const pageHeaders = parameters.page === 1
@@ -263,7 +282,7 @@ export class PostgresOrdinaryDocumentListReader {
   constructor(pool: PgOrdinaryDocumentPool, options: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions) {
     this.#options = checkedOrdinaryDocumentListOptions(options); if (typeof pool?.connect !== 'function') throw new TypeError('Explicit ordinary PostgreSQL pool required'); this.#pool = pool;
   }
-  async #snapshot<T>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, work: (query: Query, p: Predicate, readRevision: string) => Promise<T>): Promise<T> {
+  async #snapshot<T>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, work: (query: Query, p: Predicate, context: RevisionContext) => Promise<T>): Promise<T> {
     const active = () => { if (signal.aborted) throw new DomainError(kind === 'sales' ? 'SALES_READ_ABORTED' : 'TRANSFER_READ_ABORTED', 'Ordinary document read aborted'); };
     active(); const client = await this.#pool.connect(); let began = false, committed = false, committing = false; let discard: Error | undefined;
     const query: Query = async (sql, values = []) => { active(); const result = await client.query(sql, values); active(); return result; };
@@ -279,8 +298,8 @@ export class PostgresOrdinaryDocumentListReader {
       requireDomain(/^\d+:\d+:(?:\d+(?:,\d+)*)?$/.test(snapshot) && started.length > 0, 'INVALID_DATABASE_VALUE', 'Explicit ordinary MVCC snapshot metadata required');
       const target = native ? stringValue(revision.database_identity) : `${this.#options.databaseGeneration}:${this.#options.schemaDigest}`;
       requireDomain(target.length > 0, 'INVALID_DATABASE_VALUE', 'Actual database identity required');
-      const readRevision = createHash('sha256').update(JSON.stringify(canonical(['ORDINARY_DOCUMENT_LIST_V1', target, started, snapshot, actor.accountId, identity, revisionScope(scope), kind, revisionFilter(parameters.filter)]))).digest('hex');
-      const result = await work(query, new Predicate(kind, scope, identity, parameters, native), readRevision); active();
+      const queryIdentity = ['ORDINARY_DOCUMENT_LIST_V1', target, started, actor.accountId, identity, revisionScope(scope), kind, revisionFilter(parameters.filter)];
+      const result = await work(query, new Predicate(kind, scope, identity, parameters, native), { queryIdentity, snapshot }); active();
       committing = true; await client.query('COMMIT'); committed = true; active(); return result;
     } catch (error) {
       if (!began || committing && !committed) discard = error instanceof Error ? error : new Error('Ordinary snapshot failed');
@@ -288,15 +307,39 @@ export class PostgresOrdinaryDocumentListReader {
       throw error;
     } finally { client.release(discard); }
   }
+  async #readPageRows(query: Query, p: Predicate, kind: Kind, parameters: Parameters): Promise<PageRows> {
+    const exactTotal = exact(one(await query(`/* ordinary-document:count:${kind} */ SELECT count(*)::text AS exact_total FROM ${kind === 'sales' ? salesFrom : transferFrom} WHERE ${p.where()}`, [...p.values])).exact_total, true);
+    const offset = (BigInt(parameters.page) - 1n) * BigInt(parameters.pageSize);
+    const rows = (await query(pageSql(kind, p, parameters), [...p.values, parameters.pageSize, offset.toString()])).rows;
+    const remaining = exactTotal - offset;
+    const expected = remaining < 0n ? 0n : remaining > BigInt(parameters.pageSize) ? BigInt(parameters.pageSize) : remaining;
+    requireDomain(BigInt(rows.length) === expected, 'INVALID_DATABASE_VALUE', 'Ordinary page does not match exact authorized header count');
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const key = id(kind === 'sales' ? 'sales' : 'transfer', row.id);
+      requireDomain(!seen.has(key), 'INVALID_DATABASE_VALUE', 'Duplicate ordinary page identity');
+      seen.add(key);
+    }
+    return { exactTotal, rows };
+  }
   async #page<T>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, decode: (row: Record<string, unknown>) => T): Promise<OrdinaryDocumentPage<T>> {
-    return this.#snapshot(kind, actor, scope, parameters, signal, async (query, p, readRevision) => {
-      const exactTotal = exact(one(await query(`/* ordinary-document:count:${kind} */ SELECT count(*)::text AS exact_total FROM ${kind === 'sales' ? salesFrom : transferFrom} WHERE ${p.where()}`, [...p.values])).exact_total, true);
-      const sql = pageSql(kind, p, parameters), rows = (await query(sql, p.values)).rows;
-      const remaining = exactTotal - (BigInt(parameters.page) - 1n) * BigInt(parameters.pageSize), expected = remaining < 0n ? 0n : remaining > BigInt(parameters.pageSize) ? BigInt(parameters.pageSize) : remaining;
-      requireDomain(BigInt(rows.length) === expected, 'INVALID_DATABASE_VALUE', 'Ordinary page does not match exact authorized header count');
-      const seen = new Set<string>(); for (const row of rows) { const key = id(kind === 'sales' ? 'sales' : 'transfer', row.id); requireDomain(!seen.has(key), 'INVALID_DATABASE_VALUE', 'Duplicate ordinary page identity'); seen.add(key); }
+    return this.#snapshot(kind, actor, scope, parameters, signal, async (query, p, context) => {
+      const page = await this.#readPageRows(query, p, kind, parameters);
+      const { exactTotal, rows } = page;
+      const readRevision = pageRevision(context, parameters, page);
       return { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: parameters.page, pageSize: parameters.pageSize, exactTotal, readRevision, items: rows.map(decode) };
     });
+  }
+  async #readTotalsRow(kind: Kind, query: Query, p: Predicate, parameters: Parameters, context: RevisionContext, expectedRevision: string): Promise<Record<string, unknown>> {
+    requireDomain(expectedRevision.startsWith(pageRevisionVersion), 'DOCUMENT_READ_CHANGED', 'Refresh the page before reading totals');
+    // Compare the displayed page and its exact count in the same snapshot as the aggregate.
+    const page = await this.#readPageRows(query, p, kind, parameters);
+    const current = pageRevision(context, parameters, page);
+    requireDomain(current.slice(0, -cacheSuffixWidth) === expectedRevision.slice(0, -cacheSuffixWidth),
+      'DOCUMENT_READ_CHANGED', 'Ordinary page changed; refresh the page before reading totals');
+    const row = one(await query(totalsSql(kind, p), p.values));
+    requireDomain(exact(row.exact_total, true) === page.exactTotal, 'INVALID_DATABASE_VALUE', 'Ordinary totals do not match the authorized count');
+    return row;
   }
   async readSalesList(read: SalesScopedRead<SalesListQuery>): Promise<OrdinaryDocumentPage<OrdinarySalesSummary>> {
     const parameters = parseSalesListQuery(read.parameters), scope = checkedSalesReadScope(read.scope), actor = actorCopy(read.actor); return this.#page('sales', actor, scope, parameters, read.signal, salesSummary);
@@ -306,22 +349,29 @@ export class PostgresOrdinaryDocumentListReader {
   }
   async readSalesTotals(read: SalesScopedRead<OrdinarySalesTotalsQuery>): Promise<OrdinaryDocumentTotals<OrdinarySalesTotals>> {
     const parameters = this.#totalsParameters('sales', read.parameters) as SalesListQuery, scope = checkedSalesReadScope(read.scope), actor = actorCopy(read.actor), expectedRevision = read.parameters.expectedRevision;
-    return this.#snapshot('sales', actor, scope, parameters, read.signal, async (query, p, readRevision) => {
-      requireDomain(readRevision === expectedRevision, 'DOCUMENT_READ_CHANGED', 'Ordinary snapshot changed; refresh the page before totals');
-      const row = one(await query(totalsSql('sales', p), p.values)), q = quantities(row), grossAmount = decimalToMinor(stringValue(row.gross_amount), { scale: 2 }), orderDiscount = decimalToMinor(stringValue(row.order_discount), { scale: 2 }), netDue = decimalToMinor(stringValue(row.net_due), { scale: 2 });
+    return this.#snapshot('sales', actor, scope, parameters, read.signal, async (query, p, context) => {
+      const row = await this.#readTotalsRow('sales', query, p, parameters, context, expectedRevision);
+      const q = quantities(row), grossAmount = decimalToMinor(stringValue(row.gross_amount), { scale: 2 }), orderDiscount = decimalToMinor(stringValue(row.order_discount), { scale: 2 }), netDue = decimalToMinor(stringValue(row.net_due), { scale: 2 });
       requireDomain(grossAmount - orderDiscount === netDue, 'INVALID_DATABASE_VALUE', 'Ordinary money totals disagree');
-      return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision, exactTotal: exact(row.exact_total, true), totals: { ...q, grossAmount, orderDiscount, netDue } };
+      return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: expectedRevision, exactTotal: exact(row.exact_total, true), totals: { ...q, grossAmount, orderDiscount, netDue } };
     });
   }
   async readTransferTotals(read: TransferScopedRead<OrdinaryTransferTotalsQuery>): Promise<OrdinaryDocumentTotals<{ readonly totalQuantity: bigint }>> {
     const parameters = this.#totalsParameters('transfers', read.parameters) as TransferListQuery, scope = checkedTransferReadScope(read.scope), actor = actorCopy(read.actor), expectedRevision = read.parameters.expectedRevision;
-    return this.#snapshot('transfers', actor, scope, parameters, read.signal, async (query, p, readRevision) => {
-      requireDomain(readRevision === expectedRevision, 'DOCUMENT_READ_CHANGED', 'Ordinary snapshot changed; refresh the page before totals');
-      const row = one(await query(totalsSql('transfers', p), p.values)); return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision, exactTotal: exact(row.exact_total, true), totals: { totalQuantity: exact(row.quantity, true) } };
+    return this.#snapshot('transfers', actor, scope, parameters, read.signal, async (query, p, context) => {
+      const row = await this.#readTotalsRow('transfers', query, p, parameters, context, expectedRevision);
+      return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: expectedRevision, exactTotal: exact(row.exact_total, true), totals: { totalQuantity: exact(row.quantity, true) } };
     });
   }
   #totalsParameters(kind: Kind, input: unknown): Parameters {
     requireDomain(ownBag(input, ['filter', 'expectedRevision']) && typeof input.expectedRevision === 'string' && revisionPattern.test(input.expectedRevision), kind === 'sales' ? 'INVALID_SALES_QUERY' : 'INVALID_TRANSFER_QUERY', 'Exact ordinary totals filter and opaque revision required');
-    const query = { filter: input.filter, page: 1, pageSize: 20 }; return kind === 'sales' ? parseSalesListQuery(query) : parseTransferListQuery(query);
+    const position = input.expectedRevision.startsWith(pageRevisionVersion)
+      ? {
+        page: Number.parseInt(input.expectedRevision.slice(pageRevisionVersion.length, pageNumberEnd), 16),
+        pageSize: Number.parseInt(input.expectedRevision.slice(pageNumberEnd, pageSizeEnd), 16),
+      }
+      : { page: 1, pageSize: 20 };
+    const query = { filter: input.filter, ...position };
+    return kind === 'sales' ? parseSalesListQuery(query) : parseTransferListQuery(query);
   }
 }
