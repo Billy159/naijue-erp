@@ -62,8 +62,8 @@ body.inventory-workbench .mx-section{width:max(100%,var(--mx-table-width));min-w
 body.inventory-workbench .mx-section h3{position:static;box-sizing:border-box;width:100%;min-width:100%;max-width:none;margin:0;background:var(--ca-table-head)}
 body.inventory-workbench .mx-table{width:var(--mx-table-width);min-width:100%;table-layout:fixed}
 body.inventory-workbench .mx-table .mx-product{box-sizing:border-box;width:var(--iw-matrix-identity,300px);min-width:var(--iw-matrix-identity,300px);max-width:var(--iw-matrix-identity,300px);left:0;white-space:normal}
-body.inventory-workbench .mx-table .mx-color{box-sizing:border-box;width:var(--iw-matrix-color,116px);min-width:var(--iw-matrix-color,116px);max-width:var(--iw-matrix-color,116px);left:var(--iw-matrix-identity,300px)}
-body.inventory-workbench .mx-table .mx-warehouse{box-sizing:border-box;width:var(--iw-matrix-warehouse,152px);min-width:var(--iw-matrix-warehouse,152px);max-width:var(--iw-matrix-warehouse,152px);left:calc(var(--iw-matrix-identity,300px) + var(--iw-matrix-color,116px))}
+body.inventory-workbench .mx-table .mx-color{box-sizing:border-box;width:116px;min-width:116px;max-width:116px;left:var(--iw-matrix-identity,300px)}
+body.inventory-workbench .mx-table .mx-warehouse{box-sizing:border-box;width:152px;min-width:152px;max-width:152px;left:calc(var(--iw-matrix-identity,300px) + 116px)}
 body.inventory-workbench .mx-table th:last-child,body.inventory-workbench .mx-table td:last-child{width:70px;min-width:70px;max-width:70px}
 body.inventory-workbench .mx-table .ui-action-cell{border-left:1px solid var(--border)}
 body.inventory-workbench .mx-table thead th.ui-action-cell{background:var(--ca-table-head)!important}
@@ -99,8 +99,3 @@ main[data-replica-modes~="inventory-workbench"] .iw-extra.iw-extra-compact{width
 body.inventory-workbench .mx-section[data-matrix-compact] .mx-product-identity{display:block;line-height:16px}
 body.inventory-workbench .mx-section[data-matrix-compact] .mx-product-identity strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.inventory-workbench .mx-section[data-matrix-compact] .mx-product-identity>span{display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
-
-/* Geometry only: keep the original heading colors and the detailed view. */
-body.inventory-workbench .mx-section[data-matrix-compact] .mx-table :is(th,td):not(.mx-product,.mx-color,.mx-warehouse,.mx-total-cell,.ui-action-cell){min-width:0;padding-inline:4px}
-body.inventory-workbench .mx-section[data-matrix-compact] .mx-table :is(.mx-product,.mx-color,.mx-warehouse){padding-inline:5px}
-body.inventory-workbench .mx-section[data-matrix-compact] .mx-indent :is(.mx-fold,.mx-fold-spacer){width:19px;min-width:19px;max-width:19px}

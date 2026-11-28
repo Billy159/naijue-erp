@@ -32,7 +32,7 @@ export function InventoryMatrix(p:Props){
  const [geometry,setGeometry]=useState<{data:InventoryPage;measurementKey:string;fontRevision:number;layout:InventoryWindowLayout;gap:number;fixed:number[];width:number}|null>(null),[viewport,setViewport]=useState<InventoryWindowViewport|null>(null),[focus,setFocus]=useState<InventoryLogicalCell|null>(null);
  const measurementKey=inventoryMeasurementKey(p.settings);
  const {compact,fixedColumns:fixedColumnWidths,fixedWidth,minimumSizeWidth}=inventoryMatrixDimensions(p.settings);
- const geometryStyle=(tableWidth:number)=>({'--mx-table-width':tableWidth+'px','--iw-matrix-identity':fixedColumnWidths[0]+'px','--iw-matrix-color':fixedColumnWidths[1]+'px','--iw-matrix-warehouse':fixedColumnWidths[2]+'px'} as CSSProperties);
+ const geometryStyle=(tableWidth:number)=>({'--mx-table-width':tableWidth+'px','--iw-matrix-identity':fixedColumnWidths[0]+'px'} as CSSProperties);
  const [fontRevision,setFontRevision]=useState(0);
  useLayoutEffect(()=>{const doc=p.viewport.current?.ownerDocument,win=doc?.defaultView;if(!doc||!win)return;return observeInventoryFontGeometry(doc.fonts,fn=>win.requestAnimationFrame(fn),id=>win.cancelAnimationFrame(id),()=>setFontRevision(n=>n+1));},[p.viewport]);
  const sections=useMemo(()=>{const map=new Map<string,InventoryProduct[]>();for(const product of p.data.products){const key=inventorySectionKey(product);const group=map.get(key);group?group.push(product):map.set(key,[product]);}return [...map];},[p.data]);
