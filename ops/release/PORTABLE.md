@@ -3,8 +3,11 @@
 Opt in via `"http":{"originMode":"same-origin","basePath":"/api"}`
 and `"assets":{"basePath":"/assets/<buildId>/"}`. The packer retains the
 legacy fixed-origin format for previous releases; only portable output omits
-`publicOrigin` and adds `originMode` and `assetBasePath`. Do not feed a portable
-bundle to the existing production consumer until it accepts that new encoding.
+`publicOrigin` and adds `originMode` and `assetBasePath`. The tracked archive
+reader accepts both exact encodings. Use that change in the independently
+reviewed deployment helper before passing the portable bundle to the protected
+production consumer. The environment's private runtime origin remains fixed
+by the deployment plan.
 
 The portable HTML and resources don't choose a deployment host. The browser
 requires its actual HTTPS origin (validated using the platform URL parser);

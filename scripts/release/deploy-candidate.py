@@ -269,8 +269,13 @@ def verified_archive(archive_ref, manifest_ref, build_id, source_commit, native_
     manifest_bytes = bytes_file(manifest_ref.get('path'), 16 * 1024 * 1024)
     need(digest(manifest_bytes) == manifest_ref.get('sha256'), 'RELEASE_MANIFEST_SHA256_MISMATCH')
     manifest = json.loads(manifest_bytes)
+    fixed_origin = (manifest.get('publicOrigin') == ORIGIN
+                    and 'originMode' not in manifest and 'assetBasePath' not in manifest)
+    same_origin = (manifest.get('originMode') == 'same-origin' and 'publicOrigin' not in manifest
+                   and manifest.get('assetBasePath') == f'/assets/{build_id}/')
     need(manifest.get('format') == 'naijue-release-v1' and manifest.get('buildId') == build_id and
-         manifest.get('sourceCommit') == source_commit and manifest.get('publicOrigin') == ORIGIN and manifest.get('apiPrefix') == '/api', 'RELEASE_IDENTITY_MISMATCH')
+         manifest.get('sourceCommit') == source_commit and (fixed_origin or same_origin) and
+         manifest.get('apiPrefix') == '/api', 'RELEASE_IDENTITY_MISMATCH')
     native_members = native35_member_map(manifest, native_source)
     records = manifest.get('members')
     need(isinstance(records, list) and 1 <= len(records) < 10000, 'FINITE_ARCHIVE_MEMBER_MANIFEST_REQUIRED')
