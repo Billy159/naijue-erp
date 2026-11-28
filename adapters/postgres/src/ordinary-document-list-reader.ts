@@ -206,7 +206,7 @@ function quantityMetrics(source: string, sales: boolean): string {
     CASE WHEN count(*) FILTER(WHERE is_gift IS NULL)>0 THEN NULL ELSE sum(CASE WHEN is_gift IS FALSE AND quantity>0 THEN quantity ELSE 0 END) END AS outgoing_quantity${sales ? ',bool_and(quantity<0) AS pure_return_lines' : ''}
     FROM ${source} GROUP BY document_id`;
 }
-function pageSql(kind: Kind, p: Predicate, parameters: Parameters): string {
+function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderKey = false): string {
   const lineTable = kind === 'sales' ? 'sales_line' : 'transfer_line', owner = kind === 'sales' ? 'sales_id' : 'transfer_id';
   const quantity = ['quantity', 'incoming_quantity', 'outgoing_quantity'].map(column => `CASE WHEN q.document_id IS NULL THEN '0' ELSE q.${column}::text END AS ${column}`).join(',');
   const headerColumns = kind === 'sales'
@@ -245,12 +245,25 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters): string {
     product_summaries AS (SELECT document_id,CASE WHEN count(*) FILTER(WHERE product_id IS NULL)>0 THEN NULL ELSE count(*) END::text AS product_count,
       jsonb_agg(jsonb_build_object('productId',product_id,'productCodeSnapshot',product_code_snapshot,'productNameSnapshot',product_name_snapshot) ORDER BY preview_row) FILTER(WHERE preview_row<=3) AS product_items,
       count(*)>3 AS product_has_more FROM previews GROUP BY document_id)
-    SELECT ${headerColumns},${quantity},${kind==='sales'?'q.pure_return_lines,':''}CASE WHEN ps.document_id IS NULL THEN '0' ELSE ps.product_count END AS product_count,
+    SELECT ${headerColumns}${includeOrderKey ? ',h.created_at AS list_order_created_at' : ''},${quantity},${kind==='sales'?'q.pure_return_lines,':''}CASE WHEN ps.document_id IS NULL THEN '0' ELSE ps.product_count END AS product_count,
       coalesce(ps.product_items,'[]'::jsonb) AS product_items,coalesce(ps.product_has_more,false) AS product_has_more,
       coalesce(cs.category_items,'[]'::jsonb) AS category_items,coalesce(cs.category_count,'0') AS category_count,coalesce(cs.category_has_more,false) AS category_has_more
     FROM page_headers h ${headerJoins} LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.staff creator ON creator.id=h.created_by_staff_id
       LEFT JOIN page_metrics q ON q.document_id=h.id LEFT JOIN product_summaries ps ON ps.document_id=h.id LEFT JOIN category_summaries cs ON cs.document_id=h.id
     ORDER BY h.created_at DESC NULLS LAST,h.id ASC`;
+}
+function countSql(kind: Kind, p: Predicate): string {
+  return `SELECT count(*)::text AS exact_total FROM ${kind === 'sales' ? salesFrom : transferFrom} WHERE ${p.where()}`;
+}
+function firstPageAndCountSql(kind: Kind, p: Predicate, parameters: Parameters): string {
+  // Both branches keep the same authorized predicate and plans. Do not
+  // window-count the wide rows or hydrate summaries outside the page.
+  // LEFT JOIN preserves the exact count even when the page is empty.
+  return `/* ordinary-document:initial-page:${kind} */
+    WITH exact_count AS (${countSql(kind, p)}),
+    first_page AS (${pageSql(kind, p, parameters, true)})
+    SELECT first_page.*,exact_count.exact_total FROM exact_count LEFT JOIN first_page ON TRUE
+    ORDER BY first_page.list_order_created_at DESC NULLS LAST,first_page.id ASC`;
 }
 function totalsSql(kind: Kind, p: Predicate): string {
   const owner = kind === 'sales' ? 'sales_id' : 'transfer_id', table = kind === 'sales' ? 'sales_line' : 'transfer_line';
@@ -307,10 +320,25 @@ export class PostgresOrdinaryDocumentListReader {
       throw error;
     } finally { client.release(discard); }
   }
-  async #readPageRows(query: Query, p: Predicate, kind: Kind, parameters: Parameters): Promise<PageRows> {
-    const exactTotal = exact(one(await query(`/* ordinary-document:count:${kind} */ SELECT count(*)::text AS exact_total FROM ${kind === 'sales' ? salesFrom : transferFrom} WHERE ${p.where()}`, [...p.values])).exact_total, true);
+  async #readPageRows(query: Query, p: Predicate, kind: Kind, parameters: Parameters, combineInitialRead = false): Promise<PageRows> {
     const offset = (BigInt(parameters.page) - 1n) * BigInt(parameters.pageSize);
-    const rows = (await query(pageSql(kind, p, parameters), [...p.values, parameters.pageSize, offset.toString()])).rows;
+    let exactTotal: bigint, rows: Record<string, unknown>[];
+    if (parameters.page === 1 && parameters.pageSize === 20 && this.#options.profile === 'source-confirmed-unified-native-v1' && combineInitialRead) {
+      const combined = (await query(firstPageAndCountSql(kind, p, parameters), [...p.values, parameters.pageSize, offset.toString()])).rows;
+      exactTotal = exact(combined[0]?.exact_total, true);
+      // Strip transport-only fields before the existing row validation and
+      // revision hash; old and new requests share the same revision contract.
+      rows = [];
+      for (const { exact_total, list_order_created_at: _, ...row } of combined) {
+        requireDomain(exact(exact_total, true) === exactTotal, 'INVALID_DATABASE_VALUE', 'Inconsistent exact count in ordinary initial page');
+        if (row.id === null) {
+          requireDomain(combined.length === 1 && exactTotal === 0n, 'INVALID_DATABASE_VALUE', 'Unexpected empty row in ordinary initial page');
+        } else rows.push(row);
+      }
+    } else {
+      exactTotal = exact(one(await query(`/* ordinary-document:count:${kind} */ ${countSql(kind, p)}`, [...p.values])).exact_total, true);
+      rows = (await query(pageSql(kind, p, parameters), [...p.values, parameters.pageSize, offset.toString()])).rows;
+    }
     const remaining = exactTotal - offset;
     const expected = remaining < 0n ? 0n : remaining > BigInt(parameters.pageSize) ? BigInt(parameters.pageSize) : remaining;
     requireDomain(BigInt(rows.length) === expected, 'INVALID_DATABASE_VALUE', 'Ordinary page does not match exact authorized header count');
@@ -324,7 +352,7 @@ export class PostgresOrdinaryDocumentListReader {
   }
   async #page<T>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, decode: (row: Record<string, unknown>) => T): Promise<OrdinaryDocumentPage<T>> {
     return this.#snapshot(kind, actor, scope, parameters, signal, async (query, p, context) => {
-      const page = await this.#readPageRows(query, p, kind, parameters);
+      const page = await this.#readPageRows(query, p, kind, parameters, true);
       const { exactTotal, rows } = page;
       const readRevision = pageRevision(context, parameters, page);
       return { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: parameters.page, pageSize: parameters.pageSize, exactTotal, readRevision, items: rows.map(decode) };

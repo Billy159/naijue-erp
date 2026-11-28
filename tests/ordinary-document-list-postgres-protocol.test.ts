@@ -17,7 +17,7 @@ const salesRow=(patch:Record<string,unknown>={})=>({id:id(5),number:'旧单0005'
 const transferRow=(patch:Record<string,unknown>={})=>({id:id(5),number:'旧调0005',business_date:'2026-01-02',from_warehouse_id:id(7),to_warehouse_id:id(8),status:'DRAFT',version:1,created_by_account_id:null,created_at:null,updated_at:null,responsible_staff_id:null,responsible_name:null,created_by_name:null,approved_by_name:null,from_warehouse_name:'出仓',to_warehouse_name:'入仓',from_hall_name:'本厅',to_hall_name:'另厅',quantity:'2',...product,...patch});
 class Client {
  calls:{sql:string;values:unknown[]}[]=[];releaseError:unknown;released=false;pageRows:Record<string,unknown>[]=[];exactTotal='0';snapshot='100:110:101';businessReady:unknown=true;started='2026-01-01 00:00:00+00';identity={...identity};totals:Record<string,unknown>={exact_total:'0',quantity:'0',incoming_quantity:'0',outgoing_quantity:'0',gross_amount:'0.00',order_discount:'0.00',net_due:'0.00'};onQuery:((sql:string)=>void|Promise<void>)|undefined;failure:((sql:string)=>unknown)|undefined;
- async query(sql:string,values:unknown[]=[]){this.calls.push({sql,values});await this.onQuery?.(sql);const error=this.failure?.(sql);if(error)throw error;if(sql.includes('read-authorization:identity'))return {rows:[this.identity],rowCount:1};if(sql.includes('ordinary-document:revision'))return {rows:[{read_snapshot:this.snapshot,database_started_at:this.started,business_ready:this.businessReady,database_identity:'synthetic:5432:100:erp'}],rowCount:1};if(sql.includes('ordinary-document:count'))return {rows:[{exact_total:this.exactTotal}],rowCount:1};if(sql.includes('ordinary-document:page'))return {rows:this.pageRows,rowCount:this.pageRows.length};if(sql.includes('ordinary-document:totals'))return {rows:[this.totals],rowCount:1};if(/^(BEGIN|COMMIT|ROLLBACK)/.test(sql))return {rows:[],rowCount:0};throw Error('Unexpected SQL');}
+ async query(sql:string,values:unknown[]=[]){this.calls.push({sql,values});await this.onQuery?.(sql);const error=this.failure?.(sql);if(error)throw error;if(sql.includes('read-authorization:identity'))return {rows:[this.identity],rowCount:1};if(sql.includes('ordinary-document:revision'))return {rows:[{read_snapshot:this.snapshot,database_started_at:this.started,business_ready:this.businessReady,database_identity:'synthetic:5432:100:erp'}],rowCount:1};if(sql.includes('ordinary-document:initial-page')){const rows=this.pageRows.length?this.pageRows.map(row=>({exact_total:this.exactTotal,list_order_created_at:null,...row})):[{id:null,exact_total:this.exactTotal,list_order_created_at:null}];return {rows,rowCount:rows.length};}if(sql.includes('ordinary-document:count'))return {rows:[{exact_total:this.exactTotal}],rowCount:1};if(sql.includes('ordinary-document:page'))return {rows:this.pageRows,rowCount:this.pageRows.length};if(sql.includes('ordinary-document:totals'))return {rows:[this.totals],rowCount:1};if(/^(BEGIN|COMMIT|ROLLBACK)/.test(sql))return {rows:[],rowCount:0};throw Error('Unexpected SQL');}
  release(error?:unknown){this.released=true;this.releaseError=error;}
 }
 function reader(client:Client,extra:Record<string,unknown>={}){let connects=0;let checks=0;const result=new PostgresOrdinaryDocumentListReader({async connect(){connects++;return client;}},{profile:'source-confirmed-ordinary-documents-v1',runtime27:{profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(actual:object,purpose:string){checks++;assert.equal(actual,client);assert.equal(purpose,'ORDINARY_DOCUMENT_READ');assert.match(client.calls[0]!.sql,/REPEATABLE READ READ ONLY/);}},databaseGeneration:'synthetic-target-generation',schemaDigest:'a'.repeat(64),...extra} as never);return {reader:result,connects:()=>connects,checks:()=>checks};}
@@ -160,7 +160,7 @@ for (const profile of ['source-confirmed-ordinary-documents-v1', 'source-confirm
   assert.equal(result.items[1]!.categorySummary.items[0]!.categoryName, '同名');
   assert.equal(result.items[0]!.productSummary.productCount, 1n);
   assert.equal(result.exactTotal, 2n);
-  const sql = c.calls.find(call => call.sql.includes('ordinary-document:page'))!.sql;
+  const sql = c.calls.find(call => /ordinary-document:(?:initial-page|page)/.test(call.sql))!.sql;
   assert.match(sql, /h\.stock_basis/);
   assert.match(sql, /LEFT JOIN naijue_erp\.product cp ON cp\.id=s\.product_id AND p\.stock_basis='RUNTIME_LEDGER'/);
   assert.match(sql, /FROM page_lines WHERE stock_basis='RUNTIME_LEDGER' AND/);
@@ -197,6 +197,7 @@ test('App21 transfer native page keeps one scoped count, bounded page and no sal
     runtime27:{profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(actual,purpose){assert.equal(actual,c);assert.equal(purpose,'ORDINARY_DOCUMENT_READ');}}
   });
   const input=transfer();
+  input.parameters.pageSize=50;
   input.parameters.filter={...transferFilter, statuses:['DRAFT'], startDate:'2026-01-02',number:"调拨%_字面"} as never;
   c.exactTotal='1'; c.pageRows=[transferRow()];
   const result=await reader27.readTransferList(input);
@@ -215,7 +216,7 @@ test('App21 transfer native page keeps one scoped count, bounded page and no sal
     assert.ok(!call.sql.includes(input.parameters.filter.number!));
     assert.doesNotMatch(call.sql,/historical_hall_proofs|hall_results|ordinary-document:totals/);
   }
-  assert.deepEqual(page!.values,[...count!.values,20,'0']);
+  assert.deepEqual(page!.values,[...count!.values,50,'0']);
   assert.equal(c.calls.at(-1)!.sql,'COMMIT');
 });
 
@@ -240,4 +241,56 @@ test('App21 transfer mismatched authorized count and hydrated page refuses deliv
   assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');
   assert.ok(!c.calls.some(call=>call.sql==='COMMIT'));
   assert.equal(c.released,true);
+});
+
+
+function nativeInitial(client:Client) {
+  return new PostgresOrdinaryDocumentListReader({async connect(){return client;}},{
+    profile:'source-confirmed-unified-native-v1',
+    runtime27:{profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(actual,purpose){
+      assert.equal(actual,client);assert.equal(purpose,'ORDINARY_DOCUMENT_READ');
+      assert.equal(client.calls[0]?.sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    }},
+  });
+}
+
+test('native initial page gets exact count and bounded rows through one guarded dispatch, independently of totals',async()=>{
+  for(const kind of ['sales','transfers'] as const){
+    const c=new Client(),f=nativeInitial(c);
+    c.exactTotal='1';c.pageRows=[kind==='sales'?salesRow():transferRow()];
+    const page=kind==='sales'?await f.readSalesList(sales()):await f.readTransferList(transfer());
+    const initial=c.calls.filter(x=>x.sql.startsWith('/* ordinary-document:initial-page:'));
+    assert.equal(initial.length,1);
+    const sql=initial[0]!.sql;
+    assert.match(sql,/WITH exact_count AS \(SELECT count\(\*\)::text/);
+    assert.match(sql,/page_headers AS MATERIALIZED/);
+    assert.match(sql,/LEFT JOIN first_page ON TRUE/);
+    assert.match(sql,/ORDER BY first_page\.list_order_created_at DESC NULLS LAST,first_page\.id ASC/);
+    assert.equal(sql.match(/standard_business_ready\(\)/g)?.length,2);
+    assert.equal(c.calls.filter(x=>/^\/\* ordinary-document:(count|page|totals)/.test(x.sql)).length,0);
+    assert.equal(page.exactTotal,1n);assert.equal(page.items.length,1);
+    assert.ok(!('exact_total' in page.items[0]!)&&!('list_order_created_at' in page.items[0]!));
+    c.calls=[];
+    c.totals={exact_total:'1',quantity:'2',incoming_quantity:'0',outgoing_quantity:'2',gross_amount:'2.00',order_discount:'0.00',net_due:'2.00'};
+    const totals=kind==='sales'?await f.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision:page.readRevision}}):await f.readTransferTotals({...transfer(),parameters:{filter:transferFilter,expectedRevision:page.readRevision}});
+    assert.equal(totals.readRevision,page.readRevision);assert.equal(totals.exactTotal,1n);
+    assert.ok(c.calls.some(x=>x.sql.startsWith('/* ordinary-document:count:')));
+    assert.ok(!c.calls.some(x=>x.sql.startsWith('/* ordinary-document:initial-page:')));
+  }
+});
+
+test('native initial page preserves a true empty result and refuses missing, inconsistent or cancelled rows',async()=>{
+  const empty=new Client();assert.deepEqual((await nativeInitial(empty).readSalesList(sales())).items,[]);
+  for(const rows of [[],[salesRow({exact_total:'2'})],[salesRow(),salesRow({id:id(9),exact_total:'0'})]]){
+    const c=new Client();c.exactTotal=rows.length===2?'2':'1';c.pageRows=rows;
+    await assert.rejects(nativeInitial(c).readSalesList(sales()),error=>rejected(error,'INVALID_DATABASE_VALUE'));
+    assert.equal(c.calls.at(-1)?.sql,'ROLLBACK');
+  }
+  const c=new Client(),controller=new AbortController();
+  c.onQuery=sql=>{if(sql.startsWith('/* ordinary-document:initial-page:'))controller.abort();};
+  await assert.rejects(nativeInitial(c).readTransferList({...transfer(),signal:controller.signal}),error=>rejected(error,'TRANSFER_READ_ABORTED'));
+  assert.equal(c.calls.at(-1)?.sql,'ROLLBACK');
+  const d=new Client();d.identity.login_enabled=false;
+  await assert.rejects(nativeInitial(d).readSalesList(sales()),error=>rejected(error,'FORBIDDEN'));
+  assert.ok(!d.calls.some(x=>x.sql.includes('initial-page')));
 });
