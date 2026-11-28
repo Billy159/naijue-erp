@@ -59,7 +59,8 @@ test('F02 actual feature renews only clean idle EXISTING owner and retains list 
  try{
   const output=path.join(temp,'feature.mjs');
   await build({stdin:{contents:"export {createSalesFeature} from './sales-feature.ts';export * from './sales-session.ts';",resolveDir:here,loader:'ts'},outfile:output,bundle:true,platform:'node',format:'esm',plugins:[{name:'capture-leaf-only',setup(b){
-   b.onLoad({filter:/sales-entry\.tsx$/},()=>({loader:'ts',contents:"export {newSalesListViewState} from './sales-list-state.ts';export function mountSales(host,route,options){return {session:options.session,view:options.view,dispose(){},canLeave(){return true}};}"}));
+   b.onLoad({filter:/sales-entry\.tsx$/},()=>({loader:'ts',contents:"export {newSalesListViewState} from './sales-list-state.ts';export function mountSales(host,route,options,prepared){return {session:options.session,view:options.view,prepared,dispose(){},canLeave(){return true}};}"}));
+   b.onLoad({filter:/sales-list-page\.tsx$/},()=>({loader:'ts',contents:'export default function PreparedList(){}'}));
    b.onLoad({filter:/document-activation\.ts$/},()=>({loader:'ts',contents:'export function createDocumentProductActivation(){throw Error("not used");}'}));
   }}]});
   const {createSalesFeature,salesCanStartFreshCreate}=await import(pathToFileURL(output).href);
@@ -68,11 +69,11 @@ test('F02 actual feature renews only clean idle EXISTING owner and retains list 
   const feature=createSalesFeature({session:runtime,routes:{sales:true},newRequestKey:()=> 'TEST.F02'},()=>{});
   try{
    const mount=route=>feature.mount({},route,reads.createScope('route:'+route));
-   const first=await mount('sales'),old=first.session;
+   const first=await mount('sales'),old=first.session;assert.equal(first.prepared?.name,'PreparedList','the resolved list is passed to the mount owner');
    first.view.scrollTop=347;first.view.pageSize=50;const view=first.view;
    assert.equal(await old.editor.openExisting(initial.document.header.id),true);
    assert.equal(old.editor.getSnapshot().command.editor.mode,'EXISTING');assert.equal(old.editor.getSnapshot().command.write.phase,'idle');
-   const fresh=await mount('sales/new');assert.equal(fresh.session===old,false,'clean old owner must be replaced');assert.equal(old.scope.active,false);assert.equal(fresh.session.editor.getSnapshot().command.editor,null);assert.equal(fresh.session.create.getSnapshot().nativeHandoff,false);assert.equal(fresh.view===view,true);assert.equal(view.scrollTop,347);assert.equal(view.pageSize,50);
+   const fresh=await mount('sales/new');assert.equal(fresh.prepared,undefined);assert.equal(fresh.session===old,false,'clean old owner must be replaced');assert.equal(old.scope.active,false);assert.equal(fresh.session.editor.getSnapshot().command.editor,null);assert.equal(fresh.session.create.getSnapshot().nativeHandoff,false);assert.equal(fresh.view===view,true);assert.equal(view.scrollTop,347);assert.equal(view.pageSize,50);
    assert.equal((await mount('sales/new')).session===fresh.session,true,'do not clear an already new owner');
    await fresh.session.editor.openExisting(initial.document.header.id);
    const approvedOwner=fresh.session;assert.equal(await approvedOwner.editor.submit('APPROVE'),true);assert.equal(approvedOwner.editor.getSnapshot().command.write.phase,'committed');
