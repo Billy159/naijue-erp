@@ -189,4 +189,19 @@ try{
   await act(async()=>root.unmount());root=null;roleContext.clear();
  }
  console.log('PASS: salesperson inventory filters, applied scope, settings, saved supplier preference and shared candidate preview omit supplier; admin and warehouse retain it.');
+ const firstFailureScope=context.createScope('inventory-first-failure-no-total');
+ const emptyOrFail=[]; const isolatedReader={...reader,readInventory:read=>new Promise((resolve,reject)=>emptyOrFail.push({read,resolve,reject}))};
+ root=createRoot(host);
+ await act(async()=>root.render(h(InventoryPage,{...props,scope:firstFailureScope,reader:isolatedReader})));await settle();
+ assert.doesNotMatch(host.querySelector('.iw-pagination').textContent,/共 0 款/,'unqueried is not empty');
+ await click(button('查询'));await act(async()=>emptyOrFail[0].reject(new Error('synthetic first query timeout')));await settle();
+ assert.match(host.querySelector('[role=alert]').textContent,/库存读取失败/);
+ assert.equal(host.querySelector('#inventory-arco-empty'),null,'a failed read is not idle or empty');
+ assert.doesNotMatch(host.querySelector('.iw-pagination').textContent,/共 0 款/,'failed is not empty');
+ await click(button('重试'));assert.deepEqual(emptyOrFail[1].read.parameters,emptyOrFail[0].read.parameters);
+ await act(async()=>emptyOrFail[1].resolve({...page(emptyOrFail[1].read.parameters),exactTotalProducts:0,products:[],allMatchesTotal:total(0)}));await settle();
+ assert.match(host.querySelector('#inventory-arco-empty').firstElementChild.shadowRoot.textContent,/暂无符合条件的库存/);
+ assert.match(host.querySelector('.iw-pagination').textContent,/共 0 款/,'only a successful empty read shows zero');
+ await act(async()=>root.unmount());root=null;
+ console.log('PASS: first inventory error does not present zero; retry can return a genuine empty result.');
 }finally{if(root)root.unmount();dom.window.close();await rm(temp,{recursive:true,force:true});}
