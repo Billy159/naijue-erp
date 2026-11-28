@@ -87,8 +87,21 @@ try {
   assert.equal(host.querySelector('table').hasAttribute('data-has-operations'), false);
   assert.notEqual(getComputedStyle(host.querySelector('th:last-child')).width, '76px', 'size members column is not an operation column');
   await click(button('季节')); assert.ok(requests.at(-1).url.endsWith('/dictionary-read/seasons/query'));
-  await resolve(requests.at(-1), { page: 1, pageSize: 20, total: 4, items: Array.from({ length: 4 }, (_, i) => ({ id: sid(60 + i), name: `合成合同季节${i}` })) });
+  const firstSeason = requests.at(-1);
+  await resolve(firstSeason, { error: { code: 'SERVICE_NOT_READY', message: 'PRIVATE_REASON' } }, 503);
+  assert.equal(host.querySelectorAll('tbody tr').length, 0);
+  assert.match(host.textContent, /资料尚未准备好，请稍后重试。/);
+  assert.doesNotMatch(host.textContent, /PRIVATE_REASON|没有匹配的数据/);
+  await click(button('重试加载资料'));
+  assert.notEqual(requests.at(-1), firstSeason); assert.equal(requests.at(-1).url, firstSeason.url);
+  assert.deepEqual(JSON.parse(requests.at(-1).init.body), JSON.parse(firstSeason.init.body));
+  const seasonPage = { page: 1, pageSize: 20, total: 4, items: Array.from({ length: 4 }, (_, i) => ({ id: sid(60 + i), name: `合成合同季节${i}` })) };
+  await resolve(requests.at(-1), seasonPage);
   assert.equal(host.querySelectorAll('tbody tr').length, 4); assert.equal(host.querySelector('table').hasAttribute('data-has-operations'), false);
+  await click(button('尺码组')); assert.ok(requests.at(-1).url.endsWith('/dictionary-read/size-groups/query'));
+  await click(button('季节')); assert.ok(requests.at(-1).url.endsWith('/dictionary-read/seasons/query'));
+  await resolve(requests.at(-1), seasonPage);
+  assert.equal(host.querySelectorAll('tbody tr').length, 4); assert.match(host.textContent, /合成合同季节0/);
   await type(host.querySelector('#pc-dict-search'), 'LATE');
   const late = requests.at(-1); await act(async () => dispose()); await resolve(late, { page: 1, pageSize: 20, total: 1, items: [{ id: sid(60), name: 'LATE CLOSED' }] }); assert.equal(host.childElementCount, 0);
 

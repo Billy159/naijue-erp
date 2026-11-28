@@ -415,3 +415,13 @@ test('retail price HTTP field preserves null versus exact zero and large decimal
     await assert.rejects(reader.readProductBasics(read(target)), errorKind('malformed-response'));
   }
 });
+
+test('same-origin query keeps the fixed production admission reason distinct from a generic 503', async () => {
+ for (const [input, expected] of [['SERVICE_NOT_READY','SERVICE_NOT_READY'],['UNAPPROVED_DETAIL','SERVICE_UNAVAILABLE']]) {
+  const query = createHttpJsonQuery({origin:'https://synthetic.test',basePath:'/api', fetch: async () =>
+    new Response(JSON.stringify({error:{code:input,message:'PRIVATE_REASON'}}),{status:503,headers:{'content-type':'application/json'}})});
+  await assert.rejects(() => query.post('/dictionary-read/seasons/query',{search:'',page:1,pageSize:20},new AbortController().signal,v=>v),
+    (error:unknown) => error instanceof HttpQueryError && error.kind === 'unavailable' && error.code === expected && error.status === 503 &&
+      !error.message.includes('PRIVATE_REASON') && !JSON.stringify(error).includes('UNAPPROVED_DETAIL'));
+ }
+});

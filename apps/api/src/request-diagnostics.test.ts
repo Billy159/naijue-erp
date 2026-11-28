@@ -25,3 +25,17 @@ test('request rejection indicators do not count propagated error envelopes twice
  withRequestDiagnostic(context,()=>{for(const stage of ['POOL_ACQUIRE','HANDLER','SERIALIZE'] as const){observeRequestStage(stage,{code:'PG_POOL_OVERLOADED'});observeRequestStage(stage,{code:'CAPACITY_ADMISSION_UNAVAILABLE'});}});
  assert.equal(context.poolRejections,1);assert.equal(context.admissionRejections,1);
 });
+test('a season read refused by production admission retains its bounded 503 reason', async t => {
+ const app = Fastify({logger:false}); t.after(() => app.close());
+ installRequestDiagnostics(app); let context: ReturnType<typeof requestDiagnostic>; let handlerCalls = 0;
+ app.addHook('onRequest', async (request, reply) => {
+  context = requestDiagnostic(request.raw);
+  return reply.code(503).send({error:{code:'SERVICE_NOT_READY',message:'PRIVATE_REASON'}});
+ });
+ app.post('/dictionary-read/seasons/query', async () => { handlerCalls++; return {}; });
+ const response = await app.inject({method:'POST',url:'/dictionary-read/seasons/query',payload:{search:'',page:1,pageSize:20}});
+ assert.equal(response.statusCode,503);
+ assert.equal(handlerCalls,0);
+ assert.equal(context?.errorCode,'SERVICE_NOT_READY');
+ assert.ok(!JSON.stringify(context).includes('PRIVATE_REASON'));
+});
