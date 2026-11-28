@@ -63,6 +63,22 @@ export class PostgresPartyReadReader implements PartyReadReader {
       const scopeIds = this.coreRead === null ? null : await this.coreRead.assertReady(client, read);
       const predicate = basePredicate + (scopeIds === null ? "" : " AND id=ANY($3::uuid[])");
       const parameters: unknown[] = [p.search, p.enabled === "ALL" ? null : p.enabled === "ENABLED", ...(scopeIds === null ? [] : [scopeIds])];
+      if (intent.kind === "CUSTOMER") {
+        // One guarded dispatch. Keep separate plans so the bounded page can still use the name-order index.
+        const rows = (await query(`/* party-read:customer-page */ WITH counted AS (
+          SELECT count(*)::text AS total FROM naijue_erp.customer WHERE ${predicate}
+        ), paged AS (
+          SELECT ${columns} FROM naijue_erp.customer WHERE ${predicate}
+          ORDER BY name COLLATE "C", id LIMIT $${parameters.length + 1} OFFSET $${parameters.length + 2}
+        ) SELECT counted.total, paged.* FROM counted LEFT JOIN paged ON true
+          ORDER BY paged.name COLLATE "C", paged.id`, [...parameters, p.pageSize, (p.page - 1) * p.pageSize])).rows;
+        const text = rows[0]?.total;
+        requireDomain(typeof text === "string" && /^(0|[1-9]\d*)$/.test(text) && Number.isSafeInteger(Number(text)), "PARTY_READ_TOO_LARGE", "Invalid party count");
+        const total = Number(text);
+        const expected = Math.min(p.pageSize, Math.max(0, total - (p.page - 1) * p.pageSize));
+        requireDomain(rows.length === Math.max(1, expected) && rows.every(row => row.total === text && (expected === 0 ? row.id === null : row.id !== null)), "INVALID_DATABASE_VALUE", "Invalid bounded customer page");
+        return { total, items: expected === 0 ? [] : rows.map(row => this.record(row, read)), page: p.page, pageSize: p.pageSize };
+      }
       const counts = (await query(`SELECT count(*)::text AS total FROM naijue_erp.${table} WHERE ${predicate}`, parameters)).rows;
       const text = counts.length === 1 ? counts[0]!.total : undefined;
       requireDomain(typeof text === "string" && /^(0|[1-9]\d*)$/.test(text) && Number.isSafeInteger(Number(text)), "PARTY_READ_TOO_LARGE", "Invalid party count");

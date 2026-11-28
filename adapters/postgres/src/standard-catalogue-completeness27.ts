@@ -117,7 +117,7 @@ export function standardRootProofSql(kind:'PRODUCT'|'SKU'):string {
         SELECT p.* FROM naijue_erp.${table} p WHERE p.id=ANY($1::uuid[]) ORDER BY p.id FOR SHARE OF p
       ) SELECT p.id AS root_id, ${kind==='PRODUCT' ? `p.id AS product_id, ${CATALOGUE_PRICE_KEYS.map(k=>`p.${k}::text AS ${k}`).join(',')},` : 'p.id AS sku_id, p.product_id,'}
         (SELECT jsonb_object_agg(k,item->'fields'->k) FROM unnest($3::text[]) k WHERE item->'fields' ? k) AS source_prices,
-        ((naijue_erp.standard_business_ready() AND b.status='IMPORTED' AND b.completed_at IS NOT NULL
+        (((SELECT naijue_erp.standard_business_ready()) AND b.status='IMPORTED' AND b.completed_at IS NOT NULL
           AND b.inventory_mode='CUTOFF_STOCK_BASELINE' AND b.mapping_version='STANDARD_INITIAL_EXPLICIT_KEYS_V1'
           AND s.status='IMPORTED' AND s.reviewed_at IS NOT NULL AND s.source_system=b.source_name
           AND s.source_entity_type='${kind}' AND s.target_type='${kind}' AND s.target_id=p.id

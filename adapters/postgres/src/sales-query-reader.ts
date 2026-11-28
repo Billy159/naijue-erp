@@ -2,7 +2,7 @@ import {HISTORICAL_SALES_HALL_PROJECTION_SQL,decodeHistoricalSalesHallProjection
 import { historicalSaleOriginProjection } from '../../../packages/application/src/sales-retained-approval.ts';
 import { readSalesRetainedApprovalEvidence } from './sales-retained-approval-reader.ts';
 import type { PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
-import { ORDINARY_DOCUMENT_PUBLICATION_SQL, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
+import { ORDINARY_DOCUMENT_PUBLICATION_SQL, STATEMENT_PUBLICATION_READY_SQL, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
 import { authorizedEffectiveDocumentIdentity, assertEffectiveDocumentPage, nullableEffectiveDocumentQuantity as normalNullableQuantity, nullableEffectiveDocumentMoney as normalNullableMoney } from '../../../packages/application/src/authorized-effective-documents.ts';
 import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authorization.ts";
 import { checkedNativeRuntime26Capability, type NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
@@ -281,7 +281,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         const ready = rowOf(await query('/* ordinary-detail:ready */ SELECT naijue_erp.standard_business_ready() AS business_ready'));
         requireDomain(typeof ready.business_ready === 'boolean', 'INVALID_DATABASE_VALUE', 'Explicit ordinary publication state required');
         requireDomain(ready.business_ready, 'ORDINARY_DOCUMENTS_NOT_READY', 'Ordinary documents are not published');
-        p.parts.push(this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1' ? 'naijue_erp.standard_business_ready()' : ORDINARY_DOCUMENT_PUBLICATION_SQL);
+        p.parts.push(this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1' ? STATEMENT_PUBLICATION_READY_SQL : ORDINARY_DOCUMENT_PUBLICATION_SQL);
         if (identity.role === 'SALESPERSON') {
           requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
           p.parts.push(`h.hall_id=${p.parameter(identity.hallId)}::uuid`);
@@ -370,20 +370,37 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
     const parameters = parseSalesListQuery(read.parameters); const p = new Predicate(checkedSalesReadScope(read.scope)); p.filter(parameters); p.parts.push("h.status = 'APPROVED'");
     const approved = `SELECT h.id FROM naijue_erp.sales_header h WHERE ${p.where()}`;
     return this.snapshot(read.signal, async query => {
-      const row = rowOf(await query(`WITH authorized AS (${approved}), settlement AS (
-        SELECT s.payment_account_id, s.direction, s.amount FROM naijue_erp.sales_settlement s JOIN authorized a ON a.id = s.sales_id)
-        SELECT (SELECT COUNT(*)::text FROM authorized) AS exact_approved_documents, COUNT(DISTINCT payment_account_id)::text AS exact_total_accounts,
-        COALESCE(SUM(CASE WHEN direction = 'RECEIVE' THEN amount ELSE 0 END), 0)::text AS received,
-        COALESCE(SUM(CASE WHEN direction = 'REFUND' THEN amount ELSE 0 END), 0)::text AS refunded FROM settlement`, [...p.values]));
-      const exactTotalAccounts = count(row.exact_total_accounts); const paging = p.page(parameters.page, parameters.pageSize);
-      const rows = (await query(`SELECT s.payment_account_id,
-        COALESCE(SUM(CASE WHEN s.direction = 'RECEIVE' THEN s.amount ELSE 0 END), 0)::text AS received,
-        COALESCE(SUM(CASE WHEN s.direction = 'REFUND' THEN s.amount ELSE 0 END), 0)::text AS refunded
-        FROM naijue_erp.sales_settlement s JOIN naijue_erp.sales_header h ON h.id = s.sales_id WHERE ${p.where()}
-        GROUP BY s.payment_account_id ORDER BY s.payment_account_id ${paging}`, p.values)).rows;
-      requireDomain(rows.length <= parameters.pageSize && BigInt(rows.length) <= exactTotalAccounts, "INVALID_DATABASE_VALUE", "Settlement page exceeds exact scope");
+      const paging = p.page(parameters.page, parameters.pageSize);
+      // Full totals and the bounded page reuse the same exact account rollup.
+      // Count authorized headers independently: approved no-payment documents count too.
+      const row = rowOf(await query(`WITH authorized AS (${approved}), per_account AS MATERIALIZED (
+        SELECT s.payment_account_id,
+          SUM(CASE WHEN s.direction = 'RECEIVE' THEN s.amount ELSE 0 END) AS received,
+          SUM(CASE WHEN s.direction = 'REFUND' THEN s.amount ELSE 0 END) AS refunded
+        FROM naijue_erp.sales_settlement s JOIN authorized a ON a.id = s.sales_id
+        GROUP BY s.payment_account_id
+      ), account_page AS (
+        SELECT payment_account_id, received, refunded FROM per_account ORDER BY payment_account_id ${paging}
+      )
+      SELECT (SELECT COUNT(*)::text FROM authorized) AS exact_approved_documents,
+        COUNT(*)::text AS exact_total_accounts, COALESCE(SUM(received), 0)::text AS received,
+        COALESCE(SUM(refunded), 0)::text AS refunded,
+        COALESCE((SELECT json_agg(json_build_object('payment_account_id', payment_account_id,
+          'received', received::text, 'refunded', refunded::text) ORDER BY payment_account_id)
+          FROM account_page), '[]'::json) AS accounts
+      FROM per_account`, p.values));
+      const exactTotalAccounts = count(row.exact_total_accounts);
+      const remaining = exactTotalAccounts - (BigInt(parameters.page) - 1n) * BigInt(parameters.pageSize);
+      const expected = remaining <= 0n ? 0n : remaining > BigInt(parameters.pageSize) ? BigInt(parameters.pageSize) : remaining;
+      requireDomain(Array.isArray(row.accounts) && BigInt(row.accounts.length) === expected, "INVALID_DATABASE_VALUE", "Settlement page differs from exact scope");
+      const accounts = row.accounts.map((entry: unknown) => {
+        requireDomain(entry !== null && typeof entry === "object" && !Array.isArray(entry), "INVALID_DATABASE_VALUE", "Invalid settlement account projection");
+        const { payment_account_id, received, refunded } = entry as Record<string, unknown>;
+        return { paymentAccountId: id("paymentAccount", payment_account_id), received: aggregateMoney(received), refunded: aggregateMoney(refunded) };
+      });
+      requireDomain(new Set(accounts.map(account => account.paymentAccountId)).size === accounts.length, "INVALID_DATABASE_VALUE", "Duplicate settlement account");
       return { ...parametersPage(parameters), exactTotalAccounts, exactApprovedDocuments: count(row.exact_approved_documents), received: aggregateMoney(row.received), refunded: aggregateMoney(row.refunded),
-        accounts: rows.map(account => ({ paymentAccountId: id("paymentAccount", account.payment_account_id), received: aggregateMoney(account.received), refunded: aggregateMoney(account.refunded) })) };
+        accounts };
     });
   }
 }

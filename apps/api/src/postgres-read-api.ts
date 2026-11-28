@@ -937,7 +937,7 @@ async function composePostgresApi({
     // Each register call deliberately preserves the existing plugin's Fastify encapsulation:
     // independent error handlers, per-request identity and independent abort controllers.
     app.register(createAuthenticationHttpPlugin(authentication));
-    app.register(createInventoryHttpPlugin({ authenticate, ...(host.inventoryOutputSpool === undefined ? {} : { outputSpool: host.inventoryOutputSpool }), dependencies: { authorization: policies.inventory, reader: issuer27 ? new PostgresInventoryQueryReader(pool, null, undefined, null, issuer27.ordinaryRead) : new PostgresInventoryQueryReader(pool, issuer?.productSeasonArray ?? null, issuer?.runtime26, issuer?.catalogueRetainedDelete ?? null) } }));
+    app.register(createInventoryHttpPlugin({ authenticate, ...(host.inventoryOutputSpool === undefined ? {} : { outputSpool: host.inventoryOutputSpool }), dependencies: { authorization: policies.inventory, reader: issuer27 ? new PostgresInventoryQueryReader(pool, null, undefined, null, issuer27.ordinaryRead, true) : new PostgresInventoryQueryReader(pool, issuer?.productSeasonArray ?? null, issuer?.runtime26, issuer?.catalogueRetainedDelete ?? null) } }));
     app.register(createInventoryLedgerQueryHttpPlugin({ authenticate, dependencies: { authorization: policies.inventory, reader: issuer27 ? new PostgresInventoryLedgerQueryReader(pool, undefined, issuer27.ordinaryRead) : new PostgresInventoryLedgerQueryReader(pool, issuer?.runtime26) } }));
     if (issuer27) {
       registerDocumentQueryRoutes(app, {

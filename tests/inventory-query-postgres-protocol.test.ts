@@ -86,7 +86,11 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
         return this.scope.warehouses.map(w=>{const b=stored.find(r=>r.warehouse_id===w.id);return b?{...b,balance_present:true,ledger_present:true,zero_proof_state:null}:{warehouse_id:w.id,sku_id:id,quantity:null,version:null,last_operation_id:null,balance_present:false,ledger_present:false,zero_proof_state:'UNKNOWN'};});
       }); break;
       case "candidate-count": rows = [{ exact_total: "1" }]; break;
-      case "candidates": rows = Number(values[10]) === 0 ? [{ id: productId(0), label: "NATIVE-000000 Synthetic native product", code: "NATIVE-000000", name: "Synthetic native product", disabled: false, parent_label: null }] : []; break;
+      case "candidates":
+      case "candidates-with-count": {
+        const page = Number(values[10]) === 0 ? [{ id: productId(0), label: "NATIVE-000000 Synthetic native product", code: "NATIVE-000000", name: "Synthetic native product", disabled: false, parent_label: null }] : [];
+        rows = stage === "candidates-with-count" ? [{ exact_total: "1", candidate_rows: page }] : page; break;
+      }
       default: assert.ok(["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "COMMIT", "ROLLBACK"].includes(stage), `Unexpected scripted statement: ${stage}`); rows = [];
     }
     rows = this.transform?.(stage, rows, values) ?? rows; this.afterQuery?.(stage);

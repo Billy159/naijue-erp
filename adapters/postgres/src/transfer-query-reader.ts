@@ -1,4 +1,4 @@
-import { ORDINARY_DOCUMENT_PUBLICATION_SQL, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
+import { ORDINARY_DOCUMENT_PUBLICATION_SQL, STATEMENT_PUBLICATION_READY_SQL, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
 import { sourceConfirmedReadIdentityOn } from './source-confirmed-read-authorization.ts';
 import { authorizedEffectiveDocumentIdentity, nullableEffectiveDocumentQuantity as normalNullableQuantity } from '../../../packages/application/src/authorized-effective-documents.ts';
 import { normalDocumentReferenceScopeOn, assertNormalReferenceHistoryOn, normalDocumentListOn, documentProductSummary, documentCategorySummary, type NativeDocumentListOptions } from "./sales-query-reader.ts";
@@ -296,7 +296,7 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
     const ready = one(await query('/* ordinary-detail:ready */ SELECT naijue_erp.standard_business_ready() AS business_ready'));
     requireDomain(typeof ready.business_ready === 'boolean', 'INVALID_DATABASE_VALUE', 'Explicit ordinary publication state required');
     requireDomain(ready.business_ready, 'ORDINARY_DOCUMENTS_NOT_READY', 'Ordinary documents are not published');
-    p.parts.push(this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1' ? 'naijue_erp.standard_business_ready()' : ORDINARY_DOCUMENT_PUBLICATION_SQL);
+    p.parts.push(this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1' ? STATEMENT_PUBLICATION_READY_SQL : ORDINARY_DOCUMENT_PUBLICATION_SQL);
     if (identity.role === 'SALESPERSON') {
       requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
       const hall = `${p.parameter(identity.hallId)}::uuid`;

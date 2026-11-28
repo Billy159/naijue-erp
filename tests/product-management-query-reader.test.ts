@@ -24,7 +24,7 @@ function fixture(options: { overrides?: Record<string, Record<string, unknown>[]
     count: [{ exact_total: "1", invalid_category_tree: false }], page: [product], fits: [{ product_id: productId, id: fitId, name: "Y版原名", code: "Y" }],
     publication: [publication], guards: [{ integrity_guards_present: true }],
     "stock-coverage": [{ uncovered_warehouse: false, uncovered_sku: false, invalid_size: false, missing_sizes: false, invalid_balance: false }], stock: [{ id: productId, quantity: "-10" }],
-    "candidate-count": [{ exact_total: "1" }], "candidate-page": [{ id: productId, label: "合成商品", code: "SYNTHETIC-7100", name: "合成商品" }]
+    "candidate-slice": [{ exact_total: "1", id: productId, label: "合成商品", code: "SYNTHETIC-7100", name: "合成商品" }]
   };
   const pool: PgProductManagementQueryPool = { async connect() { connections++; return { async query(sql, values = []) {
     queries.push({ sql, values }); options.onQuery?.(sql);
@@ -208,13 +208,13 @@ test("invalid publication, missing guards and corrupt native relations fail clos
 test("native candidate options are scoped before distinct/count/page and search is literal parameter, never LIKE", async () => {
   const f = fixture();
   const result = await f.reader.readCandidates({ ...read(), parameters: { kind: "product", search: "%_literal", selectedIds: [], page: 1, pageSize: 20 } });
-  assert.equal(result.items[0]!.code, "SYNTHETIC-7100"); const count = f.queries.find(query => query.sql.includes("candidate-count"))!;
-  assert.deepEqual(count.values, [false, [productId], [], "%_literal"]); assert.match(count.sql, /strpos\(lower\(search_text\), lower\(\$4::text\)\)/); assert.ok(!count.sql.includes("LIKE"));
+  assert.equal(result.items[0]!.code, "SYNTHETIC-7100"); const count = f.queries.find(query => query.sql.includes("candidate-slice"))!;
+  assert.deepEqual(count.values, [false, [productId], [], "%_literal", 20, 0]); assert.match(count.sql, /strpos\(lower\(search_text\), lower\(\$4::text\)\)/); assert.ok(!count.sql.includes("LIKE"));
   assert.equal(f.queries.some(query => query.sql.includes("stock-coverage")), false);
   for (const kind of ["year", "season", "supplier", "fit", "thickness", "shape", "category"] as const) {
     const id = kind === "year" ? "2026" : kind === "thickness" || kind === "shape" ? "原值" : sid(kind, 7199);
-    const row = { id, label: "原名称", ...(kind === "category" ? { parent_id: null, parent_name: null, parent_parent_id: null } : {}) };
-    const g = fixture({ overrides: { "candidate-page": [row] } }); assert.equal((await g.reader.readCandidates({ ...read(), parameters: { kind, search: "", selectedIds: [], page: 1, pageSize: 20 } })).items[0]!.id, id);
+    const row = { exact_total: "1", id, label: "原名称", ...(kind === "category" ? { parent_id: null, parent_name: null, parent_parent_id: null } : {}) };
+    const g = fixture({ overrides: { "candidate-slice": [row] } }); assert.equal((await g.reader.readCandidates({ ...read(), parameters: { kind, search: "", selectedIds: [], page: 1, pageSize: 20 } })).items[0]!.id, id);
     if (kind === "supplier" || kind === "fit") assert.ok(g.queries.filter(query => query.sql.includes("product-management:candidate-")).every(query => query.sql.includes("WHERE d.enabled = true")));
     if (kind === "season") assert.ok(g.queries.every(query => !query.sql.includes("d.enabled")));
   }
@@ -248,7 +248,7 @@ test("season v2 reads: ANY filter stays one product row across count/page/stock 
   }
   const page = f.queries.find(q => q.sql.includes("product-management:page"))!.sql;
   assert.match(page, /string_agg\(d.name,'、' ORDER BY d.display_order,d.id\)/); assert.match(page, /d.id=ANY\(p.season_ids\)/); assert.doesNotMatch(page, /p.season_id/);
-  const g = fixture({ seasonArray: true, overrides: { "candidate-page": [{ id: sid("season", 7103), label: "春" }] } });
+  const g = fixture({ seasonArray: true, overrides: { "candidate-slice": [{ exact_total: "1", id: sid("season", 7103), label: "春" }] } });
   await g.reader.readCandidates({ ...read(), parameters: { kind: "season", search: "", selectedIds: [], page: 1, pageSize: 20 } });
   for (const q of g.queries.filter(q => q.sql.includes("product-management:candidate-"))) {
     assert.match(q.sql, /FROM authorized_products p CROSS JOIN LATERAL unnest\(p.season_ids\)/); assert.match(q.sql, /SELECT DISTINCT d.id/); assert.deepEqual(q.values.slice(0, 2), [false, [productId]]);
@@ -456,4 +456,20 @@ test("A3 warehouse precedence and dimension order remain before SKU proof", asyn
     ? { ...row, admitted: false } : { ...row, admitted: null }) : rows; } });
   await assert.rejects(denied.reader.readList(read(stockGrant)), { code: "PRODUCT_MANAGEMENT_STOCK_NOT_READY" });
   assert.ok(!denied.queries.some(q => /stock-warehouse-witness|stock-additional-sku-proof/.test(q.sql)));
+});
+
+test("candidate slices keep exact totals for empty and out-of-range pages and reject broken shared-count packets", async () => {
+  const request = { ...read(), parameters: { kind: "product" as const, search: "", selectedIds: [], page: 9, pageSize: 20 as const } };
+  for (const exact of ["0", "1", "120"]) {
+    const f = fixture({ overrides: { "candidate-slice": [{ exact_total: exact, id: null }] } });
+    const result = await f.reader.readCandidates(request);
+    assert.deepEqual(result, { exactTotal: Number(exact), items: [], page: 9, pageSize: 20 });
+    const slices = f.queries.filter(q => q.sql.includes("product-management:candidate-"));
+    assert.equal(slices.length, 1); assert.deepEqual(slices[0]!.values.slice(-2), [20, 160]);
+  }
+  for (const rows of [[], [{ exact_total: "10", id: null }, { exact_total: "10", id: null }], [{ exact_total: "161", id: null }], [{ exact_total: "9007199254740992", id: null }]]) {
+    const f = fixture({ overrides: { "candidate-slice": rows } });
+    await assert.rejects(() => f.reader.readCandidates(request));
+    assert.ok(f.queries.some(q => q.sql === "ROLLBACK"));
+  }
 });

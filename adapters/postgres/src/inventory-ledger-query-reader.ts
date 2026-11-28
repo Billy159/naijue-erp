@@ -188,34 +188,65 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
       let rows: Row[], filteredTotal: string | undefined;
       if (parameters.page !== undefined) {
         const f = parameters.filter!;
-        // Each projection uses the real source relation, never the delta sign.
-        // This CTE is shared verbatim by count/page within the same RR snapshot.
-        const scoped = `WITH ledger_display AS (SELECT ${columns},
-          CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN to_char(l.business_date,'YYYY-MM-DD')
-            ELSE to_char(l.posted_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') END AS display_date,
-          CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN 'BASELINE'
+        // Derive business labels from the original source, never the delta sign.
+        const displayDate = `CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN to_char(l.business_date,'YYYY-MM-DD')
+            ELSE to_char(l.posted_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') END`;
+        const displayBusinessType = `CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN 'BASELINE'
             WHEN (tl.id IS NOT NULL ${this.runtime27 ? '' : 'OR htl.id IS NOT NULL'}) AND l.endpoint='TO' THEN 'TRANSFER_IN'
             WHEN (tl.id IS NOT NULL ${this.runtime27 ? '' : 'OR htl.id IS NOT NULL'}) AND l.endpoint='FROM' THEN 'TRANSFER_OUT'
             WHEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'} IN ('SALE','RETURN','EXCHANGE') THEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'}
-            ELSE 'UNKNOWN' END AS display_business_type,
-          ${this.runtime27 ? 'coalesce(sh.number,th.number)' : "CASE WHEN l.event_kind='HISTORY_REVISION' THEN coalesce(hsh.number,hth.number) ELSE coalesce(sh.number,th.number) END"} AS display_source_number,
+            ELSE 'UNKNOWN' END`;
+        const displaySourceNumber = this.runtime27 ? 'coalesce(sh.number,th.number)' : "CASE WHEN l.event_kind='HISTORY_REVISION' THEN coalesce(hsh.number,hth.number) ELSE coalesce(sh.number,th.number) END";
+        const headers = `LEFT JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id
+          LEFT JOIN naijue_erp.transfer_header th ON th.id=tl.transfer_id`;
+        const display = `SELECT ${columns}, ${displayDate} AS display_date, ${displayBusinessType} AS display_business_type,
+          ${displaySourceNumber} AS display_source_number,
           receipt.actor_account_id AS display_operator_account_id, operator_staff.name AS display_operator_name
-          ${source}
-          LEFT JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id
-          LEFT JOIN naijue_erp.transfer_header th ON th.id=tl.transfer_id
+          ${source} ${headers}
           LEFT JOIN naijue_erp.operation_receipt receipt ON receipt.id=l.operation_id AND receipt.status='COMMITTED'
           LEFT JOIN naijue_erp.user_account operator_account ON operator_account.id=receipt.actor_account_id
-          LEFT JOIN naijue_erp.staff operator_staff ON operator_staff.id=operator_account.staff_id
-          WHERE ${exactKey})`;
+          LEFT JOIN naijue_erp.staff operator_staff ON operator_staff.id=operator_account.staff_id`;
         const predicate = `($4::date IS NULL OR display_date >= to_char($4::date,'YYYY-MM-DD'))
           AND ($5::date IS NULL OR display_date <= to_char($5::date,'YYYY-MM-DD'))
           AND ($6::text IS NULL OR display_business_type=$6::text)
           AND ($7::text='' OR strpos(lower(coalesce(display_source_number,'')),lower($7::text))>0)`;
         const values = [parameters.warehouseId, warehouse.hallId, parameters.skuId, f.dateFrom, f.dateTo, f.businessType, f.source];
-        const total = one(await query(`/* inventory-ledger:filtered-count */ ${scoped} SELECT count(*)::text AS total FROM ledger_display WHERE ${predicate}`, values)).total;
+        const pageValues = [...values, parameters.pageSize, ((BigInt(parameters.page)-1n)*20n).toString()];
+        let total: unknown;
+        if (this.runtime27) {
+          // Exact total and page share narrow, just-qualified facts in this RR
+          // statement. Operator and display provenance join only page IDs.
+          const needsDocuments = f.businessType !== null || f.source !== "";
+          const matchingSource = needsDocuments ? `${source} ${headers}` :
+            "FROM naijue_erp.inventory_ledger l JOIN naijue_erp.warehouse w ON w.id=l.warehouse_id";
+          const result = (await query(`/* inventory-ledger:numbered-with-count */
+            WITH filter_facts AS (
+              SELECT l.id, l.posted_at, ${displayDate} AS display_date,
+                ${needsDocuments ? displayBusinessType : "NULL::text"} AS display_business_type,
+                ${needsDocuments ? displaySourceNumber : "NULL::text"} AS display_source_number
+              ${matchingSource} WHERE ${exactKey}
+            ), matching AS MATERIALIZED (
+              SELECT id, posted_at FROM filter_facts WHERE ${predicate}
+            ), page_keys AS MATERIALIZED (
+              SELECT id,posted_at FROM matching ORDER BY posted_at DESC,id DESC LIMIT $8 OFFSET $9::bigint
+            ), page_rows AS (
+              SELECT page_row.* FROM page_keys keys CROSS JOIN LATERAL (
+                ${display} WHERE ${exactKey} AND l.id=keys.id OFFSET 0
+              ) page_row
+            )
+            SELECT page_rows.*, totals.total FROM
+              (SELECT count(*)::text AS total FROM matching) totals
+              LEFT JOIN page_rows ON true ORDER BY page_rows.posted_at DESC, page_rows.id DESC`, pageValues)).rows;
+          total = result[0]?.total;
+          rows = result.filter(row => row.id !== null);
+        } else {
+          const scoped = `WITH ledger_display AS (${display} WHERE ${exactKey})`;
+          total = one(await query(`/* inventory-ledger:filtered-count */ ${scoped} SELECT count(*)::text AS total FROM ledger_display WHERE ${predicate}`, values)).total;
+          rows = (await query(`/* inventory-ledger:numbered-entries */ ${scoped} SELECT * FROM ledger_display WHERE ${predicate}
+          ORDER BY posted_at DESC, id DESC LIMIT $8 OFFSET $9::bigint`, pageValues)).rows;
+        }
         integrity(typeof total === "string" && /^(0|[1-9]\d{0,127})$/.test(total), "Exact filtered inventory ledger total is unavailable"); filteredTotal = total;
-        rows = (await query(`/* inventory-ledger:numbered-entries */ ${scoped} SELECT * FROM ledger_display WHERE ${predicate}
-          ORDER BY posted_at DESC, id DESC LIMIT $8 OFFSET $9::bigint`, [...values, parameters.pageSize, ((BigInt(parameters.page)-1n)*20n).toString()])).rows;
+
       } else {
         rows = (await query(`/* inventory-ledger:entries */ SELECT ${columns} ${source}
         WHERE ${exactKey}

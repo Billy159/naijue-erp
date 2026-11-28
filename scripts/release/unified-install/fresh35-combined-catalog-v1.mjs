@@ -69,11 +69,30 @@ const owned=`SELECT 'pg_catalog.pg_class'::regclass AS classid,oid AS objid FROM
  UNION SELECT 'pg_catalog.pg_trigger'::regclass,t.oid FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class r ON r.oid=t.tgrelid WHERE r.relnamespace='naijue_erp'::regnamespace
  UNION SELECT 'pg_catalog.pg_attrdef'::regclass,d.oid FROM pg_catalog.pg_attrdef d JOIN pg_catalog.pg_class r ON r.oid=d.adrelid WHERE r.relnamespace='naijue_erp'::regnamespace
  UNION SELECT 'pg_catalog.pg_policy'::regclass,p.oid FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class r ON r.oid=p.polrelid WHERE r.relnamespace='naijue_erp'::regnamespace`;
-function compare([label,expression,from,where,quoted]){return `PERFORM pg_catalog.set_config('quote_all_identifiers',${q(quoted?'on':'off')},true);
+// The ordinary successor recognises the complete rollback state and the
+// complete document-readiness state. Historical models and non-ordinary
+// guards keep the original exact catalogue comparison.
+const documentReadinessTables=['customer','hall','import_batch','product','product_category',
+ 'sales_header','sales_line','sku','staff','transfer_header','transfer_line','warehouse'];
+const allReadinessTables=[...documentReadinessTables,'sales_settlement','inventory_ledger','inventory_balance',
+ 'import_record','operation_receipt','audit_change','runtime_document_number_allocation','supplier','color','fit',
+ 'size','size_group','size_group_member','season','barcode_scheme','sku_barcode','product_image','payment_method',
+ 'payment_account','payment_account_hall'];
+const publicationCall='"naijue_erp"."standard_business_ready"()';
+function compare([label,expression,from,where,quoted],documentReadiness=false){
+ const alternate=documentReadiness&&label==='policies' ? [documentReadinessTables,allReadinessTables].map(tables=>` AND actual IS DISTINCT FROM (
+  SELECT coalesce(jsonb_agg(v ORDER BY v::text COLLATE "C"),'[]'::jsonb)
+  FROM (SELECT CASE WHEN v->>'schema'='naijue_erp' AND v->>'table' IN (${tables.map(q).join(',')})
+   THEN jsonb_set(v,'{usingExpression}',to_jsonb(pg_catalog.replace(v->>'usingExpression',${q(publicationCall)},
+    ${q('( SELECT '+publicationCall+' AS "standard_business_ready")')})),false)
+   ELSE v END AS v FROM jsonb_array_elements(expected) AS policies(v)) transitioned
+ )`).join('') : '';
+ return `PERFORM pg_catalog.set_config('quote_all_identifiers',${q(quoted?'on':'off')},true);
  SELECT coalesce(jsonb_agg(v ORDER BY v::text COLLATE "C"),'[]'::jsonb) INTO actual FROM (SELECT ${expression} AS v FROM ${from} WHERE ${where}) observed;
  SELECT coalesce(jsonb_agg(v ORDER BY v::text COLLATE "C"),'[]'::jsonb) INTO expected FROM jsonb_array_elements(model->${q(label)}) AS declared(v);
- IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'FRESH35_COMBINED_${label.toUpperCase()}_DIFFER' USING ERRCODE='55000'; END IF;`}
-function guardSql(model,lineage,target,{requireEmpty=true}={}){
+ IF actual IS DISTINCT FROM expected${alternate} THEN RAISE EXCEPTION 'FRESH35_COMBINED_${label.toUpperCase()}_DIFFER' USING ERRCODE='55000'; END IF;`;
+}
+function guardSql(model,lineage,target,{requireEmpty=true,documentReadiness=false}={}){
  const json=JSON.stringify(model),rows=JSON.stringify(lineage.map(({version,description})=>({version,description})));
  need(!json.includes('$combined_model$'),'MODEL_DELIMITER_COLLISION');
  return `DO $fresh35_combined_catalog$
@@ -89,7 +108,7 @@ function guardSql(model,lineage,target,{requireEmpty=true}={}){
  END LOOP;
  SELECT jsonb_build_object('name',n.nspname,'owner',o.rolname,'acl',${aclSql('n.nspacl')}) INTO actual FROM pg_catalog.pg_namespace n JOIN pg_catalog.pg_roles o ON o.oid=n.nspowner WHERE n.nspname='naijue_erp';
  IF actual IS DISTINCT FROM model->'schema' THEN RAISE EXCEPTION 'FRESH35_COMBINED_SCHEMA_ACL_DIFFERS'; END IF;
- ${categories.map(compare).join('\n')}
+ ${categories.map(category=>compare(category,documentReadiness)).join('\n')}
  -- Missing predecessor pg_type rows are not invented. Compare ALL nonidentity
  -- fields with the server's native table-composite and array templates, then
  -- the exact70 identity/owner/ACL relationships above close the removed fields.
@@ -424,7 +443,7 @@ export function fresh35CombinedOrdinaryCatalogSql(catalog,source,target,physical
  need(t.purpose==='PRODUCTION_NEW_EMPTY_EXACT35'&&physical?.systemIdentifier===t.physical.systemIdentifier&&physical.databaseOid===t.physical.databaseOid,'ORDINARY_PHYSICAL_BINDING_REQUIRED');
  const role='erp_unified27_runtime_2393dbc6db9581c2';
  const identity=`DO $ordinary35_identity$ BEGIN IF (current_database()=${q(t.proposal.database)} AND session_user=${q(t.proposal.runtime)} AND current_user=${q(role)} AND current_setting('row_security')='on' AND current_setting('session_replication_role')='origin' AND NOT pg_is_in_recovery() AND current_setting('transaction_isolation')='repeatable read' AND current_setting('transaction_read_only')='on' AND host(inet_server_addr())=${q(t.ordinary.serverAddress)} AND inet_server_port()=${t.ordinary.serverPort}) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FRESH35_ORDINARY_IDENTITY_DIFFERS'; END IF; END $ordinary35_identity$;`;
- return Object.freeze({guardSql:identity+'\n'+guardSql(c.model,c.lineage,target,{requireEmpty:false}),observationSql:observationSql((c.descriptor.format==='FRESH35_BATCHED_COMMAND_SUCCESSOR_CATALOG_SPEC_V1'||c.descriptor.format==='FRESH35_SETTLEMENT24_CURRENT_WIRE_CATALOG_SPEC_V1'||c.descriptor.format===hall165.format||c.descriptor.format===directHistory166.format)?c.descriptor:describeFresh35CombinedSource(source),{runtime:true,systemIdentifierExpression:q(physical.systemIdentifier)})});
+ return Object.freeze({guardSql:identity+'\n'+guardSql(c.model,c.lineage,target,{requireEmpty:false,documentReadiness:c.descriptor.format===directHistory166.format}),observationSql:observationSql((c.descriptor.format==='FRESH35_BATCHED_COMMAND_SUCCESSOR_CATALOG_SPEC_V1'||c.descriptor.format==='FRESH35_SETTLEMENT24_CURRENT_WIRE_CATALOG_SPEC_V1'||c.descriptor.format===hall165.format||c.descriptor.format===directHistory166.format)?c.descriptor:describeFresh35CombinedSource(source),{runtime:true,systemIdentifierExpression:q(physical.systemIdentifier)})});
 }
 export function validateFresh35CombinedOrdinaryCatalogObservation(raw,catalog,source,target){return validateCatalogObservation(raw,catalog,source,target,true,true)}
 

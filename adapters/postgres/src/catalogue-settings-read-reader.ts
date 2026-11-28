@@ -101,10 +101,11 @@ export class PostgresCatalogueSettingsReadReader implements CatalogueSettingsRea
       const predicates = [...(this.retainedDelete ? ['deleted_at IS NULL'] : []), ...(scopeIds === null ? [] : ['id=ANY($1::uuid[])'])];
       const retained = predicates.length === 0 ? '' : ` WHERE ${predicates.join(' AND ')}`;
       const values: unknown[] = scopeIds === null ? [] : [scopeIds];
-      const n = total((await query(`SELECT count(*)::text AS total FROM naijue_erp.product_category${retained}`, values)).rows);
-      requireDomain(n <= CATALOGUE_SETTINGS_MAX_CATEGORIES, 'CATALOGUE_SETTINGS_READ_TOO_LARGE', 'Category tree exceeds technical response bound');
+      // This tree is complete, not paginated. The extra row detects overflow;
+      // otherwise the selected row count is exact without scanning categories twice.
       const rows = (await query(`SELECT id, parent_id, name, display_order, version FROM naijue_erp.product_category${retained} ORDER BY display_order, id LIMIT $${values.length + 1}`, [...values, CATALOGUE_SETTINGS_MAX_CATEGORIES + 1])).rows;
       requireDomain(rows.length <= CATALOGUE_SETTINGS_MAX_CATEGORIES, 'CATALOGUE_SETTINGS_READ_TOO_LARGE', 'Category tree exceeds technical response bound');
+      const n = rows.length;
       const items: CatalogueSettingsCategory[] = rows.map(row => ({ id: nativeId(row.id), parentId: row.parent_id === null ? null : nativeId(row.parent_id),
         name: stringValue(row.name), displayOrder: integerValue(row.display_order), version: integerValue(row.version), code: null, productCount: null, childCount: 0 }));
       const childCounts = new Map<string, number>();

@@ -80,33 +80,51 @@ export function createRuntime27MaintenanceCapabilities(pool: PgSalesPool, runtim
    bindMaintenanceCategoryOrderGuard(context, pool, () => verify(context, false));
   } }) });
 }
-const IDENTITY = `/* runtime27-command:identity */ SELECT current_database()::text AS database,current_user::text AS role,
+// The existing whole-package runtime can be installed before the SQL change and
+// can stay installed during SQL rollback. Each accepted catalogue is complete.
+const publicationTransitionTables = "'customer','hall','import_batch','product','product_category','sales_header','sales_line','sku','staff','transfer_header','transfer_line','warehouse'";
+function runtimeIdentitySql(policyProfile: 'STANDARD_V1'|'WHOLE_V2'): string {
+ const shapes = policyProfile==='WHOLE_V2' ? '(0), (12), (32)' : '(0)';
+ const functionPath = policyProfile==='WHOLE_V2' ? 'pg_catalog, naijue_erp, pg_temp' : 'pg_catalog, naijue_erp';
+ return `/* runtime27-command:identity */ SELECT current_database()::text AS database,current_user::text AS role,
  session_user::text AS session_user,inet_server_port() AS server_port,current_setting('row_security') AS row_security,current_setting('search_path') AS search_path,
  current_setting('session_replication_role') AS replication_role,r.rolsuper AS superuser,r.rolbypassrls AS bypass, sr.rolsuper AS session_superuser,sr.rolbypassrls AS session_bypass,r.rolinherit AS runtime_inherit,EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid) AS runtime_membership,
  (has_database_privilege(current_user,current_database(),'CREATE') OR has_schema_privilege(current_user,'naijue_erp','CREATE')) AS can_create,
  (SELECT array_agg(version ORDER BY version)=ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27] FROM naijue_erp.schema_migration) AS version_ok,
- EXISTS(SELECT 1 FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid=f.pronamespace JOIN pg_catalog.pg_language l ON l.oid=f.prolang WHERE n.nspname='naijue_erp' AND f.proname='standard_business_ready' AND f.prokind='f' AND NOT f.proretset AND f.prosqlbody IS NULL AND f.pronargs=0 AND f.prorettype='boolean'::regtype AND f.proowner=n.nspowner AND f.prosecdef AND f.provolatile='s' AND l.lanname='sql' AND f.proconfig=ARRAY['search_path=pg_catalog, naijue_erp'] AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='4f6893cc5ef4bbee1bd74d08435763fb3bfabf7dc5888ee72f03cf3387e412db') AS gate_ok, current_setting('transaction_read_only') AS read_only,current_setting('transaction_isolation') AS isolation,
- NOT EXISTS(SELECT 1 FROM unnest(ARRAY['product','sku','sku_barcode','sales_header','sales_line','sales_settlement','transfer_header','transfer_line','inventory_balance','inventory_ledger','hall','warehouse','customer','supplier','staff','product_category','color','fit','size','size_group','size_group_member','season','barcode_scheme','product_image','payment_method','payment_account','payment_account_hall','import_batch','import_record','operation_receipt','audit_change','runtime_document_number_allocation']) AS needed(name)
+ EXISTS(SELECT 1 FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid=f.pronamespace JOIN pg_catalog.pg_language l ON l.oid=f.prolang WHERE n.nspname='naijue_erp' AND f.proname='standard_business_ready' AND f.prokind='f' AND NOT f.proretset AND f.prosqlbody IS NULL AND f.pronargs=0 AND f.prorettype='boolean'::regtype AND f.proowner=n.nspowner AND f.prosecdef AND f.provolatile='s' AND l.lanname='sql' AND f.proconfig=ARRAY['search_path=${functionPath}'] AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(f.prosrc,'UTF8')),'hex')='4f6893cc5ef4bbee1bd74d08435763fb3bfabf7dc5888ee72f03cf3387e412db') AS gate_ok, current_setting('transaction_read_only') AS read_only,current_setting('transaction_isolation') AS isolation,
+ EXISTS(SELECT 1 FROM (VALUES ${shapes}) AS shape(transitioned_tables) WHERE NOT EXISTS(
+   SELECT 1 FROM unnest(ARRAY['product','sku','sku_barcode','sales_header','sales_line','sales_settlement','transfer_header','transfer_line','inventory_balance','inventory_ledger','hall','warehouse','customer','supplier','staff','product_category','color','fit','size','size_group','size_group_member','season','barcode_scheme','product_image','payment_method','payment_account','payment_account_hall','import_batch','import_record','operation_receipt','audit_change','runtime_document_number_allocation']) AS needed(name)
  LEFT JOIN pg_catalog.pg_class c ON c.relname=needed.name AND c.relnamespace='naijue_erp'::regnamespace
- WHERE c.oid IS NULL OR NOT c.relrowsecurity OR pg_catalog.row_security_active(c.oid) IS NOT TRUE OR c.relowner=r.oid OR
-   (SELECT count(*) FROM pg_catalog.pg_policy p WHERE p.polrelid=c.oid)<>1 OR NOT EXISTS(
-     SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid=c.oid AND p.polpermissive AND p.polcmd='*'
-       AND p.polroles=ARRAY[r.oid] AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL
-       AND NOT EXISTS(SELECT 1 FROM pg_catalog.regexp_matches(pg_catalog.pg_get_expr(p.polqual,p.polrelid),$literal$'(?:[^']|'')*'$literal$,'g') AS sql_literal(parts) WHERE sql_literal.parts[1] ~ '[[:space:]]')
-       AND pg_catalog.regexp_replace(pg_catalog.pg_get_expr(p.polqual,p.polrelid),'[[:space:]]','','g')=pg_catalog.regexp_replace(CASE
+ CROSS JOIN LATERAL (SELECT CASE
         WHEN needed.name IN ('product','sku','sku_barcode','hall','warehouse','customer','supplier','product_category','color','fit','size','size_group','size_group_member','season','barcode_scheme','product_image','payment_method','payment_account','payment_account_hall','inventory_balance','inventory_ledger','import_batch','import_record','operation_receipt','audit_change','runtime_document_number_allocation') THEN 'naijue_erp.standard_business_ready()'
         WHEN needed.name='staff' THEN '(naijue_erp.standard_business_ready() OR ((role = ''ADMIN''::text) AND (hall_id IS NULL) AND (employment_status = ''在职''::text) AND (EXISTS ( SELECT 1 FROM naijue_erp.user_account a WHERE ((a.staff_id = staff.id) AND a.login_enabled AND (a.version = 1) AND (a.auth_version = 1) AND (a.created_at = a.updated_at))))))'
         WHEN needed.name='sales_header' THEN '(naijue_erp.standard_business_ready() AND ((import_batch_id IS NULL) OR (EXISTS ( SELECT 1 FROM naijue_erp.import_batch b WHERE ((b.id = sales_header.import_batch_id) AND (b.status = ''IMPORTED''::text))))))'
         WHEN needed.name='transfer_header' THEN '(naijue_erp.standard_business_ready() AND ((import_batch_id IS NULL) OR (EXISTS ( SELECT 1 FROM naijue_erp.import_batch b WHERE ((b.id = transfer_header.import_batch_id) AND (b.status = ''IMPORTED''::text))))))'
         WHEN needed.name IN ('sales_line','sales_settlement') THEN '(naijue_erp.standard_business_ready() AND (EXISTS ( SELECT 1 FROM naijue_erp.sales_header h WHERE (h.id = '||needed.name||'.sales_id))))'
-        WHEN needed.name='transfer_line' THEN '(naijue_erp.standard_business_ready() AND (EXISTS ( SELECT 1 FROM naijue_erp.transfer_header h WHERE (h.id = transfer_line.transfer_id))))' END,'[[:space:]]','','g')
-       AND CASE WHEN needed.name='staff' THEN pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid)='naijue_erp.standard_business_ready()' ELSE pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid)=pg_catalog.pg_get_expr(p.polqual,p.polrelid) END
-       AND p.polname=CASE WHEN needed.name IN ('product','sku','sku_barcode','hall','warehouse','customer','supplier','staff','product_category','color','fit','size','size_group','size_group_member','season','barcode_scheme','product_image','payment_method','payment_account','payment_account_hall') THEN 'standard_published_master_runtime' ELSE 'standard_published_runtime' END)) AS policies_ok
+        WHEN needed.name='transfer_line' THEN '(naijue_erp.standard_business_ready() AND (EXISTS ( SELECT 1 FROM naijue_erp.transfer_header h WHERE (h.id = transfer_line.transfer_id))))' END AS original_using,
+   (shape.transitioned_tables=32 OR (shape.transitioned_tables=12 AND needed.name IN (${publicationTransitionTables}))) AS transition_table) expected
+ WHERE c.oid IS NULL OR NOT c.relrowsecurity OR pg_catalog.row_security_active(c.oid) IS NOT TRUE OR c.relowner=r.oid OR
+   (SELECT count(*) FROM pg_catalog.pg_policy p WHERE p.polrelid=c.oid)<>1 OR NOT EXISTS(
+     SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid=c.oid AND p.polpermissive AND p.polcmd='*'
+       AND p.polroles=ARRAY[r.oid] AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL
+       AND NOT EXISTS(SELECT 1 FROM pg_catalog.regexp_matches(pg_catalog.pg_get_expr(p.polqual,p.polrelid),$literal$'(?:[^']|'')*'$literal$,'g') AS sql_literal(parts) WHERE sql_literal.parts[1] ~ '[[:space:]]')
+       AND pg_catalog.regexp_replace(pg_catalog.pg_get_expr(p.polqual,p.polrelid),'[[:space:]]','','g')=
+         pg_catalog.regexp_replace(CASE WHEN expected.transition_table THEN
+           pg_catalog.replace(expected.original_using,'naijue_erp.standard_business_ready()',
+             '( SELECT naijue_erp.standard_business_ready() AS standard_business_ready)')
+           ELSE expected.original_using END,'[[:space:]]','','g')
+       AND CASE
+         WHEN needed.name='staff' THEN pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid)='naijue_erp.standard_business_ready()'
+         WHEN expected.transition_table THEN pg_catalog.regexp_replace(pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid),'[[:space:]]+',' ','g')=expected.original_using
+         ELSE pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid)=pg_catalog.pg_get_expr(p.polqual,p.polrelid)
+       END
+       AND p.polname=CASE WHEN needed.name IN ('product','sku','sku_barcode','hall','warehouse','customer','supplier','staff','product_category','color','fit','size','size_group','size_group_member','season','barcode_scheme','product_image','payment_method','payment_account','payment_account_hall') THEN 'standard_published_master_runtime' ELSE 'standard_published_runtime' END))) AS policies_ok
  FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_roles sr ON sr.rolname=session_user WHERE r.rolname=current_user`;
+}
 export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly database:string;readonly user:string;readonly port:number},policyProfile:'STANDARD_V1'|'WHOLE_V2'='STANDARD_V1',admission35?:Fresh35OrdinaryAdmissionV2,assertOperational?:()=>Promise<void>):Readonly<{pool:PgSalesPool;runtime27:Runtime27CommandCapability;ordinaryRead:OrdinaryDocumentRuntime27Capability}>{
  if(!pool||typeof pool.connect!=='function'||!target||typeof target.database!=='string'||!target.database||typeof target.user!=='string'||!target.user||!Number.isInteger(target.port)||target.port<1||target.port>65535)throw TypeError('Explicit owned pool and target required');
  if(policyProfile!=='STANDARD_V1'&&policyProfile!=='WHOLE_V2')throw TypeError('Exact runtime policy profile required');
- const identitySql=policyProfile==='WHOLE_V2'?IDENTITY.replace("ARRAY['search_path=pg_catalog, naijue_erp']","ARRAY['search_path=pg_catalog, naijue_erp, pg_temp']"):IDENTITY;
+ const identitySql=runtimeIdentitySql(policyProfile);
  // A successful FOR SHARE pins the catalogue rows, but publication and privileges
  // can change under READ COMMITTED. Observe them in the existing lease check.
  const lockedCatalogueSql = `WITH identity AS MATERIALIZED (${identitySql})

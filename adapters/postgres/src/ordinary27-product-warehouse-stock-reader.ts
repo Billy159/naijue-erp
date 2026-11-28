@@ -11,6 +11,37 @@ import type { OrdinaryDocumentRuntime27Capability } from './ordinary-document-li
 const must=(ok:unknown,code='INVENTORY_INTEGRITY_FAILED')=>requireDomain(ok,code,'Product warehouse inventory unavailable');
 const uint=(v:unknown):bigint=>{must(typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v));return BigInt(v as string)};
 const signed=(v:unknown):bigint=>{must(typeof v==='string'&&/^(0|[1-9]\d*|-[1-9]\d*)$/.test(v)&&v.length<=100);return BigInt(v as string)};
+// Uses the inventory maintained V1 certificate in this transaction only. Uninstalled or uncertified retains the original proof.
+async function maintainedProductStockAvailable(query: PgSalesClient['query']): Promise<boolean> {
+  const catalog = (await query(`/* ordinary-stock:maintained-capability */
+    SELECT coalesce(pg_catalog.has_table_privilege(
+      pg_catalog.to_regclass('naijue_erp.inventory_maintained_state_v1'),'SELECT')
+      AND pg_catalog.has_table_privilege(
+        pg_catalog.to_regclass('naijue_erp.inventory_maintained_key_v1'),'SELECT'),false) AS installed`)).rows;
+  if (catalog.length!==1 || catalog[0]?.installed!==true) return false;
+  const state = (await query(`/* ordinary-stock:maintained-generation */ SELECT EXISTS (
+    SELECT 1 FROM naijue_erp.inventory_maintained_state_v1 WHERE singleton AND published_batch_id=(
+      SELECT CASE WHEN count(*)=1 THEN (array_agg(id))[1] END
+      FROM naijue_erp.import_batch WHERE status='IMPORTED' AND inventory_mode='CUTOFF_STOCK_BASELINE'
+      AND mapping_version='STANDARD_INITIAL_EXPLICIT_KEYS_V1' AND completed_at IS NOT NULL
+    )
+  ) AND (SELECT count(*) FROM (VALUES
+    ('inventory_balance','inventory_maintained_balance_change_v1','inventory_maintained_balance_v1'),
+    ('inventory_ledger','inventory_maintained_ledger_change_v1','inventory_maintained_ledger_v1'),
+    ('import_record','inventory_maintained_import_key_v1','inventory_maintained_invalidate_v1'),
+    ('import_record','inventory_maintained_import_mutation_v1','inventory_maintained_invalidate_v1'),
+    ('import_batch','inventory_maintained_batch_mutation_v1','inventory_maintained_invalidate_v1'),
+    ('operation_receipt','inventory_maintained_receipt_mutation_v1','inventory_maintained_invalidate_v1'),
+    ('audit_change','inventory_maintained_audit_mutation_v1','inventory_maintained_invalidate_v1'),
+    ('inventory_balance','inventory_maintained_balance_truncate_v1','inventory_maintained_invalidate_v1'),
+    ('inventory_ledger','inventory_maintained_ledger_truncate_v1','inventory_maintained_invalidate_v1')
+  ) AS expected(relation_name, trigger_name, function_name) JOIN pg_catalog.pg_trigger t
+    ON t.tgrelid=pg_catalog.to_regclass('naijue_erp.'||relation_name) AND t.tgname=trigger_name
+    AND t.tgfoid=pg_catalog.to_regprocedure('naijue_erp.'||function_name||'()')
+    AND t.tgenabled IN ('O','A'))=9 AS ready`)).rows;
+  return state.length===1 && state[0]?.ready===true;
+}
+
 /** Ordinary V27 business facts: an existing validated balance is known; a
  * missing balance is known zero only with the original exact-key import proof. */
 export class Ordinary27ProductWarehouseStockReader implements ProductWarehouseStockReader {
@@ -19,7 +50,7 @@ export class Ordinary27ProductWarehouseStockReader implements ProductWarehouseSt
   if(typeof pool?.connect!=='function'||typeof authorization?.authorize!=='function'||runtime?.profile!=='EXACT27'||runtime.contract!=='UNIFIED_ORDINARY_RUNTIME27_V1'||typeof runtime.assertReady!=='function')throw TypeError('Ordinary V27 pool, authorization and runtime required');
   this.pool=pool;this.authorization=authorization;this.runtime=runtime;
  }
- private async read<T>(actorInput:Parameters<InventoryQueryAuthorization['authorize']>[0], productId:string, signal:AbortSignal, work:(query:PgSalesClient['query'],warehouses:readonly {id:string;hallId:string;label:string}[],hallIds:readonly string[],skuCount:bigint)=>Promise<T>):Promise<T|null>{
+ private async read<T>(actorInput:Parameters<InventoryQueryAuthorization['authorize']>[0], productId:string, signal:AbortSignal, work:(query:PgSalesClient['query'],warehouses:readonly {id:string;hallId:string;label:string}[],hallIds:readonly string[],skuCount:bigint,maintained:boolean)=>Promise<T>):Promise<T|null>{
   const active=()=>must(!signal.aborted,'INVENTORY_READ_ABORTED'),actor=checkedInventoryActor(actorInput);entityId('product',productId);
   const request:InventoryQuery={page:1,pageSize:100,filter:{productIds:[entityId('product',productId)],categoryIds:[],warehouseIds:[],supplierIds:[],fitIds:[],seasonIds:[]}};
   const scope=checkedInventoryScope(await this.authorization.authorize(actor,{kind:'inventory',parameters:request},signal));active();
@@ -33,14 +64,29 @@ export class Ordinary27ProductWarehouseStockReader implements ProductWarehouseSt
    must(warehouses.length===scope.warehouses.length);warehouses.forEach((w,i)=>{const e=scope.warehouses[i]!;must(w.id===e.id&&w.hall_id===e.hallId&&w.name===e.label)});
    const counts=(await query(`/* ordinary-stock:count */ SELECT count(*)::text total,coalesce(bool_and(EXISTS(SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id=p.size_group_id AND m.size_id=s.size_id)),true) valid_sizes FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id WHERE s.product_id=$1::uuid`,[productId])).rows;
    must(counts.length===1&&counts[0]!.valid_sizes===true);const count=uint(counts[0]!.total);must(count*BigInt(warehouses.length)<=1000000n,'INVENTORY_READ_TOO_LARGE');
-   const result=await work(query,scope.warehouses,scope.hallIds,count);active();await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');active();committing=true;await query('COMMIT');committed=true;return result;
+   const maintained=warehouses.length>0 && count>0n && await maintainedProductStockAvailable(query);
+   const result=await work(query,scope.warehouses,scope.hallIds,count,maintained);active();await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');active();committing=true;await query('COMMIT');committed=true;return result;
   }catch(error){if(!committed&&(!began||committing))discard=error instanceof Error?error:Error('Stock outcome unknown');if(began&&!committing)try{await client.query('ROLLBACK')}catch(e){discard=e instanceof Error?e:Error('Rollback failed');throw new AggregateError([error,e],'Stock read and rollback failed')}throw error;}finally{client.release(discard)}
  }
  async readStock(read:ProductDetailsScopedRead<ProductDetailsPageQuery>){
   checkedProductDetailsScope(read);must(read.intent.kind==='stock','FORBIDDEN');const p=parseProductDetailsPageQuery(read.parameters),id=entityId('product',p.productId);
-  return this.read(read.actor,id,read.signal,async(query,warehouses,halls,count)=>{
+  return this.read(read.actor,id,read.signal,async(query,warehouses,halls,count,maintained)=>{
    const total=count*BigInt(warehouses.length);must(total<=BigInt(Number.MAX_SAFE_INTEGER),'INVENTORY_READ_TOO_LARGE');
-   const rows=(await query(`/* ordinary-stock:page */ SELECT w.id warehouse_id,w.name warehouse_name,s.id sku_id,b.warehouse_id IS NOT NULL balance_present,b.quantity::text quantity,b.version,b.last_operation_id,CASE WHEN b.warehouse_id IS NULL THEN naijue_erp.standard_inventory_key_proof(w.id,s.id)->>'state' ELSE NULL END zero_proof_state,EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger l WHERE l.warehouse_id=w.id AND l.sku_id=s.id) ledger_present FROM naijue_erp.sku s CROSS JOIN naijue_erp.warehouse w LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=s.id WHERE s.product_id=$1::uuid AND w.id=ANY($2::uuid[]) AND w.hall_id=ANY($3::uuid[]) ORDER BY array_position($2::uuid[],w.id),s.sku_code COLLATE "C",s.id LIMIT $4 OFFSET $5::bigint`,[id,warehouses.map(w=>w.id),halls,p.pageSize,String((p.page-1)*p.pageSize)])).rows;
+   const rows=(await query(`/* ordinary-stock:page */ WITH page_keys AS MATERIALIZED (
+    SELECT w.id,w.name,s.id sku_id,s.sku_code,array_position($2::uuid[],w.id) warehouse_position
+    FROM naijue_erp.sku s CROSS JOIN naijue_erp.warehouse w
+    WHERE s.product_id=$1::uuid AND w.id=ANY($2::uuid[]) AND w.hall_id=ANY($3::uuid[])
+    ORDER BY warehouse_position,s.sku_code COLLATE "C",s.id LIMIT $4 OFFSET $5::bigint
+   ) SELECT w.id warehouse_id,w.name warehouse_name,w.sku_id,${maintained ? `
+      coalesce(k.balance_present,false) balance_present,k.quantity::text quantity,k.version,k.last_operation_id,
+      CASE WHEN NOT coalesce(k.balance_present,false) THEN coalesce(k.proof_state,'UNKNOWN') END zero_proof_state,
+      coalesce(k.ledger_entries,0)>0 ledger_present
+      FROM page_keys w LEFT JOIN naijue_erp.inventory_maintained_key_v1 k ON k.warehouse_id=w.id AND k.sku_id=w.sku_id` : `
+      b.warehouse_id IS NOT NULL balance_present,b.quantity::text quantity,b.version,b.last_operation_id,
+      CASE WHEN b.warehouse_id IS NULL THEN naijue_erp.standard_inventory_key_proof(w.id,w.sku_id)->>'state' END zero_proof_state,
+      EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger l WHERE l.warehouse_id=w.id AND l.sku_id=w.sku_id) ledger_present
+      FROM page_keys w LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=w.sku_id`}
+    ORDER BY w.warehouse_position,w.sku_code COLLATE "C",w.sku_id`,[id,warehouses.map(w=>w.id),halls,p.pageSize,String((p.page-1)*p.pageSize)])).rows;
    must(rows.length===Math.min(p.pageSize,Math.max(0,Number(total)-(p.page-1)*p.pageSize)));const seen=new Set<string>();
    const items=rows.map(r=>{entityId('sku',r.sku_id as string);const w=warehouses.find(w=>w.id===r.warehouse_id);must(w&&r.warehouse_name===w.label&&typeof r.balance_present==='boolean'&&typeof r.ledger_present==='boolean');const key=`${r.warehouse_id}:${r.sku_id}`;must(!seen.has(key));seen.add(key);
     if(r.balance_present){must(r.ledger_present===true&&typeof r.quantity==='string'&&Number.isSafeInteger(r.version)&&Number(r.version)>0);quantity(r.quantity as string);entityId('operation',r.last_operation_id as string)}else must(r.quantity===null&&r.version===null&&r.last_operation_id===null&&r.ledger_present===false&&['UNKNOWN','EXPLICIT_ZERO'].includes(r.zero_proof_state as string));
@@ -50,10 +96,25 @@ export class Ordinary27ProductWarehouseStockReader implements ProductWarehouseSt
  }
  async readOverview(read:ProductStockOverviewScopedRead){
   checkedProductStockOverviewScope(read);const p=parseProductStockOverviewQuery(read.parameters),id=entityId('product',p.productId);
-  return this.read(read.actor,id,read.signal,async(query,warehouses,halls,count)=>{
+  return this.read(read.actor,id,read.signal,async(query,warehouses,halls,count,maintained)=>{
    must(count>0n,'INVENTORY_NOT_READY');const ids=warehouses.map(w=>w.id);
    const coverage=(await query('/* ordinary-stock:coverage */ SELECT NOT EXISTS(SELECT 1 FROM naijue_erp.warehouse w WHERE NOT(w.id=ANY($1::uuid[]) AND w.hall_id=ANY($2::uuid[]))) full_coverage',[ids,halls])).rows;must(coverage.length===1&&typeof coverage[0]!.full_coverage==='boolean');
-   const rows=(await query(`/* ordinary-stock:overview */ WITH facts AS (SELECT w.id warehouse_id,w.name warehouse_name,s.id sku_id,b.warehouse_id IS NOT NULL present,b.quantity,b.version,b.last_operation_id,CASE WHEN b.warehouse_id IS NULL THEN naijue_erp.standard_inventory_key_proof(w.id,s.id)->>'state' ELSE NULL END zero_proof_state,EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger l WHERE l.warehouse_id=w.id AND l.sku_id=s.id) ledger_present FROM naijue_erp.warehouse w CROSS JOIN naijue_erp.sku s LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=s.id WHERE s.product_id=$1::uuid AND w.id=ANY($2::uuid[]) AND w.hall_id=ANY($3::uuid[])) SELECT warehouse_id,warehouse_name,count(*)::text key_count,count(*) FILTER(WHERE NOT present AND zero_proof_state IS DISTINCT FROM 'EXPLICIT_ZERO')::text unknown_keys,coalesce(sum(quantity),0)::text known_quantity,bool_or((present AND (NOT ledger_present OR quantity IS NULL OR version IS NULL OR version<=0 OR last_operation_id IS NULL)) OR (NOT present AND (ledger_present OR quantity IS NOT NULL OR version IS NOT NULL OR last_operation_id IS NOT NULL OR zero_proof_state IS NULL OR zero_proof_state NOT IN ('UNKNOWN','EXPLICIT_ZERO')))) invalid FROM facts GROUP BY warehouse_id,warehouse_name ORDER BY array_position($2::uuid[],warehouse_id)`,[id,ids,halls])).rows;
+   const rows=(await query(maintained ? `/* ordinary-stock:overview */ WITH product_skus AS MATERIALIZED (
+      SELECT id FROM naijue_erp.sku WHERE product_id=$1::uuid
+    ), authorized_warehouses AS MATERIALIZED (
+      SELECT id,name FROM naijue_erp.warehouse WHERE id=ANY($2::uuid[]) AND hall_id=ANY($3::uuid[])
+    ), facts AS (
+      SELECT k.warehouse_id,count(*) FILTER (WHERE k.balance_present OR k.proof_state='EXPLICIT_ZERO') accounted_keys,
+        sum(k.quantity) FILTER (WHERE k.balance_present) known_quantity,
+        bool_or((k.balance_present AND (k.ledger_entries=0 OR k.quantity IS NULL OR k.version IS NULL OR k.version<=0 OR k.last_operation_id IS NULL))
+          OR (NOT k.balance_present AND (k.ledger_entries>0 OR k.quantity IS NOT NULL OR k.version IS NOT NULL OR k.last_operation_id IS NOT NULL OR k.proof_state='NONZERO'))) invalid
+      FROM naijue_erp.inventory_maintained_key_v1 k JOIN product_skus s ON s.id=k.sku_id
+      JOIN authorized_warehouses w ON w.id=k.warehouse_id GROUP BY k.warehouse_id
+    ) SELECT w.id warehouse_id,w.name warehouse_name,(SELECT count(*) FROM product_skus)::text key_count,
+      ((SELECT count(*) FROM product_skus)-coalesce(f.accounted_keys,0))::text unknown_keys,
+      coalesce(f.known_quantity,0)::text known_quantity,coalesce(f.invalid,false) invalid
+    FROM authorized_warehouses w LEFT JOIN facts f ON f.warehouse_id=w.id
+    ORDER BY array_position($2::uuid[],w.id)` : `/* ordinary-stock:overview */ WITH facts AS MATERIALIZED (SELECT w.id warehouse_id,w.name warehouse_name,s.id sku_id,b.warehouse_id IS NOT NULL present,b.quantity,b.version,b.last_operation_id,CASE WHEN b.warehouse_id IS NULL THEN naijue_erp.standard_inventory_key_proof(w.id,s.id)->>'state' ELSE NULL END zero_proof_state,EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger l WHERE l.warehouse_id=w.id AND l.sku_id=s.id) ledger_present FROM naijue_erp.warehouse w CROSS JOIN naijue_erp.sku s LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=s.id WHERE s.product_id=$1::uuid AND w.id=ANY($2::uuid[]) AND w.hall_id=ANY($3::uuid[])) SELECT warehouse_id,warehouse_name,count(*)::text key_count,count(*) FILTER(WHERE NOT present AND zero_proof_state IS DISTINCT FROM 'EXPLICIT_ZERO')::text unknown_keys,coalesce(sum(quantity),0)::text known_quantity,bool_or((present AND (NOT ledger_present OR quantity IS NULL OR version IS NULL OR version<=0 OR last_operation_id IS NULL)) OR (NOT present AND (ledger_present OR quantity IS NOT NULL OR version IS NOT NULL OR last_operation_id IS NOT NULL OR zero_proof_state IS NULL OR zero_proof_state NOT IN ('UNKNOWN','EXPLICIT_ZERO')))) invalid FROM facts GROUP BY warehouse_id,warehouse_name ORDER BY array_position($2::uuid[],warehouse_id)`,[id,ids,halls])).rows;
    must(rows.length===warehouses.length);let unknown=0,total=0n;const all=rows.map((r,i)=>{const w=warehouses[i]!;must(r.warehouse_id===w.id&&r.warehouse_name===w.label&&r.invalid===false&&uint(r.key_count)===count);const n=uint(r.unknown_keys);must(n<=count);unknown+=Number(n);const v=signed(r.known_quantity);total+=v;return {warehouseId:w.id,warehouseName:w.label,state:n===0n?'KNOWN' as const:'UNKNOWN' as const,quantity:n===0n?v.toString():null,unknownSkuCount:Number(n)}});
    const nonzero=all.filter(x=>x.state==='KNOWN'&&x.quantity!=='0').length,missing=all.filter(x=>x.state==='UNKNOWN').length,items=p.warehouseMode==='ALL'?all:all.filter(x=>x.state==='UNKNOWN'||x.quantity!=='0');
    return checkedProductStockOverviewResult({kind:'PRODUCT_STOCK_OVERVIEW_V1',productId:id,warehouseMode:p.warehouseMode,readReference:`product-stock:${randomUUID()}`,coverage:coverage[0]!.full_coverage?'ALL_BUSINESS_WAREHOUSES':'AUTHORIZED_SUBSET',counts:{authorizedWarehouses:warehouses.length,nonZeroWarehouses:nonzero,zeroWarehouses:warehouses.length-nonzero-missing,unknownWarehouses:missing,returnedWarehouses:items.length},total:{state:unknown===0?'KNOWN':'UNKNOWN',quantity:unknown===0?total.toString():null,unknownSkuWarehouseKeys:unknown},items},p);

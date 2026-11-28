@@ -16,8 +16,8 @@ const product={stock_basis:'RUNTIME_LEDGER',product_count:'1',product_items:[{pr
 const salesRow=(patch:Record<string,unknown>={})=>({id:id(5),number:'旧单0005',business_type:'SALE',business_date:'2026-01-02',hall_id:id(2),customer_id:id(6),salesperson_id:null,warehouse_id:id(7),status:'DRAFT',version:1,responsible_staff_id:null,responsible_name:null,created_by_name:null,gross_amount:'2.00',order_discount:'0.00',net_due:'2.00',updated_at:null,hall_name:'本厅',warehouse_name:'仓库',customer_name:'客户',salesperson_name:null,quantity:'2',incoming_quantity:'0',outgoing_quantity:'2',...product,...patch});
 const transferRow=(patch:Record<string,unknown>={})=>({id:id(5),number:'旧调0005',business_date:'2026-01-02',from_warehouse_id:id(7),to_warehouse_id:id(8),status:'DRAFT',version:1,created_by_account_id:null,created_at:null,updated_at:null,responsible_staff_id:null,responsible_name:null,created_by_name:null,approved_by_name:null,from_warehouse_name:'出仓',to_warehouse_name:'入仓',from_hall_name:'本厅',to_hall_name:'另厅',quantity:'2',...product,...patch});
 class Client {
- calls:{sql:string;values:unknown[]}[]=[];releaseError:unknown;released=false;pageRows:Record<string,unknown>[]=[];exactTotal='0';snapshot='100:110:101';businessReady:unknown=true;started='2026-01-01 00:00:00+00';identity={...identity};totals:Record<string,unknown>={exact_total:'0',quantity:'0',incoming_quantity:'0',outgoing_quantity:'0',gross_amount:'0.00',order_discount:'0.00',net_due:'0.00'};onQuery:((sql:string)=>void|Promise<void>)|undefined;failure:((sql:string)=>unknown)|undefined;
- async query(sql:string,values:unknown[]=[]){this.calls.push({sql,values});await this.onQuery?.(sql);const error=this.failure?.(sql);if(error)throw error;if(sql.includes('read-authorization:identity'))return {rows:[this.identity],rowCount:1};if(sql.includes('ordinary-document:revision'))return {rows:[{read_snapshot:this.snapshot,database_started_at:this.started,business_ready:this.businessReady,database_identity:'synthetic:5432:100:erp'}],rowCount:1};if(sql.includes('ordinary-document:initial-page')){const rows=this.pageRows.length?this.pageRows.map(row=>({exact_total:this.exactTotal,list_order_created_at:null,...row})):[{id:null,exact_total:this.exactTotal,list_order_created_at:null}];return {rows,rowCount:rows.length};}if(sql.includes('ordinary-document:count'))return {rows:[{exact_total:this.exactTotal}],rowCount:1};if(sql.includes('ordinary-document:page'))return {rows:this.pageRows,rowCount:this.pageRows.length};if(sql.includes('ordinary-document:totals'))return {rows:[this.totals],rowCount:1};if(/^(BEGIN|COMMIT|ROLLBACK)/.test(sql))return {rows:[],rowCount:0};throw Error('Unexpected SQL');}
+ calls:{sql:string;values:unknown[]}[]=[];releaseError:unknown;released=false;pageRows:Record<string,unknown>[]=[];exactTotal='0';snapshot='100:110:101';businessReady:unknown=true; maintainedInstalled=false; maintainedCertified=false;started='2026-01-01 00:00:00+00';identity={...identity};totals:Record<string,unknown>={exact_total:'0',quantity:'0',incoming_quantity:'0',outgoing_quantity:'0',gross_amount:'0.00',order_discount:'0.00',net_due:'0.00'};onQuery:((sql:string)=>void|Promise<void>)|undefined;failure:((sql:string)=>unknown)|undefined;
+ async query(sql:string,values:unknown[]=[]){this.calls.push({sql,values});await this.onQuery?.(sql);const error=this.failure?.(sql);if(error)throw error;if(sql.includes('read-authorization:identity'))return {rows:[this.identity],rowCount:1};if(sql.includes('ordinary-document:revision'))return {rows:[{read_snapshot:this.snapshot,database_started_at:this.started,business_ready:this.businessReady,database_identity:'synthetic:5432:100:erp'}],rowCount:1};if(sql.includes('ordinary-document:initial-page')){const rows=this.pageRows.length?this.pageRows.map(row=>({exact_total:this.exactTotal,list_order_created_at:null,...row})):[{id:null,exact_total:this.exactTotal,list_order_created_at:null}];return {rows,rowCount:rows.length};}if(sql.includes('ordinary-document:count'))return {rows:[{exact_total:this.exactTotal}],rowCount:1};if(sql.includes('ordinary-document:page'))return {rows:this.pageRows,rowCount:this.pageRows.length};if(sql.includes('ordinary-document:maintained-installed'))return {rows:[{installed:this.maintainedInstalled}],rowCount:1};if(sql.includes('ordinary-document:maintained-certified'))return {rows:[{certified:this.maintainedCertified}],rowCount:1};if(sql.includes('ordinary-document:totals'))return {rows:[this.totals],rowCount:1};if(/^(BEGIN|COMMIT|ROLLBACK)/.test(sql))return {rows:[],rowCount:0};throw Error('Unexpected SQL');}
  release(error?:unknown){this.released=true;this.releaseError=error;}
 }
 function reader(client:Client,extra:Record<string,unknown>={}){let connects=0;let checks=0;const result=new PostgresOrdinaryDocumentListReader({async connect(){connects++;return client;}},{profile:'source-confirmed-ordinary-documents-v1',runtime27:{profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(actual:object,purpose:string){checks++;assert.equal(actual,client);assert.equal(purpose,'ORDINARY_DOCUMENT_READ');assert.match(client.calls[0]!.sql,/REPEATABLE READ READ ONLY/);}},databaseGeneration:'synthetic-target-generation',schemaDigest:'a'.repeat(64),...extra} as never);return {reader:result,connects:()=>connects,checks:()=>checks};}
@@ -293,4 +293,30 @@ test('native initial page preserves a true empty result and refuses missing, inc
   const d=new Client();d.identity.login_enabled=false;
   await assert.rejects(nativeInitial(d).readSalesList(sales()),error=>rejected(error,'FORBIDDEN'));
   assert.ok(!d.calls.some(x=>x.sql.includes('initial-page')));
+});
+
+test('maintained EXACT27 totals use only certified source and preserve original predicates and gift semantics',async()=>{
+  for(const kind of ['sales','transfer'] as const) for(const mode of ['absent','disabled','certified'] as const){
+    const c=new Client();c.maintainedInstalled=mode!=='absent';c.maintainedCertified=mode==='certified';
+    c.exactTotal='1';c.pageRows=[kind==='sales'?salesRow():transferRow()];c.totals={
+      exact_total:'1',quantity:kind==='sales'?null:'2',incoming_quantity:null,outgoing_quantity:null,
+      gross_amount:'2.00',order_discount:'0.00',net_due:'2.00'
+    };
+    const f=nativeInitial(c);
+    const page=kind==='sales'?await f.readSalesList(sales()):await f.readTransferList(transfer());
+    assert.ok(!c.calls.some(x=>x.sql.includes('ordinary-document:maintained')));
+    if(kind==='sales'){
+      const answer=await f.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision:page.readRevision}});
+      assert.equal(answer.totals.quantity,null);assert.equal(answer.totals.netDue,200n);
+    }else{
+      const answer=await f.readTransferTotals({...transfer(),parameters:{filter:transferFilter,expectedRevision:page.readRevision}});
+      assert.equal(answer.totals.totalQuantity,2n);
+    }
+    const sql=c.calls.find(x=>x.sql.includes(`ordinary-document:totals:${kind==='sales'?'sales':'transfers'}`))!.sql;
+    assert.match(sql,/standard_business_ready\(\)/);
+    if(mode==='certified'){
+      assert.ok(sql.includes(`JOIN naijue_erp.${kind}_maintained_totals_v1 l ON l.document_id=h.id`));
+      assert.equal(sql.includes('unknown_count>0'),kind==='sales');
+    }else assert.ok(sql.includes(`JOIN naijue_erp.${kind}_line l ON l.${kind}_id=h.id AND l.is_current`));
+  }
 });

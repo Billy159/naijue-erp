@@ -46,52 +46,49 @@ test('color and fit count/page are parameterized, literal-substring and bounded 
   }
 });
 test('category NONE capability reads complete bounded native tree but never queries products or invents code/count/depth', async () => {
-  const c = new Client([begin(), count(3), categoryStep(), commit()]);
+  const c = new Client([begin(), categoryStep(), commit()]);
   const result = await reader(c).readCategories(read('categories'));
   assert.equal(result.total, 3); assert.deepEqual(result.items.map(item => item.parentId), [null, id, childId]); assert.deepEqual(result.items.map(item => item.childCount), [1, 1, 0]); assert.equal(result.items[0]!.displayOrder, -4);
   assert.ok(result.items.every(item => item.code === null && item.productCount === null)); assert.ok(!c.calls.some(call => /FROM naijue_erp.product\b/.test(call.sql))); c.done();
 });
 test('category ALL capability alone authorizes complete direct product counts, zero only from absent exact group in same snapshot', async () => {
-  const c = new Client([begin(), count(3), categoryStep(), { sql: /^SELECT category_id, count\(\*\)::text AS product_count FROM naijue_erp.product WHERE deleted_at IS NULL GROUP BY category_id$/, rows: [{ category_id: childId, product_count: '9' }] }, commit()]);
-  const result = await reader(c).readCategories(read('categories', 'ALL')); assert.deepEqual(result.items.map(item => item.productCount), [0, 9, 0]); assert.equal(c.calls.length, 5); c.done();
+  const c = new Client([begin(), categoryStep(), { sql: /^SELECT category_id, count\(\*\)::text AS product_count FROM naijue_erp.product WHERE deleted_at IS NULL GROUP BY category_id$/, rows: [{ category_id: childId, product_count: '9' }] }, commit()]);
+  const result = await reader(c).readCategories(read('categories', 'ALL')); assert.deepEqual(result.items.map(item => item.productCount), [0, 9, 0]); assert.equal(c.calls.length, 4); c.done();
 });
 test('explicit empty and out-of-range color pages preserve requested page/total and do not clamp or fetch all', async () => {
   for (const n of [0, 1]) {
     const c = new Client([begin(), count(n), { sql: /^SELECT id, code, name, enabled, version/, rows: [], inspect(values) { assert.equal(values[2], 20); } }, commit()]);
     const r = read('colors'); const result = await reader(c).readColors({ ...r, intent: { kind: 'colors', operation: 'list', parameters: { ...parameters, page: 2 } } }); assert.equal(result.page, 2); assert.equal(result.total, n); assert.equal(result.items.length, 0); c.done();
   }
-  const empty = new Client([begin(), count(0), categoryStep([]), commit()]); assert.deepEqual(await reader(empty).readCategories(read('categories')), { total: 0, items: [] }); empty.done();
+  const empty = new Client([begin(), categoryStep([]), commit()]); assert.deepEqual(await reader(empty).readCategories(read('categories')), { total: 0, items: [] }); empty.done();
 });
-test('category count overflow fails before fetching rows; row overflow fails without product access, never truncates', async () => {
-  const c = new Client([begin(), count(CATALOGUE_SETTINGS_MAX_CATEGORIES + 1), rollback()]); await assert.rejects(() => reader(c).readCategories(read('categories', 'ALL')), { code: 'CATALOGUE_SETTINGS_READ_TOO_LARGE' }); assert.equal(c.calls.length, 3); c.done();
+test('category tree single bounded query detects overflow before product access, never truncates', async () => {
   const rows = Array.from({ length: CATALOGUE_SETTINGS_MAX_CATEGORIES + 1 }, () => categories[0]!);
-  const overflow = new Client([begin(), count(1), categoryStep(rows), rollback()]); await assert.rejects(() => reader(overflow).readCategories(read('categories', 'ALL')), { code: 'CATALOGUE_SETTINGS_READ_TOO_LARGE' }); overflow.done();
+  const overflow = new Client([begin(), categoryStep(rows), rollback()]); await assert.rejects(() => reader(overflow).readCategories(read('categories', 'ALL')), { code: 'CATALOGUE_SETTINGS_READ_TOO_LARGE' }); overflow.done();
 });
-test('count mismatch, missing/cyclic/duplicate category IDs and invalid counters fail closed, not repaired', async () => {
+test('missing/cyclic/duplicate category IDs and invalid counters fail closed, not repaired', async () => {
   for (const rows of [[{ ...categories[0], parent_id: childId }], [categories[0], categories[0]], [{ ...categories[0], parent_id: id }]]) {
-    const c = new Client([begin(), count(rows.length), categoryStep(rows as Record<string, unknown>[]), rollback()]); await assert.rejects(() => reader(c).readCategories(read('categories')), { code: 'CATALOGUE_SETTINGS_INVALID_RESPONSE' }); c.done();
+    const c = new Client([begin(), categoryStep(rows as Record<string, unknown>[]), rollback()]); await assert.rejects(() => reader(c).readCategories(read('categories')), { code: 'CATALOGUE_SETTINGS_INVALID_RESPONSE' }); c.done();
   }
-  const short = new Client([begin(), count(2), categoryStep([]), rollback()]); await assert.rejects(() => reader(short).readCategories(read('categories')), { code: 'CATALOGUE_SETTINGS_INVALID_RESPONSE' }); short.done();
   for (const counts of [[{ category_id: childId, product_count: '0' }], [{ category_id: sid('category', 9999), product_count: '1' }], [{ category_id: id, product_count: '1' }, { category_id: id, product_count: '1' }], [{ category_id: id, product_count: '9007199254740992' }]]) {
-    const c = new Client([begin(), count(3), categoryStep(), { sql: /^SELECT category_id/, rows: counts }, rollback()]); await assert.rejects(() => reader(c).readCategories(read('categories', 'ALL')), { code: 'INVALID_DATABASE_VALUE' }); c.done();
+    const c = new Client([begin(), categoryStep(), { sql: /^SELECT category_id/, rows: counts }, rollback()]); await assert.rejects(() => reader(c).readCategories(read('categories', 'ALL')), { code: 'INVALID_DATABASE_VALUE' }); c.done();
   }
 });
 test('persisted unsafe counts, invalid IDs/state/version, and partial pages are not silently converted', async () => {
   for (const rows of [[{ ...nativeEntry, enabled: 'false' }], [{ ...nativeEntry, id: 'COLOR-NAME' }], [{ ...nativeEntry, version: 0 }], []]) {
     const c = new Client([begin(), count(1), { sql: /^SELECT id, code, name/, rows }, rollback()]); await assert.rejects(() => reader(c).readColors(read('colors'))); c.done();
   }
-  const c = new Client([begin(), { sql: /^SELECT count/, rows: [{ total: '9007199254740992' }] }, rollback()]); await assert.rejects(() => reader(c).readCategories(read('categories')), { code: 'INVALID_DATABASE_VALUE' }); c.done();
 });
 test('acquire/begin/query/commit/rollback failures release exactly once; uncertain client discarded; no automatic retries', async () => {
   const failure = new Error('SYNTHETIC SQL'), rollbackFailure = new Error('SYNTHETIC rollback');
   const beginFailure = new Client([{ sql: /^BEGIN/, error: failure }]); await assert.rejects(() => reader(beginFailure).readCategories(read('categories')), failure); assert.equal(beginFailure.releases[0], failure); beginFailure.done();
-  const queryFailure = new Client([begin(), { sql: /^SELECT count/, error: failure }, rollback()]); await assert.rejects(() => reader(queryFailure).readCategories(read('categories')), failure); assert.equal(queryFailure.releases[0], undefined); queryFailure.done();
-  const commitFailure = new Client([begin(), count(0), categoryStep([]), { sql: /^COMMIT$/, error: failure }, rollback()]); await assert.rejects(() => reader(commitFailure).readCategories(read('categories')), failure); assert.equal(commitFailure.releases[0], failure); commitFailure.done();
-  const rollbackFailed = new Client([begin(), { sql: /^SELECT count/, error: failure }, { sql: /^ROLLBACK$/, error: rollbackFailure }]); await assert.rejects(() => reader(rollbackFailed).readCategories(read('categories')), AggregateError); assert.equal(rollbackFailed.releases[0], rollbackFailure); rollbackFailed.done();
+  const queryFailure = new Client([begin(), { ...categoryStep(), error: failure }, rollback()]); await assert.rejects(() => reader(queryFailure).readCategories(read('categories')), failure); assert.equal(queryFailure.releases[0], undefined); queryFailure.done();
+  const commitFailure = new Client([begin(), categoryStep([]), { sql: /^COMMIT$/, error: failure }, rollback()]); await assert.rejects(() => reader(commitFailure).readCategories(read('categories')), failure); assert.equal(commitFailure.releases[0], failure); commitFailure.done();
+  const rollbackFailed = new Client([begin(), { ...categoryStep(), error: failure }, { sql: /^ROLLBACK$/, error: rollbackFailure }]); await assert.rejects(() => reader(rollbackFailed).readCategories(read('categories')), AggregateError); assert.equal(rollbackFailed.releases[0], rollbackFailure); rollbackFailed.done();
   let acquired = 0; await assert.rejects(() => new PostgresCatalogueSettingsReadReader({ async connect() { acquired++; throw failure; } }).readCategories(read('categories')), failure); assert.equal(acquired, 1);
 });
 test('abort between reads or while acquiring stops subsequent SQL and releases once; no late facts', async () => {
-  const controller = new AbortController(), c = new Client([begin(), { ...count(3), inspect() { controller.abort(); } }, rollback()]); await assert.rejects(() => reader(c).readCategories(read('categories', 'ALL', controller.signal)), { code: 'CATALOGUE_SETTINGS_READ_ABORTED' }); c.done();
+  const controller = new AbortController(), c = new Client([begin(), { ...categoryStep(), inspect() { controller.abort(); } }, rollback()]); await assert.rejects(() => reader(c).readCategories(read('categories', 'ALL', controller.signal)), { code: 'CATALOGUE_SETTINGS_READ_ABORTED' }); c.done();
   const acquired = new AbortController(), client = new Client([]); await assert.rejects(() => new PostgresCatalogueSettingsReadReader({ async connect() { acquired.abort(); return client; } }).readCategories(read('categories', 'NONE', acquired.signal)), { code: 'CATALOGUE_SETTINGS_READ_ABORTED' }); assert.ok(client.releases[0] instanceof Error); client.done();
 });
 
@@ -105,7 +102,7 @@ type R1ReadCase = 'categories' | 'colors' | 'fits' | 'list' | 'basics' | 'specif
 const r1Cases: readonly R1ReadCase[] = ['categories', 'colors', 'fits', 'list', 'basics', 'specifications', 'images', 'image', 'prices', 'barcodes'];
 function r1Rows(name: R1ReadCase): Record<string, unknown>[][] {
   switch (name) {
-    case 'categories': return [[{ total: '1' }], [{ id, parent_id: null, name: 'Category', display_order: 0, version: 1 }], [{ category_id: id, product_count: '1' }]];
+    case 'categories': return [[{ id, parent_id: null, name: 'Category', display_order: 0, version: 1 }], [{ category_id: id, product_count: '1' }]];
     case 'colors': case 'fits': return [[{ total: '1' }], [nativeEntry]];
     case 'list': return [[{ exact_total: '1', invalid_category_tree: false }], [r1Row], []];
     case 'basics': return [[r1Row]];
@@ -194,8 +191,8 @@ test('QB-R1 capability: new-column SQL errors propagate and roll back without fa
 test('QB-R1 capability: management candidate count/page use the same explicit schema branch and original grant', async () => {
   for (const enabled of [false, true]) {
     const calls: string[] = [], pool: PgProductQueryPool = { async connect() { return { async query(sql, values = []) {
-      calls.push(sql); if (sql.includes('product-management:candidate-count')) { assert.equal(values[0], false); assert.deepEqual(values[1], [r1Product]); return { rows: [{ exact_total: '1' }], rowCount: 1 }; }
-      if (sql.includes('product-management:candidate-page')) return { rows: [{ id: r1Product, label: 'R1-SYNTHETIC R1 retained product', code: 'R1-SYNTHETIC', name: 'R1 retained product' }], rowCount: 1 };
+      calls.push(sql); if (sql.includes('product-management:candidate-slice')) { assert.equal(values[0], false); assert.deepEqual(values[1], [r1Product]);
+        return { rows: [{ exact_total: '1', id: r1Product, label: 'R1-SYNTHETIC R1 retained product', code: 'R1-SYNTHETIC', name: 'R1 retained product' }], rowCount: 1 }; }
       return { rows: [], rowCount: 0 };
     }, release() {} }; } };
     const capability = enabled ? { profile: 'catalogue-retained-delete-v22' as const, assertVerified(actual: PgProductQueryPool) { assert.equal(actual, pool); } } : null;
@@ -207,9 +204,9 @@ test('QB-R1 capability: management candidate count/page use the same explicit sc
 test('CORE catalogue protocol: maintained IDs constrain count/page/tree and product totals remain unknown', async () => {
   for (const kind of ['colors', 'fits', 'categories'] as const) {
     const native = kind === 'categories' ? categories[0]! : nativeEntry, selected = native.id as string;
-    const c = new Client([begin(), { ...count(1), inspect(values, sql) {
+    const c = new Client([begin(), ...(kind === 'categories' ? [] : [{ ...count(1), inspect(values: unknown[], sql: string) {
       assert.match(sql, /id=ANY\(\$[12]::uuid\[\]\)/); assert.deepEqual(values.at(-1), [selected]);
-    } }, { sql: /^SELECT id/, rows: [native], inspect(values, sql) {
+    } }]), { sql: /^SELECT id/, rows: [native], inspect(values, sql) {
       assert.match(sql, kind === 'categories' ? /id=ANY\(\$1::uuid\[\]\).*LIMIT \$2/ : /id=ANY\(\$2::uuid\[\]\).*LIMIT \$3 OFFSET \$4/);
       assert.deepEqual(values[kind === 'categories' ? 0 : 1], [selected]);
     } }, commit()]);
@@ -226,7 +223,7 @@ test('CORE catalogue protocol: maintained IDs constrain count/page/tree and prod
 
 import type { OrdinaryDocumentRuntime27Capability } from '../adapters/postgres/src/ordinary-document-list-reader.ts';
 for (const kind of ['categories','colors','fits'] as const) test(`fresh35 catalogue ${kind} verifies ordinary authority on its original readonly snapshot and filters retained rows`,async()=>{
- const steps=kind==='categories'?[begin(),count(3),categoryStep(),{sql:/^SELECT category_id, count\(\*\)::text AS product_count FROM naijue_erp.product WHERE deleted_at IS NULL GROUP BY category_id$/,rows:[{category_id:id,product_count:'2'}]},commit()]
+ const steps=kind==='categories'?[begin(),categoryStep(),{sql:/^SELECT category_id, count\(\*\)::text AS product_count FROM naijue_erp.product WHERE deleted_at IS NULL GROUP BY category_id$/,rows:[{category_id:id,product_count:'2'}]},commit()]
   :[begin(),count(1),{sql:new RegExp(`^SELECT id, code, name, enabled, version FROM naijue_erp.${kind==='colors'?'color':'fit'} WHERE deleted_at IS NULL AND `),rows:[nativeEntry]},commit()];
  const client=new Client(steps);let verified=0,acquired=0;
  const capability:OrdinaryDocumentRuntime27Capability={profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(actual,purpose){

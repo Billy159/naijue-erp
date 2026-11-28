@@ -157,3 +157,23 @@ test("category reorder audit filters keep persisted actions and the existing clo
     assert.equal(p.calls.at(-1)!.sql, "COMMIT");
   }
 });
+
+
+test("settings audit broad page defers actor labels but searches actor before count when requested", async () => {
+  for (const actorSearch of ["", "SYNTHETIC"]) {
+    const p = setup({ role: "WAREHOUSE" });
+    await new PostgresSettingsAuditUnitOfWork(p.driver).read(actor, { ...query, actorSearch }, new AbortController().signal);
+    const { sql, values } = p.calls.find(c => c.sql.includes("settings-audit:page"))!;
+    const [matched, projected] = sql.split("projected AS");
+    assert.equal(values[3], actorSearch);
+    if (actorSearch) {
+      assert.match(matched!, /LEFT JOIN naijue_erp.user_account u ON u.id=a.actor_account_id/);
+      assert.match(matched!, /strpos\(lower\(COALESCE\(s.name/);
+      assert.doesNotMatch(projected!, /LEFT JOIN naijue_erp.user_account/);
+    } else {
+      assert.doesNotMatch(matched!, /LEFT JOIN naijue_erp.user_account/);
+      assert.match(projected!, /LEFT JOIN naijue_erp.user_account u ON u.id=m.actor_account_id/);
+    }
+    assert.match(sql, /r.status='COMMITTED'/);
+  }
+});

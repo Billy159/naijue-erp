@@ -256,12 +256,26 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
     checkedProductActor(read.actor); const grant = checkedProductManagementGrant(read.grant), parameters = parseProductManagementCandidateQuery(read.parameters);
     return this.snapshot(read.signal, async query => {
       const candidates = candidateSource(parameters.kind, this.seasonArray);
-      const sql = `${scope(this.retainedDelete)}, native_candidates AS (${candidates}), matched_candidates AS (SELECT * FROM native_candidates
+      // Broad whole-catalogue product reads benefit from independent count/top-N
+      // plans rather than storing every matching product label in a shared spool.
+      const broadProduct = parameters.kind === "product" && grant.kind === "all" && parameters.search === "" && parameters.selectedIds.length === 0;
+      const sql = `${scope(this.retainedDelete)}, native_candidates AS (${candidates}),
+        matched_candidates AS ${broadProduct ? "NOT MATERIALIZED" : "MATERIALIZED"} (SELECT * FROM native_candidates
         WHERE (cardinality($3::text[]) = 0 OR id = ANY($3::text[])) AND ($4::text = '' OR strpos(lower(search_text), lower($4::text)) > 0))`;
       const values = [...scopeValues(grant), parameters.selectedIds, parameters.search];
-      const total = count(one((await query(`/* product-management:candidate-count */ ${sql} SELECT count(*)::text AS exact_total FROM matched_candidates`, values)).rows).exact_total);
-      const rows = (await query(`/* product-management:candidate-page */ ${sql} SELECT * FROM matched_candidates ORDER BY sort_text COLLATE "C", id LIMIT $5 OFFSET $6`,
+      // Return only the exact count plus the requested 20 rows in one request.
+      // LEFT JOIN keeps the count on an empty page.
+      const packet = (await query(`/* product-management:candidate-slice */ ${sql},
+        slice AS (SELECT * FROM matched_candidates ORDER BY sort_text COLLATE "C", id LIMIT $5 OFFSET $6)
+        SELECT counts.exact_total, slice.* FROM (SELECT count(*)::text AS exact_total FROM matched_candidates) counts
+        LEFT JOIN slice ON true ORDER BY slice.sort_text COLLATE "C", slice.id`,
         [...values, parameters.pageSize, (parameters.page - 1) * parameters.pageSize])).rows;
+      integrity(packet.length >= 1 && packet.length <= parameters.pageSize, "Invalid product candidate page packet");
+      const exact = packet[0]!.exact_total, total = count(exact);
+      integrity(packet.every(row => row.exact_total === exact), "Inconsistent exact candidate count");
+      const empty = packet[0]!.id === null;
+      integrity(!empty || packet.length === 1, "Repeated empty product candidate page");
+      const rows = empty ? [] : packet;
       const items: ProductManagementCandidate[] = rows.map(row => {
         if (parameters.kind === "category") integrity(row.parent_parent_id === null, "Native categories exceed the two-level contract");
         return { id: stringValue(row.id), label: stringValue(row.label),
@@ -280,10 +294,14 @@ function candidateSource(kind: ProductManagementCandidateKind, seasonArray: bool
   switch (kind) {
     case "product": return `SELECT p.id::text, p.product_code || ' ' || p.name AS label, p.product_code AS code, p.name,
       p.product_code || ' ' || p.name || ' ' || coalesce(p.system_item_code, '') AS search_text, p.product_code AS sort_text FROM authorized_products p`;
-    case "category": return `SELECT DISTINCT c.id::text, c.name AS label, c.parent_id::text, parent.name AS parent_name, parent.parent_id::text AS parent_parent_id,
+    case "category": return `WITH category_ids AS (
+      SELECT DISTINCT p.category_id FROM authorized_products p
+    ), visible_categories AS (
+      SELECT DISTINCT ids.id FROM category_ids p JOIN naijue_erp.product_category child ON child.id = p.category_id
+      CROSS JOIN LATERAL (VALUES (child.id), (child.parent_id)) ids(id)
+    ) SELECT c.id::text, c.name AS label, c.parent_id::text, parent.name AS parent_name, parent.parent_id::text AS parent_parent_id,
       coalesce(parent.name || ' / ', '') || c.name AS search_text, coalesce(parent.name || ' / ', '') || c.name AS sort_text
-      FROM authorized_products p JOIN naijue_erp.product_category child ON child.id = p.category_id
-      JOIN naijue_erp.product_category c ON c.id = child.id OR c.id = child.parent_id
+      FROM visible_categories v JOIN naijue_erp.product_category c ON c.id = v.id
       LEFT JOIN naijue_erp.product_category parent ON parent.id = c.parent_id`;
     case "year": return `SELECT DISTINCT p.year::text AS id, p.year::text || '年' AS label, p.year::text AS search_text, p.year::text AS sort_text FROM authorized_products p WHERE p.year IS NOT NULL`;
     case "season": return `SELECT DISTINCT d.id::text, d.name AS label, d.code || ' ' || d.name AS search_text, d.code AS sort_text FROM authorized_products p ${seasonArray ? "CROSS JOIN LATERAL unnest(p.season_ids) selected(season_id) JOIN naijue_erp.season d ON d.id=selected.season_id" : "JOIN naijue_erp.season d ON d.id = p.season_id"}`;

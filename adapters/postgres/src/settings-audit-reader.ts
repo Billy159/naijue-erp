@@ -41,30 +41,33 @@ function projection(column: "before_values" | "after_values", modules: readonly 
         FROM unnest(ARRAY[${keys}]::text[]) AS f(k) WHERE a.${column} ? k)`;
     }).join("\n")} ELSE '{"invalid":true}'::jsonb END END`;
 }
-function statement(modules: readonly SettingsAuditModule[], excludeHistorical: boolean, core: boolean): string {
+function statement(modules: readonly SettingsAuditModule[], excludeHistorical: boolean, core: boolean, filterActor: boolean): string {
   const nativeObjects = modules.map((module, index) => {
     const [table, name, code] = objects[module];
     return `SELECT '${module}'::text AS module,id,${name} AS name,${code} AS code FROM naijue_erp.${table}${core ? ` WHERE id=ANY($${10 + index}::uuid[])` : module === "CUSTOMER" && excludeHistorical ? ` WHERE ${EXACT_HISTORICAL_CUSTOMER_EXCLUSION}` : ""}`;
   }).join(" UNION ALL ");
+  // A broad search has no actor predicate. Resolve actor labels for the bounded page only.
+  const actors = "LEFT JOIN naijue_erp.user_account u ON u.id=";
+  const staff = "LEFT JOIN naijue_erp.staff s ON s.id=u.staff_id";
   return `/* settings-audit:page */ WITH objects AS (${nativeObjects}), matched AS MATERIALIZED (
     SELECT a.id,a.operation_id,a.object_type AS module,a.object_id,o.name AS object_name,o.code AS object_code,
-      a.actor_account_id,s.id AS actor_staff_id,s.name AS actor_name,u.login_name AS actor_login_name,
+      a.actor_account_id,${filterActor ? "s.id AS actor_staff_id,s.name AS actor_name,u.login_name AS actor_login_name," : ""}
       a.action,a.old_version,a.new_version,a.occurred_at
     FROM naijue_erp.audit_change a JOIN naijue_erp.operation_receipt r
       ON r.id=a.operation_id AND r.actor_account_id=a.actor_account_id AND r.target_type=a.object_type
       AND r.target_id=a.object_id AND r.action=a.action AND r.status='COMMITTED' AND r.result_data->>'version'=a.new_version::text
     JOIN objects o ON o.module=a.object_type AND o.id=a.object_id
-    LEFT JOIN naijue_erp.user_account u ON u.id=a.actor_account_id LEFT JOIN naijue_erp.staff s ON s.id=u.staff_id
+    ${filterActor ? `${actors}a.actor_account_id ${staff}` : ""}
     WHERE a.object_type=ANY($1::text[]) AND ($2::uuid IS NULL OR a.object_id=$2::uuid)
       AND ($3::text='' OR strpos(lower(COALESCE(o.name,'')),lower($3))>0 OR strpos(lower(COALESCE(o.code,'')),lower($3))>0)
-      AND ($4::text='' OR strpos(lower(COALESCE(s.name,'')),lower($4))>0 OR strpos(lower(COALESCE(u.login_name,'')),lower($4))>0)
+      AND ${filterActor ? "(strpos(lower(COALESCE(s.name,'')),lower($4::text))>0 OR strpos(lower(COALESCE(u.login_name,'')),lower($4::text))>0)" : "$4::text=''"}
       AND ($5::text IS NULL OR a.action=$5)
       AND ($6::date IS NULL OR a.occurred_at >= ($6::date::timestamp AT TIME ZONE 'Asia/Shanghai'))
       AND ($7::date IS NULL OR a.occurred_at < (($7::date+1)::timestamp AT TIME ZONE 'Asia/Shanghai'))
   ), page AS (SELECT * FROM matched ORDER BY occurred_at DESC NULLS LAST,id DESC LIMIT $8 OFFSET $9),
   projected AS (SELECT m.id,m.occurred_at,jsonb_build_object(
     'id',m.id,'operation_id',m.operation_id,'module',m.module,'object_id',m.object_id,'object_name',m.object_name,'object_code',m.object_code,
-    'actor_account_id',m.actor_account_id,'actor_staff_id',m.actor_staff_id,'actor_name',m.actor_name,'actor_login_name',m.actor_login_name,
+     'actor_account_id',m.actor_account_id,'actor_staff_id',${filterActor ? "m.actor_staff_id" : "s.id"},'actor_name',${filterActor ? "m.actor_name" : "s.name"},'actor_login_name',${filterActor ? "m.actor_login_name" : "u.login_name"},
     'action',m.action,'old_version',m.old_version,'new_version',m.new_version,
     'occurred_at',to_char(m.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
     'before_values',${projection("before_values", modules)},'after_values',${projection("after_values", modules)},
@@ -74,6 +77,7 @@ function statement(modules: readonly SettingsAuditModule[], excludeHistorical: b
           THEN (SELECT COALESCE(jsonb_agg(c->'action' ORDER BY n),'[]'::jsonb) FROM jsonb_array_elements(a.after_values->'account_credentials') WITH ORDINALITY AS credentials(c,n))
           ELSE 'null'::jsonb END ELSE 'null'::jsonb END) AS item
     FROM page m JOIN naijue_erp.audit_change a ON a.id=m.id
+    ${filterActor ? "" : `${actors}m.actor_account_id ${staff}`}
   ), packed AS (SELECT COALESCE(jsonb_agg(item ORDER BY occurred_at DESC NULLS LAST,id DESC),'[]'::jsonb) AS items FROM projected)
   SELECT (SELECT count(*)::text FROM matched) AS total,
     CASE WHEN octet_length(items::text)<=4194304 THEN items ELSE NULL END AS items,
@@ -121,7 +125,7 @@ export class PostgresSettingsAuditUnitOfWork implements SettingsAuditReader {
       }
       for (const module of modules) if (maintenanceKinds.includes(module as MaintenanceKind)) await evidence.assertAllowed(actor, module as MaintenanceKind, "LIST");
       activeSettingsAudit(signal);
-      const rows = (await client.query(statement(modules, this.excludeHistorical, this.core !== undefined), [modules, query.objectId, query.objectSearch, query.actorSearch,
+      const rows = (await client.query(statement(modules, this.excludeHistorical, this.core !== undefined, query.actorSearch !== ""), [modules, query.objectId, query.objectSearch, query.actorSearch,
         query.action === "ALL" ? null : query.action, query.dateFrom, query.dateTo, query.pageSize, (query.page - 1) * query.pageSize, ...memberIds])).rows;
       activeSettingsAudit(signal);
       requireDomain(rows.length === 1 && rows[0]!.too_large === false && Array.isArray(rows[0]!.items), "INVALID_SETTINGS_AUDIT_DATA", "Bounded operation log page unavailable");

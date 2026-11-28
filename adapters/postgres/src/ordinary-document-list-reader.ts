@@ -69,8 +69,10 @@ const cacheSuffixWidth = 14;
 const stamp = (column: string) => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const salesFrom = 'naijue_erp.sales_header h';
 const transferFrom = 'naijue_erp.transfer_header h JOIN naijue_erp.warehouse fw ON fw.id=h.from_warehouse_id JOIN naijue_erp.warehouse tw ON tw.id=h.to_warehouse_id';
+/** A statement-local plan expression; distinct statements still verify their snapshot. */
+export const STATEMENT_PUBLICATION_READY_SQL = '(SELECT naijue_erp.standard_business_ready())';
 /** Explicit predicate complements verified runtime-role RLS; it is never an authorization grant. */
-export const ORDINARY_DOCUMENT_PUBLICATION_SQL = `naijue_erp.standard_business_ready() AND (h.import_batch_id IS NULL OR EXISTS(SELECT 1 FROM naijue_erp.import_batch b WHERE b.id=h.import_batch_id AND b.status='IMPORTED'))`;
+export const ORDINARY_DOCUMENT_PUBLICATION_SQL = `${STATEMENT_PUBLICATION_READY_SQL} AND (h.import_batch_id IS NULL OR EXISTS(SELECT 1 FROM naijue_erp.import_batch b WHERE b.id=h.import_batch_id AND b.status='IMPORTED'))`;
 function fail(message: string): never { throw new DomainError('INVALID_DATABASE_VALUE', message); }
 function one(result: PgOrdinaryDocumentResult): Record<string, unknown> { if (result.rows.length !== 1) fail('One ordinary aggregate row required'); return result.rows[0]!; }
 function exact(value: unknown, unsigned = false): bigint {
@@ -181,7 +183,7 @@ class Predicate {
   readonly values: unknown[] = []; readonly parts: string[];
   bind(value: unknown): string { this.values.push(value); return `$${this.values.length}`; }
   constructor(kind: Kind, scope: Scope, identity: CurrentIdentity, parameters: Parameters, native: boolean) {
-    this.parts = [native ? 'naijue_erp.standard_business_ready()' : ORDINARY_DOCUMENT_PUBLICATION_SQL];
+    this.parts = [native ? STATEMENT_PUBLICATION_READY_SQL : ORDINARY_DOCUMENT_PUBLICATION_SQL];
     const columns: Readonly<Record<string, string>> = kind === 'sales' ? { hallId: 'h.hall_id', warehouseId: 'h.warehouse_id', salespersonId: 'h.salesperson_id', createdByAccountId: 'h.created_by_account_id', createdHallId: 'h.created_hall_id' }
       : { fromHallId: 'fw.hall_id', toHallId: 'tw.hall_id', fromWarehouseId: 'h.from_warehouse_id', toWarehouseId: 'h.to_warehouse_id', createdByAccountId: 'h.created_by_account_id', createdHallId: 'h.created_hall_id', createdRole: 'h.created_role' };
     if (scope.kind === 'restricted') this.parts.push(`(${scope.clauses.map(clause => `(${Object.entries(clause).map(([key, value]) => `${columns[key]}=${this.bind(value)}::${key === 'createdRole' ? 'text' : 'uuid'}`).join(' AND ')})`).join(' OR ')})`);
@@ -265,7 +267,26 @@ function firstPageAndCountSql(kind: Kind, p: Predicate, parameters: Parameters):
     SELECT first_page.*,exact_count.exact_total FROM exact_count LEFT JOIN first_page ON TRUE
     ORDER BY first_page.list_order_created_at DESC NULLS LAST,first_page.id ASC`;
 }
-function totalsSql(kind: Kind, p: Predicate): string {
+// Keep authority in the original matched-header predicates. Certification is
+// read in the same RR snapshot, never cached between calls or identities.
+async function maintainedTotalsAvailable(query: Query, kind: Kind): Promise<boolean> {
+  const prefix = kind === 'sales' ? 'sales' : 'transfer';
+  const projection = prefix + '_maintained_totals_v1';
+  const source = kind === 'sales' ? 'sales_line' : 'transfer_line';
+  const installed = one(await query(`/* ordinary-document:maintained-installed */
+    SELECT coalesce(pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.document_maintained_totals_state_v1'),'SELECT')
+      AND pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.${projection}'),'SELECT'),false) installed`));
+  if (installed.installed !== true) return false;
+  return one(await query(`/* ordinary-document:maintained-certified */
+    SELECT EXISTS(SELECT 1 FROM naijue_erp.document_maintained_totals_state_v1 WHERE singleton)
+      AND (SELECT count(*) FROM pg_catalog.pg_trigger t
+        JOIN (VALUES ('insert'),('update'),('delete'),('truncate')) AS expected(event)
+          ON t.tgname='${prefix}_maintained_totals_'||expected.event||'_v1'
+        WHERE t.tgrelid='naijue_erp.${source}'::regclass
+          AND t.tgfoid=pg_catalog.to_regprocedure('naijue_erp.${prefix}_maintained_totals_'||expected.event||'_v1()')
+          AND t.tgenabled IN ('O','A'))=4 certified`)).certified === true;
+}
+function totalsSql(kind: Kind, p: Predicate, maintained: boolean): string {
   const owner = kind === 'sales' ? 'sales_id' : 'transfer_id', table = kind === 'sales' ? 'sales_line' : 'transfer_line';
   const sales = kind === 'sales';
   const money = sales ? ',' + ['gross_amount', 'order_discount', 'net_due'].map(column => `coalesce(sum(h.${column}::numeric),0)::text AS ${column}`).join(',') : '';
@@ -274,7 +295,12 @@ function totalsSql(kind: Kind, p: Predicate): string {
   // zero, and any unknown gift classification propagates to all sales totals.
   // Aggregate lines and headers separately to avoid per-document groups and
   // without multiplying monetary totals by the number of current lines.
-  const metrics = sales
+  const metrics = maintained
+    ? sales ? `coalesce(bool_or(l.unknown_count>0),false) AS unknown_gift,
+       coalesce(sum(l.quantity),0) AS quantity,coalesce(sum(l.incoming_quantity),0) AS incoming_quantity,
+       coalesce(sum(l.outgoing_quantity),0) AS outgoing_quantity`
+      : 'coalesce(sum(l.quantity),0) AS quantity'
+    : sales
     ? `coalesce(bool_or(l.is_gift IS NULL),false) AS unknown_gift,
        coalesce(sum(l.quantity::numeric) FILTER(WHERE l.is_gift IS FALSE),0) AS quantity,
        coalesce(sum(-(l.quantity::numeric)) FILTER(WHERE l.is_gift IS FALSE AND l.quantity<0),0) AS incoming_quantity,
@@ -285,7 +311,7 @@ function totalsSql(kind: Kind, p: Predicate): string {
     : 'q.quantity::text AS quantity';
   return `/* ordinary-document:totals:${kind} */ WITH matched AS MATERIALIZED (SELECT ${fields} FROM ${sales ? salesFrom : transferFrom} WHERE ${p.where()}),
     header_totals AS (SELECT count(*)::text AS exact_total${money} FROM matched h),
-    line_totals AS (SELECT ${metrics} FROM matched h JOIN naijue_erp.${table} l ON l.${owner}=h.id AND l.is_current)
+    line_totals AS (SELECT ${metrics} FROM matched h JOIN naijue_erp.${maintained ? (sales ? 'sales_maintained_totals_v1' : 'transfer_maintained_totals_v1') : table} l ON ${maintained ? 'l.document_id=h.id' : `l.${owner}=h.id AND l.is_current`})
     SELECT t.*,${values} FROM header_totals t CROSS JOIN line_totals q`;
 }
 /** New ordinary-only adapter. No Pool ownership, listener, schema issuer, mutation, persistent cache,
@@ -365,7 +391,8 @@ export class PostgresOrdinaryDocumentListReader {
     const current = pageRevision(context, parameters, page);
     requireDomain(current.slice(0, -cacheSuffixWidth) === expectedRevision.slice(0, -cacheSuffixWidth),
       'DOCUMENT_READ_CHANGED', 'Ordinary page changed; refresh the page before reading totals');
-    const row = one(await query(totalsSql(kind, p), p.values));
+    const maintained = this.#options.profile === 'source-confirmed-unified-native-v1' && await maintainedTotalsAvailable(query, kind);
+    const row = one(await query(totalsSql(kind, p, maintained), p.values));
     requireDomain(exact(row.exact_total, true) === page.exactTotal, 'INVALID_DATABASE_VALUE', 'Ordinary totals do not match the authorized count');
     return row;
   }

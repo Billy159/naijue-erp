@@ -64,7 +64,8 @@ class ScriptedPool implements PgInventoryLedgerQueryPool, PgInventoryLedgerQuery
         rows = this.entries.filter(entry => after === null || inventoryLedgerBefore({ postedAt: entry.postedAt, entryId: entry.id }, after)).slice(0, Number(values[5])).map(nativeEntry); break;
       }
       case "filtered-count":
-      case "numbered-entries": {
+      case "numbered-entries":
+      case "numbered-with-count": {
         const filtered = this.entries.filter(entry => {
           const d = entry.display!;
           return (values[3] === null || d.date >= String(values[3])) && (values[4] === null || d.date <= String(values[4]))
@@ -73,7 +74,9 @@ class ScriptedPool implements PgInventoryLedgerQueryPool, PgInventoryLedgerQuery
         rows = stage === "filtered-count" ? [{ total: String(filtered.length) }] : filtered.slice(Number(values[8]), Number(values[8]) + Number(values[7])).map(entry => ({
           ...nativeEntry(entry), display_date: entry.display!.date, display_business_type: entry.display!.businessType,
           display_source_number: entry.display!.sourceNumber, display_operator_account_id: entry.display!.operator.accountId, display_operator_name: entry.display!.operator.name
-        })); break;
+        }));
+        if (stage === "numbered-with-count") rows = rows.length ? rows.map(row => ({ ...row, total: String(filtered.length) })) : [{ id: null, total: String(filtered.length) }];
+        break;
       }
       default: assert.ok(["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "COMMIT", "ROLLBACK"].includes(stage), `Unexpected scripted SQL stage ${stage}`); rows = [];
     }
