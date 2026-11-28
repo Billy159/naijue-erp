@@ -317,3 +317,45 @@ test("bounded pg: end failure and unresolved end have finite sanitized outcomes,
 test("bounded pg: resource errors expose stable sanitized codes", () => {
   const error = new PostgresResourceError("PG_POOL_OVERLOADED"); assert.equal(error.name, "PostgresResourceError"); safe(error);
 });
+
+test("bounded observer records fixed tags, first DB failure and point-in-time saturated pool", async () => {
+  const {createRequestDiagnostic,withRequestDiagnostic,observeRequestStage} = await import("../apps/api/src/request-diagnostics.ts");
+  const {IncomingMessage} = await import("node:http"); const {Socket} = await import("node:net");
+  const request = (url: string) => { const req = new IncomingMessage(new Socket()); req.url = url; req.method = "POST"; return createRequestDiagnostic(req); };
+  const inventory = request("/api/inventory/query?PRIVATE");
+  const preview = request("/api/products/images/query");
+  const transfer = request("/api/transfers/totals/query");
+  const unrelated = request("/api/products/prices/query");
+  const driver = new SyntheticDriver(), raw = new SyntheticClient();
+  driver.steps.push(async () => raw);
+  const pool = new BoundedPostgresPool({...config(),maxPendingAcquisitions:0}, () => driver, observeRequestStage);
+  const first = await withRequestDiagnostic(inventory, () => pool.connect());
+  await assert.rejects(withRequestDiagnostic(preview, () => pool.connect()), {code:"PG_POOL_OVERLOADED"});
+  assert.deepEqual(preview.readFacts?.pressure, [1,0,1,0]);
+  assert.equal(preview.readFacts?.first, "P");
+  assert.equal(preview.errorCode, "PG_POOL_OVERLOADED");
+  await withRequestDiagnostic(inventory, () => first.query("/* inventory:products */ SELECT $1", ["PRIVATE"]));
+  const fail = Object.assign(new Error("PRIVATE"), {code:"57014"});
+  raw.steps.push(async () => { throw fail; }, async () => { throw Object.assign(new Error("PRIVATE"), {code:"40P01"}); });
+  await withRequestDiagnostic(inventory, async () => {
+    await assert.rejects(first.query("/* inventory:catalog-status */ SELECT $1", ["PRIVATE"]), {code:"57014"});
+    await assert.rejects(first.query("ROLLBACK"), {code:"40P01"});
+    first.release();
+  });
+  assert.equal(inventory.readFacts?.first, "IT");
+  assert.equal(inventory.readFacts?.state, "57014");
+  assert.equal(inventory.errorCode, "DB_TIMEOUT");
+  assert.ok(inventory.readFacts?.ms.IC !== undefined && inventory.readFacts.ms.Q !== undefined);
+  await withRequestDiagnostic(transfer, async () => {
+    const client = await pool.connect();
+    for (const tag of ["count","page","totals"]) await client.query("/* ordinary-document:"+tag+":transfers */ SELECT $1", ["PRIVATE"]);
+    await client.query("/* private:unknown */ SELECT $1", ["PRIVATE"]);
+    client.release();
+  });
+  assert.equal(transfer.operation,"READ");
+  assert.deepEqual(Object.keys(transfer.readFacts!.ms), ["P","TC","TP","TT","Q"]);
+  await withRequestDiagnostic(unrelated, async () => {const client = await pool.connect(); await client.query("SELECT $1",["PRIVATE"]); client.release();});
+  assert.equal(unrelated.readFacts, undefined);
+  assert.ok(!JSON.stringify({inventory,preview,transfer}).includes("PRIVATE"));
+  await pool.dispose();
+});

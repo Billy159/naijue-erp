@@ -15,7 +15,20 @@ const socketPath = ownerDirectory + '/capacity-accounting.sock';
 const byteLimit = 65536;
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-const fail = (): never => { throw new Error('Current production owner authorization unavailable'); };
+export type ProductionAdmissionReason = 'UNBOUND'|'OWNER_UNAVAILABLE'|'PROOF_UNAVAILABLE'|'IDENTITY'|'STATE_INVALID'|'STALE'|'SEQUENCE'|'CLOSED';
+const refusalReasons=new WeakMap<object,ProductionAdmissionReason>();
+function noteRefusal(error:unknown,reason:ProductionAdmissionReason):never {
+  if(error!==null&&typeof error==='object')refusalReasons.set(error,reason);
+  throw error;
+}
+export function productionAdmissionReason(error:unknown):ProductionAdmissionReason|undefined {
+  return error!==null&&typeof error==='object'?refusalReasons.get(error):undefined;
+}
+const fail = (reason?:ProductionAdmissionReason): never => {
+  const error=new Error('Current production owner authorization unavailable');
+  if(reason)return noteRefusal(error,reason);
+  throw error;
+};
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value, key))) return fail();
@@ -97,27 +110,34 @@ export function createProductionGeneration(input: unknown, proofSha256: string, 
   function checkState(openRequired: boolean): Promise<void> {
     // Serialize observations so an overlapping read cannot roll back the last seen sequence.
     const result = reads.then(async () => {
-      if (!binding) return fail();
-      const state = record(await ports.readState(),['generationProofSha256','owner','postgres','app',
-        'capacityWindowToken','sequence','observedAt','writeAdmission']);
-      await binding.assertCurrent();
+      if (!binding) return fail('UNBOUND');
+      let received:unknown;
+      try{received=await ports.readState();}catch(error){return noteRefusal(error,'OWNER_UNAVAILABLE');}
+      let state:Record<string,unknown>;
+      try { state=record(received,['generationProofSha256','owner','postgres','app',
+        'capacityWindowToken','sequence','observedAt','writeAdmission']); }
+      catch(error){return noteRefusal(error,'STATE_INVALID');}
+      try{await binding.assertCurrent();}catch(error){return noteRefusal(error,'PROOF_UNAVAILABLE');}
       const {sequence,observedAt} = state;
       if (state.generationProofSha256 !== proofSha256 || !isDeepStrictEqual(state.owner,binding.proof.owner) ||
-          !isDeepStrictEqual(state.postgres,binding.proof.postgres) || !integer(sequence) || !integer(observedAt) ||
-          observedAt < binding.proof.checkedAt || !fresh(observedAt) ||
-          (state.writeAdmission !== 'OPEN' && state.writeAdmission !== 'CLOSED') ||
-          (last && (sequence < last.sequence || observedAt < last.observedAt ||
-            (sequence === last.sequence && !isDeepStrictEqual(last.value,state))))) return fail();
-      const app = state.app === null ? null : record(state.app,['containerId','process']);
-      if (state.capacityWindowToken !== null && typeof state.capacityWindowToken !== 'string') return fail();
+          !isDeepStrictEqual(state.postgres,binding.proof.postgres)) return fail('IDENTITY');
+      if (!integer(sequence) || !integer(observedAt)) return fail('STATE_INVALID');
+      if (observedAt < binding.proof.checkedAt || !fresh(observedAt)) return fail('STALE');
+      if (state.writeAdmission !== 'OPEN' && state.writeAdmission !== 'CLOSED') return fail('STATE_INVALID');
+      if (last && (sequence < last.sequence || observedAt < last.observedAt ||
+            (sequence === last.sequence && !isDeepStrictEqual(last.value,state)))) return fail('SEQUENCE');
+      let app:Record<string,unknown>|null;
+      try { app=state.app === null ? null : record(state.app,['containerId','process']); }
+      catch(error){return noteRefusal(error,'STATE_INVALID');}
+      if (state.capacityWindowToken !== null && typeof state.capacityWindowToken !== 'string') return fail('STATE_INVALID');
       // An otherwise current observation supersedes older OPEN states even if
       // its APP or capacity binding no longer authorizes this process.
       last = {sequence,observedAt,value:state,open:false};
       const open = state.writeAdmission === 'OPEN';
-      if (app === null ? open : app.containerId !== appContainerId || !isDeepStrictEqual(app.process,config.process)) return fail();
-      if ((open || state.capacityWindowToken !== null) && state.capacityWindowToken !== config.window.token) return fail();
+      if (app === null ? open : app.containerId !== appContainerId || !isDeepStrictEqual(app.process,config.process)) return fail('IDENTITY');
+      if ((open || state.capacityWindowToken !== null) && state.capacityWindowToken !== config.window.token) return fail('IDENTITY');
       last.open = open;
-      if (openRequired && !open) return fail();
+      if (openRequired && !open) return fail('CLOSED');
     });
     reads = result.catch(() => { if (last) last.open = false; });
     return result;

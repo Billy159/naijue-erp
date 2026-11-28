@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as tick} from 'node:timers/promises';
 import {createCapacityAdmission, CapacityAdmissionRejected, CAPACITY_VOLUMES} from '../apps/api/src/capacity-admission.ts';
-import {createProductionGeneration} from '../apps/api/src/production-generation.ts';
+import {createProductionGeneration,productionAdmissionReason,type ProductionAdmissionReason} from '../apps/api/src/production-generation.ts';
 import type {CapacityBinding, CapacityBytes, CapacityReading, CapacityWindow, CapacityPhysicalVolumes} from '../apps/api/src/capacity-admission.ts';
 const amount = (n: bigint): CapacityBytes => Object.fromEntries(CAPACITY_VOLUMES.map(k => [k,n])) as Record<typeof CAPACITY_VOLUMES[number],bigint>;
 const distinctVolumes:CapacityPhysicalVolumes={postgres:'SYNTHETIC-PG-VOL',wal:'SYNTHETIC-WAL-VOL',backup:'SYNTHETIC-BACKUP-VOL',system:'SYNTHETIC-SYSTEM-VOL',media:'SYNTHETIC-MEDIA-VOL'};
@@ -229,6 +229,8 @@ test('A02 physical unknown mapping has no distinct-volume fallback at window/cur
 
 test('formal owner allows private readiness at CLOSED and validates live generation on every business check',async()=>{
   const f = setup();
+  const denied=(reason:ProductionAdmissionReason)=>(error:unknown)=>{assert.equal(productionAdmissionReason(error),reason);return true;};
+  let ownerUnavailable=false;
   const owner = {linuxBootId:'synthetic-boot',pid:73,startTicks:'50'};
   const process = {pid:1,linuxBootId:owner.linuxBootId,linuxStartTicks:'150'};
   const postgres = {containerId:'a'.repeat(64),startedAt:'synthetic-container-start',postmasterStart:'synthetic-pg-start'};
@@ -238,23 +240,27 @@ test('formal owner allows private readiness at CLOSED and validates live generat
     sequence:1,observedAt:1000,writeAdmission:'CLOSED'};
   const generation = createProductionGeneration({maxOwnerStateAgeMs:40,capacityWindowId:'d'.repeat(64),appContainerId},
     sha,{process,window:f.window,probeTimeoutMillis:50},{
-      readState:async()=>structuredClone(state),request:async()=>{throw new Error('No write expected')},now:f.options.now
+      readState:async()=>{if(ownerUnavailable)throw Error('SYNTHETIC_PRIVATE');return structuredClone(state);},request:async()=>{throw new Error('No write expected')},now:f.options.now
     });
   let proofCurrent = true;
+  await assert.rejects(generation.assertOperational(),denied('UNBOUND'));
   await generation.bind({owner,postgres,checkedAt:990},async()=>{if(!proofCurrent)throw new Error('Replaced proof');});
   await generation.privateRead(()=>generation.assertOperational());
-  await assert.rejects(generation.assertOperational());
+  await assert.rejects(generation.assertOperational(),denied('CLOSED'));
   state = {...state,app,capacityWindowToken:f.window.token,sequence:2,writeAdmission:'OPEN'};
   await generation.assertOperational();
   await generation.assertOperational(); // Same observation and same sequence are idempotent reads.
+  ownerUnavailable=true;
+  await assert.rejects(generation.assertOperational(),denied('OWNER_UNAVAILABLE'));
+  ownerUnavailable=false;
   proofCurrent = false;
-  await assert.rejects(generation.assertOperational(),/Replaced proof/);
+  await assert.rejects(generation.assertOperational(),error=>{assert.match(String(error),/Replaced proof/);return denied('PROOF_UNAVAILABLE')(error);});
   proofCurrent = true;
   const opened = state;
   state = {...state,sequence:3,app:{...app,containerId:'e'.repeat(64)}};
-  await assert.rejects(generation.assertOperational());
+  await assert.rejects(generation.assertOperational(),denied('IDENTITY'));
   state = opened; // Older valid OPEN cannot supersede the rejected newer CID.
-  await assert.rejects(generation.assertOperational());
+  await assert.rejects(generation.assertOperational(),denied('SEQUENCE'));
   state = {...opened,sequence:4};
   await generation.assertOperational();
   const current = state;
@@ -269,7 +275,7 @@ test('formal owner allows private readiness at CLOSED and validates live generat
   await assert.rejects(generation.assertOperational());
   state = {...opened,sequence:7};
   f.setTime(1040);
-  await assert.rejects(generation.privateRead(()=>generation.assertOperational()));
+  await assert.rejects(generation.privateRead(()=>generation.assertOperational()),denied('STALE'));
 });
 
 test('formal admission uses owner cumulative usage across process instances and reads uncertain original keys',async()=>{

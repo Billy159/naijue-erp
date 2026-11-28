@@ -30,6 +30,7 @@ test('a season read refused by production admission retains its bounded 503 reas
  installRequestDiagnostics(app); let context: ReturnType<typeof requestDiagnostic>; let handlerCalls = 0;
  app.addHook('onRequest', async (request, reply) => {
   context = requestDiagnostic(request.raw);
+  observeRequestStage('AUTHENTICATION',{code:'SERVICE_NOT_READY'},{phase:'A',elapsedMs:3,admission:'STALE'});
   return reply.code(503).send({error:{code:'SERVICE_NOT_READY',message:'PRIVATE_REASON'}});
  });
  app.post('/dictionary-read/seasons/query', async () => { handlerCalls++; return {}; });
@@ -37,5 +38,7 @@ test('a season read refused by production admission retains its bounded 503 reas
  assert.equal(response.statusCode,503);
  assert.equal(handlerCalls,0);
  assert.equal(context?.errorCode,'SERVICE_NOT_READY');
+ assert.deepEqual(context?.readFacts,{ms:{A:3},first:'A',admission:'STALE'});
+ assert.ok(!response.body.includes('STALE'));
  assert.ok(!JSON.stringify(context).includes('PRIVATE_REASON'));
 });

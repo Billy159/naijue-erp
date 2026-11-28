@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ProductionAdmissionReason } from './production-generation.ts';
+import type { PostgresDiagnosticSample } from '../../../adapters/postgres/src/bounded-pool.ts';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { FastifyInstance } from 'fastify';
@@ -48,6 +50,8 @@ const readRoutes=new Set([
  '/transfers/detail/query',
  '/transfers/history/query',
  '/transfers/query',
+ '/transfers/totals/query',
+ '/sales/totals/query',
  '/transfers/receipts/:requestKey',
  '/transfers/warehouses/query',
  '/auth/session'
@@ -55,7 +59,13 @@ const readRoutes=new Set([
 const routes=new Set([...readRoutes,'/auth/login','/auth/logout','/auth/change-password','/sales/commands','/transfers/commands','/products/commands','/product-maintenance/commands','/staff/commands','/accounts/commands','/products/v2/commands','/healthz','/readyz']);
 const codes=new Set(['UNAUTHENTICATED','FORBIDDEN','NOT_FOUND','INTERNAL_ERROR','CAPACITY_ADMISSION_UNAVAILABLE','LOGIN_ADMISSION_BUSY','PASSWORD_WORK_BUSY','PG_POOL_OVERLOADED','PG_POOL_CLOSED','PG_ACQUIRE_TIMEOUT','PG_ACQUIRE_FAILED','PG_CLIENT_CLOSED','PG_QUERY_IN_PROGRESS','PG_QUERY_FAILED','PG_RELEASE_FAILED','SERVICE_NOT_READY','PRODUCT_MANAGEMENT_READ_TIMEOUT','PRODUCT_MANAGEMENT_READ_ABORTED','PRODUCT_MANAGEMENT_STOCK_NOT_READY']);
 export type DiagnosticStage='HOST_VALIDATION'|'AUTHENTICATION'|'VALIDATION'|'HANDLER'|'POOL_ACQUIRE'|'DB_QUERY'|'SERIALIZE'|'COMPLETE';
-export interface RequestDiagnostic {readonly requestId:string;routeTemplate:string;operation:'READ'|'WRITE';stage:DiagnosticStage;errorCode:string|null;failureStage:DiagnosticStage|null;poolRejections:number;admissionRejections:number}
+const timedRoutes = new Set(['/inventory/query','/transfers/totals/query','/products/basics/query',
+ '/products/images/query','/products/specifications/query','/dictionary-read/seasons/query']);
+type ReadPhase = PostgresDiagnosticSample['phase']|'A';
+const readPhases = new Set<ReadPhase>(['P','Q','IP','IW','IC','IB','IT','DR','TC','TP','TT','TM','A']);
+type ReadTiming = Partial<Record<ReadPhase, number>>;
+interface FixedReadDiagnostics { ms:ReadTiming; admission?:ProductionAdmissionReason; first?:ReadPhase; state?:string; pressure?:PostgresDiagnosticSample['pressure'] }
+export interface RequestDiagnostic { readFacts?:FixedReadDiagnostics;readonly requestId:string;routeTemplate:string;operation:'READ'|'WRITE';stage:DiagnosticStage;errorCode:string|null;failureStage:DiagnosticStage|null;poolRejections:number;admissionRejections:number}
 const contexts=new WeakMap<IncomingMessage,RequestDiagnostic>(),local=new AsyncLocalStorage<RequestDiagnostic>();
 export function createRequestDiagnostic(request:IncomingMessage,requestId=randomUUID()):RequestDiagnostic{
  const value:RequestDiagnostic={requestId,routeTemplate:'OTHER',operation:request.method==='GET'||request.method==='HEAD'?'READ':'WRITE',stage:'HOST_VALIDATION',errorCode:null,failureStage:null,poolRejections:0,admissionRejections:0};
@@ -65,11 +75,22 @@ export function createRequestDiagnostic(request:IncomingMessage,requestId=random
 }
 export function requestDiagnostic(request:IncomingMessage){return contexts.get(request);}
 export function withRequestDiagnostic<T>(context:RequestDiagnostic,work:()=>T):T{return local.run(context,work);}
-export function observeRequestStage(stage:DiagnosticStage,error?:unknown):void{
- const context=local.getStore();if(!context)return;context.stage=stage;
+export function observeRequestStage(stage:DiagnosticStage,error?:unknown,sample?:PostgresDiagnosticSample|{phase:'A';elapsedMs:number;pressure?:never;admission?:ProductionAdmissionReason}):void{
+ const context=local.getStore();if(!context)return;
+ if(error!==undefined||!sample)context.stage=stage;
+ const descriptor=error&&typeof error==='object'?Object.getOwnPropertyDescriptor(error,'code'):undefined;
+ const raw=descriptor&&'value'in descriptor?descriptor.value:undefined;
+ if(sample&&timedRoutes.has(context.routeTemplate)&&readPhases.has(sample.phase)&&Number.isFinite(sample.elapsedMs)&&sample.elapsedMs>=0){
+  const facts=context.readFacts??={ms:{}};
+  facts.ms[sample.phase]=Math.min(2147483647,(facts.ms[sample.phase]??0)+Math.round(sample.elapsedMs));
+  if(sample.phase==='A'&&sample.admission)facts.admission=sample.admission;
+  if(error!==undefined&&!facts.first){
+   facts.first=sample.phase;
+   if(stage==='DB_QUERY'&&typeof raw==='string'&&/^[0-9A-Z]{5}$/.test(raw))facts.state=raw;
+   if(raw==='PG_POOL_OVERLOADED'&&sample.pressure)facts.pressure=sample.pressure;
+  }
+ }
  if(error!==undefined){
-  const descriptor=error&&typeof error==='object'?Object.getOwnPropertyDescriptor(error,'code'):undefined;
-  const raw=descriptor&&'value'in descriptor?descriptor.value:undefined;
   const code=raw==='57014'?'DB_TIMEOUT':raw==='40P01'?'DB_DEADLOCK':typeof raw==='string'&&codes.has(raw)?raw:'UNKNOWN_FAILURE';
   if(!context.errorCode){context.errorCode=code;context.failureStage=stage;}
   // Per-request category indicators, not hook/event counts: propagated errors must not inflate totals.

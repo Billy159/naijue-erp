@@ -129,6 +129,30 @@ interface Acquisition {
 }
 interface Lease { close(error?: Error | boolean): void }
 
+// Fixed tags are the only SQL-derived data eligible for request diagnostics.
+const queryPhases = {
+  'inventory:publication':'IP', 'inventory:warehouses':'IW',
+  'inventory:admission-witness':'IW', 'inventory:native-admission-witness':'IW',
+  'inventory:additional-sku-qualification':'IW', 'inventory:products':'IC',
+  'inventory:sizes':'IC', 'inventory:skus':'IC', 'inventory:balances':'IB',
+  'inventory:catalog-status':'IT', 'ordinary-document:revision':'DR',
+  'ordinary-document:count:transfers':'TC', 'ordinary-document:page:transfers':'TP',
+  'ordinary-document:totals:transfers':'TT', 'ordinary-document:maintained-installed':'TM',
+  'ordinary-document:maintained-certified':'TM',
+} as const;
+export type PostgresDiagnosticPhase = 'P' | 'Q' | typeof queryPhases[keyof typeof queryPhases];
+export interface PostgresDiagnosticSample {
+  readonly phase: PostgresDiagnosticPhase;
+  readonly elapsedMs: number;
+  readonly pressure?: readonly [activeSlots: number, queued: number, maxSlots: number, maxQueued: number];
+}
+type PostgresObserver = (stage: "POOL_ACQUIRE" | "DB_QUERY", error?: unknown, sample?: PostgresDiagnosticSample) => void;
+function queryPhase(text: string): PostgresDiagnosticPhase {
+  const tag = /^\s{0,16}\/\* ([a-z:-]{1,63}) \*\//.exec(text.slice(0, 88))?.[1];
+  return tag && Object.hasOwn(queryPhases, tag) ? queryPhases[tag as keyof typeof queryPhases] : 'Q';
+}
+const elapsed = (start: number) => Math.min(2147483647, Math.max(0, Math.round(performance.now() - start)));
+
 /** Lazy composition leaf. Construction does not connect, migrate, seed or start a service.
  * No query, transaction, acquisition or ambiguous COMMIT is ever retried here. */
 export class BoundedPostgresPool {
@@ -143,9 +167,9 @@ export class BoundedPostgresPool {
   #dispose: Promise<void> | undefined;
   #checkDisposed: (() => void) | undefined;
 
-  readonly #observer: ((stage: "POOL_ACQUIRE" | "DB_QUERY", error?: unknown) => void) | undefined;
-  #observe(stage: "POOL_ACQUIRE" | "DB_QUERY", error?: unknown): void { try { this.#observer?.(stage, error); } catch { /* Diagnostics cannot affect resource semantics. */ } }
-  constructor(config: BoundedPostgresConfig, createDriver: PostgresPoolDriverFactory = options => new Pool(options), observer?: (stage: "POOL_ACQUIRE" | "DB_QUERY", error?: unknown) => void) {
+  readonly #observer: PostgresObserver | undefined;
+  #observe(stage: "POOL_ACQUIRE" | "DB_QUERY", error?: unknown, sample?: PostgresDiagnosticSample): void { try { this.#observer?.(stage, error, sample); } catch { /* Diagnostics cannot affect resource semantics. */ } }
+  constructor(config: BoundedPostgresConfig, createDriver: PostgresPoolDriverFactory = options => new Pool(options), observer?: PostgresObserver) {
     this.#observer = observer;
     this.#config = checkedConfig(config);
     try {
@@ -161,7 +185,14 @@ export class BoundedPostgresPool {
 
   connect(): Promise<BoundedPostgresClient> {
     this.#observe("POOL_ACQUIRE");
-    return this.#connect().catch(error => { this.#observe("POOL_ACQUIRE", error); throw error; });
+    const start = performance.now();
+    const pressure = [this.#slots, this.#queue.length, this.#config.max, this.#config.maxPendingAcquisitions] as const;
+    return this.#connect().then(client => {
+      this.#observe("POOL_ACQUIRE", undefined, { phase:'P', elapsedMs:elapsed(start) }); return client;
+    }, error => {
+      this.#observe("POOL_ACQUIRE", error, { phase:'P', elapsedMs:elapsed(start),
+        ...(error instanceof PostgresResourceError && error.code === 'PG_POOL_OVERLOADED' ? { pressure } : {}) }); throw error;
+    });
   }
   #connect(): Promise<BoundedPostgresClient> {
     if (this.#closing) return Promise.reject(new PostgresResourceError("PG_POOL_CLOSED"));
@@ -244,6 +275,7 @@ export class BoundedPostgresPool {
           this.#observe("DB_QUERY");
           if (closed) return Promise.reject(new PostgresResourceError("PG_CLIENT_CLOSED"));
           if (rejectQuery) return Promise.reject(new PostgresResourceError("PG_QUERY_IN_PROGRESS"));
+          const phase = queryPhase(text), start = performance.now();
           return new Promise((resolve, reject) => {
             rejectQuery = reject;
             Promise.resolve().then(() => {
@@ -251,12 +283,12 @@ export class BoundedPostgresPool {
               return raw.query(text, values);
             }).then(result => {
               if (closed) return;
-              rejectQuery = undefined; resolve(result);
+              rejectQuery = undefined; this.#observe("DB_QUERY", undefined, { phase, elapsedMs:elapsed(start) }); resolve(result);
             }, error => {
               if (closed) return;
               rejectQuery = undefined; tainted = true;
               const safe = new PostgresQueryError(error);
-              this.#observe("DB_QUERY", safe);
+              this.#observe("DB_QUERY", safe, { phase, elapsedMs:elapsed(start) });
               const driverCode = error instanceof Error ? Object.getOwnPropertyDescriptor(error, "code") : undefined;
               if (driverCode && "value" in driverCode && typeof driverCode.value === "string" && knownDriverTransportCodes.has(driverCode.value))
                 knownTransportQueryErrors.add(safe);

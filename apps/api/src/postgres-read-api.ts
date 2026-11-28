@@ -1,6 +1,6 @@
 import { ordinarySalesRules } from "../../../packages/application/src/native-sales-preparation.ts";
 import { ordinaryTransferReferences } from "../../../packages/application/src/native-transfer-preparation.ts";
-import type {ProductionGeneration} from './production-generation.ts';
+import {productionAdmissionReason,type ProductionGeneration} from './production-generation.ts';
 import {createAccountMaintenanceHttpPlugin} from './account-maintenance-http.ts';
 import {PostgresAccountMaintenanceUnitOfWork} from '../../../adapters/postgres/src/account-maintenance-store.ts';
 import {admitFresh35SyntheticOrdinaryPoolV1,admitFresh35OrdinaryPoolV2,admitFresh35CompactZeroOrdinaryPoolV2,describeFresh35OrdinaryAdmissionV2,closeFresh35OrdinaryAdmissionV2} from '../../../tools/unified-import/fresh35-host-session.mjs';
@@ -783,8 +783,12 @@ async function composePostgresApi({
     app = Fastify({ logger: false, trustProxy: false, bodyLimit: 65_536, genReqId: request => requestDiagnostic(request)?.requestId ?? randomUUID() });
     installRequestDiagnostics(app);
     if(generation)app.addHook('onRequest',async (_request,reply)=>{
-      try { await generation.accounting.assertOpen(); }
-      catch { return reply.code(503).send({error:{code:'SERVICE_NOT_READY',message:'Production admission is closed'}}); }
+      const started=performance.now();
+      const timing=()=>({phase:'A' as const,elapsedMs:Math.max(0,performance.now()-started)});
+      try { await generation.accounting.assertOpen(); observeRequestStage('AUTHENTICATION',undefined,timing()); }
+      catch(error) { const admission=productionAdmissionReason(error);
+        observeRequestStage('AUTHENTICATION',{code:'SERVICE_NOT_READY'},{...timing(),...(admission?{admission}:{})});
+        return reply.code(503).send({error:{code:'SERVICE_NOT_READY',message:'Production admission is closed'}}); }
     });
     app.addHook("onClose", async () => { closing = true; try { revoke35(); } finally { try { host.capacityAdmission.close(); } finally { await ownedPool.dispose(); } } });
     const migrated = host.credentialCompatibility === 'legacy-pbkdf2-v1';

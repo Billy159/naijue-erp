@@ -23,7 +23,7 @@ function hostLog(write?: (line: string) => void) {
   let window = performance.now(), emitted = 0, dropped = 0;
   return (record: {requestId: string; route: "API" | "HEALTH" | "STATIC" | "HOST"; operation: "READ" | "WRITE" | "CLOSE";
     phase: "REQUEST_END" | "DRAIN_START" | "DRAIN_END"; status: number; durationMs: number;
-    routeTemplate?:string;stage?:string;errorCode?:string|null;failureStage?:string|null;poolRejections?:number;admissionRejections?:number;
+    readFacts?:ReturnType<typeof createRequestDiagnostic>["readFacts"];routeTemplate?:string;stage?:string;errorCode?:string|null;failureStage?:string|null;poolRejections?:number;admissionRejections?:number;
     reason: "DRAIN_REQUESTED" | "COMPLETED" | "CLIENT_CLOSED" | "CLEANUP_COMPLETE" | "CLEANUP_FAILED_OUTCOME_UNKNOWN"}): void => {
     const now=performance.now();if(now-window>=1000){window=now;emitted=0;}
     if(emitted>=128 || (!write && process.stdout.writableNeedDrain)){dropped=Math.min(2147483647,dropped+1);return;}
@@ -142,6 +142,7 @@ export async function createProductionRequestHandler(options: ProductionApplicat
     const ended=(reason:"COMPLETED"|"CLIENT_CLOSED")=>{if(recorded)return;recorded=true;
       log({requestId,route,operation:diagnostic.operation,phase:"REQUEST_END",routeTemplate:diagnostic.routeTemplate,
         stage:reason==='COMPLETED'?'COMPLETE':diagnostic.stage,errorCode:diagnostic.errorCode??(response.statusCode===404?'NOT_FOUND':response.statusCode>=500?'INTERNAL_ERROR':null),
+        ...(diagnostic.readFacts ? {readFacts:diagnostic.readFacts} : {}),
         failureStage:diagnostic.failureStage,poolRejections:diagnostic.poolRejections,admissionRejections:diagnostic.admissionRejections,
         status:Number.isInteger(response.statusCode)&&response.statusCode>=100&&response.statusCode<=599?response.statusCode:0,
         durationMs:Math.min(2147483647,Math.max(0,Math.round(performance.now()-started))),reason});};

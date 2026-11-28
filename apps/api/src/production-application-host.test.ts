@@ -548,3 +548,26 @@ test('safe request diagnostics classify POST query templates without URL or call
   assert.equal(record.routeTemplate,'/product-management/query');assert.equal(record.operation,'READ');assert.equal(record.stage,'COMPLETE');assert.equal(record.errorCode,'NOT_FOUND');assert.equal(record.dropCount,0);assert.ok(!lines.join('').includes('SECRET'));
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('read timings and first SQLSTATE reach one bounded private host log line, not HTTP',async()=>{
+ const {observeRequestStage}=await import('./request-diagnostics.ts');
+ const root=await build(),p=apiDouble(),lines:string[]=[];
+ try{
+  const api={...p.api,app:{server:{listening:false},routing(_req:IncomingMessage,res:ServerResponse){
+   observeRequestStage('POOL_ACQUIRE',undefined,{phase:'P',elapsedMs:12});
+   observeRequestStage('DB_QUERY',undefined,{phase:'IB',elapsedMs:80});
+   observeRequestStage('DB_QUERY',{code:'57014',message:'PRIVATE_SQL'},{phase:'IT',elapsedMs:5000});
+   observeRequestStage('DB_QUERY',{code:'40P01'},{phase:'Q',elapsedMs:1});
+   res.writeHead(500);res.end('ordinary response');
+  }}} as unknown as PostgresApplicationApi;
+  const handle=await createProductionRequestHandler({api,configuration:config(root),writeLog:line=>lines.push(line)});
+  const req=Object.assign(new EventEmitter(),{url:'/api/inventory/query?PRIVATE_BODY',method:'POST',headers:{host:'web:8080','x-request-id':'PRIVATE_ID'}}) as unknown as IncomingMessage;
+  let body='';
+  const res=Object.assign(new EventEmitter(),{statusCode:0,writableEnded:false,writeHead(n:number){this.statusCode=n;},end(this:{writableEnded:boolean;emit(event:string):boolean},value:string){body=value;this.writableEnded=true;this.emit('finish');}}) as unknown as ServerResponse;
+  handle(req,res);res.emit('close');
+  assert.equal(body,'ordinary response');assert.equal(lines.length,1);assert.ok(Buffer.byteLength(lines[0]!)<=1024);
+  const record=JSON.parse(lines[0]!);assert.equal(record.routeTemplate,'/inventory/query');assert.equal(record.errorCode,'DB_TIMEOUT');
+  assert.deepEqual(record.readFacts,{ms:{P:12,IB:80,IT:5000,Q:1},first:'IT',state:'57014'});
+  assert.doesNotMatch(lines[0]!,/PRIVATE/);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
