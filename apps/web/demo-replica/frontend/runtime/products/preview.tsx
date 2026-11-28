@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Image from '@arco-design/web-react/es/Image';
 import Popover from '@arco-design/web-react/es/Popover';
-import { LatestQuery } from '../../../../src/loading/latest-query.ts';
+import { LatestQuery, type QueryRead } from '../../../../src/loading/latest-query.ts';
 import type { ReadScope } from '../../../../src/loading/read-scope.ts';
 import type { ProductParameters, ProductImageParameters, ProductBasics, ProductImages, ProductSpecifications, ProductImage, ProductReadOnlyReader, ProductImageSummary } from '../../../../src/inventory/product-contracts.ts';
 import { candidatePreviewCss } from './candidate-preview-css.ts';
@@ -21,13 +21,20 @@ async function readPreviewPart<T>(read:()=>Promise<T>):Promise<PreviewPart<T>> {
     code:error instanceof HttpQueryError?error.code:'PRODUCT_PREVIEW_READ_FAILED',ms:Math.round(performance.now()-started)};
  }
 }
+/** Only two requests from one preview may occupy the shared read pool at once. */
+async function readPreview(reader:ProductReadOnlyReader,read:QueryRead<ProductParameters>):Promise<PreviewParts> {
+ const [basics,specs]=await Promise.all([
+  readPreviewPart(()=>reader.readProductBasics(read)),
+  readPreviewPart(()=>reader.readProductSpecifications(read)),
+ ]);
+ // Never emit a deferred image request after replacement, route close or permission change.
+ read.signal.throwIfAborted();
+ const images=await readPreviewPart(()=>reader.readProductImages(read));
+ return [basics,images,specs];
+}
 /** Source inventory-select.jsx PreviewPanel. Only the active popup product is read. */
 export function ProductCandidatePreview(p:Props){
- const [query]=useState(()=>new LatestQuery<ProductParameters,PreviewParts>({scope:p.scope,execute:read=>Promise.all([
-  readPreviewPart(()=>p.reader.readProductBasics(read)),
-  readPreviewPart(()=>p.reader.readProductImages(read)),
-  readPreviewPart(()=>p.reader.readProductSpecifications(read)),
- ])}));
+ const [query]=useState(()=>new LatestQuery<ProductParameters,PreviewParts>({scope:p.scope,execute:read=>readPreview(p.reader,read)}));
  const state=useSyncExternalStore(query.subscribe,query.getSnapshot,query.getSnapshot),mounted=useRef(false);
  const run=()=>void query.run({productId:p.productId});
  useEffect(()=>{let active=true;mounted.current=true;queueMicrotask(()=>{if(active&&mounted.current)run();});return()=>{active=false;mounted.current=false;query.cancel();queueMicrotask(()=>{if(!mounted.current)query.dispose();});};},[query,p.productId]);

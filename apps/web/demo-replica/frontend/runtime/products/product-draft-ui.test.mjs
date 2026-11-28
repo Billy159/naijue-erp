@@ -56,6 +56,30 @@ try{
  const reads=[];await mount(h(ProductCandidatePreview,{productId:'p',scope,portal:host,onAccessFailure(){},reader:{readProductBasics:async read=>{reads.push(['basic',read]);return {productId:'p',code:'SYN',name:'合成',categoryLabel:'西服',yearLabel:null,seasonLabel:'秋',supplierLabel:'合成供应商',systemCode:null,retailPrice:'568.00'};},readProductImages:async read=>{reads.push(['images',read]);return {productId:'p',images:[]};},readProductSpecifications:async read=>{reads.push(['specs',read]);return {productId:'p',sizeGroup:null,colors:[{id:'c',label:'青'}],fits:[{id:'f',label:'A版（标准）'}],sizes:[],skus:[]};},readProductImage:async()=>{throw Error('original not requested');}}}));
  assert.deepEqual(reads.map(x=>x[0]).sort(),['basic','images','specs']);assert.ok(reads.every(x=>x[1].parameters.productId==='p'&&x[1].identity.accountId===scope.identity.accountId));
  const fields=[...host.querySelectorAll('.inv-preview-field')];assert.deepEqual(fields.slice(0,8).map(row=>row.querySelector('small').textContent),['款号','商品名称','颜色','商品分类','季节','版型','供应商','零售价']);assert.match(fields[2].textContent,/1 色/);assert.match(fields[5].textContent,/A版（标准）/);assert.match(fields[7].textContent,/568.00/);assert.match(host.querySelector('style').textContent,/data-product-candidate-preview[\s\S]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);await unmount();
+ // Hold the first wave; assert the third request has not reached the transport.
+ for(const transition of ['finish','target','scope']){
+  const boundedScope=context.createScope('bounded-'+transition),calls=[],resolvers=[];
+  const initial='bounded-old',next='bounded-new';
+  const wait=(branch,read)=>{
+   const id=read.parameters.productId;
+   calls.push([branch,id,read.signal]);
+   if(id===initial&&branch!=='images')return new Promise(resolve=>resolvers.push(resolve));
+   return Promise.resolve(null);
+  };
+  const reader={readProductBasics:read=>wait('basics',read),readProductImages:read=>wait('images',read),readProductSpecifications:read=>wait('specs',read)};
+  const panel=productId=>h(ProductCandidatePreview,{productId,scope:boundedScope,portal:host,onAccessFailure(){assert.fail('unexpected denial');},reader});
+  await mount(panel(initial));
+  assert.deepEqual(calls.map(([branch])=>branch),['basics','specs']);
+  if(transition==='target'){await act(async()=>root.render(panel(next)));await settle();}
+  if(transition==='scope'){await act(async()=>boundedScope.dispose());assert.ok(calls[0][2].aborted);}
+  await act(async()=>resolvers.forEach(resolve=>resolve(null)));await settle();
+  assert.equal(calls.some(([branch,id])=>branch==='images'&&id===initial),transition==='finish');
+  if(transition==='target'){
+   assert.ok(calls[0][2].aborted);
+   assert.deepEqual(calls.filter(([,id])=>id===next).map(([branch])=>branch),['basics','specs','images']);
+  }
+  await unmount();boundedScope.dispose();
+ }
  // Actual Fastify product routes, actual HTTP reader and mounted production preview.
  // Inject synthetic source rows; no socket, PostgreSQL, media bytes or real account.
  const {default:Fastify}=await import('fastify');
@@ -139,9 +163,10 @@ try{
    await unmount();entryScope.dispose();console.log('Preview real consumer synthetic pass: '+entry);
   }
   const deniedScope=context.createScope('preview-denied');
-  imagesMode='error';specsMode='forbidden';let denied;
+  imagesMode='error';specsMode='forbidden';let denied;const beforeDenied=traces.length;
   await mount(h(ProductCandidatePreview,{productId,scope:deniedScope,portal:host,onAccessFailure:e=>{denied=e;},reader}));
-  assert.equal(denied?.status,403,'authorization failure must win over an earlier non-auth read failure');
+  assert.equal(denied?.status,403,'authorization failure must still fail closed');
+  assert.ok(!traces.slice(beforeDenied).some(t=>t.kind==='images'),'first-wave permission rejection suppresses the deferred image request');
   assert.equal(deniedScope.active,false);assert.doesNotMatch(host.textContent,/预览基础资料/);
   await unmount();
  }finally{await previewApi.close();}
