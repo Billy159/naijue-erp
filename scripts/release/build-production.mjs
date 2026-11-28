@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { boundedFile, canonicalAbsolute, checkedRecord, matches, readJson, relativeName, requireRelease, sha256, validateRelease, walkFiles, runtimeSqlPatches, releaseContract, releaseContractSource, ReleaseError, native35Closure, native35Contract, native35SourceProfile, native35DefaultSourceProfile } from './manifest.mjs';
+import { boundedFile, canonicalAbsolute, checkedRecord, matches, readJson, relativeName, requireRelease, sha256, validateRelease, publicOriginMode, walkFiles, runtimeSqlPatches, releaseContract, releaseContractSource, ReleaseError, native35Closure, native35Contract, native35SourceProfile, native35DefaultSourceProfile } from './manifest.mjs';
 
 const FRONTEND_BUILDER = 'apps/web/demo-replica/build-production-host.mjs';
 const FRONTEND_ENTRY = releaseContract.entrypoints.frontend.source;
@@ -107,11 +107,11 @@ async function lockedDependencies(sourceRoot) {
   return { checkInput, lockSha256: lockRead.sha256, installedLockSha256: sha256(installedBytes), verified,
     esbuildBinary: { path: native + '/bin/esbuild', bytes: binary.length, sha256: sha256(binary) } };
 }
-function checkPublicConfiguration(value) {
-  requireRelease(value?.kind === 'naijue-erp-production-host' && value.http?.origin === 'https://1n5635n614.goho.co'
-    && ['/api', '/__naijue_candidate/replica-private-01/api'].includes(value.http?.basePath)
+function checkPublicConfiguration(value, buildId) {
+  requireRelease(value?.kind === 'naijue-erp-production-host'
     && value.routes?.documentListProfile === 'source-confirmed-ordinary-documents-v1'
     && value.session?.verifyOnMount === true, 'EXPLICIT_PRODUCTION_PUBLIC_CONFIGURATION_REQUIRED');
+  publicOriginMode(value, buildId);
   const walk = object => {
     if (!object || typeof object !== 'object') return;
     for (const [key, item] of Object.entries(object)) {
@@ -132,7 +132,7 @@ export async function buildProduction(options) {
   await freshDirectory(buildRoot, sourceRoot); await freshDirectory(manifestDirectory, sourceRoot);
   requireRelease(!within(buildRoot, manifestDirectory) && !within(manifestDirectory, buildRoot), 'BUILD_MANIFEST_DIRECTORY_OVERLAP');
   const frozen = await verifySourceExport(sourceRoot, sourceCommit);
-  const publicRead = await readJson(publicConfig); checkPublicConfiguration(publicRead.value);
+  const publicRead = await readJson(publicConfig); checkPublicConfiguration(publicRead.value, buildId);
   requireRelease(!within(buildRoot, publicConfig) && !within(manifestDirectory, publicConfig), 'PUBLIC_CONFIGURATION_OUTPUT_OVERLAP');
   const dependencies = await lockedDependencies(sourceRoot);
   const selected = new Map();

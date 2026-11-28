@@ -44,7 +44,7 @@ const renderRouteState: ApplicationPresentation['renderRouteState'] = ({ control
 
 /** One real application owner. Only the configured same-origin HTTP adapters can supply data. */
 export function mountProductionHost(input: ProductionHostEnvironment & { readonly configuration: unknown; readonly assets: unknown }) {
-  const configuration = parseProductionHostConfiguration(input.configuration), assets = parseProductionHostAssets(input.assets);
+  const configuration = parseProductionHostConfiguration(input.configuration, input.location.origin), assets = parseProductionHostAssets(input.assets);
   if (input.location.protocol !== 'https:' || input.location.origin !== configuration.http.origin
     || input.document.defaultView?.location.origin !== configuration.http.origin || typeof input.fetch !== 'function') {
     throw new TypeError('The production host requires its configured same-origin HTTPS location.');

@@ -2,7 +2,7 @@ import { entityId } from '../../../../packages/domain/src/values.ts';
 /** Public presentation switches only. The server remains the authorization owner. */
 export interface ProductionHostConfiguration {
   readonly kind: 'naijue-erp-production-host';
-  readonly http: { readonly origin: string; readonly basePath: '/api' | '/__naijue_candidate/replica-private-01/api' };
+  readonly http: { readonly origin: string; readonly originMode?: 'same-origin'; readonly basePath: '/api' | '/__naijue_candidate/replica-private-01/api' };
   readonly assets: { readonly basePath: string };
   readonly session: { readonly verifyOnMount: true };
   readonly routes: {
@@ -48,13 +48,19 @@ function record(value: unknown, required: readonly string[], optional: readonly 
     || Object.keys(value).some(key => !required.includes(key) && !optional.includes(key))) return invalid();
   return value as Record<string, unknown>;
 }
-export function parseProductionHostConfiguration(value: unknown): ProductionHostConfiguration {
+export function parseProductionHostConfiguration(value: unknown, pageOrigin?: string): ProductionHostConfiguration {
   const row = record(value, ['kind', 'http', 'assets', 'session', 'routes']);
-  const http = record(row.http, ['origin', 'basePath']), assets = record(row.assets, ['basePath']), session = record(row.session, ['verifyOnMount']);
+  const mode = record(row.http, ['basePath'], ['origin', 'originMode']);
+  const portable = mode.originMode === 'same-origin';
+  const http = record(mode, portable ? ['originMode', 'basePath'] : ['origin', 'basePath']), assets = record(row.assets, ['basePath']), session = record(row.session, ['verifyOnMount']);
   let origin: URL;
-  try { origin = new URL(http.origin as string); } catch { return invalid(); }
-  if (row.kind !== 'naijue-erp-production-host' || typeof http.origin !== 'string' || origin.protocol !== 'https:'
-    || origin.origin !== http.origin || origin.username || origin.password
+  const address = portable ? pageOrigin : http.origin;
+  if (typeof address !== 'string') return invalid();
+  try { origin = new URL(address); } catch { return invalid(); }
+  if (row.kind !== 'naijue-erp-production-host' || origin.protocol !== 'https:'
+    || origin.origin !== address || origin.username || origin.password
+    || portable && (http.basePath !== '/api' || typeof assets.basePath !== 'string'
+      || !/^\/assets\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}\/$/.test(assets.basePath))
     || (http.basePath !== '/api' && http.basePath !== '/__naijue_candidate/replica-private-01/api') || session.verifyOnMount !== true
     || typeof assets.basePath !== 'string' || !/^\/assets\/(?:[A-Za-z0-9_-]+\/)*$/.test(assets.basePath)) return invalid();
   const booleanKeys = ['inventory', 'sales', 'transfers', 'inventoryLedger', 'inventoryOutput', 'salesManualCreate', 'transferManualCreate', 'salesExistingEdit', 'transferExistingEdit', 'products', 'productCategories', 'barcodeSchemes', 'productViewer', 'productFullPage', 'salesProductFullPage', 'transferProductFullPage', 'staffSettings', 'paymentSettings', 'accountSettings', 'productStockOverview', 'productMediaReady', 'documentResponsibleReady', 'newTransferResponsibleReady'] as const;
@@ -120,7 +126,7 @@ export function parseProductionHostConfiguration(value: unknown): ProductionHost
       extras.storeSettings = Object.freeze({ ...settings, allowedTabs: Object.freeze([...tabs]) });
     }
   }
-  return Object.freeze({ kind: row.kind, http: Object.freeze({ origin: http.origin, basePath: http.basePath }), assets: Object.freeze({ basePath: assets.basePath }),
+  return Object.freeze({ kind: row.kind, http: Object.freeze({ origin: address, basePath: http.basePath, ...(portable ? { originMode: 'same-origin' as const } : {}) }), assets: Object.freeze({ basePath: assets.basePath }),
     session: Object.freeze({ verifyOnMount: true as const }), routes: Object.freeze({ staffSettings: false, paymentSettings: false, ...switches, ...extras }) as unknown as ProductionHostConfiguration['routes'] });
 }
 export function parseProductionHostAssets(value: unknown): ProductionHostAssets {
@@ -137,9 +143,19 @@ export function productionAssetUrl(configuration: ProductionHostConfiguration, f
   return new URL(`${configuration.assets.basePath}${filename}`, configuration.http.origin).href;
 }
 
+/** Build-time only. Never serialize the verification-only URL into a release. */
+export const BUILD_VALIDATION_ORIGIN = 'https://same-origin.invalid';
+export function serializeHostConfiguration(configuration: ProductionHostConfiguration) {
+  if (!configuration.http.originMode) return configuration;
+  return { ...configuration, http: { originMode: configuration.http.originMode, basePath: configuration.http.basePath } };
+}
+export function releaseAssetReference(configuration: ProductionHostConfiguration, filename: string) {
+  return configuration.http.originMode ? configuration.assets.basePath + filename : productionAssetUrl(configuration, filename);
+}
+
 /** The current production host always uses the Exact35 ordinary document API. */
-export function parseExact35ProductionHostConfiguration(value: unknown): ProductionHostConfiguration {
-  const config = parseProductionHostConfiguration(value);
+export function parseExact35ProductionHostConfiguration(value: unknown, pageOrigin?: string): ProductionHostConfiguration {
+  const config = parseProductionHostConfiguration(value, pageOrigin);
   if (config.routes.documentListProfile !== 'source-confirmed-ordinary-documents-v1'
     || config.routes.historyRevision?.sales || config.routes.historyRevision?.transfers) {
     throw new TypeError('Exact35 requires the ordinary document list profile with historical revisions disabled.');

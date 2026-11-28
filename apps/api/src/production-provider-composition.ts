@@ -29,13 +29,14 @@ import type { CoreReadModule, PostgresApplicationApiOptions, PostgresApplication
 import type { CapacityAdmission } from './capacity-admission.ts';
 
 export const PRODUCTION_PUBLIC_ORIGIN = "https://1n5635n614.goho.co";
+export const PRIVATE_STAGE_ORIGIN = "https://localhost:18443";
 export interface ProductionRuntimeConfiguration {
   readonly schemaVersion: 1;
   readonly inventoryOutputSpool?: InventoryOutputSpoolOptions;
   readonly profile: "source-confirmed-native-v1";
   /** R1 must select DISABLED. Opening command routes is a separate explicit deployment choice. */
   readonly documentCommands: "DISABLED" | "NATIVE_RUNTIME";
-  readonly publicOrigin: typeof PRODUCTION_PUBLIC_ORIGIN;
+  readonly publicOrigin: typeof PRODUCTION_PUBLIC_ORIGIN | typeof PRIVATE_STAGE_ORIGIN;
   readonly http: { readonly host: "0.0.0.0"; readonly port: 3000; readonly acceptedHosts: readonly string[] };
   readonly assets: { readonly root: string; readonly entry: string };
   readonly build: { readonly sourceCommit: string; readonly buildId: string };
@@ -80,7 +81,10 @@ export function parseProductionRuntimeConfiguration(input: unknown): ProductionR
     const ssl = bag(target.ssl, target.ssl && typeof target.ssl === "object" && Object.hasOwn(target.ssl, "ca") ? ["rejectUnauthorized", "ca"] : ["rejectUnauthorized"]);
     if (ssl.rejectUnauthorized !== true || ("ca" in ssl && !text(ssl.ca))) throw new TypeError("Explicit verified database TLS configuration required");
   }
-  if (c.schemaVersion !== 1 || c.profile !== "source-confirmed-native-v1" || c.publicOrigin !== PRODUCTION_PUBLIC_ORIGIN
+  if (c.schemaVersion !== 1 || c.profile !== "source-confirmed-native-v1" || (c.publicOrigin !== PRODUCTION_PUBLIC_ORIGIN && c.publicOrigin !== PRIVATE_STAGE_ORIGIN)
+    || (c.publicOrigin === PRIVATE_STAGE_ORIGIN && (!Array.isArray(http.acceptedHosts)
+      || http.acceptedHosts.length !== 1 || http.acceptedHosts[0] !== new URL(PRIVATE_STAGE_ORIGIN).host
+      || c.documentCommands !== "DISABLED" || target.database !== "demo_8877_stage_longterm" || target.user !== "njstage_app"))
     || (c.documentCommands !== "DISABLED" && c.documentCommands !== "NATIVE_RUNTIME")
     || http.host !== "0.0.0.0" || http.port !== 3000 || !Array.isArray(http.acceptedHosts) || http.acceptedHosts.length < 1 || http.acceptedHosts.length > 8
     || !http.acceptedHosts.every((v: unknown) => typeof v === "string" && /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[1-9]\d{0,4})?$/.test(v))

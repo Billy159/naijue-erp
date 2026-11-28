@@ -459,6 +459,19 @@ async function verifyGraph(kind, component, context) {
     inputs: [...explicitInputs.values()].sort((a, b) => a.path.localeCompare(b.path)), outputs: [...outputs.keys()].sort() };
 }
 
+export function publicOriginMode(configuration, buildId) {
+  if (configuration?.http?.originMode === 'same-origin') {
+    requireRelease(Object.keys(configuration.http).length === 2 && !Object.hasOwn(configuration.http, 'origin')
+      && configuration.http.basePath === '/api' && configuration.assets?.basePath === '/assets/' + buildId + '/',
+    'INVALID_SAME_ORIGIN_RELEASE_CONFIGURATION');
+    return 'same-origin';
+  }
+  requireRelease(configuration?.http?.origin === 'https://1n5635n614.goho.co'
+    && !Object.hasOwn(configuration.http, 'originMode')
+    && ['/api', '/__naijue_candidate/replica-private-01/api'].includes(configuration.http.basePath), 'INVALID_FIXED_RELEASE_ORIGIN');
+  return 'fixed';
+}
+
 export async function validateRelease({ sourceManifest, buildManifest, buildRoot }) {
   const sourceRead = await readJson(sourceManifest), buildRead = await readJson(buildManifest);
   const source = sourceRead.value, build = buildRead.value; checkIdentity(source, build);
@@ -543,11 +556,11 @@ export async function validateRelease({ sourceManifest, buildManifest, buildRoot
   const configurationMatch = html.match(/<script\s+id="naijue-erp-production-configuration"\s+type="application\/json">([^]*?)<\/script>/);
   let configuration;
   try { configuration = JSON.parse(configurationMatch?.[1]).configuration; } catch { throw new ReleaseError('PRODUCTION_CONFIGURATION_REQUIRED'); }
-  requireRelease(configuration?.kind === 'naijue-erp-production-host' && configuration.http?.origin === 'https://1n5635n614.goho.co'
-    && ['/api', '/__naijue_candidate/replica-private-01/api'].includes(configuration.http?.basePath)
+  requireRelease(configuration?.kind === 'naijue-erp-production-host'
     && configuration.session?.verifyOnMount === true
     && /^\/assets\/(?:[A-Za-z0-9_-]+\/)*$/.test(configuration.assets?.basePath ?? ''), 'PRODUCTION_CONFIGURATION_REQUIRED');
-  const assetsOrigin = new URL(configuration.assets.basePath, configuration.http.origin).href;
+  const originMode = publicOriginMode(configuration, source.buildId);
+  const assetsOrigin = originMode === 'same-origin' ? configuration.assets.basePath : new URL(configuration.assets.basePath, configuration.http.origin).href;
   let frontendScriptSeen = false;
   for (const resource of htmlResources(html)) {
     requireRelease(resource.startsWith(assetsOrigin), 'HTML_RESOURCE_OUTSIDE_RELEASE');
@@ -557,7 +570,8 @@ export async function validateRelease({ sourceManifest, buildManifest, buildRoot
   }
   requireRelease(frontendScriptSeen, 'PRODUCTION_SCRIPT_NOT_REFERENCED');
   return { sourceRoot, files, fileBytes, manifest: { format: 'naijue-release-v1', buildId: source.buildId, sourceCommit: source.sourceCommit,
-    sourceManifestSha256: sourceRead.sha256, buildManifestSha256: buildRead.sha256, publicOrigin: 'https://1n5635n614.goho.co', apiPrefix: '/api',
+    sourceManifestSha256: sourceRead.sha256, buildManifestSha256: buildRead.sha256,
+    ...(originMode === 'same-origin' ? { originMode, assetBasePath: assetsOrigin } : { publicOrigin: configuration.http.origin }), apiPrefix: '/api',
     ...(native35?{native35}:{}),
     entrypoints: { frontend: 'web/index.html', frontendModule: frontendMember, backend: backendMember }, graphs: { frontend, backend },
     members: [...files.values()].filter(row => row.role !== 'evidence').map(row => ({ path: row.member, bytes: row.bytes, sha256: row.sha256, role: row.role,

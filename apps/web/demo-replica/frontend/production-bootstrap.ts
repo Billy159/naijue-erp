@@ -9,7 +9,7 @@ export async function startReplicaProductionHost() {
  const payload:unknown=JSON.parse(element.textContent);
  if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length!==2||!Object.hasOwn(payload,'configuration')||!Object.hasOwn(payload,'assets'))throw new TypeError('Invalid public configuration.');
  const value=payload as {configuration:unknown;assets:unknown};
- const configuration=parseExact35ProductionHostConfiguration(value.configuration);parseProductionHostAssets(value.assets);
+ const configuration=parseExact35ProductionHostConfiguration(value.configuration, location.origin);parseProductionHostAssets(value.assets);
  if(location.protocol!=='https:'||location.origin!==configuration.http.origin)throw new TypeError('Production requires its configured same-origin HTTPS.');
  configureReplicaStyleAssetBase(configuration.assets.basePath);
  // The deferred module runs after the shared head stylesheet has settled.

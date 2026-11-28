@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildApplication } from '../application/build-application.mjs';
-import { parseProductionHostAssets, parseProductionHostConfiguration, productionAssetUrl } from './configuration.ts';
+import { parseProductionHostAssets, parseProductionHostConfiguration, BUILD_VALIDATION_ORIGIN, serializeHostConfiguration, releaseAssetReference } from './configuration.ts';
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(here, '../../../..'), application = path.resolve(here, '../application');
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 const attribute = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -11,7 +11,7 @@ const json = value => JSON.stringify(value).replaceAll('<', '\\u003c').replaceAl
 
 /** C calls this once per fresh immutable output directory. No server, DB, credentials, .env or deployment. */
 export async function buildProductionHost({ configuration, outdir, sourceCheckpoint }) {
-  const checked = parseProductionHostConfiguration(configuration);
+  const checked = parseProductionHostConfiguration(configuration, BUILD_VALIDATION_ORIGIN);
   if (!path.isAbsolute(outdir ?? '') || !/^[a-f0-9]{40}$/.test(sourceCheckpoint ?? '')) throw new TypeError('Absolute fresh output and exact source checkpoint are required.');
   // EEXIST is intentional: a prior version is never silently overwritten.
   await mkdir(outdir, { recursive: false });
@@ -32,8 +32,8 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     if (sha256(bytes) !== observedInput.sha256) throw new Error('A production input changed before the build was sealed.');
     sourceInputs.push({ path: relative, ...observedInput });
   }
-  const url = filename => attribute(productionAssetUrl(checked, filename));
-  const html = `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>奈爵服饰 ERP</title><link rel="stylesheet" href="${url(assets.styles.application)}"></head><body><div id="naijue-erp-root"></div><noscript>请启用 JavaScript 后使用系统。</noscript><script id="naijue-erp-production-configuration" type="application/json">${json({ configuration: checked, assets })}</script><script type="module" src="${url(assets.entry)}"></script></body></html>\n`;
+  const url = filename => attribute(releaseAssetReference(checked, filename));
+  const html = `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>奈爵服饰 ERP</title><link rel="stylesheet" href="${url(assets.styles.application)}"></head><body><div id="naijue-erp-root"></div><noscript>请启用 JavaScript 后使用系统。</noscript><script id="naijue-erp-production-configuration" type="application/json">${json({ configuration: serializeHostConfiguration(checked), assets })}</script><script type="module" src="${url(assets.entry)}"></script></body></html>\n`;
   await writeFile(path.join(outdir, 'index.html'), html);
   const files = [];
   const walk = async directory => {
@@ -44,7 +44,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     }
   };
   await walk(outdir);
-  const manifest = { format: 'naijue-production-web-v1', sourceCheckpoint, builtAt: new Date().toISOString(), configuration: checked,
+  const manifest = { format: 'naijue-production-web-v1', sourceCheckpoint, builtAt: new Date().toISOString(), configuration: serializeHostConfiguration(checked),
     entry: 'index.html', assets, inputs: sourceInputs, outputs: files };
   await writeFile(path.join(outdir, 'production-build.json'), JSON.stringify(manifest, null, 2) + '\n');
   return Object.freeze({ outdir, html: 'index.html', manifest: 'production-build.json', inputs: sourceInputs, outputs: [...files, { path: 'production-build.json' }], assets });

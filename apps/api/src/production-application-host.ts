@@ -151,6 +151,7 @@ export async function createProductionRequestHandler(options: ProductionApplicat
 
     if (typeof raw !== "string" || !raw.startsWith("/") || raw.startsWith("//") || /[\\\x00-\x1f\x7f]/.test(raw)
       || !hosts.has(request.headers.host ?? "")) return failure(response, 400);
+    response.setHeader?.("x-naijue-build", config.build.buildId);
     if (isClosing() && raw.split("?",1)[0] !== "/healthz") return failure(response, 503);
     if (raw === "/api" || raw.startsWith("/api/") || raw.startsWith("/api?")) {
       request.url = raw.slice(4) || "/"; if (request.url.startsWith("?")) request.url = "/" + request.url;

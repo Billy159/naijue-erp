@@ -424,3 +424,23 @@ test('competing pack invocations cannot clean the exact output the other invoker
   assert.equal(receipt.archive.sha256, sha256(await readFile(path.join(f.options.out, 'release.tar.gz'))));
   for (const transient of ['.packing', '.readback']) await assert.rejects(lstat(path.join(f.options.out, transient)), { code: 'ENOENT' });
 });
+
+test('portable pack pins the exact version namespace and emits no environment host', async () => {
+  const f=await fixture('portable-pack');
+  const html=f.buildData['web/index.html'];
+  const portable=html.replace('"origin":"https://1n5635n614.goho.co"','"originMode":"same-origin"').replace('src="https://1n5635n614.goho.co/assets/','src="/assets/');
+  async function tryHtml(bytes) {
+    f.buildData['web/index.html']=bytes;
+    Object.assign(f.build.files.find(row=>row.path==='web/index.html'), {bytes:Buffer.byteLength(bytes),sha256:sha256(bytes)});
+    await f.save();
+    return validateRelease(f.options);
+  }
+  const value=(await tryHtml(portable)).manifest;
+  assert.equal(value.originMode,'same-origin');
+  assert.equal(value.assetBasePath,'/assets/tool-check-1/');
+  assert.equal(value.apiPrefix,'/api');
+  assert.equal(Object.hasOwn(value,'publicOrigin'),false);
+  await assert.rejects(tryHtml(portable.replace('src="/assets/','src="https://outside.example/assets/')),e=>e.code==='HTML_RESOURCE_OUTSIDE_RELEASE');
+  await assert.rejects(tryHtml(portable.replace('/assets/tool-check-1/','/assets/prior-build/')),e=>e.code==='INVALID_SAME_ORIGIN_RELEASE_CONFIGURATION');
+  await assert.rejects(tryHtml(portable.replace('"originMode":"same-origin"','"originMode":"same-origin","origin":"https://outside.example"')),e=>e.code==='INVALID_SAME_ORIGIN_RELEASE_CONFIGURATION');
+});

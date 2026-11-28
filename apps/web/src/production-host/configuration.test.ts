@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseExact35ProductionHostConfiguration,parseProductionHostConfiguration,productionAssetUrl} from './configuration.ts';
+import {parseExact35ProductionHostConfiguration,parseProductionHostConfiguration,productionAssetUrl,releaseAssetReference,serializeHostConfiguration} from './configuration.ts';
 
 const candidate='/__naijue_candidate/replica-private-01/api';
 const configuration=(basePath:string='/api')=>({kind:'naijue-erp-production-host',http:{origin:'https://synthetic.test',basePath},assets:{basePath:'/assets/replica-test/'},session:{verifyOnMount:true},routes:{inventory:true,sales:true,transfers:true}});
@@ -80,4 +80,20 @@ test('the new transfer responsible field activates only on manual transfer creat
   const active = parseProductionHostConfiguration({...base, routes: {...routes, transferManualCreate: true}});
   assert.equal(active.routes.newTransferResponsibleReady, true);
   assert.equal(active.routes.documentResponsibleReady, undefined);
+});
+
+test('one portable configuration resolves only to the current HTTPS page, with versioned assets',()=>{
+ const a={...configuration(),http:{originMode:'same-origin',basePath:'/api'}};
+ for(const page of ['https://localhost:18443','https://synthetic.test']){
+  const parsed=parseProductionHostConfiguration(a,page);
+  assert.equal(parsed.http.origin,page);
+  assert.equal(parsed.http.basePath,'/api');
+  assert.equal(releaseAssetReference(parsed,'application.js'),'/assets/replica-test/application.js');
+  assert.equal(productionAssetUrl(parsed,'application.js'),page+'/assets/replica-test/application.js');
+  assert.deepEqual(serializeHostConfiguration(parsed).http,{originMode:'same-origin',basePath:'/api'});
+ }
+ assert.throws(()=>parseProductionHostConfiguration(a));
+ assert.throws(()=>parseProductionHostConfiguration(a,'http://localhost:18443'));
+ assert.throws(()=>parseProductionHostConfiguration({...a,http:{...a.http,origin:'https://synthetic.test'}},'https://localhost:18443'));
+ assert.throws(()=>parseProductionHostConfiguration({...a,assets:{basePath:'/assets/'}},'https://localhost:18443'));
 });

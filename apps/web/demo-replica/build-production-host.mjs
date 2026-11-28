@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
 import {finalStyleOrder,finalStyleSources,replicaCommonStyles} from './frontend/style-manifest.ts';
-import {parseProductionHostAssets,parseExact35ProductionHostConfiguration,productionAssetUrl} from '../src/production-host/configuration.ts';
+import {parseProductionHostAssets,parseExact35ProductionHostConfiguration, BUILD_VALIDATION_ORIGIN, serializeHostConfiguration,releaseAssetReference} from '../src/production-host/configuration.ts';
 const here=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'../../..'),frontend=path.join(here,'frontend');
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 const relative=filename=>path.relative(root,filename).split(path.sep).join('/');
@@ -13,7 +13,7 @@ const attribute=value=>value.replaceAll('&','&amp;').replaceAll('"','&quot;');
 
 /** Existing release builder's frontend producer, now using the copied normal entry. */
 export async function buildProductionHost({configuration,outdir,sourceCheckpoint}) {
- const checked=parseExact35ProductionHostConfiguration(configuration);
+ const checked=parseExact35ProductionHostConfiguration(configuration, BUILD_VALIDATION_ORIGIN);
  if(!path.isAbsolute(outdir??'')||!/^[a-f0-9]{40}$/.test(sourceCheckpoint??''))throw new TypeError('Exact source and absolute fresh output are required.');
  await mkdir(outdir,{recursive:false});
  const observed=new Map(),namespaceSources=new Map();
@@ -51,16 +51,16 @@ export async function buildProductionHost({configuration,outdir,sourceCheckpoint
  const assets=parseProductionHostAssets({entry:'application.js',styles:{application:'source-styles/styles.css',inventory:'source-styles/inventory-workbench.css',sales:'source-styles/sales-current.css','sales-detail':'source-styles/sales-current.css',parties:'source-styles/basic-settings.css',transfers:'source-styles/transfer-current.css','transfer-detail':'source-styles/transfer-current.css','transfer-product':'source-styles/product-current.css',products:'source-styles/product-current.css','product-categories':'source-styles/product-current.css','product-settings':'source-styles/product-current.css','barcode-schemes':'source-styles/product-current.css','store-settings':'source-styles/basic-settings.css','staff-settings':'source-styles/basic-settings.css','payment-settings':'source-styles/basic-settings.css','product-full-page':'source-styles/product-current.css'},productDrawerStyles:'source-styles/product-current.css'});
  let html=(await input(path.join(frontend,'runtime.html'))).toString();
  html=html.replace('<title>Demo replica phase2 - isolated synthetic preview</title>','<title>奈爵服饰 ERP</title>').replace(/<div data-replica-preview-marker[^>]*>[^<]*<\/div>/,'').replace('<div class="proto-tag">页面结构体验 · Demo</div>','<div class="proto-tag"></div>').replace(/<div class="sidebar-note">[\s\S]*?<\/div>/,'<div class="sidebar-note"></div>');
- html=html.replace('<script type="module" src="/runtime-bootstrap.ts"></script>',`<script id="naijue-erp-production-configuration" type="application/json">${json({configuration:checked,assets})}</script><script type="module" src="${attribute(productionAssetUrl(checked,assets.entry))}"></script>`);
- const shellStyles=finalStyleOrder.map(name=>`<!--frozen-style:${name}-->`+(replicaCommonStyles.includes(name)?`<link rel="stylesheet" data-frozen-style="${name}" href="${attribute(productionAssetUrl(checked,'source-styles/'+name))}">`:'')).join('');
- const sharedArcoStyle=`<link rel="stylesheet" href="${attribute(productionAssetUrl(checked,'source-styles/arco.css'))}">`;
+ html=html.replace('<script type="module" src="/runtime-bootstrap.ts"></script>',`<script id="naijue-erp-production-configuration" type="application/json">${json({configuration:serializeHostConfiguration(checked),assets})}</script><script type="module" src="${attribute(releaseAssetReference(checked,assets.entry))}"></script>`);
+ const shellStyles=finalStyleOrder.map(name=>`<!--frozen-style:${name}-->`+(replicaCommonStyles.includes(name)?`<link rel="stylesheet" data-frozen-style="${name}" href="${attribute(releaseAssetReference(checked,'source-styles/'+name))}">`:'')).join('');
+ const sharedArcoStyle=`<link rel="stylesheet" href="${attribute(releaseAssetReference(checked,'source-styles/arco.css'))}">`;
  html=html.replace('</head>',sharedArcoStyle+shellStyles+'<style id="replica-startup-style">html[data-replica-starting] .app{visibility:hidden}#replica-startup{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;gap:12px;background:#fff;color:#4e5969;font:14px system-ui,sans-serif}#replica-startup a{color:#1677ff}</style></head>')
   .replace('<html lang="zh-CN"','<html data-replica-starting="" lang="zh-CN"')
   .replace('<body>','<body><div id="replica-startup" role="status"><span>系统正在加载；若页面未能显示，请重新加载。</span><a id="replica-startup-retry" href="./">重新加载</a></div>');
  await writeFile(path.join(outdir,'index.html'),html);
  const sourceInputs=[];for(const [filename,record]of [...observed].sort(([a],[b])=>a.localeCompare(b))){const name=relative(filename);if(name.startsWith('../')||/(^|\/)(?:unified-browser-harness|new-document-browser-harness|development-host|fixtures?|tests?|synthetic[^/]*)(\/|$)|(?:\.test\.|\.spec\.|test-support|fixture|synthetic)/i.test(name))throw new Error('Non-production input: '+name);if(sha256(await readFile(filename))!==record.sha256)throw new Error('Production input changed: '+name);sourceInputs.push({path:name,...record});}
  const files=[];const walk=async directory=>{for(const name of(await readdir(directory)).sort()){const filename=path.join(directory,name);if((await stat(filename)).isDirectory())await walk(filename);else{const bytes=await readFile(filename);files.push({path:path.relative(outdir,filename).split(path.sep).join('/'),bytes:bytes.length,sha256:sha256(bytes)});}}};await walk(outdir);
- const manifest={format:'naijue-production-web-v1',sourceCheckpoint,builtAt:new Date().toISOString(),configuration:checked,entry:'index.html',assets,inputs:sourceInputs,outputs:files};
+ const manifest={format:'naijue-production-web-v1',sourceCheckpoint,builtAt:new Date().toISOString(),configuration:serializeHostConfiguration(checked),entry:'index.html',assets,inputs:sourceInputs,outputs:files};
  await writeFile(path.join(outdir,'production-build.json'),JSON.stringify(manifest,null,2)+'\n');
  return Object.freeze({outdir,html:'index.html',manifest:'production-build.json',inputs:sourceInputs,outputs:[...files,{path:'production-build.json'}],assets});
 }
