@@ -137,15 +137,17 @@ export function createProductionGeneration(input: unknown, proofSha256: string, 
     }
     const expected = {reserve:['RESERVED','ALREADY_RESERVED'],read:['FOUND','ABSENT'],settle:['SETTLED','ALREADY_SETTLED']}[action];
     if (!expected.includes(status)) return fail();
+    let reservationState: 'IN_FLIGHT' | 'SETTLED' | undefined;
     if (status === 'ABSENT') {
       if (response.reservation !== null) return fail();
     } else {
       const reservation = record(response.reservation,['reservationId','kind','processInstanceId','state']);
       if (reservation.reservationId !== reservationId || reservation.kind !== kind ||
           reservation.processInstanceId !== config.window.binding.processInstanceId ||
-          !['IN_FLIGHT','SETTLED'].includes(String(reservation.state)) ||
+          (reservation.state !== 'IN_FLIGHT' && reservation.state !== 'SETTLED') ||
           (status === 'RESERVED' && reservation.state !== 'IN_FLIGHT') ||
           ((status === 'SETTLED' || status === 'ALREADY_SETTLED') && reservation.state !== 'SETTLED')) return fail();
+      reservationState = reservation.state;
     }
     const usage = record(response.usage,['admitted','active','chargedBytes']);
     const counts = (value: unknown) => {
@@ -161,28 +163,56 @@ export function createProductionGeneration(input: unknown, proofSha256: string, 
     })) as CapacityBytes;
     const admitted = counts(usage.admitted), active = counts(usage.active);
     if (active.session > admitted.session || active.upload > admitted.upload) return fail();
-    return {status,admitted,active,chargedBytes};
+    return {status,admitted,active,chargedBytes,reservationState};
   }
   const readBack = (reservationId: string, kind: CapacityWriteKind) => account('read',reservationId,kind).catch(() => undefined);
+  // Only outcomes known to this process can be settled. Preserve them through
+  // temporary owner transport failures; never replay a reservation or a SQL write.
+  const pendingSettlements = new Map<string, CapacityWriteKind>();
+  async function readSettlement(reservationId: string, kind: CapacityWriteKind) {
+    const reply = await readBack(reservationId,kind);
+    if (reply?.status === 'ABSENT' || reply?.reservationState === 'SETTLED') pendingSettlements.delete(reservationId);
+    return reply?.reservationState === 'IN_FLIGHT';
+  }
+  async function settleKnown(reservationId: string, kind: CapacityWriteKind) {
+    const reply = await account('settle',reservationId,kind).catch(() => undefined);
+    if (reply?.status === 'SETTLED' || reply?.status === 'ALREADY_SETTLED') pendingSettlements.delete(reservationId);
+    else await readSettlement(reservationId,kind);
+  }
+  async function reconcileKnown(reservationId: string, kind: CapacityWriteKind) {
+    if (await readSettlement(reservationId,kind)) await settleKnown(reservationId,kind);
+  }
   const accounting: ProductionAccounting = {
     assertOpen: () => checkState(true),
     assertOperational: () => checkState(!privateRead.getStore()),
     assertFreshOpen() { if (!last?.open || !fresh(last.observedAt)) return fail(); },
     async reserve(reservationId,kind,observedAt,freeBytes) {
+      for (const [pendingId,pendingKind] of pendingSettlements) {
+        if (pendingKind !== kind) continue;
+        await reconcileKnown(pendingId,kind);
+        if (pendingSettlements.has(pendingId)) return fail();
+      }
       let reply;
       try {
         reply = await account('reserve',reservationId,kind,{observedAt,
           freeBytes:Object.fromEntries(CAPACITY_VOLUMES.map(key=>[key,String(freeBytes[key])]))});
-      } catch { await readBack(reservationId,kind); return fail(); }
+      } catch {
+        // No lease has been returned to the caller, so no business write can
+        // have started under a reservation whose reply was lost.
+        pendingSettlements.set(reservationId,kind);
+        await reconcileKnown(reservationId,kind);
+        return fail();
+      }
       if (reply.status === 'ALREADY_RESERVED' || reply.status === 'RESERVATION_CONFLICT') await readBack(reservationId,kind);
       return reply;
     },
     async complete(reservationId,kind,known) {
       if (known) {
-        const reply = await account('settle',reservationId,kind).catch(() => undefined);
-        if (reply?.status === 'SETTLED' || reply?.status === 'ALREADY_SETTLED') return;
+        pendingSettlements.set(reservationId,kind);
+        await settleKnown(reservationId,kind);
+      } else {
+        await readBack(reservationId,kind);
       }
-      await readBack(reservationId,kind);
     },
   };
   return {
