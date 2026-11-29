@@ -16,7 +16,7 @@ import { productionRuntime26HostConfiguration } from "./production-provider-comp
 import { productionRuntime26R3HostConfiguration, productionRuntime26R2HostConfiguration } from "./production-provider-composition.ts";
 import type { ProductionRuntimeConfiguration, ProductionRuntime26Configuration, ProductionRuntime26R2Configuration, ProductionRuntime26R3Configuration } from "./production-provider-composition.ts";
 
-export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration; readonly writeLog?: (line: string) => void }
+export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: true }
 export interface ProductionApplicationHost { readonly publicOrigin: string; close(): Promise<void> }
 /** One bounded, nonblocking JSON-line emitter. Backpressure drops events, never queues business data. */
 function hostLog(write?: (line: string) => void) {
@@ -126,7 +126,7 @@ function failure(response: ServerResponse, status: number): void {
  * production handler. Ownership of API shutdown belongs to start below/caller. */
 export async function createProductionRequestHandler(options: ProductionApplicationHostOptions,
   isClosing: () => boolean = () => false): Promise<(request: IncomingMessage, response: ServerResponse) => void> {
-  const config = parseProductionRuntimeConfiguration(options.configuration), api = options.api;
+  const config = parseProductionRuntimeConfiguration(options.configuration, options.privateStage), api = options.api;
   if (typeof api?.close !== "function" || typeof api?.app?.routing !== "function" || api.app.server.listening
     || api.trustedOrigin !== config.publicOrigin) throw new TypeError("Explicit non-listening application with the exact public origin required");
   const routing = api.app.routing.bind(api.app), hosts = new Set(config.http.acceptedHosts), entry = config.assets.entry;
@@ -238,13 +238,13 @@ export async function startProductionApplicationHost(options: ProductionApplicat
     if (errors.length) throw new AggregateError(errors, "Production listener/API shutdown failed");
   })();
   try {
-    const config = parseProductionRuntimeConfiguration(options.configuration);
+    const config = parseProductionRuntimeConfiguration(options.configuration, options.privateStage);
     const p = config.postgres;
     drainMs = Math.max(config.inventoryOutputSpool?.maxDurationMs ?? 0,
       PRODUCT_IMAGE_CODEC_LIMITS.processingSecondsMax * 1000, p.queryTimeoutMillis)
       + p.acquisitionTimeoutMillis + p.disposeGraceMillis + p.disposeTimeoutMillis;
 
-    const handle = await createProductionRequestHandler({ api: options.api, configuration: config, ...(options.writeLog ? {writeLog:options.writeLog} : {}) }, () => closing !== undefined);
+    const handle = await createProductionRequestHandler({ ...options, configuration: config }, () => closing !== undefined);
     server = createServer({ maxHeaderSize: 16_384 }, handle);
     server.requestTimeout = 30_000; server.headersTimeout = 10_000; server.keepAliveTimeout = 1_000;
     server.on("connection", socket => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });

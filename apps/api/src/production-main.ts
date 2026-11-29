@@ -1,8 +1,9 @@
 import path from 'node:path';
+import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {createProductionCapacityLaunch} from './production-capacity-launch.ts';
 import {startProductionApplicationHost} from './production-application-host.ts';
-import {createProductionRuntime35ApplicationApi, parseProductionRuntime35Configuration, productionRuntime35HostConfiguration} from './production-provider-composition.ts';
+import {createPrivateStageRuntime35ApplicationApi, createProductionRuntime35ApplicationApi, parseProductionRuntime35Configuration, productionRuntime35HostConfiguration} from './production-provider-composition.ts';
 import {launch, type ProductionMainDependencies} from './production-launch.ts';
 export {readProductionStaffCredentialRequestTag} from './production-launch.ts';
 export type {ProductionMainDependencies} from './production-launch.ts';
@@ -16,7 +17,26 @@ const actualDependencies: ProductionMainDependencies = {
   writeStarted: line => { process.stdout.write(line); },
 };
 
+async function runPrivateStage(args: readonly string[]): Promise<void> {
+  if (process.platform !== 'linux' || process.getuid?.() !== 61035 || process.geteuid?.() !== 61035
+      || Object.keys(process.env).some(key => key.startsWith('NAIJUE_')))
+    throw new TypeError('Explicit private stage process required');
+  const interfaces = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2)
+    .filter(row => row.includes(':')).map(row => row.split(':', 1)[0]?.trim());
+  if (interfaces.length !== 1 || interfaces[0] !== 'lo')
+    throw new TypeError('Private stage requires an isolated loopback network');
+  return launch('r35', args, undefined, {
+    createCapacity: createProductionCapacityLaunch,
+    createApi: (_mode, config, capacity) => createPrivateStageRuntime35ApplicationApi(config, capacity),
+    startHost: (_mode, api, config) => startProductionApplicationHost({
+      api, configuration: productionRuntime35HostConfiguration(config, true), privateStage: true,
+    }),
+    writeStarted: actualDependencies.writeStarted,
+  }, input => parseProductionRuntime35Configuration(input, true), 'PRIVATE_STAGE_EXACT35_HOST_STARTED');
+}
+
 export async function runProductionCli(args:readonly string[],dependencies:ProductionMainDependencies=actualDependencies):Promise<void> {
+  if (args[0] === '--stage35' && dependencies === actualDependencies) return runPrivateStage(args.slice(1));
   if (args[0] !== '--exact35') throw new TypeError('Explicit production --exact35 selector required');
   return launch('r35',args.slice(1),undefined,dependencies,input => {
     const config = parseProductionRuntime35Configuration(input);

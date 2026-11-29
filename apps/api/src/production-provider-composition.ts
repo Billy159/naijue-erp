@@ -62,7 +62,7 @@ function integer(value: unknown, min: number, max: number): value is number { re
 
 /** JSON data only, with no environment, URI, credential or policy defaults. Validation
  * precedes driver creation. The pool additionally validates every finite PG setting. */
-export function parseProductionRuntimeConfiguration(input: unknown): ProductionRuntimeConfiguration {
+export function parseProductionRuntimeConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
   const c = bag(input, ["schemaVersion", "profile", "documentCommands", "publicOrigin", "http", "assets", "build", "postgres", "authentication", ...(input !== null && typeof input === "object" && Object.hasOwn(input, "inventoryOutputSpool") ? ["inventoryOutputSpool"] : [])]);
   const http = bag(c.http, ["host", "port", "acceptedHosts"]), assets = bag(c.assets, ["root", "entry"]), build = bag(c.build, ["sourceCommit", "buildId"]);
   const auth = bag(c.authentication, ["sessionTtlSeconds", "policy", "passwordWork", "loginAdmission"]);
@@ -82,9 +82,12 @@ export function parseProductionRuntimeConfiguration(input: unknown): ProductionR
     if (ssl.rejectUnauthorized !== true || ("ca" in ssl && !text(ssl.ca))) throw new TypeError("Explicit verified database TLS configuration required");
   }
   if (c.schemaVersion !== 1 || c.profile !== "source-confirmed-native-v1" || (c.publicOrigin !== PRODUCTION_PUBLIC_ORIGIN && c.publicOrigin !== PRIVATE_STAGE_ORIGIN)
+    || (privateStage && c.publicOrigin !== PRIVATE_STAGE_ORIGIN)
     || (c.publicOrigin === PRIVATE_STAGE_ORIGIN && (!Array.isArray(http.acceptedHosts)
       || http.acceptedHosts.length !== 1 || http.acceptedHosts[0] !== new URL(PRIVATE_STAGE_ORIGIN).host
-      || c.documentCommands !== "DISABLED" || target.database !== "demo_8877_stage_longterm" || target.user !== "njstage_app"))
+      || c.documentCommands !== (privateStage ? "NATIVE_RUNTIME" : "DISABLED")
+      || target.database !== "demo_8877_stage_longterm" || target.user !== "njstage_app"
+      || (privateStage && (target.host !== "127.0.0.1" || target.ssl !== false))))
     || (c.documentCommands !== "DISABLED" && c.documentCommands !== "NATIVE_RUNTIME")
     || http.host !== "0.0.0.0" || http.port !== 3000 || !Array.isArray(http.acceptedHosts) || http.acceptedHosts.length < 1 || http.acceptedHosts.length > 8
     || !http.acceptedHosts.every((v: unknown) => typeof v === "string" && /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[1-9]\d{0,4})?$/.test(v))
@@ -101,8 +104,8 @@ export function parseProductionRuntimeConfiguration(input: unknown): ProductionR
 
 /** Trusted executable resource is passed separately, by identity; closed JSON configuration never carries it.
  * Omitting it leaves active-factory configuration refusal intact, rather than constructing a permissive gate. */
-export function productionApplicationOptions(input: unknown, capacityAdmission?: CapacityAdmission): PostgresApplicationApiOptions {
-  const config = parseProductionRuntimeConfiguration(input);
+export function productionApplicationOptions(input: unknown, capacityAdmission?: CapacityAdmission, privateStage = false): PostgresApplicationApiOptions {
+  const config = parseProductionRuntimeConfiguration(input, privateStage);
   return {
     ...(capacityAdmission === undefined ? {} : {capacityAdmission}),
     ...(config.inventoryOutputSpool === undefined ? {} : { inventoryOutputSpool: config.inventoryOutputSpool }),
@@ -159,12 +162,14 @@ export interface ProductionRuntime35Configuration extends Omit<ProductionRuntime
   readonly productMedia: ProductionRuntime26R3Configuration['productMedia'];
   readonly staffCredentialRequestKeyFile?: string;
 }
-export function parseProductionRuntime35Configuration(input: unknown): ProductionRuntime35Configuration {
+export function parseProductionRuntime35Configuration(input: unknown, privateStage = false): ProductionRuntime35Configuration {
   const optional = ['organizationMaintenance', 'catalogueMaintenance', 'paymentMaintenance', 'partyMaintenance', 'staffMaintenance', 'productMaintenance', 'staffCredentialRequestKeyFile', 'inventoryOutputSpool'];
   const c = bag(input, ['schemaVersion', 'profile', 'documentCommands', 'publicOrigin', 'http', 'assets', 'build', 'postgres', 'authentication', 'productMedia',
     ...(input !== null && typeof input === 'object' ? optional.filter(key => Object.hasOwn(input, key)) : [])]);
   if (!['source-confirmed-native-exact35-v1','source-confirmed-native-exact35-production-v2'].includes(c.profile as string) || c.documentCommands !== 'NATIVE_RUNTIME')
     throw new TypeError('Explicit fresh35 native runtime profile required');
+  if (privateStage && (c.profile !== 'source-confirmed-native-exact35-v1' || optional.some(key => Object.hasOwn(c, key))))
+    throw new TypeError('Private stage requires the isolated Exact35 profile without maintenance');
   const media = bag(c.productMedia, ['root', 'rootKey']);
   if (!text(media.root) || !path.isAbsolute(media.root) || path.resolve(media.root) !== media.root
     || typeof media.rootKey !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(media.rootKey))
@@ -180,16 +185,16 @@ export function parseProductionRuntime35Configuration(input: unknown): Productio
   const { productMedia: _media, staffCredentialRequestKeyFile: _credential, organizationMaintenance: _organization,
     catalogueMaintenance: _catalogue, paymentMaintenance: _payment, partyMaintenance: _party, staffMaintenance: _staff,
     productMaintenance: _product, ...base } = c;
-  const checked = parseProductionRuntimeConfiguration({ ...base, profile: 'source-confirmed-native-v1' });
+  const checked = parseProductionRuntimeConfiguration({ ...base, profile: 'source-confirmed-native-v1' }, privateStage);
   return { ...checked, profile: c.profile as ProductionRuntime35Configuration['profile'], documentCommands: 'NATIVE_RUNTIME', ...maintenance,
     productMedia: { root: media.root, rootKey: media.rootKey },
     ...(Object.hasOwn(c, 'staffCredentialRequestKeyFile') ? { staffCredentialRequestKeyFile: c.staffCredentialRequestKeyFile as string } : {}) };
 }
-export function productionRuntime35HostConfiguration(input: unknown): ProductionRuntimeConfiguration {
+export function productionRuntime35HostConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
   const { productMedia: _media, staffCredentialRequestKeyFile: _credential, organizationMaintenance: _organization,
     catalogueMaintenance: _catalogue, paymentMaintenance: _payment, partyMaintenance: _party, staffMaintenance: _staff,
-    productMaintenance: _product, ...base } = parseProductionRuntime35Configuration(input);
-  return parseProductionRuntimeConfiguration({ ...base, profile: 'source-confirmed-native-v1' });
+    productMaintenance: _product, ...base } = parseProductionRuntime35Configuration(input, privateStage);
+  return parseProductionRuntimeConfiguration({ ...base, profile: 'source-confirmed-native-v1' }, privateStage);
 }
 export async function createProductionRuntime35ApplicationApi(input: unknown, driver?: PostgresPoolDriverFactory,
   staffCredentialRequestTag: CredentialRequestTag | null = null, capacityAdmission?: CapacityAdmission, capacityTarget?: CapacityRuntimeTarget,
@@ -202,6 +207,13 @@ export async function createProductionRuntime35ApplicationApi(input: unknown, dr
     driver, { ...config.productMedia, publicRoots: [config.assets.root] },
     config.profile === 'source-confirmed-native-exact35-production-v2'
       ? {...(capacityTarget?{capacityTarget}:{}),...(currentService?{currentService}:{}),...(generation?{generation}:{})} : undefined);
+}
+
+export async function createPrivateStageRuntime35ApplicationApi(input: unknown, capacityAdmission: CapacityAdmission): Promise<PostgresApplicationApi> {
+  const config = parseProductionRuntime35Configuration(input, true);
+  const options = productionApplicationOptions(productionRuntime35HostConfiguration(config, true), capacityAdmission, true);
+  return createPostgresRuntime35ApplicationApi({ ...options, documentCommands: ordinaryDocumentCommands(options) },
+    undefined, { ...config.productMedia, publicRoots: [config.assets.root] });
 }
 
 /** Explicit in-process synthetic acceptance only. No production profile/CLI routing. */

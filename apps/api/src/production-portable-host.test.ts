@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createProductionRequestHandler } from './production-application-host.ts';
-import { parseProductionRuntimeConfiguration, PRIVATE_STAGE_ORIGIN, PRODUCTION_PUBLIC_ORIGIN } from './production-provider-composition.ts';
+import { parseProductionRuntimeConfiguration, parseProductionRuntime35Configuration, productionRuntime35HostConfiguration, PRIVATE_STAGE_ORIGIN, PRODUCTION_PUBLIC_ORIGIN } from './production-provider-composition.ts';
 
 function input(root: string) {
   return {
@@ -30,6 +30,31 @@ test('private stage runtime is constrained to its own read-only host and databas
   assert.throws(()=>parseProductionRuntimeConfiguration({...c,documentCommands:'NATIVE_RUNTIME'}));
 });
 
+test('Exact35 private stage admits only its separate host, native database and login',()=>{
+  const base=input('/not-used');
+  const stage={
+    ...base, profile:'source-confirmed-native-exact35-v1', documentCommands:'NATIVE_RUNTIME',
+    postgres:{...base.postgres,target:{...base.postgres.target,host:'127.0.0.1'}},
+    productMedia:{root:'/private/stage-media', rootKey:'stage'},
+  };
+  const config=parseProductionRuntime35Configuration(stage,true);
+  const host=productionRuntime35HostConfiguration(config,true);
+  assert.equal(host.publicOrigin,PRIVATE_STAGE_ORIGIN);
+  assert.deepEqual(host.postgres.target,stage.postgres.target);
+  assert.throws(()=>parseProductionRuntime35Configuration(stage));
+  assert.throws(()=>parseProductionRuntimeConfiguration(host));
+  assert.equal(parseProductionRuntimeConfiguration(host,true).publicOrigin,PRIVATE_STAGE_ORIGIN);
+  for (const rejected of [
+    {...stage,profile:'source-confirmed-native-exact35-production-v2'},
+    {...stage,publicOrigin:PRODUCTION_PUBLIC_ORIGIN}, {...stage,staffMaintenance:true},
+    {...stage,http:{...stage.http,acceptedHosts:['localhost:18443','naijue-server']}},
+    ...[{database:'erp_prod'},{user:'erp35_runtime_20261110_r3'},{host:'172.17.0.2'},{ssl:{rejectUnauthorized:true}}]
+      .map(target=>({...stage,postgres:{...stage.postgres,target:{...stage.postgres.target,...target}}})),
+  ]) {
+    assert.throws(()=>parseProductionRuntime35Configuration(rejected,true));
+  }
+});
+
 test('stage homepage revalidates and API fingerprint matches the same build',async()=>{
   const root=await mkdtemp(path.join(await realpath(tmpdir()),'naijue-portable-'));
   try {
@@ -37,7 +62,12 @@ test('stage homepage revalidates and API fingerprint matches the same build',asy
     const api={trustedOrigin:PRIVATE_STAGE_ORIGIN,app:{server:{listening:false},routing(_req:IncomingMessage,res:ServerResponse){
       res.writeHead(200,{'cache-control':'no-store'});res.end('example');
     }},async close(){}};
-    const handle=await createProductionRequestHandler({api:api as never,configuration:parseProductionRuntimeConfiguration(input(root))});
+    const stage=input(root);
+    const configuration=parseProductionRuntimeConfiguration({
+      ...stage,documentCommands:'NATIVE_RUNTIME',
+      postgres:{...stage.postgres,target:{...stage.postgres.target,host:'127.0.0.1'}},
+    },true);
+    const handle=await createProductionRequestHandler({api:api as never,configuration,privateStage:true});
     function request(url:string, host='localhost:18443') {
       const headers:Record<string,unknown>={};let status=0;
       handle({url,method:'GET',headers:{host}} as IncomingMessage, {
