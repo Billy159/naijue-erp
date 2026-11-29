@@ -278,7 +278,7 @@ test('formal owner allows private readiness at CLOSED and validates live generat
   await assert.rejects(generation.privateRead(()=>generation.assertOperational()),denied('STALE'));
 });
 
-test('formal admission uses owner cumulative usage across process instances and reads uncertain original keys',async()=>{
+test('formal admission preserves owner charges across instances and settles only an unused lost reservation',async()=>{
   const f = setup(), sha = 'a'.repeat(64), capacityWindowId = 'b'.repeat(64);
   const owner = {linuxBootId:'synthetic-boot',pid:73,startTicks:'50'};
   const postgres = {containerId:'c'.repeat(64),startedAt:'synthetic-start',postmasterStart:'synthetic-pg-start'};
@@ -342,7 +342,9 @@ test('formal admission uses owner cumulative usage across process instances and 
   assert.deepEqual(replacement.snapshot().chargedBytes,amount(20n));
   await uncertain.complete!(false);
   assert.deepEqual(calls.slice(-2).map(c=>c.action),['reserve','read']);
-  assert.equal(calls.at(-1)!.reservationId,calls.at(-2)!.reservationId);
+  const uncertainKey = String(calls.at(-2)!.reservationId);
+  assert.equal(calls.at(-1)!.reservationId,uncertainKey);
+  assert.equal(reservations.get(uncertainKey)?.state,'IN_FLIGHT');
 
   reserveMode='duplicate';
   await assert.rejects(replacement.acquire('session'),failure('ALREADY_RESERVED'));
@@ -350,9 +352,14 @@ test('formal admission uses owner cumulative usage across process instances and 
   assert.equal(calls.at(-1)!.reservationId,calls.at(-2)!.reservationId);
   reserveMode='lost';
   await assert.rejects(replacement.acquire('session'),failure('PROBE_UNAVAILABLE'));
-  assert.deepEqual(calls.slice(-2).map(c=>c.action),['reserve','read']);
-  assert.equal(calls.at(-1)!.reservationId,calls.at(-2)!.reservationId);
+  const [lost, read, settled] = calls.slice(-3);
+  assert.deepEqual([lost!.action,read!.action,settled!.action],['reserve','read','settle']);
+  assert.equal(read!.reservationId,lost!.reservationId);
+  assert.equal(settled!.reservationId,lost!.reservationId);
+  assert.equal(reservations.get(String(lost!.reservationId))?.state,'SETTLED');
+  assert.equal(reservations.get(uncertainKey)?.state,'IN_FLIGHT');
   await assert.rejects(replacement.acquire('session'),failure('WINDOW_BUDGET_EXHAUSTED'));
-  assert.equal(active,3);
+  assert.equal(used,4);
+  assert.equal(active,2);
   replacement.close();
 });
