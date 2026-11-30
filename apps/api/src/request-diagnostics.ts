@@ -1,3 +1,4 @@
+import type { InventoryPageCheck, InventoryPageCheckError, InventoryPageCoverage, InventoryQueryProgress } from '../../../adapters/postgres/src/inventory-query-reader.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ProductionAdmissionReason } from './production-generation.ts';
 import type { PostgresDiagnosticSample } from '../../../adapters/postgres/src/bounded-pool.ts';
@@ -64,7 +65,7 @@ const timedRoutes = new Set(['/inventory/query','/transfers/totals/query','/prod
 type ReadPhase = PostgresDiagnosticSample['phase']|'A';
 const readPhases = new Set<ReadPhase>(['P','Q','IP','IW','IC','IB','IT','DR','TC','TP','TT','TM','A']);
 type ReadTiming = Partial<Record<ReadPhase, number>>;
-interface FixedReadDiagnostics { ms:ReadTiming; admission?:ProductionAdmissionReason; first?:ReadPhase; state?:string; pressure?:PostgresDiagnosticSample['pressure'] }
+interface FixedReadDiagnostics { ms:ReadTiming; admission?:ProductionAdmissionReason; first?:ReadPhase; state?:string; pressure?:PostgresDiagnosticSample['pressure']; inventoryPageCheck?:InventoryPageCheck; inventoryCoverage?:InventoryPageCoverage; inventoryTotalsDispatched?:boolean }
 export interface RequestDiagnostic { readFacts?:FixedReadDiagnostics;readonly requestId:string;routeTemplate:string;operation:'READ'|'WRITE';stage:DiagnosticStage;errorCode:string|null;failureStage:DiagnosticStage|null;poolRejections:number;admissionRejections:number}
 const contexts=new WeakMap<IncomingMessage,RequestDiagnostic>(),local=new AsyncLocalStorage<RequestDiagnostic>();
 export function createRequestDiagnostic(request:IncomingMessage,requestId=randomUUID()):RequestDiagnostic{
@@ -84,7 +85,7 @@ export function observeRequestStage(stage:DiagnosticStage,error?:unknown,sample?
   const facts=context.readFacts??={ms:{}};
   facts.ms[sample.phase]=Math.min(2147483647,(facts.ms[sample.phase]??0)+Math.round(sample.elapsedMs));
   if(sample.phase==='A'&&sample.admission)facts.admission=sample.admission;
-  if(error!==undefined&&!facts.first){
+  if(error!==undefined&&!facts.first&&!facts.inventoryPageCheck){
    facts.first=sample.phase;
    if(stage==='DB_QUERY'&&typeof raw==='string'&&/^[0-9A-Z]{5}$/.test(raw))facts.state=raw;
    if(raw==='PG_POOL_OVERLOADED'&&sample.pressure)facts.pressure=sample.pressure;
@@ -97,6 +98,24 @@ export function observeRequestStage(stage:DiagnosticStage,error?:unknown,sample?
   if(code==='PG_POOL_OVERLOADED'||code==='PG_ACQUIRE_TIMEOUT')context.poolRejections=1;
   if(code==='CAPACITY_ADMISSION_UNAVAILABLE'||code==='LOGIN_ADMISSION_BUSY'||code==='PASSWORD_WORK_BUSY')context.admissionRejections=1;
  }
+}
+const inventoryPageChecks = new Set<InventoryPageCheck>(["KEY_COVERAGE","KEY_IDENTITY","STOCK_PRESENCE","MISSING_BALANCE_PROOF","MISSING_BALANCE_LEDGER","STORED_BALANCE_NO_LEDGER","STORED_BALANCE_VALUE","PAGE_MATRIX"]);
+export function observeInventoryPageCheck(error: InventoryPageCheckError): void {
+ const context = local.getStore();
+ if(context?.routeTemplate !== '/inventory/query' || !inventoryPageChecks.has(error.check))return;
+ const facts = context.readFacts ??= {ms:{}};
+ facts.inventoryPageCheck ??= error.check;
+ if(!context.errorCode){
+  context.errorCode = error.code === 'INVENTORY_READ_TOO_LARGE' ? 'INVENTORY_READ_TOO_LARGE' : 'INVENTORY_PAGE_CHECK_FAILED';
+  context.failureStage = 'HANDLER';
+ }
+}
+export function observeInventoryQueryProgress(progress: InventoryQueryProgress): void {
+ const context = local.getStore();
+ if (context?.routeTemplate !== '/inventory/query') return;
+ const facts = context.readFacts ??= {ms:{}};
+ if (typeof progress === 'boolean') facts.inventoryTotalsDispatched = progress;
+ else facts.inventoryCoverage = progress;
 }
 export function installRequestDiagnostics(app:FastifyInstance):void{
  app.addHook('onRequest',(request,_reply,done)=>{

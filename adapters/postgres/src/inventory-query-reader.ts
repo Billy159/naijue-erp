@@ -39,6 +39,17 @@ const id = (kind: EntityKind, value: unknown): string => entityId(kind, stringVa
 function integrity(condition: unknown, message: string): asserts condition {
   requireDomain(condition, "INVENTORY_INTEGRITY_FAILED", message);
 }
+export type InventoryPageCheck = "KEY_COVERAGE" | "KEY_IDENTITY" | "STOCK_PRESENCE" | "MISSING_BALANCE_PROOF" | "MISSING_BALANCE_LEDGER" | "STORED_BALANCE_NO_LEDGER" | "STORED_BALANCE_VALUE" | "PAGE_MATRIX";
+export class InventoryPageCheckError extends DomainError {
+  readonly check: InventoryPageCheck;
+  constructor(check: InventoryPageCheck, code: string, message: string) {
+    super(code, message);
+    this.check = check;
+  }
+}
+function pageIntegrity(condition: unknown, check: InventoryPageCheck, message: string): asserts condition {
+  if (!condition) throw new InventoryPageCheckError(check, "INVENTORY_INTEGRITY_FAILED", message);
+}
 function active(signal: AbortSignal): void {
   requireDomain(!signal.aborted, "INVENTORY_READ_ABORTED", "Inventory read no longer active");
 }
@@ -281,10 +292,25 @@ function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], sku
   const balances = new Map<string, Map<string, bigint | null>>(scope.warehouses.map(warehouse => [warehouse.id, new Map<string, bigint | null>()] as const));
   for (const row of balanceRows) {
     const warehouseId = id("warehouse", row.warehouse_id); const skuId = id("sku", row.sku_id); const warehouseBalances = balances.get(warehouseId);
-    integrity(warehouseBalances && skuIds.has(skuId) && !warehouseBalances.has(skuId), "Page balance is outside its requested formal key");
-    if(runtime27){integrity(typeof row.balance_present==="boolean"&&typeof row.ledger_present==="boolean","Missing exact stock presence evidence");if(!row.balance_present){integrity(row.ledger_present===false&&row.quantity===null&&row.version===null&&row.last_operation_id===null&&["UNKNOWN","EXPLICIT_ZERO"].includes(String(row.zero_proof_state)),"Missing balance conflicts with its native key proof or ledger");warehouseBalances.set(skuId, row.zero_proof_state==="EXPLICIT_ZERO" ? 0n : null);continue;}integrity(row.ledger_present===true,"Stored balance has no native ledger");}
-    versionFromSql(row.version); id("operation", row.last_operation_id);
-    warehouseBalances.set(skuId, quantityFromSql(row.quantity));
+    pageIntegrity(warehouseBalances && skuIds.has(skuId) && !warehouseBalances.has(skuId), "KEY_IDENTITY", "Page balance is outside its requested formal key");
+    if (runtime27) {
+      pageIntegrity(typeof row.balance_present === "boolean" && typeof row.ledger_present === "boolean", "STOCK_PRESENCE", "Missing exact stock presence evidence");
+      if (!row.balance_present) {
+        pageIntegrity(row.ledger_present === false, "MISSING_BALANCE_LEDGER", "Native ledger exists without the expected stored balance");
+        pageIntegrity(row.quantity === null && row.version === null && row.last_operation_id === null &&
+          ["UNKNOWN", "EXPLICIT_ZERO"].includes(String(row.zero_proof_state)), "MISSING_BALANCE_PROOF", "Missing balance conflicts with its native key proof");
+        warehouseBalances.set(skuId, row.zero_proof_state === "EXPLICIT_ZERO" ? 0n : null);
+        continue;
+      }
+      pageIntegrity(row.ledger_present === true, "STORED_BALANCE_NO_LEDGER", "Stored balance has no native ledger");
+    }
+    try {
+      versionFromSql(row.version); id("operation", row.last_operation_id);
+      warehouseBalances.set(skuId, quantityFromSql(row.quantity));
+    } catch (error) {
+      if (!(error instanceof DomainError)) throw error;
+      throw new InventoryPageCheckError("STORED_BALANCE_VALUE", error.code, error.message);
+    }
   }
   let units = 0;
   return [...products.values()].map(product => {
@@ -338,7 +364,43 @@ const productSelection = (seasonArray: boolean) => `SELECT p.id, p.product_code,
           su.name AS supplier_name, se.name AS season_name FROM matched_products mp JOIN naijue_erp.product p ON p.id = mp.id
         JOIN naijue_erp.product_category c ON c.id = p.category_id JOIN naijue_erp.size_group g ON g.id = p.size_group_id
         LEFT JOIN naijue_erp.supplier su ON su.id = p.supplier_id ${productSeasonLabelJoin(seasonArray)}`;
-async function productMatrices(query: Query, products: Row[], input: InventoryQuery, scope: InventoryReadScope, runtime27 = false): Promise<{ matrices: InventoryQueryProduct[]; skuIds: string[] }> {
+export interface InventoryPageCoverage {
+  readonly expected: number;
+  readonly returned: number;
+  readonly validUnique: number;
+  readonly duplicates: number;
+  readonly missing: number;
+}
+export type InventoryQueryProgress = InventoryPageCoverage | boolean;
+
+function pageCoverage(warehouses: InventoryReadScope["warehouses"], skuIds: readonly string[], rows: readonly Row[]): InventoryPageCoverage {
+  const requestedWarehouses = new Set<string>(warehouses.map(warehouse => warehouse.id));
+  // The native SKU has a unique product, colour, fit and size tuple.
+  const requestedSkus = new Set(skuIds);
+  const seen = new Map<unknown, Set<unknown>>();
+  const expected = requestedWarehouses.size * requestedSkus.size;
+  let validUnique = 0;
+  let duplicates = 0;
+  for (const row of rows) {
+    const warehouse = row.warehouse_id, sku = row.sku_id;
+    let warehouseSkus = seen.get(warehouse);
+    if (!warehouseSkus) {
+      warehouseSkus = new Set();
+      seen.set(warehouse, warehouseSkus);
+    }
+    if (warehouseSkus.has(sku)) {
+      duplicates++;
+      continue;
+    }
+    warehouseSkus.add(sku);
+    if (typeof warehouse === "string" && requestedWarehouses.has(warehouse)
+      && typeof sku === "string" && requestedSkus.has(sku)) validUnique++;
+  }
+  return { expected, returned: rows.length, validUnique, duplicates, missing: expected - validUnique };
+}
+
+async function productMatrices(query: Query, products: Row[], input: InventoryQuery, scope: InventoryReadScope, runtime27 = false,
+  observeCoverage?: (progress: InventoryPageCoverage) => void): Promise<{ matrices: InventoryQueryProduct[]; skuIds: string[] }> {
   bounded(products, input.pageSize); const pageIds = products.map(row => id("product", row.id));
   let sizes: Row[] = []; let skus: Row[] = []; let balances: Row[] = []; let skuIds: string[] = [];
   if (pageIds.length) {
@@ -368,10 +430,17 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
       WHERE w.id = ANY($1::uuid[]) AND w.hall_id = ANY($2::uuid[]) AND b.sku_id = ANY($3::uuid[])
       ORDER BY b.warehouse_id, b.sku_id LIMIT $4`,
     [scope.warehouses.map(warehouse => warehouse.id), scope.hallIds, skuIds, INVENTORY_READ_MAX_PAGE_BALANCES + 1])).rows;
+    if (observeCoverage) observeCoverage(pageCoverage(scope.warehouses, skuIds, balances));
     bounded(balances, INVENTORY_READ_MAX_PAGE_BALANCES);
-    if (runtime27) integrity(balances.length === skuIds.length * scope.warehouses.length, "Page stock evidence does not cover every exact warehouse/SKU");
+    if (runtime27) pageIntegrity(balances.length === skuIds.length * scope.warehouses.length, "KEY_COVERAGE", "Page stock evidence does not cover every exact warehouse/SKU");
   }
-  return { matrices: pageProducts(products, sizes, skus, balances, scope, runtime27), skuIds };
+  if (!pageIds.length && observeCoverage) observeCoverage(pageCoverage(scope.warehouses, skuIds, balances));
+  try {
+    return { matrices: pageProducts(products, sizes, skus, balances, scope, runtime27), skuIds };
+  } catch (error) {
+    if (error instanceof InventoryPageCheckError || !(error instanceof DomainError)) throw error;
+    throw new InventoryPageCheckError("PAGE_MATRIX", error.code, error.message);
+  }
 }
 
 /** Injected native PostgreSQL protocol reader. No Pool construction, legacy projection, source-file read,
@@ -383,7 +452,11 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
   private readonly retainedDelete: boolean;
   private readonly runtime26: NativeRuntime26Capability | undefined;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgInventoryQueryPool, seasonArray: ProductSeasonArrayCapability | null = null, runtime26?: NativeRuntime26Capability, retainedDelete: CatalogueRetainedDeleteCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability) {
+  private readonly observePageCheck: ((error: InventoryPageCheckError) => void) | undefined;
+  private readonly observeProgress: ((progress: InventoryQueryProgress) => void) | undefined;
+  constructor(pool: PgInventoryQueryPool, seasonArray: ProductSeasonArrayCapability | null = null, runtime26?: NativeRuntime26Capability, retainedDelete: CatalogueRetainedDeleteCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability, observePageCheck?: (error: InventoryPageCheckError) => void, observeProgress?: (progress: InventoryQueryProgress) => void) {
+    this.observePageCheck = observePageCheck;
+    this.observeProgress = observeProgress;
     if (typeof pool?.connect !== "function") throw new TypeError("Inventory query reader requires an explicit PostgreSQL pool");
     if (runtime26 && runtime27) throw new TypeError("Conflicting inventory runtime profiles");
     this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({profile:"source-confirmed-unified-native-v1",runtime27}).runtime27 : undefined;
@@ -399,6 +472,9 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
       if (this.runtime27) { await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"); active(signal); }
       const result = await work(query); active(signal); committing = true; await query("COMMIT"); committed = true; active(signal); return result;
     } catch (error) {
+      if (error instanceof InventoryPageCheckError) {
+        try { this.observePageCheck?.(error); } catch { /* Diagnostics must not alter rollback or response behavior. */ }
+      }
       if (!committed && (!began || committing)) discard = error instanceof Error ? error : new Error("Inventory snapshot failed");
       // An attempted COMMIT has an unknown outcome; discard it, never issue a second transaction-ending command.
       // A confirmed COMMIT followed by cancellation only suppresses the response; the connection is healthy.
@@ -465,18 +541,28 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
   }
   async readInventory(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryQueryPage>> {
     checkedInventoryActor(read.actor); const input = checkedParameters(read.parameters); const scope = inventoryScope(read.scope, input);
+    const progress = this.observeProgress;
+    const observe = progress && ((sample: InventoryQueryProgress) => {
+      try { progress(sample); } catch { /* Operational diagnostics must not affect the inventory read. */ }
+    });
+    observe?.(false);
     return this.snapshot(read.signal, async query => {
       const batchId = await publishedBatch(query, !!this.runtime27); await verifyWarehouses(query, scope, batchId, this.runtime26, !!this.runtime27);
       const values = parameters(scope, input.filter, batchId);
-      let status = this.runtime27 ? undefined : await catalogStatus(query, values, this.seasonArray, this.runtime26, this.retainedDelete);
+      const totalsQuery: Query = observe ? (sql, parameters) => {
+        active(read.signal);
+        observe(true);
+        return query(sql, parameters);
+      } : query;
+      let status = this.runtime27 ? undefined : await catalogStatus(totalsQuery, values, this.seasonArray, this.runtime26, this.retainedDelete);
       const products = (await query(`/* inventory:products */ ${catalog(this.seasonArray)}
         ${productSelection(this.seasonArray)}
         ORDER BY p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint`, [...values, input.pageSize, String((input.page - 1) * input.pageSize)])).rows;
-      const { matrices, skuIds } = await productMatrices(query, products, input, scope, !!this.runtime27);
+      const { matrices, skuIds } = await productMatrices(query, products, input, scope, !!this.runtime27, observe);
       if (!status) {
         // Both partitions are read and qualified within one RR snapshot. The
         // global catalogue checks still cover all matched products and SKUs.
-        const rest = await catalogStatus(query, values, this.seasonArray, this.runtime26, this.retainedDelete, true, skuIds);
+        const rest = await catalogStatus(totalsQuery, values, this.seasonArray, this.runtime26, this.retainedDelete, true, skuIds);
         let sum = aggregate(rest.allMatchesTotal.knownQuantity), unknown = rest.allMatchesTotal.unknownCells;
         for (const product of matrices) { sum += aggregate(product.total.knownQuantity); unknown += product.total.unknownCells; }
         integrity(Number.isSafeInteger(unknown), "Inventory count cannot be represented by the native DTO");

@@ -12,7 +12,7 @@ import { createRuntime27CommandIssuer, createRuntime27MaintenanceCapabilities } 
 import { createStandard27BarcodeReadHost } from '../../../adapters/postgres/src/standard27-barcode-read-host.ts';
 import type { Barcode27ReviewedHostPins } from '../../../adapters/postgres/src/standard27-barcode-read-host.ts';
 import type { CurrentFormHttpOptions } from './current-form-http.ts';
-import { installRequestDiagnostics, observeRequestStage, requestDiagnostic } from './request-diagnostics.ts';
+import { installRequestDiagnostics, observeInventoryPageCheck, observeInventoryQueryProgress, observeRequestStage, requestDiagnostic } from './request-diagnostics.ts';
 import { assertStaffCreateReadPermissionAdmission } from './staff-create-read-permission-admission.ts';
 import { acquireReadClient, awaitRead } from '../../../packages/application/src/read-resource.ts';
 import { validateCoreSourceMembers } from "../../../packages/application/src/inventory-cutoff-import.ts";
@@ -941,7 +941,7 @@ async function composePostgresApi({
     // Each register call deliberately preserves the existing plugin's Fastify encapsulation:
     // independent error handlers, per-request identity and independent abort controllers.
     app.register(createAuthenticationHttpPlugin(authentication));
-    app.register(createInventoryHttpPlugin({ authenticate, ...(host.inventoryOutputSpool === undefined ? {} : { outputSpool: host.inventoryOutputSpool }), dependencies: { authorization: policies.inventory, reader: issuer27 ? new PostgresInventoryQueryReader(pool, null, undefined, null, issuer27.ordinaryRead) : new PostgresInventoryQueryReader(pool, issuer?.productSeasonArray ?? null, issuer?.runtime26, issuer?.catalogueRetainedDelete ?? null) } }));
+    app.register(createInventoryHttpPlugin({ authenticate, ...(host.inventoryOutputSpool === undefined ? {} : { outputSpool: host.inventoryOutputSpool }), dependencies: { authorization: policies.inventory, reader: issuer27 ? new PostgresInventoryQueryReader(pool, null, undefined, null, issuer27.ordinaryRead, observeInventoryPageCheck, observeInventoryQueryProgress) : new PostgresInventoryQueryReader(pool, issuer?.productSeasonArray ?? null, issuer?.runtime26, issuer?.catalogueRetainedDelete ?? null) } }));
     app.register(createInventoryLedgerQueryHttpPlugin({ authenticate, dependencies: { authorization: policies.inventory, reader: issuer27 ? new PostgresInventoryLedgerQueryReader(pool, undefined, issuer27.ordinaryRead) : new PostgresInventoryLedgerQueryReader(pool, issuer?.runtime26) } }));
     if (issuer27) {
       registerDocumentQueryRoutes(app, {

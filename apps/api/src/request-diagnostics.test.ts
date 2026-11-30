@@ -1,6 +1,7 @@
+import { InventoryPageCheckError } from '../../../adapters/postgres/src/inventory-query-reader.ts';
 import test from 'node:test';import assert from 'node:assert/strict';import type {IncomingMessage} from 'node:http';
 import Fastify from 'fastify';
-import {createRequestDiagnostic,withRequestDiagnostic,observeRequestStage,installRequestDiagnostics,requestDiagnostic} from './request-diagnostics.ts';
+import {createRequestDiagnostic,withRequestDiagnostic,observeInventoryPageCheck,observeRequestStage,installRequestDiagnostics,requestDiagnostic} from './request-diagnostics.ts';
 test('diagnostic context preserves server ID across asynchronous work and emits only closed error codes',async()=>{
  const context=createRequestDiagnostic({url:'/api/product-management/query?SECRET',method:'POST'} as IncomingMessage);
  await withRequestDiagnostic(context,async()=>{await new Promise(r=>setImmediate(r));observeRequestStage('POOL_ACQUIRE',{code:'PG_POOL_OVERLOADED',message:'SECRET SQL PASSWORD'});observeRequestStage('SERIALIZE');});
@@ -41,4 +42,18 @@ test('a season read refused by production admission retains its bounded 503 reas
  assert.deepEqual(context?.readFacts,{ms:{A:3},first:'A',admission:'STALE'});
  assert.ok(!response.body.includes('STALE'));
  assert.ok(!JSON.stringify(context).includes('PRIVATE_REASON'));
+});
+
+
+test("inventory application integrity is distinct from SQL failure and survives a later rollback error", () => {
+ const context = createRequestDiagnostic({url:'/inventory/query',method:'POST'} as IncomingMessage);
+ withRequestDiagnostic(context, () => {
+  observeRequestStage('DB_QUERY', undefined, {phase:'IB',elapsedMs:3});
+  observeInventoryPageCheck(new InventoryPageCheckError('MISSING_BALANCE_LEDGER','INVENTORY_INTEGRITY_FAILED','PRIVATE_DETAIL'));
+  observeRequestStage('DB_QUERY', {code:'40P01',message:'ROLLBACK'}, {phase:'Q',elapsedMs:2});
+ });
+ assert.equal(context.errorCode,'INVENTORY_PAGE_CHECK_FAILED');
+ assert.equal(context.failureStage,'HANDLER');
+ assert.deepEqual(context.readFacts,{ms:{IB:3,Q:2},inventoryPageCheck:'MISSING_BALANCE_LEDGER'});
+ assert.ok(!JSON.stringify(context).includes('PRIVATE_DETAIL'));
 });

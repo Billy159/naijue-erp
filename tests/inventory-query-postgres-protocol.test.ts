@@ -898,3 +898,33 @@ test("EXACT27 valid page cannot hide invalid off-page stock evidence", async () 
   assert.equal(stages(pool).includes("COMMIT"), false);
   assert.equal(stages(pool).at(-1), "ROLLBACK");
 });
+
+test("EXACT27 distinguishes post-SQL wide-page integrity refusal before rollback", async () => {
+  const pool = new ScriptedPool();
+  const phases: string[] = [];
+  const progress: unknown[] = [];
+  const w2 = { id: inventoryId("warehouse", 998), hallId: inventoryScope.hallIds[0]!, label: "Second synthetic warehouse" };
+  pool.scope = { ...inventoryScope, warehouses: [...inventoryScope.warehouses, w2] };
+  pool.transform = (stage, rows, values) => {
+    if (stage === "publication") return [{ id: batchId, ready: true }];
+    if (stage === "catalog-status") return rows.map(row => ({ ...row, quantity: "0", unknown_count: "0" }));
+    if (stage !== "balances") return rows;
+    return rows.filter(row => (values![0] as string[]).includes(String(row.warehouse_id))).map(row => row.warehouse_id === w2.id ? { ...row, ledger_present: true } : row);
+  };
+  const runtime = { profile: "EXACT27" as const, contract: "UNIFIED_ORDINARY_RUNTIME27_V1" as const, async assertReady() {} };
+  const reader = new PostgresInventoryQueryReader(pool, null, undefined, null, runtime, error => {
+    phases.push(error.check);
+    assert.equal(stages(pool).at(-1), "balances");
+  }, sample => progress.push(sample));
+  const wide = parseInventoryQuery(inventoryParameters());
+  await assert.rejects(reader.readInventory(read(pool, wide)), code("INVENTORY_INTEGRITY_FAILED"));
+  assert.deepEqual(phases, ["MISSING_BALANCE_LEDGER"]);
+  assert.deepEqual(progress, [false, { expected: 6, returned: 6, validUnique: 6, duplicates: 0, missing: 0 }]);
+  assert.equal(stages(pool).includes("catalog-status"), false);
+  assert.equal(stages(pool).at(-1), "ROLLBACK");
+  const single = { ...wide, filter: { ...wide.filter, warehouseIds: [inventoryScope.warehouses[0]!.id] } };
+  progress.length = 0;
+  assert.equal((await reader.readInventory(read(pool, single))).data.exactTotalProducts, 1);
+  assert.deepEqual(progress, [false, { expected: 3, returned: 3, validUnique: 3, duplicates: 0, missing: 0 }, true]);
+  assert.equal(stages(pool).at(-1), "COMMIT");
+});
