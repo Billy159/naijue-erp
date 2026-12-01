@@ -68,3 +68,17 @@
   flex: 0 1 auto;
   max-height: min(55dvh, 560px);
 }
+
+/* End the saved detail at the last row; preserve spacing between size groups. */
+.transfer-editor:not(.transfer-proposal-editor) #tc-lines > .mx-section:last-child {
+  margin-block-end: 0;
+}
+.transfer-editor:not(.transfer-proposal-editor) #tc-lines + #tc-totals {
+  padding-block-start: 0;
+}
+
+
+/* Saved transfer detail: reserve its footer outside the scrolling lines. */
+.transfer-editor:not(.transfer-proposal-editor) #tc-lines + #tc-totals {
+  margin-block-start: auto;
+}

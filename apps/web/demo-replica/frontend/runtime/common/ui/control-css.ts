@@ -4,10 +4,14 @@ export const singleCss = `
 #root{width:100%;min-width:0}#portal{position:fixed;inset:0;z-index:2000;pointer-events:none}#portal>*{pointer-events:auto}
 .arco-select{display:block;width:100%;font-size:13px}.arco-select .arco-select-view{box-sizing:border-box;height:32px;min-height:32px;max-height:32px;border:1px solid transparent;border-radius:var(--ca-radius-control);background:var(--ca-surface-muted);box-shadow:none}
 .arco-select-size-default.arco-select-single .arco-select-view{padding-inline:3px}
+.arco-select-size-default.arco-select-single.ui-page-size-select .arco-select-view{padding-inline:11px 9px}
 .arco-select:hover .arco-select-view{border-color:var(--ca-control-hover-border);background:var(--ca-surface-muted)}
 .arco-select.arco-select-focused .arco-select-view{border-color:var(--ca-control-focus-border);background:var(--ca-surface-muted);box-shadow:none}
-.arco-select-view .arco-select-view-value{display:flex;align-items:center;min-width:0;overflow:hidden}.ui-single-tag{box-sizing:border-box;display:inline-flex;align-items:center;max-width:100%;height:23px;padding:1px 7px;overflow:hidden;border-radius:3px;background:#fff;color:var(--ca-ink);text-overflow:ellipsis;white-space:nowrap;font:400 13px Arial,"PingFang SC",sans-serif}
-.ui-page-size-select .ui-single-tag,.ui-flat-select .ui-single-tag{padding-left:7px;background:transparent}
+.arco-select-view .arco-select-view-value{display:flex;align-items:center;min-width:0;overflow:hidden}
+.ui-single-tag{box-sizing:border-box;display:inline-flex;align-items:center;max-width:100%;height:23px;padding:1px 7px;overflow:hidden;border-radius:3px;background:#fff;color:var(--ca-ink);text-overflow:ellipsis;white-space:nowrap;font:400 13px Arial,"PingFang SC",sans-serif}
+.ui-single-tag:empty{display:none}
+.ui-page-size-select .ui-single-tag{padding-left:7px;background:transparent}
+.arco-select-multiple:not(.arco-select-disabled) .arco-select-view .arco-input-tag-tag{height:23px;line-height:23px;border:0;border-radius:3px;background:var(--ca-surface,#fff);color:var(--ca-ink)}
 :host([data-ui-transfer-creator]) .arco-select .arco-select-view{border-color:var(--ca-control-border)!important;background:#fff!important}
 :host([data-ui-transfer-creator]) .arco-select:hover .arco-select-view,:host([data-ui-transfer-creator]) .arco-select.arco-select-focused .arco-select-view,:host([data-ui-transfer-creator]) .arco-select:focus-within .arco-select-view{border-color:var(--ca-control-hover-border)!important;background:#fff!important;box-shadow:none!important;outline:0!important}
 :host([data-ui-transfer-creator]) .arco-select-view input{outline:0!important;box-shadow:none!important}
@@ -32,3 +36,16 @@ export const emptyCss = `
       .inv-empty-copy strong{font-size:15px;line-height:22px;font-weight:600;color:var(--ca-ink)}
       .inv-empty-copy span{line-height:20px;color:var(--ca-ink-2)}
     `;
+
+/** Candidate surfaces only: the collapsed form fields and date pickers keep their own styles. */
+export const candidateMenuCss = `
+#portal :is(.arco-select-popup,.arco-tree-select-popup){background:var(--erp-candidate-surface,#fff)}
+#portal .arco-select-popup .arco-select-option-wrapper,
+#portal .arco-select-popup .arco-select-option{
+ block-size:var(--erp-candidate-row-height,32px)!important;
+ min-block-size:var(--erp-candidate-row-height,32px)!important;
+ max-block-size:var(--erp-candidate-row-height,32px)!important
+}
+#portal .arco-select-popup .arco-select-option{line-height:var(--erp-candidate-row-height,32px)!important}
+#portal .arco-tree-select-popup .arco-tree-node{box-sizing:border-box;min-block-size:var(--erp-candidate-row-height,32px)}
+`;

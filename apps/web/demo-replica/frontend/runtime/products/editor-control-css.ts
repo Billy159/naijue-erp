@@ -9,6 +9,7 @@ export const editorControlCss = singleCss + `
 .arco-cascader:hover .arco-cascader-view,.arco-input-wrapper:hover{border-color:var(--ca-control-hover-border)!important}
 .arco-cascader.arco-cascader-focused .arco-cascader-view,.arco-input-wrapper:focus-within{border-color:var(--ca-control-focus-border)!important;box-shadow:none!important}
 .arco-cascader-view-input,.arco-input-inner{font-size:13px!important}
+.arco-cascader-view .ui-single-tag{vertical-align:middle}
 .arco-select-multiple .arco-select-view{overflow:hidden}
 .arco-select-multiple .arco-input-tag,.arco-select-multiple .arco-input-tag:hover,.arco-select-multiple .arco-input-tag.arco-input-tag-focus{background:transparent}
 .arco-select-multiple .arco-input-tag-inner{flex-wrap:nowrap;white-space:nowrap}

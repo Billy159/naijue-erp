@@ -8,7 +8,7 @@ import type { ReadScope } from '../loading/read-scope.ts';
 import { HttpQueryError } from '../transport/http-query.ts';
 import type { createCurrentFormHttpReader } from './http-reader.ts';
 import { currentBusinessDate } from './business-date.ts';
-import { defaultDocumentFit, documentDefaultFitSkus, documentSpecOptions, readDefaultDocumentFitIds } from './document-fit-default.ts';
+import { defaultDocumentFit, standardDocumentFitSkus, documentSpecOptions } from './document-fit-default.ts';
 import { DocumentScanController } from '../components/document-scan-controller.ts';
 import { salesBusinessMode, salesBusinessType, type SalesBusinessMode } from './sales-business-mode.ts';
 import { parseNativeSalesSaveProposal, type NativeSalesSaveProposal } from '../../../../packages/application/src/native-sales-preparation.ts';
@@ -36,7 +36,6 @@ export interface SalesProposalEntry {
   readonly product: CurrentFormProduct | null; readonly sku: CurrentFormSku | null;
   readonly color: SalesSpecChoice | null; readonly fit: SalesSpecChoice | null; readonly size: SalesSpecChoice | null; readonly sizeGroup: SalesSpecChoice | null; readonly skuPage: number;
   readonly defaultFit?: SalesSpecChoice | null;
-  readonly defaultFitIds?: readonly string[];
   readonly query: string; readonly quantity: string; readonly dealPrice: string;
 }
 const emptyEntry = (direction: 'IN' | 'OUT', key: string): SalesProposalEntry => ({ key, order: null, product: null, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, query: '', quantity: direction === 'IN' ? '-1' : '1', dealPrice: '', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false });
@@ -62,7 +61,7 @@ export interface SalesProposalSnapshot {
   readonly sizeGroups: { readonly phase: 'unavailable' | 'ready'; readonly groups: readonly DictionarySizeGroup[] };
   readonly picker: { readonly kind: SalesProposalPicker; readonly search: string; readonly page: number;
     readonly product: CurrentFormProduct | null; readonly method: CurrentSalesReferenceItem | null;
-    readonly phase: 'loading' | 'ready' | 'error'; readonly result: CurrentFormPage<Candidate> | null; readonly specSkus?: readonly CurrentFormSku[] } | null;
+    readonly phase: 'loading' | 'ready' | 'error'; readonly result: CurrentFormPage<Candidate> | null; readonly specSkus?: readonly CurrentFormSku[]; readonly appendingCandidates?: true } | null;
 }
 function returnQuantity(value: string): string {
   return /^\+?[1-9]\d{0,18}$/.test(value) ? '-' + value.replace(/^\+/, '') : value;
@@ -151,11 +150,13 @@ export function salesProposalNeedsZeroConfirmation(row:SalesProposalPricingLine)
 }
 /** Local sales/independent return/exchange proposals. Never creates native numbers/IDs, barcode facts,
  * minimum-price authority, approval eligibility, inventory effects or commands. */
+const candidateReadFailure = '候选读取失败，未改变草稿。可明确重试。';
+const candidateSizeGroupFailure = '商品所属尺码组资料缺失或不一致，请重新读取或核对商品资料；未使用其他尺码组，原输入已保留。';
+
 export class SalesProposalSession {
   readonly #skuPool=new BoundedReadPool();
   readonly #scope: ReadScope; readonly #reader: SalesProposalReader; readonly #onAccessFailure: ((error: HttpQueryError) => void) | undefined; readonly #listeners = new Set<() => void>();
   #seeded = false;
-  readonly #defaultFitRequests = new Map<string, AbortController>();
   #savedSignedSale = false;
   #storedSignedRows = false;
   get allowsSignedSaleRows(): boolean { return this.#savedSignedSale || this.#storedSignedRows; }
@@ -215,7 +216,6 @@ export class SalesProposalSession {
   }
   #publish(patch: Partial<SalesProposalSnapshot>): void { this.#state = freeze({ ...this.#state, ...patch }); for (const listener of [...this.#listeners]) { try { listener(); } catch { /* continue invalidation */ } } }
   #cancelRead(): void { this.#sequence++; this.#request?.abort(); this.#request = null; }
-  #cancelDefaultFitReads(): void { for (const request of this.#defaultFitRequests.values()) request.abort(); this.#defaultFitRequests.clear(); }
   #edit(draft: SalesProposal): boolean {
     if (this.#state.disposed || this.#state.draft.businessType === 'EXCHANGE') return false;
     this.#revision++;
@@ -345,12 +345,11 @@ export class SalesProposalSession {
   updateEntry(direction: 'IN' | 'OUT', patch: Partial<Pick<SalesProposalEntry, 'query' | 'quantity' | 'dealPrice' | 'pricingRule' | 'discount' | 'isGift' | 'zeroConfirmed'>>, key?: string): void {
     const entry = this.#entry(direction, key); if (this.#state.disposed || !entry || direction === 'OUT' && this.#state.draft.businessType === 'RETURN') return;
     if (patch.quantity !== undefined && this.#state.draft.businessType === 'RETURN') patch = { ...patch, quantity: returnQuantity(patch.quantity) };
-    if (patch.query !== undefined && patch.query !== entry.product?.code) this.#defaultFitRequests.get(entry.key)?.abort();
-    this.#replaceEntry(direction, { ...entry, ...patch, ...(patch.query !== undefined && patch.query !== entry.product?.code ? { product: null, sku: null, color: null, fit: null, defaultFit: null, defaultFitIds: [], size: null, sizeGroup: null, skuPage: 1 } : {}) });
+    this.#replaceEntry(direction, { ...entry, ...patch, ...(patch.query !== undefined && patch.query !== entry.product?.code ? { product: null, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1 } : {}) });
   }
   clearEntry(direction: 'IN' | 'OUT', key?: string): void {
     const entry = this.#entry(direction, key); if (this.#state.disposed || !entry) return;
-    this.#defaultFitRequests.get(entry.key)?.abort(); this.closePicker(); const rows = this.#state.entries[direction].filter(row => row !== entry);
+    this.closePicker(); const rows = this.#state.entries[direction].filter(row => row !== entry);
     if (!rows.some(row => !row.product && !row.query.trim())) rows.push(emptyEntry(direction, `entry-${direction}-${++this.#nextEntry}`));
     this.#revision++; this.#publish({ entries: { ...this.#state.entries, [direction]: rows }, dirty: true, errors: [], notice: null });
   }
@@ -399,8 +398,8 @@ export class SalesProposalSession {
       if (kind === 'color') {
         const entry = !edit && target ? this.#entry(target.direction, target.key) : null;
         const manualFit = !entry?.defaultFit && selection.fit && rows.some(sku => sku.colorId === row.colorId && sku.fitId === selection.fit!.id) ? selection.fit : null;
-        const automaticFit = !manualFit && entry?.defaultFitIds?.length && picker.specSkus
-          ? defaultDocumentFit(documentDefaultFitSkus(picker.specSkus, new Set(entry.defaultFitIds)), row.colorId) : null;
+        const automaticFit = !manualFit && !this.#seeded && entry && picker.specSkus
+          ? defaultDocumentFit(standardDocumentFitSkus(picker.specSkus), row.colorId) : null;
         patch = {
           color: { id: row.colorId, name: row.colorName },
           fit: manualFit ?? automaticFit,
@@ -547,13 +546,32 @@ export class SalesProposalSession {
     if (!p || p.phase !== 'ready' || !p.result || !Number.isSafeInteger(page) || page < 1 || BigInt(page - 1) * 20n >= p.result.exactTotal) return;
     await this.#read(p.kind, p.search, page, p.product, p.method);
   }
-  async retry(): Promise<void> { const p = this.#state.picker; if (p?.phase === 'error' && p.kind === 'sku') { this.#dictionaryGroups.clear();  } if (p?.phase === 'error') await this.#read(p.kind, p.search, p.page, p.product, p.method); }
-  closePicker(): void { this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; if (!this.#state.disposed) this.#publish({ picker: null }); }
-  async #read(kind: SalesProposalPicker, search: string, page: number, product: CurrentFormProduct | null, method: CurrentSalesReferenceItem | null): Promise<void> {
+  loadMoreReferences(): Promise<void> { return this.#loadMoreCandidates('REFERENCE'); }
+  loadMoreProducts(): Promise<void> { return this.#loadMoreCandidates('PRODUCT'); }
+  async #loadMoreCandidates(group:'REFERENCE'|'PRODUCT'): Promise<void> {
+    const p = this.#state.picker;
+    if (!p || p.kind === 'sku' || (p.kind==='product')!==(group==='PRODUCT') || p.phase !== 'ready' ||
+      !p.result || BigInt(p.page) * 20n >= p.result.exactTotal) return;
+    await this.#read(p.kind, p.search, p.page + 1, p.product, p.method, p.result);
+  }
+  async retry(): Promise<void> {
+    const p = this.#state.picker;
+    if (p?.phase !== 'error') return;
+    if (p.kind === 'sku') this.#dictionaryGroups.clear();
+    await this.#read(p.kind, p.search, p.page, p.product, p.method, p.appendingCandidates ? p.result : null);
+  }
+  closePicker(): void {
+    const { picker, notice } = this.#state;
+    const clearError = picker?.phase === 'error' &&
+      (notice === candidateReadFailure || notice === candidateSizeGroupFailure);
+    this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false;
+    if (!this.#state.disposed) this.#publish({ picker: null, ...(clearError ? { notice: null } : {}) });
+  }
+  async #read(kind: SalesProposalPicker, search: string, page: number, product: CurrentFormProduct | null, method: CurrentSalesReferenceItem | null, previousCandidates: CurrentFormPage<Candidate> | null = null): Promise<void> {
     if (this.#state.disposed) return;
     this.#cancelRead(); const sequence = this.#sequence, request = new AbortController(); this.#request = request;
     const signal = AbortSignal.any([request.signal, this.#scope.signal]); const hall = this.#state.draft.hall;
-    this.#publish({ picker: { kind, search, page, product, method, phase: 'loading', result: null }, ...(kind === 'sku' ? { sizeGroups: { phase: 'unavailable' as const, groups: [] } } : {}), notice: null });
+    this.#publish({ picker: { kind, search, page, product, method, phase: 'loading', result: previousCandidates, ...(previousCandidates ? { appendingCandidates: true } : {}) }, ...(kind === 'sku' ? { sizeGroups: { phase: 'unavailable' as const, groups: [] } } : {}), notice: null });
     try {
       const hallId = hall ? entityId('hall', hall.id) : null;
       let result: CurrentFormPage<Candidate>;
@@ -601,11 +619,11 @@ export class SalesProposalSession {
         result = await this.#reader.readSalesReferences(query, signal);
       }
       if (signal.aborted || sequence !== this.#sequence || this.#state.disposed) return;
-      this.#publish({ picker: { kind, search, page, product, method, phase: 'ready', result, ...(kind === 'sku' ? { specSkus: this.#specSkus.get(`${hallId}:${product!.id}`) ?? [] } : {}) } });
+      this.#publish({ picker: { kind, search, page, product, method, phase: 'ready', result: previousCandidates ? { ...result, items: [...new Map([...previousCandidates.items, ...result.items].map(row => [row.id, row])).values()] } : result, ...(kind === 'sku' ? { specSkus: this.#specSkus.get(`${hallId}:${product!.id}`) ?? [] } : {}) } });
     } catch (error) {
       if (signal.aborted || sequence !== this.#sequence || this.#state.disposed) return;
       if (error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* Scope already cleared. */ } return; }
-      this.#publish({ picker: { kind, search, page, product, method, phase: 'error', result: null }, notice: error instanceof Error && error.message.startsWith('CURRENT_PRODUCT_SIZE_GROUP_') ? '商品所属尺码组资料缺失或不一致，请重新读取或核对商品资料；未使用其他尺码组，原输入已保留。' : '候选读取失败，未改变草稿。可明确重试。' });
+      this.#publish({ picker: { kind, search, page, product, method, phase: 'error', result: previousCandidates, ...(previousCandidates ? { appendingCandidates: true } : {}) }, notice: error instanceof Error && error.message.startsWith('CURRENT_PRODUCT_SIZE_GROUP_') ? candidateSizeGroupFailure : candidateReadFailure });
     } finally { if (this.#request === request) this.#request = null; }
   }
   hallChangeRequiresReset(id: string): boolean {
@@ -615,56 +633,21 @@ export class SalesProposalSession {
   /** Capture a validated candidate before closing its menu; confirmation never trusts a later picker. */
   prepareHallChange(id: string): (() => boolean) | null {
     const { picker, draft, entries, lineEdit } = this.#state;
-    if (this.#state.disposed || !this.#scope.active || picker?.kind !== 'hall' || picker.phase !== 'ready' || !this.hallChangeRequiresReset(id)) return null;
+    if (this.#state.disposed || !this.#scope.active || picker?.kind !== 'hall' || (picker.phase !== 'ready' && !picker.appendingCandidates) || !this.hallChangeRequiresReset(id)) return null;
     const hall = picker.result?.items.find(row => row.id === id) as CurrentSalesReferenceItem | undefined;
     if (!hall || hall.hallId !== hall.id) return null;
     this.closePicker(); let consumed = false;
     return () => {
       if (consumed || this.#state.disposed || !this.#scope.active || this.#state.draft !== draft || this.#state.entries !== entries || this.#state.lineEdit !== lineEdit || this.#state.picker !== null) return false;
       consumed = true;
-      this.#cancelRead(); this.#cancelDefaultFitReads(); this.#savedLines.clear(); this.#specSkus.clear(); this.#savedWarehouse = null;
+      this.#cancelRead(); this.#savedLines.clear(); this.#specSkus.clear(); this.#savedWarehouse = null;
       this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#salespersonDefaultClosed = true; this.#revision++;
       this.#publish({ draft: { ...draft, hall, customer: null, salesperson: null, warehouse: null, lines: [], settlements: [], orderDiscount: '0.00' }, entries: emptyEntries(), lineEdit: null, picker: null, dirty: true, errors: [], notice: null, totals: null });
       return true;
     };
   }
-  async #loadEntryDefaultFit(key: string, product: CurrentFormProduct): Promise<void> {
-    const hall = this.#state.draft.hall, read = this.#reader.readFits;
-    if (this.#seeded || !product.sizeGroupId || !read) return;
-    const context = this.#catalogueContext();
-    this.#defaultFitRequests.get(key)?.abort();
-    const request = new AbortController();
-    this.#defaultFitRequests.set(key, request);
-    const signal = AbortSignal.any([request.signal, this.#scope.signal]);
-    try {
-      const ids = await readDefaultDocumentFitIds(read, signal);
-      if (!ids?.size) return;
-      const { items } = await readCompleteSkuPages(this.#skuPool, signal,
-        (page, operationSignal) => this.#reader.readProductSkus({ context, productId: product.id, page, pageSize: 20 }, operationSignal),
-        1, product.id, product.sizeGroupId);
-      if (signal.aborted || !this.#scope.active || this.#state.disposed || this.#state.draft.hall?.id !== hall?.id) return;
-      for (const direction of ['IN', 'OUT'] as const) {
-        const entry = this.#entry(direction, key);
-        if (entry?.product !== product || entry.fit || entry.sku) continue;
-        const defaultFit = defaultDocumentFit(documentDefaultFitSkus(items, ids), entry.color?.id);
-        // Keep the IDs even if the whole product is ambiguous. The next color
-        // uses its own complete, current SKU proof rather than this first choice.
-        const next = { ...entry, defaultFitIds: [...ids], defaultFit, fit: defaultFit };
-        if (defaultFit) this.#replaceEntry(direction, next);
-        else this.#publish({ entries: { ...this.#state.entries, [direction]: this.#state.entries[direction].map(row => row === entry ? next : row) } });
-        break;
-      }
-    } catch (error) {
-      // The default is optional; a normal operator may not have dictionary access.
-      if (!signal.aborted && error instanceof HttpQueryError && error.kind === 'unauthenticated') {
-        this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* cleared first */ }
-      }
-    } finally {
-      if (this.#defaultFitRequests.get(key) === request) this.#defaultFitRequests.delete(key);
-    }
-  }
   async select(id: string, initialQuantity: '1' | '-1' = '1'): Promise<boolean> {
-    const p = this.#state.picker; if (this.#state.disposed || p?.phase !== 'ready') return false;
+    const p = this.#state.picker; if (this.#state.disposed || !p || (p.phase !== 'ready' && !p.appendingCandidates)) return false;
     const item = p.result?.items.find(row => row.id === id); if (!item) return false;
     if (p.kind === 'product' && (this.#entryTarget || this.#state.lineEdit)) {
       const product = item as CurrentFormProduct, target = this.#entryTarget;
@@ -672,10 +655,9 @@ export class SalesProposalSession {
       else if (target) {
         const entry = this.#entry(target.direction, target.key); if (!entry) return false;
         if (this.#state.draft.lines.length + Object.values(this.#state.entries).flat().filter(row => row.product || row.query.trim()).length > 200) { this.#publish({ notice: '已达 200 行上限。请修改现有行。' }); return false; }
-        this.#replaceEntry(target.direction, { ...entry, product, query: product.code, sku: null, color: null, fit: null, defaultFit: null, defaultFitIds: [], size: null, sizeGroup: null, skuPage: 1 });
+        this.#replaceEntry(target.direction, { ...entry, product, query: product.code, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1 });
       }
       this.closePicker();
-      if (target && !this.#state.lineEdit) await this.#loadEntryDefaultFit(target.key, product);
       return true;
     }
     if (p.kind === 'paymentMethod' && this.#inlineSettlement) {
@@ -840,8 +822,8 @@ export class SalesProposalSession {
   reset(discardConfirmed = false): boolean {
     if (this.#state.disposed || this.#state.dirty && !discardConfirmed) return false;
     this.#salespersonDefaultClosed = false;
-    this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear(); this.#cancelDefaultFitReads(); this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#revision++; this.#publish({ draft: empty(), dirty: false, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); return true;
+    this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear(); this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#revision++; this.#publish({ draft: empty(), dirty: false, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); return true;
   }
   cancel(discardConfirmed = false): boolean { if (!this.reset(discardConfirmed)) return false; this.dispose(); return true; }
-  readonly dispose = (): void => { if (this.#state.disposed) return; this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear();  this.#savedWarehouse = null; this.#cancelDefaultFitReads(); this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#scope.signal.removeEventListener('abort', this.dispose); this.#publish({ draft: empty(), dirty: false, disposed: true, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); this.#listeners.clear(); };
+  readonly dispose = (): void => { if (this.#state.disposed) return; this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear();  this.#savedWarehouse = null; this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#scope.signal.removeEventListener('abort', this.dispose); this.#publish({ draft: empty(), dirty: false, disposed: true, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); this.#listeners.clear(); };
 }

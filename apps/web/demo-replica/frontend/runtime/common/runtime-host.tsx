@@ -1,12 +1,12 @@
 import { unsavedChanges } from './dialog-copy.ts';
 import {createRoutePresentationOwner} from './route-presentation.ts';
 import {prepareRouteResources} from './route-resources.ts';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import {ConfirmDialog} from './confirm-dialog.tsx';
 import { LoginView } from './login-view.tsx';
-import type { OwnPasswordFields, OwnPasswordErrors } from './account-menu.tsx';
+import type { OwnPasswordFields, OwnPasswordErrors } from './account-password-dialog.tsx';
 import { createReadyPageMounts, type ReadyPageOptions, type MountedReplicaPage } from './ready-pages.tsx';
 import type { ReadScope } from '../../../../src/loading/read-scope.ts';
 import type { ReplicaSession } from './session.ts';
@@ -22,13 +22,15 @@ const captions: Readonly<Record<string, string>> = {
 };
 function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { session: ReplicaSession; accountHost: HTMLElement; mayChangeIdentity: () => boolean; notice: (message: string) => void }) {
  const state = useSyncExternalStore(session.auth.subscribe, session.auth.getSnapshot, session.auth.getSnapshot);
- const [passwordVisible, setPasswordVisible] = useState(false), [passwordOpen, setPasswordOpen] = useState(false);
+ const [passwordVisible, setPasswordVisible] = useState(false), [passwordOpen, setPasswordOpen] = useState(false), passwordRequest = useRef(0);
  const [fields, setFields] = useState<OwnPasswordFields>(emptyPasswords), [errors, setErrors] = useState<OwnPasswordErrors>({});
  const principal = state.principal, passwordBusy = state.phase === 'changing-password';
+ const [passwordLoad,setPasswordLoad] = useState<{principal:NonNullable<typeof principal>;phase:'loading'|'error'|'ready';view?:typeof import('./account-password-dialog.tsx')['ChangeOwnPasswordDialogView']}|null>(null);
  const [accountAttempt,setAccountAttempt]=useState(0),[accountLoad,setAccountLoad]=useState<{principal:NonNullable<typeof principal>;views:typeof import('./account-menu.tsx')|null;failed:boolean}|null>(null);
  useEffect(()=>{
-  setPasswordOpen(false);setFields(emptyPasswords());setErrors({});
- },[principal]);
+  setPasswordOpen(false);setPasswordLoad(null);setFields(emptyPasswords());setErrors({});
+  return()=>{passwordRequest.current++;};
+ },[principal,session]);
  useEffect(()=>{
   if(!principal){setAccountLoad(null);return;}
   let active=true;setAccountLoad({principal,views:null,failed:false});
@@ -38,7 +40,27 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
  const accountViews=accountLoad?.principal===principal?accountLoad.views:null;
  const accountCurrent=()=>session.auth.getSnapshot().principal===principal;
  const logout=()=>{if(!accountCurrent())return;if(mayChangeIdentity())void session.auth.logout();else notice('请先保存或取消当前业务编辑。');};
- const closePassword = () => { if (passwordBusy) return; setPasswordOpen(false); setFields(emptyPasswords()); setErrors({}); queueMicrotask(() => accountHost.querySelector<HTMLButtonElement>('button')?.focus()); };
+ const closePassword = () => {
+  if (passwordBusy) return;
+  passwordRequest.current++;
+  setPasswordOpen(false); setPasswordLoad(null); setFields(emptyPasswords()); setErrors({});
+  queueMicrotask(() => { if(accountCurrent())accountHost.querySelector<HTMLButtonElement>('button')?.focus(); });
+ };
+ const openPassword = () => {
+  if(!principal||!accountCurrent()||passwordBusy)return;
+  const request=++passwordRequest.current;
+  const current=()=>request===passwordRequest.current&&accountCurrent();
+  setFields(emptyPasswords());setErrors({});setPasswordOpen(true);
+  setPasswordLoad({principal,phase:'loading'});
+  void import('./account-password-dialog.tsx').then(({ChangeOwnPasswordDialogView:view})=>{
+   if(current())setPasswordLoad({principal,phase:'ready',view});
+  },()=>{if(current())setPasswordLoad({principal,phase:'error'});});
+ };
+ const reloadPassword = () => {
+  if(!accountCurrent())return;
+  if(mayChangeIdentity())window.location.reload();
+  else notice('请先保存或取消当前业务编辑。');
+ };
  const submitPassword = async () => {
   if (session.auth.busy) return;
   const next: { currentPassword?: string; newPassword?: string; confirmation?: string } = {};
@@ -57,9 +79,16 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
   else setErrors({ form: session.auth.getSnapshot().notice === 'uncertain' ? '修改结果未确认，请恢复连接后使用新密码验证登录；请勿立即重复提交。' : session.auth.getSnapshot().error?.message ?? '修改未完成，请稍后重试' });
  };
  if(principal&&!accountViews)return createPortal(<div role={accountLoad?.failed?'alert':'status'}>{accountLoad?.failed?<><span>账号菜单加载失败。</span><button className="btn" onClick={()=>setAccountAttempt(value=>value+1)}>重试账号菜单</button><button className="btn" onClick={logout}>退出登录</button></>:<span>正在加载账号菜单…</span>}</div>,accountHost);
- if (principal&&accountViews) {const {AccountMenuView,ChangeOwnPasswordDialogView}=accountViews;return <>
-  {createPortal(<AccountMenuView employee={{ id: principal.accountId, name: principal.staffName ?? principal.loginName, role: principal.role }} onChangePassword={() => { if(!accountCurrent())return;setFields(emptyPasswords()); setErrors({}); setPasswordOpen(true); }} onLogout={logout} />, accountHost)}
-  {passwordOpen && <ChangeOwnPasswordDialogView visible submitting={passwordBusy} fields={fields} errors={errors} onCancel={closePassword} onSubmit={() => void submitPassword()} onFieldChange={(key, value) => { setFields(old => ({ ...old, [key]: value })); setErrors({}); }} onAfterOpen={() => document.querySelector<HTMLInputElement>('.account-password-modal input[data-account-password="currentPassword"]')?.focus()} />}
+ if (principal&&accountViews) {
+  const {AccountMenuView}=accountViews;
+  const ownLoad=passwordOpen&&passwordLoad?.principal===principal?passwordLoad:null;
+  const ChangeOwnPasswordDialogView=ownLoad?.view;
+  return <>
+  {createPortal(<><AccountMenuView employee={{ id: principal.accountId, name: principal.staffName ?? principal.loginName, role: principal.role }} onChangePassword={openPassword} onLogout={logout} />
+   {ownLoad?.phase==='loading'&&<div><span role="status">正在加载修改密码…</span><button type="button" className="btn" onClick={closePassword}>取消加载</button></div>}
+   {ownLoad?.phase==='error'&&<div><span role="alert">修改密码页面加载失败。</span><button type="button" className="btn" onClick={openPassword}>重试</button><button type="button" className="btn" onClick={reloadPassword}>重新加载页面</button><button type="button" className="btn" onClick={closePassword}>取消</button></div>}
+  </>, accountHost)}
+  {ChangeOwnPasswordDialogView && <ChangeOwnPasswordDialogView visible submitting={passwordBusy} fields={fields} errors={errors} onCancel={closePassword} onSubmit={() => void submitPassword()} onFieldChange={(key, value) => { setFields(old => ({ ...old, [key]: value })); setErrors({}); }} onAfterOpen={() => document.querySelector<HTMLInputElement>('.account-password-modal input[data-account-password="currentPassword"]')?.focus()} />}
  </>;}
  if (state.phase === 'unresolved' || state.phase === 'resolving' || state.phase === 'logging-out') return <section className="login-overlay iw-arco-controls"><div className="login-panel" role="status">正在核对登录状态…</div></section>;
  let remembered = ''; try { remembered = localStorage.getItem('erp-remember-name') ?? ''; } catch { /* Display preference only. */ }

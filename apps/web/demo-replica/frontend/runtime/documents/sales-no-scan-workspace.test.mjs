@@ -45,7 +45,7 @@ test('sales new/edit views preserve inline entry without an independent scan wor
    for(const [businessType,status,quantities,retired] of [['EXCHANGE','DRAFT',['-1','2'],true],['EXCHANGE','APPROVED',['-1','2'],true],['RETURN','DRAFT',['-1','1'],true],['RETURN','DRAFT',['-1'],false]]){
     const detail={stockBasis:'RUNTIME_LEDGER',document:{header:{id:id(50),number:'SYN-DETAIL',status,businessType,businessDate:'2026-10-31',hallId:hall.id,note:'original signed quantities',orderDiscount:'0',grossAmount:'1000',netDue:'1000'},lines:quantities.map((quantity,index)=>({id:id(60+index),skuId:id(70+index),quantity,snapshot:{productCode:'OLD-'+index,productName:'Synthetic',colorName:'白色',fitName:'A',sizeName:'M'},referencePrice:'1000',discountTenths:null,dealPrice:'1000',lineAmount:index?'1000':'-1000',isGift:false})),settlements:[]},referenceNames:{hallName:'TEST',salespersonName:null,customerName:'TEST',warehouseName:'TEST'},settlementNames:[]};
     const before=structuredClone(detail),f=await fixture(true,'RETURN_EXCHANGE',detail,true);try{
-     assert.equal(!!button('修改'),!retired);
+     assert.equal(button('修改'),undefined,'read-only entry has no second edit button');
      assert.equal(!!button('审核'),!retired);
      assert.equal(!!button('作废'),!retired);
      assert.equal(button('弃审'),undefined);

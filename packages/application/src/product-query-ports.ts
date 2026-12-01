@@ -11,7 +11,7 @@ export type ProductReadIntent =
 export interface ProductReadGrant {
   readonly productId: EntityId<"product">;
   /** Internal restriction from fresh trusted role; not a client query field. */
-  readonly hideSupplier?: true;
+  readonly hideYear?: true; readonly hideSupplier?: true;
 }
 export interface ProductQueryAuthorization {
   authorize(actor: ActorContext, intent: ProductReadIntent, signal: AbortSignal): Promise<ProductReadGrant>;

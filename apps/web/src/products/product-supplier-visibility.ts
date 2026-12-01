@@ -14,3 +14,8 @@ export function inventoryParametersWithoutSupplier(parameters: InventoryParamete
   const filter = inventoryFilterWithoutSupplier(parameters.filter, visible);
   return filter === parameters.filter ? parameters : { ...parameters, filter };
 }
+
+/** Product year is private to inventory and management roles, not a document date. */
+export function canViewProductYear(identity: Pick<ReadIdentity, 'role'> | undefined): boolean {
+  return identity?.role !== 'SALESPERSON';
+}

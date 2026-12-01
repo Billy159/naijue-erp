@@ -42,7 +42,9 @@ export function createProductQueryService(dependencies: ProductQueryDependencies
       const parameters = parseProductQuery(input);
       return read(actor, parameters, { kind: "basics", parameters }, signal, async scoped => {
         const result = await reader.readBasics(scoped);
-        return result !== null && scoped.grant.hideSupplier ? Object.freeze({ ...result, supplierLabel: null }) : result;
+        return result !== null && (scoped.grant.hideSupplier || scoped.grant.hideYear) ? Object.freeze({
+          ...result, ...(scoped.grant.hideSupplier ? { supplierLabel: null } : {}), ...(scoped.grant.hideYear ? { yearLabel: null } : {})
+        }) : result;
       });
     },
     readSpecifications(actor: ActorContext, input: unknown, signal: AbortSignal) {

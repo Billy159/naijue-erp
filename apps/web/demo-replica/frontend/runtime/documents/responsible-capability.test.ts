@@ -12,9 +12,9 @@ import type {ReadScope} from '../../../../src/loading/read-scope.ts';
 /** Original closed preview provider only; forwarding spy returns original bytes.
  * These prove existing READ contracts, not SAVE capability, PG or browser behavior.
  */
-async function fixture(t:{after:(cleanup:()=>void)=>void}){
+async function fixture(t:{after:(cleanup:()=>void)=>void}, preparation?: (body: string)=>Response){
  const original=createReplicaPreviewTransport(),requests:{path:string;method:string;body:string|null}[]=[];
- const runtime=createReplicaSession({...original.http,fetch:async(input,init)=>{requests.push({path:new URL(input).pathname,method:init.method??'GET',body:typeof init.body==='string'?init.body:null});return original.http.fetch(input,init);}});
+ const runtime=createReplicaSession({...original.http,fetch:async(input,init)=>{requests.push({path:new URL(input).pathname,method:init.method??'GET',body:typeof init.body==='string'?init.body:null});if(preparation&&new URL(input).pathname==='/api/transfers/prepare-existing'&&typeof init.body==='string')return preparation(init.body);if(preparation&&new URL(input).pathname==='/api/transfers/commands')return Response.json({error:{code:'SYNTHETIC_WRITE_DISABLED'}},{status:501});return original.http.fetch(input,init);}});
  t.after(()=>runtime.dispose());
  assert.equal(await runtime.auth.resolveSession(),true);
  assert.equal(runtime.auth.getSnapshot().phase,'authenticated');
@@ -32,6 +32,52 @@ test('default responsibility readiness stays closed; explicit readiness construc
  assert.equal(Boolean(open.workspace.responsibleStaff),true);
  assert.equal(requests.length,before,'constructing either session must not read or write');
  assert.deepEqual(open.workspace.responsibleStaff!.allowedRoles,['ADMIN','WAREHOUSE','SALESPERSON']);
+});
+
+test('saved transfer readiness is independent from new transfers and can read real candidates',async(t)=>{
+ const {runtime,requests}=await fixture(t),before=requests.length;
+ const draft=createReplicaTransferSession(runtime,{instanceId:'responsible-edit-only',newRequestKey:()=>crypto.randomUUID(),existingTransferResponsibleReady:true});
+ t.after(()=>draft.dispose());
+ assert.equal(draft.newTransferResponsibleStaff,undefined);
+ assert.ok(draft.workspace.responsibleStaff);
+ assert.equal(requests.length,before);
+ const page=await draft.workspace.responsibleStaff.readCandidates(read(draft.scope));
+ assert.ok(page.items.some(item=>item.id===qaStaff[1]!.id));
+ assert.deepEqual(requests.slice(before).map(row=>row.path),['/api/staff/query']);
+});
+
+test('saved transfer uses the selected real staff in the existing prepared SAVE contract',async(t)=>{
+ const original=qaTransferDocuments.find(row=>row.document.header.status==='DRAFT')!;
+ // The preview transport lacks the saved-transfer preparation implementation.
+ // Stub that response and inspect the normal SAVE request without allowing a write.
+ const {runtime,requests}=await fixture(t,body=>{
+  const intent=JSON.parse(body),h=original.document.header;
+  assert.equal(intent.transferId,h.id);assert.equal(intent.expectedVersion,h.version);
+  assert.equal(intent.responsibleStaffId,qaStaff[0]!.id);assert.equal(intent.lines.length,original.document.lines.length);
+  return Response.json({expectedVersion:h.version,draft:{header:{id:h.id,number:h.number,businessDate:h.businessDate,
+   fromWarehouseId:h.fromWarehouseId,toWarehouseId:h.toWarehouseId,note:h.note,responsibleStaffId:intent.responsibleStaffId},
+   lines:original.document.lines}});
+ });
+ const s=createReplicaTransferSession(runtime,{instanceId:'responsible-edit-save',newRequestKey:()=>crypto.randomUUID(),existingTransferResponsibleReady:true,documentListProfile:'source-confirmed-ordinary-documents-v1'});
+ t.after(()=>s.dispose());
+ const transferId=entityId('transfer',original.document.header.id);
+ assert.equal(await s.workspace.openExisting(transferId),true);
+ const edit=s.workspace.prepareExistingDocument();
+ assert.ok(edit);await edit.initialize();
+ const proposal=edit.getSnapshot().proposal;assert.ok(proposal);
+ assert.equal(proposal.getSnapshot().draft.responsible,undefined,'opening a saved draft does not guess a new responsible');
+ const before=requests.length,staff=(await s.workspace.responsibleStaff!.readCandidates(read(s.scope))).items.find(row=>row.id===qaStaff[0]!.id)!;
+ assert.ok(staff);assert.notEqual(staff.id,original.document.header.responsibleStaffId);
+ assert.equal(proposal.selectResponsibleStaff(staff),true);
+ // Current preview lacks reliable existing-document SAVE/readback; refuse that write at the fixture boundary.
+ assert.equal(await s.workspace.submit('SAVE'),false);
+ const sent=requests.slice(before).filter(row=>row.path==='/api/transfers/commands');
+ assert.equal(sent.length,1);
+ const command=JSON.parse(sent[0]!.body!);
+ assert.equal(command.expectedVersion,original.document.header.version);
+ assert.equal(command.draft.header.responsibleStaffId,staff.id);
+ assert.equal(Object.hasOwn(command.draft.header,'createdByAccountId'),false);
+ assert.deepEqual(command.draft.lines.map((row:{id:string;skuId:string;quantity:string})=>[row.id,row.skuId,row.quantity]),original.document.lines.map(row=>[row.id,row.skuId,row.quantity]));
 });
 
 test('existing original staff read resolves exact session employee and another real candidate, without changing creator or issuing commands',async(t)=>{

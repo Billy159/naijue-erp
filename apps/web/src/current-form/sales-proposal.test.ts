@@ -360,20 +360,20 @@ test('SALE pending entries may carry a negative quantity before final mixed vali
 });
 
 test('fresh sales entries default real A, accept both picker orders, and retain a manual fit', async () => {
-  const a = { ...sku, id: entityId('sku', uuid(51)), fitId: entityId('fit', uuid(52)), fitName: 'A版（标准）' };
-  const blue = { ...sku, id: entityId('sku', uuid(53)), colorId: entityId('color', uuid(54)), colorName: 'BLUE' };
-  const { session } = setup({
-    readProductSkus: async () => page([sku, blue, a]),
-    readFits: async q => ({ page: q.page, pageSize: q.pageSize, total: 1, items: [{ id: a.fitId, code: '5', name: 'A display may vary', enabled: true, version: 1 }] }),
+  const a = { ...sku, id: entityId('sku', uuid(51)), fitId: entityId('fit', uuid(52)), fitName: '非 A 字样', standardFit:true };
+  const blue = { ...sku, id: entityId('sku', uuid(53)), colorId: entityId('color', uuid(54)), colorName: 'BLUE', standardFit:false };
+  let skuReads=0;const { session } = setup({
+    readProductSkus: async () => {skuReads++;return page([{...sku,standardFit:false}, blue, a]);},
+    readFits: async () => {assert.fail('no dictionary read for the optional default');},
   });
   await session.openPicker('hall'); await session.select(hall.id);
   const key = session.getSnapshot().entries.OUT[0]!.key;
   const selected = () => session.getSnapshot().entries.OUT.find(row => row.key === key)!;
   await session.openEntryPicker('OUT', 'product', key); await session.select(product.id);
   assert.equal(selected().fit, null, 'fit waits for color even with one A');
-  assert.equal(selected().color, null);
+  assert.equal(selected().color, null);assert.equal(skuReads,0,'product selection does not prefetch SKU pages for default');
   await session.openEntryPicker('OUT', 'sku', key);
-  assert.equal(session.selectSpec('color', a.colorId), true);
+  assert.equal(session.selectSpec('color', a.colorId), true);assert.equal(skuReads,1);
   assert.equal(selected().fit?.id, a.fitId);
   await session.openEntryPicker('OUT', 'sku', key);
   assert.equal(session.selectSpec('color', blue.colorId), true, 'automatic A does not exclude a color available only in Y');
@@ -394,70 +394,36 @@ test('fresh sales entries default real A, accept both picker orders, and retain 
   session.dispose();
 });
 
-test('only an enabled, exact code 5 can default the sales fit for a real color', async () => {
-  for (const [code, enabled, expected] of [['5', true, sku.fitId], ['5', false, null], ['A', true, null], ['6', true, null]] as const) {
-    const { session } = setup({ readFits: async query => {
-      assert.equal(query.search, '5');
-      const items = [{ id: sku.fitId, code, name: 'A版（标准）', enabled, version: 1 }];
-      return { page: query.page, pageSize: query.pageSize, total: items.length, items };
-    } });
-    await session.openPicker('hall'); await session.select(hall.id);
-    const key = session.getSnapshot().entries.OUT[0]!.key;
-    await session.openEntryPicker('OUT', 'product', key); await session.select(product.id);
-    assert.equal(session.getSnapshot().entries.OUT[0]?.fit, null);
-    await session.openEntryPicker('OUT', 'sku', key); assert.ok(session.selectSpec('color', sku.colorId));
-    assert.equal(session.getSnapshot().entries.OUT.find(row => row.key === key)?.fit?.id ?? null, expected);
-    session.dispose();
-  }
+test('sales uses only complete native fit markers and never guesses from the A label',async()=>{
+ for(const marker of [true,false,undefined] as const){
+  const items= [{...sku,fitName:'A版（标准）',...(marker===undefined?{}:{standardFit:marker})}];
+  const {session}=setup({readProductSkus:async()=>page(items),readFits:async()=>assert.fail('unnecessary dictionary read')});
+  try{
+   await session.openPicker('hall');await session.select(hall.id);
+   const key=session.getSnapshot().entries.OUT[0]!.key;
+   await session.openEntryPicker('OUT','product',key);await session.select(product.id);
+   await session.openEntryPicker('OUT','sku',key);assert.ok(session.selectSpec('color',sku.colorId));
+   assert.equal(session.getSnapshot().entries.OUT[0]?.fit?.id??null,marker===true?sku.fitId:null);
+  }finally{session.dispose();}
+ }
 });
 
-test('sales chooses A by the current color, preserves manual fit, and ignores a closed read', async () => {
-  const blackA = { ...sku, id: entityId('sku', uuid(201)), fitId: entityId('fit', uuid(202)), fitName: '黑色标准 5' };
-  const navy5 = { ...sku, id: entityId('sku', uuid(203)), colorId: entityId('color', uuid(204)), fitId: entityId('fit', uuid(205)), fitName: '藏青标准 5' };
-  const grey = { ...sku, id: entityId('sku', uuid(206)), colorId: entityId('color', uuid(207)) };
-  const whiteA = { ...blackA, id: entityId('sku', uuid(208)), colorId: entityId('color', uuid(209)) };
-  const white5 = { ...navy5, id: entityId('sku', uuid(210)), colorId: whiteA.colorId };
-  for (const stop of ['none', 'manual', 'clear'] as const) {
-    let release!: () => void, start!: () => void;
-    const wait = new Promise<void>(resolve => { release = resolve; }), started = new Promise<void>(resolve => { start = resolve; });
-    const { session } = setup({
-      readProductSkus: async () => page([sku, blackA, navy5, grey, whiteA, white5]),
-      readFits: async q => {
-        assert.equal(q.search, '5'); start(); await wait;
-        const items = [blackA, navy5].map(row => ({id:row.fitId, code:'5', name:'canonical', enabled:true, version:1}));
-        return {page:q.page, pageSize:q.pageSize, total:items.length, items};
-      },
-    });
-    try {
-      await session.openPicker('hall'); assert.ok(await session.select(hall.id));
-      const key = session.getSnapshot().entries.OUT[0]!.key, selected = () => session.getSnapshot().entries.OUT.find(row => row.key === key);
-      await session.openEntryPicker('OUT', 'product', key);
-      const pending = session.select(product.id);
-      const select = async (kind: 'color' | 'fit', id: string) => { await session.openEntryPicker('OUT', 'sku', key); return session.selectSpec(kind, id); };
-      await Promise.race([started, pending.then(() => assert.fail('default dictionary was not read'))]);
-      assert.equal(selected()?.fit, null);
-      assert.ok(await select('color', blackA.colorId));
-      if (stop === 'manual') assert.ok(await select('fit', sku.fitId));
-      if (stop === 'clear') session.clearEntry('OUT', key);
-      release(); assert.ok(await pending);
-      if (stop === 'clear') { assert.equal(selected()?.product ?? null, null); continue; }
-      if (stop === 'manual') {
-        assert.equal(selected()?.fit?.id, sku.fitId);
-        assert.equal(await select('color', navy5.colorId), false, 'manual fit still filters incompatible colors');
-        assert.ok(await select('color', grey.colorId));
-        assert.equal(selected()?.fit?.id, sku.fitId);
-        continue;
-      }
-      assert.equal(selected()?.fit?.id, blackA.fitId, 'late lookup considers the color picked during the read');
-      for (const [colorId, expected] of [[navy5.colorId, navy5.fitId], [grey.colorId, null], [whiteA.colorId, null], [blackA.colorId, blackA.fitId]] as const) {
-        assert.ok(await select('color', colorId));
-        assert.equal(selected()?.fit?.id ?? null, expected);
-        assert.equal(selected()?.sku, null, 'a fit default never creates a SKU line');
-      }
-      assert.ok(await select('fit', blackA.fitId), 'explicitly selecting the displayed auto fit makes it manual');
-      assert.equal(await select('color', navy5.colorId), false);
-    } finally { release(); session.dispose(); }
-  }
+test('sales fits are resolved per real color; ambiguity, clear and manual intent are preserved',async()=>{
+ const black={...sku,id:entityId('sku',uuid(201)),fitId:entityId('fit',uuid(202)),standardFit:true};
+ const blue={...black,id:entityId('sku',uuid(203)),colorId:entityId('color',uuid(204)),fitId:entityId('fit',uuid(205))};
+ const ambiguous={...blue,id:entityId('sku',uuid(206)),colorId:black.colorId};
+ const {session}=setup({readProductSkus:async()=>page([{...sku,standardFit:false},black,blue,ambiguous])});
+ try{
+  await session.openPicker('hall');await session.select(hall.id);
+  const key=session.getSnapshot().entries.OUT[0]!.key,selected=()=>session.getSnapshot().entries.OUT.find(row=>row.key===key);
+  await session.openEntryPicker('OUT','product',key);await session.select(product.id);
+  const choose=async(kind:'color'|'fit',id:string)=>{await session.openEntryPicker('OUT','sku',key);return session.selectSpec(kind,id);};
+  assert.ok(await choose('color',black.colorId));assert.equal(selected()?.fit,null);
+  assert.ok(await choose('color',blue.colorId));assert.equal(selected()?.fit?.id,blue.fitId);
+  assert.ok(await choose('color',sku.colorId));assert.ok(await choose('fit',sku.fitId));
+  assert.equal(await choose('color',blue.colorId),false);assert.equal(selected()?.fit?.id,sku.fitId);
+  assert.equal(selected()?.sku,null);session.clearEntry('OUT',key);assert.equal(selected()?.product??null,null);
+ }finally{session.dispose();}
 });
 
 test('sale accepts manual SKU and scans without hall or warehouse; SAVE blocks until header is completed', async () => {
@@ -505,4 +471,24 @@ test('settlement validation names visible row after a deletion, without exposing
   assert.equal(session.validate(),null);
   assert.match(session.getSnapshot().errors.join(' '),/第 1 笔退款：请选择支付方式和资金账户/);
   assert.doesNotMatch(session.getSnapshot().errors.join(' '),/local-settlement/);
+});
+
+test('cancel a saved line candidate failure clears only the picker banner and never changes the original line', async () => {
+  let fail=false, reads=0;
+  const {session}=setup({async readProducts(){reads++;if(fail)throw Error('Synthetic candidate failure');return page([product]);}});
+  await fill(session);
+  const draft=session.getSnapshot().draft, line=draft.lines[0]!;
+  fail=true;
+  assert.equal(session.beginLineEdit(line.key),true);
+  await session.openLinePicker(line.key,'product');
+  assert.equal(session.getSnapshot().picker?.phase,'error');
+  assert.match(session.getSnapshot().notice??'',/候选读取失败/);
+  const before=reads;
+  session.cancelLineEdit();
+  assert.equal(session.getSnapshot().picker,null);
+  assert.equal(session.getSnapshot().lineEdit,null);
+  assert.equal(session.getSnapshot().notice,null);
+  assert.equal(session.getSnapshot().draft,draft);
+  assert.equal(reads,before);
+  session.dispose();
 });

@@ -55,3 +55,7 @@
 .transfer-scan-open .tc-editor .mx-table td.mx-scan-cell{box-shadow:inset 0 0 0 2px var(--ca-primary)}
 @media (max-width:680px){#transfer-scan-drawer{width:100vw}#transfer-scan-drawer .tsd-header{padding:0 12px}#transfer-scan-drawer .tsd-feedback{margin-left:12px;margin-right:12px}#transfer-scan-drawer .tsd-scan-control,#transfer-scan-drawer .tsd-list-title{padding-left:12px;padding-right:12px}#transfer-scan-drawer .tsd-grid-head,#transfer-scan-drawer .tsd-row{grid-template-columns:minmax(110px,2fr) 48px 60px 49px 58px 34px;gap:4px;padding-left:12px;padding-right:10px}#transfer-scan-drawer [data-transfer-qty]{width:56px}}
 
+
+#transfer-scan-drawer[data-read-only] .tsd-read-table{display:flex;flex:1;min-height:0;flex-direction:column}
+#transfer-scan-drawer[data-read-only] :is(.tsd-grid-head,.tsd-row){grid-template-columns:minmax(0,2.25fr) minmax(0,.65fr) minmax(0,.85fr) minmax(0,.7fr) minmax(0,.8fr)}
+#transfer-scan-drawer[data-read-only] .tsd-read-quantity{font-variant-numeric:tabular-nums;font-weight:600}

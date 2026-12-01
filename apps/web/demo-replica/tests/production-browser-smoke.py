@@ -73,11 +73,12 @@ try:
     assert owner.evaluate(document_snapshot)==before and anchor.evaluate('el=>document.activeElement===el')
     result['checks'].append(route_name+' product 查看: inventory three-tab read-only drawer; every tab clicked; no new page/route; owner, values, viewport and focus preserved')
    for kind in ['sales','transfers']:
-    for endpoint in ['query','totals/query','detail/query']:
+    for endpoint in (['query','totals/query','detail/query'] if kind=='sales' else ['query','detail/query']):
      url=origin+'/api/'+kind+'/'+endpoint
      responses=[q['status'] for q in result['requests'] if q['url']==url]
      assert responses and all(code==200 for code in responses),(url,responses)
-   result['checks'].append('sales and transfer lists, matching totals and details all returned 200')
+   assert not any(q['url']==origin+'/api/transfers/totals/query' for q in result['requests'])
+   result['checks'].append('sales totals, sales and transfer lists and details returned 200; no transfer aggregate was requested')
    assert not errors,errors
    assert all('/api/' not in q['url'] or q['method']=='GET' and q['url'].endswith('/auth/session') or q['method']=='POST' and q['url'].endswith('/query') for q in result['requests'])
    result['checks'].append('all API requests confined to synthetic session/query; no business write attempt');result['status']='PASS'

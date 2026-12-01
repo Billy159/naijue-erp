@@ -46,9 +46,17 @@ export {ReadScope} from '../../../../src/loading/read-scope.ts';`,resolveDir:her
    await mount(isSales?api.SalesList:api.TransfersList,props,s);
    const text=()=>host.querySelector('[aria-label="'+(isSales?'销货单':'调拨单')+'筛选合计"]').textContent;
    const listSuccess={...idle,phase:'success',success:{sequence:1,data,parameters:{pageSize:20}}};
-   const exact=isSales?{quantity:'0',incomingQuantity:'0',outgoingQuantity:'0',netDue:'0'}:{totalQuantity:'0'};
-   const legacyMissing=isSales?{quantity:null,incomingQuantity:null,outgoingQuantity:null,netDue:null}:{totalQuantity:null};
+   const exact={quantity:'0',incomingQuantity:'0',outgoingQuantity:'0',netDue:'0'};
+   const legacyMissing={quantity:null,incomingQuantity:null,outgoingQuantity:null,netDue:null};
    try{
+    if(!isSales){
+     const absent=()=>{assert.equal(host.querySelector('[aria-label="调拨单筛选合计"]'),null);assert.doesNotMatch(host.textContent,/筛选数量合计|正在读取筛选合计|合计尚未就绪/);};
+     absent();
+     await act(async()=>query.set({...listSuccess,success:{...listSuccess.success,data:{...data,totals:{totalQuantity:'316943'}}}}));
+     absent();
+     assert.match(host.querySelector('.tc-list-pagination').textContent,/共 0 张/);
+     return;
+    }
     assert.equal(text(),'正在读取筛选合计…');
     await act(async()=>{query.set(listSuccess);totals.set({phase:'loading',readRevision:'current',data:null});});
     assert.equal(text(),'正在读取筛选合计…');
@@ -57,9 +65,9 @@ export {ReadScope} from '../../../../src/loading/read-scope.ts';`,resolveDir:her
     await act(async()=>totals.set({phase:'error',readRevision:'current',data:null,error:Error('synthetic totals failure')}));
     assert.equal(text(),'筛选合计未取得','an error must not look pending');
     await act(async()=>totals.set({phase:'ready',readRevision:'current',data:{totals:exact}}));
-    assert.equal(text(),isSales?'筛选合计：数量 0 · 退回 0 · 出库 0 · 应结 ¥0.00':'筛选数量合计 0');
+    assert.equal(text(),'筛选合计：数量 0 · 退回 0 · 出库 0 · 应结 ¥0.00');
     await act(async()=>query.set({...listSuccess,success:{...listSuccess.success,data:{...data,totals:legacyMissing}}}));
-    assert.equal(text(),isSales?'筛选合计：数量未记录 · 应结金额未记录':'筛选合计未取得');
+    assert.equal(text(),'筛选合计：数量未记录 · 应结金额未记录');
     assert.doesNotMatch(text(),/[—¥]/u);
    }finally{await cleanup();}
   });

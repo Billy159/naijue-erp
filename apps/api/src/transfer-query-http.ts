@@ -1,4 +1,4 @@
-import { documentListWire, ordinaryDocumentTotalsWire, requireOrdinaryDocumentProfile, transferDetailWire } from './document-list-wire.ts';
+import { documentListWire, requireOrdinaryDocumentProfile, transferDetailWire } from './document-list-wire.ts';
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyPluginAsync } from "fastify";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
@@ -53,7 +53,7 @@ export function createTransferQueryHttpPlugin(options: TransferQueryHttpOptions)
       // Malformed trusted facts, unknown SQL failures and provider details never become successful empty pages or leaked errors.
       return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "The transfer read could not be completed" } });
     });
-    for (const [url, read] of [["/transfers/totals/query", service.readTotals], ["/transfers/history/query", service.readHistory], ["/transfers/query", service.readList], ["/transfers/detail/query", service.readDetail], ["/transfers/warehouses/query", service.readWarehouses]] as const) {
+    for (const [url, read] of [["/transfers/history/query", service.readHistory], ["/transfers/query", service.readList], ["/transfers/detail/query", service.readDetail], ["/transfers/warehouses/query", service.readWarehouses]] as const) {
       if (options.listProfile === 'ordinary-v1' && options.ordinaryHistory !== true && url === '/transfers/history/query') continue;
       app.post(url, { bodyLimit: 65_536 }, async (request, reply) => {
         if (!request.query || typeof request.query !== "object" || Array.isArray(request.query) || Object.keys(request.query).length) invalidTransferQuery();
@@ -62,9 +62,14 @@ export function createTransferQueryHttpPlugin(options: TransferQueryHttpOptions)
         }
         const actor = actors.get(request); const state = reads.get(request);
         if (!actor || !state) throw new Error("Missing trusted transfer query context");
-        if (options.listProfile === 'ordinary-v1' && (url === '/transfers/query' || url === '/transfers/totals/query')) requireOrdinaryDocumentProfile(request.headers['x-naijue-document-list']);
-        const result=await read(actor, request.body, state.controller.signal);
-        return reply.type("application/json").send(exactJson(url==='/transfers/query'?documentListWire(result,request.headers['x-naijue-document-summary'],options.listProfile,request.headers['x-naijue-document-list']):url==='/transfers/totals/query'?ordinaryDocumentTotalsWire(result):url==='/transfers/detail/query'?transferDetailWire(result,request.headers['x-naijue-document-summary']):result));
+        if (options.listProfile === 'ordinary-v1' && url === '/transfers/query') requireOrdinaryDocumentProfile(request.headers['x-naijue-document-list']);
+        // The existing ordinary list reader also opens its “more categories” popover
+        // through detail, using both existing negotiation headers. Regular detail/print is unchanged.
+        const listCategoryDetail = options.listProfile === 'ordinary-v1' && url === '/transfers/detail/query'
+          && request.headers['x-naijue-document-list'] === 'ordinary-v1' && request.headers['x-naijue-document-summary'] === 'category-v2';
+        const result=listCategoryDetail ? await service.readDetail(actor, request.body, state.controller.signal, true)
+          : await read(actor, request.body, state.controller.signal);
+        return reply.type("application/json").send(exactJson(url==='/transfers/query'?documentListWire(result,request.headers['x-naijue-document-summary'],options.listProfile,request.headers['x-naijue-document-list']):url==='/transfers/detail/query'?transferDetailWire(result,request.headers['x-naijue-document-summary']):result));
       });
     }
   };

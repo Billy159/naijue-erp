@@ -137,7 +137,7 @@ const queryPhases = {
   'inventory:sizes':'IC', 'inventory:skus':'IC', 'inventory:balances':'IB',
   'inventory:catalog-status':'IT', 'ordinary-document:revision':'DR',
   'ordinary-document:count:transfers':'TC', 'ordinary-document:page:transfers':'TP',
-  'ordinary-document:totals:transfers':'TT', 'ordinary-document:maintained-installed':'TM',
+  'ordinary-document:maintained-installed':'TM',
   'ordinary-document:maintained-certified':'TM',
 } as const;
 export type PostgresDiagnosticPhase = 'P' | 'Q' | typeof queryPhases[keyof typeof queryPhases];

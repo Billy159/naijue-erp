@@ -21,7 +21,7 @@ import { SalesHistoryAction, type SalesHistoryCapability } from '../history-view
 
 /** Bounded full-page editor using the frozen header/sections/columns. Current
  * identity/product/account pickers are explicitly unavailable in this slice. */
-export interface SalesCommandFormProps { readonly scope?: ReadScope; readonly product?: SalesProductCapability; readonly session: SalesEditorSession; readonly close: () => void; readonly history?: SalesHistoryCapability; readonly existingEditRoute?: { readonly onCommitted: (salesId: string) => void } }
+export interface SalesCommandFormProps { readonly scope?: ReadScope; readonly product?: SalesProductCapability; readonly session: SalesEditorSession; readonly close: () => void; readonly history?: SalesHistoryCapability; readonly existingEditRoute?: { readonly onCommitted: (salesId: string) => void; readonly backAction?: React.ReactNode; readonly onCancelEdit?: () => void } }
 export function SalesCommandForm(props: SalesCommandFormProps) {
   const state = useSyncExternalStore(props.session.subscribe, props.session.getSnapshot, props.session.getSnapshot);
   const [bridge, setBridge] = useState<{ readonly owner: SalesEditorSession; readonly View: typeof import('../../current-form/sales-existing-document-form.tsx').SalesExistingDocumentForm } | null>(null);
@@ -93,10 +93,10 @@ export function SalesNativeCommandForm({ session, close, history, scope, product
   const zero = input?.lines.find(row => row.id === zeroLine);
   const sections = [{ title: '商品明细', incoming: false, rows: lines }];
   return <SalesProductPresentation {...(scope ? { scope } : {})} {...(product ? { capability: product } : {})}>{openProduct => <section className="sales-detail-page sales-detail-facts tc-workbench tc-editor sale-workbench sale-editor sales-command-editor" aria-label="销货单编辑"><SalesDocumentPresentation header={<>
-    <div className="tc-head sale-head sales-document-state"><h1 ref={heading} tabIndex={-1}>{editor?.mode === 'CREATE' && write.phase !== 'committed' ? '新增销货单' : session.editable ? '编辑销货单' : '查看销货单'}</h1>
+    <div className="tc-head sale-head sales-document-state">{existingEditRoute?.backAction}<h1 ref={heading} tabIndex={-1}>{editor?.mode === 'CREATE' && write.phase !== 'committed' ? '新增销货单' : session.editable ? '编辑销货单' : '查看销货单'}</h1>
       <SalesStatusTag status={status} />
       {!retiredExchange&&<SalesHallReassignment owner={session} scope={scope}/>}<span className="sale-muted">{session.hasDirtyDraft ? '· 有未保存输入' : '· 已保存'}</span><div className="actions">
-        <button type="button" className="btn" disabled={unresolved} onClick={leave}>{existingEditRoute?'取消修改':'返回列表'}</button>
+        <button type="button" className="btn" disabled={unresolved} onClick={existingEditRoute?.onCancelEdit??leave}>{existingEditRoute?'取消修改':'返回列表'}</button>
         {!existingEditRoute && session.canCancelEditing && <button type="button" className="btn" onClick={() => { if (session.hasDirtyDraft) setConfirm('cancel-edit'); else void session.cancelEditing(); }}>取消修改</button>}
         {!retiredExchange && !existingEditRoute && status === 'DRAFT' && <button type="button" className="btn sale-delete-action" disabled={!stable || session.hasDirtyDraft || !session.actionAllowed('VOID')} onClick={() => setConfirm('VOID')}>作废</button>}
         {!existingEditRoute && session.canBeginEditing && <button type="button" className="btn" onClick={() => session.beginEditing()}>修改</button>}

@@ -58,9 +58,10 @@ export function checkedProductManagementGrant(value: unknown): ProductManagement
     if (!value || typeof value !== "object" || !("kind" in value)) throw new Error();
     const keys = value.kind === "all" ? ["kind", "totalStock"] : ["kind", "productIds", "totalStock"];
     const hidden = Object.hasOwn(value, "hideSupplier");
-    const row = productManagementRecord(value, hidden ? [...keys, "hideSupplier"] : keys);
-    if (hidden && row.hideSupplier !== true) invalidProductManagementQuery();
-    const restriction = hidden ? { hideSupplier: true as const } : {};
+    const hideYear = Object.hasOwn(value, "hideYear");
+    const row = productManagementRecord(value, [...keys, ...(hidden ? ["hideSupplier"] : []), ...(hideYear ? ["hideYear"] : [])]);
+    if ((hidden && row.hideSupplier !== true) || (hideYear && row.hideYear !== true)) invalidProductManagementQuery();
+    const restriction = { ...(hidden ? { hideSupplier: true as const } : {}), ...(hideYear ? { hideYear: true as const } : {}) };
     if ((row.kind !== "all" && row.kind !== "products") || (row.totalStock !== "unavailable" && row.totalStock !== "all-warehouses")) throw new Error();
     if (row.kind === "all") return Object.freeze({ kind: "all", totalStock: row.totalStock, ...restriction });
     const productIds = values(row.productIds, value => id("product", value), 10_000); if (!productIds.length) throw new Error();

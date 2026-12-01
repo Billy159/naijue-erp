@@ -1,7 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyPluginAsync } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
-import { CURRENT_FORM_SAVED_EDIT_SKU_WIRE_FIELDS } from "../../../packages/application/src/current-form-ports.ts";
+import { CURRENT_FORM_SAVED_EDIT_SKU_WIRE_FIELDS, type CurrentFormPage, type CurrentFormSku } from "../../../packages/application/src/current-form-ports.ts";
 import type { CurrentFormReader, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditSkuBatchWireV2, CurrentFormSavedEditSkuTupleV2, CurrentFormSavedEditProductTupleV2 } from "../../../packages/application/src/current-form-ports.ts";
 import { checkedCurrentFormActor, activeCurrentFormRead, parseCurrentSalesReferenceQuery,
   parseCurrentTransferWarehouseQuery, parseCurrentFormProductQuery, parseCurrentFormProductSkuQuery,
@@ -124,7 +124,19 @@ export function createCurrentFormHttpPlugin(options: CurrentFormHttpOptions): Fa
         const actor = actors.get(request); const state = reads.get(request);
         if (!actor || !state) throw new Error("Missing trusted current form context");
         activeCurrentFormRead(state.controller.signal);
-        const result = await read(actor, request.body, state.controller.signal);
+        if (url === '/current-form/product-skus/query' && request.headers['x-naijue-current-form-sku-fit'] === 'canonical-v1') {
+          const page: CurrentFormPage<CurrentFormSku> = await skus(actor, parseCurrentFormProductSkuQuery(request.body), state.controller.signal, true);
+          activeCurrentFormRead(state.controller.signal);
+          const marked = page.items.filter(row => row.standardFit === true).map(row => row.id);
+          const supplied = page.items.every(row => typeof row.standardFit === 'boolean' && /^[0-9a-f-]{36}$/.test(row.id));
+          if (supplied) reply.header('x-naijue-standard-fit-skus', marked.join(',') || '-');
+          const items = page.items.map(({ standardFit: _standardFit, ...row }) => row);
+          return reply.type('application/json').send(exactJson({ ...page, items }));
+        }
+        const self = url === "/current-form/sales-references/query" && request.headers["x-naijue-current-form-salesperson"] === "self-v1";
+        const result = self
+          ? await sales(actor, parseCurrentSalesReferenceQuery(request.body), state.controller.signal, "AUTHENTICATED_SELF")
+          : await read(actor, request.body, state.controller.signal);
         activeCurrentFormRead(state.controller.signal);
         return reply.type("application/json").send(exactJson(url==="/current-form/sales-references/query"?currentCustomerRecommendationWire(result,(request.body as {kind?:unknown})?.kind,request.headers["x-naijue-current-form-recommendation"]):result));
       });

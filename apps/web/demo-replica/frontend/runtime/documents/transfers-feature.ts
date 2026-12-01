@@ -18,7 +18,7 @@ export function createTransfersFeature(options:ReadyPageOptions,navigate:Navigat
       // through instead of remounting it through a fresh Suspense boundary.
       if(!scope.active)return {dispose:()=>{},canLeave:()=>true};
       if(route==='transfer/new'&&transfers?.scope.active&&transfers.workspace.getSnapshot().editor&&factory.transferCanLeave(transfers)){transfers.dispose();transfers=null;}
-      if(!transfers?.scope.active)transfers=factory.createReplicaTransferSession(session,{instanceId:'replica-transfer-owner',newRequestKey:options.newRequestKey,...(config.documentListProfile ? {documentListProfile: config.documentListProfile} : {}),responsibleReady:config.documentResponsibleReady===true,...((options.previewTransferResponsible || config.newTransferResponsibleReady === true) ? {newTransferResponsibleReady:true} : {})});
+      if(!transfers?.scope.active)transfers=factory.createReplicaTransferSession(session,{instanceId:'replica-transfer-owner',newRequestKey:options.newRequestKey,...(config.documentListProfile ? {documentListProfile: config.documentListProfile} : {}),responsibleReady:config.documentResponsibleReady===true,...(config.existingTransferResponsibleReady===true?{existingTransferResponsibleReady:true}:{}),...((options.previewTransferResponsible || config.newTransferResponsibleReady === true) ? {newTransferResponsibleReady:true} : {})});
       if (!transferViewScope?.active) {
         transferViewScope = session.reads.createScope('replica-transfer-list-view');
         transferView = module.newTransferListViewState();

@@ -22,18 +22,11 @@ export default function NewDocument(p:Options){
   const signal=AbortSignal.any([controller.signal,p.scope.signal,session.scope.signal]);
   const current=()=>active&&!signal.aborted&&!defaultState.touched&&session.proposal.matchesIdentity(p.scope)&&writableNew();
   void(async()=>{try{
-   for(let page=1;;page++){
-    const result=await session.current.readSalesReferences({kind:'salesperson',hallId:null,search:'',page,pageSize:20},signal);
-    if(!current())return;
-    const exact=result.items.find(candidate=>candidate.id===session.currentEmployee.id);
-    if(exact){
-     defaultState.attempted=true;
-     if(session.proposal.applyDefaultSalesperson(exact,session.currentEmployee.id,session.proposal.getSnapshot().draft))defaultNotice(null);
-     else if(!session.proposal.getSnapshot().draft.salesperson)defaultNotice('请手工选择在职营业员。');
-     return;
-    }
-    if(BigInt(page)*20n>=result.exactTotal){defaultState.attempted=true;defaultNotice('当前登录员工未在可选在职人员中找到，请手工选择营业员。');return;}
-   }
+   const exact=await session.current.readAuthenticatedSalesperson(signal);
+   if(!current())return;
+   defaultState.attempted=true;
+   if(exact?.id===session.currentEmployee.id&&session.proposal.applyDefaultSalesperson(exact,session.currentEmployee.id,session.proposal.getSnapshot().draft))defaultNotice(null);
+   else if(!session.proposal.getSnapshot().draft.salesperson)defaultNotice('当前登录员工未在可选在职人员中找到，请手工选择营业员。');
   }catch(error){if(current()){defaultState.attempted=true;if(error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(error.kind))p.denied(error);else defaultNotice('当前登录员工资料读取失败，请手工选择在职营业员。');}}})();
   return()=>{active=false;controller.abort();if(defaultRequest.current===controller)defaultRequest.current=null;};
  },[session,p.scope]);

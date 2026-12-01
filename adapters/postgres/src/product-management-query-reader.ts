@@ -75,14 +75,15 @@ async function stockReadiness(query: Query, values: unknown[], matchedSql: strin
   integrity(!booleanValue(row.invalid_size) && !booleanValue(row.missing_sizes) && !booleanValue(row.invalid_balance), "Native inventory facts are inconsistent");
 }
 /** Ordinary V27 treats absent balance rows as unknown, never as zero. Check
- * native relation consistency independently of imported source artifacts. */
-async function ordinaryStockIntegrity(query: Query, values: unknown[], matchedSql: string): Promise<void> {
-  const row = one((await query(`/* product-management:ordinary-stock-coverage */ ${matchedSql}
-    SELECT EXISTS (SELECT 1 FROM naijue_erp.sku s JOIN matched_products p ON p.id=s.product_id WHERE NOT EXISTS (
+ * native consistency for the authorized rows just selected in this snapshot. */
+async function ordinaryStockIntegrity(query: Query, ids: readonly string[]): Promise<void> {
+  const row = one((await query(`/* product-management:ordinary-stock-coverage */
+    WITH page_products AS (SELECT p.id, p.size_group_id FROM naijue_erp.product p WHERE p.id = ANY($1::uuid[]))
+    SELECT EXISTS (SELECT 1 FROM naijue_erp.sku s JOIN page_products p ON p.id=s.product_id WHERE NOT EXISTS (
       SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id=p.size_group_id AND m.size_id=s.size_id)) AS invalid_size,
-    EXISTS (SELECT 1 FROM matched_products p WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id=p.size_group_id)) AS missing_sizes,
-    EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b JOIN naijue_erp.sku s ON s.id=b.sku_id JOIN matched_products p ON p.id=s.product_id
-      WHERE b.version <= 0 OR b.last_operation_id IS NULL) AS invalid_balance`, values)).rows);
+    EXISTS (SELECT 1 FROM page_products p WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id=p.size_group_id)) AS missing_sizes,
+    EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b JOIN naijue_erp.sku s ON s.id=b.sku_id JOIN page_products p ON p.id=s.product_id
+      WHERE b.version <= 0 OR b.last_operation_id IS NULL) AS invalid_balance`, [ids])).rows);
   integrity(!booleanValue(row.invalid_size) && !booleanValue(row.missing_sizes) && !booleanValue(row.invalid_balance), "Native inventory facts are inconsistent");
 }
 /** SQL return columns are typed UUID/boolean/text. Preserve the original admission DTO's
@@ -208,10 +209,7 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
           JOIN naijue_erp.product_category parent ON parent.id = c.parent_id WHERE parent.parent_id IS NOT NULL) AS invalid_category_tree FROM matched_products`, values)).rows);
       integrity(!booleanValue(status.invalid_category_tree), "Native categories exceed the two-level contract");
       const total = count(status.exact_total);
-      if (grant.totalStock === "all-warehouses") {
-        if (this.runtime27) await ordinaryStockIntegrity(query, values, matchedSql);
-        else await stockReadiness(query, values, matchedSql, this.runtime26);
-      }
+      if (grant.totalStock === "all-warehouses" && !this.runtime27) await stockReadiness(query, values, matchedSql, this.runtime26);
       const rows = (await query(`/* product-management:page */ ${matchedSql}
         SELECT p.id, p.product_code, p.name, c.name AS category_name, p.year, se.name AS season_name, su.name AS supplier_name,
           p.thickness, p.retail_price::text FROM matched_products p JOIN naijue_erp.product_category c ON c.id = p.category_id
@@ -219,6 +217,7 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
         ORDER BY p.product_code COLLATE "C", p.id LIMIT $11 OFFSET $12`, [...values, parameters.pageSize, (parameters.page - 1) * parameters.pageSize])).rows;
       integrity(rows.length <= parameters.pageSize, "Unbounded product page");
       const ids = rows.map(row => entityId("product", stringValue(row.id)));
+      if (grant.totalStock === "all-warehouses" && this.runtime27) await ordinaryStockIntegrity(query, ids);
       const fitRows = ids.length ? (await query(`/* product-management:fits */ SELECT DISTINCT s.product_id, f.id, f.name, f.code COLLATE "C" AS code
         FROM naijue_erp.sku s JOIN naijue_erp.fit f ON f.id = s.fit_id WHERE s.product_id = ANY($1::uuid[])
         ORDER BY s.product_id, f.code COLLATE "C", f.id LIMIT 50001`, [ids])).rows : [];

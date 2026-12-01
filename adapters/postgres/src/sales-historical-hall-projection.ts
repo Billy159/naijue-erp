@@ -47,7 +47,15 @@ const detailCaptureCoverage=`   AND (WITH eligible_capture_ids AS MATERIALIZED (
  * and publication RLS locate exact source chunk operation IDs before expansion.
  * Work is bounded by the selected page and its chunks, not the entire batch.
  * No new grant, security-definer or current warehouse inference occurs. */
-const migrationRows=(approvalLookup:string,approvalDigest:string,captureCoverage:string,approvalArchive='')=>`hall_migration AS MATERIALIZED (
+// UUID::text produced only canonical lowercase values in the original comparison.
+// Match that exact input set before casting proof text, so malformed or alternate
+// UUID spellings remain non-matches, not accepted values or SQL cast errors.
+const captureIdMatch=(column:string,key:string,native:boolean)=>{
+ const value=`c.capture->>'${key}'`;
+ return native ? `${column}=CASE WHEN (${value}) COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN (${value})::uuid END`
+  : `${column}::text=${value}`;
+};
+const migrationRows=(approvalLookup:string,approvalDigest:string,captureCoverage:string,approvalArchive='',nativeCaptureIds=false)=>`hall_migration AS MATERIALIZED (
  SELECT h.id AS document_id,to_jsonb(h)->>'import_batch_id' AS current_batch_id,
   m.*,r.result_data,r.status AS receipt_status,r.actor_account_id AS receipt_actor,r.completed_at,
   m.after_values->'header' AS original_header,m.after_values->>'sourceRecordId' AS source_record_id
@@ -176,12 +184,12 @@ ${captureCoverage}
 ${approvalDigest}
    AND EXISTS(
     SELECT 1 FROM naijue_erp.import_record ms
-    JOIN naijue_erp.audit_change ma ON ma.operation_id::text=c.capture->>'warehouse_operation_id'
+    JOIN naijue_erp.audit_change ma ON ${captureIdMatch('ma.operation_id','warehouse_operation_id',nativeCaptureIds)}
     JOIN naijue_erp.operation_receipt mr ON mr.id=ma.operation_id
     CROSS JOIN LATERAL (SELECT count(*) AS members,min(mi::text)::jsonb AS item
      FROM jsonb_array_elements(ma.after_values->'records') mi WHERE mi->>'id'=ms.id::text) master
 ${approvalLookup}
-    WHERE ms.id::text=c.capture->>'warehouse_source_record_id' AND ms.import_batch_id=roots.baseline_batch_id
+    WHERE ${captureIdMatch('ms.id','warehouse_source_record_id',nativeCaptureIds)} AND ms.import_batch_id=roots.baseline_batch_id
      AND ms.source_system=s.source_namespace AND ms.status='IMPORTED' AND ms.reviewed_at=mr.completed_at
      AND ms.source_entity_type='WAREHOUSE' AND ms.target_type='WAREHOUSE' AND ms.target_id::text=c.capture->>'warehouse_id'
      AND left(ms.decision_reason,1)='{' AND ms.decision_reason::jsonb=jsonb_build_object('format','STANDARD_IMPORT_POINTER_V1','code','SOURCE_BOUND','operationId',mr.id)
@@ -286,7 +294,7 @@ ${approvalArchive} CROSS JOIN LATERAL (SELECT s.source_audit_values->'historical
  * Query-plan/engine performance still requires separate PostgreSQL acceptance. */
 export const HISTORICAL_SALES_HALL_BATCH_CTES=`authorized_hall_headers AS MATERIALIZED (SELECT * FROM page_headers),${migrationRows(legacyApprovalLookup,legacyApprovalDigest,legacyCaptureCoverage)}`;
 /** Detail use is one authorized header. */
-export const HISTORICAL_SALES_HALL_PROJECTION_SQL=`(WITH authorized_hall_headers AS (SELECT h.*),${migrationRows(detailApprovalLookup,detailApprovalDigest,detailCaptureCoverage,detailApprovalArchive)}
+export const HISTORICAL_SALES_HALL_PROJECTION_SQL=`(WITH authorized_hall_headers AS (SELECT h.*),${migrationRows(detailApprovalLookup,detailApprovalDigest,detailCaptureCoverage,detailApprovalArchive,true)}
  SELECT coalesce((SELECT historical_hall_proofs FROM hall_results),'[]'::jsonb)) AS historical_hall_proofs`;
 
 /** Provenance is optional for old records. Malformed/present but unverified

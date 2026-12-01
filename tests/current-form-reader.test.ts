@@ -806,3 +806,18 @@ test("header-free barcode resolves identity in a read-only lease, never looks up
  for(const invalid of [{kind:"SALES"},{kind:"SALES_DRAFT",hallId:foreignHall},{kind:"TRANSFER_DRAFT",fromWarehouseId:sid("warehouse",900)}])assert.throws(()=>parseCurrentFormBarcodeQuery({context:invalid,barcode}));
  assert.throws(()=>parseCurrentFormSkuBatchQuery({context:{kind:"SALES_DRAFT"},skuIds:[skuId]}));
 });
+
+test('standard A metadata reads the exact native fit code from the already authorized product SKU page', async () => {
+  const query = {context: transferContext, productId, page:1, pageSize:20 as const};
+  for (const enabled of [false, true]) {
+    const client = new Client([begin(), identity(), total(), page([sku({standard_fit:true})], (values, sql) => {
+      assert.deepEqual(values, [productId, 20, 0]);
+      assert.match(sql, /f\.enabled/);
+      if(enabled)assert.match(sql, /\(f\.code = '5'\) IS TRUE AS standard_fit/);
+      else assert.doesNotMatch(sql,/AS standard_fit/);
+    }), commit()]);
+    const result = await reader(client).readProductSkus(actor, query, signal(), enabled);
+    assert.equal(result.items[0]?.standardFit, enabled ? true : undefined);
+    client.done();
+  }
+});

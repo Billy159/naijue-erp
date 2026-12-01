@@ -53,6 +53,32 @@ try{
   await act(async()=>root.unmount());root=null;session.cancel(true);
   console.log('PASS actual TransferProposalForm '+(reopened?'reopened':'scanner')+': SKU-only input 1→8, total, invalid raw, visible reject and cancel protection');
  }
+ // Historical replacement leaves missing snapshot labels readable and accepts another valid group size.
+ {
+  const extra={id:id(807),name:'200/5XL',displayOrder:2},nextGroup={...group,sizes:[...group.sizes,extra]};
+  const product={id:sku.productId,code:sku.productCode,name:sku.productName,sizeGroupId:sku.sizeGroupId,retailPrice:'1.00'};
+  const snapshot={productCode:null,productName:null,colorName:sku.colorName,fitName:sku.fitName,sizeName:sku.sizeName,barcode:null};
+  const session=new TransferProposalSession(scope,{readTransferWarehouses:async()=>page([]),readProducts:async()=>page([product]),readProductSkus:async()=>page([sku]),readSizeGroups:async()=>({page:1,pageSize:100,total:1,items:[nextGroup]})});
+  assert.ok(session.initializeFromSaved({businessDate:'2026-10-28',note:'retained',from:warehouse(1),to:warehouse(2),lines:[{sku,product,quantity:'1',existingLineId:id(85),sourceSnapshot:snapshot}]}));
+  root=createRoot(host);await act(async()=>root.render(createElement(TransferProposalForm,{session,scope,productReader:{},number:'QA-OLD',denied:e=>{throw e;},busy:false,actions:null})));
+  assert.match(host.querySelector('.mx-product-line').textContent,/QA product/);
+  await act(async()=>host.querySelector('.mx-spec-edit').click());
+  const selector='input[data-transfer-pending][data-transfer-size="'+extra.id+'"]';
+  for(let i=0;i<50&&!host.querySelector(selector);i++)await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+  const input=host.querySelector(selector);assert.ok(input,'valid group member without a SKU gets an empty editable input');
+  assert.equal(input.value,'');assert.equal(input.disabled,false);
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  const confirm=[...host.querySelectorAll('button')].find(button=>button.textContent==='确认');
+  assert.ok(confirm);await act(async()=>confirm.click());
+  assert.equal(session.getSnapshot().replacement,null,'clicking the actual confirmation completes the local row replacement');
+  assert.match(host.querySelector('.mx-product-line').textContent,/QA product/);
+  assert.match(host.querySelector('.mx-product-line').textContent,/QA/);
+  let payload;await act(async()=>{payload=session.saveProposal(id(70));});
+  assert.equal(payload.lines.find(l=>l.skuId===sku.id).existingLineId,id(85));
+  const row=payload.lines.find(l=>l.spec?.sizeId===extra.id);assert.ok(row);assert.equal(row.quantity,'2');assert.equal(row.existingLineId,null);
+  assert.deepEqual(session.getSnapshot().draft.lines[0].sourceSnapshot,snapshot);
+  await act(async()=>root.unmount());root=null;session.dispose();console.log('PASS historical replacement: display-only label fallback and pending size without an invented SKU');
+ }
  // F06: actual saved Form, empty M matrix cell, original lazy Scanner and controller.
  {
   const m={...sku,id:id(204),skuCode:'QA-M',sizeId:id(207),sizeName:'170/M'},sm={...group,sizes:[...group.sizes,{id:m.sizeId,name:m.sizeName,displayOrder:2}]},product={id:sku.productId,code:sku.productCode,name:sku.productName,sizeGroupId:sku.sizeGroupId,retailPrice:'1.00'};
@@ -79,11 +105,11 @@ try{
   const command={write:{phase:'idle'},editor:{detail:shown,draft:{},input:{}}};
   const write=async()=>{writes++;payload=session.saveProposal(existing?shown.document.header.id:null);};
   const workspace={...stable(()=>command),hasUnresolvedWrite:false,hasDirtyDraft:true,canLeave:()=>false,discardEditor:()=>true,openExisting:async()=>true,prepareExistingDocument:()=>full,existingDocument:full,submit:async action=>{assert.equal(action,'SAVE');await write();}};
-  const carrier={scope,proposal:session,workspace,create:{...stable(()=>createdState),save:write},historyOwners:new Map(),selection:{row:null},currentEmployee:{id:null},reader:{readDetail:async()=>shown}};
+  const carrier={scope,proposal:session,workspace,create:{...stable(()=>createdState),save:write},historyOwners:new Map(),selection:{row:existing?{dataset:'LIVE',documentId:shown.document.header.id}:null},currentEmployee:{id:null},reader:{readDetail:async()=>shown},readViewedDetail:async()=>shown};
   root=createRoot(host);await act(async()=>root.render(createElement(existing?NativeTransfer:NewTransfer,{session:carrier,id:shown.document.header.id,scope,view:{reload:false},principal:{role:'ADMIN'},existingEdit:true,productReader:{},denied:e=>{throw e;},navigate(){},reset(){}})));
   const until=async(fn,label)=>{for(let i=0;i<100;i++){if(fn())return;await act(async()=>{await new Promise(r=>setTimeout(r,15));});}assert.equal(Boolean(fn()),true,label);};
   const button=text=>[...host.querySelectorAll('button')].find(b=>b.textContent===text);
-  if(existing){await until(()=>button('修改'),'existing detail loaded');await act(async()=>button('修改').click());}
+  if(existing){await until(()=>button('取消修改'),'editable list row opens without a Modify button');assert.equal(button('修改'),undefined);}
   await until(()=>button('扫码录入'),'actual form loaded');await act(async()=>button('扫码录入').click());await until(()=>document.querySelector('#transfer-scan-input'),'scanner loaded');
   const scan=async sameEventSave=>{const input=document.querySelector('#transfer-scan-input');await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'QA-M');input.dispatchEvent(new Event('input',{bubbles:true}));});await act(async()=>{input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));if(sameEventSave)button('保存').click();});};
   await scan(true);assert.equal(writes,0,'same-event pending ref must block before React disables save');assert.equal(requests.length,1);assert.equal(requests[0].signal.aborted,false);assert.ok(document.querySelector('#transfer-scan-drawer'));assert.equal(button('保存').disabled,true);

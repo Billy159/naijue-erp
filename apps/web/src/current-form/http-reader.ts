@@ -84,8 +84,17 @@ function sku(value: unknown): CurrentFormSku {
 export function createCurrentFormHttpReader(options: HttpQueryOptions) {
   const http = createHttpJsonQuery(options);
   const customerHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','customer-v1');return options.fetch(input,{...init,headers});}});
+  const selfSalespersonHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-salesperson','self-v1');return options.fetch(input,{...init,headers});}});
   const warehouseHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','warehouse-v1');return options.fetch(input,{...init,headers});}});
   return Object.freeze({
+    readAuthenticatedSalesperson(signal: AbortSignal) {
+      const parameters = { kind: 'salesperson', hallId: null, search: '', page: 1, pageSize: 20 } as const;
+      return selfSalespersonHttp.post('/current-form/sales-references/query', parameters, signal, value => {
+        const result = page(value, parameters, row => salesReference(row, parameters));
+        // A server without the new selector can only fall back to manual input.
+        return result.exactTotal === 1n ? result.items[0] ?? null : null;
+      });
+    },
     readFits(parameters: CatalogueSettingsListQuery, signal: AbortSignal) {
       const query = parseCatalogueSettingsListQuery(parameters);
       return http.post('/catalogue-settings-read/fits/query', query, signal, value => validateCatalogueSettingsPage(value, query));
@@ -122,9 +131,22 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
     },
     readProductSkus(parameters: CurrentFormProductSkuQuery, signal: AbortSignal) {
       const parsed = parseCurrentFormProductSkuQuery(parameters);
-      return http.post('/current-form/product-skus/query', parsed, signal, value => page(value, parsed, row => {
-        const result = sku(row); if (result.productId !== parsed.productId) invalid(); return result;
-      }));
+      let marker: string | null = null;
+      const resolved = createHttpJsonQuery({ ...options, fetch: async (input, init) => {
+        const headers = new Headers(init.headers);
+        headers.set('x-naijue-current-form-sku-fit', 'canonical-v1');
+        const response = await options.fetch(input, { ...init, headers });
+        marker = response.headers.get('x-naijue-standard-fit-skus');
+        return response;
+      } });
+      return resolved.post('/current-form/product-skus/query', parsed, signal, value => {
+        const result = page(value, parsed, row => {
+          const rowSku = sku(row); if (rowSku.productId !== parsed.productId) invalid(); return rowSku;
+        });
+        const marked = marker === '-' ? [] : typeof marker === 'string' && marker.length <= 20 * 37 ? marker.split(',') : null;
+        if (!marked || new Set(marked).size !== marked.length || !marked.every(id => result.items.some(row => row.id === id))) return result;
+        return Object.freeze({ ...result, items: Object.freeze(result.items.map(row => Object.freeze({ ...row, standardFit: marked.includes(row.id) }))) });
+      });
     },
     readSkuBatch(parameters: CurrentFormSkuBatchQuery, signal: AbortSignal) {
       const parsed = parseCurrentFormSkuBatchQuery(parameters);

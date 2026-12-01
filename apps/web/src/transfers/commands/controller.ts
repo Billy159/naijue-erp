@@ -185,6 +185,13 @@ export class TransferCommandWorkspace {
   readCurrent(): Promise<boolean> {
     return this.#active() && !this.hasUnresolvedWrite && (this.#state.editor?.mode === 'EXISTING' || this.#state.write.phase === 'committed') ? this.#loadDetail(true) : Promise.resolve(false);
   }
+  /** A mounted ordinary detail page may read the display projection once, but
+   * only for its own confirmed operation. The same full detail checks still apply. */
+  readCommittedDetail(scope: import('../../loading/read-scope.ts').ReadScope, transferId: string, readDetail: TransferCommandWorkspaceOptions['reader']['readDetail']): Promise<boolean> {
+    return this.matchesIdentity(scope) && (scope.entityId === null || scope.entityId === transferId)
+      && this.#state.write.phase === 'committed' && this.#state.write.result?.transferId === transferId
+      && this.#state.editor?.transferId === transferId && this.#state.editor.phase !== 'loading' ? this.#loadDetail(true, { scope, readDetail }) : Promise.resolve(false);
+  }
   /** Explicit reconciliation only, after known rejection or confirmed commit. */
   adoptCurrent(): boolean {
     const editor = this.#state.editor;
@@ -215,7 +222,7 @@ export class TransferCommandWorkspace {
     this.#options.scope.signal.removeEventListener('abort', this.#abort);
     this.#publish({ editor: null, write: idle(), stale: false, disposed: true, notice: '身份或权限已改变，旧身份单据草稿已清除。' }); this.#listeners.clear();
   }
-  async #loadDetail(preserve: boolean): Promise<boolean> {
+  async #loadDetail(preserve: boolean, view?: { scope: import('../../loading/read-scope.ts').ReadScope; readDetail: TransferCommandWorkspaceOptions['reader']['readDetail'] }): Promise<boolean> {
     const editor = this.#state.editor;
     if (!this.#active() || !editor || this.hasUnresolvedWrite) return false;
     const generation = ++this.#generation; this.#read?.abort(); const request = new AbortController(); this.#read = request;
@@ -223,10 +230,13 @@ export class TransferCommandWorkspace {
     if (!this.#current(generation, request, 'read')) return false;
     try {
       const parameters = { transferId: entityId('transfer', editor.transferId) };
-      const value = await this.#options.reader.readDetail({ parameters, signal: AbortSignal.any([this.#options.scope.signal, request.signal]), identity: this.#options.scope.identity,
-        routeInstanceId: this.#options.scope.routeInstanceId, entityId: editor.transferId });
+      const scope = view?.scope ?? this.#options.scope;
+      const read = { parameters, signal: AbortSignal.any([this.#options.scope.signal, scope.signal, request.signal]), identity: scope.identity,
+        routeInstanceId: scope.routeInstanceId, entityId: editor.transferId };
+      const value = await (view ? view.readDetail(read) : this.#options.reader.readDetail(read));
       if (!this.#current(generation, request, 'read')) return false;
-      const detail = frozenSnapshot(transferDetailResponse(value, parameters));
+      if (view && !this.matchesIdentity(view.scope)) throw new TransferCommandError('aborted', 'DETAIL_DETACHED', 'read');
+      const detail = frozenSnapshot(transferDetailResponse(value, parameters, view && this.ordinaryDocuments ? true : undefined));
       // Stock provenance is immutable. A later DTO cannot promote cutoff history
       // into a writable runtime document (or downgrade a newly committed document).
       if (this.#stockBasis !== null && detail.stockBasis !== this.#stockBasis) throw new TransferCommandError('malformed-response', 'CHANGED_STOCK_BASIS', 'read');
@@ -242,7 +252,8 @@ export class TransferCommandWorkspace {
       this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, phase: 'ready', detail: preserve ? editor.detail : detail, draft, input: preserve ? editor.input : draft ? inputFromTransferDraft(draft) : null, inputError: preserve ? editor.inputError : false, current: preserve ? detail : null, readError: null }), notice: preserve ? '已读取当前单据；请明确采用后再操作，原请求未改变。' : !this.allowsDocumentBasis(detail) ? '历史单据尚未开放写入。' : null }); return true;
     } catch (error) {
       if (!this.#current(generation, request, 'read')) return false;
-      const safe = safeReadError(error); this.#access(safe); if (!this.#active()) return false;
+      const safe = view && !view.scope.active ? new TransferCommandError('aborted', 'DETAIL_DETACHED', 'read') : safeReadError(error);
+      this.#access(safe); if (!this.#active()) return false;
       this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, phase: 'error', readError: safe }) }); return false;
     } finally { if (this.#read === request) this.#read = null; }
   }

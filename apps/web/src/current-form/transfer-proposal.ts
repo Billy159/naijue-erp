@@ -1,4 +1,4 @@
-import { defaultDocumentFit, documentDefaultFitSkus, readDefaultDocumentFitIds, type DocumentFitSku } from './document-fit-default.ts';
+import { defaultDocumentFit, standardDocumentFitSkus, type DocumentFitSku } from './document-fit-default.ts';
 import { BoundedReadPool,readCompleteSkuPages } from '../loading/bounded-read-pool.ts';
 import type { DictionaryListQuery, DictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-ports.ts';
 import { TRANSFER_PREPARE_MAX_LINES, TRANSFER_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/transfer-payload-budget.ts';
@@ -60,7 +60,7 @@ export interface TransferProposalSnapshot {
   readonly entry: { readonly product: CurrentFormProduct; readonly skus: readonly CurrentFormSku[]; readonly page: number; readonly exactTotal: bigint } | null;
   readonly picker: { readonly kind: TransferProposalPicker; readonly search: string; readonly page: number;
     readonly product: CurrentFormProduct | null; readonly phase: 'loading' | 'ready' | 'error';
-    readonly result: CurrentFormPage<Candidate> | null } | null;
+    readonly result: CurrentFormPage<Candidate> | null; readonly appendingCandidates?: true } | null;
 }
 const empty = (): TransferProposal => ({ businessDate: currentBusinessDate(), note: '', from: null, to: null, lines: [] });
 function freeze<T>(value: T): T {
@@ -69,6 +69,8 @@ function freeze<T>(value: T): T {
 /** A local unsaved proposal, NOT a TransferDraftDto. No document/line number,
  * barcode snapshot, authority, write request or optimistic success is invented.
  * Host must revalidate all facts through trusted preparation before native SAVE. */
+const candidateReadFailure = '候选读取失败，未改变草稿。可明确重试。';
+
 export class TransferProposalSession {
   readonly #skuPool=new BoundedReadPool();
   readonly #scope: ReadScope; readonly #reader: TransferProposalReader; readonly #onAccessFailure: ((error: HttpQueryError) => void) | undefined;
@@ -235,7 +237,7 @@ export class TransferProposalSession {
     this.#pending(emptyPending());
   }
   async selectPendingProduct(id: string): Promise<boolean> {
-    const p = this.#state.picker, product = p?.kind === 'PRODUCT' && p.phase === 'ready' ? p.result?.items.find(row => row.id === id) as CurrentFormProduct | undefined : undefined;
+    const p = this.#state.picker, product = p?.kind === 'PRODUCT' && (p.phase === 'ready' || p.appendingCandidates) ? p.result?.items.find(row => row.id === id) as CurrentFormProduct | undefined : undefined;
     if (this.#state.disposed || !product) return false;
     this.closePicker(); this.#cancelSkuRead(); this.#pending({ ...emptyPending(), product, query: product.code });
     await this.readPendingSkus(1); return true;
@@ -265,11 +267,10 @@ export class TransferProposalSession {
       for (const sku of all) { if (sku.productId !== product.id) throw new TypeError('Foreign product SKU.'); known.set(sku.id, sku); }
       for (const sku of now.skus) if (known.size < TRANSFER_PREPARE_MAX_LINES) known.set(sku.id, sku);
       const refreshDefault = !this.#seeded && !this.#state.replacement && !now.userEdited && (!now.fit || !!now.defaultFit);
-      const next = { ...now, ...(refreshDefault ? { fit: null, defaultFit: null, defaultFitSkus: [] } : {}), phase: 'ready' as const, skus: [...known.values()], page, exactTotal: result.exactTotal };
+      const defaultFitSkus = refreshDefault ? standardDocumentFitSkus(all) : [];
+      const defaultFit = defaultDocumentFit(defaultFitSkus, now.color?.id);
+      const next = { ...now, ...(refreshDefault ? { fit: defaultFit, defaultFit, defaultFitSkus } : {}), phase: 'ready' as const, skus: [...known.values()], page, exactTotal: result.exactTotal };
       this.#publish({ pending: this.#mapReplacement(next) });
-      // Only a fresh entry may default. Use the freshly completed pages, not
-      // retained SKU rows kept above to preserve earlier quantity input.
-      if (refreshDefault) await this.#defaultAFromCurrentFits(product.id, all, sequence, signal);
     } catch (error) {
       if (signal.aborted || this.#state.disposed || sequence !== this.#skuSequence) return;
       if (error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* cleared first */ } return; }
@@ -288,31 +289,6 @@ export class TransferProposalSession {
       else quantities[matches[0]!.id] = original.quantity;
     }
     return { ...pending, quantities, sizeQuantities, unmapped };
-  }
-  /** Canonical A comes from the existing fit dictionary code, never a display
-   * name, SKU-code substring or a fabricated default ID. Only a fit present in
-   * this product's fully read genuine SKU set can become the initial default. */
-  async #defaultAFromCurrentFits(productId: string, skus: readonly CurrentFormSku[], sequence: number, signal: AbortSignal): Promise<void> {
-    const read = this.#reader.readFits;
-    if (!read) return;
-    const current = () => !signal.aborted && this.#scope.active && !this.#state.disposed
-      && sequence === this.#skuSequence && !this.#state.replacement
-      && this.#state.pending.product?.id === productId && this.#state.pending.phase === 'ready'
-      && !this.#state.pending.userEdited && (!this.#state.pending.fit || !!this.#state.pending.defaultFit);
-    if (!current()) return;
-    try {
-      const ids = await readDefaultDocumentFitIds(read, signal);
-      if (!current()) return;
-      if (!ids) { this.#publish({ notice: '默认A版资料未完整读取，请手工选择版型。' }); return; }
-      const pending = this.#state.pending, defaultFitSkus = documentDefaultFitSkus(skus, ids);
-      const defaultFit = defaultDocumentFit(defaultFitSkus, pending.color?.id);
-      this.#publish({ pending: { ...pending, defaultFitSkus, defaultFit, fit: defaultFit } });
-    } catch (error) {
-      if (!current()) return;
-      if (error instanceof HttpQueryError && error.kind === 'unauthenticated') {
-        this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* Scope already cleared. */ }
-      } else this.#publish({ notice: '默认A版资料尚未读取，请手工选择版型；商品实际规格已保留。' });
-    }
   }
   selectPendingSpec(kind: 'color' | 'fit', id: string): boolean {
     const pending = this.#state.pending;
@@ -454,33 +430,47 @@ export class TransferProposalSession {
       || BigInt(page - 1) * 20n >= picker.result.exactTotal) return;
     await this.#read(picker.kind, picker.search, page, picker.product);
   }
-  async retry(): Promise<void> {
-    const picker = this.#state.picker; if (picker?.phase === 'error') await this.#read(picker.kind, picker.search, picker.page, picker.product);
+  loadMoreWarehouses(): Promise<void> { return this.#loadMoreCandidates('WAREHOUSE'); }
+  loadMoreProducts(): Promise<void> { return this.#loadMoreCandidates('PRODUCT'); }
+  async #loadMoreCandidates(group:'WAREHOUSE'|'PRODUCT'): Promise<void> {
+    const picker = this.#state.picker;
+    if (!picker || (group==='WAREHOUSE' ? picker.kind !== 'FROM' && picker.kind !== 'TO' : picker.kind !== 'PRODUCT') || picker.phase !== 'ready' ||
+      !picker.result || BigInt(picker.page) * 20n >= picker.result.exactTotal) return;
+    await this.#read(picker.kind, picker.search, picker.page + 1, null, picker.result);
   }
-  closePicker(): void { this.#cancelRead(); if (!this.#state.disposed) this.#publish({ picker: null }); }
-  async #read(kind: TransferProposalPicker, search: string, page: number, product: CurrentFormProduct | null): Promise<void> {
+  async retry(): Promise<void> {
+    const picker = this.#state.picker;
+    if (picker?.phase === 'error') await this.#read(picker.kind, picker.search, picker.page, picker.product,
+      picker.appendingCandidates ? picker.result : null);
+  }
+  closePicker(): void {
+    const clearError = this.#state.picker?.phase === 'error' && this.#state.notice === candidateReadFailure;
+    this.#cancelRead();
+    if (!this.#state.disposed) this.#publish({ picker: null, ...(clearError ? { notice: null } : {}) });
+  }
+  async #read(kind: TransferProposalPicker, search: string, page: number, product: CurrentFormProduct | null, previousCandidates: CurrentFormPage<Candidate> | null = null): Promise<void> {
     if (this.#state.disposed) return;
     this.#cancelRead(); const sequence = this.#sequence, request = new AbortController(); this.#request = request;
     const signal = AbortSignal.any([request.signal, this.#scope.signal]);
-    this.#publish({ picker: { kind, search, page, product, phase: 'loading', result: null }, notice: null, ...(kind === 'SKU' ? { entry: null } : {}) });
+    this.#publish({ picker: { kind, search, page, product, phase: 'loading', result: previousCandidates, ...(previousCandidates ? { appendingCandidates: true } : {}) }, notice: null, ...(kind === 'SKU' ? { entry: null } : {}) });
     try {
       const result: CurrentFormPage<Candidate> = kind === 'FROM' || kind === 'TO'
         ? await this.#reader.readTransferWarehouses({ direction: kind, search, page, pageSize: 20 }, signal)
         : kind === 'PRODUCT' ? await this.#reader.readProducts({ context: { kind: 'TRANSFER' }, search, page, pageSize: 20 }, signal)
         : await this.#reader.readProductSkus({ context: { kind: 'TRANSFER' }, productId: product!.id, page, pageSize: 20 }, signal);
       if (signal.aborted || sequence !== this.#sequence || this.#state.disposed) return;
-      this.#publish({ picker: { kind, search, page, product, phase: 'ready', result },
+      this.#publish({ picker: { kind, search, page, product, phase: 'ready', result: previousCandidates ? { ...result, items: [...new Map([...previousCandidates.items, ...result.items].map(row => [row.id, row])).values()] } : result },
         ...(kind === 'SKU' && product ? { entry: { product, skus: result.items as readonly CurrentFormSku[], page, exactTotal: result.exactTotal } } : {}) });
     } catch (error) {
       if (signal.aborted || sequence !== this.#sequence || this.#state.disposed) return;
       if (error instanceof HttpQueryError && (error.kind === 'unauthenticated' || error.kind === 'forbidden')) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* Scope already cleared. */ } return; }
-      this.#publish({ picker: { kind, search, page, product, phase: 'error', result: null }, notice: '候选读取失败，未改变草稿。可明确重试。' });
+      this.#publish({ picker: { kind, search, page, product, phase: 'error', result: previousCandidates, ...(previousCandidates ? { appendingCandidates: true } : {}) }, notice: candidateReadFailure });
     } finally { if (this.#request === request) this.#request = null; }
   }
-  /** Selection is confined to the current successfully read page. */
+  /** Selection is confined to successful results for the active picker search. */
   async select(id: string): Promise<boolean> {
     const picker = this.#state.picker;
-    if (this.#state.disposed || picker?.phase !== 'ready') return false;
+    if (this.#state.disposed || !picker || (picker.phase !== 'ready' && !picker.appendingCandidates)) return false;
     const item = picker.result?.items.find(row => row.id === id); if (!item) return false;
     if (picker.kind === 'PRODUCT') { await this.#read('SKU', '', 1, item as CurrentFormProduct); return true; }
     const draft = this.#state.draft;

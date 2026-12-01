@@ -65,7 +65,9 @@ export function createSalesQueryHttpPlugin(options: SalesQueryHttpOptions): Fast
         const actor = actors.get(request); const state = reads.get(request);
         if (!actor || !state) throw new Error("Missing trusted sales query context");
         if (options.listProfile === 'ordinary-v1' && (url === '/sales/query' || url === '/sales/totals/query')) requireOrdinaryDocumentProfile(request.headers['x-naijue-document-list']);
-        const result=await read(actor, request.body, state.controller.signal);
+        const result = url === '/sales/detail/query'
+          ? await service.readDetail(actor, request.body, state.controller.signal, options.listProfile === 'ordinary-v1' && request.headers['x-naijue-sales-detail'] === 'view-v1')
+          : await read(actor, request.body, state.controller.signal);
         return reply.type("application/json").send(exactJson(url==='/sales/query'?documentListWire(result,request.headers['x-naijue-document-summary'],options.listProfile,request.headers['x-naijue-document-list'],request.headers['x-naijue-sales-return-display']):url==='/sales/totals/query'?ordinaryDocumentTotalsWire(result):url==='/sales/detail/query'?salesDetailWire(result,request.headers['x-naijue-document-summary']):result));
       });
     }

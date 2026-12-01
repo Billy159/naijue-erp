@@ -48,7 +48,7 @@ main[data-replica-modes~="inventory-workbench"] .iw-result-tools .iw-plain-actio
 body.inventory-workbench .iw-pop[data-kind=pageSize] .iw-pop-body{padding:4px}
 body.inventory-workbench .iw-pop[data-kind=pageSize] .iw-single-options .btn{display:flex;align-items:center;justify-content:space-between;min-height:30px;height:30px;text-align:left}
 .iw-pagination .actions{display:flex;align-items:center;gap:4px}
-.iw-pagination>.ui-single-host{box-sizing:border-box;flex:0 0 108px;width:108px;min-width:108px;max-width:108px;height:32px}
+.iw-pagination>.ui-single-host{box-sizing:border-box;flex:0 0 94px;width:94px;min-width:94px;max-width:94px;height:32px}
 .iw-pagination>span{margin:0;white-space:nowrap}
 :is(body.inventory-workbench,.bs-page,.bs-audit-drawer,.pc-products,.pc-settings-page) .iw-pagination .iw-page-number,:is(body.inventory-workbench,.bs-page,.bs-audit-drawer,.pc-products,.pc-settings-page) .iw-pagination .iw-page-arrow{display:grid;place-items:center;min-width:28px;width:28px;height:28px;min-height:28px;padding:0;border:1px solid transparent;border-radius:3px;background:transparent;color:var(--ca-ink-2);font-size:13px}
 :is(body.inventory-workbench,.bs-page,.bs-audit-drawer,.pc-products,.pc-settings-page) .iw-pagination .iw-page-number:hover,:is(body.inventory-workbench,.bs-page,.bs-audit-drawer,.pc-products,.pc-settings-page) .iw-pagination .iw-page-arrow:hover:not(:disabled){background:var(--ca-surface-subtle);color:var(--ca-primary-ink)}

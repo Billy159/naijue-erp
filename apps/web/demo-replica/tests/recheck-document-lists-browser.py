@@ -196,7 +196,7 @@ try:
    total_fields=['quantity','incomingQuantity','outgoingQuantity','grossAmount','orderDiscount','netDue'] if module=='sales' else ['totalQuantity']
    assert data['totals']=={k:str(sum(int(r[k]) for r in all_rows)) for k in total_fields},data['totals']
    if module=='sales':expect(page.get_by_label('销货单筛选合计',exact=True)).to_have_text('筛选合计：数量 '+data['totals']['quantity']+' · 退回 '+data['totals']['incomingQuantity']+' · 换出 '+data['totals']['outgoingQuantity']+' · 应结 ¥'+money(data['totals']['netDue']))
-   else:expect(page.get_by_text('筛选数量合计 '+data['totals']['totalQuantity'],exact=True)).to_be_visible()
+   else:expect(page.get_by_label('调拨单筛选合计',exact=True)).to_have_count(0)
    foot=page.locator('.tc-list-pagination');expect(foot).to_contain_text('共 '+data['exactTotal']+' 张')
    if int(data['exactTotal'])>0:expect(foot).to_contain_text('当前第 '+str((data['page']-1)*data['pageSize']+1)+'–'+str(min(data['page']*data['pageSize'],int(data['exactTotal']))))
    return response

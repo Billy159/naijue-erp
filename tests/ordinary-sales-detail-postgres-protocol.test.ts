@@ -126,3 +126,23 @@ test('origin query SQL and inactive-row codec failures are not hidden as missing
  const denied=new SqlFailure(0);await assert.rejects(setup(denied).reader.readDetail(read()),/synthetic SQL denied/);assert.equal(denied.calls.at(-1)?.sql,'ROLLBACK');assert.ok(denied.released);
  const malformed=new OriginClient(0);malformed.inactive=[{id:'not-an-id'}];await assert.rejects(setup(malformed).reader.readDetail(read()));assert.equal(malformed.calls.at(-1)?.sql,'ROLLBACK');assert.ok(malformed.released);
 });
+
+test('ordinary view preserves the scoped detail but never reads historical proofs or prior approval history', async () => {
+ const c=new OriginClient(0);c.native=true;
+ const reader=new PostgresSalesQueryReader({async connect(){return c;}},{profile:'source-confirmed-unified-native-v1',runtime27:setup(c).options.runtime27},'EXACT35');
+ const detail=await reader.readViewDetail(read());
+ assert.equal(detail.document.header.id,ids.sales);
+ assert.equal(detail.document.header.version,2);
+ assert.equal(detail.stockBasis,'CUTOFF_HISTORY');
+ assert.equal(detail.document.lines.length,1);
+ assert.equal(detail.historicalHallEvidence,undefined);
+ assert.equal(detail.historicalSaleOrigin,undefined);
+ assert.ok(c.calls.some(row=>row.sql.includes('read-authorization:identity')));
+ assert.ok(c.calls.every(row=>!/(historical_hall_proofs|sales-origin:inactive-lines|sales-retained-approval:history|document-inventory:anchor)/.test(row.sql)));
+ assert.equal(c.calls.at(-1)?.sql,'COMMIT');
+ const hidden=new OriginClient(0);hidden.hidden=true;hidden.native=true;
+ const hiddenReader=new PostgresSalesQueryReader({async connect(){return hidden;}},{profile:'source-confirmed-unified-native-v1',runtime27:setup(hidden).options.runtime27},'EXACT35');
+ await assert.rejects(hiddenReader.readViewDetail(read()),{code:'DOCUMENT_NOT_FOUND'});
+ assert.ok(hidden.calls.every(row=>!/FROM naijue_erp.sales_line|historical_hall_proofs/.test(row.sql)));
+ assert.equal(hidden.calls.at(-1)?.sql,'ROLLBACK');
+});

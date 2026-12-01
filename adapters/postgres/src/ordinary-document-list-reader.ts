@@ -46,7 +46,6 @@ export interface OrdinaryDocumentPage<T> {
   readonly exactTotal: bigint; readonly readRevision: string; readonly items: readonly T[];
 }
 export interface OrdinarySalesTotalsQuery { readonly filter: SalesQueryFilter; readonly expectedRevision: string }
-export interface OrdinaryTransferTotalsQuery { readonly filter: TransferQueryFilter; readonly expectedRevision: string }
 export interface OrdinarySalesTotals extends SalesSummaryQuantities {
   readonly grossAmount: bigint; readonly orderDiscount: bigint; readonly netDue: bigint;
 }
@@ -75,6 +74,28 @@ export const STATEMENT_PUBLICATION_READY_SQL = '(SELECT naijue_erp.standard_busi
 export const ORDINARY_DOCUMENT_PUBLICATION_SQL = `${STATEMENT_PUBLICATION_READY_SQL} AND (h.import_batch_id IS NULL OR EXISTS(SELECT 1 FROM naijue_erp.import_batch b WHERE b.id=h.import_batch_id AND b.status='IMPORTED'))`;
 function fail(message: string): never { throw new DomainError('INVALID_DATABASE_VALUE', message); }
 function one(result: PgOrdinaryDocumentResult): Record<string, unknown> { if (result.rows.length !== 1) fail('One ordinary aggregate row required'); return result.rows[0]!; }
+/** Detail readers authorize the parent on the same snapshot before loading child data. */
+export async function addOrdinaryDetailScopeOn(
+  options: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions | undefined,
+  kind: Kind, read: { readonly actor: ActorContext; readonly signal: AbortSignal },
+  predicate: { readonly parts: string[]; parameter(value: unknown): string },
+  query: Query, client: object, assertActive: (signal: AbortSignal) => void,
+  publicationRow: (result: PgOrdinaryDocumentResult) => Record<string, unknown>,
+): Promise<void> {
+  if (!options) return;
+  await options.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ'); assertActive(read.signal);
+  const identity = await sourceConfirmedReadIdentityOn({ query }, read.actor, read.signal);
+  const ready = publicationRow(await query('/* ordinary-detail:ready */ SELECT naijue_erp.standard_business_ready() AS business_ready'));
+  requireDomain(typeof ready.business_ready === 'boolean', 'INVALID_DATABASE_VALUE', 'Explicit ordinary publication state required');
+  requireDomain(ready.business_ready, 'ORDINARY_DOCUMENTS_NOT_READY', 'Ordinary documents are not published');
+  predicate.parts.push(options.profile === 'source-confirmed-unified-native-v1' ? STATEMENT_PUBLICATION_READY_SQL : ORDINARY_DOCUMENT_PUBLICATION_SQL);
+  if (identity.role === 'SALESPERSON') {
+    requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
+    const hall = `${predicate.parameter(identity.hallId)}::uuid`;
+    predicate.parts.push(kind === 'sales' ? `h.hall_id=${hall}`
+      : `(fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`);
+  }
+}
 function exact(value: unknown, unsigned = false): bigint {
   if (typeof value !== 'string' || !(unsigned ? /^(0|[1-9]\d*)$/ : /^(0|[1-9]\d*|-[1-9]\d*)$/).test(value)) fail('Exact ordinary decimal integer required');
   return BigInt(value);
@@ -106,7 +127,7 @@ function categories(row: Record<string, unknown>, kind: Kind, unknownQuantity: b
   const metric = kind === 'sales' ? 'QUANTITY' : 'PRODUCT_COUNT';
   const stockBasis = choice(row.stock_basis, ['RUNTIME_LEDGER', 'CUTOFF_HISTORY']);
   // Imported documents are ordinary rows, but current catalog labels are not historical evidence.
-  if (stockBasis === 'CUTOFF_HISTORY' || unknownQuantity) return { basis: 'UNKNOWN', metric, items: [], hasMore: false, categoryCount: null };
+  if (kind === 'sales' && (stockBasis === 'CUTOFF_HISTORY' || unknownQuantity)) return { basis: 'UNKNOWN', metric, items: [], hasMore: false, categoryCount: null };
   requireDomain(Array.isArray(row.category_items) && row.category_items.length <= 3 && typeof row.category_has_more === 'boolean', 'INVALID_DATABASE_VALUE', 'Bounded category preview required');
   const categoryCount = exact(row.category_count, true), seen = new Set<string | null>();
   const items = row.category_items.map((item: unknown) => {
@@ -233,11 +254,11 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderK
     page_lines AS MATERIALIZED (SELECT p.id AS document_id,p.stock_basis,l.id AS line_id,l.line_no,l.quantity::numeric AS quantity,${kind === 'sales' ? 'l.is_gift' : 'false'} AS is_gift,
       s.product_id,l.product_code_snapshot,l.product_name_snapshot,cc.id AS category_id,cc.name AS category_name
       FROM page_headers p JOIN naijue_erp.${lineTable} l ON l.${owner}=p.id AND l.is_current
-      LEFT JOIN naijue_erp.sku s ON s.id=l.sku_id LEFT JOIN naijue_erp.product cp ON cp.id=s.product_id AND p.stock_basis='RUNTIME_LEDGER' LEFT JOIN naijue_erp.product_category cc ON cc.id=cp.category_id),
+      LEFT JOIN naijue_erp.sku s ON s.id=l.sku_id LEFT JOIN naijue_erp.product cp ON cp.id=s.product_id${kind === 'sales' ? " AND p.stock_basis='RUNTIME_LEDGER'" : ''} LEFT JOIN naijue_erp.product_category cc ON cc.id=cp.category_id),
     page_metrics AS (${quantityMetrics('page_lines',kind==='sales')}),
     category_groups AS (SELECT document_id,category_id,category_name,min(line_no) AS first_line,
       ${kind === 'sales' ? 'sum(quantity)' : 'CASE WHEN bool_or(product_id IS NULL) THEN NULL ELSE count(DISTINCT product_id) END'} AS value
-      FROM page_lines WHERE stock_basis='RUNTIME_LEDGER' AND ${kind === 'sales' ? 'is_gift IS FALSE' : 'quantity>0'} GROUP BY document_id,category_id,category_name
+      FROM page_lines WHERE ${kind === 'sales' ? "stock_basis='RUNTIME_LEDGER' AND is_gift IS FALSE" : 'quantity>0'} GROUP BY document_id,category_id,category_name
       HAVING ${kind === 'sales' ? 'sum(quantity)<>0' : 'bool_or(product_id IS NULL) OR count(DISTINCT product_id)>0'}),
     category_ranked AS (SELECT *,row_number() OVER(PARTITION BY document_id ORDER BY first_line,category_id) AS category_row FROM category_groups),
     category_summaries AS (SELECT document_id,jsonb_agg(jsonb_build_object('categoryId',category_id,'categoryName',category_name,'value',value::text) ORDER BY category_row) FILTER(WHERE category_row<=3) AS category_items,
@@ -269,10 +290,10 @@ function firstPageAndCountSql(kind: Kind, p: Predicate, parameters: Parameters):
 }
 // Keep authority in the original matched-header predicates. Certification is
 // read in the same RR snapshot, never cached between calls or identities.
-async function maintainedTotalsAvailable(query: Query, kind: Kind): Promise<boolean> {
-  const prefix = kind === 'sales' ? 'sales' : 'transfer';
+async function maintainedSalesTotalsAvailable(query: Query): Promise<boolean> {
+  const prefix = 'sales';
   const projection = prefix + '_maintained_totals_v1';
-  const source = kind === 'sales' ? 'sales_line' : 'transfer_line';
+  const source = 'sales_line';
   const installed = one(await query(`/* ordinary-document:maintained-installed */
     SELECT coalesce(pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.document_maintained_totals_state_v1'),'SELECT')
       AND pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.${projection}'),'SELECT'),false) installed`));
@@ -286,32 +307,21 @@ async function maintainedTotalsAvailable(query: Query, kind: Kind): Promise<bool
           AND t.tgfoid=pg_catalog.to_regprocedure('naijue_erp.${prefix}_maintained_totals_'||expected.event||'_v1()')
           AND t.tgenabled IN ('O','A'))=4 certified`)).certified === true;
 }
-function totalsSql(kind: Kind, p: Predicate, maintained: boolean): string {
-  const owner = kind === 'sales' ? 'sales_id' : 'transfer_id', table = kind === 'sales' ? 'sales_line' : 'transfer_line';
-  const sales = kind === 'sales';
-  const money = sales ? ',' + ['gross_amount', 'order_discount', 'net_due'].map(column => `coalesce(sum(h.${column}::numeric),0)::text AS ${column}`).join(',') : '';
-  const fields = sales ? 'h.id,h.gross_amount,h.order_discount,h.net_due' : 'h.id';
-  // Current native line quantities are NOT NULL. Empty or all-gift groups contribute
-  // zero, and any unknown gift classification propagates to all sales totals.
-  // Aggregate lines and headers separately to avoid per-document groups and
-  // without multiplying monetary totals by the number of current lines.
+function salesTotalsSql(p: Predicate, maintained: boolean): string {
+  const money = ',' + ['gross_amount', 'order_discount', 'net_due'].map(column => `coalesce(sum(h.${column}::numeric),0)::text AS ${column}`).join(',');
+  // Aggregate the authorized headers and current sales lines separately, preserving unknown gift provenance.
   const metrics = maintained
-    ? sales ? `coalesce(bool_or(l.unknown_count>0),false) AS unknown_gift,
+    ? `coalesce(bool_or(l.unknown_count>0),false) AS unknown_gift,
        coalesce(sum(l.quantity),0) AS quantity,coalesce(sum(l.incoming_quantity),0) AS incoming_quantity,
        coalesce(sum(l.outgoing_quantity),0) AS outgoing_quantity`
-      : 'coalesce(sum(l.quantity),0) AS quantity'
-    : sales
-    ? `coalesce(bool_or(l.is_gift IS NULL),false) AS unknown_gift,
+    : `coalesce(bool_or(l.is_gift IS NULL),false) AS unknown_gift,
        coalesce(sum(l.quantity::numeric) FILTER(WHERE l.is_gift IS FALSE),0) AS quantity,
        coalesce(sum(-(l.quantity::numeric)) FILTER(WHERE l.is_gift IS FALSE AND l.quantity<0),0) AS incoming_quantity,
-       coalesce(sum(l.quantity::numeric) FILTER(WHERE l.is_gift IS FALSE AND l.quantity>0),0) AS outgoing_quantity`
-    : 'coalesce(sum(l.quantity::numeric),0) AS quantity';
-  const values = sales
-    ? ['quantity','incoming_quantity','outgoing_quantity'].map(column => `CASE WHEN q.unknown_gift THEN NULL ELSE q.${column}::text END AS ${column}`).join(',')
-    : 'q.quantity::text AS quantity';
-  return `/* ordinary-document:totals:${kind} */ WITH matched AS MATERIALIZED (SELECT ${fields} FROM ${sales ? salesFrom : transferFrom} WHERE ${p.where()}),
+       coalesce(sum(l.quantity::numeric) FILTER(WHERE l.is_gift IS FALSE AND l.quantity>0),0) AS outgoing_quantity`;
+  const values = ['quantity','incoming_quantity','outgoing_quantity'].map(column => `CASE WHEN q.unknown_gift THEN NULL ELSE q.${column}::text END AS ${column}`).join(',');
+  return `/* ordinary-document:totals:sales */ WITH matched AS MATERIALIZED (SELECT h.id,h.gross_amount,h.order_discount,h.net_due FROM ${salesFrom} WHERE ${p.where()}),
     header_totals AS (SELECT count(*)::text AS exact_total${money} FROM matched h),
-    line_totals AS (SELECT ${metrics} FROM matched h JOIN naijue_erp.${maintained ? (sales ? 'sales_maintained_totals_v1' : 'transfer_maintained_totals_v1') : table} l ON ${maintained ? 'l.document_id=h.id' : `l.${owner}=h.id AND l.is_current`})
+    line_totals AS (SELECT ${metrics} FROM matched h JOIN naijue_erp.${maintained ? 'sales_maintained_totals_v1' : 'sales_line'} l ON ${maintained ? 'l.document_id=h.id' : 'l.sales_id=h.id AND l.is_current'})
     SELECT t.*,${values} FROM header_totals t CROSS JOIN line_totals q`;
 }
 /** New ordinary-only adapter. No Pool ownership, listener, schema issuer, mutation, persistent cache,
@@ -384,15 +394,15 @@ export class PostgresOrdinaryDocumentListReader {
       return { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: parameters.page, pageSize: parameters.pageSize, exactTotal, readRevision, items: rows.map(decode) };
     });
   }
-  async #readTotalsRow(kind: Kind, query: Query, p: Predicate, parameters: Parameters, context: RevisionContext, expectedRevision: string): Promise<Record<string, unknown>> {
+  async #readSalesTotalsRow(query: Query, p: Predicate, parameters: Parameters, context: RevisionContext, expectedRevision: string): Promise<Record<string, unknown>> {
     requireDomain(expectedRevision.startsWith(pageRevisionVersion), 'DOCUMENT_READ_CHANGED', 'Refresh the page before reading totals');
     // Compare the displayed page and its exact count in the same snapshot as the aggregate.
-    const page = await this.#readPageRows(query, p, kind, parameters);
+    const page = await this.#readPageRows(query, p, 'sales', parameters);
     const current = pageRevision(context, parameters, page);
     requireDomain(current.slice(0, -cacheSuffixWidth) === expectedRevision.slice(0, -cacheSuffixWidth),
       'DOCUMENT_READ_CHANGED', 'Ordinary page changed; refresh the page before reading totals');
-    const maintained = this.#options.profile === 'source-confirmed-unified-native-v1' && await maintainedTotalsAvailable(query, kind);
-    const row = one(await query(totalsSql(kind, p, maintained), p.values));
+    const maintained = this.#options.profile === 'source-confirmed-unified-native-v1' && await maintainedSalesTotalsAvailable(query);
+    const row = one(await query(salesTotalsSql(p, maintained), p.values));
     requireDomain(exact(row.exact_total, true) === page.exactTotal, 'INVALID_DATABASE_VALUE', 'Ordinary totals do not match the authorized count');
     return row;
   }
@@ -403,23 +413,16 @@ export class PostgresOrdinaryDocumentListReader {
     const parameters = parseTransferListQuery(read.parameters), scope = checkedTransferReadScope(read.scope), actor = actorCopy(read.actor); return this.#page('transfers', actor, scope, parameters, read.signal, transferSummary);
   }
   async readSalesTotals(read: SalesScopedRead<OrdinarySalesTotalsQuery>): Promise<OrdinaryDocumentTotals<OrdinarySalesTotals>> {
-    const parameters = this.#totalsParameters('sales', read.parameters) as SalesListQuery, scope = checkedSalesReadScope(read.scope), actor = actorCopy(read.actor), expectedRevision = read.parameters.expectedRevision;
+    const parameters = this.#salesTotalsParameters(read.parameters), scope = checkedSalesReadScope(read.scope), actor = actorCopy(read.actor), expectedRevision = read.parameters.expectedRevision;
     return this.#snapshot('sales', actor, scope, parameters, read.signal, async (query, p, context) => {
-      const row = await this.#readTotalsRow('sales', query, p, parameters, context, expectedRevision);
+      const row = await this.#readSalesTotalsRow(query, p, parameters, context, expectedRevision);
       const q = quantities(row), grossAmount = decimalToMinor(stringValue(row.gross_amount), { scale: 2 }), orderDiscount = decimalToMinor(stringValue(row.order_discount), { scale: 2 }), netDue = decimalToMinor(stringValue(row.net_due), { scale: 2 });
       requireDomain(grossAmount - orderDiscount === netDue, 'INVALID_DATABASE_VALUE', 'Ordinary money totals disagree');
       return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: expectedRevision, exactTotal: exact(row.exact_total, true), totals: { ...q, grossAmount, orderDiscount, netDue } };
     });
   }
-  async readTransferTotals(read: TransferScopedRead<OrdinaryTransferTotalsQuery>): Promise<OrdinaryDocumentTotals<{ readonly totalQuantity: bigint }>> {
-    const parameters = this.#totalsParameters('transfers', read.parameters) as TransferListQuery, scope = checkedTransferReadScope(read.scope), actor = actorCopy(read.actor), expectedRevision = read.parameters.expectedRevision;
-    return this.#snapshot('transfers', actor, scope, parameters, read.signal, async (query, p, context) => {
-      const row = await this.#readTotalsRow('transfers', query, p, parameters, context, expectedRevision);
-      return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: expectedRevision, exactTotal: exact(row.exact_total, true), totals: { totalQuantity: exact(row.quantity, true) } };
-    });
-  }
-  #totalsParameters(kind: Kind, input: unknown): Parameters {
-    requireDomain(ownBag(input, ['filter', 'expectedRevision']) && typeof input.expectedRevision === 'string' && revisionPattern.test(input.expectedRevision), kind === 'sales' ? 'INVALID_SALES_QUERY' : 'INVALID_TRANSFER_QUERY', 'Exact ordinary totals filter and opaque revision required');
+  #salesTotalsParameters(input: unknown): SalesListQuery {
+    requireDomain(ownBag(input, ['filter', 'expectedRevision']) && typeof input.expectedRevision === 'string' && revisionPattern.test(input.expectedRevision), 'INVALID_SALES_QUERY', 'Exact ordinary totals filter and opaque revision required');
     const position = input.expectedRevision.startsWith(pageRevisionVersion)
       ? {
         page: Number.parseInt(input.expectedRevision.slice(pageRevisionVersion.length, pageNumberEnd), 16),
@@ -427,6 +430,6 @@ export class PostgresOrdinaryDocumentListReader {
       }
       : { page: 1, pageSize: 20 };
     const query = { filter: input.filter, ...position };
-    return kind === 'sales' ? parseSalesListQuery(query) : parseTransferListQuery(query);
+    return parseSalesListQuery(query);
   }
 }

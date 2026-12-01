@@ -137,7 +137,8 @@ try{
  // Select the frozen view-only route capability after a normal output succeeds.
  const priorOutputs=outputs.length;
  await act(async()=>root.render(h(InventoryPage,{...props,scope:scope2,outputEnabled:false})));
- assert.match(host.textContent,/当前发布模式未开放库存导出和打印/);
+ assert.doesNotMatch(host.textContent,/当前发布模式未开放库存导出和打印/,'availability message must not occupy a full-width banner');
+ for(const name of ['导出','打印'])assert.match(button(name).title,/当前发布模式未开放库存导出和打印/);
  for(const name of ['导出','打印']){assert.equal(button(name).disabled,true);await click(button(name));}
  assert.equal(outputs.length,priorOutputs);
  assert.equal(document.querySelector('.iw-export-dialog,.iw-print-dialog'),null);

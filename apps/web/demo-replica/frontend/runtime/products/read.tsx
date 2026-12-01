@@ -12,3 +12,10 @@ export function useProductRead<P,D>(scope:ReadScope,execute:((read:QueryRead<P>)
  return {query,snapshot:deniedRead?{...snapshot,success:null}:snapshot};
 }
 export function ReadNotice(p:{phase:string;retry:()=>void;cancel:()=>void}){return p.phase==='loading'?<p role="status">正在读取资料… <button className="btn ghost" onClick={p.cancel}>取消</button></p>:p.phase==='error'||p.phase==='idle'?<p className="inline-error" role="alert">{p.phase==='idle'?'读取已取消。':'资料读取失败。'} <button className="btn ghost" onClick={p.retry}>重试</button></p>:null;}
+
+export function StockReadNotice(p:{phase:string;hasPrevious:boolean;retry:()=>void;cancel:()=>void}){
+ if(p.phase==='loading')return <p><span role="status">{p.hasPrevious?'正在刷新库存，暂显示上次结果。':'正在读取库存…'}</span> <button type="button" className="btn ghost" onClick={p.cancel}>取消</button></p>;
+ if(p.phase!=='error'&&p.phase!=='idle')return null;
+ const message=p.phase==='idle'?'读取已取消。':p.hasPrevious?'本次读取失败，仍显示上次库存。':'库存读取失败。';
+ return <p className="inline-error"><span role={p.phase==='error'?'alert':'status'}>{message}</span> <button type="button" className="btn ghost" onClick={p.retry}>重试</button></p>;
+}

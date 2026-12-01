@@ -276,8 +276,11 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       return recommendationAvailability === "AVAILABLE" ? Object.freeze({ ...item, isRecommended: booleanValue(row.is_recommended) }) : item;
     }), recommendationAvailability });
   }
-  readSalesReferences(actor: ActorContext, input: CurrentSalesReferenceQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentSalesReferenceItem>> {
+  readSalesReferences(actor: ActorContext, input: CurrentSalesReferenceQuery, signal: AbortSignal, mode?: "AUTHENTICATED_SELF"): Promise<CurrentFormPage<CurrentSalesReferenceItem>> {
     const parameters = parseCurrentSalesReferenceQuery(input);
+    const self = mode === "AUTHENTICATED_SELF";
+    requireDomain(!self || (parameters.kind === "salesperson" && parameters.hallId === null && parameters.search === "" && parameters.page === 1),
+      "INVALID_CURRENT_FORM_QUERY", "Invalid self salesperson query");
     return this.snapshot(actor, { kind: "sales-references", parameters }, signal, async (query, identity, grant) => {
       if (parameters.hallId !== null) await this.salesHall(query, identity, grant, parameters.hallId);
       const values: unknown[] = [parameters.search]; const match = (column: string) => `strpos(lower(${column}), lower($1::text)) > 0`;
@@ -339,6 +342,15 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         requireDomain(parameters.kind === "customer" ? row.code !== null : row.code === null, "INVALID_DATABASE_VALUE", "Unexpected native reference code shape");
         return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...((parameters.kind==="customer"||parameters.kind==="warehouse")?{isRecommended:booleanValue(row.is_recommended)}:{}) });
       };
+      if (self) {
+        // One primary-key lookup, using only the staff ID resolved on this
+        // authorized snapshot. No client identity or directory scan enters it.
+        const rows = (await query(`/* current-form:self-salesperson */ SELECT ${columns} ${from}
+          WHERE r.id = $1::uuid AND r.employment_status = '在职' LIMIT 2`, [identity.staffId])).rows;
+        requireDomain(rows.length <= 1 && rows.every(row => row.id === identity.staffId),
+          "INVALID_DATABASE_VALUE", "Unexpected self salesperson identity");
+        return this.decodedPage(parameters, BigInt(rows.length), rows, decode);
+      }
       if (parameters.kind === "paymentAccount") return this.paymentAccounts(query, parameters, signal, from, where, columns, values, decode);
       const result=await this.page(query, parameters, from, where, columns, order, values, decode, orderValues);
       return (parameters.kind==="customer"||parameters.kind==="warehouse")?Object.freeze({...result,recommendationAvailability:"AVAILABLE" as const}):result;
@@ -393,12 +405,13 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         "p.id, p.product_code, p.name, p.retail_price::text, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name", `p.product_code COLLATE "C", p.id`, [parameters.search], product);
     });
   }
-  readProductSkus(actor: ActorContext, input: CurrentFormProductSkuQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentFormSku>> {
+  readProductSkus(actor: ActorContext, input: CurrentFormProductSkuQuery, signal: AbortSignal, includeStandardFit = false): Promise<CurrentFormPage<CurrentFormSku>> {
     const parameters = parseCurrentFormProductSkuQuery(input);
     return this.snapshot(actor, { kind: "product-skus", parameters }, signal, async (query, identity, grant) => {
       await this.formContext(query, identity, grant, parameters.context);
-      return this.page(query, parameters, SKU_JOINS, `${SKU_ENABLED}${this.runtime27Ordinary ? ` AND ${SKU_RETAINED27}` : ""} AND s.product_id = $1::uuid`, SKU_COLUMNS, SKU_ORDER, [parameters.productId], row => {
-        const result = sku(row); requireDomain(result.productId === parameters.productId, "INVALID_DATABASE_VALUE", "SKU does not match target product"); return result;
+      return this.page(query, parameters, SKU_JOINS, `${SKU_ENABLED}${this.runtime27Ordinary ? ` AND ${SKU_RETAINED27}` : ""} AND s.product_id = $1::uuid`, includeStandardFit ? SKU_COLUMNS + ", (f.code = '5') IS TRUE AS standard_fit" : SKU_COLUMNS, SKU_ORDER, [parameters.productId], row => {
+        const result = sku(row); requireDomain(result.productId === parameters.productId, "INVALID_DATABASE_VALUE", "SKU does not match target product");
+        return includeStandardFit ? { ...result, standardFit: row.standard_fit === true } : result;
       });
     });
   }

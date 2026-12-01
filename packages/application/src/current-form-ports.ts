@@ -60,6 +60,8 @@ export interface CurrentFormSku {
   readonly productId: EntityId<"product">; readonly productCode: string; readonly productName: string;
   readonly colorId: EntityId<"color">; readonly colorName: string; readonly fitId: EntityId<"fit">; readonly fitName: string;
   readonly sizeId: EntityId<"size">; readonly sizeName: string; readonly sizeGroupId: EntityId<"sizeGroup">;
+  /** Authorized product-SKU projection only; absent on legacy readers. */
+  readonly standardFit?: boolean;
   /** No current barcode authority exists in 0001–0008. Missing is not a known null barcode. */
   readonly barcodeAvailability: "UNAVAILABLE";
 }
@@ -120,10 +122,10 @@ export interface CurrentFormReader {
   /** Explicit optional availability for older host adapters. A missing method
    * must reject503; it never falls back to product search or guessed SKU. */
   readBarcode?(actor: ActorContext, parameters: CurrentFormBarcodeQuery, signal: AbortSignal): Promise<CurrentFormBarcodeResult>;
-  readSalesReferences(actor: ActorContext, parameters: CurrentSalesReferenceQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentSalesReferenceItem>>;
+  readSalesReferences(actor: ActorContext, parameters: CurrentSalesReferenceQuery, signal: AbortSignal, mode?: "AUTHENTICATED_SELF"): Promise<CurrentFormPage<CurrentSalesReferenceItem>>;
   readTransferWarehouses(actor: ActorContext, parameters: CurrentTransferWarehouseQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentTransferWarehouse>>;
   readProducts(actor: ActorContext, parameters: CurrentFormProductQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentFormProduct>>;
-  readProductSkus(actor: ActorContext, parameters: CurrentFormProductSkuQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentFormSku>>;
+  readProductSkus(actor: ActorContext, parameters: CurrentFormProductSkuQuery, signal: AbortSignal, includeStandardFit?: boolean): Promise<CurrentFormPage<CurrentFormSku>>;
   /** All requested IDs must still be eligible, otherwise the batch fails without disclosing which. */
   readSkuBatch(actor: ActorContext, parameters: CurrentFormSkuBatchQuery, signal: AbortSignal): Promise<readonly CurrentFormSku[]>;
 }

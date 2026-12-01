@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ordinarySalesResponse,ordinaryTransferResponse,ordinarySalesTotalsResponse,ordinaryTransferTotalsResponse,createOrdinaryListReader} from './normal-list-reader.ts';
+import {ordinarySalesResponse,ordinaryTransferResponse,ordinarySalesTotalsResponse,createOrdinaryListReader} from './normal-list-reader.ts';
 const filter={startDate:null,endDate:null,statuses:[],businessTypes:[],hallIds:[],salespersonIds:[],customerIds:[],warehouseIds:[],number:null};
 const p={filter,page:1,pageSize:20},revision='a'.repeat(64);
 const page={profile:'ORDINARY_DOCUMENT_LIST_V1',page:1,pageSize:20,exactTotal:'0',readRevision:revision,items:[]};
@@ -11,7 +11,6 @@ test('ordinary reader explicitly negotiates and totals request has no pagination
 test('converted old and new documents share LIVE identity and nullable ordinary fields without history routes',()=>{const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');const row={id:id(1),documentId:id(1),dataset:'LIVE',batchId:null,effectiveVersion:1,version:1,number:'S001',businessType:'SALE',businessDate:'2026-10-01',hallId:id(2),salespersonId:null,customerId:id(3),warehouseId:id(4),status:'DRAFT',grossAmount:'9007199254740993123',orderDiscount:'0',netDue:'9007199254740993123',responsibleStaffId:null,hallName:'Hall',warehouseName:'Warehouse',customerName:'Customer',salespersonName:null,responsibleName:null,createdByName:null,quantity:null,incomingQuantity:null,outgoingQuantity:null,updatedAt:null,productSummary:{productCount:'0',items:[],hasMore:false},categorySummary:{basis:'UNKNOWN',metric:'QUANTITY',items:[],hasMore:false,categoryCount:null}};const wire={...page,exactTotal:'2',items:[row,{...row,id:id(5),documentId:id(5),number:'S002',businessDate:'2026-11-02'}]};assert.equal(ordinarySalesResponse(wire,p).items[0].createdByName,null);for(const patch of [{dataset:'HISTORY',batchId:id(6)},{createdLocalAt:null},{categorySummary:{...row.categorySummary,categoryCount:undefined}},{effectiveVersion:2}])assert.throws(()=>ordinarySalesResponse({...wire,items:[{...row,...patch},wire.items[1]]},p));});
 test('both read-changed error spellings and not-ready retain authoritative status without leaking server text',async()=>{for(const [status,code] of [[409,'DOCUMENT_READ_CHANGED'],[409,'ORDINARY_READ_CHANGED'],[503,'NOT_READY']]){const reader=createOrdinaryListReader({origin:'https://erp.test',basePath:'',fetch:async()=>Response.json({error:{code,message:'private server detail'}},{status})});await assert.rejects(reader.readSales({parameters:p,signal:new AbortController().signal}),error=>error.status===status&&!error.message.includes('private'));}});
 
-test('ordinary transfer totals enforce exact nonnegative contract rather than history nullable sums',()=>{const wire={profile:'ORDINARY_DOCUMENT_TOTALS_V1',readRevision:revision,exactTotal:'0',totals:{totalQuantity:'0'}};assert.equal(ordinaryTransferTotalsResponse(wire,revision).totals.totalQuantity,'0');for(const totalQuantity of [null,'-1',0,'1.2'])assert.throws(()=>ordinaryTransferTotalsResponse({...wire,totals:{totalQuantity}},revision));});
 
 test('ordinary imported rows keep known quantities when the historical category is unknown',async()=>{
  const {summary:sale}=await import('../../../../src/sales/tests/fixtures.ts');
@@ -25,8 +24,10 @@ test('ordinary imported rows keep known quantities when the historical category 
   assert.deepEqual(read(wire,parameters).items[0],row);
   for(const change of [{categoryCount:'0'},{hasMore:true},{basis:'MISSING'}])assert.throws(()=>read({...wire,items:[{...row,categorySummary:{...row.categorySummary,...change}}]},parameters));
  }
- const dto={...detail(),stockBasis:'CUTOFF_HISTORY',categorySummary:unknown('PRODUCT_COUNT')};
- const reader=createOrdinaryListReader({origin:'https://erp.test',basePath:'',fetch:async()=>Response.json(dto)});
- const categories=await reader.readTransferCategories({parameters:{transferId:dto.document.header.id},signal:new AbortController().signal});
- assert.deepEqual(categories.summary,dto.categorySummary);
+ for(const categorySummary of [unknown('PRODUCT_COUNT'),{basis:'CURRENT',metric:'PRODUCT_COUNT',categoryCount:'1',items:[{categoryId:'00000000-0000-0000-0000-000000000123',categoryName:'当前分类',value:'1'}],hasMore:false}]){
+  const dto={...detail(),stockBasis:'CUTOFF_HISTORY',categorySummary};
+  const reader=createOrdinaryListReader({origin:'https://erp.test',basePath:'',fetch:async(_url,init)=>{assert.equal(new Headers(init.headers).get('x-naijue-document-list'),'ordinary-v1');return Response.json(dto);}});
+  const categories=await reader.readTransferCategories({parameters:{transferId:dto.document.header.id},signal:new AbortController().signal});
+  assert.deepEqual(categories.summary,categorySummary);
+ }
 });

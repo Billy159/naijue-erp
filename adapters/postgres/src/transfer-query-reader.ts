@@ -1,4 +1,4 @@
-import { ORDINARY_DOCUMENT_PUBLICATION_SQL, STATEMENT_PUBLICATION_READY_SQL, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
+import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
 import { sourceConfirmedReadIdentityOn } from './source-confirmed-read-authorization.ts';
 import { authorizedEffectiveDocumentIdentity, nullableEffectiveDocumentQuantity as normalNullableQuantity } from '../../../packages/application/src/authorized-effective-documents.ts';
 import { normalDocumentReferenceScopeOn, assertNormalReferenceHistoryOn, normalDocumentListOn, documentProductSummary, documentCategorySummary, type NativeDocumentListOptions } from "./sales-query-reader.ts";
@@ -117,11 +117,11 @@ function consistentIdentity(facts: Map<string, string>, identity: string, values
   requireDomain(previous === undefined || previous === fact, "INVALID_DATABASE_VALUE", "Inconsistent canonical identity facts");
   facts.set(identity, fact);
 }
-async function readCatalog(query: ReadQuery, lines: readonly TransferLineRow[], stockBasis: TransferDetail["stockBasis"]): Promise<{catalog:TransferDetailCatalog;categorySummary:import("../../../packages/application/src/sales-query-ports.ts").DocumentCategorySummary}> {
+async function readCatalog(query: ReadQuery, lines: readonly TransferLineRow[], stockBasis: TransferDetail["stockBasis"], currentListCategories?: true): Promise<{catalog:TransferDetailCatalog;categorySummary:import("../../../packages/application/src/sales-query-ports.ts").DocumentCategorySummary}> {
   const unknownCategories: import("../../../packages/application/src/sales-query-ports.ts").DocumentCategorySummary = {basis:'UNKNOWN',metric:'PRODUCT_COUNT',items:[],hasMore:false,categoryCount:null};
-  if (!lines.length) return {catalog:{skus:[],sizeGroups:[]},categorySummary:stockBasis==='CUTOFF_HISTORY'?unknownCategories:{basis:'CURRENT',metric:'PRODUCT_COUNT',items:[],hasMore:false,categoryCount:0n}};
+  const currentCategories = stockBasis !== 'CUTOFF_HISTORY' || currentListCategories === true;
+  if (!lines.length) return {catalog:{skus:[],sizeGroups:[]},categorySummary:!currentCategories?unknownCategories:{basis:'CURRENT',metric:'PRODUCT_COUNT',items:[],hasMore:false,categoryCount:0n}};
   const actualSkuIds = [...new Set(lines.map(line => line.skuId))];
-  const currentCategories = stockBasis !== 'CUTOFF_HISTORY';
   const rows = (await query(`SELECT s.id AS sku_id, s.product_id, p.product_code, p.name AS product_name, s.color_id, c.name AS color_name,
     s.fit_id, f.name AS fit_name, s.size_id, p.size_group_id${currentCategories ? ',pc.id AS category_id,pc.name AS category_name' : ''} FROM naijue_erp.sku s
     JOIN (SELECT DISTINCT product_id, color_id, fit_id FROM naijue_erp.sku WHERE id = ANY($1::uuid[])) present
@@ -161,7 +161,7 @@ async function readCatalog(query: ReadQuery, lines: readonly TransferLineRow[], 
   requireDomain(groups.size === groupIds.length && skus.every(sku => membership.has(JSON.stringify([sku.sizeGroupId, sku.sizeId]))),
     "INVALID_DATABASE_VALUE", "Native SKU size must belong to its complete product size group");
   // The native catalog remains a current-identity projection, never evidence of historical classification.
-  if (stockBasis === 'CUTOFF_HISTORY') return {catalog:{skus,sizeGroups:[...groups.values()]},categorySummary:unknownCategories};
+  if (!currentCategories) return {catalog:{skus,sizeGroups:[...groups.values()]},categorySummary:unknownCategories};
   const categoryBySku=new Map(rows.map(row=>[id('sku',row.sku_id),{categoryId:nullableId('category',row.category_id),categoryName:nullableString(row.category_name)}]));
   const seenProducts=new Set<string>(),categoryGroups=new Map<string|null,{categoryId:string|null;categoryName:string|null;value:bigint}>();
   for(const line of lines){if(line.quantity<=0n)continue;const sku=bySku.get(line.skuId)!;if(seenProducts.has(sku.productId))continue;seenProducts.add(sku.productId);const c=categoryBySku.get(line.skuId)!;
@@ -290,18 +290,7 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
   }
   private async addOrdinaryDocumentScope(read: Pick<TransferScopedRead<TransferDetailQuery>, 'actor' | 'signal'>,
     p: Predicate, query: ReadQuery, client: PgTransferQueryClient): Promise<void> {
-    if (!this.ordinaryDetail) return;
-    await this.ordinaryDetail.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ'); activeTransferRead(read.signal);
-    const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
-    const ready = one(await query('/* ordinary-detail:ready */ SELECT naijue_erp.standard_business_ready() AS business_ready'));
-    requireDomain(typeof ready.business_ready === 'boolean', 'INVALID_DATABASE_VALUE', 'Explicit ordinary publication state required');
-    requireDomain(ready.business_ready, 'ORDINARY_DOCUMENTS_NOT_READY', 'Ordinary documents are not published');
-    p.parts.push(this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1' ? STATEMENT_PUBLICATION_READY_SQL : ORDINARY_DOCUMENT_PUBLICATION_SQL);
-    if (identity.role === 'SALESPERSON') {
-      requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
-      const hall = `${p.parameter(identity.hallId)}::uuid`;
-      p.parts.push(`(fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`);
-    }
+    await addOrdinaryDetailScopeOn(this.ordinaryDetail, 'transfers', read, p, query, client, activeTransferRead, one);
   }
   async readHistory(read: TransferScopedRead<TransferHistoryQuery>): Promise<TransferHistoryPage> {
     requireDomain(this.ordinaryDetail === undefined || this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1', 'ORDINARY_DOCUMENTS_NOT_READY', 'Explicit ordinary provider required for this operation');
@@ -328,7 +317,7 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
       return { ...parameters, exactTotal, items };
     });
   }
-  async readDetail(read: TransferScopedRead<TransferDetailQuery>): Promise<TransferDetail> {
+  async readDetail(read: TransferScopedRead<TransferDetailQuery>, currentListCategories?: true): Promise<TransferDetail> {
     const parameters = parseTransferDetailQuery(read.parameters); const p = new Predicate(checkedTransferReadScope(read.scope)); p.target(parameters.transferId);
     return this.snapshot(read.signal, async (query, client) => {
       await this.addOrdinaryDocumentScope(read, p, query, client);
@@ -344,7 +333,7 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
       requireDomain(lines.every(line => { const valid = line.transferId === header.id && !ids.has(line.id) && !positions.has(line.lineNo);
         ids.add(line.id); positions.add(line.lineNo); return valid; }), "INVALID_DATABASE_VALUE", "Invalid transfer line ownership or identity");
       const stockBasis = choice(row.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"]);
-      const {catalog,categorySummary} = await readCatalog(query, lines, stockBasis);
+      const {catalog,categorySummary} = await readCatalog(query, lines, stockBasis, currentListCategories);
       return { document: { header, lines }, stockBasis, references: decodeReferences(row), catalog, categorySummary };
     });
   }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { entityId, version } from '../../../../../packages/domain/src/values.ts';
 import { ReadContext } from '../../loading/read-scope.ts';
 import type { TransferDetailDto } from '../contracts.ts';
 import { TransferCommandError, type TransferCommandClient, type TransferCommandDto, type TransferCommandResultDto } from './contracts.ts';
@@ -62,4 +63,42 @@ test('SYNTHETIC conflict and regression: no force overwrite/rebase; original inp
   const h = setup({ execute: async () => { throw new TransferCommandError('conflict', 'VERSION_CONFLICT', 'rejected', 409); } }); await h.workspace.openExisting(uuid(1)); const input = h.workspace.getSnapshot().editor!.input!; h.workspace.updateInput({ ...input, note: 'KEEP USER INPUT' }); await h.workspace.submit('SAVE');
   h.setCurrent(detail('DRAFT', 1)); assert.equal(await h.workspace.readCurrent(), false); assert.equal(h.workspace.getSnapshot().editor!.draft!.header.note, 'KEEP USER INPUT');
   h.setCurrent(detail('DRAFT', 5)); assert.equal(await h.workspace.readCurrent(), true); assert.equal(await h.workspace.submit('SAVE'), false); assert.equal(h.workspace.getSnapshot().write.command!.expectedVersion, 2); h.workspace.adoptCurrent(); assert.equal(h.workspace.hasDirtyDraft, false); assert.equal(h.workspace.getSnapshot().editor!.detail!.document.header.version, 5); h.workspace.dispose();
+});
+test('confirmed transfer uses one category view read and preserves normal pre-write and original receipt', async () => {
+ const sent:TransferCommandDto[]=[],proofs:TransferCommandDto[]=[];
+ const h=setup({execute:async command=>{sent.push(command);throw new TransferCommandError('network','NETWORK_ERROR','uncertain');},receipt:async command=>{proofs.push(command);return receipt(command);}});
+ const optionsScope=h.scope;h.workspace.dispose();
+ const workspace=new TransferCommandWorkspace({scope:optionsScope, documentListProfile:'source-confirmed-ordinary-documents-v1',
+  reader:{readDetail:async()=>({...detail(),stockBasis:'CUTOFF_HISTORY'})},
+  client:{execute:async command=>{sent.push(command);throw new TransferCommandError('network','NETWORK_ERROR','uncertain');},receipt:async command=>{proofs.push(command);return receipt(command);}},
+  newRequestKey:()=> 'TEST.transfer:recovered',onAccessFailure:()=>{}});
+ const target=uuid(1),view=h.context.createScope('TEST-VIEW',target),wrong=h.context.createScope('TEST-OTHER',uuid(99));
+ const current:TransferDetailDto={...detail('APPROVED',3),stockBasis:'CUTOFF_HISTORY',categorySummary:{basis:'CURRENT',metric:'PRODUCT_COUNT',categoryCount:'1',hasMore:false,items:[{categoryId:uuid(123),categoryName:'当前分类',value:'1'}]}};
+ let reads=0, value:TransferDetailDto=current;
+ const read=async()=>{reads++;return value;};
+ assert.equal(await workspace.openExisting(target),true);
+ assert.equal(await workspace.readCommittedDetail(view,target,read),false);
+ assert.equal(await workspace.submit('APPROVE'),false);
+ assert.equal(await workspace.readCommittedDetail(view,target,read),false);
+ assert.equal(await workspace.checkReceipt(),true);
+ assert.equal(sent.length,1);assert.strictEqual(sent[0],proofs[0]);
+ assert.equal(await workspace.readCommittedDetail(wrong,target,read),false);assert.equal(reads,0);
+ value={...current,document:{...current.document,header:{...current.document.header,id:entityId('transfer',uuid(88))}}};
+ assert.equal(await workspace.readCommittedDetail(view,target,read),false);
+ value={...current,document:{...current.document,header:{...current.document.header,version:version(2)}}};
+ assert.equal(await workspace.readCommittedDetail(view,target,read),false);
+ assert.equal(workspace.getSnapshot().write.phase,'committed');assert.equal(sent.length,1);
+ const foreignContext=new ReadContext({accountId:view.identity.accountId,sessionRevision:view.identity.sessionRevision,permissionRevision:'2'});
+ assert.equal(await workspace.readCommittedDetail(foreignContext.createScope('PERMISSION-CHANGED',target),target,read),false);
+ const detached=h.context.createScope('DETACHED',target),late=deferred<TransferDetailDto>();
+ const pending=workspace.readCommittedDetail(detached,target,()=>late.promise);
+ assert.equal(await workspace.readCommittedDetail(view,target,read),false,'concurrent readback cannot launch a second request');
+ detached.dispose();late.resolve(current);assert.equal(await pending,false,'an ignoring transport cannot publish after the route closes');
+ assert.equal(workspace.getSnapshot().editor?.current,null);
+ value=current;
+ assert.equal(await workspace.readCommittedDetail(view,target,read),true);assert.equal(reads,3);
+ assert.deepEqual(workspace.getSnapshot().editor?.current?.categorySummary,current.categorySummary);
+ assert.equal(workspace.adoptCurrent(),true);assert.equal(workspace.getSnapshot().editor?.detail?.document.header.version,3);
+ assert.equal(await workspace.readCommittedDetail(view,target,read),false);assert.equal(reads,3);
+ workspace.dispose();
 });

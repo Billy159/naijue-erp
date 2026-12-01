@@ -18,7 +18,7 @@ let root;
 try{
  const target=path.join(temp,'test.mjs');await build({stdin:{contents:"export {createElement,act} from 'react';export {createRoot} from 'react-dom/client';export {EditorBarcodes} from './editor-barcodes.tsx';export {SpecSelection} from './editor-fields.tsx';export {ProductPhotos} from './photos.tsx';export {ProductCandidatePreview} from './preview.tsx';export {ReadContext} from '../../../../src/loading/read-scope.ts';export {createProductHttpReader} from '../../../../src/transport/product-http-reader.ts';export {CandidateSelect} from '../inventory/candidates.tsx';export {ProductFilter} from './filters.tsx';export {ProposalPopup} from '../documents/proposal-picker.tsx';export {TransferProducts} from '../documents/transfer-proposal-form.tsx';",resolveDir:here,sourcefile:'test.tsx',loader:'tsx'},outfile:target,bundle:true,platform:'browser',format:'esm',jsx:'automatic',external:['react','react-dom','react-dom/*'],banner:{js:"import {createRequire} from 'node:module';const require=createRequire(import.meta.url);"},plugins:[{name:'test-css',setup(b){b.onResolve({filter:/\.css(?:\?inline)?$/},a=>({path:a.path,namespace:'css'}));b.onLoad({filter:/.*/,namespace:'css'},()=>({loader:'js',contents:'export default "";'}));}}],logLevel:'warning'});
  const {createElement:h,act,createRoot,EditorBarcodes,SpecSelection,ProductPhotos,ProductCandidatePreview,ReadContext,createProductHttpReader,CandidateSelect,ProductFilter,ProposalPopup,TransferProducts}=await import(pathToFileURL(target).href);
- const host=document.getElementById('host'),context=new ReadContext({accountId:'00000000-0000-4000-8000-000000000001',sessionRevision:'1',permissionRevision:'1'}),scope=context.createScope('draft-ui');
+ const host=document.getElementById('host'),context=new ReadContext({accountId:'00000000-0000-4000-8000-000000000001',sessionRevision:'1',permissionRevision:'1',role:'ADMIN'}),scope=context.createScope('draft-ui');
  const settle=async()=>{for(let i=0;i<4;i++)await act(async()=>new Promise(r=>setTimeout(r,20)));};
  const mount=async element=>{root=createRoot(host);await act(async()=>root.render(element));await settle();};
  const unmount=async()=>{await act(async()=>root.unmount());root=null;};
@@ -56,6 +56,28 @@ try{
  const reads=[];await mount(h(ProductCandidatePreview,{productId:'p',scope,portal:host,onAccessFailure(){},reader:{readProductBasics:async read=>{reads.push(['basic',read]);return {productId:'p',code:'SYN',name:'合成',categoryLabel:'西服',yearLabel:null,seasonLabel:'秋',supplierLabel:'合成供应商',systemCode:null,retailPrice:'568.00'};},readProductImages:async read=>{reads.push(['images',read]);return {productId:'p',images:[]};},readProductSpecifications:async read=>{reads.push(['specs',read]);return {productId:'p',sizeGroup:null,colors:[{id:'c',label:'青'}],fits:[{id:'f',label:'A版（标准）'}],sizes:[],skus:[]};},readProductImage:async()=>{throw Error('original not requested');}}}));
  assert.deepEqual(reads.map(x=>x[0]).sort(),['basic','images','specs']);assert.ok(reads.every(x=>x[1].parameters.productId==='p'&&x[1].identity.accountId===scope.identity.accountId));
  const fields=[...host.querySelectorAll('.inv-preview-field')];assert.deepEqual(fields.slice(0,8).map(row=>row.querySelector('small').textContent),['款号','商品名称','颜色','商品分类','季节','版型','供应商','零售价']);assert.match(fields[2].textContent,/1 色/);assert.match(fields[5].textContent,/A版（标准）/);assert.match(fields[7].textContent,/568.00/);assert.match(host.querySelector('style').textContent,/data-product-candidate-preview[\s\S]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);await unmount();
+ // Unlike the former combined result, a slow image must not block descriptions.
+ for(const change of ['complete','switch','revoke']){
+  const previewScope=context.createScope('progressive-'+change);let finish, imageSignal;
+  const reader={
+   readProductBasics:async read=>({productId:read.parameters.productId,code:read.parameters.productId==='slow'?'SLOW-IMG':'NEXT-ITEM',name:'独立基础资料'}),
+   readProductSpecifications:async()=>({colors:[{id:'color'}],fits:[{label:'合成版型'}]}),
+   readProductImages:read=>read.parameters.productId==='slow'?new Promise(resolve=>{finish=resolve;imageSignal=read.signal;}):Promise.resolve(null),
+  };
+  const make=productId=>h(ProductCandidatePreview,{productId,scope:previewScope,portal:host,onAccessFailure(){assert.fail('unexpected denial');},reader});
+  await mount(make('slow'));
+  assert.ok(finish,'image request started after facts');
+  assert.match(host.textContent,/SLOW-IMG/);assert.match(host.textContent,/合成版型/);
+  assert.match(host.textContent,/正在读取商品图片/);
+  if(change==='switch'){await act(async()=>root.render(make('next')));await settle();assert.ok(imageSignal.aborted);}
+  if(change==='revoke'){await act(async()=>previewScope.dispose());assert.ok(imageSignal.aborted);}
+  await act(async()=>finish({images:[]}));await settle();
+  assert.doesNotMatch(host.textContent,/正在读取商品图片/);
+  if(change==='switch'){assert.doesNotMatch(host.textContent,/SLOW-IMG|该商品尚未提供图片/);assert.match(host.textContent,/NEXT-ITEM/);}
+  if(change==='revoke')assert.doesNotMatch(host.textContent,/SLOW-IMG|合成版型|该商品尚未提供图片/);
+  if(change==='complete')assert.match(host.textContent,/该商品尚未提供图片/);
+  await unmount();previewScope.dispose();
+ }
  // Hold the first wave; assert the third request has not reached the transport.
  for(const transition of ['finish','target','scope']){
   const boundedScope=context.createScope('bounded-'+transition),calls=[],resolvers=[];
@@ -135,7 +157,7 @@ try{
   const product={id:productId,code:'MS-001',name:'候选入口商品',sizeGroupId:sizeGroup,retailPrice:'568.00'};
   const candidates={readCandidates:async read=>({page:read.parameters.page,items:[{...product,label:'MS-001 候选入口商品'}],exactTotal:1,total:1})};
   const session={getSnapshot:()=>({sizeGroups:{groups:[]}}),closePicker(){},retry(){},page(){}};
-  const picker={kind:'product',phase:'ready',page:1,result:{page:1,pageSize:20,exactTotal:1n,items:[product]}};
+  const picker={kind:'product',search:'MS',phase:'ready',page:1,result:{page:1,pageSize:20,exactTotal:1n,items:[product]}};
   for(const entry of ['inventory','sales','transfer','products']){
    imagesMode='missing-provider';specsMode='ready';
    const entryScope=context.createScope('preview-'+entry);

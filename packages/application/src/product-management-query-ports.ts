@@ -42,8 +42,8 @@ export type ProductManagementReadIntent = { readonly kind: "list"; readonly para
  * separate: all-warehouses is deliberate global stock authority, NEVER a warehouse subset.
  * The supplier restriction is independent and only set by trusted current policy. */
 export type ProductManagementReadGrant =
-  | { readonly kind: "all"; readonly totalStock: "unavailable" | "all-warehouses"; readonly hideSupplier?: true }
-  | { readonly kind: "products"; readonly productIds: readonly string[]; readonly totalStock: "unavailable" | "all-warehouses"; readonly hideSupplier?: true };
+  | { readonly kind: "all"; readonly totalStock: "unavailable" | "all-warehouses"; readonly hideYear?: true; readonly hideSupplier?: true }
+  | { readonly kind: "products"; readonly productIds: readonly string[]; readonly totalStock: "unavailable" | "all-warehouses"; readonly hideYear?: true; readonly hideSupplier?: true };
 export interface ProductManagementQueryAuthorization {
   authorize(actor: ActorContext, intent: ProductManagementReadIntent, signal: AbortSignal): Promise<ProductManagementReadGrant>;
 }

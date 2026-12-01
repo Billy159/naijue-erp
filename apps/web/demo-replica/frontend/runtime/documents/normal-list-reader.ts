@@ -85,11 +85,11 @@ export function normalTransferResponse(value:unknown,p:Readonly<TransferListQuer
  }
  return value as NormalTransferPage;
 }
-function transferCategoryReader(http: ReturnType<typeof createHttpJsonQuery>) {
+function transferCategoryReader(http: ReturnType<typeof createHttpJsonQuery>, currentListCategories?: true) {
  return (read:QueryRead<{transferId:string}>)=>{
   const p={transferId:entityId('transfer',read.parameters.transferId)};
   return http.post('/transfers/detail/query',p,read.signal,value=>{
-   const detail=transferDetailResponse(value,p);
+   const detail=transferDetailResponse(value,p,currentListCategories);
    return {documentId:detail.document.header.id,effectiveVersion:detail.document.header.version,summary:detail.categorySummary};
   });
  };
@@ -97,12 +97,11 @@ function transferCategoryReader(http: ReturnType<typeof createHttpJsonQuery>) {
 export function createNormalListReader(options:HttpQueryOptions){const http=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-document-summary','category-v2');headers.set('x-naijue-sales-return-display','pure-return-v1');return options.fetch(input,{...init,headers});}});return Object.freeze({readTransferCategories: transferCategoryReader(http),readSales(read:QueryRead<SalesListQuery>){const p=parseSalesListQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/sales/query',p,read.signal,value=>normalSalesResponse(value,p));},readTransfers(read:QueryRead<TransferListQuery>){const p=parseTransferListQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/transfers/query',p,read.signal,value=>normalTransferResponse(value,p));}});}
 
 // Ordinary27 is an explicit host-selected lane, never a relabel of the legacy oracle.
-import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery, OrdinaryTransferTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query-ports.ts';
-import { parseOrdinarySalesTotalsQuery, parseOrdinaryTransferTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query-validation.ts';
+import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query-ports.ts';
+import { parseOrdinarySalesTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query-validation.ts';
 export type OrdinarySalesPage=Wire<OrdinaryDocumentPage<OrdinarySalesSummary>>;
 export type OrdinaryTransferPage=Wire<OrdinaryDocumentPage<OrdinaryTransferSummary>>;
 export type OrdinarySalesTotalsPage=Wire<OrdinaryDocumentTotals<OrdinarySalesTotals>>;
-export type OrdinaryTransferTotalsPage=Wire<OrdinaryDocumentTotals<{readonly totalQuantity:bigint}>>;
 function readRevision(value:unknown):asserts value is string {if(typeof value!=='string'||!/^[a-f0-9]{64}$/.test(value))invalid();}
 function ordinaryPage(value:unknown,p:{page:number;pageSize:number}) {
  const row=record(value,['profile','page','pageSize','exactTotal','readRevision','items']);
@@ -126,14 +125,12 @@ export function ordinaryTransferResponse(value:unknown,p:Readonly<TransferListQu
 }
 function ordinaryTotals(value:unknown,expectedRevision:string,fields:readonly string[]){readRevision(expectedRevision);const row=record(value,['profile','readRevision','exactTotal','totals']);if(row.profile!=='ORDINARY_DOCUMENT_TOTALS_V1'||row.readRevision!==expectedRevision)invalid();exact(row.exactTotal,true);const totals=record(row.totals,fields);return totals;}
 export function ordinarySalesTotalsResponse(value:unknown,expectedRevision:string):OrdinarySalesTotalsPage {const totals=ordinaryTotals(value,expectedRevision,salesTotals);salesQuantities(totals);for(const field of ['grossAmount','orderDiscount','netDue'])exact(totals[field]);return value as OrdinarySalesTotalsPage;}
-export function ordinaryTransferTotalsResponse(value:unknown,expectedRevision:string):OrdinaryTransferTotalsPage {const totals=ordinaryTotals(value,expectedRevision,['totalQuantity']);exact(totals.totalQuantity,true);return value as OrdinaryTransferTotalsPage;}
 export function createOrdinaryListReader(options:HttpQueryOptions){
  const http=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-document-list','ordinary-v1');headers.set('x-naijue-document-summary','category-v2');headers.set('x-naijue-sales-return-display','pure-return-v1');return options.fetch(input,{...init,headers});}});
  return Object.freeze({
- readTransferCategories: transferCategoryReader(http),
+ readTransferCategories: transferCategoryReader(http,true),
  readSales(read:QueryRead<SalesListQuery>){const p=parseSalesListQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/sales/query',p,read.signal,value=>ordinarySalesResponse(value,p));},
  readTransfers(read:QueryRead<TransferListQuery>){const p=parseTransferListQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/transfers/query',p,read.signal,value=>ordinaryTransferResponse(value,p));},
  readSalesTotals(read:QueryRead<OrdinarySalesTotalsQuery>){const p=parseOrdinarySalesTotalsQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/sales/totals/query',p,read.signal,value=>ordinarySalesTotalsResponse(value,p.expectedRevision));},
- readTransferTotals(read:QueryRead<OrdinaryTransferTotalsQuery>){const p=parseOrdinaryTransferTotalsQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/transfers/totals/query',p,read.signal,value=>ordinaryTransferTotalsResponse(value,p.expectedRevision));},
  });
 }

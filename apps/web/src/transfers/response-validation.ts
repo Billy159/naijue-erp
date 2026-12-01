@@ -57,7 +57,7 @@ export function transferListResponse(value: unknown, parameters: Readonly<Transf
   }
   return value as TransferListDto;
 }
-export function transferDetailResponse(value: unknown, parameters: Readonly<TransferDetailQuery>): TransferDetailDto {
+export function transferDetailResponse(value: unknown, parameters: Readonly<TransferDetailQuery>, currentListCategories?: true): TransferDetailDto {
   const hasCategories = !!value && typeof value === 'object' && Object.hasOwn(value, 'categorySummary');
   const result = record(value, ['document', 'stockBasis', 'references', 'catalog', ...(hasCategories ? ['categorySummary'] : [])]);
   choice(result.stockBasis, ['RUNTIME_LEDGER', 'CUTOFF_HISTORY']);
@@ -65,7 +65,7 @@ export function transferDetailResponse(value: unknown, parameters: Readonly<Tran
     const summary = record(result.categorySummary, ['basis', 'metric', 'categoryCount', 'items', 'hasMore']);
     choice(summary.metric, ['PRODUCT_COUNT']);
     const items = array(summary.items, 2000);
-    if (result.stockBasis === 'CUTOFF_HISTORY') {
+    if (result.stockBasis === 'CUTOFF_HISTORY' && (!currentListCategories || summary.basis === 'UNKNOWN')) {
       if (summary.basis !== 'UNKNOWN' || summary.categoryCount !== null || items.length || summary.hasMore !== false) invalid();
     } else {
       choice(summary.basis, ['CURRENT']); exact(summary.categoryCount);

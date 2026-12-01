@@ -324,7 +324,7 @@ test("bounded observer records fixed tags, first DB failure and point-in-time sa
   const request = (url: string) => { const req = new IncomingMessage(new Socket()); req.url = url; req.method = "POST"; return createRequestDiagnostic(req); };
   const inventory = request("/api/inventory/query?PRIVATE");
   const preview = request("/api/products/images/query");
-  const transfer = request("/api/transfers/totals/query");
+  const transfer = request("/api/transfers/query");
   const unrelated = request("/api/products/prices/query");
   const driver = new SyntheticDriver(), raw = new SyntheticClient();
   driver.steps.push(async () => raw);
@@ -348,12 +348,12 @@ test("bounded observer records fixed tags, first DB failure and point-in-time sa
   assert.ok(inventory.readFacts?.ms.IC !== undefined && inventory.readFacts.ms.Q !== undefined);
   await withRequestDiagnostic(transfer, async () => {
     const client = await pool.connect();
-    for (const tag of ["count","page","totals"]) await client.query("/* ordinary-document:"+tag+":transfers */ SELECT $1", ["PRIVATE"]);
+    for (const tag of ["count","page"]) await client.query("/* ordinary-document:"+tag+":transfers */ SELECT $1", ["PRIVATE"]);
     await client.query("/* private:unknown */ SELECT $1", ["PRIVATE"]);
     client.release();
   });
   assert.equal(transfer.operation,"READ");
-  assert.deepEqual(Object.keys(transfer.readFacts!.ms), ["P","TC","TP","TT","Q"]);
+  assert.deepEqual(Object.keys(transfer.readFacts!.ms), ["P","TC","TP","Q"]);
   await withRequestDiagnostic(unrelated, async () => {const client = await pool.connect(); await client.query("SELECT $1",["PRIVATE"]); client.release();});
   assert.equal(unrelated.readFacts, undefined);
   assert.ok(!JSON.stringify({inventory,preview,transfer}).includes("PRIVATE"));

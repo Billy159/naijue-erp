@@ -232,7 +232,7 @@ test("R1 independent read grants use current native role, exact product/tab, ori
       assert.deepEqual(await policies.productDetails.authorize(actor, intent, signal), { kind, productId });
     }
     assert.deepEqual(await policies.productManagement.authorize(actor, { kind: "list", parameters: {} as never }, signal), {
-      kind: "all", totalStock: "all-warehouses", ...(role === "SALESPERSON" ? { hideSupplier: true } : {})
+      kind: "all", totalStock: "all-warehouses", ...(role === "SALESPERSON" ? { hideSupplier: true, hideYear: true } : {})
     });
     assert.deepEqual(await policies.dictionary.authorize(actor, { kind: "barcode-schemes", operation: "detail", parameters: { schemeId: productId } }, signal), { kind: "barcode-schemes", targetId: productId });
     const history = await policies.importedHistory.authorize(actor, { kind: "sales", operation: "detail", parameters: { documentId: productId } as never }, signal);

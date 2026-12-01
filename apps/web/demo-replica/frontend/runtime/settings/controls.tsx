@@ -1,9 +1,10 @@
-import { Button, Select } from '@arco-design/web-react';
-import { useEffect, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ComponentProps, type ReactNode } from 'react';
+import {candidateQuery,useCandidateScroll,scrollCandidateEnd,CandidateScrollStatus,type CandidateScrollParameters} from '../common/ui/candidate-scroll.tsx';
+import { Select } from '@arco-design/web-react';
+import { useEffect, useReducer, useRef, useState, type ComponentType, type ComponentProps, type ReactNode } from 'react';
 import { LatestQuery } from '../../../../src/loading/latest-query.ts';
 import type { ReadScope } from '../../../../src/loading/read-scope.ts';
 import { HttpQueryError } from '../../../../src/transport/http-query.ts';
-import type { SettingsDirectoryKind, SettingsDirectoryPage, SettingsDirectoryParameters, SettingsDirectoryReader, SettingsReference } from '../../../../src/settings/stores/maintenance-contracts.ts';
+import type { SettingsDirectoryKind, SettingsDirectoryPage, SettingsDirectoryReader, SettingsReference } from '../../../../src/settings/stores/maintenance-contracts.ts';
 
 import { Pagination } from '../common/ui/pagination.tsx';
 import { SourceControl } from '../common/ui/source-control.tsx';
@@ -13,7 +14,7 @@ import { ALL_FILTER_VALUE } from '../inventory/filter-selection.ts';
 
 export const settingsSingleCss=singleCss+'\n.runtime-settings-directory{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px;font-size:12px}';
 const ControlledSelect = Select as ComponentType<Omit<ComponentProps<typeof Select>, 'value'> & { value: string | undefined }>;
-type SmallSelectProps = { selectedLabel?: string; value: string; items: readonly { value: string; label: string; disabled?: boolean }[]; label: string; placeholder?: string; search?: boolean; clear?: boolean; disabled?: boolean; loading?: boolean; remote?: boolean; onChange: (value: string) => void; onOpen?: () => void; onClose?: () => void; onSearch?: (value: string) => void; footer?: ReactNode };
+type SmallSelectProps = { selectedLabel?: string; value: string; items: readonly { value: string; label: string; disabled?: boolean }[]; label: string; placeholder?: string; search?: boolean; clear?: boolean; disabled?: boolean; loading?: boolean; remote?: boolean; onChange: (value: string) => void; onOpen?: () => void; onClose?: () => void; onSearch?: (value: string) => void; footer?: ReactNode; next?:()=>void };
 export function SmallSelect(props:SmallSelectProps) {
  return <SourceControl css={settingsSingleCss} attributes={{className:'ui-single-host bs-single runtime-settings-select'}}>{(portal,host)=><SmallSelectContent {...props} portal={portal} host={host}/>}</SourceControl>;
 }
@@ -33,12 +34,10 @@ function SmallSelectContent(props:SmallSelectProps & {portal:HTMLElement;host:HT
     getPopupContainer={() => props.portal}
     triggerProps={{ position: 'bl', autoAlignPopupWidth: false, popupStyle: { width: Math.min(Math.max(props.host.getBoundingClientRect().width ?? 180, 300), Math.max(180, window.innerWidth - (props.host.getBoundingClientRect().left ?? 0) - 12)) } }}
     renderFormat={() => <span className="ui-single-tag">{props.selectedLabel ?? props.items.find(item => item.value === props.value)?.label ?? ''}</span>}
-    popupVisible={mounted && open && !props.disabled} dropdownRender={menu => <>{menu}{props.footer}</>} onVisibleChange={visible => { setOpen(visible); if (visible) props.onOpen?.(); else props.onClose?.(); }} onSearch={value => props.onSearch?.(value)}
+    popupVisible={mounted && open && !props.disabled} onPopupScroll={target=>{if(props.next)scrollCandidateEnd(target,props.next);}} dropdownRender={menu => <>{menu}{props.footer}</>} onVisibleChange={visible => { setOpen(visible); if (visible) props.onOpen?.(); else props.onClose?.(); }} onSearch={value => props.onSearch?.(value)}
     onChange={(value: unknown) => { props.onChange(typeof value === 'string' ? value : (props.items.find(item=>item.value===''||item.value==='all'||item.value==='ALL')?.value ?? '')); setOpen(false); props.onClose?.(); }}/>;
 }
 
-const idle = Object.freeze({ phase: 'idle' as const, request: null, success: null, error: null });
-const noSubscribe = () => () => {};
 export function readMessage(error: unknown): string {
   if (error instanceof HttpQueryError) {
     if (error.kind === 'forbidden') return '无权读取此资料。';
@@ -50,31 +49,28 @@ export function readMessage(error: unknown): string {
 }
 /** The original SmallSelect presentation; only its data source is server paged. */
 export function ReferenceSelect(props: { scope: ReadScope; reader?: SettingsDirectoryReader | undefined; kind: SettingsDirectoryKind; label: string; selected: SettingsReference | null; hallId?: string | null; required?: boolean; includeAll?: boolean; allLabel?: string; disabled?: boolean; placeholder?: string; onChange: (value: SettingsReference | null) => void }) {
-  const [binding, setBinding] = useState<{ scope: ReadScope; reader: SettingsDirectoryReader; kind: SettingsDirectoryKind; hallId: string | null; query: LatestQuery<SettingsDirectoryParameters, SettingsDirectoryPage> } | null>(null);
+  const [binding, setBinding] = useState<{ scope: ReadScope; reader: SettingsDirectoryReader; kind: SettingsDirectoryKind; hallId: string | null; query: LatestQuery<CandidateScrollParameters, SettingsDirectoryPage> } | null>(null);
   useEffect(() => {
     if (!props.reader) { setBinding(null); return; }
-    const reader = props.reader, query = new LatestQuery<SettingsDirectoryParameters, SettingsDirectoryPage>({ scope: props.scope, execute: read => reader.read(props.kind, read.parameters, read.signal) });
+    const reader = props.reader, query = candidateQuery(props.scope,read=>reader.read(props.kind,{...read.parameters,pageSize:20,hallId:props.hallId??null},read.signal));
     setBinding({ scope: props.scope, reader, kind: props.kind, hallId: props.hallId ?? null, query });
     return () => query.dispose();
   }, [props.scope, props.reader, props.kind, props.hallId]);
   const query = binding?.scope === props.scope && binding.reader === props.reader && binding.kind === props.kind && binding.hallId === (props.hallId ?? null) ? binding.query : null;
-  const state = useSyncExternalStore(query?.subscribe ?? noSubscribe, query?.getSnapshot ?? (() => idle), query?.getSnapshot ?? (() => idle));
+  const {state,data,run,next,retry}=useCandidateScroll(query);
   const [opened, setOpened] = useState(false);
-  const current = state.phase === 'success' ? state.success : null;
   const options = new Map<string, SettingsReference>();
-  for (const item of current?.data.items ?? []) options.set(item.id, item);
+  for (const item of data?.items ?? []) options.set(item.id, item);
 
-  const run = (search = '', page = 1) => { if (!props.disabled && query) void query.run({ search, page, pageSize: 20, hallId: props.hallId ?? null }); };
   const unavailable = !query || props.kind === 'warehouses' && !props.hallId;
-  const page = current?.data;
   const items=[...options.values()].map(item=>({value:item.id,label:item.name??'名称未提供'}));
-  const searching=!!(state.request?.parameters.search??current?.parameters.search??'').trim();
+  const searching=!!(state.request?.parameters.search??'').trim();
   if(props.includeAll&&!props.required&&!searching)items.unshift({value:ALL_FILTER_VALUE,label:props.allLabel??props.placeholder??props.label});
   return <SmallSelect selectedLabel={props.selected?.name??(props.includeAll&&!props.required?props.allLabel??props.placeholder??props.label:'')} value={props.selected?.id ?? (props.includeAll&&!props.required?ALL_FILTER_VALUE:'')} items={items} label={props.label} placeholder={props.placeholder ?? '请选择'} search clear={!props.required} remote disabled={props.disabled || unavailable} loading={state.phase === 'loading'}
-    onOpen={() => { setOpened(true); run(); }} onClose={() => { setOpened(false); query?.cancel(); }} onSearch={search => { if (opened) run(search); }}
-    onChange={id => { if (!id || id===ALL_FILTER_VALUE&&props.includeAll&&!props.required) props.onChange(null); else if (current?.data.items.some(item => item.id === id)) props.onChange(options.get(id) ?? null); }}
-    footer={<>{state.phase === 'error' && <div className="runtime-settings-directory" role="alert">{readMessage(state.error)}<Button type="text" onMouseDown={e => e.preventDefault()} onClick={() => { if (state.request) void query?.run(state.request.parameters); }}>重试</Button></div>}
-      {page && page.total > page.pageSize && <div className="runtime-settings-directory"><Button size="mini" disabled={page.page <= 1} onMouseDown={e => e.preventDefault()} onClick={() => run(current.parameters.search, page.page - 1)}>上一页</Button><span>共 {page.total} 条</span><Button size="mini" disabled={page.page * page.pageSize >= page.total} onMouseDown={e => e.preventDefault()} onClick={() => run(current.parameters.search, page.page + 1)}>下一页</Button></div>}</>}/>;
+    onOpen={() => { setOpened(true); if(!props.disabled)run(); }} onClose={() => { setOpened(false); query?.cancel(); }} onSearch={search => { if (opened&&!props.disabled) run(search); }}
+    onChange={id => { if (!id || id===ALL_FILTER_VALUE&&props.includeAll&&!props.required) props.onChange(null); else if (data?.items.some(item => item.id === id)) props.onChange(options.get(id) ?? null); }}
+    next={next} footer={<CandidateScrollStatus phase={state.phase} hasRows={!!data?.items.length} message={readMessage(state.error)} retry={retry}/>}/>;
+
 }
 
 /** The same source pagination used by inventory; settings retain their existing page-size contract. */

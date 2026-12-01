@@ -2,7 +2,7 @@ import {HISTORICAL_SALES_HALL_PROJECTION_SQL,decodeHistoricalSalesHallProjection
 import { historicalSaleOriginProjection } from '../../../packages/application/src/sales-retained-approval.ts';
 import { readSalesRetainedApprovalEvidence } from './sales-retained-approval-reader.ts';
 import type { PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
-import { ORDINARY_DOCUMENT_PUBLICATION_SQL, STATEMENT_PUBLICATION_READY_SQL, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
+import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
 import { authorizedEffectiveDocumentIdentity, assertEffectiveDocumentPage, nullableEffectiveDocumentQuantity as normalNullableQuantity, nullableEffectiveDocumentMoney as normalNullableMoney } from '../../../packages/application/src/authorized-effective-documents.ts';
 import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authorization.ts";
 import { checkedNativeRuntime26Capability, type NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
@@ -272,22 +272,17 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       return { ...parametersPage(parameters), exactTotal, items: rows.map((row, index) => decodeSummary(row, quantities.get(pageIds[index]!)!)) };
     });
   }
-  async readDetail(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail> {
+  readDetail(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail> {
+    return this.readDetailProjection(read, true);
+  }
+  readViewDetail(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail> {
+    return this.readDetailProjection(read, false);
+  }
+  private async readDetailProjection(read: SalesScopedRead<SalesDetailQuery>, includeHistoricalEvidence: boolean): Promise<SalesDetail> {
     const parameters = parseSalesDetailQuery(read.parameters); const p = new Predicate(checkedSalesReadScope(read.scope)); p.target(parameters.salesId);
     return this.snapshot(read.signal, async (query, client) => {
-      if (this.ordinaryDetail) {
-        await this.ordinaryDetail.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ'); activeSalesRead(read.signal);
-        const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
-        const ready = rowOf(await query('/* ordinary-detail:ready */ SELECT naijue_erp.standard_business_ready() AS business_ready'));
-        requireDomain(typeof ready.business_ready === 'boolean', 'INVALID_DATABASE_VALUE', 'Explicit ordinary publication state required');
-        requireDomain(ready.business_ready, 'ORDINARY_DOCUMENTS_NOT_READY', 'Ordinary documents are not published');
-        p.parts.push(this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1' ? STATEMENT_PUBLICATION_READY_SQL : ORDINARY_DOCUMENT_PUBLICATION_SQL);
-        if (identity.role === 'SALESPERSON') {
-          requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
-          p.parts.push(`h.hall_id=${p.parameter(identity.hallId)}::uuid`);
-        }
-      }
-      const rows = (await query(`SELECT ${HEADER_COLUMNS}, ${this.ordinaryDetail?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, sp.name AS salesperson_name
+      await addOrdinaryDetailScopeOn(this.ordinaryDetail, 'sales', read, p, query, client, activeSalesRead, rowOf);
+      const rows = (await query(`SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence&&this.ordinaryDetail?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, sp.name AS salesperson_name
         FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.hall hall ON hall.id = h.hall_id
         JOIN naijue_erp.warehouse wh ON wh.id = h.warehouse_id JOIN naijue_erp.customer c ON c.id = h.customer_id
         LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.user_account creator_account ON creator_account.id=h.created_by_account_id LEFT JOIN naijue_erp.staff creator ON creator.id=CASE WHEN to_jsonb(h) ? 'created_by_staff_id' THEN (to_jsonb(h)->>'created_by_staff_id')::uuid ELSE creator_account.staff_id END WHERE ${p.where()}`, p.values)).rows;
@@ -310,7 +305,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const document: SalesDocument = { header, lines: lineRows.map(decodeLine), settlements: settlementRows.map(decodeSettlement) };
       const stockBasis=choice(row.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"]);
       let historicalSaleOrigin:SalesDetail['historicalSaleOrigin'];
-      if(stockBasis==='CUTOFF_HISTORY'&&header.businessType==='SALE'){
+      if(includeHistoricalEvidence&&stockBasis==='CUTOFF_HISTORY'&&header.businessType==='SALE'){
         // Only after the scoped header was authorized. Inactive rows are needed
         // to verify removal history, but never enter the editable detail DTO.
         try {

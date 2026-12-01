@@ -1,15 +1,15 @@
+import {candidateQuery,useCandidateScroll,CandidateScrollStatus,type CandidateScrollParameters} from '../common/ui/candidate-scroll.tsx';
 import { uncertainOperation } from '../common/dialog-copy.ts';
 import { SettingsDialog } from './settings-dialog.tsx';
 import { Button, Input, Switch } from '@arco-design/web-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { LatestQuery, type QuerySnapshot } from '../../../../src/loading/latest-query.ts';
+import { LatestQuery } from '../../../../src/loading/latest-query.ts';
 import type { AccountIntent, AccountSettingsProps, AccountSettingsRecord, AccountStaffCandidate } from '../../../../src/account-settings/contracts.ts';
-import type { StaffSettingsPage, StaffSettingsQuery } from '../../../../src/staff-settings/contracts.ts';
+import type { StaffSettingsPage } from '../../../../src/staff-settings/contracts.ts';
 import { AccountSettingsController, accountRejectionMessage } from '../../../../src/account-settings/controller.ts';
 import { accountStaffCandidate } from '../../../../src/account-settings/response-validation.ts';
 import { readMessage, SmallSelect } from './controls.tsx';
 interface Props extends AccountSettingsProps{editor:AccountSettingsController|null;detail:LatestQuery<{id:string},AccountSettingsRecord|null>|null;intent:AccountIntent;onRecord:(record:AccountSettingsRecord)=>void;close:()=>void;}
-const idle=Object.freeze({phase:'idle' as const,request:null,success:null,error:null}),noSubscribe=()=>()=>{};
 function Field(props:{title:string;required?:boolean;error?:string|undefined;children:ReactNode}){return <div className="bs-field iw-form-field" role="group" aria-label={props.title}><span>{props.title}{props.required&&<i> *</i>}</span>{props.children}{props.error&&<small className="bs-error" role="alert">{props.error}</small>}</div>;}
 export default function AccountForm(props:Props){return props.editor?<Editor {...props} editor={props.editor}/>:props.detail?<Detail {...props} detail={props.detail}/>:null;}
 function Detail(props:Props&{detail:NonNullable<Props['detail']>}){
@@ -39,11 +39,11 @@ function Editor(props:Props&{editor:AccountSettingsController}){
  </SettingsDialog>;
 }
 function StaffPicker(props:Props&{selected:AccountStaffCandidate|null;disabled:boolean;onChange:(staff:AccountStaffCandidate)=>void}){
- const [binding,setBinding]=useState<{scope:Props['scope'];reader:Props['staffReader'];query:LatestQuery<StaffSettingsQuery,StaffSettingsPage>}|null>(null),[opened,setOpened]=useState(false);
- useEffect(()=>{if(!props.staffReader){setBinding(null);return;}const reader=props.staffReader,query=new LatestQuery<StaffSettingsQuery,StaffSettingsPage>({scope:props.scope,execute:read=>reader.readList(read)});setBinding({scope:props.scope,reader,query});return()=>query.dispose();},[props.scope,props.staffReader]);
- const query=binding?.scope===props.scope&&binding.reader===props.staffReader?binding.query:null,state=useSyncExternalStore<QuerySnapshot<StaffSettingsQuery,StaffSettingsPage>>(query?.subscribe??noSubscribe,query?.getSnapshot??(()=>idle),query?.getSnapshot??(()=>idle));
- const current=state.phase==='success'?state.success:null,options=new Map<string,{value:string;label:string;disabled?:boolean}>();if(props.selected)options.set(props.selected.id,{value:props.selected.id,label:props.selected.name});for(const staff of current?.data.items??[])options.set(staff.id,{value:staff.id,label:staff.name,disabled:staff.account!==null});
- const run=(search='',page=1)=>{if(!props.disabled)void query?.run({search,page,pageSize:20,role:'',hallId:null,employmentStatus:'all',loginStatus:''});};
- return <SmallSelect label="所属员工" placeholder="请选择员工" value={props.selected?.id??''} items={[...options.values()]} disabled={props.disabled||!query} loading={state.phase==='loading'} search remote onOpen={()=>{setOpened(true);run();}} onClose={()=>{setOpened(false);query?.cancel();}} onSearch={search=>{if(opened)run(search);}} onChange={id=>{const record=current?.data.items.find(staff=>staff.id===id&&staff.account===null);if(record)props.onChange(accountStaffCandidate(record));}}
- footer={<>{state.phase==='error'&&<div className="runtime-settings-directory" role="alert">{readMessage(state.error)}<Button onMouseDown={e=>e.preventDefault()} onClick={()=>{if(state.request)void query?.run(state.request.parameters);}}>重试</Button></div>}{current&&current.data.total>current.data.pageSize&&<div className="runtime-settings-directory"><Button size="mini" disabled={current.data.page<=1} onMouseDown={e=>e.preventDefault()} onClick={()=>run(current.parameters.search,current.data.page-1)}>上一页</Button><span>共 {current.data.total} 条</span><Button size="mini" disabled={current.data.page*current.data.pageSize>=current.data.total} onMouseDown={e=>e.preventDefault()} onClick={()=>run(current.parameters.search,current.data.page+1)}>下一页</Button></div>}</>}/>;
+ const [binding,setBinding]=useState<{scope:Props['scope'];reader:Props['staffReader'];query:LatestQuery<CandidateScrollParameters,StaffSettingsPage>}|null>(null),[opened,setOpened]=useState(false);
+ useEffect(()=>{if(!props.staffReader){setBinding(null);return;}const reader=props.staffReader,query=candidateQuery(props.scope,read=>reader.readList({...read,parameters:{...read.parameters,pageSize:20,role:'',hallId:null,employmentStatus:'all',loginStatus:''}}));setBinding({scope:props.scope,reader,query});return()=>query.dispose();},[props.scope,props.staffReader]);
+ const query=binding?.scope===props.scope&&binding.reader===props.staffReader?binding.query:null;
+ const {state,data,run,next,retry}=useCandidateScroll(query);
+ const options=new Map<string,{value:string;label:string;disabled?:boolean}>();if(props.selected)options.set(props.selected.id,{value:props.selected.id,label:props.selected.name});for(const staff of data?.items??[])options.set(staff.id,{value:staff.id,label:staff.name,disabled:staff.account!==null});
+ return <SmallSelect label="所属员工" placeholder="请选择员工" value={props.selected?.id??''} items={[...options.values()]} disabled={props.disabled||!query} loading={state.phase==='loading'} search remote onOpen={()=>{setOpened(true);if(!props.disabled)run();}} onClose={()=>{setOpened(false);query?.cancel();}} onSearch={search=>{if(opened&&!props.disabled)run(search);}} onChange={id=>{const record=data?.items.find(staff=>staff.id===id&&staff.account===null);if(record)props.onChange(accountStaffCandidate(record));}}
+ next={next} footer={<CandidateScrollStatus phase={state.phase} hasRows={!!data?.items.length} message={readMessage(state.error)} retry={retry}/>}/>;
 }

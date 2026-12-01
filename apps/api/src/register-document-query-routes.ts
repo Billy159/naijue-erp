@@ -34,6 +34,7 @@ export function registerDocumentQueryRoutes(app: FastifyInstance, options: Docum
         readList: lists.readSalesList.bind(lists),
         readTotals: lists.readSalesTotals.bind(lists),
         readDetail: sales.readDetail.bind(sales),
+        readViewDetail: sales.readViewDetail.bind(sales),
         readReferences: sales.readReferences.bind(sales),
         readHistory: sales.readHistory.bind(sales),
         readSettlementStatistics: sales.readSettlementStatistics.bind(sales),
@@ -46,7 +47,6 @@ export function registerDocumentQueryRoutes(app: FastifyInstance, options: Docum
       authorization: policies.transfers,
       reader: {
         readList: lists.readTransferList.bind(lists),
-        readTotals: lists.readTransferTotals.bind(lists),
         readDetail: transfers.readDetail.bind(transfers),
         readHistory: transfers.readHistory.bind(transfers),
         readWarehouses: transfers.readWarehouses.bind(transfers),

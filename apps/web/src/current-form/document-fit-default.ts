@@ -1,24 +1,16 @@
 import type { CurrentFormSku } from '../../../../packages/application/src/current-form-ports.ts';
-import type { createCurrentFormHttpReader } from './http-reader.ts';
-
 export type DocumentFitChoice = { readonly id: string; readonly name: string };
 export type DocumentFitSku = Pick<CurrentFormSku, 'colorId' | 'fitId' | 'fitName'>;
-type FitsReader = ReturnType<typeof createCurrentFormHttpReader>['readFits'];
 
-// In the catalogue dictionary, exact code 5 is A版（标准）.
-export async function readDefaultDocumentFitIds(read: FitsReader, signal: AbortSignal): Promise<ReadonlySet<string> | null> {
-  const ids = new Set<string>();
-  for (let page = 1; page <= 50; page++) {
-    const result = await read({ search: '5', page, pageSize: 20 }, signal);
-    signal.throwIfAborted();
-    for (const fit of result.items) if (fit.enabled && fit.code === '5') ids.add(fit.id);
-    if (page * 20 >= result.total) return ids;
+// Only the complete, authorized SKU page sequence can supply optional fit
+// markers. A label, legacy page, or inconsistent snapshot cannot prove A.
+export function standardDocumentFitSkus(skus: readonly CurrentFormSku[]): readonly DocumentFitSku[] {
+  const markers = new Map<string, boolean>();
+  for (const sku of skus) {
+    if (typeof sku.standardFit !== 'boolean' || (markers.has(sku.fitId) && markers.get(sku.fitId) !== sku.standardFit)) return [];
+    markers.set(sku.fitId, sku.standardFit);
   }
-  return null;
-}
-
-export function documentDefaultFitSkus(skus: readonly DocumentFitSku[], ids: ReadonlySet<string>): readonly DocumentFitSku[] {
-  return skus.filter(sku => ids.has(sku.fitId)).map(({ colorId, fitId, fitName }) => ({ colorId, fitId, fitName }));
+  return skus.filter(sku => sku.standardFit === true).map(({ colorId, fitId, fitName }) => ({ colorId, fitId, fitName }));
 }
 
 export function defaultDocumentFit(skus: readonly DocumentFitSku[], colorId?: string): DocumentFitChoice | null {

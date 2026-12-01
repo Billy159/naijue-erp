@@ -291,3 +291,42 @@ body.inventory-workbench .iw-pop[data-kind=pageSize] .iw-single-options .btn[ari
 /* Advanced fields follow the main filter tracks at every breakpoint. */
 #page [data-document-list="sales"] #sale-filter.tc-filters-two-row{display:grid;grid-template-columns:var(--tc-list-filter-columns);min-width:var(--tc-list-filter-min-width)}
 #page [data-document-list="sales"] #sale-filter.tc-filters-two-row>.tc-filter-row{grid-column:1/-1;grid-template-columns:subgrid;min-width:0}
+
+/* Detail navigation is flush left; only the action group gets auto margin. */
+.tc-editor .tc-head > .tc-detail-back{flex:none;min-inline-size:28px;margin:0;padding-inline:0 6px;border:0;background:transparent;color:var(--ca-ink-2)}
+.tc-editor .tc-head > .tc-detail-back:not(:disabled):hover{color:var(--ca-primary-ink)}
+.tc-editor .tc-head > .tc-detail-back span{font-size:17px;line-height:1}
+
+/* Shared saved-document detail summary; each document supplies its own totals. */
+#page .tc-editor.tc-workbench .tc-detail-footer{box-sizing:border-box;flex:none;min-block-size:32px;padding:4px 0 0;border:0}
+#page .tc-editor .tc-detail-footer-main{display:flex;flex:1;min-inline-size:0;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px}
+#page .tc-editor .tc-detail-footer .tc-detail-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:4px 8px}
+#page .tc-editor .tc-detail-footer .tc-detail-summary>strong{margin:0;color:var(--ca-ink);font-size:13px}
+#page .tc-editor .tc-detail-footer .sale-summary-financial{margin-inline-start:auto;justify-content:flex-end;text-align:end}
+
+/* Keep option geometry consistent without restyling the closed control or side preview. */
+:root{--erp-candidate-row-height:32px;--erp-candidate-surface:#fff}
+.mx-spec-menu,#transfer-replacement-finder.pf-compact .pf-list{background:var(--erp-candidate-surface)}
+.mx-spec-menu [data-mx-spec-option],#transfer-replacement-finder.pf-compact .pf-list button[data-finder-option]{
+ box-sizing:border-box;min-block-size:var(--erp-candidate-row-height);padding-block:4px
+}
+:is(#transfer-product-finder,#sale-inline-popup).pf-inventory-style .pf-list button[data-finder-option]{
+ block-size:var(--erp-candidate-row-height);min-block-size:var(--erp-candidate-row-height)
+}
+
+:is(#transfer-product-finder,#sale-inline-popup).pf-inventory-style .pf-results,
+#transfer-replacement-finder.pf-compact .pf-results{
+ min-inline-size:0;border:1px solid var(--ca-popover-border);border-radius:5px;background:var(--erp-candidate-surface);
+ box-shadow:var(--ca-shadow-float);overflow:hidden
+}
+:is(#transfer-product-finder,#sale-inline-popup).pf-inventory-style .pf-results>.pf-list,
+#transfer-replacement-finder.pf-compact .pf-results>.pf-list{
+ max-block-size:calc(8 * var(--erp-candidate-row-height) + 28px);border:0;border-radius:0;box-shadow:none;overscroll-behavior:contain
+}
+.pf-results .pf-heading{position:sticky;inset-block-start:0;z-index:1;background:var(--erp-candidate-surface)}
+.pf-results mark{background:var(--ca-primary-soft,#e8f2ff);color:var(--ca-primary-ink);font-weight:650}
+.pf-progress:empty{display:none}
+.pf-progress:not(:empty){border-block-start:1px solid var(--ca-line);min-block-size:32px}
+.pf-progress>small{
+ display:block;box-sizing:border-box;width:100%;padding:7px 10px;font:inherit;text-align:start;color:var(--ca-primary-ink);border:0;background:transparent
+}

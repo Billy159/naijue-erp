@@ -42,16 +42,16 @@ test("fresh native role hides supplier values and filters across inventory page/
       async readCandidates(read) { calls.inventoryCandidates++; return syntheticCandidateSnapshot(read); }
     } } }));
   app.register(createProductQueryHttpPlugin({ authenticate, dependencies: { authorization: base.products, media: null, reader: {
-    async readBasics() { return { productId, code: "MANUAL-01", name: "合成商品", categoryLabel: "合成分类", yearLabel: null,
-      seasonLabel: null, supplierLabel, systemCode: "SYNTHETIC-SYSTEM", retailPrice: "15.00" }; },
+    async readBasics() { return { productId, code: "MANUAL-01", name: "合成商品", categoryLabel: "合成分类", yearLabel: "2026",
+      seasonLabel: "春季", supplierLabel, systemCode: "SYNTHETIC-SYSTEM", retailPrice: "15.00" }; },
     async readSpecifications() { return { productId, sizeGroup: null, colors: [], fits: [], sizes: [], skus: [] }; },
     async readImages() { return null; }, async readImage() { return null; }
   } } }));
   app.register(createProductManagementQueryHttpPlugin({ authenticate, dependencies: { authorization: extra.productManagement, reader: {
     async readList() { calls.productList++; return { page: 1, pageSize: 100, exactTotal: 1,
       items: [{ id: productId, code: "MANUAL-01", name: "合成商品", categoryLabel: "合成分类",
-        year: 2026, seasonLabel: null, supplierLabel, fits: [], thickness: null, retailPrice: "15.00", totalStock: "-2" }] }; },
-    async readCandidates(read) { calls.productCandidates++; return { page: 1, pageSize: 20, exactTotal: 1, items: read.parameters.kind === "supplier"
+        year: 2026, seasonLabel: "春季", supplierLabel, fits: [], thickness: null, retailPrice: "15.00", totalStock: "-2" }] }; },
+    async readCandidates(read) { calls.productCandidates++; return { page: 1, pageSize: 20, exactTotal: 1, items: read.parameters.kind === "year" ? [{ id: "2026", label: "2026年" }] : read.parameters.kind === "supplier"
       ? [{ id: supplierId, label: supplierLabel }] : [{ id: productId, label: "合成商品", code: "MANUAL-01", name: "合成商品" }] }; }
   } } }));
   app.register(createPartyReadHttpPlugin({ authenticate: async () => ({ ...inventoryActor, role }), dependencies: { authorization: extra.party, reader: {
@@ -73,12 +73,14 @@ test("fresh native role hides supplier values and filters across inventory page/
   const candidate = { kind: "supplier", search: "", selectedIds: [], page: 1, pageSize: 20 };
   const invSupplierFilter = { ...inventory.filter, suppliers: [{ id: supplierId, label: supplierLabel }] };
   const catSupplierFilter = { ...catalogue.filter, supplierIds: [supplierId] };
+  const yearCandidates = { ...candidate, kind: "year" };
   for (const result of [
     await post("/inventory/query", { ...inventory, filter: invSupplierFilter }),
     await post("/inventory/output/query", { filter: invSupplierFilter }),
     await post("/inventory/candidates/query", { ...candidateParameters(), kind: "supplier" }),
     await post("/product-management/query", { ...catalogue, filter: catSupplierFilter }),
     await post("/product-management/candidates/query", candidate), await partyCandidates("suppliers"),
+    await post("/product-management/query", { ...catalogue, filter: { ...catalogue.filter, years: ["2026"] } }), await post("/product-management/candidates/query", yearCandidates),
   ]) { assert.equal(result.statusCode, 403, result.body); assert.doesNotMatch(result.body, /SYNTHETIC SUPPLIER/); }
   assert.deepEqual(calls, { inventory: 0, output: 0, inventoryCandidates: 0, productList: 0, productCandidates: 0, parties: 0 });
 
@@ -93,13 +95,16 @@ test("fresh native role hides supplier values and filters across inventory page/
     const frames = stream.body.trimEnd().split("\n").map(line => JSON.parse(line));
     assert.equal(frames[1].product.supplierLabel, hide ? "" : supplierLabel); assert.equal(frames.at(-1).allMatchesTotal.knownQuantity, "-2");
     const basics = await post("/products/basics/query", { productId }); assert.equal(basics.statusCode, 200, basics.body);
+    assert.equal(basics.json().yearLabel, hide ? null : "2026"); assert.equal(basics.json().seasonLabel, "春季");
     assert.equal(basics.json().supplierLabel, hide ? null : supplierLabel); assert.equal(basics.json().retailPrice, "15.00");
     const items = await post("/product-management/query", catalogue); assert.equal(items.statusCode, 200, items.body);
+    assert.equal(items.json().items[0].year, hide ? null : 2026); assert.equal(items.json().items[0].seasonLabel, "春季");
     assert.equal(items.json().items[0].supplierLabel, hide ? null : supplierLabel); assert.equal(items.json().items[0].totalStock, "-2");
     const customers = await partyCandidates("customers"); assert.equal(customers.statusCode, 200, customers.body);
     assert.equal(customers.json().items[0].name, "SYNTHETIC CUSTOMER");
     assert.equal((await post("/products/specifications/query", { productId })).statusCode, 200);
     if (!hide) {
+      assert.equal((await post("/product-management/candidates/query", yearCandidates)).statusCode, 200);
       assert.equal((await partyCandidates("suppliers")).json().items[0].name, supplierLabel);
       assert.equal((await post("/product-management/candidates/query", candidate)).json().items[0].label, supplierLabel);
       assert.equal((await post("/inventory/candidates/query", { ...candidateParameters(), kind: "supplier" })).statusCode, 200);

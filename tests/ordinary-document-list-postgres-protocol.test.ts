@@ -71,24 +71,6 @@ test('ordinary sales totals keep exact counts, arbitrary-precision amounts and t
   assert.match(sql, /line_totals AS/);
   assert.doesNotMatch(sql, /LIMIT|OFFSET/);
 });
-test('ordinary transfer totals verify the requested page and sum all matches outside of pagination', async () => {
-  const c = new Client(), f = reader(c), input = transfer();
-  c.exactTotal = '22';
-  c.pageRows = [transferRow(), transferRow({ id: id(6) })];
-  const page = await f.reader.readTransferList({ ...input, parameters: { ...input.parameters, page: 2 } });
-  c.totals = { exact_total: c.exactTotal, quantity: '900719925474099312345' };
-  c.calls = [];
-  const totalsInput = { ...input, parameters: { filter: transferFilter, expectedRevision: page.readRevision } };
-  const result = await f.reader.readTransferTotals(totalsInput);
-  assert.equal(result.totals.totalQuantity, 900719925474099312345n);
-  assert.deepEqual(c.calls.find(x => x.sql.includes('ordinary-document:page'))?.values.slice(-2), [20, '20']);
-  const totalQuery = c.calls.find(x => x.sql.includes('ordinary-document:totals'))!;
-  const countQuery = c.calls.find(x => x.sql.includes('ordinary-document:count'))!;
-  assert.deepEqual(totalQuery.values, countQuery.values);
-  assert.doesNotMatch(totalQuery.sql, /LIMIT|OFFSET/);
-  c.totals.quantity = '-1';
-  await assert.rejects(f.reader.readTransferTotals(totalsInput));
-});
 test('ordinary totals stay available across unrelated transactions and use fresh off-page matches', async () => {
   const c = new Client(), f = reader(c);
   c.exactTotal = '21';
@@ -147,24 +129,40 @@ test('ordinary sums distinguish actual empty/gift-only zero from unknown gift fa
 test('ordinary abort after readiness, identity or revision stops subsequent scans',async()=>{for(const stage of ['read-authorization:identity','ordinary-document:revision']){const c=new Client(),controller=new AbortController();c.onQuery=sql=>{if(sql.includes(stage))controller.abort();};await assert.rejects(reader(c).reader.readTransferList({...transfer(),signal:controller.signal}),e=>rejected(e,'TRANSFER_READ_ABORTED'));assert.ok(!c.calls.some(x=>x.sql.includes('ordinary-document:count')));assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');}});
 test('ordinary caller mutation during readiness does not change the captured actor, filter or scope',async()=>{const c=new Client(),input=sales();let resume!:()=>void;const blocked=new Promise<void>(resolve=>{resume=resolve;});const f=reader(c,{runtime27:{profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(){await blocked;}}});const pending=f.reader.readSalesList(input);await Promise.resolve();input.parameters.filter={...salesFilter,number:'MUTATED'} as never;input.scope.clauses[0]!.hallId=entityId('hall',id(222));resume();await pending;const count=c.calls.find(x=>x.sql.includes('ordinary-document:count'))!;assert.ok(!count.values.includes('MUTATED'));assert.ok(!count.values.includes(id(222)));assert.ok(count.values.includes(actor.hallId));});
 
-test('ordinary unpublished business readiness fails before count/page/totals, never successful empty',async()=>{const c=new Client();c.businessReady=false;const f=reader(c);await assert.rejects(f.reader.readSalesList(sales()),e=>rejected(e,'ORDINARY_DOCUMENTS_NOT_READY'));await assert.rejects(f.reader.readTransferTotals({...transfer(),parameters:{filter:transferFilter,expectedRevision:'a'.repeat(64)}}),e=>rejected(e,'ORDINARY_DOCUMENTS_NOT_READY'));assert.ok(!c.calls.some(x=>/ordinary-document:(count|page|totals)/.test(x.sql)));assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');c.businessReady=undefined;await assert.rejects(f.reader.readTransferList(transfer()),e=>rejected(e,'INVALID_DATABASE_VALUE'));});
+test('ordinary unpublished business readiness fails before count/page/totals, never successful empty',async()=>{const c=new Client();c.businessReady=false;const f=reader(c);await assert.rejects(f.reader.readSalesList(sales()),e=>rejected(e,'ORDINARY_DOCUMENTS_NOT_READY'));await assert.rejects(f.reader.readTransferList(transfer()),e=>rejected(e,'ORDINARY_DOCUMENTS_NOT_READY'));assert.ok(!c.calls.some(x=>/ordinary-document:(count|page|totals)/.test(x.sql)));assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');c.businessReady=undefined;await assert.rejects(f.reader.readTransferList(transfer()),e=>rejected(e,'INVALID_DATABASE_VALUE'));});
 
-for (const profile of ['source-confirmed-ordinary-documents-v1', 'source-confirmed-unified-native-v1'] as const) for (const kind of ['sales', 'transfers'] as const) test(`ordinary ${kind} ${profile} cutoff categories remain unknown despite current catalog labels`, async () => {
+for (const profile of ['source-confirmed-ordinary-documents-v1', 'source-confirmed-unified-native-v1'] as const) for (const kind of ['sales', 'transfers'] as const) test(`ordinary ${kind} ${profile} cutoff categories use the current catalog only for transfer lists`, async () => {
   const c = new Client(); c.exactTotal = '2';
   const make = kind === 'sales' ? salesRow : transferRow;
   c.pageRows = [make({ stock_basis: 'CUTOFF_HISTORY' }), make({ id: id(15), stock_basis: 'RUNTIME_LEDGER' })];
   const r = profile === 'source-confirmed-ordinary-documents-v1' ? reader(c).reader : new PostgresOrdinaryDocumentListReader({ async connect() { return c; } }, { profile, runtime27: { profile: 'EXACT27', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', async assertReady() {} } });
   const result = kind === 'sales' ? await r.readSalesList(sales()) : await r.readTransferList(transfer());
-  assert.deepEqual(result.items[0]!.categorySummary, { basis: 'UNKNOWN', metric: kind === 'sales' ? 'QUANTITY' : 'PRODUCT_COUNT', items: [], hasMore: false, categoryCount: null });
+  if(kind==='sales')assert.deepEqual(result.items[0]!.categorySummary, { basis: 'UNKNOWN', metric: 'QUANTITY', items: [], hasMore: false, categoryCount: null });
+  else assert.deepEqual(result.items[0]!.categorySummary, result.items[1]!.categorySummary);
   assert.equal(result.items[1]!.categorySummary.basis, 'CURRENT');
   assert.equal(result.items[1]!.categorySummary.items[0]!.categoryName, '同名');
   assert.equal(result.items[0]!.productSummary.productCount, 1n);
   assert.equal(result.exactTotal, 2n);
   const sql = c.calls.find(call => /ordinary-document:(?:initial-page|page)/.test(call.sql))!.sql;
   assert.match(sql, /h\.stock_basis/);
-  assert.match(sql, /LEFT JOIN naijue_erp\.product cp ON cp\.id=s\.product_id AND p\.stock_basis='RUNTIME_LEDGER'/);
-  assert.match(sql, /FROM page_lines WHERE stock_basis='RUNTIME_LEDGER' AND/);
+  assert.match(sql, /FROM page_headers p JOIN naijue_erp\.(?:sales|transfer)_line/);
+  if(kind==='sales'){
+    assert.match(sql, /LEFT JOIN naijue_erp\.product cp ON cp\.id=s\.product_id AND p\.stock_basis='RUNTIME_LEDGER'/);
+    assert.match(sql, /FROM page_lines WHERE stock_basis='RUNTIME_LEDGER' AND/);
+  }else{
+    assert.match(sql, /LEFT JOIN naijue_erp\.product cp ON cp\.id=s\.product_id LEFT JOIN naijue_erp\.product_category/);
+    assert.match(sql, /FROM page_lines WHERE quantity>0/);
+  }
   assert.equal(c.calls.filter(call => call.sql.includes('ordinary-document:totals')).length, 0);
+});
+test('historical transfer retains saved owner/time when present and does not invent them when absent', async () => {
+  const c = new Client(); c.exactTotal = '2';
+  const updatedAt = '2026-01-02T11:00:00Z';
+  c.pageRows = [transferRow({stock_basis:'CUTOFF_HISTORY'}), transferRow({id:id(15),stock_basis:'CUTOFF_HISTORY',updated_at:updatedAt,responsible_staff_id:id(3),responsible_name:'合成负责人'})];
+  const result = await reader(c).reader.readTransferList(transfer());
+  assert.deepEqual(result.items.map(row=>[row.responsibleName,row.updatedAt,row.categorySummary.basis]),[[null,null,'CURRENT'],['合成负责人',updatedAt,'CURRENT']]);
+  assert.equal(result.items[0]?.totalQuantity,2n);
+  assert.ok(!c.calls.some(call=>call.sql.includes('ordinary-document:totals')));
 });
 test('ordinary category basis rejects missing or invalid stock provenance rather than inventing current classification', async () => {
   for (const stock_basis of [undefined, null, 'UNKNOWN']) for (const kind of ['sales', 'transfers'] as const) {
@@ -270,9 +268,10 @@ test('native initial page gets exact count and bounded rows through one guarded 
     assert.equal(c.calls.filter(x=>/^\/\* ordinary-document:(count|page|totals)/.test(x.sql)).length,0);
     assert.equal(page.exactTotal,1n);assert.equal(page.items.length,1);
     assert.ok(!('exact_total' in page.items[0]!)&&!('list_order_created_at' in page.items[0]!));
+    if(kind==='transfers')continue;
     c.calls=[];
     c.totals={exact_total:'1',quantity:'2',incoming_quantity:'0',outgoing_quantity:'2',gross_amount:'2.00',order_discount:'0.00',net_due:'2.00'};
-    const totals=kind==='sales'?await f.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision:page.readRevision}}):await f.readTransferTotals({...transfer(),parameters:{filter:transferFilter,expectedRevision:page.readRevision}});
+    const totals=await f.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision:page.readRevision}});
     assert.equal(totals.readRevision,page.readRevision);assert.equal(totals.exactTotal,1n);
     assert.ok(c.calls.some(x=>x.sql.startsWith('/* ordinary-document:count:')));
     assert.ok(!c.calls.some(x=>x.sql.startsWith('/* ordinary-document:initial-page:')));
@@ -296,27 +295,22 @@ test('native initial page preserves a true empty result and refuses missing, inc
 });
 
 test('maintained EXACT27 totals use only certified source and preserve original predicates and gift semantics',async()=>{
-  for(const kind of ['sales','transfer'] as const) for(const mode of ['absent','disabled','certified'] as const){
+  for(const mode of ['absent','disabled','certified'] as const){
     const c=new Client();c.maintainedInstalled=mode!=='absent';c.maintainedCertified=mode==='certified';
-    c.exactTotal='1';c.pageRows=[kind==='sales'?salesRow():transferRow()];c.totals={
-      exact_total:'1',quantity:kind==='sales'?null:'2',incoming_quantity:null,outgoing_quantity:null,
+    c.exactTotal='1';c.pageRows=[salesRow()];c.totals={
+      exact_total:'1',quantity:null,incoming_quantity:null,outgoing_quantity:null,
       gross_amount:'2.00',order_discount:'0.00',net_due:'2.00'
     };
     const f=nativeInitial(c);
-    const page=kind==='sales'?await f.readSalesList(sales()):await f.readTransferList(transfer());
+    const page=await f.readSalesList(sales());
     assert.ok(!c.calls.some(x=>x.sql.includes('ordinary-document:maintained')));
-    if(kind==='sales'){
-      const answer=await f.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision:page.readRevision}});
-      assert.equal(answer.totals.quantity,null);assert.equal(answer.totals.netDue,200n);
-    }else{
-      const answer=await f.readTransferTotals({...transfer(),parameters:{filter:transferFilter,expectedRevision:page.readRevision}});
-      assert.equal(answer.totals.totalQuantity,2n);
-    }
-    const sql=c.calls.find(x=>x.sql.includes(`ordinary-document:totals:${kind==='sales'?'sales':'transfers'}`))!.sql;
+    const answer=await f.readSalesTotals({...sales(),parameters:{filter:salesFilter,expectedRevision:page.readRevision}});
+    assert.equal(answer.totals.quantity,null);assert.equal(answer.totals.netDue,200n);
+    const sql=c.calls.find(x=>x.sql.includes('ordinary-document:totals:sales'))!.sql;
     assert.match(sql,/standard_business_ready\(\)/);
     if(mode==='certified'){
-      assert.ok(sql.includes(`JOIN naijue_erp.${kind}_maintained_totals_v1 l ON l.document_id=h.id`));
-      assert.equal(sql.includes('unknown_count>0'),kind==='sales');
-    }else assert.ok(sql.includes(`JOIN naijue_erp.${kind}_line l ON l.${kind}_id=h.id AND l.is_current`));
+      assert.ok(sql.includes(`JOIN naijue_erp.sales_maintained_totals_v1 l ON l.document_id=h.id`));
+      assert.ok(sql.includes('unknown_count>0'));
+    }else assert.ok(sql.includes(`JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current`));
   }
 });

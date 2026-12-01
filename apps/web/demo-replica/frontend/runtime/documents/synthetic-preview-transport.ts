@@ -6,7 +6,7 @@ import {HttpQueryError} from '../../../../src/transport/http-query.ts';
 import {entityId} from '../../../../../../packages/domain/src/values.ts';
 import {parseSalesListQuery,parseSalesDetailQuery,parseSalesHistoryQuery} from '../../../../../../packages/application/src/sales-query-validation.ts';
 import {parseTransferListQuery,parseTransferDetailQuery,parseTransferHistoryQuery} from '../../../../../../packages/application/src/transfer-query-validation.ts';
-import {parseOrdinarySalesTotalsQuery,parseOrdinaryTransferTotalsQuery} from '../../../../../../packages/application/src/ordinary-document-query-validation.ts';
+import {parseOrdinarySalesTotalsQuery} from '../../../../../../packages/application/src/ordinary-document-query-validation.ts';
 import {parseSalesFilterReferenceQuery} from '../../../../../../packages/application/src/sales-reference-query-validation.ts';
 import {parseCurrentFormProductQuery,parseCurrentFormSkuBatchQuery,parseCurrentFormBarcodeQuery} from '../../../../../../packages/application/src/current-form-validation.ts';
 import {parseDictionaryListQuery,validateDictionaryPage,validateDictionarySizeGroup} from '../../../../../../packages/application/src/dictionary-read-validation.ts';
@@ -25,7 +25,7 @@ import {normalSalesResponse,normalTransferResponse,type NormalSalesRow,type Norm
 import {detail as declaredTransferFixture} from '../../../../src/transfers/tests/fixtures.ts';
 
 interface Options{readonly includeSyntheticHistory?:boolean;readonly emptyDocuments?:boolean;readonly dataset?:QaReferenceProfile;readonly syntheticOnly:true;readonly origin:string;readonly existingFetch:(input:string,init:RequestInit)=>Promise<Response>}
-const paths=new Set(['/sales/query','/transfers/query','/sales/totals/query','/transfers/totals/query','/sales/detail/query','/transfers/detail/query','/current-form/products/query','/current-form/sku-batch/query','/current-form/saved-edit-sku-batch-v2/query','/current-form/barcode/query','/dictionary-read/size-groups/query','/sales/references/query','/sales/commands','/transfers/commands','/sales/prepare-existing','/transfers/prepare-existing','/sales/history/query','/transfers/history/query','/imported-history/sales/detail/query','/imported-history/transfers/detail/query']);
+const paths=new Set(['/sales/query','/transfers/query','/sales/totals/query','/sales/detail/query','/transfers/detail/query','/current-form/products/query','/current-form/sku-batch/query','/current-form/saved-edit-sku-batch-v2/query','/current-form/barcode/query','/dictionary-read/size-groups/query','/sales/references/query','/sales/commands','/transfers/commands','/sales/prepare-existing','/transfers/prepare-existing','/sales/history/query','/transfers/history/query','/imported-history/sales/detail/query','/imported-history/transfers/detail/query']);
 const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json','cache-control':'no-store','x-data-source':'SYNTHETIC-DOCUMENT-PREVIEW-ONLY'}});
 const unavailable=(code='SYNTHETIC_DOCUMENT_OPERATION_NOT_DECLARED')=>json({error:{code,message:'Finite preview fixture does not provide this operation; no real service or alternative business store was called.'}},501);
 class FixtureRejected extends Error{readonly response:Response;constructor(response:Response){super('Original synthetic fixture rejected this operation.');this.response=response;}}
@@ -123,9 +123,8 @@ export function createSyntheticDocumentPreviewTransport(options:Options){
     if(ordinary)return ordinaryDocumentReply(query,filtered,totals,'sales',requested?.expectedRevision);
     return listJson(normalSalesResponse({page:query.page,pageSize:query.pageSize,exactTotal:String(filtered.length),items:filtered.slice((query.page-1)*query.pageSize,query.page*query.pageSize),historyCoverage:options.dataset&&options.includeSyntheticHistory!==false?'PUBLISHED_AUTHORIZED':'NOT_PUBLISHED',totals},query));
    }
-   if(path==='/transfers/query'||path==='/transfers/totals/query'){
-    const requested=totalsRequest?parseOrdinaryTransferTotalsQuery(body):undefined;
-    const query=requested?{filter:requested.filter,page:1,pageSize:20 as const}:parseTransferListQuery(body),rows:NormalTransferRow[]=[];listProducts=await allProducts({kind:'TRANSFER'});
+   if(path==='/transfers/query'){
+    const query=parseTransferListQuery(body),rows:NormalTransferRow[]=[];listProducts=await allProducts({kind:'TRANSFER'});
     for(const id of await allListIds('transfers')){const d=await transferDetail(id);if(d.stockBasis!=='RUNTIME_LEDGER')continue;const h=d.document.header,n=d.references,known=new Map(d.catalog.skus.map(sku=>[sku.skuId,sku]));const products=new Map<string,{productId:string;productCodeSnapshot:string|null;productNameSnapshot:string|null}>();for(const line of d.document.lines){const sku=known.get(line.skuId);if(!sku)throw new TypeError('Undeclared original transfer product');if(!products.has(sku.productId))products.set(sku.productId,{productId:sku.productId,productCodeSnapshot:line.snapshot.productCode,productNameSnapshot:line.snapshot.productName});}
      rows.push({id:h.id,number:h.number,businessDate:h.businessDate,fromWarehouseId:h.fromWarehouseId,toWarehouseId:h.toWarehouseId,status:h.status,version:h.version,createdByAccountId:h.createdByAccountId,createdAt:h.createdAt,updatedAt:h.updatedAt,responsibleStaffId:h.responsibleStaffId,...n,totalQuantity:d.document.lines.reduce((sum,line)=>sum+BigInt(line.quantity),0n).toString(),dataset:'LIVE',batchId:null,documentId:h.id,effectiveVersion:h.version,productSummary:{productCount:String(products.size),items:[...products.values()].slice(0,3),hasMore:products.size>3},categorySummary:categorySummary(d.document.lines,new Map(d.catalog.skus.map(s=>[s.skuId,s.productId])),'PRODUCT_COUNT')});
     }
@@ -134,8 +133,8 @@ export function createSyntheticDocumentPreviewTransport(options:Options){
     const f=query.filter,filtered=rows.filter(row=>(!f.startDate||row.businessDate!>=f.startDate)&&(!f.endDate||row.businessDate!<=f.endDate)&&(!f.number||row.number.toLowerCase().includes(f.number.toLowerCase()))&&(!f.statuses.length||f.statuses.includes(row.status))&&(!f.fromWarehouseIds.length||f.fromWarehouseIds.includes(row.fromWarehouseId))&&(!f.toWarehouseIds.length||f.toWarehouseIds.includes(row.toWarehouseId)));
     const creation=(row:NormalTransferRow)=>row.dataset==='LIVE'?row.createdAt:qaHistoryDocuments.find(entry=>entry.kind==='transfers'&&entry.document.batchId===row.batchId&&entry.document.documentId===row.documentId)?.document.createdInstant??null;
     filtered.sort((a,b)=>compareDocumentCreatedOrder({...a,createdAt:creation(a)},{...b,createdAt:creation(b)}));
+    if(ordinary)return ordinaryDocumentReply(query,filtered,{},'transfers');
     const totals={totalQuantity:exactSum(filtered.map(row=>row.totalQuantity))};
-    if(ordinary)return ordinaryDocumentReply(query,filtered,totals,'transfers',requested?.expectedRevision);
     return listJson(normalTransferResponse({page:query.page,pageSize:query.pageSize,exactTotal:String(filtered.length),items:filtered.slice((query.page-1)*query.pageSize,query.page*query.pageSize),historyCoverage:options.dataset&&options.includeSyntheticHistory!==false?'PUBLISHED_AUTHORIZED':'NOT_PUBLISHED',totals},query));
    }
    if(path==='/current-form/products/query'){

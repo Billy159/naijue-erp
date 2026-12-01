@@ -12,7 +12,6 @@ import type { HistoryTarget } from './history-reader.ts';
 import type { HistoryRevisionOwner } from './history-revision.ts';
 import type { NormalSalesRow } from './normal-list-reader.ts';
 import { documentRowKey } from './normal-list-reader.ts';
-import {OrdinaryListTotals, ordinaryFilterKey} from './ordinary-list-totals.ts';
 import type {SalesListQuery} from '../../../../src/sales/contracts.ts';
 import type { ReplicaSession } from '../common/session.ts';
 
@@ -36,12 +35,17 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
   const reader = createSalesHttpReader(runtime.http);
   const current = createCurrentFormHttpReader(runtime.http);
   const ordinary=options.documentListProfile==='source-confirmed-ordinary-documents-v1';
+  const viewReader=ordinary ? createSalesHttpReader(runtime.http, 'view-v1') : reader;
   const ordinaryReader=createOrdinaryListReader(runtime.http);
   const listReader=import.meta.exact35||ordinary?ordinaryReader:createNormalListReader(runtime.http);
-  const totals=new OrdinaryListTotals({scope,execute:ordinaryReader.readSalesTotals});
   const listQuery=new LatestQuery<SalesListQuery,NormalSalesPage|OrdinarySalesPage>({scope,execute:listReader.readSales});
-  let acceptedSequence=0,filterKey:string|null=null,needsListRefresh=false;
-  const stopList=listQuery.subscribe(()=>{if(!ordinary)return;const state=listQuery.getSnapshot();if(state.phase==='loading'){const next=ordinaryFilterKey(state.request?.parameters.filter);if(filterKey!==null&&next!==filterKey)totals.invalidate();filterKey=next;}if(state.phase==='success'&&state.success&&state.success.sequence!==acceptedSequence&&'readRevision' in state.success.data){acceptedSequence=state.success.sequence;needsListRefresh=false;void totals.load(state.success.parameters.filter,state.success.data.readRevision);}});
+  let acceptedSequence=0,needsListRefresh=false;
+  const stopList=listQuery.subscribe(()=>{
+    const state=listQuery.getSnapshot();
+    if(ordinary&&state.phase==='success'&&state.success&&state.success.sequence!==acceptedSequence){
+      acceptedSequence=state.success.sequence;needsListRefresh=false;
+    }
+  });
   const list=Object.freeze({list:listQuery,dispose:()=>listQuery.dispose()});
   const proposal = new SalesProposalSession(scope, current, runtime.onAccessFailure);
   const editor = new SalesEditorSession({
@@ -53,14 +57,14 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
     existingReader: current,
   });
   let commitRevision=editor.getSnapshot().commitRevision;
-  const stopCommands=editor.subscribe(()=>{const revision=editor.getSnapshot().commitRevision;if(ordinary&&revision!==commitRevision){commitRevision=revision;needsListRefresh=true;listQuery.cancel();totals.invalidate();}});
+  const stopCommands=editor.subscribe(()=>{const revision=editor.getSnapshot().commitRevision;if(ordinary&&revision!==commitRevision){commitRevision=revision;needsListRefresh=true;listQuery.cancel();}});
   const create = new SalesNewDocumentSession({ scope, proposal, editor,
     preparation: createSalesPreparationHttpClient(runtime.http),
     onAccessFailure: runtime.onAccessFailure,
   });
-  return Object.freeze({ ordinary, totals, get needsListRefresh(){return needsListRefresh;}, scope, reader, current, list, proposal, editor, create, selection, historyOwners, presentation, currentEmployee:{id:principal.staffId,name:principal.staffName??null},
+  return Object.freeze({ ordinary, get needsListRefresh(){return needsListRefresh;}, scope, reader, readViewDetail:viewReader.readDetail, current, list, proposal, editor, create, selection, historyOwners, presentation, currentEmployee:{id:principal.staffId,name:principal.staffName??null},
     historyOwner: import.meta.exact35 ? async (_target: HistoryTarget): Promise<HistoryRevisionOwner> => { throw new Error('当前普通单据入口不提供历史资料。'); } : async (target: HistoryTarget) => {if(ordinary)throw new Error('当前普通单据入口不提供历史资料。');const key=documentRowKey({dataset:'HISTORY',...target});const existing=historyOwners.get(key);if(existing?.scope.active)return existing.owner;const {HistoryRevisionOwner}=await import('./history-revision.ts');if(!scope.active)throw new Error('登录身份已改变。');const cached=historyOwners.get(key);if(cached?.scope.active)return cached.owner;const child=runtime.reads.createScope('replica-history:'+key),owner=new HistoryRevisionOwner({scope:child,target,http:runtime.http,denied:runtime.onAccessFailure});historyOwners.set(key,{scope:child,owner});return owner;},
-    dispose(): void { stopList();stopCommands();totals.dispose();for(const entry of historyOwners.values()){entry.owner.dispose();entry.scope.dispose();}historyOwners.clear();selection.row=null;scope.dispose(); create.dispose(); proposal.dispose(); editor.dispose(); list.dispose(); },
+    dispose(): void { stopList();stopCommands();for(const entry of historyOwners.values()){entry.owner.dispose();entry.scope.dispose();}historyOwners.clear();selection.row=null;scope.dispose(); create.dispose(); proposal.dispose(); editor.dispose(); list.dispose(); },
   });
 }
 

@@ -416,14 +416,29 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
       ORDER BY p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id LIMIT $3`,
     [pageIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;
     bounded(skus, INVENTORY_READ_MAX_PAGE_SKUS); skuIds = skus.map(row => id("sku", row.id));
-    // Filter integrity and exact page SKU identities already belong to this RR snapshot. Do not repeat the catalogue scan for
-    // sparse balances; retain the authorized warehouse/hall intersection in SQL.
+    // Resolve the RLS-visible warehouses and current-page SKU identities once in the RR snapshot.
+    // Otherwise PostgreSQL may rescan sku (including its readiness policy) for each warehouse.
+    // Keep balance and ledger probes on the pair indexes instead of scanning unrelated stock.
+    // OFFSET 0 keeps the balance probe correlated without truncating inconsistent rows.
+    // Zero proof and exact coverage still apply to every visible pair.
     balances = (await query(runtime27 ? `/* inventory:balances */
+      WITH page_warehouses AS MATERIALIZED (
+        SELECT id FROM naijue_erp.warehouse WHERE id=ANY($1::uuid[]) AND hall_id=ANY($2::uuid[])
+      ), page_skus AS MATERIALIZED (
+        SELECT id FROM naijue_erp.sku WHERE id=ANY($3::uuid[])
+      )
       SELECT w.id warehouse_id,s.id sku_id,b.quantity::text,b.version,b.last_operation_id,b.warehouse_id IS NOT NULL balance_present,
         CASE WHEN b.warehouse_id IS NULL THEN naijue_erp.standard_inventory_key_proof(w.id,s.id)->>'state' ELSE NULL END zero_proof_state,
-        EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger l WHERE l.warehouse_id=w.id AND l.sku_id=s.id) ledger_present
-      FROM naijue_erp.warehouse w CROSS JOIN naijue_erp.sku s LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=s.id
-      WHERE w.id=ANY($1::uuid[]) AND w.hall_id=ANY($2::uuid[]) AND s.id=ANY($3::uuid[])
+        COALESCE(ledger.present, false) ledger_present
+      FROM page_warehouses w CROSS JOIN page_skus s
+      LEFT JOIN LATERAL (
+        SELECT x.warehouse_id,x.quantity,x.version,x.last_operation_id FROM naijue_erp.inventory_balance x
+        WHERE x.warehouse_id=w.id AND x.sku_id=s.id OFFSET 0
+      ) b ON true
+      LEFT JOIN LATERAL (
+        SELECT true present FROM naijue_erp.inventory_ledger l
+        WHERE l.warehouse_id=w.id AND l.sku_id=s.id LIMIT 1
+      ) ledger ON true
       ORDER BY w.id,s.id LIMIT $4` : `/* inventory:balances */
       SELECT b.warehouse_id, b.sku_id, b.quantity::text, b.version, b.last_operation_id FROM naijue_erp.inventory_balance b
       JOIN naijue_erp.warehouse w ON w.id = b.warehouse_id

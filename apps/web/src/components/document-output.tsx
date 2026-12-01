@@ -182,14 +182,36 @@ export function createDocumentPrintHtml(document: DocumentOutput): string {
 function filename(document: DocumentOutput): string {
   return `${document.kind === 'sales' ? '销货单' : '调拨单'}-${document.number.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 100)}-v${document.version}.xlsx`;
 }
-export function DocumentOutputActions({ sourceKey, getDocument, unavailableReason = '保存并读取单据后可导出和打印' }: {
-  readonly sourceKey: string; readonly getDocument?: () => DocumentOutput; readonly unavailableReason?: string;
+export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, unavailableReason = '保存并读取单据后可导出和打印' }: {
+  readonly sourceKey: string; readonly getDocument?: () => DocumentOutput; readonly loadDocument?: (signal: AbortSignal) => Promise<DocumentOutput>; readonly unavailableReason?: string;
 }) {
-  const current = useRef({ sourceKey, getDocument }); current.current = { sourceKey, getDocument };
+  const current = useRef({ sourceKey, enabled: !!(getDocument || loadDocument) });
+  const enabled = !!(getDocument || loadDocument);
+  current.current = { sourceKey, enabled };
+  const pending = useRef<AbortController | null>(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    setLoading(false);
+    return () => { pending.current?.abort(); pending.current = null; };
+  }, [sourceKey, enabled]);
+  async function withDocument(work: (data: DocumentOutput) => void) {
+    if (!enabled || pending.current) return;
+    if (getDocument) {
+      try { work(getDocument()); } catch { setError(true); }
+      return;
+    }
+    if (!loadDocument) return;
+    const controller = new AbortController(); pending.current = controller;
+    setLoading(true); setError(false);
+    const active = () => !controller.signal.aborted && current.current.enabled && current.current.sourceKey === sourceKey;
+    try { const data = await loadDocument(controller.signal); if (active()) work(data); }
+    catch { if (active()) setError(true); }
+    finally { if (pending.current === controller) { pending.current = null; setLoading(false); } }
+  }
   const [preview, setPreview] = useState<{ key: string; html: string; kind: DocumentOutput['kind'] } | null>(null);
   const [error, setError] = useState(false), [ready, setReady] = useState(false); const frame = useRef<HTMLIFrameElement>(null);
-  const visible = !!getDocument && preview?.key === sourceKey;
-  useEffect(() => { if (!getDocument || preview && preview.key !== sourceKey) { setPreview(null); setReady(false); setError(false); } }, [!!getDocument, sourceKey, preview]);
+  const visible = enabled && preview?.key === sourceKey;
+  useEffect(() => { if (!enabled || preview && preview.key !== sourceKey) { setPreview(null); setReady(false); setError(false); } }, [enabled, sourceKey, preview]);
   useEffect(() => {
     if (!visible || !ready) return;
     const content = frame.current?.contentDocument;
@@ -197,11 +219,10 @@ export function DocumentOutputActions({ sourceKey, getDocument, unavailableReaso
     content?.addEventListener('keydown', escape);
     return () => content?.removeEventListener('keydown', escape);
   }, [visible, ready, preview]);
-  const download = () => {
-    if (!current.current.getDocument) return;
+  const download = (data: DocumentOutput) => {
     let url: string | null = null;
     try {
-      const data = current.current.getDocument(), bytes = createDocumentWorkbook(data);
+      const bytes = createDocumentWorkbook(data);
       url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const link = document.createElement('a'); link.href = url; link.download = filename(data); link.hidden = true; document.body.append(link);
       try { link.click(); } finally { link.remove(); }
@@ -209,18 +230,18 @@ export function DocumentOutputActions({ sourceKey, getDocument, unavailableReaso
     } catch { setError(true); } finally { if (url) URL.revokeObjectURL(url); }
   };
   const printButton=preview?<UIButton type="button" className="iw-button iw-primary" disabled={!ready} onClick={() => {
-        if (!current.current.getDocument || current.current.sourceKey !== preview.key || !ready) return;
+        if (!current.current.enabled || current.current.sourceKey !== preview.key || !ready) return;
         try { if (!frame.current?.contentWindow) throw new Error(); frame.current.contentWindow.focus(); frame.current.contentWindow.print(); } catch { setError(true); }
       }}>打开打印窗口</UIButton>:null;
-  return <><UIButton type="button" className="iw-text-button" disabled={!getDocument} title={!getDocument ? unavailableReason : undefined} onClick={download}>导出</UIButton>
-    <UIButton type="button" className="iw-text-button" disabled={!getDocument} title={!getDocument ? unavailableReason : undefined} onClick={() => {
-      if (!current.current.getDocument) return;
-      try { const data = current.current.getDocument(); setReady(false); setPreview({ key: sourceKey, html: createDocumentPrintHtml(data), kind: data.kind }); setError(false); } catch { setError(true); }
-    }}>打印</UIButton>
+  return <><UIButton type="button" className="iw-text-button" disabled={!enabled || loading} title={!enabled ? unavailableReason : undefined} onClick={() => void withDocument(download)}>导出</UIButton>
+    <UIButton type="button" className="iw-text-button" disabled={!enabled || loading} title={!enabled ? unavailableReason : undefined} onClick={() => void withDocument(data => {
+      setReady(false); setPreview({ key: sourceKey, html: createDocumentPrintHtml(data), kind: data.kind }); setError(false);
+    })}>打印</UIButton>
+    {loading && <span role="status">正在核对单据…</span>}
     {error && <span className="document-output-error" role="alert">单据输出未完成，请检查当前单据后重试。</span>}
     {visible && preview && <StandardOverlay title={preview.kind==='transfer'?'调拨单打印预览':'销货单打印预览'} footer={preview.kind==='sales'?printButton:undefined} label="单据打印预览" closeLabel="关闭打印预览" width={1180} close={() => { setPreview(null); setReady(false); }}>
       {preview.kind==='transfer'&&<div className="document-output-toolbar"><span>横向纸张 552 × 241 mm · 已保存内容</span>{printButton}</div>}
-      <iframe ref={frame} className="document-output-frame" title="已保存单据打印内容" sandbox="allow-same-origin allow-modals" srcDoc={preview.html} onLoad={() => { if (current.current.sourceKey === preview.key && current.current.getDocument) setReady(true); }} />
+      <iframe ref={frame} className="document-output-frame" title="已保存单据打印内容" sandbox="allow-same-origin allow-modals" srcDoc={preview.html} onLoad={() => { if (current.current.sourceKey === preview.key && current.current.enabled) setReady(true); }} />
     </StandardOverlay>}
   </>;
 }

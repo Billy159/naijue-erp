@@ -77,6 +77,14 @@
 .pc-arco-modal .pc-spec-picker {
   width: 100%;
 }
+.pc-arco-modal .pc-spec-picker .arco-input-tag-tag {
+  height: 23px;
+  line-height: 23px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--ca-surface, #fff);
+  color: var(--ca-ink);
+}
 .pc-arco-modal .pc-spec-picker .arco-input-tag-inner {
   max-height: 104px;
   overflow-y: auto;

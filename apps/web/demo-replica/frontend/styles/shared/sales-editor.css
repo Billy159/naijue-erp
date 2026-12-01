@@ -12,6 +12,8 @@
 #page .sale-editor .sale-doc-fields .tc-gold-field>:is(input:not([type=hidden]),select,.entity-control,.sale-read-value){box-sizing:border-box;width:100%;min-width:0;height:32px;min-height:32px;margin:0;padding:5px 9px;border:1px solid transparent;border-radius:var(--ca-radius-control);background:var(--ca-surface-muted);color:var(--ca-ink);font-size:13px;line-height:20px}
 #page .sale-editor .sale-doc-fields .tc-gold-field>.entity-control{padding:5px 9px!important}
 #page .sale-editor .sale-doc-fields .tc-gold-field>.sale-read-value{display:flex;align-items:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#page .sale-editor .sale-doc-fields .tc-gold-field>.sale-read-selection{padding:0 3px}
+.sale-read-selection-tag{display:block;box-sizing:border-box;flex:0 1 auto;min-width:0;max-width:100%;height:23px;padding:1px 7px;border-radius:3px;background:#fff;line-height:21px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #page .sale-editor .sale-doc-fields .sale-number-value{display:flex;align-items:center;min-height:32px;color:var(--ca-ink);font-size:13px;font-weight:600;line-height:20px;font-variant-numeric:tabular-nums}
 #page .sale-editor .sale-doc-fields .sale-date-field input[type=hidden]{display:none}
 #page .sale-editor .sale-doc-fields .sale-date-field .tc-arco-date-host{height:32px}
@@ -129,3 +131,22 @@
 /* New sales drafts share the transfer line's quiet edit affordance. */
 #page .sale-editor .sale-lines-table [data-sale-compact-identity] .sale-identity-trigger:focus-visible{outline:2px solid var(--ca-control-focus-border);outline-offset:2px}
 #page .sale-editor .sale-lines-table [data-sale-compact-identity] .sale-product-code{max-width:55%;font-weight:650}
+
+/* Saved sales detail: only the lines scroll, the summary keeps its own bottom row. */
+#page .sale-editor.tc-editor.sale-detail-workbench{height:calc(100dvh - var(--ui-topbar) - 32px);min-height:0}
+#page .sale-editor.sale-detail-workbench>.sale-entry-section{flex:1 1 auto;min-block-size:0}
+#page .sale-editor.sale-detail-workbench .sale-entry-section>.sale-lines{flex:0 1 auto;max-height:none}
+
+/* A wider gift label or extra confirmation must not shift the normal actions. */
+#page .sale-editor .sale-lines-table .sale-fixed-line-actions{
+ display:grid;grid-template-columns:32px 64px 32px;
+ justify-content:center;align-items:center;column-gap:3px;row-gap:0
+}
+#page .sale-editor .sale-lines-table .sale-fixed-line-actions>button{justify-self:stretch}
+#page .sale-editor .sale-lines-table .sale-line-extra-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:center;gap:2px}
+#page .sale-editor .sale-lines-table .sale-line-extra-actions:empty{display:none}
+
+/* Demo identity layout for settled rows; keep each numeric input's right edge on its column guide. */
+#page .sale-editor [data-sale-proposal-lines] td>input:is([aria-label="本行数量"],[aria-label="本行折扣"],[aria-label="本行成交单价"]){
+ display:block;margin-inline:auto 0;text-align:end
+}

@@ -1,6 +1,5 @@
 import { invalidSalesQuery, parseSalesListQuery } from './sales-query-validation.ts';
-import { invalidTransferQuery, parseTransferListQuery } from './transfer-query-validation.ts';
-import type { OrdinarySalesTotalsQuery, OrdinaryTransferTotalsQuery } from './ordinary-document-query-ports.ts';
+import type { OrdinarySalesTotalsQuery } from './ordinary-document-query-ports.ts';
 function envelope(value: unknown, invalid: () => never): { filter: unknown; expectedRevision: string } {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalid();
   const row = value as Record<string, unknown>;
@@ -11,8 +10,4 @@ function envelope(value: unknown, invalid: () => never): { filter: unknown; expe
 export function parseOrdinarySalesTotalsQuery(value: unknown): OrdinarySalesTotalsQuery {
   const row = envelope(value, invalidSalesQuery);
   return Object.freeze({ filter: parseSalesListQuery({ filter: row.filter, page: 1, pageSize: 20 }).filter, expectedRevision: row.expectedRevision });
-}
-export function parseOrdinaryTransferTotalsQuery(value: unknown): OrdinaryTransferTotalsQuery {
-  const row = envelope(value, invalidTransferQuery);
-  return Object.freeze({ filter: parseTransferListQuery({ filter: row.filter, page: 1, pageSize: 20 }).filter, expectedRevision: row.expectedRevision });
 }

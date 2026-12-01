@@ -137,7 +137,7 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
       // Product existence/image ownership are enforced by the existing exact-target native reader.
       // Shared product facts have no product-hall ownership and do not require stock presence.
       return snapshot(trusted, signal, activeProductRead, async identity => Object.freeze({ productId: target.productId,
-        ...(intent.kind === "basics" && identity.role === "SALESPERSON" ? { hideSupplier: true as const } : {}) }));
+        ...(intent.kind === "basics" && identity.role === "SALESPERSON" ? { hideSupplier: true as const, hideYear: true as const } : {}) }));
     } })
   });
 }

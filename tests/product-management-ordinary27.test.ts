@@ -41,3 +41,45 @@ test('ordinary27 exact zero is distinct from unknown and proof failures stop all
   assert.deepEqual(calls,['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY','ROLLBACK']);
  }
 });
+
+test('ordinary27 scopes inventory evidence to the selected page and still rejects a corrupt visible product', async () => {
+ const good = Array.from({length:100},(_,i)=>sid('product',9800+i)), broken = sid('product',9900);
+ const calls: {sql:string;values:unknown[]}[] = [];
+ const pool = { async connect(){ return {
+  async query(sql:string, values:unknown[]=[]){
+   calls.push({sql,values});
+   const key=sql.match(/product-management:([^ ]+) \*\//)?.[1];
+   const rows:Record<string,unknown>[] = key==='count' ? [{exact_total:'101',invalid_category_tree:false}]
+     : key==='page' ? (values[11]===0 ? good : [broken]).map(productId=>({
+       id:productId,product_code:'SYNTH',name:'Synthetic',category_name:'Category',year:null,season_name:null,
+       supplier_name:null,thickness:null,retail_price:null
+     }))
+     : key==='ordinary-stock-coverage' ? [{invalid_size:false,missing_sizes:false,
+       invalid_balance:sql.includes('matched_products') || (Array.isArray(values[0]) && values[0].includes(broken))}]
+     : key==='stock' ? good.map(id=>({id,quantity:'7'})) : [];
+   return {rows,rowCount:rows.length};
+  }, release(){}
+ };}};
+ let ready=0;
+ const runtime = {profile:'EXACT27' as const,contract:'UNIFIED_ORDINARY_RUNTIME27_V1' as const,
+  async assertReady(_:object,purpose:'ORDINARY_DOCUMENT_READ'){
+   assert.equal(purpose,'ORDINARY_DOCUMENT_READ');
+   assert.equal(calls.at(-1)?.sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   ready++;
+  }};
+ const reader = new PostgresProductManagementQueryReader(pool,null,null,undefined,runtime);
+ const first = await reader.readList({...read('all-warehouses'),parameters:{...parameters,page:1}});
+ assert.equal(first.exactTotal,101);
+ assert.deepEqual(first.items.map(item=>[item.id,item.totalStock]),good.map(id=>[id,'7']));
+ assert.deepEqual(calls.find(call=>call.sql.includes('ordinary-stock-coverage'))?.values,[good]);
+ assert.ok(calls.findIndex(call=>call.sql.includes('product-management:page')) <
+  calls.findIndex(call=>call.sql.includes('ordinary-stock-coverage')));
+ assert.equal(calls.at(-1)?.sql,'COMMIT');
+
+ calls.length=0;
+ await assert.rejects(reader.readList(read('all-warehouses')),{code:'PRODUCT_MANAGEMENT_INTEGRITY_FAILED'});
+ assert.deepEqual(calls.find(call=>call.sql.includes('ordinary-stock-coverage'))?.values,[[broken]]);
+ assert.ok(!calls.some(call=>call.sql.includes('product-management:stock */')));
+ assert.equal(calls.at(-1)?.sql,'ROLLBACK');
+ assert.equal(ready,2);
+});

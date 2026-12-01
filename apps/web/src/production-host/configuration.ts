@@ -25,6 +25,8 @@ export interface ProductionHostConfiguration {
     /** Presentation opt-in only after this release is paired with the v16 backend. */
     readonly documentResponsibleReady?: boolean;
     readonly newTransferResponsibleReady?: boolean;
+    /** Opt into the existing staff chooser only on editable saved transfers. */
+    readonly existingTransferResponsibleReady?: boolean;
     readonly parties?: false | { readonly readOnly: boolean };
     /** Explicit UI composition only; omitted flags stay false. Server authorizes every operation. */
     readonly maintenance?: { readonly products?: boolean; readonly storeSettings?: boolean; readonly staffSettings?: boolean; readonly paymentSettings?: boolean; readonly accountSettings?: boolean;
@@ -63,7 +65,7 @@ export function parseProductionHostConfiguration(value: unknown, pageOrigin?: st
       || !/^\/assets\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}\/$/.test(assets.basePath))
     || (http.basePath !== '/api' && http.basePath !== '/__naijue_candidate/replica-private-01/api') || session.verifyOnMount !== true
     || typeof assets.basePath !== 'string' || !/^\/assets\/(?:[A-Za-z0-9_-]+\/)*$/.test(assets.basePath)) return invalid();
-  const booleanKeys = ['inventory', 'sales', 'transfers', 'inventoryLedger', 'inventoryOutput', 'salesManualCreate', 'transferManualCreate', 'salesExistingEdit', 'transferExistingEdit', 'products', 'productCategories', 'barcodeSchemes', 'productViewer', 'productFullPage', 'salesProductFullPage', 'transferProductFullPage', 'staffSettings', 'paymentSettings', 'accountSettings', 'productStockOverview', 'productMediaReady', 'documentResponsibleReady', 'newTransferResponsibleReady'] as const;
+  const booleanKeys = ['inventory', 'sales', 'transfers', 'inventoryLedger', 'inventoryOutput', 'salesManualCreate', 'transferManualCreate', 'salesExistingEdit', 'transferExistingEdit', 'products', 'productCategories', 'barcodeSchemes', 'productViewer', 'productFullPage', 'salesProductFullPage', 'transferProductFullPage', 'staffSettings', 'paymentSettings', 'accountSettings', 'productStockOverview', 'productMediaReady', 'documentResponsibleReady', 'newTransferResponsibleReady', 'existingTransferResponsibleReady'] as const;
   const routes = record(row.routes, ['inventory', 'sales', 'transfers'], [...booleanKeys.slice(3), 'parties', 'productSettings', 'storeSettings', 'transferInitialSizeGroupId', 'maintenance', 'historyRevision', 'documentListProfile']);
   for (const key of booleanKeys) if (Object.hasOwn(routes, key) && typeof routes[key] !== 'boolean') return invalid();
   for (const [child, parent] of [['inventoryLedger', 'inventory'], ['inventoryOutput', 'inventory'], ['salesManualCreate', 'sales'], ['transferManualCreate', 'transfers'], ['salesExistingEdit', 'sales'], ['transferExistingEdit', 'transfers'], ['productViewer', 'products'], ['productFullPage', 'products'], ['salesProductFullPage', 'sales'], ['transferProductFullPage', 'transfers']] as const) {
@@ -71,6 +73,7 @@ export function parseProductionHostConfiguration(value: unknown, pageOrigin?: st
   }
   if (routes.productStockOverview === true && !['productFullPage', 'salesProductFullPage', 'transferProductFullPage'].some(key => routes[key] === true)) return invalid();
   const switches = Object.fromEntries(booleanKeys.filter(key => Object.hasOwn(routes, key)).map(key => [key, routes[key]]));
+  if (routes.existingTransferResponsibleReady === true && routes.transferExistingEdit !== true) return invalid();
   if (routes.newTransferResponsibleReady === true && !routes.transferManualCreate) return invalid();
   if (routes.documentResponsibleReady === true && !routes.salesManualCreate && !routes.salesExistingEdit && !routes.transferManualCreate && !routes.transferExistingEdit) return invalid();
   const extras: Record<string, unknown> = {};

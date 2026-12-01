@@ -246,7 +246,7 @@ test("SYNTHETIC V8 composition: one proven owned pool, retained routes and retir
     "/products/basics/query", "/products/specifications/query", "/products/images/query", "/products/image/query"];
   for (const url of posts) assert.ok(f.app.hasRoute({ method: "POST", url }), url);
   for (const url of ["/sales/query", "/sales/references/query", "/sales/detail/query", "/sales/history/query", "/sales/settlement-statistics/query", "/transfers/query",
-    "/transfers/detail/query", "/transfers/warehouses/query", "/transfers/history/query", "/sales/totals/query", "/transfers/totals/query"])
+    "/transfers/detail/query", "/transfers/warehouses/query", "/transfers/history/query", "/sales/totals/query"])
     assert.equal(f.app.hasRoute({ method: "POST", url }), false, url);
   for(const [url] of currentRoutes) assert.equal(f.app.hasRoute({method:"POST",url}),true,url);
   assert.equal(f.app.hasRoute({method:"POST",url:"/imported-history/sales/query"}),true);

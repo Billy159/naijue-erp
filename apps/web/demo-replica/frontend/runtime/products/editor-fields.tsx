@@ -76,7 +76,7 @@ export function EditorChoice(p:Props&{label:string;value:string|string[]|null;la
   while(node){if(owner.contains(node))return;const root:globalThis.Node=node.getRootNode();node=root instanceof ShadowRoot?root.host:null;}
   visible(false);
  }}><SourceControl css={editorControlCss}>{portal=>p.kind==='categories'
-  ?<Cascader aria-label={p.label} aria-required={p.required} options={roots} changeOnSelect expandTrigger="click" allowClear showSearch={{retainInputValueWhileSelect:false}} disabled={p.disabled??false} placeholder="选择商品分类" value={categoryValue} renderFormat={()=>categoryCaption}
+  ?<Cascader aria-label={p.label} aria-required={p.required} options={roots} changeOnSelect expandTrigger="click" allowClear showSearch={{retainInputValueWhileSelect:false}} disabled={p.disabled??false} placeholder="选择商品分类" value={categoryValue} renderFormat={()=>categoryCaption?<span className="ui-single-tag">{categoryCaption}</span>:''}
    getPopupContainer={()=>portal} dropdownMenuClassName="pc-category-options" triggerProps={{position:'bl',autoAlignPopupWidth:true,autoFitPosition:true,updateOnScroll:true,boundaryDistance:{bottom:12}}}
    onVisibleChange={visible} {...(!completeCategoryTree?{onSearch:setSearch}:{})}
    onChange={raw=>{const path=(Array.isArray(raw)?raw:[raw]).filter(value=>value!=null&&value!=='').map(String);if(p.onCategorySelection)p.onCategorySelection(path,path.map(id=>categoryName(id)??''));else p.change(path.length?[path.at(-1)!]:[]);}}
@@ -89,7 +89,7 @@ export function EditorChoice(p:Props&{label:string;value:string|string[]|null;la
  }}
    value={p.multiple?ids:ids[0]} inputValue={search} onInputValueChange={setSearch} getPopupContainer={()=>portal} onVisibleChange={visible} placeholder={'选择'+p.label}
    onChange={value=>p.change(Array.isArray(value)?value:value?[value]:[])} notFoundContent={notice}
-   renderFormat={(_option,value)=>{const id=String(value??'');return items.get(id)??p.optionLabels?.get(id)??p.labels.get(id)??id;}}
+   renderFormat={(_option,value)=>{const id=String(value??'');const label=items.get(id)??p.optionLabels?.get(id)??p.labels.get(id)??id;return p.multiple||!label?label:<span className="ui-single-tag">{label}</span>;}}
    dropdownRender={menu=><>{menu}{footer}</>} loading={pending}
   >{[...items].map(([id,name])=><Select.Option key={id} value={id}>{name}</Select.Option>)}</ClearableChoice>}</SourceControl></div>;
 }

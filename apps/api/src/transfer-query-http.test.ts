@@ -54,6 +54,12 @@ async function setup(t: TestContext, options: { authenticate?: TransferQueryHttp
   return { app, intents, reads, counts: () => ({ policyCalls, readCalls }), authenticateAs: (value: TransferActor | null) => { currentActor = value; },
     post: (url: string, payload: unknown) => app.inject({ method: "POST", url, payload: JSON.stringify(payload), headers: { "content-type": "application/json" } }) };
 }
+test("retired transfer aggregate has no route, policy lookup or database read", async t => {
+  const f = await setup(t);
+  const result = await f.post("/transfers/totals/query", {});
+  assert.equal(result.statusCode, 404);
+  assert.deepEqual(f.counts(), { policyCalls: 0, readCalls: 0 });
+});
 test("SYNTHETIC transfer query HTTP: three read routes use trusted actor/policy, never listen, and serialize exact counts/quantities", async t => {
   const f = await setup(t); assert.equal(f.app.server.listening, false);
   const list = await f.post("/transfers/query", input()); assert.equal(list.statusCode, 200); assert.equal(list.json().exactTotal, "9007199254740993");
@@ -202,4 +208,25 @@ test('normal transfer HTTP: original POST carries explicit dataset exact totals 
   assert.equal(body.historyCoverage, 'PUBLISHED_AUTHORIZED'); assert.equal(response.headers['cache-control'], 'no-store'); assert.equal(app.server.listening, false);
   assert.equal(app.hasRoute({ method: 'POST', url: '/transfers/commands' }), false);
   assert.equal((await app.inject({ method: 'POST', url: '/transfers/query', payload: { ...input(), batchId: sid('operation', 951) } })).statusCode, 400);
+});
+
+test('ordinary transfer only opts into current list categories for the authorized category popover', async t => {
+  const options: (true | undefined)[]=[];
+  const app=Fastify({ logger:false });t.after(()=>app.close());
+  app.register(createTransferQueryHttpPlugin({listProfile:'ordinary-v1',authenticate:async()=>actor,dependencies:{
+    authorization:{async authorize(_actor,intent){assert.equal(intent.kind,'detail');return {kind:'all'};}},
+    reader:{
+      async readList(){throw new Error('unused');},
+      async readWarehouses(){throw new Error('unused');},
+      async readDetail(read,current){assert.equal(read.parameters.transferId,ids.transfer);options.push(current);
+        const categorySummary=current?{basis:'CURRENT' as const,metric:'PRODUCT_COUNT' as const,items:[],hasMore:false,categoryCount:0n}
+          :{basis:'UNKNOWN' as const,metric:'PRODUCT_COUNT' as const,items:[],hasMore:false,categoryCount:null};
+        return {document:document(),stockBasis:'CUTOFF_HISTORY',references,catalog:catalog(),categorySummary};
+      }
+    }
+  }}));
+  const post=(header:Record<string,string>)=>app.inject({method:'POST',url:'/transfers/detail/query',payload:{transferId:ids.transfer},headers:{'x-naijue-document-summary':'category-v2',...header}});
+  const detail=await post({});assert.equal(detail.statusCode,200);assert.equal(detail.json().categorySummary.basis,'UNKNOWN');
+  const popover=await post({'x-naijue-document-list':'ordinary-v1'});assert.equal(popover.statusCode,200);assert.equal(popover.json().categorySummary.basis,'CURRENT');
+  assert.deepEqual(options,[undefined,true]);
 });

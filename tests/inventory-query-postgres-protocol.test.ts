@@ -506,7 +506,11 @@ test("SOURCE CONTRACT ONLY: no global member/SKU preload, source-history reconci
   const source = readFileSync(new URL("../adapters/postgres/src/inventory-query-reader.ts", import.meta.url), "utf8");
   assert.ok(!source.includes("readPublishedCutoffScope(")); assert.ok(!source.includes("sparseInventoryQuantity("));
   assert.ok(!/INSERT INTO|UPDATE naijue_erp|DELETE FROM/i.test(source));
-  assert.ok(source.includes("WHERE w.id=ANY($1::uuid[]) AND w.hall_id=ANY($2::uuid[]) AND s.id=ANY($3::uuid[])"));
+  assert.match(source, /page_warehouses AS MATERIALIZED \(\s*SELECT id FROM naijue_erp\.warehouse WHERE id=ANY\(\$1::uuid\[\]\) AND hall_id=ANY\(\$2::uuid\[\]\)/);
+  assert.match(source, /page_skus AS MATERIALIZED \(\s*SELECT id FROM naijue_erp\.sku WHERE id=ANY\(\$3::uuid\[\]\)/);
+  assert.ok(source.includes("FROM page_warehouses w CROSS JOIN page_skus s"));
+  assert.ok(source.includes("naijue_erp.standard_inventory_key_proof(w.id,s.id)"));
+  assert.ok(source.includes("l.warehouse_id=w.id AND l.sku_id=s.id"));
   assert.ok(source.includes("FROM authorized_warehouses w CROSS JOIN filtered_skus s"));
   assert.ok(source.includes("WHERE s.product_id = ANY($1::uuid[])"));
   assert.ok(source.includes("AND b.sku_id = ANY($3::uuid[])"));
