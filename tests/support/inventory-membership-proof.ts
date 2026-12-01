@@ -18,7 +18,7 @@ export function previousInventoryMembershipSource(source: string): string {
 export function inventoryCatalogStatusSql(source: string, seasonArray = false, runtime27 = false, excludePage = false): string {
   if(typeof seasonArray!=='boolean')throw new Error('Explicit finite season selector required');
   const sf=ts.createSourceFile('inventory-query-reader.ts',source,ts.ScriptTarget.Latest,true);
-  let catalogue:ts.Expression|undefined,status:ts.Expression|undefined,catalogues=0,statuses=0;
+  let catalogue:ts.Expression|undefined,status:ts.Expression|undefined,cutoff:ts.Expression|undefined,catalogues=0,statuses=0,cutoffs=0;
   const visit=(node:ts.Node):void=>{
     if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.name.text==='catalog'){
       catalogues++;
@@ -26,7 +26,13 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
       if(!fn||!ts.isArrowFunction(fn)||fn.parameters.length!==1||fn.parameters[0]!.name.getText(sf)!=='seasonArray'||ts.isBlock(fn.body))throw new Error('Unreviewed catalogue function');
       catalogue=fn.body;
     }
-    if(ts.isFunctionDeclaration(node)&&node.name?.text==='catalogStatus'){
+    if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.name.text==='cutoffProofSets'){
+      cutoffs++;
+      const fn=node.initializer;
+      if(!fn||!ts.isArrowFunction(fn)||fn.parameters.map(p=>p.name.getText(sf)).join(',')!=='warehouses,skus,batch'||ts.isBlock(fn.body))throw new Error('Unreviewed cutoff proof function');
+      cutoff=fn.body;
+    }
+    if(ts.isFunctionDeclaration(node)&&node.name?.text==='catalogStatusGroup'){
       const queries:ts.Expression[]=[];
       const query=(child:ts.Node):void=>{if(ts.isCallExpression(child)&&ts.isIdentifier(child.expression)&&child.expression.text==='query'){
         if(child.arguments.length!==2||child.arguments[1]!.getText(sf)!=='excludePage ? [...values, pageSkuIds] : values')throw new Error('Unreviewed catalog-status query');queries.push(child.arguments[0]!);
@@ -35,7 +41,7 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
     }
     ts.forEachChild(node,visit);
   };visit(sf);
-  if(catalogues!==1||statuses!==1||!catalogue||!status||!ts.isTemplateExpression(catalogue)||catalogue.templateSpans.length!==1||!ts.isTemplateExpression(status)||status.templateSpans.length!==7)throw new Error('Expected the reviewed finite inventory catalogue and status query');
+  if(catalogues!==1||statuses!==1||cutoffs!==1||!catalogue||!status||!cutoff||!ts.isTemplateExpression(cutoff)||!ts.isTemplateExpression(catalogue)||catalogue.templateSpans.length!==1||!ts.isTemplateExpression(status)||status.templateSpans.length!==7)throw new Error('Expected the reviewed finite inventory catalogue and status query');
   const span=catalogue.templateSpans[0]!,condition=span.expression;
   if(!ts.isConditionalExpression(condition)||!ts.isIdentifier(condition.condition)||condition.condition.text!=='seasonArray'
     ||!ts.isStringLiteral(condition.whenTrue)||condition.whenTrue.text!=='p.season_ids && $7::uuid[]'
@@ -58,12 +64,18 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
     return expr.text;
   };
   const stock = branch(stockSpan.expression, 'runtime27');
-  if (!ts.isTemplateExpression(stock.whenTrue) || stock.whenTrue.templateSpans.length !== 1)
+  if (!ts.isTemplateExpression(stock.whenTrue) || stock.whenTrue.templateSpans.length !== 2)
     throw new Error('Unreviewed stock SQL shape');
-  const stockTail = stock.whenTrue.templateSpans[0]!;
-  const page = branch(stockTail.expression, 'excludePage');
+  const [pageSpan, proofSpan] = stock.whenTrue.templateSpans;
+  const page = branch(pageSpan!.expression, 'excludePage');
   const pageSql = literal(page.whenTrue, 'WHERE NOT (s.id = ANY($9::uuid[]))'), allSql = literal(page.whenFalse, '');
-  const currentStock = stock.whenTrue.head.text + (excludePage ? pageSql : allSql) + stockTail.literal.text;
+  if (proofSpan!.expression.getText(sf) !== 'cutoffProofSets("authorized_warehouses", "stock_skus", "$8")')
+    throw new Error('Unreviewed cutoff proof interpolation');
+  const bindings = { warehouses:'authorized_warehouses', skus:'stock_skus', batch:'$8' };
+  if (cutoff.templateSpans.map(x=>x.expression.getText(sf)).join(',') !== 'batch,warehouses,skus')
+    throw new Error('Unreviewed cutoff proof interpolation');
+  const proof = cutoff.head.text + cutoff.templateSpans.map(x=>bindings[x.expression.getText(sf) as keyof typeof bindings]+x.literal.text).join('');
+  const currentStock = stock.whenTrue.head.text + (excludePage ? pageSql : allSql) + pageSpan!.literal.text + proof + proofSpan!.literal.text;
   const noStock = literal(stock.whenFalse, '');
   const tree = branch(treeSpan.expression, 'retainedDelete');
   literal(tree.whenTrue);

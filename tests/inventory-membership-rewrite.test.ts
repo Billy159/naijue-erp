@@ -33,12 +33,13 @@ test("inventory membership source: complete filtered range, publication/scope pr
   for (let number = 1; number <= 8; number++) assert.ok(currentSql.includes(`$${number}::uuid`));
   assert.match(source, /integrity\(!booleanValue\(row\.invalid_category_tree\) && !booleanValue\(row\.missing_sizes\) && !booleanValue\(row\.invalid_sku_size\) && !booleanValue\(row\.invalid_balance\)/u);
   assert.match(source, /if \(booleanValue\(row\.uncovered_sku\)\) \{\s*requireDomain\(runtime26 !== undefined, "INVENTORY_NOT_READY"[\s\S]*?await verifyAdditionalSkus\(query, catalog\(seasonArray\), values, "filtered_skus"\);/u);
-  assert.match(source, /let status = this\.runtime27 \? undefined : await catalogStatus\(query, values, this\.seasonArray, this\.runtime26, this\.retainedDelete\);[\s\S]*?const products =/u);
-  assert.match(source, /const rest = await catalogStatus\(query, values, this\.seasonArray, this\.runtime26, this\.retainedDelete, true, skuIds\)/u);
+  assert.match(source, /let status = this\.runtime27 \? undefined : await catalogStatus\(totalsQuery, values, this\.seasonArray, this\.runtime26, this\.retainedDelete\);[\s\S]*?const products =/u);
+  assert.match(source, /const rest = await catalogStatus\(totalsQuery, values, this\.seasonArray, this\.runtime26, this\.retainedDelete, true, skuIds\)/u);
   const remainder = inventoryCatalogStatusSql(source, false, true, true);
   assert.doesNotMatch(remainder, /\b(?:LIMIT|OFFSET)\b/u);
   assert.equal((remainder.match(/\$9::uuid\[\]/gu) ?? []).length, 1);
-  assert.match(remainder, /LEFT JOIN naijue_erp\.inventory_balance b[^\n]*\n\s*WHERE NOT \(s\.id = ANY\(\$9::uuid\[\]\)\)\),\s*stock_summary/u);
+  assert.match(remainder, /stock_skus AS MATERIALIZED \(\s*SELECT s\.\* FROM filtered_skus s WHERE NOT \(s\.id = ANY\(\$9::uuid\[\]\)\)/u);
+  assert.match(remainder, /inventory_balance b JOIN authorized_warehouses w ON w\.id=b\.warehouse_id JOIN stock_skus/u);
   assert.match(remainder, /EXISTS \(SELECT 1 FROM filtered_skus s WHERE NOT EXISTS \(\s*SELECT 1 FROM naijue_erp\.size_group_member m WHERE m\.size_group_id = s\.size_group_id AND m\.size_id = s\.size_id\)\) AS invalid_sku_size/u);
 });
 

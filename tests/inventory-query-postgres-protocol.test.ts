@@ -506,12 +506,12 @@ test("SOURCE CONTRACT ONLY: no global member/SKU preload, source-history reconci
   const source = readFileSync(new URL("../adapters/postgres/src/inventory-query-reader.ts", import.meta.url), "utf8");
   assert.ok(!source.includes("readPublishedCutoffScope(")); assert.ok(!source.includes("sparseInventoryQuantity("));
   assert.ok(!/INSERT INTO|UPDATE naijue_erp|DELETE FROM/i.test(source));
-  assert.match(source, /page_warehouses AS MATERIALIZED \(\s*SELECT id FROM naijue_erp\.warehouse WHERE id=ANY\(\$1::uuid\[\]\) AND hall_id=ANY\(\$2::uuid\[\]\)/);
-  assert.match(source, /page_skus AS MATERIALIZED \(\s*SELECT id FROM naijue_erp\.sku WHERE id=ANY\(\$3::uuid\[\]\)/);
+  assert.match(source, /page_warehouses AS MATERIALIZED \(\s*SELECT id,hall_id FROM naijue_erp\.warehouse WHERE id=ANY\(\$1::uuid\[\]\) AND hall_id=ANY\(\$2::uuid\[\]\)/);
+  assert.match(source, /page_skus AS MATERIALIZED \(\s*SELECT id,product_id,color_id,fit_id,size_id FROM naijue_erp\.sku WHERE id=ANY\(\$3::uuid\[\]\)/);
   assert.ok(source.includes("FROM page_warehouses w CROSS JOIN page_skus s"));
   assert.ok(source.includes("naijue_erp.standard_inventory_key_proof(w.id,s.id)"));
   assert.ok(source.includes("l.warehouse_id=w.id AND l.sku_id=s.id"));
-  assert.ok(source.includes("FROM authorized_warehouses w CROSS JOIN filtered_skus s"));
+  assert.ok(source.includes("FROM authorized_warehouses w CROSS JOIN stock_skus s"));
   assert.ok(source.includes("WHERE s.product_id = ANY($1::uuid[])"));
   assert.ok(source.includes("AND b.sku_id = ANY($3::uuid[])"));
   assert.ok(source.includes("FROM filtered_skus s WHERE NOT EXISTS"));
@@ -801,7 +801,9 @@ test('SCRIPTED current 27 inventory keeps missing balance unknown and existing z
  assert.deepEqual(cells[sizes[2]!.id], {state:'unknown',skuId:skuId(0,2)});
  assert.deepEqual(result.data.allMatchesTotal,{knownQuantity:'-2',unknownCells:1,completeness:'incomplete'});
  const sql = pool.calls.map(c=>c.sql).join('\n');
- assert.doesNotMatch(sql,/naijue_erp\.(?:import_record|import_source_row)|inventory_key_admission/i);
+ assert.doesNotMatch(sql,/naijue_erp\.import_source_row|inventory_key_admission|source_record_hash|source_file_ref/i);
+ assert.match(sql,/r.source_entity_type='STANDARD_BASELINE_APPROVAL'.*FINAL_BASELINE_SCOPE_V1/);
+ assert.match(sql,/SELECT target_id FROM explicit_cutoff_keys/);
  assert.match(sql,/standard_business_ready\(\)/);
 });
 
@@ -812,7 +814,10 @@ test('SCRIPTED current 27 candidates and complete output use native facts withou
   const reader=new PostgresInventoryQueryReader(pool,null,undefined,null,runtime);
   if(mode==='candidates') assert.equal((await reader.readCandidates(candidate(pool))).data.items.length,1);
   else {const frames=[];for await (const frame of reader.readInventoryOutput(read(pool))) frames.push(frame); const last=frames.at(-1);assert.equal(last?.kind,'complete');if(!last||last.kind!=='complete')throw new Error('Complete output required');assert.deepEqual(last.allMatchesTotal,{knownQuantity:'-2',unknownCells:1,completeness:'incomplete'});}
-  assert.doesNotMatch(pool.calls.map(c=>c.sql).join('\n'),/naijue_erp\.(?:import_record|import_source_row)|inventory_key_admission/i);
+  const sql=pool.calls.map(c=>c.sql).join('\n');
+  assert.doesNotMatch(sql,/naijue_erp\.import_source_row|inventory_key_admission|source_record_hash|source_file_ref/i);
+  if(mode==='candidates') assert.doesNotMatch(sql,/naijue_erp\.import_record/i);
+  else assert.match(sql,/SELECT target_id FROM explicit_cutoff_keys/);
  }
 });
 
@@ -858,7 +863,7 @@ test('SCRIPTED end-to-end V27 unknown passes backend DTO, web response, stream, 
 
 test('SCRIPTED V27 exact sparse-zero proof feeds page and all-filter totals without broad dimension admission',async()=>{
  const pool=new ScriptedPool();pool.transform=(stage,rows)=>stage==='publication'?[{id:batchId,ready:true}]:stage==='catalog-status'?rows.map(r=>({...r,quantity:'0',unknown_count:'0'})):stage==='balances'?rows.map(r=>r.balance_present?r:{...r,zero_proof_state:'EXPLICIT_ZERO'}):rows;
- const runtime={profile:'EXACT27' as const,contract:'UNIFIED_ORDINARY_RUNTIME27_V1' as const,async assertReady(){}};const result=await new PostgresInventoryQueryReader(pool,null,undefined,null,runtime).readInventory(read(pool));assert.deepEqual(result.data.products[0]!.colorFits[0]!.rows[0]!.cells[sizes[2]!.id],{state:'known',skuId:skuId(0,2),quantity:'0'});assert.deepEqual(result.data.allMatchesTotal,{knownQuantity:'-2',unknownCells:0,completeness:'complete'});for(const c of pool.calls.filter(c=>/inventory:catalog-status|inventory:balances/.test(c.sql))){assert.match(c.sql,/standard_inventory_key_proof\(w.id,s.id\)/);assert.doesNotMatch(c.sql,/inventory_key_admission/);}
+ const runtime={profile:'EXACT27' as const,contract:'UNIFIED_ORDINARY_RUNTIME27_V1' as const,async assertReady(){}};const result=await new PostgresInventoryQueryReader(pool,null,undefined,null,runtime).readInventory(read(pool));assert.deepEqual(result.data.products[0]!.colorFits[0]!.rows[0]!.cells[sizes[2]!.id],{state:'known',skuId:skuId(0,2),quantity:'0'});assert.deepEqual(result.data.allMatchesTotal,{knownQuantity:'-2',unknownCells:0,completeness:'complete'});for(const c of pool.calls.filter(c=>/inventory:catalog-status|inventory:balances/.test(c.sql))){assert.match(c.sql,/standard_inventory_key_proof\((?:w.id,s.id|warehouse_id,sku_id)\)/);assert.doesNotMatch(c.sql,/inventory_key_admission/);}
  for(const fault of ['NONZERO','BROKEN','ledger']){const bad=new ScriptedPool();bad.transform=(stage,rows)=>stage==='publication'?[{id:batchId,ready:true}]:stage==='catalog-status'?rows.map(r=>({...r,unknown_count:'1'})):stage==='balances'?rows.map(r=>r.balance_present?r:{...r,zero_proof_state:fault==='ledger'?'EXPLICIT_ZERO':fault,ledger_present:fault==='ledger'}):rows;await assert.rejects(new PostgresInventoryQueryReader(bad,null,undefined,null,runtime).readInventory(read(bad)),code('INVENTORY_INTEGRITY_FAILED'));assert.equal(stages(bad).at(-1),'ROLLBACK');}
 });
 
@@ -884,6 +889,26 @@ test("EXACT27 page and remainder form a disjoint complete stock proof in one sna
   assert.equal(stages(bad).at(-1),"ROLLBACK");
  }
  function readerFor(p: ScriptedPool){return new PostgresInventoryQueryReader(p,null,undefined,null,runtime);}
+});
+
+test("EXACT27 groups keep full stock totals and page rows in the same snapshot", async () => {
+ const pool=new ScriptedPool();
+ pool.count=101;
+ const hallId=inventoryScope.hallIds[0]!;
+ const warehouses=Array.from({length:19},(_,i)=>({id:inventoryId("warehouse",200+i),hallId,label:"Warehouse "+i}));
+ pool.scope={...inventoryScope,warehouses};
+ pool.transform=(stage,rows,values)=>stage==="publication"?[{id:batchId,ready:true}]:
+   stage==="catalog-status"?rows.map(row=>({...row,quantity:(values![0] as string[]).length===18?"-7":"4",unknown_count:"1"})):rows;
+ const runtime={profile:"EXACT27" as const,contract:"UNIFIED_ORDINARY_RUNTIME27_V1" as const,async assertReady(){}};
+ const result=await new PostgresInventoryQueryReader(pool,null,undefined,null,runtime).readInventory(read(pool));
+ assert.equal(result.data.exactTotalProducts,101);
+ assert.deepEqual(result.data.allMatchesTotal,{knownQuantity:"-203",unknownCells:5502,completeness:"incomplete"});
+ const calls=pool.calls.filter(c=>c.sql.includes("inventory:catalog-status"));
+ assert.deepEqual(calls.flatMap(c=>c.values[0]),warehouses.map(w=>w.id));
+ assert.equal(calls.length,2);
+ assert.equal(pool.connects,1);
+ assert.equal(stages(pool)[0],"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+ assert.equal(stages(pool).at(-1),"COMMIT");
 });
 
 test("EXACT27 valid page cannot hide invalid off-page stock evidence", async () => {
