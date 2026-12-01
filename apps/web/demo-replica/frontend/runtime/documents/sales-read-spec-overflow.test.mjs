@@ -133,3 +133,10 @@ test('full specification dialog opens, closes, reopens and returns focus without
   await rm(temp,{recursive:true,force:true});
  }
 });
+
+test('desktop read-only payment columns follow the header; edit and narrow rules remain separate',()=>{
+ assert.match(css,/160px repeat\(5,minmax\(0,1fr\)\);align-items:start;gap:var\(--sales-document-column-gap,8px\)/);
+ assert.match(css,/\.sale-doc-fields>\.sale-payment-field\{grid-column:4\/span 3!important/);
+ assert.match(css,/@media \(width > 1100px\)\{\s*#page \.sale-detail-workbench \.sale-payment-read\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\);column-gap:var\(--sales-document-column-gap,8px\);max-width:none\}\s*#page \.sale-detail-workbench \.sale-payment-read strong\{text-align:start\}/);
+ assert.match(css,/@media \(max-width:620px\)[^\n]*\.sale-payment-read\{grid-template-columns:80px minmax\(0,1fr\) 90px\}/);
+});

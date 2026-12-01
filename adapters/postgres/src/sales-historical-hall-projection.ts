@@ -293,9 +293,12 @@ ${approvalArchive} CROSS JOIN LATERAL (SELECT s.source_audit_values->'historical
  * Each selected source chunk is expanded once; unrelated batch chunks are absent.
  * Query-plan/engine performance still requires separate PostgreSQL acceptance. */
 export const HISTORICAL_SALES_HALL_BATCH_CTES=`authorized_hall_headers AS MATERIALIZED (SELECT * FROM page_headers),${migrationRows(legacyApprovalLookup,legacyApprovalDigest,legacyCaptureCoverage)}`;
-/** Detail use is one authorized header. */
-export const HISTORICAL_SALES_HALL_PROJECTION_SQL=`(WITH authorized_hall_headers AS (SELECT h.*),${migrationRows(detailApprovalLookup,detailApprovalDigest,detailCaptureCoverage,detailApprovalArchive,true)}
- SELECT coalesce((SELECT historical_hall_proofs FROM hall_results),'[]'::jsonb)) AS historical_hall_proofs`;
+/** Detail use is one authorized header. The historical graph cannot return
+ * proof for a runtime header, so don't enter its correlated subplan at all. */
+export const HISTORICAL_SALES_HALL_PROJECTION_SQL=`CASE WHEN h.stock_basis='CUTOFF_HISTORY' THEN
+ (WITH authorized_hall_headers AS (SELECT h.*),${migrationRows(detailApprovalLookup,detailApprovalDigest,detailCaptureCoverage,detailApprovalArchive,true)}
+ SELECT coalesce((SELECT historical_hall_proofs FROM hall_results),'[]'::jsonb))
+ ELSE '[]'::jsonb END AS historical_hall_proofs`;
 
 /** Provenance is optional for old records. Malformed/present but unverified
  * evidence fails closed; it must not be laundered into a source-original label. */

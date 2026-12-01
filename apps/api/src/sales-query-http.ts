@@ -7,6 +7,7 @@ import { createSalesQueryService } from "../../../packages/application/src/sales
 import { invalidSalesQuery } from "../../../packages/application/src/sales-query-validation.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { exactJson } from "./sales-http.ts";
+import { observeSalesDetailMode } from "./request-diagnostics.ts";
 
 export interface SalesQueryAuthenticationInput {
   readonly headers: Readonly<IncomingHttpHeaders>; readonly ip: string; readonly method: string; readonly url: string;
@@ -65,10 +66,13 @@ export function createSalesQueryHttpPlugin(options: SalesQueryHttpOptions): Fast
         const actor = actors.get(request); const state = reads.get(request);
         if (!actor || !state) throw new Error("Missing trusted sales query context");
         if (options.listProfile === 'ordinary-v1' && (url === '/sales/query' || url === '/sales/totals/query')) requireOrdinaryDocumentProfile(request.headers['x-naijue-document-list']);
-        const result = url === '/sales/detail/query'
-          ? await service.readDetail(actor, request.body, state.controller.signal, options.listProfile === 'ordinary-v1' && request.headers['x-naijue-sales-detail'] === 'view-v1')
+        const detailRoute = url === '/sales/detail/query';
+        const lightweight = detailRoute && options.listProfile === 'ordinary-v1' && request.headers['x-naijue-sales-detail'] === 'view-v1';
+        if (detailRoute) observeSalesDetailMode(lightweight ? 'VIEW' : 'FULL');
+        const result = detailRoute
+          ? await service.readDetail(actor, request.body, state.controller.signal, lightweight)
           : await read(actor, request.body, state.controller.signal);
-        return reply.type("application/json").send(exactJson(url==='/sales/query'?documentListWire(result,request.headers['x-naijue-document-summary'],options.listProfile,request.headers['x-naijue-document-list'],request.headers['x-naijue-sales-return-display']):url==='/sales/totals/query'?ordinaryDocumentTotalsWire(result):url==='/sales/detail/query'?salesDetailWire(result,request.headers['x-naijue-document-summary']):result));
+        return reply.type("application/json").send(exactJson(url==='/sales/query'?documentListWire(result,request.headers['x-naijue-document-summary'],options.listProfile,request.headers['x-naijue-document-list'],request.headers['x-naijue-sales-return-display'],request.headers['x-naijue-sales-list-categories']):url==='/sales/totals/query'?ordinaryDocumentTotalsWire(result):url==='/sales/detail/query'?salesDetailWire(result,request.headers['x-naijue-document-summary']):result));
       });
     }
   };

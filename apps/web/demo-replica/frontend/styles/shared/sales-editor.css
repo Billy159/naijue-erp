@@ -6,7 +6,7 @@
 #page .sale-editor #sale-save-state{flex:none;margin-left:-5px;font-size:12px}
 #page .sale-editor .sale-head .actions{flex:none;flex-wrap:nowrap;margin-left:auto}
 #page .sale-editor>.sale-doc-header.tc-doc-header{display:block!important;margin:0 0 8px;padding:0!important;border:0;border-radius:0;background:transparent}
-#page .sale-editor .sale-doc-fields.tc-gold-doc-fields{display:grid;grid-template-columns:160px repeat(5,minmax(0,1fr));align-items:start;gap:8px}
+#page .sale-editor .sale-doc-fields.tc-gold-doc-fields{display:grid;grid-template-columns:160px repeat(5,minmax(0,1fr));align-items:start;gap:var(--sales-document-column-gap,8px)}
 #page .sale-editor .sale-doc-fields>.tc-gold-field{display:flex;flex-direction:column;align-items:stretch;gap:4px;min-width:0;max-width:none;margin:0;color:var(--ca-ink-2);font-size:12px}
 #page .sale-editor .sale-doc-fields .sale-field-label{min-height:16px;line-height:16px}
 #page .sale-editor .sale-doc-fields .tc-gold-field>:is(input:not([type=hidden]),select,.entity-control,.sale-read-value){box-sizing:border-box;width:100%;min-width:0;height:32px;min-height:32px;margin:0;padding:5px 9px;border:1px solid transparent;border-radius:var(--ca-radius-control);background:var(--ca-surface-muted);color:var(--ca-ink);font-size:13px;line-height:20px}
@@ -101,6 +101,12 @@
 #page .sale-editor .sale-payment-row{grid-template-columns:minmax(100px,calc((100% - 16px)/3)) minmax(0,1fr) 110px 80px;gap:8px}
 #page .sale-editor .sale-payment-read{grid-template-columns:100px minmax(160px,1fr) 110px;max-width:560px}
 #page .sale-editor .sale-payment-read strong{text-align:right}
+/* The last three desktop header columns are equal. Reuse their spacing for
+   the read-only method, account and amount, without altering edit controls. */
+@media (width > 1100px){
+  #page .sale-detail-workbench .sale-payment-read{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:var(--sales-document-column-gap,8px);max-width:none}
+  #page .sale-detail-workbench .sale-payment-read strong{text-align:start}
+}
 @media (max-width:1100px){#page .sale-editor .sale-payment-row{grid-template-columns:minmax(100px,1fr) minmax(140px,1.35fr) 100px}#page .sale-editor .sale-payment-actions{grid-column:1/-1;justify-content:end}}
 @media (max-width:620px){#page .sale-editor .sale-payment-row{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}#page .sale-editor .sale-payment-read{grid-template-columns:80px minmax(0,1fr) 90px}}
 

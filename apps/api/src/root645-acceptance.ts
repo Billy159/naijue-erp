@@ -97,8 +97,15 @@ const queries = new Set([
   '/api/inventory/query', '/api/inventory/ledger/query',
   '/api/sales/query', '/api/sales/detail/query', '/api/sales/references/query',
   '/api/transfers/query', '/api/transfers/detail/query', '/api/transfers/warehouses/query',
-  '/api/products/basics/query', '/api/products/images/query', '/api/products/specifications/query',
-  '/api/dictionary-read/seasons/query',
+  '/api/current-form/saved-edit-sku-batch-v2/query',
+  '/api/product-management/query', '/api/product-management/candidates/query',
+  '/api/products/basics/query', '/api/products/images/query', '/api/products/image/query',
+  '/api/products/specifications/query', '/api/products/prices/query', '/api/products/barcodes/query',
+  '/api/products/stock/query', '/api/products/stock-overview/query',
+  '/api/catalogue-settings-read/categories/query', '/api/catalogue-settings-read/colors/query',
+  '/api/catalogue-settings-read/fits/query',
+  '/api/dictionary-read/size-groups/query', '/api/dictionary-read/seasons/query',
+  '/api/dictionary-read/barcode-schemes/query', '/api/dictionary-read/barcode-scheme/query',
 ]);
 
 export function permitsRoot645Api(method: string | undefined, url: string): boolean {

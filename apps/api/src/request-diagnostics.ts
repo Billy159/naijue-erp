@@ -59,12 +59,13 @@ const readRoutes=new Set([
 const routes=new Set([...readRoutes,'/auth/login','/auth/logout','/auth/change-password','/sales/commands','/transfers/commands','/products/commands','/product-maintenance/commands','/staff/commands','/accounts/commands','/products/v2/commands','/healthz','/readyz']);
 const codes=new Set(['UNAUTHENTICATED','FORBIDDEN','NOT_FOUND','INTERNAL_ERROR','CAPACITY_ADMISSION_UNAVAILABLE','LOGIN_ADMISSION_BUSY','PASSWORD_WORK_BUSY','PG_POOL_OVERLOADED','PG_POOL_CLOSED','PG_ACQUIRE_TIMEOUT','PG_ACQUIRE_FAILED','PG_CLIENT_CLOSED','PG_QUERY_IN_PROGRESS','PG_QUERY_FAILED','PG_RELEASE_FAILED','SERVICE_NOT_READY','PRODUCT_MANAGEMENT_READ_TIMEOUT','PRODUCT_MANAGEMENT_READ_ABORTED','PRODUCT_MANAGEMENT_STOCK_NOT_READY']);
 export type DiagnosticStage='HOST_VALIDATION'|'AUTHENTICATION'|'VALIDATION'|'HANDLER'|'POOL_ACQUIRE'|'DB_QUERY'|'SERIALIZE'|'COMPLETE';
-const timedRoutes = new Set(['/inventory/query','/transfers/query','/products/basics/query',
+const timedRoutes = new Set(['/inventory/query','/sales/detail/query','/transfers/query','/products/basics/query',
  '/products/images/query','/products/specifications/query','/dictionary-read/seasons/query']);
 type ReadPhase = PostgresDiagnosticSample['phase']|'A';
-const readPhases = new Set<ReadPhase>(['P','Q','IP','IW','IC','IB','IT','DR','TC','TP','TM','A']);
+const readPhases = new Set<ReadPhase>(['P','Q','IP','IW','IC','IB','IT','DR','TC','TP','TM','A','SD','SH','SP','SL','SS','SO']);
 type ReadTiming = Partial<Record<ReadPhase, number>>;
-interface FixedReadDiagnostics { ms:ReadTiming; admission?:ProductionAdmissionReason; first?:ReadPhase; state?:string; pressure?:PostgresDiagnosticSample['pressure']; inventoryPageCheck?:InventoryPageCheck; inventoryCoverage?:InventoryPageCoverage; inventoryTotalsDispatched?:boolean }
+type SalesDetailMode = 'VIEW' | 'FULL';
+interface FixedReadDiagnostics { ms:ReadTiming; salesDetailMode?:SalesDetailMode; admission?:ProductionAdmissionReason; first?:ReadPhase; state?:string; pressure?:PostgresDiagnosticSample['pressure']; inventoryPageCheck?:InventoryPageCheck; inventoryCoverage?:InventoryPageCoverage; inventoryTotalsDispatched?:boolean }
 export interface RequestDiagnostic { readFacts?:FixedReadDiagnostics;readonly requestId:string;routeTemplate:string;operation:'READ'|'WRITE';stage:DiagnosticStage;errorCode:string|null;failureStage:DiagnosticStage|null;poolRejections:number;admissionRejections:number}
 const contexts=new WeakMap<IncomingMessage,RequestDiagnostic>(),local=new AsyncLocalStorage<RequestDiagnostic>();
 export function createRequestDiagnostic(request:IncomingMessage,requestId=randomUUID()):RequestDiagnostic{
@@ -97,6 +98,12 @@ export function observeRequestStage(stage:DiagnosticStage,error?:unknown,sample?
   if(code==='PG_POOL_OVERLOADED'||code==='PG_ACQUIRE_TIMEOUT')context.poolRejections=1;
   if(code==='CAPACITY_ADMISSION_UNAVAILABLE'||code==='LOGIN_ADMISSION_BUSY'||code==='PASSWORD_WORK_BUSY')context.admissionRejections=1;
  }
+}
+/** Store the selected server branch, never a header value or document identifier. */
+export function observeSalesDetailMode(mode: SalesDetailMode): void {
+ const context = local.getStore();
+ if(context?.routeTemplate !== '/sales/detail/query')return;
+ (context.readFacts ??= {ms:{}}).salesDetailMode = mode;
 }
 const inventoryPageChecks = new Set<InventoryPageCheck>(["KEY_COVERAGE","KEY_IDENTITY","STOCK_PRESENCE","MISSING_BALANCE_PROOF","MISSING_BALANCE_LEDGER","STORED_BALANCE_NO_LEDGER","STORED_BALANCE_VALUE","PAGE_MATRIX"]);
 export function observeInventoryPageCheck(error: InventoryPageCheckError): void {

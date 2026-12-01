@@ -131,7 +131,7 @@ test('ordinary caller mutation during readiness does not change the captured act
 
 test('ordinary unpublished business readiness fails before count/page/totals, never successful empty',async()=>{const c=new Client();c.businessReady=false;const f=reader(c);await assert.rejects(f.reader.readSalesList(sales()),e=>rejected(e,'ORDINARY_DOCUMENTS_NOT_READY'));await assert.rejects(f.reader.readTransferList(transfer()),e=>rejected(e,'ORDINARY_DOCUMENTS_NOT_READY'));assert.ok(!c.calls.some(x=>/ordinary-document:(count|page|totals)/.test(x.sql)));assert.equal(c.calls.at(-1)!.sql,'ROLLBACK');c.businessReady=undefined;await assert.rejects(f.reader.readTransferList(transfer()),e=>rejected(e,'INVALID_DATABASE_VALUE'));});
 
-for (const profile of ['source-confirmed-ordinary-documents-v1', 'source-confirmed-unified-native-v1'] as const) for (const kind of ['sales', 'transfers'] as const) test(`ordinary ${kind} ${profile} cutoff categories use the current catalog only for transfer lists`, async () => {
+for (const profile of ['source-confirmed-ordinary-documents-v1', 'source-confirmed-unified-native-v1'] as const) for (const kind of ['sales', 'transfers'] as const) test(`ordinary ${kind} ${profile} cutoff category metrics retain their original provenance`, async () => {
   const c = new Client(); c.exactTotal = '2';
   const make = kind === 'sales' ? salesRow : transferRow;
   c.pageRows = [make({ stock_basis: 'CUTOFF_HISTORY' }), make({ id: id(15), stock_basis: 'RUNTIME_LEDGER' })];
@@ -147,7 +147,7 @@ for (const profile of ['source-confirmed-ordinary-documents-v1', 'source-confirm
   assert.match(sql, /h\.stock_basis/);
   assert.match(sql, /FROM page_headers p JOIN naijue_erp\.(?:sales|transfer)_line/);
   if(kind==='sales'){
-    assert.match(sql, /LEFT JOIN naijue_erp\.product cp ON cp\.id=s\.product_id AND p\.stock_basis='RUNTIME_LEDGER'/);
+    assert.match(sql, /LEFT JOIN naijue_erp\.product cp ON cp\.id=s\.product_id LEFT JOIN naijue_erp\.product_category/);
     assert.match(sql, /FROM page_lines WHERE stock_basis='RUNTIME_LEDGER' AND/);
   }else{
     assert.match(sql, /LEFT JOIN naijue_erp\.product cp ON cp\.id=s\.product_id LEFT JOIN naijue_erp\.product_category/);
@@ -313,4 +313,13 @@ test('maintained EXACT27 totals use only certified source and preserve original 
       assert.ok(sql.includes('unknown_count>0'));
     }else assert.ok(sql.includes(`JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current`));
   }
+});
+
+test('ordinary sales list projects current category names for cutoff history without inventing quantities',async()=>{
+  const c=new Client();c.exactTotal='1';
+  c.pageRows=[salesRow({stock_basis:'CUTOFF_HISTORY',quantity:null,incoming_quantity:null,outgoing_quantity:null,current_category_names:['西服','长裤']})];
+  const result=await reader(c).reader.readSalesList(sales());
+  assert.deepEqual(result.items[0]!.currentCategoryNames,['西服','长裤']);
+  assert.equal(result.items[0]!.quantity,null);
+  assert.equal(result.items[0]!.categorySummary.basis,'UNKNOWN');
 });

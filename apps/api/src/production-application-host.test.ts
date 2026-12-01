@@ -93,13 +93,19 @@ test("Root645 host allows the real read and authentication paths and never dispa
     const handle = await createProductionRequestHandler({ api: { ...p.api, trustedOrigin: ROOT645_ACCEPTANCE_ORIGIN },
       configuration: cfg, privateStage: "root645" });
     for (const route of ["auth/login", "auth/logout", "inventory/query", "sales/query", "sales/detail/query",
-      "transfers/query", "transfers/detail/query"]) {
+      "transfers/query", "transfers/detail/query", "current-form/saved-edit-sku-batch-v2/query",
+      "product-management/query", "product-management/candidates/query", "products/image/query",
+      "products/prices/query", "products/barcodes/query", "products/stock/query", "products/stock-overview/query",
+      "catalogue-settings-read/categories/query", "catalogue-settings-read/colors/query", "catalogue-settings-read/fits/query",
+      "dictionary-read/size-groups/query", "dictionary-read/seasons/query", "dictionary-read/barcode-schemes/query",
+      "dictionary-read/barcode-scheme/query"]) {
       assert.equal(invoke(handle, "/api/" + route, "POST", host).body, "API404", route);
     }
     assert.equal(invoke(handle, "/api/auth/session", "GET", host).body, "API404");
     const routedCount = p.routed.length;
     for (const route of ["auth/password", "sales/commands", "transfers/commands", "transfers/prepare-existing",
-      "inventory/output/query", "products/media/uploads", "sales/%63ommands"]) {
+      "inventory/output/query", "products/media/uploads", "products/v2/commands",
+      "catalogue/categories/commands", "product-management/query?all=true", "sales/%63ommands"]) {
       assert.equal(invoke(handle, "/api/" + route, "POST", host).status, 404, route);
     }
     assert.equal(invoke(handle, "/api/sales/query", "GET", host).status, 404);

@@ -113,10 +113,16 @@ function ordinaryPage(value:unknown,p:{page:number;pageSize:number}) {
  for(const item of row.items){if(!item||typeof item!=='object'||item.dataset!=='LIVE'||item.batchId!==null||!Object.hasOwn(item,'categorySummary'))invalid();const summary=item.categorySummary;if(!summary||typeof summary!=='object'||!Object.hasOwn(summary,'categoryCount'))invalid();}
  return row;
 }
+function currentCategoryFields(value:unknown):string[]{
+ if(!value||typeof value!=='object'||!Object.hasOwn(value,'currentCategoryNames'))return [];
+ const names=(value as Record<string,unknown>).currentCategoryNames;
+ if(!Array.isArray(names)||names.length>3||names.some(name=>typeof name!=='string'||!name.trim())||new Set(names).size!==names.length)invalid();
+ return ['currentCategoryNames'];
+}
 export function ordinarySalesResponse(value:unknown,p:Readonly<SalesListQuery>):OrdinarySalesPage {
  const row=ordinaryPage(value,p);
  // Reuse strict ordinary row/filter validation, not the legacy envelope or history decoder.
- const seen=new Set<string>();for(const value of row.items as unknown[]){const item=record(value,[...salesFields,...historicalHallFields(value),...identityFields,...categoryFields(value,'QUANTITY',true),...returnDisplayFields(value)]);const key=identity(item);if(seen.has(key))invalid();seen.add(key);salesListResponse({page:1,pageSize:p.pageSize,exactTotal:'1',items:[nativeFields(item,[...salesFields,...historicalHallFields(item)])]},{...p,page:1});}
+ const seen=new Set<string>();for(const value of row.items as unknown[]){const item=record(value,[...salesFields,...historicalHallFields(value),...identityFields,...categoryFields(value,'QUANTITY',true),...returnDisplayFields(value),...currentCategoryFields(value)]);const key=identity(item);if(seen.has(key))invalid();seen.add(key);salesListResponse({page:1,pageSize:p.pageSize,exactTotal:'1',items:[nativeFields(item,[...salesFields,...historicalHallFields(item)])]},{...p,page:1});}
  return value as OrdinarySalesPage;
 }
 export function ordinaryTransferResponse(value:unknown,p:Readonly<TransferListQuery>):OrdinaryTransferPage {
@@ -126,7 +132,7 @@ export function ordinaryTransferResponse(value:unknown,p:Readonly<TransferListQu
 function ordinaryTotals(value:unknown,expectedRevision:string,fields:readonly string[]){readRevision(expectedRevision);const row=record(value,['profile','readRevision','exactTotal','totals']);if(row.profile!=='ORDINARY_DOCUMENT_TOTALS_V1'||row.readRevision!==expectedRevision)invalid();exact(row.exactTotal,true);const totals=record(row.totals,fields);return totals;}
 export function ordinarySalesTotalsResponse(value:unknown,expectedRevision:string):OrdinarySalesTotalsPage {const totals=ordinaryTotals(value,expectedRevision,salesTotals);salesQuantities(totals);for(const field of ['grossAmount','orderDiscount','netDue'])exact(totals[field]);return value as OrdinarySalesTotalsPage;}
 export function createOrdinaryListReader(options:HttpQueryOptions){
- const http=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-document-list','ordinary-v1');headers.set('x-naijue-document-summary','category-v2');headers.set('x-naijue-sales-return-display','pure-return-v1');return options.fetch(input,{...init,headers});}});
+ const http=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-document-list','ordinary-v1');headers.set('x-naijue-document-summary','category-v2');headers.set('x-naijue-sales-return-display','pure-return-v1');headers.set('x-naijue-sales-list-categories','current-v1');return options.fetch(input,{...init,headers});}});
  return Object.freeze({
  readTransferCategories: transferCategoryReader(http,true),
  readSales(read:QueryRead<SalesListQuery>){const p=parseSalesListQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/sales/query',p,read.signal,value=>ordinarySalesResponse(value,p));},

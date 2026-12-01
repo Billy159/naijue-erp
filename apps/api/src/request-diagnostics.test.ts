@@ -1,7 +1,7 @@
 import { InventoryPageCheckError } from '../../../adapters/postgres/src/inventory-query-reader.ts';
 import test from 'node:test';import assert from 'node:assert/strict';import type {IncomingMessage} from 'node:http';
 import Fastify from 'fastify';
-import {createRequestDiagnostic,withRequestDiagnostic,observeInventoryPageCheck,observeRequestStage,installRequestDiagnostics,requestDiagnostic} from './request-diagnostics.ts';
+import {createRequestDiagnostic,withRequestDiagnostic,observeInventoryPageCheck,observeSalesDetailMode,observeRequestStage,installRequestDiagnostics,requestDiagnostic} from './request-diagnostics.ts';
 test('diagnostic context preserves server ID across asynchronous work and emits only closed error codes',async()=>{
  const context=createRequestDiagnostic({url:'/api/product-management/query?SECRET',method:'POST'} as IncomingMessage);
  await withRequestDiagnostic(context,async()=>{await new Promise(r=>setImmediate(r));observeRequestStage('POOL_ACQUIRE',{code:'PG_POOL_OVERLOADED',message:'SECRET SQL PASSWORD'});observeRequestStage('SERIALIZE');});
@@ -56,4 +56,17 @@ test("inventory application integrity is distinct from SQL failure and survives 
  assert.equal(context.failureStage,'HANDLER');
  assert.deepEqual(context.readFacts,{ms:{IB:3,Q:2},inventoryPageCheck:'MISSING_BALANCE_LEDGER'});
  assert.ok(!JSON.stringify(context).includes('PRIVATE_DETAIL'));
+});
+
+test('sales detail retains the fixed request mode, SQL phase and the first timeout without payload', () => {
+ const context = createRequestDiagnostic({url:'/sales/detail/query',method:'POST'} as IncomingMessage);
+ withRequestDiagnostic(context, () => {
+  observeSalesDetailMode('FULL');
+  observeRequestStage('DB_QUERY', undefined, {phase:'SH',elapsedMs:3});
+  observeRequestStage('DB_QUERY', {code:'57014',message:'PRIVATE SQL'}, {phase:'SO',elapsedMs:5001});
+  observeRequestStage('DB_QUERY', {code:'40P01',message:'PRIVATE ROLLBACK'}, {phase:'Q',elapsedMs:2});
+ });
+ assert.equal(context.errorCode,'DB_TIMEOUT');
+ assert.deepEqual(context.readFacts,{ms:{SH:3,SO:5001,Q:2},salesDetailMode:'FULL',first:'SO',state:'57014'});
+ assert.ok(!JSON.stringify(context).includes('PRIVATE'));
 });

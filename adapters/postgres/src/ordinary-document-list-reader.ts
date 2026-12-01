@@ -139,6 +139,11 @@ function categories(row: Record<string, unknown>, kind: Kind, unknownQuantity: b
   requireDomain(BigInt(items.length) === (categoryCount > 3n ? 3n : categoryCount) && row.category_has_more === (categoryCount > 3n), 'INVALID_DATABASE_VALUE', 'Category preview count mismatch');
   return { basis: 'CURRENT', metric, items, hasMore: row.category_has_more, categoryCount };
 }
+function salesCurrentCategoryNames(value: unknown): readonly string[] {
+  requireDomain(Array.isArray(value) && value.length <= 3 && value.every(name => typeof name === 'string' && name.trim().length > 0)
+    && new Set(value).size === value.length, 'INVALID_DATABASE_VALUE', 'Bounded current category labels required');
+  return value as string[];
+}
 function salesSummary(row: Record<string, unknown>): OrdinarySalesSummary {
   const documentId = id('sales', row.id), version = versionFromSql(row.version), q = quantities(row);
   const currentPureReturn = row.stock_basis === 'RUNTIME_LEDGER' && row.business_type === 'RETURN' && row.pure_return_lines === true;
@@ -149,7 +154,8 @@ function salesSummary(row: Record<string, unknown>): OrdinarySalesSummary {
     status: choice(row.status, ['DRAFT', 'APPROVED', 'VOID']), version, grossAmount: moneyFromSql(row.gross_amount), orderDiscount: moneyFromSql(row.order_discount), netDue: moneyFromSql(row.net_due),
     updatedAt: nullableString(row.updated_at), responsibleStaffId: nullableId('staff', row.responsible_staff_id), responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name),
     hallName: nullableString(row.hall_name), warehouseName: stringValue(row.warehouse_name), customerName: stringValue(row.customer_name), salespersonName: nullableString(row.salesperson_name), ...q, ...(currentPureReturn ? {currentPureReturn:true as const} : {}),
-    dataset: 'LIVE', batchId: null, documentId, effectiveVersion: version, productSummary: products(row), categorySummary: categories(row, 'sales', q.quantity === null) };
+    dataset: 'LIVE', batchId: null, documentId, effectiveVersion: version, productSummary: products(row), categorySummary: categories(row, 'sales', q.quantity === null),
+    ...(row.current_category_names === undefined ? {} : { currentCategoryNames: salesCurrentCategoryNames(row.current_category_names) }) };
 }
 function transferSummary(row: Record<string, unknown>): OrdinaryTransferSummary {
   const documentId = id('transfer', row.id), version = versionFromSql(row.version);
@@ -254,7 +260,7 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderK
     page_lines AS MATERIALIZED (SELECT p.id AS document_id,p.stock_basis,l.id AS line_id,l.line_no,l.quantity::numeric AS quantity,${kind === 'sales' ? 'l.is_gift' : 'false'} AS is_gift,
       s.product_id,l.product_code_snapshot,l.product_name_snapshot,cc.id AS category_id,cc.name AS category_name
       FROM page_headers p JOIN naijue_erp.${lineTable} l ON l.${owner}=p.id AND l.is_current
-      LEFT JOIN naijue_erp.sku s ON s.id=l.sku_id LEFT JOIN naijue_erp.product cp ON cp.id=s.product_id${kind === 'sales' ? " AND p.stock_basis='RUNTIME_LEDGER'" : ''} LEFT JOIN naijue_erp.product_category cc ON cc.id=cp.category_id),
+      LEFT JOIN naijue_erp.sku s ON s.id=l.sku_id LEFT JOIN naijue_erp.product cp ON cp.id=s.product_id LEFT JOIN naijue_erp.product_category cc ON cc.id=cp.category_id),
     page_metrics AS (${quantityMetrics('page_lines',kind==='sales')}),
     category_groups AS (SELECT document_id,category_id,category_name,min(line_no) AS first_line,
       ${kind === 'sales' ? 'sum(quantity)' : 'CASE WHEN bool_or(product_id IS NULL) THEN NULL ELSE count(DISTINCT product_id) END'} AS value
@@ -263,16 +269,21 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderK
     category_ranked AS (SELECT *,row_number() OVER(PARTITION BY document_id ORDER BY first_line,category_id) AS category_row FROM category_groups),
     category_summaries AS (SELECT document_id,jsonb_agg(jsonb_build_object('categoryId',category_id,'categoryName',category_name,'value',value::text) ORDER BY category_row) FILTER(WHERE category_row<=3) AS category_items,
       count(*)::text AS category_count,count(*)>3 AS category_has_more FROM category_ranked GROUP BY document_id),
-    products AS (SELECT *,row_number() OVER(PARTITION BY document_id,coalesce(product_id::text,'line:'||line_id::text) ORDER BY line_no,line_id) AS identity_row FROM page_lines),
+    ${kind === 'sales' ? `current_category_names AS (
+      SELECT document_id,array_agg(category_name ORDER BY category_row) FILTER(WHERE category_row<=3) AS names
+      FROM (SELECT document_id,category_name,row_number() OVER(PARTITION BY document_id ORDER BY min(line_no),category_name COLLATE "C") AS category_row
+      FROM page_lines WHERE category_name IS NOT NULL AND btrim(category_name)<>'' GROUP BY document_id,category_name) ranked
+      GROUP BY document_id),
+    ` : ''}products AS (SELECT *,row_number() OVER(PARTITION BY document_id,coalesce(product_id::text,'line:'||line_id::text) ORDER BY line_no,line_id) AS identity_row FROM page_lines),
     previews AS (SELECT *,row_number() OVER(PARTITION BY document_id ORDER BY line_no,line_id) AS preview_row FROM products WHERE identity_row=1),
     product_summaries AS (SELECT document_id,CASE WHEN count(*) FILTER(WHERE product_id IS NULL)>0 THEN NULL ELSE count(*) END::text AS product_count,
       jsonb_agg(jsonb_build_object('productId',product_id,'productCodeSnapshot',product_code_snapshot,'productNameSnapshot',product_name_snapshot) ORDER BY preview_row) FILTER(WHERE preview_row<=3) AS product_items,
       count(*)>3 AS product_has_more FROM previews GROUP BY document_id)
     SELECT ${headerColumns}${includeOrderKey ? ',h.created_at AS list_order_created_at' : ''},${quantity},${kind==='sales'?'q.pure_return_lines,':''}CASE WHEN ps.document_id IS NULL THEN '0' ELSE ps.product_count END AS product_count,
       coalesce(ps.product_items,'[]'::jsonb) AS product_items,coalesce(ps.product_has_more,false) AS product_has_more,
-      coalesce(cs.category_items,'[]'::jsonb) AS category_items,coalesce(cs.category_count,'0') AS category_count,coalesce(cs.category_has_more,false) AS category_has_more
+      coalesce(cs.category_items,'[]'::jsonb) AS category_items,coalesce(cs.category_count,'0') AS category_count,coalesce(cs.category_has_more,false) AS category_has_more${kind === 'sales' ? ',coalesce(cn.names,ARRAY[]::text[]) AS current_category_names' : ''}
     FROM page_headers h ${headerJoins} LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.staff creator ON creator.id=h.created_by_staff_id
-      LEFT JOIN page_metrics q ON q.document_id=h.id LEFT JOIN product_summaries ps ON ps.document_id=h.id LEFT JOIN category_summaries cs ON cs.document_id=h.id
+      LEFT JOIN page_metrics q ON q.document_id=h.id LEFT JOIN product_summaries ps ON ps.document_id=h.id LEFT JOIN category_summaries cs ON cs.document_id=h.id${kind === 'sales' ? ' LEFT JOIN current_category_names cn ON cn.document_id=h.id' : ''}
     ORDER BY h.created_at DESC NULLS LAST,h.id ASC`;
 }
 function countSql(kind: Kind, p: Predicate): string {

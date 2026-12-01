@@ -19,7 +19,7 @@ class Client {
   this.calls.push({sql,values});let rows:Record<string,unknown>[]=[];
   if(sql.includes('read-authorization:identity'))rows=[{account_id:actor.accountId,staff_id:sid('staff',1),login_enabled:this.enabled,role:'SALESPERSON',employment_status:'在职',hall_id:actor.hallId,native_hall_id:actor.hallId,hall_enabled:true}];
   else if(sql.includes('ordinary-detail:ready'))rows=[{business_ready:this.ready}];
-  else if(sql.startsWith('SELECT h.id')){assert.match(sql,/standard_business_ready\(\)/);if(!this.native)assert.match(sql,/b.status='IMPORTED'/);assert.match(sql,/h.hall_id=\$\d+::uuid/);rows=this.hidden?[]:[{...header(),stock_basis:this.basis}];}
+  else if(/^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/.test(sql)){assert.match(sql,/standard_business_ready\(\)/);if(!this.native)assert.match(sql,/b.status='IMPORTED'/);assert.match(sql,/h.hall_id=\$\d+::uuid/);rows=this.hidden?[]:[{...header(),stock_basis:this.basis}];}
   else if(sql.includes('FROM naijue_erp.sales_line'))rows=[];
   else if(sql.includes('FROM naijue_erp.sales_settlement')){assert.match(sql,/LIMIT \$2$/);assert.deepEqual(values,[ids.sales,2001]);rows=Array.from({length:this.count},(_,i)=>({id:sid('settlement',100+i),sales_id:ids.sales,line_no:i+1,payment_account_id:ids.payment,payment_method_id_snapshot:i%2?null:sid('paymentMethod',31),direction:i%2?'REFUND':'RECEIVE',amount:'90071992547409.93',account_name_snapshot:i%2?null:'original account',method_name_snapshot:null,current_account_name:'current account',current_method_name:'current method'}));}
   else assert.match(sql,/^(BEGIN|COMMIT|ROLLBACK)/);
@@ -42,8 +42,9 @@ test('native27 detail permits only authorized header-correlated immutable hall p
  const c=new Client(16);let connections=0;const reader=new PostgresSalesQueryReader({async connect(){connections++;return c;}},{profile:'source-confirmed-unified-native-v1',runtime27:{profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(client:object,purpose:string){assert.equal(client,c);assert.equal(purpose,'ORDINARY_DOCUMENT_READ');}}} as never);
  c.native=true;const result=await reader.readDetail(read());assert.equal(result.document.settlements.length,16);assert.equal(connections,1);
  assert.ok(c.calls.every(row=>!/import_source|raw_fields|FOR UPDATE|FOR SHARE/.test(row.sql)));
- const headerCalls=c.calls.filter(row=>row.sql.startsWith('SELECT h.id'));assert.equal(headerCalls.length,1);
- const headerCall=headerCalls[0]!;assert.match(headerCall.sql,/authorized_hall_headers AS \(SELECT h\.\*\)/);
+ const headerCalls=c.calls.filter(row=>/^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/.test(row.sql));assert.equal(headerCalls.length,1);
+ const headerCall=headerCalls[0]!;assert.match(headerCall.sql,/CASE WHEN h.stock_basis='CUTOFF_HISTORY' THEN\s+\(WITH authorized_hall_headers AS \(SELECT h\.\*\)/);
+ assert.match(headerCall.sql,/ELSE '\[\]'::jsonb END AS historical_hall_proofs/);
  assert.match(headerCall.sql,/JOIN naijue_erp\.import_record s ON s\.id=\(m\.source_record_id\)::uuid/);
  assert.match(headerCall.sql,/a\.operation_id IN\(SELECT \(pointer->>'operationId'\)::uuid FROM hall_pointers/);
  assert.match(headerCall.sql,/h\.hall_id=\$\d+::uuid/);assert.ok(headerCall.values.includes(ids.sales));assert.ok(headerCall.values.includes(ids.hall));
@@ -59,7 +60,7 @@ class OriginClient extends Client {
   if(sql.includes('sales-origin:inactive-lines')){this.calls.push({sql,values});return {rows:this.inactive,rowCount:this.inactive.length};}
   if(sql.includes('FROM naijue_erp.sales_line')){this.calls.push({sql,values});const rows=[{id:sid('salesLine',801),sales_id:ids.sales,line_no:1,sku_id:ids.sku,quantity:this.quantity,reference_price:'1.25',deal_price:'1.25',line_amount:this.quantity==='2'?'2.50':'-2.50',allocated_discount:null,is_gift:false,pricing_rule:'UNIT_PRICE',discount_tenths:null,zero_confirmed:false,is_current:true,product_id:sid('product',804),category_id:null,category_name:null,product_code_snapshot:'P',product_name_snapshot:'Product',color_name_snapshot:'Blue',fit_name_snapshot:'A5',size_name_snapshot:'M',barcode_snapshot:null}];return {rows,rowCount:1};}
   const result=await super.query(sql,values);
-  if(sql.startsWith('SELECT h.id'))result.rows=result.rows.map(r=>({...r,version:this.docVersion,gross_amount:this.quantity==='2'?'2.50':'-2.50',order_discount:'0.25',net_due:this.quantity==='2'?'2.25':'-2.75'}));
+  if(/^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/.test(sql))result.rows=result.rows.map(r=>({...r,version:this.docVersion,gross_amount:this.quantity==='2'?'2.50':'-2.50',order_discount:'0.25',net_due:this.quantity==='2'?'2.25':'-2.75'}));
   return result;
  }
 }

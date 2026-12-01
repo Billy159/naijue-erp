@@ -131,6 +131,9 @@ interface Lease { close(error?: Error | boolean): void }
 
 // Fixed tags are the only SQL-derived data eligible for request diagnostics.
 const queryPhases = {
+  'sales-detail:header':'SH', 'sales-detail:header-proof':'SP', 'sales-detail:lines':'SL',
+  'sales-detail:settlements':'SS', 'sales-origin:inactive-lines':'SO', 'sales-retained-approval:history':'SO',
+  'document-inventory:anchor':'SO', 'ordinary-detail:ready':'SD',
   'inventory:publication':'IP', 'inventory:warehouses':'IW',
   'inventory:admission-witness':'IW', 'inventory:native-admission-witness':'IW',
   'inventory:additional-sku-qualification':'IW', 'inventory:products':'IC',

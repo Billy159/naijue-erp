@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import Fastify from "fastify";
+import { installRequestDiagnostics, requestDiagnostic } from "./request-diagnostics.ts";
 import { createSalesSessionAuthenticator } from "./authentication.ts";
 import { createSalesQueryHttpPlugin } from "./sales-query-http.ts";
 import type { SalesQueryHttpOptions } from "./sales-query-http.ts";
@@ -30,12 +31,18 @@ async function setup(t: TestContext, options: { authenticate?: SalesQueryHttpOpt
       received: minorAmount("9007199254740993"), refunded: minorAmount("125"), accounts: [{ paymentAccountId: ids.payment, received: minorAmount("9007199254740993"), refunded: minorAmount("125") }] }; }
   };
   if (options.viewReader) reader.readViewDetail = async read => { viewCalls++; return reader.readDetail(read); };
-  const app = Fastify({ logger: false }); app.register(createSalesQueryHttpPlugin({ authenticate: options.authenticate ?? (async () => currentActor), ...(options.ordinaryHistory ? {listProfile:'ordinary-v1' as const,ordinaryHistory:true as const} : {}), dependencies: {
+  const app = Fastify({ logger: false });
+  const details: Array<'VIEW'|'FULL'|undefined> = [];
+  installRequestDiagnostics(app);
+  app.addHook('onResponse', async request => {
+    if (request.routeOptions.url === '/sales/detail/query') details.push(requestDiagnostic(request.raw)?.readFacts?.salesDetailMode);
+  });
+  app.register(createSalesQueryHttpPlugin({ authenticate: options.authenticate ?? (async () => currentActor), ...(options.ordinaryHistory ? {listProfile:'ordinary-v1' as const,ordinaryHistory:true as const} : {}), dependencies: {
     authorization: { async authorize(context, intent, signal) { policyCalls++; intents.push(intent); assert.deepEqual(context, actor); assert.ok(signal instanceof AbortSignal);
       return options.authorize ? options.authorize(context, intent, signal) : { kind: "restricted", clauses: [{ hallId: ids.hall }] }; } }, reader
   } }));
   t.after(() => app.close()); await app.ready();
-  return { app, intents, viewCalls: () => viewCalls, counts: () => ({ policyCalls, readCalls }), authenticateAs: (value: ActorContext | null) => { currentActor = value; },
+  return { app, intents, details, viewCalls: () => viewCalls, counts: () => ({ policyCalls, readCalls }), authenticateAs: (value: ActorContext | null) => { currentActor = value; },
     post: (url: string, payload: unknown) => app.inject({ method: "POST", url, payload: JSON.stringify(payload), headers: { "content-type": "application/json" } }) };
 }
 test("SYNTHETIC sales query HTTP: five read routes use current trusted actor/policy, no listener, exact bigint strings", async t => {
@@ -242,6 +249,8 @@ test('ordinary view-only negotiation keeps same read authorization and preserves
   const asView = () => f.app.inject({ method: 'POST', url, payload, headers: { 'content-type': 'application/json', 'x-naijue-sales-detail': 'view-v1' } });
   const view = await asView(); assert.equal(view.statusCode, 200); assert.deepEqual(view.json(), full.json());
   assert.equal(f.viewCalls(), 1); assert.deepEqual(f.intents.map(intent => intent.kind), ['detail', 'detail']);
+  assert.deepEqual(f.details, ['FULL','VIEW']);
+  assert.ok(!view.body.includes('salesDetailMode') && !full.body.includes('salesDetailMode'));
   f.authenticateAs(null); assert.equal((await asView()).statusCode, 401); assert.equal(f.viewCalls(), 1);
   const denied = await setup(t, { ordinaryHistory: true, viewReader: true, async authorize() { throw new DomainError('FORBIDDEN', 'Denied'); } });
   assert.equal((await denied.app.inject({ method: 'POST', url, payload, headers: { 'content-type': 'application/json', 'x-naijue-sales-detail': 'view-v1' } })).statusCode, 403);

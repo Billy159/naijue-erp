@@ -359,3 +359,28 @@ test("bounded observer records fixed tags, first DB failure and point-in-time sa
   assert.ok(!JSON.stringify({inventory,preview,transfer}).includes("PRIVATE"));
   await pool.dispose();
 });
+
+test("sales detail phase records the original driver timeout before rollback, without SQL or binds", async () => {
+  const {createRequestDiagnostic,withRequestDiagnostic,observeRequestStage} = await import("../apps/api/src/request-diagnostics.ts");
+  const {IncomingMessage} = await import("node:http"); const {Socket} = await import("node:net");
+  const req = new IncomingMessage(new Socket()); req.url = "/api/sales/detail/query"; req.method = "POST";
+  const detail = createRequestDiagnostic(req);
+  const driver = new SyntheticDriver(), raw = new SyntheticClient();
+  driver.steps.push(async () => raw);
+  const pool = new BoundedPostgresPool(config(), () => driver, observeRequestStage);
+  await withRequestDiagnostic(detail, async () => {
+    const session = await pool.connect();
+    await session.query("/* sales-detail:header */ SELECT $1", ["PRIVATE_ID"]);
+    raw.steps.push(async () => {throw Object.assign(new Error("PRIVATE_SQL"), {code:"57014"});});
+    await assert.rejects(session.query("/* sales-detail:header-proof */ SELECT $1", ["PRIVATE_ID"]), {code:"57014"});
+    await session.query("ROLLBACK");
+    session.release();
+  });
+  assert.equal(detail.readFacts?.first,"SP");
+  assert.equal(detail.readFacts?.state,"57014");
+  assert.equal(detail.errorCode,"DB_TIMEOUT");
+  assert.equal(detail.failureStage,"DB_QUERY");
+  assert.ok(detail.readFacts?.ms.SH !== undefined && detail.readFacts.ms.SP !== undefined);
+  assert.ok(!JSON.stringify(detail).includes("PRIVATE"));
+  await pool.dispose();
+});

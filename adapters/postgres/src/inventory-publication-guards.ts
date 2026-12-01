@@ -1,3 +1,5 @@
+import type { PgSalesClient } from './sales-unit-of-work.ts';
+
 /** Exact table/trigger pairs, not a same-name count over arbitrary tables. This is capability evidence,
  * not protection against a privileged owner disabling/corrupting/re-enabling guards. */
 export const GUARD_CAPABILITY = `/* inventory:guards */ SELECT
@@ -25,3 +27,34 @@ export const GUARD_CAPABILITY = `/* inventory:guards */ SELECT
       JOIN pg_catalog.pg_class c ON c.oid = i.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid WHERE n.nspname = 'naijue_erp' AND c.relname = required.table_name
       AND x.relname = required.index_name AND i.indisunique AND i.indisvalid AND i.indisready)) AS integrity_guards_present`;
+
+// Uses the inventory maintained V1 certificate in this transaction only. Uninstalled or uncertified retains the original proof.
+export async function maintainedInventoryAvailable(query: PgSalesClient['query'], batchId?: string): Promise<boolean> {
+  const catalog = (await query(`/* ordinary-stock:maintained-capability */
+    SELECT coalesce(pg_catalog.has_table_privilege(
+      pg_catalog.to_regclass('naijue_erp.inventory_maintained_state_v1'),'SELECT')
+      AND pg_catalog.has_table_privilege(
+        pg_catalog.to_regclass('naijue_erp.inventory_maintained_key_v1'),'SELECT'),false) AS installed`)).rows;
+  if (catalog.length!==1 || catalog[0]?.installed!==true) return false;
+  const state = (await query(`/* ordinary-stock:maintained-generation */ SELECT EXISTS (
+    SELECT 1 FROM naijue_erp.inventory_maintained_state_v1 WHERE singleton AND published_batch_id=${batchId === undefined ? `(
+      SELECT CASE WHEN count(*)=1 THEN (array_agg(id))[1] END
+      FROM naijue_erp.import_batch WHERE status='IMPORTED' AND inventory_mode='CUTOFF_STOCK_BASELINE'
+      AND mapping_version='STANDARD_INITIAL_EXPLICIT_KEYS_V1' AND completed_at IS NOT NULL
+    )` : '$1::uuid'}
+  ) AND (SELECT count(*) FROM (VALUES
+    ('inventory_balance','inventory_maintained_balance_change_v1','inventory_maintained_balance_v1'),
+    ('inventory_ledger','inventory_maintained_ledger_change_v1','inventory_maintained_ledger_v1'),
+    ('import_record','inventory_maintained_import_key_v1','inventory_maintained_invalidate_v1'),
+    ('import_record','inventory_maintained_import_mutation_v1','inventory_maintained_invalidate_v1'),
+    ('import_batch','inventory_maintained_batch_mutation_v1','inventory_maintained_invalidate_v1'),
+    ('operation_receipt','inventory_maintained_receipt_mutation_v1','inventory_maintained_invalidate_v1'),
+    ('audit_change','inventory_maintained_audit_mutation_v1','inventory_maintained_invalidate_v1'),
+    ('inventory_balance','inventory_maintained_balance_truncate_v1','inventory_maintained_invalidate_v1'),
+    ('inventory_ledger','inventory_maintained_ledger_truncate_v1','inventory_maintained_invalidate_v1')
+  ) AS expected(relation_name, trigger_name, function_name) JOIN pg_catalog.pg_trigger t
+    ON t.tgrelid=pg_catalog.to_regclass('naijue_erp.'||relation_name) AND t.tgname=trigger_name
+    AND t.tgfoid=pg_catalog.to_regprocedure('naijue_erp.'||function_name||'()')
+    AND t.tgenabled IN ('O','A'))=9 AS ready`,batchId === undefined ? [] : [batchId])).rows;
+  return state.length===1 && state[0]?.ready===true;
+}

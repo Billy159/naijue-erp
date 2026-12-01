@@ -63,9 +63,15 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
     return expr.text;
   };
   const stock = branch(stockSpan.expression, 'runtime27');
-  if (!ts.isTemplateExpression(stock.whenTrue) || stock.whenTrue.templateSpans.length !== 6)
+  if (!ts.isTemplateExpression(stock.whenTrue) || stock.whenTrue.templateSpans.length !== 3)
     throw new Error('Unreviewed stock SQL shape');
-  const [pageSpan, proofSpan, coverageSpan, missingSpan, stateSpan, countSpan] = stock.whenTrue.templateSpans;
+  const [pageSpan, proofSpan, maintainedSpan] = stock.whenTrue.templateSpans;
+  const maintainedBranch = branch(maintainedSpan!.expression, 'maintained');
+  literal(maintainedBranch.whenTrue);
+  const fallback = maintainedBranch.whenFalse;
+  if (!ts.isTemplateExpression(fallback) || fallback.templateSpans.length !== 4)
+    throw new Error('Unreviewed native stock fallback SQL shape');
+  const [coverageSpan, missingSpan, stateSpan, countSpan] = fallback.templateSpans;
   const page = branch(pageSpan!.expression, 'excludePage');
   const pageSql = literal(page.whenTrue, 'WHERE NOT (s.id = ANY($9::uuid[]))'), allSql = literal(page.whenFalse, '');
   if (proofSpan!.expression.getText(sf) !== 'cutoffProofSets("authorized_warehouses", "stock_skus", "$8")')
@@ -79,7 +85,7 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
     return literal(sealedOnly ? choice.whenTrue : choice.whenFalse) + span.literal.text;
   };
   const currentStock = stock.whenTrue.head.text + (excludePage ? pageSql : allSql) + pageSpan!.literal.text + proof + proofSpan!.literal.text
-    + [coverageSpan!, missingSpan!, stateSpan!, countSpan!].map(chooseSealed).join('');
+    + fallback.head.text + [coverageSpan!, missingSpan!, stateSpan!, countSpan!].map(chooseSealed).join('') + maintainedSpan!.literal.text;
 
   const noStock = literal(stock.whenFalse, '');
   const tree = branch(treeSpan.expression, 'retainedDelete');

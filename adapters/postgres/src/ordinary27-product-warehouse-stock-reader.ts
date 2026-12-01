@@ -6,42 +6,12 @@ import { checkedInventoryScope } from '../../../packages/application/src/invento
 import { checkedProductDetailsScope, checkedProductStockPage, parseProductDetailsPageQuery, checkedProductStockOverviewScope, parseProductStockOverviewQuery, checkedProductStockOverviewResult } from '../../../packages/application/src/product-details-query-validation.ts';
 import type { ProductDetailsPageQuery, ProductDetailsScopedRead, ProductStockOverviewScopedRead, ProductWarehouseStockReader } from '../../../packages/application/src/product-details-query-ports.ts';
 import type { InventoryQuery, InventoryQueryAuthorization } from '../../../packages/application/src/inventory-query-contracts.ts';
+import { maintainedInventoryAvailable } from './inventory-publication-guards.ts';
 import type { PgSalesPool, PgSalesClient } from './sales-unit-of-work.ts';
 import type { OrdinaryDocumentRuntime27Capability } from './ordinary-document-list-reader.ts';
 const must=(ok:unknown,code='INVENTORY_INTEGRITY_FAILED')=>requireDomain(ok,code,'Product warehouse inventory unavailable');
 const uint=(v:unknown):bigint=>{must(typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v));return BigInt(v as string)};
 const signed=(v:unknown):bigint=>{must(typeof v==='string'&&/^(0|[1-9]\d*|-[1-9]\d*)$/.test(v)&&v.length<=100);return BigInt(v as string)};
-// Uses the inventory maintained V1 certificate in this transaction only. Uninstalled or uncertified retains the original proof.
-async function maintainedProductStockAvailable(query: PgSalesClient['query']): Promise<boolean> {
-  const catalog = (await query(`/* ordinary-stock:maintained-capability */
-    SELECT coalesce(pg_catalog.has_table_privilege(
-      pg_catalog.to_regclass('naijue_erp.inventory_maintained_state_v1'),'SELECT')
-      AND pg_catalog.has_table_privilege(
-        pg_catalog.to_regclass('naijue_erp.inventory_maintained_key_v1'),'SELECT'),false) AS installed`)).rows;
-  if (catalog.length!==1 || catalog[0]?.installed!==true) return false;
-  const state = (await query(`/* ordinary-stock:maintained-generation */ SELECT EXISTS (
-    SELECT 1 FROM naijue_erp.inventory_maintained_state_v1 WHERE singleton AND published_batch_id=(
-      SELECT CASE WHEN count(*)=1 THEN (array_agg(id))[1] END
-      FROM naijue_erp.import_batch WHERE status='IMPORTED' AND inventory_mode='CUTOFF_STOCK_BASELINE'
-      AND mapping_version='STANDARD_INITIAL_EXPLICIT_KEYS_V1' AND completed_at IS NOT NULL
-    )
-  ) AND (SELECT count(*) FROM (VALUES
-    ('inventory_balance','inventory_maintained_balance_change_v1','inventory_maintained_balance_v1'),
-    ('inventory_ledger','inventory_maintained_ledger_change_v1','inventory_maintained_ledger_v1'),
-    ('import_record','inventory_maintained_import_key_v1','inventory_maintained_invalidate_v1'),
-    ('import_record','inventory_maintained_import_mutation_v1','inventory_maintained_invalidate_v1'),
-    ('import_batch','inventory_maintained_batch_mutation_v1','inventory_maintained_invalidate_v1'),
-    ('operation_receipt','inventory_maintained_receipt_mutation_v1','inventory_maintained_invalidate_v1'),
-    ('audit_change','inventory_maintained_audit_mutation_v1','inventory_maintained_invalidate_v1'),
-    ('inventory_balance','inventory_maintained_balance_truncate_v1','inventory_maintained_invalidate_v1'),
-    ('inventory_ledger','inventory_maintained_ledger_truncate_v1','inventory_maintained_invalidate_v1')
-  ) AS expected(relation_name, trigger_name, function_name) JOIN pg_catalog.pg_trigger t
-    ON t.tgrelid=pg_catalog.to_regclass('naijue_erp.'||relation_name) AND t.tgname=trigger_name
-    AND t.tgfoid=pg_catalog.to_regprocedure('naijue_erp.'||function_name||'()')
-    AND t.tgenabled IN ('O','A'))=9 AS ready`)).rows;
-  return state.length===1 && state[0]?.ready===true;
-}
-
 /** Ordinary V27 business facts: an existing validated balance is known; a
  * missing balance is known zero only with the original exact-key import proof. */
 export class Ordinary27ProductWarehouseStockReader implements ProductWarehouseStockReader {
@@ -64,7 +34,7 @@ export class Ordinary27ProductWarehouseStockReader implements ProductWarehouseSt
    must(warehouses.length===scope.warehouses.length);warehouses.forEach((w,i)=>{const e=scope.warehouses[i]!;must(w.id===e.id&&w.hall_id===e.hallId&&w.name===e.label)});
    const counts=(await query(`/* ordinary-stock:count */ SELECT count(*)::text total,coalesce(bool_and(EXISTS(SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id=p.size_group_id AND m.size_id=s.size_id)),true) valid_sizes FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id WHERE s.product_id=$1::uuid`,[productId])).rows;
    must(counts.length===1&&counts[0]!.valid_sizes===true);const count=uint(counts[0]!.total);must(count*BigInt(warehouses.length)<=1000000n,'INVENTORY_READ_TOO_LARGE');
-   const maintained=warehouses.length>0 && count>0n && await maintainedProductStockAvailable(query);
+   const maintained=warehouses.length>0 && count>0n && await maintainedInventoryAvailable(query);
    const result=await work(query,scope.warehouses,scope.hallIds,count,maintained);active();await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');active();committing=true;await query('COMMIT');committed=true;return result;
   }catch(error){if(!committed&&(!began||committing))discard=error instanceof Error?error:Error('Stock outcome unknown');if(began&&!committing)try{await client.query('ROLLBACK')}catch(e){discard=e instanceof Error?e:Error('Rollback failed');throw new AggregateError([error,e],'Stock read and rollback failed')}throw error;}finally{client.release(discard)}
  }

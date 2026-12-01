@@ -55,6 +55,23 @@ export {ReadScope} from '../../../../src/loading/read-scope.ts';`,resolveDir:her
     assert.match(host.querySelector('.tc-list-pagination').textContent,/共 0 张/);
    }finally{await cleanup();}
   });
+  await t.test('sales product cells show only current category names, even when historical category quantity is unknown',async()=>{
+   const {summary}=await import('../../../../src/sales/tests/fixtures.ts');
+   const s=scope(),view=api.newSalesListViewState(),query=store({...idle,phase:'loading'}),refs={readReferences:noAction};
+   const props={session:{scope:s,list:{list:query}},view,references:refs,canCreate:false,open:noAction,create:noAction,denied:noAction,onAccessFailure:noAction};
+   const source=summary(),row={...source,documentId:source.id,effectiveVersion:source.version,dataset:'LIVE',batchId:null,
+     quantity:null,incomingQuantity:null,outgoingQuantity:null,
+     categorySummary:{basis:'UNKNOWN',metric:'QUANTITY',categoryCount:null,items:[],hasMore:false},currentCategoryNames:['西服','长裤']};
+   await mount(api.SalesList,props,s);
+   try {
+    const renderRows=async(names,sequence)=>act(async()=>query.set({...idle,phase:'success',success:{sequence,data:{page:1,pageSize:20,exactTotal:'1',items:[{...row,currentCategoryNames:names}]},parameters:{pageSize:20}}}));
+    await renderRows(['西服','长裤'],1);
+    assert.deepEqual([...host.querySelectorAll('tbody .tc-product-tag')].map(tag=>tag.textContent),['西服','长裤']);
+    assert.doesNotMatch(host.textContent,/历史未记录分类/);
+    await renderRows([],2);
+    assert.equal(host.querySelector('tbody .tc-product-tags').textContent,'—');
+   }finally{await cleanup();}
+  });
   for(const kind of ['replica','native'])await t.test(kind+' read-only prices show blank and preserve zero',async()=>{
    const s=scope(),prices=Object.fromEntries(api.priceFields.map(([key])=>[key,null]));
    prices.retail_price='0.00';prices.minimum_price='12.50';

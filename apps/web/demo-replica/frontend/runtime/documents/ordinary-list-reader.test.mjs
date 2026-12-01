@@ -31,3 +31,20 @@ test('ordinary imported rows keep known quantities when the historical category 
   assert.deepEqual(categories.summary,categorySummary);
  }
 });
+
+test('sales current-category names traverse the opt-in list wire without changing historical quantity summary', async()=>{
+ const {summary}=await import('../../../../src/sales/tests/fixtures.ts');
+ const {documentListWire}=await import('../../../../../../apps/api/src/document-list-wire.ts');
+ const source=summary(),row={...source,documentId:source.id,effectiveVersion:source.version,dataset:'LIVE',batchId:null,
+  quantity:null,incomingQuantity:null,outgoingQuantity:null,productSummary:{productCount:'0',items:[],hasMore:false},
+  categorySummary:{basis:'UNKNOWN',metric:'QUANTITY',categoryCount:null,items:[],hasMore:false},currentCategoryNames:['西服','长裤']};
+ const wire={...page,exactTotal:'1',items:[row]};
+ const legacy=documentListWire(wire,'category-v2','ordinary-v1','ordinary-v1');
+ assert.equal(Object.hasOwn(legacy.items[0],'currentCategoryNames'),false);
+ const reader=createOrdinaryListReader({origin:'https://erp.test',basePath:'',fetch:async(_url,init)=>Response.json(documentListWire(wire,'category-v2','ordinary-v1','ordinary-v1',undefined,new Headers(init.headers).get('x-naijue-sales-list-categories')))});
+ const result=await reader.readSales({parameters:p,signal:new AbortController().signal});
+ assert.deepEqual(result.items[0].currentCategoryNames,['西服','长裤']);
+ assert.equal(result.items[0].quantity,null);
+ assert.deepEqual(result.items[0].categorySummary,row.categorySummary);
+ for(const names of [null,[''],['西服','西服'],['1','2','3','4']])assert.throws(()=>ordinarySalesResponse({...wire,items:[{...row,currentCategoryNames:names}]},p));
+});

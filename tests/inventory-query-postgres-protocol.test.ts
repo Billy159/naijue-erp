@@ -37,7 +37,7 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
   release(error?: Error | boolean) { this.releases.push(error); }
   async query(sql: string, values: unknown[] = []): Promise<PgInventoryQueryResult> {
     this.calls.push({ sql, values: structuredClone(values) });
-    const stage = /\/\* inventory(?:-admission)?:([a-z-]+) \*\//.exec(sql)?.[1] ?? sql;
+    const stage = /\/\* inventory(?:-admission)?:([a-z-]+) \*\//.exec(sql)?.[1] ?? (/\/\* ordinary-stock:(maintained-(?:capability|generation)) \*\//.exec(sql)?.[1] ?? sql);
     if (stage === this.failAt || (stage === "ROLLBACK" && this.failRollback)) throw new Error(`SYNTHETIC ${stage} failure`);
     let rows: Row[];
     switch (stage) {
@@ -45,6 +45,8 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
         const counts = { WAREHOUSE: this.scope.warehouses.length, SKU: this.count * 3, INVENTORY_LEDGER: this.count, IMPORT_BATCH: 1 };
         rows = this.publication ?? [{ id: batchId, checkpoint: { sequence: 3, cursor: Object.values(counts).reduce((a, b) => a + b, 0), counts, expected: counts }, completed: true, final_approval: true }]; break;
       }
+      case "maintained-capability": rows = [{ installed:false }]; break;
+      case "maintained-generation": rows = [{ ready:false }]; break;
       case "guards": rows = [{ integrity_guards_present: this.guards }]; break;
       case "warehouses": rows = this.scope.warehouses.filter(w => (values[0] as string[]).includes(w.id)).map(w => ({ id: w.id, hall_id: w.hallId, name: w.label, published: !this.newWarehouses.has(w.id) })); break;
       case "admission-witness": rows = this.witnessSku === null ? [] : [{ id: this.witnessSku }]; break;
@@ -503,6 +505,23 @@ test("SYNTHETIC PG protocol: abort and failures roll back, uncertain COMMIT disc
   assert.ok(rollback.releases[0] instanceof Error);
 });
 
+test("native page probes explicit cutoff keys as a deduplicated relation, not a scalar NOT IN subplan", async () => {
+  const pool = new ScriptedPool();
+  pool.count = 1;
+  pool.transform = (stage, rows) => stage === "publication" ? [{ id: batchId, ready: true }] :
+    stage === "catalog-status" ? rows.map(row => ({ ...row, quantity: "0", unknown_count: "0" })) : rows;
+  const runtime = { profile: "EXACT27" as const, contract: "UNIFIED_ORDINARY_RUNTIME27_V1" as const, async assertReady() {} };
+  const result = await new PostgresInventoryQueryReader(pool, null, undefined, null, runtime).readInventory(read(pool));
+  assert.deepEqual(result.data.allMatchesTotal, { knownQuantity: "-2", unknownCells: 1, completeness: "incomplete" });
+  const balance = pool.calls.find(call => call.sql.includes("inventory:balances"))!;
+  assert.match(balance.sql, /page_explicit_cutoff_keys AS MATERIALIZED \(\s*SELECT DISTINCT target_id FROM explicit_cutoff_keys/);
+  assert.match(balance.sql, /LEFT JOIN page_explicit_cutoff_keys explicit ON explicit.target_id=CASE\s*WHEN b.warehouse_id IS NULL AND cw.id IS NOT NULL AND cs.id IS NOT NULL\s*THEN naijue_erp.standard_inventory_key_id\(w.id,s.id\) END/);
+  assert.match(balance.sql, /WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL AND explicit.target_id IS NULL THEN 'EXPLICIT_ZERO'/);
+  assert.doesNotMatch(balance.sql, /NOT IN \(SELECT target_id FROM explicit_cutoff_keys\)/);
+  assert.ok(pool.calls.indexOf(balance) < pool.calls.findIndex(call => call.sql.includes("inventory:catalog-status")));
+  assert.equal(stages(pool).at(-1), "COMMIT");
+});
+
 test("SOURCE CONTRACT ONLY: no global member/SKU preload, source-history reconcile, writes or application-side N+1", () => {
   const source = readFileSync(new URL("../adapters/postgres/src/inventory-query-reader.ts", import.meta.url), "utf8");
   assert.ok(!source.includes("readPublishedCutoffScope(")); assert.ok(!source.includes("sparseInventoryQuantity("));
@@ -518,7 +537,7 @@ test("SOURCE CONTRACT ONLY: no global member/SKU preload, source-history reconci
   assert.ok(source.includes("FROM filtered_skus s WHERE NOT EXISTS"));
   const guards = readFileSync(new URL("../adapters/postgres/src/inventory-publication-guards.ts", import.meta.url), "utf8");
   assert.ok(guards.includes("required.table_name") && guards.includes("required.trigger_name"));
-  assert.ok(source.includes('import { GUARD_CAPABILITY } from "./inventory-publication-guards.ts";'));
+  assert.match(source, /import \{[^}]*\bGUARD_CAPABILITY\b[^}]*\} from "\.\/inventory-publication-guards\.ts";/);
   assert.ok(source.includes("query(GUARD_CAPABILITY)"));
   assert.ok(source.includes("ORDER BY b.id LIMIT 2"));
   assert.ok(source.includes("category.parent_id = ANY($4::uuid[])"));
@@ -984,4 +1003,28 @@ test("EXACT27 distinguishes post-SQL wide-page integrity refusal before rollback
   assert.equal((await reader.readInventory(read(pool, single))).data.exactTotalProducts, 1);
   assert.deepEqual(progress, [false, { expected: 3, returned: 3, validUnique: 3, duplicates: 0, missing: 0 }, true]);
   assert.equal(stages(pool).at(-1), "COMMIT");
+});
+
+test("inventory page reads certified maintained balances; stale state returns to native proof", async()=>{
+ const runtime={profile:"EXACT27" as const,contract:"UNIFIED_ORDINARY_RUNTIME27_V1" as const,async assertReady(){}};
+ for(const ready of [true,false]){
+  const pool=new ScriptedPool();
+  pool.transform=(stage,rows)=>stage==="publication"?[{id:batchId,ready:true}]:
+    stage==="maintained-capability"?[{installed:true}]:stage==="maintained-generation"?[{ready}]:
+    stage==="catalog-status"?rows.map(row=>({...row,quantity:"0",unknown_count:"0"})):rows;
+  const result=await new PostgresInventoryQueryReader(pool,null,undefined,null,runtime).readInventory(read(pool));
+  const gate=pool.calls.find(c=>c.sql.includes("ordinary-stock:maintained-generation"))!;
+  const ib=pool.calls.find(c=>c.sql.includes("inventory:balances"))!;
+  assert.deepEqual(gate?.values,[batchId]);
+  assert.ok(pool.calls.indexOf(gate)<pool.calls.indexOf(ib));
+  assert.equal(ib.sql.includes("naijue_erp.inventory_maintained_key_v1"),ready);
+  assert.equal(ib.sql.includes("FROM naijue_erp.inventory_ledger l"),!ready);
+  assert.match(ib.sql,/explicit_cutoff_keys/);
+  assert.match(ib.sql,/standard_inventory_key_proof/);
+  assert.deepEqual(result.data.allMatchesTotal,{knownQuantity:"-2",unknownCells:1,completeness:"incomplete"});
+  const totals = pool.calls.find(c=>c.sql.includes("inventory:catalog-status"))!;
+  assert.equal(totals.sql.includes("naijue_erp.inventory_maintained_key_v1"),ready);
+  assert.equal(totals.sql.includes("CROSS JOIN stock_skus"),!ready);
+  assert.deepEqual(totals.values[8],ib.values[2]);
+ }
 });
