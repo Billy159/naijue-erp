@@ -37,38 +37,22 @@ export {ReadScope} from '../../../../src/loading/read-scope.ts';`,resolveDir:her
   const idle={phase:'idle',request:null,success:null,error:null};
   const store=initial=>{let value=initial;const listeners=new Set();return {getSnapshot:()=>value,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);},cancel(){},set(next){value=next;for(const fn of listeners)fn();}};};
   const mount=async(C,props,s)=>{const root=createRoot(host);cleanup=async()=>{await act(async()=>root.unmount());s.dispose();cleanup=undefined;};await act(async()=>root.render(h(C,props)));};
-  for(const kind of ['sales','transfer'])await t.test(kind+' summary shows only exact available metrics',async()=>{
+  for(const kind of ['sales','transfer'])await t.test(kind+' list omits filter totals while keeping the document count',async()=>{
    const s=scope(),isSales=kind==='sales',view=isSales?api.newSalesListViewState():api.newTransferListViewState();
    const data={page:1,pageSize:20,exactTotal:'0',readRevision:'current',items:[]};
-   const query=store({...idle,phase:'loading'}),totals=store({phase:'unknown',readRevision:null,data:null});
+   const query=store({...idle,phase:'loading'});
    const refs={readWarehouses:noAction,readReferences:noAction};
-   const props={session:{scope:s,totals,list:isSales?{list:query}:query,references:refs,categoryDetails:store(idle)},view,references:refs,canCreate:false,open:noAction,create:noAction,denied:noAction,onAccessFailure:noAction};
+   const props={session:{scope:s,list:isSales?{list:query}:query,references:refs,categoryDetails:store(idle)},view,references:refs,canCreate:false,open:noAction,create:noAction,denied:noAction,onAccessFailure:noAction};
    await mount(isSales?api.SalesList:api.TransfersList,props,s);
-   const text=()=>host.querySelector('[aria-label="'+(isSales?'销货单':'调拨单')+'筛选合计"]').textContent;
-   const listSuccess={...idle,phase:'success',success:{sequence:1,data,parameters:{pageSize:20}}};
-   const exact={quantity:'0',incomingQuantity:'0',outgoingQuantity:'0',netDue:'0'};
-   const legacyMissing={quantity:null,incomingQuantity:null,outgoingQuantity:null,netDue:null};
+   const assertNoTotals=()=>{
+    assert.equal(host.querySelector('[aria-label="'+(isSales?'销货单':'调拨单')+'筛选合计"]'),null);
+    assert.doesNotMatch(host.textContent,/筛选(?:数量)?合计|合计尚未就绪/);
+   };
    try{
-    if(!isSales){
-     const absent=()=>{assert.equal(host.querySelector('[aria-label="调拨单筛选合计"]'),null);assert.doesNotMatch(host.textContent,/筛选数量合计|正在读取筛选合计|合计尚未就绪/);};
-     absent();
-     await act(async()=>query.set({...listSuccess,success:{...listSuccess.success,data:{...data,totals:{totalQuantity:'316943'}}}}));
-     absent();
-     assert.match(host.querySelector('.tc-list-pagination').textContent,/共 0 张/);
-     return;
-    }
-    assert.equal(text(),'正在读取筛选合计…');
-    await act(async()=>{query.set(listSuccess);totals.set({phase:'loading',readRevision:'current',data:null});});
-    assert.equal(text(),'正在读取筛选合计…');
-    await act(async()=>totals.set({phase:'ready',readRevision:'stale',data:{totals:exact}}));
-    assert.equal(text(),'筛选合计未取得','stale numbers must remain hidden');
-    await act(async()=>totals.set({phase:'error',readRevision:'current',data:null,error:Error('synthetic totals failure')}));
-    assert.equal(text(),'筛选合计未取得','an error must not look pending');
-    await act(async()=>totals.set({phase:'ready',readRevision:'current',data:{totals:exact}}));
-    assert.equal(text(),'筛选合计：数量 0 · 退回 0 · 出库 0 · 应结 ¥0.00');
-    await act(async()=>query.set({...listSuccess,success:{...listSuccess.success,data:{...data,totals:legacyMissing}}}));
-    assert.equal(text(),'筛选合计：数量未记录 · 应结金额未记录');
-    assert.doesNotMatch(text(),/[—¥]/u);
+    assertNoTotals();
+    await act(async()=>query.set({...idle,phase:'success',success:{sequence:1,data:{...data,totals:{quantity:'316943',totalQuantity:'316943'}},parameters:{pageSize:20}}}));
+    assertNoTotals();
+    assert.match(host.querySelector('.tc-list-pagination').textContent,/共 0 张/);
    }finally{await cleanup();}
   });
   for(const kind of ['replica','native'])await t.test(kind+' read-only prices show blank and preserve zero',async()=>{

@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import {ConfirmDialog} from './confirm-dialog.tsx';
 import { LoginView } from './login-view.tsx';
-import type { OwnPasswordFields, OwnPasswordErrors } from './account-password-dialog.tsx';
+import type { OwnPasswordFields, OwnPasswordErrors } from './account-change-dialog.tsx';
 import { createReadyPageMounts, type ReadyPageOptions, type MountedReplicaPage } from './ready-pages.tsx';
 import type { ReadScope } from '../../../../src/loading/read-scope.ts';
 import type { ReplicaSession } from './session.ts';
@@ -25,7 +25,7 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
  const [passwordVisible, setPasswordVisible] = useState(false), [passwordOpen, setPasswordOpen] = useState(false), passwordRequest = useRef(0);
  const [fields, setFields] = useState<OwnPasswordFields>(emptyPasswords), [errors, setErrors] = useState<OwnPasswordErrors>({});
  const principal = state.principal, passwordBusy = state.phase === 'changing-password';
- const [passwordLoad,setPasswordLoad] = useState<{principal:NonNullable<typeof principal>;phase:'loading'|'error'|'ready';view?:typeof import('./account-password-dialog.tsx')['ChangeOwnPasswordDialogView']}|null>(null);
+ const [passwordLoad,setPasswordLoad] = useState<{principal:NonNullable<typeof principal>;phase:'loading'|'error'|'ready';view?:typeof import('./account-change-dialog.tsx')['ChangeOwnPasswordDialogView']}|null>(null);
  const [accountAttempt,setAccountAttempt]=useState(0),[accountLoad,setAccountLoad]=useState<{principal:NonNullable<typeof principal>;views:typeof import('./account-menu.tsx')|null;failed:boolean}|null>(null);
  useEffect(()=>{
   setPasswordOpen(false);setPasswordLoad(null);setFields(emptyPasswords());setErrors({});
@@ -52,7 +52,7 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
   const current=()=>request===passwordRequest.current&&accountCurrent();
   setFields(emptyPasswords());setErrors({});setPasswordOpen(true);
   setPasswordLoad({principal,phase:'loading'});
-  void import('./account-password-dialog.tsx').then(({ChangeOwnPasswordDialogView:view})=>{
+  void import('./account-change-dialog.tsx').then(({ChangeOwnPasswordDialogView:view})=>{
    if(current())setPasswordLoad({principal,phase:'ready',view});
   },()=>{if(current())setPasswordLoad({principal,phase:'error'});});
  };
