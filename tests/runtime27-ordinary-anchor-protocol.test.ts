@@ -33,12 +33,15 @@ class Client implements PgSalesClient {
   readonly row:Record<string,unknown>; readonly settlements:Record<string,unknown>[];
   lines:Record<string,unknown>[]=[]; anchors:Record<string,unknown>[]=[]; balances:Record<string,unknown>[]=[]; ledger:Record<string,unknown>[]=[];
   anchorGuardDigest?: string;
+  observeAnchorCatalog?: (sql:string,values:unknown[])=>boolean;
   constructor(row:Record<string,unknown>,settlements:Record<string,unknown>[]=[]){this.row=row;this.settlements=settlements;}
   async query(sql:string,values:unknown[]=[]):Promise<PgSalesResult>{
     this.calls.push({sql,values:structuredClone(values)});
     let rows:Record<string,unknown>[]=[];
-    if(sql.includes('document-inventory:anchor'))rows=this.anchorGuardDigest===undefined?this.anchors:
-      this.anchors.map(row=>({...row,schema_ready:row.schema_ready===true&&values[2]===this.anchorGuardDigest}));
+    if(sql.includes('document-inventory:anchor')){
+      const catalogReady=this.observeAnchorCatalog?.(sql,values)??(this.anchorGuardDigest===undefined||values[2]===this.anchorGuardDigest);
+      rows=this.anchors.map(row=>({...row,schema_ready:row.schema_ready===true&&catalogReady}));
+    }
     else if(sql.includes('sales-retained-approval:history'))rows=[];
     else if(sql.includes('FROM naijue_erp.operation_receipt WHERE actor_account_id'))rows=[];
     else if(sql.includes('sales:current-schema'))rows=[{current_sales_schema_ready:true}];
@@ -50,6 +53,7 @@ class Client implements PgSalesClient {
     else if(sql.includes('ORDER BY b.warehouse_id, b.sku_id FOR UPDATE OF b'))rows=this.balances;
     else if(sql.includes('posting:publication'))rows=[];
     else if(sql.includes('sales-authorization:identity'))rows=[{account_id:actor.accountId,staff_id:sid('staff',810),login_enabled:true,role:'ADMIN',employment_status:'在职',hall_id:null}];
+    else if(sql.includes('transfer-authorization:identity'))rows=[{account_id:values[0],staff_id:sid('staff',810),login_enabled:true,role:'WAREHOUSE',employment_status:'在职',hall_id:null}];
     else if(sql.includes('FROM naijue_erp.sales_settlement WHERE sales_id'))rows=this.settlements;
     else if(!/^(BEGIN |COMMIT$|ROLLBACK$|SELECT pg_advisory|SELECT naijue_erp.inventory_key_lock|UPDATE naijue_erp.(sales_header|transfer_header|inventory_balance)|INSERT INTO naijue_erp.inventory_ledger|INSERT INTO naijue_erp.audit_change|INSERT INTO naijue_erp.operation_receipt)/.test(sql))throw new Error(`Unexpected protocol SQL ${sql}`);
     return {rows,rowCount:1};
@@ -86,7 +90,7 @@ for(const profile of ['EXACT27','EXACT35'] as const)test(`${profile} sales UOW u
   assert.match(ledger[0]!.sql,/baseline_anchor_operation_id/);
   const anchorCalls=c.calls.filter(x=>x.sql.includes('document-inventory:anchor'));
   assert.equal(anchorCalls.length,1);
-  assert.deepEqual(anchorCalls[0]!.values,['SALES',ids.sales,guardDigest[profile]]);
+  assert.deepEqual(anchorCalls[0]!.values,['SALES',ids.sales,guardDigest[profile],profile==='EXACT35']);
   assert.equal(c.calls.find(x=>/^INSERT INTO naijue_erp.operation_receipt/.test(x.sql))!.values[4],'UNAPPROVE');
 });
 function transferRow():Record<string,unknown>{const h=transferDraft().header;return {id:h.id,number:h.number,business_date:h.businessDate,
@@ -103,13 +107,76 @@ for(const profile of ['EXACT27','EXACT35'] as const)test(`${profile} transfer UO
     authorization:{async assertAllowed(){}},references:{async assertValid(){}},now:()=>at,newId:kind=>sid(kind,n++)});
   const result=await service.execute({actor:transferActor,action:'UNAPPROVE',transferId:transferIds.transfer,expectedVersion:version(7),requestKey:'synthetic-transfer-first'});
   assert.equal(result.version,8);assert.equal(result.ledgerEntryIds.length,2);
-  assert.deepEqual(c.calls.find(x=>x.sql.includes('document-inventory:anchor'))?.values,['TRANSFER',transferIds.transfer,guardDigest[profile]]);
+  assert.deepEqual(c.calls.find(x=>x.sql.includes('document-inventory:anchor'))?.values,['TRANSFER',transferIds.transfer,guardDigest[profile],profile==='EXACT35']);
   const ledger=c.calls.filter(x=>/^INSERT INTO naijue_erp.inventory_ledger/.test(x.sql));
   assert.deepEqual(ledger.map(x=>x.values.slice(12)),[['20','22',sid('operation',810)],['8','6',sid('operation',810)]]);
   assert.ok(ledger.every(x=>x.values[2]==='UNAPPROVE'&&x.values[9]===null));
   const update=c.calls.find(x=>/^UPDATE naijue_erp.transfer_header/.test(x.sql))!;
   assert.deepEqual(update.values.slice(8,12),[null,null,null,null]);
   assert.match(update.sql,/stock_basis = 'CUTOFF_HISTORY'/);
+});
+
+test('Exact35 transfer approval accepts the pinned Direct History 166 catalogue and rolls back a mismatched catalogue',async()=>{
+  const prior='4df5ec2f7c3a25d2461a56586f83f20d63773f01e6ca80b9c45429676a1969a4';
+  const successor='2f6f47ae92373522d0d196b5177475a84c2a2234bcaec3c441644cf296293890';
+  const helperDefinition='58d5f19ce4ab4b46ec11196b09000e4ee1f7caa904d22cf45536fe6b1a8b0aad';
+  const successorDefinition='e42654269a8b1d660097691a0f7d5c7c9f6d05e885615523cb25590c8f7c5d4c';
+  for(const specimen of [
+    {profile:'EXACT35',helper:helperDefinition,ordinary:successor,ready:true},
+    {profile:'EXACT35',helper:undefined,ordinary:prior,ready:true},
+    {profile:'EXACT35',helper:undefined,ordinary:successor,ready:false},
+    {profile:'EXACT35',helper:helperDefinition,ordinary:prior,ready:false},
+    {profile:'EXACT35',helper:'changed',ordinary:successor,ready:false},
+    {profile:'EXACT35',helper:'changed',ordinary:prior,ready:false},
+    {profile:'EXACT35',helper:helperDefinition,ordinary:'changed',ready:false},
+    {profile:'EXACT35',helper:helperDefinition,ordinary:successor,unverifiedAnchor:true,ready:false},
+    {profile:'EXACT27',helper:helperDefinition,ordinary:successor,ready:false},
+  ] as const){
+    const c=new Client({...transferRow(),status:'DRAFT',version:1});
+    c.lines=transferLines();
+    c.anchors=[{...sealedRow('TRANSFER',c.row,c.lines),anchor_valid:!('unverifiedAnchor' in specimen)}];
+    c.balances=[transferIds.fromWarehouse,transferIds.toWarehouse].map((warehouse_id,i)=>({
+      warehouse_id,sku_id:transferIds.sku,quantity:i===0?'20':'8',version:9,last_operation_id:null,updated_at:at,
+    }));
+    c.observeAnchorCatalog=(sql,values)=>{
+      assert.deepEqual(values,['TRANSFER',transferIds.transfer,guardDigest[specimen.profile],specimen.profile==='EXACT35']);
+      assert.match(sql,/LEFT JOIN pg_catalog\.pg_proc p ON \$4::boolean/);
+      assert.match(sql,/naijue_erp\.standard_transfer_migration_reuse_v1\(uuid,jsonb\)/);
+      assert.match(sql,/NOT direct_history\.present OR direct_history\.exact/);
+      assert.ok(sql.includes(helperDefinition)&&sql.includes(successorDefinition));
+      assert.match(sql,/CASE WHEN direct_history\.exact\s+THEN '[0-9a-f]{64}'\s+ELSE '[0-9a-f]{64}' END/);
+      assert.ok(sql.includes(`THEN '${successor}'`)&&sql.includes(`ELSE '${prior}'`));
+      assert.match(sql,/acl\.grantor=p\.proowner AND acl\.grantee=p\.proowner/);
+      assert.match(sql,/p\.proowner=ns\.nspowner AND NOT p\.prosecdef/);
+      assert.match(sql,/unified_ordinary_operation_consistency/);
+      assert.match(sql,/ledger_reversal_evidence_xor/);
+      const helperPresent=values[3]===true&&specimen.helper!==undefined;
+      if(helperPresent&&specimen.helper!==helperDefinition)return false;
+      return specimen.ordinary===(helperPresent?successor:prior);
+    };
+    let n=1000;
+    const service=createTransferService({
+      unitOfWork:new PostgresTransferUnitOfWork({async connect(){return c;}},{runtime27:runtime27(c)},specimen.profile),
+      authorization:{async assertAllowed(){}},references:{async assertValid(){}},now:()=>at,newId:kind=>sid(kind,n++),
+    });
+    const result=service.execute({actor:{...transferActor,role:'WAREHOUSE',hallId:null},action:'APPROVE',transferId:transferIds.transfer,
+      expectedVersion:version(1),requestKey:'synthetic-transfer-direct-history'});
+    if(!specimen.ready){
+      await assert.rejects(result,{code:'INVALID_BASELINE_ANCHOR'});
+      assert.equal(c.calls.at(-1)?.sql,'ROLLBACK');
+      assert.ok(c.calls.every(x=>!/^(INSERT|UPDATE|DELETE)/.test(x.sql)));
+      continue;
+    }
+    const approved=await result;
+    assert.equal(approved.status,'APPROVED');
+    assert.equal(approved.version,2);
+    assert.equal(approved.ledgerEntryIds.length,2);
+    const ledger=c.calls.filter(x=>/^INSERT INTO naijue_erp.inventory_ledger/.test(x.sql));
+    assert.ok(ledger.every(x=>x.values[2]==='APPROVE'));
+    assert.deepEqual(ledger.map(x=>x.values.slice(12)),[['20','18'],['8','10']]);
+    assert.equal(c.calls.filter(x=>/^INSERT INTO naijue_erp.operation_receipt/.test(x.sql)).length,1);
+    assert.equal(c.calls.at(-1)?.sql,'COMMIT');
+  }
 });
 
 import { CATALOGUE_PRICE_KEYS } from '../packages/application/src/catalogue-price-input.ts';
@@ -154,7 +221,7 @@ test('EXACT35 retained approval binds the same anchor and rejects the old catalo
     }
     const anchor=c.calls.find(x=>x.sql.includes('document-inventory:anchor'));
     assert.match(anchor!.sql,/guard_unified_document\(\)',\$3::text/);
-    assert.deepEqual(anchor?.values,['SALES',ids.sales,guardDigest.EXACT35]);
+    assert.deepEqual(anchor?.values,['SALES',ids.sales,guardDigest.EXACT35,true]);
     assert.ok(c.calls.every(x=>!/^INSERT|^UPDATE/.test(x.sql)));
   }
 });

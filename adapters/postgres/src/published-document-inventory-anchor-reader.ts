@@ -17,6 +17,8 @@ const stamp=(column:string):string=>`to_char(${column} AT TIME ZONE 'UTC', 'YYYY
 /** Runtime reads only the published ordinary audit, receipt and baseline control facts.
  * Import-time source validation is retained; no source identity is invented here. */
 export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'SALES'|'TRANSFER',documentId:EntityId<'sales'>|EntityId<'transfer'>,profile:PublishedDocumentAnchorProfile='EXACT27'):Promise<{readonly anchor:DocumentInventoryAnchor;readonly snapshot:Record<string,unknown>}|undefined>{
+  // Direct History 166 adds this importer-only routine without adding a migration row.
+  // Its presence must validate before the Exact35 reader selects the successor trigger.
   const rows = (await query(`/* document-inventory:anchor */ WITH current_document AS (
     SELECT to_jsonb(h) AS h FROM naijue_erp.sales_header h WHERE $1::text='SALES' AND h.id=$2::uuid
     UNION ALL SELECT to_jsonb(h) FROM naijue_erp.transfer_header h WHERE $1::text='TRANSFER' AND h.id=$2::uuid
@@ -27,6 +29,19 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
       a.after_values->'baseline' AS coverage, c.h AS current_header
     FROM naijue_erp.operation_receipt r JOIN naijue_erp.audit_change a ON a.operation_id=r.id
     CROSS JOIN current_document c WHERE r.target_type=$1::text AND r.target_id=$2::uuid AND r.action='MIGRATE_DOCUMENT'
+  ), direct_history AS (
+    SELECT p.oid IS NOT NULL AS present,
+      (p.proowner=n.nspowner
+        AND encode(sha256(convert_to(pg_catalog.pg_get_functiondef(p.oid),'UTF8')),'hex')
+          ='58d5f19ce4ab4b46ec11196b09000e4ee1f7caa904d22cf45536fe6b1a8b0aad'
+        AND cardinality(p.proacl)=2
+        AND (SELECT count(DISTINCT acl.grantee)=2 FROM pg_catalog.aclexplode(p.proacl) acl
+          WHERE acl.grantor=p.proowner AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+            AND acl.grantee IN (p.proowner,pg_catalog.to_regrole('erp_unified27_importer_2393dbc6db9581c2')))) IS TRUE AS exact
+    FROM pg_catalog.pg_namespace n LEFT JOIN pg_catalog.pg_proc p ON $4::boolean
+      AND p.pronamespace=n.oid
+      AND p.oid=pg_catalog.to_regprocedure('naijue_erp.standard_transfer_migration_reuse_v1(uuid,jsonb)')
+    WHERE n.oid='naijue_erp'::regnamespace
   ) SELECT r.id, r.target_type, r.target_id, r.actor_account_id, r.new_version AS target_version,
     ${stamp('r.completed_at')} AS completed_at, ${stamp('r.occurred_at')} AS occurred_at,
     r.audit_operation_id, r.audit_actor, r.old_version, r.new_version, r.snapshot,
@@ -38,12 +53,15 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
     b.id AS batch_id, baseline.id AS baseline_batch_id, baseline.source_hash AS baseline_manifest_sha256,
     ${stamp('baseline.cutoff_at')} AS cutoff_at,
     (EXISTS(SELECT 1 FROM naijue_erp.schema_migration WHERE version=27)
+      AND (NOT direct_history.present OR direct_history.exact)
       AND NOT EXISTS(SELECT 1 FROM (VALUES
         ('naijue_erp.guard_retained_settlement_identity()','73bde63d2dd84da3c5ad491f2b073344c2c6639e667f443f622c5b8d5ed006f6'),
         ('naijue_erp.guard_unified_document()',$3::text),
         ('naijue_erp.reject_immutable_change()','3daef49e525ad973be82350a1551e979198d21ff58f3f1bb92a4f7292e4d038c'),
         ('naijue_erp.validate_unified_baseline_reversal()','e79f446269183dc9af235f7408344462e933f4ddd687231a671fc8b195923aed'),
-        ('naijue_erp.validate_unified_ordinary_operation()','4df5ec2f7c3a25d2461a56586f83f20d63773f01e6ca80b9c45429676a1969a4')
+        ('naijue_erp.validate_unified_ordinary_operation()',CASE WHEN direct_history.exact
+          THEN '2f6f47ae92373522d0d196b5177475a84c2a2234bcaec3c441644cf296293890'
+          ELSE '4df5ec2f7c3a25d2461a56586f83f20d63773f01e6ca80b9c45429676a1969a4' END)
       ) pin(signature,sha256) WHERE NOT EXISTS(
         SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language lang ON lang.oid=p.prolang
         JOIN pg_catalog.pg_namespace ns ON ns.oid=p.pronamespace
@@ -51,7 +69,14 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
           AND p.prokind='f' AND p.provolatile='v' AND NOT p.proleakproof AND p.prosqlbody IS NULL
           AND lang.lanname='plpgsql' AND p.prorettype='pg_catalog.trigger'::regtype
           AND p.proconfig=ARRAY['search_path=pg_catalog, naijue_erp, pg_temp']
-          AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=pin.sha256))
+          AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=pin.sha256
+          AND (pin.signature<>'naijue_erp.validate_unified_ordinary_operation()' OR NOT direct_history.exact OR (
+            encode(sha256(convert_to(pg_catalog.pg_get_functiondef(p.oid),'UTF8')),'hex')
+              ='e42654269a8b1d660097691a0f7d5c7c9f6d05e885615523cb25590c8f7c5d4c'
+            AND cardinality(p.proacl)=1
+            AND EXISTS(SELECT 1 FROM pg_catalog.aclexplode(p.proacl) acl
+              WHERE acl.grantor=p.proowner AND acl.grantee=p.proowner
+                AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable)))))
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid='naijue_erp.inventory_ledger'::regclass
         AND attname='baseline_anchor_operation_id' AND NOT attisdropped)
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_constraint con WHERE con.conrelid='naijue_erp.inventory_ledger'::regclass
@@ -128,7 +153,8 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
       AND NOT EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger l WHERE l.operation_id=r.id)
       AND NOT EXISTS(SELECT 1 FROM naijue_erp.inventory_balance balance WHERE balance.last_operation_id=r.id)) IS TRUE) AS anchor_valid
     FROM sealed r JOIN naijue_erp.import_batch b ON b.id=(r.snapshot->'header'->>'import_batch_id')::uuid
-    JOIN naijue_erp.import_batch baseline ON baseline.id=(r.coverage->>'baselineBatchId')::uuid`, [kind, documentId, guardUnifiedDocumentDigest[profile]])).rows;
+    JOIN naijue_erp.import_batch baseline ON baseline.id=(r.coverage->>'baselineBatchId')::uuid
+    CROSS JOIN direct_history`, [kind, documentId, guardUnifiedDocumentDigest[profile], profile==='EXACT35'])).rows;
   requireDomain(rows.length <= 1, 'INVALID_BASELINE_ANCHOR', 'One immutable migration anchor per ordinary document is required');
   const row = rows[0];
   if (!row) return undefined;
