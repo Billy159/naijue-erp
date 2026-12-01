@@ -66,3 +66,22 @@ test('transfer initial read, filter, paging and page size never request aggregat
   assert.deepEqual(calls,inputs);
  }finally{session.dispose();}
 });
+
+test('ordinary sales editor opening sends edit-v1; view and output keep separate reads',async()=>{
+ const {detail}=await import('../../../../src/sales/commands/fixtures.test-support.ts');
+ const seen=[];
+ const session=setup(createReplicaSalesSession,async(url,init)=>{
+  assert.ok(url.endsWith('/sales/detail/query'),url);
+  seen.push(new Headers(init.headers).get('x-naijue-sales-detail'));
+  return Response.json({...detail('DRAFT'),stockBasis:'CUTOFF_HISTORY'});
+ });
+ try{
+  assert.equal(await session.editor.openExisting(id(1)),true);
+  assert.equal(session.editor.getSnapshot().command.editor.detail.stockBasis,'CUTOFF_HISTORY');
+  assert.equal(session.editor.editable,true);
+  const read={parameters:{salesId:id(1)},signal:session.scope.signal,identity:session.scope.identity,routeInstanceId:session.scope.routeInstanceId,entityId:id(1)};
+  await session.readViewDetail(read);
+  await session.reader.readDetail(read);
+  assert.deepEqual(seen,['edit-v1','view-v1',null]);
+ }finally{session.dispose();}
+});

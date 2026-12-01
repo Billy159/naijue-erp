@@ -13,8 +13,8 @@ import { minorAmount, version } from "../../../packages/domain/src/values.ts";
 import { actor, ids, sid, syntheticDraft } from "../../../tests/support/synthetic-fixtures.ts";
 
 const input = (): SalesListQuery => ({ filter: { startDate: null, endDate: null, statuses: [], businessTypes: [], hallIds: [], salespersonIds: [], customerIds: [], warehouseIds: [], number: null }, page: 1, pageSize: 20 });
-async function setup(t: TestContext, options: { authenticate?: SalesQueryHttpOptions["authenticate"]; authorize?: SalesQueryAuthorization["authorize"]; failure?: Error; ordinaryHistory?:boolean; viewReader?:boolean } = {}) {
-  let policyCalls = 0; let readCalls = 0; let viewCalls = 0; let currentActor: ActorContext | null = actor; const intents: SalesReadIntent[] = [];
+async function setup(t: TestContext, options: { authenticate?: SalesQueryHttpOptions["authenticate"]; authorize?: SalesQueryAuthorization["authorize"]; failure?: Error; ordinaryHistory?:boolean; viewReader?:boolean; editReader?:boolean } = {}) {
+  let policyCalls = 0; let readCalls = 0; let viewCalls = 0; let editCalls = 0; let currentActor: ActorContext | null = actor; const intents: SalesReadIntent[] = [];
   const check = () => { readCalls++; if (options.failure) throw options.failure; };
   const reader: TrustedSalesSnapshotReader = {
     async readReferences(read) { check(); return { page: read.parameters.page, exactTotal: 1n, items: [{ id: ids.hall, label: "SYNTHETIC HALL" }] }; },
@@ -31,8 +31,9 @@ async function setup(t: TestContext, options: { authenticate?: SalesQueryHttpOpt
       received: minorAmount("9007199254740993"), refunded: minorAmount("125"), accounts: [{ paymentAccountId: ids.payment, received: minorAmount("9007199254740993"), refunded: minorAmount("125") }] }; }
   };
   if (options.viewReader) reader.readViewDetail = async read => { viewCalls++; return reader.readDetail(read); };
+  if (options.editReader) reader.readEditDetail = async read => { editCalls++; assert.deepEqual(read.scope,{kind:'restricted',clauses:[{hallId:ids.hall}]}); return reader.readDetail(read); };
   const app = Fastify({ logger: false });
-  const details: Array<'VIEW'|'FULL'|undefined> = [];
+  const details: Array<'VIEW'|'EDIT'|'FULL'|undefined> = [];
   installRequestDiagnostics(app);
   app.addHook('onResponse', async request => {
     if (request.routeOptions.url === '/sales/detail/query') details.push(requestDiagnostic(request.raw)?.readFacts?.salesDetailMode);
@@ -42,7 +43,7 @@ async function setup(t: TestContext, options: { authenticate?: SalesQueryHttpOpt
       return options.authorize ? options.authorize(context, intent, signal) : { kind: "restricted", clauses: [{ hallId: ids.hall }] }; } }, reader
   } }));
   t.after(() => app.close()); await app.ready();
-  return { app, intents, details, viewCalls: () => viewCalls, counts: () => ({ policyCalls, readCalls }), authenticateAs: (value: ActorContext | null) => { currentActor = value; },
+  return { app, intents, details, viewCalls: () => viewCalls, editCalls: () => editCalls, counts: () => ({ policyCalls, readCalls }), authenticateAs: (value: ActorContext | null) => { currentActor = value; },
     post: (url: string, payload: unknown) => app.inject({ method: "POST", url, payload: JSON.stringify(payload), headers: { "content-type": "application/json" } }) };
 }
 test("SYNTHETIC sales query HTTP: five read routes use current trusted actor/policy, no listener, exact bigint strings", async t => {
@@ -255,4 +256,25 @@ test('ordinary view-only negotiation keeps same read authorization and preserves
   const denied = await setup(t, { ordinaryHistory: true, viewReader: true, async authorize() { throw new DomainError('FORBIDDEN', 'Denied'); } });
   assert.equal((await denied.app.inject({ method: 'POST', url, payload, headers: { 'content-type': 'application/json', 'x-naijue-sales-detail': 'view-v1' } })).statusCode, 403);
   assert.equal(denied.viewCalls(), 0);
+});
+
+test('ordinary edit negotiation stays authorized and leaves unsupported modes on full', async t => {
+ const send=(f:Awaited<ReturnType<typeof setup>>,mode:string)=>f.app.inject({method:'POST',url:'/sales/detail/query',payload:{salesId:ids.sales},headers:{'x-naijue-sales-detail':mode}});
+ const f=await setup(t,{ordinaryHistory:true,editReader:true});
+ assert.equal((await send(f,'edit-v1')).statusCode,200);
+ assert.equal((await send(f,'edit-v2')).statusCode,200);
+ assert.equal(f.editCalls(),1);
+ assert.deepEqual(f.intents.map(x=>x.kind),['detail','detail']);
+ assert.deepEqual(f.details,['EDIT','FULL']);
+ f.authenticateAs(null);
+ assert.equal((await send(f,'edit-v1')).statusCode,401);
+ const denied=await setup(t,{ordinaryHistory:true,editReader:true,async authorize(){throw new DomainError('FORBIDDEN','Denied');}});
+ assert.equal((await send(denied,'edit-v1')).statusCode,403);
+ assert.equal(denied.editCalls(),0);
+ for(const options of [{editReader:true},{ordinaryHistory:true}]){
+  const legacy=await setup(t,options);
+  assert.equal((await send(legacy,'edit-v1')).statusCode,200);
+  assert.deepEqual(legacy.details,['FULL']);
+  assert.equal(legacy.editCalls(),0);
+ }
 });

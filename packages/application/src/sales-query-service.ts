@@ -47,9 +47,9 @@ export function createSalesQueryService(dependencies: SalesQueryDependencies) {
       const parameters = parseSalesListQuery(input);
       return read(actor, parameters, { kind: "list", parameters }, signal, reader.readList.bind(reader));
     },
-    readDetail(actor: ActorContext, input: unknown, signal: AbortSignal, viewOnly = false) {
+    readDetail(actor: ActorContext, input: unknown, signal: AbortSignal, mode: "FULL" | "VIEW" | "EDIT" = "FULL") {
       const parameters = parseSalesDetailQuery(input);
-      const fetch = viewOnly ? reader.readViewDetail ?? reader.readDetail : reader.readDetail;
+      const fetch = (mode === "VIEW" ? reader.readViewDetail : mode === "EDIT" ? reader.readEditDetail : undefined) ?? reader.readDetail;
       return read(actor, parameters, { kind: "detail", parameters }, signal, fetch.bind(reader));
     },
     readHistory(actor: ActorContext, input: unknown, signal: AbortSignal) {

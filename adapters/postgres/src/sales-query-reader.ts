@@ -273,16 +273,21 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
     });
   }
   readDetail(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail> {
-    return this.readDetailProjection(read, true);
+    return this.readDetailProjection(read, "FULL");
   }
   readViewDetail(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail> {
-    return this.readDetailProjection(read, false);
+    return this.readDetailProjection(read, "VIEW");
   }
-  private async readDetailProjection(read: SalesScopedRead<SalesDetailQuery>, includeHistoricalEvidence: boolean): Promise<SalesDetail> {
+  readEditDetail(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail> {
+    return this.readDetailProjection(read, "EDIT");
+  }
+  private async readDetailProjection(read: SalesScopedRead<SalesDetailQuery>, mode: "FULL" | "VIEW" | "EDIT"): Promise<SalesDetail> {
+    // Hall migration provenance serves archival output, not the ordinary edit form.
+    const includeHistoricalEvidence = mode === "FULL" && this.ordinaryDetail !== undefined;
     const parameters = parseSalesDetailQuery(read.parameters); const p = new Predicate(checkedSalesReadScope(read.scope)); p.target(parameters.salesId);
     return this.snapshot(read.signal, async (query, client) => {
       await addOrdinaryDetailScopeOn(this.ordinaryDetail, 'sales', read, p, query, client, activeSalesRead, rowOf);
-      const rows = (await query(`/* ${includeHistoricalEvidence&&this.ordinaryDetail?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence&&this.ordinaryDetail?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, sp.name AS salesperson_name
+      const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, sp.name AS salesperson_name
         FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.hall hall ON hall.id = h.hall_id
         JOIN naijue_erp.warehouse wh ON wh.id = h.warehouse_id JOIN naijue_erp.customer c ON c.id = h.customer_id
         LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.user_account creator_account ON creator_account.id=h.created_by_account_id LEFT JOIN naijue_erp.staff creator ON creator.id=CASE WHEN to_jsonb(h) ? 'created_by_staff_id' THEN (to_jsonb(h)->>'created_by_staff_id')::uuid ELSE creator_account.staff_id END WHERE ${p.where()}`, p.values)).rows;
@@ -305,7 +310,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const document: SalesDocument = { header, lines: lineRows.map(decodeLine), settlements: settlementRows.map(decodeSettlement) };
       const stockBasis=choice(row.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"]);
       let historicalSaleOrigin:SalesDetail['historicalSaleOrigin'];
-      if(includeHistoricalEvidence&&stockBasis==='CUTOFF_HISTORY'&&header.businessType==='SALE'){
+      if(mode!=='VIEW'&&stockBasis==='CUTOFF_HISTORY'&&header.businessType==='SALE'){
         // Only after the scoped header was authorized. Inactive rows are needed
         // to verify removal history, but never enter the editable detail DTO.
         try {

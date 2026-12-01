@@ -35,6 +35,7 @@ export function registerDocumentQueryRoutes(app: FastifyInstance, options: Docum
         readTotals: lists.readSalesTotals.bind(lists),
         readDetail: sales.readDetail.bind(sales),
         readViewDetail: sales.readViewDetail.bind(sales),
+        readEditDetail: sales.readEditDetail.bind(sales),
         readReferences: sales.readReferences.bind(sales),
         readHistory: sales.readHistory.bind(sales),
         readSettlementStatistics: sales.readSettlementStatistics.bind(sales),

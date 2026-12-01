@@ -64,7 +64,7 @@ const timedRoutes = new Set(['/inventory/query','/sales/detail/query','/transfer
 type ReadPhase = PostgresDiagnosticSample['phase']|'A';
 const readPhases = new Set<ReadPhase>(['P','Q','IP','IW','IC','IB','IT','DR','TC','TP','TM','A','SD','SH','SP','SL','SS','SO']);
 type ReadTiming = Partial<Record<ReadPhase, number>>;
-type SalesDetailMode = 'VIEW' | 'FULL';
+type SalesDetailMode = 'VIEW' | 'EDIT' | 'FULL';
 interface FixedReadDiagnostics { ms:ReadTiming; salesDetailMode?:SalesDetailMode; admission?:ProductionAdmissionReason; first?:ReadPhase; state?:string; pressure?:PostgresDiagnosticSample['pressure']; inventoryPageCheck?:InventoryPageCheck; inventoryCoverage?:InventoryPageCoverage; inventoryTotalsDispatched?:boolean }
 export interface RequestDiagnostic { readFacts?:FixedReadDiagnostics;readonly requestId:string;routeTemplate:string;operation:'READ'|'WRITE';stage:DiagnosticStage;errorCode:string|null;failureStage:DiagnosticStage|null;poolRejections:number;admissionRejections:number}
 const contexts=new WeakMap<IncomingMessage,RequestDiagnostic>(),local=new AsyncLocalStorage<RequestDiagnostic>();

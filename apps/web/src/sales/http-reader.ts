@@ -7,7 +7,7 @@ import { createSalesHistoryHttpReader } from './history-http-reader.ts';
 
 /** Inert, same-origin read-only composition. Never sends identity, role or scope.
  * No automatic retry, product hydration or fixture fallback. */
-export function createSalesHttpReader(options: HttpQueryOptions, detailMode?: "view-v1"): SalesReader {
+export function createSalesHttpReader(options: HttpQueryOptions, detailMode?: "view-v1" | "edit-v1"): SalesReader {
   const http = createHttpJsonQuery(options);
   const detailHttp = createHttpJsonQuery({ ...options, fetch: (input, init) => { const headers = new Headers(init.headers); headers.set('x-naijue-document-summary', 'category-v2'); if (detailMode) headers.set('x-naijue-sales-detail', detailMode); return options.fetch(input, { ...init, headers }); } });
   return Object.freeze({

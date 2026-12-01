@@ -67,10 +67,12 @@ export function createSalesQueryHttpPlugin(options: SalesQueryHttpOptions): Fast
         if (!actor || !state) throw new Error("Missing trusted sales query context");
         if (options.listProfile === 'ordinary-v1' && (url === '/sales/query' || url === '/sales/totals/query')) requireOrdinaryDocumentProfile(request.headers['x-naijue-document-list']);
         const detailRoute = url === '/sales/detail/query';
-        const lightweight = detailRoute && options.listProfile === 'ordinary-v1' && request.headers['x-naijue-sales-detail'] === 'view-v1';
-        if (detailRoute) observeSalesDetailMode(lightweight ? 'VIEW' : 'FULL');
+        const requestedMode = detailRoute && options.listProfile === 'ordinary-v1' ? request.headers['x-naijue-sales-detail'] : undefined;
+        const detailMode = requestedMode === 'view-v1' ? 'VIEW'
+          : requestedMode === 'edit-v1' && options.dependencies.reader.readEditDetail ? 'EDIT' : 'FULL';
+        if (detailRoute) observeSalesDetailMode(detailMode);
         const result = detailRoute
-          ? await service.readDetail(actor, request.body, state.controller.signal, lightweight)
+          ? await service.readDetail(actor, request.body, state.controller.signal, detailMode)
           : await read(actor, request.body, state.controller.signal);
         return reply.type("application/json").send(exactJson(url==='/sales/query'?documentListWire(result,request.headers['x-naijue-document-summary'],options.listProfile,request.headers['x-naijue-document-list'],request.headers['x-naijue-sales-return-display'],request.headers['x-naijue-sales-list-categories']):url==='/sales/totals/query'?ordinaryDocumentTotalsWire(result):url==='/sales/detail/query'?salesDetailWire(result,request.headers['x-naijue-document-summary']):result));
       });

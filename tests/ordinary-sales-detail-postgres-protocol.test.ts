@@ -90,6 +90,11 @@ test('historical detail exposes proven original signed-sale discount after curre
  assert.equal(result.document.lines[0]!.quantity,2n);assert.equal(c.calls.filter(x=>x.sql.includes('sales-retained-approval:history')).length,1);
  assert.equal(c.calls[0]!.sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');assert.equal(c.calls.at(-1)!.sql,'COMMIT');
  assert.ok(!JSON.stringify(wire).includes('request_hash'));assert.ok(!JSON.stringify(wire).includes('origin-save'));
+ const editor=new OriginClient(0);editor.originRows=c.originRows;
+ assert.deepEqual(await setup(editor).reader.readEditDetail(read()),result);
+ assert.ok(editor.calls.some(x=>x.sql.includes('sales-retained-approval:history')));
+ assert.ok(editor.calls.every(x=>!x.sql.includes('historical_hall_proofs')));
+
 });
 
 test('historical detail omits original discount exemption for missing audit, runtime origin and inaccessible target',async()=>{
@@ -146,4 +151,26 @@ test('ordinary view preserves the scoped detail but never reads historical proof
  await assert.rejects(hiddenReader.readViewDetail(read()),{code:'DOCUMENT_NOT_FOUND'});
  assert.ok(hidden.calls.every(row=>!/FROM naijue_erp.sales_line|historical_hall_proofs/.test(row.sql)));
  assert.equal(hidden.calls.at(-1)?.sql,'ROLLBACK');
+});
+
+test('ordinary edit skips the simulated SP timeout but preserves current facts and authorization', async () => {
+ class SlowHallProof extends OriginClient {
+  override async query(sql:string,values:unknown[]=[]){
+   if(sql.includes('historical_hall_proofs'))throw Object.assign(Error('synthetic statement timeout'),{code:'57014'});
+   return super.query(sql,values);
+  }
+ }
+ await assert.rejects(setup(new SlowHallProof(1)).reader.readDetail(read()),{code:'57014'});
+ const visible=new SlowHallProof(1), result=await setup(visible).reader.readEditDetail(read());
+ assert.equal(result.document.header.status,'DRAFT');
+ assert.equal(result.document.lines.length,1);
+ assert.equal(result.document.settlements.length,1);
+ assert.equal(result.historicalHallEvidence,undefined);
+ assert.equal(visible.calls.at(-1)?.sql,'COMMIT');
+ for(const [state,code] of [['hidden','DOCUMENT_NOT_FOUND'],['ready','ORDINARY_DOCUMENTS_NOT_READY'],['enabled','FORBIDDEN']] as const) {
+  const blocked=new SlowHallProof(1);blocked[state]=state==='hidden';
+  await assert.rejects(setup(blocked).reader.readEditDetail(read()),{code});
+  assert.ok(blocked.calls.every(x=>!/FROM naijue_erp.sales_(line|settlement)/.test(x.sql)));
+  assert.equal(blocked.calls.at(-1)?.sql,'ROLLBACK');
+ }
 });

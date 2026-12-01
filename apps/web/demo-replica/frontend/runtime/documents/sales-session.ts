@@ -36,6 +36,7 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
   const current = createCurrentFormHttpReader(runtime.http);
   const ordinary=options.documentListProfile==='source-confirmed-ordinary-documents-v1';
   const viewReader=ordinary ? createSalesHttpReader(runtime.http, 'view-v1') : reader;
+  const editReader=ordinary ? createSalesHttpReader(runtime.http, 'edit-v1') : reader;
   const ordinaryReader=createOrdinaryListReader(runtime.http);
   const listReader=import.meta.exact35||ordinary?ordinaryReader:createNormalListReader(runtime.http);
   const listQuery=new LatestQuery<SalesListQuery,NormalSalesPage|OrdinarySalesPage>({scope,execute:listReader.readSales});
@@ -49,7 +50,7 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
   const list=Object.freeze({list:listQuery,dispose:()=>listQuery.dispose()});
   const proposal = new SalesProposalSession(scope, current, runtime.onAccessFailure);
   const editor = new SalesEditorSession({
-    scope, principal, reader, ...(ordinary ? {documentListProfile: options.documentListProfile} : {}),
+    scope, principal, reader: editReader, ...(ordinary ? {documentListProfile: options.documentListProfile} : {}),
     client: createSalesCommandHttpClient(runtime.http),
     newRequestKey: options.newRequestKey,
     onAccessFailure: runtime.onAccessFailure,

@@ -148,6 +148,7 @@ export interface TrustedSalesSnapshotReader {
   readList(read: SalesScopedRead<SalesListQuery>): Promise<SalesListPage | SalesUnifiedListPage | OrdinaryDocumentPage<OrdinarySalesSummary>>;
   readDetail(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail>;
   readViewDetail?(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail>;
+  readEditDetail?(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail>;
   /** Ordinary providers need not implement the independent legacy history query. */
   readHistory?(read: SalesScopedRead<SalesHistoryQuery>): Promise<SalesHistoryPage>;
   readSettlementStatistics(read: SalesScopedRead<SalesListQuery>): Promise<SalesSettlementStatistics>;
