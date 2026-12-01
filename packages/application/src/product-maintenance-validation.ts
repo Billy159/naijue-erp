@@ -51,6 +51,25 @@ function values(input: unknown, version: 1 | 2): ProductWriteValues | ProductWri
 function parseCommand(input: unknown, version: 1 | 2): ProductMaintenanceCommand | ProductMaintenanceCommandV2 {
   if (!input || typeof input !== "object" || Array.isArray(input)) invalid(); const action = (input as Record<string, unknown>).action;
   if (!["CREATE", "EDIT", "DISABLE", "RESTORE", "DELETE"].includes(action as string)) invalid();
+  if (Object.hasOwn(input, "mainBarcodeAdditions")) {
+    if (version !== 2 || action !== "EDIT") invalid();
+    const r = bag(input, ["action", "requestKey", "id", "expectedVersion", "mainBarcodeAdditions"]);
+    const additions = r.mainBarcodeAdditions;
+    if (!Array.isArray(additions) || additions.length === 0 || additions.length > PRODUCT_MAINTENANCE_MAX_SKUS
+      || Object.keys(additions).length !== additions.length) invalid();
+    const skus = new Set<string>(), codes = new Set<string>();
+    const mainBarcodeAdditions = additions.map(value => {
+      const row = bag(value, ["skuId", "barcode", "schemeId"]);
+      const skuId = id(row.skuId)!, schemeId = id(row.schemeId)!;
+      const barcode = row.barcode;
+      if (typeof barcode !== "string" || barcode.trim().length === 0 || barcode.length > 512 || /[\x00-\x1f\x7f]/.test(barcode)) invalid();
+      requireDomain(!skus.has(skuId) && !codes.has(barcode), "BARCODE_CONFLICT", "Repeated SKU or exact barcode in main additions");
+      skus.add(skuId);
+      codes.add(barcode);
+      return { skuId, barcode, schemeId };
+    });
+    return { action, requestKey: partyRequestKey(r.requestKey), id: id(r.id)!, expectedVersion: productMaintenanceVersion(r.expectedVersion), mainBarcodeAdditions };
+  }
   const full = action === "CREATE" || action === "EDIT";
   const selected = version === 2 && full && Object.hasOwn(input, "skuSelection");
   const refill = version === 2 && action === "EDIT" && Object.hasOwn(input, "generateBarcodeSkuIds");
@@ -114,7 +133,7 @@ export function parseProductMaintenanceMediaCommandV2(input: unknown): ProductMa
     if (r.action !== "CREATE" && r.action !== "EDIT") invalid();
     bag(r, ["action", "requestKey", ...(r.action === "EDIT" ? ["id", "expectedVersion"] : []), "values", "skus", "barcodes", "imageChanges", ...(Object.hasOwn(r, "skuSelection") ? ["skuSelection"] : []), ...(r.action === "EDIT" && Object.hasOwn(r, "generateBarcodeSkuIds") ? ["generateBarcodeSkuIds"] : [])]);
     const { imageChanges, ...old } = r, legacy = parseProductMaintenanceCommandV2(old);
-    if (legacy.action !== "CREATE" && legacy.action !== "EDIT") invalid();
+    if (!("values" in legacy)) invalid();
     if (!Array.isArray(imageChanges) || imageChanges.length > 1000 || Object.keys(imageChanges).length !== imageChanges.length) invalid();
     const seen = new Set<string>();
     const changes: ProductImageChange[] = imageChanges.map(value => {

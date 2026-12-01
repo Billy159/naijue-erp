@@ -18,7 +18,7 @@ export type ProductImageChange =
   | { readonly action: "REPLACE"; readonly id: string; readonly expectedVersion: number; readonly uploadId: string; readonly role: ProductMaintenanceImageRole | null; readonly colorId: string | null; readonly displayOrder: number }
   | { readonly action: "EDIT_METADATA"; readonly id: string; readonly expectedVersion: number; readonly role: ProductMaintenanceImageRole | null; readonly colorId: string | null; readonly displayOrder: number }
   | { readonly action: "REMOVE"; readonly id: string; readonly expectedVersion: number };
-export type ProductMaintenanceMediaCommandV2 = Extract<ProductMaintenanceCommandV2, { readonly action: "CREATE" | "EDIT" }> & { readonly imageChanges: readonly ProductImageChange[] };
+export type ProductMaintenanceMediaCommandV2 = Extract<ProductMaintenanceCommandV2, { readonly values: ProductWriteValuesV2 }> & { readonly imageChanges: readonly ProductImageChange[] };
 /** Structural consumption seam implemented by the actual verified private stage. */
 export interface ProductImageStageConsumer {
   readonly profile: "PRIVATE_PRODUCT_MEDIA_STAGE_V1";
@@ -84,9 +84,15 @@ export interface ProductMaintenanceDetailV2 extends Omit<ProductMaintenanceDetai
   readonly references: Omit<ProductDetailReferences, "season" | "seasons"> & { readonly seasons: readonly ProductDetailReference[] };
 }
 export interface ProductSkuSelection { readonly colorIds: readonly string[]; readonly fitIds: readonly string[] }
+export interface ProductMainBarcodeAddition {
+  readonly skuId: string;
+  readonly barcode: string;
+  readonly schemeId: string;
+}
 export type ProductMaintenanceCommandV2 = { readonly requestKey: string } & (
   { readonly action: "CREATE"; readonly values: ProductWriteValuesV2 & { readonly seasonIds: readonly string[] }; readonly skus: readonly ProductSkuInput[]; readonly barcodes: readonly ProductBarcodeInput[]; readonly skuSelection?: ProductSkuSelection }
   | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: number; readonly values: ProductWriteValuesV2; readonly skus: readonly ProductSkuInput[]; readonly barcodes: readonly ProductBarcodeInput[]; readonly skuSelection?: ProductSkuSelection; readonly generateBarcodeSkuIds?: readonly string[] }
+  | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: number; readonly mainBarcodeAdditions: readonly ProductMainBarcodeAddition[] }
   | { readonly action: "DISABLE" | "RESTORE" | "DELETE"; readonly id: string; readonly expectedVersion: number }
 );
 export interface ProductMaintenanceResult { readonly operationId: string; readonly kind: "PRODUCT"; readonly targetId: string; readonly version: number }

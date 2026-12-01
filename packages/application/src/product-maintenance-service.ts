@@ -256,7 +256,30 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
       requireDomain(typeof timestamp === "string" && Number.isFinite(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "Trusted action time with timezone required");
       let nextProduct: ProductStoredRecord;
       const skus = new Map((previous?.skus ?? []).map(s => [s.id, { ...s }])), barcodes = new Map((previous?.barcodes ?? []).map(b => [b.id, { ...b }]));
-      if (command.action === "CREATE" || command.action === "EDIT") {
+      if ("mainBarcodeAdditions" in command) {
+        const product = previous!.product;
+        const schemeId = product.defaultBarcodeSchemeId;
+        requireDomain(schemeId !== null, "PRODUCT_SCHEME_REQUIRED", "The product needs an existing default barcode scheme");
+        const originalMain = new Set([...barcodes.values()].filter(b => b.kind === "MAIN").map(b => b.skuId));
+        const retainedCodes = new Set([...barcodes.values()].map(b => b.barcode));
+        for (const addition of command.mainBarcodeAdditions) {
+          requireDomain(skus.get(addition.skuId)?.enabled === true, "PRODUCT_BARCODE_SKU_NOT_AVAILABLE", "An existing enabled SKU of the locked product is required");
+          requireDomain(!originalMain.has(addition.skuId), "PRODUCT_BARCODE_MAIN_EXISTS", "The SKU already has a retained main barcode");
+          requireDomain(addition.schemeId === schemeId, "PRODUCT_BARCODE_SCHEME_NOT_READY", "The barcode scheme must match the locked product default");
+          requireDomain(!retainedCodes.has(addition.barcode), "BARCODE_CONFLICT", "The exact barcode already exists");
+        }
+        requireDomain(barcodes.size + command.mainBarcodeAdditions.length <= PRODUCT_MAINTENANCE_MAX_BARCODES,
+          "PRODUCT_MAINTENANCE_TOO_LARGE", "Saved aggregate would exceed the readable barcode bound");
+        requireDomain(typeof tx.readExistingBarcodeValues === "function", "PRODUCT_SPEC_GENERATION_NOT_READY", "Original transaction barcode conflict reader required");
+        const occupied = await tx.readExistingBarcodeValues(command.mainBarcodeAdditions.map(item => item.barcode));
+        requireDomain(occupied.length === 0, "BARCODE_CONFLICT", "The exact barcode already exists");
+        for (const { skuId, barcode } of command.mainBarcodeAdditions) {
+          const barcodeId = entityId("barcode", dependencies.newId("barcode"));
+          requireDomain(!barcodes.has(barcodeId), "BARCODE_CONFLICT", "New barcode id already exists");
+          barcodes.set(barcodeId, { id: barcodeId, barcode, skuId, schemeId, kind: "MAIN", enabled: true });
+        }
+        nextProduct = { ...product, version: product.version + 1 };
+      } else if (command.action === "CREATE" || command.action === "EDIT") {
         if (command.action === "EDIT") {
           const code = command.values.systemItemCode, original = previous!.product.systemItemCode;
           requireDomain(typeof code === "string" && code.trim().length > 0 || code === original,

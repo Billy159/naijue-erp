@@ -470,3 +470,33 @@ test('historical default fit requires exactly one visible active retained A or 5
 test('default historical fit never guesses without host visibility proof',async()=>{let queried=false;const driver:PgProductMaintenanceDriver={async transaction(work){return work({evidence:{async assertAllowed(){},async getReceipt(){return undefined},async complete(){throw Error('UNEXPECTED')}},client:{async query(sql){if(sql.includes('product-barcode:default-fit'))queried=true;return{rows:[],rowCount:0}}}})}};await new PostgresProductMaintenanceUnitOfWork(driver,{deletionGuard:null}).transaction(async tx=>{await tx.load(id(22100));assert.equal(await tx.readDefaultHistoricalFit!(),null)});assert.equal(queried,false)});
 
 test('default fit requires same-client visibility proof and propagates proof failures',async()=>{const driver:PgProductMaintenanceDriver={async transaction(work){return work({evidence:{async assertAllowed(){},async getReceipt(){return undefined},async complete(){throw Error('UNEXPECTED')}},client:{async query(){return{rows:[],rowCount:0}}}})}};const uow=new PostgresProductMaintenanceUnitOfWork(driver,{deletionGuard:null,defaultFitVisibility:{profile:'product-fit-complete-visibility-v1',assertVerified(){},async assertReady(){throw Error('visibility proof failed')}}});await assert.rejects(uow.transaction(async tx=>{await tx.load(id(22200));return tx.readDefaultHistoricalFit!()}),/visibility proof failed/)});
+
+test("explicit MAIN follows the locked EDIT SQL protocol and keeps the global database uniqueness guard", async () => {
+  const barcode = "000ABC123", schemeId = command.values.defaultBarcodeSchemeId!;
+  const input = { action: "EDIT", id: id(20), expectedVersion: 7, requestKey: "native-explicit-main",
+    mainBarcodeAdditions: [{ skuId: id(21), barcode, schemeId }] };
+  const f = setup({ seasonArray: true, retained: true });
+  const saved = await f.service.executeV2(actor, input);
+  assert.equal(saved.version, 8);
+  const rootLock = f.calls.findIndex(c => c.sql.includes("FROM naijue_erp.product WHERE") && c.sql.endsWith("FOR UPDATE"));
+  const skuLock = f.calls.findIndex(c => c.sql.includes("FROM naijue_erp.sku WHERE") && c.sql.endsWith("FOR UPDATE"));
+  const lookup = f.calls.findIndex(c => c.sql.includes("product-barcode:existing-values"));
+  const rootWrite = f.calls.findIndex(c => c.sql.startsWith("UPDATE naijue_erp.product "));
+  assert.ok(rootLock >= 0 && rootLock < skuLock && skuLock < lookup && lookup < rootWrite);
+  assert.deepEqual(f.calls[lookup]!.values, [[barcode]]);
+  assert.match(f.calls[lookup]!.sql, /WHERE barcode = ANY/);
+  assert.doesNotMatch(f.calls[lookup]!.sql, /enabled|sku_id/);
+  const writes = f.calls.filter(c => /^(INSERT|UPDATE|DELETE)/.test(c.sql));
+  assert.equal(writes.length, 2);
+  assert.match(writes[0]!.sql, /WHERE id=\$1::uuid AND version=\$\d+$/);
+  assert.equal(writes[0]!.values.at(-1), input.expectedVersion);
+  assert.match(writes[1]!.sql, /^INSERT INTO naijue_erp.sku_barcode/);
+  assert.deepEqual(writes[1]!.values.slice(1), [barcode, id(21), "MAIN", schemeId, true]);
+  assert.equal(f.prepared.length, 1);
+  assert.equal(f.completed(), 1);
+
+  const conflict = setup({ seasonArray: true, retained: true, barcodeCollision: true });
+  await assert.rejects(conflict.service.executeV2(actor, input), { code: "BARCODE_CONFLICT" });
+  assert.equal(conflict.prepared.length, 1);
+  assert.equal(conflict.completed(), 0);
+});
