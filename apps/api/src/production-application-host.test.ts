@@ -14,7 +14,7 @@ import type { PostgresApplicationApi } from "./postgres-read-api.ts";
 import { createProductionRequestHandler, startProductionApplicationHost } from "./production-application-host.ts";
 import { createProductionRuntime26RequestHandler, startProductionRuntime26ApplicationHost } from "./production-application-host.ts";
 import { createProductionRuntime26R3RequestHandler, startProductionRuntime26R3ApplicationHost, createProductionRuntime26R2RequestHandler, startProductionRuntime26R2ApplicationHost } from "./production-application-host.ts";
-import { PRIVATE_STAGE_ORIGIN, PRODUCTION_PUBLIC_ORIGIN, ROOT645_ACCEPTANCE_ORIGIN, parseProductionRuntimeConfiguration } from "./production-provider-composition.ts";
+import { PRIVATE_STAGE_ORIGIN, PRODUCTION_PUBLIC_ORIGIN, ROOT645_ACCEPTANCE_ORIGIN, ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN, parseProductionRuntimeConfiguration } from "./production-provider-composition.ts";
 import type { ProductionRuntimeConfiguration } from "./production-provider-composition.ts";
 import { runProductionMain, runProductionRuntime26Main, runProductionRuntime26R2Main, runProductionRuntime26R3Main } from "../../../tests/support/historical-runtime-main.ts";
 
@@ -126,6 +126,38 @@ test("host rejects traversal, source/private files and spoofed forwarded Host", 
     assert.equal(invoke(handle, "//attacker.invalid/api").status, 400);
     assert.equal(invoke(handle, "/", "POST").status, 405);
     closing = true; assert.equal(invoke(handle, "/api/auth/session").status, 503); assert.deepEqual(p.routed, []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("Root645 document acceptance forwards only the two native command families on its private origin", async () => {
+  const root = await build(), p = apiDouble(), host = new URL(ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN).host;
+  const base = config(root);
+  const cfg: ProductionRuntimeConfiguration = { ...base, publicOrigin: ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN,
+    documentCommands: "NATIVE_RUNTIME", http: { host: "127.0.0.1", port: 3000, acceptedHosts: [host] },
+    postgres: { ...base.postgres, target: { ...base.postgres.target, host: "127.0.0.1", database: root645Database, user: root645Login } },
+    authentication: { ...base.authentication, sessionTtlSeconds: 43200 } };
+  try {
+    assert.throws(() => parseProductionRuntimeConfiguration(cfg), TypeError);
+    assert.throws(() => parseProductionRuntimeConfiguration(cfg, "root645"), TypeError);
+    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, publicOrigin: ROOT645_ACCEPTANCE_ORIGIN }, "root645-documents"), TypeError);
+    const handle = await createProductionRequestHandler({ api: { ...p.api, trustedOrigin: ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN },
+      configuration: cfg, privateStage: "root645-documents" });
+    for (const family of ["sales", "transfers"]) {
+      for (const operation of ["commands", "prepare-create", "prepare-existing", "detail/query", "history/query"])
+        assert.equal(invoke(handle, `/api/${family}/${operation}`, "POST", host).body, "API404");
+      assert.equal(invoke(handle, `/api/${family}/receipts/isolated%3Akey`, "GET", host).body, "API404");
+    }
+    for (const route of ["sales/totals/query", "current-form/barcode/query", "current-form/sales-references/query",
+      "current-form/transfer-warehouses/query", "current-form/products/query", "current-form/product-skus/query",
+      "current-form/sku-batch/query", "current-form/saved-edit-sku-batch-v2/query"])
+      assert.equal(invoke(handle, "/api/" + route, "POST", host).body, "API404", route);
+    const count = p.routed.length;
+    for (const [method, route] of [["POST", "accounts/commands"], ["POST", "products/v2/commands"],
+      ["POST", "auth/password"], ["POST", "sales/%63ommands"], ["POST", "transfers/commands?open=1"],
+      ["GET", "sales/receipts/a/b"], ["GET", "transfers/receipts/a%2fb"]])
+      assert.equal(invoke(handle, "/api/" + route, method, host).status, 404);
+    assert.equal(invoke(handle, "/api/sales/commands", "POST", new URL(ROOT645_ACCEPTANCE_ORIGIN).host).status, 400);
+    assert.equal(p.routed.length, count);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

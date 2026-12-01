@@ -1,6 +1,6 @@
 import { createRequestDiagnostic, withRequestDiagnostic } from './request-diagnostics.ts';
 import { createReadinessProbe } from './readiness-probe.ts';
-import { permitsRoot645Api } from './root645-acceptance.ts';
+import { permitsRoot645Api, permitsRoot645DocumentApi } from './root645-acceptance.ts';
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { PRODUCT_IMAGE_CODEC_LIMITS } from "../../../adapters/media/src/sharp-product-image-codec.ts";
@@ -17,7 +17,7 @@ import { productionRuntime26HostConfiguration } from "./production-provider-comp
 import { productionRuntime26R3HostConfiguration, productionRuntime26R2HostConfiguration } from "./production-provider-composition.ts";
 import type { ProductionRuntimeConfiguration, ProductionRuntime26Configuration, ProductionRuntime26R2Configuration, ProductionRuntime26R3Configuration } from "./production-provider-composition.ts";
 
-export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: true | "root645" }
+export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: true | "root645" | "root645-documents" }
 export interface ProductionApplicationHost { readonly publicOrigin: string; close(): Promise<void> }
 /** One bounded, nonblocking JSON-line emitter. Backpressure drops events, never queues business data. */
 function hostLog(write?: (line: string) => void) {
@@ -157,6 +157,7 @@ export async function createProductionRequestHandler(options: ProductionApplicat
     if (isClosing() && raw.split("?",1)[0] !== "/healthz") return failure(response, 503);
     if (raw === "/api" || raw.startsWith("/api/") || raw.startsWith("/api?")) {
       if (options.privateStage === "root645" && !permitsRoot645Api(request.method, raw)) return failure(response, 404);
+      if (options.privateStage === "root645-documents" && !permitsRoot645DocumentApi(request.method, raw)) return failure(response, 404);
       request.url = raw.slice(4) || "/"; if (request.url.startsWith("?")) request.url = "/" + request.url;
       withRequestDiagnostic(diagnostic,()=>routing(request, response)); return;
     }

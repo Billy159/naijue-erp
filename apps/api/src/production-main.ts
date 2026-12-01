@@ -5,7 +5,7 @@ import {createProductionCapacityLaunch} from './production-capacity-launch.ts';
 import {startProductionApplicationHost} from './production-application-host.ts';
 import {createRoot645AcceptanceApplicationApi, createPrivateStageRuntime35ApplicationApi, createProductionRuntime35ApplicationApi, parseProductionRuntime35Configuration, productionRuntime35HostConfiguration} from './production-provider-composition.ts';
 import {launch, type ProductionMainDependencies} from './production-launch.ts';
-import {requireRoot645Postmaster} from './root645-acceptance.ts';
+import {requireRoot645Postmaster, type Root645DocumentWorkCopy} from './root645-acceptance.ts';
 export {readProductionStaffCredentialRequestTag} from './production-launch.ts';
 export type {ProductionMainDependencies} from './production-launch.ts';
 
@@ -36,18 +36,28 @@ async function runPrivateStage(args: readonly string[]): Promise<void> {
   }, input => parseProductionRuntime35Configuration(input, true), 'PRIVATE_STAGE_EXACT35_HOST_STARTED');
 }
 
-async function runRoot645Acceptance(args: readonly string[]): Promise<void> {
+async function runRoot645Acceptance(args: readonly string[], documents?: Root645DocumentWorkCopy): Promise<void> {
+  const mode = documents === undefined ? 'root645' : 'root645-documents';
   return launch('r35', args, undefined, {
     createCapacity: async (proof, config) => {
-      await requireRoot645Postmaster(config.postgres.target.port);
+      await requireRoot645Postmaster(config.postgres.target.port, documents);
       return createProductionCapacityLaunch(proof, config);
     },
-    createApi: (_mode, config, capacity) => createRoot645AcceptanceApplicationApi(config, capacity),
+    createApi: (_mode, config, capacity) => createRoot645AcceptanceApplicationApi(config, capacity, documents),
     startHost: (_mode, api, config) => startProductionApplicationHost({
-      api, configuration: productionRuntime35HostConfiguration(config, 'root645'), privateStage: 'root645',
+      api, configuration: productionRuntime35HostConfiguration(config, mode), privateStage: mode,
     }),
     writeStarted: actualDependencies.writeStarted,
-  }, input => parseProductionRuntime35Configuration(input, 'root645'), 'ROOT645_ACCEPTANCE_HOST_STARTED');
+  }, input => parseProductionRuntime35Configuration(input, mode),
+  documents === undefined ? 'ROOT645_ACCEPTANCE_HOST_STARTED' : 'ROOT645_DOCUMENT_ACCEPTANCE_HOST_STARTED');
+}
+
+/** Called by a dedicated acceptance executable with its immutable physical pin, never by the production CLI. */
+export function runRoot645DocumentAcceptance(args: readonly string[], workCopy: Root645DocumentWorkCopy): Promise<void> {
+  if (typeof workCopy?.device !== 'bigint' || typeof workCopy?.inode !== 'bigint' || workCopy.device < 1n || workCopy.inode < 1n
+      || !Number.isInteger(workCopy.port) || workCopy.port < 1 || workCopy.port > 65535)
+    throw new TypeError('Explicit dedicated Root645 document work copy required');
+  return runRoot645Acceptance(args, Object.freeze({ device: workCopy.device, inode: workCopy.inode, port: workCopy.port }));
 }
 
 export async function runProductionCli(args:readonly string[],dependencies:ProductionMainDependencies=actualDependencies):Promise<void> {

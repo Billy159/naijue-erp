@@ -10,6 +10,12 @@ const systemIdentifier = '7706545564479176741';
 const role = 'erp_unified27_runtime_2393dbc6db9581c2';
 const databaseOid = '16393';
 
+export interface Root645DocumentWorkCopy {
+  readonly device: bigint;
+  readonly inode: bigint;
+  readonly port: number;
+}
+
 function requireWorkCopy(value: unknown): asserts value {
   if (!value) throw new Error('ROOT645_ACCEPTANCE_WORK_COPY_REQUIRED');
 }
@@ -22,7 +28,8 @@ export function isRoot645Loopback(interfaces: readonly string[]): boolean {
   return interfaces.length === 1 && interfaces[0] === 'lo';
 }
 
-export async function requireRoot645Postmaster(port: number): Promise<string> {
+export async function requireRoot645Postmaster(port: number, documents?: Root645DocumentWorkCopy): Promise<string> {
+  requireWorkCopy(documents === undefined || port === documents.port);
   requireWorkCopy(process.platform === 'linux' && process.getuid?.() === 61035 && process.geteuid?.() === 61035
     && !Object.keys(process.env).some(name => name.startsWith('NAIJUE_')));
   const devices = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2)
@@ -31,7 +38,9 @@ export async function requireRoot645Postmaster(port: number): Promise<string> {
   requireWorkCopy(isRoot645Loopback(devices) && isRoot645Loopback(interfaces.map(([name]) => name))
     && interfaces.every(([, entries]) => entries?.every(entry => entry.internal)));
   const info = await lstat(data, { bigint: true });
-  requireWorkCopy(info.isDirectory() && isRoot645WorkCopy(info.dev, info.ino)
+  const expectedVolume = documents === undefined ? isRoot645WorkCopy(info.dev, info.ino)
+    : !isRoot645WorkCopy(info.dev, info.ino) && info.dev === documents.device && info.ino === documents.inode;
+  requireWorkCopy(info.isDirectory() && expectedVolume
     && info.uid === 61035n && info.gid === 61035n && (info.mode & 0o777n) === 0o700n
     && await realpath(data) === data);
   const control = await readFile(data + '/global/pg_control');
@@ -46,8 +55,9 @@ export async function requireRoot645Postmaster(port: number): Promise<string> {
   return started;
 }
 
-export async function verifyRoot645Database(pool: BoundedPostgresPool, port: number): Promise<VerifiedIsolatedCapacityTarget> {
-  const started = await requireRoot645Postmaster(port);
+export async function verifyRoot645Database(pool: BoundedPostgresPool, port: number,
+  documents?: Root645DocumentWorkCopy): Promise<VerifiedIsolatedCapacityTarget> {
+  const started = await requireRoot645Postmaster(port, documents);
   const client = await pool.connect();
   let began = false;
   try {
@@ -79,12 +89,12 @@ export async function verifyRoot645Database(pool: BoundedPostgresPool, port: num
       AND row_security_active('naijue_erp.transfer_header'::regclass)
       AND row_security_active('naijue_erp.inventory_balance'::regclass) AS restricted`,[role]);
     requireWorkCopy(check.rows.length === 1 && check.rows[0]?.restricted === true
-      && started === await requireRoot645Postmaster(port));
+      && started === await requireRoot645Postmaster(port, documents));
     return Object.freeze({
       pool, target: Object.freeze({ host: '127.0.0.1', port, database: root645Database, role: root645Login,
         databaseOid, postmasterStart: identity.postmaster_start }),
       async assertCurrent() {
-        requireWorkCopy(await requireRoot645Postmaster(port) === started);
+        requireWorkCopy(await requireRoot645Postmaster(port, documents) === started);
       },
     });
   } finally {
@@ -111,4 +121,19 @@ const queries = new Set([
 export function permitsRoot645Api(method: string | undefined, url: string): boolean {
   if (method === 'GET') return url === '/api/auth/session';
   return method === 'POST' && (url === '/api/auth/login' || url === '/api/auth/logout' || queries.has(url));
+}
+
+const documentQueries = new Set([
+  '/api/sales/totals/query', '/api/sales/history/query', '/api/transfers/history/query',
+  '/api/current-form/sales-references/query', '/api/current-form/transfer-warehouses/query',
+  '/api/current-form/products/query', '/api/current-form/product-skus/query',
+  '/api/current-form/sku-batch/query', '/api/current-form/barcode/query',
+]);
+
+export function permitsRoot645DocumentApi(method: string | undefined, url: string): boolean {
+  if (permitsRoot645Api(method, url)) return true;
+  if (method === 'POST') return documentQueries.has(url)
+    || /^\/api\/(?:sales|transfers)\/(?:commands|prepare-create|prepare-existing)$/.test(url);
+  // Receipts have one URL-encoded path segment. The command plugin validates its decoded key and owner.
+  return method === 'GET' && /^\/api\/(?:sales|transfers)\/receipts\/(?:[A-Za-z0-9._:-]|%3[Aa]){1,200}$/.test(url);
 }

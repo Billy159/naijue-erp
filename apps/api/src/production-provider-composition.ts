@@ -27,18 +27,20 @@ import type { InventoryOutputSpoolOptions } from "./inventory-http.ts";
 import { checkedCoreReadModules } from "./postgres-read-api.ts";
 import type { CoreReadModule, PostgresApplicationApiOptions, PostgresApplicationApi, CommittedCoreReadBinding } from "./postgres-read-api.ts";
 import type { CapacityAdmission } from './capacity-admission.ts';
-import { root645Database, root645Login } from './root645-acceptance.ts';
+import { root645Database, root645Login, type Root645DocumentWorkCopy } from './root645-acceptance.ts';
 
 export const PRODUCTION_PUBLIC_ORIGIN = "https://1n5635n614.goho.co";
 export const PRIVATE_STAGE_ORIGIN = "https://localhost:18443";
 export const ROOT645_ACCEPTANCE_ORIGIN = "https://root645.localhost:19443";
+export const ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN = "https://root645-actions.localhost:19445";
 export interface ProductionRuntimeConfiguration {
   readonly schemaVersion: 1;
   readonly inventoryOutputSpool?: InventoryOutputSpoolOptions;
   readonly profile: "source-confirmed-native-v1";
   /** R1 must select DISABLED. Opening command routes is a separate explicit deployment choice. */
   readonly documentCommands: "DISABLED" | "NATIVE_RUNTIME";
-  readonly publicOrigin: typeof PRODUCTION_PUBLIC_ORIGIN | typeof PRIVATE_STAGE_ORIGIN | typeof ROOT645_ACCEPTANCE_ORIGIN;
+  readonly publicOrigin: typeof PRODUCTION_PUBLIC_ORIGIN | typeof PRIVATE_STAGE_ORIGIN | typeof ROOT645_ACCEPTANCE_ORIGIN
+    | typeof ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN;
   readonly http: { readonly host: "0.0.0.0" | "127.0.0.1"; readonly port: 3000; readonly acceptedHosts: readonly string[] };
   readonly assets: { readonly root: string; readonly entry: string };
   readonly build: { readonly sourceCommit: string; readonly buildId: string };
@@ -64,7 +66,7 @@ function integer(value: unknown, min: number, max: number): value is number { re
 
 /** JSON data only, with no environment, URI, credential or policy defaults. Validation
  * precedes driver creation. The pool additionally validates every finite PG setting. */
-export type PrivateRuntime = boolean | "root645";
+export type PrivateRuntime = boolean | "root645" | "root645-documents";
 export function parseProductionRuntimeConfiguration(input: unknown, privateStage: PrivateRuntime = false): ProductionRuntimeConfiguration {
   const c = bag(input, ["schemaVersion", "profile", "documentCommands", "publicOrigin", "http", "assets", "build", "postgres", "authentication", ...(input !== null && typeof input === "object" && Object.hasOwn(input, "inventoryOutputSpool") ? ["inventoryOutputSpool"] : [])]);
   const http = bag(c.http, ["host", "port", "acceptedHosts"]), assets = bag(c.assets, ["root", "entry"]), build = bag(c.build, ["sourceCommit", "buildId"]);
@@ -84,8 +86,9 @@ export function parseProductionRuntimeConfiguration(input: unknown, privateStage
     const ssl = bag(target.ssl, target.ssl && typeof target.ssl === "object" && Object.hasOwn(target.ssl, "ca") ? ["rejectUnauthorized", "ca"] : ["rejectUnauthorized"]);
     if (ssl.rejectUnauthorized !== true || ("ca" in ssl && !text(ssl.ca))) throw new TypeError("Explicit verified database TLS configuration required");
   }
-  const workCopy = privateStage === "root645";
-  const privateOrigin = workCopy ? ROOT645_ACCEPTANCE_ORIGIN : PRIVATE_STAGE_ORIGIN;
+  const workCopy = privateStage === "root645" || privateStage === "root645-documents";
+  const privateOrigin = privateStage === "root645-documents" ? ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN
+    : workCopy ? ROOT645_ACCEPTANCE_ORIGIN : PRIVATE_STAGE_ORIGIN;
   if (c.schemaVersion !== 1 || c.profile !== "source-confirmed-native-v1" || (c.publicOrigin !== PRODUCTION_PUBLIC_ORIGIN && c.publicOrigin !== privateOrigin)
     || (privateStage && c.publicOrigin !== privateOrigin)
     || (c.publicOrigin === privateOrigin && (!Array.isArray(http.acceptedHosts)
@@ -222,11 +225,13 @@ export async function createPrivateStageRuntime35ApplicationApi(input: unknown, 
     undefined, { ...config.productMedia, publicRoots: [config.assets.root] });
 }
 
-export async function createRoot645AcceptanceApplicationApi(input: unknown, capacityAdmission: CapacityAdmission): Promise<PostgresApplicationApi> {
-  const config = parseProductionRuntime35Configuration(input, 'root645');
-  const options = productionApplicationOptions(productionRuntime35HostConfiguration(config, 'root645'), capacityAdmission, 'root645');
+export async function createRoot645AcceptanceApplicationApi(input: unknown, capacityAdmission: CapacityAdmission,
+  documentWorkCopy?: Root645DocumentWorkCopy): Promise<PostgresApplicationApi> {
+  const mode = documentWorkCopy === undefined ? 'root645' : 'root645-documents';
+  const config = parseProductionRuntime35Configuration(input, mode);
+  const options = productionApplicationOptions(productionRuntime35HostConfiguration(config, mode), capacityAdmission, mode);
   return createPostgresRuntime35ApplicationApi({ ...options, documentCommands: ordinaryDocumentCommands(options) }, undefined,
-    { ...config.productMedia, publicRoots: [config.assets.root] }, undefined, 'root645');
+    { ...config.productMedia, publicRoots: [config.assets.root] }, undefined, documentWorkCopy ?? 'root645');
 }
 
 /** Explicit in-process synthetic acceptance only. No production profile/CLI routing. */
