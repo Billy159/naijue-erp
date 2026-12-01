@@ -35,9 +35,11 @@ PREPARE=r"""
   OR (delta_adoption->>'source_review_sha256' ~ '^[0-9a-f]{64}$') IS DISTINCT FROM true
   OR jsonb_typeof(delta_adoption->'rows') IS DISTINCT FROM 'array'
   OR jsonb_typeof(delta_adoption->'documents') IS DISTINCT FROM 'array'
-  OR (SELECT count(*) FROM jsonb_array_elements(delta_adoption->'rows') x WHERE x->>'entity_type'='TRANSFER_HEADER') <> 1
+  OR jsonb_array_length(delta_adoption->'documents')=0
+  OR (SELECT count(*) FROM jsonb_array_elements(delta_adoption->'rows') x WHERE x->>'entity_type'='TRANSFER_HEADER')
+      <> jsonb_array_length(delta_adoption->'documents')
   OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(delta_adoption->'rows') x WHERE x->>'entity_type'='TRANSFER_LINE')
-  OR jsonb_array_length(delta_adoption->'documents') IS DISTINCT FROM 1
+  OR EXISTS(SELECT 1 FROM jsonb_array_elements(delta_adoption->'documents') x WHERE x->>'kind' IS DISTINCT FROM 'TRANSFER')
   OR EXISTS(SELECT 1 FROM jsonb_array_elements(delta_adoption->'rows') x
       WHERE (x->>'entity_type' IN ('TRANSFER_HEADER','TRANSFER_LINE')) IS DISTINCT FROM true
        OR (x->>'entity_type'='TRANSFER_HEADER' AND x->'fields'->>'status' IS DISTINCT FROM 'DRAFT'))
@@ -48,9 +50,15 @@ PREPARE=r"""
        ON (s.source_system=request->>'namespace' AND s.source_entity_type=x->>'entity_type' AND s.source_key=x->>'source_key')
           OR (s.target_type=x->>'entity_type' AND s.target_id=(x->>'target_id')::uuid)) THEN
    RAISE EXCEPTION 'DRAFT_DELTA_EXISTING_SOURCE_OR_TARGET' USING ERRCODE='23505'; END IF;
- ELSE
-  IF command_phase='DOCUMENTS' AND (payload->'rows' IS DISTINCT FROM delta_adoption->'rows'
-    OR payload->'documents' IS DISTINCT FROM delta_adoption->'documents') THEN
+ ELSIF command_phase='DOCUMENTS' THEN
+  IF jsonb_typeof(payload->'rows') IS DISTINCT FROM 'array'
+   OR jsonb_typeof(payload->'documents') IS DISTINCT FROM 'array' THEN
+   RAISE EXCEPTION 'DRAFT_DELTA_FIXED_SOURCE_ROWS_DIFFER' USING ERRCODE='23514'; END IF;
+  -- Compare full JSON values. JSON containment would also accept changed row shapes.
+  IF EXISTS(SELECT value FROM jsonb_array_elements(payload->'rows')
+            EXCEPT SELECT value FROM jsonb_array_elements(delta_adoption->'rows'))
+   OR EXISTS(SELECT value FROM jsonb_array_elements(payload->'documents')
+             EXCEPT SELECT value FROM jsonb_array_elements(delta_adoption->'documents')) THEN
    RAISE EXCEPTION 'DRAFT_DELTA_FIXED_SOURCE_ROWS_DIFFER' USING ERRCODE='23514'; END IF;
  END IF;
 """
@@ -121,10 +129,13 @@ BEGIN
  THEN RAISE EXCEPTION 'HISTORICAL_DRAFT_TARGET_OR_ACTOR_DENIED' USING ERRCODE='42501'; END IF;
  IF encode(sha256(convert_to(steps::text,'UTF8')),'hex') IS DISTINCT FROM {quote(steps_sha256)}
  THEN RAISE EXCEPTION 'HISTORICAL_DRAFT_UNREVIEWED_BATCH' USING ERRCODE='42501'; END IF;
- IF step_index IS NULL OR step_index NOT BETWEEN 0 AND 2
+ IF jsonb_typeof(steps) IS DISTINCT FROM 'array'
+    OR jsonb_array_length(steps)<3
+    OR step_index IS NULL OR step_index NOT BETWEEN 0 AND jsonb_array_length(steps)-1
  THEN RAISE EXCEPTION 'HISTORICAL_DRAFT_STEP_INVALID' USING ERRCODE='22023'; END IF;
  RETURN naijue_erp.historical_draft_batch_step(
-   steps->step_index->1,session_token,CASE step_index WHEN 2 THEN 'PUBLISH' ELSE 'DOCUMENTS' END);
+   steps->step_index->1,session_token,
+   CASE WHEN step_index=jsonb_array_length(steps)-1 THEN 'PUBLISH' ELSE 'DOCUMENTS' END);
 END
 $publish$;
 REVOKE ALL ON FUNCTION naijue_erp.receive_reviewed_historical_draft(jsonb,integer,text) FROM PUBLIC;

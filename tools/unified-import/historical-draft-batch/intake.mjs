@@ -1,8 +1,8 @@
 // Runs on an exclusive importer connection. Each committed phase is recoverable
 // by replaying the same reviewed sequence and original operation keys.
 export async function publishHistoricalDraftBatch(client, steps, sessionToken) {
-  if (!Array.isArray(steps) || steps.length !== 3) {
-    throw new TypeError('Expected one reviewed stage, receive and publish sequence');
+  if (!Array.isArray(steps) || steps.length < 3) {
+    throw new TypeError('Expected a reviewed stage, one or more receives, and publish');
   }
 
   const reviewed = JSON.stringify(steps);
