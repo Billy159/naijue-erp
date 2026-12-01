@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import type { BoundedPostgresPool } from '../../../adapters/postgres/src/bounded-pool.ts';
+import type { VerifiedIsolatedCapacityTarget } from './capacity-runtime-probe.ts';
 
 export const root645Database = 'erp_fresh35_20261110_r3';
 export const root645Login = 'erp35_runtime_20261110_r3';
@@ -45,14 +46,14 @@ export async function requireRoot645Postmaster(port: number): Promise<string> {
   return started;
 }
 
-export async function verifyRoot645Database(pool: BoundedPostgresPool, port: number): Promise<void> {
+export async function verifyRoot645Database(pool: BoundedPostgresPool, port: number): Promise<VerifiedIsolatedCapacityTarget> {
   const started = await requireRoot645Postmaster(port);
   const client = await pool.connect();
   let began = false;
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     began = true;
-    const { rows } = await client.query(`SELECT current_database()= $1
+    const { rows } = await client.query(`SELECT pg_postmaster_start_time()::text AS postmaster_start, current_database()= $1
       AND current_user=$2 AND session_user=$2 AND inet_server_port()=$3
       AND host(inet_server_addr())='127.0.0.1' AND host(inet_client_addr())='127.0.0.1'
       AND (SELECT oid::text FROM pg_catalog.pg_database WHERE datname=current_database())=$4
@@ -68,7 +69,9 @@ export async function verifyRoot645Database(pool: BoundedPostgresPool, port: num
         WHERE m.member=r.oid) AS bound
       FROM pg_catalog.pg_roles r WHERE r.rolname=session_user`,
     [root645Database,root645Login,port,databaseOid,systemIdentifier,started,role]);
-    requireWorkCopy(rows.length === 1 && rows[0]?.bound === true);
+    const identity = rows[0];
+    requireWorkCopy(rows.length === 1 && identity?.bound === true && typeof identity.postmaster_start === 'string'
+      && identity.postmaster_start.length > 0);
     await client.query('SET LOCAL ROLE ' + role);
     const check = await client.query(`SELECT current_user=$1
       AND current_setting('transaction_read_only')='on'
@@ -77,6 +80,13 @@ export async function verifyRoot645Database(pool: BoundedPostgresPool, port: num
       AND row_security_active('naijue_erp.inventory_balance'::regclass) AS restricted`,[role]);
     requireWorkCopy(check.rows.length === 1 && check.rows[0]?.restricted === true
       && started === await requireRoot645Postmaster(port));
+    return Object.freeze({
+      pool, target: Object.freeze({ host: '127.0.0.1', port, database: root645Database, role: root645Login,
+        databaseOid, postmasterStart: identity.postmaster_start }),
+      async assertCurrent() {
+        requireWorkCopy(await requireRoot645Postmaster(port) === started);
+      },
+    });
   } finally {
     try { if (began) await client.query('ROLLBACK'); }
     finally { client.release(true); }

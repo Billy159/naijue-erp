@@ -710,8 +710,12 @@ async function composePostgresApi({
   const revoke35=():void=>{if(admission35)closeFresh35OrdinaryAdmissionV2(admission35,ownedPool);};
   const generation=productionV2?.generation;
   try {
-    if (root645Acceptance) await verifyRoot645Database(ownedPool, options.postgres.target.port);
-    if(!productionV2)host.capacityRuntimePoolBinder?.(ownedPool, options.postgres.target);
+    const acceptance = root645Acceptance && await verifyRoot645Database(ownedPool, options.postgres.target.port);
+    if (acceptance) {
+      if (productionV2 || !host.capacityRuntimePoolBinder)
+        throw new TypeError('Root645 capacity requires its verified isolated pool');
+      host.capacityRuntimePoolBinder(ownedPool, options.postgres.target, undefined, acceptance);
+    } else if (!productionV2) host.capacityRuntimePoolBinder?.(ownedPool, options.postgres.target);
     const issuer = (import.meta as ImportMeta & { exact35?: boolean }).exact35 || runtime26Review === undefined ? null
       : await (await import("../../../adapters/postgres/src/native-import-accounting-capability.ts")).createNativeRuntime26Issuer(ownedPool, {
       ...runtime26Review, verificationProfile: "DEPLOYMENT_BASELINE_REQUEST_IDENTITY_V1",
@@ -737,7 +741,8 @@ async function composePostgresApi({
         throw new TypeError('Production V2 admission and current capacity physical target differ');
       host.capacityRuntimePoolBinder(ownedPool,options.postgres.target,admission35);
     }
-    const issuer27 = ordinary27 ? createRuntime27CommandIssuer(ownedPool, {database:options.postgres.target.database,user:options.postgres.target.user,port:options.postgres.target.port}, 'WHOLE_V2', admission35,generation?.assertOperational) : null;
+    const assertOperational = acceptance ? acceptance.assertCurrent : generation?.assertOperational;
+    const issuer27 = ordinary27 ? createRuntime27CommandIssuer(ownedPool, {database:options.postgres.target.database,user:options.postgres.target.user,port:options.postgres.target.port}, 'WHOLE_V2', admission35,assertOperational) : null;
     const pool = issuer27?.pool ?? (issuer === null ? ownedPool : issuer.pool);
     const ordinaryMaintenanceProof = ordinaryMaintenance && issuer27 ? createRuntime27MaintenanceCapabilities(pool, issuer27.runtime27) : null;
     const checkAdmission = async (signal?: AbortSignal): Promise<boolean> => {

@@ -39,7 +39,13 @@ export interface PreparedOwnedPoolCapacityAdmission extends ObservableCapacityAd
 // Keep callers' complete target type (including private operator fields) opaque
 // while consuming only the identity subset. Generic acceptance also preserves
 // the existing inline bounded-target call sites without widening this port.
-type PoolBinder = <Target extends RuntimeDatabaseTargetIdentity>(pool: RuntimeDatabaseReadPool, target: Target, fresh35?: Fresh35OrdinaryAdmissionV2) => void;
+export interface VerifiedIsolatedCapacityTarget {
+  readonly pool: RuntimeDatabaseReadPool;
+  readonly target: CapacityRuntimeTarget;
+  readonly assertCurrent: () => Promise<void>;
+}
+type PoolBinder = <Target extends RuntimeDatabaseTargetIdentity>(pool: RuntimeDatabaseReadPool, target: Target,
+  fresh35?: Fresh35OrdinaryAdmissionV2, isolated?: VerifiedIsolatedCapacityTarget) => void;
 const binders = new WeakMap<CapacityAdmission, PoolBinder>();
 
 /** Capture before the API's first await, alongside its original singleton.
@@ -89,7 +95,7 @@ export function createOwnedPoolCapacityAdmission(options: OwnedPoolCapacityOptio
   const expected = structuredClone(t), readVolumeFacts = input.readVolumeFacts.bind(input), {now, probeTtlMillis, probeTimeoutMillis} = options;
   const assertOperational = options.accounting?.assertOperational;
   let pool: RuntimeDatabaseReadPool | undefined, closed = false;
-  let fresh35: Fresh35OrdinaryAdmissionV2 | undefined;
+  let fresh35: Fresh35OrdinaryAdmissionV2 | undefined, isolated: VerifiedIsolatedCapacityTarget | undefined;
   let startup: AbortController | undefined, probing = false;
   const probe: Parameters<typeof createCapacityAdmission>[0]['probe'] = async ({window, signal}) => {
     if (probing) return unknown();
@@ -107,6 +113,7 @@ export function createOwnedPoolCapacityAdmission(options: OwnedPoolCapacityOptio
     };
     const queryOperational = async (lease: Awaited<ReturnType<RuntimeDatabaseReadPool['connect']>>, sql: string) => {
       if (assertOperational) {await assertOperational(); active();}
+      if (isolated) {await isolated.assertCurrent(); active();}
       return lease.query(sql);
     };
     let client: Awaited<ReturnType<RuntimeDatabaseReadPool['connect']>> | undefined, began = false, discard: Error | undefined;
@@ -114,6 +121,7 @@ export function createOwnedPoolCapacityAdmission(options: OwnedPoolCapacityOptio
     try {
       active();
       if (fresh35) {await assertFresh35OrdinaryAdmissionCurrentV2(fresh35,pool);active();}
+      if (isolated) {await isolated.assertCurrent();active();}
       // Operational IO finishes BEFORE borrowing the database lease. The original
       // admission retains its in-flight slot until this entire worker settles,
       // even if a provider ignores abort or a bounded acquisition is still pending.
@@ -125,6 +133,7 @@ export function createOwnedPoolCapacityAdmission(options: OwnedPoolCapacityOptio
         || factsAt - facts.observedAt >= probeTtlMillis || !facts.freeBytes
         || !CAPACITY_VOLUMES.every(v => typeof facts.freeBytes[v] === 'bigint' && facts.freeBytes[v] >= 0n)) return unknown();
       if (assertOperational) await assertOperational();
+      if (isolated) await isolated.assertCurrent();
       active(); client = await pool.connect(); active();
       await queryOperational(client,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); began = true; active();
       const identity = await queryOperational(client,IDENTITY_SQL); active();
@@ -133,10 +142,10 @@ export function createOwnedPoolCapacityAdmission(options: OwnedPoolCapacityOptio
         || id.session_user !== expected.role || id.database_oid !== expected.databaseOid || id.postmaster_start !== expected.postmasterStart
         || id.read_only !== 'on' || id.isolation !== 'repeatable read') throw new Error('Capacity runtime target mismatch');
       let storage: Awaited<ReturnType<typeof client.query>>;
-      if (fresh35) {
+      if (fresh35 || isolated) {
         const database = await queryOperational(client,FRESH35_DATABASE_SQL);active();
         if (database.rows.length!==1 || !decimal(database.rows[0]?.database_bytes)) throw new Error('Capacity runtime storage unavailable');
-        await assertFresh35OrdinaryAdmissionCurrentV2(fresh35,pool);active();
+        if (fresh35) {await assertFresh35OrdinaryAdmissionCurrentV2(fresh35,pool);active();}
         const switched=await queryOperational(client,'SET LOCAL ROLE '+FRESH35_RUNTIME_ROLE);active();
         if ((switched as {command?:unknown}).command!=='SET') throw new Error('Capacity runtime role unavailable');
         const roleIdentity=await queryOperational(client,IDENTITY_SQL);active();const actor=roleIdentity.rows[0];
@@ -145,7 +154,7 @@ export function createOwnedPoolCapacityAdmission(options: OwnedPoolCapacityOptio
           || actor.read_only!=='on' || actor.isolation!=='repeatable read') throw new Error('Capacity runtime target mismatch');
         const relations=await queryOperational(client,FRESH35_RELATION_SQL);active();
         if (relations.rows.length!==1) throw new Error('Capacity runtime storage unavailable');
-        await assertFresh35OrdinaryAdmissionCurrentV2(fresh35,pool);active();
+        if (fresh35) {await assertFresh35OrdinaryAdmissionCurrentV2(fresh35,pool);active();}
         storage={rows:[{...relations.rows[0],database_bytes:database.rows[0]!.database_bytes}],rowCount:1};
       } else {storage=await queryOperational(client,STORAGE_SQL);active();}
       const bytes = storage.rows[0];
@@ -163,13 +172,13 @@ export function createOwnedPoolCapacityAdmission(options: OwnedPoolCapacityOptio
       if (client) {
         if (began) try {
           const rollback=await client.query('ROLLBACK');
-          if (fresh35) {
+          if (fresh35 || isolated) {
             if ((rollback as {command?:unknown}).command!=='ROLLBACK') throw new Error('Capacity runtime rollback unconfirmed');
             const restored=await queryOperational(client,IDENTITY_SQL);active();const actor=restored.rows[0];
             if (restored.rows.length!==1 || !actor || actor.database!==expected.database || actor.role!==expected.role
               || actor.session_user!==expected.role || actor.database_oid!==expected.databaseOid || actor.postmaster_start!==expected.postmasterStart)
               throw new Error('Capacity runtime role restoration unconfirmed');
-            await assertFresh35OrdinaryAdmissionCurrentV2(fresh35,pool);active();
+            if (fresh35) {await assertFresh35OrdinaryAdmissionCurrentV2(fresh35,pool);active();}
           }
         } catch {discard = new Error('Capacity runtime rollback unconfirmed'); result = unknown();}
         try {client.release(discard);} catch {result = unknown();}
@@ -196,7 +205,7 @@ export function createOwnedPoolCapacityAdmission(options: OwnedPoolCapacityOptio
       } finally {clearTimeout(timer); if (startup === controller) startup = undefined;}
     },
     close() {closed = true; startup?.abort(); admission.close();}});
-  binders.set(owned, (original, target, proof) => {
+  binders.set(owned, (original, target, proof, verifiedIsolation) => {
     if (closed || pool || !original || typeof original.connect !== 'function' || target.host !== expected.host || target.port !== expected.port
       || target.database !== expected.database || target.user !== expected.role) throw new TypeError('Capacity runtime requires its one exact owned pool target');
     if (proof!==undefined) {
@@ -205,7 +214,14 @@ export function createOwnedPoolCapacityAdmission(options: OwnedPoolCapacityOptio
         || actual.user!==expected.role || actual.databaseOid!==expected.databaseOid || actual.postmasterStart!==expected.postmasterStart)
         throw new TypeError('Capacity runtime requires its original Fresh35 admission target');
     }
-    pool = original;fresh35=proof;
+    if (verifiedIsolation) {
+      const actual=verifiedIsolation.target;
+      if (proof || verifiedIsolation.pool!==original || typeof verifiedIsolation.assertCurrent!=='function'
+        || actual.host!==expected.host || actual.port!==expected.port || actual.database!==expected.database
+        || actual.role!==expected.role || actual.databaseOid!==expected.databaseOid || actual.postmasterStart!==expected.postmasterStart)
+        throw new TypeError('Capacity runtime requires its verified dedicated isolated target');
+    }
+    pool = original;fresh35=proof;isolated=verifiedIsolation;
   });
   return owned;
 }

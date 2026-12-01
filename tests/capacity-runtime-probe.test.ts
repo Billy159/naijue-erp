@@ -134,6 +134,102 @@ test('fresh35 capacity '+failure+' remains refused with no admitted or refunded 
     assert.deepEqual(f.admission.snapshot().admitted,{session:0,upload:0});assert.deepEqual(f.admission.snapshot().chargedBytes,amounts(0n));
   }finally{await f.dispose();}
 });
+function isolatedCapacityFixture(failure: 'none' | 'target' | 'role' | 'rollback' | 'restore' | 'restarted' = 'none') {
+  const t={...target,host:'127.0.0.1',role:'SYNTHETIC_ISOLATED_LOGIN'}, f=fixture(undefined,t);
+  const runtime='erp_unified27_runtime_2393dbc6db9581c2', trace:string[]=[];
+  const original=f.pool.connect.bind(f.pool);
+  f.pool.connect=async()=>{
+    const lease=await original();
+    let current=t.role, rolledBack=false;
+    return {async query(sql,values) {
+      if (sql.startsWith('BEGIN')) {
+        assert.equal(sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        trace.push('BEGIN');
+        return lease.query(sql,values);
+      }
+      if (sql.includes('capacity-runtime:identity')) {
+        trace.push(rolledBack?'LOGIN_RESTORED':current===t.role?'LOGIN_VERIFIED':'RUNTIME_VERIFIED');
+        const row={...identity(),role:current,session_user:t.role};
+        if (failure==='target') row.database_oid='1000';
+        if (failure==='role'&&current===runtime) row.role='OTHER_ROLE';
+        if (failure==='restore'&&rolledBack) row.role=runtime;
+        return {rows:[row],rowCount:1};
+      }
+      if (sql==='SET LOCAL ROLE '+runtime) {
+        trace.push('SET_LOCAL_RUNTIME');
+        current=runtime;
+        return {rows:[],rowCount:0,command:'SET'};
+      }
+      if (sql.includes('pg_database_size')) {
+        assert.equal(current,t.role);
+        trace.push('DATABASE_SIZE');
+        if (sql.includes('pg_relation_size')) throw new PostgresQueryError({code:'42501'});
+        return {rows:[{database_bytes:storage().database_bytes}],rowCount:1};
+      }
+      if (sql.includes('capacity-runtime:relation-storage')) {
+        trace.push('RELATION_SIZE');
+        assert.equal(current,runtime);
+        return {rows:[storage()],rowCount:1};
+      }
+      assert.equal(sql,'ROLLBACK');
+      trace.push('ROLLBACK');
+      if (failure==='rollback') throw Error('synthetic rollback failed');
+      current=t.role;rolledBack=true;
+      return {rows:[],rowCount:0,command:'ROLLBACK'};
+    },release(error){lease.release(error);}};
+  };
+  const proof={pool:f.pool,target:t,async assertCurrent(){if (failure==='restarted') throw Error('synthetic changed postmaster');}};
+  const bind=(b=proof)=>captureCapacityRuntimePoolBinder(f.admission)!(f.pool,
+    {host:t.host,port:t.port,database:t.database,user:t.role},undefined,b);
+  return {...f,trace,proof,bindVerified:bind};
+}
+
+test('dedicated isolated capacity reads under verified original roles and restores LOGIN on the same readonly lease',async()=>{
+  const original=isolatedCapacityFixture();
+  try {
+    original.bind();
+    await assert.rejects(original.admission.preflight());
+    assert.deepEqual(original.trace,['BEGIN','LOGIN_VERIFIED','DATABASE_SIZE','ROLLBACK']);
+    assert.ok(original.releases[0] instanceof Error);
+  } finally {original.admission.close();}
+
+  const f=isolatedCapacityFixture();
+  try {
+    f.bindVerified();
+    await f.admission.preflight();
+    assert.deepEqual(f.trace,['BEGIN','LOGIN_VERIFIED','DATABASE_SIZE','SET_LOCAL_RUNTIME','RUNTIME_VERIFIED','RELATION_SIZE','ROLLBACK','LOGIN_RESTORED']);
+    assert.deepEqual(f.counts(),{factCalls:1,connects:1});
+    assert.deepEqual(f.releases,[undefined]);
+    assert.deepEqual(f.admission.snapshot().admitted,{session:0,upload:0});
+  } finally {f.admission.close();}
+});
+
+test('dedicated isolated capacity refuses mismatched proof, target, role, restart and unconfirmed cleanup',async()=>{
+  const other=isolatedCapacityFixture();
+  try {
+    assert.throws(()=>other.bindVerified({...other.proof,pool:{async connect(){throw Error('wrong pool');}}}),/verified dedicated isolated target/);
+    assert.throws(()=>other.bindVerified({...other.proof,target:{...other.proof.target,postmasterStart:'different'}}),/verified dedicated isolated target/);
+    assert.equal(other.counts().connects,0);
+  } finally {other.admission.close();}
+
+  for(const failure of ['target','role','rollback','restore','restarted'] as const){
+    const f=isolatedCapacityFixture(failure);
+    try {
+      f.bindVerified();
+      await assert.rejects(f.admission.preflight());
+      const checked=failure!=='restarted';
+      assert.equal(f.counts().connects,checked?1:0);
+      assert.equal(f.releases.length,checked?1:0);
+      if(checked) {
+        assert.ok(f.trace.includes('ROLLBACK'));
+        assert.ok(f.releases[0] instanceof Error);
+      }
+      if (failure==='target'||failure==='role') assert.ok(!f.trace.includes('RELATION_SIZE'));
+      assert.deepEqual(f.admission.snapshot().admitted,{session:0,upload:0});
+    } finally {f.admission.close();}
+  }
+});
+
 test('A02 owned snapshot observes the same bound admission leases and immutable original charge',async()=>{
   const f=fixture();f.bind();const before=f.admission.snapshot(),lease=await f.admission.acquire('upload'),held=f.admission.snapshot();
   assert.equal(held.active.upload,1);assert.equal(held.admitted.upload,1);assert.deepEqual(held.chargedBytes,amounts(2n));
