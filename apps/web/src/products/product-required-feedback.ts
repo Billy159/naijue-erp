@@ -13,7 +13,7 @@ export function productRequiredFeedback(draft: ProductEditorDraft | undefined, e
     'BARCODE_CONFLICT', 'INVALID_PRODUCT_MEDIA_COMMAND',
   ].includes(error.code)) return null;
   if (error.code === 'PRODUCT_SYSTEM_ITEM_CODE_REQUIRED') return '请手工填写系统货号，不能以款号代填或清空已有货号。';
-  if (!draft || (draft.action !== 'CREATE' && draft.action !== 'EDIT')) return '商品操作资料不符合要求，请检查后重试。未发送保存请求。';
+  if (!draft || (draft.action !== 'CREATE' && draft.action !== 'EDIT') || !('values' in draft)) return '商品操作资料不符合要求，请检查后重试。未发送保存请求。';
   const v = draft.values, missing: string[] = [];
   const blank = (value: unknown) => typeof value !== 'string' || value.trim().length === 0;
   if (blank(v.productCode)) missing.push('款号');
