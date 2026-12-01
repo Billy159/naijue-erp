@@ -92,7 +92,7 @@ test("Root645 host allows the real read and authentication paths and never dispa
     assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, http: { ...cfg.http, host: "0.0.0.0" } }, "root645"), TypeError);
     const handle = await createProductionRequestHandler({ api: { ...p.api, trustedOrigin: ROOT645_ACCEPTANCE_ORIGIN },
       configuration: cfg, privateStage: "root645" });
-    for (const route of ["auth/login", "auth/logout", "inventory/query", "sales/query", "sales/detail/query",
+    for (const route of ["auth/login", "auth/logout", "inventory/query", "inventory/candidates/query", "sales/query", "sales/detail/query",
       "transfers/query", "transfers/detail/query", "current-form/saved-edit-sku-batch-v2/query",
       "product-management/query", "product-management/candidates/query", "products/image/query",
       "products/prices/query", "products/barcodes/query", "products/stock/query", "products/stock-overview/query",

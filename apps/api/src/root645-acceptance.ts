@@ -94,7 +94,7 @@ export async function verifyRoot645Database(pool: BoundedPostgresPool, port: num
 }
 
 const queries = new Set([
-  '/api/inventory/query', '/api/inventory/ledger/query',
+  '/api/inventory/query', '/api/inventory/candidates/query', '/api/inventory/ledger/query',
   '/api/sales/query', '/api/sales/detail/query', '/api/sales/references/query',
   '/api/transfers/query', '/api/transfers/detail/query', '/api/transfers/warehouses/query',
   '/api/current-form/saved-edit-sku-batch-v2/query',
