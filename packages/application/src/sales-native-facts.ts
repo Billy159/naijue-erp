@@ -1,4 +1,4 @@
-import { hasUnchangedHistoricalSettlement, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
+import { hasUnchangedHistoricalSettlement, isHistoricalReceiveAmountCorrection, provesHistoricalReceiveAmountSave, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
 import { negateQuantity } from "../../domain/src/values.ts";
@@ -29,7 +29,8 @@ export interface NativeSalesReferenceFacts {
   readonly retainedLines: readonly Pick<SalesLineRow, "id" | "skuId" | "snapshot">[];
 }
 const fields = ["productCode", "productName", "colorName", "fitName", "sizeName", "barcode"] as const;
-function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesReferenceFacts, previous?: SalesDocument, owner?:SalesTransaction, retainedHallProof?:()=>void): SalesRuleFactResolver {
+function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesReferenceFacts, previous?: SalesDocument, owner?:SalesTransaction,
+  retainedHallProof?:()=>void, retainedReceiveAmount = false): SalesRuleFactResolver {
   const skus = new Map(facts.skus.map(row => [row.id, row])); const products = new Map(facts.products.map(row => [row.id, row]));
   const accounts = new Map(facts.paymentAccounts.map(row => [row.id, row])); const retained = new Map(facts.retainedLines.map(row => [row.id, row]));
   requireDomain(skus.size === facts.skus.length && products.size === facts.products.length && accounts.size === facts.paymentAccounts.length
@@ -52,7 +53,7 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
         requireDomain(account?.enabled === true && account.methodEnabled === true,
           "SALES_REFERENCE_UNAVAILABLE", "Settlement account and its actual method must remain enabled");
         const untouchedUnknown = settlement.paymentMethodId === null && (previous?.settlements.some(old => old.id === settlement.id && sameSalesSettlementFacts(old, settlement)) || hasUnchangedHistoricalSettlement(document,settlement.id,owner));
-        requireDomain(untouchedUnknown || (settlement.paymentMethodId !== null && settlement.paymentMethodId === account.methodId),
+        requireDomain(untouchedUnknown || retainedReceiveAmount || (settlement.paymentMethodId !== null && settlement.paymentMethodId === account.methodId),
           "SETTLEMENT_METHOD_MISMATCH", "Selected payment-method identity must match the locked account actual method");
       }
       for (const line of proposed.lines.filter(row => row.isCurrent)) {
@@ -119,13 +120,19 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
       // unknown originals survive a common ordinary metadata edit.
       requireDomain(draft.header.salespersonId !== null || (previous !== undefined && previous.header.salespersonId === draft.header.salespersonId), "SALES_REFERENCE_UNAVAILABLE", "Select an actual in-employment salesperson for a new sales SAVE");
       const hallProof=await historicalHallProof(previous,draft,current,tx,stockBasis);
-      await createCandidateSalesBusinessRules(resolver(draft, current, previous, tx, hallProof)).assertDraftChange(previous, draft, tx, stockBasis);
+      const soleReceipt=draft.settlements[0];
+      const currentMethod=current.paymentAccounts.find(account=>account.id===soleReceipt?.paymentAccountId)?.methodId;
+      const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&previous!==undefined&&tx!==undefined&&soleReceipt!==undefined
+        && currentMethod!==undefined&&currentMethod!==soleReceipt.paymentMethodId
+        && await provesHistoricalReceiveAmountSave(previous,draft,tx);
+      await createCandidateSalesBusinessRules(resolver(draft, current, previous, tx, hallProof, retainedReceiveAmount)).assertDraftChange(previous, draft, tx, stockBasis);
     },
     async assertReferencesAndEconomics(document, tx, retained, stockBasis) {
       const priorApproved = retained ? retainedSalesApprovalSnapshot(retained, document, tx) : undefined;
       const current = await facts(tx, document), previous=stockBasis === 'CUTOFF_HISTORY' ? document : priorApproved;
       const hallProof=await historicalHallProof(previous,document,current,tx,stockBasis);
-      await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
+      const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&priorApproved!==undefined&&isHistoricalReceiveAmountCorrection(priorApproved,document);
+      await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof,retainedReceiveAmount)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
     },
     inventoryDelta(document, line) {
       requireDomain(line.quantity !== 0n, "INVALID_SALES_QUANTITY", "Stock effect follows validated signed business quantity");

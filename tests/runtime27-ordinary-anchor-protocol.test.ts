@@ -6,7 +6,7 @@ import type { PgSalesClient, PgSalesResult } from '../adapters/postgres/src/sale
 import { createSalesService } from '../packages/application/src/sales-service.ts';
 import type { SalesTransaction } from '../packages/application/src/ports.ts';
 import { actor, ids, sid, syntheticDraft, SYNTHETIC_RULES } from './support/synthetic-fixtures.ts';
-import { version, quantity } from '../packages/domain/src/values.ts';
+import { minorAmount, version, quantity } from '../packages/domain/src/values.ts';
 import { moneyToSql } from '../adapters/postgres/src/codec.ts';
 import { readDocumentInventoryAnchor } from '../adapters/postgres/src/document-inventory-anchor-reader.ts';
 import { canonicalDocumentInventorySnapshot } from '../packages/domain/src/document-inventory-effects.ts';
@@ -55,7 +55,7 @@ class Client implements PgSalesClient {
     else if(sql.includes('sales-authorization:identity'))rows=[{account_id:actor.accountId,staff_id:sid('staff',810),login_enabled:true,role:'ADMIN',employment_status:'在职',hall_id:null}];
     else if(sql.includes('transfer-authorization:identity'))rows=[{account_id:values[0],staff_id:sid('staff',810),login_enabled:true,role:'WAREHOUSE',employment_status:'在职',hall_id:null}];
     else if(sql.includes('FROM naijue_erp.sales_settlement WHERE sales_id'))rows=this.settlements;
-    else if(!/^(BEGIN |COMMIT$|ROLLBACK$|SELECT pg_advisory|SELECT naijue_erp.inventory_key_lock|UPDATE naijue_erp.(sales_header|transfer_header|inventory_balance)|INSERT INTO naijue_erp.inventory_ledger|INSERT INTO naijue_erp.audit_change|INSERT INTO naijue_erp.operation_receipt)/.test(sql))throw new Error(`Unexpected protocol SQL ${sql}`);
+    else if(!/^(BEGIN |COMMIT$|ROLLBACK$|SELECT pg_advisory|SELECT naijue_erp.inventory_key_lock|UPDATE naijue_erp.(sales_header|sales_settlement|transfer_header|inventory_balance)|INSERT INTO naijue_erp.inventory_ledger|INSERT INTO naijue_erp.audit_change|INSERT INTO naijue_erp.operation_receipt)/.test(sql))throw new Error(`Unexpected protocol SQL ${sql}`);
     return {rows,rowCount:1};
   }
   release():void{}
@@ -93,6 +93,25 @@ for(const profile of ['EXACT27','EXACT35'] as const)test(`${profile} sales UOW u
   assert.deepEqual(anchorCalls[0]!.values,['SALES',ids.sales,guardDigest[profile],profile==='EXACT35']);
   assert.equal(c.calls.find(x=>/^INSERT INTO naijue_erp.operation_receipt/.test(x.sql))!.values[4],'UNAPPROVE');
 });
+test('historical RECEIVE correction updates the guarded original settlement row by amount only', async () => {
+  const settlement={id:sid('settlement',900),sales_id:ids.sales,line_no:1,payment_account_id:ids.payment,
+    payment_method_id_snapshot:sid('paymentMethod',901),direction:'RECEIVE',amount:'2950.00'};
+  const c=new Client({...salesRow(true),version:2,gross_amount:'2614.00',net_due:'2614.00',unified_staff_columns:true},[settlement]);
+  c.lines=salesLines();
+  c.anchors=[sealedRow('SALES',{...c.row,status:'APPROVED',version:1},c.lines,c.settlements)];
+  await uow(c,'EXACT35').transaction(async tx=>{
+    await tx.getReceipt(actor.accountId,'cash-original-settlement');
+    const {document}=(await tx.getSales(ids.sales))!;
+    await tx.putRuntimeSales({...document,header:{...document.header,version:version(3),updatedAt:at},
+      settlements:document.settlements.map(row=>({...row,amount:minorAmount('261400')}))});
+  });
+  const updates=c.calls.filter(x=>x.sql.startsWith('UPDATE naijue_erp.sales_settlement'));
+  assert.equal(updates.length,1);
+  assert.match(updates[0]!.sql,/SET amount = \$3\s+WHERE id = \$1 AND sales_id = \$2 AND payment_account_id = \$4 AND payment_method_id_snapshot = \$5/);
+  assert.deepEqual(updates[0]!.values,[settlement.id,ids.sales,'2614.00',ids.payment,settlement.payment_method_id_snapshot,1,'2950.00']);
+  assert.ok(c.calls.every(x=>!/(INSERT INTO|DELETE FROM) naijue_erp.sales_settlement/.test(x.sql)));
+});
+
 function transferRow():Record<string,unknown>{const h=transferDraft().header;return {id:h.id,number:h.number,business_date:h.businessDate,
   from_warehouse_id:h.fromWarehouseId,to_warehouse_id:h.toWarehouseId,status:'APPROVED',version:7,note:null,responsible_staff_id:null,
   created_by_account_id:null,created_by_staff_id:sid('staff',899),created_hall_id:null,created_role:null,created_at:null,updated_at:null,

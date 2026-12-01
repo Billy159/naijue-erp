@@ -1,6 +1,6 @@
 import { readPublishedDocumentInventoryAnchor, type PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
 import { readSalesRetainedApprovalEvidence } from './sales-retained-approval-reader.ts';
-import type { SalesRetainedApprovalHistory } from '../../../packages/application/src/sales-retained-approval.ts';
+import { isHistoricalReceiveAmountCorrection, type SalesRetainedApprovalHistory } from '../../../packages/application/src/sales-retained-approval.ts';
 import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
 import { createStandardCatalogue27TransactionProof } from './standard-catalogue-completeness27.ts';
 import { readDocumentInventoryAnchor } from './document-inventory-anchor-reader.ts';
@@ -180,6 +180,7 @@ class PostgresSalesTransaction implements SalesTransaction {
   private active = true;
   private retainedApprovalGeneration = 0;
   private sales: { readonly id: EntityId<"sales">; readonly version: Version | null; readonly stockBasis: StoredSales["stockBasis"];
+    readonly firstHistoricalDraft?: SalesHeaderRow;
     readonly historicalReferences?: Pick<SalesHeaderRow, "hallId" | "warehouseId">; readonly creation?: Pick<SalesHeaderRow, "createdByAccountId" | "createdByStaffId" | "createdHallId" | "createdAt"> } | undefined;
   private balancesLocked = false;
   private anchorRead = false;
@@ -372,6 +373,7 @@ class PostgresSalesTransaction implements SalesTransaction {
     const stockBasis = choice(row.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"]);
     this.sales = { id: salesId, version: header.version, stockBasis,
       ...(stockBasis === "CUTOFF_HISTORY" ? { historicalReferences: { hallId: header.hallId, warehouseId: header.warehouseId } } : {}),
+      ...(stockBasis === "CUTOFF_HISTORY" && header.status === "DRAFT" && header.version === 2 ? { firstHistoricalDraft: { ...header } } : {}),
       creation: { createdByAccountId: header.createdByAccountId, ...(header.createdByStaffId === undefined ? {} : { createdByStaffId: header.createdByStaffId }), createdHallId: header.createdHallId, createdAt: header.createdAt } };
     const lines = (await this.query(LINE_SELECT, [salesId])).rows.map(decodeLine);
     const settlements = (await this.query(SETTLEMENT_SELECT, [salesId])).rows.map(decodeSettlement);
@@ -429,6 +431,10 @@ class PostgresSalesTransaction implements SalesTransaction {
         ON CONFLICT (id) DO UPDATE SET ${lineColumns.slice(2).map(column => `${column} = EXCLUDED.${column}`).join(", ")} WHERE sales_line.sales_id = EXCLUDED.sales_id`, lineValues);
       requireDomain(written.rowCount === 1, "FOREIGN_LINE_ID", "A retained line identity cannot move between documents");
     }
+    const amountOnly = h.status === "DRAFT" && loaded.firstHistoricalDraft !== undefined
+      && this.anchor?.snapshot.header.status === "APPROVED" && this.anchor.snapshot.header.version === 1
+      && isHistoricalReceiveAmountCorrection({header:loaded.firstHistoricalDraft,lines:[...this.previousLines.values()],
+        settlements:[...this.previousSettlements.values()]},document);
     const nextSettlementIds = new Set(document.settlements.map(row => row.id));
     const removedSettlementIds = [...this.previousSettlements.keys()].filter(id => !nextSettlementIds.has(id));
     if (removedSettlementIds.length > 0) await this.query("DELETE FROM naijue_erp.sales_settlement WHERE sales_id = $1 AND id = ANY($2::uuid[])", [h.id, removedSettlementIds]);
@@ -441,6 +447,15 @@ class PostgresSalesTransaction implements SalesTransaction {
       requireDomain(typeof row.paymentMethodId === "string", "INVALID_SETTLEMENT_REFERENCE", "Runtime settlement requires its explicit selected payment-method identity");
       if (previous?.paymentAccountId === row.paymentAccountId) requireDomain(previous.paymentMethodId === row.paymentMethodId,
         "IMMUTABLE_SETTLEMENT_METHOD", "The original method of a retained same-account settlement cannot be replaced or inferred");
+      if (amountOnly && previous) {
+        // The existing draft UPDATE guards compare the actual old/new row and require the matching SAVE audit.
+        const written = await this.query(`UPDATE naijue_erp.sales_settlement SET amount = $3
+          WHERE id = $1 AND sales_id = $2 AND payment_account_id = $4 AND payment_method_id_snapshot = $5
+            AND direction = 'RECEIVE' AND line_no = $6 AND amount = $7`,
+        [row.id, h.id, moneyToSql(row.amount), row.paymentAccountId, row.paymentMethodId, row.lineNo, moneyToSql(previous.amount)]);
+        requireDomain(written.rowCount === 1, "INVALID_SETTLEMENT_REFERENCE", "The original retained settlement must match the locked draft");
+        continue;
+      }
       const written = await this.query(`INSERT INTO naijue_erp.sales_settlement (id, sales_id, line_no, payment_account_id, direction, amount, account_name_snapshot, method_name_snapshot, payment_method_id_snapshot)
         SELECT $1, $2, $3, pa.id, $5, $6, pa.name, pm.name, pm.id FROM naijue_erp.payment_account pa
         JOIN naijue_erp.payment_method pm ON pm.id = pa.payment_method_id WHERE pa.id = $4 AND pm.id = $7::uuid
