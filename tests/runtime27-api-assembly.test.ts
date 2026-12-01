@@ -8,8 +8,42 @@ import { EventEmitter } from 'node:events';
 import { mkdtemp,writeFile,rm,realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';import path from 'node:path';
 import { runHistoricalCli } from './support/historical-runtime-main.ts';
-import { createProductionRuntime27ApplicationApi, createProductionRuntime35ApplicationApi } from '../apps/api/src/production-provider-composition.ts';
-import { productionApplicationOptions, PRODUCTION_PUBLIC_ORIGIN } from '../apps/api/src/production-provider-composition.ts';
+import { createProductionRuntime27ApplicationApi, createProductionRuntime35ApplicationApi, createRoot645AcceptanceApplicationApi } from '../apps/api/src/production-provider-composition.ts';
+import { productionApplicationOptions, productionRuntime35HostConfiguration, PRODUCTION_PUBLIC_ORIGIN } from '../apps/api/src/production-provider-composition.ts';
+test('Root645 Exact35 uses ordinary providers before its dedicated physical-volume check', async () => {
+  const config = {
+    schemaVersion: 1, profile: 'source-confirmed-native-exact35-v1', documentCommands: 'NATIVE_RUNTIME',
+    publicOrigin: 'https://root645.localhost:19443',
+    http: { host: '127.0.0.1', port: 3000, acceptedHosts: ['root645.localhost:19443'] },
+    assets: { root: '/unopened', entry: 'index.html' },
+    build: { sourceCommit: 'f'.repeat(40), buildId: 'ROOT645-TEST' },
+    productMedia: { root: '/unopened-private-media', rootKey: 'root645-test' },
+    authentication: {
+      sessionTtlSeconds: 43200, policy: 'source-confirmed-v1',
+      passwordWork: { maxConcurrent: 1, maxAnonymous: 1, retryAfterSeconds: 1 },
+      loginAdmission: {
+        global: { burst: 10, tokens: 10, intervalMillis: 1000 },
+        source: { burst: 10, tokens: 10, intervalMillis: 1000 },
+        sourceAccount: { burst: 10, tokens: 10, intervalMillis: 1000 },
+        entryTtlMillis: 1000, maxEntries: 100, maxRetryAfterSeconds: 1,
+      },
+    },
+    postgres: {
+      target: { host: '127.0.0.1', port: 18666, database: 'erp_fresh35_20261110_r3',
+        user: 'erp35_runtime_20261110_r3', password: 'synthetic-unused', ssl: false },
+      max: 1, maxPendingAcquisitions: 2, connectionTimeoutMillis: 1000, acquisitionTimeoutMillis: 1000,
+      queryTimeoutMillis: 1100, statementTimeoutMillis: 900, lockTimeoutMillis: 800,
+      idleInTransactionTimeoutMillis: 1000, idlePoolTimeoutMillis: 1000, disposeGraceMillis: 0, disposeTimeoutMillis: 1000,
+    },
+  };
+  const capacity = { async acquire() { return { assertValid() {}, release() {} }; }, close() {} };
+  const unadapted = productionApplicationOptions(
+    productionRuntime35HostConfiguration(config, 'root645'), capacity, 'root645');
+  await assert.rejects(api.createPostgresRuntime35ApplicationApi(unadapted),
+    { message: 'Application capability has missing or unknown fields' });
+  await assert.rejects(createRoot645AcceptanceApplicationApi(config, capacity),
+    { message: 'ROOT645_ACCEPTANCE_WORK_COPY_REQUIRED' });
+});
 for (const fresh35 of [false,true]) test(`${fresh35?'fresh35 full maintenance':'runtime27'} composes actual application with an owned bounded pool and both document routes`,async()=>{
  const config={schemaVersion:1,profile:'source-confirmed-native-v1',documentCommands:'NATIVE_RUNTIME',publicOrigin:PRODUCTION_PUBLIC_ORIGIN,
   http:{host:'0.0.0.0',port:3000,acceptedHosts:['1n5635n614.goho.co']},assets:{root:'/unopened',entry:'index.html'},build:{sourceCommit:'f'.repeat(40),buildId:'SYNTHETIC'},

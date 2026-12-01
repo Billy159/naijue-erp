@@ -225,7 +225,7 @@ export async function createPrivateStageRuntime35ApplicationApi(input: unknown, 
 export async function createRoot645AcceptanceApplicationApi(input: unknown, capacityAdmission: CapacityAdmission): Promise<PostgresApplicationApi> {
   const config = parseProductionRuntime35Configuration(input, 'root645');
   const options = productionApplicationOptions(productionRuntime35HostConfiguration(config, 'root645'), capacityAdmission, 'root645');
-  return createPostgresRuntime35ApplicationApi(options, undefined,
+  return createPostgresRuntime35ApplicationApi({ ...options, documentCommands: ordinaryDocumentCommands(options) }, undefined,
     { ...config.productMedia, publicRoots: [config.assets.root] }, undefined, 'root645');
 }
 
