@@ -22,11 +22,13 @@ export function isRoot645Loopback(interfaces: readonly string[]): boolean {
 }
 
 export async function requireRoot645Postmaster(port: number): Promise<string> {
-  const interfaces = Object.entries(networkInterfaces());
   requireWorkCopy(process.platform === 'linux' && process.getuid?.() === 61035 && process.geteuid?.() === 61035
-    && isRoot645Loopback(interfaces.map(([name]) => name))
-    && interfaces.every(([, entries]) => entries?.every(entry => entry.internal))
     && !Object.keys(process.env).some(name => name.startsWith('NAIJUE_')));
+  const devices = (await readFile('/proc/net/dev', 'utf8')).split('\n').slice(2)
+    .filter(line => line.includes(':')).map(line => line.split(':', 1)[0]!.trim());
+  const interfaces = Object.entries(networkInterfaces());
+  requireWorkCopy(isRoot645Loopback(devices) && isRoot645Loopback(interfaces.map(([name]) => name))
+    && interfaces.every(([, entries]) => entries?.every(entry => entry.internal)));
   const info = await lstat(data, { bigint: true });
   requireWorkCopy(info.isDirectory() && isRoot645WorkCopy(info.dev, info.ino)
     && info.uid === 61035n && info.gid === 61035n && (info.mode & 0o777n) === 0o700n
