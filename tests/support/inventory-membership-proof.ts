@@ -15,7 +15,7 @@ export function previousInventoryMembershipSource(source: string): string {
 }
 
 /** Extract only the actual finite catalogue/status SQL. No JavaScript evaluation or query execution. */
-export function inventoryCatalogStatusSql(source: string, seasonArray = false, runtime27 = false, excludePage = false): string {
+export function inventoryCatalogStatusSql(source: string, seasonArray = false, runtime27 = false, excludePage = false, sealedOnly = false): string {
   if(typeof seasonArray!=='boolean')throw new Error('Explicit finite season selector required');
   const sf=ts.createSourceFile('inventory-query-reader.ts',source,ts.ScriptTarget.Latest,true);
   let catalogue:ts.Expression|undefined,status:ts.Expression|undefined,cutoff:ts.Expression|undefined,catalogues=0,statuses=0,cutoffs=0;
@@ -41,7 +41,7 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
     }
     ts.forEachChild(node,visit);
   };visit(sf);
-  if(catalogues!==1||statuses!==1||cutoffs!==1||!catalogue||!status||!cutoff||!ts.isTemplateExpression(cutoff)||!ts.isTemplateExpression(catalogue)||catalogue.templateSpans.length!==1||!ts.isTemplateExpression(status)||status.templateSpans.length!==7)throw new Error('Expected the reviewed finite inventory catalogue and status query');
+  if(catalogues!==1||statuses!==1||cutoffs!==1||!catalogue||!status||!cutoff||!ts.isTemplateExpression(cutoff)||!ts.isTemplateExpression(catalogue)||catalogue.templateSpans.length!==1||!ts.isTemplateExpression(status)||status.templateSpans.length!==9)throw new Error('Expected the reviewed finite inventory catalogue and status query');
   const span=catalogue.templateSpans[0]!,condition=span.expression;
   if(!ts.isConditionalExpression(condition)||!ts.isIdentifier(condition.condition)||condition.condition.text!=='seasonArray'
     ||!ts.isStringLiteral(condition.whenTrue)||condition.whenTrue.text!=='p.season_ids && $7::uuid[]'
@@ -49,9 +49,8 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
   const catalogSql=catalogue.head.text+(seasonArray?condition.whenTrue.text:condition.whenFalse.text)+span.literal.text;
   if (typeof runtime27 !== 'boolean' || typeof excludePage !== 'boolean' || (excludePage && !runtime27))
     throw new Error('Explicit finite status selectors required');
-  const statusSpan = status.templateSpans[0]!, stockSpan = status.templateSpans[1]!, treeSpan = status.templateSpans[2]!;
-  const uncoveredSpan = status.templateSpans[3]!, invalidSpan = status.templateSpans[4]!, unknownSpan = status.templateSpans[5]!, quantitySpan = status.templateSpans[6]!;
-  if (statusSpan.expression.getText(sf) !== 'catalog(seasonArray)' || !status.head.text.startsWith('/* inventory:catalog-status */ '))
+  const [tagSpan, statusSpan, stockSpan, sealedSpan, treeSpan, uncoveredSpan, invalidSpan, unknownSpan, quantitySpan] = status.templateSpans as unknown as readonly [ts.TemplateSpan, ts.TemplateSpan, ts.TemplateSpan, ts.TemplateSpan, ts.TemplateSpan, ts.TemplateSpan, ts.TemplateSpan, ts.TemplateSpan, ts.TemplateSpan];
+  if (statusSpan.expression.getText(sf) !== 'catalog(seasonArray)' || status.head.text !== '/* inventory:')
     throw new Error('Unreviewed catalog-status interpolation');
   const branch = (expr: ts.Expression, selector: string): ts.ConditionalExpression => {
     if (!ts.isConditionalExpression(expr) || !ts.isIdentifier(expr.condition) || expr.condition.text !== selector)
@@ -64,9 +63,9 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
     return expr.text;
   };
   const stock = branch(stockSpan.expression, 'runtime27');
-  if (!ts.isTemplateExpression(stock.whenTrue) || stock.whenTrue.templateSpans.length !== 2)
+  if (!ts.isTemplateExpression(stock.whenTrue) || stock.whenTrue.templateSpans.length !== 6)
     throw new Error('Unreviewed stock SQL shape');
-  const [pageSpan, proofSpan] = stock.whenTrue.templateSpans;
+  const [pageSpan, proofSpan, coverageSpan, missingSpan, stateSpan, countSpan] = stock.whenTrue.templateSpans;
   const page = branch(pageSpan!.expression, 'excludePage');
   const pageSql = literal(page.whenTrue, 'WHERE NOT (s.id = ANY($9::uuid[]))'), allSql = literal(page.whenFalse, '');
   if (proofSpan!.expression.getText(sf) !== 'cutoffProofSets("authorized_warehouses", "stock_skus", "$8")')
@@ -75,7 +74,13 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
   if (cutoff.templateSpans.map(x=>x.expression.getText(sf)).join(',') !== 'batch,warehouses,skus')
     throw new Error('Unreviewed cutoff proof interpolation');
   const proof = cutoff.head.text + cutoff.templateSpans.map(x=>bindings[x.expression.getText(sf) as keyof typeof bindings]+x.literal.text).join('');
-  const currentStock = stock.whenTrue.head.text + (excludePage ? pageSql : allSql) + pageSpan!.literal.text + proof + proofSpan!.literal.text;
+  const chooseSealed = (span: ts.TemplateSpan) => {
+    const choice = branch(span.expression, 'sealedOnly');
+    return literal(sealedOnly ? choice.whenTrue : choice.whenFalse) + span.literal.text;
+  };
+  const currentStock = stock.whenTrue.head.text + (excludePage ? pageSql : allSql) + pageSpan!.literal.text + proof + proofSpan!.literal.text
+    + [coverageSpan!, missingSpan!, stateSpan!, countSpan!].map(chooseSealed).join('');
+
   const noStock = literal(stock.whenFalse, '');
   const tree = branch(treeSpan.expression, 'retainedDelete');
   literal(tree.whenTrue);
@@ -88,7 +93,7 @@ export function inventoryCatalogStatusSql(source: string, seasonArray = false, r
   const currentUnknown = literal(unknown.whenTrue, '(SELECT unknown_count FROM stock_summary)'), legacyUnknown = literal(unknown.whenFalse, "'0'::text");
   const quantity = branch(quantitySpan.expression, 'runtime27');
   const currentQuantity = literal(quantity.whenTrue, '(SELECT quantity FROM stock_summary)'), legacyQuantity = literal(quantity.whenFalse);
-  const sql = status.head.text + catalogSql + statusSpan.literal.text + (runtime27 ? currentStock : noStock) + stockSpan.literal.text + legacyTree + treeSpan.literal.text
+  const sql = status.head.text + chooseSealed(tagSpan) + catalogSql + statusSpan.literal.text + (runtime27 ? currentStock : noStock) + stockSpan.literal.text + chooseSealed(sealedSpan) + legacyTree + treeSpan.literal.text
     + (runtime27 ? currentUncovered : legacyUncovered) + uncoveredSpan.literal.text
     + (runtime27 ? currentInvalid : legacyInvalid) + invalidSpan.literal.text
     + (runtime27 ? currentUnknown : legacyUnknown) + unknownSpan.literal.text

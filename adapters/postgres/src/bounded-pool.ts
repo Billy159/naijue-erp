@@ -135,7 +135,7 @@ const queryPhases = {
   'inventory:admission-witness':'IW', 'inventory:native-admission-witness':'IW',
   'inventory:additional-sku-qualification':'IW', 'inventory:products':'IC',
   'inventory:sizes':'IC', 'inventory:skus':'IC', 'inventory:balances':'IB',
-  'inventory:catalog-status':'IT', 'ordinary-document:revision':'DR',
+  'inventory:catalog-status':'IT', 'inventory:catalog-sealed-status':'IT', 'ordinary-document:revision':'DR',
   'ordinary-document:count:transfers':'TC', 'ordinary-document:page:transfers':'TP',
   'ordinary-document:maintained-installed':'TM',
   'ordinary-document:maintained-certified':'TM',

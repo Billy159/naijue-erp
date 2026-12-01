@@ -63,6 +63,7 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
       case "additional-skus": rows = this.additionalSkus.filter(id => values.at(-1) === null || id > String(values.at(-1))).slice(0, 1000).map(id => ({ id })); break;
       case "keys": rows = this.admissionRows(values[0] as string[], values[1] as string[]); break;
       case "candidate-integrity": rows = [{ ...this.flags }]; break;
+      case "catalog-sealed-status": rows = [{ ...this.flags, sealed_coverage: false, exact_total: String(this.count), quantity: "0", unknown_count: "0" }]; break;
       case "catalog-status": rows = [{ ...this.flags, exact_total: String(this.count), quantity: sql.includes("'0'::text AS quantity") ? "0" : (BigInt(this.negative) * BigInt(this.count)).toString() }]; break;
       case "output-cursor": this.outputOffset = 0; rows = []; break;
       case "products":
@@ -909,6 +910,33 @@ test("EXACT27 groups keep full stock totals and page rows in the same snapshot",
  assert.equal(pool.connects,1);
  assert.equal(stages(pool)[0],"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
  assert.equal(stages(pool).at(-1),"COMMIT");
+});
+
+test("EXACT27 sealed wide totals use one sparse sum and keep integrity refusal authoritative", async () => {
+ const runtime={profile:"EXACT27" as const,contract:"UNIFIED_ORDINARY_RUNTIME27_V1" as const,async assertReady(){}};
+ for (const invalid of [false, true]) {
+  const pool=new ScriptedPool(); pool.count=101;
+  const hallId=inventoryScope.hallIds[0]!;
+  pool.scope={...inventoryScope,warehouses:Array.from({length:19},(_,i)=>({id:inventoryId("warehouse",200+i),hallId,label:"Warehouse "+i}))};
+  pool.transform=(stage,rows)=>stage==="publication"?[{id:batchId,ready:true}]:
+    stage==="catalog-sealed-status"?rows.map(row=>({...row,sealed_coverage:true,quantity:"-7",invalid_balance:invalid})):
+    stage==="balances"?rows.map(row=>row.balance_present?row:{...row,zero_proof_state:"EXPLICIT_ZERO"}):rows;
+  const request=new PostgresInventoryQueryReader(pool,null,undefined,null,runtime).readInventory(read(pool));
+  if (invalid) await assert.rejects(request,code("INVENTORY_INTEGRITY_FAILED"));
+  else {
+   const result=await request;
+   assert.equal(result.data.exactTotalProducts,101);
+   assert.deepEqual(result.data.allMatchesTotal,{knownQuantity:"-207",unknownCells:0,completeness:"complete"});
+  }
+  const fast=pool.calls.filter(c=>c.sql.includes("inventory:catalog-sealed-status"));
+  assert.equal(fast.length,1);
+  assert.match(fast[0]!.sql,/explicit_cutoff_keys\s+EXCEPT SELECT id FROM current_key_ids/);
+  assert.match(fast[0]!.sql,/inventory_ledger l/);
+  assert.doesNotMatch(fast[0]!.sql,/CROSS JOIN stock_skus|standard_inventory_key_proof/);
+  assert.equal(stages(pool).filter(s=>s==="catalog-status").length,0);
+  assert.equal(pool.connects,1);
+  assert.equal(stages(pool).at(-1),invalid?"ROLLBACK":"COMMIT");
+ }
 });
 
 test("EXACT27 valid page cannot hide invalid off-page stock evidence", async () => {

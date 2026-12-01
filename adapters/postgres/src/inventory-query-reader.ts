@@ -234,14 +234,19 @@ const NATIVE_STOCK_WAREHOUSE_BATCH = 18;
 async function catalogStatus(query: Query, values: unknown[], seasonArray: boolean, runtime26?: NativeRuntime26Capability, retainedDelete = false, runtime27 = false, pageSkuIds: readonly string[] = []): Promise<CatalogStatus> {
   const warehouses = values[0] as readonly string[];
   if (!runtime27 || warehouses.length <= NATIVE_STOCK_WAREHOUSE_BATCH) {
-    return catalogStatusGroup(query, values, seasonArray, runtime26, retainedDelete, runtime27, pageSkuIds);
+    return (await catalogStatusGroup(query, values, seasonArray, runtime26, retainedDelete, runtime27, pageSkuIds))!;
   }
+  // Sum existing balances directly only if this snapshot proves there is
+  // no explicit baseline key without a current balance and the requested
+  // dimensions are fully sealed. No out-of-scope balances are consulted.
+  const sealed = await catalogStatusGroup(query, values, seasonArray, runtime26, retainedDelete, runtime27, pageSkuIds, true);
+  if (sealed) return sealed;
   // Spread disjoint warehouse groups over statements on the same RR client.
   // Each group covers the same filtered catalogue; only its stock totals add.
   let exactTotal: number | undefined, quantity = 0n, unknown = 0;
   for (let offset = 0; offset < warehouses.length; offset += NATIVE_STOCK_WAREHOUSE_BATCH) {
     const group = warehouses.slice(offset, offset + NATIVE_STOCK_WAREHOUSE_BATCH);
-    const result = await catalogStatusGroup(query, [group, ...values.slice(1)], seasonArray, runtime26, retainedDelete, runtime27, pageSkuIds);
+    const result = (await catalogStatusGroup(query, [group, ...values.slice(1)], seasonArray, runtime26, retainedDelete, runtime27, pageSkuIds))!;
     exactTotal ??= result.exactTotal;
     integrity(result.exactTotal === exactTotal, "Filtered catalogue changed between warehouse groups");
     quantity += aggregate(result.allMatchesTotal.knownQuantity);
@@ -250,17 +255,28 @@ async function catalogStatus(query: Query, values: unknown[], seasonArray: boole
   integrity(exactTotal !== undefined && Number.isSafeInteger(unknown), "Inventory totals cannot be represented by the native DTO");
   return { exactTotal, allMatchesTotal: total(quantity, unknown) };
 }
-async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: boolean, runtime26: NativeRuntime26Capability | undefined, retainedDelete: boolean, runtime27: boolean, pageSkuIds: readonly string[]): Promise<CatalogStatus> {
+async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: boolean, runtime26: NativeRuntime26Capability | undefined, retainedDelete: boolean, runtime27: boolean, pageSkuIds: readonly string[], sealedOnly = false): Promise<CatalogStatus | undefined> {
   const excludePage = runtime27 && pageSkuIds.length > 0;
-  const row = one(await query(`/* inventory:catalog-status */ ${catalog(seasonArray)}${runtime27 ? `, stock_skus AS MATERIALIZED (
+  const row = one(await query(`/* inventory:${sealedOnly ? "catalog-sealed-status" : "catalog-status"} */ ${catalog(seasonArray)}${runtime27 ? `, stock_skus AS MATERIALIZED (
       SELECT s.* FROM filtered_skus s ${excludePage ? "WHERE NOT (s.id = ANY($9::uuid[]))" : ""}
-    ) ${cutoffProofSets("authorized_warehouses", "stock_skus", "$8")}, stored AS MATERIALIZED (
+    ) ${cutoffProofSets("authorized_warehouses", "stock_skus", "$8")}${sealedOnly ? `, current_key_ids AS MATERIALIZED (
+      SELECT naijue_erp.standard_inventory_key_id(b.warehouse_id,b.sku_id) AS id
+      FROM naijue_erp.inventory_balance b JOIN authorized_warehouses w ON w.id=b.warehouse_id
+    ), sealed_coverage AS MATERIALIZED (
+      SELECT CASE WHEN EXISTS (SELECT 1 FROM sealed_cutoff)
+        AND (SELECT count(*) FROM cutoff_warehouses) = (SELECT count(*) FROM authorized_warehouses)
+        AND (SELECT count(*) FROM cutoff_skus) = (SELECT count(*) FROM stock_skus)
+      THEN NOT EXISTS (
+        SELECT target_id FROM explicit_cutoff_keys
+        EXCEPT SELECT id FROM current_key_ids
+      ) ELSE false END AS complete
+    )` : ""}, stored AS MATERIALIZED (
       SELECT b.warehouse_id,b.sku_id,b.quantity,b.version,b.last_operation_id
       FROM naijue_erp.inventory_balance b JOIN authorized_warehouses w ON w.id=b.warehouse_id JOIN stock_skus s ON s.id=b.sku_id
     ), posted AS MATERIALIZED (
       SELECT DISTINCT l.warehouse_id,l.sku_id FROM naijue_erp.inventory_ledger l
       JOIN authorized_warehouses w ON w.id=l.warehouse_id JOIN stock_skus s ON s.id=l.sku_id
-    ), missing AS MATERIALIZED (
+    )${sealedOnly ? "" : `, missing AS MATERIALIZED (
       SELECT w.id warehouse_id,s.id sku_id,CASE WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL
         THEN naijue_erp.standard_inventory_key_id(w.id,s.id) END explicit_id
       FROM authorized_warehouses w CROSS JOIN stock_skus s
@@ -270,15 +286,21 @@ async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: 
       SELECT CASE WHEN explicit_id IS NOT NULL AND explicit_id NOT IN (SELECT target_id FROM explicit_cutoff_keys)
         THEN 'EXPLICIT_ZERO' ELSE naijue_erp.standard_inventory_key_proof(warehouse_id,sku_id)->>'state' END AS state
       FROM missing
-    ), stock_summary AS (
-      SELECT EXISTS (SELECT 1 FROM missing_states WHERE state IS NULL OR state NOT IN ('UNKNOWN','EXPLICIT_ZERO'))
+    )`}, stock_summary AS (
+      SELECT ${sealedOnly ? `
+        EXISTS (SELECT 1 FROM stored b WHERE b.quantity IS NULL OR b.version IS NULL OR b.version<=0 OR b.last_operation_id IS NULL)
+        OR EXISTS (
+          (SELECT warehouse_id,sku_id FROM stored EXCEPT SELECT warehouse_id,sku_id FROM posted)
+          UNION ALL
+          (SELECT warehouse_id,sku_id FROM posted EXCEPT SELECT warehouse_id,sku_id FROM stored)
+        )` : `EXISTS (SELECT 1 FROM missing_states WHERE state IS NULL OR state NOT IN ('UNKNOWN','EXPLICIT_ZERO'))
         OR EXISTS (SELECT 1 FROM stored b WHERE b.quantity IS NULL OR b.version IS NULL OR b.version<=0 OR b.last_operation_id IS NULL
           OR NOT EXISTS (SELECT 1 FROM posted l WHERE l.warehouse_id=b.warehouse_id AND l.sku_id=b.sku_id))
-        OR EXISTS (SELECT 1 FROM posted l WHERE NOT EXISTS (SELECT 1 FROM stored b WHERE b.warehouse_id=l.warehouse_id AND b.sku_id=l.sku_id)) AS invalid_balance,
-        (SELECT count(*)::text FROM missing_states WHERE state IS DISTINCT FROM 'EXPLICIT_ZERO') AS unknown_count,
+        OR EXISTS (SELECT 1 FROM posted l WHERE NOT EXISTS (SELECT 1 FROM stored b WHERE b.warehouse_id=l.warehouse_id AND b.sku_id=l.sku_id))`} AS invalid_balance,
+        ${sealedOnly ? "'0'::text" : "(SELECT count(*)::text FROM missing_states WHERE state IS DISTINCT FROM 'EXPLICIT_ZERO')"} AS unknown_count,
         (SELECT coalesce(sum(quantity),0)::text FROM stored) AS quantity
     )` : ''}
-    SELECT (SELECT count(*)::text FROM matched_products) AS exact_total,
+    SELECT ${sealedOnly ? "(SELECT complete FROM sealed_coverage) AS sealed_coverage," : ""} (SELECT count(*)::text FROM matched_products) AS exact_total,
     ${retainedDelete ? `EXISTS (SELECT 1 FROM naijue_erp.product_category child LEFT JOIN naijue_erp.product_category parent ON parent.id = child.parent_id
       WHERE child.parent_id IS NOT NULL AND child.deleted_at IS NULL
         AND (parent.id IS NULL OR parent.deleted_at IS NOT NULL OR parent.parent_id IS NOT NULL)) AS invalid_category_tree` : `EXISTS (SELECT 1 FROM naijue_erp.product_category child JOIN naijue_erp.product_category parent ON parent.id = child.parent_id
@@ -293,6 +315,7 @@ async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: 
     ${runtime27 ? `(SELECT unknown_count FROM stock_summary)` : "'0'::text"} AS unknown_count,
     ${runtime27 ? '(SELECT quantity FROM stock_summary)' : `(SELECT coalesce(sum(b.quantity), 0)::text FROM naijue_erp.inventory_balance b
       JOIN filtered_skus s ON s.id = b.sku_id JOIN authorized_warehouses w ON w.id = b.warehouse_id)`} AS quantity`, excludePage ? [...values, pageSkuIds] : values));
+  if (sealedOnly && !booleanValue(row.sealed_coverage)) return;
   // This is over the WHOLE requested filter, never just the visible product IDs.
   if (booleanValue(row.uncovered_sku)) {
     requireDomain(runtime26 !== undefined, "INVENTORY_NOT_READY", "Filtered catalogue contains SKU identities outside the published complete scope");
