@@ -1,3 +1,4 @@
+import { isRoot645Loopback, isRoot645WorkCopy, root645Database, root645Login } from "./root645-acceptance.ts";
 import http from "node:http";
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
@@ -13,7 +14,7 @@ import type { PostgresApplicationApi } from "./postgres-read-api.ts";
 import { createProductionRequestHandler, startProductionApplicationHost } from "./production-application-host.ts";
 import { createProductionRuntime26RequestHandler, startProductionRuntime26ApplicationHost } from "./production-application-host.ts";
 import { createProductionRuntime26R3RequestHandler, startProductionRuntime26R3ApplicationHost, createProductionRuntime26R2RequestHandler, startProductionRuntime26R2ApplicationHost } from "./production-application-host.ts";
-import { PRODUCTION_PUBLIC_ORIGIN } from "./production-provider-composition.ts";
+import { PRIVATE_STAGE_ORIGIN, PRODUCTION_PUBLIC_ORIGIN, ROOT645_ACCEPTANCE_ORIGIN, parseProductionRuntimeConfiguration } from "./production-provider-composition.ts";
 import type { ProductionRuntimeConfiguration } from "./production-provider-composition.ts";
 import { runProductionMain, runProductionRuntime26Main, runProductionRuntime26R2Main, runProductionRuntime26R3Main } from "../../../tests/support/historical-runtime-main.ts";
 
@@ -60,6 +61,50 @@ test("production handler strips only /api and captures actual emitted assets wit
     const head = invoke(handle, "/assets/app.js", "HEAD"); assert.equal(head.status, 200); assert.equal(head.body, undefined); assert.equal(head.headers["content-length"], 28);
     const health = JSON.parse(invoke(handle, "/healthz").body!); assert.equal(health.databaseChecked, false); assert.equal(health.status, "HOST_ALIVE"); assert.equal(health.sourceCommit, "a".repeat(40));
     assert.equal(p.closed(), 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("Root645 acceptance admits only the retained copy and a closed loopback network", () => {
+  assert.equal(isRoot645WorkCopy(66304n, 14575512n), true);
+  assert.equal(isRoot645WorkCopy(66304n, 13502421n), false); // current formal
+  assert.equal(isRoot645WorkCopy(66304n, 14322049n), false); // original retained copy
+  assert.equal(isRoot645WorkCopy(66304n, 14569395n), false); // unrelated R4
+  assert.equal(isRoot645WorkCopy(66305n, 14575512n), false);
+  assert.equal(isRoot645Loopback(["lo"]), true);
+  assert.equal(isRoot645Loopback(["lo", "eth0"]), false);
+  assert.equal(isRoot645Loopback([]), false);
+});
+
+test("Root645 host allows the real read and authentication paths and never dispatches commands", async () => {
+  const root = await build(), p = apiDouble(), host = "root645.localhost:19443";
+  const base = config(root);
+  const cfg: ProductionRuntimeConfiguration = { ...base, publicOrigin: ROOT645_ACCEPTANCE_ORIGIN, documentCommands: "NATIVE_RUNTIME",
+    http: { host: "127.0.0.1", port: 3000, acceptedHosts: [host] },
+    postgres: { ...base.postgres, target: { ...base.postgres.target, host: "127.0.0.1",
+      port: 56791, database: root645Database, user: root645Login } },
+    authentication: { ...base.authentication, sessionTtlSeconds: 43200 } };
+  try {
+    assert.throws(() => parseProductionRuntimeConfiguration(cfg), TypeError);
+    assert.throws(() => parseProductionRuntimeConfiguration(cfg, true), TypeError);
+    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, publicOrigin: PRODUCTION_PUBLIC_ORIGIN }, "root645"), TypeError);
+    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, publicOrigin: PRIVATE_STAGE_ORIGIN }, "root645"), TypeError);
+    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, authentication: base.authentication }, "root645"), TypeError);
+    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, http: { ...cfg.http, host: "0.0.0.0" } }, "root645"), TypeError);
+    const handle = await createProductionRequestHandler({ api: { ...p.api, trustedOrigin: ROOT645_ACCEPTANCE_ORIGIN },
+      configuration: cfg, privateStage: "root645" });
+    for (const route of ["auth/login", "auth/logout", "inventory/query", "sales/query", "sales/detail/query",
+      "transfers/query", "transfers/detail/query"]) {
+      assert.equal(invoke(handle, "/api/" + route, "POST", host).body, "API404", route);
+    }
+    assert.equal(invoke(handle, "/api/auth/session", "GET", host).body, "API404");
+    const routedCount = p.routed.length;
+    for (const route of ["auth/password", "sales/commands", "transfers/commands", "transfers/prepare-existing",
+      "inventory/output/query", "products/media/uploads", "sales/%63ommands"]) {
+      assert.equal(invoke(handle, "/api/" + route, "POST", host).status, 404, route);
+    }
+    assert.equal(invoke(handle, "/api/sales/query", "GET", host).status, 404);
+    assert.equal(invoke(handle, "/api/sales/query", "POST", "1n5635n614.goho.co").status, 400);
+    assert.equal(p.routed.length, routedCount);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

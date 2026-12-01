@@ -27,17 +27,19 @@ import type { InventoryOutputSpoolOptions } from "./inventory-http.ts";
 import { checkedCoreReadModules } from "./postgres-read-api.ts";
 import type { CoreReadModule, PostgresApplicationApiOptions, PostgresApplicationApi, CommittedCoreReadBinding } from "./postgres-read-api.ts";
 import type { CapacityAdmission } from './capacity-admission.ts';
+import { root645Database, root645Login } from './root645-acceptance.ts';
 
 export const PRODUCTION_PUBLIC_ORIGIN = "https://1n5635n614.goho.co";
 export const PRIVATE_STAGE_ORIGIN = "https://localhost:18443";
+export const ROOT645_ACCEPTANCE_ORIGIN = "https://root645.localhost:19443";
 export interface ProductionRuntimeConfiguration {
   readonly schemaVersion: 1;
   readonly inventoryOutputSpool?: InventoryOutputSpoolOptions;
   readonly profile: "source-confirmed-native-v1";
   /** R1 must select DISABLED. Opening command routes is a separate explicit deployment choice. */
   readonly documentCommands: "DISABLED" | "NATIVE_RUNTIME";
-  readonly publicOrigin: typeof PRODUCTION_PUBLIC_ORIGIN | typeof PRIVATE_STAGE_ORIGIN;
-  readonly http: { readonly host: "0.0.0.0"; readonly port: 3000; readonly acceptedHosts: readonly string[] };
+  readonly publicOrigin: typeof PRODUCTION_PUBLIC_ORIGIN | typeof PRIVATE_STAGE_ORIGIN | typeof ROOT645_ACCEPTANCE_ORIGIN;
+  readonly http: { readonly host: "0.0.0.0" | "127.0.0.1"; readonly port: 3000; readonly acceptedHosts: readonly string[] };
   readonly assets: { readonly root: string; readonly entry: string };
   readonly build: { readonly sourceCommit: string; readonly buildId: string };
   readonly postgres: BoundedPostgresConfig;
@@ -62,7 +64,8 @@ function integer(value: unknown, min: number, max: number): value is number { re
 
 /** JSON data only, with no environment, URI, credential or policy defaults. Validation
  * precedes driver creation. The pool additionally validates every finite PG setting. */
-export function parseProductionRuntimeConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
+export type PrivateRuntime = boolean | "root645";
+export function parseProductionRuntimeConfiguration(input: unknown, privateStage: PrivateRuntime = false): ProductionRuntimeConfiguration {
   const c = bag(input, ["schemaVersion", "profile", "documentCommands", "publicOrigin", "http", "assets", "build", "postgres", "authentication", ...(input !== null && typeof input === "object" && Object.hasOwn(input, "inventoryOutputSpool") ? ["inventoryOutputSpool"] : [])]);
   const http = bag(c.http, ["host", "port", "acceptedHosts"]), assets = bag(c.assets, ["root", "entry"]), build = bag(c.build, ["sourceCommit", "buildId"]);
   const auth = bag(c.authentication, ["sessionTtlSeconds", "policy", "passwordWork", "loginAdmission"]);
@@ -81,19 +84,22 @@ export function parseProductionRuntimeConfiguration(input: unknown, privateStage
     const ssl = bag(target.ssl, target.ssl && typeof target.ssl === "object" && Object.hasOwn(target.ssl, "ca") ? ["rejectUnauthorized", "ca"] : ["rejectUnauthorized"]);
     if (ssl.rejectUnauthorized !== true || ("ca" in ssl && !text(ssl.ca))) throw new TypeError("Explicit verified database TLS configuration required");
   }
-  if (c.schemaVersion !== 1 || c.profile !== "source-confirmed-native-v1" || (c.publicOrigin !== PRODUCTION_PUBLIC_ORIGIN && c.publicOrigin !== PRIVATE_STAGE_ORIGIN)
-    || (privateStage && c.publicOrigin !== PRIVATE_STAGE_ORIGIN)
-    || (c.publicOrigin === PRIVATE_STAGE_ORIGIN && (!Array.isArray(http.acceptedHosts)
-      || http.acceptedHosts.length !== 1 || http.acceptedHosts[0] !== new URL(PRIVATE_STAGE_ORIGIN).host
+  const workCopy = privateStage === "root645";
+  const privateOrigin = workCopy ? ROOT645_ACCEPTANCE_ORIGIN : PRIVATE_STAGE_ORIGIN;
+  if (c.schemaVersion !== 1 || c.profile !== "source-confirmed-native-v1" || (c.publicOrigin !== PRODUCTION_PUBLIC_ORIGIN && c.publicOrigin !== privateOrigin)
+    || (privateStage && c.publicOrigin !== privateOrigin)
+    || (c.publicOrigin === privateOrigin && (!Array.isArray(http.acceptedHosts)
+      || http.acceptedHosts.length !== 1 || http.acceptedHosts[0] !== new URL(privateOrigin).host
       || c.documentCommands !== (privateStage ? "NATIVE_RUNTIME" : "DISABLED")
-      || target.database !== "demo_8877_stage_longterm" || target.user !== "njstage_app"
+      || target.database !== (workCopy ? root645Database : "demo_8877_stage_longterm")
+      || target.user !== (workCopy ? root645Login : "njstage_app")
       || (privateStage && (target.host !== "127.0.0.1" || target.ssl !== false))))
     || (c.documentCommands !== "DISABLED" && c.documentCommands !== "NATIVE_RUNTIME")
-    || http.host !== "0.0.0.0" || http.port !== 3000 || !Array.isArray(http.acceptedHosts) || http.acceptedHosts.length < 1 || http.acceptedHosts.length > 8
+    || http.host !== (workCopy ? "127.0.0.1" : "0.0.0.0") || http.port !== 3000 || !Array.isArray(http.acceptedHosts) || http.acceptedHosts.length < 1 || http.acceptedHosts.length > 8
     || !http.acceptedHosts.every((v: unknown) => typeof v === "string" && /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[1-9]\d{0,4})?$/.test(v))
     || new Set(http.acceptedHosts).size !== http.acceptedHosts.length || !text(assets.root) || !text(assets.entry)
     || typeof build.sourceCommit !== "string" || !/^[0-9a-f]{40}$/.test(build.sourceCommit) || !text(build.buildId) || build.buildId.length > 100
-    || !integer(auth.sessionTtlSeconds, 1, 2147483647) || auth.policy !== "source-confirmed-v1") throw new TypeError("Invalid explicit production host or authentication configuration");
+    || !integer(auth.sessionTtlSeconds, 1, 2147483647) || (workCopy && auth.sessionTtlSeconds !== 43200) || auth.policy !== "source-confirmed-v1") throw new TypeError("Invalid explicit production host or authentication configuration");
   if (Object.hasOwn(c, "inventoryOutputSpool")) {
     const spool = bag(c.inventoryOutputSpool, ["directory", "maxBytes", "maxConcurrent", "maxDurationMs"]);
     if (spool.directory !== "/private/inventory-exports" || spool.maxBytes !== 536870912 || spool.maxConcurrent !== 1 || spool.maxDurationMs !== 120000)
@@ -104,7 +110,7 @@ export function parseProductionRuntimeConfiguration(input: unknown, privateStage
 
 /** Trusted executable resource is passed separately, by identity; closed JSON configuration never carries it.
  * Omitting it leaves active-factory configuration refusal intact, rather than constructing a permissive gate. */
-export function productionApplicationOptions(input: unknown, capacityAdmission?: CapacityAdmission, privateStage = false): PostgresApplicationApiOptions {
+export function productionApplicationOptions(input: unknown, capacityAdmission?: CapacityAdmission, privateStage: PrivateRuntime = false): PostgresApplicationApiOptions {
   const config = parseProductionRuntimeConfiguration(input, privateStage);
   return {
     ...(capacityAdmission === undefined ? {} : {capacityAdmission}),
@@ -162,7 +168,7 @@ export interface ProductionRuntime35Configuration extends Omit<ProductionRuntime
   readonly productMedia: ProductionRuntime26R3Configuration['productMedia'];
   readonly staffCredentialRequestKeyFile?: string;
 }
-export function parseProductionRuntime35Configuration(input: unknown, privateStage = false): ProductionRuntime35Configuration {
+export function parseProductionRuntime35Configuration(input: unknown, privateStage: PrivateRuntime = false): ProductionRuntime35Configuration {
   const optional = ['organizationMaintenance', 'catalogueMaintenance', 'paymentMaintenance', 'partyMaintenance', 'staffMaintenance', 'productMaintenance', 'staffCredentialRequestKeyFile', 'inventoryOutputSpool'];
   const c = bag(input, ['schemaVersion', 'profile', 'documentCommands', 'publicOrigin', 'http', 'assets', 'build', 'postgres', 'authentication', 'productMedia',
     ...(input !== null && typeof input === 'object' ? optional.filter(key => Object.hasOwn(input, key)) : [])]);
@@ -190,7 +196,7 @@ export function parseProductionRuntime35Configuration(input: unknown, privateSta
     productMedia: { root: media.root, rootKey: media.rootKey },
     ...(Object.hasOwn(c, 'staffCredentialRequestKeyFile') ? { staffCredentialRequestKeyFile: c.staffCredentialRequestKeyFile as string } : {}) };
 }
-export function productionRuntime35HostConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
+export function productionRuntime35HostConfiguration(input: unknown, privateStage: PrivateRuntime = false): ProductionRuntimeConfiguration {
   const { productMedia: _media, staffCredentialRequestKeyFile: _credential, organizationMaintenance: _organization,
     catalogueMaintenance: _catalogue, paymentMaintenance: _payment, partyMaintenance: _party, staffMaintenance: _staff,
     productMaintenance: _product, ...base } = parseProductionRuntime35Configuration(input, privateStage);
@@ -214,6 +220,13 @@ export async function createPrivateStageRuntime35ApplicationApi(input: unknown, 
   const options = productionApplicationOptions(productionRuntime35HostConfiguration(config, true), capacityAdmission, true);
   return createPostgresRuntime35ApplicationApi({ ...options, documentCommands: ordinaryDocumentCommands(options) },
     undefined, { ...config.productMedia, publicRoots: [config.assets.root] });
+}
+
+export async function createRoot645AcceptanceApplicationApi(input: unknown, capacityAdmission: CapacityAdmission): Promise<PostgresApplicationApi> {
+  const config = parseProductionRuntime35Configuration(input, 'root645');
+  const options = productionApplicationOptions(productionRuntime35HostConfiguration(config, 'root645'), capacityAdmission, 'root645');
+  return createPostgresRuntime35ApplicationApi(options, undefined,
+    { ...config.productMedia, publicRoots: [config.assets.root] }, undefined, 'root645');
 }
 
 /** Explicit in-process synthetic acceptance only. No production profile/CLI routing. */

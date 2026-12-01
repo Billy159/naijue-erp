@@ -1,3 +1,4 @@
+import { verifyRoot645Database } from './root645-acceptance.ts';
 import { ordinarySalesRules } from "../../../packages/application/src/native-sales-preparation.ts";
 import { ordinaryTransferReferences } from "../../../packages/application/src/native-transfer-preparation.ts";
 import {productionAdmissionReason,type ProductionGeneration} from './production-generation.ts';
@@ -626,7 +627,8 @@ interface Runtime35ProductionAdmission {
   readonly generation?: ProductionGeneration;
 }
 export async function createPostgresRuntime35ApplicationApi(options: PostgresApplicationApiOptions,
-  createDriver?: PostgresPoolDriverFactory, media?: Runtime26ProductMediaConfiguration, productionV2?: Runtime35ProductionAdmission): Promise<PostgresApplicationApi> {
+  createDriver?: PostgresPoolDriverFactory, media?: Runtime26ProductMediaConfiguration, productionV2?: Runtime35ProductionAdmission,
+  acceptance?: 'root645'): Promise<PostgresApplicationApi> {
   if (!options || typeof options !== 'object' || !('documentCommands' in options) || !('currentForms' in options))
     throw new TypeError('Fresh35 native document commands and current forms required');
   const capabilities = checkedApplicationCapabilities(options, true);
@@ -639,6 +641,7 @@ export async function createPostgresRuntime35ApplicationApi(options: PostgresApp
     ordinary27: true,
     anchorProfile: 'EXACT35',
     productionV2,
+    ...(acceptance === 'root645' ? { root645Acceptance: true } : {}),
   }) as PostgresApplicationApi;
 }
 /** Explicit isolated acceptance entry; never selected by the production parser or CLI. */
@@ -672,6 +675,7 @@ interface PostgresApiCompositionOptions {
   readonly anchorProfile?: PublishedDocumentAnchorProfile;
   readonly productionV2?: Runtime35ProductionAdmission | undefined;
   readonly synthetic35?: boolean;
+  readonly root645Acceptance?: boolean;
 }
 
 async function composePostgresApi({
@@ -686,6 +690,7 @@ async function composePostgresApi({
   anchorProfile = 'EXACT27',
   productionV2,
   synthetic35 = false,
+  root645Acceptance = false,
 }: PostgresApiCompositionOptions): Promise<PostgresReadApi | PostgresApplicationApi> {
   const host = checkedHost(options);
   // Fresh35 has its own catalog pins and reuses the ordinary runtime27 role.
@@ -705,6 +710,7 @@ async function composePostgresApi({
   const revoke35=():void=>{if(admission35)closeFresh35OrdinaryAdmissionV2(admission35,ownedPool);};
   const generation=productionV2?.generation;
   try {
+    if (root645Acceptance) await verifyRoot645Database(ownedPool, options.postgres.target.port);
     if(!productionV2)host.capacityRuntimePoolBinder?.(ownedPool, options.postgres.target);
     const issuer = (import.meta as ImportMeta & { exact35?: boolean }).exact35 || runtime26Review === undefined ? null
       : await (await import("../../../adapters/postgres/src/native-import-accounting-capability.ts")).createNativeRuntime26Issuer(ownedPool, {
@@ -991,7 +997,7 @@ async function composePostgresApi({
         store: PostgresHistoryRevisionStore.forRuntime26(pool, { runtime26: issuer.runtime26, newId: () => randomUUID() })
       } }));
     }
-    if (capabilities?.commands) {
+    if (!root645Acceptance && capabilities?.commands) {
       const c = capabilities.commands;
       if (issuer !== null && runtime26ExistingPreparation === undefined) throw new TypeError("Exact26 commands require the independent R2 selector");
       app.register(createAuthenticatedDocumentCommandsPlugin({ authentication,

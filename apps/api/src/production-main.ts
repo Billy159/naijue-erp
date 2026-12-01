@@ -3,8 +3,9 @@ import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {createProductionCapacityLaunch} from './production-capacity-launch.ts';
 import {startProductionApplicationHost} from './production-application-host.ts';
-import {createPrivateStageRuntime35ApplicationApi, createProductionRuntime35ApplicationApi, parseProductionRuntime35Configuration, productionRuntime35HostConfiguration} from './production-provider-composition.ts';
+import {createRoot645AcceptanceApplicationApi, createPrivateStageRuntime35ApplicationApi, createProductionRuntime35ApplicationApi, parseProductionRuntime35Configuration, productionRuntime35HostConfiguration} from './production-provider-composition.ts';
 import {launch, type ProductionMainDependencies} from './production-launch.ts';
+import {requireRoot645Postmaster} from './root645-acceptance.ts';
 export {readProductionStaffCredentialRequestTag} from './production-launch.ts';
 export type {ProductionMainDependencies} from './production-launch.ts';
 
@@ -35,7 +36,22 @@ async function runPrivateStage(args: readonly string[]): Promise<void> {
   }, input => parseProductionRuntime35Configuration(input, true), 'PRIVATE_STAGE_EXACT35_HOST_STARTED');
 }
 
+async function runRoot645Acceptance(args: readonly string[]): Promise<void> {
+  return launch('r35', args, undefined, {
+    createCapacity: async (proof, config) => {
+      await requireRoot645Postmaster(config.postgres.target.port);
+      return createProductionCapacityLaunch(proof, config);
+    },
+    createApi: (_mode, config, capacity) => createRoot645AcceptanceApplicationApi(config, capacity),
+    startHost: (_mode, api, config) => startProductionApplicationHost({
+      api, configuration: productionRuntime35HostConfiguration(config, 'root645'), privateStage: 'root645',
+    }),
+    writeStarted: actualDependencies.writeStarted,
+  }, input => parseProductionRuntime35Configuration(input, 'root645'), 'ROOT645_ACCEPTANCE_HOST_STARTED');
+}
+
 export async function runProductionCli(args:readonly string[],dependencies:ProductionMainDependencies=actualDependencies):Promise<void> {
+  if (args[0] === '--root645-acceptance' && dependencies === actualDependencies) return runRoot645Acceptance(args.slice(1));
   if (args[0] === '--stage35' && dependencies === actualDependencies) return runPrivateStage(args.slice(1));
   if (args[0] !== '--exact35') throw new TypeError('Explicit production --exact35 selector required');
   return launch('r35',args.slice(1),undefined,dependencies,input => {
