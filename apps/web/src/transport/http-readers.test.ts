@@ -67,6 +67,20 @@ test('constructors are inert; exact same-origin POSTs use session credentials/no
   assert.deepEqual(JSON.parse(calls[1]!.init.body as string), candidateParameters); assert.equal(calls.length, 2);
 });
 
+test('large inventory matrices use a bounded page budget without increasing the candidate response budget', async () => {
+  const observedPageBytes = 9_676_072;
+  const payload = JSON.stringify(inventoryPage());
+  const headers = { 'Content-Type': 'application/json', 'Content-Length': String(observedPageBytes) };
+  const reader = createInventoryHttpReader(options(async () => new Response(
+    payload.padEnd(observedPageBytes, ' '), { headers },
+  )));
+  assert.deepEqual(await reader.readInventory(read(inventoryParameters())), inventoryPage());
+  await assert.rejects(reader.readCandidates(read(candidateParameters)), errorKind('too-large', 'RESPONSE_TOO_LARGE'));
+  const explicitLimit = createInventoryHttpReader(options(async () => new Response(payload, { headers }),
+    { maxResponseBytes: 8 * 1024 * 1024 }));
+  await assert.rejects(explicitLimit.readInventory(read(inventoryParameters())), errorKind('too-large', 'RESPONSE_TOO_LARGE'));
+});
+
 test('base configuration rejects foreign/ambiguous URLs before any request and permits explicit root/prefix', async () => {
   let calls = 0; const fetch: QueryFetch = async () => { calls++; return json(null); };
   for (const bad of ['//other.example', 'https://other.example', '/api/../escape', '/api\\escape', '/api?x=1', '/api#hash', '/%2f%2fevil', '/api//x', '/api%2Fother', '/api x']) {
