@@ -94,7 +94,6 @@ export function validateCatalogueSettingsTree(value: unknown): CatalogueSettings
   for (const item of items) {
     if (item.parentId !== null) { if (!byId.has(item.parentId)) invalidResponse(); children.set(item.parentId, (children.get(item.parentId) ?? 0) + 1); }
   }
-  // Iterative traversal supports native depth without recursion or silently reparenting corrupt records.
   const complete = new Set<string>();
   for (const item of items) {
     const seen = new Set<string>(); let cursor: CatalogueSettingsCategory | undefined = item;
@@ -108,7 +107,6 @@ export function validateCatalogueSettingsTree(value: unknown): CatalogueSettings
   if (items.some(item => (item.productCount === null) !== (items[0]?.productCount === null))) invalidResponse();
   return Object.freeze({ total, items: Object.freeze(items) });
 }
-/** Recheck injected readers against the independent product-count grant before serializing. */
 export function validateCatalogueSettingsTreeGrant(value: unknown, grant: CatalogueSettingsReadGrant): CatalogueSettingsTree {
   const tree = validateCatalogueSettingsTree(value);
   if (grant.kind !== 'categories' || tree.items.some(item => (item.productCount === null) !== (grant.productCounts === 'NONE'))) invalidResponse();

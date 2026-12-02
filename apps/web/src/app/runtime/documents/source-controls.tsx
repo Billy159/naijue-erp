@@ -13,7 +13,6 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { SalesReference, SalesReferenceKind, SalesReferenceReader } from '../../../sales/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 
-// Original transfer-date.jsx viewport correction; only this document control uses it.
 const documentDateCss=dateCss.replace('#portal .arco-trigger{','#portal .arco-trigger{left:var(--transfer-popup-left)!important;');
 interface SourceDateProps{label:string;value:string;change?:(value:string)=>void;required?:boolean;disabled?:boolean}
 export function SourceDate(p:SourceDateProps) {
@@ -32,14 +31,11 @@ export function SourceMulti(p:{resetKey?:number;label:string;selected:readonly S
  const [emptyIntent,setEmptyIntent]=useState(false);
  const popupOpen=useRef(false),searchText=useRef('');
  const allLabel=p.allLabel??'全部'+p.label,[text,setText]=useState(''),[pending,setPending]=useState(false),[error,setError]=useState(''),sequence=useRef(0),resetEpoch=useRef(p.resetKey);resetEpoch.current=p.resetKey;
- // A parent reset retires pending full-range materialization and clears its local intent.
  useEffect(()=>{sequence.current++;setPending(false);setEmptyIntent(false);searchText.current='';setText('');setError('');},[p.resetKey]);
  const selectionKey=JSON.stringify(p.selected.map(item=>item.id));useEffect(()=>{sequence.current++;setPending(false);},[selectionKey]);useEffect(()=>()=>{sequence.current++;},[]);
  const values=new Map(p.items.map(x=>[x.id,x]));for(const x of p.selected)if(!values.has(x.id))values.set(x.id,x);
  const complete=p.itemsComplete??!p.search,value=p.selected.length?p.selected:emptyIntent?[]:null,choices=[...values.values()];
  const matchCount=complete&&!p.search?p.items.filter(item=>item.label.includes(text)).length:null;
- // Remote replies already contain matched nodes. Arco's local mode caches hit IDs
- // against the old tree during typing and can hide brand-new matching rows.
  const displayed=p.search&&text.trim()?p.items:choices;
  return <SourceControl css={filterCss}>{(portal,host)=><TreeSelect renderTag={renderTreeFilterTag} className={value===null?'inv-all-selected':''} aria-label={p.label+'，多选'} style={{width:'100%'}} treeData={[{key:ALL_FILTER_VALUE,value:ALL_FILTER_VALUE,title:allLabel},...displayed.map(x=>({key:x.id,value:x.id,title:x.label}))]} treeCheckable multiple treeCheckStrictly treeCheckedStrategy={TreeSelect.SHOW_ALL} showSearch={{retainInputValueWhileSelect:false}} inputValue={text} onInputValueChange={value=>{if(resetEpoch.current!==p.resetKey)return;searchText.current=value;setText(value);}} {...(p.search?{onSearch:(value:string)=>{if(popupOpen.current&&searchText.current===value&&resetEpoch.current===p.resetKey)p.search?.(value);}}:{filterTreeNode:(input:string,node:{props:{title?:ReactNode}})=>String(node.props.title).includes(input)})} value={checkedFilterValues(value,choices,complete)} placeholder={'搜索'+p.label} allowClear onClear={()=>{setEmptyIntent(true);p.change([]);}} disabled={pending} loading={pending||p.loading===true} maxTagCount={{count:1,render:count=>!p.selected.length?null:<span className="inv-filter-count">+{count} 更多</span>,showPopover:false}} renderFormat={(_,id)=>typeof id==='string'&&id===ALL_FILTER_VALUE?allLabel:values.get(typeof id==='string'?id:String(id.value))?.label??''} getPopupContainer={()=>portal} triggerProps={{position:'bl',autoAlignPopupWidth:false,popupStyle:{width:Math.min(Math.max(host.getBoundingClientRect().width,300),Math.max(180,innerWidth-host.getBoundingClientRect().left-12))}}} onVisibleChange={visible=>{popupOpen.current=visible;if(visible)p.open?.();else p.close?.();}} onChange={(raw,extra)=>{
   if(resetEpoch.current!==p.resetKey)return;

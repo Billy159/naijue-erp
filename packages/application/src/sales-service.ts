@@ -1,7 +1,7 @@
 import { SalesSettlementMismatchError } from '../../domain/src/sales-settlement-error.ts';
 import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
-import { sourceConfirmedCreateDocumentNumber } from './source-confirmed-document-number.ts';
+import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate } from '../../domain/src/values.ts';
 import { applyInventoryEntry, assertPostingCoverage } from "./inventory-posting.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
@@ -66,22 +66,17 @@ export function createSalesService(dependencies: SalesDependencies): { execute(c
   const { unitOfWork, rules, authorization, now, newId } = dependencies;
   return {
     async execute(input) {
-      // TypeScript readonly does not freeze caller-owned aliases. Hash and execute
-      // the same isolated value snapshot before the first asynchronous boundary.
       const submitted = structuredClone(input);
       if(submitted.action==='SAVE'&&'proposal' in submitted){
         const proposal=parseNativeSalesSaveProposal(submitted.proposal);
         requireDomain((proposal.salesId===null)===(submitted.expectedVersion===null),'INVALID_VERSION','Target and expected version must agree');
       }
       requireDomain(submitted.requestKey.length > 0, "INVALID_REQUEST_KEY", "An original operation key is required");
-      // The stable account and exact business command identify a retry. Trusted
-      // authorization context can change, but is still rechecked before replay.
       const fingerprint = requestHash({ ...submitted, actor: { accountId: submitted.actor.accountId } });
       return unitOfWork.transaction(async tx => {
         const prior = await tx.getReceipt(submitted.actor.accountId, submitted.requestKey);
         if (prior) {
           requireDomain(prior.requestHash === fingerprint, "IDEMPOTENCY_CONFLICT", "The original key cannot be reused with different content");
-          // Recheck access before disclosing a committed result to a now-revoked actor.
           const current = await tx.getSales(prior.targetSalesId);
           requireDomain(current, "DOCUMENT_NOT_FOUND", "Committed operation target is unavailable");
           await authorization.assertAllowed(submitted.actor, submitted.action, current.document, tx);
@@ -100,7 +95,6 @@ export function createSalesService(dependencies: SalesDependencies): { execute(c
             note:proposal.note,orderDiscount:minorAmount('0'),grossAmount:minorAmount('0'),netDue:minorAmount('0')},lines:[],settlements:[]};
           await authorization.assertAllowed(submitted.actor,'SAVE',previous??proposed,tx);
           if(previous)await authorization.assertAllowed(submitted.actor,'SAVE',proposed,tx);
-          // Historical SALE edits are checked against their original audit in preparation.
           if (proposal.businessType !== 'SALE' || resolvedStored?.stockBasis !== 'CUTOFF_HISTORY') {
             assertActiveSalesWrite(proposal.businessType, proposal.lines, previous);
           }
@@ -118,14 +112,8 @@ export function createSalesService(dependencies: SalesDependencies): { execute(c
         requireDomain(previous || command.action === "SAVE", "DOCUMENT_NOT_FOUND", "Document does not exist");
         requireDomain(command.expectedVersion === (previous?.header.version ?? null), "VERSION_CONFLICT", "Expected document version does not match");
         await authorization.assertAllowed(command.actor, command.action, previous ?? (command.action === "SAVE" ? command.draft : (() => { throw new Error("Document missing"); })()), tx);
-        // Updating an accessible source does not authorize moving its proposed data
-        // into a different hall/warehouse/customer/payment-account scope.
         if (previous && command.action === "SAVE") await authorization.assertAllowed(command.actor, "SAVE", command.draft, tx);
-        // A published receipt was already handled above. Only fresh mutations
-        // are blocked; original reads and authorized receipt retries stay intact.
         if (command.action !== "SAVE") requireDomain(!isRetiredSalesExchange(previous), "INVALID_BUSINESS_TYPE", "Legacy exchanges are read-only");
-        // Only economic edits and approval need historical pricing/settlement proof.
-        // Reversal uses posting provenance; void preserves economics unchanged.
         if(previous && (command.action === "SAVE" || command.action === "APPROVE"))await loadHistoricalSaleOrigin(previous,stored?.stockBasis,tx);
         if (command.action === "SAVE") assertActiveSalesWrite(command.draft.header.businessType, command.draft.lines, previous, isHistoricalSignedSale(previous, stored?.stockBasis, tx));
         const timestamp = preparedAt ?? now();

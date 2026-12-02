@@ -7,15 +7,12 @@ import { discountUnitPrice } from "../../domain/src/sales-money.ts";
 import { businessDate, decimalToMinor, entityId, minorAmount, multiplyMoney, quantity } from "../../domain/src/values.ts";
 import type { ActorContext, SalesDependencies, SalesBusinessRules, SalesTransaction } from "./ports.ts";
 import { createNativeTransactionSalesBusinessRules } from "./sales-native-facts.ts";
-import { sourceConfirmedCreateDocumentNumber } from "./source-confirmed-document-number.ts";
+import { sourceConfirmedCreateDocumentNumber } from "./runtime-document-number.ts";
 import { parseDocumentSkuSelection } from './document-specification.ts';
 import type { DocumentSkuSelection } from './document-specification.ts';
 import type { StoredSales } from './ports.ts';
 import type { EntityId } from '../../domain/src/values.ts';
 
-/** Current sales/return writes carry IDs and explicit pricing intent, never labels,
- * barcode, reference/minimum-price authority, calculated totals or document IDs.
- * The legacy command shape still parses EXCHANGE for settled receipt replay. */
 export function isRetiredSalesExchange(document: SalesDocument | undefined): boolean {
   return document?.header.businessType === "EXCHANGE"
     || (document?.header.businessType === "RETURN" && document.lines.some(line => line.isCurrent && line.quantity > 0n));
@@ -55,9 +52,6 @@ function money(value: unknown) {
   requireDomain(typeof value === "string" && value.length <= 19 && /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value), "INVALID_MONEY", "Exact nonnegative yuan text required");
   return decimalToMinor(value, { scale: 2, maxAbsMinor: 999999999999999999n });
 }
-/** Explicit manual-SKU SAVE profile. Existing unchanged line observations remain
- * historical; new/replaced snapshots must still be the actual current MAIN.
- * Reference snapshots on newly created lines must be current product prices. */
 export function createNativeManualSalesBusinessRules(): SalesBusinessRules {
   const native = createNativeTransactionSalesBusinessRules();
   return Object.freeze({
@@ -83,8 +77,6 @@ export function createNativeManualSalesBusinessRules(): SalesBusinessRules {
   } satisfies SalesBusinessRules);
 }
 
-// Ordinary production composes two native providers. Manual rules already include
-// the base draft check; keep the original two approval calls outside SAVE.
 const manualSalesRules = createNativeManualSalesBusinessRules();
 const baseSalesRules = createNativeTransactionSalesBusinessRules();
 export const ordinarySalesRules = Object.freeze<SalesBusinessRules>({
@@ -101,12 +93,6 @@ async function assertPreparedDraft(dependencies: SalesDependencies, ...args: Par
   if (rules !== ordinarySalesRules) await rules.assertDraftChange(...args);
 }
 
-/** Preparation never creates business documents, receipts, audit or stock. PG20+
- * reserves a number only AFTER current authorization and native references pass;
- * its own acknowledged transaction persists that mapping independently of SAVE.
- * SAVE still uses its own request key, expectedVersion:null and revalidation.
- * Legacy transaction compositions retain the old parity helper only.
- * Host must install native transaction rules on SAVE; this function never enables a route. */
 export function createNativeSalesPreparation(dependencies: SalesDependencies) {
   return Object.freeze({ async prepareCreate(actorInput: ActorContext, input: NativeSalesCreateProposal): Promise<SalesDraft> {
     const actor = structuredClone(actorInput), proposal = structuredClone(input);
@@ -147,8 +133,6 @@ export function createNativeSalesPreparation(dependencies: SalesDependencies) {
     });
     const skeleton: SalesDraft = { header, lines, settlements };
     return dependencies.unitOfWork.transaction(async tx => {
-      // Bind the existing adapter's receipt/actor scope without writing a receipt.
-      // Generated request identity is private to this preparation, never reused by SAVE.
       requireDomain(!await tx.getReceipt(actor.accountId, `prepare-sales:${nextId("operation")}`), "IDEMPOTENCY_CONFLICT", "Preparation identity already exists");
       requireDomain(!await tx.getSales(id), "VERSION_CONFLICT", "Generated sales identity already exists");
       await dependencies.authorization.assertAllowed(actor, "SAVE", skeleton, tx);
@@ -192,19 +176,21 @@ export function createNativeSalesPreparation(dependencies: SalesDependencies) {
 
 function existingData(input: unknown, keys: readonly string[]): Record<string, unknown> {
   requireDomain(input !== null && typeof input === "object" && Object.getPrototypeOf(input) === Object.prototype
-    && Reflect.ownKeys(input).length === keys.length, "INVALID_HTTP_INPUT", "Exact existing sales proposal required");
+    && Object.keys(input).length === keys.length, "INVALID_HTTP_INPUT", "Exact existing sales proposal required");
+  const src = input as Record<string, unknown>;
   const result: Record<string, unknown> = {};
   for (const key of keys) {
-    const d = Object.getOwnPropertyDescriptor(input, key);
-    requireDomain(d && "value" in d && d.enumerable, "INVALID_HTTP_INPUT", "Own proposal data properties required"); result[key] = d.value;
+    requireDomain(Object.hasOwn(src, key), "INVALID_HTTP_INPUT", "Own proposal data properties required");
+    result[key] = src[key];
   }
   return result;
 }
 function existingArray(input: unknown, minimum: number, maximum: number): unknown[] {
-  requireDomain(Array.isArray(input) && Object.getPrototypeOf(input) === Array.prototype && input.length >= minimum && input.length <= maximum
-    && Reflect.ownKeys(input).length === input.length + 1, "INVALID_HTTP_INPUT", "Bounded dense proposal array required");
+  requireDomain(Array.isArray(input) && Object.getPrototypeOf(input) === Array.prototype && input.length >= minimum && input.length <= maximum,
+    "INVALID_HTTP_INPUT", "Bounded dense proposal array required");
   return Array.from({ length: input.length }, (_, i) => {
-    const d = Object.getOwnPropertyDescriptor(input, String(i)); requireDomain(d && "value" in d && d.enumerable, "INVALID_HTTP_INPUT", "Own array values required"); return d.value;
+    requireDomain(Object.hasOwn(input, i), "INVALID_HTTP_INPUT", "Own array values required");
+    return input[i];
   });
 }
 /** Separate closed successor parser; the original CREATE parser/hash is untouched. */

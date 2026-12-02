@@ -1,5 +1,4 @@
 import { DomainError } from '../../../packages/domain/src/errors.ts';
-/** Opt-in extensions preserve legacy exact rows and category-v1 exact summaries. */
 export function documentListWire(value:unknown,version:unknown,profile?: 'ordinary-v1',negotiation?:unknown,salesReturnDisplay?:unknown,salesCurrentCategories?:unknown):unknown {
  if(profile==='ordinary-v1'||(value&&typeof value==='object'&&'profile'in value&&value.profile==='ORDINARY_DOCUMENT_LIST_V1')) {
   requireOrdinaryDocumentProfile(negotiation);
@@ -12,7 +11,6 @@ export function documentListWire(value:unknown,version:unknown,profile?: 'ordina
     ...(salesReturnDisplay==='pure-return-v1'&&currentPureReturn!==undefined?{currentPureReturn}:{}),
     ...(salesCurrentCategories==='current-v1'&&currentCategoryNames!==undefined?{currentCategoryNames}:{}),
   }));
-  // Select only the ordinary envelope; never leak history coverage or per-page totals.
   return categoryListWire({profile:'ORDINARY_DOCUMENT_LIST_V1',page,pageSize,exactTotal,readRevision,items:projected},version);
  }
 

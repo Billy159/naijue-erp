@@ -22,13 +22,11 @@ export interface SettingsAuditItem {
   readonly credentialActions: readonly ("CREATE" | "RESET_PASSWORD")[];
 }
 export interface SettingsAuditPage { readonly items: readonly SettingsAuditItem[]; readonly total: number; readonly page: number; readonly pageSize: 20 | 50 | 100 }
-/** The reader authenticates current database role; ActorContext carries no role assertion. */
 export interface SettingsAuditRawPage { readonly role: "ADMIN" | "WAREHOUSE"; readonly total: unknown; readonly items: readonly unknown[] }
 export interface SettingsAuditReader { read(actor: ActorContext, query: SettingsAuditQuery, signal: AbortSignal): Promise<SettingsAuditRawPage> }
 export interface SettingsAuditField { readonly key: string; readonly label: string; readonly format: "value" | "ids" | "rows"; readonly valueType: "text" | "boolean" | "integer" | "uuid" | "money" | "timestamp" | "uuid[]" | "row-count" }
 const fields = (...entries: readonly (readonly [string, string, ("value" | "ids" | "rows")?])[]): readonly SettingsAuditField[] => Object.freeze(entries.map(([key, label, format]) => Object.freeze({ key, label, format: format ?? "value", valueType: format === "rows" ? "row-count" : format === "ids" ? "uuid[]" : ["enabled", "login_enabled"].includes(key) ? "boolean" : ["year", "display_order", "auth_version"].includes(key) ? "integer" : key.endsWith("_id") ? "uuid" : key.endsWith("_price") ? "money" : key.endsWith("_at") ? "timestamp" : "text" })));
 const ordinary = fields(["code", "编号"], ["name", "名称"], ["enabled", "启用状态"]);
-/** Closed projection shared by SQL and output validation. No raw nested audit data is returned. */
 export const SETTINGS_AUDIT_FIELDS: Readonly<Record<SettingsAuditModule, readonly SettingsAuditField[]>> = Object.freeze({
   CUSTOMER: ordinary, SUPPLIER: ordinary, PAYMENT_METHOD: fields(["name", "名称"], ["enabled", "启用状态"]),
   COLOR: fields(["code", "编号"], ["name", "名称"], ["enabled", "启用状态"], ["deleted_at", "删除时间"]),

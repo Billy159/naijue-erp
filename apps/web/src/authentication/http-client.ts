@@ -2,12 +2,9 @@ import { entityId } from '../../../../packages/domain/src/values.ts';
 import { AuthClientError, validLoginInput, validPasswordInput, type AuthClient, type AuthenticationPrincipal, type LoginResult } from './contracts.ts';
 
 export interface AuthHttpOptions {
-  /** Exact configured HTTPS application origin, normally the trusted host's location.origin. */
   readonly origin: string;
-  /** Explicit deployment prefix, e.g. '' or '/api'. Never an absolute URL. */
   readonly basePath: string;
   readonly fetch: (input: string, init: RequestInit) => Promise<Response>;
-  /** Technical timeout only; writes are never retried automatically. Default 30 seconds. */
   readonly timeoutMs?: number;
 }
 const MAX_RESPONSE_BYTES = 16_384;
@@ -98,7 +95,6 @@ function errorKind(status: number, body: unknown): AuthClientError {
   if ([400, 413, 415].includes(status)) return new AuthClientError('invalid-input');
   return new AuthClientError('server');
 }
-/** Inert construction; each explicit action invokes one fixed same-origin endpoint at most once. */
 export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
   let origin: URL;
   try { origin = new URL(options?.origin); } catch { throw new TypeError('An explicit HTTPS application origin is required.'); }

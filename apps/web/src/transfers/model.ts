@@ -16,8 +16,6 @@ export function transferParameters(draft: TransferFilterDraft, pageSize: Transfe
 }
 export function transferTarget(transferId: string): TransferDetailQuery { return parseTransferDetailQuery({ transferId }); }
 
-/** Access denial is never displayed above retained old-identity data. Clearing the
- * route scope also aborts all detail/candidate children, even stalled transports. */
 export async function guardedTransferRead<T>(scope: ReadScope, work: () => Promise<T>): Promise<T> {
   try { return await work(); }
   catch (error) {

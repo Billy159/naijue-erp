@@ -5,7 +5,10 @@ import type { OrganizationReadService, OrganizationReadUnitOfWork } from "./orga
 import type { HallWriteValues, WarehouseWriteValues, OrganizationWriteRecord, OrganizationWriteDependencies, OrganizationWriteService } from "./organization-maintenance-ports.ts";
 import type { MaintenanceJsonObject, MaintenanceJsonValue } from "./maintenance-commit-ports.ts";
 import { organizationWriteKind, parseOrganizationWriteCommand } from "./organization-maintenance-validation.ts";
-import { authorizeOrganizationMaintenance } from "./organization-maintenance-authorization.ts";
+import type { ActorContext } from "./ports.ts";
+import type { MaintenanceEvidenceSession } from "./maintenance-commit-ports.ts";
+import type { OrganizationWriteKind } from "./organization-maintenance-ports.ts";
+export async function authorizeOrganizationMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: OrganizationWriteKind, action: string): Promise<void> { await evidence.assertAllowed(checkedProductActor(actor), kind, action); }
 import { entityId } from "../../domain/src/values.ts";
 import { partyRequestKey } from "./party-maintenance-validation.ts";
 import { requestHash } from "./request-hash.ts";
@@ -15,7 +18,6 @@ function organizationFacts(row: OrganizationWriteRecord): MaintenanceJsonObject 
     ? { default_customer_id: row.defaultCustomerId, default_sales_warehouse_id: row.defaultSalesWarehouseId }
     : { hall_id: row.hallId, created_operation_id: row.createdOperationId }) };
 }
-/** New command service; read service/DTO remain unchanged. */
 export function createOrganizationMaintenanceService(dependencies: OrganizationWriteDependencies): OrganizationWriteService {
   if (typeof dependencies?.unitOfWork?.transaction !== "function" || typeof dependencies?.now !== "function" || typeof dependencies?.newId !== "function") throw new TypeError("Hall/warehouse writes require explicit providers");
   return Object.freeze({
@@ -60,7 +62,6 @@ export function createOrganizationMaintenanceService(dependencies: OrganizationW
     }
   } satisfies OrganizationWriteService);
 }
-/** Read-only B05 slice: staff/account require current ADMIN through the D1 evidence boundary. */
 export function createOrganizationMaintenanceReadService(unitOfWork: OrganizationReadUnitOfWork): OrganizationReadService {
   if (typeof unitOfWork?.transaction !== "function") throw new TypeError("Settings reads require an explicit current-identity transaction");
   const service: OrganizationReadService = {

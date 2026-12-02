@@ -4,8 +4,6 @@ import type { SalesDetailDto } from '../sales/contracts.ts';
 import type { TransferDetailDto } from '../transfers/contracts.ts';
 import { transferMatrix } from '../transfers/matrix.ts';
 
-/** A complete, authorized saved document. Callers must not pass a visible
- * list page, an unconfirmed draft, or a command receipt as the whole document. */
 export interface DocumentOutput {
   readonly kind: 'sales' | 'transfer'; readonly id: string; readonly version: number;
   readonly title: string; readonly number: string;
@@ -13,7 +11,6 @@ export interface DocumentOutput {
   readonly sections: readonly DocumentOutputSection[];
   readonly printSections?: readonly DocumentOutputSection[];
   readonly printMetadata?: readonly (readonly [string, string | null])[];
-  /** Print-only actual-product count and the already-authorized full category projection. */
   readonly printSummary?: { readonly productCount: string | null; readonly categorySummary?: NonNullable<TransferDetailDto['categorySummary']> };
   readonly totals: readonly (readonly [string, string])[];
   readonly notes: readonly string[];
@@ -24,7 +21,6 @@ export interface DocumentOutputSection {
 }
 const statuses = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已作废' } as const;
 const types = { SALE: '销售', RETURN: '退货', EXCHANGE: '换货' } as const;
-/** The native DTO stores integer minor units. Never route money through Number. */
 function money(value: string): string {
   const n = BigInt(value), absolute = n < 0n ? -n : n;
   return `${n < 0n ? '-' : ''}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;

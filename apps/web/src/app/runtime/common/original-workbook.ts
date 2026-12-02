@@ -21,7 +21,6 @@ for await (const row of rows) {
 checkpoint(signal);budget.reserveXml(head+'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="15" width="22" customWidth="1"/></cols><sheetData></sheetData></worksheet>');
 z.file('xl/worksheets/sheet1.xml',head+'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="15" width="22" customWidth="1"/></cols><sheetData>'+pieces.join('')+'</sheetData></worksheet>');
 pieces=[];
-// JSZip retains worksheet XML until completion. No DTOs or two-dimensional rows are retained here.
 return new Promise((resolve,reject)=>{
  const stream=z.generateInternalStream({type:'uint8array',compression:'DEFLATE'});
  let chunks:Uint8Array[]=[],size=0,settled=false;

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import Fastify from "fastify";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { createSourceConfirmedPostgresReadAuthorization } from "../../../adapters/postgres/src/source-confirmed-read-authorization.ts";
-import { createSourceConfirmedApplicationReadAuthorization } from "./postgres-read-api.ts";
+import { createSourceConfirmedApplicationReadAuthorization } from "./create-app.ts";
 import { createInventoryHttpPlugin } from "./inventory-http.ts";
 import { createProductQueryHttpPlugin } from "./product-query-http.ts";
 import { createProductManagementQueryHttpPlugin } from "./product-management-query-http.ts";

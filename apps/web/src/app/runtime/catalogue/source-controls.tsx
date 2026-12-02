@@ -1,4 +1,3 @@
-// DOM/classes and modal options from frozen product-current.js and product-arco.jsx.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import Input from '@arco-design/web-react/es/Input';
 import Modal from '@arco-design/web-react/es/Modal';

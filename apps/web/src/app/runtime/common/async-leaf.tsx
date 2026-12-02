@@ -8,7 +8,6 @@ export class LeafErrorBoundary extends Component<BoundaryProps,{failed:boolean}>
  override componentDidCatch(){this.props.failed();}
  override render(){return this.state.failed?this.props.fallback:this.props.children;}
 }
-/** Resource failures stay inside the leaf. Business sessions and writes belong to the caller. */
 export function AsyncLeaf<P extends object>(p:{load:()=>Promise<{default:ComponentType<P>}>;scope:ReadScope;label:string;children:(Leaf:ComponentType<P>)=>ReactNode;pending?:ReactNode;recovery?:ReactNode;close?:()=>void;closeLabel?:string;failed?:()=>void;retry?:()=>boolean}){
  const [Leaf,setLeaf]=useState(()=>lazy(p.load)),[attempt,setAttempt]=useState(0),[closed,setClosed]=useState(false),[active,setActive]=useState(p.scope.active);
  useEffect(()=>{const abort=()=>setActive(false);p.scope.signal.addEventListener('abort',abort,{once:true});if(!p.scope.active)abort();return()=>p.scope.signal.removeEventListener('abort',abort);},[p.scope]);

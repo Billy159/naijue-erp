@@ -72,8 +72,6 @@ export function validateDictionarySizeGroup(value: unknown): DictionarySizeGroup
 export function validateDictionarySeason(value: unknown): DictionarySeason {
   const row = record(value, ['id', 'name'], invalidResponse); return Object.freeze({ id: id(row.id), name: text(row.name) });
 }
-/** Validates both untrusted wire values and injected trusted readers. Page/total agree with
- * the executed range; an out-of-range page is an explicit empty page, never a silent clamp. */
 export function validateDictionaryPage<T extends { readonly id: string }>(value: unknown, query: DictionaryListQuery, item: (value: unknown) => T): DictionaryPage<T> {
   const row = record(value, ['page', 'pageSize', 'total', 'items'], invalidResponse);
   const total = integer(row.total, 0), page = integer(row.page, 1);

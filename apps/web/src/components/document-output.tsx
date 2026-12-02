@@ -6,7 +6,6 @@ import './document-output.css';
 
 const xmlHeader = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 function escape(value: string): string {
-  // Invalid XML must fail visibly, never silently alter an original barcode.
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u.test(value)) throw new TypeError('Unsupported output text.');
   for (const character of value) { const point = character.codePointAt(0)!; if (point >= 0xd800 && point <= 0xdfff) throw new TypeError('Unpaired output surrogate.'); }
   return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]!).replace(/\r/g, '&#13;');
@@ -25,7 +24,6 @@ const worksheetStart = xmlHeader + '<worksheet xmlns="http://schemas.openxmlform
 const worksheetEnd = '</sheetData></worksheet>';
 function workbookCell(value: string | null, col: number, row: number): string {
   const text = cellText(value); if (text.length > 32_767) throw new TypeError('Workbook cell text exceeded.');
-  // Exact text preserves leading zeros, precision and literal formula-looking values.
   return `<c r="${column(col)}${row}" t="inlineStr"><is><t xml:space="preserve">${escape(text)}</t></is></c>`;
 }
 function workbookFiles(data: string): readonly (readonly [string, string])[] {
@@ -40,7 +38,6 @@ function workbookFiles(data: string): readonly (readonly [string, string])[] {
   ];
 }
 function zipHeader(length: number) { const bytes = new Uint8Array(length); return { bytes, view: new DataView(bytes.buffer) }; }
-/** The original ZIP STORE checksum can also consume bounded byte chunks. */
 function zipChecksum(bytes: Uint8Array, value = 0xffffffff): number {
   for (const byte of bytes) { value ^= byte; for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0); }
   return value;
@@ -58,7 +55,6 @@ function zipEnd(count: number, directorySize: number, offset: number): Uint8Arra
   end.view.setUint32(0, 0x06054b50, true); end.view.setUint16(8, count, true); end.view.setUint16(10, count, true); end.view.setUint32(12, directorySize, true); end.view.setUint32(16, offset, true);
   return end.bytes;
 }
-/** Genuine XLSX ZIP STORE; the synchronous document API keeps its original bytes. */
 function zip(files: readonly (readonly [string, string])[]): Uint8Array<ArrayBuffer> {
   const encoder = new TextEncoder(), locals: Uint8Array[] = [], central: Uint8Array[] = []; let offset = 0;
   for (const [filename, content] of files) {
@@ -74,13 +70,11 @@ function zip(files: readonly (readonly [string, string])[]): Uint8Array<ArrayBuf
 export function createDocumentWorkbook(document: DocumentOutput): Uint8Array<ArrayBuffer> {
   return createWorkbookRows(rowsOf(document));
 }
-/** A list-page owner assembles its authorized range; this never fetches or totals it. */
 export function createWorkbookRows(rows: readonly (readonly (string | null)[])[]): Uint8Array<ArrayBuffer> {
   if (rows.length > 1_048_576 || rows.some(row => row.length > 16_384)) throw new TypeError('Workbook dimensions exceeded.');
   const data = rows.map((row, index) => `<row r="${index + 1}">${row.map((value, col) => workbookCell(value, col, index + 1)).join('')}</row>`).join('');
   return zip(workbookFiles(data));
 }
-/** Abort an asynchronous producer wait without waiting for another row to arrive. */
 function nextWorkbookRow(iterator: AsyncIterator<readonly (string | null)[]>, signal: AbortSignal): Promise<IteratorResult<readonly (string | null)[]>> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -91,8 +85,6 @@ function nextWorkbookRow(iterator: AsyncIterator<readonly (string | null)[]>, si
       error => { signal.removeEventListener('abort', abort); reject(error); });
   });
 }
-/** Same workbook cells and ZIP entries, with lazy input and bounded encoding,
- * checksum and final-copy work. Cancellation never returns a partial workbook. */
 export async function createWorkbookRowsAsync(
   rows: Iterable<readonly (string | null)[]> | AsyncIterable<readonly (string | null)[]>,
   options: { readonly signal: AbortSignal },
@@ -123,7 +115,6 @@ export async function createWorkbookRowsAsync(
       const append = async (text: string) => {
         buffered += text;
         while (buffered.length >= 16_384) {
-          // Keep a valid surrogate pair in the same UTF-8 encoding chunk.
           const last = buffered.charCodeAt(16_383), end = last >= 0xd800 && last <= 0xdbff ? 16_383 : 16_384;
           await encode(buffered.slice(0, end)); buffered = buffered.slice(end);
         }
@@ -162,8 +153,6 @@ export async function createWorkbookRowsAsync(
     signal.throwIfAborted(); return result;
   } finally {
     if (!inputDone) {
-      // A producer with a pending asynchronous next() may finish later; request
-      // cleanup without making cancellation wait for an unresponsive producer.
       try { const closing = iterator.return?.(); if (closing) void Promise.resolve(closing).catch(() => {}); } catch { /* Preserve the original output failure. */ }
     }
   }

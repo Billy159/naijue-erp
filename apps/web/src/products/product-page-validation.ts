@@ -9,7 +9,7 @@ const invalid = (): never => { throw new HttpQueryError('malformed-response', 'I
 function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return invalid();
   const row = value as Record<string, unknown>;
-  if (Reflect.ownKeys(row).length !== keys.length || keys.some(key => !Object.hasOwn(row, key))) return invalid();
+  if (Object.keys(row).length !== keys.length || keys.some(key => !Object.hasOwn(row, key))) return invalid();
   return row;
 }
 function id(value: unknown): string { try { if (typeof value !== 'string') return invalid(); return entityId('operation', value); } catch { return invalid(); } }

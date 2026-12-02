@@ -20,8 +20,6 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
     const principal = session.auth.getSnapshot().principal;
     if (!principal || principal.accountId !== scope.identity.accountId || !scope.active) throw new Error('当前登录身份尚未确认。');
     const http = session.http, config = options.routes, flags = config.maintenance;
-    // Validate the whole encoded leaf before loading readers or mounting React.
-    // Domain validation is reused: no normalisation or invented product identity.
     if (route.startsWith('products/view/') || route.startsWith('products/edit/')) {
       try { entityId('product', decodeURIComponent(route.slice('products/view/'.length))); }
       catch {

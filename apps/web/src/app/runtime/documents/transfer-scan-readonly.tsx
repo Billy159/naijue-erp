@@ -2,7 +2,6 @@ import { createPortal } from 'react-dom';
 import { useLayoutEffect, useRef } from 'react';
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
 
-/** Saved lines only; this drawer has no scanner controller, drafts, or write handlers. */
 export function TransferScanReadOnly({ detail, anchor, close }: {
   detail: TransferDetailDto;
   anchor: HTMLButtonElement;

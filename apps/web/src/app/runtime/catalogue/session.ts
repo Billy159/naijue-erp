@@ -6,8 +6,6 @@ import type { CatalogueMaintenanceCapability } from '../../../product-settings/c
 import type { CatalogueRuntimeOptions } from './entry.tsx';
 
 type Kind = 'CATEGORY' | 'COLOR' | 'FIT';
-/** One current authenticated catalogue command owner. This is the original D2
- * client pairing; construction performs no HTTP and grants no server authority. */
 export function createCatalogueCommandSession(session: ReplicaSession, flags: ProductionHostConfiguration['routes']['maintenance'], newRequestKey: () => string,
   retain: (kind: Kind, command: CatalogueMaintenanceCommand) => void) {
   const auth = session.auth.getSnapshot();

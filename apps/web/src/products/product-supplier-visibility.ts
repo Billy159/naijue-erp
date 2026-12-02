@@ -1,7 +1,6 @@
 import type { InventoryFilter, InventoryParameters } from '../inventory/contracts.ts';
 import type { ReadIdentity } from '../loading/read-scope.ts';
 
-/** Product supplier metadata is separate from counterparties recorded on documents. */
 export function canViewProductSupplier(identity: Pick<ReadIdentity, 'role'> | undefined): boolean {
   return identity?.role !== 'SALESPERSON';
 }
@@ -15,7 +14,6 @@ export function inventoryParametersWithoutSupplier(parameters: InventoryParamete
   return filter === parameters.filter ? parameters : { ...parameters, filter };
 }
 
-/** Product year is private to inventory and management roles, not a document date. */
 export function canViewProductYear(identity: Pick<ReadIdentity, 'role'> | undefined): boolean {
   return identity?.role !== 'SALESPERSON';
 }

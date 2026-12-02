@@ -1,11 +1,10 @@
-import { acquireReadClient, awaitRead } from './cancellable-read.ts';
+import { acquireReadClient, awaitRead } from '../../../packages/application/src/read-resource.ts';
 import type { ProductManagementCandidate, ProductManagementCandidateKind, ProductManagementCandidatePage, ProductManagementCandidateQuery,
   ProductManagementListPage, ProductManagementListQuery, ProductManagementReadGrant, ProductManagementScopedRead,
   TrustedProductManagementSnapshotReader } from "../../../packages/application/src/product-management-query-ports.ts";
 import { activeProductManagementRead, checkedProductManagementCandidatePage, checkedProductManagementGrant, checkedProductManagementListPage,
   parseProductManagementCandidateQuery, parseProductManagementListQuery } from "../../../packages/application/src/product-management-query-validation.ts";
 import { checkedProductActor } from "../../../packages/application/src/product-query-validation.ts";
-import { checkedNativeRuntime26Capability, type NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, integerValue, nullableString, stringValue } from "./codec.ts";
@@ -40,7 +39,7 @@ function listValues(grant: ProductManagementReadGrant, parameters: ProductManage
 /** Reuses the existing complete cutoff publication contract, not a new readiness flag or fixture.
  * Checks the ENTIRE matched product scope and ALL native warehouses before any absence becomes 0.
  * A catalogue-only read never executes this inventory path. */
-async function stockReadiness(query: Query, values: unknown[], matchedSql: string, runtime26?: NativeRuntime26Capability): Promise<void> {
+async function stockReadiness(query: Query, values: unknown[], matchedSql: string): Promise<void> {
   const rows = (await query(`/* product-management:publication */ SELECT b.id, b.checkpoint, b.completed_at IS NOT NULL AS completed,
     EXISTS (SELECT 1 FROM naijue_erp.import_record r WHERE r.import_batch_id = b.id AND r.status = 'IMPORTED'
       AND r.target_type = 'IMPORT_BATCH' AND r.target_id = b.id AND r.source_entity_type = 'INVENTORY_SCOPE_APPROVAL'
@@ -65,15 +64,9 @@ async function stockReadiness(query: Query, values: unknown[], matchedSql: strin
     EXISTS (SELECT 1 FROM matched_products p WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id)) AS missing_sizes,
     EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b JOIN naijue_erp.sku s ON s.id = b.sku_id JOIN matched_products p ON p.id = s.product_id
       WHERE b.version <= 0 OR b.last_operation_id IS NULL) AS invalid_balance`, [...values, batchId])).rows);
-  const additionalWarehouses = booleanValue(row.uncovered_warehouse), additionalSkus = booleanValue(row.uncovered_sku);
-  if (additionalWarehouses || additionalSkus) {
-    requireDomain(runtime26 !== undefined, "PRODUCT_MANAGEMENT_STOCK_NOT_READY", "Requested all-warehouse stock is outside the complete published scope");
-    await stockAdditions(query, values, matchedSql, batchId, additionalWarehouses, additionalSkus);
-  }
+  requireDomain(!booleanValue(row.uncovered_warehouse) && !booleanValue(row.uncovered_sku), "PRODUCT_MANAGEMENT_STOCK_NOT_READY", "Requested all-warehouse stock is outside the complete published scope");
   integrity(!booleanValue(row.invalid_size) && !booleanValue(row.missing_sizes) && !booleanValue(row.invalid_balance), "Native inventory facts are inconsistent");
 }
-/** Ordinary V27 treats absent balance rows as unknown, never as zero. Check
- * native consistency for the authorized rows just selected in this snapshot. */
 async function ordinaryStockIntegrity(query: Query, ids: readonly string[]): Promise<void> {
   const row = one((await query(`/* product-management:ordinary-stock-coverage */
     WITH page_products AS (SELECT p.id, p.size_group_id FROM naijue_erp.product p WHERE p.id = ANY($1::uuid[]))
@@ -84,94 +77,14 @@ async function ordinaryStockIntegrity(query: Query, ids: readonly string[]): Pro
       WHERE b.version <= 0 OR b.last_operation_id IS NULL) AS invalid_balance`, [ids])).rows);
   integrity(!booleanValue(row.invalid_size) && !booleanValue(row.missing_sizes) && !booleanValue(row.invalid_balance), "Native inventory facts are inconsistent");
 }
-/** SQL return columns are typed UUID/boolean/text. Preserve the original admission DTO's
- * nullable basis and native-operation checks before accepting any success decision. */
-const admissionShape = `a.admitted IS NOT NULL
-  AND (a.warehouse_basis IS NULL OR a.warehouse_basis IN ('CUTOFF_MEMBER','POST_CUTOFF_CREATED'))
-  AND (a.sku_basis IS NULL OR a.sku_basis IN ('CUTOFF_MEMBER','POST_CUTOFF_CREATED'))
-  AND (a.warehouse_basis IS DISTINCT FROM 'POST_CUTOFF_CREATED' OR a.warehouse_created_operation_id IS NOT NULL)
-  AND (a.sku_basis IS DISTINCT FROM 'POST_CUTOFF_CREATED' OR a.sku_created_operation_id IS NOT NULL)
-  AND (NOT a.admitted OR (a.published_batch_id IS NOT NULL AND a.warehouse_basis IS NOT NULL AND a.sku_basis IS NOT NULL))`;
-function stockAdditionEvidence(rows: readonly Row[]): void {
-  const row = one(rows);
-  integrity(typeof row.identity_count === "string" && (row.first_issue === null || row.first_issue === "INTEGRITY" || row.first_issue === "NOT_READY"), "Malformed native inventory admission aggregate");
-  integrity(/^[1-9]\d*$/.test(row.identity_count), "A nonempty exact uncovered native identity set is required");
-  integrity(row.first_issue !== "INTEGRITY", "Native admission evidence, creation basis or witness is inconsistent");
-  requireDomain(row.first_issue !== "NOT_READY", "PRODUCT_MANAGEMENT_STOCK_NOT_READY", "New native inventory creation is not qualified");
-}
-/** Qualify the same complete non-cutoff dimensions through the original public SQL decision.
- * One real opposite-dimension witness avoids a warehouses × SKUs expansion. SQL aggregates
- * exact per-key evidence; no uncovered identity batches are transferred to the application.
- * The first returned evidence issue preserves the old 1000-key batch/shape/key order.
- * All SQL keys may still be evaluated: a later SQL exception can preempt an earlier
- * returned denial, unlike old early-stop batches. Both reject, never publish zero.
- * This bounds roundtrips, not per-key PostgreSQL work or measured query latency. */
-async function stockAdditions(query: Query, values: unknown[], matchedSql: string, batchId: string, warehouses: boolean, skus: boolean): Promise<void> {
-  if (warehouses) {
-    let witness = (await query(`/* product-management:stock-sku-witness */ SELECT s.id FROM naijue_erp.import_record r
-      JOIN naijue_erp.sku s ON s.id=r.target_id WHERE r.import_batch_id=$1::uuid AND r.status='IMPORTED' AND r.target_type='SKU'
-      ORDER BY s.id LIMIT 1`, [batchId])).rows;
-    let basis: "CUTOFF_MEMBER" | "POST_CUTOFF_CREATED" = "CUTOFF_MEMBER", operationId: string | null = null;
-    if (!witness.length) {
-      witness = (await query(`/* product-management:stock-native-sku-witness */ SELECT s.id,s.created_operation_id
-        FROM naijue_erp.sku s WHERE s.created_operation_id IS NOT NULL ORDER BY s.id LIMIT 1`)).rows;
-      basis = "POST_CUTOFF_CREATED";
-    }
-    requireDomain(witness.length > 0, "PRODUCT_MANAGEMENT_STOCK_NOT_READY", "No retained native SKU witness is available for warehouse qualification");
-    const sku = one(witness), skuId = entityId("sku", stringValue(sku.id));
-    if (basis === "POST_CUTOFF_CREATED") operationId = entityId("operation", stringValue(sku.created_operation_id));
-    stockAdditionEvidence((await query(`/* product-management:stock-additional-warehouse-proof */ WITH uncovered AS MATERIALIZED (
-      SELECT w.id,row_number() OVER (ORDER BY w.id) AS ordinal FROM naijue_erp.warehouse w WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.import_record r
-        WHERE r.import_batch_id=$1::uuid AND r.status='IMPORTED' AND r.target_type='WAREHOUSE' AND r.target_id=w.id)
-    ), decisions AS MATERIALIZED (
-      SELECT u.ordinal,(u.ordinal-1)/1000 AS legacy_batch,d.* FROM uncovered u CROSS JOIN LATERAL (
-        SELECT count(*) AS decision_count,coalesce(bool_and((${admissionShape}) IS TRUE),false) AS shape_ok,
-          coalesce(bool_and(a.admitted IS TRUE),false) AS admitted,
-          coalesce(bool_and((a.published_batch_id=$1::uuid AND a.warehouse_basis='POST_CUTOFF_CREATED'
-            AND a.sku_basis=$3::text AND ($3::text='CUTOFF_MEMBER' OR a.sku_created_operation_id=$4::uuid)) IS TRUE),false) AS scope_ok
-        FROM naijue_erp.inventory_key_admission(u.id,$2::uuid) a
-      ) d
-    ), issues AS (
-      SELECT ordinal,legacy_batch,CASE WHEN decision_count<>1 OR shape_ok IS NOT TRUE THEN 0 ELSE 1 END AS shape_priority,
-        CASE WHEN decision_count<>1 OR shape_ok IS NOT TRUE THEN 'INTEGRITY'
-          WHEN admitted IS NOT TRUE THEN 'NOT_READY' WHEN scope_ok IS NOT TRUE THEN 'INTEGRITY' END AS issue FROM decisions
-    ) SELECT (SELECT count(*)::text FROM uncovered) AS identity_count,
-      (SELECT issue FROM issues WHERE issue IS NOT NULL ORDER BY legacy_batch,shape_priority,ordinal LIMIT 1) AS first_issue`, [batchId, skuId, basis, operationId])).rows);
-  }
-  if (skus) {
-    const warehouseId = entityId("warehouse", stringValue(one((await query(`/* product-management:stock-warehouse-witness */ SELECT id FROM naijue_erp.warehouse ORDER BY id LIMIT 1`)).rows).id));
-    stockAdditionEvidence((await query(`/* product-management:stock-additional-sku-proof */ ${matchedSql}, uncovered AS MATERIALIZED (
-      SELECT s.id,row_number() OVER (ORDER BY s.id) AS ordinal FROM naijue_erp.sku s JOIN matched_products p ON p.id=s.product_id WHERE NOT EXISTS (
-        SELECT 1 FROM naijue_erp.import_record r WHERE r.import_batch_id=$11::uuid AND r.status='IMPORTED' AND r.target_type='SKU' AND r.target_id=s.id)
-    ), decisions AS MATERIALIZED (
-      SELECT u.ordinal,(u.ordinal-1)/1000 AS legacy_batch,d.* FROM uncovered u CROSS JOIN LATERAL (
-        SELECT count(*) AS decision_count,coalesce(bool_and((${admissionShape}) IS TRUE),false) AS shape_ok,
-          coalesce(bool_and(a.admitted IS TRUE),false) AS admitted,
-          coalesce(bool_and((a.published_batch_id=$11::uuid AND a.sku_basis='POST_CUTOFF_CREATED') IS TRUE),false) AS scope_ok
-        FROM naijue_erp.inventory_key_admission($12::uuid,u.id) a
-      ) d
-    ), issues AS (
-      SELECT ordinal,legacy_batch,CASE WHEN decision_count<>1 OR shape_ok IS NOT TRUE THEN 0 ELSE 1 END AS shape_priority,
-        CASE WHEN decision_count<>1 OR shape_ok IS NOT TRUE THEN 'INTEGRITY'
-          WHEN admitted IS NOT TRUE THEN 'NOT_READY' WHEN scope_ok IS NOT TRUE THEN 'INTEGRITY' END AS issue FROM decisions
-    ) SELECT (SELECT count(*)::text FROM uncovered) AS identity_count,
-      (SELECT issue FROM issues WHERE issue IS NOT NULL ORDER BY legacy_batch,shape_priority,ordinal LIMIT 1) AS first_issue`, [...values, batchId, warehouseId])).rows);
-  }
-}
-/** Native schema has no product created_at. Ordering is explicitly product_code COLLATE C,id;
- * original Demo's created-time ordering is not invented. Construction performs no I/O.
- * Abort checks stop subsequent work; pool acquisition/in-flight SQL require host driver timeouts. */
 export class PostgresProductManagementQueryReader implements TrustedProductManagementSnapshotReader {
   private readonly pool: PgProductManagementQueryPool;
   private readonly retainedDelete: boolean; private readonly seasonArray: boolean;
-  private readonly runtime26: NativeRuntime26Capability | undefined;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgProductManagementQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, seasonCapability: ProductSeasonArrayCapability | null = null, runtime26?: NativeRuntime26Capability, runtime27?: OrdinaryDocumentRuntime27Capability) {
-    if (runtime26 && runtime27) throw new TypeError("Conflicting product management runtime profiles");
+  constructor(pool: PgProductManagementQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, seasonCapability: ProductSeasonArrayCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability) {
     if (typeof pool?.connect !== "function") throw new TypeError("Product management reader requires an explicit PostgreSQL pool");
-    this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({profile:"source-confirmed-unified-native-v1",runtime27}).runtime27 : undefined;
+    this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
     this.retainedDelete = this.runtime27 ? true : catalogueRetainedDeleteEnabled(pool, capability); this.seasonArray = this.runtime27 ? true : productSeasonArrayEnabled(pool, seasonCapability);
-    this.runtime26 = checkedNativeRuntime26Capability(runtime26);
   }
   private async snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgProductQueryClient) => Promise<T>): Promise<T> {
     activeProductManagementRead(signal);
@@ -199,15 +112,14 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
   }
   async readList(read: ProductManagementScopedRead<ProductManagementListQuery>): Promise<ProductManagementListPage> {
     checkedProductActor(read.actor); const grant = checkedProductManagementGrant(read.grant), parameters = parseProductManagementListQuery(read.parameters);
-    return this.snapshot(read.signal, async (query, client) => {
-      if (grant.totalStock === "all-warehouses" && this.runtime26) { await this.runtime26.assertReady(client, "INVENTORY_ADMISSION"); activeProductManagementRead(read.signal); }
+    return this.snapshot(read.signal, async query => {
       const values = listValues(grant, parameters), matchedSql = matched(this.retainedDelete, this.seasonArray);
       const status = one((await query(`/* product-management:count */ ${matchedSql} SELECT count(*)::text AS exact_total,
         EXISTS (SELECT 1 FROM matched_products p JOIN naijue_erp.product_category c ON c.id = p.category_id
           JOIN naijue_erp.product_category parent ON parent.id = c.parent_id WHERE parent.parent_id IS NOT NULL) AS invalid_category_tree FROM matched_products`, values)).rows);
       integrity(!booleanValue(status.invalid_category_tree), "Native categories exceed the two-level contract");
       const total = count(status.exact_total);
-      if (grant.totalStock === "all-warehouses" && !this.runtime27) await stockReadiness(query, values, matchedSql, this.runtime26);
+      if (grant.totalStock === "all-warehouses" && !this.runtime27) await stockReadiness(query, values, matchedSql);
       const rows = (await query(`/* product-management:page */ ${matchedSql}
         SELECT p.id, p.product_code, p.name, c.name AS category_name, p.year, se.name AS season_name, su.name AS supplier_name,
           p.thickness, p.retail_price::text FROM matched_products p JOIN naijue_erp.product_category c ON c.id = p.category_id

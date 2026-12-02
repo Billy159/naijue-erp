@@ -14,7 +14,6 @@ export function assertAuthenticationActive(signal?: AbortSignal): void {
 export interface PasswordWorkGate {
   run<T>(kind: PasswordWorkKind, work: () => Promise<T>, signal?: AbortSignal): Promise<T>;
 }
-/** No queue, timer, pool or production defaults. One gate is shared by every codec consumer in an instance. */
 export function createPasswordWorkGate(options: {
   readonly maxConcurrent: number; readonly maxAnonymous: number; readonly retryAfterSeconds: number;
 }): PasswordWorkGate {
@@ -33,7 +32,6 @@ export function createPasswordWorkGate(options: {
     } finally { active--; if (kind === 'login') anonymous--; }
   }});
 }
-/** Format selection happens before a SINGLE raw verify. A wrong supported password never triggers another dummy derivation. */
 export function createAuthenticationPasswordWork(raw: PasswordCodec, gate: PasswordWorkGate, options: {
   readonly supports: (encoded: string) => boolean; readonly dummyHash: string;
 }): AuthenticationPasswordWork {
@@ -49,7 +47,6 @@ export function createAuthenticationPasswordWork(raw: PasswordCodec, gate: Passw
     hash(password: string, signal?: AbortSignal) { return gate.run('authenticated', () => raw.hash(password), signal); }
   });
 }
-/** Maintenance gets a facade over the SAME gate; do not also acquire a work slot around this facade. */
 export function gatePasswordCodec(raw: PasswordCodec, gate: PasswordWorkGate, kind: PasswordWorkKind): PasswordCodec {
   return Object.freeze({hash: (password: string) => gate.run(kind, () => raw.hash(password)),
     verify: (password: string, encoded: string) => gate.run(kind, () => raw.verify(password, encoded))});

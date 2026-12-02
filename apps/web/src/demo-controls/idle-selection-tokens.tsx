@@ -2,7 +2,6 @@ import { UIButton } from '../components/standard-controls.tsx';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 export interface IdleSelectionToken {
-  /** null is the explicit unrestricted token, never a native candidate ID. */
   readonly id: string | null;
   readonly label: string;
 }
@@ -12,11 +11,9 @@ interface IdleSelectionTokensProps {
   readonly disabled: boolean;
   readonly allResetLabel?: string;
   readonly onRemove: (id: string | null) => void;
-  /** The product input can regain keyboard focus without activating its loader. */
   readonly onEmptyFocus?: () => void;
 }
 
-/** Presentation only: no action import, candidate reads, or selection inference. */
 export function IdleSelectionTokens(props: IdleSelectionTokensProps) {
   const host = useRef<HTMLSpanElement>(null); const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -26,8 +23,6 @@ export function IdleSelectionTokens(props: IdleSelectionTokensProps) {
     observer?.observe(parent); parent.ownerDocument.defaultView?.addEventListener('resize', measure);
     return () => { observer?.disconnect(); parent.ownerDocument.defaultView?.removeEventListener('resize', measure); };
   }, []);
-  // Frozen inventory-filters/category/select fit formulas. Measure only supplied
-  // display labels; retained product labels are not parsed into invented codes.
   const limit = useMemo(() => {
     if (props.tokens.length < 2) return 3;
     const context = host.current?.ownerDocument.createElement('canvas').getContext('2d');

@@ -4,14 +4,11 @@ import {requireDomain} from '../../../packages/domain/src/errors.ts';
 const legacyApprovalLookup=`    CROSS JOIN LATERAL (SELECT count(*) AS members,min(ap::text)::jsonb AS item
      FROM jsonb_array_elements(((roots.root_values->'request'->'payload'->'historical_hall_approval'->>'utf8')::jsonb)->'records') ap
      WHERE ap->>'target_id'=s.document_id::text) approved`;
-// Keep the original strict JSONB array expansion and matching semantics.
 const detailApprovalLookup=`    CROSS JOIN LATERAL (SELECT count(*) AS members,min(ap::text)::jsonb AS item
      FROM jsonb_array_elements((selected_approval.utf8::jsonb)->'records') ap
      WHERE ap->>'target_id'=s.document_id::text) approved`;
 
 const legacyApprovalDigest=`   AND encode(sha256(convert_to(roots.root_values->'request'->'payload'->'historical_hall_approval'->>'utf8','UTF8')),'hex')=roots.root_values->'request'->'payload'->'historical_hall_approval'->>'sha256'`;
-// Extract the root payload bytes once per qualifying proof and reuse them for
-// both the unchanged raw-byte digest and the strict JSONB parser.
 const detailApprovalArchive=` CROSS JOIN LATERAL (
  SELECT root_approval.value->>'utf8' AS utf8,root_approval.value->>'sha256' AS sha256
  FROM (SELECT roots.root_values#>'{request,payload,historical_hall_approval}' AS value OFFSET 0) root_approval
@@ -26,8 +23,6 @@ const legacyCaptureCoverage=`   AND NOT EXISTS(SELECT 1 FROM jsonb_object_keys(c
    AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(s.source_audit_values->'records') x WHERE x->>'entity_type'='SALES_HEADER'
     AND x->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
     AND x->'historical_hall_evidence'->'target_snapshot'->'captured_at'='null'::jsonb AND NOT(c.captures ? (x->>'id')))`;
-// Match the two legacy existence predicates, with duplicate and SQL NULL
-// record IDs retaining the original set-membership meaning.
 const detailCaptureCoverage=`   AND (WITH eligible_capture_ids AS MATERIALIZED (
      SELECT DISTINCT x->>'id' AS id FROM jsonb_array_elements(s.source_audit_values->'records') x
      WHERE x->>'entity_type'='SALES_HEADER'
@@ -43,13 +38,6 @@ const detailCaptureCoverage=`   AND (WITH eligible_capture_ids AS MATERIALIZED (
      EXCEPT SELECT k.id FROM jsonb_object_keys(c.captures) k(id)
    ))`;
 
-/** Fixed SQL after header authorization. Existing runtime import_record SELECT
- * and publication RLS locate exact source chunk operation IDs before expansion.
- * Work is bounded by the selected page and its chunks, not the entire batch.
- * No new grant, security-definer or current warehouse inference occurs. */
-// UUID::text produced only canonical lowercase values in the original comparison.
-// Match that exact input set before casting proof text, so malformed or alternate
-// UUID spellings remain non-matches, not accepted values or SQL cast errors.
 const captureIdMatch=(column:string,key:string,native:boolean)=>{
  const value=`c.capture->>'${key}'`;
  return native ? `${column}=CASE WHEN (${value}) COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN (${value})::uuid END`

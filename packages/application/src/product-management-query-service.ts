@@ -5,7 +5,6 @@ import { checkedProductActor } from "./product-query-validation.ts";
 import { activeProductManagementRead, checkedProductManagementCandidatePage, checkedProductManagementGrant,
   checkedProductManagementListPage, parseProductManagementCandidateQuery, parseProductManagementListQuery } from "./product-management-query-validation.ts";
 
-/** Inert composition only. No permissive role policy, database, fixture or route registration. */
 export function createProductManagementQueryService(dependencies: ProductManagementQueryDependencies) {
   if (typeof dependencies?.authorization?.authorize !== "function" || typeof dependencies?.reader?.readList !== "function"
     || typeof dependencies?.reader?.readCandidates !== "function") throw new TypeError("Product management reads require explicit authorization and snapshot reader");

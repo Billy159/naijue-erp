@@ -1,4 +1,3 @@
-import { validateCalendarDate } from "./calendar-date.ts";
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import type { OrganizationListQuery, OrganizationReadListQuery, StaffRoleFilter, StaffLoginStatusFilter, OrganizationMaintenanceKind, OrganizationMaintenanceRecord, OrganizationReference, OrganizationWriteKind, OrganizationWriteCommand, HallWriteValues, WarehouseWriteValues } from "./organization-maintenance-ports.ts";
@@ -36,7 +35,7 @@ function ref(value: unknown): OrganizationReference { const r = bag(value); retu
 export function organizationKind(value: unknown): OrganizationMaintenanceKind { if (typeof value !== "string" || !kinds.includes(value)) invalid(); return value as OrganizationMaintenanceKind; }
 export function parseOrganizationDetailQuery(input: unknown): string {
   if (!input || typeof input !== "object" || Array.isArray(input) || Object.getPrototypeOf(input) !== Object.prototype
-    || Reflect.ownKeys(input).length !== 1 || !Object.hasOwn(input, "id")) invalid();
+    || Object.keys(input).length !== 1 || !Object.hasOwn(input, "id")) invalid();
   try { return uuid((input as Record<string, unknown>).id); } catch { return invalid(); }
 }
 export function parseOrganizationListQuery(input: unknown, kind: OrganizationMaintenanceKind): OrganizationReadListQuery {
@@ -46,7 +45,7 @@ export function parseOrganizationListQuery(input: unknown, kind: OrganizationMai
   const loginFiltered = kind === "STAFF" && Object.hasOwn(r, "loginStatus");
   const methodFiltered = kind === "PAYMENT_ACCOUNT" && Object.hasOwn(r, "paymentMethodId");
   const keys = ["search", "status", "hallId", "page", "pageSize", ...(filtered ? ["role"] : []), ...(loginFiltered ? ["loginStatus"] : []), ...(methodFiltered ? ["paymentMethodId"] : [])];
-  if (Reflect.ownKeys(r).length !== keys.length || !keys.every(k => Object.hasOwn(r, k)) || typeof r.search !== "string" || r.search.length > 200 || r.search.includes("\0")
+  if (Object.keys(r).length !== keys.length || !keys.every(k => Object.hasOwn(r, k)) || typeof r.search !== "string" || r.search.length > 200 || r.search.includes("\0")
     || !["normal", "disabled", "all"].includes(r.status as string) || typeof r.page !== "number" || !Number.isSafeInteger(r.page) || r.page < 1
     || (r.pageSize !== 20 && r.pageSize !== 50 && r.pageSize !== 100) || !Number.isSafeInteger((r.page - 1) * r.pageSize)) invalid();
   if (filtered && r.role !== "" && r.role !== "ADMIN" && r.role !== "WAREHOUSE" && r.role !== "SALESPERSON") invalid();
@@ -61,7 +60,6 @@ export function parseOrganizationListQuery(input: unknown, kind: OrganizationMai
   const query: OrganizationListQuery = { search: r.search, status: r.status as OrganizationListQuery["status"], hallId, page: r.page, pageSize: r.pageSize };
   return { ...query, ...(filtered ? { role: r.role as StaffRoleFilter } : {}), ...(loginFiltered ? { loginStatus: r.loginStatus as StaffLoginStatusFilter } : {}), ...(methodFiltered ? { paymentMethodId } : {}) };
 }
-/** Projection rejects malformed facts and removes provider-only fields, including credentials. */
 export function projectOrganizationRecord(input: unknown, kind: OrganizationMaintenanceKind): OrganizationMaintenanceRecord {
   const r = bag(input); requireDomain(r.kind === kind, "INVALID_DATABASE_VALUE", "Mismatched settings kind");
   const base = { id: uuid(r.id), version: version(r.version), createdAt: stamp(r.createdAt), updatedAt: stamp(r.updatedAt) };
@@ -93,4 +91,12 @@ export function projectOrganizationRecord(input: unknown, kind: OrganizationMain
       return { ...base, kind, name: text(r.name), enabled: bool(r.enabled), paymentMethod: ref(r.paymentMethod), halls };
     }
   }
+}
+
+export function validateCalendarDate(value:unknown):value is string {
+  if (typeof value !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) return false;
+  const [y,m,d] = value.split("-").map(Number);
+  if (!y || !m || !d || m > 12 || d > 31) return false;
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  return d <= [31,leap?29:28,31,30,31,30,31,31,30,31,30,31][m - 1]!;
 }

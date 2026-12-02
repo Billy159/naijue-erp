@@ -19,7 +19,6 @@ export function createInventoryQueryService(dependencies: InventoryQueryDependen
     || typeof dependencies?.reader?.readCandidates !== "function") {
     throw new TypeError("Inventory queries require explicit trusted authorization and snapshot reader providers");
   }
-  // Capture explicit providers. No runtime fixture, role default or catalog preload is installed here.
   const authorize = dependencies.authorization.authorize.bind(dependencies.authorization);
   const readInventory = dependencies.reader.readInventory.bind(dependencies.reader);
   const readPage = dependencies.reader.readPage?.bind(dependencies.reader) ?? readInventory;

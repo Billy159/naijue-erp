@@ -4,8 +4,6 @@ import type { RuntimeDocumentNumberInput } from "../../../packages/application/s
 import type { PgSalesResult } from "./sales-unit-of-work.ts";
 
 export type RuntimeDocumentNumberQuery = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
-/** Caller owns the original preparation transaction and its current authorization
- * /reference checks. No pool, COMMIT, retry or secondary client is created here. */
 export async function reserveRuntimeDocumentNumber(query: RuntimeDocumentNumberQuery, input: RuntimeDocumentNumberInput): Promise<string> {
   const value = checkedRuntimeDocumentNumberInput(input);
   await query("/* document-number:lock */ SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`runtime-document-number:${value.kind}:${value.documentId}`]);

@@ -25,7 +25,6 @@ export interface SourceConfirmedPostgresReadAuthorization {
   readonly sales: SalesQueryAuthorization;
   readonly products: ProductQueryAuthorization;
 }
-/** Existing scope validation permits at most 1000 warehouses. Read one extra and reject overflow. */
 export const NATIVE_READ_MAX_AUTHORIZED_WAREHOUSES = 1000;
 type Role = "ADMIN" | "WAREHOUSE" | "SALESPERSON";
 export interface CurrentIdentity { readonly role: Role; readonly hallId: EntityId<"hall"> | null }
@@ -40,7 +39,6 @@ function nativeId<K extends "account" | "staff" | "hall" | "warehouse">(kind: K,
   try { return entityId(kind, value); } catch { return denied(); }
 }
 
-/** Only current non-secret account/staff/hall facts. This is NOT session authentication. */
 async function currentIdentity(query: Query, actor: ActorContext): Promise<CurrentIdentity> {
   const rows = (await query(`/* read-authorization:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
     s.role, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
@@ -58,7 +56,6 @@ async function currentIdentity(query: Query, actor: ActorContext): Promise<Curre
   return Object.freeze({ role: row.role, hallId });
 }
 
-/** Reuse current source policy facts on the caller's original active read client. */
 export async function sourceConfirmedReadIdentityOn(client: Pick<PgReadAuthorizationClient, "query">, actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
   if (signal.aborted) denied();
   const identity = await currentIdentity((sql, values) => client.query(sql, values), checkedInventoryActor(actor));
@@ -67,9 +64,6 @@ export async function sourceConfirmedReadIdentityOn(client: Pick<PgReadAuthoriza
 }
 
 async function allInventoryWarehouses(query: Query): Promise<InventoryReadScope> {
-  // Disabled warehouse/hall references remain readable historical facts. No enabled filter,
-  // stock/catalog scan, import publication predicate, fabricated "all" entity or request labels.
-  // The minimal native schema has no warehouse display_order; use its stable name/id order.
   const rows = (await query(`/* read-authorization:warehouses */ SELECT w.id, w.hall_id, w.name, h.id AS native_hall_id
     FROM naijue_erp.warehouse w LEFT JOIN naijue_erp.hall h ON h.id = w.hall_id
     ORDER BY w.name COLLATE "C", w.id LIMIT $1`, [NATIVE_READ_MAX_AUTHORIZED_WAREHOUSES + 1])).rows;
@@ -79,16 +73,9 @@ async function allInventoryWarehouses(query: Query): Promise<InventoryReadScope>
     if (nativeId("hall", row.native_hall_id) !== hallId || typeof row.name !== "string" || row.name.trim().length === 0) denied();
     return { id, hallId, label: row.name };
   });
-  // Reuses exact ID/label/uniqueness/nonempty scope checks and preserves returned ordering.
   return checkedInventoryScope({ hallIds: [...new Set(warehouses.map(row => row.hallId))], warehouses });
 }
 
-/** Explicit opt-in native read policies. Supply a trusted pool with finite acquisition/query/statement
- * timeouts (e.g. BoundedPostgresPool); its lifecycle remains the caller's responsibility. Construction
- * does not connect, own/dispose a pool, authenticate a caller, install routes or grant commands.
- * Hosts MUST first authenticate the real session and capture its ActorContext. The fresh lookup
- * below supplements that authentication and rejects a changed/null-mismatched hall or disabled identity.
- * Transfer's existing canonical source-confirmed policy is deliberately not replaced here. */
 export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAuthorizationPool): SourceConfirmedPostgresReadAuthorization {
   if (typeof pool?.connect !== "function") throw new TypeError("Native read authorization requires an explicit trusted PostgreSQL pool");
   async function snapshot<T>(actor: ActorContext, signal: AbortSignal, active: (signal: AbortSignal) => void,
@@ -100,8 +87,6 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
       await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
       const identity = await currentIdentity(query, actor);
       const result = await work(identity, query); active(signal); committing = true;
-      // Record the acknowledged boundary before the post-await abort check. A cancelled
-      // response with a successful COMMIT must not issue a fictitious rollback afterward.
       await client.query("COMMIT"); committed = true; active(signal); return result;
     } catch (error) {
       if (!began || (committing && !committed)) discard = error instanceof Error ? error : new Error("Native read authorization failed");
@@ -134,8 +119,6 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
       const trusted = checkedInventoryActor(actor);
       if (!["basics", "specifications", "images", "image"].includes(intent?.kind)) throw new TypeError("Unsupported product read intent");
       const target = intent.kind === "image" ? parseProductImageQuery(intent.parameters) : parseProductQuery(intent.parameters);
-      // Product existence/image ownership are enforced by the existing exact-target native reader.
-      // Shared product facts have no product-hall ownership and do not require stock presence.
       return snapshot(trusted, signal, activeProductRead, async identity => Object.freeze({ productId: target.productId,
         ...(intent.kind === "basics" && identity.role === "SALESPERSON" ? { hideSupplier: true as const, hideYear: true as const } : {}) }));
     } })

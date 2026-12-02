@@ -5,7 +5,6 @@ import type { SalesHistoryReader } from '../../../sales/history-http-reader.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { SaleDialog } from './native-dialog.tsx';
-/** Exact audit metadata available from the current port; no synthetic actor/reason/diff. */
 export default function SalesHistory(p:{scope:ReadScope;id:string;reader:SalesHistoryReader;close:()=>void;denied:(error:HttpQueryError)=>void}) {
  const [query]=useState(()=>new LatestQuery({scope:p.scope,execute:p.reader.readHistory}));
  const state=useSyncExternalStore(query.subscribe,query.getSnapshot,query.getSnapshot),data=state.success?.data;

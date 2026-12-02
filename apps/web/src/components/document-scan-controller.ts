@@ -2,8 +2,6 @@ import { parseCurrentFormBarcodeQuery } from '../../../../packages/application/s
 import { HttpQueryError } from '../transport/http-query.ts';
 import type { DocumentScanOptions, DocumentScanSnapshot } from './document-scan-contracts.ts';
 
-/** One explicit exact lookup at a time. No queue/retry, business write, cache or
- * product-search fallback. A changed draft target invalidates the pending read. */
 export class DocumentScanController {
   readonly #options: DocumentScanOptions;
   readonly #listeners = new Set<() => void>();
@@ -36,7 +34,6 @@ export class DocumentScanController {
     let detachAbort = () => {};
     this.#publish('loading', barcode, '正在核对当前条码与实际规格…');
     try {
-      // Settle cancellation even if a custom reader ignores its AbortSignal.
       const result = await new Promise<Awaited<ReturnType<DocumentScanOptions['resolve']>>>((resolve, reject) => {
         const interrupted = () => reject(new HttpQueryError(timedOut ? 'timeout' : 'aborted', timedOut ? 'SCAN_LOOKUP_TIMEOUT' : 'SCAN_LOOKUP_ABORTED'));
         signal.addEventListener('abort', interrupted, { once: true });

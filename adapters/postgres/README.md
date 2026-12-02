@@ -1,6 +1,6 @@
 # PostgreSQL adapters — current implementation and evidence
 
-Current composition is in [`apps/api/src/postgres-read-api.ts`](../../apps/api/src/postgres-read-api.ts) and [`production-provider-composition.ts`](../../apps/api/src/production-provider-composition.ts). Availability still depends on the exact reviewed runtime capability, configuration and authorization; source presence does not enable a feature.
+Current composition is in [`apps/api/src/create-app.ts`](../../apps/api/src/create-app.ts) and [`production-provider-composition.ts`](../../apps/api/src/production-provider-composition.ts). Availability still depends on the exact reviewed runtime capability, configuration and authorization; source presence does not enable a feature.
 
 | Implemented adapter area | Entry points |
 | --- | --- |

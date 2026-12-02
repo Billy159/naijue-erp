@@ -4,10 +4,10 @@ import Fastify from "fastify";
 import inject from "light-my-request";
 import type { IncomingMessage } from "node:http";
 import { createPartyReadHttpPlugin } from "./party-read-http.ts";
-import { createSourcePartyReadAuthorization } from "../../../packages/application/src/party-read-policy.ts";
+import { createSourcePartyReadAuthorization } from "../../../packages/application/src/party-read-service.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { ids } from "../../../tests/support/synthetic-fixtures.ts";
-import type { PartyActor } from "../../../packages/application/src/party-read-ports.ts";
+import type { PartyActor } from "../../../packages/application/src/party-read-service.ts";
 async function fixture() {
   const app = Fastify({ logger: false }); let actor: PartyActor | null = { accountId: ids.account, hallId: ids.hall, role: "WAREHOUSE" }, reads = 0;
   const row = { id: entityId("customer", ids.customer), code: "原编码", name: "原名", enabled: true, version: version(1), createdAt: null, updatedAt: null };

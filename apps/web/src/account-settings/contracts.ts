@@ -1,7 +1,7 @@
 import type { ReadScope } from '../loading/read-scope.ts';
 import type { AccountSettingsReader, AccountSettingsRecord, StaffRoleOption, StaffSettingsReader } from '../staff-settings/contracts.ts';
 export type { AccountSettingsReader, AccountSettingsRecord, StaffRoleOption, StaffSettingsReader };
-export type AccountCommand = import('../../../../packages/application/src/account-maintenance-ports.ts').AccountMaintenanceCommand;
+export type AccountCommand = import('../../../../packages/application/src/account-maintenance-service.ts').AccountMaintenanceCommand;
 export type AccountIntent = 'CREATE' | 'EDIT' | 'DISABLE' | 'RESTORE' | 'RESET_PASSWORD';
 export type AccountReceiptIdentity = { readonly action: 'CREATE'; readonly requestKey: string }
   | { readonly action: Exclude<AccountIntent, 'CREATE'>; readonly requestKey: string; readonly id: string; readonly expectedVersion: number };
@@ -11,9 +11,7 @@ export interface AccountCommandClient {
   execute(command: AccountCommand, signal: AbortSignal): Promise<AccountCommandResult>;
   receipt(original: AccountReceiptIdentity, signal: AbortSignal): Promise<AccountCommandReceipt>;
 }
-/** Native safe employee facts; never an account credential or editable staff model. */
 export interface AccountStaffCandidate { readonly id: string; readonly name: string; readonly role: string; readonly employmentStatus: string; readonly hallId: string | null; readonly hasAccount: boolean }
-/** Session-safe values only. Password lives in the mounted form and submit parameter. */
 export interface AccountSettingsDraft { readonly staff: AccountStaffCandidate | null; readonly loginName: string; readonly loginEnabled: boolean }
 export type AccountSettingsQuery = import('../../../../packages/application/src/organization-maintenance-ports.ts').OrganizationListQuery;
 export const initialAccountSettingsQuery: AccountSettingsQuery = Object.freeze({ search: '', status: 'all', hallId: null, page: 1, pageSize: 20 });

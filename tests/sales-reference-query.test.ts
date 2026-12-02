@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSalesQueryService } from "../packages/application/src/sales-query-service.ts";
-import { parseSalesFilterReferenceQuery } from "../packages/application/src/sales-reference-query-validation.ts";
+import { parseSalesFilterReferenceQuery } from "../packages/application/src/sales-query-validation.ts";
 import type { SalesFilterReferenceQuery, SalesQueryDependencies, SalesReadIntent } from "../packages/application/src/sales-query-ports.ts";
 import { DomainError } from "../packages/domain/src/errors.ts";
 import { actor, ids, sid } from "./support/synthetic-fixtures.ts";

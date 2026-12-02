@@ -2,7 +2,6 @@ import type { InventoryPageSize } from '../inventory/contracts.ts';
 import { DemoPageSizeSelect, type DemoPageSizeAction } from '../demo-controls/page-size-select.tsx';
 import type { ReadScope } from '../loading/read-scope.ts';
 
-/** Inventory's options/type boundary only; rendering/loading has one shared owner. */
 const options = [100, 200, 500].map(size => ({ value: String(size), label: `${size}款/页` }));
 export type InventoryPageSizeAction = DemoPageSizeAction;
 export function InventoryPageSizeSelect(props: {

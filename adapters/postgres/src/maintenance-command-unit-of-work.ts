@@ -7,8 +7,7 @@ import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import { checkedCategoryOrderEvidence, checkedCategoryOrderResult } from "../../../packages/application/src/catalogue-maintenance-validation.ts";
 import type { CategoryOrderResult } from "../../../packages/application/src/catalogue-maintenance-ports.ts";
 import type { DocumentSpecificationSaveScope } from "../../../packages/application/src/document-specification.ts";
-import type { Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
-import type { NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
+import type { Runtime27CommandCapability } from "../../../packages/application/src/runtime27-command-capability.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
 
 export interface MaintenancePgContext {
@@ -17,13 +16,9 @@ export interface MaintenancePgContext {
 }
 export interface MaintenancePgUnitOfWork { transaction<T>(work: (context: MaintenancePgContext) => Promise<T>): Promise<T> }
 type Query = MaintenancePgContext["client"]["query"];
-// Only this constructor/transaction can register a driver or active context.
-// Structural copies, caller booleans and a public prepare method are not proof.
 const ownedDrivers = new WeakMap<object, PgSalesPool>();
 const ownedContexts = new WeakMap<object, { pool: PgSalesPool; client: PgSalesClient; evidence: Evidence; assertActive: () => void; managedProductPrecommit: boolean; categoryOrderGuard?: () => Promise<void>; productGuard?: () => Promise<void> }>();
 interface DocumentAppendScope { readonly parent: DocumentSpecificationSaveScope; readonly productId: string; readonly operationId: string; readonly requestKey: string; readonly expectedVersion: number; readonly skuFacts: readonly Record<string, string | number | boolean>[] }
-/** Identity-bearing token, issued only after this borrowed context completed its
- * exact append. A shape-compatible object or an arbitrary current xid is not proof. */
 export interface DocumentAppendEvidence { readonly purpose: 'DOCUMENT_SKU_APPEND_V1' }
 const documentAppends = new WeakMap<object, { client: PgSalesClient; completion: MaintenanceCompletion; parent: DocumentSpecificationSaveScope; active: () => void }>();
 export function readDocumentAppendEvidence(token: DocumentAppendEvidence, client: PgSalesClient): Readonly<{ completion: MaintenanceCompletion; parent: DocumentSpecificationSaveScope }> {
@@ -38,22 +33,17 @@ export function maintenanceContextClient(context: object, pool: PgSalesPool): Pg
   requireDomain(owned !== undefined && owned.pool === pool, "NATIVE_RUNTIME26_NOT_READY", "Original active maintenance context required");
   owned.assertActive(); return owned.client;
 }
-/** The exact v15 issuer registers its recheck only after proving this original
- * context. It runs again before the CATEGORY aggregate's outer COMMIT. */
 export function bindMaintenanceCategoryOrderGuard(context: object, pool: PgSalesPool, guard: () => Promise<void>): void {
   maintenanceContextClient(context, pool);
   requireDomain(typeof guard === "function", "NATIVE_RUNTIME26_NOT_READY", "Actual category order runtime recheck required");
   const owned = ownedContexts.get(context)!;
   owned.categoryOrderGuard ??= guard; owned.evidence.enableCategoryOrder();
 }
-/** Only this unit of work executes productGuard before its outer COMMIT.
- * Borrowed document contexts have a different completion protocol. */
 export function assertMaintenanceManagedProductContext(context: object, pool: PgSalesPool): void {
   maintenanceContextClient(context, pool);
   requireDomain(ownedContexts.get(context)!.managedProductPrecommit === true,
     'TRANSACTION_SCOPE', 'Managed product precommit lifecycle required; borrowed document context rejected');
 }
-/** Register a recheck on this managed transaction, never on a detached client. */
 export function bindMaintenanceProductGuard(context: object, pool: PgSalesPool, guard: () => Promise<void>): void {
   maintenanceContextClient(context, pool);
   const owned = ownedContexts.get(context)!;
@@ -82,19 +72,17 @@ function checkedResult(value: unknown, expectedKind: MaintenanceKind, action: st
     requireDomain((action === "REORDER") === (result.order.undoOfOperationId === null), "INVALID_DATABASE_VALUE", "Category order receipt action differs from undo origin");
     return Object.freeze(result);
   }
-  requireDomain(value !== null && typeof value === "object" && !Array.isArray(value) && Reflect.ownKeys(value).length === 4,
+  requireDomain(value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 4,
     "INVALID_DATABASE_VALUE", "Exact maintenance receipt result required");
   const r = value as Record<string, unknown>;
   requireDomain(typeof r.operationId === "string" && r.kind === expectedKind && typeof r.targetId === "string" && integer(r.version),
     "INVALID_DATABASE_VALUE", "Invalid maintenance receipt identities/version");
   return Object.freeze({ operationId: uuid(r.operationId), kind: expectedKind, targetId: uuid(r.targetId), version: r.version });
 }
-/** Complete sibling evidence belongs only to the two approved CATEGORY actions.
- * Ordinary roots retain their exact four-field result and sparse root evidence. */
 function categoryOrderResult(value: MaintenanceCompletion): CategoryOrderResult {
   const beforeRoot = value.beforeValues, afterRoot = value.afterValues;
   const exactRoot = (root: unknown): boolean => root !== null && typeof root === "object" && !Array.isArray(root)
-    && Reflect.ownKeys(root).length === 3 && ["version", "display_order", "category_order"].every(k => Object.hasOwn(root, k));
+    && Object.keys(root).length === 3 && ["version", "display_order", "category_order"].every(k => Object.hasOwn(root, k));
   requireDomain(exactRoot(beforeRoot) && exactRoot(afterRoot), "INVALID_MAINTENANCE_EVIDENCE", "Exact category anchor and complete sibling evidence required");
   const before = checkedCategoryOrderEvidence(beforeRoot!.category_order), after = checkedCategoryOrderEvidence(afterRoot.category_order);
   requireDomain(before.parent_id === after.parent_id && before.moved_id === after.moved_id
@@ -314,14 +302,14 @@ class Evidence implements MaintenanceEvidenceSession {
  * releases or acquires a connection. The exact parent is closed by the deferred
  * database constraint before the outer SAVE may commit. */
 export async function withDocumentSpecificationMaintenanceContext<T>(input: {
-  readonly pool: PgSalesPool; readonly client: PgSalesClient; readonly runtime: NativeRuntime26Capability | Runtime27CommandCapability;
+  readonly pool: PgSalesPool; readonly client: PgSalesClient; readonly runtime: Runtime27CommandCapability;
   readonly assertBound: () => void; readonly append: DocumentAppendScope;
 }, work: (context: MaintenancePgContext) => Promise<T>): Promise<Readonly<{ value: T; proof: DocumentAppendEvidence }>> {
   const append = structuredClone(input.append); input.assertBound();
   uuid(append.productId); uuid(append.operationId); uuid(append.parent.documentId); uuid(append.parent.operationId); key(append.requestKey);
   requireDomain(append.operationId !== append.parent.operationId && append.requestKey === `doc-spec:${append.parent.operationId}:${append.productId}`
-    && integer(append.expectedVersion) && append.skuFacts.length > 0, 'TRANSACTION_SCOPE', 'Exact original document append scope required');
-  const checkRuntime = async () => { if (input.runtime.profile === 'EXACT27') { await input.runtime.assertReady(input.client, 'DOCUMENT_COMMAND'); await input.runtime.assertReady(input.client, 'CATALOGUE_READ'); } else await input.runtime.assertReady(input.client, 'PRODUCT_MAINTENANCE'); input.assertBound(); };
+    && integer(append.expectedVersion) && append.skuFacts.length > 0, "TRANSACTION_SCOPE", "Exact original document append scope required");
+  const checkRuntime = async () => { await input.runtime.assertReady(input.client, "DOCUMENT_COMMAND"); await input.runtime.assertReady(input.client, "CATALOGUE_READ"); input.assertBound(); };
   await checkRuntime();
   let open = true;
   const active = () => { requireDomain(open, 'TRANSACTION_CLOSED', 'Borrowed append context is closed'); input.assertBound(); };

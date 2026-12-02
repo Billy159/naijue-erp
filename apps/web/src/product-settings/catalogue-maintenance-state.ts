@@ -14,7 +14,6 @@ export function useCatalogueEditor(scope:ReadScope,capability:CatalogueMaintenan
  return owner?.scope===scope&&owner.capability===capability?owner.controller:null;
 }
 const initial = (): CatalogueWriteState => Object.freeze({ phase: 'idle', command: null, result: null, receipt: null, recovery: 'unqueried', error: null });
-/** One immutable request key/body while an outcome is uncertain. No automatic write retry. */
 export class CatalogueEditorController {
   readonly #options: CatalogueEditorOptions;
   readonly #listeners = new Set<() => void>();
@@ -77,13 +76,10 @@ export class CatalogueEditorController {
       this.dispose(); this.#options.onAccessFailure(error);
     }
   }
-  /** Caller must reload the authoritative aggregate before editing a committed version. */
   resetAfterReload(targetId: string, version: number) {
     if (this.#state.phase !== 'committed' || !this.#state.result || targetId !== this.#state.result.targetId || !Number.isSafeInteger(version) || version > 2147483647 || version < this.#state.result.version) throw new Error('请先读取已保存的目录资料版本。');
     this.#publish(initial());
   }
-  /** Order owners call only after a successful authoritative complete-tree read.
-   * Later edits may have removed the original anchor; never restore old values. */
   resetAfterOrderReload() {
     if (this.#state.phase !== 'committed' || !this.#state.result || !this.#state.command || !['REORDER','UNDO_REORDER'].includes(this.#state.command.action)) throw new Error('请先确认排序提交并读取完整分类目录。');
     this.#publish(initial());

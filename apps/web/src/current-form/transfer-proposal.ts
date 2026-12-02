@@ -21,15 +21,12 @@ export type TransferProposalLine = TransferProposalLineFields & (
   { readonly sku: CurrentFormSku; readonly specification?: never; readonly sourceSnapshot?: TransferDraftDto['lines'][number]['snapshot'] }
   | { readonly sku: null; readonly product: CurrentFormProduct; readonly specification: { readonly color: { readonly id: string; readonly name: string }; readonly fit: { readonly id: string; readonly name: string }; readonly size: { readonly id: string; readonly name: string }; readonly sizeGroup: { readonly id: string; readonly name: string } }; readonly sourceSnapshot?: never }
 );
-/** Display/coordinate facts only. A local selection has no native SKU identity. */
 export function transferProposalLineIdentity(line: TransferProposalLine): { readonly [K in 'productId' | 'productCode' | 'productName' | 'colorId' | 'colorName' | 'fitId' | 'fitName' | 'sizeId' | 'sizeName' | 'sizeGroupId']: string } {
   if (line.sku) return line.sku;
   const { product, specification: spec } = line;
   return { productId: product.id, productCode: product.code, productName: product.name, colorId: spec.color.id, colorName: spec.color.name, fitId: spec.fit.id, fitName: spec.fit.name, sizeId: spec.size.id, sizeName: spec.size.name, sizeGroupId: spec.sizeGroup.id };
 }
 const lineCoordinate = (line: TransferProposalLine) => { const item = transferProposalLineIdentity(line); return JSON.stringify([item.productId, item.colorId, item.fitId, item.sizeId]); };
-/** A saved header supplies the original ID/name only. Enabled/hall facts must
- * come from current candidate reads and are never filled from the header. */
 export type TransferWarehouseSelection = Pick<CurrentTransferWarehouse, 'id' | 'name'>;
 export function transferProposalRowKey(sku: { readonly productId: string; readonly colorId: string; readonly fitId: string; readonly sizeGroupId: string }): string { return JSON.stringify([sku.productId, sku.colorId, sku.fitId, sku.sizeGroupId]); }
 export interface TransferPendingEntry {
@@ -56,7 +53,6 @@ export interface TransferProposalSnapshot {
   readonly pending: TransferPendingEntry;
   readonly replacement: { readonly key: string; readonly originals: readonly TransferProposalLine[]; readonly previousPending: TransferPendingEntry } | null;
   readonly appendRequest: { readonly kind: 'entry' | 'replace'; readonly quantity: string } | null;
-  /** Only this successfully read SKU page; blank cells never become draft lines. */
   readonly entry: { readonly product: CurrentFormProduct; readonly skus: readonly CurrentFormSku[]; readonly page: number; readonly exactTotal: bigint } | null;
   readonly picker: { readonly kind: TransferProposalPicker; readonly search: string; readonly page: number;
     readonly product: CurrentFormProduct | null; readonly phase: 'loading' | 'ready' | 'error';
@@ -66,9 +62,6 @@ const empty = (): TransferProposal => ({ businessDate: currentBusinessDate(), no
 function freeze<T>(value: T): T {
   if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); } return value;
 }
-/** A local unsaved proposal, NOT a TransferDraftDto. No document/line number,
- * barcode snapshot, authority, write request or optimistic success is invented.
- * Host must revalidate all facts through trusted preparation before native SAVE. */
 const candidateReadFailure = '候选读取失败，未改变草稿。可明确重试。';
 
 export class TransferProposalSession {
@@ -109,10 +102,7 @@ export class TransferProposalSession {
     return !this.#state.disposed && this.#scope.active && !this.#seeded
       && !this.#responsibleDefaultClosed && this.#state.draft.responsible === undefined;
   }
-  /** Merely opening the manual selector closes the initial default race. */
   touchResponsibleStaff(): void { this.#responsibleDefaultClosed = true; }
-  /** Trusted current employee only; this is clean initialization, never an
-   * editable createdBy actor or a substitute for the server's staff validation. */
   applyDefaultResponsibleStaff(candidate: { readonly id: string; readonly name: string }, trustedStaffId: string, expectedDraft: TransferProposal): boolean {
     if (!this.canDefaultResponsibleStaff || this.#state.draft !== expectedDraft) return false;
     try {
@@ -179,8 +169,6 @@ export class TransferProposalSession {
     if (this.#state.draft.lines.length >= TRANSFER_PREPARE_MAX_LINES) { this.#publish({ notice: '本草稿最多选择 200 个实际规格。' }); return false; }
     return this.#edit({ ...this.#state.draft, lines: [...this.#state.draft.lines, { sku, quantity: value, ...(this.#state.entry?.product.id === sku.productId ? { product: this.#state.entry.product } : {}) }] });
   }
-  /** Validated dictionary coordinates stay local; native lines always retain
-   * real SKU IDs. The approved formal preparation must resolve new specs. */
   setMatrixSizeQuantity(rowKey: string, group: DictionarySizeGroup, sizeId: string, raw: string): boolean {
     const anchor = this.#state.draft.lines.find(row => transferProposalRowKey(transferProposalLineIdentity(row)) === rowKey), size = group.sizes.find(size => size.id === sizeId);
     if (this.#state.disposed) return false;
@@ -249,9 +237,6 @@ export class TransferProposalSession {
     const signal = AbortSignal.any([request.signal, this.#scope.signal]); this.#publish({ pending: { ...pending, phase: 'loading', page } });
     try {
       if (!product.sizeGroupId) {
-        // A saved SKU does not prove the current product's configured group.
-        // One bounded, authorized code lookup may recover exact product metadata;
-        // never infer the group from an old SKU or scan the entire catalogue.
         const expectedId=product.id,found=await this.#reader.readProducts({context:{kind:'TRANSFER'},search:product.code,page:1,pageSize:20},signal);
         if(signal.aborted||this.#state.disposed||sequence!==this.#skuSequence||this.#state.pending.product?.id!==expectedId)return;
         const current=found.items.find(row=>row.id===expectedId);
@@ -353,7 +338,6 @@ export class TransferProposalSession {
     const retained = draft.lines.filter(row => !replacement?.originals.includes(row)), duplicates = retained.filter(row => changes.some(change => lineCoordinate(change) === lineCoordinate(row)));
     const matchingMatrixKey = (line: TransferProposalLine) => { const selected = transferProposalLineIdentity(line); return JSON.stringify([transferProposalRowKey(selected), selected.sizeId]); };
     const matrixDuplicate = changes.some(change => { const cell = matrixQuantities[matchingMatrixKey(change)]; return cell && cell.quantity !== '' && cell.quantity !== '0'; });
-    // The original matrix confirms an append to an existing product/color/fit row, even when its size is new.
     const retainedGroups = new Set(retained.map(row => transferProposalRowKey(transferProposalLineIdentity(row))));
     const existingGroup = changes.some(change => retainedGroups.has(transferProposalRowKey(transferProposalLineIdentity(change))));
     if (duplicates.length || matrixDuplicate || existingGroup) {
@@ -383,7 +367,6 @@ export class TransferProposalSession {
   }
   get canScan(): boolean { return !this.#state.disposed && !!this.#reader.readBarcode; }
   createScanner(): DocumentScanController {
-    // Provisional few-seconds scan-only budget; other readers retain their own deadlines.
     return new DocumentScanController({ timeoutMs: 3_000, scope: this.#scope, ...(this.#onAccessFailure ? { onAccessFailure: this.#onAccessFailure } : {}),
       target: () => {
         const { from, to } = this.#state.draft;

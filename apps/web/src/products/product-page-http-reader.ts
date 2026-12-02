@@ -5,12 +5,10 @@ import { createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-qu
 import { parseProductBarcodeQuery, parseProductDetailsPageQuery, parseProductStockOverviewQuery } from '../../../../packages/application/src/product-details-query-validation.ts';
 import type { ProductReadOnlyReader } from '../inventory/product-contracts.ts';
 import { existingProductFullPageReader, type ProductFullPageReadOnlyReader } from './product-page-contracts.ts';
-/** Explicit host composition remains inert and keeps product DTO validators out
- * of startup. Only the selected target/tab's first read loads the existing port. */
 export function createProductFullPageHttpReader(options: HttpQueryOptions, details: readonly ('barcodes' | 'prices' | 'stock')[] = [], overview: { readonly stockOverview?: true; readonly classifiedImages?: true } = {}): ProductFullPageReadOnlyReader {
   if (!Array.isArray(details) || details.some(tab => !['barcodes', 'prices', 'stock'].includes(tab)) || new Set(details).size !== details.length) throw new TypeError('Explicit supported product read tabs are required.');
   const enabled = new Set(details);
-  if(!overview||Object.getPrototypeOf(overview)!==Object.prototype||Reflect.ownKeys(overview).some(key=>key!=='stockOverview'&&key!=='classifiedImages')||Object.hasOwn(overview,'stockOverview')&&overview.stockOverview!==true||Object.hasOwn(overview,'classifiedImages')&&overview.classifiedImages!==true||overview.stockOverview&&!enabled.has('stock'))throw new TypeError('Explicit supported product read options are required.');
+  if(!overview||Object.getPrototypeOf(overview)!==Object.prototype||Object.keys(overview).some(key=>key!=='stockOverview'&&key!=='classifiedImages')||Object.hasOwn(overview,'stockOverview')&&overview.stockOverview!==true||Object.hasOwn(overview,'classifiedImages')&&overview.classifiedImages!==true||overview.stockOverview&&!enabled.has('stock'))throw new TypeError('Explicit supported product read options are required.');
   const overviewEnabled=overview.stockOverview===true,classifiedEnabled=overview.classifiedImages===true;
   const captured = Object.freeze({ ...options });
   const http = createHttpJsonQuery(captured);

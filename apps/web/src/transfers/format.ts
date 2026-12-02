@@ -1,11 +1,8 @@
-/** Exact integer formatting. Never round a quantity/count through Number. */
 export function transferCount(value: string): string {
   if (!/^(?:0|[1-9]\d*)$/.test(value)) throw new TypeError('Invalid exact transfer count.');
   return value.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** Frozen transfer-golden.js display timezone and minute precision. Native
- * timestamps remain unchanged in DTOs and accessible full-value titles. */
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 export function transferUpdatedMinute(value: string): string {
   const date = new Date(value);

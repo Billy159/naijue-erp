@@ -3,7 +3,9 @@ import { entityId } from "../../domain/src/values.ts";
 import { checkedProductActor } from "./product-query-validation.ts";
 import { partyRequestKey } from "./party-maintenance-validation.ts";
 import { requestHash } from "./request-hash.ts";
-import { authorizeCatalogueMaintenance } from "./catalogue-maintenance-authorization.ts";
+import type { MaintenanceEvidenceSession } from "./maintenance-commit-ports.ts";
+import type { CatalogueMaintenanceKind } from "./catalogue-maintenance-ports.ts";
+export async function authorizeCatalogueMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: CatalogueMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedProductActor(actor), kind, action); }
 import { catalogueMaintenanceKind, parseCatalogueMaintenanceCommand, isCategoryOrderCommand, checkedCategoryOrderResult } from "./catalogue-maintenance-validation.ts";
 import type { MaintenanceJsonObject, MaintenanceJsonValue } from "./maintenance-commit-ports.ts";
 import type { CatalogueMaintenanceDependencies, CatalogueMaintenanceService, CatalogueMaintenanceTransaction, CatalogueWriteRecord, CategoryWriteRecord, CategoryOrderCommand, CategoryOrderEvidence, CategoryOrderResult, CategoryWriteValues, CatalogueEntryWriteValues } from "./catalogue-maintenance-ports.ts";
@@ -92,8 +94,6 @@ export function createCatalogueMaintenanceService(dependencies: CatalogueMainten
         const previous = await tx.load(kind, id);
         requireDomain(command.action === "CREATE" ? previous === undefined : previous !== undefined, command.action === "CREATE" ? "VERSION_CONFLICT" : "CATALOGUE_NOT_FOUND", "Native catalogue identity unavailable");
         if (command.action !== "CREATE") requireDomain(previous!.kind === kind && previous!.version === command.expectedVersion, "VERSION_CONFLICT", "Catalogue entry changed");
-        // Preserve replay above and retained legacy letters, but never mint a
-        // new letter business code or change one legacy letter into another.
         if (kind === "FIT" && (command.action === "CREATE" || command.action === "EDIT")) {
           const nextCode = (command.values as CatalogueEntryWriteValues).code;
           requireDomain(/^[356789]$/.test(nextCode) || (command.action === "EDIT" && previous?.kind === "FIT" && previous.code === nextCode && /^[A-Z]$/.test(nextCode)),

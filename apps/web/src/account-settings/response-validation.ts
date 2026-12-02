@@ -8,9 +8,8 @@ export const validLoginName = (value: unknown): value is string => typeof value 
 export const validPassword = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && bytes(value) <= 1024;
 function exact(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new TypeError('Invalid account shape');
-  const row = value as Record<string, unknown>; if (Reflect.ownKeys(row).length !== keys.length || !keys.every(name => Object.hasOwn(row, name))) throw new TypeError('Invalid account shape'); return row;
+  const row = value as Record<string, unknown>; if (Object.keys(row).length !== keys.length || !keys.every(name => Object.hasOwn(row, name))) throw new TypeError('Invalid account shape'); return row;
 }
-/** Browser-safe W7 parser. Runtime server password parser uses Node Buffer. */
 export function validateAccountCommand(value: unknown): AccountCommand {
   const action = (value as { action?: unknown } | null)?.action;
   if (action !== 'CREATE' && action !== 'EDIT' && action !== 'DISABLE' && action !== 'RESTORE' && action !== 'RESET_PASSWORD') throw new TypeError('Invalid account action');

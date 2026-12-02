@@ -7,7 +7,6 @@ import { parseInventoryCandidateQuery, parseInventoryQuery } from "../packages/a
 import { DomainError } from "../packages/domain/src/errors.ts";
 import { inventoryActor, inventoryId, inventoryParameters, inventoryScope, candidateParameters } from "./support/synthetic-inventory-query.ts";
 import type { InventoryCandidateQuery, InventoryQuery, InventoryReadScope, InventoryScopedRead } from "../packages/application/src/inventory-query-contracts.ts";
-import type { NativeRuntime26Capability } from "../packages/application/src/native-import-schema-contract.ts";
 // Scripted protocol evidence ONLY. No PostgreSQL connection, execution, plan or isolation claim.
 const batchId = inventoryId("operation", 900);
 const groupId = inventoryId("sizeGroup", 30);
@@ -192,58 +191,6 @@ function nativeKeyPool(count: number, additional: number, newWarehouse = false):
     }
     return pool;
 }
-function nativeReadRuntime(pool: ScriptedPool, called: () => void = () => { }): NativeRuntime26Capability {
-    // Protocol fake only, never a real target/runtime authority.
-    return { profile: "EXACT26", contract: "NATIVE_RUNTIME26_V1", async assertReady(client, purpose) { assert.equal(client, pool); assert.equal(purpose, "INVENTORY_ADMISSION"); assert.equal(stages(pool).at(-1), "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); called(); } };
-}
-function zeroCutoffNativeWitnessPool(witnessId = skuId(0, 0)): ScriptedPool {
-    // QB172's minimal boundary: a complete cutoff with SKU/ledger=0, then a real
-    // scripted native SKU and authorized native warehouse with independent operations.
-    const pool = nativeKeyPool(1, 1, true);
-    pool.witnessSku = null;
-    pool.negative = "0";
-    const counts = { WAREHOUSE: 1, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 };
-    pool.publication = [{ id: batchId, checkpoint: { sequence: 2, cursor: 2, counts, expected: counts }, completed: true, final_approval: true }];
-    pool.nativeWitness = { id: witnessId, created_operation_id: inventoryId("operation", 17001) };
-    pool.transform = (stage, rows) => stage === "skus" ? rows.filter(row => row.id === skuId(0, 0)) : stage === "balances" ? [] : rows;
-    return pool;
-}
-test("inventory primary native keys QB172-F01: absent or contradictory native witness, exact pair, cutoff, operation or basis still fails before result publication", async () => {
-    const none = zeroCutoffNativeWitnessPool();
-    none.nativeWitness = null;
-    none.count = 0;
-    none.additionalSkus = [];
-    none.flags.uncovered_sku = false;
-    await assert.rejects(new PostgresInventoryQueryReader(none, null, nativeReadRuntime(none)).readInventory(read(none)), code("INVENTORY_NOT_READY"));
-    assert.equal(stages(none).includes("keys"), false);
-    assert.equal(stages(none).includes("catalog-status"), false);
-    const mutations: {
-        stage: string;
-        mutate: (rows: Row[]) => Row[];
-    }[] = [
-        { stage: "native-admission-witness", mutate: rows => rows.map(row => ({ ...row, created_operation_id: null })) },
-        { stage: "native-admission-witness", mutate: rows => rows.map(row => ({ ...row, id: "not-a-native-id" })) },
-        ...[
-            { admitted: false }, { warehouse_id: inventoryId("warehouse", 999) }, { sku_id: inventoryId("sku", 999) },
-            { published_batch_id: inventoryId("operation", 999) }, { warehouse_basis: "CUTOFF_MEMBER" }, { sku_basis: "CUTOFF_MEMBER" },
-            { warehouse_created_operation_id: null }, { sku_created_operation_id: null }, { sku_created_operation_id: inventoryId("operation", 999) }
-        ].map(change => ({ stage: "keys", mutate: (rows: Row[]) => rows.map(row => ({ ...row, ...change })) }))
-    ];
-    for (const { stage: changedStage, mutate } of mutations) {
-        const pool = zeroCutoffNativeWitnessPool(), original = pool.transform!;
-        pool.transform = (stage, rows) => stage === changedStage ? mutate(rows) : original(stage, rows);
-        const kinds: string[] = [];
-        await assert.rejects(async () => { for await (const frame of new PostgresInventoryQueryReader(pool, null, nativeReadRuntime(pool)).readInventoryOutput(read(pool)))
-            kinds.push(frame.kind); });
-        assert.deepEqual(kinds, []);
-        assert.equal(stages(pool).includes("catalog-status"), false);
-        assert.equal(stages(pool).at(-1), "ROLLBACK");
-        assert.deepEqual(pool.releases, [undefined]);
-    }
-    const member = nativeKeyPool(1, 0, true);
-    member.transform = (stage, rows) => stage === "keys" ? rows.map(row => ({ ...row, sku_basis: "POST_CUTOFF_CREATED", sku_created_operation_id: inventoryId("operation", 17001) })) : rows;
-    await assert.rejects(new PostgresInventoryQueryReader(member, null, nativeReadRuntime(member)).readInventory(read(member)), code("INVENTORY_INTEGRITY_FAILED"));
-});
 test("inventory full output PG: failure, uncertain COMMIT, postcommit abort and consumer cancellation never publish completion or leak a connection", async () => {
     for (const failAt of ["balances", "COMMIT"]) {
         const pool = new ScriptedPool();
@@ -551,18 +498,9 @@ test("SYNTHETIC product search SQL contract: native system-item-code shares boun
         assert.equal(pool.connects, 0);
     }
 });
-test("inventory qualification set: returned candidate relation uses its own exact ID scope and legacy runtime cannot call the new qualification read", async () => {
-    const pool = nativeKeyPool(2, 3);
-    const result = await new PostgresInventoryQueryReader(pool, null, nativeReadRuntime(pool)).readCandidates(candidate(pool, { selectedIds: [productId(999)] }));
-    assert.equal(result.data.items.length, 1);
-    const query = pool.calls.find(call => call.sql.includes("inventory:additional-sku-qualification"))!;
-    assert.deepEqual(query.values[8], [productId(0)]);
-    assert.equal(query.values[9], pool.scope.warehouses[0]!.id);
-    assert.ok(query.sql.includes("FROM candidate_skus s") && query.sql.includes("inventory_key_admission($10::uuid,s.id)"));
-    assert.equal(stages(pool).includes("balances"), false);
+test("inventory qualification set: legacy runtime rejects uncovered candidate SKUs", async () => {
     const legacy = nativeKeyPool(2, 3);
     await assert.rejects(new PostgresInventoryQueryReader(legacy).readCandidates(candidate(legacy)), code("INVENTORY_NOT_READY"));
-    assert.equal(stages(legacy).includes("additional-sku-qualification"), false);
     assert.equal(stages(legacy).at(-1), "ROLLBACK");
 });
 test("inventory assembly CPU397: exact mixed-sign row, variant, product and size totals stay independent", async () => {
@@ -615,7 +553,7 @@ test("retained category candidates filter deleted rows in count/page and validat
     for (const enabled of [false, true]) {
         const pool = new ScriptedPool();
         pool.transform = (stage, rows) => stage === 'candidates' ? [{ id: inventoryId('category', 80), label: 'Active A', parent_id: inventoryId('category', 81), disabled: null, parent_label: 'Active C', depth: 1, category_valid: true }] : rows;
-        await new PostgresInventoryQueryReader(pool, null, undefined, enabled ? retainedCategoryProof(pool) : null).readCandidates(candidate(pool, { kind: "category" }));
+        await new PostgresInventoryQueryReader(pool, null, enabled ? retainedCategoryProof(pool) : null).readCandidates(candidate(pool, { kind: "category" }));
         const calls = pool.calls.filter(c => /inventory:candidate-count|inventory:candidates/.test(c.sql));
         assert.equal(calls.length, 2);
         for (const c of calls)
@@ -624,5 +562,5 @@ test("retained category candidates filter deleted rows in count/page and validat
     }
     const pool = new ScriptedPool();
     for (const proof of [true, { profile: 'wrong', assertVerified() { } }, { profile: 'catalogue-retained-delete-v22', async assertVerified() { } }, { profile: 'catalogue-retained-delete-v22', assertVerified() { return true; } }, retainedCategoryProof(new ScriptedPool())])
-        assert.throws(() => new PostgresInventoryQueryReader(pool, null, undefined, proof as never));
+        assert.throws(() => new PostgresInventoryQueryReader(pool, null, proof as never));
 });

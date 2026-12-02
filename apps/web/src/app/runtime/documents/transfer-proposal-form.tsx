@@ -6,7 +6,6 @@ import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore,type Reac
 import Select from '@arco-design/web-react/es/Select';
 import type {SelectProps} from '@arco-design/web-react';
 import type {ComponentType} from 'react';
-// Same installed Arco empty-value typing seam as the original current-form control.
 const WarehouseSelect=Select as unknown as ComponentType<Omit<SelectProps,'value'>&{readonly value:SelectProps['value']}>;
 import type {TransferProposalSession,TransferProposalSnapshot} from '../../../current-form/transfer-proposal.ts';
 import {transferProposalLineIdentity,transferProposalRowKey} from '../../../current-form/transfer-proposal.ts';
@@ -27,7 +26,6 @@ import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 
 const loadScanner=()=>import('./transfer-scanner.tsx');
 
-/** Frozen transfer-golden/matrix markup over the original proposal owner. */
 export function TransferProposalForm(p:{session:TransferProposalSession;scope:ReadScope;productReader:ProductReadOnlyReader;denied:(error:HttpQueryError)=>void;busy:boolean;actions:ReactNode;backAction?:ReactNode;notice?:string|null;responsibleStaff?:DocumentResponsibleStaffCapability;onResponsibleIntent?:()=>void;number?:string;creatorName?:string;retainedResponsible?:{id:string;name:string}|null;registerScanCloser?:((close:()=>void)=>void);onScanPendingChange?:((count:number)=>void);viewProduct?:((product:{id:string;label:string})=>void)}){
  const s=p.session,state=useSyncExternalStore(s.subscribe,s.getSnapshot,s.getSnapshot),{draft,pending,picker,replacement}=state;
  const [anchor,setAnchor]=useState<'FROM'|'TO'|'PRODUCT'|'color'|'fit'|null>(null),[groups,setGroups]=useState<ReadonlyMap<string,DictionarySizeGroup>>(new Map()),[groupError,setGroupError]=useState(false),[groupLoading,setGroupLoading]=useState(false),[retry,setRetry]=useState(0);
@@ -56,7 +54,6 @@ export function TransferProposalForm(p:{session:TransferProposalSession;scope:Re
  for(const line of draft.lines){const actual=transferProposalLineIdentity(line),identity=line.sourceSnapshot?{...actual,productCode:line.sourceSnapshot.productCode??actual.productCode,productName:line.sourceSnapshot.productName??actual.productName,colorName:line.sourceSnapshot.colorName,fitName:line.sourceSnapshot.fitName}:actual,key=transferProposalRowKey(identity),prior=rows.get(key);rows.set(key,{key,identity,lines:[...(prior?.lines??[]),line]});}
  const sections=[...new Set([...rows.values()].map(row=>row.identity.sizeGroupId))].map(id=>({id,group:groups.get(id),rows:[...rows.values()].filter(row=>row.identity.sizeGroupId===id)}));
  const initialDisplay=!pending.product&&!draft.lines.length;
- // Display-only headings of the frozen empty UPPER dock; no IDs or SKU candidates.
  const sourceEmptySizes=['160/XS','165/S','170/M','175/L','180/XL','185/2XL','190/3XL','195/4XL','200/5XL','205/6XL'];
  const pendingGroup=pending.product?.sizeGroupId?groups.get(pending.product.sizeGroupId):undefined,dockGroup=pendingGroup??(!pending.product?sections.at(-1)?.group:undefined),columns=Math.max(initialDisplay?sourceEmptySizes.length:0,...sections.map(section=>section.group?.sizes.length??0),pendingGroup?.sizes.length??0);
  const members=(group:DictionarySizeGroup|undefined):(DictionarySize|{id:null;name:string}|null)[]=>{if(initialDisplay&&!group)return sourceEmptySizes.map(name=>({id:null,name}));const sizes=[...(group?.sizes??[])],last=sizes.at(-1)?.name==='无尺码'?sizes.pop():undefined;return [...sizes,...Array.from({length:columns-(group?.sizes.length??0)},()=>null),...(last?[last]:[])];};
@@ -73,7 +70,6 @@ export function TransferProposalForm(p:{session:TransferProposalSession;scope:Re
 function TransferWarehouse(p:{session:TransferProposalSession;picker:TransferProposalSnapshot['picker'];visible:boolean;direction:'FROM'|'TO';selected:{id:string;name:string}|null;opposite:string|undefined;busy:boolean;open:()=>void;close:()=>void}){
  const picker=p.visible&&p.picker?.kind===p.direction?p.picker:null,items=(picker?.result?.items??[]).filter((item):item is CurrentTransferWarehouse=>'hallId'in item),choices=items,label=p.direction==='FROM'?'调出仓库':'调入仓库';
  return <label className="tc-gold-field"><span className="tc-required-label">{label}<span className="ui-required"> *</span></span><SourceControl css={singleCss}>{(portal,host)=><WarehouseSelect className="ui-flat-select" aria-label={label} value={p.selected?.id} placeholder={'搜索'+label} popupVisible={p.visible&&!!picker} allowClear onClear={()=>p.session.clearWarehouse(p.direction)} disabled={p.busy} loading={picker?.phase==='loading'} showSearch filterOption={false} onFocus={event=>{
-  // Arco's searchable wrapper refocuses its input; keep only the input tabbable.
   const input=event.target;if(input instanceof HTMLInputElement){const view=input.closest<HTMLElement>('[role="combobox"]');if(view)view.tabIndex=-1;}
  }} getPopupContainer={()=>portal} triggerProps={{position:'bl',autoAlignPopupWidth:false,popupStyle:{width:Math.min(Math.max(host.getBoundingClientRect().width,300),Math.max(180,innerWidth-host.getBoundingClientRect().left-12))}}} renderFormat={()=><span className="ui-single-tag">{p.selected?.name??''}</span>} onVisibleChange={visible=>{if(visible)p.open();else{const current=p.picker;queueMicrotask(()=>{if(p.session.getSnapshot().picker===current)p.close();});}}} onSearch={search=>p.visible&&void p.session.search(search)} onChange={id=>{if(p.visible&&items.some(row=>row.id===id&&row.id!==p.opposite))void p.session.select(String(id));}} onPopupScroll={target=>scrollCandidateEnd(target,()=>void p.session.loadMoreWarehouses())} dropdownRender={menu=><>{menu}<CandidateScrollStatus hasRows={items.length>0} phase={picker?.phase} message="仓库读取失败" retry={()=>void p.session.retry()}/></>}>{choices.map(row=><Select.Option key={row.id} value={row.id} disabled={row.id===p.opposite||!items.some(item=>item.id===row.id)}>{row.name}</Select.Option>)}</WarehouseSelect>}</SourceControl></label>;
 }

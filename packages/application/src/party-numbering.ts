@@ -1,7 +1,6 @@
 import { requireDomain } from "../../domain/src/errors.ts";
 import type { PartyCodeAllocator, PartyKind, PartyTransaction } from "./party-maintenance-ports.ts";
 
-/** Technical PostgreSQL bigint sequence boundary, NOT an invented business code cap. */
 export const PARTY_SEQUENCE_MAX = 9223372036854775807n;
 const prefix = (kind: PartyKind): "KH" | "GYS" => {
   requireDomain(kind === "CUSTOMER" || kind === "SUPPLIER", "INVALID_PARTY_INPUT", "Unknown party numbering kind");
@@ -14,7 +13,6 @@ function suffixNumber(digits: string): bigint {
     "PARTY_CODE_EXHAUSTED", "Existing code or counter exhausts the technical signed-bigint sequence storage");
   return BigInt(canonical);
 }
-/** Pure exact-number calculation. The pg transaction must hold its matching kind lock. */
 export function nextApprovedPartyNumber(kind: PartyKind, lastValue: string, isCalled: boolean, highestExistingCode: string | null): bigint {
   const expectedPrefix = prefix(kind);
   requireDomain(typeof lastValue === "string" && /^[1-9]\d*$/.test(lastValue) && typeof isCalled === "boolean", "INVALID_DATABASE_VALUE", "Invalid native sequence state");

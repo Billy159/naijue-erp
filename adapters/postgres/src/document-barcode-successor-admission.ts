@@ -1,4 +1,3 @@
-/** Supplemental same-transaction admission, never a substitute for runtime/target capability. */
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 export const DOCUMENT_BARCODE_SUCCESSOR_SQL = `/* document-append:barcode-successor-v1 */ SELECT
  NOT EXISTS(SELECT 1 FROM unnest(ARRAY[

@@ -1,4 +1,3 @@
-/** Narrow component selectors: no document proposal/modal styling changes. */
 export const candidatePreviewCss=`
 .inv-preview[data-product-candidate-preview]{box-sizing:border-box;min-width:0;padding:8px 10px;background:var(--ca-surface-subtle);border-radius:var(--ca-radius-card);box-shadow:var(--ca-shadow-float);color:var(--ca-ink)}
 .pf-preview>.inv-preview[data-product-candidate-preview]{padding:0;background:transparent;box-shadow:none}

@@ -14,8 +14,6 @@ function id(input: unknown, nullable = false): string | null {
 function text(input: unknown, nullable = false): string | null {
   if (nullable && input === null) return null; try { return partyName(input); } catch { return invalid(); }
 }
-/** Barcode source is stored as supplied; empty/blank means no generated barcode,
- * not a reason to reject the product or silently normalize an existing code. */
 function barcodeSource(input: unknown): string | null {
   if (input === null) return null;
   if (typeof input !== "string" || input.includes("\0") ) invalid();
@@ -32,7 +30,6 @@ export function parseProductMaintenanceCandidates(input: unknown): ProductMainte
     || (r.pageSize !== 20 && r.pageSize !== 50 && r.pageSize !== 100) || !Number.isSafeInteger((r.page - 1) * r.pageSize)) invalid();
   return { kind: r.kind as ProductMaintenanceCandidateQuery["kind"], search: r.search, page: r.page, pageSize: r.pageSize };
 }
-/** Reject malformed sets before sorting; no deduplication, coercion or unknown-to-empty conversion. */
 export function parseProductSeasonIds(input: unknown): readonly string[] | null {
   if (input === null) return null;
   if (!Array.isArray(input) || Object.keys(input).length !== input.length) invalid();
@@ -106,7 +103,6 @@ function parseCommand(input: unknown, version: 1 | 2): ProductMaintenanceCommand
   const barcodes: ProductBarcodeInput[] = r.barcodes.map(value => {
     const b = bag(value, ["id", "barcode", "colorId", "fitId", "sizeId", "kind", "schemeId", "enabled"]), barcodeId = id(b.id, true);
     if (typeof b.barcode !== "string" || b.barcode.length === 0 || b.barcode.includes("\0") || !["MAIN", "CONFIRMED_OLD"].includes(b.kind as string)) invalid();
-    // New bindings must be scannable. Existing identities remain readable and unchanged.
     if (barcodeId === null && (b.barcode.length > 512 || /[\x00-\x1f\x7f]/.test(b.barcode))) invalid();
     requireDomain(!raw.has(b.barcode) && (barcodeId === null || !barcodeIds.has(barcodeId)), "BARCODE_CONFLICT", "Repeated raw barcode identity");
     raw.add(b.barcode); if (barcodeId !== null) barcodeIds.add(barcodeId);
@@ -125,7 +121,6 @@ function parseCommand(input: unknown, version: 1 | 2): ProductMaintenanceCommand
 export function parseProductMaintenanceCommand(input: unknown): ProductMaintenanceCommand { return parseCommand(input, 1) as ProductMaintenanceCommand; }
 export function parseProductMaintenanceCommandV2(input: unknown): ProductMaintenanceCommandV2 { return parseCommand(input, 2) as ProductMaintenanceCommandV2; }
 
-/** Separate explicit extension: the old parser/output/hash never gains a synthesized empty array. */
 export function parseProductMaintenanceMediaCommandV2(input: unknown): ProductMaintenanceMediaCommandV2 {
   try {
     if (!input || typeof input !== "object" || Array.isArray(input)) invalid();
@@ -153,7 +148,6 @@ export function parseProductMaintenanceMediaCommandV2(input: unknown): ProductMa
   } catch { throw new DomainError("INVALID_PRODUCT_MEDIA_COMMAND", "Invalid explicit product image changes"); }
 }
 export interface ProductImageWritePlan { readonly ordered: readonly ProductMaintenanceImageMetadata[]; readonly reinsertIds: readonly string[] }
-/** Plan final rows only. Cycles require a separately verified v4 guard before any SQL mutation. */
 export function planProductImageWrites(before: readonly ProductMaintenanceImageMetadata[], after: readonly ProductMaintenanceImageMetadata[]): ProductImageWritePlan {
   requireDomain(new Set(before.map(i => i.id)).size === before.length && new Set(after.map(i => i.id)).size === after.length
     && new Set(before.filter(i => i.role === "COLOR").map(i => i.colorId)).size === before.filter(i => i.role === "COLOR").length
@@ -165,7 +159,6 @@ export function planProductImageWrites(before: readonly ProductMaintenanceImageM
   while (pending.length) {
     const index = pending.findIndex(i => i.role !== "COLOR" || !occupied.has(i.colorId!) || occupied.get(i.colorId!) === i.id);
     if (index < 0) {
-      // With unique final colors, every blocked node must belong to a closed permutation cycle.
       const ids = new Set(pending.map(i => i.id));
       requireDomain(pending.every(i => { const p = old.get(i.id); return p?.role === "COLOR" && i.role === "COLOR" && ids.has(occupied.get(i.colorId!)!)
         && p.productId === i.productId && p.createdAt === i.createdAt && p.createdByAccountId === i.createdByAccountId && i.version === p.version + 1; }),
@@ -179,7 +172,6 @@ export function planProductImageWrites(before: readonly ProductMaintenanceImageM
   }
   return { ordered, reinsertIds };
 }
-/** Existing acyclic API stays closed to reinsert operations without the explicit v4 seam. */
 export function orderProductImageWrites(before: readonly ProductMaintenanceImageMetadata[], after: readonly ProductMaintenanceImageMetadata[]): readonly ProductMaintenanceImageMetadata[] {
   const plan = planProductImageWrites(before, after);
   requireDomain(plan.reinsertIds.length === 0, "PRODUCT_MEDIA_NOT_READY", "Circular color-image reassignment requires the verified v4 guard");

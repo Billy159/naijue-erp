@@ -5,8 +5,6 @@ import type { CatalogueSettingsBrowserReader, CatalogueSettingsExactReader } fro
 function wire<T>(validate: () => T): T {
   try { return validate(); } catch { throw new HttpQueryError('malformed-response', 'INVALID_CATALOGUE_SETTINGS_RESPONSE'); }
 }
-/** Inert same-origin session reads. No fixtures, transaction candidates, browser roles,
- * importers, credentials, persistence or automatic retry. Host grants every enumeration. */
 export function createCatalogueSettingsHttpReader(options: HttpQueryOptions): CatalogueSettingsBrowserReader & CatalogueSettingsExactReader {
   const http = createHttpJsonQuery(options);
   return Object.freeze<CatalogueSettingsBrowserReader & CatalogueSettingsExactReader>({

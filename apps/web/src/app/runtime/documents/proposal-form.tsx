@@ -22,7 +22,6 @@ type Target={key:string;direction:Direction;spec:Spec|null;line:boolean};
 const widths=[270,100,122,84,80,95,90,108,99,142];
 const labels=['款号／商品名称','颜色','版型','尺码','数量','参考零售价','折扣','成交单价','金额','操作'];
 const specLabels={color:'颜色',fit:'版型',size:'尺码'};
-/** Source sale-current markup; all mutable business state remains in the existing proposal owner. */
 export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScope;productReader:ProductReadOnlyReader;denied:(error:HttpQueryError)=>void;actions:ReactNode;backAction?:ReactNode;number?:string;savedCategoryDetail?:SalesDetailDto;busy:boolean;notice?:string|null;viewProduct?:(product:{id:string;label:string})=>void;currentEmployeeId?:string;businessChoice?:'SALE'|'RETURN_EXCHANGE'|null;chooseBusiness?:(value:'SALE'|'RETURN_EXCHANGE'|null)=>void;onSalespersonIntent?:()=>void}) {
  const session=p.session,state=useSyncExternalStore(session.subscribe,session.getSnapshot,session.getSnapshot),d=state.draft;
  const inlineScan=useRef<ReturnType<SalesProposalSession['createScanner']>|null>(null);
@@ -52,8 +51,6 @@ export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScop
  const [lineQuery,setLineQuery]=useState<{key:string;value:string}|null>(null);
  const [confirm,setConfirm]=useState<{text:string;title:string;apply:()=>void}|null>(null);
  const mode=salesBusinessMode(d.businessType),exchange=mode==='RETURN_EXCHANGE'||session.preservesHistoricalSale,section:Direction=exchange?'IN':'OUT';
- // Same display-only projection as the standard SalesProposalForm: search text is
- // not a product or price. Strict session.pricingLines still owns SAVE readiness.
  const pricing=[...d.lines.map(row=>state.lineEdit?.original===row?state.lineEdit:row),
   ...Object.values(state.entries).flat().sort((a,b)=>(a.order??0)-(b.order??0)).flatMap(entry=>entry.product?[{...entry,product:entry.product}]:[])];
  const mixedDiscountBlocked=!session.allowsSignedSaleRows&&salesProposalHasMixedQuantities(pricing);
@@ -62,13 +59,9 @@ export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScop
  const focusDiscount=(event:React.FocusEvent<HTMLInputElement>)=>{
   const input=event.currentTarget,shown=input.value;
   flushSync(()=>setFocusedDiscount(true));
-  // A formatted-to-raw rewrite invalidates the native selection. Deliberately
-  // select the raw amount for replacement; unchanged/invalid text keeps its caret.
   if(input.value!==shown)input.setSelectionRange(0,input.value.length);
  };
  const close=()=>{warehouseRead.current++;session.closePicker();setReference('');setTarget(null);};
- // The matrix row and its detached picker are one editing surface. A real
- // pointer/focus move outside only changes presentation, not draft contents.
  useLayoutEffect(()=>{
   const element=form.current;
   if(p.number||activeRow===null||!element)return;
@@ -104,7 +97,6 @@ export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScop
     if(ok){setInlineScanNote(result.message);close();return;}
     if(input.value!==raw||!input.isConnected||document.activeElement!==input){setInlineScanNote('');return;}
     if(result.phase!=='not-found'){setInlineScanNote(result.message);return;}
-    // An exact miss allows the ordinary item-code/name search to finish.
     for(let i=0;i<8&&!readySearch()&&session.getSnapshot().picker?.phase==='loading';i++){
      await new Promise<void>(done=>setTimeout(done,75));
      if(inlineScan.current!==controller||!p.scope.active||input.value!==raw||document.activeElement!==input)return;
@@ -127,7 +119,6 @@ export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScop
   await session.openPicker('warehouse');
   const next=session.getSnapshot(),picker=next.picker;
   if(attempt!==warehouseRead.current||warehouseBusy.current||!p.scope.active||next.disposed||next.draft.hall?.id!==hall.id||next.draft.warehouse||picker?.kind!=='warehouse'||picker.phase!=='ready')return;
-  // The negotiated server page orders its one eligible default before other warehouses.
   const recommended=picker.result?.recommendationAvailability==='AVAILABLE'?(picker.result.items??[]).filter(row=>'isRecommended'in row&&row.isRecommended===true):[];
   if(recommended.length===1&&'hallId'in recommended[0]!&&recommended[0]!.hallId===hall.id)await session.select(recommended[0]!.id);
   else session.closePicker();

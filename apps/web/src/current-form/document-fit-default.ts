@@ -2,8 +2,6 @@ import type { CurrentFormSku } from '../../../../packages/application/src/curren
 export type DocumentFitChoice = { readonly id: string; readonly name: string };
 export type DocumentFitSku = Pick<CurrentFormSku, 'colorId' | 'fitId' | 'fitName'>;
 
-// Only the complete, authorized SKU page sequence can supply optional fit
-// markers. A label, legacy page, or inconsistent snapshot cannot prove A.
 export function standardDocumentFitSkus(skus: readonly CurrentFormSku[]): readonly DocumentFitSku[] {
   const markers = new Map<string, boolean>();
   for (const sku of skus) {
@@ -24,7 +22,6 @@ export function documentSpecOptions<T extends Pick<CurrentFormSku, 'fitId' | 'co
   readonly color: Pick<DocumentFitChoice, 'id'> | null; readonly fit: Pick<DocumentFitChoice, 'id'> | null; readonly defaultFit?: Pick<DocumentFitChoice, 'id'> | null;
 } | null): readonly T[] {
   if (kind === 'fit') return selection?.color ? rows.filter(row => row.colorId === selection.color!.id) : rows;
-  // Automatic A is a preference, not a filter that can hide valid colors.
   if (!selection?.fit || selection.fit === selection.defaultFit) return rows;
   return rows.filter(row => row.fitId === selection.fit!.id);
 }

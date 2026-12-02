@@ -9,7 +9,7 @@ export interface HistoricalSalesHallEvidenceV1 {
 
 const keys=['format_version','basis','original_hall_id','selected_hall_id','warehouse_id','warehouse_hall_id_at_capture','warehouse_version','captured_at','has_difference','review_required'];
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
-const closed=(v:unknown,fields:readonly string[]):v is Record<string,any>=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype&&Reflect.ownKeys(v).length===fields.length&&fields.every(k=>{const d=Object.getOwnPropertyDescriptor(v,k);return d?.enumerable&&Object.hasOwn(d,'value');});
+const closed=(v:unknown,fields:readonly string[]):v is Record<string,any>=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===fields.length&&fields.every(k=>Object.hasOwn(v,k));
 const fail=(ok:unknown,code:string):void=>{if(!ok)throw Error(code);};
 function capturedInstant(value:unknown):boolean {
  if(typeof value!=='string')return false;
@@ -18,7 +18,6 @@ function capturedInstant(value:unknown):boolean {
  const [year,month,day,hour,minute,second]=m.slice(1).map(Number),leap=year!%4===0&&(year!%100!==0||year!%400===0);
  return year!>0&&month!>=1&&month!<=12&&day!>=1&&day!<=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][month!-1]!&&hour!<24&&minute!<60&&second!<60;
 }
-/** Shape validation is not source authorization. Useful for truthful readback. */
 function parseV1(value:unknown):HistoricalSalesHallEvidenceV1 {
  fail(closed(value,keys),'HISTORICAL_HALL_EVIDENCE_SHAPE');const v=value as Record<string,any>;
  fail(v.format_version==='HISTORICAL_SALES_HALL_EVIDENCE_V1'&&['ORIGINAL','MIGRATION_DERIVED','PENDING_REVIEW'].includes(v.basis)&&uuid(v.warehouse_id)
@@ -30,8 +29,6 @@ function parseV1(value:unknown):HistoricalSalesHallEvidenceV1 {
  else fail(v.original_hall_id===null&&v.selected_hall_id===null&&v.warehouse_hall_id_at_capture===null&&!v.has_difference&&v.review_required,'HISTORICAL_HALL_PENDING_INVALID');
  return Object.freeze({...v}) as HistoricalSalesHallEvidenceV1;
 }
-/** Derive only from the supplied trusted observation; never look up by a name/code.
- * Caller must authenticate the source and captured warehouse snapshot separately. */
 export function buildHistoricalSalesHallEvidence(input:{originalHallId:string|null;warehouseId:string;warehouseHallId:string|null;warehouseVersion:number|null;capturedAt:string|null}):HistoricalSalesHallEvidenceV1 {
  const original=input.originalHallId,observed=input.warehouseHallId,difference=original!==null&&observed!==null&&original!==observed;
  return parseV1({format_version:'HISTORICAL_SALES_HALL_EVIDENCE_V1',basis:original!==null?'ORIGINAL':observed!==null?'MIGRATION_DERIVED':'PENDING_REVIEW',original_hall_id:original,selected_hall_id:original??observed,warehouse_id:input.warehouseId,warehouse_hall_id_at_capture:observed,warehouse_version:input.warehouseVersion,captured_at:input.capturedAt,has_difference:difference,review_required:difference||observed===null});
@@ -73,7 +70,7 @@ export function parseHistoricalHallSourceCapture(value:unknown):HistoricalHallSo
  return freeze(structuredClone(v)) as HistoricalHallSourceCapture;
 }
 function parseEvidence(value:unknown,allowIntent:boolean):HistoricalSalesHallInputEvidence {
- if(value&&typeof value==='object'&&Object.getOwnPropertyDescriptor(value,'format_version')?.value==='HISTORICAL_SALES_HALL_EVIDENCE_V1')return parseV1(value);
+ if(value&&typeof value==='object'&&Object.hasOwn(value,'format_version')&&(value as {format_version?:unknown}).format_version==='HISTORICAL_SALES_HALL_EVIDENCE_V1')return parseV1(value);
  const hasDecision=value!==null&&typeof value==='object'&&Object.hasOwn(value,'migration_decision');
  fail(closed(value,['format_version','basis','original_hall_id','selected_hall_id','warehouse_id','target_snapshot','source_capture','identity_bridge','resolution','has_difference','review_required',...(hasDecision?['migration_decision']:[])]),'HISTORICAL_HALL_EVIDENCE_SHAPE');
  const v=value as Record<string,any>;
@@ -97,12 +94,8 @@ function parseEvidence(value:unknown,allowIntent:boolean):HistoricalSalesHallInp
  fail(v.has_difference===difference&&v.review_required===(difference&&v.resolution===null)&&(!difference?v.resolution===null:true),'HISTORICAL_HALL_RESOLUTION_REQUIRED');
  return freeze({...structuredClone(v),source_capture:capture}) as HistoricalSalesHallEvidenceV2|HistoricalSalesHallInitializationIntent;
 }
-/** Final readback never accepts an unobserved initialization intent. */
 export function parseHistoricalSalesHallEvidence(value:unknown):HistoricalSalesHallEvidence{return parseEvidence(value,false) as HistoricalSalesHallEvidence;}
-/** Input shape only; an external MASTER member and same-transaction SQL proof are still required. */
 export function parseHistoricalSalesHallInputEvidence(value:unknown):HistoricalSalesHallInputEvidence{return parseEvidence(value,true);}
-/** The caller supplies actual target and source observations separately. Parsing
- * neither authenticates the external members nor invents a target capture. */
 export function buildHistoricalSalesHallEvidenceV2(value:Omit<HistoricalSalesHallEvidenceV2Base,'format_version'>&HistoricalHallV2Source&{target_snapshot:HistoricalHallTargetSnapshot<string>}):HistoricalSalesHallEvidenceV2 {
  return parseHistoricalSalesHallEvidence({...value,format_version:'HISTORICAL_SALES_HALL_EVIDENCE_V2'}) as HistoricalSalesHallEvidenceV2;
 }

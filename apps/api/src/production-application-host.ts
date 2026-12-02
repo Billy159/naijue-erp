@@ -10,13 +10,12 @@ import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { gzip, brotliCompress, constants } from "node:zlib";
-import type { PostgresApplicationApi } from "./postgres-read-api.ts";
+import type { PostgresApplicationApi } from "./create-app.ts";
 import { parseProductionRuntimeConfiguration } from "./production-provider-composition.ts";
 import type { ProductionRuntimeConfiguration } from "./production-provider-composition.ts";
 
 export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: boolean }
 export interface ProductionApplicationHost { readonly publicOrigin: string; close(): Promise<void> }
-/** One bounded, nonblocking JSON-line emitter. Backpressure drops events, never queues business data. */
 function hostLog(write?: (line: string) => void) {
   let window = performance.now(), emitted = 0, dropped = 0;
   return (record: {requestId: string; route: "API" | "HEALTH" | "STATIC" | "HOST"; operation: "READ" | "WRITE" | "CLOSE";
@@ -37,24 +36,16 @@ const mime: Readonly<Record<string, string>> = Object.freeze({ ".html": "text/ht
   ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2" });
 function safeRelative(value: string, directory = false): boolean {
   const segments = value.split("/");
-  // This emitted public directory is not a source tree. Permit only traversal
-  // of that exact root directory and its direct compiled CSS files.
   const compiledStyles = segments[0] === "source-styles" && (directory ? segments.length === 1
     : segments.length === 2 && path.extname(segments[1]!) === ".css");
-  // The trusted emitted graph also has this compiled helper chunk. Keep the
-  // exception to its exact two-segment esbuild hashed JS shape; source trees,
-  // other source-prefixed names and source maps remain forbidden.
   const compiledSourceHelper = !directory && segments.length === 2 && segments[0] === "chunks"
     && /^source-helpers-[A-Z0-9]{8}\.js$/.test(segments[1]!);
   return value.length > 0 && value.length < 2048 && !/[\\\x00-\x1f\x7f]/.test(value)
     && segments.every((segment, index) => segment.length > 0 && segment !== "." && segment !== ".."
       && (!forbidden(segment) || index === 0 && compiledStyles || index === 1 && compiledSourceHelper));
 }
-/** Same bounded public-output boundary as the local HTTPS host. The reverse proxy
- * serves no source tree: only these captured emitted bytes can leave this host. */
 interface CapturedAsset { readonly bytes: Buffer; readonly type: string; readonly gzip?: Buffer; readonly br?: Buffer }
 const gzipAsset = promisify(gzip), brotliAsset = promisify(brotliCompress);
-// Encode captured public JS/CSS once at startup, never on the request path.
 async function captureBuild(root: string, entry: string): Promise<ReadonlyMap<string, CapturedAsset>> {
   if (!path.isAbsolute(root) || path.resolve(root) !== root || !safeRelative(entry) || /synthetic|fixture|harness/i.test(entry)
     || path.extname(entry) !== ".html" || await realpath(root) !== root)
@@ -106,7 +97,6 @@ function selectEncoding(header: string | undefined, asset: CapturedAsset): "gzip
     qualities.set(name, quality);
   }
   const wildcard = qualities.get("*");
-  // Identity is acceptable by default; explicit preferences can outrank it.
   const identity = qualities.get("identity") ?? (wildcard === 0 ? 0 : 1);
   let selected: "gzip" | "br" | "identity" | undefined = identity > 0 ? "identity" : undefined;
   let best = qualities.get("identity") ?? 0;
@@ -120,8 +110,6 @@ function failure(response: ServerResponse, status: number): void {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
   response.end(JSON.stringify({ error: { code: status === 404 ? "NOT_FOUND" : "HOST_REQUEST_REJECTED" } }));
 }
-/** Prepare without opening a socket; also permits protocol checks of the exact
- * production handler. Ownership of API shutdown belongs to start below/caller. */
 export async function createProductionRequestHandler(options: ProductionApplicationHostOptions,
   isClosing: () => boolean = () => false): Promise<(request: IncomingMessage, response: ServerResponse) => void> {
   const config = parseProductionRuntimeConfiguration(options.configuration, options.privateStage), api = options.api;
@@ -145,8 +133,6 @@ export async function createProductionRequestHandler(options: ProductionApplicat
         status:Number.isInteger(response.statusCode)&&response.statusCode>=100&&response.statusCode<=599?response.statusCode:0,
         durationMs:Math.min(2147483647,Math.max(0,Math.round(performance.now()-started))),reason});};
     if(typeof response.once==="function"){response.once("finish",()=>ended("COMPLETED"));response.once("close",()=>ended(response.writableEnded?"COMPLETED":"CLIENT_CLOSED"));}
-    // Proxy headers are deliberately ignored. The trusted origin is configuration,
-    // and accepted Host values must be supplied by the deployment owner.
 
     if (typeof raw !== "string" || !raw.startsWith("/") || raw.startsWith("//") || /[\\\x00-\x1f\x7f]/.test(raw)
       || !hosts.has(request.headers.host ?? "")) return failure(response, 400);

@@ -1,13 +1,11 @@
-import { requireDomain } from "../../domain/src/errors.ts";
+import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import { requestHash } from "./request-hash.ts";
 import { checkedProductActor } from "./product-query-validation.ts";
-import { partyRequestKey } from "./party-maintenance-validation.ts";
-import { authorizeStaffMaintenance } from "./staff-maintenance-authorization.ts";
-import { parseStaffMaintenanceCommand } from "./staff-maintenance-validation.ts";
-import { accountMaintenanceFacts } from "./account-maintenance-service.ts";
-import type { AccountMaintenanceRecord } from "./account-maintenance-ports.ts";
-import type { StaffMaintenanceDependencies, StaffMaintenanceService, StaffMaintenanceRecord } from "./staff-maintenance-ports.ts";
+import { partyName, partyObject, partyRequestKey } from "./party-maintenance-validation.ts";
+import type { ActorContext } from "./ports.ts";
+import type { MaintenanceEvidenceSession, MaintenanceResult } from "./maintenance-commit-ports.ts";
+import { accountLoginName, accountMaintenanceFacts, accountPassword, type AccountMaintenanceCredentials, type AccountMaintenanceRecord } from "./account-maintenance-service.ts";
 import type { MaintenanceJsonObject, MaintenanceJsonValue } from "./maintenance-commit-ports.ts";
 function facts(row: StaffMaintenanceRecord): MaintenanceJsonObject { return { id: row.id, name: row.name, hall_id: row.hallId, role: row.role, contact: row.contact, employment_status: row.employmentStatus, version: row.version }; }
 function timestamp(value: string): string {
@@ -90,4 +88,57 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
         return { requestKey: key, action: receipt.action, status: "COMMITTED" as const, completedAt: receipt.completedAt, result: receipt.result }; });
     }
   } satisfies StaffMaintenanceService);
+}
+
+export interface StaffWriteValues { readonly name: string; readonly role: "ADMIN" | "WAREHOUSE" | "SALESPERSON"; readonly hallId: string | null; readonly contact: string | null }
+export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly version: number }
+export interface StaffMaintenanceAggregate { readonly staff: StaffMaintenanceRecord; readonly account: AccountMaintenanceRecord | null }
+export interface StaffAccountInput { readonly id: string | null; readonly expectedVersion: number | null; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string | null }
+export type StaffMaintenanceCommand = { readonly requestKey: string } & (
+  { readonly action: "CREATE"; readonly values: StaffWriteValues; readonly account: StaffAccountInput | null }
+  | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: number; readonly values: StaffWriteValues; readonly account: StaffAccountInput | null }
+  | { readonly action: "LEAVE" | "REINSTATE"; readonly id: string; readonly expectedVersion: number }
+);
+export interface StaffMaintenanceTransaction {
+  readonly evidence: MaintenanceEvidenceSession;
+  load(id: string): Promise<StaffMaintenanceAggregate | undefined>;
+  validateChange(previous: StaffMaintenanceAggregate | undefined, next: StaffMaintenanceAggregate): Promise<void>;
+  putStaff(previous: StaffMaintenanceRecord | undefined, next: StaffMaintenanceRecord): Promise<void>;
+  putAccount(previous: AccountMaintenanceRecord | null, next: AccountMaintenanceRecord, passwordHash: string | null): Promise<void>;
+}
+export interface StaffMaintenanceUnitOfWork { transaction<T>(work: (tx: StaffMaintenanceTransaction) => Promise<T>): Promise<T> }
+export interface StaffMaintenanceDependencies {
+  readonly unitOfWork: StaffMaintenanceUnitOfWork; readonly now: () => string; readonly credentials: AccountMaintenanceCredentials | null;
+  readonly newId: (kind: "staff" | "account" | "operation") => string;
+}
+export interface StaffMaintenanceService {
+  execute(actor: ActorContext, input: unknown): Promise<MaintenanceResult>;
+  receipt(actor: ActorContext, requestKey: string): Promise<{ readonly requestKey: string; readonly action: string; readonly status: "COMMITTED"; readonly completedAt: string; readonly result: MaintenanceResult }>;
+}
+
+export async function authorizeStaffMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, action: string): Promise<void> { await evidence.assertAllowed(checkedProductActor(actor), "STAFF", action); }
+
+function invalid(): never { throw new DomainError("INVALID_STAFF_COMMAND", "Invalid staff maintenance command"); }
+function object(value: unknown, keys: readonly string[]) { try { return partyObject(value, keys); } catch { return invalid(); } }
+function id(value: unknown): string { try { if (typeof value !== "string") invalid(); return entityId("staff", value); } catch { return invalid(); } }
+function version(value: unknown): number { if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 2147483647) invalid(); return value; }
+export function parseStaffMaintenanceCommand(input: unknown): StaffMaintenanceCommand {
+  if (!input || typeof input !== "object" || Array.isArray(input)) invalid(); const action = (input as Record<string, unknown>).action;
+  if (action !== "CREATE" && action !== "EDIT" && action !== "LEAVE" && action !== "REINSTATE") invalid();
+  const full = action === "CREATE" || action === "EDIT", r = object(input, ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values", "account"] : [])]), requestKey = partyRequestKey(r.requestKey);
+  const target = action === "CREATE" ? null : id(r.id), expected = action === "CREATE" ? null : version(r.expectedVersion);
+  if (!full) return { action, requestKey, id: target!, expectedVersion: expected! };
+  const v = object(r.values, ["name", "role", "hallId", "contact"]);
+  if (v.role !== "ADMIN" && v.role !== "WAREHOUSE" && v.role !== "SALESPERSON") invalid();
+  if (v.contact !== null && (typeof v.contact !== "string" || v.contact.includes("\0") || v.contact.length > 2048)) invalid();
+  const values: StaffWriteValues = { name: partyName(v.name), role: v.role, hallId: v.hallId === null ? null : id(v.hallId), contact: v.contact };
+  if (values.role === "SALESPERSON" && values.hallId === null) invalid();
+  let account: StaffAccountInput | null = null;
+  if (r.account !== null) {
+    const a = object(r.account, ["id", "expectedVersion", "loginName", "loginEnabled", "password"]); if (typeof a.loginEnabled !== "boolean") invalid();
+    const accountId = a.id === null ? null : id(a.id), accountVersion = a.expectedVersion === null ? null : version(a.expectedVersion);
+    if ((accountId === null) !== (accountVersion === null) || action === "CREATE" && accountId !== null || accountId === null && a.password === null) invalid();
+    account = { id: accountId, expectedVersion: accountVersion, loginName: accountLoginName(a.loginName), loginEnabled: a.loginEnabled, password: a.password === null ? null : accountPassword(a.password) };
+  }
+  return action === "CREATE" ? { action, requestKey, values, account } : { action, requestKey, id: target!, expectedVersion: expected!, values, account };
 }

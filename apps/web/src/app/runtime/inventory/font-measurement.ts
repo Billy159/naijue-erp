@@ -4,8 +4,6 @@ interface ObservableFonts {
  addEventListener(type:'loadingdone'|'loadingerror',listener:()=>void):void;
  removeEventListener(type:'loadingdone'|'loadingerror',listener:()=>void):void;
 }
-/** A font epoch only: arbitrary late CSS or non-loading FontFaceSet mutations
- * are intentionally NOT claimed to be covered. No layout reads here. */
 export function observeInventoryFontGeometry(fonts:ObservableFonts|undefined,requestFrame:(callback:()=>void)=>number,cancelFrame:(id:number)=>void,invalidate:()=>void):()=>void {
  if(!fonts)return()=>{};
  let active=true,frame:number|undefined;

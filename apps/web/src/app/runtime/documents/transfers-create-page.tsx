@@ -28,8 +28,6 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
   const signal=AbortSignal.any([controller.signal,p.scope.signal,s.scope.signal]);
   const mayDefault=()=>active&&!signal.aborted&&s.proposal.canDefaultResponsibleStaff&&s.proposal.matchesIdentity(p.scope)&&writableNew();
   void(async()=>{try{
-   // Always re-read the paired current staff directory, even when principal
-   // has a name. Only an exact current staffId candidate may initialize it.
    for(let page=1;;page++){
     const result=await responsibleStaff.readCandidates({parameters:{search:'',page,pageSize:20},signal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:null});
     if(!mayDefault())return;

@@ -31,8 +31,6 @@ export function ProductDetail(p:ProductDetailOptions){
   setVisited(old=>new Set([...old,next]));setTab(next);
  };
  useLayoutEffect(()=>()=>{pagePositions.current.clear();pendingPosition.current=null;},[p.scope,p.product.id]);
- // The frozen layout scrolls the document vertically. Restore after the active
- // tab's DOM is mounted; the barcode component separately owns horizontal scroll.
  useLayoutEffect(()=>{
   const position=pendingPosition.current;pendingPosition.current=null;
   if(!position||!p.scope.active||position.scope!==p.scope||position.productId!==p.product.id||position.tab!==tab)return;
@@ -61,8 +59,6 @@ export function SpecsBody({data:d}:{data:ProductSpecifications}){return <div cla
 function Prices(p:ProductDetailOptions&{active:boolean}){const {query,snapshot}=useProductRead<{productId:string},ProductPriceDetails|null>(p.scope,p.reader.prices?.read,{productId:entityId('product',p.product.id)},p.active,p.onAccessFailure);const data=snapshot.success?.data;if(!p.active)return null;return <><ReadNotice phase={snapshot.phase} retry={()=>void query.run({productId:entityId('product',p.product.id)})} cancel={()=>query.cancel()}/>{data?<div className="pc-price-wrap"><div className="pc-price-paste"><span>价格</span><small>价格资料 · 只读</small></div><table className="pc-price-table"><thead><tr><th>价格类型</th><th>金额</th></tr></thead><tbody>{priceFields.map(([key,label])=><tr key={key}><th scope="row">{label}</th><td><span className="pc-read-value">{data.prices[key]??''}</span></td></tr>)}</tbody></table><small className="hint">空白表示未设置；0 表示价格为零。</small></div>:snapshot.phase==='success'&&<div className="empty">商品价格资料未取得</div>}</>;}
 function Photos(p:ProductDetailOptions&{active:boolean;specs:ProductSpecifications|null}){const {query,snapshot}=useProductRead<{productId:string},ProductImages|null>(p.scope,p.reader.images?.read,{productId:entityId('product',p.product.id)},p.active,p.onAccessFailure);const data=snapshot.success?.data;if(!p.active)return null;return <><ReadNotice phase={snapshot.phase} retry={()=>void query.run({productId:entityId('product',p.product.id)})} cancel={()=>query.cancel()}/>{snapshot.phase==='success'&&!data&&<div className="empty">图片资料未取得</div>}{data&&p.reader.images&&<ProductPhotos images={data.images} colors={p.specs?.colors??null} scope={p.scope} denied={p.onAccessFailure} readOriginal={async(imageId,signal)=>(await p.reader.images!.readImage({parameters:{productId:entityId('product',p.product.id),imageId},signal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:p.product.id})).url}/>}</>;}
 function Stock(p:ProductDetailOptions&{mode:ProductStockOverviewQuery['warehouseMode'];onMode:(mode:ProductStockOverviewQuery['warehouseMode'])=>void}){
- // The stock tab owns one authorized full result. Unmount on tab exit so a
- // later visit always reauthorizes and starts fresh, even if the mode persists.
  const initial={productId:entityId('product',p.product.id),warehouseMode:'ALL' as const};
  const {query,snapshot}=useProductRead<ProductStockOverviewQuery,ProductStockOverviewResult|null>(p.scope,p.reader.stock?.readOverview,initial,true,p.onAccessFailure,{revalidateOnActivation:true});
  const result=snapshot.success?.data;
@@ -86,16 +82,11 @@ function Barcodes(p:ProductDetailOptions&{active:boolean}){
  useEffect(()=>{if(p.active&&schemeId)void schemeRead.query.run({schemeId});return()=>schemeRead.query.cancel();},[p.active,schemeId,schemeRead.query]);
  const schemeName=schemeRead.snapshot.success?.parameters.schemeId===schemeId?schemeRead.snapshot.success.data?.name:null;
  const tableHost=useRef<HTMLDivElement>(null),tablePosition=useRef({left:0,top:0});
- // Arco's BODY overflow-unlock cleanup can transiently widen this scroller and
- // natively clamp scrollLeft. Freeze the SKU modal owner's actual position;
- // onScroll must not replace this intent with that transient clamped value.
  const skuModalPosition=useRef<{node:HTMLDivElement;scope:ReadScope;productId:string;left:number;top:number}|null>(null);
  const openSkuBarcodes=(skuId:string)=>{const node=tableHost.current;skuModalPosition.current=node?{node,scope:p.scope,productId:p.product.id,left:node.scrollLeft,top:node.scrollTop}:null;setSelected(skuId);};
  useEffect(()=>{
   if(selected!==null||!skuModalPosition.current)return;
   const position=skuModalPosition.current;skuModalPosition.current=null;
-  // Parent passive setup follows the removed child modal's overflow cleanup.
-  // Do not write another target/tab/route after a deferred close or disposal.
   if(!p.active||!p.scope.active||position.scope!==p.scope||position.productId!==p.product.id||tableHost.current!==position.node||!position.node.isConnected)return;
   position.node.scrollLeft=position.left;position.node.scrollTop=position.top;
   tablePosition.current={left:position.node.scrollLeft,top:position.node.scrollTop};

@@ -12,7 +12,6 @@ import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenanc
 import { EXACT_HISTORICAL_CUSTOMER_EXCLUSION, historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
 import type { HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
 
-/** Host derives these exact native members on the original active maintenance context. */
 export interface SettingsAuditCoreReadCapability {
   readonly profile: "COMMITTED_CORE_SETTINGS_V14";
   readonly assertReady: (context: MaintenancePgContext, actor: ActorContext, signal: AbortSignal) => Promise<Pick<Extract<StoreSettingsScope, { kind: "CORE_MEMBERS" }>, "hallIds" | "warehouseIds">>;
@@ -25,7 +24,6 @@ const objects: Readonly<Record<SettingsAuditModule, readonly [string, string, st
   ACCOUNT: ["user_account", "login_name", "NULL::text"], PAYMENT_METHOD: ["payment_method", "name", "NULL::text"],
   PAYMENT_ACCOUNT: ["payment_account", "name", "NULL::text"], CUSTOMER: ["customer", "name", "code"], SUPPLIER: ["supplier", "name", "code"]
 };
-// Only compile-time field names and authorized server-derived module constants enter SQL.
 function projection(column: "before_values" | "after_values", modules: readonly SettingsAuditModule[]): string {
   return `CASE ${column === "before_values" ? "WHEN a.before_values IS NULL THEN NULL" : ""}
     WHEN jsonb_typeof(a.${column}) IS DISTINCT FROM 'object' THEN '{"invalid":true}'::jsonb
@@ -46,7 +44,6 @@ function statement(modules: readonly SettingsAuditModule[], excludeHistorical: b
     const [table, name, code] = objects[module];
     return `SELECT '${module}'::text AS module,id,${name} AS name,${code} AS code FROM naijue_erp.${table}${core ? ` WHERE id=ANY($${10 + index}::uuid[])` : module === "CUSTOMER" && excludeHistorical ? ` WHERE ${EXACT_HISTORICAL_CUSTOMER_EXCLUSION}` : ""}`;
   }).join(" UNION ALL ");
-  // A broad search has no actor predicate. Resolve actor labels for the bounded page only.
   const actors = "LEFT JOIN naijue_erp.user_account u ON u.id=";
   const staff = "LEFT JOIN naijue_erp.staff s ON s.id=u.staff_id";
   return `/* settings-audit:page */ WITH objects AS (${nativeObjects}), matched AS MATERIALIZED (
@@ -83,8 +80,6 @@ function statement(modules: readonly SettingsAuditModule[], excludeHistorical: b
     CASE WHEN octet_length(items::text)<=4194304 THEN items ELSE NULL END AS items,
     octet_length(items::text)>4194304 AS too_large FROM packed`;
 }
-/** Uses D1's actual identity/lock protocol. Count and bounded page share one statement snapshot.
- * No database mutations, migrations, hidden pool, retries or in-flight cancellation claims. */
 export class PostgresSettingsAuditUnitOfWork implements SettingsAuditReader {
   private readonly driver: MaintenancePgUnitOfWork;
   private readonly excludeHistorical: boolean;
@@ -93,18 +88,17 @@ export class PostgresSettingsAuditUnitOfWork implements SettingsAuditReader {
     if (typeof driver?.transaction !== "function") throw TypeError("Settings logs require the shared authorized driver");
     this.driver = driver; this.excludeHistorical = historicalCustomerExclusionEnabled(driver, capability);
     if (core !== undefined) {
-      if (core === null || Object.getPrototypeOf(core) !== Object.prototype) throw TypeError("Explicit committed CORE settings audit capability required");
-      const profile = Object.getOwnPropertyDescriptor(core, "profile"), verifier = Object.getOwnPropertyDescriptor(core, "assertReady");
-      if (Reflect.ownKeys(core).length !== 2 || !profile || !("value" in profile) || profile.value !== "COMMITTED_CORE_SETTINGS_V14"
-        || !verifier || !("value" in verifier) || typeof verifier.value !== "function") throw TypeError("Explicit committed CORE settings audit capability required");
-      this.core = Object.freeze({ profile: "COMMITTED_CORE_SETTINGS_V14", assertReady: verifier.value.bind(core) });
+      if (core === null || Object.getPrototypeOf(core) !== Object.prototype || Object.keys(core).length !== 2
+        || core.profile !== "COMMITTED_CORE_SETTINGS_V14" || typeof core.assertReady !== "function") {
+        throw TypeError("Explicit committed CORE settings audit capability required");
+      }
+      this.core = Object.freeze({ profile: "COMMITTED_CORE_SETTINGS_V14", assertReady: core.assertReady.bind(core) });
     }
   }
   async read(actorInput: ActorContext, input: SettingsAuditQuery, signal: AbortSignal): Promise<SettingsAuditRawPage> {
     const actor = checkedProductActor(actorInput), query = parseSettingsAuditQuery(input); activeSettingsAudit(signal);
     const result = await this.driver.transaction(async context => {
       const { client, evidence } = context;
-      // HALL obtains D1's administrator mutex BEFORE identity row locks, including ALL-module reads.
       await evidence.assertAllowed(actor, "HALL", "LIST"); activeSettingsAudit(signal);
       const roles = (await client.query(`/* settings-audit:role */ SELECT a.id AS account_id,s.role
         FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id=a.staff_id WHERE a.id=$1::uuid`, [actor.accountId])).rows;

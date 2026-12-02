@@ -10,7 +10,6 @@ const noParents:readonly never[]=[];
 export function missingCategoryParents(items:readonly CategoryCandidate[]):readonly ParentProbe[]{
  const known=new Set(items.map(item=>item.id)), parents=new Map<string,string>();
  for(const row of items)if(row.parentId&&!known.has(row.parentId)&&row.parentLabel?.trim())parents.set(row.parentId,row.parentLabel);
- // An unusually large tree still works via ordinary user-driven paging.
  return [...parents].slice(0,20).map(([id,label])=>({id,label}));
 }
 export async function readVerifiedCategoryParent<T extends CategoryCandidate>(probe:ParentProbe,read:Lookup<T>,signal:AbortSignal):Promise<T|undefined>{
@@ -26,8 +25,6 @@ export async function readVerifiedCategoryParent<T extends CategoryCandidate>(pr
   if(page*20>=total)return;
  }
 }
-/** Provisional ancestors are layout facts only until independently returned as actual
- * enabled candidates by the same authenticated reader. Never widen base matches. */
 export function useVerifiedCategoryParents<T extends CategoryCandidate>(options:{readonly scope:ReadScope;readonly items:readonly T[];readonly active:boolean;readonly intent:string;readonly lookup:Lookup<T>;readonly denied:(error:HttpQueryError)=>void}):readonly T[]{
  const {scope,active,intent,items}=options;
  const [pool]=useState(()=>new BoundedReadPool()), latest=useRef(options);latest.current=options;

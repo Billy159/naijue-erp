@@ -1,15 +1,9 @@
-/** Small read-only HTTP boundary. Authentication is the server's same-origin session,
- * never QueryRead.identity, a browser role, or a synthetic fallback. */
 export type QueryFetch = (input: string, init: RequestInit) => Promise<Response>;
 export interface HttpQueryOptions {
   readonly fetch: QueryFetch;
-  /** Explicit current application origin, normally location.origin. No credentials/path. */
   readonly origin: string;
-  /** Explicit deployment prefix, e.g. '' or '/api'. Not a URL, query, or fragment. */
   readonly basePath: string;
-  /** Technical decoded JSON limit, not an approved catalog/performance budget. Default 8 MiB. */
   readonly maxResponseBytes?: number;
-  /** Includes fetch and streamed body. Default 30 seconds; never starts a retry. */
   readonly timeoutMs?: number;
 }
 export type HttpQueryErrorKind = 'unauthenticated' | 'forbidden' | 'conflict' | 'unavailable'
@@ -23,7 +17,6 @@ const messages: Readonly<Record<HttpQueryErrorKind, string>> = {
   network: 'The read could not reach the server.', aborted: 'The read was cancelled.', timeout: 'The read timed out.',
   'malformed-response': 'The server did not return a valid read response.', http: 'The server could not complete this read.',
 };
-/** Safe to show or inspect. Never retains a server message, URL, body, or raw exception/cause. */
 export class HttpQueryError extends Error {
   readonly kind: HttpQueryErrorKind;
   readonly code: string;
@@ -61,7 +54,6 @@ function endpointBase(origin: string, basePath: string): string {
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== origin || parsed.username || parsed.password) {
     throw new TypeError('An explicit HTTP application origin without credentials or path is required.');
   }
-  // Deliberately disallow URL escapes, dot segments, backslashes, encoded separators and whitespace.
   if (typeof basePath !== 'string' || (basePath !== '' && !/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]*$/.test(basePath))) {
     throw new TypeError('A same-origin deployment basePath is required.');
   }

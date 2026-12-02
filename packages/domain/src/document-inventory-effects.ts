@@ -4,11 +4,6 @@ import type { InventoryLedgerRow, InventorySource } from "./inventory.ts";
 import { businessDate, checkedQuantity, entityId, nextVersion, version } from "./values.ts";
 import type { BusinessDate, EntityId, Quantity, Version } from "./values.ts";
 
-/** Inventory-only structural views of the SAME ordinary documents. Full ordinary
- * aggregates are assignable; price/payment/unknown historical actor facts are not
- * prerequisites for computing existing exposure or reversing it. No source flag
- * selects a business workflow. Authorization, money rules, locks and persistence
- * remain the ordinary command transaction's responsibility. */
 export type DocumentInventorySnapshot = {
   readonly kind: "SALES";
   readonly header: Pick<SalesHeaderRow, "id" | "businessType" | "businessDate" | "warehouseId" | "status" | "version">;
@@ -30,9 +25,6 @@ export interface DocumentInventoryDelta {
   readonly quantityDelta: Quantity;
 }
 export interface DocumentInventoryLedgerIntent extends DocumentInventoryEffect {
-  /** Stable per operation + original line + endpoint; not a generated ledger ID.
-   * Persistence MUST lock/replay the actor/request receipt and enforce uniqueness.
-   * A pure function cannot itself make a repeated external write idempotent. */
   readonly intentKey: string;
   readonly operationId: EntityId<"operation">;
   readonly eventKind: "APPROVE" | "UNAPPROVE";
@@ -41,8 +33,6 @@ export interface DocumentInventoryLedgerIntent extends DocumentInventoryEffect {
   readonly reversesEntryId: EntityId<"ledger"> | null;
   readonly baselineAnchorOperationId: EntityId<"operation"> | null;
 }
-/** Compatible with existing runtime rows until the explicitly assigned storage
- * seam adds the nullable anchor FK. Older rows mean null, never an inferred anchor. */
 export interface DocumentInventoryLedgerEvidence extends InventoryLedgerRow {
   readonly baselineAnchorOperationId?: EntityId<"operation"> | null;
 }
@@ -76,8 +66,6 @@ export type DocumentInventoryBaselineCoverage = {
   readonly baselineBatchId: string;
   readonly baselineManifestSha256: string;
   readonly cutoffAt: string;
-  /** Bound by a separately verified package to THIS document's effective snapshot
-   * at THIS cutoff. A stock file date alone does not establish this assertion. */
   readonly snapshotKey: string;
 } | { readonly state: "UNKNOWN"; readonly reason: string };
 export interface DocumentInventoryMigrationInput {
@@ -90,21 +78,17 @@ export interface DocumentInventoryMigrationInput {
 export type PublishedDocumentInventoryInput = Omit<DocumentInventoryMigrationInput, "source"> & { readonly basis: "PUBLISHED_ORDINARY_AUDIT"; readonly source?: never };
 export type DocumentInventoryAnchor = (DocumentInventoryMigrationInput | PublishedDocumentInventoryInput) & {
   readonly kind: "BASELINE_ANCHOR";
-  /** Mathematical E0, not proof of baseline inclusion when coverage is UNKNOWN. */
   readonly baselineEffects: readonly DocumentInventoryEffect[];
 }
 export type DocumentInventoryPriorEvidence = {
   readonly kind: "RUNTIME_LEDGER";
-  /** Complete immutable document ledger, including reversals. */
   readonly entries: readonly DocumentInventoryLedgerEvidence[];
 } | {
   readonly kind: "BASELINE_ANCHOR";
   readonly anchor: DocumentInventoryAnchor;
-  /** Must be empty: anchor-backed reversal is only the first stock operation. */
   readonly entries: readonly DocumentInventoryLedgerEvidence[];
 } | { readonly kind: "UNKNOWN"; readonly reason: string };
 export interface DocumentInventoryTransitionInput {
-  /** Trusted persisted document basis; never copied from a submitted draft. */
   readonly stockBasis?: "RUNTIME_LEDGER" | "CUTOFF_HISTORY";
   readonly action: "SAVE" | "APPROVE" | "UNAPPROVE" | "VOID";
   readonly operationId: EntityId<"operation">;
@@ -114,7 +98,6 @@ export interface DocumentInventoryTransitionInput {
 }
 export interface DocumentInventoryKey { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }
 export interface DocumentInventoryTransitionPlan {
-  /** ALL posting keys, including zero-net keys. Lock and establish readiness for every key before any ledger write. */
   readonly touchedKeys: readonly DocumentInventoryKey[];
   readonly ledgerIntents: readonly DocumentInventoryLedgerIntent[];
   readonly balanceDeltas: readonly DocumentInventoryDelta[];
@@ -147,9 +130,6 @@ function validateHeader(snapshot: DocumentInventorySnapshot): void {
   }
 }
 
-/** Deterministic exact inventory snapshot (NOT a cryptographic digest). It includes
- * stable active line IDs and signed quantities, never prices or inferred actors.
- * A trusted package/archive verifier binds this value to the selected baseline. */
 export function canonicalDocumentInventorySnapshot(input: DocumentInventorySnapshot): string {
   const snapshot = structuredClone(input);
   validateHeader(snapshot);
@@ -163,8 +143,6 @@ export function canonicalDocumentInventorySnapshot(input: DocumentInventorySnaps
   return JSON.stringify([header, lines]);
 }
 
-/** E(document): APPROVED sales=-signed quantity; transfer FROM=-q, TO=+q.
- * DRAFT/VOID have no exposure. No financial or actor values are fabricated here. */
 export function documentInventoryEffects(input: DocumentInventorySnapshot, stockBasis?: "RUNTIME_LEDGER" | "CUTOFF_HISTORY"): readonly DocumentInventoryEffect[] {
   const snapshot = structuredClone(input);
   validateHeader(snapshot);
@@ -194,7 +172,6 @@ export function documentInventoryEffects(input: DocumentInventorySnapshot, stock
         source: { kind: "TRANSFER", transferId: snapshot.header.id, transferLineId, endpoint: "TO" } });
     }
   }
-  // Check each final per-key aggregate, even when all individual lines fit bigint.
   aggregate(effects);
   return effects.sort((a, b) => compare(sourceKey(a.source), sourceKey(b.source)));
 }
@@ -209,10 +186,6 @@ function aggregate(rows: readonly DocumentInventoryDelta[]): readonly DocumentIn
   return [...byKey.entries()].sort(([a], [b]) => compare(a, b)).map(([, row]) => ({ warehouseId: row.warehouseId, skuId: row.skuId,
     quantityDelta: checkedQuantity(row.amount) })).filter(row => row.quantityDelta !== 0n);
 }
-/** Exact vector difference on old-key UNION new-key. This mathematical primitive
- * also supports reconciliation; the ordinary action planner below still forbids
- * direct editing of approved documents. Bigint subtraction is checked at its final
- * storage boundary, not by negating an intermediate MIN quantity. */
 export function diffDocumentInventoryEffects(beforeInput: DocumentInventorySnapshot | null, afterInput: DocumentInventorySnapshot, stockBasis?: "RUNTIME_LEDGER" | "CUTOFF_HISTORY"): readonly DocumentInventoryDelta[] {
   const { before, after } = structuredClone({ before: beforeInput, after: afterInput });
   if (before) requireDomain(before.kind === after.kind && before.header.id === after.header.id, "DOCUMENT_ID_MISMATCH", "A transition must retain ordinary document identity");
@@ -246,10 +219,6 @@ function validateMigration(input: DocumentInventoryMigrationInput | PublishedDoc
   else requireDomain(coverage.state === "UNKNOWN" && typeof coverage.reason === "string" && coverage.reason.length > 0,
     "INVALID_BASELINE_ANCHOR", "Unknown coverage must remain explicit, not invented as confirmed zero");
 }
-/** Represents validation of a real migration operation, NOT issuing a receipt or
- * writing a database. The caller persists/verifies the actual receipt+audit in the
- * common UOW. Unknown coverage is preservable in CLEANED preparation; READY must
- * establish coverage before activating stock-sensitive imported approved exposure. */
 export function planDocumentInventoryMigration(input: DocumentInventoryMigrationInput): {
   readonly anchor: DocumentInventoryAnchor;
   readonly ledgerIntents: readonly [];
@@ -261,8 +230,6 @@ export function planDocumentInventoryMigration(input: DocumentInventoryMigration
   return { anchor: { ...stable, kind: "BASELINE_ANCHOR", baselineEffects: documentInventoryEffects(stable.snapshot, "CUTOFF_HISTORY") },
     ledgerIntents: [], balanceDeltas: [], touchedKeys: [] };
 }
-/** Runtime projection of an already validated immutable ordinary receipt/audit.
- * Source-file identities remain an import-time responsibility, not runtime data. */
 export function planPublishedDocumentInventoryAnchor(input: Omit<DocumentInventoryMigrationInput, "source">): DocumentInventoryAnchor {
   const stable: PublishedDocumentInventoryInput = { ...structuredClone(input), basis: "PUBLISHED_ORDINARY_AUDIT" };
   requireDomain(!("source" in stable), "INVALID_BASELINE_ANCHOR", "Published business projection must not carry source data");
@@ -290,7 +257,6 @@ function validateState(input: DocumentInventoryTransitionInput): void {
     "INVALID_STATE", "Use the ordinary draft→approve→unapprove→edit/reapprove lifecycle; only drafts can be voided");
   requireDomain(action === "SAVE" || sameInventoryContent(before, after), "ACTION_CONTENT_MISMATCH", "Approval, unapproval and void do not implicitly edit document inventory facts");
 }
-/** Verify the COMPLETE supplied history, not only the active last approval. */
 function validateRuntimeHistory(snapshot: DocumentInventorySnapshot, entries: readonly DocumentInventoryLedgerEvidence[]): readonly DocumentInventoryLedgerEvidence[] {
   const provenance = (condition: unknown): void => requireDomain(condition, "MISSING_POSTING_PROVENANCE", "Complete exact ordinary posting operation/version/endpoint evidence is required");
   const byId = new Map<string, DocumentInventoryLedgerEvidence>();
@@ -305,7 +271,6 @@ function validateRuntimeHistory(snapshot: DocumentInventorySnapshot, entries: re
     provenance(row.source.kind === snapshot.kind && (row.source.kind === "SALES"
       ? row.source.salesId === snapshot.header.id && uuid(row.source.salesLineId) && row.source.endpoint === "SALES_WAREHOUSE"
       : row.source.transferId === snapshot.header.id && uuid(row.source.transferLineId) && ["FROM", "TO"].includes(row.source.endpoint)));
-    // ISO day validation is kept under the provenance error boundary.
     provenance(typeof row.businessDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.businessDate)
       && Number.isFinite(Date.parse(row.businessDate + "T00:00:00Z"))
       && new Date(row.businessDate + "T00:00:00Z").toISOString().slice(0, 10) === row.businessDate);
@@ -389,9 +354,6 @@ function touchedInventoryKeys(rows: readonly DocumentInventoryKey[]): readonly D
   return [...keys.entries()].sort(([a], [b]) => compare(a, b)).map(([, value]) => value);
 }
 
-/** One ordinary status machine and inventory algorithm for both document types.
- * Receipt replay, whole-set atomicity, CAS and anchor-once uniqueness MUST still
- * be enforced by the persistence transaction; the plan does not claim a PG run. */
 export function planDocumentInventoryTransition(submitted: DocumentInventoryTransitionInput): DocumentInventoryTransitionPlan {
   const input = structuredClone(submitted);
   validateState(input);
@@ -447,17 +409,12 @@ export function planDocumentInventoryTransition(submitted: DocumentInventoryTran
 export type InventoryEffectBalanceKnowledge = {
   readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">;
 } & ({ readonly state: "KNOWN"; readonly quantity: Quantity } | {
-  /** Trusted transaction proof of complete publication + exact SKU membership +
-   * no prior ledger, not a client claim or a default for a missing row. */
   readonly state: "PUBLISHED_ZERO"; readonly baselineBatchId: string; readonly baselineManifestSha256: string;
 } | { readonly state: "UNKNOWN" | "NOT_READY" | "MISSING" | "NO_SUCH_SKU" | "FAILED"; readonly reason?: string });
 export interface InventoryEffectBalancePlan extends DocumentInventoryDelta {
   readonly quantityBefore: Quantity;
   readonly quantityAfter: Quantity;
 }
-/** Current real-event balance math only. It never fills historical before/after.
- * Negative balances remain allowed by existing ordinary rules. The transaction
- * must hold the sorted full key set, revalidate coverage, and persist atomically. */
 export function planInventoryEffectBalances(deltaInput: readonly DocumentInventoryDelta[], knowledgeInput: readonly InventoryEffectBalanceKnowledge[],
   touchedInput: readonly DocumentInventoryKey[] = []): readonly InventoryEffectBalancePlan[] {
   const { deltas, knowledge, touched } = structuredClone({ deltas: deltaInput, knowledge: knowledgeInput, touched: touchedInput });
@@ -466,8 +423,6 @@ export function planInventoryEffectBalances(deltaInput: readonly DocumentInvento
     requireDomain(!byKey.has(keyOf(row)), "DUPLICATE_INVENTORY_KEY", "Each inventory key needs one unambiguous locked read"); byKey.set(keyOf(row), row);
   }
   const quantities = new Map<string, Quantity>();
-  // Validate ALL touched keys BEFORE dropping zero-net deltas. When the caller
-  // supplies only plan.balanceDeltas it MUST also pass plan.touchedKeys.
   for (const key of touchedInventoryKeys([...deltas, ...touched])) {
     const found = byKey.get(keyOf(key));
     requireDomain(found, "INVENTORY_NOT_READY", "No read/coverage proof exists for an affected inventory key");

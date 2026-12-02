@@ -13,7 +13,6 @@ export interface PaymentEditorSnapshot {
 }
 export interface PaymentEditorOptions {
   readonly client: PaymentCommandClient; readonly newRequestKey: () => string;
-  /** C/F1 alone may enable this after the backend/PG gate. Defaults to no write composition. */
   readonly writesEnabled: () => boolean;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   readonly onCommitted?: (kind: PaymentSettingsKind, result: PaymentCommandResult) => void;
@@ -27,8 +26,6 @@ function immutable<T>(value: T): T {
 const emptyWrite = (): PaymentWriteState => Object.freeze({ phase: 'idle', command: null, result: null, error: null });
 const unresolved = (write: PaymentWriteState) => ['submitting', 'uncertain', 'recovering'].includes(write.phase);
 
-/** Owns one immutable original command until a strict result/receipt proves its outcome.
- * Route unmount must never dispose a session-owned editor. Identity invalidation must. */
 export class PaymentSettingsController {
   readonly kind: PaymentSettingsKind;
   #record: PaymentSettingsRecord | null;
@@ -90,7 +87,6 @@ export class PaymentSettingsController {
       this.#accessFailure(safe);
     }
   }
-  /** Read only. A missing/forbidden/cancelled receipt never proves rollback. */
   async recover(): Promise<void> {
     const options = this.#options, command = this.#snapshot.write.command;
     if (!options || !command || !this.scope.active || this.#snapshot.disposed || this.#snapshot.write.phase !== 'uncertain') return;
@@ -135,8 +131,6 @@ export class PaymentSettingsController {
   }
 }
 
-/** Bounded presentation context owned by the existing authenticated workspace.
- * Route requests/results and DOM stay with the mounted page. */
 export interface PaymentSettingsViewState {
   tab: PaymentSettingsKind;
   drafts: Record<PaymentSettingsKind, PaymentSettingsQuery>;
@@ -150,7 +144,6 @@ export function createPaymentSettingsViewState(tab: PaymentSettingsKind = 'metho
     method: null, tableScroll: { top: 0, left: 0 } };
 }
 export interface PaymentWorkspaceOptions extends Omit<PaymentEditorOptions, 'hasOtherUnresolvedWrite'> { readonly scope: ReadScope }
-/** Two bounded session editors. No localStorage, shared global cache or route-owned command. */
 export function createPaymentSettingsWorkspace(options: PaymentWorkspaceOptions) {
   let snapshot: Readonly<Record<PaymentSettingsKind, PaymentSettingsController | null>> = Object.freeze({ methods: null, accounts: null });
   let viewState: PaymentSettingsViewState | null = null;

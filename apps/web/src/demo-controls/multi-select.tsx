@@ -19,7 +19,6 @@ export interface DemoMultiSelectProps extends Omit<DemoMultiSelectActionProps, '
   readonly scope: ReadScope;
   readonly popupHost: DemoMultiSelectPopupHost | null;
   readonly active?: boolean;
-  /** Replacing a provider/target invalidates every pending or open child. */
   readonly ownerKey?: object;
   readonly onPopupClose?: () => void;
   readonly renderMenu?: (menu: ReactNode, scope: ReadScope) => ReactNode;
@@ -27,8 +26,6 @@ export interface DemoMultiSelectProps extends Omit<DemoMultiSelectActionProps, '
 }
 const loadAction = (): Promise<DemoMultiSelectActionModule> => import('./multi-select-action.tsx');
 
-/** Lightweight shared trigger. Code/CSS prepare on focus or action; an exclusive
- * ownership lease precedes any popup/candidate work. No global cache or portal. */
 export function DemoMultiSelect(props: DemoMultiSelectProps) {
   const id = useId(); const host = useRef<HTMLDivElement>(null); const trigger = useRef<HTMLButtonElement>(null);
   const attached = useRef(false); const generation = useRef(0); const sequence = useRef(0);
@@ -56,8 +53,6 @@ export function DemoMultiSelect(props: DemoMultiSelectProps) {
     };
   }, [props.scope, props.popupHost, props.active, props.ownerKey]);
   useLayoutEffect(() => { if (!available()) { owned.current?.ownership.dispose(); cancelPending(); } }, [props.disabled, props.active, props.scope, props.popupHost]);
-  // Closing Arco replaces/removes popup DOM after the close callback. Restore
-  // the actual input only after that commit, never a detached popup or wrapper.
   useLayoutEffect(() => {
     const ticket = focusReturn.current; if (!ticket || activation) return;
     queueMicrotask(() => {

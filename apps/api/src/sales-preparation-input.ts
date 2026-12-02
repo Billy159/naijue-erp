@@ -37,7 +37,6 @@ export function parseSalesCreateProposal(input: unknown): NativeSalesCreatePropo
 }
 export function parseSalesExistingProposal(input: unknown): NativeSalesExistingProposal {
   const proposal = parseNativeSalesExistingProposal(input);
-  // Signed sales require the original stored document before deciding edit eligibility.
   if (proposal.businessType !== "SALE") assertActiveSalesWrite(proposal.businessType, proposal.lines);
   return proposal;
 }

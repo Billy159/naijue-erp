@@ -1,7 +1,6 @@
 import { constants } from 'node:fs';
 import { lstat, realpath, open } from 'node:fs/promises';
 import path from 'node:path';
-/** Explicit private raw key only. No generation, environment lookup, chmod or logging. */
 export async function readProductionCredentialRequestKey(filename: string): Promise<Buffer> {
   try {
     if (typeof filename !== 'string' || !path.isAbsolute(filename) || path.resolve(filename) !== filename || await realpath(filename) !== filename) throw Error();

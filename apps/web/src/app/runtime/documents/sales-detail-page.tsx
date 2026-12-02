@@ -39,7 +39,6 @@ export default function ReadDocument(p:Options&{id:string}){
     &&owner.adoptCurrent(true)&&active()){
    const adopted=owner.getSnapshot().command.editor?.detail;
    if(adopted===candidate){
-    // Same active authority, ID and freshly server-validated detail, not a receipt or draft.
     query.acceptAuthoritative({salesId},adopted);
     p.view.reload=true;
     setNotice('已重新读取服务器单据。');

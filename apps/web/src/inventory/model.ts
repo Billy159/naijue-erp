@@ -2,7 +2,6 @@ import { LatestQuery } from '../loading/latest-query.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
 import type { InventoryPage, InventoryProduct, InventoryParameters, InventoryReader, StockCell, StockTotal } from './contracts.ts';
 
-/** Exact integers remain strings across the UI boundary. Negative values are preserved. */
 export function assertQuantity(value: string): void {
   if (typeof value !== 'string' || !/^(?:0|[1-9]\d*|-[1-9]\d*)$/.test(value)) {
     throw new TypeError('库存数量必须是明确的整数文本。');

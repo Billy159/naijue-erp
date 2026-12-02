@@ -19,8 +19,6 @@ import './ledger.css';
 const typeOptions = [{ value: '__ledger_all_types__', label: '全部类型' }, ...Object.entries(ledgerBusinessTypeLabels).map(([value, label]) => ({ value, label })),
   { value: 'PURCHASE_UNAVAILABLE', label: '进货（暂未提供）', disabled: true }];
 
-/** Native last-30-days filter default, using the same Shanghai day boundary as
- * the existing numbered read. This is a query choice, never a source date. */
 function ledgerDefaults(): InventoryLedgerFilter {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
   const day = ['year', 'month', 'day'].map(kind => parts.find(part => part.type === kind)!.value).join('-');

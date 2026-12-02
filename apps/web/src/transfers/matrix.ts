@@ -11,7 +11,6 @@ export interface TransferMatrixRow {
 export interface TransferMatrixSection {
   readonly group: TransferDetailDto['catalog']['sizeGroups'][number]; readonly rows: readonly TransferMatrixRow[];
 }
-/** Deliberate UI budgets, not measured virtualization/performance acceptance. */
 export const TRANSFER_MATRIX_MAX_COLUMNS = 40;
 export const TRANSFER_MATRIX_MAX_ROWS = 60;
 export const TRANSFER_MATRIX_MAX_CELLS = 2400;
@@ -22,10 +21,6 @@ export function transferMatrixDisplay(sections: readonly TransferMatrixSection[]
 }
 const rowKey = (sku: TransferCatalogSkuDto) => JSON.stringify([sku.productId, sku.colorId, sku.fitId]);
 
-/** Identity-only canonical projection. There is no grouping by labels, legacy
- * alias reconstruction, SKU cross product, catalog fetch or inventory estimate.
- * A legal SKU without a line differs from a nonexistent SKU. Saved labels remain
- * on each actual line, even when the current canonical name has changed. */
 export function transferMatrix(data: TransferDetailDto): readonly TransferMatrixSection[] {
   const skuById = new Map(data.catalog.skus.map(sku => [sku.skuId, sku]));
   const actualRows = new Map<string, { current: TransferCatalogSkuDto; lines: TransferLineDto[] }>();

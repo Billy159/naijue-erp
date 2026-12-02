@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { closeNativeModal, restoreModalTrigger, showNativeModal } from '../common/native-modal-lifecycle.ts';
-/** The original sale-current native dialog markup and focus return. */
 export function SaleDialog(p:{title:string;children:ReactNode;footer?:ReactNode;close:()=>void;className?:string;variant?:'sales'|'transfer'}) {
  const transfer=p.variant==='transfer',id=transfer?'tc-dialog':'sale-dialog';
  const node=useRef<HTMLDialogElement>(null),origin=useRef<Element|null>(null);

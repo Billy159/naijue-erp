@@ -8,9 +8,6 @@ import { minorAmount, multiplyMoney, negateQuantity } from "../../domain/src/val
 import type { EntityId, MinorAmount } from "../../domain/src/values.ts";
 import type { SalesBusinessRules } from "./ports.ts";
 
-/** Facts must come from a trusted server-side product catalogue, not request prices.
- * null explicitly means known absent; missing/undefined facts are NOT zero or no minimum.
- * Product identity, not SKU, is the sole catalogue-price authority. */
 export interface ProductSalesPricingFacts {
   readonly id: EntityId<"product">; readonly enabled: boolean;
   readonly referencePrice: MinorAmount | null; readonly minimumPrice: MinorAmount | null;
@@ -18,18 +15,12 @@ export interface ProductSalesPricingFacts {
 export interface SalesRuleFactResolver {
   sku(skuId: EntityId<"sku">): Pick<SkuRow, "id" | "productId" | "enabled"> | undefined;
   productPricing(productId: EntityId<"product">): ProductSalesPricingFacts | undefined;
-  /** Trusted existence/enabled/identity check for hall, same-hall warehouse, customer,
-   * optional salesperson, current line snapshots, and payment account with its enabled method.
-   * Authorization scope remains the separate SalesAuthorization responsibility. */
   assertDocumentReferences(document: SalesDraft | SalesDocument): void;
 }
-/** Display ordering is audited separately; it does not invent pricing facts. */
 export function sameSalesLinePricingFacts(left: SalesLineRow, right: SalesLineRow): boolean {
   return sameSalesLine(left, { ...right, lineNo: left.lineNo });
 }
 
-/** New mixed SALE keeps both signed rows; discounts are never allocated across returns.
- * Historical callers retain their separately verified original allocation facts. */
 export function allocateCurrentSalesDiscount(lines: readonly Pick<SalesLineRow, "quantity" | "lineAmount">[], discount: MinorAmount): readonly MinorAmount[] {
   if (lines.some(line => line.quantity < 0n)) {
     requireDomain(lines.some(line => line.quantity > 0n), "INVALID_SALES_QUANTITY", "A new SALE needs a positive row; negative-only documents use the existing return/exchange types");
@@ -52,7 +43,6 @@ function checkPricing(line: SalesLineRow, product: ProductSalesPricingFacts, pre
   } else {
     requireDomain(typeof line.discountTenths === "number" && Number.isInteger(line.discountTenths)
       && line.discountTenths >= 0 && line.discountTenths <= 100, "INVALID_LINE_DISCOUNT", "Discount mode requires explicit integer tenths from 0 through 100");
-    // Candidate validation.ts:63 deliberately skips discount-price equality for gifts.
     if (!line.isGift) requireDomain(line.referencePrice !== null
       && discountUnitPrice(line.referencePrice, line.discountTenths) === line.dealPrice,
     "DISCOUNT_PRICE_MISMATCH", "Deal price must equal half-up reference-snapshot discount before quantity multiplication");
@@ -62,13 +52,8 @@ function checkPricing(line: SalesLineRow, product: ProductSalesPricingFacts, pre
     requireDomain(line.dealPrice !== 0n || line.zeroConfirmed === true, "ZERO_PRICE_NOT_CONFIRMED", "An ordinary zero-price line needs explicit confirmation");
     requireDomain(product.minimumPrice === null || line.dealPrice >= product.minimumPrice, "BELOW_MINIMUM_PRICE", "Zero confirmation does not bypass the product minimum price");
   }
-  // A stored reference snapshot need not equal today's catalogue price. Product-uniform
-  // catalogue prices do not impose equality of separately negotiated document deal prices.
 }
 
-/** Prior approved immutable economics retain factual NULLs. Known arithmetic and
- * known contradictory flags still fail; no pricing intent, gift or confirmation is
- * inferred. Current minimum remains applicable unless gift is actually known. */
 function checkRetainedPricing(line: SalesLineRow, product: ProductSalesPricingFacts): void {
   requireDomain(line.dealPrice >= 0n && validPrice(line.referencePrice), "INVALID_PRICE", "Retained monetary facts must remain exact and nonnegative");
   if (line.pricingRule === "UNIT_PRICE") requireDomain(line.discountTenths === null, "INVALID_LINE_DISCOUNT", "Direct unit price cannot carry an entered discount");
@@ -82,9 +67,6 @@ function checkRetainedPricing(line: SalesLineRow, product: ProductSalesPricingFa
     "BELOW_MINIMUM_PRICE", "Retained approval does not invent a gift exception to the current minimum");
 }
 
-/** Untouched factual unknowns may survive ordinary draft metadata edits. This
- * compares exact economics, not source. Any quantity/price/type/line-set change
- * returns false and requires complete newly supplied pricing facts. */
 export function preservesUnknownSalesEconomics(previous: SalesDocument | undefined, draft: SalesDraft): boolean {
   if (!previous || previous.header.businessType !== draft.header.businessType || previous.header.grossAmount !== draft.header.grossAmount
     || previous.header.orderDiscount !== draft.header.orderDiscount || previous.header.netDue !== draft.header.netDue) return false;
@@ -96,8 +78,6 @@ export function preservesUnknownSalesEconomics(previous: SalesDocument | undefin
   return current.every(line => { const retained = byId.get(line.id); return retained !== undefined && fields.every(field => retained[field] === line[field]); });
 }
 
-/** Only trusted stored history may retain signed SALE facts during metadata SAVE.
- * No sign, settlement direction, reference, price or line identity is rewritten. */
 export function preservesHistoricalSignedSale(previous: SalesDocument | undefined, draft: SalesDraft, stockBasis?: "RUNTIME_LEDGER" | "CUTOFF_HISTORY"): boolean {
   if(stockBasis!=="CUTOFF_HISTORY" || !previous || previous.header.businessType!=="SALE"
     || !previous.lines.some(l=>l.isCurrent&&l.quantity<0n))return false;
@@ -110,13 +90,6 @@ export function preservesHistoricalSignedSale(previous: SalesDocument | undefine
   return previous.settlements.length===draft.settlements.length && draft.settlements.every((s,i)=>settlementFields.every(k=>s[k]===previous.settlements[i]![k]));
 }
 
-/** Concrete compatibility adapter based on directly inspected candidate source, not
- * frozen-Demo runtime parity. SALE accepts positive rows and mixed positive/negative rows. Both new RETURN and EXCHANGE
- * map to the candidate's SAME independent RETURN_EXCHANGE signed economics: any nonzero
- * signed rows, stock = -q, no original-sale lookup/cap, no nonzero whole discount.
- * UI defaults/sign toggles are intentionally not backend restrictions.
- * Current rows must be in ascending persisted lineNo order, preserving the original
- * calculated array index for discount ties across save/readback. No row merging occurs. */
 export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver): SalesBusinessRules {
   requireDomain(facts && typeof facts.sku === "function" && typeof facts.productPricing === "function"
     && typeof facts.assertDocumentReferences === "function", "MISSING_SALES_FACT_PROVIDER", "Explicit trusted catalogue/reference providers are required");
@@ -155,9 +128,6 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
     } else requireDomain(lines.every((line, index) => ((retained || previous?.lines.some(old => old.isCurrent && sameSalesLinePricingFacts(old, line))) && line.allocatedDiscount === null) || line.allocatedDiscount === shares[index]), "DISCOUNT_ALLOCATION_MISMATCH", "Allocated discounts must match stable largest-remainder calculation");
     requireDomain(document.header.grossAmount === gross && document.header.netDue === gross - discount,
       "DOCUMENT_AMOUNT_MISMATCH", "Header gross/net must exactly match signed line economics");
-    // Settlement equality belongs to APPROVE in the service: drafts may remain unbalanced.
-    // RECEIVE/REFUND absolute zero rows both adapt to source signed zero; references still
-    // must be valid. Empty settlements also correctly represent a zero-net document.
   }
   return {
     assertDraftChange(previous, draft, tx, stockBasis) {

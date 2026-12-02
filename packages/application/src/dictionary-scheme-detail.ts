@@ -14,8 +14,6 @@ const current2023:readonly BarcodeGenerationSegment[]=Object.freeze([
  {key:'color',length:null,literal:null},
  {key:'size',length:null,literal:null},
 ].map(row=>Object.freeze(row as BarcodeGenerationSegment)));
-/** Describes new generation, never rewrites the old barcode or its source metadata.
- * A null width means the original code is kept as-is, not padded or truncated. */
 function known(s:DictionaryBarcodeScheme){
  if(s.barcodeType!=='Code128'||s.ruleVersion!=='NATIVE_SOURCE_RETAINED_V1')return null;
  if(s.id===BARCODE_SCHEMES.y2026&&s.status==='CURRENT'&&s.codeLength===15)return current2026;
@@ -28,7 +26,6 @@ export function withSchemeGenerationMetadata(value:unknown):DictionaryBarcodeSch
 }
 const invalid=():never=>{throw new DomainError('INVALID_DICTIONARY_RESPONSE','Invalid scheme generation metadata');};
 function shape(value:unknown,keys:readonly string[]):Record<string,unknown>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.getPrototypeOf(value)!==Object.prototype||Object.keys(value).length!==keys.length||!keys.every(k=>Object.hasOwn(value,k)))return invalid();return value as Record<string,unknown>;}
-/** Old servers may omit the extension. The base closed decoder is unchanged. */
 export function validateDictionarySchemeDetail(value:unknown):DictionaryBarcodeSchemeDetail{
  if(!value||typeof value!=='object'||!Object.hasOwn(value,'generationRule'))return validateDictionaryScheme(value);
  if(Array.isArray(value)||Object.getPrototypeOf(value)!==Object.prototype)return invalid();

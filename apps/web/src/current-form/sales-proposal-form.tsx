@@ -1,9 +1,6 @@
 import { documentSpecOptions } from './document-fit-default.ts';
 import { DocumentResponsibilityFields, type DocumentIdentityPresentation } from '../components/document-responsibility.tsx';
 import { useDocumentLeave } from '../demo-presentation/document-navigation.tsx';
-/** Page DOM copied from frozen b8bcfe3 sales-current.js editor/lineTable/entryRow.
- * Final three-row funds DOM is real-data-bridge.mjs fundsField/paymentRow.
- * Native inputs keep raw text; React owns lifecycle and the current native API session only. */
 import { CurrentProductFinder, type CurrentProductFinderHandle } from './product-finder.tsx';
 import { SalesDocumentColumns, SalesDocumentColumnHead, SalesDocumentPresentation, SalesDocumentSummary, SalesProductPresentation, salesPaymentBalance, salesPaymentKind, salesDisplayedDiscount, type SalesProductCapability } from '../sales/document-presentation.tsx';
 import type { ReadScope } from '../loading/read-scope.ts';
@@ -62,16 +59,11 @@ function quantitySummary(rows: readonly SalesProposalLine[], absolute = false): 
 type SpecKind = 'color' | 'fit' | 'size';
 type IdentityPart = 'product' | SpecKind;
 const specLabels = { color: '颜色', fit: '版型', size: '尺码' };
-/** Frozen sales-current.js modal()/close(): route-owned native top layer. */
 function SalesModeConfirmation({ cancel, confirm }: { readonly cancel: () => void; readonly confirm: () => void }) {
   return <SourceDocumentDialog className="sale-source-dialog" title="切换业务类型" label="切换业务类型" closeLabel="关闭业务类型确认" close={cancel} footer={<><button type="button" className="btn" onClick={cancel}>取消</button><button type="button" className="btn primary" onClick={confirm}>确定</button></>}>
     <div className="sale-dialog-body"><p>本单数量将统一改为所选类型的默认方向，请核对所有商品。</p></div>
   </SourceDocumentDialog>;
 }
-/** Same guarded Portal reattachment used by the shared native Select action.
- * A replacement row may first mount already-open under StrictMode replay. */
-// Trigger moves a disabled native button's class onto a generated span. Keep
-// the frozen button as the actual leaf; forward Trigger's events and node ref.
 const SalesCandidateButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement>>(function SalesCandidateButton(props, ref) {
   return <button {...props} ref={ref} />;
 });
@@ -90,8 +82,6 @@ function SalesCandidateTrigger({ sourceSpecAnchor, ...props }: TriggerProps & { 
     if (!box || !view || !sourceSpecAnchor || !props.popupVisible) return;
     const place = () => {
       const anchor = sourceSpecAnchor(); if (!anchor?.isConnected || !specNode?.isConnected) return;
-      // Frozen interaction-common.js specMenu.position: choose the side with
-      // more available space, even when the other side could fit the menu.
       const bounds = anchor.getBoundingClientRect();
       if (bounds.bottom < 0 || bounds.top > view.innerHeight) { props.onVisibleChange?.(false); return; }
       const width = Math.min(250, view.innerWidth - 16), belowSpace = view.innerHeight - bounds.bottom - 8, aboveSpace = bounds.top - 8;
@@ -328,8 +318,6 @@ export function SalesProposalForm({ session, close, preparation, scope, product:
   const cancelMode = () => { modeToConfirm.current = null; setPendingMode(null); };
   const chooseMode = (mode: SalesBusinessMode) => {
     if (mode === salesBusinessMode(draft.businessType) || state.lineEdit) return;
-    // Frozen chooseEntry already counts a selected, spec-unfinished product as
-    // a document line; this session retains that same working state in entries.
     if (draft.lines.length || Object.values(state.entries).flat().some(entry => !!entry.product)) { modeToConfirm.current = mode; setPendingMode(mode); }
     else session.setBusinessMode(mode);
   };
@@ -348,8 +336,6 @@ export function SalesProposalForm({ session, close, preparation, scope, product:
     requestAnimationFrame(() => Array.from(formRef.current?.querySelectorAll<HTMLElement>('[data-line-identity]') ?? []).find(node => node.dataset.lineIdentity === key)?.focus({ preventScroll: true }));
   };
   const save = () => { if (!session.hasSpecificationInputs && !session.flushEntries()) return; const row = session.pricingLines?.find(row => !row.isGift && !row.zeroConfirmed && linePrice(row) === '0.00'); if (row) setZeroLine(row.key); else preparation?.save(); };
-  // Frozen businessType='退货/换货' uses entrySections' one-table path.
-  // Native RETURN/EXCHANGE stay internal; row controls edit explicit signs.
   const sections = [{ key: 'OUT' as const, title: '商品明细', rows: draft.lines }];
   const entryDirection = combined ? 'IN' : 'OUT';
   const pendingRows = (['IN', 'OUT'] as const).flatMap(direction => state.entries[direction].filter(entry => entry.product || entry.query.trim()).map(entry => ({ direction, entry }))).sort((a, b) => a.entry.order! - b.entry.order!);

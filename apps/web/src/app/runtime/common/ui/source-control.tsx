@@ -10,7 +10,6 @@ function sharedSourceSheet(doc:Document,css:string):CSSStyleSheet {
  let sheets=sourceSheets.get(doc);if(!sheets){sheets=new Map();sourceSheets.set(doc,sheets);}
  let sheet=sheets.get(css);if(!sheet){sheet=new doc.defaultView!.CSSStyleSheet();sheet.replaceSync(css);sheets.set(css,sheet);}return sheet;
 }
-/** The source shadow host is retained; portals belong to the SAME React root. */
 export function SourceControl(p:{css:string;attributes?:Record<string,string>;children:(portal:HTMLElement,host:HTMLElement)=>ReactNode}) {
  const host=useRef<HTMLDivElement>(null),[nodes,setNodes]=useState<{app:HTMLElement;portal:HTMLElement;host:HTMLElement}|null>(null);
  useLayoutEffect(()=>{
@@ -18,7 +17,6 @@ export function SourceControl(p:{css:string;attributes?:Record<string,string>;ch
   const controlCss=p.css+candidateMenuCss;
   let releaseStyles:()=>void;
   if('adoptedStyleSheets' in shadow&&typeof doc.defaultView?.CSSStyleSheet.prototype.replaceSync==='function'){
-   // Adopt both layers: adopted sheets follow style elements, so mixing the two would reverse Demo overrides.
    const sheets=[sharedSourceSheet(doc,sourceArcoCss),sharedSourceSheet(doc,controlCss)];
    shadow.adoptedStyleSheets=[...shadow.adoptedStyleSheets,...sheets];
    releaseStyles=()=>{shadow.adoptedStyleSheets=shadow.adoptedStyleSheets.filter(sheet=>!sheets.includes(sheet));};

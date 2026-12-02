@@ -9,7 +9,7 @@ import type { CurrentFormBarcodeContext, CurrentFormBarcodeQuery, CurrentFormCon
 function invalid(): never { throw new DomainError("INVALID_CURRENT_FORM_QUERY", "Invalid current form query"); }
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) invalid();
+    || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) invalid();
   return value as Record<string, unknown>;
 }
 function id<K extends EntityKind>(kind: K, value: unknown): EntityId<K> {

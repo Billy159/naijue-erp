@@ -1,6 +1,6 @@
 import { requireDomain } from "../../domain/src/errors.ts";
 import { entityId, nextVersion, version } from "../../domain/src/values.ts";
-import type { CustomerRecord, PartyActor, PartyAuditValues, PartyCommand, PartyDependencies, PartyKind, PartyPage, PartyRecord, PartyResult, PartyTransaction, SupplierRecord } from "./party-maintenance-ports.ts";
+import type { CustomerRecord, PartyActor, PartyAuthorization, PartyAuditValues, PartyCommand, PartyDependencies, PartyKind, PartyPage, PartyRecord, PartyResult, PartyTransaction, SupplierRecord } from "./party-maintenance-ports.ts";
 import { assertAllocatedPartyCode, checkedPartyActor, parsePartyCommand, parsePartySearch, partyKind, partyRequestKey } from "./party-maintenance-validation.ts";
 import { requestHash } from "./request-hash.ts";
 
@@ -23,7 +23,6 @@ export function createPartyMaintenanceService(dependencies: PartyDependencies) {
     const command = parsePartyCommand(body, actor, kind);
     const fingerprint = requestHash({ ...command, actor: { accountId: actor.accountId } });
     return unitOfWork.transaction(async tx => {
-      // Authorize before any receipt/record disclosure and again for an exact replay below.
       await authorization.assertAllowed(actor, kind, command.action, tx);
       const receipt = await tx.getReceipt(actor.accountId, command.requestKey, kind);
       if (receipt) {
@@ -52,8 +51,6 @@ export function createPartyMaintenanceService(dependencies: PartyDependencies) {
         }
         if (command.action === "RESTORE") requireDomain(!previous.enabled, "INVALID_PARTY_STATE", "Party is already enabled");
         const enabled = command.action === "EDIT" ? command.enabled : command.action === "DISABLE" ? false : command.action === "RESTORE" ? true : previous.enabled;
-        // The modal may atomically rename and disable: check the proposed transition,
-        // never only the dedicated DISABLE action, before any native write.
         if (kind === "CUSTOMER" && previous.enabled && !enabled) requireDomain(!(await tx.customerIsEnabledHallDefault(entityId("customer", previous.id))), "CUSTOMER_DEFAULT_IN_USE", "An enabled hall still uses this default customer");
         next = { ...previous, name: command.action === "EDIT" ? command.name : previous.name, enabled,
           version: nextVersion(previous.version), updatedAt: timestamp };
@@ -92,4 +89,11 @@ export function createPartyMaintenanceService(dependencies: PartyDependencies) {
       });
     }
   });
+}
+
+export function createSourcePartyAuthorization(): PartyAuthorization {
+  return { async assertAllowed(actor, kind, intent) {
+    const current = checkedPartyActor(actor); partyKind(kind);
+    requireDomain(intent === "CANDIDATES" || current.role === "ADMIN" || current.role === "WAREHOUSE", "FORBIDDEN", "Party maintenance requires an approved maintenance role");
+  } };
 }

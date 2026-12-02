@@ -1,9 +1,7 @@
 import { InactiveReadScopeError, type ReadScope } from './read-scope.ts';
 
 export interface AsyncLeafDefinition<T> {
-  /** Import code only. Business reads belong to the scoped query executor. */
   readonly load: () => Promise<T>;
-  /** Resolve only after necessary styles are ready, not merely after inserting a link. */
   readonly loadStyles?: () => Promise<unknown>;
 }
 
@@ -15,7 +13,6 @@ interface Entry {
   retain: boolean;
 }
 
-/** Explicit activation only: no hover, idle, startup or predicted-route prefetch. */
 export class AsyncLeafRegistry<T extends Definitions> {
   readonly #definitions: T;
   readonly #entries = new Map<keyof T, Entry>();
@@ -36,7 +33,6 @@ export class AsyncLeafRegistry<T extends Definitions> {
     this.#maxRetainedEntries = options.maxRetainedEntries;
   }
 
-  /** Call only from an authorized route/action/tab activation, including a deep link. */
   load<K extends keyof T & string>(key: K, scope: ReadScope): Promise<Loaded<T[K]>> {
     if (!scope.active) return Promise.reject(new InactiveReadScopeError());
     if (!Object.hasOwn(this.#definitions, key)) return Promise.reject(new Error('Unknown async leaf.'));
@@ -66,8 +62,6 @@ export class AsyncLeafRegistry<T extends Definitions> {
       entry.retain = true;
       this.#touch(key, entry);
     }
-    // Dynamic imports cannot reliably be physically cancelled. Each consumer can
-    // still detach immediately without cancelling another consumer's code load.
     return waitForScope(entry.promise, scope) as Promise<Loaded<T[K]>>;
   }
 
@@ -76,7 +70,6 @@ export class AsyncLeafRegistry<T extends Definitions> {
     return entry ? (entry.ready ? 'loaded' : 'loading') : 'unloaded';
   }
 
-  /** Release ready references, keeping in-flight deduplication until settlement. */
   clear(): void {
     for (const [key, entry] of this.#entries) {
       if (entry.ready) this.#entries.delete(key);

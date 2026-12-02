@@ -1,19 +1,15 @@
 import { inventorySourceRowVisible } from "../display-projection.ts";
 import type { InventoryCellTarget, InventoryColorFit, InventoryPageView, InventoryProduct, InventoryRow, InventorySize, StockCell } from '../contracts.ts';
 
-/** Geometry is supplied by the verified renderer, never inferred from the Demo. */
 export interface InventoryWindowLayout {
   readonly hideKnownZeroRows?: boolean;
   readonly heights: Readonly<Record<InventoryWindowRow['kind'], number>>;
-  /** Optional cached per-row measurement, e.g. first-row product metadata wrap. */
   readonly measuredRowHeight?: (row: InventoryWindowRowContent) => number | undefined;
   readonly sizeWidth: number | ((size: InventorySize, index: number, sectionKey: string) => number);
   readonly subtotal: boolean;
   readonly total: boolean;
-  /** Display-only row projection; canonical FIT/SKU lookup remains intact. */
   readonly hideFit?: boolean;
   readonly collapsedProducts: ReadonlySet<string>;
-  /** Same JSON [product ID, color ID, FIT ID] keys as the canonical matrix. */
   readonly collapsedColors: ReadonlySet<string>;
 }
 interface RowBase { readonly key: string; readonly index: number; readonly sectionIndex: number; readonly top: number; readonly height: number }
@@ -37,20 +33,17 @@ export interface InventoryWindowSection {
   readonly sizeExtent: number;
 }
 export interface InventoryWindowViewport {
-  /** Horizontal scroll is the moving size axis, excluding the fixed areas. */
   readonly scrollLeft: number;
   readonly scrollTop: number;
   readonly width: number;
   readonly height: number;
   readonly fixedLeadingWidth: number;
   readonly fixedTrailingWidth: number;
-  /** Existing chrome above the matrix, inside this viewport. */
   readonly stickyHeaderOffset: number;
   readonly overscanRows: number;
   readonly overscanColumns: number;
 }
 export interface AxisWindow {
-  /** Half-open logical range [start, end). No data is removed from the model. */
   readonly start: number;
   readonly end: number;
   readonly before: number;
@@ -69,7 +62,6 @@ export interface InventoryViewportWindow {
   readonly range: AxisWindow;
   readonly rows: readonly InventoryWindowRow[];
   readonly sections: readonly InventorySectionWindow[];
-  /** Optional single pinned section header; top includes next-section push-off. */
   readonly stickyHeader: { readonly row: InventoryWindowRow; readonly section: InventoryWindowSection; readonly top: number } | null;
 }
 export interface InventoryLogicalCell {
@@ -88,7 +80,6 @@ export interface InventoryCellLocation {
   readonly cell: StockCell;
   readonly sectionIndex: number;
   readonly columnIndex: number;
-  /** Null when its owning product or color/FIT is collapsed. */
   readonly rowIndex: number | null;
   readonly reveal: { readonly productId: string | null; readonly colorFitKey: string | null };
 }
@@ -103,15 +94,11 @@ export interface InventoryScrollAnchor {
   readonly productId: string | null;
   readonly colorFitKey: string | null;
   readonly offsetWithinRow: number;
-  /** Captured visible header occlusion below chrome, including section push-off. */
   readonly insetBelowChrome: number;
-  /** Preserve transition context, while remeasuring fully pinned headers. */
   readonly headerContext: { readonly sectionKey: string; readonly mode: 'pinned' | 'push-off' } | null;
 }
 
-/** Overscan is a technical safety boundary, not a business page-size limit. */
 export const MAX_INVENTORY_OVERSCAN = 100;
-/** Validate caller geometry before adapters translate coordinate systems. */
 export function validateInventoryWindowViewport(viewport: InventoryWindowViewport): void { validateViewport(viewport); }
 export const inventoryColorFitKey = (productId: string, colorId: string, fitId: string): string => JSON.stringify([productId, colorId, fitId]);
 export const inventorySectionKey = (product: InventoryProduct): string => JSON.stringify([product.sizeGroup.id, product.sizes.map(size => [size.id, size.label])]);
@@ -119,11 +106,6 @@ const warehouseKey = (groupKey: string, warehouseId: string): string => JSON.str
 interface SectionIndex { readonly section: InventoryWindowSection; readonly offsets: readonly number[]; readonly sizeIndices: ReadonlyMap<string, number>; readonly warehouseRows: readonly number[] }
 interface GroupIndex { readonly product: InventoryProduct; readonly group: InventoryColorFit; readonly sectionIndex: number; readonly warehouses: ReadonlyMap<string, InventoryRow>; readonly displayKey: string }
 
-/**
- * Index only row/group/column metadata. It never traverses row.cells or copies
- * warehouse × SKU cells, and never derives an exact total from a visible slice.
- * Input must already have passed the canonical inventory response validator.
- */
 export class InventoryWindowModel {
   readonly data: InventoryPageView;
   readonly rows: readonly InventoryWindowRow[];
@@ -261,7 +243,6 @@ export class InventoryWindowModel {
     return { range, rows, sections, stickyHeader: pinned };
   }
 
-  /** O(1) column geometry for retaining one focused cell outside a window. */
   column(sectionIndex: number, index: number): InventoryWindowColumn | null {
     const entry = this.#sectionIndices[sectionIndex];
     const size = entry?.section.sizes[index];
@@ -281,7 +262,6 @@ export class InventoryWindowModel {
     return { address, product: entry.product, group: entry.group, source, size: entry.product.sizes[columnIndex]!, cell, sectionIndex: entry.sectionIndex, columnIndex, rowIndex: this.#visibleWarehouses.get(warehouseKey(groupKey, address.warehouseId)) ?? null, reveal: { productId: this.#collapsedProducts.has(address.productId) ? address.productId : null, colorFitKey: this.#collapsedColors.has(entry.displayKey) ? entry.displayKey : null } };
   }
 
-  /** A focus representative is always an actual applicable canonical source. */
   #displayAddress(address: InventoryLogicalCell): InventoryLogicalCell | null {
     if (!this.#hideFit) { const cell = this.resolveCell(address)?.cell; return cell && cell.state !== 'not-applicable' ? address : null; }
     const parts = this.#displayGroups.get(JSON.stringify([address.productId, address.colorId, null])) ?? [];

@@ -4,12 +4,8 @@ import type { NativeSalesSaveProposal } from '../../../../../packages/applicatio
 import type { SalesDetailDto, SalesReader } from '../contracts.ts';
 import type { ReadScope } from '../../loading/read-scope.ts';
 
-/** Wire counterparts of the existing native contracts. No actor, role or scope is sent. */
 type Wire<T> = T extends bigint ? string : T extends string ? string : T extends number ? number
   : T extends readonly (infer Item)[] ? readonly Wire<Item>[] : T extends object ? { readonly [K in keyof T]: Wire<T[K]> } : T;
-/** Nullable saved facts remain facts in the ordinary editor. CREATE and changed
- * economics still pass the strict validator; existing SAVE is compared to its
- * locked prior document on the server, never authorized by this wire type. */
 export type SalesDraftDto = Omit<Wire<SalesDraft>, 'lines'> & { readonly lines: readonly (Omit<Wire<SalesDraft['lines'][number]>, 'isCurrent' | 'pricingRule'> & {
   readonly isCurrent: true; readonly pricingRule: SalesPricingRule | null;
 })[] };
@@ -23,13 +19,11 @@ export interface SalesCommandReceiptDto {
 }
 export interface SalesCommandClient {
   execute(command: SalesCommandDto, signal: AbortSignal): Promise<SalesCommandResultDto>;
-  /** Recovery is always bound to the original complete command, never only a loose key. */
   receipt(command: SalesCommandDto, signal: AbortSignal): Promise<SalesCommandReceiptDto>;
 }
 export type SalesCommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
 export type SalesCommandOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
 export interface SalesSettlementDiagnostic { readonly netDue: string; readonly settled: string; readonly difference: string }
-/** Only canonical bounded integer facts with consistent arithmetic are retained. */
 export function validatedSettlementDiagnostic(value: unknown): SalesSettlementDiagnostic | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
@@ -39,7 +33,6 @@ export function validatedSettlementDiagnostic(value: unknown): SalesSettlementDi
   if (BigInt(netDue) - BigInt(settled) !== BigInt(difference) || difference === '0') return null;
   return Object.freeze({ netDue, settled, difference });
 }
-/** Safe constants and validated arithmetic only; no response messages, URLs, credentials or causes. */
 export class SalesCommandError extends Error {
   readonly kind: SalesCommandErrorKind; readonly code: string; readonly outcome: SalesCommandOutcome; readonly status: number | null; readonly settlement: SalesSettlementDiagnostic | null;
   constructor(kind: SalesCommandErrorKind, code: string, outcome: SalesCommandOutcome, status: number | null = null, settlement: unknown = null) {
@@ -48,20 +41,13 @@ export class SalesCommandError extends Error {
     this.kind = kind; this.code = code; this.outcome = outcome; this.status = status; this.settlement = code === 'SETTLEMENT_MISMATCH' ? validatedSettlementDiagnostic(settlement) : null;
   }
 }
-/** Future host integration only. Implementations must use actual authorized current
- * product/SKU/reference/account providers, not historical filter candidates. These
- * prepared client facts are proposals, NEVER server pricing/authorization authority. */
 export interface SalesFormPreparationProvider {
   prepareCreate(signal: AbortSignal): Promise<SalesDraftDto>;
   prepareEdit(detail: SalesDetailDto, signal: AbortSignal): Promise<SalesDraftDto>;
 }
-/** Complete native NEW-form preparation remains unavailable. The separately
- * opt-in existing-document editor does not turn missing providers into facts. */
 export const salesCommandUiActivation = Object.freeze({ available: false, reason: 'NATIVE_FORM_PROVIDERS_UNAVAILABLE' } as const);
 export interface SalesCommandWorkspaceOptions {
-  /** Host-selected ordinary document workflow; inventory basis is not provenance. */
   readonly documentListProfile?: 'source-confirmed-ordinary-documents-v1';
-  /** Session-owned scope, retained across route detach. Identity changes dispose it. */
   readonly scope: ReadScope;
   readonly client: SalesCommandClient;
   readonly reader: Pick<SalesReader, 'readDetail'>;

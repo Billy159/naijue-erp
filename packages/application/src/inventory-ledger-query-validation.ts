@@ -150,8 +150,6 @@ export function checkedInventoryLedgerSnapshot(value: unknown, parameters: Inven
       const d = item.display!;
       if ((f.dateFrom !== null && d.date < f.dateFrom) || (f.dateTo !== null && d.date > f.dateTo)
         || (f.businessType !== null && d.businessType !== f.businessType)) reject();
-      // The SQL source predicate uses the database's lowercase rules. Repeating it
-      // with JavaScript Unicode lowercase could reject a valid locale-specific match.
     }
   }
   if (nextCursor !== null && (entries.length !== parameters.pageSize || previous === null || nextCursor.postedAt !== previous.postedAt || nextCursor.entryId !== previous.entryId)) reject();

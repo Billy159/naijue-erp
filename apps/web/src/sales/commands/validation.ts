@@ -16,8 +16,6 @@ function object(value: unknown, keys: readonly string[]): Record<string, unknown
   if (Object.keys(row).length !== keys.length || keys.some(key => !Object.hasOwn(row, key))) invalid(); return row;
 }
 export function validSalesId(value: unknown): value is string { return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value); }
-/** Native-key subset: dot-only path segments normalize outside the receipt route.
- * Refuse them before allocation/dispatch rather than generate an unrecoverable key. */
 export function validRequestKey(value: unknown): value is string { return typeof value === 'string' && value !== '.' && value !== '..' && /^[A-Za-z0-9._:-]{1,200}$/.test(value); }
 function version(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1; }
 function text(value: unknown): asserts value is string { if (typeof value !== 'string') invalid(); }
@@ -29,15 +27,10 @@ function positive(value: unknown): asserts value is number { if (!version(value)
 function array(value: unknown, maximum: number): readonly unknown[] { if (!Array.isArray(value) || value.length > maximum) invalid(); return value; }
 function choice(value: unknown, choices: readonly unknown[]): void { if (!choices.includes(value)) invalid(); }
 
-/** Existing native arithmetic only. Current product minimum/enabled/reference scope
- * remains trusted server policy; this is not a catalogue fact resolver. */
 export interface SalesDraftValidationContext {
   readonly previous?: SalesDraftDto;
-  /** Wire shape only: non-null CAS and the backend's locked prior-fact comparison
-   * are required. This flag never grants permission or authorizes null changes. */
   readonly existingWire?: true;
   readonly requireCompletePricing?: true;
-  /** Read-only verified original-history projection, never a SAVE field. */
   readonly historicalSaleOrigin?: SalesDetailDto['historicalSaleOrigin'];
 }
 const economicFields = ['id', 'salesId', 'lineNo', 'skuId', 'quantity', 'referencePrice', 'dealPrice', 'pricingRule', 'discountTenths', 'zeroConfirmed', 'lineAmount', 'allocatedDiscount', 'isGift', 'isCurrent'] as const;

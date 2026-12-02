@@ -5,7 +5,6 @@ import { businessDate, entityId, minorAmount, quantity, version } from "../../..
 import type { EntityKind, EntityId } from "../../../packages/domain/src/values.ts";
 import { parseNativeSalesSaveProposal } from '../../../packages/application/src/native-sales-preparation.ts';
 
-/** Transport validation only. Reference existence/scope and economics remain trusted server policy. */
 function invalid(): never { throw new DomainError("INVALID_HTTP_INPUT", "Request does not match the sales HTTP contract"); }
 function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)
@@ -31,7 +30,6 @@ function choice<const T extends string>(value: unknown, values: readonly T[]): T
 }
 export function parseRequestKey(value: unknown): string {
   const key = string(value);
-  // The exact caller key is preserved, never trimmed, generated, or replaced on retry.
   if (!/^[A-Za-z0-9._:-]{1,200}$/.test(key)) invalid();
   return key;
 }
@@ -65,7 +63,6 @@ function draft(value: unknown, retainUnknown: boolean): SalesDraft {
     lines: array(row.lines).map(value => line(value, retainUnknown)), settlements: array(row.settlements).map(value => settlement(value, retainUnknown)) };
 }
 export function parseSalesCommand(body: unknown, actor: ActorContext): SalesCommand {
-  // Select the exact key set before constructing any trusted command. No stripping/coercion/defaults.
   if (body === null || typeof body !== "object" || Array.isArray(body)) invalid();
   const action = choice((body as Record<string, unknown>).action, ["SAVE", "APPROVE", "UNAPPROVE", "VOID"]);
   if(action==='SAVE'&&Object.hasOwn(body,'proposal')){
@@ -78,9 +75,6 @@ export function parseSalesCommand(body: unknown, actor: ActorContext): SalesComm
   const requestKey = parseRequestKey(row.requestKey);
   if (action === "SAVE") {
     const expectedVersion = row.expectedVersion === null ? null : version(integer(row.expectedVersion));
-    // Structural compatibility only: the locked ordinary service compares each
-    // nullable retained fact with its actual prior row. A nonnull version is NOT
-    // authority to invent nulls on new/changed rows or bypass economics.
     return { actor, action, requestKey, expectedVersion, draft: draft(row.draft, expectedVersion !== null) };
   }
   return { actor, action, requestKey, expectedVersion: version(integer(row.expectedVersion)), salesId: id("sales", row.salesId) };

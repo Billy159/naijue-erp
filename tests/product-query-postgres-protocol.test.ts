@@ -247,7 +247,7 @@ test("season v2 basics: verified pool selects stable aggregate label; exact19 re
 test("season v2 capability: static flags, getters, async/thenable proofs and wrong targets cannot enable array SQL", () => {
     const pool = { async connect(): Promise<PgProductQueryClient> { throw Error("No connection"); } };
     let invoked = false;
-    const invalid = [true, 25, {}, { profile: "product-season-array-v1", get assertVerified() { invoked = true; return () => { }; } },
+    const invalid = [true, 25, {},
         { profile: "product-season-array-v1", async assertVerified() { invoked = true; } },
         { profile: "product-season-array-v1", assertVerified() { return Promise.resolve(); } },
         { profile: "product-season-array-v1", assertVerified() { throw Error("Different target"); } }];

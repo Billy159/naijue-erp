@@ -34,7 +34,6 @@ export function addQuantity(a: Quantity, b: Quantity): Quantity { return checked
 export function negateQuantity(value: Quantity): Quantity { return checkedQuantity(-value); }
 
 declare const moneyBrand: unique symbol;
-/** Exact minor-unit integer. Scale/monetary cap are not silently selected by this type. */
 export type MinorAmount = bigint & { readonly [moneyBrand]: true };
 export function minorAmount(value: string): MinorAmount {
   requireDomain(typeof value === "string" && canonicalInteger.test(value), "INVALID_MONEY", "Amount must be an exact canonical minor-unit integer string");
@@ -44,7 +43,6 @@ export function addMoney(a: MinorAmount, b: MinorAmount): MinorAmount { return (
 export function negateMoney(value: MinorAmount): MinorAmount { return (-value) as MinorAmount; }
 export function multiplyMoney(price: MinorAmount, count: Quantity): MinorAmount { return (price * count) as MinorAmount; }
 
-/** Caller supplies a confirmed scale; optional cap belongs to that confirmed boundary, not a guessed business maximum. */
 export function decimalToMinor(value: string, policy: { readonly scale: number; readonly maxAbsMinor?: bigint }): MinorAmount {
   requireDomain(Number.isSafeInteger(policy.scale) && policy.scale >= 0 && policy.scale <= 20,
     "INVALID_MONEY_SCALE", "Utility scale must be an integer from 0 to 20; no production scale is configured");

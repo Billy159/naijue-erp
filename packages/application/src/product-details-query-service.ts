@@ -6,7 +6,6 @@ import type { ActorContext } from "./ports.ts";
 import type { ProductQuery } from "./product-query-ports.ts";
 import type { ProductBarcodePage, ProductBarcodeQueryResult, ProductBarcodeRecordQuery, ProductBarcodeSkuPage, ProductBarcodeSkuQuery, ProductDetailsQueryDependencies, ProductDetailsReadIntent, ProductDetailsScopedRead } from "./product-details-query-ports.ts";
 
-/** Target-only reads of existing fields; no schema, command or inventory writer. */
 export function createProductDetailsQueryService(dependencies: ProductDetailsQueryDependencies) {
   if (typeof dependencies?.authorization?.authorize !== "function" || typeof dependencies?.reader?.readPrices !== "function"
     || typeof dependencies.reader.readBarcodes !== "function" || !Object.hasOwn(dependencies, "stockReader")
@@ -39,7 +38,6 @@ export function createProductDetailsQueryService(dependencies: ProductDetailsQue
     readBarcodes,
     async readStockOverview(actor: ActorContext, input: unknown, signal: AbortSignal) {
       const p = parseProductStockOverviewQuery(input), current = checkedProductActor(actor); activeProductRead(signal);
-      // Authorization compatibility only. This never reads or aggregates the legacy stock page.
       const grant = await authorize(current, productDetailsIntent("stock", { productId: p.productId, page: 1, pageSize: 20 }), signal); activeProductRead(signal);
       const scope = checkedProductStockOverviewScope({ actor: current, intent: Object.freeze({ kind: "stock-overview", parameters: p }),
         grant: Object.freeze({ ...grant }), parameters: p, signal });

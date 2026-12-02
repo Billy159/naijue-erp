@@ -71,8 +71,6 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
         if (!scope.active) { release(); return { dispose: () => {}, canLeave: () => true }; }
         const reader = module.createStaffSettingsHttpReader(http);
         staff ??= module.createStaffSettingsWorkspace({ scope: ownerScope(), roles, reader, client: module.createStaffSettingsCommandClient(http), newRequestKey: options.newRequestKey, writesEnabled: enabled(flags?.staffSettings, true), onAccessFailure: access, hasOtherUnresolvedWrite: () => !!(stores?.hasUnresolvedWrite() || payments?.hasUnresolvedWrite() || parties?.hasUnresolvedWrite()) });
-        // Staff already contains its paired account and owns the combined maintenance form.
-        // The old accounts deep link resolves here without creating a second daily workflow.
         const workspace = staff;
         paint(<module.StaffRuntime scope={scope} reader={reader} directory={directoryModule.createOrganizationSettingsDirectory({ scope, http })} roles={roles} canPrepare={enabled(flags?.staffSettings, true)()} workspace={workspace} audit={audit()} onAccessFailure={access} />);
         return { dispose: () => release(), canLeave: workspace.canLeave };

@@ -8,8 +8,6 @@ export interface DictionarySchemeQuery { readonly schemeId: string }
 export type DictionaryReadIntent =
   | { readonly kind: DictionaryKind; readonly operation: 'list'; readonly parameters: DictionaryListQuery }
   | { readonly kind: 'barcode-schemes'; readonly operation: 'detail'; readonly parameters: DictionarySchemeQuery };
-/** Server-only explicit catalogue enumeration/target grant. Not a transaction-candidate grant.
- * No provider or role default is supplied. The trusted host must recheck current access. */
 export interface DictionaryReadGrant { readonly kind: DictionaryKind; readonly targetId: string | null }
 export interface DictionaryReadAuthorization {
   authorize(actor: ActorContext, intent: DictionaryReadIntent, signal: AbortSignal): Promise<DictionaryReadGrant>;
@@ -20,8 +18,6 @@ export interface DictionaryScopedRead {
 export interface DictionarySize { readonly id: string; readonly name: string; readonly displayOrder: number }
 export interface DictionarySizeGroup { readonly id: string; readonly name: string; readonly sizes: readonly DictionarySize[] }
 export interface DictionarySeason { readonly id: string; readonly name: string }
-/** Descriptions only; never executable rules or an instruction to regenerate old barcodes.
- * Native schema has no applicability/prefix/segments facts. Null applicability is explicit. */
 export interface DictionaryBarcodeScheme {
   readonly id: string; readonly name: string; readonly barcodeType: string; readonly ruleDescription: string;
   readonly codeLength: number | null; readonly ruleVersion: string; readonly status: 'CURRENT' | 'HISTORICAL';

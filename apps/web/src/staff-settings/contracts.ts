@@ -1,7 +1,6 @@
 import type { QueryRead } from '../loading/latest-query.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
 import type { SettingsDirectoryReader, SettingsReference } from '../settings/stores/maintenance-contracts.ts';
-/** Safe private projection of frozen B05 native reads. No credential fields. */
 export interface StaffSettingsRecord {
   readonly id: string; readonly name: string; readonly role: string;
   readonly hall: SettingsReference | null; readonly contact: string | null;
@@ -18,19 +17,16 @@ export interface StaffSettingsPage {
   readonly page: number; readonly pageSize: 20 | 50 | 100;
 }
 export interface StaffSettingsReader {
-  /** Only explicit server capabilities may enable filters; never filter one page locally. */
   readonly capabilities?: { readonly roleFilter?: true; readonly loginStatusFilter?: true | 'open-only'; readonly loginNameSearch?: true };
   readList(read: QueryRead<StaffSettingsQuery>): Promise<StaffSettingsPage>;
   readDetail(read: QueryRead<{ readonly id: string }>): Promise<StaffSettingsRecord | null>;
 }
 export interface StaffRoleOption { readonly value: string; readonly label: string; readonly requiresHall: boolean }
-/** Safe session draft only. Plaintext passwords live exclusively in the mounted input. */
 export interface StaffSettingsDraft {
   readonly name: string; readonly role: string; readonly hall: SettingsReference | null;
   readonly contact: string; readonly loginName: string; readonly loginEnabled: boolean;
 }
 export interface StaffSettingsProps {
-  /** Optional actual audit read capability; absent remains unavailable. */
   readonly audit?: import('../settings/audit/contracts.ts').SettingsAuditCapability;
   readonly scope: ReadScope; readonly reader?: StaffSettingsReader;
   readonly directory?: SettingsDirectoryReader; readonly roles: readonly StaffRoleOption[];
@@ -50,13 +46,12 @@ export interface AccountSettingsReader {
   readDetail(read: QueryRead<{ readonly id: string }>): Promise<AccountSettingsRecord | null>;
 }
 
-export type StaffCommand = import('../../../../packages/application/src/staff-maintenance-ports.ts').StaffMaintenanceCommand;
+export type StaffCommand = import('../../../../packages/application/src/staff-maintenance-service.ts').StaffMaintenanceCommand;
 export type StaffReceiptIdentity = { readonly requestKey: string; readonly action: 'CREATE' }
   | { readonly requestKey: string; readonly action: 'EDIT' | 'LEAVE' | 'REINSTATE'; readonly id: string; readonly expectedVersion: number };
 export interface StaffCommandResult { readonly operationId: string; readonly kind: 'STAFF'; readonly targetId: string; readonly version: number }
 export interface StaffCommandReceipt { readonly requestKey: string; readonly action: StaffCommand['action']; readonly status: 'COMMITTED'; readonly completedAt: string; readonly result: StaffCommandResult }
 export interface StaffCommandClient {
-  /** Password-bearing command is transient request input, never retained in a snapshot or retry queue. */
   execute(command: StaffCommand, signal: AbortSignal): Promise<StaffCommandResult>;
   receipt(original: StaffReceiptIdentity, signal: AbortSignal): Promise<StaffCommandReceipt>;
 }

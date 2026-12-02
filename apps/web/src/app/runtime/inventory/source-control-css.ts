@@ -1,4 +1,3 @@
-// Unchanged control CSS from accepted frozen Demo JSX. Global final layers remain C-owned.
 export const productCss = `
 :host{display:block;width:100%;min-width:0;font:13px Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink);--arcoblue-6:var(--ca-primary-rgb);--primary-6:var(--ca-primary-rgb);--color-text-1:var(--ca-ink);--color-text-2:var(--ca-ink-2);--color-border-2:var(--ca-control-border)}
 #root{width:100%;min-width:0}

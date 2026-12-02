@@ -3,7 +3,10 @@ import test from 'node:test';
 import Fastify from 'fastify';
 import { createSalesQueryHttpPlugin } from './sales-query-http.ts';
 import { createTransferQueryHttpPlugin } from './transfer-query-http.ts';
-import { registerDocumentQueryRoutes } from './register-document-query-routes.ts';
+import { registerSalesRoutes } from './routes/sales-routes.ts';
+import { registerTransferRoutes } from './routes/transfer-routes.ts';
+import type { RegisteredAuthRoutes } from './routes/auth-routes.ts';
+import type { Runtime27CommandIssuer } from '../../../adapters/postgres/src/runtime27-command-issuer.ts';
 import { DomainError } from '../../../packages/domain/src/errors.ts';
 import { actor, ids } from '../../../tests/support/synthetic-fixtures.ts';
 const revision = 'a'.repeat(64);
@@ -95,12 +98,11 @@ test('Exact35 registers ordinary sales and transfer queries and authenticates be
     const app = Fastify();
     t.after(() => app.close());
     const policy = { async authorize(): Promise<never> { assert.fail('Anonymous request reached authorization'); } };
-    registerDocumentQueryRoutes(app, {
-        pool: { async connect(): Promise<never> { assert.fail('Anonymous request reached the pool'); } },
-        authenticate: async () => null, authenticateTransfer: async () => null,
-        policies: { sales: policy, transfers: policy }, anchorProfile: 'EXACT35',
-        ordinaryRead: { profile: 'EXACT27', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', async assertReady() { } },
-    });
+    const pool = { async connect(): Promise<never> { assert.fail('Anonymous request reached the pool'); } };
+    const auth = { authenticate: async () => null, authenticateTransfer: async () => null } as unknown as RegisteredAuthRoutes;
+    const issuer = { ordinaryRead: { profile: 'EXACT27', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', async assertReady() { } } } as unknown as Runtime27CommandIssuer;
+    registerSalesRoutes(app, { pool, auth, authorization: policy, issuer, now: () => '2026-12-02T00:00:00.000Z' });
+    registerTransferRoutes(app, { pool, auth, authorization: policy, issuer, now: () => '2026-12-02T00:00:00.000Z' });
     await app.ready();
     for (const [kind, routes] of [['sales', ['query', 'totals/query', 'detail/query', 'history/query']], ['transfers', ['query', 'detail/query', 'history/query']]] as const) {
         for (const route of routes) {

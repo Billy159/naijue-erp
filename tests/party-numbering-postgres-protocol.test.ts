@@ -5,7 +5,7 @@ import type { PgSalesPool, PgSalesResult } from "../adapters/postgres/src/sales-
 import { PostgresPartyUnitOfWork } from "../adapters/postgres/src/party-maintenance-store.ts";
 import { createPartyMaintenanceService } from "../packages/application/src/party-maintenance-service.ts";
 import { createApprovedPartyCodeAllocator, PARTY_SEQUENCE_MAX } from "../packages/application/src/party-numbering.ts";
-import { createSourcePartyAuthorization } from "../packages/application/src/party-maintenance-policy.ts";
+import { createSourcePartyAuthorization } from "../packages/application/src/party-maintenance-service.ts";
 import type { PartyKind } from "../packages/application/src/party-maintenance-ports.ts";
 import { partyActor, partyId } from "./support/party-synthetic-store.ts";
 

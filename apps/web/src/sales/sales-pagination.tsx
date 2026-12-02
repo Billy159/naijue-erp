@@ -4,7 +4,6 @@ import type { ReadScope } from '../loading/read-scope.ts';
 import { DemoPageSizeSelect } from '../demo-controls/page-size-select.tsx';
 import { pageFacts, salesCount, salesPageSizes } from './model.ts';
 
-/** Domain range/size semantics remain local; shared pager preserves exact totals. */
 const options = salesPageSizes.map(size => ({ value: String(size), label: `${size}张/页` }));
 export function SalesPagination(props: { readonly scope: ReadScope; readonly active?: boolean; readonly page: number; readonly pageSize: SalesQueryPageSize; readonly total: string | null;
   readonly busy: boolean; readonly onPage: (page: number) => void; readonly onPageSize: (size: SalesQueryPageSize) => void }) {

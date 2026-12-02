@@ -10,7 +10,6 @@ export class LoginAdmissionRejected extends Error {
   constructor(retryAfterSeconds: number) { super('Login capacity is exhausted'); this.name = 'LoginAdmissionRejected'; this.retryAfterSeconds = retryAfterSeconds; }
 }
 type Bucket = { tokens: number; at: number; expiresAt: number };
-/** Explicit injected budgets only. No account mutation, waiting queue, timer, raw username/IP keys or proxy header inference. */
 export function createLoginAdmission(options: {
   readonly global: LoginRateBudget; readonly source: LoginRateBudget; readonly sourceAccount: LoginRateBudget;
   readonly entryTtlMillis: number; readonly maxEntries: number; readonly maxRetryAfterSeconds: number;
@@ -43,7 +42,6 @@ export function createLoginAdmission(options: {
     global ??= fresh(globalRate, at);
     const a = buckets.get(sourceKey) ?? fresh(sourceRate, at), b = buckets.get(pairKey) ?? fresh(pairRate, at);
     refill(global, globalRate, at); refill(a, sourceRate, at); refill(b, pairRate, at);
-    // In-flight account occupancy is independent of source. No cumulative failures or permanent account lock.
     if (inFlight.has(accountKey)) return reject(1);
     const wait = Math.max(...[[global, globalRate], [a, sourceRate], [b, pairRate]].map(([bucket, rate]) => {
       const state = bucket as Bucket, budget = rate as LoginRateBudget;

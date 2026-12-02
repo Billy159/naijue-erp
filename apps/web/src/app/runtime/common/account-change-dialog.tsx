@@ -12,7 +12,6 @@ export interface OwnPasswordFields {
 
 export type OwnPasswordErrors = Partial<Record<OwnPasswordField, string>> & { readonly form?: string };
 
-/** T38 approved Arco modal presentation. Validation and authenticated submit stay with the host. */
 export function ChangeOwnPasswordDialogView({ visible, submitting, fields, errors, onCancel, onSubmit, onFieldChange, onAfterOpen }: {
   readonly visible: boolean;
   readonly submitting: boolean;

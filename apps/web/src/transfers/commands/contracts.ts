@@ -3,7 +3,6 @@ import type { NativeTransferSaveProposal } from '../../../../../packages/applica
 import type { TransferDetailDto, TransferReader, TransferWire } from '../contracts.ts';
 import type { ReadScope } from '../../loading/read-scope.ts';
 
-/** Existing native wire contract. Identity, role, creation and approval facts stay server-owned. */
 export type TransferDraftDto = TransferWire<TransferDraft>;
 export type TransferCommandDto = { readonly action: 'SAVE'; readonly requestKey: string; readonly expectedVersion: number | null; readonly draft: TransferDraftDto }
   | { readonly action: 'SAVE'; readonly requestKey: string; readonly expectedVersion: number | null; readonly proposal: NativeTransferSaveProposal }
@@ -23,11 +22,8 @@ export class TransferCommandError extends Error {
     this.name = kind === 'aborted' ? 'AbortError' : 'TransferCommandError'; this.kind = kind; this.code = code; this.outcome = outcome; this.status = status;
   }
 }
-/** Explicit trusted current-reference and approved-number preparation. No historical
- * filter candidate, random number, eager catalogue or local fixture fallback. */
 export interface TransferFormPreparationProvider { prepareCreate(signal: AbortSignal): Promise<TransferDraftDto> }
 export interface TransferCommandCapability { readonly workspace: import('./controller.ts').TransferCommandWorkspace; readonly preparation?: TransferFormPreparationProvider;
-  /** Explicit current-form/native-preparation host; never inferred from read access. */
   readonly manualCreate?: { readonly open: () => Promise<import('../../current-form/transfer-create.ts').TransferNewDocumentSession>; readonly canLeave: () => boolean };
 }
 export interface TransferCommandWorkspaceOptions {
@@ -38,7 +34,6 @@ export interface TransferCommandWorkspaceOptions {
   readonly existingPreparation?: import('../../current-form/existing-document-preparation.ts').TransferExistingPreparation;
   readonly existingReader?: ReturnType<typeof import('../../current-form/http-reader.ts').createCurrentFormHttpReader>;
 }
-/** Raw strings are session-owned too, so invalid input cannot evade leave guards. */
 export interface TransferFormInput { readonly businessDate: string; readonly note: string; readonly quantities: Readonly<Record<string, string>> }
 export interface TransferCommandWriteState {
   readonly phase: 'idle' | 'submitting' | 'checking' | 'replaying' | 'uncertain' | 'rejected' | 'committed';

@@ -30,8 +30,6 @@ export interface ProductMediaUploadDto { readonly uploadId: string; readonly mim
 export interface ProductMediaConsumeInput {
   readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadId: string; readonly signal: AbortSignal;
 }
-/** Private command-side facts only. Never serialize these storage references as upload/HTTP output.
- * Native image ID and same-client image audit/receipt remain the actual root writer's responsibility. */
 export interface PreparedProductMediaStage {
   readonly profile: typeof PRODUCT_MEDIA_STAGE_PROFILE; readonly uploadId: string; readonly fileRef: string;
   readonly actorAccountId: string; readonly productId: string | null; readonly commandKey: string; readonly uploadKey: string;
@@ -49,7 +47,7 @@ function ready(ok: unknown): asserts ok { requireDomain(ok, "PRODUCT_MEDIA_NOT_R
 function input(ok: unknown): asserts ok { requireDomain(ok, "INVALID_UPLOAD", "Invalid original media upload binding"); }
 function exact(value: unknown, keys: readonly string[]): Record<string, unknown> {
   ready(value !== null && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype);
-  const r = value as Record<string, unknown>; ready(Reflect.ownKeys(r).length === keys.length && keys.every(k => Object.hasOwn(r, k))); return r;
+  const r = value as Record<string, unknown>; ready(Object.keys(r).length === keys.length && keys.every(k => Object.hasOwn(r, k))); return r;
 }
 const hash = (bytes: Buffer | string): string => createHash("sha256").update(bytes).digest("hex");
 const key = (value: unknown): string => { input(typeof value === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(value)); return value; };

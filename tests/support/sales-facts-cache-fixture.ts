@@ -2,7 +2,6 @@
 import { CATALOGUE_PRICE_KEYS } from "../../packages/application/src/catalogue-price-input.ts";
 import { PostgresSalesUnitOfWork } from "../../adapters/postgres/src/sales-unit-of-work.ts";
 import type { PgSalesClient } from "../../adapters/postgres/src/sales-unit-of-work.ts";
-import type { NativeRuntime26Capability } from "../../packages/application/src/native-import-schema-contract.ts";
 import type { SalesDocument } from "../../packages/domain/src/documents.ts";
 import { moneyToSql } from "../../adapters/postgres/src/codec.ts";
 import type { SalesTransaction } from "../../packages/application/src/ports.ts";
@@ -51,6 +50,8 @@ export function salesFactsFixture() {
     } else if (sql.includes("FROM naijue_erp.sales_line") && historical) rows = historical.lines.map(l => ({ id: l.id, sales_id: l.salesId, line_no: l.lineNo, sku_id: l.skuId, quantity: l.quantity.toString(), reference_price: l.referencePrice === null ? null : moneyToSql(l.referencePrice), deal_price: moneyToSql(l.dealPrice), line_amount: moneyToSql(l.lineAmount), allocated_discount: l.allocatedDiscount === null ? null : moneyToSql(l.allocatedDiscount), is_gift: l.isGift, pricing_rule: l.pricingRule, discount_tenths: l.discountTenths, zero_confirmed: l.zeroConfirmed, is_current: l.isCurrent,
       product_code_snapshot: l.snapshot.productCode, product_name_snapshot: l.snapshot.productName, color_name_snapshot: l.snapshot.colorName, fit_name_snapshot: l.snapshot.fitName, size_name_snapshot: l.snapshot.sizeName, barcode_snapshot: l.snapshot.barcode }));
     else if (sql.includes("FROM naijue_erp.sales_settlement") && historical) rows = historical.settlements.map(r => ({ id: r.id, sales_id: r.salesId, line_no: r.lineNo, payment_account_id: r.paymentAccountId, payment_method_id_snapshot: r.paymentMethodId, direction: r.direction, amount: moneyToSql(r.amount) }));
+    else if (sql.includes("business-catalogue27:products")) rows = (values[0] as string[]).map(product_id => ({ product_id }));
+    else if (sql.includes("business-catalogue27:skus")) rows = (values[0] as string[]).map(sku_id => ({ sku_id, product_id: h06.product }));
     else if (sql.includes("maintained-catalogue26:roots")) rows = [{ ...f.root, committed_before: true }];
     else if (sql.includes("maintained-catalogue26:product-source")) rows = f.sources;
     else if (sql.includes("maintained-catalogue26:chain")) rows = f.audits;
@@ -86,12 +87,11 @@ export function salesFactsFixture() {
       && !sql.includes("FROM naijue_erp.sales_header") && !sql.includes("FROM naijue_erp.operation_receipt") && !sql.includes("document-number:lock")) throw Error("Unexpected synthetic SQL " + sql);
     return { rows: structuredClone(rows), rowCount: sql.startsWith("INSERT") ? 1 : rows.length };
   }, release() {} };
-  const runtime: NativeRuntime26Capability = { profile: "EXACT26", contract: "NATIVE_RUNTIME26_V1", async assertReady(target, purpose) {
-    if (target !== client || purpose !== "INVENTORY_ADMISSION") throw Error("Wrong original runtime target");
+  const runtime = { profile: "EXACT27" as const, contract: "STANDARD_RUNTIME27_COMMAND_V1" as const, async assertReady(target: object, _purpose?: string, observe?: (visible: boolean) => void) {
+    if (target !== client) throw Error("Wrong original runtime target");
+    observe?.(true);
   } };
-  const original = new PostgresSalesUnitOfWork({ async connect() { return client; } }, {
-    catalogueCompleteness: { async assertComplete() { throw Error("Legacy verifier must not replace actual maintained proof"); } }, runtime26: runtime, catalogueReadProof: { profile: "MAINTAINED_CATALOGUE26_V1" }
-  });
+  const original = new PostgresSalesUnitOfWork({ async connect() { return client; } }, { runtime27: runtime });
   const unitOfWork = { transaction<T>(work: (tx: SalesTransaction) => Promise<T>): Promise<T> {
     return original.transaction(tx => work(new Proxy(tx, { get(target, prop) {
       const value = Reflect.get(target, prop);

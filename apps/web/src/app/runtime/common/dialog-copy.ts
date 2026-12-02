@@ -1,4 +1,3 @@
-/** Use the same copy when different screens ask the same question. */
 export const unsavedChanges = {
   leaveTitle: '还没保存，要离开吗？',
   leaveBody: '离开后，这次改的内容不会保留。',

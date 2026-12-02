@@ -42,7 +42,6 @@ export function assertProductSpecifications(value: ProductSpecifications | null,
 }
 export function assertProductImageUrl(url: string): void {
   text(url);
-  // Never render executable SVG/HTML or arbitrary URL schemes from a read response.
   if (!/^https:\/\/[^\s]+$/i.test(url) && !/^blob:https?:\/\/[^\s]+$/i.test(url) && !/^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(url)) throw new TypeError('商品图片地址无效。');
 }
 export function assertProductImages(value: ProductImages | null, parameters: Readonly<ProductParameters>): void {

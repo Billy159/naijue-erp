@@ -9,7 +9,6 @@ export function View({ scope, reader }: ProductPageTabProps) {
   const data = snapshot.success?.data;
   return <ProductReadState phase={snapshot.phase} retry={read} cancel={cancel} cancelled={cancelled} empty={!data}>{data&&<ProductReadOnlyBaseSource data={data} showSupplier={canViewProductSupplier(scope.identity)} showYear={canViewProductYear(scope.identity)}/>}</ProductReadState>;
 }
-/** readonlyEditor keeps source captions; readonlyDrawerBody removes required marks. */
 export function ProductReadOnlyBaseSource({data,inDrawer=false,showSupplier=true,showYear=true}:{readonly data:ProductBasics;readonly inDrawer?:boolean;readonly showSupplier?:boolean;readonly showYear?:boolean}){
  const fields=[
   {label:'款号',value:data.code,required:true},{label:'商品名称',value:data.name,required:true},

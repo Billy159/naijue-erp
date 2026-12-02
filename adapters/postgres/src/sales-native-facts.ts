@@ -10,9 +10,6 @@ import type { PgSalesResult } from "./sales-unit-of-work.ts";
 import { booleanValue, moneyFromSql, stringValue } from "./codec.ts";
 
 export type NativeSalesFactQuery = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
-/** Real trusted product creation/import publication proof, not a boolean toggle.
- * The implementation must use this original transaction query for persistent
- * completeness evidence. No default verifier is provided or installed. */
 export interface NativeCatalogueCompletenessVerifier {
   assertComplete(context: { readonly productIds: readonly EntityId<"product">[]; readonly query: NativeSalesFactQuery }): Promise<void>;
 }

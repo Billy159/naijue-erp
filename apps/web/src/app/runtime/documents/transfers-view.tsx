@@ -8,7 +8,6 @@ import type {TransferDetailDto} from '../../../transfers/contracts.ts';
 import {transferMatrix} from '../../../transfers/matrix.ts';
 import {quantity} from '../../../../../../packages/domain/src/values.ts';
 import {transferStatusLabels} from '../../../transfers/model.ts';
-/** Frozen transfer-golden header and transfer-matrix-experiment grid; native facts remain native. */
 export function TransferReadBody(p:{data:TransferDetailDto;actions:ReactNode;backAction?:ReactNode;editor?:{readonly input:TransferFormInput;readonly locked:boolean;readonly dirty:boolean;readonly change:(input:TransferFormInput)=>void};responsible?:ReactNode;viewProduct?:((product:{id:string;label:string})=>void)}){
  const {document:d,references:n}=p.data,h=d.header,sections=transferMatrix(p.data),columns=Math.max(0,...sections.map(section=>section.group.members.length));
  const [rowPage,setRowPage]=useState(1),all=sections.flatMap(section=>section.rows.map(row=>({section,row}))),visible=new Set(all.slice((rowPage-1)*60,rowPage*60).map(item=>item.row.key));

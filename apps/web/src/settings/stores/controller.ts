@@ -5,10 +5,6 @@ import { parseStoreSettingsDetailQuery, validateStoreSettingsDetail, validateSto
 import type { StoreSettingsDetail, StoreSettingsDetailQuery, StoreSettingsKind, StoreSettingsListQuery, StoreSettingsPage, StoreSettingsPageProps } from './contracts.ts';
 export const initialStoreSettingsQuery: StoreSettingsListQuery = Object.freeze({ search: '', status: 'normal', hallId: null, page: 1, pageSize: 20 });
 let sequence = 0;
-/** A disposable leaf identity owner, never the caller's parent scope. Each detail
- * target has a fresh LatestQuery. Revocation clears list, directory and modal
- * synchronously BEFORE notifying the trusted host. Cancelled/late denials do not
- * invalidate a newer identity or request. Construction makes no network request. */
 export class StoreSettingsReadController {
   readonly props: StoreSettingsPageProps;
   readonly kind: StoreSettingsKind;

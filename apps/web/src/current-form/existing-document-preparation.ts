@@ -10,8 +10,6 @@ import type { TransferDraftDto } from '../transfers/commands/contracts.ts';
 import { frozenSnapshot, validateSalesDraft } from '../sales/commands/validation.ts';
 import { validateTransferDraft } from '../transfers/commands/validation.ts';
 
-// Pure bounded existing-document read boundary. Never imports a creator, editor,
-// React/CSS, document allocator or command client. Factory construction is inert.
 function moneyMinor(raw: string): string {
   if (typeof raw !== 'string' || raw.length > 102 || !/^\d+(?:\.\d{1,2})?$/.test(raw.trim())) throw new TypeError('Invalid explicit yuan amount.');
   const [whole, fraction = ''] = raw.trim().split('.'); const value = BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0'));
@@ -65,7 +63,6 @@ export function checkedExistingSalesPreparation(value: unknown, intent: NativeSa
   draft.settlements.forEach((row, index) => { const original = intent.settlements[index]!; if (row.lineNo !== index + 1 || row.paymentAccountId !== original.paymentAccountId || row.paymentMethodId !== original.paymentMethodId || row.direction !== original.direction || row.amount !== existingSalesMoney(original.amount)) throw new TypeError('Existing prepared settlement mismatches intent.'); });
   return Object.freeze({ expectedVersion: response.expectedVersion, draft });
 }
-/** Inert optional read provider. No CREATE proof, new document/number or SAVE key. */
 export function createSalesExistingPreparationHttpClient(options: HttpQueryOptions): SalesExistingPreparation {
   const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? SALES_PREPARED_RESPONSE_MAX_BYTES, SALES_PREPARED_RESPONSE_MAX_BYTES) }, SALES_PREPARE_MAX_REQUEST_BYTES);
   return Object.freeze({ prepareExisting(input: NativeSalesExistingProposal, signal: AbortSignal) { const intent = checkedExistingSalesIntent(input); return http.post('/sales/prepare-existing', intent, signal, value => checkedExistingSalesPreparation(value, intent)); } });
@@ -97,7 +94,6 @@ export function checkedExistingTransferPreparation(value: unknown, intent: Nativ
   draft.lines.forEach((row, index) => { const original = intent.lines[index]!; if (row.skuId !== original.skuId || row.quantity !== original.quantity || row.lineNo !== index + 1 || (original.existingLineId === null || row.id !== original.existingLineId) && (row.snapshot.barcode !== null && (typeof row.snapshot.barcode !== 'string' || !row.snapshot.barcode.trim()) || !(['productCode', 'productName', 'colorName', 'fitName', 'sizeName'] as const).every(key => typeof row.snapshot[key] === 'string'))) throw new TypeError('Existing transfer prepared line mismatches intent.'); });
   return Object.freeze({ expectedVersion: response.expectedVersion, draft });
 }
-/** Explicit optional read provider; original SAVE owns CAS/key/recovery separately. */
 export function createTransferExistingPreparationHttpClient(options: HttpQueryOptions): TransferExistingPreparation {
   const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? TRANSFER_PREPARED_RESPONSE_MAX_BYTES, TRANSFER_PREPARED_RESPONSE_MAX_BYTES) }, TRANSFER_PREPARE_MAX_REQUEST_BYTES);
   return Object.freeze({ prepareExisting(input: NativeTransferExistingProposal, signal: AbortSignal) { const intent = checkedExistingTransferIntent(input); return http.post('/transfers/prepare-existing', intent, signal, value => checkedExistingTransferPreparation(value, intent)); } });

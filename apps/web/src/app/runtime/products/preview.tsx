@@ -14,13 +14,11 @@ async function readPreviewPart<T>(read:()=>Promise<T>):Promise<PreviewPart<T>> {
  const started=performance.now();
  try{return {status:'ready',data:await read()};}
  catch(error){
-  // Any access failure still cancels the entire preview, including successful siblings.
   if(isAccessFailure(error))throw error;
   return {status:'failed',httpStatus:error instanceof HttpQueryError?error.status:null,
     code:error instanceof HttpQueryError?error.code:'PRODUCT_PREVIEW_READ_FAILED',ms:Math.round(performance.now()-started)};
  }
 }
-/** Source inventory-select.jsx PreviewPanel. Only the active popup product is read. */
 export function ProductCandidatePreview(p:Props){
  const [facts]=useState(()=>new LatestQuery<ProductParameters,PreviewFacts>({scope:p.scope,execute:read=>Promise.all([
   readPreviewPart(()=>p.reader.readProductBasics(read)),
@@ -34,8 +32,6 @@ export function ProductCandidatePreview(p:Props){
   const owner=++generation.current,target={productId:p.productId};
   images.cancel();
   const first=await facts.run(target);
-  // Keep the original concurrency cap. An old target, closed popup or denied
-  // first wave never starts a media request.
   if(first.status==='success'&&owner===generation.current&&mounted.current&&p.scope.active)await images.run(target);
  };
  useEffect(()=>{let active=true;mounted.current=true;queueMicrotask(()=>{if(active&&mounted.current)void run();});return()=>{

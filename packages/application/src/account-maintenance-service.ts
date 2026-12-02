@@ -1,11 +1,11 @@
-import { requireDomain } from "../../domain/src/errors.ts";
+import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import { checkedProductActor } from "./product-query-validation.ts";
-import { partyRequestKey } from "./party-maintenance-validation.ts";
+import { partyObject, partyRequestKey } from "./party-maintenance-validation.ts";
 import { requestHash } from "./request-hash.ts";
-import { authorizeAccountMaintenance } from "./account-maintenance-authorization.ts";
-import { parseAccountMaintenanceCommand } from "./account-maintenance-validation.ts";
-import type { AccountMaintenanceDependencies, AccountMaintenanceRecord, AccountMaintenanceService } from "./account-maintenance-ports.ts";
+import type { ActorContext } from "./ports.ts";
+import type { AuthenticationPolicy, PasswordCodec } from "../../authentication/src/ports.ts";
+import type { CredentialRequestTag, MaintenanceEvidenceSession, MaintenanceResult } from "./maintenance-commit-ports.ts";
 import type { MaintenanceJsonObject, MaintenanceJsonValue } from "./maintenance-commit-ports.ts";
 export function accountMaintenanceFacts(row: AccountMaintenanceRecord): MaintenanceJsonObject {
   return { id: row.id, staff_id: row.staffId, login_name: row.loginName, login_enabled: row.loginEnabled, auth_version: row.authVersion, version: row.version, created_at: row.createdAt, updated_at: row.updatedAt };
@@ -69,4 +69,56 @@ export function createAccountMaintenanceService(dependencies: AccountMaintenance
         return { requestKey: key, action: receipt.action, status: "COMMITTED" as const, completedAt: receipt.completedAt, result: receipt.result }; });
     }
   } satisfies AccountMaintenanceService);
+}
+
+export interface AccountMaintenanceRecord {
+  readonly id: string; readonly staffId: string; readonly loginName: string; readonly loginEnabled: boolean;
+  readonly authVersion: number; readonly version: number; readonly createdAt: string; readonly updatedAt: string;
+}
+export type AccountMaintenanceCommand = { readonly requestKey: string } & (
+  { readonly action: "CREATE"; readonly values: { readonly staffId: string; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string } }
+  | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: number; readonly values: { readonly loginName: string; readonly loginEnabled: boolean } }
+  | { readonly action: "DISABLE" | "RESTORE"; readonly id: string; readonly expectedVersion: number }
+  | { readonly action: "RESET_PASSWORD"; readonly id: string; readonly expectedVersion: number; readonly password: string }
+);
+export interface AccountMaintenanceTransaction {
+  readonly evidence: MaintenanceEvidenceSession;
+  load(id: string): Promise<AccountMaintenanceRecord | undefined>;
+  validateChange(previous: AccountMaintenanceRecord | undefined, next: AccountMaintenanceRecord): Promise<void>;
+  /** Password encoding is transient input only, never returned or part of audit/receipt. */
+  put(previous: AccountMaintenanceRecord | undefined, next: AccountMaintenanceRecord, passwordHash: string | null): Promise<void>;
+}
+export interface AccountMaintenanceUnitOfWork { transaction<T>(work: (tx: AccountMaintenanceTransaction) => Promise<T>): Promise<T> }
+export interface AccountMaintenanceCredentials {
+  readonly passwords: PasswordCodec; readonly credentialRequestTag: CredentialRequestTag;
+  readonly assertNewPassword: AuthenticationPolicy["assertNewPassword"];
+}
+export interface AccountMaintenanceDependencies {
+  readonly unitOfWork: AccountMaintenanceUnitOfWork; readonly now: () => string;
+  readonly newId: (kind: "account" | "operation") => string; readonly credentials: AccountMaintenanceCredentials | null;
+}
+export interface AccountMaintenanceService {
+  execute(actor: ActorContext, input: unknown): Promise<MaintenanceResult>;
+  receipt(actor: ActorContext, requestKey: string): Promise<{ readonly requestKey: string; readonly action: string; readonly status: "COMMITTED"; readonly completedAt: string; readonly result: MaintenanceResult }>;
+}
+
+export async function authorizeAccountMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, action: string): Promise<void> { await evidence.assertAllowed(checkedProductActor(actor), "ACCOUNT", action); }
+
+function invalid(): never { throw new DomainError("INVALID_ACCOUNT_COMMAND", "Invalid account maintenance command"); }
+function object(value: unknown, keys: readonly string[]) { try { return partyObject(value, keys); } catch { return invalid(); } }
+function id(value: unknown): string { try { if (typeof value !== "string") invalid(); return entityId("account", value); } catch { return invalid(); } }
+export function accountLoginName(value: unknown): string { if (typeof value !== "string" || !value.trim() || value.includes("\0") || Buffer.byteLength(value, "utf8") > 256) invalid(); return value; }
+export function accountPassword(value: unknown): string { if (typeof value !== "string" || !value || Buffer.byteLength(value, "utf8") > 1024) invalid(); return value; }
+export function parseAccountMaintenanceCommand(input: unknown): AccountMaintenanceCommand {
+  if (!input || typeof input !== "object" || Array.isArray(input)) invalid(); const action = (input as Record<string, unknown>).action;
+  if (action !== "CREATE" && action !== "EDIT" && action !== "DISABLE" && action !== "RESTORE" && action !== "RESET_PASSWORD") invalid();
+  const row = object(input, ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(action === "CREATE" || action === "EDIT" ? ["values"] : action === "RESET_PASSWORD" ? ["password"] : [])]), requestKey = partyRequestKey(row.requestKey);
+  const target = action === "CREATE" ? null : id(row.id), version = row.expectedVersion;
+  if (action !== "CREATE" && (typeof version !== "number" || !Number.isInteger(version) || version < 1 || version > 2147483647)) invalid();
+  if (action === "CREATE" || action === "EDIT") {
+    const v = object(row.values, action === "CREATE" ? ["staffId", "loginName", "loginEnabled", "password"] : ["loginName", "loginEnabled"]); if (typeof v.loginEnabled !== "boolean") invalid();
+    const values = { loginName: accountLoginName(v.loginName), loginEnabled: v.loginEnabled };
+    return action === "CREATE" ? { action, requestKey, values: { ...values, staffId: id(v.staffId), password: accountPassword(v.password) } } : { action, requestKey, id: target!, expectedVersion: version as number, values };
+  }
+  return action === "RESET_PASSWORD" ? { action, requestKey, id: target!, expectedVersion: version as number, password: accountPassword(row.password) } : { action, requestKey, id: target!, expectedVersion: version as number };
 }

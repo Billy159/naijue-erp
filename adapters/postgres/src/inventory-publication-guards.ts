@@ -1,7 +1,5 @@
 import type { PgSalesClient } from './sales-unit-of-work.ts';
 
-/** Exact table/trigger pairs, not a same-name count over arbitrary tables. This is capability evidence,
- * not protection against a privileged owner disabling/corrupting/re-enabling guards. */
 export const GUARD_CAPABILITY = `/* inventory:guards */ SELECT
   EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid = 'naijue_erp.inventory_ledger'::regclass
     AND confrelid = 'naijue_erp.inventory_balance'::regclass AND conname = 'ledger_retains_balance'
@@ -28,7 +26,6 @@ export const GUARD_CAPABILITY = `/* inventory:guards */ SELECT
       JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid WHERE n.nspname = 'naijue_erp' AND c.relname = required.table_name
       AND x.relname = required.index_name AND i.indisunique AND i.indisvalid AND i.indisready)) AS integrity_guards_present`;
 
-// Uses the inventory maintained V1 certificate in this transaction only. Uninstalled or uncertified retains the original proof.
 export async function maintainedInventoryAvailable(query: PgSalesClient['query'], batchId?: string): Promise<boolean> {
   const catalog = (await query(`/* ordinary-stock:maintained-capability */
     SELECT coalesce(pg_catalog.has_table_privilege(

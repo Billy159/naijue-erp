@@ -3,7 +3,11 @@ import { entityId } from "../../domain/src/values.ts";
 import { checkedProductActor, parseProductQuery, activeProductRead } from "./product-query-validation.ts";
 import { partyName, partyRequestKey } from "./party-maintenance-validation.ts";
 import { parseProductMaintenanceCandidates, parseProductMaintenanceCommand, parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2, planProductImageWrites, productMaintenanceVersion, PRODUCT_MAINTENANCE_MAX_BARCODES, PRODUCT_MAINTENANCE_MAX_SKUS } from "./product-maintenance-validation.ts";
-import { authorizeProductMaintenance } from "./product-maintenance-authorization.ts";
+import type { ProductMaintenanceEvidence } from "./product-maintenance-ports.ts";
+export async function authorizeProductMaintenance(evidence: ProductMaintenanceEvidence, actor: ActorContext, action: ProductMaintenanceAction | "RECEIPT" | "DETAIL" | "CANDIDATES"): Promise<void> {
+  requireDomain(typeof evidence?.assertAllowed === "function", "FORBIDDEN", "Current maintenance authority is unavailable");
+  await evidence.assertAllowed(checkedProductActor(actor), "PRODUCT", action);
+}
 import { requestHash } from "./request-hash.ts";
 import { BARCODE_SCHEMES, generateSkuBarcode } from "./barcode-generation.ts";
 import type { ActorContext } from "./ports.ts";
@@ -28,8 +32,6 @@ async function generateNewSkuMainBarcodes(tx: ProductMaintenanceTransaction, pro
   const pending: { sku: ProductSkuRecord; raw: string }[] = [];
   const unable = new Set(["PRODUCT_BARCODE_SCHEME_NOT_READY", "PRODUCT_BARCODE_ITEM_CODE_REQUIRED", "PRODUCT_BARCODE_COLOR_CODE_REQUIRED", "PRODUCT_BARCODE_SIZE_CODE_REQUIRED", "PRODUCT_BARCODE_FIT_CODE_REQUIRED", "PRODUCT_BARCODE_TOO_LONG"]);
   for (const sku of targets) {
-    // The five historical formats omit a fit segment. Explicit non-A SKUs
-    // are valid; duplicate results are rejected as a group below.
     const fit = fits.get(sku.fitId) ?? null;
     try {
       const raw = generateSkuBarcode({ schemeId: selectedScheme, productSegment: product.systemItemCode, fitCode: fit, colorCode: colors.get(sku.colorId) ?? null, sizeCode: sizes.get(sku.sizeId) ?? null });
@@ -83,8 +85,6 @@ function result(value: { readonly operationId: string; readonly kind: string; re
   requireDomain(value.kind === "PRODUCT", "INVALID_DATABASE_VALUE", "Invalid product receipt kind");
   return { operationId: entityId("operation", value.operationId), kind: "PRODUCT", targetId: entityId("product", value.targetId), version: productMaintenanceVersion(value.version) };
 }
-/** Borrowed original transaction only: no new authority, IDs, pool or commit.
- * D1's current parent-SAVE evidence must authorize this exact append purpose. */
 export async function appendProductSkusInTransaction(tx: ProductMaintenanceTransaction, original: DocumentProductSkuAppendInput, options?: { readonly newBarcodeId: () => string; readonly assertSkuWriteReady: () => Promise<void>; readonly assertBarcodeWriteReady: () => Promise<void> }): Promise<{
   readonly result: ProductMaintenanceResult; readonly addedSkus: readonly ProductSkuRecord[];
 }> {

@@ -3,7 +3,6 @@ import { detail as savedDetail, uuid } from '../tests/fixtures.ts';
 import type { SalesCommandDto, SalesCommandReceiptDto, SalesCommandResultDto, SalesDraftDto } from './contracts.ts';
 import { draftFromSalesDetail } from './validation.ts';
 export { uuid };
-/** Explicit synthetic fixtures. No production entry point imports this file. */
 export function detail(status: 'DRAFT' | 'APPROVED' | 'VOID' = 'DRAFT', version = 2): SalesDetailDto & { readonly document: SalesDetailDto['document'] & { readonly header: SalesDetailDto['document']['header'] & { readonly hallId: NonNullable<SalesDetailDto['document']['header']['hallId']> } } } {
   const value = savedDetail();
   return { ...value, stockBasis: 'RUNTIME_LEDGER', document: { ...value.document, header: { ...value.document.header, status, version: version as SalesDetailDto['document']['header']['version'],

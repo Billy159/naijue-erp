@@ -17,23 +17,18 @@ export interface PgProductMaintenanceContext {
   readonly client: { query(sql: string, values?: unknown[]): Promise<PgProductQueryResult> };
   readonly evidence: ProductMaintenanceEvidence;
 }
-/** D1's central transaction driver supplies this structure. No local pool/BEGIN/receipt writer. */
 export interface PgProductMaintenanceDriver { transaction<T>(work: (context: PgProductMaintenanceContext) => Promise<T>): Promise<T> }
-/** D1-issued proof of actual image schema/guards/ACL and original same-client prepared closure. */
 export interface ProductMediaWriteCapability {
   readonly profile: "product-media-write-v22";
   readonly assertVerified: (driver: object) => void;
   readonly assertReady: (context: PgProductMaintenanceContext) => Promise<void>;
   readonly assertPrepared: (context: PgProductMaintenanceContext, completion: Parameters<ProductMaintenanceEvidence["complete"]>[0]) => Promise<void>;
 }
-/** @deprecated Retained as a source-compatible option; new generation does not use V2 evidence. */
 export interface HistoricalBarcodeReadCapability {
   readonly profile: "historical-barcode-local-declaration-v2";
   readonly assertVerified: (driver: object) => void;
   readonly assertReady: (context: PgProductMaintenanceContext) => Promise<void>;
 }
-/** Trusted host verifies complete FIT visibility and same-client policy/ACL state.
- * No general issuer is provided here; absence leaves default selection empty. */
 export interface ProductFitVisibilityCapability {
  readonly profile: "product-fit-complete-visibility-v1";
  readonly assertVerified: (driver: object) => void;
@@ -41,13 +36,11 @@ export interface ProductFitVisibilityCapability {
 }
 function fitVisibility(driver: object, proof: ProductFitVisibilityCapability | null): ProductFitVisibilityCapability | null {
  if (proof === null) return null;
- if (typeof proof !== "object" || Array.isArray(proof) || Object.getPrototypeOf(proof) !== Object.prototype || Reflect.ownKeys(proof).length !== 3) throw TypeError("Explicit FIT visibility proof required");
- for (const key of ["profile", "assertVerified", "assertReady"]) if (!Object.getOwnPropertyDescriptor(proof,key) || !("value" in Object.getOwnPropertyDescriptor(proof,key)!)) throw TypeError("FIT visibility proof requires own data");
+ if (typeof proof !== "object" || Array.isArray(proof) || Object.getPrototypeOf(proof) !== Object.prototype || Object.keys(proof).length !== 3) throw TypeError("Explicit FIT visibility proof required");
  if (proof.profile !== "product-fit-complete-visibility-v1" || typeof proof.assertVerified !== "function" || typeof proof.assertReady !== "function" || Object.prototype.toString.call(proof.assertVerified) === "[object AsyncFunction]") throw TypeError("Verified FIT visibility required");
  const result: unknown = proof.assertVerified(driver); if (result !== undefined) { if (result instanceof Promise) void result.catch(()=>{}); throw TypeError("FIT visibility startup proof must already be verified"); }
  return Object.freeze({profile:proof.profile,assertVerified:proof.assertVerified,assertReady:proof.assertReady});
 }
-/** Independent v4 approval/actual guard proof. An ordinary image/schema capability cannot enable it. */
 export interface ProductImageColorSwapCapability {
   readonly profile: "product-image-color-swap-v4";
   readonly assertVerified: (driver: object) => void;
@@ -55,8 +48,7 @@ export interface ProductImageColorSwapCapability {
 }
 function colorSwapCapability(driver: object, proof: ProductImageColorSwapCapability | null): ProductImageColorSwapCapability | null {
   if (proof === null) return null;
-  if (typeof proof !== "object" || Array.isArray(proof) || Object.getPrototypeOf(proof) !== Object.prototype || Reflect.ownKeys(proof).length !== 3) throw TypeError("Explicit actual color-swap guard capability required");
-  for (const key of ["profile", "assertVerified", "assertReady"]) if (!Object.getOwnPropertyDescriptor(proof, key) || !("value" in Object.getOwnPropertyDescriptor(proof, key)!)) throw TypeError("Color-swap proof requires own data properties");
+  if (typeof proof !== "object" || Array.isArray(proof) || Object.getPrototypeOf(proof) !== Object.prototype || Object.keys(proof).length !== 3) throw TypeError("Explicit actual color-swap guard capability required");
   if (proof.profile !== "product-image-color-swap-v4" || typeof proof.assertVerified !== "function" || typeof proof.assertReady !== "function" || Object.prototype.toString.call(proof.assertVerified) === "[object AsyncFunction]") throw TypeError("Actual approved color-swap proof required");
   const result: unknown = proof.assertVerified(driver);
   if (result !== undefined) { if (result instanceof Promise) void result.catch(() => {}); throw TypeError("Color-swap startup proof must already be verified"); }
@@ -64,8 +56,7 @@ function colorSwapCapability(driver: object, proof: ProductImageColorSwapCapabil
 }
 function mediaCapability(driver: object, proof: ProductMediaWriteCapability | null): ProductMediaWriteCapability | null {
   if (proof === null) return null;
-  if (typeof proof !== "object" || Array.isArray(proof) || Object.getPrototypeOf(proof) !== Object.prototype || Reflect.ownKeys(proof).length !== 4) throw TypeError("Explicit verified image-write capability required");
-  for (const key of ["profile", "assertVerified", "assertReady", "assertPrepared"]) if (!Object.getOwnPropertyDescriptor(proof, key) || !("value" in Object.getOwnPropertyDescriptor(proof, key)!)) throw TypeError("Image proof requires own data properties");
+  if (typeof proof !== "object" || Array.isArray(proof) || Object.getPrototypeOf(proof) !== Object.prototype || Object.keys(proof).length !== 4) throw TypeError("Explicit verified image-write capability required");
   if (proof.profile !== "product-media-write-v22" || typeof proof.assertVerified !== "function" || typeof proof.assertReady !== "function" || typeof proof.assertPrepared !== "function"
     || Object.prototype.toString.call(proof.assertVerified) === "[object AsyncFunction]") throw TypeError("Actual image-write proof required");
   const result: unknown = proof.assertVerified(driver);
@@ -79,7 +70,6 @@ const uuid = (value: unknown): string => entityId("product", stringValue(value))
 function imageFingerprint(i: ProductMaintenanceImageMetadata): string {
   const milliseconds = Date.parse(i.createdAt), fraction = i.createdAt.match(/\.(\d{1,6})(?:Z|[+-]\d\d:\d\d)$/)?.[1] ?? "";
   requireDomain(Number.isFinite(milliseconds), "INVALID_DATABASE_VALUE", "Actual image creation time required");
-  // PostgreSQL emits six fractional digits; preserve microseconds while comparing equivalent ISO encodings.
   const micros = BigInt(milliseconds) * 1000n + BigInt(fraction.padEnd(6, "0").slice(3));
   return requestHash({ ...i, createdAt: micros.toString(), byteSize: i.byteSize.toString() });
 }
@@ -114,9 +104,6 @@ function rootValues(p: ProductStoredRecord): unknown[] {
     p.collarPantsType, p.defaultBarcodeSchemeId, p.enabled, p.version, p.deletedAt, ...CATALOGUE_PRICE_KEYS.map(k => p.prices[k])];
 }
 
-/** Same full publication certificate as maintained-catalogue26. Source presence,
- * a STAGE receipt, and created_operation_id alone never grant child visibility.
- * Predicates run before the original LIMIT/row locks, on the borrowed client. */
 const committedBefore = (alias: string): string => `(pg_current_xact_id_if_assigned() IS NULL OR age(${alias}.xmin)>age(pg_current_xact_id_if_assigned()::xid))`;
 const fullPublication = `b.mapping_version='V2_HISTORY_NULLABLE_1' AND b.status='IMPORTED'
  AND b.history_validation_passed IS TRUE AND b.history_actual_counts=b.history_expected_counts
@@ -565,8 +552,6 @@ class ProductTransaction implements ProductMaintenanceTransaction {
     } catch (error) { if ((error as { code?: string }).code === "23505") requireDomain(false, "PRODUCT_CODE_CONFLICT", "Product code already exists"); throw error; }
   }
   async putSku(next: ProductSkuRecord, previous: ProductSkuRecord | undefined): Promise<void> {
-    // Protect the reverse interleaving as well: once deletion starts, an append
-    // cannot reach (and poison) the lease or rely on database rejection later.
     requireDomain(!this.ordinaryDeleteStarted, "PRODUCT_DELETED", "Cannot write SKUs after product deletion starts");
     this.ordinaryDeleteRootHash = undefined;
     this.ordinaryDeleteSnapshotChanged = true;

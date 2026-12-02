@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { ActorContext } from '../../../packages/application/src/ports.ts';
-import type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query-ports.ts';
+import type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query.ts';
 import type { DocumentCategorySummary, DocumentProductSummary, SalesListQuery, SalesQueryFilter, SalesReadScope, SalesScopedRead, SalesSummaryQuantities } from '../../../packages/application/src/sales-query-ports.ts';
 import type { TransferListQuery, TransferQueryFilter, TransferReadScope, TransferScopedRead, TransferSummary } from '../../../packages/application/src/transfer-query-ports.ts';
 import { checkedSalesReadScope, parseSalesListQuery } from '../../../packages/application/src/sales-query-validation.ts';
@@ -19,7 +19,6 @@ export interface PgOrdinaryDocumentClient {
 export interface PgOrdinaryDocumentPool { connect(): Promise<PgOrdinaryDocumentClient> }
 type PgCompatibility = Pool extends PgOrdinaryDocumentPool ? true : never;
 const pgCompatibility: PgCompatibility = true; void pgCompatibility;
-/** Host-only capability seam. This module neither issues this proof nor accepts26 as a substitute. */
 export interface OrdinaryDocumentRuntime27Capability {
   readonly profile: 'EXACT27'; readonly contract: 'UNIFIED_ORDINARY_RUNTIME27_V1';
   readonly assertReady: (client: object, purpose: 'ORDINARY_DOCUMENT_READ') => Promise<void>;
@@ -27,10 +26,8 @@ export interface OrdinaryDocumentRuntime27Capability {
 export interface OrdinaryDocumentListOptions {
   readonly profile: 'source-confirmed-ordinary-documents-v1';
   readonly runtime27: OrdinaryDocumentRuntime27Capability;
-  /** Verified DB generation shared across API workers, not a process-local random salt. */
   readonly databaseGeneration: string; readonly schemaDigest: string;
 }
-/** Native27 runtime role enforces publication; no source/provenance table is read by this business query. */
 export interface NativeOrdinaryDocumentListOptions {
   readonly profile: 'source-confirmed-unified-native-v1';
   readonly runtime27: OrdinaryDocumentRuntime27Capability;
@@ -39,7 +36,7 @@ export interface OrdinaryDocumentIdentity {
   readonly dataset: 'LIVE'; readonly batchId: null; readonly documentId: string; readonly effectiveVersion: number;
   readonly productSummary: DocumentProductSummary; readonly categorySummary: DocumentCategorySummary;
 }
-export type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query-ports.ts';
+export type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query.ts';
 export type OrdinaryTransferSummary = TransferSummary & OrdinaryDocumentIdentity;
 export interface OrdinaryDocumentPage<T> {
   readonly profile: 'ORDINARY_DOCUMENT_LIST_V1'; readonly page: number; readonly pageSize: number;
@@ -190,7 +187,7 @@ function actorCopy(actor: ActorContext): ActorContext {
   return Object.freeze('role' in actor ? { ...base, role: choice(actor.role, ['ADMIN', 'WAREHOUSE', 'SALESPERSON']) } : base);
 }
 function ownBag(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype && Reflect.ownKeys(value).length === fields.length && fields.every(key => { const d = Object.getOwnPropertyDescriptor(value, key); return d !== undefined && 'value' in d; });
+  return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
 }
 export function checkedOrdinaryDocumentListOptions(options: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions): OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions {
   if (ownBag(options, ['profile', 'runtime27']) && options.profile === 'source-confirmed-unified-native-v1') {

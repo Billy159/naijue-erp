@@ -1,11 +1,10 @@
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
-import type { PaymentMaintenanceKind, PaymentMaintenanceTransaction, PaymentMaintenanceUnitOfWork, PaymentRecord } from "../../../packages/application/src/payment-maintenance-ports.ts";
+import type { PaymentMaintenanceKind, PaymentMaintenanceTransaction, PaymentMaintenanceUnitOfWork, PaymentRecord } from "../../../packages/application/src/payment-maintenance-service.ts";
 import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
 import { booleanValue, stringValue, versionFromSql } from "./codec.ts";
 const table = (kind: PaymentMaintenanceKind): "payment_method" | "payment_account" => kind === "PAYMENT_METHOD" ? "payment_method" : "payment_account";
 const uuid = (value: unknown): string => entityId("paymentAccount", stringValue(value));
-/** D1 owns transaction lifecycle, current identity, original-key locking and evidence. */
 export class PostgresPaymentMaintenanceUnitOfWork implements PaymentMaintenanceUnitOfWork {
   private readonly driver: MaintenancePgUnitOfWork;
   constructor(driver: MaintenancePgUnitOfWork) {

@@ -16,7 +16,6 @@ const DEFAULT_MAX_CONCURRENT = 64;
 const DEFAULT_CACHE_TTL_MILLIS = 5_000;
 const DEFAULT_RETRY_AFTER_SECONDS = 5;
 
-/** Lightweight real disk free-space admission using Node's built-in statfs. */
 export function createLocalDiskCapacityAdmission(options: LocalDiskCapacityOptions): CapacityAdmission {
   const paths = [...new Set(options?.paths ?? [])];
   if (paths.length === 0 || paths.some(p => typeof p !== 'string' || !path.isAbsolute(p))) {

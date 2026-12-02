@@ -7,7 +7,7 @@ const integer = (v: unknown): v is number => typeof v === 'number' && Number.isS
 const version = (v: unknown): v is number | null => v === null || integer(v) && v >= 1 && v <= 2147483647;
 function exact(v: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!v || typeof v !== 'object' || Array.isArray(v) || Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) throw new TypeError('Invalid audit shape');
-  const row = v as Record<string, unknown>; if (Reflect.ownKeys(row).length !== keys.length || !keys.every(key => Object.hasOwn(row, key))) throw new TypeError('Invalid audit shape'); return row;
+  const row = v as Record<string, unknown>; if (Object.keys(row).length !== keys.length || !keys.every(key => Object.hasOwn(row, key))) throw new TypeError('Invalid audit shape'); return row;
 }
 export function validAuditDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;

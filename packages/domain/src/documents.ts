@@ -19,21 +19,17 @@ export interface SalesHeaderRow {
   readonly createdHallId: EntityId<"hall"> | null; readonly createdAt: string | null; readonly updatedAt: string | null;
   readonly approvedByAccountId: EntityId<"account"> | null; readonly approvedAt: string | null;
 }
-/** Signed integer quantity. Candidate adapter maps RETURN and EXCHANGE to independent signed-row economics. */
 export interface SalesLineRow {
   readonly id: EntityId<"salesLine">; readonly salesId: EntityId<"sales">; readonly lineNo: number;
   readonly skuId: EntityId<"sku">; readonly quantity: Quantity; readonly referencePrice: MinorAmount | null;
   readonly dealPrice: MinorAmount;
-  /** Null marks pre-0002 unknown metadata, never inferred confirmation or pricing intent. New active commands require explicit values. */
   readonly pricingRule: SalesPricingRule | null; readonly discountTenths: number | null; readonly zeroConfirmed: boolean | null;
-  /** Gross = signed quantity × deal price; net is lineAmount − allocatedDiscount. */
   readonly lineAmount: MinorAmount; readonly allocatedDiscount: MinorAmount | null;
   readonly isGift: boolean | null; readonly snapshot: SkuSnapshot; readonly isCurrent: boolean;
 }
 export interface SalesSettlementRow {
   readonly id: EntityId<"settlement">; readonly salesId: EntityId<"sales">; readonly lineNo: number;
   readonly paymentAccountId: EntityId<"paymentAccount">;
-  /** Original selected method identity; NULL only represents unknown stored history, never runtime intent. */
   readonly paymentMethodId: EntityId<"paymentMethod"> | null; readonly direction: "RECEIVE" | "REFUND";
   readonly amount: MinorAmount;
 }

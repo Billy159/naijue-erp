@@ -1,6 +1,5 @@
 import { DomainError } from './errors.ts';
 
-/** Explicit business facts only. HTTP must never serialize arbitrary provider messages. */
 export class SalesSettlementMismatchError extends DomainError {
   readonly netDue: bigint;
   readonly settled: bigint;

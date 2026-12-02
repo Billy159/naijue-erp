@@ -14,8 +14,6 @@ function immutable<T>(value: T): T {
   };
   freeze(copy); return copy;
 }
-/** Local editable preparation only. No submit, success, key generation, persistence
- * or speculative write DTO is installed before the B05 contract is frozen. */
 export class SettingsDraftController<T extends object> {
   readonly #scope: ReadScope;
   readonly #validate: (draft: Readonly<T>) => SettingsErrors;
@@ -75,7 +73,6 @@ export interface StoreEditorSnapshot {
 }
 export interface StoreEditorOptions {
   readonly client: StoreCommandClient; readonly newRequestKey: () => string;
-  /** C/F1 alone may enable this after the backend/PG gate. Defaults to no write composition. */
   readonly writesEnabled: () => boolean;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   readonly onCommitted?: (kind: StoreSettingsKind, result: StoreCommandResult) => void;
@@ -84,8 +81,6 @@ export interface StoreEditorOptions {
 const emptyWrite = (): StoreWriteState => Object.freeze({ phase: 'idle', command: null, result: null, error: null });
 const unresolved = (write: StoreWriteState) => ['submitting', 'uncertain', 'recovering'].includes(write.phase);
 
-/** Owns one immutable original command until a strict result/receipt proves its outcome.
- * Route unmount must never dispose a session-owned editor. Identity invalidation must. */
 export class StoreMaintenanceController {
   readonly kind: StoreSettingsKind;
   #record: StoreSettingsEntry | null;
@@ -146,7 +141,6 @@ export class StoreMaintenanceController {
       this.#accessFailure(safe);
     }
   }
-  /** Read only. A missing/forbidden/cancelled receipt never proves rollback. */
   async recover(): Promise<void> {
     const options = this.#options, command = this.#snapshot.write.command;
     if (!options || !command || !this.scope.active || this.#snapshot.disposed || this.#snapshot.write.phase !== 'uncertain') return;
@@ -191,7 +185,6 @@ export class StoreMaintenanceController {
   }
 }
 
-/** Bounded input context from the frozen App; never stores rows or read owners. */
 export interface StoreSettingsQueryUi {
   draft: StoreSettingsListQuery; applied: StoreSettingsListQuery;
   hallSelection: { id: string; name: string } | null;
@@ -206,7 +199,6 @@ export function createStoreSettingsViewState(tab: StoreSettingsKind = 'stores'):
   return { tab, tabs: { stores: empty(), warehouses: empty() } };
 }
 export interface StoreWorkspaceOptions extends Omit<StoreEditorOptions, 'hasOtherUnresolvedWrite'> { readonly scope: ReadScope }
-/** Two bounded session editors. No localStorage, shared global cache or route-owned command. */
 export function createStoreMaintenanceWorkspace(options: StoreWorkspaceOptions) {
   let snapshot: Readonly<Record<StoreSettingsKind, StoreMaintenanceController | null>> = Object.freeze({ stores: null, warehouses: null });
   let viewState: StoreSettingsViewState | null = null;

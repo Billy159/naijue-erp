@@ -6,7 +6,6 @@ export function routePresentationModes(route:string):readonly string[]{
  if(route==='transfer'||route.startsWith('transfer/'))return ['tc-mode','gold-mode'];
  return [];
 }
-/** Only the shell owns route presentation. Page-owned selectors use the page mode attribute; shell/portals retain body compatibility. */
 export function createRoutePresentationOwner(page:HTMLElement){
  const body=page.ownerDocument.body,original=modes.filter(mode=>body.classList.contains(mode));
  const clear=()=>{body.classList.remove(...modes);delete page.dataset.replicaRoute;delete page.dataset.replicaModes;};

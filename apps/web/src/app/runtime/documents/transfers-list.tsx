@@ -15,9 +15,6 @@ import {SourceDate,SourceMulti} from './source-controls.tsx';
 import type {TransferListViewState} from './transfers-list-state.ts';
 export {newTransferListViewState} from './transfers-list-state.ts';
 export type {TransferListViewState} from './transfers-list-state.ts';
-/** Resolve every selected identity from actual retained warehouse facts.
- * Never silently narrow a full-range selection when its last page was not in
- * the render-time candidate page. Missing/duplicate identities reject intact. */
 export function checkedWarehouseSelection(items:readonly {readonly id:string}[],known:readonly TransferWarehouse[]):readonly TransferWarehouse[]{
  const rows=new Map<string,TransferWarehouse>(known.map(row=>[row.id,row])),seen=new Set<string>();
  return items.map(item=>{const row=rows.get(item.id);if(!row||seen.has(item.id))throw new Error('完整仓库筛选项未取得，原选择已保留。');seen.add(item.id);return row;});
@@ -26,8 +23,6 @@ function WarehouseFilter(p:{resetKey:number;scope:ReadScope;reader:TransferWareh
  const query=useMemo(()=>candidateQuery(p.scope,read=>p.reader.readWarehouses({...read,parameters:{...read.parameters,selectedIds:[],pageSize:20}})),[p.scope,p.reader]);
  const {state,data,run,next,retry}=useCandidateScroll(query);
  const resetEpoch=useRef(p.resetKey),fullRead=useRef<AbortController|null>(null);resetEpoch.current=p.resetKey;
- // Reset/unmount retires full-range work. Closing the popup only cancels its
- // ordinary candidate query: it must not cancel an intentional All-minus-one.
  useEffect(()=>{query.cancel();fullRead.current?.abort();fullRead.current=null;return()=>{fullRead.current?.abort();fullRead.current=null;};},[query,p.resetKey]);useEffect(()=>{if(state.error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(state.error.kind))p.denied(state.error);},[state.error]);
  const cache=useRef<readonly TransferWarehouse[]>([]);
  const loadAll=async()=>{fullRead.current?.abort();const controller=new AbortController(),epoch=p.resetKey;fullRead.current=controller;const signal=AbortSignal.any([p.scope.signal,controller.signal]);const current=()=>!signal.aborted&&p.scope.active&&resetEpoch.current===epoch&&fullRead.current===controller;const all:TransferWarehouse[]=[];let total:string|null=null;try{for(let page=1;;page++){const data=await p.reader.readWarehouses({parameters:{search:'',selectedIds:[],page,pageSize:20},signal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:null});if(!current()||total!==null&&total!==data.exactTotal)throw Error('Warehouse filter changed');total=data.exactTotal;all.push(...data.items);if(BigInt(page)*20n>=BigInt(total)){if(BigInt(all.length)!==BigInt(total)||new Set(all.map(row=>row.id)).size!==all.length)throw Error('Incomplete warehouses');cache.current=all;return all.map(row=>({id:row.id,label:row.name}));}}}catch(error){if(current()&&error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(error.kind))p.denied(error);throw error;}finally{if(fullRead.current===controller)fullRead.current=null;}};

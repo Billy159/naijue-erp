@@ -12,7 +12,6 @@ export function partyObject(input: unknown, keys: readonly string[]): Record<str
 export function partyKind(input: unknown): PartyKind { if (input !== "CUSTOMER" && input !== "SUPPLIER") invalid(); return input; }
 export function partyRequestKey(input: unknown): string { if (typeof input !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(input)) invalid(); return input; }
 export function partyName(input: unknown): string {
-  // Do not silently normalize text or codes. NUL is not PostgreSQL text; 2048 is a transport safeguard.
   if (typeof input !== "string" || input.trim().length === 0 || input.includes("\0") || input.length > 2048) invalid();
   return input;
 }
@@ -38,7 +37,6 @@ export function parsePartyCommand(input: unknown, actor: PartyActor, kind: Party
   return { kind, actor, action: action as "DISABLE" | "RESTORE", requestKey, id, expectedVersion };
 }
 export function parsePartySearch(input: unknown, candidates: boolean, wire = false): PartySearch {
-  // Fastify fast-querystring uses its own empty prototype; copy only own query keys.
   const candidate = wire && input && typeof input === "object" && !Array.isArray(input) ? { ...input } : input;
   const row = partyObject(candidate, candidates ? ["search", "page", "pageSize"] : ["search", "enabled", "page", "pageSize"]);
   if (typeof row.search !== "string" || row.search.length > 200 || row.search.includes("\0")) invalid();

@@ -15,7 +15,7 @@ function fixture(coverage: Record<string, unknown> = { invalid_size: false, miss
     const runtime = { profile: 'EXACT27' as const, contract: 'UNIFIED_ORDINARY_RUNTIME27_V1' as const, async assertReady(client: object, purpose: 'ORDINARY_DOCUMENT_READ') { assert.equal(purpose, 'ORDINARY_DOCUMENT_READ'); assert.equal(typeof (client as {
             query: unknown;
         }).query, 'function'); assert.equal(calls.at(-1)?.sql, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); proofs++; } };
-    const reader = new PostgresProductManagementQueryReader(pool, null, null, undefined, runtime);
+    const reader = new PostgresProductManagementQueryReader(pool, null, null, runtime);
     return { reader, calls, proofs: () => proofs };
 }
 const read = (totalStock: 'unavailable' | 'all-warehouses') => ({ actor, parameters, grant: { kind: 'all' as const, totalStock }, signal: new AbortController().signal });
@@ -49,7 +49,7 @@ test('ordinary27 missing stock stays unknown, while catalog-only and candidates 
 test('ordinary27 rejects bad proof and invalid stock evidence before returning rows', async () => {
     const f = fixture({ invalid_size: true, missing_sizes: false, invalid_balance: false });
     await assert.rejects(f.reader.readList(read('all-warehouses')), { code: 'PRODUCT_MANAGEMENT_INTEGRITY_FAILED' });
-    assert.throws(() => new PostgresProductManagementQueryReader({ connect: async () => { throw Error('not called'); } }, null, null, undefined, { profile: 'EXACT27', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', assertReady: 42 } as never), TypeError);
+    assert.throws(() => new PostgresProductManagementQueryReader({ connect: async () => { throw Error('not called'); } }, null, null, { profile: 'EXACT27', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', assertReady: 42 } as never), TypeError);
 });
 test('ordinary27 exact zero is distinct from unknown and proof failures stop all business queries', async () => {
     const zero = fixture(undefined, '0');
@@ -59,7 +59,7 @@ test('ordinary27 exact zero is distinct from unknown and proof failures stop all
         const pool = { async connect() { return { async query(sql: string) { calls.push(sql); return { rows: [], rowCount: 0 }; }, release() { } }; } };
         const runtime = { profile: 'EXACT27' as const, contract: 'UNIFIED_ORDINARY_RUNTIME27_V1' as const, async assertReady() { if (failure === 'reject')
                 throw Error('RLS denied'); return true as never; } };
-        await assert.rejects(new PostgresProductManagementQueryReader(pool, null, null, undefined, runtime).readList(read('unavailable')));
+        await assert.rejects(new PostgresProductManagementQueryReader(pool, null, null, runtime).readList(read('unavailable')));
         assert.deepEqual(calls, ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'ROLLBACK']);
     }
 });
@@ -93,7 +93,7 @@ test('ordinary27 scopes inventory evidence to the selected page and still reject
             assert.equal(calls.at(-1)?.sql, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
             ready++;
         } };
-    const reader = new PostgresProductManagementQueryReader(pool, null, null, undefined, runtime);
+    const reader = new PostgresProductManagementQueryReader(pool, null, null, runtime);
     const first = await reader.readList({ ...read('all-warehouses'), parameters: { ...parameters, page: 1 } });
     assert.equal(first.exactTotal, 101);
     assert.deepEqual(first.items.map(item => [item.id, item.totalStock]), good.map(id => [id, '7']));

@@ -18,11 +18,9 @@ export interface InventoryDisplaySettings {
   readonly total: boolean;
   readonly sizeDescription: boolean;
 }
-/** Frozen workbench defaults; hidden FIT is a read-only display projection, never SKU merging. */
 export const defaultDisplaySettings: InventoryDisplaySettings = { category: true, supplier: false, fit: false, sizeGroup: false, season: false, subtotal: false, total: true, sizeDescription: false };
 interface WindowContinuity {readonly model:InventoryWindowModel;readonly viewport:InventoryWindowViewport;readonly gap:number;readonly height:number;readonly signal:AbortSignal;readonly focus:InventoryLogicalCell|null}
 
-/** Deliberate developer opt-in. No unmeasured/fixed row-height defaults. */
 export interface InventoryMatrixWindowing {
   readonly scope: Pick<ReadScope, 'signal'>;
   readonly layout: Omit<InventoryWindowLayout, 'subtotal' | 'total' | 'collapsedProducts' | 'collapsedColors'>;
@@ -44,14 +42,10 @@ type MatrixProps = {
   readonly toggleColor: (id: string) => void;
   readonly actions: InventoryActions;
   readonly windowing?: InventoryMatrixWindowing | InventoryMatrixMeasuredWindowing;
-  /** Internal source choose() callback; carries only existing native cell targets. */
   readonly chooseSources?:(targets:readonly InventoryCellTarget[],trigger:HTMLSpanElement)=>void;
-  /** The owned source dialog temporarily keeps the stock keyboard position. */
   readonly sourceChoiceOpen?:boolean;
   readonly projectColors?:(product:InventoryProduct)=>readonly InventoryDisplayColor[];
 };
-/** Column-first geometry follows frozen inventory-matrix-experiment.js, not
- * standalone product-heading rows. Canonical FIT/SKU identities stay separate. */
 export const InventoryMatrix = memo(function InventoryMatrix(props: MatrixProps) {
   const signal = props.windowing?.scope.signal;
   const aborted = useSyncExternalStore(callback => {
@@ -70,7 +64,6 @@ export const InventoryMatrix = memo(function InventoryMatrix(props: MatrixProps)
   useEffect(()=>{
     if(choices)return;
     const origin=sourceTrigger.current;sourceTrigger.current=null;
-    // Cancel restores the exact trigger after unmount; selection clears it first.
     if(origin?.data===props.data&&origin.signal===signal&&!signal?.aborted&&origin.element.isConnected)origin.element.focus({preventScroll:true});
   },[choices,props.data,signal]);
   if (aborted) return null;
@@ -78,8 +71,6 @@ export const InventoryMatrix = memo(function InventoryMatrix(props: MatrixProps)
   return <div className="inventory-source-matrix">{props.windowing?('mode' in props.windowing?<MeasuredInventoryMatrix {...sourceProps} windowing={props.windowing}/>:<WindowedInventoryMatrix {...sourceProps} windowing={props.windowing}/>):<EagerInventoryMatrix {...sourceProps}/>}
   {choices&&<InventorySourceChoice choices={choices} products={props.data.products} close={()=>setChoices(null)} select={target=>{sourceTrigger.current=null;props.actions.onOpenCell?.(target);}}/>}</div>;
 });
-/** Direct inventory-fit-projection.js choose(): original dialog/head/buttons.
- * Native source identities are already supplied by the retained formal projection. */
 function InventorySourceChoice(p:{readonly choices:readonly InventoryCellTarget[];readonly products:readonly InventoryProduct[];readonly close:()=>void;readonly select:(target:InventoryCellTarget)=>void}){
  const dialog=useRef<HTMLDialogElement>(null),title=useId();
  useEffect(()=>{const element=dialog.current;if(element&&!element.open)element.showModal();return()=>{if(element?.open)element.close();};},[]);

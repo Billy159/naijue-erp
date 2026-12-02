@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createAccountMaintenanceService } from "../packages/application/src/account-maintenance-service.ts";
-import type { AccountMaintenanceDependencies, AccountMaintenanceRecord } from "../packages/application/src/account-maintenance-ports.ts";
+import type { AccountMaintenanceDependencies, AccountMaintenanceRecord } from "../packages/application/src/account-maintenance-service.ts";
 import type { MaintenanceCompletion, MaintenanceReceipt } from "../packages/application/src/maintenance-commit-ports.ts";
 import { createNodeCredentialRequestTag } from "../packages/authentication/src/passwords.ts";
 import { createSourceAuthenticationPolicy } from "../packages/authentication/src/source-policy.ts";

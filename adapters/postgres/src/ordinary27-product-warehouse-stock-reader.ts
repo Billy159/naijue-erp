@@ -12,8 +12,6 @@ import type { OrdinaryDocumentRuntime27Capability } from './ordinary-document-li
 const must=(ok:unknown,code='INVENTORY_INTEGRITY_FAILED')=>requireDomain(ok,code,'Product warehouse inventory unavailable');
 const uint=(v:unknown):bigint=>{must(typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v));return BigInt(v as string)};
 const signed=(v:unknown):bigint=>{must(typeof v==='string'&&/^(0|[1-9]\d*|-[1-9]\d*)$/.test(v)&&v.length<=100);return BigInt(v as string)};
-/** Ordinary V27 business facts: an existing validated balance is known; a
- * missing balance is known zero only with the original exact-key import proof. */
 export class Ordinary27ProductWarehouseStockReader implements ProductWarehouseStockReader {
  private readonly pool:PgSalesPool; private readonly authorization:InventoryQueryAuthorization; private readonly runtime:OrdinaryDocumentRuntime27Capability;
  constructor(pool:PgSalesPool,authorization:InventoryQueryAuthorization,runtime:OrdinaryDocumentRuntime27Capability){

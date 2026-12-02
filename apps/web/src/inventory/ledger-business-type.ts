@@ -6,8 +6,6 @@ export const ledgerBusinessTypeLabels: Readonly<Record<InventoryLedgerBusinessTy
 };
 
 export function ledgerBusinessTypeLabel(entry: InventoryLedgerEntry): string {
-  // Use the action even for a previously fetched legacy row. The signs and
-  // before/after values are displayed separately from the original endpoints.
   if (entry.eventKind === 'UNAPPROVE') {
     if (entry.source.kind === 'TRANSFER') {
       return entry.source.endpoint === 'FROM' ? '调拨弃审（退回）' : '调拨弃审（扣回）';

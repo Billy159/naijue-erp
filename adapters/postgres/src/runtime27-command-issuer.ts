@@ -6,11 +6,9 @@ import type { ProductMediaWriteCapability, ProductImageColorSwapCapability } fro
 import type { CategoryOrderWriteCapability } from './catalogue-maintenance-store.ts';
 import { assertMaintenanceDriverPool, maintenanceContextClient, assertMaintenanceProductImagesPrepared, bindMaintenanceCategoryOrderGuard } from './maintenance-command-unit-of-work.ts';
 
-/** Bind ordinary 27 command checks to a live pool lease, not to request data.
- * Database RLS, ordinary role grants and actual triggers remain authoritative. */
-const issued = new WeakMap<object, PgSalesPool>();
+const RUNTIME_POOL = Symbol("naijue.runtime27Pool");
 export function assertIssuedRuntime27Pool(runtime: object, pool: PgSalesPool): void {
- requireDomain(issued.get(runtime) === pool, 'NATIVE_RUNTIME27_NOT_READY', 'Actual runtime27 issuer and its original pool required');
+  requireDomain((runtime as { [RUNTIME_POOL]?: PgSalesPool })[RUNTIME_POOL] === pool, "NATIVE_RUNTIME27_NOT_READY", "Actual runtime27 issuer and its original pool required");
 }
 const RUNTIME_ROLE = 'erp_unified27_runtime_2393dbc6db9581c2';
 
@@ -24,8 +22,6 @@ export const REQUIRED_NAIJUE_TABLES: readonly string[] = Object.freeze([
   'supplier', 'transfer_header', 'transfer_line', 'user_account', 'warehouse',
 ]);
 
-/** One-time startup schema verification: confirms all 35 required tables and
- * publication readiness helper exist in naijue_erp without per-lease pg_catalog hashes. */
 export async function verifyDatabaseSchemaReady(pool: PgSalesPool): Promise<void> {
   const client = await pool.connect();
   try {
@@ -57,6 +53,9 @@ export async function verifyDatabaseSchemaReady(pool: PgSalesPool): Promise<void
 
 /** Existing native maintenance protocols on the same ordinary-role lease.
  * Database triggers, RLS and role grants remain authoritative. */
+export type Runtime27CommandIssuer = ReturnType<typeof createRuntime27CommandIssuer>;
+export type Runtime27MaintenanceCapabilities = ReturnType<typeof createRuntime27MaintenanceCapabilities>;
+
 export function createRuntime27MaintenanceCapabilities(pool: PgSalesPool, runtime: Runtime27CommandCapability): {
  readonly productMediaWrite: ProductMediaWriteCapability;
  readonly imageColorSwap: ProductImageColorSwapCapability;
@@ -181,7 +180,7 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
   };
   leases.set(lease,state);return lease;
  }});
- const runtime27:Runtime27CommandCapability=Object.freeze({profile:'EXACT27',contract:'STANDARD_RUNTIME27_COMMAND_V1',async assertReady(client:object,purpose:Parameters<Runtime27CommandCapability['assertReady']>[1], observeLockedCatalogueVisibility?: (visible: boolean) => void){
+ const runtime27Target: Runtime27CommandCapability = {profile:'EXACT27' as const,contract:'STANDARD_RUNTIME27_COMMAND_V1' as const,async assertReady(client:object,purpose:Parameters<Runtime27CommandCapability['assertReady']>[1], observeLockedCatalogueVisibility?: (visible: boolean) => void){
   const state=leases.get(client);if(state?.active&&state.busy)state.failed=true;requireDomain(state&&state.active&&!state.busy&&!state.failed&&state.transaction==='other'&&status(state.raw)==='T'&&['DOCUMENT_COMMAND','CATALOGUE_READ','INVENTORY_ADMISSION'].includes(purpose),'NATIVE_RUNTIME27_NOT_READY','Original authorized lease required');
   const assertLease=()=>requireDomain(state.active&&!state.failed&&status(state.raw)==='T','NATIVE_RUNTIME27_NOT_READY','Original active transaction required before dispatch');
   state.busy=true;try{
@@ -191,7 +190,9 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
     &&x.read_only==='off'&&x.isolation==='read committed'&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Runtime target, role and transaction settings required');
    if(purpose==='CATALOGUE_READ' && typeof x.locked_catalogue_visible==='boolean')observeLockedCatalogueVisibility?.(x.locked_catalogue_visible);
   }catch(error){state.failed=true;throw error;}finally{state.busy=false;}
- }});
+ }};
+ Object.defineProperty(runtime27Target, RUNTIME_POOL, { value: wrapped });
+ const runtime27: Runtime27CommandCapability = Object.freeze(runtime27Target);
  const ordinaryRead:OrdinaryDocumentRuntime27Capability=Object.freeze({profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(client:object,purpose:'ORDINARY_DOCUMENT_READ'){
   const state=leases.get(client);if(state?.active&&state.busy)state.failed=true;requireDomain(state&&state.active&&!state.busy&&!state.failed&&state.transaction==='readonly'&&status(state.raw)==='T'&&purpose==='ORDINARY_DOCUMENT_READ','NATIVE_RUNTIME27_NOT_READY','Original authorized read lease required');
   const assertLease=()=>requireDomain(state.active&&!state.failed&&status(state.raw)==='T','NATIVE_RUNTIME27_NOT_READY','Original active transaction required before dispatch');
@@ -200,6 +201,5 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
    requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&result.rows.length===1&&x?.database===fixed.database&&x.role===RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port&&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false&&x.can_create===false&&x.version_ok===true&&x.gate_ok===true&&x.read_only==='on'&&x.isolation==='repeatable read'&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Runtime target, role and read-only snapshot required');
   }catch(error){state.failed=true;throw error;}finally{state.busy=false;}
  }});
- issued.set(runtime27, wrapped);
  return Object.freeze({pool:wrapped,runtime27,ordinaryRead});
 }

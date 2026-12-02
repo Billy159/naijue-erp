@@ -7,7 +7,6 @@ import { DomainError } from "../packages/domain/src/errors.ts";
 import { inventoryLedgerBefore } from "../packages/application/src/inventory-ledger-query-validation.ts";
 import { inventoryId, ledgerBatchId, ledgerEntry, ledgerParameters, ledgerNumberedParameters, ledgerDisplayEntry, ledgerRead, ledgerSnapshot, ledgerWarehouse } from "./support/synthetic-inventory-ledger-query.ts";
 import type { InventoryLedgerEntry } from "../packages/application/src/inventory-ledger-query-contracts.ts";
-import type { NativeRuntime26Capability } from "../packages/application/src/native-import-schema-contract.ts";
 // SCRIPTED DRIVER ONLY: this does not connect to PostgreSQL or prove SQL execution, isolation, indexes or performance.
 type Row = Record<string, unknown>;
 const stages = (pool: ScriptedPool) => pool.calls.map(call => /\/\* inventory(?:-ledger|-admission)?:([a-z-]+) \*\//.exec(call.sql)?.[1] ?? call.sql);
@@ -176,59 +175,6 @@ test("SCRIPTED ledger numbered: contradictory count/display or read failure reje
     await assert.rejects(new PostgresInventoryLedgerQueryReader(failed).readLedger(ledgerRead(ledgerNumberedParameters())), /numbered-entries/);
     assert.equal(stages(failed).at(-1), "ROLLBACK");
     assert.deepEqual(failed.releases, [undefined]);
-});
-test("SCRIPTED ledger native key admission: existing verified runtime and one same-snapshot exact key decision admit genuine new dimensions without granting legacy or fabricating entries", async () => {
-    // Injected protocol test double only: this supplies no actual runtime/PG grant.
-    const runtime = (pool: ScriptedPool, verify: () => void = () => { }): NativeRuntime26Capability => ({ profile: "EXACT26", contract: "NATIVE_RUNTIME26_V1", async assertReady(client, purpose) {
-            assert.equal(client, pool);
-            assert.equal(purpose, "INVENTORY_ADMISSION");
-            assert.equal(stages(pool).at(-1), "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-            verify();
-        } });
-    for (const [warehouseBasis, skuBasis] of [["CUTOFF_MEMBER", "POST_CUTOFF_CREATED"], ["POST_CUTOFF_CREATED", "CUTOFF_MEMBER"], ["POST_CUTOFF_CREATED", "POST_CUTOFF_CREATED"]]) {
-        const pool = new ScriptedPool();
-        let ready = 0;
-        pool.transform = (stage, rows) => stage === "publication" ? rows.map(row => ({ ...row, warehouse_published: warehouseBasis === "CUTOFF_MEMBER", sku_published: skuBasis === "CUTOFF_MEMBER" }))
-            : stage === "keys" ? rows.map(row => ({ ...row, warehouse_basis: warehouseBasis, sku_basis: skuBasis,
-                warehouse_created_operation_id: warehouseBasis === "CUTOFF_MEMBER" ? null : row.warehouse_created_operation_id, sku_created_operation_id: skuBasis === "CUTOFF_MEMBER" ? null : row.sku_created_operation_id })) : rows;
-        const result = await new PostgresInventoryLedgerQueryReader(pool, runtime(pool, () => { ready++; })).readLedger(ledgerRead());
-        assert.equal(ready, 1);
-        assert.equal(result.data.entries[0]!.quantityDelta, "-9223372036854775808");
-        assert.equal(result.data.entries[0]!.postedAt, "2026-10-20T18:20:30.123456Z");
-        const keys = pool.calls.filter(call => call.sql.includes("inventory-admission:keys"));
-        assert.equal(keys.length, 1);
-        assert.deepEqual(keys[0]!.values, [[ledgerWarehouse.id], [ledgerParameters().skuId]]);
-        assert.deepEqual(pool.releases, [undefined]);
-        assert.ok(pool.calls.every(call => !/\bINSERT\s+INTO|\bUPDATE\s+naijue_erp|\bDELETE\s+FROM/i.test(call.sql)));
-    }
-    const legacy = new ScriptedPool();
-    legacy.transform = (stage, rows) => stage === "publication" ? rows.map(row => ({ ...row, sku_published: false })) : rows;
-    await assert.rejects(new PostgresInventoryLedgerQueryReader(legacy).readLedger(ledgerRead()), code("INVENTORY_NOT_READY"));
-    assert.equal(stages(legacy).includes("keys"), false);
-    assert.equal(stages(legacy).includes("entries"), false);
-    const mutations: ((rows: Row[]) => Row[])[] = [
-        rows => rows.map(row => ({ ...row, admitted: false })), rows => rows.map(row => ({ ...row, published_batch_id: inventoryId("operation", 999) })),
-        rows => rows.map(row => ({ ...row, warehouse_id: inventoryId("warehouse", 999) })), rows => rows.map(row => ({ ...row, sku_created_operation_id: null })), _rows => []
-    ];
-    for (const mutate of mutations) {
-        const pool = new ScriptedPool();
-        pool.transform = (stage, rows) => stage === "keys" ? mutate(rows) : rows;
-        await assert.rejects(new PostgresInventoryLedgerQueryReader(pool, runtime(pool)).readLedger(ledgerRead()));
-        assert.equal(stages(pool).includes("entries"), false);
-        assert.equal(stages(pool).at(-1), "ROLLBACK");
-        assert.deepEqual(pool.releases, [undefined]);
-    }
-    const denied = new ScriptedPool();
-    await assert.rejects(new PostgresInventoryLedgerQueryReader(denied, runtime(denied, () => { throw Error("HOST_NOT_READY"); })).readLedger(ledgerRead()), /HOST_NOT_READY/);
-    assert.deepEqual(stages(denied), ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "ROLLBACK"]);
-    const booleanGrant = new ScriptedPool();
-    await assert.rejects(new PostgresInventoryLedgerQueryReader(booleanGrant, { profile: "EXACT26", contract: "NATIVE_RUNTIME26_V1", async assertReady() { return true; } } as unknown as NativeRuntime26Capability).readLedger(ledgerRead()), /without a boolean substitute/);
-    assert.equal(stages(booleanGrant).includes("keys"), false);
-    const empty = new ScriptedPool();
-    empty.entries = [];
-    const result = await new PostgresInventoryLedgerQueryReader(empty, runtime(empty)).readLedger(ledgerRead());
-    assert.deepEqual(result.data.entries, []);
-    assert.equal(result.data.nextCursor, null);
 });
 test("SCRIPTED ledger history revision: both exact historical variants preserve signed quantities, microsecond keyset and old baseline", async () => {
     const pool = new ScriptedPool();
@@ -586,7 +532,7 @@ test('SCRIPTED current 27 ledger reads ordinary business facts without source/hi
     let checks = 0;
     const runtime = { profile: 'EXACT27' as const, contract: 'UNIFIED_ORDINARY_RUNTIME27_V1' as const,
         async assertReady(client: object, purpose: 'ORDINARY_DOCUMENT_READ') { assert.equal(client, pool); assert.equal(purpose, 'ORDINARY_DOCUMENT_READ'); checks++; } };
-    const reader = new PostgresInventoryLedgerQueryReader(pool, undefined, runtime);
+    const reader = new PostgresInventoryLedgerQueryReader(pool, runtime);
     const result = await reader.readLedger(ledgerRead(ledgerNumberedParameters()));
     assert.equal(result.data.entries[0]!.display!.balanceTransition.state, 'UNKNOWN');
     assert.equal(result.data.entries[0]!.quantityDelta, pool.entries[0]!.quantityDelta);
@@ -602,7 +548,7 @@ test('SCRIPTED current 27 ledger fails closed on unpublished and malformed evide
         const pool = new ScriptedPool();
         pool.transform = (stage, original) => stage === 'publication' ? rows : original;
         const runtime = { profile: 'EXACT27' as const, contract: 'UNIFIED_ORDINARY_RUNTIME27_V1' as const, async assertReady() { } };
-        await assert.rejects(new PostgresInventoryLedgerQueryReader(pool, undefined, runtime).readLedger(ledgerRead()));
+        await assert.rejects(new PostgresInventoryLedgerQueryReader(pool, runtime).readLedger(ledgerRead()));
         assert.equal(stages(pool).at(-1), 'ROLLBACK');
     }
 });
@@ -615,7 +561,7 @@ test("SCRIPTED ledger reversal: documented action drives labels and count/page f
         const sales = layer4bKnown(2, "8", "11", "SALES", true);
         const original = layer4bKnown(3, "10", "7", "TRANSFER", false, "FROM");
         pool.entries = [from, to, sales, { ...original, display: { ...original.display!, businessType: "TRANSFER_OUT" } }];
-        const reader = new PostgresInventoryLedgerQueryReader(pool, undefined, runtime27 ? {
+        const reader = new PostgresInventoryLedgerQueryReader(pool, runtime27 ? {
             profile: "EXACT27", contract: "UNIFIED_ORDINARY_RUNTIME27_V1", async assertReady(client, purpose) {
                 assert.equal(client, pool);
                 assert.equal(purpose, "ORDINARY_DOCUMENT_READ");

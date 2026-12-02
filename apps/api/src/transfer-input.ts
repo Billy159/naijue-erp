@@ -6,7 +6,6 @@ import type { EntityId, EntityKind } from "../../../packages/domain/src/values.t
 import { parseRequestKey } from "./input.ts";
 import { parseNativeTransferSaveProposal } from '../../../packages/application/src/native-transfer-preparation.ts';
 
-/** Transport validation only. Warehouse/SKU existence, scope and enablement are trusted server policy. */
 function invalid(): never { throw new DomainError("INVALID_HTTP_INPUT", "Request does not match the transfer HTTP contract"); }
 function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)
@@ -44,7 +43,6 @@ function draft(value: unknown, retainUnknown: boolean): TransferDraft {
     lines: array(row.lines).map(value => line(value, retainUnknown)) };
 }
 export function parseTransferCommand(body: unknown, actor: TransferActor): TransferCommand {
-  // Select the complete key set first. No caller-provided actor, creation facts, defaults or coercion.
   if (body === null || typeof body !== "object" || Array.isArray(body)) invalid();
   const action = choice((body as Record<string, unknown>).action, ["SAVE", "APPROVE", "UNAPPROVE", "VOID"]);
   if(action==='SAVE'&&Object.hasOwn(body,'proposal')){
@@ -57,8 +55,6 @@ export function parseTransferCommand(body: unknown, actor: TransferActor): Trans
   const requestKey = parseRequestKey(row.requestKey);
   if (action === "SAVE") {
     const expectedVersion = row.expectedVersion === null ? null : version(integer(row.expectedVersion));
-    // Existing-row structural compatibility is not authority to invent unknowns:
-    // the locked ordinary service verifies stable line/SKU and exact prior labels.
     return { actor, action, requestKey, expectedVersion, draft: draft(row.draft, expectedVersion !== null) };
   }
   return { actor, action, requestKey, expectedVersion: version(integer(row.expectedVersion)), transferId: id("transfer", row.transferId) };

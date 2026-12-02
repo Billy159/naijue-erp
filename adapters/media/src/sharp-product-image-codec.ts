@@ -23,10 +23,8 @@ const failure = (code: string, message: string) => new DomainError(code, message
 function active(signal: AbortSignal): void { requireDomain(signal instanceof AbortSignal && !signal.aborted, "PRODUCT_READ_ABORTED", "Image processing cancelled"); }
 function valid(ok: unknown, code = "INVALID_UPLOAD"): asserts ok { requireDomain(ok, code, "Image input is invalid or exceeds the frozen media contract"); }
 
-// One shared gate across instances. A cancelled native operation keeps its lease until it settles.
 type Waiter = { signal: AbortSignal; resolve(release: () => void): void; reject(error: Error): void; abort(): void };
 const waiting: Waiter[] = []; let occupied = false;
-/** Same module-global codec lease/queue, without input identities or mutation. */
 export function productImageCodecSnapshot(): {readonly active: number; readonly queued: number} {
   return Object.freeze({active: occupied ? 1 : 0, queued: waiting.length});
 }
@@ -60,7 +58,6 @@ function binaryFormat(bytes: Buffer): ProductImageMime {
     valid(ended && offset === bytes.length); return "image/png";
   }
   if (productImageSignatureMatches(bytes, "image/jpeg")) {
-    // Reject multi-picture JPEG containers rather than silently decoding their first image.
     let offset = 2;
     while (offset < bytes.length) {
       valid(bytes[offset] === 255); while (bytes[offset] === 255) offset++; const marker = bytes[offset++]; valid(marker !== undefined);
@@ -83,8 +80,6 @@ function binaryFormat(bytes: Buffer): ProductImageMime {
   }
   throw failure("INVALID_MEDIA_TYPE", "Only binary PNG, JPEG and WEBP are supported");
 }
-/** Exact frozen Sharp implementation. No replaceable metadata-only decoder, global cache mutation,
- * filesystem or original re-encoding. Native operations have input bounds and a shared deadline. */
 export class SharpProductImageCodec {
   readonly profile = PRODUCT_IMAGE_CODEC_PROFILE;
   constructor() {
@@ -109,7 +104,6 @@ export class SharpProductImageCodec {
     const work = (async (): Promise<ValidatedProductImage> => {
       try {
         check();
-        // Header metadata is only preflight. No successful result exists until full raw decode below.
         const metadata = await pipeline(bytes, { limitInputPixels: false }).metadata(); check();
         const expectedFormat = declaredMime === "image/jpeg" ? "jpeg" : declaredMime.slice(6);
         valid(metadata.format === expectedFormat, "INVALID_MEDIA_TYPE");
@@ -136,7 +130,6 @@ export class SharpProductImageCodec {
     })();
     const settled = work.finally(() => { clearTimeout(timer); signal.removeEventListener("abort", abort); for (const p of pipelines) p.destroy(); release(); });
     void settled.catch(() => {});
-    // Abort/timeout replies promptly; the native job retains the shared lease until settled.
     return Promise.race([settled, stoppedPromise]);
   }
 }

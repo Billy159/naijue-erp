@@ -4,8 +4,6 @@ import type {DocumentScanController} from '../../../components/document-scan-con
 import type {TransferProposalSession} from '../../../current-form/transfer-proposal.ts';
 import {transferProposalLineIdentity} from '../../../current-form/transfer-proposal.ts';
 
-/** Original nonmodal transfer-scan-drawer structure. Exact lookup and draft
- * mutation remain exclusively in the existing DocumentScanController/session. */
 export default function TransferScanner(p:{controller:DocumentScanController;session:TransferProposalSession;anchor:HTMLElement;number?:string;busy:boolean;close:()=>void;onPendingChange?:(count:number)=>void}){
  const state=useSyncExternalStore(p.controller.subscribe,p.controller.getSnapshot,p.controller.getSnapshot),proposal=useSyncExternalStore(p.session.subscribe,p.session.getSnapshot,p.session.getSnapshot);
  const [raw,setRaw]=useState(''),[feedback,setFeedback]=useState<'idle'|'success'|'error'>('idle'),[success,setSuccess]=useState<{key:string;before:string|null;after:string;code:string;name:string;color:string;fit:string;size:string}|null>(null),[failedCode,setFailedCode]=useState(''),[failedReason,setFailedReason]=useState(''),[pendingCount,setPendingCount]=useState(0);

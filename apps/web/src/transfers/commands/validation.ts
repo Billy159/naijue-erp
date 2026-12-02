@@ -13,7 +13,6 @@ function id(value: unknown): asserts value is string { if (!validTransferId(valu
 function array(value: unknown, maximum: number): readonly unknown[] { if (!Array.isArray(value) || value.length > maximum) invalid(); return value; }
 export interface TransferDraftValidationContext {
   readonly previous?: TransferDraftDto;
-  /** Existing CAS wire shape only; the locked server predecessor owns authority. */
   readonly existingWire?: true;
 }
 const snapshotFields = ['productCode', 'productName', 'colorName', 'fitName', 'sizeName', 'barcode'] as const;
@@ -65,7 +64,6 @@ export function validateTransferReceipt(value: unknown, command: TransferCommand
 }
 export function draftFromTransferDetail(detail: TransferDetailDto): TransferDraftDto { const h = detail.document.header; return validateTransferDraft({ header: { id: h.id, number: h.number, businessDate: h.businessDate, fromWarehouseId: h.fromWarehouseId, toWarehouseId: h.toWarehouseId, note: h.note }, lines: detail.document.lines }, { existingWire: true }); }
 export function inputFromTransferDraft(draft: TransferDraftDto): TransferFormInput { return frozenSnapshot({ businessDate: draft.header.businessDate, note: draft.header.note ?? '', quantities: Object.fromEntries(draft.lines.map(line => [line.id, line.quantity])) }); }
-/** Narrow existing-line edit: never mutates endpoints, SKU identities or snapshots. */
 export function draftFromTransferInput(base: TransferDraftDto, input: TransferFormInput): TransferDraftDto {
   const row = object(input, ['businessDate', 'note', 'quantities']); text(row.businessDate); text(row.note); const quantities = object(row.quantities, base.lines.map(line => line.id));
   return validateTransferDraft({ header: { ...base.header, businessDate: row.businessDate, note: row.note === '' && base.header.note === null ? null : row.note }, lines: base.lines.map(line => ({ ...line, quantity: quantities[line.id] })) }, { previous: base });

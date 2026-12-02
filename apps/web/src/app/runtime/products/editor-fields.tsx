@@ -12,7 +12,6 @@ import { SourceModal } from '../catalogue/source-controls.tsx';
 import { editorControlCss } from './editor-control-css.ts';
 interface Props {scope:ReadScope;reader:ProductMaintenanceReader;kind:ProductMaintenanceCandidateKind;denied:(e:HttpQueryError)=>void}
 const ClearableChoice=Select as unknown as ComponentType<Omit<SelectProps,'value'>&{value:SelectProps['value']|undefined}>;
-/** Native maintenance IDs only. Opening/searching reads one existing candidate page. */
 export function EditorChoice(p:Props&{label:string;value:string|string[]|null;labels:ReadonlyMap<string,string>;change:(ids:string[])=>void;multiple?:boolean;disabled?:boolean;onLabels?:(names:ReadonlyMap<string,string>)=>void;required?:boolean;localOptions?:readonly (readonly [string,string])[];optionLabels?:ReadonlyMap<string,string>;categoryPath?:readonly string[];categoryRows?:readonly {id:string;name:string;parentId:string|null}[];onCategorySelection?:(ids:string[],labels:string[])=>void}){
  const [open,setOpen]=useState(false),[search,setSearch]=useState('');
  const completeCategoryTree=p.kind==='categories'&&p.categoryRows!==undefined,localChoices=p.localOptions!==undefined;
@@ -33,8 +32,6 @@ export function EditorChoice(p:Props&{label:string;value:string|string[]|null;la
   ?<div role="alert" className="pc-option-notice">选项读取失败<button type="button" className="pc-option-action" onClick={retry}>重试</button></div>
   :<div className="pc-option-notice">{search||completeCategoryTree&&categoryRows.length?'没有匹配的'+p.label:'暂无'+p.label+'选项'}</div>;
  const hasNext=!!data&&data.page*data.pageSize<data.total;
- // Keep the same focusable footer action while a page is loading or retrying.
- // Disabling it natively or replacing it with the status node drops portal focus.
  const footer=data&&data.items.length>0&&(pending||failed||hasNext)
   ?<div className="pc-option-footer">
    {(hasNext||failed)&&<button type="button" className="pc-option-action" aria-disabled={pending||undefined} onClick={()=>{
@@ -61,7 +58,6 @@ export function EditorChoice(p:Props&{label:string;value:string|string[]|null;la
    (parent.children??=[]).push(node);
   }else roots.push(node);
  }
- // The form stores only the native leaf ID; Arco's controlled value needs the full ID path.
  const categoryValue:string[]=[];
  if(p.kind==='categories'){
   for(let id:string|null=ids[0]??null;id&&!categoryValue.includes(id);id=parents.get(id)??null)categoryValue.unshift(id);
@@ -70,7 +66,6 @@ export function EditorChoice(p:Props&{label:string;value:string|string[]|null;la
 
  return <div id={'pc-detail-'+({'categories':'category','years':'year','seasons':'season','suppliers':'supplier','thicknesses':'thickness','collar-pants-types':'shape','size-groups':'group','barcode-schemes':'scheme'} as Record<string,string>)[p.kind]} className="pc-arco-host" onBlurCapture={event=>{
   if(p.multiple||p.kind==='categories')return;
-  // Keep option pointer activation and focus within this control's shadow portal.
   const next=event.relatedTarget;if(!(next instanceof Node))return;
   const owner=event.currentTarget;let node:globalThis.Node|null=next;
   while(node){if(owner.contains(node))return;const root:globalThis.Node=node.getRootNode();node=root instanceof ShadowRoot?root.host:null;}
@@ -83,7 +78,6 @@ export function EditorChoice(p:Props&{label:string;value:string|string[]|null;la
    notFoundContent={notice} dropdownRender={menu=><>{menu}{footer}</>}
   />
   :<ClearableChoice aria-label={p.label} aria-required={p.required} disabled={p.disabled??false} {...(p.multiple?{mode:'multiple' as const}:{popupVisible:open})} showSearch allowClear filterOption={false} onFocus={event=>{
-  // Only searchable single Select shares the redundant wrapper tab stop.
   if(p.multiple)return;
   const input=event.target;if(input instanceof HTMLInputElement){const view=input.closest<HTMLElement>('[role="combobox"]');if(view)view.tabIndex=-1;}
  }}

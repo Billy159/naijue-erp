@@ -3,7 +3,6 @@ import { parseHistoricalSalesHallEvidence, type HistoricalSalesHallEvidence } fr
 export function historicalHallFields(value: unknown): string[] {
   return value !== null && typeof value === 'object' && Object.hasOwn(value, 'historicalHallEvidence') ? ['historicalHallEvidence', 'historicalHallDiffersFromCurrent'] : [];
 }
-/** Readback validation only. A browser projection cannot authorize a command. */
 export function validateHistoricalHall(value: unknown, hallId: unknown, warehouseId: unknown, differsFromCurrent: unknown): HistoricalSalesHallEvidence {
   const evidence = parseHistoricalSalesHallEvidence(value);
   if (typeof differsFromCurrent !== 'boolean' || differsFromCurrent !== (evidence.selected_hall_id !== hallId || evidence.warehouse_id !== warehouseId)) throw new TypeError('Historical hall difference does not match the document.');

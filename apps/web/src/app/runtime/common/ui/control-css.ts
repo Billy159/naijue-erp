@@ -1,4 +1,3 @@
-// Shared visual rules moved verbatim; feature-specific selectors remain in inventory.
 export const singleCss = `
 :host{display:block;width:100%;min-width:0;font:13px Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink);--arcoblue-6:var(--ca-primary-rgb);--primary-6:var(--ca-primary-rgb);--color-text-1:var(--ca-ink);--color-text-2:var(--ca-ink-2)}
 #root{width:100%;min-width:0}#portal{position:fixed;inset:0;z-index:2000;pointer-events:none}#portal>*{pointer-events:auto}
@@ -37,7 +36,6 @@ export const emptyCss = `
       .inv-empty-copy span{line-height:20px;color:var(--ca-ink-2)}
     `;
 
-/** Candidate surfaces only: the collapsed form fields and date pickers keep their own styles. */
 export const candidateMenuCss = `
 #portal :is(.arco-select-popup,.arco-tree-select-popup){background:var(--erp-candidate-surface,#fff)}
 #portal .arco-select-popup .arco-select-option-wrapper,

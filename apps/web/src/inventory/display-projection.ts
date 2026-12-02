@@ -1,7 +1,6 @@
 import type { InventoryColorFit, InventoryProduct, InventoryRow, InventorySize, Selection, StockCell, StockTotal } from './contracts.ts';
 import { sumTotals, totalOf } from './model.ts';
 
-/** A display source retains a real coordinate and its explicit known/unknown state. */
 export interface InventoryDisplaySource {
   readonly productId: string;
   readonly color: Selection;
@@ -22,7 +21,6 @@ export interface InventoryDisplayRow {
 }
 export interface InventoryDisplayColor {
   readonly color: Selection;
-  /** Null means FIT is hidden in this read-only view, not a synthetic canonical FIT. */
   readonly fit: null;
   readonly rows: readonly InventoryDisplayRow[];
   readonly sizeTotals: Readonly<Record<string, StockTotal>>;
@@ -36,12 +34,6 @@ export function knownDisplaySources(cell: InventoryDisplayCell): readonly Invent
   return cell.sources.filter((source): source is InventoryKnownDisplaySource => source.cell.state === 'known');
 }
 
-/**
- * Project ONE canonical product identity across FIT for display only. Never group
- * products by matching names/codes, alter paging, manufacture SKUs or cross-join
- * warehouses. All source cells, including unknown and non-applicable states, remain
- * available; unknown quantities are never converted to zero.
- */
 export function projectInventoryColors(product: InventoryProduct): readonly InventoryDisplayColor[] {
   const colors = new Map<string, InventoryColorFit[]>();
   for (const group of product.colorFits) {
@@ -56,8 +48,6 @@ export function projectInventoryColors(product: InventoryProduct): readonly Inve
     }
     const sizes = new Map(product.sizes.map(size => [size.id, size]));
     const sum = sumTotals;
-    // The canonical page has already validated its totals. Keep row references,
-    // not a second warehouse×size matrix or retained per-cell source arrays.
     const rows: InventoryDisplayRow[] = [...warehouses.values()].map(parts => {
       const readCell = (id: string): InventoryDisplayCell | undefined => {
         const size = sizes.get(id); if (!size) return undefined;
@@ -69,25 +59,20 @@ export function projectInventoryColors(product: InventoryProduct): readonly Inve
           ? { state: 'known', quantity: total.knownQuantity, get sources() { return sources(); } }
           : { state: 'not-applicable', get sources() { return sources(); } };
       };
-      const cells = new Proxy({} as Record<string, InventoryDisplayCell>, {
-        get: (_target, id) => typeof id === 'string' ? readCell(id) : undefined,
-        ownKeys: () => [...sizes.keys()],
-        getOwnPropertyDescriptor: (_target, id) => typeof id === 'string' && sizes.has(id) ? { configurable: true, enumerable: true, get: () => readCell(id) } : undefined,
-      });
+      const cells: Record<string, InventoryDisplayCell> = {};
+      for (const id of sizes.keys()) {
+        Object.defineProperty(cells, id, { configurable: true, enumerable: true, get: () => readCell(id) });
+      }
       return { warehouse: parts[0]!.row.warehouse, cells, get total() { return sum(parts.map(({ row }) => row.total)); }, sources: parts };
     });
-    const sizeTotals = new Proxy({} as Record<string, StockTotal>, {
-      get: (_target, id) => typeof id === 'string' && sizes.has(id) ? sum(groups.map(group => group.sizeTotals[id]!)) : undefined,
-      ownKeys: () => [...sizes.keys()],
-      getOwnPropertyDescriptor: (_target, id) => typeof id === 'string' && sizes.has(id) ? { configurable: true, enumerable: true, get: () => sum(groups.map(group => group.sizeTotals[id]!)) } : undefined,
-    });
+    const sizeTotals: Record<string, StockTotal> = {};
+    for (const id of sizes.keys()) {
+      Object.defineProperty(sizeTotals, id, { configurable: true, enumerable: true, get: () => sum(groups.map(group => group.sizeTotals[id]!)) });
+    }
     return { color: groups[0]!.color, fit: null, rows, sources: groups, sizeTotals, get total() { return sum(groups.map(group => group.total)); } };
   });
 }
 
-
-/** Whether a display row has a nonzero or unresolved underlying inventory fact.
- * Check raw FIT coordinates, not a net count that can cancel to zero. */
 export function inventorySourceRowVisible(row: InventoryRow): boolean {
   if (row.total.unknownCells || row.total.knownQuantity !== "0") return true;
   return Object.values(row.cells).some(cell => cell.state === 'unknown' || cell.state === 'known' && cell.quantity !== "0");

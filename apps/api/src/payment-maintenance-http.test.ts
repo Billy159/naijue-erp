@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { createPaymentMaintenanceHttpPlugin } from "./payment-maintenance-http.ts";
-import type { PaymentMaintenanceDependencies } from "../../../packages/application/src/payment-maintenance-ports.ts";
+import type { PaymentMaintenanceDependencies } from "../../../packages/application/src/payment-maintenance-service.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { actor, sid } from "../../../tests/support/synthetic-fixtures.ts";
 test("payment HTTP: both write families, no-store, current auth/role, strict body and sanitized fault", async t => {

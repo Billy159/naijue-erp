@@ -1,6 +1,5 @@
 import type { HttpQueryOptions } from '../transport/http-query.ts';
 
-/** Closed, independent native identities. Never a dual-role entity. */
 export type PartyKind = 'CUSTOMER' | 'SUPPLIER';
 export type PartyAction = 'CREATE' | 'EDIT' | 'DISABLE' | 'RESTORE';
 export type PartyPageSize = 20 | 50 | 100;
@@ -27,7 +26,6 @@ export interface PartyClient {
 export type PartyHttpOptions = HttpQueryOptions;
 export type PartyErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
 export type PartyErrorOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
-/** Safe constant text only. Never retains bodies, URLs, credentials or provider exceptions. */
 export class PartyClientError extends Error {
   readonly kind: PartyErrorKind; readonly code: string; readonly outcome: PartyErrorOutcome; readonly status: number | null;
   constructor(kind: PartyErrorKind, code: string, outcome: PartyErrorOutcome, status: number | null = null) {

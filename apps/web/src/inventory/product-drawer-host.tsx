@@ -20,11 +20,8 @@ function loadDefaultStyles(): Promise<void> {
   });
   return defaultStyles;
 }
-// Only module code is shared. Each attachment must await its configured style owner;
-// a ready module can never bypass a different owner's pending or failed stylesheet.
 const leaves = new AsyncLeafRegistry({ drawer: { load: () => import('./product-drawer.tsx') } }, { maxRetainedEntries: 1 });
 
-/** Mounted only by an explicit 查看 click. Close detaches pending imports, cancels reads and clears entity facts. */
 export function ProductDrawerHost(props: { readonly parentScope: ReadScope; readonly product: Selection; readonly reader: ProductReadOnlyReader; readonly close: () => void; readonly loadStyles?: () => Promise<unknown> }) {
   const id = useId();
   const attachmentId = useRef(0);
@@ -35,8 +32,6 @@ export function ProductDrawerHost(props: { readonly parentScope: ReadScope; read
   const error = leaf?.scope === scope && leaf.error;
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    // Effects may detach and reattach without a new render in StrictMode. Each
-    // attachment owns a fresh scope; a disposed instance is never reused.
     const next = new ReadScope(props.parentScope.identity, `${props.parentScope.routeInstanceId}:product:${id}:${++attachmentId.current}`, props.product.id, () => {});
     const current = { parentScope: props.parentScope, scope: next };
     const dispose = () => { next.dispose(); setAttachment(value => value === current ? null : value); };

@@ -4,8 +4,6 @@ import { createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-qu
 import type { TransferReader, TransferWarehouseReader } from './contracts.ts';
 import { transferDetailResponse, transferListResponse, transferWarehousesResponse } from './response-validation.ts';
 
-/** Construction is inert. Fixed same-origin read-only POSTs use the existing
- * server session, never browser actor/role/identity/scope, eager catalog or retry. */
 export function createTransferHttpReader(options: HttpQueryOptions, viewCurrentCategories?: true): TransferReader {
   const http = createHttpJsonQuery(options);
   const detailHttp = createHttpJsonQuery({ ...options, fetch: (input, init) => { const headers = new Headers(init.headers); headers.set('x-naijue-document-summary', 'category-v2'); if(viewCurrentCategories) headers.set('x-naijue-document-list', 'ordinary-v1'); return options.fetch(input, { ...init, headers }); } });

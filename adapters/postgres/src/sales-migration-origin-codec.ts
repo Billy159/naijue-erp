@@ -1,4 +1,3 @@
-/** Complete sealed migration snapshot decoder. Exact numeric text is produced in SQL before JSON parsing. */
 import type {SalesDocument,SalesHeaderRow,SalesLineRow,SalesSettlementRow} from '../../../packages/domain/src/documents.ts';
 import type {EntityId,EntityKind} from '../../../packages/domain/src/values.ts';
 import {entityId,businessDate} from '../../../packages/domain/src/values.ts';

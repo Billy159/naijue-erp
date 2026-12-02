@@ -5,7 +5,6 @@ import type { SalesEditorSession } from '../sales/commands/editor-session.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
 import { SalesProposalSession } from './sales-proposal.ts';
 
-/** Separate explicit header proposal: no SKU read, default hall, or automatic save. */
 export function SalesHallReassignment({ owner, scope }: { readonly owner: SalesEditorSession; readonly scope?: ReadScope | undefined }) {
   const [selection, setSelection] = useState<SalesProposalSession | null>(null);
   const current = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot).command.editor;

@@ -3,8 +3,6 @@ import { minorAmount, quantity } from '../../../../../packages/domain/src/values
 import type { SalesDraftDto } from './contracts.ts';
 import { frozenSnapshot, validateSalesDraft } from './validation.ts';
 
-/** Raw inputs are retained separately from the last valid native command. An
- * unfinished decimal must never silently save the previous valid price. */
 export interface SalesFormInput {
   readonly businessDate: string; readonly note: string; readonly orderDiscount: string;
   readonly lines: readonly { readonly id: string; readonly quantity: string; readonly dealPrice: string;

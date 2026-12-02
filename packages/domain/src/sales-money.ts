@@ -2,8 +2,6 @@ import { requireDomain } from "./errors.ts";
 import { minorAmount } from "./values.ts";
 import type { MinorAmount } from "./values.ts";
 
-/** Candidate source: server/domain/sales/money.ts:27–39, not frozen-Demo runtime proof.
- * Minor units are exact. Discount tenths 0..100 represent 0.0..10.0 折. */
 export function discountUnitPrice(referencePrice: MinorAmount, discountTenths: number): MinorAmount {
   requireDomain(referencePrice >= 0n, "INVALID_PRICE", "Reference price cannot be negative");
   requireDomain(Number.isInteger(discountTenths) && discountTenths >= 0 && discountTenths <= 100,
@@ -11,8 +9,6 @@ export function discountUnitPrice(referencePrice: MinorAmount, discountTenths: n
   return minorAmount(((referencePrice * BigInt(discountTenths) + 50n) / 100n).toString());
 }
 
-/** Nonnegative SALE gross only; decreasing remainder, ties by original array index.
- * Callers must preserve this calculated row order, not reorder by SKU or identifier. */
 export function allocateSalesDiscount(gross: readonly MinorAmount[], discount: MinorAmount): readonly MinorAmount[] {
   const total = gross.reduce((sum, amount) => sum + amount, 0n);
   requireDomain(gross.every(amount => amount >= 0n) && discount >= 0n && discount <= total,

@@ -5,7 +5,6 @@ export type AuthenticationOperation = 'resolve' | 'login' | 'logout' | 'password
 export type IdentityChangeReason = 'initial' | 'verification' | 'login' | 'identity' | 'logout' | 'expired' | 'password-changed' | 'cancelled' | 'uncertain' | 'disposed';
 export interface IdentityChange {
   readonly principal: AuthenticationPrincipal | null;
-  /** A non-secret in-memory generation, not a cookie/session credential. Never persist it. */
   readonly sessionRevision: string;
   readonly reason: IdentityChangeReason;
 }
@@ -18,12 +17,10 @@ export interface AuthenticationSnapshot {
 }
 export interface AuthenticationControllerOptions {
   readonly client: AuthClient;
-  /** REQUIRED: invalidate the host's ReadContext before displaying the replacement identity. */
   readonly onIdentityChange: (change: IdentityChange) => void;
   readonly now?: () => number;
 }
 const idle: AuthenticationSnapshot = Object.freeze({ phase: 'unresolved', principal: null, operation: null, error: null, notice: null });
-/** Holds identity/UI status only. Inputs are passed once to the client, never copied into a state, draft, retry closure or log. */
 export class AuthenticationController {
   readonly #client: AuthClient;
   readonly #lifecycle: (change: IdentityChange) => void;
@@ -102,7 +99,6 @@ export class AuthenticationController {
     this.#publish({ phase: safe.kind === 'aborted' ? 'cancelled' : 'error', principal: uncertain ? null : this.#state.principal,
       operation, error: safe, notice: uncertain ? 'uncertain' : null });
   }
-  /** Explicit initial/session verification. It never logs in, refreshes a session or retries a write. */
   async resolveSession(): Promise<boolean> {
     if (this.#disposed || this.busy) return false;
     this.#identity('verification');
@@ -139,7 +135,6 @@ export class AuthenticationController {
       this.#failure('login', error); return false;
     }
   }
-  /** Can supersede a pending login/resolve so a late response cannot restore its identity. */
   async logout(): Promise<boolean> {
     if (this.#disposed || this.#state.operation === 'logout' && this.busy) return false;
     this.#identity('logout');
@@ -177,7 +172,6 @@ export class AuthenticationController {
     this.#identity('cancelled');
     this.#publish({ phase: 'cancelled', principal: null, operation, error: null, notice: 'cancelled' });
   }
-  /** Host calls this on a cookie-session expiry/401 from a business request. No automatic login or retry. */
   expire(): void {
     if (this.#disposed) return;
     this.#generation++; this.#request?.abort(); this.#request = null;
@@ -190,7 +184,6 @@ export class AuthenticationController {
     this.#identity('disposed'); this.#state = idle; this.#listeners.clear();
   }
 }
-/** Recommended host bridge. replaceIdentity invalidates all old scopes, including same-account permission revisions. */
 export function readContextAuthenticationLifecycle(context: ReadContext): (change: IdentityChange) => void {
   return change => {
     const principal = change.principal;

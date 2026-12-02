@@ -2,7 +2,6 @@ import type {ReadScope} from '../../../loading/read-scope.ts';
 import type {Selection} from '../../../inventory/contracts.ts';
 export interface InventoryDrawerLeaf {open:(options:{parent:ReadScope;product:Selection;anchor:HTMLElement|null;viewport:HTMLElement|null;onClosed:()=>void})=>()=>void}
 export type InventoryProductFeedback={readonly phase:'loading'|'ready'|'error'|'disposed';readonly retry?:()=>void};
-/** Own only the asynchronous inventory action. The leaf owns its Drawer and focus/scroll restoration. */
 export function createInventoryProductActivation(options:{scope:ReadScope;host:HTMLElement;anchorSelector?:string;viewportSelector?:string;load:(mode:'initial'|'retry')=>Promise<InventoryDrawerLeaf>;feedback:(state:InventoryProductFeedback)=>void}){
  let generation=0,disposed=false,retrySelected=false,drawer:(()=>void)|null=null,anchor:HTMLElement|null=null;
  const capture=(event:Event)=>{const target=event.target;if(target instanceof options.host.ownerDocument.defaultView!.Element){const button=target.closest<HTMLElement>(options.anchorSelector??'button.mx-view');if(button&&options.host.contains(button))anchor=button;}};

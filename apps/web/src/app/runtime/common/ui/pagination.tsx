@@ -8,7 +8,6 @@ function SingleChoiceContent(p:SingleChoiceProps&{portal:HTMLElement}){
  const [open,setOpen]=useState(false),[mounted,setMounted]=useState(false),[,refreshPortal]=useReducer(value=>value+1,0);
  useEffect(()=>{setMounted(true);},[]);
  useEffect(()=>{if(p.disabled)setOpen(false);},[p.disabled]);
- // Installed Arco Portal needs a render after StrictMode replays its container ref.
  useEffect(()=>{if(!mounted||!open||p.disabled)return;let active=true;queueMicrotask(()=>{if(active)refreshPortal();});return()=>{active=false;};},[mounted,open,p.disabled]);
  return <Select disabled={!!p.disabled} className={p.pagination?'ui-page-size-select':'ui-flat-select'} aria-label={p.label} value={p.value} options={p.items.map(x=>({...x}))} showSearch={!!p.searchable} {...(!p.pagination&&!p.disabled?{renderFormat:(_option:unknown,value:unknown)=>{const selected=p.items.find(item=>item.value===value);return selected?.value?<span className="ui-single-tag">{selected.label}</span>:selected?.label??'';}}:{})} filterOption={(input,option)=>String((option.props as {children?:unknown;label?:unknown}).children??(option.props as {label?:unknown}).label??'').toLocaleLowerCase().includes(input.trim().toLocaleLowerCase())} getPopupContainer={()=>p.portal} triggerProps={{position:'bl'}} popupVisible={mounted&&open&&!p.disabled} onVisibleChange={setOpen} unmountOnExit onChange={value=>{p.change(value);setOpen(false);}}/>;
 }

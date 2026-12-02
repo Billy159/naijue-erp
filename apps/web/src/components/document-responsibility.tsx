@@ -15,8 +15,6 @@ export interface DocumentIdentityPresentation {
 }
 const empty = Object.freeze({ phase: 'idle' as const, request: null, success: null, error: null });
 const noSubscribe = () => () => {};
-/** Original creator is display-only. Responsibility is an independent, explicit
- * staff UUID choice; omission and unknown never become a clear/default actor. */
 export function DocumentResponsibilityFields(props: {
   readonly scope?: ReadScope; readonly saved: boolean; readonly creatorName?: string | null;
   readonly value: DocumentResponsibleSelection | null; readonly capability?: DocumentResponsibleStaffCapability;

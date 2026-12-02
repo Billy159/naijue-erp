@@ -16,7 +16,6 @@ const names = { stores: '营业厅', warehouses: '仓库' } as const;
 const emptyWorkspace = Object.freeze({ stores: null, warehouses: null });
 const noSubscribe = () => () => {};
 
-/** Normal replica route. The host supplies its current session and existing clients. */
 export function StoreSettingsRuntime(props: StoreSettingsPageProps) {
   return <StoresPage key={`${props.scope.routeInstanceId}:${props.scope.identity.accountId}:${props.scope.identity.sessionRevision}:${props.scope.identity.permissionRevision}`} {...props}/>;
 }

@@ -16,9 +16,7 @@ class RequestRejected extends Error {
 }
 export interface AuthenticationHttpOptions {
   readonly service: AuthenticationService;
-  /** Exact external HTTPS origin, from trusted server configuration. No request Host/X-Forwarded-* inference. */
   readonly trustedOrigin: string;
-  /** Mandatory for login routes in production; shared by both external /api and internal /auth dispatch. */
   readonly loginAdmission?: LoginAdmission;
 }
 function configuration(options: AuthenticationHttpOptions): { service: AuthenticationService; trustedOrigin: string } {
@@ -33,7 +31,6 @@ function configuration(options: AuthenticationHttpOptions): { service: Authentic
   return { service, trustedOrigin: origin.origin };
 }
 function cookieRequest(headers: Readonly<IncomingHttpHeaders>, method: string, trustedOrigin: string): void {
-  // Cookie-only boundary: ambiguous credentials, cross-site browser requests and missing write origins fail closed.
   if (headers.authorization !== undefined) throw new RequestRejected("INVALID_AUTH_INPUT");
   const origin = headers.origin;
   const site = headers["sec-fetch-site"];

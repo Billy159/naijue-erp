@@ -8,8 +8,6 @@ import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenanc
 import { booleanValue, integerValue, jsonObject, nullableString, stringValue, versionFromSql } from "./codec.ts";
 const table = (kind: CatalogueMaintenanceKind): "product_category" | "color" | "fit" => kind === "CATEGORY" ? "product_category" : kind === "COLOR" ? "color" : "fit";
 const uuid = (v: unknown): string => entityId("category", stringValue(v));
-/** D1 issues this only for the original live maintenance context and exact v15
- * database guard/catalog. It must verify the original managed client, not its facade. */
 export interface CategoryOrderWriteCapability {
   readonly profile: "CATEGORY_ORDER_UNDO_V15";
   readonly assertReady: (context: MaintenancePgContext) => Promise<void>;
@@ -20,10 +18,11 @@ export class PostgresCatalogueMaintenanceUnitOfWork implements CatalogueMaintena
   constructor(driver: MaintenancePgUnitOfWork, orderCapability?: CategoryOrderWriteCapability) {
     if (typeof driver?.transaction !== "function") throw new TypeError("Catalogue writes require shared driver"); this.driver = driver;
     if (orderCapability !== undefined) {
-      if (!orderCapability || Object.getPrototypeOf(orderCapability) !== Object.prototype || Reflect.ownKeys(orderCapability).length !== 2) throw new TypeError("Exact category order write capability required");
-      const p = Object.getOwnPropertyDescriptor(orderCapability, "profile"), v = Object.getOwnPropertyDescriptor(orderCapability, "assertReady");
-      if (!p || !("value" in p) || p.value !== "CATEGORY_ORDER_UNDO_V15" || !v || !("value" in v) || typeof v.value !== "function") throw new TypeError("Exact category order write capability required");
-      this.orderCapability = Object.freeze({ profile: "CATEGORY_ORDER_UNDO_V15", assertReady: v.value.bind(orderCapability) });
+      if (!orderCapability || Object.getPrototypeOf(orderCapability) !== Object.prototype || Object.keys(orderCapability).length !== 2
+        || orderCapability.profile !== "CATEGORY_ORDER_UNDO_V15" || typeof orderCapability.assertReady !== "function") {
+        throw new TypeError("Exact category order write capability required");
+      }
+      this.orderCapability = Object.freeze({ profile: "CATEGORY_ORDER_UNDO_V15", assertReady: orderCapability.assertReady.bind(orderCapability) });
     }
   }
   transaction<T>(work: (tx: CatalogueMaintenanceTransaction) => Promise<T>): Promise<T> {

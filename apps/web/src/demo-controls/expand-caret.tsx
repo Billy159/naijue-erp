@@ -1,4 +1,3 @@
-/** Use one triangle in each state so the icon cannot change size with the font. */
 export function ExpandCaret({ direction }: { readonly direction: 'down' | 'up' | 'right' }) {
   const rotation = direction === 'up' ? 'rotate(180 4 4)' : direction === 'right' ? 'rotate(-90 4 4)' : undefined;
   return (

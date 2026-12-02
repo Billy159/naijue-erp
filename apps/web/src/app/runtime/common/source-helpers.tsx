@@ -3,7 +3,6 @@ import Empty from '@arco-design/web-react/es/Empty';
 import arcoCss from '@arco-design/web-react/dist/css/arco.css?inline';
 import emptyCss from '@arco-design/web-react/es/Empty/style/index.css?inline';
 
-// Accepted product-arco.jsx local CSS, copied without changes.
 const categoryCss = `
 :host{display:block;min-width:0;width:100%;font:13px Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink);--arcoblue-6:var(--ca-primary-rgb);--primary-6:var(--ca-primary-rgb);--color-text-1:var(--ca-ink);--color-text-2:var(--ca-ink-2);--color-border-2:var(--ca-control-border)}
 #root{width:100%;min-width:0}#portal{position:fixed;inset:0;z-index:1600;pointer-events:none}#portal>*{pointer-events:auto}
@@ -32,10 +31,8 @@ function paginationMarkup({page,size,total,button,pageAction,prevAction,nextActi
  const options=sizes.map(n=>`<option value="${n}" ${size===n?'selected':''}>${n}${unit}/页</option>`).join('');
  return `<div class="iw-pagination ${className}"><select id="${selectId}" class="iw-select" aria-label="${selectAria}">${options}</select><span>共 ${total.toLocaleString('zh-CN')} ${unit}${total?`，当前第 ${(page-1)*size+1}–${Math.min(page*size,total)} ${unit}`:''}</span>${pages>1?`<div class="actions">${button('‹',prevAction,page<=1?'disabled':'aria-label="上一页"','iw-page-arrow')}${numbered}${button('›',nextAction,page>=pages?'disabled':'aria-label="下一页"','iw-page-arrow')}${showJump?`<label class="iw-jump">跳至 <input id="${jumpId}" type="text" inputmode="numeric" aria-label="目标页码" value="${page}"> 页</label>${button('跳转',jumpAction,'','iw-jump-go')}`:''}</div>`:''}</div>`;
 }
-/** F4 passes the exact original pager option shape at this host boundary. */
 export const renderOriginalPager = (options: Record<string, unknown>): string => paginationMarkup(options as unknown as PagerOptions);
 
-/** Original INVENTORY_EMPTY DOM/style with cleanup scoped to this one host. */
 export function mountOriginalEmpty(host: HTMLElement): () => void {
  const shadow=host.shadowRoot??host.attachShadow({mode:'open'}),style=document.createElement('style'),app=document.createElement('div');
  style.textContent=`${emptyCss}

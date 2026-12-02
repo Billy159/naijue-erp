@@ -1,0 +1,30 @@
+import type { DocumentCategorySummary, DocumentProductSummary, SalesQueryFilter, SalesSummary, SalesSummaryQuantities } from './sales-query-ports.ts';
+import type { TransferSummary } from './transfer-query-ports.ts';
+export interface OrdinaryDocumentIdentity {
+  readonly dataset: 'LIVE'; readonly batchId: null; readonly documentId: string; readonly effectiveVersion: number;
+  readonly productSummary: DocumentProductSummary; readonly categorySummary: DocumentCategorySummary;
+}
+export type OrdinarySalesSummary = SalesSummary & OrdinaryDocumentIdentity & { readonly currentPureReturn?: true; readonly currentCategoryNames?: readonly string[] };
+export type OrdinaryTransferSummary = TransferSummary & OrdinaryDocumentIdentity;
+export interface OrdinaryDocumentPage<T> {
+  readonly profile: 'ORDINARY_DOCUMENT_LIST_V1'; readonly page: number; readonly pageSize: number;
+  readonly exactTotal: bigint; readonly readRevision: string; readonly items: readonly T[];
+}
+export interface OrdinarySalesTotalsQuery { readonly filter: SalesQueryFilter; readonly expectedRevision: string }
+export interface OrdinarySalesTotals extends SalesSummaryQuantities { readonly grossAmount: bigint; readonly orderDiscount: bigint; readonly netDue: bigint }
+export interface OrdinaryDocumentTotals<T> {
+  readonly profile: 'ORDINARY_DOCUMENT_TOTALS_V1'; readonly readRevision: string; readonly exactTotal: bigint; readonly totals: T;
+}
+
+import { invalidSalesQuery, parseSalesListQuery } from './sales-query-validation.ts';
+function envelope(value: unknown, invalid: () => never): { filter: unknown; expectedRevision: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalid();
+  const row = value as Record<string, unknown>;
+  if (Object.keys(row).length !== 2 || !Object.hasOwn(row, 'filter') || !Object.hasOwn(row, 'expectedRevision')
+    || typeof row.expectedRevision !== 'string' || !/^[a-f0-9]{64}$/.test(row.expectedRevision)) invalid();
+  return { filter: row.filter, expectedRevision: row.expectedRevision as string };
+}
+export function parseOrdinarySalesTotalsQuery(value: unknown): OrdinarySalesTotalsQuery {
+  const row = envelope(value, invalidSalesQuery);
+  return Object.freeze({ filter: parseSalesListQuery({ filter: row.filter, page: 1, pageSize: 20 }).filter, expectedRevision: row.expectedRevision });
+}

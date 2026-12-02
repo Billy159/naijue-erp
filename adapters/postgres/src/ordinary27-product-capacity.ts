@@ -10,15 +10,16 @@ import { assertProductEvidencePendingCapacity } from './catalogue-completeness.t
 import { assertIssuedRuntime27Pool } from './runtime27-command-issuer.ts';
 import { safeStandard27CapacitySnapshot } from './standard27-product-create-capacity.ts';
 
-const issuedFactories = new WeakMap<object, {pool: PgSalesPool; runtime: Runtime27CommandCapability}>();
+const FACTORY_META = Symbol("naijue.ordinary27ProductFactory");
+type IssuedFactory = ProductCapacityFactory & { [FACTORY_META]?: { pool: PgSalesPool; runtime: Runtime27CommandCapability } };
 export function assertOrdinary27ProductDriver(driver: object, factory: ProductCapacityFactory): void {
-  const issued = issuedFactories.get(factory);
-  requireDomain(issued, 'NATIVE_RUNTIME27_NOT_READY', 'Actual ordinary product factory required');
+  const issued = (factory as IssuedFactory)[FACTORY_META];
+  requireDomain(issued, "NATIVE_RUNTIME27_NOT_READY", "Actual ordinary product factory required");
   assertMaintenanceDriverPool(driver, issued.pool);
 }
 
 export async function assertOrdinary27ProductContext(factory: ProductCapacityFactory, context: object): Promise<void> {
-  const issued = issuedFactories.get(factory);
+  const issued = (factory as IssuedFactory)[FACTORY_META];
   requireDomain(issued, 'NATIVE_RUNTIME27_NOT_READY', 'Actual ordinary product factory required');
   const client = maintenanceContextClient(context, issued.pool);
   await issued.runtime.assertReady(client, 'CATALOGUE_READ');
@@ -74,10 +75,6 @@ export async function assertOrdinary27ProductContext(factory: ProductCapacityFac
   maintenanceContextClient(context, issued.pool);
 }
 
-/** Uses published business audit rows on the exact active runtime lease. Product
- * load already holds the transaction advisory lock and product/child row locks.
- * Database uniqueness constraints remain the final arbiter for cross-product
- * barcode races. This does not establish permissions or install triggers. */
 export function createOrdinary27ProductCapacityFactory(pool: PgSalesPool, runtime: Runtime27CommandCapability): ProductCapacityFactory {
   assertIssuedRuntime27Pool(runtime, pool);
   const contexts = new WeakMap<object, (completion: MaintenanceCompletion) => Promise<void>>();
@@ -109,5 +106,6 @@ export function createOrdinary27ProductCapacityFactory(pool: PgSalesPool, runtim
     };
     contexts.set(context, invoke); return invoke;
   };
-  issuedFactories.set(factory, {pool, runtime}); return factory;
+  Object.defineProperty(factory, FACTORY_META, { value: { pool, runtime } });
+  return factory;
 }

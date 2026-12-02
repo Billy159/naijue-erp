@@ -23,11 +23,6 @@ function count(value: unknown): number {
   requireDomain(/^(0|[1-9]\d*)$/.test(text) && Number.isSafeInteger(Number(text)), 'INVALID_DATABASE_VALUE', 'Invalid persisted catalogue count'); return Number(text);
 }
 function total(rows: readonly Record<string, unknown>[]): number { requireDomain(rows.length === 1, 'INVALID_DATABASE_VALUE', 'Missing catalogue total'); return count(rows[0]!.total); }
-/** Native directory reads only, inert until invoked. No listener, pool creation, writes,
- * migrations, imports, candidate grants or default policy. All count/page/tree/product
- * counts use one REPEATABLE READ READ ONLY snapshot. Abort is checked between calls;
- * it CANNOT cancel an in-flight pg query/acquisition. Host must set statement/lock/pool
- * timeouts. Unknown COMMIT or failed rollback discards the client; never auto-retries. */
 export class PostgresCatalogueSettingsReadReader implements CatalogueSettingsReader {
   private readonly coreRead: CatalogueSettingsCoreReadCapability | null;
   private readonly pool: PgCatalogueSettingsPool;

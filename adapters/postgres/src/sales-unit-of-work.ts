@@ -23,21 +23,15 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
 import { auditJson, booleanValue, integerValue, jsonObject, moneyFromSql, moneyToSql, nullableString, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
-import { checkedNativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
-import type { NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
-import { createMaintainedCatalogue26TransactionProof } from "./catalogue-completeness.ts";
-import type { MaintainedCatalogue26TransactionProof } from './catalogue-completeness.ts';
 import { resolveNativeDocumentSpecifications } from './native-document-specification.ts';
 import type { DocumentSpecificationResolution } from '../../../packages/application/src/document-specification.ts';
 
 export interface PgSalesResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-/** Structural subset of the actual pg PoolClient protocol, also usable by explicitly labelled protocol fakes. */
 export interface PgSalesClient {
   query(text: string, values?: unknown[]): Promise<PgSalesResult>;
   release(error?: Error | boolean): void;
 }
 export interface PgSalesPool { connect(): Promise<PgSalesClient> }
-// Compile-time compatibility with the pinned real driver, without constructing a Pool or making a connection.
 type PgPoolCompatibility = Pool extends PgSalesPool ? true : never;
 const pgPoolCompatibility: PgPoolCompatibility = true;
 void pgPoolCompatibility;
@@ -62,7 +56,6 @@ const LINE_SELECT = `SELECT id, sales_id, line_no, sku_id, quantity::text, refer
   FROM naijue_erp.sales_line WHERE sales_id = $1 ORDER BY line_no, id`;
 const SETTLEMENT_SELECT = `SELECT id, sales_id, line_no, payment_account_id, payment_method_id_snapshot, direction, amount::text
   FROM naijue_erp.sales_settlement WHERE sales_id = $1 ORDER BY line_no, id`;
-
 
 function decodeHeader(row: Record<string, unknown>): SalesHeaderRow {
   return { id: id("sales", row.id), number: stringValue(row.number), businessType: choice(row.business_type, ["SALE", "RETURN", "EXCHANGE"]),
@@ -100,54 +93,33 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
   private readonly pool: PgSalesPool;
   private readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier | undefined;
   private readonly historicalCustomers: NativeSalesHistoricalCustomers | undefined;
-  private readonly runtime26: NativeRuntime26Capability | undefined;
   private readonly runtime27: Runtime27CommandCapability | undefined;
   private readonly anchorProfile: PublishedDocumentAnchorProfile;
-  private readonly maintainedCatalogue: boolean;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability; readonly catalogueCompleteness?: never; readonly historicalCustomerExclusion?: never; readonly runtime26?: never; readonly catalogueReadProof?: never } | { readonly runtime27?: never; readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability; readonly runtime26?: NativeRuntime26Capability; readonly catalogueReadProof?: { readonly profile: "MAINTAINED_CATALOGUE26_V1" } }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
+  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability; readonly catalogueCompleteness?: never; readonly historicalCustomerExclusion?: never } | { readonly runtime27?: never; readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
     this.anchorProfile = anchorProfile;
     this.pool = pool;
     if (options !== undefined && !("runtime27" in options) && typeof options.catalogueCompleteness?.assertComplete !== "function")
       throw new TypeError("Native catalogue facts require an explicit real completeness verifier");
-    if(options && 'runtime27' in options){
-      if(Object.getPrototypeOf(options)!==Object.prototype||Reflect.ownKeys(options).length!==1||Reflect.ownKeys(options).some(key=>key!=='runtime27'))throw new TypeError('Runtime27 options cannot mix legacy authorities');
-      const descriptor=Object.getOwnPropertyDescriptor(options,'runtime27');
-      if(!descriptor?.enumerable||!('value' in descriptor))throw new TypeError('Own runtime27 capability required');
-      this.runtime27=checkedRuntime27CommandCapability(descriptor.value);
+    if (options && 'runtime27' in options) {
+      if (Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).length !== 1 || !Object.hasOwn(options, 'runtime27')) {
+        throw new TypeError('Runtime27 options cannot mix legacy authorities');
+      }
+      this.runtime27 = checkedRuntime27CommandCapability(options.runtime27!);
     }
     const capability = options?.historicalCustomerExclusion;
     this.historicalCustomers = historicalCustomerExclusionEnabled(pool, capability ?? null) && capability !== undefined
       ? Object.freeze({ target: pool, capability: Object.freeze({ profile: capability.profile, assertVerified: capability.assertVerified.bind(capability) }) }) : undefined;
     const verifier = options?.catalogueCompleteness;
     this.catalogueCompleteness = verifier === undefined ? undefined : Object.freeze({ assertComplete: verifier.assertComplete.bind(verifier) });
-    if (options !== undefined && "runtime26" in options) {
-      const descriptor = Object.getOwnPropertyDescriptor(options, "runtime26");
-      if (!descriptor?.enumerable || !("value" in descriptor) || descriptor.value === undefined)
-        throw new TypeError("Explicit own-data exact26 runtime capability required");
-      this.runtime26 = checkedNativeRuntime26Capability(descriptor.value);
-    }
-    this.maintainedCatalogue = false;
-    if (options !== undefined && "catalogueReadProof" in options) {
-      const descriptor = Object.getOwnPropertyDescriptor(options, "catalogueReadProof"), selector: unknown = descriptor && "value" in descriptor ? descriptor.value : undefined;
-      if (!descriptor?.enumerable || !selector || typeof selector !== "object" || Object.getPrototypeOf(selector) !== Object.prototype || Reflect.ownKeys(selector).length !== 1
-        || !Object.getOwnPropertyDescriptor(selector, "profile")?.enumerable || !("value" in Object.getOwnPropertyDescriptor(selector, "profile")!)
-        || (selector as { profile?: unknown }).profile !== "MAINTAINED_CATALOGUE26_V1" || !this.runtime26)
-        throw new TypeError("Explicit closed maintained catalogue selector and original exact26 runtime required");
-      this.maintainedCatalogue = true;
-    }
   }
   async transaction<T>(work: (tx: SalesTransaction) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     let tx: PostgresSalesTransaction | undefined;
     let began = false; let commitAttempted = false; let discard: Error | undefined;
     try {
-      tx = new PostgresSalesTransaction(client, this.catalogueCompleteness, this.historicalCustomers, this.runtime26, this.maintainedCatalogue, this.pool, this.runtime27, this.anchorProfile);
-      // The first explicit runtime check is on this same client inside BEGIN,
-      // before schema/current-actor/business work; the pre-COMMIT check remains.
-      // Explicit READ COMMITTED: a receipt waiter must see the previous holder's committed receipt after its advisory lock.
+      tx = new PostgresSalesTransaction(client, this.catalogueCompleteness, this.historicalCustomers, this.pool, this.runtime27, this.anchorProfile);
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      if(this.runtime27)await this.runtime27.assertReady(client,"DOCUMENT_COMMAND");
-      if (this.runtime26) await this.runtime26.assertReady(client, "INVENTORY_ADMISSION");
+      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       const schema = await client.query(`/* sales:current-schema */ SELECT EXISTS (
         SELECT 1 FROM naijue_erp.schema_migration WHERE version = 10) AS current_sales_schema_ready`);
       requireDomain(schema.rows.length === 1 && schema.rows[0]!.current_sales_schema_ready === true,
@@ -155,8 +127,7 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
       const result = await work(tx);
       tx.assertPostingComplete();
       tx.close();
-      if (this.runtime26) await this.runtime26.assertReady(client, "INVENTORY_ADMISSION");
-      if(this.runtime27)await this.runtime27.assertReady(client,"DOCUMENT_COMMAND");
+      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       commitAttempted = true; await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -212,53 +183,49 @@ class PostgresSalesTransaction implements SalesTransaction {
   private readonly client: PgSalesClient;
   private readonly nativeFacts: PostgresNativeSalesFacts;
   private readonly standardCatalogue: ReturnType<typeof createStandardCatalogue27TransactionProof> | undefined;
-  private readonly specificationCatalogue: MaintainedCatalogue26TransactionProof | undefined;
-  private readonly specificationRuntime: NativeRuntime26Capability | Runtime27CommandCapability | undefined;
   private readonly specificationPool: PgSalesPool | undefined;
   private readonly specificationNativeFacts: PostgresNativeSalesFacts | undefined;
   private specificationResolved = false;
   private specificationResolving = false;
-  constructor(client: PgSalesClient, verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, runtime26?: NativeRuntime26Capability, maintainedCatalogue = false, pool?: PgSalesPool, runtime27?: Runtime27CommandCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
+  constructor(client: PgSalesClient, verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, pool?: PgSalesPool, runtime27?: Runtime27CommandCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
     this.anchorProfile = anchorProfile;
     this.runtime27 = runtime27;
-    this.standardCatalogue=runtime27?createStandardCatalogue27TransactionProof(client,runtime27,()=>requireDomain(this.active,'TRANSACTION_CLOSED','Runtime27 catalogue cannot outlive original transaction')):undefined;
-    this.client = client; this.balances = runtime27 ? PostgresPostingBalances.forRuntime27(client,runtime27,()=>requireDomain(this.active,'TRANSACTION_CLOSED','Runtime27 posting cannot outlive original transaction')) : runtime26 === undefined ? new PostgresPostingBalances((sql, values) => this.query(sql, values))
-      : PostgresPostingBalances.forRuntime26(client, runtime26, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction handle cannot be used after its callback completes"));
-    const pair = maintainedCatalogue && runtime26 ? createMaintainedCatalogue26TransactionProof(client, runtime26,
-      () => requireDomain(this.active, "TRANSACTION_CLOSED", "Catalogue proof cannot outlive its original sales callback")) : undefined;
-    this.specificationCatalogue = this.standardCatalogue ?? pair ?? (runtime26 ? createMaintainedCatalogue26TransactionProof(client,runtime26,
-      ()=>requireDomain(this.active,'TRANSACTION_CLOSED','Document specification proof cannot escape its original SAVE')) : undefined);
-    this.specificationRuntime = runtime27 ?? runtime26; this.specificationPool = pool;
-    this.nativeFacts = new PostgresNativeSalesFacts(this.standardCatalogue?.query ?? pair?.query ?? ((sql, values) => this.query(sql, values)), salesId => {
+    this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 catalogue cannot outlive original transaction')) : undefined;
+    this.client = client;
+    this.balances = runtime27
+      ? PostgresPostingBalances.forRuntime27(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 posting cannot outlive original transaction'))
+      : new PostgresPostingBalances((sql, values) => this.query(sql, values));
+    this.specificationPool = pool;
+    this.nativeFacts = new PostgresNativeSalesFacts(this.standardCatalogue?.query ?? ((sql, values) => this.query(sql, values)), salesId => {
       requireDomain(this.active && this.receiptActor !== undefined && this.sales?.id === salesId,
         "TRANSACTION_SCOPE", "Native facts require the original bound sales actor and target in an active transaction");
-    }, () => [...this.previousLines.values()].filter(line => line.isCurrent).map(line => ({ id: line.id, skuId: line.skuId, snapshot: line.snapshot })), this.standardCatalogue?.verifier ?? pair?.verifier ?? verifier, historicalCustomers);
-    const specificationPair=this.specificationCatalogue;
-    this.specificationNativeFacts=specificationPair?new PostgresNativeSalesFacts(specificationPair.query,salesId=>{
-      requireDomain(this.active && this.specificationResolved && this.receiptActor!==undefined && this.sales?.id===salesId,
-        'TRANSACTION_SCOPE','Native proposal facts require the original resolved SAVE target');
-    },()=>[...this.previousLines.values()].filter(l=>l.isCurrent).map(l=>({id:l.id,skuId:l.skuId,snapshot:l.snapshot})),specificationPair.verifier,historicalCustomers):undefined;
+    }, () => [...this.previousLines.values()].filter(line => line.isCurrent).map(line => ({ id: line.id, skuId: line.skuId, snapshot: line.snapshot })), this.standardCatalogue?.verifier ?? verifier, historicalCustomers);
+    this.specificationNativeFacts = this.standardCatalogue ? new PostgresNativeSalesFacts(this.standardCatalogue.query, salesId => {
+      requireDomain(this.active && this.specificationResolved && this.receiptActor !== undefined && this.sales?.id === salesId,
+        'TRANSACTION_SCOPE', 'Native proposal facts require the original resolved SAVE target');
+    }, () => [...this.previousLines.values()].filter(l => l.isCurrent).map(l => ({ id: l.id, skuId: l.skuId, snapshot: l.snapshot })), this.standardCatalogue.verifier, historicalCustomers) : undefined;
   }
   async resolveDocumentSkus(input: DocumentSpecificationResolution): Promise<readonly EntityId<'sku'>[]> {
     await this.assertOrdinaryOrigin();
     const bound = () => requireDomain(this.active && input.scope.kind === 'SALES' && input.scope.actor.accountId === this.receiptActor
       && input.scope.documentId === this.sales?.id,
-      'TRANSACTION_SCOPE','Specification append requires the original bound sales SAVE');
+      'TRANSACTION_SCOPE', 'Specification append requires the original bound sales SAVE');
     bound(); await this.getCurrentSalesIdentity(input.scope.actor.accountId);
-    if(this.standardCatalogue && input.selections.every(selection=>typeof selection.skuId==='string'&&selection.spec===undefined)){
-      requireDomain(input.selections.length>0&&input.selections.length<=20000, 'INVALID_LINES', 'Bounded SKU selections required');
-      const ids=input.selections.map(selection=>entityId('sku',selection.skuId!));
-      await this.standardCatalogue.assertExistingSkus(ids);bound();return ids;
+    this.invalidateReferenceReads();
+    if (this.standardCatalogue && input.selections.every(selection => typeof selection.skuId === 'string' && selection.spec === undefined)) {
+      try {
+        requireDomain(input.selections.length > 0 && input.selections.length <= 20000, 'INVALID_LINES', 'Bounded SKU selections required');
+        const ids = input.selections.map(selection => entityId('sku', selection.skuId!));
+        await this.standardCatalogue.assertExistingSkus(ids); bound(); return ids;
+      } finally { this.invalidateReferenceReads(); }
     }
-    requireDomain(this.specificationRuntime && this.specificationPool && this.specificationCatalogue,
-      'NATIVE_CATALOGUE_FACTS_UNAVAILABLE','Reviewed exact26 maintained catalogue authority required');
+    requireDomain(this.runtime27 && this.specificationPool && this.standardCatalogue,
+      'NATIVE_CATALOGUE_FACTS_UNAVAILABLE', 'Reviewed runtime27 catalogue authority required');
     requireDomain(!this.specificationResolving, "TRANSACTION_SCOPE", "One original specification resolution at a time");
-    // The resolver is the only sales path that can append product/SKU/barcode
-    // facts using the raw original client. Invalidate on both sides, even failure.
     this.invalidateReferenceReads(); this.specificationResolving = true;
     try {
-      const ids = await resolveNativeDocumentSpecifications({pool:this.specificationPool,client:this.client,runtime:this.specificationRuntime,
-        catalogue:this.specificationCatalogue,assertBound:bound},input);
+      const ids = await resolveNativeDocumentSpecifications({ pool: this.specificationPool, client: this.client, runtime: this.runtime27,
+        catalogue: this.standardCatalogue, assertBound: bound }, input);
       bound(); this.specificationResolved = true; return ids;
     } finally { this.specificationResolving = false; this.invalidateReferenceReads(); }
   }
@@ -416,9 +383,6 @@ class PostgresSalesTransaction implements SalesTransaction {
       const previous = this.previousLines.get(line.id);
       return previous === undefined || !sameSalesLine(previous, line);
     });
-    // Only changed current rows need their positions freed. The existing immediate
-    // partial unique index still permits swaps/replacements, without touching every
-    // unchanged row on a memo edit or posting-only action.
     const freedIds = changedLines.filter(line => this.previousLines.get(line.id)?.isCurrent).map(line => line.id);
     if (freedIds.length > 0) await this.query("UPDATE naijue_erp.sales_line SET is_current = false WHERE sales_id = $1 AND id = ANY($2::uuid[]) AND is_current", [h.id, freedIds]);
     for (const line of changedLines) {
@@ -441,14 +405,11 @@ class PostgresSalesTransaction implements SalesTransaction {
     for (const row of document.settlements) {
       requireDomain(row.salesId === h.id, "FOREIGN_SETTLEMENT_ID", "Settlement must belong to this sales document");
       const previous = this.previousSettlements.get(row.id);
-      // Status-only reversal/void never rewrites an unchanged stored unknown.
-      // Runtime SAVE/APPROVE enforce explicit intent before reaching this adapter.
       if (previous !== undefined && sameSalesSettlement(previous, row)) continue;
       requireDomain(typeof row.paymentMethodId === "string", "INVALID_SETTLEMENT_REFERENCE", "Runtime settlement requires its explicit selected payment-method identity");
       if (previous?.paymentAccountId === row.paymentAccountId) requireDomain(previous.paymentMethodId === row.paymentMethodId,
         "IMMUTABLE_SETTLEMENT_METHOD", "The original method of a retained same-account settlement cannot be replaced or inferred");
       if (amountOnly && previous) {
-        // The existing draft UPDATE guards compare the actual old/new row and require the matching SAVE audit.
         const written = await this.query(`UPDATE naijue_erp.sales_settlement SET amount = $3
           WHERE id = $1 AND sales_id = $2 AND payment_account_id = $4 AND payment_method_id_snapshot = $5
             AND direction = 'RECEIVE' AND line_no = $6 AND amount = $7`,

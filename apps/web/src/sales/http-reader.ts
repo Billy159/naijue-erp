@@ -1,12 +1,10 @@
 import { parseSalesDetailQuery, parseSalesListQuery } from '../../../../packages/application/src/sales-query-validation.ts';
-import { parseSalesFilterReferenceQuery } from '../../../../packages/application/src/sales-reference-query-validation.ts';
+import { parseSalesFilterReferenceQuery } from '../../../../packages/application/src/sales-query-validation.ts';
 import { createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-query.ts';
 import type { SalesReader, SalesReferenceReader } from './contracts.ts';
 import { salesDetailResponse, salesListResponse, salesReferencesResponse } from './response-validation.ts';
 import { createSalesHistoryHttpReader } from './history-http-reader.ts';
 
-/** Inert, same-origin read-only composition. Never sends identity, role or scope.
- * No automatic retry, product hydration or fixture fallback. */
 export function createSalesHttpReader(options: HttpQueryOptions, detailMode?: "view-v1" | "edit-v1"): SalesReader {
   const http = createHttpJsonQuery(options);
   const detailHttp = createHttpJsonQuery({ ...options, fetch: (input, init) => { const headers = new Headers(init.headers); headers.set('x-naijue-document-summary', 'category-v2'); if (detailMode) headers.set('x-naijue-sales-detail', detailMode); return options.fetch(input, { ...init, headers }); } });
@@ -26,8 +24,6 @@ export function createSalesHttpReader(options: HttpQueryOptions, detailMode?: "v
   } satisfies SalesReader);
 }
 
-/** Bounded historical SALES FILTER candidates, not new/edit form eligibility.
- * Construction is inert; scope/search/count/order enforcement remains server-owned. */
 export function createSalesFilterReferenceHttpReader(options: HttpQueryOptions): SalesReferenceReader {
   const http = createHttpJsonQuery(options);
   return Object.freeze({

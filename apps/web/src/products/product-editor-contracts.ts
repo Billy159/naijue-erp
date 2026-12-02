@@ -14,34 +14,27 @@ export type ProductMaintenanceCommand = ProductMaintenanceCommandV1 | ProductMai
 export type ProductMaintenanceDetail = ProductMaintenanceDetailV1 | ProductMaintenanceDetailV2;
 export type ProductWriteValues = ProductWriteValuesV1 | ProductWriteValuesV2;
 export interface ProductMaintenanceReader {
-  /** Omitted only for retained v1 adapters. Activation remains host-owned. */
   readonly contractVersion?: 1 | 2;
   readDetail(read: QueryRead<{ readonly productId: string }>): Promise<ProductMaintenanceDetail>;
   readCandidates(read: QueryRead<ProductMaintenanceCandidateQuery>): Promise<ProductMaintenanceCandidatePage>;
 }
-/** Host UI opt-in only; the server independently authorizes every read/write. */
 export interface ProductEditorCapability {
   readonly loadStyles: () => Promise<unknown>;
   readonly reader: ProductMaintenanceReader; readonly client: ProductMaintenanceClient;
   readonly newRequestKey: () => string;
   readonly allowedActions: readonly ProductMaintenanceCommand['action'][];
   readonly onRecoveryRequired: (command: ProductMaintenanceCommand, identity: ReadIdentity) => void;
-  /** The existing session owner binds pending commands to this exact identity/target. */
   readonly recovery?: {
     readonly read: (identity: ReadIdentity, productId: string | null) => ProductMaintenanceCommand | null;
     readonly resolved: (identity: ReadIdentity, requestKey: string) => void;
   };
   readonly productReader: ProductReadOnlyReader;
   readonly dictionaryReader: Pick<DictionaryBrowserReader, 'readSizeGroups'>;
-  /** Separate authorized scheme-description read; never executes barcode rules. */
   readonly barcodeSchemeReader?: Pick<DictionaryBrowserReader, 'readBarcodeScheme'>;
-  /** Full category-directory enumeration is an explicit independent host grant. */
   readonly categoryReader?: Pick<CatalogueSettingsBrowserReader, 'readCategories'>;
   readonly stock?: ProductFullPageReadOnlyReader['stock'];
-  /** Opt in only when the richer authenticated media endpoint is mounted. */
   readonly media?: ProductEditorMediaReader;
   readonly mediaUpload?:ProductMediaUploader;
-  /** Existing explicit catalogue grants supplied by the trusted product host. */
   readonly catalogueMaintenance?: {readonly colors?:CatalogueMaintenanceCapability;readonly fits?:CatalogueMaintenanceCapability};
 }
 export interface ProductEditorProps {
@@ -75,10 +68,8 @@ export interface ProductMaintenanceClient {
 }
 export interface ProductEditorOptions {
   readonly scope: ReadScope; readonly client: ProductMaintenanceClient; readonly newRequestKey: () => string;
-  /** Already submitted request; restoring it allocates no key and performs no IO. */
   readonly originalCommand?: ProductMaintenanceCommand;
   readonly onAccessFailure: (error: ProductMaintenanceError) => void;
-  /** The session owner must retain the original command when detaching an unsettled editor. */
   readonly onRecoveryRequired: (command: ProductMaintenanceCommand, identity: ReadIdentity) => void;
 }
 export interface ProductEditorWriteState {
@@ -88,7 +79,6 @@ export interface ProductEditorWriteState {
   readonly error: ProductMaintenanceError | null;
 }
 
-/** Separate from the frozen drawer wire format; unknown legacy roles stay null. */
 export type ProductImageRole = 'MAIN' | 'WHITE_BACKGROUND' | 'HANG_TAG' | 'DETAIL' | 'COLOR';
 export interface ProductEditorImage {
   readonly id: string; readonly version: number; readonly role: ProductImageRole | null;
@@ -102,11 +92,9 @@ export interface ProductEditorImages {
 }
 export interface ProductEditorMediaReader {
   readImages(read: QueryRead<{ readonly productId: string }>): Promise<ProductEditorImages>;
-  /** Only called after the user explicitly requests an original. */
   readOriginal(read: QueryRead<{ readonly productId: string; readonly imageId: string }>): Promise<{
     readonly productId: string; readonly imageId: string; readonly url: string;
   }>;
 }
 
-/** Existing media-upload HTTP bridge: raw File bytes, original root/file keys. */
 export type ProductMediaUploader=(input:{readonly file:File;readonly productId:string|null;readonly commandKey:string;readonly uploadKey:string;readonly signal:AbortSignal})=>Promise<{readonly uploadId:string;readonly mime:'image/png'|'image/jpeg'|'image/webp';readonly byteSize:string;readonly expiresAt:string}>;

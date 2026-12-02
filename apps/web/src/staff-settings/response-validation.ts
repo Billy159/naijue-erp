@@ -15,12 +15,10 @@ export function validateStaffSettingsDraft(draft: Readonly<StaffSettingsDraft>, 
   return errors;
 }
 
-/** Map frozen native reads without retaining provider extras or auth/credential fields. */
 export function projectStaffSettingsRecord(item: import('../../../../packages/application/src/organization-maintenance-ports.ts').OrganizationMaintenanceRecord): StaffSettingsRecord {
   if (item.kind !== 'STAFF') throw new TypeError('Expected native staff record');
   return { id: item.id, name: item.name, role: item.role, hall: item.hall ? { id: item.hall.id, name: item.hall.name } : null,
     contact: item.contact, employmentStatus: item.employmentStatus, version: item.version,
-    // STAFF account metadata is joined by user_account.staff_id = staff.id.
     account: item.account ? { id: item.account.id, staffId: item.id, loginName: item.account.loginName, loginEnabled: item.account.loginEnabled, version: item.account.version } : null };
 }
 export function projectAccountSettingsRecord(item: import('../../../../packages/application/src/organization-maintenance-ports.ts').OrganizationMaintenanceRecord): import('./contracts.ts').AccountSettingsRecord {
@@ -40,7 +38,6 @@ function exact(value: unknown, keys: readonly string[]): Record<string, unknown>
   if (Object.keys(row).length !== keys.length || !keys.every(name => Object.hasOwn(row, name))) throw new TypeError('Invalid staff shape'); return row;
 }
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
-/** Browser-safe exact W8 parser. The server parser uses Node Buffer; do not bundle it. */
 export function validateStaffCommand(value: unknown): StaffCommand {
   const action = (value as { action?: unknown } | null)?.action;
   if (action !== 'CREATE' && action !== 'EDIT' && action !== 'LEAVE' && action !== 'REINSTATE') throw new TypeError('Invalid staff action');
@@ -90,7 +87,6 @@ export function validateStaffReceipt(value: unknown, original: StaffReceiptIdent
     || row.completedAt.length > 64 || !Number.isFinite(Date.parse(row.completedAt)) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(row.completedAt)) throw new TypeError('Invalid staff receipt');
   return Object.freeze({ requestKey: original.requestKey, action: original.action, status: 'COMMITTED', completedAt: row.completedAt, result: validateStaffResult(row.result, original) });
 }
-/** Drop extra provider fields before retaining any record in a session editor. */
 export function safeStaffEditorRecord(record: StaffSettingsRecord): StaffSettingsRecord {
   return { id: record.id, name: record.name, role: record.role, hall: record.hall ? { id: record.hall.id, name: record.hall.name } : null,
     contact: record.contact, employmentStatus: record.employmentStatus, version: record.version,

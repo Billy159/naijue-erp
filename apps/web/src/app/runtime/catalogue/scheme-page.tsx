@@ -6,8 +6,6 @@ import type { CataloguePageOptions } from './entry.tsx';
 import { Head, Pager, ReadNotice, SourceModal, useRead } from './source-controls.tsx';
 
 const initial: DictionaryListQuery = { search: '', page: 1, pageSize: 20 };
-// The six list captions and order follow the frozen 8877 Demo except for the current default policy.
-// Native IDs remain the identity for detail reads and generation is never derived from these captions.
 const historicalCaption = (color: number, size: number) => ({
   rule: `识别码1＋存货默认条码原值＋颜色${color}＋尺码${size}`,
   length: '随默认条码长度', applicability: '历史商品使用',

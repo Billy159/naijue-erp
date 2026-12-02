@@ -43,7 +43,6 @@ const emptyEntries = () => ({ IN: [emptyEntry('IN', 'entry-IN-0')], OUT: [emptyE
 export interface SalesProposal {
   readonly responsible?: { readonly id: string; readonly name: string };
   readonly settlementFactsMissing?: boolean;
-  /** Authenticated detail projection only; omitted from every SAVE request. */
   readonly historicalSaleOrigin?: { readonly kind: 'SIGNED_SALE'; readonly originalOrderDiscount: string };
   readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE'; readonly businessDate: string; readonly note: string; readonly orderDiscount: string;
   readonly hall: CurrentSalesReferenceItem | null; readonly customer: CurrentSalesReferenceItem | null;
@@ -56,7 +55,6 @@ export interface SalesProposalSnapshot {
   readonly draft: SalesProposal; readonly dirty: boolean; readonly disposed: boolean; readonly errors: readonly string[]; readonly notice: string | null;
   readonly totals: { readonly grossMinor: string; readonly netDueMinor: string; readonly settledMinor: string; readonly balanced: boolean } | null;
   readonly entries: Readonly<Record<'IN' | 'OUT', readonly SalesProposalEntry[]>>;
-  /** A pending identity change never mutates the original draft line. */
   readonly lineEdit: Pick<SalesProposalLine, 'quantity' | 'dealPrice' | 'pricingRule' | 'discount' | 'isGift' | 'zeroConfirmed'> & { readonly key: string; readonly original: SalesProposalLine; readonly product: CurrentFormProduct; readonly sku: CurrentFormSku | null; readonly color: SalesSpecChoice | null; readonly fit: SalesSpecChoice | null; readonly size: SalesSpecChoice | null; readonly sizeGroup: SalesSpecChoice | null; readonly skuPage: number } | null;
   readonly sizeGroups: { readonly phase: 'unavailable' | 'ready'; readonly groups: readonly DictionarySizeGroup[] };
   readonly picker: { readonly kind: SalesProposalPicker; readonly search: string; readonly page: number;
@@ -73,8 +71,6 @@ function amount(raw: string): bigint {
   const [whole, fraction = ''] = value.split('.'); const result = BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0'));
   if (result.toString().length > 100) throw Error(); return result;
 }
-/** Unfocused order-discount presentation only. Its minus is never raw money or SAVE input.
- * Never coerce unfinished, signed or invalid input into zero or a valid amount. */
 export function salesProposalMoneyInputDisplay(raw:string):string {
  try {const value=amount(raw);return `${value===0n?'':'-'}${value/100n}.${(value%100n).toString().padStart(2,'0')}`;}catch{return raw;}
 }

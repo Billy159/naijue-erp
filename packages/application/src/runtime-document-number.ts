@@ -8,9 +8,6 @@ export interface RuntimeDocumentNumberInput {
   readonly documentId: EntityId<"sales"> | EntityId<"transfer">;
   readonly actorAccountId: EntityId<"account">;
 }
-/** Optional only for legacy source/test compositions. Production PG20+ adapters
- * supply this capability. Reserve after current reference checks, on preparation's
- * original transaction; a later SAVE validates its persisted mapping again. */
 export interface RuntimeDocumentNumberTransaction {
   reserveRuntimeDocumentNumber?(input: RuntimeDocumentNumberInput): Promise<string>;
   assertRuntimeDocumentNumber?(input: RuntimeDocumentNumberInput & { readonly number: string }): Promise<void>;
@@ -28,4 +25,13 @@ export function checkedAllocatedDocumentNumber(kind: RuntimeDocumentKind, value:
   requireDomain(/^\d{12,19}$/.test(digits) && BigInt(digits) > 0n && BigInt(digits) <= 9223372036854775807n
     && digits === BigInt(digits).toString().padStart(12, "0"), "INVALID_DOCUMENT_NUMBER", "Full positive bigint suffix with minimum twelve digits required");
   return value;
+}
+
+export function sourceConfirmedCreateDocumentNumber(
+  kind: "SALE" | "TRANSFER", documentId: string, sourceNumber?: unknown
+): string {
+  requireDomain(kind === "SALE" || kind === "TRANSFER", "INVALID_BUSINESS_TYPE", "Unsupported document kind");
+  entityId(kind === "SALE" ? "sales" : "transfer", documentId);
+  return typeof sourceNumber === "string" && sourceNumber.trim() && !/^(?:unsaved-|草稿-)/.test(sourceNumber)
+    ? sourceNumber.trim() : `V2-${kind === "SALE" ? "XS" : "DB"}-${documentId.slice(0, 8)}`;
 }

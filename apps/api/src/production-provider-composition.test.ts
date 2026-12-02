@@ -8,7 +8,7 @@ import {
   productionApplicationOptions,
   productionRuntime35HostConfiguration,
 } from "./production-provider-composition.ts";
-import { createSourceConfirmedApplicationReadAuthorization } from "./postgres-read-api.ts";
+import { createSourceConfirmedApplicationReadAuthorization } from "./create-app.ts";
 
 function validBaseConfig() {
   return {

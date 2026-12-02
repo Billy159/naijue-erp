@@ -6,8 +6,7 @@ import { DomainError, requireDomain } from '../../../packages/domain/src/errors.
 import { entityId } from '../../../packages/domain/src/values.ts';
 import type { EntityId } from '../../../packages/domain/src/values.ts';
 import type { Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
-import type { NativeRuntime26Capability } from '../../../packages/application/src/native-import-schema-contract.ts';
-import type { MaintainedCatalogue26TransactionProof } from './catalogue-completeness.ts';
+import type { StandardCatalogue27TransactionProof } from './standard-catalogue-completeness27.ts';
 import { withDocumentSpecificationMaintenanceContext } from './maintenance-command-unit-of-work.ts';
 import { withProductMaintenanceTransaction } from './product-maintenance-store.ts';
 import type { PgSalesClient, PgSalesPool } from './sales-unit-of-work.ts';
@@ -16,11 +15,9 @@ import { assertDocumentBarcodeSuccessor } from './document-barcode-successor-adm
 import { PRODUCT_MAINTENANCE_MAX_SKUS } from '../../../packages/application/src/product-maintenance-validation.ts';
 
 const tuple = (s: DocumentSpecification) => JSON.stringify([s.productId,s.colorId,s.fitId,s.sizeId]);
-/** No connection or transaction ownership. Only the original document adapter
- * calls this after locking its receipt/target and checking current SAVE access. */
 export async function resolveNativeDocumentSpecifications(context: {
-  readonly pool: PgSalesPool; readonly client: PgSalesClient; readonly runtime: NativeRuntime26Capability | Runtime27CommandCapability;
-  readonly catalogue: MaintainedCatalogue26TransactionProof; readonly assertBound: () => void;
+  readonly pool: PgSalesPool; readonly client: PgSalesClient; readonly runtime: Runtime27CommandCapability;
+  readonly catalogue: StandardCatalogue27TransactionProof; readonly assertBound: () => void;
 }, input: DocumentSpecificationResolution): Promise<readonly EntityId<'sku'>[]> {
   context.assertBound();
   const selections = input.selections.map(parseDocumentSkuSelection);
@@ -28,8 +25,8 @@ export async function resolveNativeDocumentSpecifications(context: {
   const specifications = new Map<string,DocumentSpecification>();
   for (const selected of selections) if (selected.spec) specifications.set(tuple(selected.spec),selected.spec);
   if (!specifications.size) return selections.map(s => entityId('sku',s.skuId!));
-  if (context.runtime.profile === 'EXACT27') { await context.runtime.assertReady(context.client,'DOCUMENT_COMMAND'); await context.runtime.assertReady(context.client,'CATALOGUE_READ'); }
-  else { await context.runtime.assertReady(context.client,'PRODUCT_MAINTENANCE'); await context.runtime.assertReady(context.client,'PRODUCT_SEASONS_READ'); }
+  await context.runtime.assertReady(context.client,'DOCUMENT_COMMAND');
+  await context.runtime.assertReady(context.client,'CATALOGUE_READ');
   context.assertBound();
   const query = async (sql: string, values: unknown[] = []) => { context.assertBound(); const r = await context.client.query(sql,values);context.assertBound();return r; };
   const products = [...new Set([...specifications.values()].map(s=>s.productId))].sort();

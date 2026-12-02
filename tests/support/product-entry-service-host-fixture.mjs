@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 import Fastify from 'fastify';
 import { DomainError, requireDomain } from '../../packages/domain/src/errors.ts';
-import { authorizeProductMaintenance } from '../../packages/application/src/product-maintenance-authorization.ts';
+import { authorizeProductMaintenance } from '../../packages/application/src/product-maintenance-service.ts';
 import { createProductMaintenanceService } from '../../packages/application/src/product-maintenance-service.ts';
 import { createCatalogueMaintenanceService } from '../../packages/application/src/catalogue-maintenance-service.ts';
 import { createProductMaintenanceHttpPlugin } from '../../apps/api/src/product-maintenance-http.ts';

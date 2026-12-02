@@ -3,8 +3,6 @@ import { checkedPartyActor } from "../../../packages/application/src/party-maint
 import type { AuthenticationHttpOptions } from "./authentication.ts";
 import type { PartyAuthenticationInput } from "./party-maintenance-http.ts";
 
-/** Current server session resolution, preserving the authenticated role. No client role,
- * insecure origin inference, credential fallback or account creation is supported. */
 export function createPartySessionAuthenticator(options: AuthenticationHttpOptions): (input: PartyAuthenticationInput) => Promise<PartyActor | null> {
   let origin: URL;
   try { origin = new URL(options?.trustedOrigin); } catch { throw new TypeError("Party sessions require an explicit trusted HTTPS origin"); }

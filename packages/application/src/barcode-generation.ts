@@ -1,6 +1,5 @@
 import { requireDomain } from "../../domain/src/errors.ts";
 
-/** Scheme identity is the retained native scheme ID, never a guessed label. */
 export const BARCODE_SCHEMES = Object.freeze({
   y2018: "c0b009e7-6f61-447a-b87e-ceea62711ec9",
   y2020: "82656465-2758-4be8-a965-412a971e9c4b",
@@ -14,8 +13,6 @@ const prefixes: Readonly<Record<string, string>> = Object.freeze({
   [BARCODE_SCHEMES.y2021]: "6", [BARCODE_SCHEMES.y2021fit]: "2",
   [BARCODE_SCHEMES.y2023]: "9", [BARCODE_SCHEMES.y2026]: "5",
 });
-/** Construct a new value from the product's own default barcode and original
- * reference codes. Historical, already confirmed identities are never changed. */
 export function generateSkuBarcode(input: {
   readonly schemeId: string; readonly productSegment: string | null; readonly fitCode: string | null;
   readonly colorCode: string | null; readonly sizeCode: string | null;

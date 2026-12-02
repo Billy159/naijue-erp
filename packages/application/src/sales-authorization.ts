@@ -6,8 +6,6 @@ import type { ActorContext, SalesAction, SalesAuthorization, SalesCurrentIdentit
 function validId(kind: "account" | "staff" | "hall", value: unknown): boolean {
   try { return typeof value === "string" && entityId(kind, value) === value; } catch { return false; }
 }
-/** Pure action policy only. State transitions, references, prices, settlement,
- * versions, inventory provenance and cutoff-history guards remain separate. */
 export function assertSalesActionAllowed(actor: ActorContext, action: SalesAction,
   document: SalesDocument | SalesDraft, identity: SalesCurrentIdentity | undefined): void {
   requireDomain(identity && validId("account", actor.accountId) && identity.accountId === actor.accountId
@@ -24,14 +22,8 @@ export function assertSalesActionAllowed(actor: ActorContext, action: SalesActio
   if (action === "APPROVE") requireDomain("createdByAccountId" in document.header
     && document.header.createdByAccountId === actor.accountId,
   "FORBIDDEN", "Salespeople can approve only a stored document created by their own account");
-  // No DRAFT predicate here: replay/receipt access checks the current record but
-  // may return an original SAVE/VOID result after later legitimate transitions.
 }
 
-/** Explicit opt-in transaction-bound ACTION policy, not the complete production
- * SalesAuthorization/reference or economics assembly. Compose a trusted reference
- * scope provider as well before enabling writes. No pool, session lookup, route,
- * fallback role or cross-request cache is created by this factory. */
 export function createSalesActionAuthorization(): SalesAuthorization {
   return Object.freeze<SalesAuthorization>({ async assertAllowed(actor, action, document, tx) {
     requireDomain(tx && typeof tx.getCurrentSalesIdentity === "function", "FORBIDDEN", "Sales action policy requires the command transaction");

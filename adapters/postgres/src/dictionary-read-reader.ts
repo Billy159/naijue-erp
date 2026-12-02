@@ -9,7 +9,6 @@ export interface PgDictionaryClient { query(text: string, values?: unknown[]): P
 export interface PgDictionaryPool { connect(): Promise<PgDictionaryClient> }
 type PgPoolCompatibility = Pool extends PgDictionaryPool ? true : never;
 const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
-/** Technical response safeguard, not a catalogue limit. Overflow fails, never truncates. */
 export const DICTIONARY_MAX_GROUP_MEMBERS = 1000;
 type Query = (sql: string, values?: unknown[]) => Promise<PgDictionaryResult>;
 const TABLES = { 'size-groups': 'size_group', seasons: 'season', 'barcode-schemes': 'barcode_scheme' } as const;
@@ -26,10 +25,6 @@ function total(rows: readonly Record<string, unknown>[]): number {
   const value = stringValue(rows[0]!.total);
   requireDomain(/^(0|[1-9]\d*)$/.test(value) && Number.isSafeInteger(Number(value)), 'INVALID_DATABASE_VALUE', 'Invalid dictionary total'); return Number(value);
 }
-/** Actual native queries only. Inert until called; does not connect on construction, seed,
- * migrate, listen or write. Every list's count/page/members use the SAME RR READ ONLY snapshot.
- * Abort checks stop later calls but cannot cancel in-flight pg SQL/acquisition: host must set
- * database statement/lock/pool timeouts. No importer or transaction-candidate API is involved. */
 export class PostgresDictionaryReadReader implements DictionaryReader {
   private readonly pool: PgDictionaryPool;
   constructor(pool: PgDictionaryPool) { this.pool = pool; if (typeof pool?.connect !== 'function') throw new TypeError('Dictionary reader requires an explicit PostgreSQL pool'); }

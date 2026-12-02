@@ -8,10 +8,8 @@ import { sameSalesLine, sameSalesSettlement, sameSalesSettlementFacts } from "./
 import { createCandidateSalesBusinessRules } from "./sales-business-rules.ts";
 import type { ProductSalesPricingFacts, SalesRuleFactResolver } from "./sales-business-rules.ts";
 
-/** Bounded request-local facts, not a form proposal or a cross-request authorization cache. */
 export const SALES_NATIVE_FACT_MAX_LINES = 2000;
 export const SALES_NATIVE_FACT_QUERY_BATCH_SIZE = 200;
-/** Internal transaction mode, not caller data or a grant. SAVE rules require sealed proof before using it. */
 export type NativeSalesReferenceMode = "RETAIN_HISTORICAL_UNKNOWN_HALL_SAVE";
 export interface NativeSalesReferenceFacts {
   readonly salesId: EntityId<"sales">;
@@ -25,7 +23,6 @@ export interface NativeSalesReferenceFacts {
     readonly snapshot: Omit<SalesLineRow["snapshot"], "barcode"> }[];
   readonly products: readonly ProductSalesPricingFacts[];
   readonly barcodes: readonly { readonly raw: string; readonly skuId: EntityId<"sku">; readonly enabled: boolean }[];
-  /** Loaded native snapshots only. A caller cannot grant retained status by resending labels. */
   readonly retainedLines: readonly Pick<SalesLineRow, "id" | "skuId" | "snapshot">[];
 }
 const fields = ["productCode", "productName", "colorName", "fitName", "sizeName", "barcode"] as const;
@@ -73,9 +70,6 @@ async function facts(tx: SalesTransaction | undefined, document: SalesDraft | Sa
     "Native sales rules require complete trusted facts from the original command transaction");
   return tx.getCurrentSalesReferenceFacts(document, mode);
 }
-/** A stored cutoff tag alone cannot certify an exceptional hall relationship.
- * The existing same-client sealed migration reader binds original source facts.
- * Permission remains a separate mandatory check against the sales hall itself. */
 async function historicalHallProof(previous:SalesDocument|undefined, proposed:SalesDraft|SalesDocument, current:NativeSalesReferenceFacts | undefined,
   tx:SalesTransaction|undefined, stockBasis:'CUTOFF_HISTORY'|'RUNTIME_LEDGER'|undefined):Promise<(()=>void)|undefined> {
   const h=proposed.header;
@@ -88,13 +82,9 @@ async function historicalHallProof(previous:SalesDocument|undefined, proposed:Sa
     'HISTORICAL_HALL_PROVENANCE_REQUIRED','Unknown or cross-hall sales references must match the sealed source document');
   return ()=>history.assertCurrent();
 }
-/** Explicit opt-in economics/reference provider. Command action/reference scope
- * authorization remains separate and mandatory. No host, readiness or facts default. */
 export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules {
   return Object.freeze<SalesBusinessRules>({
     async assertDraftChange(previous, draft, tx, stockBasis) {
-      // A NULL hall is not a current reference. Only the exact locked historical
-      // draft may retain it, with its original rows/economics and sealed source.
       if (draft.header.hallId === null) {
         const h = draft.header, old = previous?.header;
         const lockedFields = ["id", "number", "businessType", "hallId", "warehouseId", "customerId", "salespersonId", "grossAmount", "orderDiscount", "netDue"] as const;
@@ -116,8 +106,6 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
         return;
       }
       const current = await facts(tx, draft);
-      // New/changed selection requires an actual staff reference; untouched
-      // unknown originals survive a common ordinary metadata edit.
       requireDomain(draft.header.salespersonId !== null || (previous !== undefined && previous.header.salespersonId === draft.header.salespersonId), "SALES_REFERENCE_UNAVAILABLE", "Select an actual in-employment salesperson for a new sales SAVE");
       const hallProof=await historicalHallProof(previous,draft,current,tx,stockBasis);
       const soleReceipt=draft.settlements[0];

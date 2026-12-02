@@ -3,8 +3,6 @@ import type {ReadScope} from '../../../loading/read-scope.ts';
 import {entityId} from '../../../../../../packages/domain/src/values.ts';
 import {createInventoryProductActivation,type InventoryDrawerLeaf} from '../common/inventory-product-activation.ts';
 import {loadInventoryProductDrawerModule} from '../common/inventory-product-loader.ts';
-/** The document retains its draft, route and viewport. Product inspection uses
- * the same readonly leaf as inventory; it never writes current data into history. */
 export function createDocumentProductActivation(session:ReplicaSession,host:HTMLElement,scope:ReadScope,
  load:((mode:'initial'|'retry')=>Promise<InventoryDrawerLeaf>)=async mode=>{
   const [drawer,reader]=await Promise.all([loadInventoryProductDrawerModule(mode),import('../../../transport/product-http-reader.ts'),import('../../runtime-styles.ts').then(styles=>styles.prepareInventoryProductDrawerStyles(scope.signal))]);

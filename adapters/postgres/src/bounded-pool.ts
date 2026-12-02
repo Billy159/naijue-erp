@@ -1,7 +1,6 @@
 import { Pool } from "pg";
 import type { PoolConfig } from "pg";
 
-/** Operator settings, not approved business capacity or response-time objectives. No defaults. */
 export interface BoundedPostgresConfig {
   readonly target: {
     readonly host: string;
@@ -25,7 +24,6 @@ export interface BoundedPostgresConfig {
 }
 
 export interface BoundedPostgresResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-/** The same query/release subset consumed by the existing read and transaction adapters. */
 export interface BoundedPostgresClient {
   query(text: string, values?: unknown[]): Promise<BoundedPostgresResult>;
   getTransactionStatus?(): string | null;
@@ -40,8 +38,6 @@ export interface PostgresPoolDriver {
   end(): Promise<void>;
   on(event: "error", listener: (error: Error) => void): unknown;
 }
-// pg accepts this startup parameter, although @types/pg does not declare it. A truthy
-// literal overrides PGREPLICATION without enabling replication (PostgreSQL boolean false).
 export type BoundedPostgresDriverConfig = PoolConfig & { readonly replication: "false" };
 export type PostgresPoolDriverFactory = (config: BoundedPostgresDriverConfig) => PostgresPoolDriver;
 
@@ -61,31 +57,24 @@ const messages: Record<ResourceCode, string> = {
   PG_DISPOSE_FAILED: "PostgreSQL disposal failed; resource cleanup is not confirmed",
   PG_DISPOSE_TIMEOUT: "PostgreSQL disposal deadline exceeded; resource cleanup is not confirmed",
 };
-/** No raw driver message, SQL, parameter, target, credentials or cause is retained. */
 export class PostgresResourceError extends Error {
   readonly code: ResourceCode;
   constructor(code: ResourceCode) { super(messages[code]); this.name = "PostgresResourceError"; this.code = code; }
 }
-/** Emitted by the lease wrapper only when its guard refuses COMMIT before dispatch. */
 export class PostgresCommitNotDispatched extends Error {
   constructor() { super("PostgreSQL commit was refused before dispatch"); this.name = "PostgresCommitNotDispatched"; }
 }
-// Only the real bounded driver rejection path can retain this internal fact.
-// Neither a public property nor constructing a sanitized error supplies origin.
 const knownTransportQueryErrors = new WeakSet<object>();
 const knownDriverTransportCodes = new Set(["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "EPIPE", "ENETDOWN", "ENETUNREACH", "EHOSTUNREACH"]);
 export function isKnownPostgresTransportQueryError(error: unknown): boolean {
   return error !== null && typeof error === "object" && knownTransportQueryErrors.has(error);
 }
-/** Preserve only SQLSTATE and the two constraint identities used by current adapter conflict mapping. */
 export class PostgresQueryError extends Error {
   readonly code: string | undefined;
   readonly constraint: "customer_code_key" | "supplier_code_key" | undefined;
   constructor(error: unknown) {
     super(messages.PG_QUERY_FAILED); this.name = "PostgresQueryError";
     const record = error && typeof error === "object" ? error as { code?: unknown; constraint?: unknown } : {};
-    // Do not mistake five-character Node transport codes such as EPIPE for a
-    // PostgreSQL SQLSTATE. Unknown classes are conservatively treated as fatal.
     this.code = typeof record.code === "string" && /^[0-9A-Z]{5}$/.test(record.code)
       && sqlStateClasses.has(record.code.slice(0, 2)) ? record.code : undefined;
     this.constraint = record.constraint === "customer_code_key" || record.constraint === "supplier_code_key" ? record.constraint : undefined;
@@ -107,7 +96,6 @@ function checkedConfig(config: BoundedPostgresConfig): BoundedPostgresConfig {
     || config.queryTimeoutMillis <= config.statementTimeoutMillis
     || (target.ssl !== false && (!target.ssl || target.ssl.rejectUnauthorized !== true
       || (target.ssl.ca !== undefined && !nonempty(target.ssl.ca))))) throw new PostgresResourceError("PG_INVALID_CONFIG");
-  // Copy only supported settings; no URI parsing, ambient PG*, .env, pgpass or native driver.
   return Object.freeze({ ...config, target: Object.freeze({ host: target.host, port: target.port, database: target.database,
     user: target.user, password: target.password, ssl: target.ssl === false ? false : Object.freeze({ rejectUnauthorized: true as const,
       ...(target.ssl.ca === undefined ? {} : { ca: target.ssl.ca }) }) }) });
@@ -292,8 +280,8 @@ export class BoundedPostgresPool {
               rejectQuery = undefined; tainted = true;
               const safe = new PostgresQueryError(error);
               this.#observe("DB_QUERY", safe, { phase, elapsedMs:elapsed(start) });
-              const driverCode = error instanceof Error ? Object.getOwnPropertyDescriptor(error, "code") : undefined;
-              if (driverCode && "value" in driverCode && typeof driverCode.value === "string" && knownDriverTransportCodes.has(driverCode.value))
+              const driverCode = error instanceof Error && Object.hasOwn(error, "code") ? (error as Error & { code?: unknown }).code : undefined;
+              if (typeof driverCode === "string" && knownDriverTransportCodes.has(driverCode))
                 knownTransportQueryErrors.add(safe);
               // A pg read timeout is NOT SQL cancellation. Non-SQLSTATE failures
               // (including that timeout and transport failures) retire the connection.

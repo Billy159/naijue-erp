@@ -3,8 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildHistoricalSalesHallEvidence } from '../packages/application/src/historical-sales-hall-evidence.ts';
 import { decodeHistoricalSalesHallProjection, HISTORICAL_SALES_HALL_PROJECTION_SQL, HISTORICAL_SALES_HALL_BATCH_CTES } from '../adapters/postgres/src/sales-historical-hall-projection.ts';
-import { validateImportedHistoryHeader } from '../packages/application/src/imported-history-query-validation.ts';
-import { historyHeader, historyGrant, historyListQuery } from './support/imported-history-query-fixtures.ts';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const e = buildHistoricalSalesHallEvidence({ originalHallId: null, warehouseId: id(1), warehouseHallId: id(2), warehouseVersion: 7, capturedAt: '2026-11-05T03:00:00Z' });
 const row = () => ({ stock_basis: 'CUTOFF_HISTORY', hall_id: id(2), warehouse_id: id(1), historical_hall_proofs: [{ verified: true, evidence: e }] });
@@ -32,13 +30,6 @@ test('readback SQL follows committed sealed import source on already scoped h, n
     assert.match(sql, /m.object_id=h.id/);
     assert.match(sql, /source_record->'historical_hall_evidence'/);
     assert.doesNotMatch(sql, /naijue_erp\.warehouse|naijue_erp\.staff|SECURITY DEFINER|GRANT|INSERT|UPDATE|DELETE/);
-});
-test('legacy historical DTO preserves observation/current difference and rejects false current-equality assertions', () => {
-    const h = historyHeader('sales'), grant = historyGrant({ kind: 'sales', operation: 'list', parameters: historyListQuery() });
-    const source = { ...h, historicalHallEvidence: e, historicalHallDiffersFromCurrent: true };
-    assert.deepEqual(validateImportedHistoryHeader(source, 'sales', grant), source);
-    assert.throws(() => validateImportedHistoryHeader({ ...source, historicalHallDiffersFromCurrent: false }, 'sales', grant), { code: 'IMPORTED_HISTORY_INVALID_RESPONSE' });
-    assert.throws(() => validateImportedHistoryHeader({ ...source, historicalHallEvidence: { ...e, basis: 'ORIGINAL' } }, 'sales', grant), { code: 'IMPORTED_HISTORY_INVALID_RESPONSE' });
 });
 test('batch projection pins source chunk operation IDs before expansion after the authorized page; not engine validation', () => {
     assert.match(HISTORICAL_SALES_HALL_BATCH_CTES, /authorized_hall_headers AS MATERIALIZED \(SELECT \* FROM page_headers\)/);

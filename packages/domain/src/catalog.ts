@@ -10,18 +10,15 @@ export interface ProductRow {
   readonly retailPrice: MinorAmount | null;
   readonly enabled: boolean; readonly version: Version;
 }
-/** Price authority belongs to the product, never a parallel SKU override. */
 export interface SkuRow {
   readonly id: EntityId<"sku">; readonly productId: EntityId<"product">; readonly colorId: EntityId<"color">;
   readonly fitId: EntityId<"fit">; readonly sizeId: EntityId<"size">; readonly skuCode: string;
   readonly enabled: boolean; readonly version: Version;
 }
-/** Source size code may be absent or repeat across groups; internal identity remains the ID. */
 export interface SizeRow { readonly id: EntityId<"size">; readonly code: string | null; readonly name: string }
 export interface SizeGroupRow { readonly id: EntityId<"sizeGroup">; readonly code: string; readonly name: string }
 export interface SeasonRow { readonly id: EntityId<"season">; readonly code: string; readonly name: string; readonly displayOrder: number }
 export interface SizeGroupMemberRow { readonly sizeGroupId: EntityId<"sizeGroup">; readonly sizeId: EntityId<"size">; readonly displayOrder: number }
-/** This public port deliberately has no maintenance operations for sizes, groups or seasons. */
 export interface ReadonlyDictionary<T> {
   get(id: string): Promise<T | undefined>;
   list(query: { readonly page: number; readonly pageSize: number; readonly search: string }): Promise<{ readonly items: readonly T[]; readonly total: number }>;

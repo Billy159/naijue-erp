@@ -9,7 +9,6 @@ export interface ReadyPageOptions {
   readonly previewTransferResponsible?: true; // Explicit offline preview of the new transfer field only.
   readonly notify?: (message: string) => void;
   readonly newRequestKey: () => string;
-  /** C opts in only when the original private HREV write capability is paired. Server authorizes independently. */
   readonly historyRevision?: Readonly<Partial<Record<'sales'|'transfers',boolean>>>;
   readonly inventory: Pick<InventoryMountOptions, 'ledgerDialog' | 'createWorkbook'> & Pick<InventoryMountOptions, 'onOpenSource'>;
   readonly catalogue: Pick<CatalogueRuntimeOptions, 'maintenance' | 'onChanged'>;

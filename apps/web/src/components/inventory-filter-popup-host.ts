@@ -3,7 +3,6 @@ import { ExclusivePopupController, type PopupOwnership } from '../demo-controls/
 import type { DemoMultiSelectPopupHost } from '../demo-controls/multi-select.tsx';
 import type { ReadScope } from '../loading/read-scope.ts';
 
-/** Page-owned arbitration shared by product search and every reference filter. */
 export function useInventoryFilterPopupHost(scope: ReadScope, enabled = true): DemoMultiSelectPopupHost | null {
   const [owned, setOwned] = useState<{ scope: ReadScope; host: DemoMultiSelectPopupHost } | null>(null);
   useLayoutEffect(() => {

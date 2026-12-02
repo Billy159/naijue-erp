@@ -43,12 +43,10 @@ function categoryFields(value:unknown,metric:'QUANTITY'|'PRODUCT_COUNT',ordinary
  if(!value||typeof value!=='object'||!Object.hasOwn(value,'categorySummary'))return [];
  const row=value as Record<string,unknown>;
  const unknownQuantity=metric==='QUANTITY'&&row.quantity===null&&row.incomingQuantity===null&&row.outgoingQuantity===null;
- // Both imported and new ordinary rows have LIVE identity. Only the detail response includes their stock basis.
  const requiredBasis=row.dataset==='HISTORY'||unknownQuantity?'UNKNOWN':ordinary?undefined:'CURRENT';
  categories(row.categorySummary,requiredBasis,metric);
  return ['categorySummary'];
 }
-/** Version belongs to row identity too; different datasets never collapse the same UUID. */
 export function documentRowKey(row:Pick<DocumentListIdentity,'dataset'|'batchId'|'documentId'|'effectiveVersion'>):string{return JSON.stringify([row.dataset,row.batchId,row.documentId,row.effectiveVersion]);}
 function identity(row:Record<string,unknown>){if(row.dataset!=='LIVE'&&row.dataset!=='HISTORY')invalid();uuid(row.documentId);integer(row.effectiveVersion);if(row.documentId!==row.id||row.effectiveVersion!==row.version)invalid();if(row.dataset==='LIVE'){if(row.batchId!==null)invalid();}else uuid(row.batchId);products(row.productSummary);return JSON.stringify([row.dataset,row.batchId,row.documentId,row.effectiveVersion]);}
 function page(value:unknown,p:{page:number;pageSize:number},totalFields:readonly string[]){const row=record(value,['page','pageSize','exactTotal','items','historyCoverage','totals']);integer(row.page);integer(row.pageSize);exact(row.exactTotal,true);if(row.page!==p.page||row.pageSize!==p.pageSize||!Array.isArray(row.items)||row.items.length>p.pageSize)invalid();const remain=BigInt(row.exactTotal)-BigInt(p.page-1)*BigInt(p.pageSize),expected=remain<0n?0n:remain>BigInt(p.pageSize)?BigInt(p.pageSize):remain;if(BigInt(row.items.length)!==expected)invalid();if(!['PUBLISHED_AUTHORIZED','NOT_PUBLISHED','AUTHORIZATION_UNAVAILABLE'].includes(String(row.historyCoverage)))invalid();const totals=record(row.totals,totalFields);for(const field of totalFields)nullableExact(totals[field],field==='incomingQuantity'||field==='outgoingQuantity');return {row,items:row.items,totals};}
@@ -96,9 +94,8 @@ function transferCategoryReader(http: ReturnType<typeof createHttpJsonQuery>, cu
 }
 export function createNormalListReader(options:HttpQueryOptions){const http=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-document-summary','category-v2');headers.set('x-naijue-sales-return-display','pure-return-v1');return options.fetch(input,{...init,headers});}});return Object.freeze({readTransferCategories: transferCategoryReader(http),readSales(read:QueryRead<SalesListQuery>){const p=parseSalesListQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/sales/query',p,read.signal,value=>normalSalesResponse(value,p));},readTransfers(read:QueryRead<TransferListQuery>){const p=parseTransferListQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/transfers/query',p,read.signal,value=>normalTransferResponse(value,p));}});}
 
-// Ordinary27 is an explicit host-selected lane, never a relabel of the legacy oracle.
-import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query-ports.ts';
-import { parseOrdinarySalesTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query-validation.ts';
+import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query.ts';
+import { parseOrdinarySalesTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query.ts';
 export type OrdinarySalesPage=Wire<OrdinaryDocumentPage<OrdinarySalesSummary>>;
 export type OrdinaryTransferPage=Wire<OrdinaryDocumentPage<OrdinaryTransferSummary>>;
 export type OrdinarySalesTotalsPage=Wire<OrdinaryDocumentTotals<OrdinarySalesTotals>>;
@@ -121,7 +118,6 @@ function currentCategoryFields(value:unknown):string[]{
 }
 export function ordinarySalesResponse(value:unknown,p:Readonly<SalesListQuery>):OrdinarySalesPage {
  const row=ordinaryPage(value,p);
- // Reuse strict ordinary row/filter validation, not the legacy envelope or history decoder.
  const seen=new Set<string>();for(const value of row.items as unknown[]){const item=record(value,[...salesFields,...historicalHallFields(value),...identityFields,...categoryFields(value,'QUANTITY',true),...returnDisplayFields(value),...currentCategoryFields(value)]);const key=identity(item);if(seen.has(key))invalid();seen.add(key);salesListResponse({page:1,pageSize:p.pageSize,exactTotal:'1',items:[nativeFields(item,[...salesFields,...historicalHallFields(item)])]},{...p,page:1});}
  return value as OrdinarySalesPage;
 }

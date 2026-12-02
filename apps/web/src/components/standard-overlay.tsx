@@ -11,22 +11,14 @@ export interface StandardOverlayProps {
   readonly label?: string;
   readonly children: ReactNode | ((close: () => void) => ReactNode); readonly footer?: ReactNode | ((close: () => void) => ReactNode);
   readonly className?: string; readonly width?: number | string;
-  /** Opt in to the same close button participating in the title row's flow. */
   readonly closePlacement?: 'content' | 'header';
-  /** Explicit visual content only; the existing close button owns behaviour. */
   readonly closeIcon?: ReactNode;
-  /** Opt-in frozen catalogue Modal spacing and secondary-button appearance. */
   readonly presentation?: 'catalogue';
   readonly maskClosable?: boolean; readonly initialFocus?: string;
-  /** The continuous scan drawer stays beside the editable document. */
   readonly nonModal?: boolean;
   readonly role?: 'dialog' | 'alertdialog';
-  /** Action owners may defer reads until their visible layer can be dismissed. */
   readonly onReady?: () => void;
 }
-/** Real Arco layer, one focus/cancel boundary. The portal stays in its route
- * owner so route/identity teardown also removes every child layer and style.
- * No global static Modal or cross-route cached element is retained. */
 export function StandardOverlay(props: StandardOverlayProps) {
   const host = useRef<HTMLDivElement>(null), attached = useRef(false);
   const initialFocusPlaced = useRef(false);
@@ -40,15 +32,11 @@ export function StandardOverlay(props: StandardOverlayProps) {
     if (!element?.isConnected || element.matches(':disabled') || element.closest('[hidden],[inert]')) return;
     const document = element.ownerDocument, active = document.activeElement;
     if (active && active !== document.body && active !== element && active.isConnected) return;
-    // A child layer may restore into its still-open parent, but must never
-    // override a newer unrelated layer or navigation target.
     if (Array.from(document.querySelectorAll('dialog[open],.erp-overlay')).some(layer => !layer.contains(element))) return;
     const style = document.defaultView?.getComputedStyle(element);
     if (style?.display !== 'none' && style?.visibility !== 'hidden') element.focus({ preventScroll: true });
   }, []);
   const close = useCallback(() => {
-    // Release Arco FocusLock before a caller focuses/navigates elsewhere in the
-    // same event. Otherwise it can pull that new focus back into a dying layer.
     if (attached.current) { flushSync(() => current.current.close()); if (!attached.current) restore(); }
   }, [restore]);
   useLayoutEffect(() => {
@@ -56,8 +44,6 @@ export function StandardOverlay(props: StandardOverlayProps) {
     setReady(true);
     return () => {
       attached.current = false;
-      // Arco's portal/focus lock teardown completes after its owner's commit.
-      // Return only if no newer page/control/layer has already taken focus.
       requestAnimationFrame(restore);
     };
   }, [restore]);
@@ -66,8 +52,6 @@ export function StandardOverlay(props: StandardOverlayProps) {
     if (current.current.nonModal && initialFocusPlaced.current) return;
     const target = host.current?.querySelector<HTMLElement>(current.current.initialFocus ?? '[data-erp-overlay-close]')
       ?? host.current?.querySelector<HTMLElement>('[data-erp-overlay-close]');
-    // Entrance/StrictMode callbacks may repeat after the user has already
-    // focused a field. Only establish focus when it is outside this layer.
     if (!host.current?.contains(document.activeElement)) target?.focus({ preventScroll: true });
     initialFocusPlaced.current = true;
   };
@@ -75,8 +59,6 @@ export function StandardOverlay(props: StandardOverlayProps) {
     placeFocus();
     if (attached.current) current.current.onReady?.();
   };
-  // Candidate kind/page replacement can remove the focused row while retaining
-  // this layer. Re-home lost focus without re-running the read-ready callback.
   useLayoutEffect(() => { if (ready) queueMicrotask(placeFocus); });
   useLayoutEffect(() => {
     if (!ready) return;

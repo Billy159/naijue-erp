@@ -2,16 +2,17 @@ import { requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import { checkedProductActor } from "./product-query-validation.ts";
 import { partyRequestKey } from "./party-maintenance-validation.ts";
+import { parsePaymentCommand, paymentKind, type PaymentAccountValues, type PaymentMaintenanceAction, type PaymentMaintenanceCommand, type PaymentMaintenanceKind, type PaymentValues } from "./payment-maintenance-validation.ts";
 import { requestHash } from "./request-hash.ts";
-import { authorizePaymentMaintenance } from "./payment-maintenance-authorization.ts";
-import { parsePaymentCommand, paymentKind } from "./payment-maintenance-validation.ts";
+export { parsePaymentCommand, paymentKind, paymentVersion } from "./payment-maintenance-validation.ts";
+export type { PaymentAccountValues, PaymentMaintenanceAction, PaymentMaintenanceCommand, PaymentMaintenanceKind, PaymentValues } from "./payment-maintenance-validation.ts";
+import type { ActorContext } from "./ports.ts";
+import type { MaintenanceEvidenceSession, MaintenanceResult } from "./maintenance-commit-ports.ts";
 import type { MaintenanceJsonObject, MaintenanceJsonValue } from "./maintenance-commit-ports.ts";
-import type { PaymentAccountValues, PaymentMaintenanceDependencies, PaymentMaintenanceService, PaymentRecord } from "./payment-maintenance-ports.ts";
 function facts(row: PaymentRecord): MaintenanceJsonObject {
   return { id: row.id, name: row.name, enabled: row.enabled, version: row.version,
     ...(row.kind === "PAYMENT_ACCOUNT" ? { payment_method_id: row.paymentMethodId, payment_halls: row.hallIds.map(hallId => ({ payment_account_id: row.id, hall_id: hallId })) } : {}) };
 }
-/** Root and relationship changes share the same D1 transaction and strict original-key receipt. */
 export function createPaymentMaintenanceService(dependencies: PaymentMaintenanceDependencies): PaymentMaintenanceService {
   if (typeof dependencies?.unitOfWork?.transaction !== "function" || typeof dependencies?.newId !== "function" || typeof dependencies?.now !== "function")
     throw new TypeError("Payment maintenance requires transaction/clock/identifier providers");
@@ -70,3 +71,24 @@ export function createPaymentMaintenanceService(dependencies: PaymentMaintenance
     }
   }; return Object.freeze(service);
 }
+
+export type PaymentRecord =
+  | (PaymentValues & { readonly kind: "PAYMENT_METHOD"; readonly id: string; readonly version: number })
+  | (PaymentAccountValues & { readonly kind: "PAYMENT_ACCOUNT"; readonly id: string; readonly version: number });
+export interface PaymentMaintenanceTransaction {
+  readonly evidence: MaintenanceEvidenceSession;
+  load(kind: PaymentMaintenanceKind, id: string): Promise<PaymentRecord | undefined>;
+  validateChange(previous: PaymentRecord | undefined, next: PaymentRecord): Promise<void>;
+  put(previous: PaymentRecord | undefined, next: PaymentRecord): Promise<void>;
+}
+export interface PaymentMaintenanceUnitOfWork { transaction<T>(work: (tx: PaymentMaintenanceTransaction) => Promise<T>): Promise<T> }
+export interface PaymentMaintenanceDependencies {
+  readonly unitOfWork: PaymentMaintenanceUnitOfWork; readonly now: () => string;
+  readonly newId: (kind: "paymentMethod" | "paymentAccount" | "operation") => string;
+}
+export interface PaymentMaintenanceService {
+  execute(actor: ActorContext, kind: PaymentMaintenanceKind, input: unknown): Promise<MaintenanceResult>;
+  receipt(actor: ActorContext, kind: PaymentMaintenanceKind, requestKey: string): Promise<{ readonly requestKey: string; readonly action: string; readonly status: "COMMITTED"; readonly completedAt: string; readonly result: MaintenanceResult }>;
+}
+
+export async function authorizePaymentMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: PaymentMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedProductActor(actor), kind, action); }

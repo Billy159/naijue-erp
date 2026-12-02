@@ -9,7 +9,6 @@ import { entityId } from "../../../packages/domain/src/values.ts";
 import { booleanValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
 import type { PgProductQueryClient, PgProductQueryPool, PgProductQueryResult } from "./product-query-reader.ts";
 import { catalogueRetainedDeleteEnabled, type CatalogueRetainedDeleteCapability } from "./product-query-reader.ts";
-import { checkedNativeRuntime26Capability, type NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 
 type Query = (sql: string, values?: unknown[]) => Promise<PgProductQueryResult>;
@@ -28,19 +27,14 @@ function price(value: unknown): string | null {
   if (value === null) return null;
   requireDomain(typeof value === "string" && /^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(value), "INVALID_DATABASE_VALUE", "Invalid exact stored price"); return value;
 }
-/** Bounded target-only RR reads. New columns require the host's verified capability. */
 export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshotReader {
   private readonly pool: PgProductQueryPool;
   private readonly retainedDelete: boolean;
-  private readonly runtime26: NativeRuntime26Capability | undefined;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgProductQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, runtime26?: NativeRuntime26Capability, runtime27?: OrdinaryDocumentRuntime27Capability) {
-    if (runtime26 && runtime27) throw new TypeError("Conflicting product details runtime profiles");
+  constructor(pool: PgProductQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability) {
     if (typeof pool?.connect !== "function") throw new TypeError("Product details require an explicit PostgreSQL pool");
-    this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({profile:"source-confirmed-unified-native-v1",runtime27}).runtime27 : undefined;
+    this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
     this.retainedDelete = this.runtime27 ? true : catalogueRetainedDeleteEnabled(pool, capability);
-    this.runtime26 = checkedNativeRuntime26Capability(runtime26);
-    if (this.runtime26 !== undefined && !this.retainedDelete) throw new TypeError("Native product details require the original retained catalogue capability");
   }
   private async snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgProductQueryClient) => Promise<T>): Promise<T> {
     activeProductRead(signal); const client = await this.pool.connect(); let began = false, committing = false; let discard: Error | undefined;
@@ -121,9 +115,8 @@ export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshot
   async readBarcodes(read: ProductDetailsScopedRead<ProductBarcodeQuery>): Promise<ProductBarcodeQueryResult | null> {
     checkedProductDetailsScope(read); requireDomain(read.intent.kind === "barcodes", "FORBIDDEN", "Barcode-tab grant required");
     const p = read.parameters;
-    return this.snapshot(read.signal, async (query, client) => {
-      if (this.runtime26 !== undefined) await this.runtime26.assertReady(client, "PRODUCT_SEASONS_READ");
-      const hasScheme = this.runtime26 !== undefined || this.runtime27 !== undefined;
+    return this.snapshot(read.signal, async query => {
+      const hasScheme = this.runtime27 !== undefined;
       const targets = (await query(`SELECT p.id, p.version${hasScheme ? ", p.default_barcode_scheme_id" : ""} FROM naijue_erp.product p WHERE p.id = $1::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [p.productId])).rows;
       const target = product(targets, p.productId);
       if (target === null) return null;

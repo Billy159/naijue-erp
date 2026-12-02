@@ -7,7 +7,6 @@ import './document-scan.css';
 
 export function DocumentScan({ controller, title, rows, close, update, remove, queueContext }: {
   readonly controller: DocumentScanController; readonly title: string; readonly rows: readonly DocumentScanRow[];
-  /** Normal sales opt-in. Existing standard consumers retain single-read semantics. */
   readonly queueContext?: { readonly getDraft: () => object; readonly busy: boolean; readonly onPendingChange: (count: number) => void };
   readonly close: () => void; readonly update: (key: string, quantity: string) => void; readonly remove: (key: string) => void;
 }) {

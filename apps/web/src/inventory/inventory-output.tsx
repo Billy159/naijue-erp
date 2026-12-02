@@ -15,8 +15,6 @@ export interface InventoryOutputContentProps {
   readonly titleId: string;
   readonly close: () => void;
 }
-/** Open-only leaf. Frozen source exportTemplate()/print() markup; existing
- * route/session scope owns authorization, request cancellation and late results. */
 export function InventoryOutputContent(props: InventoryOutputContentProps) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(false), [ready, setReady] = useState(false);
   const [preview, setPreview] = useState<{ html: string; sequence: number } | null>(null);
@@ -48,7 +46,6 @@ export function InventoryOutputContent(props: InventoryOutputContentProps) {
       if (!current()) return;
       setPreview(null); setReady(false);
       if (failure instanceof HttpQueryError && (failure.kind === 'unauthenticated' || failure.kind === 'forbidden')) {
-        // The route owner must observe the current active scope before release.
         try { props.capability.onAccessFailure(failure); }
         finally { props.scope.dispose(); }
         return;
@@ -65,7 +62,6 @@ export function InventoryOutputContent(props: InventoryOutputContentProps) {
     props.scope.signal.addEventListener('abort', abort, { once: true });
     if (props.kind === 'print') queueMicrotask(() => { if (mounted && props.scope.active) void run(); });
     return () => { mounted = false; attached.current = false; props.scope.signal.removeEventListener('abort', abort); cancel(); };
-    // Each mounted leaf receives one frozen executed filter/settings snapshot.
   }, [props.scope, props.kind, props.filter, props.settings, props.capability]);
   useEffect(() => {
     if (!ready || !preview) return;

@@ -9,7 +9,6 @@ export interface ProductManagementReader {
   readCandidates(read: QueryRead<ProductManagementCandidateQuery>): Promise<ProductManagementCandidatePage>;
 }
 export interface ProductManagementProductCapability {
-  /** Existing target-only read capability, independently authorized for each target/tab. */
   readonly reader: ProductReadOnlyReader;
   readonly loadStyles: () => Promise<unknown>;
 }
@@ -22,7 +21,6 @@ export function productFilterParameters(draft: ProductFilterDraft): ProductManag
 }
 
 export interface ProductScrollPosition { readonly ancestorDepth: number; readonly top: number; readonly left: number }
-/** UI state only. Never transport result rows, commands, request keys or DOM across routes. */
 export interface ProductReturnContext {
   readonly version: 1; readonly product: Selection; readonly view: 'editor' | 'read-only'; readonly tab: 'stock';
   readonly filterDraft: ProductFilterDraft; readonly appliedQuery: ProductManagementListQuery | null;

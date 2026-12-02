@@ -15,7 +15,6 @@ export interface ProductMediaHttpOptions {
   readonly imageStage?: Pick<PrivateProductMediaStage, "stage"> | null;
   readonly capacityAdmission?: CapacityAdmission;
 }
-/** Existing controlled delivery and raw upload bridge to the actual private stage. */
 export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): FastifyPluginAsync {
   if (typeof options?.authenticate !== "function" || !Object.hasOwn(options, "provider") || options.provider !== null && typeof options.provider?.deliver !== "function") throw TypeError("Explicit media authentication and provider availability required");
   if (options.imageStage != null && typeof options.imageStage.stage !== "function") throw TypeError("Explicit private product media stage required");
@@ -110,8 +109,6 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
       if (options.provider === null) throw new DomainError("PRODUCT_MEDIA_NOT_READY", "Controlled media provider unavailable");
       const controller = new AbortController(), abort = () => controller.abort(), close = () => { if (!reply.raw.writableFinished) controller.abort(); };
       request.raw.once("aborted", abort); reply.raw.once("close", close);
-      // Authentication and upstream hooks can yield before the route installs
-      // these listeners. A past close event must not start a private file read.
       const requireConnected = () => {
         if (request.raw.aborted || reply.raw.destroyed || reply.raw.socket?.destroyed) controller.abort();
         if (controller.signal.aborted) throw new DomainError("PRODUCT_READ_ABORTED", "Media request ended");

@@ -3,9 +3,6 @@ import { ExclusivePopupController, type PopupOwnership } from '../demo-controls/
 import { useAnchoredPopover } from '../demo-presentation/anchored-popover.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
 
-/** Settings-only DOM adapter for the existing pure popup lifecycle. No reads,
- * global singleton, portal or presentation changes. Inventory candidates still
- * have their own host; cross-control arbitration belongs to that shared host. */
 export function useInventorySettingsPopup(scope: ReadScope) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -15,8 +12,6 @@ export function useInventorySettingsPopup(scope: ReadScope) {
   useLayoutEffect(() => {
     if (!open) return;
     if (!scope.active) { setOpen(false); return; }
-    // Each activation owns its controller, including setup/cleanup replay. A
-    // permanently disposed instance is never retained by the next activation.
     const controller = new ExclusivePopupController();
     let attached = true;
     const ownership = controller.open({ signal: scope.signal, onClose: reason => {
@@ -39,14 +34,10 @@ export function useInventorySettingsPopup(scope: ReadScope) {
       document.removeEventListener('click', outside, true);
       document.removeEventListener('keydown', escape, true);
     };
-    // Pointerdown dismisses before another control takes focus. Click also
-    // supports keyboard/assistive activation that has no preceding pointerdown.
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('click', outside, true);
     document.addEventListener('keydown', escape, true);
     scope.signal.addEventListener('abort', detach, { once: true });
-    // The initial anchored render is deliberately hidden until positioned.
-    // Browsers cannot focus its checkbox until the visible placement commits.
     if (position.visibility !== 'hidden') panel.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus();
     return () => {
       attached = false;

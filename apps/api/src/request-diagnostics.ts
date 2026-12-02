@@ -4,7 +4,6 @@ import type { PostgresDiagnosticSample } from '../../../adapters/postgres/src/bo
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { FastifyInstance } from 'fastify';
-// Explicit route templates only: never copy paths containing IDs into diagnostics.
 const readRoutes=new Set([
  '/accounts/receipts/:requestKey',
  '/catalogue-settings-read/by-id',
@@ -78,8 +77,7 @@ export function withRequestDiagnostic<T>(context:RequestDiagnostic,work:()=>T):T
 export function observeRequestStage(stage:DiagnosticStage,error?:unknown,sample?:PostgresDiagnosticSample|{phase:'A';elapsedMs:number;pressure?:never;admission?:string}):void{
  const context=local.getStore();if(!context)return;
  if(error!==undefined||!sample)context.stage=stage;
- const descriptor=error&&typeof error==='object'?Object.getOwnPropertyDescriptor(error,'code'):undefined;
- const raw=descriptor&&'value'in descriptor?descriptor.value:undefined;
+ const raw=error&&typeof error==='object'&&Object.hasOwn(error,'code')?(error as {code?:unknown}).code:undefined;
  if(sample&&timedRoutes.has(context.routeTemplate)&&readPhases.has(sample.phase)&&Number.isFinite(sample.elapsedMs)&&sample.elapsedMs>=0){
   const facts=context.readFacts??={ms:{}};
   facts.ms[sample.phase]=Math.min(2147483647,(facts.ms[sample.phase]??0)+Math.round(sample.elapsedMs));
@@ -93,12 +91,10 @@ export function observeRequestStage(stage:DiagnosticStage,error?:unknown,sample?
  if(error!==undefined){
   const code=raw==='57014'?'DB_TIMEOUT':raw==='40P01'?'DB_DEADLOCK':typeof raw==='string'&&codes.has(raw)?raw:'UNKNOWN_FAILURE';
   if(!context.errorCode){context.errorCode=code;context.failureStage=stage;}
-  // Per-request category indicators, not hook/event counts: propagated errors must not inflate totals.
   if(code==='PG_POOL_OVERLOADED'||code==='PG_ACQUIRE_TIMEOUT')context.poolRejections=1;
   if(code==='CAPACITY_ADMISSION_UNAVAILABLE'||code==='LOGIN_ADMISSION_BUSY'||code==='PASSWORD_WORK_BUSY')context.admissionRejections=1;
  }
 }
-/** Store the selected server branch, never a header value or document identifier. */
 export function observeSalesDetailMode(mode: SalesDetailMode): void {
  const context = local.getStore();
  if(context?.routeTemplate !== '/sales/detail/query')return;
@@ -132,7 +128,6 @@ export function installRequestDiagnostics(app:FastifyInstance):void{
  app.addHook('preHandler',async()=>{observeRequestStage('HANDLER');});
  app.addHook('onError',async(_request,_reply,error)=>{observeRequestStage(local.getStore()?.stage??'HANDLER',error);});
  app.addHook('onSend',async(_request,_reply,payload)=>{
-  // Only bounded error envelopes are inspected; never record payload or messages.
   if(typeof payload==='string'&&payload.length<=2048)try{const value=JSON.parse(payload);if(value?.error?.code)observeRequestStage(local.getStore()?.stage??'HANDLER',{code:value.error.code});}catch{/* Not an error envelope. */}
   observeRequestStage('SERIALIZE');return payload;
  });

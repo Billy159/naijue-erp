@@ -1,7 +1,6 @@
 import { Component, type ReactNode } from 'react';
 import {createRoot} from 'react-dom/client';
 import {ProductDetail,type ProductDetailOptions} from './detail.tsx';
-/** A failed leaf must not erase the shell or expose exception/business details. */
 class ProductDetailBoundary extends Component<{children:ReactNode;close:()=>void},{failed:boolean}> {
  override state={failed:false};
  static getDerivedStateFromError(){return {failed:true};}

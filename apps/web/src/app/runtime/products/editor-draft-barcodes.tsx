@@ -1,7 +1,6 @@
 import type { EditorSizeGroupRead } from './editor-size-group.tsx';
 import { ReadNotice } from './read.tsx';
 import { EditorBarcodes } from './editor-barcodes.tsx';
-/** Read-only, actual size-group membership. Display tuples never enter the SAVE command. */
 export function DraftEditorBarcodes(p:{active:boolean;read:EditorSizeGroupRead;groupId:string;colorIds:readonly string[];fitIds:readonly string[];names:ReadonlyMap<string,string>}){
  if(!p.active)return null;
  const complete=!!p.groupId&&p.colorIds.length>0&&p.fitIds.length>0;

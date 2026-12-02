@@ -11,7 +11,6 @@ export interface QuerySuccess<P, D> extends QueryExecution<P> {
 export interface QuerySnapshot<P, D> {
   readonly phase: 'idle' | 'loading' | 'success' | 'error' | 'stale' | 'disposed';
   readonly request: QueryExecution<P> | null;
-  /** This has its OWN executed parameters, never the current editable filter draft. */
   readonly success: QuerySuccess<P, D> | null;
   readonly error: unknown | null;
 }
@@ -29,13 +28,10 @@ export interface QueryRead<P> {
 export interface LatestQueryOptions<P, D> {
   readonly scope: ReadScope;
   readonly execute: (read: QueryRead<P>) => Promise<D>;
-  /** For a single versioned entity only. A list's row versions are not one version. */
   readonly versionOf?: (data: D) => bigint;
-  /** Consumer callback errors must not stop account cleanup or alter query facts. */
   readonly onSubscriberError?: (error: unknown) => void;
 }
 
-/** Read-only primitive. It never submits, retries or cancels a business command. */
 export class LatestQuery<P, D> {
   readonly #options: LatestQueryOptions<P, D>;
   readonly #listeners = new Set<() => void>();
@@ -59,7 +55,6 @@ export class LatestQuery<P, D> {
     return () => { this.#listeners.delete(listener); };
   };
 
-  /** No request occurs until explicitly called. Editing a filter is not a query. */
   async run(parameters: P): Promise<QueryOutcome<D>> {
     if (!this.#options.scope.active || this.#snapshot.phase === 'disposed') {
       return { status: 'discarded', reason: 'disposed' };
@@ -100,7 +95,6 @@ export class LatestQuery<P, D> {
     }
   }
 
-  /** Apply an already-successful command's authoritative DTO, not an optimistic draft. */
   acceptAuthoritative(parameters: P, data: D): void {
     if (!this.#options.scope.active || this.#snapshot.phase === 'disposed') throw new InactiveReadScopeError();
     const snapshot = snapshotQueryParameters(parameters);
@@ -115,7 +109,6 @@ export class LatestQuery<P, D> {
     this.#publish({ phase: 'success', request: execution, success: Object.freeze({ ...execution, data }), error: null });
   }
 
-  /** Stop this read only; prior successful results retain their executed range. */
   cancel(): void {
     if (this.#snapshot.phase === 'disposed') return;
     ++this.#sequence;
@@ -125,7 +118,6 @@ export class LatestQuery<P, D> {
     this.#publish({ phase: success ? 'success' : 'idle', request: success, success, error: null });
   }
 
-  /** Close/target replacement/account changes clear all result references. */
   dispose(): void {
     if (this.#snapshot.phase === 'disposed') return;
     ++this.#sequence;
@@ -160,7 +152,6 @@ export class LatestQuery<P, D> {
   }
 }
 
-/** Detach immediately even when a read transport ignores AbortSignal. */
 function abortableRead<T>(start: () => Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const aborted = () => reject(new InactiveReadScopeError());

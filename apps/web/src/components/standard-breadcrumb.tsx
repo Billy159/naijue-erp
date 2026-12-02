@@ -1,8 +1,6 @@
 import { Breadcrumb } from '@arco-design/web-react';
 import './standard-breadcrumb.css';
 
-/** Explicit presentation segments. A slash inside a business label is text,
- * never a delimiter or an inferred routing capability. */
 export interface BreadcrumbSegment { readonly id: string; readonly label: string; }
 export function StandardBreadcrumb({ segments, label }: { readonly segments: readonly BreadcrumbSegment[]; readonly label: string }) {
   if (segments.length === 0) return null;

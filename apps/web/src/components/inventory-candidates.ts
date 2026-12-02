@@ -14,10 +14,8 @@ export interface InventoryCandidateSnapshot {
   readonly page: number;
   readonly hasMore: boolean;
   readonly limitReached: boolean;
-  /** No catalogue revision exists: only one complete, unsearched page proves all. */
   readonly completeUniverse: boolean;
 }
-/** One open control owns this bounded read window. Never enumerates a catalogue. */
 export class InventoryCandidates {
   readonly #scope: ReadScope;
   readonly kind: CandidateKind;
@@ -95,7 +93,6 @@ export class InventoryCandidates {
   #publish(value: InventoryCandidateSnapshot) { this.#snapshot = Object.freeze(value); for (const listener of [...this.#listeners]) { try { listener(); } catch { /* A view cannot compromise cancellation or ownership. */ } } }
 }
 
-/** Display only: preserve native IDs/canonical labels and never synthesize a parent row. */
 export function inventoryMultiOption(item: Candidate, currentIds?: ReadonlySet<string>): DemoMultiOption {
   const orphanPath = item.parentId && currentIds && !currentIds.has(item.parentId) && item.parentLabel;
   return { id: item.id, name: orphanPath ? `${item.parentLabel} / ${item.label}` : item.label,

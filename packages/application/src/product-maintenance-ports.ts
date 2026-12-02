@@ -19,7 +19,6 @@ export type ProductImageChange =
   | { readonly action: "EDIT_METADATA"; readonly id: string; readonly expectedVersion: number; readonly role: ProductMaintenanceImageRole | null; readonly colorId: string | null; readonly displayOrder: number }
   | { readonly action: "REMOVE"; readonly id: string; readonly expectedVersion: number };
 export type ProductMaintenanceMediaCommandV2 = Extract<ProductMaintenanceCommandV2, { readonly values: ProductWriteValuesV2 }> & { readonly imageChanges: readonly ProductImageChange[] };
-/** Structural consumption seam implemented by the actual verified private stage. */
 export interface ProductImageStageConsumer {
   readonly profile: "PRIVATE_PRODUCT_MEDIA_STAGE_V1";
   consume(input: { readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadId: string; readonly signal: AbortSignal }): Promise<{
@@ -39,7 +38,6 @@ export interface ProductWriteValues {
   readonly defaultBarcodeSchemeId: string | null; readonly enabled: boolean; readonly prices: CompleteCataloguePrices;
 }
 export interface ProductWriteValuesV2 extends Omit<ProductWriteValues, "seasonId"> { readonly seasonIds: readonly string[] | null }
-/** Absent seasonIds means legacy schema. Present null means actual historical UNKNOWN. */
 export interface ProductStoredRecord extends ProductWriteValues { readonly id: string; readonly version: number; readonly deletedAt: string | null; readonly seasonIds?: readonly string[] | null }
 export interface ProductSkuInput {
   readonly id: string | null; readonly expectedVersion: number | null; readonly skuCode: string;
@@ -69,7 +67,6 @@ export type ProductMaintenanceCandidateKind = "categories" | "suppliers" | "seas
 export interface ProductMaintenanceCandidateQuery { readonly kind: ProductMaintenanceCandidateKind; readonly search: string; readonly page: number; readonly pageSize: 20 | 50 | 100 }
 export interface ProductMaintenanceCandidate { readonly id: string; readonly name: string; readonly code: string | null; readonly parentId: string | null; readonly version: number | null }
 export interface ProductMaintenanceCandidatePage { readonly kind: ProductMaintenanceCandidateKind; readonly page: number; readonly pageSize: 20 | 50 | 100; readonly total: number; readonly items: readonly ProductMaintenanceCandidate[] }
-/** Editing DTO is separate from the frozen old-field drawer read DTO v1. */
 export interface ProductMaintenanceDetail {
   readonly productId: string; readonly version: number; readonly deletedAt: string | null; readonly values: ProductWriteValues;
   readonly skus: readonly ProductSkuInput[]; readonly barcodes: readonly ProductBarcodeInput[]; readonly references: ProductDetailReferences;
@@ -96,14 +93,11 @@ export type ProductMaintenanceCommandV2 = { readonly requestKey: string } & (
   | { readonly action: "DISABLE" | "RESTORE" | "DELETE"; readonly id: string; readonly expectedVersion: number }
 );
 export interface ProductMaintenanceResult { readonly operationId: string; readonly kind: "PRODUCT"; readonly targetId: string; readonly version: number }
-/** Internal same-SAVE append input. D1 supplies true provider-issued records and
- * its original purpose-bound evidence; this is never a public product command. */
 export interface DocumentProductSkuAppendInput {
   readonly actor: ActorContext; readonly productId: string; readonly expectedVersion: number;
   readonly operationId: string; readonly requestKey: string; readonly completedAt: string;
   readonly skus: readonly ProductSkuRecord[];
 }
-/** Structural seam implemented by D1's common driver; D2 does not write shared receipt/audit SQL. */
 export interface ProductMaintenanceEvidence {
   assertAllowed(actor: ActorContext, kind: "PRODUCT", action: ProductMaintenanceAction | "RECEIPT" | "DETAIL" | "CANDIDATES"): Promise<void>;
   getReceipt(actorAccountId: string, requestKey: string, kind: "PRODUCT"): Promise<{
@@ -119,14 +113,11 @@ export interface ProductMaintenanceEvidence {
     readonly afterValues: ProductAuditObject; readonly completedAt: string;
   }): Promise<{ readonly operationId: string; readonly kind: string; readonly targetId: string; readonly version: number }>;
 }
-/** Actual codes from the original locked transaction; code text is never normalized. */
 export interface ProductBarcodeGenerationReferences {
   readonly scheme: { readonly id: string; readonly status: string; readonly codeLength: number | null };
   readonly colors: readonly { readonly id: string; readonly code: string | null }[];
   readonly fits: readonly { readonly id: string; readonly code: string | null }[];
   readonly sizes: readonly { readonly id: string; readonly code: string | null }[];
-  /** Exact per-SKU, per-scheme source facts from a trusted retained mapping reader.
-   * Missing facts are not inferred from the current dictionaries. */
   readonly historical?: readonly { readonly skuId: string; readonly schemeId: string; readonly productSegment: string; readonly colorCode: string; readonly sizeCode: string; readonly evidenceRef: string }[];
 }
 export interface ProductMaintenanceTransaction {
@@ -136,21 +127,16 @@ export interface ProductMaintenanceTransaction {
   assertImagesPrepared?(completion: Parameters<ProductMaintenanceEvidence["complete"]>[0]): Promise<void>;
   assertImageColorSwapReady?(completion: Parameters<ProductMaintenanceEvidence["complete"]>[0]): Promise<void>;
   loadImages?(productId: string): Promise<readonly ProductMaintenanceImageMetadata[]>;
-  /** Supplied rows contain only actual changes. Deletions and unique-safe updates precede additions. */
   writeImages?(before: readonly ProductMaintenanceImageMetadata[], after: readonly ProductMaintenanceImageMetadata[]): Promise<void>;
-  /** One statement owns root/image versions and all retained image facts; optional legacy provider compatibility. */
   readImageSnapshot?(productId: string): Promise<ProductMaintenanceImageSnapshot | null>;
   load(id: string): Promise<ProductAggregate | undefined>;
   readReferences(product: ProductStoredRecord): Promise<ProductDetailReferences>;
   readCandidates(query: ProductMaintenanceCandidateQuery): Promise<ProductMaintenanceCandidatePage>;
-  /** v17: lock selected enabled color/fit references and every real member of this exact group in the original product transaction. */
   readBarcodeGenerationReferences?(productId: string, schemeId: string, skus: readonly ProductSkuRecord[]): Promise<ProductBarcodeGenerationReferences>;
   readDefaultHistoricalFit?(): Promise<string | null>;
   readExistingBarcodeValues?(values: readonly string[]): Promise<readonly string[]>;
   readSkuSelectionSizes?(productId: string, sizeGroupId: string, selection: ProductSkuSelection): Promise<readonly string[]>;
-  /** Same-transaction reference locks, size-group membership and enabled/new-selection rules. */
   validateReferences(previous: ProductAggregate | undefined, next: ProductAggregate): Promise<void>;
-  /** D3-owned trusted ALL-warehouse/SKU zero and reference guard; unknown/negative/nonzero must reject. */
   assertCanDelete(previous: ProductAggregate): Promise<void>;
   putProduct(next: ProductStoredRecord, previous: ProductStoredRecord | undefined): Promise<void>;
   putSku(next: ProductSkuRecord, previous: ProductSkuRecord | undefined): Promise<void>;

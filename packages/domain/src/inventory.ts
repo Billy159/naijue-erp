@@ -15,12 +15,10 @@ export interface InventoryLedgerRow {
   readonly id: EntityId<"ledger">; readonly operationId: EntityId<"operation">; readonly eventKind: "APPROVE" | "UNAPPROVE";
   readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; readonly quantityDelta: Quantity;
   readonly source: InventorySource; readonly sourceDocumentVersion: Version; readonly reversesEntryId: EntityId<"ledger"> | null;
-  /** Real migration receipt anchor, never a fake original ledger ID. Omitted legacy values mean null. */
   readonly baselineAnchorOperationId?: EntityId<"operation"> | null;
   readonly businessDate: BusinessDate; readonly postedAt: string;
 }
 export interface TransferEffect { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; readonly quantityDelta: Quantity; readonly source: Extract<InventorySource, { kind: "TRANSFER" }> }
-/** A pure posting plan only, not a database transaction or an enabled transfer command. */
 export function planTransferEffects(header: TransferHeaderRow, lines: readonly TransferLineRow[]): readonly TransferEffect[] {
   requireDomain(header.fromWarehouseId !== header.toWarehouseId, "SAME_WAREHOUSE", "Transfer endpoints must be different");
   requireDomain(header.status === "DRAFT", "INVALID_STATE", "Only a draft transfer can be approved");

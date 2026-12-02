@@ -64,7 +64,6 @@ function checkedPreparation(value: unknown, intent: NativeSalesCreateProposal): 
   draft.settlements.forEach((row, index) => { const original = intent.settlements[index]!; if (row.lineNo !== index + 1 || row.paymentAccountId !== original.paymentAccountId || row.paymentMethodId !== original.paymentMethodId || row.direction !== original.direction || row.amount !== moneyMinor(original.amount)) throw new TypeError('Preparation settlement does not match intent.'); });
   return draft;
 }
-/** Native preparation is read-only; SAVE retains the existing uncertain-write transport. */
 export function createSalesPreparationHttpClient(options: HttpQueryOptions): SalesCreatePreparation {
   const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? SALES_PREPARED_RESPONSE_MAX_BYTES, SALES_PREPARED_RESPONSE_MAX_BYTES) }, SALES_PREPARE_MAX_REQUEST_BYTES);
   return Object.freeze({ prepareCreate(input: NativeSalesCreateProposal, signal: AbortSignal) {
@@ -113,8 +112,6 @@ export class SalesNewDocumentSession {
           && this.proposal.getSnapshot().draft === captured.draft && this.proposal.getSnapshot().entries === captured.entries && this.proposal.getSnapshot().lineEdit === captured.lineEdit);
       } finally {
         if (this.#request === request) this.#request = null;
-        // Only the original command owner can classify cancelled preparation
-        // as not sent; a dispatched unknown must retain its original recovery.
         if (!this.#request && !this.#state.disposed) this.#publish({ preparing: false, nativeHandoff: !!this.editor.getSnapshot().command.editor || this.editor.commands.hasUnresolvedWrite, notice: this.editor.getSnapshot().command.write.phase === 'rejected' ? this.editor.getSnapshot().command.notice : null });
       }
     }
@@ -127,7 +124,6 @@ export class SalesNewDocumentSession {
       const prepared = await this.#preparation.prepareCreate(intent, AbortSignal.any([request.signal, this.#scope.signal]));
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active || this.proposal.getSnapshot().draft !== proposal) return false;
       const draft = checkedPreparation(prepared, intent);
-      // Never silently accept a changed discount basis/price after the user's Save click.
       proposal.lines.forEach((row, index) => { if (!row.isGift && row.pricingRule === 'DISCOUNT') {
         if (row.product.retailPrice === null || draft.lines[index]!.referencePrice !== moneyMinor(row.product.retailPrice)
           || draft.lines[index]!.dealPrice !== discountUnitPrice(minorAmount(moneyMinor(row.product.retailPrice)), tenths(row.discount)).toString()) throw new TypeError('Current reference price changed.');

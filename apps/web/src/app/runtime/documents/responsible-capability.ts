@@ -4,7 +4,6 @@ import type {ReadScope} from '../../../loading/read-scope.ts';
 import {createStaffSettingsHttpReader} from '../../../staff-settings/http-client.ts';
 import {createCurrentFormHttpReader} from '../../../current-form/http-reader.ts';
 import {HttpQueryError} from '../../../transport/http-query.ts';
-/** Exact original production host's reviewed staff ports. Construction is inert. */
 export function createResponsibleCapability(session:ReplicaSession,parent:ReadScope):DocumentResponsibleStaffCapability{
  const staff=createStaffSettingsHttpReader(session.http),current=createCurrentFormHttpReader(session.http);
  return Object.freeze({allowedRoles:Object.freeze(['ADMIN','WAREHOUSE','SALESPERSON'] as const),async readCandidates(read:Parameters<DocumentResponsibleStaffCapability['readCandidates']>[0]){

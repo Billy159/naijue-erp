@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 
 // Run cleanup fault injection in a child so an uncaught AbortSignal exception
 // cannot kill the test runner or conceal which lifecycle failed.
-for (const entry of ['adapters/postgres/src/cancellable-read.ts', 'packages/application/src/read-resource.ts']) {
+for (const entry of ['packages/application/src/read-resource.ts']) {
 for (const scenario of ['abort-cleanup', 'late-lease']) {
  test(`read cancellation settles when cleanup throws: ${entry} ${scenario}`,()=>{
   const child=spawnSync(process.execPath,['--experimental-transform-types','--input-type=module','-e',`

@@ -2,7 +2,6 @@ import { createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-qu
 import { checkedProductManagementCandidates, checkedProductManagementResponse } from './query-controller.ts';
 import type { ProductManagementReader } from './contracts.ts';
 
-/** Inert construction, real authenticated same-origin POST reads only; no fixture fallback. */
 export function createProductManagementHttpReader(options: HttpQueryOptions): ProductManagementReader {
   const query = createHttpJsonQuery(options);
   return Object.freeze<ProductManagementReader>({

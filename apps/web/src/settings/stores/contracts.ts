@@ -8,16 +8,12 @@ export interface StoreSettingsBrowserReader {
   readDetail(kind: StoreSettingsKind, read: QueryRead<StoreSettingsDetailQuery>): Promise<StoreSettingsDetail>;
 }
 export interface StoreSettingsPageProps {
-  /** Optional actual audit read capability; absent remains unavailable. */
   readonly audit?: import('../audit/contracts.ts').SettingsAuditCapability;
-  /** Explicit form-preparation capability only. No maintenance command is implied. */
   readonly maintenance?: StoreMaintenancePreparation;
   readonly scope: ReadScope; readonly reader: StoreSettingsBrowserReader;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   readonly onTab?: (kind: StoreSettingsKind) => void;
   readonly focusTab?: boolean;
   readonly allowedTabs?: readonly StoreSettingsKind[];
-  /** UI capability only, not a grant. Clicking the filter still requires an exact,
-   * current stores/list directory grant from the trusted server. Absent => disabled. */
   readonly allowHallDirectoryRead?: boolean;
 }

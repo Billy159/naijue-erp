@@ -4,7 +4,6 @@ export type { AuthenticationPrincipal };
 export interface LoginInput { readonly loginName: string; readonly password: string }
 export interface PasswordChangeInput { readonly currentPassword: string; readonly newPassword: string }
 export interface LoginResult { readonly principal: AuthenticationPrincipal; readonly expiresAt: string }
-/** Cookie-only client: no exposed token, storage, default account, implicit login or automatic retry. */
 export interface AuthClient {
   login(input: LoginInput, signal: AbortSignal): Promise<LoginResult>;
   session(signal: AbortSignal): Promise<AuthenticationPrincipal | null>;
@@ -20,7 +19,6 @@ const messages: Readonly<Record<AuthErrorKind, string>> = {
   aborted: '请求已取消。', timeout: '请求超时，请核验登录状态后重试。',
   'invalid-response': '服务器返回无效，请稍后重试。', server: '服务器未能完成请求，请稍后重试。',
 };
-/** Only fixed messages/codes are retained. Never attach raw provider errors, responses, bodies or credentials. */
 export class AuthClientError extends Error {
   readonly kind: AuthErrorKind;
   constructor(kind: AuthErrorKind) {

@@ -8,17 +8,10 @@ import { LatestQuery } from '../../../loading/latest-query.ts';
 import { createNormalListReader, createOrdinaryListReader, type OrdinarySalesPage, type NormalSalesPage } from './normal-list-reader.ts';
 import { createSalesCommandHttpClient } from '../../../sales/commands/http-client.ts';
 import { SalesEditorSession } from '../../../sales/commands/editor-session.ts';
-import type { HistoryTarget } from './history-reader.ts';
-import type { HistoryRevisionOwner } from './history-revision.ts';
 import type { NormalSalesRow } from './normal-list-reader.ts';
-import { documentRowKey } from './normal-list-reader.ts';
 import type {SalesListQuery} from '../../../sales/contracts.ts';
 import type { ReplicaSession } from '../common/session.ts';
 
-/** One session per actual Demo document workspace; retain it when its DOM is detached.
- * The original proposal/preparation/command owners retain exact money, SKU preparation,
- * immutable creator, responsibility and original-key recovery semantics.
- */
 export function createReplicaSalesSession(runtime: ReplicaSession, options: {
   readonly instanceId: string;
   readonly documentListProfile?: 'source-confirmed-ordinary-documents-v1';
@@ -26,7 +19,6 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
   readonly responsibleStaff?: DocumentResponsibleStaffCapability;readonly responsibleReady?:boolean;
 }) {
  if((import.meta.exact35||options.documentListProfile!==undefined)&&options.documentListProfile!=='source-confirmed-ordinary-documents-v1')throw new TypeError('Unsupported document list profile.');
-  const historyOwners=new Map<string,{scope:import('../../../loading/read-scope.ts').ReadScope;owner:HistoryRevisionOwner}>();
   const selection:{row:NormalSalesRow|null}={row:null};
   const presentation:{businessChoice:'SALE'|'RETURN_EXCHANGE'|null;salespersonDefault:{attempted:boolean;touched:boolean;notice:string|null}}={businessChoice:null,salespersonDefault:{attempted:false,touched:false,notice:null}};
   const principal = runtime.auth.getSnapshot().principal;
@@ -63,15 +55,13 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
     preparation: createSalesPreparationHttpClient(runtime.http),
     onAccessFailure: runtime.onAccessFailure,
   });
-  return Object.freeze({ ordinary, get needsListRefresh(){return needsListRefresh;}, scope, reader, readViewDetail:viewReader.readDetail, current, list, proposal, editor, create, selection, historyOwners, presentation, currentEmployee:{id:principal.staffId,name:principal.staffName??null},
-    historyOwner: import.meta.exact35 ? async (_target: HistoryTarget): Promise<HistoryRevisionOwner> => { throw new Error('当前普通单据入口不提供历史资料。'); } : async (target: HistoryTarget) => {if(ordinary)throw new Error('当前普通单据入口不提供历史资料。');const key=documentRowKey({dataset:'HISTORY',...target});const existing=historyOwners.get(key);if(existing?.scope.active)return existing.owner;const {HistoryRevisionOwner}=await import('./history-revision.ts');if(!scope.active)throw new Error('登录身份已改变。');const cached=historyOwners.get(key);if(cached?.scope.active)return cached.owner;const child=runtime.reads.createScope('replica-history:'+key),owner=new HistoryRevisionOwner({scope:child,target,http:runtime.http,denied:runtime.onAccessFailure});historyOwners.set(key,{scope:child,owner});return owner;},
-    dispose(): void { stopList();stopCommands();for(const entry of historyOwners.values()){entry.owner.dispose();entry.scope.dispose();}historyOwners.clear();selection.row=null;scope.dispose(); create.dispose(); proposal.dispose(); editor.dispose(); list.dispose(); },
+  return Object.freeze({ ordinary, get needsListRefresh(){return needsListRefresh;}, scope, reader, readViewDetail:viewReader.readDetail, current, list, proposal, editor, create, selection, presentation, currentEmployee:{id:principal.staffId,name:principal.staffName??null},
+    dispose(): void { stopList();stopCommands();selection.row=null;scope.dispose(); create.dispose(); proposal.dispose(); editor.dispose(); list.dispose(); },
   });
 }
 
 export type ReplicaSalesSession = ReturnType<typeof createReplicaSalesSession>;
 
-/** Renew only a settled, untouched old document owner at the new-sale boundary. */
 export function salesCanStartFreshCreate(session:ReplicaSalesSession):boolean {
  const state=session.editor.getSnapshot();
  return session.scope.active&&state.command.editor?.mode==='EXISTING'&&state.command.write.phase==='idle'
@@ -81,9 +71,8 @@ export function salesCanStartFreshCreate(session:ReplicaSalesSession):boolean {
 
 export function salesCanLeave(session:ReplicaSalesSession):boolean {
  if(!session.scope.active)return true;
- if([...session.historyOwners.values()].some(entry=>entry.owner.unresolved))return false;
  if(session.editor.getSnapshot().command.write.phase==='committed')return true;
  const proposal=session.proposal.getSnapshot();
  return session.editor.canLeave()&&!session.create.getSnapshot().preparing&&!proposal.dirty&&!proposal.lineEdit&&!Object.values(proposal.entries).flat().some(row=>row.product||row.query.trim());
 }
-export function salesCanDiscard(session:ReplicaSalesSession){return session.scope.active&&!session.create.getSnapshot().preparing&&!session.editor.getSnapshot().preparing&&!session.editor.commands.hasUnresolvedWrite&&![...session.historyOwners.values()].some(entry=>entry.owner.unresolved);}
+export function salesCanDiscard(session:ReplicaSalesSession){return session.scope.active&&!session.create.getSnapshot().preparing&&!session.editor.getSnapshot().preparing&&!session.editor.commands.hasUnresolvedWrite;}

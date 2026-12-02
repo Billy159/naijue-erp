@@ -28,11 +28,9 @@ export interface OperationReceiptRow {
   readonly targetSalesId: EntityId<"sales">; readonly status: "COMMITTED"; readonly result: SalesResult; readonly completedAt: string;
 }
 export interface SalesAuditValues {
-  /** Native old/new versions are always present; all other header values are actual changes only. */
   readonly header: Pick<SalesDocument["header"], "version"> & Partial<Pick<SalesDocument["header"],
     "number" | "businessType" | "businessDate" | "hallId" | "salespersonId" | "customerId" | "warehouseId" | "status"
     | "createdByStaffId" | "approvedByStaffId" | "responsibleStaffId" | "grossAmount" | "orderDiscount" | "netDue" | "note" | "updatedAt" | "approvedByAccountId" | "approvedAt">>;
-  /** Complete before/after values of changed rows only, never copies of unchanged retained detail. */
   readonly lines: readonly Pick<SalesLineRow, "id" | "lineNo" | "skuId" | "quantity" | "referencePrice" | "dealPrice" | "pricingRule" | "discountTenths" | "zeroConfirmed" | "lineAmount" | "allocatedDiscount" | "isGift" | "snapshot" | "isCurrent">[];
   readonly settlements: SalesDocument["settlements"];
 }
@@ -41,29 +39,18 @@ export interface SalesAuditRow {
   readonly salesId: EntityId<"sales">; readonly action: SalesAction; readonly occurredAt: string;
   readonly before: SalesAuditValues | null; readonly after: SalesAuditValues;
 }
-/** Accounting origin only; common ordinary commands validate actual ledger or baseline-anchor evidence. */
 export interface StoredSales { readonly document: SalesDocument; readonly stockBasis: "RUNTIME_LEDGER" | "CUTOFF_HISTORY" }
-/** Current, non-secret native facts, read and held inside the command transaction.
- * Unknown roles/statuses remain explicit facts for the action policy to reject. */
 export interface SalesCurrentIdentity {
   readonly accountId: EntityId<"account">; readonly staffId: EntityId<"staff">;
   readonly loginEnabled: boolean; readonly role: string; readonly employmentStatus: string;
   readonly hallId: EntityId<"hall"> | null; readonly hallEnabled: boolean | null;
 }
 export interface SalesTransaction extends InventoryPostingTransaction, RuntimeDocumentNumberTransaction {
-  /** Lock the whole sorted posting set, including zero-net keys, before any write. */
   lockBalances?(keys: readonly { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }[]): Promise<void>;
   resolveDocumentSkus?(input: DocumentSpecificationResolution): Promise<readonly EntityId<'sku'>[]>;
-  /** Requires the receipt actor/key and single sales target to have been bound first.
-   * Implementations must not open another transaction or expose credentials/session material. */
   getCurrentSalesIdentity(accountId: EntityId<"account">): Promise<SalesCurrentIdentity | undefined>;
-  /** Optional capability for compatibility with explicit non-native providers.
-   * Native rules require it and fail closed if absent. Reads use this original
-   * bound command transaction and an explicit real catalogue completeness verifier. */
   getCurrentSalesReferenceFacts?(document: SalesDraft | SalesDocument, mode?: NativeSalesReferenceMode): Promise<NativeSalesReferenceFacts>;
-  /** Manual creation only: exact enabled MAIN barcode and native labels, on the bound transaction. */
   getCurrentSalesSnapshots?(skuIds: readonly EntityId<"sku">[]): Promise<ReadonlyMap<EntityId<"sku">, SalesLineRow["snapshot"]>>;
-  /** Immutable contiguous prior-unapproval evidence on this original locked command transaction. */
   getRetainedSalesApprovalHistory?(salesId: EntityId<"sales">, expectedVersion: Version, requireMigrationOrigin?: boolean): Promise<SalesRetainedApprovalHistory>;
   getSales(id: EntityId<"sales">): Promise<StoredSales | undefined>;
   putRuntimeSales(document: SalesDocument): Promise<void>;
@@ -75,20 +62,13 @@ export interface SalesTransaction extends InventoryPostingTransaction, RuntimeDo
   appendLedger(row: InventoryLedgerRow): Promise<void>;
   appendAudit(row: SalesAuditRow): Promise<void>;
 }
-/** MUST atomically commit/rollback all callback writes; serialize document/receipt/balance conflicts and enforce uniqueness.
- * PostgreSQL implementation lives in adapters/postgres; synthetic/protocol tests are NOT real PostgreSQL evidence. */
 export interface SalesUnitOfWork { transaction<T>(work: (tx: SalesTransaction) => Promise<T>): Promise<T> }
-/** Required trusted server-side policy, never an implicit default. A candidate-source adapter
- * is available in sales-business-rules.ts and still requires verified catalogue/reference facts. */
 export interface SalesBusinessRules {
   assertDraftChange(previous: SalesDocument | undefined, draft: SalesDraft, tx?: SalesTransaction, stockBasis?: StoredSales["stockBasis"]): void | Promise<void>;
   assertReferencesAndEconomics(document: SalesDocument, tx?: SalesTransaction, retained?: RetainedSalesApproval, stockBasis?: StoredSales["stockBasis"]): void | Promise<void>;
   inventoryDelta(document: SalesDocument, line: SalesLineRow): Quantity;
 }
 export interface SalesAuthorization {
-  /** The assembled provider must check record/action access AND every proposed
-   * hall/warehouse/customer/payment-account reference scope. The optional argument
-   * preserves existing explicit test providers; native identity policy requires it. */
   assertAllowed(actor: ActorContext, action: SalesAction, document: SalesDocument | SalesDraft, tx?: SalesTransaction): Promise<void>;
 }
 export interface SalesDependencies {

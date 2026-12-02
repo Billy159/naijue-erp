@@ -16,9 +16,7 @@ export interface DictionaryPageProps {
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
 }
 export interface ReadOnlySettingPageProps extends DictionaryPageProps {
-  /** Parent owns route transitions and editable color/fit lanes. Missing destinations stay disabled. */
   readonly onSettingTab?: (tab: ProductSettingTab) => void;
-  /** Explicit navigable tabs only. A callback alone never enables unavailable maintenance. */
   readonly focusSettingTab?: boolean;
   readonly allowedSettingTabs?: readonly ProductSettingTab[];
 }

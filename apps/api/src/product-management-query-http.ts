@@ -14,17 +14,14 @@ export interface ProductManagementQueryAuthenticationInput {
   readonly headers: Readonly<IncomingHttpHeaders>; readonly ip: string; readonly method: string; readonly url: string;
 }
 export interface ProductManagementQueryHttpOptions {
-  /** Required current trusted session callback, including the host's POST Origin enforcement. */
   readonly authenticate: (input: ProductManagementQueryAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: ProductManagementQueryDependencies;
-  /** Trusted composition/test budget; never supplied by a client. Maximum 20 seconds. */
   readonly readBudgetMs?: number;
 }
 interface ProductManagementReadState {
   readonly controller: AbortController; readonly deadline: number; readonly expired: () => boolean; readonly cancelled: () => DomainError; readonly cleanup: () => void;
   bodyCleanup: () => void;
 }
-/** Two genuine read endpoints. Does not create a listener, role policy, database or route registration. */
 export function createProductManagementQueryHttpPlugin(options: ProductManagementQueryHttpOptions): FastifyPluginAsync {
   if (typeof options?.authenticate !== "function") throw new TypeError("Product management HTTP requires explicit trusted authentication");
   const authenticate = options.authenticate, service = createProductManagementQueryService(options.dependencies);
@@ -36,8 +33,6 @@ export function createProductManagementQueryHttpPlugin(options: ProductManagemen
     app.addHook("onRequest", async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Pragma", "no-cache");
       const controller = new AbortController();
-      // Release owned resources immediately, but retain weak cancellation state
-      // until onResponse so a parent's held onSend cannot revive a success.
       const finished = () => { reads.get(request)?.cleanup(); actors.delete(request); };
       const aborted = () => { controller.abort(); finished(); };
       const closed = () => { if (!reply.raw.writableFinished) controller.abort(); finished(); };
@@ -45,8 +40,6 @@ export function createProductManagementQueryHttpPlugin(options: ProductManagemen
       let budgetExpired = false;
       const expired = () => budgetExpired || performance.now() >= deadline;
       const cancelled = () => new DomainError(expired() ? "PRODUCT_MANAGEMENT_READ_TIMEOUT" : "PRODUCT_MANAGEMENT_READ_ABORTED", "Product management read budget ended");
-      // The configured timer is itself a timeout cause. Do not reclassify it as
-      // a client abort when a separate monotonic-clock sample is just earlier.
       const timer = setTimeout(() => { budgetExpired = true; controller.abort(); }, budget); timer.unref();
       request.raw.once("aborted", aborted); reply.raw.once("close", closed);
       const state: ProductManagementReadState = { controller, deadline, expired, cancelled, bodyCleanup: () => {}, cleanup: () => {
@@ -63,8 +56,6 @@ export function createProductManagementQueryHttpPlugin(options: ProductManagemen
       const state = reads.get(request);
       if (!state) return done(new Error("Missing trusted product management context"));
       if (state.controller.signal.aborted) return done(state.cancelled());
-      // Abort the parser's owned stream, not the socket or a second reply. The
-      // normal Fastify parser error path removes its listeners and sends once.
       const body = new PassThrough(); let disposed = false;
       Object.defineProperty(body, "receivedEncodedLength", { get: () => payload.receivedEncodedLength });
       const abort = () => { body.destroy(state.cancelled()); };
@@ -74,8 +65,6 @@ export function createProductManagementQueryHttpPlugin(options: ProductManagemen
         state.controller.signal.removeEventListener("abort", abort);
         payload.off("error", failed); payload.unpipe(body); body.destroy();
       };
-      // Keep our error listener until close: destroy(error) emits asynchronously,
-      // including when an earlier parser rejection already removed its listener.
       const closed = () => { cleanup(); body.off("end", cleanup); body.off("error", cleanup); };
       body.once("end", cleanup); body.once("error", cleanup); body.once("close", closed);
       state.bodyCleanup = cleanup;

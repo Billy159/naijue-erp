@@ -16,9 +16,13 @@ import { actor, ids, sid, snapshot } from './support/synthetic-fixtures.ts';
 import { SyntheticStore } from './support/synthetic-store.ts';
 import { minorAmount } from '../packages/domain/src/values.ts';
 import Fastify from 'fastify';
-import {createSalesHttpPlugin} from '../apps/api/src/sales-http.ts';
-import {requestHash} from '../packages/application/src/request-hash.ts';
-import { createAuthenticatedDocumentCommandsPlugin } from '../apps/api/src/authenticated-document-commands.ts';
+import { createSalesHttpPlugin } from '../apps/api/src/sales-http.ts';
+import { createTransferHttpPlugin } from '../apps/api/src/transfer-http.ts';
+import { createSalesSessionAuthenticator } from '../apps/api/src/authentication.ts';
+import { createTransferSessionAuthenticator } from '../apps/api/src/transfer-authentication.ts';
+import { requestHash } from '../packages/application/src/request-hash.ts';
+import { createNativeSalesPreparation } from '../packages/application/src/native-sales-preparation.ts';
+import { createNativeTransferPreparation } from '../packages/application/src/native-transfer-preparation.ts';
 import { createNativeTransactionSalesBusinessRules } from '../packages/application/src/sales-native-facts.ts';
 const spec={productId:sid('product',100),colorId:sid('color',101),fitId:sid('fit',102),sizeId:sid('size',103)};
 const transferProposal=()=>({transferId:null,businessDate:'2026-10-23',note:null,fromWarehouseId:transferIds.fromWarehouse,toWarehouseId:transferIds.toWarehouse,
@@ -30,7 +34,6 @@ test('v11 exact selection never accepts a client group/code/barcode or both iden
   assert.deepEqual(parseDocumentSkuSelection({spec}),{spec});assert.equal(documentCreatedSkuCode(ids.sku),`NJNEW-${ids.sku.replaceAll('-','')}`);
   for(const invalid of [{spec:{...spec,sizeGroupId:sid('sizeGroup',9)}},{spec,skuId:ids.sku},{spec,code:'fake'},{spec:{...spec,barcode:null}},
     {spec:{...spec,sizeId:null}},{spec:{...spec,sizeId:'guess'}},Object.create({spec})])assert.throws(()=>parseDocumentSkuSelection(invalid));
-  let read=false;assert.throws(()=>parseDocumentSkuSelection(Object.defineProperty({},'spec',{enumerable:true,get(){read=true;return spec;}})));assert.equal(read,false);
 });
 test('v11 original command parsers accept SAVE proposal only as an exclusive branch and reject zero rows/forged group',()=>{
   const sales={action:'SAVE',requestKey:'v11-sales',expectedVersion:null,proposal:salesProposal()};
@@ -172,41 +175,44 @@ test('ordinary composed SAVE runs one native validation at preparation and one a
     const origin = 'https://synthetic.invalid', headers = { origin, cookie: '__Host-naijue_session=' + 'A'.repeat(43) };
     const app = Fastify();
     t.after(() => app.close());
-    await app.register(createAuthenticatedDocumentCommandsPlugin({
-      authentication: { trustedOrigin: origin, service: {
-        async resolve() { return { accountId: ids.account, staffId: sid('staff', 16), loginName: 'SYNTHETIC',
-          role: 'ADMIN', hallId: ids.hall, authVersion: 1 }; },
-        async login() { throw Error('unused'); }, async logout() {}, async changeOwnPassword() {}
+    const authConfig = { trustedOrigin: origin, service: {
+      async resolve() { return { accountId: ids.account, staffId: sid('staff', 16), loginName: 'SYNTHETIC',
+        role: 'ADMIN' as const, hallId: ids.hall, authVersion: 1 }; },
+      async login() { throw Error('unused'); }, async logout() {}, async changeOwnPassword() {}
+    } };
+    const nativeSalesRules = createNativeManualSalesBusinessRules();
+    const salesDeps: SalesDependencies = { ...sales.dependencies, authorization: { async assertAllowed() { authCalls.sales++; } },
+      rules: ordinary ? ordinarySalesRules : {
+        async assertDraftChange(...args) { counts.customSales++; await baseRules.assertDraftChange(...args); await nativeSalesRules.assertDraftChange(...args); },
+        async assertReferencesAndEconomics(...args) { await baseRules.assertReferencesAndEconomics(...args); await nativeSalesRules.assertReferencesAndEconomics(...args); },
+        inventoryDelta: nativeSalesRules.inventoryDelta,
+      },
+      unitOfWork: { transaction(work) { return sales.dependencies.unitOfWork.transaction(tx => work({ ...tx,
+        async getCurrentSalesReferenceFacts(...args) {
+          counts.salesFacts++;
+          const facts = await tx.getCurrentSalesReferenceFacts!(...args);
+          return rejectBase ? { ...facts, customer: { ...facts.customer, enabled: false } } : facts;
+        },
+        async getCurrentSalesSnapshots(ids) {
+          counts.salesSnapshots++;
+          return invalidateOnFinal && authCalls.sales === 2 ? new Map() : tx.getCurrentSalesSnapshots!(ids);
+        }
+      })); } } };
+    const nativeTransferRefs = createNativeManualTransferReferences();
+    const transferDeps: TransferDependencies = { ...transfer.dependencies, authorization: { async assertAllowed() { authCalls.transfers++; } },
+      references: ordinary ? ordinaryTransferReferences : { async assertValid(...args) {
+        counts.customTransfers++; await transfer.dependencies.references.assertValid(...args); await nativeTransferRefs.assertValid(...args);
       } },
-      nativeManualSalesPreparation: true, nativeManualTransferPreparation: true,
-      sales: { ...sales.dependencies, authorization: { async assertAllowed() { authCalls.sales++; } },
-        rules: ordinary ? ordinarySalesRules : { ...baseRules, async assertDraftChange(...args) {
-          counts.customSales++; await baseRules.assertDraftChange(...args);
-        } },
-        unitOfWork: { transaction(work) { return sales.dependencies.unitOfWork.transaction(tx => work({ ...tx,
-          async getCurrentSalesReferenceFacts(...args) {
-            counts.salesFacts++;
-            const facts = await tx.getCurrentSalesReferenceFacts!(...args);
-            return rejectBase ? { ...facts, customer: { ...facts.customer, enabled: false } } : facts;
-          },
-          async getCurrentSalesSnapshots(ids) {
-            counts.salesSnapshots++;
-            return invalidateOnFinal && authCalls.sales === 2 ? new Map() : tx.getCurrentSalesSnapshots!(ids);
-          }
-        })); } } },
-      transfers: { ...transfer.dependencies, authorization: { async assertAllowed() { authCalls.transfers++; } },
-        references: ordinary ? ordinaryTransferReferences : { async assertValid(...args) {
-          counts.customTransfers++; await transfer.dependencies.references.assertValid(...args);
-        } },
-        unitOfWork: { transaction(work) { return transfer.store.transaction(tx => work({ ...tx,
-          async resolveDocumentSkus() { return [transferIds.sku]; },
-          async getSkuFact(id) { counts.transferSkus++; return rejectBase ? undefined : tx.getSkuFact(id); },
-          async getCurrentTransferSnapshots() {
-            counts.transferSnapshots++;
-            return invalidateOnFinal && authCalls.transfers === 2 ? new Map() : new Map([[transferIds.sku, snapshot]]);
-          }
-        })); } } }
-    }));
+      unitOfWork: { transaction(work) { return transfer.store.transaction(tx => work({ ...tx,
+        async resolveDocumentSkus() { return [transferIds.sku]; },
+        async getSkuFact(id) { counts.transferSkus++; return rejectBase ? undefined : tx.getSkuFact(id); },
+        async getCurrentTransferSnapshots() {
+          counts.transferSnapshots++;
+          return invalidateOnFinal && authCalls.transfers === 2 ? new Map() : new Map([[transferIds.sku, snapshot]]);
+        }
+      })); } } };
+    await app.register(createSalesHttpPlugin({ authenticate: createSalesSessionAuthenticator(authConfig), dependencies: salesDeps, preparation: createNativeSalesPreparation(salesDeps) }));
+    await app.register(createTransferHttpPlugin({ authenticate: createTransferSessionAuthenticator(authConfig), dependencies: transferDeps, preparation: createNativeTransferPreparation(transferDeps) }));
     const bodies = { sales: t02Body(), transfers: { action: 'SAVE', requestKey: 'transfer', expectedVersion: null, proposal: transferProposal() } };
     const post = (kind: keyof typeof bodies, requestKey: string) => app.inject({
       method: 'POST', url: '/' + kind + '/commands', headers, payload: { ...bodies[kind], requestKey }

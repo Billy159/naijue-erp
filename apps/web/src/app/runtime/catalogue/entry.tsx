@@ -10,22 +10,15 @@ export interface CatalogueRuntimeOptions {
   readonly scope: ReadScope;
   readonly http: HttpQueryOptions;
   readonly initialSettingTab?: ProductSettingTab;
-  /** Internal subset of the existing public settings flags; omitted keeps all four. */
   readonly allowedSettingTabs?: readonly ProductSettingTab[];
   readonly maintenance?: Partial<Record<'CATEGORY' | 'COLOR' | 'FIT', CatalogueMaintenanceCapability>>;
-  /** Existing controllers owned by the current session, not by page mount. */
   readonly commandOwners?: Partial<Record<'CATEGORY' | 'COLOR' | 'FIT', CatalogueEditorController>>;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   readonly onCanLeaveChange: (guard: (() => boolean) | null) => void;
   readonly onCanDiscardChange?: (guard: (() => boolean) | null) => void;
-  /** Current product consumers invalidate their own affected directory reads. */
   readonly onChanged: (kind: 'CATEGORY' | 'COLOR' | 'FIT') => void;
-  /** Legacy host slot retained for C's other callers; catalogue now consumes the
-   * shared inventory/Pagination React component in its existing page root. */
   readonly renderPager?: (options: Record<string, unknown>) => string;
-  /** Unchanged product-arco.jsx arcoCss + local `css`, supplied by C's one runtime. */
   readonly categoryControlCss: string;
-  /** Original INVENTORY_EMPTY mount and its paired beforeRender cleanup. */
   readonly mountEmpty: (host: HTMLElement) => () => void;
 }
 export type CataloguePageOptions = CatalogueRuntimeOptions & {
@@ -33,8 +26,6 @@ export type CataloguePageOptions = CatalogueRuntimeOptions & {
   readonly dictionaries: ReturnType<typeof createDictionaryHttpReader>;
 };
 
-/** C calls on the actual menu transition after retiring that route's frozen
- * renderer/listeners. No page code or data is loaded before this call. */
 export async function mountCatalogue(host: HTMLElement, route: 'product-categories' | 'product-settings' | 'barcode-schemes', options: CatalogueRuntimeOptions): Promise<() => void> {
   if (route === 'product-settings') {
     const allowed = options.allowedSettingTabs ?? ['colors', 'groups', 'fits', 'seasons'];
@@ -66,8 +57,6 @@ export async function mountCatalogue(host: HTMLElement, route: 'product-categori
   return () => { options.scope.signal.removeEventListener('abort', abort); dispose(); };
 }
 
-/** F2's original product consumer calls this only on View scheme. Its own child
- * scope retains cancellation/identity ownership; there is no list prefetch. */
 export async function mountBarcodeSchemeDetail(host: HTMLElement, schemeId: string, options: Pick<CatalogueRuntimeOptions, 'scope' | 'http' | 'onAccessFailure'>, close: () => void): Promise<() => void> {
   const page = await import('./scheme-page.tsx');
   if (!options.scope.active) return () => {};

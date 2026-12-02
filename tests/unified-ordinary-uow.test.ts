@@ -302,7 +302,7 @@ for(const suspendedAt of ['KEY_LOCK','RUNTIME_PROOF'] as const)test(`unified pos
     return {rows:[],rowCount:0};
   },release(){}};
   const manager=suspendedAt==='KEY_LOCK'?new PostgresPostingBalances((sql,values)=>client.query(sql,values)):
-    PostgresPostingBalances.forRuntime26(client,{profile:'EXACT26',contract:'NATIVE_RUNTIME26_V1',async assertReady(target,purpose){
+    PostgresPostingBalances.forRuntime27(client,{profile:'EXACT27',contract:'STANDARD_RUNTIME27_COMMAND_V1',async assertReady(target,purpose){
       assert.equal(target,client);assert.equal(purpose,'INVENTORY_ADMISSION');entered();await waiting;
     }},()=>{});
   const locking=manager.lock(keys);await started;
@@ -316,7 +316,7 @@ for(const suspendedAt of ['KEY_LOCK','RUNTIME_PROOF'] as const)test(`unified pos
 test('unified posting lock protocol: every primitive tuple is validated before runtime proof or any SQL call',async()=>{
   let proofCalls=0,queries=0;
   const client:PgSalesClient={async query(){queries++;return {rows:[],rowCount:0};},release(){}};
-  const manager=PostgresPostingBalances.forRuntime26(client,{profile:'EXACT26',contract:'NATIVE_RUNTIME26_V1',async assertReady(){proofCalls++;}},()=>{});
+  const manager=PostgresPostingBalances.forRuntime27(client,{profile:'EXACT27',contract:'STANDARD_RUNTIME27_COMMAND_V1',async assertReady(){proofCalls++;}},()=>{});
   await assert.rejects(manager.lock([{warehouseId:ids.warehouse,skuId:ids.sku},{warehouseId:ids.warehouse,skuId:'not-a-canonical-uuid'}] as never),{code:'INVALID_ID'});
   assert.equal(proofCalls,0);assert.equal(queries,0);
 });

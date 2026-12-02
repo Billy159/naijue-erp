@@ -7,7 +7,6 @@ export function validatePaymentSettingsDraft(kind: PaymentSettingsKind, draft: R
   if (name) errors.name = name;
   if (kind === 'accounts' && !draft.method?.id) errors.method = '请选择所属收款方式。';
   if (new Set(draft.halls.map(hall => hall.id)).size !== draft.halls.length) errors.halls = '营业厅不能重复。';
-  // The frozen command accepts an explicit empty association set; never change it to ALL.
   return errors;
 }
 

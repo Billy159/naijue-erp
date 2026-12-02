@@ -1,6 +1,4 @@
 import { unsavedChanges } from '../common/dialog-copy.ts';
-// Extracted categoryEditor/mountCategoryTree UI, with native IDs/counts and the
-// existing authoritative order commands replacing Demo mutation of arrays.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -93,8 +91,6 @@ function Categories({ options }: { options: CataloguePageOptions }) {
         } else {
           const item = outcome.data.items.find(item => item.id === result.targetId);
           if (command.action === 'DELETE' ? !item : item && item.version >= result.version) {
-            // DELETE has no surviving target version. Recreate the controller only
-            // after this modal/page read confirms absence (the command stays bound).
             controller.resetAfterReload(result.targetId, item?.version ?? result.version);
             setDeleting(false); setRecord(item); setNotice({ kind: 'status', message: command.action === 'DELETE' ? '已删除' : '分类已保存' });
           } else setNotice({ kind: 'error', message: command.action === 'DELETE' ? '删除操作已提交，但该分类仍出现在最新目录中，请重新读取目录。' : '保存已提交，最新目录版本尚未确认，请重新读取目录。' });
@@ -133,8 +129,6 @@ function Categories({ options }: { options: CataloguePageOptions }) {
     if (!search.trim()) return null;
     return new Set(visibleCategoryRows(index, new Set(), search).map(row => row.item.id));
   }, [data, index, search]);
-  // Native hierarchy is iterative; the original shared Demo tree is only two
-  // levels. Keep its Arco control/classes while retaining every native level.
   const visibleTree = useMemo(() => {
     if (!matching) return treeData;
     const copies = new Map<string, NativeTreeNode>();

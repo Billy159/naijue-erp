@@ -1,5 +1,5 @@
 import { parseNativeTransferSaveProposal, prepareNativeTransferOnTransaction } from './native-transfer-preparation.ts';
-import { sourceConfirmedCreateDocumentNumber } from './source-confirmed-document-number.ts';
+import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate, entityId } from '../../domain/src/values.ts';
 import { applyInventoryEntry, assertPostingCoverage } from "./inventory-posting.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
@@ -29,7 +29,6 @@ function validateDraft(draft: TransferDraft, previous?: TransferDocument): void 
       || (retained !== undefined && retained.skuId === line.skuId && snapshotFields.every(field => retained.snapshot[field] === line.snapshot[field])),
     "UNKNOWN_SNAPSHOT_FACTS", "Unknown original labels may be preserved exactly, never invented on new or replaced transfer lines");
   }
-  // The approved UI input range is not the signed bigint storage boundary. Zero is not an actual saved line.
   planTransferEffects({ ...draft.header, status: "DRAFT", version: version(1) }, draft.lines);
 }
 export function createTransferService(dependencies: TransferDependencies): { execute(command: TransferCommand): Promise<TransferResult> } {
@@ -37,12 +36,9 @@ export function createTransferService(dependencies: TransferDependencies): { exe
   if (typeof unitOfWork?.transaction !== "function" || typeof authorization?.assertAllowed !== "function" || typeof references?.assertValid !== "function"
     || typeof now !== "function" || typeof newId !== "function") throw new TypeError("Transfer requires explicit trusted policy, references and storage");
   return { async execute(input) {
-    // Hash and execute the identical isolated snapshot before the first await.
     const submitted = structuredClone(input);
     if(submitted.action==='SAVE'&&'proposal' in submitted){const proposal=parseNativeTransferSaveProposal(submitted.proposal);requireDomain((proposal.transferId===null)===(submitted.expectedVersion===null),'INVALID_VERSION','Target and expected version must agree');}
     requireDomain(submitted.requestKey.length > 0, "INVALID_REQUEST_KEY", "An original operation key is required");
-    // Authorization context may legitimately change between retries. Original content
-    // is bound to the authenticated account, not its transient role/hall.
     const fingerprint = requestHash({ ...submitted, actor: { accountId: submitted.actor.accountId } });
     return unitOfWork.transaction(async tx => {
       const receipt = await tx.getReceipt(submitted.actor.accountId, submitted.requestKey);
@@ -139,8 +135,6 @@ export function createTransferService(dependencies: TransferDependencies): { exe
         for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
       }
       await tx.putRuntimeTransfer(next);
-      // Only actual row changes belong in audit evidence. Retained inactive rows remain
-      // native provenance, not another full-document snapshot on every draft/action.
       const oldLines = new Map(previous?.lines.map(line => [line.id, line]) ?? []);
       const changedLineIds = new Set(next.lines.filter(line => {
         const old = oldLines.get(line.id);

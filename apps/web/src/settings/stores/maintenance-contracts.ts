@@ -1,7 +1,6 @@
 import type { ReadScope } from '../../loading/read-scope.ts';
 import type { StoreSettingsEntry, StoreSettingsKind } from './contracts.ts';
 
-/** Private presentation ports, not new HTTP commands or a schema contract. */
 export interface SettingsReference { readonly id: string; readonly name: string | null }
 export type SettingsDirectoryKind = 'halls' | 'customers' | 'warehouses' | 'payment-methods';
 export interface SettingsDirectoryParameters {
@@ -21,9 +20,7 @@ export interface StoreMaintenanceDraft {
   readonly warehouse: SettingsReference | null;
 }
 export interface StoreMaintenancePreparation {
-  /** Directory enumeration requires its own current backend grants. */
   readonly directory?: SettingsDirectoryReader;
-  /** Session-owned command workspace; absence keeps form preparation read-only. */
   readonly workspace?: import('./maintenance-controller.ts').StoreMaintenanceWorkspace;
 }
 export interface StoreMaintenanceFormProps {

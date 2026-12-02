@@ -1,13 +1,10 @@
-/** Non-secret identity revisions. Never put session tokens or passwords here. */
 export interface ReadIdentity {
   readonly accountId: string;
   readonly sessionRevision: string;
   readonly permissionRevision: string;
-  /** Authenticated presentation context; authorization is still enforced by the server. */
   readonly role?: string;
 }
 
-/** A single mounted route, drawer or entity. Dispose before replacing its target. */
 export class ReadScope {
   readonly identity: ReadIdentity;
   readonly routeInstanceId: string;
@@ -32,7 +29,6 @@ export class ReadScope {
   }
 }
 
-/** Own one per app session, not a global data store. No persistence or data cache. */
 export class ReadContext {
   #identity: ReadIdentity | null = null;
   readonly #scopes = new Set<ReadScope>();
@@ -41,7 +37,6 @@ export class ReadContext {
     if (identity) this.replaceIdentity(identity);
   }
 
-  /** Always invalidates scopes, including a same-account permission/session change. */
   replaceIdentity(identity: ReadIdentity | null): void {
     const next = identity ? validatedIdentity(identity) : null;
     this.#identity = null;

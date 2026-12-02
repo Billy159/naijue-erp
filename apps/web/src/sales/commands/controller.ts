@@ -16,8 +16,6 @@ function safeReadError(error: unknown): SalesCommandError {
   return new SalesCommandError('server', 'DETAIL_READ_FAILED', 'read');
 }
 
-/** One bounded, session-owned document workspace. The host retains it across route
- * detach and disposes on identity/permission change. No reads at construction. */
 export class SalesCommandWorkspace {
   readonly #options: SalesCommandWorkspaceOptions;
   readonly #listeners = new Set<() => void>();
@@ -46,7 +44,6 @@ export class SalesCommandWorkspace {
     return !!editor?.draft && this.#state.write.phase !== 'committed' && (editor.mode === 'CREATE' || JSON.stringify(editor.draft) !== this.#baseline);
   }
   canLeave(): boolean { return !this.hasUnresolvedWrite && !this.hasDirtyDraft; }
-  /** Headless caller-supplied preparation only. No native form/picker is enabled. */
   openCreate(value: SalesDraftDto): boolean {
     if (!this.#canReplace()) return false;
     let draft: SalesDraftDto; try { draft = validateSalesDraft(value); } catch { this.#notice('新单草稿不符合现有合同，未发送请求。'); return false; }
@@ -59,7 +56,6 @@ export class SalesCommandWorkspace {
     this.#publish({ editor: Object.freeze({ mode: 'EXISTING', salesId, phase: 'ready', detail: null, draft: null, current: null, readError: null }), write: idle(), stale: false, disposed: false, notice: null });
     return this.#loadDetail(false);
   }
-  /** Never edits approved/void/history. Product prices remain server-authoritative. */
   replaceDraft(value: SalesDraftDto): boolean {
     const editor = this.#state.editor;
     if (!this.#active() || !editor || editor.phase !== 'ready' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || editor.current
@@ -74,7 +70,6 @@ export class SalesCommandWorkspace {
     this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draft }), notice: null }); return true;
   }
   submit(action: SalesCommandDto['action']): Promise<boolean> { return this.#submit(action); }
-  /** Same SAVE/key/recovery owner. New document/SKU identities stay server-owned. */
   submitProposal(value: NativeSalesSaveProposal, beforeDispatch?: () => boolean): Promise<boolean> {
     const editor = this.#state.editor, header = editor?.detail?.document.header;
     if (!this.#active() || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || this.#state.stale || editor?.current || editor && editor.phase !== 'ready') return Promise.resolve(false);
@@ -104,14 +99,9 @@ export class SalesCommandWorkspace {
       if (!editor.draft || header && header.status !== 'DRAFT' || editor.mode === 'EXISTING' && !header || editor.mode === 'EXISTING' && !this.hasDirtyDraft) return false;
     } else {
       if (!header || header.status !== (action === 'UNAPPROVE' ? 'APPROVED' : 'DRAFT')) return false;
-      // Mutations must apply to the persisted document, never silently save edits.
       if (this.hasDirtyDraft) { this.#notice('请先保存草稿并重新读取，再执行状态操作。'); return false; }
       if (action === 'APPROVE') {
-        // Ordinary metadata is not approval authority. The server alone proves any
-        // retained prior approval; send no proof hints or reconstructed pricing.
         let persisted: SalesDraftDto; try { persisted = draftFromSalesDetail(detail!, !this.ordinaryDocuments); } catch { this.#notice('已保存单据缺少明确价格事实或原付款方式编号，无法审核。'); return false; }
-        // An empty historical list is missing evidence, not a known zero. Only
-        // the server can prove an exact original restoration or reject missing facts.
         const historicalMissing = this.ordinaryDocuments && detail!.stockBasis === 'CUTOFF_HISTORY' && persisted.settlements.length === 0;
         if (!historicalMissing && !settlementBalanced(persisted)) {
           const settled = persisted.settlements.reduce((sum, row) => sum + (row.direction === 'RECEIVE' ? BigInt(row.amount) : -BigInt(row.amount)), 0n);
@@ -124,8 +114,6 @@ export class SalesCommandWorkspace {
     let command: SalesCommandDto;
     try {
       const requestKey = this.#options.newRequestKey();
-      // Bounded key tombstones avoid accidental reuse across cleared editors. At the
-      // technical session limit, no further operation is generated; recovery works.
       if (!validRequestKey(requestKey) || this.#usedKeys.has(requestKey) || this.#usedKeys.size >= 1024) throw new Error();
       command = validateSalesCommand(action === 'SAVE' ? { action, requestKey, expectedVersion: header?.version ?? null, draft: editor.draft! }
         : { action, requestKey, expectedVersion: header!.version, salesId: editor.salesId });
@@ -151,9 +139,7 @@ export class SalesCommandWorkspace {
         notice: absent ? '暂未查到回执，不代表原操作未提交。请保留原请求核实。' : '回执暂不可确认，原操作仍不确定。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
-  /** User action only. Byte-equivalent prepared payload, same key/target/CAS. */
   replayOriginal(): Promise<boolean> { const write = this.#state.write; return this.#active() && write.phase === 'uncertain' && write.command ? this.#send(write.command, true) : Promise.resolve(false); }
-  /** Explicitly stop waiting. Once invoked, server non-commit cannot be inferred. */
   cancelWaiting(): boolean {
     const write = this.#state.write;
     if (!busy(write)) return false;
@@ -162,11 +148,9 @@ export class SalesCommandWorkspace {
     this.#publish({ ...this.#state, write: Object.freeze({ ...write, phase: uncertain ? 'uncertain' : 'rejected', error: new SalesCommandError('aborted', 'WAIT_CANCELLED', uncertain ? 'uncertain' : 'not-sent') }),
       notice: uncertain ? '已停止等待，服务端可能已提交。请核实原操作，勿另建重复操作。' : '请求尚未调用，已取消本次提交。' }); return true;
   }
-  /** Reads current facts separately. Does not replace the original draft/CAS/result. */
   readCurrent(): Promise<boolean> {
     return this.#active() && !this.hasUnresolvedWrite && (this.#state.editor?.mode === 'EXISTING' || this.#state.write.phase === 'committed') ? this.#loadDetail(true) : Promise.resolve(false);
   }
-  /** Explicit reconciliation only, after known rejection or confirmed commit. */
   adoptCurrent(): boolean {
     const editor = this.#state.editor;
     if (!this.#active() || this.hasUnresolvedWrite || !editor?.current || editor.phase !== 'ready') return false;
@@ -180,7 +164,6 @@ export class SalesCommandWorkspace {
     this.#detachRead(); this.#baseline = null; this.#stockBasis = null; this.#knownDocument = null;
     this.#publish({ editor: null, write: idle(), stale: false, disposed: false, notice: null }); return true;
   }
-  /** Route unmount retains one draft and original operation in the session owner. */
   suspend(): void {
     if (!this.#active()) return;
     this.cancelWaiting(); this.#detachRead();
@@ -205,8 +188,6 @@ export class SalesCommandWorkspace {
         routeInstanceId: this.#options.scope.routeInstanceId, entityId: editor.salesId });
       if (!this.#current(generation, request, 'read')) return false;
       const detail = frozenSnapshot(salesDetailResponse(value, parameters));
-      // Stock provenance is immutable. A later DTO cannot promote cutoff history
-      // into a writable runtime document (or downgrade a newly committed document).
       if (this.#stockBasis !== null && detail.stockBasis !== this.#stockBasis) throw new SalesCommandError('malformed-response', 'CHANGED_STOCK_BASIS', 'read');
       const minimum = Math.max(editor.detail?.document.header.version ?? 0, editor.current?.document.header.version ?? 0, this.#state.write.result?.version ?? 0, this.#knownDocument?.version ?? 0);
       if (detail.document.header.version < minimum) throw new SalesCommandError('malformed-response', 'REGRESSING_VERSION', 'read');
@@ -229,7 +210,6 @@ export class SalesCommandWorkspace {
     const generation = ++this.#generation, request = new AbortController(); this.#write = request; this.#writeInvoked = false;
     this.#publish({ ...this.#state, write: Object.freeze({ ...idle(), command, phase: replay ? 'replaying' : 'submitting' }), notice: null });
     try {
-      // Permit a synchronous close/cancel before invoking even an injected client.
       await Promise.resolve(); if (!this.#current(generation, request, 'write')) return false;
       if (beforeDispatch) { let allowed = false; try { allowed = beforeDispatch() === true; } catch { /* deny before transport */ } if (!this.#current(generation, request, 'write')) return false; if (!allowed) { this.#publish({ ...this.#state, write: Object.freeze({ ...idle(), phase: 'rejected', command, error: new SalesCommandError('invalid-request', 'PROPOSAL_CHANGED_BEFORE_SUBMIT', 'not-sent') }), notice: '输入已变化，未发送保存；请重新准备后保存。' }); return false; } }
       this.#writeInvoked = true;

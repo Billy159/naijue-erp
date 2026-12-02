@@ -3,7 +3,6 @@ import { ReadScope } from '../loading/read-scope.ts';
 import { salesTarget } from './model.ts';
 import type { SalesHistoryReader } from './history-http-reader.ts';
 
-/** One user-opened history layer. Only native audit reads, independent of write recovery. */
 export class SalesHistoryController {
   readonly query;
   readonly #scope: ReadScope; readonly #parent: ReadScope; readonly #salesId: ReturnType<typeof salesTarget>['salesId'];

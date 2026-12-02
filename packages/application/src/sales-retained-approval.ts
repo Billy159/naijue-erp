@@ -5,28 +5,22 @@ import type { OperationReceiptRow, SalesAuditRow, SalesTransaction } from './por
 import { canonicalRequestValue } from './canonical-request-value.ts';
 import { sameSalesLine, sameSalesSettlement } from './sales-change-evidence.ts';
 
-/** Original-transaction immutable evidence, not client input or a source/import flag. */
 export interface SalesRetainedApprovalEvent {
   readonly audit: Omit<SalesAuditRow, 'before'|'after'> & { readonly oldVersion: number; readonly newVersion: number; readonly before: unknown; readonly after: unknown };
   readonly receipt: OperationReceiptRow | null;
 }
-/** Technical evidence-work bound, never a silently truncated approval chain. */
 export const SALES_RETAINED_APPROVAL_MAX_HISTORY = 2000;
 export interface SalesRetainedApprovalHistory {
   readonly events: readonly SalesRetainedApprovalEvent[];
-  /** Full sealed import snapshot, only from the same-client verified migration reader. */
   readonly migrationOrigin?: SalesDocument;
-  /** Original client/receipt/target/version lease; must fail after close or write. */
   assertCurrent(): void;
 }
 declare const retainedApproval: unique symbol;
 export interface RetainedSalesApproval { readonly [retainedApproval]: true }
-/** In-process opaque capabilities need exact native-value equality, not a digest.
- * Receipt idempotency SHA256 remains in the backend-only request-hash module. */
-const issued = new WeakMap<object, { readonly documentEncoding: string; readonly approved: SalesDocument; readonly owner: object; readonly assertCurrent: () => void }>();
+const RETAINED_APPROVAL_META = Symbol("naijue.retainedSalesApproval");
+interface RetainedApprovalEvidence { readonly documentEncoding: string; readonly approved: SalesDocument; readonly owner: object; readonly assertCurrent: () => void }
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
 const own = (row: object,key: string): boolean => Object.prototype.hasOwnProperty.call(row,key);
-/** Preserve sub-millisecond precision; SQL UTC formatting need not match original ISO spelling. */
 function instant(value: unknown): string | undefined {
   if(typeof value!=='string')return undefined;
   const match=/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
@@ -118,12 +112,13 @@ export function certifyRetainedSalesApproval(document:SalesDocument,history:Sale
   const approved:SalesDocument={...structuredClone(document),header:structuredClone(restored)};
   return issueRetainedApproval(document, approved, owner, history);
 }
-function issueRetainedApproval(document:SalesDocument,approved:SalesDocument,owner:object,history:SalesRetainedApprovalHistory):RetainedSalesApproval {
-  const proof=Object.freeze({}) as RetainedSalesApproval;
-  issued.set(proof,{documentEncoding:canonicalRequestValue(document),approved,owner,assertCurrent:history.assertCurrent.bind(history)});return proof;
+function issueRetainedApproval(document: SalesDocument, approved: SalesDocument, owner: object, history: SalesRetainedApprovalHistory): RetainedSalesApproval {
+  const proof = Object.defineProperty({}, RETAINED_APPROVAL_META, { value: { documentEncoding: canonicalRequestValue(document), approved, owner, assertCurrent: history.assertCurrent.bind(history) } as RetainedApprovalEvidence });
+  return Object.freeze(proof) as RetainedSalesApproval;
 }
-export function retainedSalesApprovalSnapshot(proof:RetainedSalesApproval,document:SalesDocument,owner:object|undefined):SalesDocument {
-  const evidence=issued.get(proof);requireDomain(evidence&&evidence.owner===owner&&evidence.documentEncoding===canonicalRequestValue(document),'INVALID_RETAINED_APPROVAL','Retained approval proof must bind this exact locked document');
+export function retainedSalesApprovalSnapshot(proof: RetainedSalesApproval, document: SalesDocument, owner: object | undefined): SalesDocument {
+  const evidence = proof && typeof proof === "object" ? (proof as unknown as { [RETAINED_APPROVAL_META]?: RetainedApprovalEvidence })[RETAINED_APPROVAL_META] : undefined;
+  requireDomain(evidence && evidence.owner === owner && evidence.documentEncoding === canonicalRequestValue(document), "INVALID_RETAINED_APPROVAL", "Retained approval proof must bind this exact locked document");
   evidence.assertCurrent();
   return structuredClone(evidence.approved);
 }

@@ -19,7 +19,7 @@ import {
   createPostgresRuntime35ApplicationApi,
   type PostgresApplicationApi,
   type PostgresApplicationApiOptions,
-} from "./postgres-read-api.ts";
+} from "./create-app.ts";
 
 export const PRODUCTION_PUBLIC_ORIGIN = "https://1n5635n614.goho.co";
 export const PRIVATE_STAGE_ORIGIN = "https://localhost:18443";

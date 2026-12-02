@@ -16,17 +16,12 @@ export interface StandardPaginationProps {
   readonly hideOnSinglePage?: boolean;
   readonly showJump?: boolean;
   readonly stepText?: boolean;
-  /** Safe known local totals may retain a previous/next presentation. Arco's
-   * simple mode has showJumper=false here, so it adds no editable page field. */
   readonly simple?: boolean;
   readonly requireSafePageEnd?: boolean;
   readonly pageSummary?: string;
   readonly onPage: (page: number) => void;
 }
 
-/** Arco's total is a JS number. Keep unknown totals absent and large exact
- * totals on an explicit BigInt adapter; never round or invent a total. Domain
- * wrappers retain their page-size choices, range text and executed queries. */
 export function StandardPagination(props: StandardPaginationProps) {
   const [jump, setJump] = useState(String(props.page));
   useEffect(() => setJump(String(props.page)), [props.page]);

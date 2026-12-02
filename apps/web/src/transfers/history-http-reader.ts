@@ -15,8 +15,6 @@ function id(value: unknown) { if (typeof value !== 'string') throw new TypeError
 export function createTransferHistoryHttpReader(options: HttpQueryOptions): TransferHistoryReader {
   const http = createHttpJsonQuery(options);
   return Object.freeze<TransferHistoryReader>({ readHistory(read) {
-    // LatestQuery owns a frozen null-prototype snapshot. Rebuild the plain
-    // transport object while retaining every key for the shared strict parser.
     const query = parseTransferHistoryQuery({ ...read.parameters });
     return http.post('/transfers/history/query', query, read.signal, value => {
       const row = object(value, ['transferId', 'page', 'pageSize', 'exactTotal', 'items']);

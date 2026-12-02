@@ -2,7 +2,6 @@ import type { ActorContext } from './ports.ts';
 import type { DictionaryReadDependencies, DictionaryReadIntent, DictionaryScopedRead } from './dictionary-read-ports.ts';
 import { activeDictionaryRead, checkedDictionaryActor, checkedDictionaryGrant, parseDictionaryListQuery, parseDictionarySchemeQuery, validateDictionaryPage, validateDictionaryScheme, validateDictionarySeason, validateDictionarySizeGroup } from './dictionary-read-validation.ts';
 
-/** Inert, read-only service; no identity, permission, source arrays or production fallback. */
 export function createDictionaryReadService(dependencies: DictionaryReadDependencies) {
   if (typeof dependencies?.authorization?.authorize !== 'function' || !['readSizeGroups', 'readSeasons', 'readBarcodeSchemes', 'readBarcodeScheme'].every(method => typeof dependencies.reader?.[method as keyof typeof dependencies.reader] === 'function')) throw new TypeError('Dictionary reads require explicit trusted authorization and reader');
   async function read<T>(actor: ActorContext, intent: DictionaryReadIntent, signal: AbortSignal, work: (read: DictionaryScopedRead) => Promise<T>): Promise<T> {

@@ -4,7 +4,6 @@ import type {SalesDetailDto} from '../../../sales/contracts.ts';
 import type {TransferDetailDto} from '../../../transfers/contracts.ts';
 type Action='APPROVE'|'UNAPPROVE'|'VOID';
 export type DisplayedActionOutcome='committed'|'changed'|'failed';
-/** Fresh eligibility reads cannot silently upgrade the document version the user confirmed. */
 export async function submitDisplayedSalesAction(session:ReplicaSalesSession,shown:SalesDetailDto,action:Action):Promise<DisplayedActionOutcome>{
  if((!session.ordinary&&shown.stockBasis!=='RUNTIME_LEDGER')||!session.scope.active||!await session.editor.openExisting(shown.document.header.id))return 'failed';
  const current=session.editor.getSnapshot().command.editor?.detail?.document.header,expected=shown.document.header;

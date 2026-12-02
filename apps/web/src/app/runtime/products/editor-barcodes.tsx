@@ -4,9 +4,7 @@ import { SourceModal } from '../catalogue/source-controls.tsx';
 import { PRODUCT_MAINTENANCE_MAX_SKUS } from '../../../../../../packages/application/src/product-maintenance-validation.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
 const same=(a:ProductBarcodeInput,b:ProductSkuInput)=>a.colorId===b.colorId&&a.fitId===b.fitId&&a.sizeId===b.sizeId;
-/** Display-only draft axes are NOT ProductSkuInput. No IDs/codes/barcodes are allocated. */
 export interface DraftBarcodeAxes {readonly colorIds:readonly string[];readonly fitIds:readonly string[];readonly sizeIds:readonly string[]}
-/** Saved native tuples retain their existing barcode path; draft tuples are presentation only. */
 export function EditorBarcodes(p:{active:boolean;canSupplement?:boolean;canAddMain?:boolean;addMain?:(skuId:string,barcode:string)=>void;skus:readonly ProductSkuInput[];barcodes:readonly ProductBarcodeInput[];draft:readonly ProductBarcodeInput[];names:ReadonlyMap<string,string>;change:(rows:ProductBarcodeInput[])=>void;generateSkuIds?:readonly string[];changeGenerateSkuIds?:(ids:string[])=>void;preview?:DraftBarcodeAxes}){
  const [page,setPage]=useState(1),[size,setSize]=useState<20|50|100>(50),[selected,setSelected]=useState<ProductSkuInput|null>(null),[adding,setAdding]=useState(false),[addingMain,setAddingMain]=useState(false),[text,setText]=useState(''),[error,setError]=useState('');
  const table=useRef<HTMLDivElement>(null),position=useRef({left:0,top:0});

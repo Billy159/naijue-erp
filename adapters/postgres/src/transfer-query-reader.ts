@@ -1,9 +1,6 @@
-import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
-import { sourceConfirmedReadIdentityOn } from './source-confirmed-read-authorization.ts';
-import { authorizedEffectiveDocumentIdentity, nullableEffectiveDocumentQuantity as normalNullableQuantity } from '../../../packages/application/src/authorized-effective-documents.ts';
-import { normalDocumentReferenceScopeOn, assertNormalReferenceHistoryOn, normalDocumentListOn, documentProductSummary, documentCategorySummary, type NativeDocumentListOptions } from "./sales-query-reader.ts";
-import { checkedNativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
-import type { TransferUnifiedListPage, TransferUnifiedSummary } from "../../../packages/application/src/transfer-query-ports.ts";
+import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from "./ordinary-document-list-reader.ts";
+import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authorization.ts";
+import type { TransferUnifiedListPage } from "../../../packages/application/src/transfer-query-ports.ts";
 import type { Pool } from "pg";
 import type { TransferLineRow } from "../../../packages/domain/src/documents.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
@@ -19,7 +16,6 @@ export interface PgTransferQueryClient { query(text: string, values?: unknown[])
 export interface PgTransferQueryPool { connect(): Promise<PgTransferQueryClient> }
 type PgPoolCompatibility = Pool extends PgTransferQueryPool ? true : never;
 const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
-/** Technical response bound only. Overflow is rejected, never returned as a truncated document. */
 export const TRANSFER_DETAIL_MAX_CURRENT_LINES = 2000;
 export const TRANSFER_DETAIL_MAX_CATALOG_SKUS = 20_000;
 export const TRANSFER_DETAIL_MAX_SIZE_MEMBERS = 20_000;
@@ -175,18 +171,11 @@ async function readCatalog(query: ReadQuery, lines: readonly TransferLineRow[], 
  * Each invocation uses one acquired client and one read-only REPEATABLE READ snapshot. */
 export class PostgresTransferQueryReader implements TrustedTransferSnapshotReader {
   private readonly pool: PgTransferQueryPool;
-  private readonly normalLists: NativeDocumentListOptions | undefined;
   private readonly ordinaryDetail: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions | undefined;
-  constructor(pool: PgTransferQueryPool, options?: NativeDocumentListOptions | OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions) {
-    const ordinary = options?.profile === 'source-confirmed-ordinary-documents-v1' || options?.profile === 'source-confirmed-unified-native-v1';
-    const normalLists = ordinary ? undefined : options as NativeDocumentListOptions | undefined;
-    if (ordinary && options) this.ordinaryDetail = checkedOrdinaryDocumentListOptions(options as OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions);
-    if (!(import.meta as ImportMeta & { exact35?: boolean }).exact35 && normalLists !== undefined) {
-      const runtime26 = checkedNativeRuntime26Capability(normalLists.runtime26);
-      if (normalLists.profile !== "source-confirmed-normal-document-lists-v1" || runtime26 === undefined) throw new TypeError("Explicit original runtime and normal-list historical policy required");
-      this.normalLists = { profile: normalLists.profile, runtime26 };
-    }
-    if (typeof pool?.connect !== "function") throw new TypeError("Transfer query reader requires an explicit PostgreSQL pool"); this.pool = pool;
+  constructor(pool: PgTransferQueryPool, options?: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions) {
+    if (options) this.ordinaryDetail = checkedOrdinaryDocumentListOptions(options);
+    if (typeof pool?.connect !== "function") throw new TypeError("Transfer query reader requires an explicit PostgreSQL pool");
+    this.pool = pool;
   }
   private async snapshot<T>(signal: AbortSignal, work: (query: ReadQuery, client: PgTransferQueryClient) => Promise<T>): Promise<T> {
     activeTransferRead(signal);
@@ -208,26 +197,9 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
     } finally { client.release(discard); }
   }
   async readList(read: TransferScopedRead<TransferListQuery>): Promise<TransferListPage | TransferUnifiedListPage> {
-    if ((import.meta as ImportMeta & { exact35?: boolean }).exact35) throw new TypeError('Exact35 lists require the ordinary document reader');
-    requireDomain(this.ordinaryDetail === undefined, 'ORDINARY_DOCUMENTS_NOT_READY', 'Explicit ordinary provider required for this operation');
+    if ((import.meta as ImportMeta & { exact35?: boolean }).exact35) throw new TypeError("Exact35 lists require the ordinary document reader");
+    requireDomain(this.ordinaryDetail === undefined, "ORDINARY_DOCUMENTS_NOT_READY", "Explicit ordinary provider required for this operation");
     const parameters = parseTransferListQuery(read.parameters); const p = new Predicate(checkedTransferReadScope(read.scope));
-    if (!(import.meta as ImportMeta & { exact35?: boolean }).exact35 && this.normalLists !== undefined) return this.snapshot(read.signal, async (_query, client) => {
-      const result = await normalDocumentListOn(client, this.normalLists!, "transfers", { ...read, parameters }, { from: RELATIONS.replace(/^FROM /, ""), columns: `${SUMMARY_COLUMNS},${REFERENCES}`, scope: p.where(), values: p.values });
-      const items: TransferUnifiedSummary[] = result.rows.map(row => {
-        const identity = authorizedEffectiveDocumentIdentity(row.dataset, row.batch_id, row.id, row.version);
-        const documentId = id("transfer", identity.documentId), effectiveVersion = versionFromSql(identity.effectiveVersion), productSummary = documentProductSummary(row);
-        if (identity.dataset === "LIVE") {
-          return { ...decodeSummary(row, count(row.quantity)), dataset: "LIVE", batchId: null, documentId, effectiveVersion, productSummary, categorySummary: documentCategorySummary(row, "PRODUCT_COUNT") }; }
-        requireDomain(row.created_by_account_id === null, "INVALID_DATABASE_VALUE", "Historical actor account is not inferred from current staff");
-        return { dataset: "HISTORY", batchId: id("operation", identity.batchId), id: documentId, documentId, version: effectiveVersion, effectiveVersion, productSummary, categorySummary: documentCategorySummary(row, "PRODUCT_COUNT"),
-          number: stringValue(row.number), businessDate: row.business_date === null ? null : businessDate(stringValue(row.business_date)), status: choice(row.status, ["DRAFT", "APPROVED", "VOID"]),
-          fromWarehouseId: id("warehouse", row.from_warehouse_id), toWarehouseId: id("warehouse", row.to_warehouse_id), responsibleStaffId: nullableId("staff", row.responsible_staff_id), responsibleName: nullableString(row.responsible_name),
-          createdByAccountId: null, createdByName: nullableString(row.created_by_name), approvedByName: nullableString(row.approved_by_name), createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at),
-          createdLocalAt: nullableString(row.created_local_at), updatedLocalAt: nullableString(row.updated_local_at), fromWarehouseName: nullableString(row.from_warehouse_name), toWarehouseName: nullableString(row.to_warehouse_name),
-          fromHallName: nullableString(row.from_hall_name), toHallName: nullableString(row.to_hall_name), totalQuantity: normalNullableQuantity(row.quantity) };
-      });
-      return { page: parameters.page, pageSize: parameters.pageSize, exactTotal: result.exactTotal, items, historyCoverage: result.historyCoverage, totals: { totalQuantity: normalNullableQuantity(result.totals.quantity) } };
-    });
     p.filter(parameters);
     return this.snapshot(read.signal, async query => {
       const exactTotal = count(one(await query(`SELECT COUNT(*)::text AS exact_total ${RELATIONS} WHERE ${p.where()}`, [...p.values])).exact_total);
@@ -266,9 +238,6 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
           const hall=`${p.parameter(identity.hallId)}::uuid`;
           restrictions[0]=`(${restrictions[0]}) AND EXISTS (SELECT 1 ${RELATIONS} WHERE (h.from_warehouse_id=w.id OR h.to_warehouse_id=w.id) AND (fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))) `;
         }
-      }
-      if (scope.kind !== "all" && this.normalLists !== undefined) {
-        await normalDocumentReferenceScopeOn(client,this.normalLists,'transfers',read,{scope:p.where(),values:p.values});
       }
       const relation = `FROM naijue_erp.warehouse w JOIN naijue_erp.hall wh ON wh.id = w.hall_id WHERE ${restrictions.join(" AND ")}`;
       const exactTotal = count(one(await query(`SELECT COUNT(*)::text AS exact_total ${relation}`, [...p.values])).exact_total);

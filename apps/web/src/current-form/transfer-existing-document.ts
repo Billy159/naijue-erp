@@ -12,8 +12,6 @@ import { TransferProposalSession, type TransferProposal } from './transfer-propo
 
 type Reader = ReturnType<typeof createCurrentFormHttpReader>;
 export interface TransferExistingDocumentSnapshot { readonly phase: 'idle' | 'loading' | 'ready' | 'unavailable'; readonly proposal: TransferProposalSession | null; readonly preparing: boolean; readonly notice: string | null; readonly disposed: boolean }
-/** Original saved pointers belong to the original native owner. Matrix rows
- * bind actual SKU reads; duplicate/ambiguous original cells stay native rows. */
 export class TransferExistingDocumentSession {
   readonly owner: TransferCommandWorkspace; #original: TransferDetailDto | null;
   get original(): TransferDetailDto | null { return this.#original; }

@@ -42,7 +42,6 @@ function allowedShapeCodesForCategories(categories:readonly Selection[]|null|und
 interface Props {notify?:(message:string)=>void;intentRevision?:number;kind:ProductManagementCandidateKind;value:readonly Selection[]|null;selectedCategories?:readonly Selection[]|null;categoryMeta?:ReadonlyMap<string,{label:string;parentLabel?:string}>;onCategoryMeta?:(rows:readonly {id:string;label:string;parentLabel?:string}[])=>void;scope:ReadScope;reader:ProductManagementReader;productReader:ProductReadOnlyReader;change:(value:readonly Selection[]|null)=>void;denied:(e:HttpQueryError)=>void}
 import { categoryFilterRoots, useVerifiedCategoryParents } from '../inventory/category-parent-verification.ts';
 import { ALL_FILTER_VALUE as ALL,checkedFilterValues,resolveFilterSelection,assertSelectionBudget,pasteCodes,SelectionBudgetError } from '../inventory/filter-selection.ts';
-/** Original productFilterBridges consumers; server pages replace local directory arrays. */
 export function ProductFilter(p:Props){return <SourceControl css={p.kind==='product'?productCss:p.kind==='category'?categoryCss:filterCss}>{(portal,host)=><Control {...p} portal={portal} host={host}/>}</SourceControl>;}
 function Control(p:Props&{portal:HTMLElement;host:HTMLElement}){
  const [query]=useState(()=>new LatestQuery<ProductManagementCandidateQuery,ProductManagementCandidatePage>({scope:p.scope,execute:read=>p.reader.readCandidates(read)}));const state=useSyncExternalStore(query.subscribe,query.getSnapshot,query.getSnapshot);

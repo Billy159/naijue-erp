@@ -1,6 +1,5 @@
 import { requireDomain } from "../../domain/src/errors.ts";
 
-/** Deterministic typed encoding: property order is irrelevant, array/line order and bigint/string types remain distinct. */
 export function canonicalRequestValue(value: unknown): string {
   const seen = new Set<object>();
   function encode(item: unknown): string {

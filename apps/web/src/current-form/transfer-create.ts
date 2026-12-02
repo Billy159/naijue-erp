@@ -35,8 +35,6 @@ function checkedPreparation(value: unknown, intent: NativeTransferCreateProposal
       || row.lineNo !== index + 1 || typeof row.snapshot.barcode !== 'string' || !row.snapshot.barcode.trim())) throw new TypeError('Preparation does not match the selected intent.');
   return draft;
 }
-/** Preparation endpoint is read-only: no document, receipt or inventory is written.
- * Native SAVE still uses its separate uncertain-write-aware command client. */
 export function createTransferPreparationHttpClient(options: HttpQueryOptions): TransferCreatePreparation {
   const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? TRANSFER_PREPARED_RESPONSE_MAX_BYTES, TRANSFER_PREPARED_RESPONSE_MAX_BYTES) }, TRANSFER_PREPARE_MAX_REQUEST_BYTES);
   return Object.freeze({ prepareCreate(input: NativeTransferCreateProposal, signal: AbortSignal) {
@@ -47,8 +45,6 @@ export function createTransferPreparationHttpClient(options: HttpQueryOptions): 
 export { createTransferExistingPreparationHttpClient } from './existing-document-preparation.ts';
 export type { TransferExistingPreparation } from './existing-document-preparation.ts';
 export interface TransferCreateSnapshot { readonly preparing: boolean; readonly notice: string | null; readonly disposed: boolean; readonly nativeHandoff: boolean }
-/** One explicit click hands the validated proposal through native preparation to
- * the existing SAVE lifecycle. The workspace owns uncertain outcomes thereafter. */
 export class TransferNewDocumentSession {
   readonly proposal: TransferProposalSession; readonly workspace: TransferCommandWorkspace;
   readonly #scope: ReadScope; readonly #preparation: TransferCreatePreparation; readonly #onAccessFailure: ((error: HttpQueryError) => void) | undefined;
@@ -87,8 +83,6 @@ export class TransferNewDocumentSession {
           && this.proposal.getSnapshot().draft === captured.draft && this.proposal.getSnapshot().pending === captured.pending && this.proposal.getSnapshot().matrixQuantities === captured.matrixQuantities && this.proposal.getSnapshot().replacement === captured.replacement);
       } finally {
         if (this.#request === request) this.#request = null;
-        // Local cancellation may already have cleared #request. The command
-        // owner distinguishes not-sent rejection from a dispatched unknown.
         if (!this.#request && !this.#state.disposed) this.#publish({ preparing: false, nativeHandoff: !!this.workspace.getSnapshot().editor || this.workspace.hasUnresolvedWrite, notice: this.workspace.getSnapshot().write.phase === 'rejected' ? this.workspace.getSnapshot().notice : null });
       }
     }
@@ -108,7 +102,6 @@ export class TransferNewDocumentSession {
       this.#publish({ notice: '原生新单准备失败或不匹配，未发送保存命令；草稿仍保留。请检查服务或当前SKU主条码。' }); return false;
     } finally { if (this.#request === request) { this.#request = null; if (!this.#state.disposed) this.#publish({ preparing: false }); } }
   }
-  /** Never clears an uncertain native write; workspace/session owner retains it. */
   readonly dispose = (): void => {
     if (this.#state.disposed) return;
     this.cancelPreparation(); this.#unsubscribe(); this.#scope.signal.removeEventListener('abort', this.dispose);

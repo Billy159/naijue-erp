@@ -6,12 +6,10 @@ import { parseSettingsAuditQuery, validAuditDate, validateSettingsAuditPage } fr
 export interface SettingsAuditControllerOptions {
   readonly scope: ReadScope; readonly reader?: SettingsAuditReader; readonly allowedModules: readonly SettingsAuditModule[]; readonly target?: SettingsAuditTarget;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void; readonly hasUnresolvedWrite?: () => boolean;
-  /** In-memory presentation state from this exact mounted owner; never contains results. */
   readonly retainedView?: SettingsAuditViewState;
 }
 export interface SettingsAuditSnapshot { readonly draft: SettingsAuditDraft | null; readonly errors: Readonly<Record<string, string>>; readonly disposed: boolean; readonly readDenied: boolean }
 export interface SettingsAuditViewState { readonly draft: SettingsAuditDraft; readonly applied: SettingsAuditQuery | null }
-/** One user-opened read layer, independent of every command/recovery workspace. */
 export class SettingsAuditController {
   readonly scope: ReadScope; readonly query: LatestQuery<SettingsAuditQuery, SettingsAuditPage>; readonly allowedModules: readonly SettingsAuditModule[];
   readonly #options: SettingsAuditControllerOptions; readonly #listeners = new Set<() => void>(); readonly #initial: SettingsAuditDraft; readonly #unwatchQuery: () => void;

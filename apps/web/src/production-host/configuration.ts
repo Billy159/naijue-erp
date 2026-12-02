@@ -1,5 +1,4 @@
 import { entityId } from '../../../../packages/domain/src/values.ts';
-/** Public presentation switches only. The server remains the authorization owner. */
 export interface ProductionHostConfiguration {
   readonly kind: 'naijue-erp-production-host';
   readonly http: { readonly origin: string; readonly originMode?: 'same-origin'; readonly basePath: '/api' | '/__naijue_candidate/replica-private-01/api' };
@@ -7,31 +6,22 @@ export interface ProductionHostConfiguration {
   readonly session: { readonly verifyOnMount: true };
   readonly routes: {
     readonly inventory: boolean; readonly sales: boolean; readonly transfers: boolean; readonly inventoryLedger?: boolean;
-    /** Presentation capability only; false hides output actions behind a clear disabled state. */
     readonly inventoryOutput?: boolean;
     readonly staffSettings?: boolean; readonly paymentSettings?: boolean; readonly accountSettings?: boolean;
     readonly salesManualCreate?: boolean; readonly transferManualCreate?: boolean;
     readonly salesExistingEdit?: boolean; readonly transferExistingEdit?: boolean;
-    /** Presentation/read protocol only, opt in when paired with the ordinary backend. */
     readonly documentListProfile?: 'source-confirmed-ordinary-documents-v1';
-    /** Presentation only; requires the independently reviewed B07 server provider. */
     readonly historyRevision?: Readonly<{ readonly sales?: boolean; readonly transfers?: boolean }>;
     readonly products?: boolean; readonly productCategories?: boolean; readonly barcodeSchemes?: boolean;
     readonly productViewer?: boolean; readonly productFullPage?: boolean; readonly salesProductFullPage?: boolean; readonly transferProductFullPage?: boolean; readonly transferInitialSizeGroupId?: string;
-    /** Existing stock overview provider must be explicitly enabled by this host. */
     readonly productStockOverview?: boolean;
-    /** Presentation opt-in only after the original R3 media stage is paired; never a server grant. */
     readonly productMediaReady?: boolean;
-    /** Presentation opt-in only after this release is paired with the v16 backend. */
     readonly documentResponsibleReady?: boolean;
     readonly newTransferResponsibleReady?: boolean;
-    /** Opt into the existing staff chooser only on editable saved transfers. */
     readonly existingTransferResponsibleReady?: boolean;
     readonly parties?: false | { readonly readOnly: boolean };
-    /** Explicit UI composition only; omitted flags stay false. Server authorizes every operation. */
     readonly maintenance?: { readonly products?: boolean; readonly storeSettings?: boolean; readonly staffSettings?: boolean; readonly paymentSettings?: boolean; readonly accountSettings?: boolean;
       readonly categories?: boolean; readonly colors?: boolean; readonly fits?: boolean;
-      /** Set only after the exact v15 backend profile/order capability is paired. */
       readonly categoryOrderReady?: boolean };
     readonly productSettings?: false | { readonly colors: boolean; readonly fits: boolean; readonly groups: boolean; readonly seasons: boolean; readonly initialTab: 'colors' | 'fits' | 'groups' | 'seasons' };
     readonly storeSettings?: false | { readonly allowedTabs: readonly ('stores' | 'warehouses')[]; readonly initialTab: 'stores' | 'warehouses'; readonly allowHallDirectoryRead: boolean };

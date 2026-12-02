@@ -5,11 +5,8 @@ import type { ReadScope } from '../loading/read-scope.ts';
 import { createProductQuery } from './product-model.ts';
 import type { ProductParameters } from './product-contracts.ts';
 
-/** Local product-panel visibility only. Defaults preserve existing drawer/route reads. */
 export const ProductPanelActivity = createContext(true);
 export const useProductPanelActive = () => useContext(ProductPanelActivity);
-/** Retain successful pages; interrupt in-flight reads while hidden and resume only
- * that same request on return. Explicit user cancellation is never auto-retried. */
 export function useProductQueryActivity<P, D>(query: LatestQuery<P, D> | null, initial: P | null, explicitCancellation?: { readonly current: boolean }) {
   const active = useProductPanelActive();
   const cancelled = explicitCancellation?.current === true;
@@ -30,11 +27,7 @@ export function useProductQueryActivity<P, D>(query: LatestQuery<P, D> | null, i
       }
     } else queueMicrotask(() => {
       if (!attached || owner.current !== value || query.getSnapshot().phase === 'disposed') return;
-      // Cancellation is synchronous intent, even before React commits its UI
-      // state. It consumes both a queued first read and a hidden resume ticket.
       if (explicitCancellation?.current) { consume(); return; }
-      // An explicit retry may have already started before this queued setup.
-      // Do not issue a second transport for that same first attachment.
       if (!value.started && explicitCancellation && query.getSnapshot().phase !== 'idle') { consume(); return; }
       const parameters = value.interrupted ?? (!value.started ? initial : null);
       value.started = true; value.interrupted = null;
@@ -52,9 +45,6 @@ const noSubscription = () => () => {};
 export function useProductRead<T>(scope: ReadScope, execute: (read: QueryRead<ProductParameters>) => Promise<T>, validate: (data: T, parameters: Readonly<ProductParameters>) => void) {
   const panelActive = useProductPanelActive();
   const [cancelledScope, setCancelledScope] = useState<ReadScope | null>(null);
-  // Intent belongs to the rendered scope, not a passive query attachment.
-  // A consumer layout effect can cancel before that attachment even exists;
-  // StrictMode replay must not erase it. A genuinely new scope starts afresh.
   const cancellation = useRef({ scope, current: false });
   if (cancellation.current.scope !== scope) cancellation.current = { scope, current: false };
   const cancelledIntent = cancellation.current;
@@ -67,8 +57,6 @@ export function useProductRead<T>(scope: ReadScope, execute: (read: QueryRead<Pr
   const current = () => activeAttachment.current?.scope === scope && scope.active ? activeAttachment.current : null;
   const read = () => { if (!panelActive || cancellation.current !== cancelledIntent || !scope.active) return; cancelledIntent.current = false; setCancelledScope(null); const value = current(); if (value && scope.entityId) { void value.query.run({ productId: scope.entityId }); } };
   useEffect(() => {
-    // Queries, like their scopes, belong to one effect attachment. StrictMode
-    // cleanup must not leave the next setup reading through a disposed query.
     const next = createProductQuery(scope, execute, validate);
     const value = { scope, query: next };
     activeAttachment.current = value; setAttachment(value);

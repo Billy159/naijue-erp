@@ -7,14 +7,12 @@ function filterBody(filter: InventoryFilter) {
     suppliers: filter.suppliers.map(selection), fits: filter.fits.map(selection), seasons: filter.seasons.map(selection) };
 }
 function selection(value: Selection): Selection { return { id: value.id, label: value.label }; }
-/** Required host injection, with no default endpoint, prefetch, cache or fixture branch. */
 export function createInventoryHttpReader(options: HttpQueryOptions): InventoryReader {
   const http = createHttpJsonQuery(options);
   const matrixHttp = createHttpJsonQuery({ ...options, maxResponseBytes: options.maxResponseBytes ?? 32 * 1024 * 1024 });
   return Object.freeze({
     readInventory(read) {
       const { filter, page, pageSize } = read.parameters;
-      // Explicit projection prevents extra client identity/role fields from becoming authorization.
       const body = { filter: filterBody(filter), page, pageSize };
       return matrixHttp.post('/inventory/query', body, read.signal, value => inventoryResponse(value, read.parameters));
     },

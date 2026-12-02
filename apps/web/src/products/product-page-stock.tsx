@@ -41,7 +41,6 @@ function StockOverviewResults(props:{readonly scope:ProductPageTabProps['scope']
   const active=useProductPanelActive();
   const snapshot=useSyncExternalStore(props.query.subscribe,props.query.getSnapshot,props.query.getSnapshot),[mode,setMode]=useState<ProductStockOverviewQuery['warehouseMode']>('NON_ZERO'),[cancelled,setCancelled]=useState(false);
   const run=(warehouseMode=mode)=>{if(active&&props.scope.active&&props.scope.entityId){setCancelled(false);void props.query.run(parseProductStockOverviewQuery({productId:props.scope.entityId,warehouseMode}));}};
-  // A mode/target error never re-labels the previous successful snapshot as current.
   const data=snapshot.phase==='success'&&snapshot.success?.parameters.warehouseMode===mode?snapshot.success.data:null;
   const phase=snapshot.phase==='success'&&snapshot.success?.parameters.warehouseMode!==mode?'idle':snapshot.phase;
   const label=data?.coverage==='AUTHORIZED_SUBSET'?'授权范围合计':'总库存';

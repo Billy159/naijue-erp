@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createStaffMaintenanceService } from "../packages/application/src/staff-maintenance-service.ts";
-import type { StaffMaintenanceDependencies, StaffMaintenanceAggregate } from "../packages/application/src/staff-maintenance-ports.ts";
+import type { StaffMaintenanceDependencies, StaffMaintenanceAggregate } from "../packages/application/src/staff-maintenance-service.ts";
 import type { MaintenanceCompletion, MaintenanceReceipt } from "../packages/application/src/maintenance-commit-ports.ts";
 import { createNodeCredentialRequestTag } from "../packages/authentication/src/passwords.ts";
 import { createSourceAuthenticationPolicy } from "../packages/authentication/src/source-policy.ts";

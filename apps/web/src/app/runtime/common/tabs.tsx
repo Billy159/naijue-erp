@@ -15,7 +15,6 @@ export type RuntimeTabs = {
 
 export function useRuntimeTabs<Key extends string>(options: TabOptions<Key>): RuntimeTabs {
   const id = useId();
-  // Settings replace the data owner and its header when a new tab opens.
   const trigger = useRef<HTMLButtonElement | null>(null);
   return {
     header: <TabHeader {...options} id={id} trigger={trigger} />,

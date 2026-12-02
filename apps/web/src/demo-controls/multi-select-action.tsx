@@ -8,8 +8,6 @@ import type { DemoMultiOption, DemoMultiSelectActionProps } from './multi-select
 import { createCategoryBranchProjection, changeCategoryBranchSelection } from './category-branch-model.ts';
 
 const ALL = '__demo_multi_all__';
-// Controlled remote candidates must not retain Arco's stale local hitKeys.
-// This callback does no read; all data ownership stays with the caller.
 const remoteSearch = () => undefined;
 
 function matchesOption(option: DemoMultiOption, text: string): boolean {
@@ -53,9 +51,6 @@ export function DemoMultiSelectAction(props: DemoMultiSelectActionProps) {
     props.onOpen?.(false);
   }, [props.disabled, props.open, localOpen, props.onOpen]);
   useEffect(() => {
-    // Arco 2.66.16 Portal detaches its container during React19 StrictMode
-    // effect replay. A post-open render reattaches it, without changing the
-    // open state, starting another read, or reviving a dismissed popup.
     if (!mounted || !popupOpen) return;
     let active = true; queueMicrotask(() => { if (active) refreshPortal(); });
     return () => { active = false; };
@@ -66,7 +61,6 @@ export function DemoMultiSelectAction(props: DemoMultiSelectActionProps) {
     if (typeof ResizeObserver !== 'function') return;
     const observer = new ResizeObserver(update); observer.observe(element); return () => observer.disconnect();
   }, []);
-  // Frozen inventory-filters.jsx fit calculation, not a fixed one-tag redesign.
   const visibleTagLimit = useMemo(() => {
     if (props.value.length < 2) return 3;
     const context = document.createElement('canvas').getContext('2d'); if (!context) return 1;
@@ -106,9 +100,6 @@ export function DemoMultiSelectAction(props: DemoMultiSelectActionProps) {
       onSelect={(_keys, extra) => { const key = extra.node.props._key; if (typeof key === 'string') chooseBranch(key, key === ALL ? !allSelected : !branchProjection.checkedIds.includes(key)); }}
       {...(props.onMenuScroll ? { virtualListProps: { height: 320, threshold: props.menuItemLimit ?? 202, onScroll: props.onMenuScroll } } : {})} />;
   };
-  // Arco unsets its source popup cap when a virtual-list height is supplied.
-  // An empty dropdown maxHeight restores the installed CSS cap. Scoped flex
-  // keeps the tree as the scroll target used by bounded remote pagination.
   return <div ref={host} className={`demo-multi-select${categoryBranches ? ' demo-multi-select--category-branches' : ''}${props.onMenuScroll ? ' demo-multi-select--scroll-menu' : ''}`}><TreeSelect ref={select} {...(allSelected ? { className: 'inv-all-selected' } : {})}
     aria-label={`${props.label}，多选`} treeData={[{ key: ALL, value: ALL, title: props.allLabel }, ...props.options.map(item => ({ key: item.id, value: item.id, title: item.name, disabled: !!item.disabled && !props.value.includes(item.id) }))]}
     value={allSelected ? categoryBranches ? [ALL] : [ALL, ...props.options.map(item => item.id)] : [...props.value]} multiple treeCheckable treeCheckStrictly treeCheckedStrategy={TreeSelect.SHOW_ALL}

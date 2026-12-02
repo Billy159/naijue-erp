@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveNativeDocumentSpecifications } from '../adapters/postgres/src/native-document-specification.ts';
 import { createStandardCatalogue27TransactionProof } from '../adapters/postgres/src/standard-catalogue-completeness27.ts';
-import { createMaintainedCatalogue26TransactionProof } from '../adapters/postgres/src/catalogue-completeness.ts';
 import type { PgSalesClient, PgSalesPool } from '../adapters/postgres/src/sales-unit-of-work.ts';
-import type { NativeRuntime26Capability } from '../packages/application/src/native-import-schema-contract.ts';
+import type { Runtime27CommandCapability } from '../packages/application/src/runtime27-command-capability.ts';
 import { PRODUCT_MAINTENANCE_MAX_SKUS, PRODUCT_MAINTENANCE_MAX_BARCODES } from '../packages/application/src/product-maintenance-validation.ts';
 import { COMPLETE_SCOPE_DECISION } from '../adapters/postgres/src/codec.ts';
 import { CATALOGUE_PRICE_KEYS } from '../packages/application/src/catalogue-price-input.ts';
@@ -148,8 +147,8 @@ function fixture(options: {
             return { rows, rowCount: rows.length };
         }, release() { throw Error('Borrowed resolver must never release client'); } };
     const pool: PgSalesPool = { async connect() { throw Error('Borrowed resolver must not connect'); } };
-    const runtime: NativeRuntime26Capability = { profile: 'EXACT26', contract: 'NATIVE_RUNTIME26_V1', async assertReady(actual, purpose) { assert.equal(actual, client); ready.push(purpose); } };
-    const assertBound = () => assert.ok(active, 'SYNTHETIC closed original SAVE'), catalogue = createMaintainedCatalogue26TransactionProof(client, runtime, assertBound);
+    const runtime: Runtime27CommandCapability = { profile: 'EXACT27', contract: 'STANDARD_RUNTIME27_COMMAND_V1', async assertReady(actual, purpose) { assert.equal(actual, client); ready.push(purpose); } };
+    const assertBound = () => assert.ok(active, 'SYNTHETIC closed original SAVE'), catalogue = createStandardCatalogue27TransactionProof(client, runtime, assertBound);
     const scope = { kind: 'SALES' as const, documentId: sid('sales', 901), operationId: sid('operation', 902), actor, completedAt: '2026-10-23T12:00:00.000Z' };
     return { root, skus, barcodes, audits, calls, ready, client, catalogue, scope, context: { pool, client, runtime, assertBound, catalogue }, newId: (kind: 'sku' | 'operation' | 'barcode') => sid(kind, sequence++), close() { active = false; } };
 }
@@ -159,50 +158,19 @@ test('v11 actual tuple reuse preserves original UUID/code and never emits mainte
     assert.equal(f.skus[0]!.sku_code, 'ORIGINAL_CODE');
     assert.ok(!f.calls.some(s => /INSERT|UPDATE naijue_erp/.test(s)));
 });
-test('v11 missing in-group tuple appends once through actual D2 helper and private same-client proof from committed empty baseline', async () => {
-    const f = fixture({ zeroSku: true }), before = structuredClone(f.root);
-    const out = await resolveNativeDocumentSpecifications(f.context, { scope: f.scope, selections: [{ spec }, { spec }], newId: f.newId });
-    assert.equal(out[0], out[1]);
-    assert.equal(f.skus.length, 1);
-    assert.equal(f.root.version, 2);
-    assert.deepEqual({ ...f.root, version: 1 }, before);
-    assert.equal(f.skus[0]!.sku_code, `NJNEW-${out[0]!.replaceAll('-', '')}`);
-    assert.equal(f.audits.length, 2);
-    assert.equal(f.calls.filter(s => s.includes('maintenance:audit')).length, 1);
-    assert.equal(f.calls.filter(s => s.includes('maintenance:complete')).length, 1);
-    assert.ok(f.calls.findIndex(s => s.includes('maintained-catalogue26:roots')) < f.calls.findIndex(s => s.includes('maintenance:audit')));
-    assert.ok(!f.calls.some(s => /\b(?:BEGIN|COMMIT|ROLLBACK)\b/.test(s)));
-    assert.ok(f.ready.includes('PRODUCT_SEASONS_READ'));
-    await f.catalogue.verifier.assertComplete({ productIds: [p], query: f.catalogue.query });
-    const append = f.audits[1]!, originalKey = append.request_key, newSku = f.skus[0]!, originalCode = newSku.sku_code;
-    append.request_key = 'another-command';
-    await assert.rejects(f.catalogue.verifier.assertComplete({ productIds: [p], query: f.catalogue.query }), { code: 'NATIVE_CATALOGUE_FACTS_UNAVAILABLE' });
-    append.request_key = originalKey;
-    newSku.sku_code = 'UNRECORDED';
-    await assert.rejects(f.catalogue.verifier.assertComplete({ productIds: [p], query: f.catalogue.query }), { code: 'NATIVE_CATALOGUE_FACTS_UNAVAILABLE' });
-    newSku.sku_code = originalCode;
-    f.skus.push({ ...newSku, id: sid('sku', 9999) });
-    await assert.rejects(f.catalogue.verifier.assertComplete({ productIds: [p], query: f.catalogue.query }), { code: 'NATIVE_CATALOGUE_FACTS_UNAVAILABLE' });
-    f.skus.pop();
-    // Current xid is not a blanket permit: retained root/SKU/audit facts must still replay exactly.
-    f.root.name = 'UNRECORDED';
-    await assert.rejects(f.catalogue.verifier.assertComplete({ productIds: [p], query: f.catalogue.query }), { code: 'NATIVE_CATALOGUE_FACTS_UNAVAILABLE' });
-});
-test('v11 foreign group, disabled tuple, uncommitted prior baseline and unique collision reject without successful append', async () => {
-    for (const options of [{ outsideGroup: true }, { disabledSku: true }, { zeroSku: true, uncommitted: true }, { zeroSku: true, fail: 'INSERT INTO naijue_erp.sku(' }]) {
+test('v11 foreign group, disabled tuple and unique collision reject without successful append', async () => {
+    for (const options of [{ outsideGroup: true }, { disabledSku: true }, { zeroSku: true, fail: 'INSERT INTO naijue_erp.sku(' }]) {
         const f = fixture(options);
-        await assert.rejects(resolveNativeDocumentSpecifications(f.context, { scope: f.scope, selections: [{ spec }], newId: f.newId }));
+        await assert.rejects(resolveNativeDocumentSpecifications(v27(f), { scope: f.scope, selections: [{ spec }], newId: f.newId }));
         if (!options.fail)
             assert.ok(!f.calls.some(s => s.includes('maintenance:audit')));
     }
 });
-test('v11 forged append tokens, fresh unregistered proof pair and closed original callback never authorize current xid', async () => {
+test('v11 forged append tokens and closed original callback never authorize current xid', async () => {
     const f = fixture({ zeroSku: true });
     assert.throws(() => f.catalogue.registerDocumentAppend({ purpose: 'DOCUMENT_SKU_APPEND_V1' }), { code: 'TRANSACTION_SCOPE' });
-    const out = await resolveNativeDocumentSpecifications(f.context, { scope: f.scope, selections: [{ spec }], newId: f.newId });
+    const out = await resolveNativeDocumentSpecifications(v27(f), { scope: f.scope, selections: [{ spec }], newId: f.newId });
     assert.equal(out.length, 1);
-    const fresh = createMaintainedCatalogue26TransactionProof(f.client, f.context.runtime, () => { });
-    await assert.rejects(fresh.verifier.assertComplete({ productIds: [p], query: fresh.query }), { code: 'NATIVE_CATALOGUE_FACTS_UNAVAILABLE' });
     f.close();
     await assert.rejects(f.catalogue.captureDocumentAppendBaseline([p]));
 });
@@ -261,14 +229,5 @@ test('missing barcode data does not require barcode INSERT privilege to save SKU
     assert.equal(result.length, 1);
     assert.equal(f.skus.length, 1);
     assert.equal(f.barcodes.length, 0);
-});
-test('EXACT26 retains the original selected-SKU-only append without requiring V27 successor', async () => {
-    const f = fixture({ zeroSku: true });
-    const result = await resolveNativeDocumentSpecifications(f.context, { scope: f.scope, selections: [{ spec }], newId: f.newId });
-    assert.equal(result.length, 1);
-    assert.equal(f.skus.length, 1);
-    assert.equal(f.barcodes.length, 0);
-    assert.ok(!f.calls.some(s => s.includes('document-append:barcode-successor-v1')));
-    f.close();
 });
 test('runtime27 appends a 201-size group atomically without a 200-SKU cutoff', async () => { const f = fixture({ zeroSku: true, groupCount: 201 }); const out = await resolveNativeDocumentSpecifications(v27(f), { scope: f.scope, selections: [{ spec }], newId: f.newId }); assert.equal(out.length, 1); assert.equal(f.skus.length, 201); assert.equal(f.audits.length, 2); assert.equal(f.calls.filter(s => s.includes('document-specification:existing-sizes')).length, 1); assert.ok(f.calls.filter(s => s.includes('document-specification:tuple')).length <= 1); });

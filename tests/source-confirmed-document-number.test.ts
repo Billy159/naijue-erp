@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sourceConfirmedCreateDocumentNumber as number } from "../packages/application/src/source-confirmed-document-number.ts";
+import { sourceConfirmedCreateDocumentNumber as number } from "../packages/application/src/runtime-document-number.ts";
 
 const id = "12345678-0000-0000-0000-000000000001";
 test("frozen CREATE number parity: fallback and supplied number without daily sequencing", () => {

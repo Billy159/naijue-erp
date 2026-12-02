@@ -4,9 +4,6 @@ import { assertInventoryPage, assertInventoryViewPage } from '../inventory/model
 import type { ProductBasics, ProductImage, ProductImageParameters, ProductImages, ProductParameters, ProductSpecifications } from '../inventory/product-contracts.ts';
 import { assertProductBasics, assertProductImage, assertProductImages, assertProductSpecifications } from '../inventory/product-model.ts';
 
-// JSON is untrusted even when the response is HTTP 200. Check the complete DTO before
-// using the existing semantic validators. No coercion, default quantities, label rewriting,
-// media URL construction, or unrecognized response fields survive this boundary.
 function reject(): never { throw new TypeError('Invalid query response.'); }
 function record(value: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) reject();
@@ -62,8 +59,6 @@ export function inventoryViewResponse(value: unknown, parameters: Readonly<Inven
   inventoryCoordinates(data, parameters);
   return data;
 }
-/** The original product DTO and native-coordinate checks, also used per output frame.
- * This local one-product envelope is validation only; it makes no paginated read. */
 export function inventoryProductResponse(value: unknown, filter: InventoryFilter, warehouseLabels: readonly string[]): InventoryProduct {
   const product = record(value, ['id', 'code', 'name', 'categoryLabel', 'supplierLabel', 'seasonLabel', 'sizeGroup', 'sizes', 'colorFits', 'sizeTotals', 'total']);
   [product.id, product.code, product.name].forEach(text);
@@ -94,9 +89,6 @@ export function inventoryProductResponse(value: unknown, filter: InventoryFilter
   inventoryCoordinates(data, parameters);
   return value as InventoryProduct;
 }
-/** These cross-row/page facts are checked server-side too, but a malformed HTTP 200
- * must not bypass them merely because row totals happen to add up. This verifies
- * internal consistency, not authorization: only the server owns the trusted scope. */
 function inventoryCoordinates(data: InventoryPageView, parameters: Readonly<InventoryParameters>): void {
   const productIds = new Set(parameters.filter.products.map(value => value.id));
   const fitIds = new Set(parameters.filter.fits.map(value => value.id));

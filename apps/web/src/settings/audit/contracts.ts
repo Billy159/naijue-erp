@@ -7,7 +7,6 @@ export type SettingsAuditAction = typeof auditActions[number];
 export interface SettingsAuditQuery {
   readonly module: 'ALL' | SettingsAuditModule; readonly objectId: string | null;
   readonly objectSearch: string; readonly actorSearch: string; readonly action: 'ALL' | SettingsAuditAction;
-  /** Date-only Asia/Shanghai local calendar days; never convert these to UTC in the browser. */
   readonly dateFrom: string | null; readonly dateTo: string | null;
   readonly page: number; readonly pageSize: 20 | 50 | 100;
 }
@@ -27,7 +26,6 @@ export interface SettingsAuditItem {
 }
 export interface SettingsAuditPage { readonly items: readonly SettingsAuditItem[]; readonly total: number; readonly page: number; readonly pageSize: 20 | 50 | 100 }
 export interface SettingsAuditReader { readQuery(read: QueryRead<SettingsAuditQuery>): Promise<SettingsAuditPage> }
-/** Current authenticated host's presentation capabilities; reads still authorize on the server. */
 export interface SettingsAuditCapability {
   readonly reader: SettingsAuditReader;
   readonly allowedModules: readonly SettingsAuditModule[];
@@ -36,7 +34,6 @@ export interface SettingsAuditCapability {
 export interface SettingsAuditTarget { readonly module: SettingsAuditModule; readonly objectId: string }
 export interface SettingsAuditDrawerProps {
   readonly visible: boolean; readonly scope: ReadScope; readonly reader?: SettingsAuditReader;
-  /** Explicit authenticated-host presentation capabilities only. Server still authorizes every read. */
   readonly allowedModules: readonly SettingsAuditModule[]; readonly target?: SettingsAuditTarget;
   readonly onClose: () => void; readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   readonly hasUnresolvedWrite?: () => boolean;

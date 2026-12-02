@@ -13,15 +13,12 @@ export interface PrivateProductMediaBlob {
   readonly rootKey: string; readonly relativePath: string; readonly mime: ProductImageMime;
   readonly byteSize: bigint; readonly sha256: string;
 }
-/** Trusted private index, never accepted from HTTP. Producer must certify real existing blobs.
- * A thumbnail needs its own artifact and original digest; this reader creates no thumbnails. */
 export interface PrivateProductMediaManifest {
   readonly productId: string; readonly imageId: string; readonly fileRef: string;
   readonly original: PrivateProductMediaBlob;
   readonly thumbnail: (PrivateProductMediaBlob & { readonly derivedFromOriginalSha256: string }) | null;
 }
 export interface PrivateProductMediaManifestResolver {
-  /** One metadata batch. Missing entries are unavailable; errors must reject, never become empty. */
   resolve(read: ProductMediaRead): Promise<ReadonlyMap<string, PrivateProductMediaManifest>>;
 }
 export interface ControlledProductMediaDelivery {

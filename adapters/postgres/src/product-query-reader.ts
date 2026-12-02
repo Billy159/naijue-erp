@@ -13,9 +13,6 @@ export interface PgProductQueryClient {
   release(error?: Error | boolean): void;
 }
 export interface PgProductQueryPool { connect(): Promise<PgProductQueryClient> }
-/** Host-owned startup proof, bound to this exact pool/target. The host must
- * verify actual retained-delete columns/constraints and runtime access before
- * issuing this capability. A migration number alone is insufficient. */
 export interface CatalogueRetainedDeleteCapability {
   readonly profile: "catalogue-retained-delete-v22";
   readonly assertVerified: (pool: PgProductQueryPool) => void;
@@ -23,21 +20,16 @@ export interface CatalogueRetainedDeleteCapability {
 export function catalogueRetainedDeleteEnabled(pool: PgProductQueryPool, capability: CatalogueRetainedDeleteCapability | null): boolean {
   if (capability === null) return false;
   if (typeof capability !== "object" || Array.isArray(capability) || Object.getPrototypeOf(capability) !== Object.prototype
-    || Reflect.ownKeys(capability).length !== 2) throw new TypeError("Explicit verified catalogue schema capability required");
-  const profile = Object.getOwnPropertyDescriptor(capability, "profile"), verifier = Object.getOwnPropertyDescriptor(capability, "assertVerified");
-  if (!profile || !("value" in profile) || profile.value !== "catalogue-retained-delete-v22" || !verifier || !("value" in verifier) || typeof verifier.value !== "function")
+    || Object.keys(capability).length !== 2 || capability.profile !== "catalogue-retained-delete-v22" || typeof capability.assertVerified !== "function")
     throw new TypeError("Explicit verified catalogue schema capability required");
-  // No discovery, async startup, or retry here. The D1 host owns verification;
-  // callers cannot activate new-column SQL using an unverified version flag.
-  if (Object.prototype.toString.call(verifier.value) === "[object AsyncFunction]") throw new TypeError("Catalogue schema proof must be synchronously verified by the host");
-  const result: unknown = verifier.value(pool);
+  if (Object.prototype.toString.call(capability.assertVerified) === "[object AsyncFunction]") throw new TypeError("Catalogue schema proof must be synchronously verified by the host");
+  const result: unknown = capability.assertVerified(pool);
   if (result !== undefined) {
     if (result instanceof Promise) void result.catch(() => {});
     throw new TypeError("Catalogue schema proof must be synchronously verified by the host");
   }
   return true;
 }
-/** D1 issues this only after exact schema, reference guards, access and conversion verification. */
 export interface ProductSeasonArrayCapability {
   readonly profile: "product-season-array-v1";
   readonly assertVerified: (target: object) => void;
@@ -45,15 +37,12 @@ export interface ProductSeasonArrayCapability {
 export function productSeasonArrayEnabled(target: object, capability: ProductSeasonArrayCapability | null): boolean {
   if (capability === null) return false;
   if (typeof capability !== "object" || Array.isArray(capability) || Object.getPrototypeOf(capability) !== Object.prototype
-    || Reflect.ownKeys(capability).length !== 2) throw new TypeError("Verified product season capability required");
-  const p = Object.getOwnPropertyDescriptor(capability, "profile"), v = Object.getOwnPropertyDescriptor(capability, "assertVerified");
-  if (!p || !("value" in p) || p.value !== "product-season-array-v1" || !v || !("value" in v) || typeof v.value !== "function"
-    || Object.prototype.toString.call(v.value) === "[object AsyncFunction]") throw new TypeError("Synchronous product season proof required");
-  const result: unknown = v.value(target);
+    || Object.keys(capability).length !== 2 || capability.profile !== "product-season-array-v1" || typeof capability.assertVerified !== "function"
+    || Object.prototype.toString.call(capability.assertVerified) === "[object AsyncFunction]") throw new TypeError("Synchronous product season proof required");
+  const result: unknown = capability.assertVerified(target);
   if (result !== undefined) { if (result instanceof Promise) void result.catch(() => {}); throw new TypeError("Synchronous product season proof required"); }
   return true;
 }
-/** One aggregate row per product, including NULL/empty. Never expands product or stock rows. */
 export function productSeasonLabelJoin(array: boolean): string {
   return array ? `LEFT JOIN LATERAL (SELECT string_agg(d.name,'、' ORDER BY d.display_order,d.id) AS name
     FROM naijue_erp.season d WHERE d.id=ANY(p.season_ids)) se ON true`
@@ -61,7 +50,6 @@ export function productSeasonLabelJoin(array: boolean): string {
 }
 type PgPoolCompatibility = Pool extends PgProductQueryPool ? true : never;
 const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
-/** Technical response safeguards, not catalogue/business maxima. Overflow fails, never truncates. */
 export const PRODUCT_READ_MAX_SKUS = 5000;
 export const PRODUCT_READ_MAX_GROUP_MEMBERS = 1000;
 export const PRODUCT_READ_MAX_IMAGES = 1000;
@@ -101,11 +89,6 @@ function metadata(row: Record<string, unknown>, productId: string, classified = 
     byteSize: BigInt(bytes), displayOrder: integerValue(row.display_order), ...(classification === undefined ? {} : { classification }) });
 }
 const IMAGE_COLUMNS = "i.id, i.product_id, i.file_ref, i.mime, i.byte_size::text, i.display_order";
-/** Actual parameterized PostgreSQL read SQL, using an injected existing pool. Construction does not
- * connect, run migrations, seed data or start a server. Every public call has one RR READ ONLY
- * snapshot; target bounds and set queries prevent full-catalog loading or N+1 reads.
- * AbortSignal checks stop callback work between calls; they do not cancel an in-flight pg query
- * or pool acquisition. The trusted host must configure database/pool timeouts separately. */
 export class PostgresProductQueryReader implements TrustedProductSnapshotReader {
   private readonly pool: PgProductQueryPool;
   private readonly retainedDelete: boolean; private readonly seasonArray: boolean;

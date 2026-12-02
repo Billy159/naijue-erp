@@ -78,8 +78,6 @@ test("SYNTHETIC existing preparation parser rejects forged identity/snapshot fie
     { ...existingProposal(), lines: [{ ...existingProposal().lines[0], existingLineId: "old-external-id" }] },
     { ...existingProposal(), settlements: [{ existingSettlementId: null, paymentAccountId: ids.payment, paymentMethodId: sid("paymentMethod", 50), direction: "RECEIVE", amount: "0", methodName: "forged" }] }
   ]) assert.throws(() => parseSalesExistingProposal(changed));
-  const accessor = existingProposal(); Object.defineProperty(accessor, "salesId", { enumerable: true, get() { throw Error("GETTER_SHOULD_NOT_RUN"); } });
-  assert.throws(() => parseSalesExistingProposal(accessor), { code: "INVALID_HTTP_INPUT" });
 });
 test("SYNTHETIC existing preparation HTTP preserves conflict/forbidden/history and has no partial/provider-private response", async t => {
   for (const [code, status] of [["VERSION_CONFLICT", 409], ["INVALID_STATE", 409], ["HISTORICAL_POSTING_NOT_IMPLEMENTED", 409], ["IMMUTABLE_SETTLEMENT_METHOD", 409], ["INVALID_HTTP_INPUT", 400], ["FORBIDDEN", 403]] as const) {

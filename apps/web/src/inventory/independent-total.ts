@@ -4,8 +4,6 @@ import type { ReadScope } from '../loading/read-scope.ts';
 export type IndependentTotalState = { readonly phase: 'idle' | 'loading' | 'error' }
   | { readonly phase: 'ready'; readonly total: StockTotal };
 
-/** One summary per explicit applied search. Navigation never invokes start.
- * Tokens protect query switches even if an injected transport ignores abort. */
 export function createIndependentInventoryTotal(scope: ReadScope, reader: InventoryReader,
   update: (result: IndependentTotalState) => void, onError: (error: unknown) => void) {
   let current: AbortController | null = null;

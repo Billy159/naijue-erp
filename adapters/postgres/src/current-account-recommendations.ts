@@ -4,16 +4,11 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import type { PgSalesResult } from "./sales-unit-of-work.ts";
 import { booleanValue, stringValue } from "./codec.ts";
 
-/** Technical proof windows, not business document/line limits. Overflow is unavailable,
- * never proof that no qualifying older account exists. No row set leaves PostgreSQL. */
 export const CURRENT_ACCOUNT_RECENT_MAX_DOCUMENTS = 50;
 export const CURRENT_ACCOUNT_RECENT_MAX_LINES_PER_DOCUMENT = 2000;
 const MAX_PROOF_ROWS = CURRENT_ACCOUNT_RECENT_MAX_DOCUMENTS * CURRENT_ACCOUNT_RECENT_MAX_LINES_PER_DOCUMENT;
 type Query = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
 
-/** One bounded/set-based runtime proof per candidate set, never per account.
- * CUTOFF_HISTORY active contribution is not implemented/provable here and is NOT inferred.
- * Native sales_header is the whole source SALE family, including RETURN/EXCHANGE. */
 const RECENT_ACCOUNT_SQL = `/* current-form:recent-account */ WITH candidate_documents AS MATERIALIZED (
   SELECT h.id, h.version, h.warehouse_id, h.business_date, h.updated_at
   FROM naijue_erp.sales_header h

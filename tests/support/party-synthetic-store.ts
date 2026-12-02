@@ -1,6 +1,6 @@
 /** EXPLICIT SYNTHETIC ONLY: no production fallback, database, credentials or real records. */
 import type { CustomerRecord, PartyAudit, PartyDependencies, PartyKind, PartyPage, PartyReceipt, PartyRecord, PartySearch, PartyTransaction, SupplierRecord } from "../../packages/application/src/party-maintenance-ports.ts";
-import { createSourcePartyAuthorization } from "../../packages/application/src/party-maintenance-policy.ts";
+import { createSourcePartyAuthorization } from "../../packages/application/src/party-maintenance-service.ts";
 import { requireDomain } from "../../packages/domain/src/errors.ts";
 import { entityId } from "../../packages/domain/src/values.ts";
 import type { EntityKind } from "../../packages/domain/src/values.ts";

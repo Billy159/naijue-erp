@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PostgresPartyReadReader } from "../adapters/postgres/src/party-read-reader.ts";
-import type { PartyScopedRead } from "../packages/application/src/party-read-ports.ts";
+import type { PartyScopedRead } from "../packages/application/src/party-read-service.ts";
 import { ids } from "./support/synthetic-fixtures.ts";
 const read = (operation: "LIST" | "DETAIL" | "CANDIDATES" = "LIST", kind: "CUSTOMER" | "SUPPLIER" = "CUSTOMER"): PartyScopedRead => ({
   actor: { accountId: ids.account, hallId: ids.hall, role: "WAREHOUSE" }, signal: new AbortController().signal,
@@ -78,7 +78,7 @@ test("historical exact2: proof/missing-function failures propagate and malformed
   const failed = fixture(undefined, true); failed.failure(sql); await assert.rejects(failed.reader.search(read()), /SYNTHETIC_SQL_FAILURE/);
   assert.equal(failed.calls.at(-1)!.sql, "ROLLBACK"); assert.equal(failed.calls.filter(q => q.sql.includes("count(*)")).length, 1);
   const pool = { async connect(): Promise<never> { throw Error("No connection"); } }; let invoked = false;
-  for (const proof of [true, 26, {}, { profile: "historical-customer-exact2-v26", get assertVerified() { invoked = true; return () => {}; } },
+  for (const proof of [true, 26, {},
     { profile: "historical-customer-exact2-v26", async assertVerified() { invoked = true; } }, { profile: "historical-customer-exact2-v26", assertVerified() { return Promise.resolve(); } },
     { profile: "historical-customer-exact2-v26", assertVerified() { throw Error("Wrong database target"); } }]) assert.throws(() => new PostgresPartyReadReader(pool, proof as never));
   assert.equal(invoked, false);

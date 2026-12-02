@@ -1,5 +1,4 @@
 import type { CurrentFormPage, CurrentFormSku } from '../../../../packages/application/src/current-form-ports.ts';
-/** Operation data is never cached. Uncooperative cancelled reads retain their permit until settled. */
 export class BoundedReadPool {
  #active=0;readonly #waiters=new Set<()=>void>();
  readonly limit:number;constructor(limit=4){this.limit=limit;}
@@ -14,7 +13,6 @@ export async function runBoundedReads<T,R>(items:readonly T[],signal:AbortSignal
  const results:R[]=new Array(items.length);let next=0;const own=new AbortController(),combined=AbortSignal.any([signal,own.signal]);
  await Promise.all(Array.from({length:Math.min(4,items.length)},async()=>{try{for(;;){combined.throwIfAborted();const index=next++;if(index>=items.length)return;results[index]=await work(items[index]!,index,combined);combined.throwIfAborted();}}catch(error){own.abort(error);throw error;}}));return results;
 }
-/** Full operation-local SKU set; pages are checked even for direct synthetic readers. */
 export async function readCompleteSkuPages(pool:BoundedReadPool,signal:AbortSignal,read:(page:number,signal:AbortSignal)=>Promise<CurrentFormPage<CurrentFormSku>>,firstPage:number,productId:string,sizeGroupId:string):Promise<{first:CurrentFormPage<CurrentFormSku>;items:readonly CurrentFormSku[]}>{
  const first=await pool.read(signal,()=>read(firstPage,signal));
  if(typeof first.exactTotal!=='bigint'||first.exactTotal<0n||first.exactTotal>5000n)throw new Error('SKU_READ_BUDGET_EXCEEDED');

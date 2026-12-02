@@ -16,7 +16,7 @@ function invalid(): never { throw new TypeError('Invalid current form response.'
 function object(value: unknown, keys: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalid();
   const row = value as Record<string, unknown>;
-  if (keys.some(key => !Object.hasOwn(row, key)) || Reflect.ownKeys(row).some(key => typeof key !== 'string' || !keys.includes(key) && !optional.includes(key))) invalid();
+  if (keys.some(key => !Object.hasOwn(row, key)) || Object.keys(row).some(key => !keys.includes(key) && !optional.includes(key))) invalid();
   return row;
 }
 function id<K extends EntityKind>(kind: K, value: unknown): EntityId<K> {
@@ -79,8 +79,6 @@ function sku(value: unknown): CurrentFormSku {
     colorId: id('color', row.colorId), colorName: text(row.colorName), fitId: id('fit', row.fitId), fitName: text(row.fitName), sizeId: id('size', row.sizeId), sizeName: text(row.sizeName),
     sizeGroupId: id('sizeGroup', row.sizeGroupId), barcodeAvailability: 'UNAVAILABLE' });
 }
-/** Browser proposal client, never an actor/grant/command source. Uses bounded same-origin
- * session transport, no retries/cache/mock fallback and no network until a read. */
 export function createCurrentFormHttpReader(options: HttpQueryOptions) {
   const http = createHttpJsonQuery(options);
   const customerHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','customer-v1');return options.fetch(input,{...init,headers});}});
@@ -91,7 +89,6 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
       const parameters = { kind: 'salesperson', hallId: null, search: '', page: 1, pageSize: 20 } as const;
       return selfSalespersonHttp.post('/current-form/sales-references/query', parameters, signal, value => {
         const result = page(value, parameters, row => salesReference(row, parameters));
-        // A server without the new selector can only fall back to manual input.
         return result.exactTotal === 1n ? result.items[0] ?? null : null;
       });
     },

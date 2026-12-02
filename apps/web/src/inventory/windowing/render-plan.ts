@@ -13,7 +13,6 @@ export interface InventoryRenderPlan {
   readonly sections: readonly InventoryRenderSection[];
 }
 
-/** Preserve existing section margins without pretending they are table rows. */
 export function inventoryModelViewport(model: InventoryWindowModel, viewport: InventoryWindowViewport, sectionGap: number): InventoryWindowViewport {
   validateGap(model, sectionGap);
   validateInventoryWindowViewport(viewport);
@@ -31,7 +30,6 @@ export function inventoryDOMScrollTop(model: InventoryWindowModel, top: number, 
   return result;
 }
 
-/** A native-table plan: visible rows/columns plus at most one retained focus. */
 export function createInventoryRenderPlan(model: InventoryWindowModel, viewport: InventoryWindowViewport, sectionGap: number, focus: InventoryLogicalCell | null = null, options?: { readonly clampSectionsX?: boolean }): InventoryRenderPlan {
   const window = model.window(inventoryModelViewport(model, viewport, sectionGap), options?.clampSectionsX);
   const focused = focus ? model.resolveCell(focus) : null;
@@ -72,7 +70,6 @@ function validateGap(model: InventoryWindowModel, gap: number): void {
   if (!Number.isSafeInteger(Math.ceil(model.totalHeight + model.sections.length * gap))) throw new RangeError('Section extent exceeds safe geometry.');
 }
 function toModelPosition(model: InventoryWindowModel, top: number, gap: number): number {
-  // Sections, not products or stock cells. Margin pixels never become inventory.
   let low = 0, high = model.sections.length;
   while (low < high) {
     const middle = Math.floor((low + high) / 2), section = model.sections[middle]!;

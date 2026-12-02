@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPartyReadService } from "../packages/application/src/party-read-service.ts";
-import { createSourcePartyReadAuthorization } from "../packages/application/src/party-read-policy.ts";
-import type { PartyReadGrant, PartyReadIntent, PartyRecord, PartyActor } from "../packages/application/src/party-read-ports.ts";
+import { createSourcePartyReadAuthorization } from "../packages/application/src/party-read-service.ts";
+import type { PartyReadGrant, PartyReadIntent, PartyRecord, PartyActor } from "../packages/application/src/party-read-service.ts";
 import { ids, sid } from "./support/synthetic-fixtures.ts";
 import { entityId, version } from "../packages/domain/src/values.ts";
 const actor: PartyActor = { accountId: ids.account, hallId: ids.hall, role: "WAREHOUSE" };

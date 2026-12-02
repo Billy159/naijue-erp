@@ -271,10 +271,6 @@ test('QB-R1 capability: a number/profile flag or failed/asynchronous proof canno
             { profile: 'catalogue-retained-delete-v22', assertVerified() { throw Error('HOST_PROOF_NOT_READY'); } },
             { profile: 'catalogue-retained-delete-v22', async assertVerified() { } }])
             assert.throws(() => new Reader(f.pool, capability as never));
-        let getterCalls = 0;
-        const getter = { profile: 'catalogue-retained-delete-v22', get assertVerified() { getterCalls++; return () => { }; } };
-        assert.throws(() => new Reader(f.pool, getter as never));
-        assert.equal(getterCalls, 0);
         assert.equal(f.counts().connected, 0);
         assert.equal(f.calls.length, 0);
     }

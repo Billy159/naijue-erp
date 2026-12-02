@@ -19,8 +19,6 @@ interface HistoryController {
 }
 const actions = { SAVE: '保存', APPROVE: '审核', UNAPPROVE: '弃审', VOID: '作废' } as const;
 
-/** Shared presentation only. Each document owns its native reader, target and
- * permission scope. Account IDs are not presented as invented person names. */
 export function DocumentHistoryView({ controller, kind, close }: { readonly controller: HistoryController; readonly kind: '销货' | '调拨'; readonly close: () => void }) {
   const state = useSyncExternalStore(controller.query.subscribe, controller.query.getSnapshot, controller.query.getSnapshot);
   const attached = useRef<HistoryController | null>(null);

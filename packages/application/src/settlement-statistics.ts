@@ -4,7 +4,6 @@ import { addMoney, minorAmount } from "../../domain/src/values.ts";
 import type { EntityId, MinorAmount } from "../../domain/src/values.ts";
 
 export interface DocumentSettlementTotal { readonly paymentAccountId: EntityId<"paymentAccount">; readonly received: MinorAmount; readonly refunded: MinorAmount }
-/** Pure calculation over an already authorized, complete requested scope. Not an API or an account balance. */
 export function summarizeApprovedSettlements(documents: readonly SalesDocument[]): readonly DocumentSettlementTotal[] {
   const result = new Map<EntityId<"paymentAccount">, DocumentSettlementTotal>();
   const seen = new Set<EntityId<"sales">>();

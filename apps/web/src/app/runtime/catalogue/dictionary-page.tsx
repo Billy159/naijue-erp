@@ -68,8 +68,6 @@ function Dictionary({ options, tab, guard, pageSize, rememberSize, panel }: { pa
     const current = () => options.scope.active && readback.current.sequence === sequence && !signal.aborted;
     try {
       if (!changedOperations.current.has(result.operationId)) { changedOperations.current.add(result.operationId); options.onChanged(kind); }
-      // Verify the committed identity against the current authorized state,
-      // even if the changed row no longer matches the visible list filter.
       if (action !== 'DELETE') {
         const { item } = await options.catalogue.readById({
           parameters: { kind: kind === 'COLOR' ? 'colors' : 'fits', id: result.targetId },

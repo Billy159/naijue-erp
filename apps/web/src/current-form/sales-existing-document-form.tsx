@@ -11,8 +11,6 @@ import { SalesDocumentPresentation } from '../sales/document-presentation.tsx';
 import type { SalesExistingDocumentSession } from './sales-existing-document.ts';
 import { SalesProposalForm } from './sales-proposal-form.tsx';
 
-/** Full-page saved editor. The native session still owns the CAS, original
- * request, uncertain receipt and explicit adoption. No CREATE path is used. */
 export function SalesExistingDocumentForm(props: SalesCommandFormProps) {
   const state = useSyncExternalStore(props.session.subscribe, props.session.getSnapshot, props.session.getSnapshot);
   const [model, setModel] = useState<SalesExistingDocumentSession | null>(null);
@@ -29,8 +27,6 @@ function SavedSalesDocument({ model, ...props }: SalesCommandFormProps & { reado
   if (state.disposed || !original) return <SalesNativeCommandForm {...props} />;
   if (state.phase === 'idle' || state.phase === 'loading') return <SalesDocumentPresentation status={<p role="status">正在读取原单实际规格，输入已保留…</p>} />;
   if (state.phase !== 'ready' || !state.proposal) return <SalesDocumentPresentation status={<p role="status">{state.notice}</p>} afterSummary={<SalesNativeCommandForm {...props} />} />;
-  // Original native recovery is authoritative and keeps this proposal mounted
-  // in its session owner. No new preparation/key replaces an uncertain write.
   if (!props.session.editable && native.editor?.phase !== 'error') return <SalesNativeCommandForm {...props} />;
   const dirty = props.session.hasDirtyDraft, draft = native.editor?.draft;
   const leave = () => { if (dirty) setConfirm('leave'); else if (props.session.discardEditor()) props.close(); };

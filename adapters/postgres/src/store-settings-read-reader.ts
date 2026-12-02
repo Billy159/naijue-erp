@@ -23,24 +23,17 @@ function entry(row: Record<string, unknown>, kind: StoreSettingsKind): StoreSett
   return validateStoreSettingsEntry(kind === 'stores' ? { ...base, defaultCustomer: reference(row.default_customer_id, row.default_customer_name), defaultWarehouse: reference(row.default_sales_warehouse_id, row.default_warehouse_name) }
     : { ...base, hall: { id: nativeId(row.hall_id), name: nullableName(row.hall_name) }, stockFacts: null }, kind);
 }
-/** Inert native hall/warehouse reader. No DDL, importer, writes, stock assumptions,
- * credential/session defaults or permission inference. Count/page/detail are read
- * in a single REPEATABLE READ READ ONLY snapshot. Host must impose pool/statement/
- * lock timeouts: AbortSignal checks suppress further SQL/publication, NOT in-flight
- * pg acquisition/query cancellation. Uncertain commit or failed rollback discards
- * the client; no automatic retry. NONE never joins any FK target table. */
 export class PostgresStoreSettingsReadReader implements StoreSettingsReader {
   private readonly pool: PgStoreSettingsPool;
   private readonly core: StoreSettingsCoreReadCapability | undefined;
   constructor(pool: PgStoreSettingsPool, core?: StoreSettingsCoreReadCapability) {
     this.pool = pool; if (typeof pool?.connect !== 'function') throw new TypeError('Store settings reader requires an explicit PostgreSQL pool');
     if (core !== undefined) {
-      if (core === null || Object.getPrototypeOf(core) !== Object.prototype) throw new TypeError('Explicit committed CORE settings capability required');
-      const p = Object.getOwnPropertyDescriptor(core, 'profile'), verifier = Object.getOwnPropertyDescriptor(core, 'assertReady');
-      if (Reflect.ownKeys(core).length !== 2
-        || !p || !('value' in p) || p.value !== 'COMMITTED_CORE_SETTINGS_V14' || !verifier || !('value' in verifier) || typeof verifier.value !== 'function')
+      if (core === null || Object.getPrototypeOf(core) !== Object.prototype || Object.keys(core).length !== 2
+        || core.profile !== 'COMMITTED_CORE_SETTINGS_V14' || typeof core.assertReady !== 'function') {
         throw new TypeError('Explicit committed CORE settings capability required');
-      this.core = Object.freeze({ profile: 'COMMITTED_CORE_SETTINGS_V14', assertReady: verifier.value.bind(core) });
+      }
+      this.core = Object.freeze({ profile: 'COMMITTED_CORE_SETTINGS_V14', assertReady: core.assertReady.bind(core) });
     }
   }
   private validate(read: StoreSettingsScopedRead, operation: 'list' | 'detail') {

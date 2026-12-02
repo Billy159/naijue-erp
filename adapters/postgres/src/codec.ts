@@ -2,7 +2,6 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { decimalToMinor, quantity, version } from "../../../packages/domain/src/values.ts";
 import type { MinorAmount, Quantity, Version } from "../../../packages/domain/src/values.ts";
 
-/** Approved catalogue storage: decimal(18,2); domain values remain integer minor units. */
 export function moneyToSql(value: MinorAmount): string {
   const magnitude = value < 0n ? -value : value;
   requireDomain(magnitude <= 999999999999999999n, "MONEY_STORAGE_OVERFLOW", "Value exceeds approved decimal(18,2) storage; it must not be rounded or truncated");

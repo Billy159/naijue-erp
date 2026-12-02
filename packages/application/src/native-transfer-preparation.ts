@@ -5,7 +5,7 @@ import { requireDomain } from "../../domain/src/errors.ts";
 import { businessDate, entityId, quantity } from "../../domain/src/values.ts";
 import type { TransferActor, TransferDependencies, TransferDraft, TransferReferences, TransferTransaction } from "./transfer-ports.ts";
 import { createSourceConfirmedTransferReferences } from "./transfer-policy.ts";
-import { sourceConfirmedCreateDocumentNumber } from "./source-confirmed-document-number.ts";
+import { sourceConfirmedCreateDocumentNumber } from "./runtime-document-number.ts";
 import { parseDocumentSkuSelection } from './document-specification.ts';
 import type { DocumentSkuSelection } from './document-specification.ts';
 import type { StoredTransfer } from './transfer-ports.ts';
@@ -16,7 +16,6 @@ function responsibleKeys(value: unknown): string[] {
 function responsibleIntent(row: { readonly responsibleStaffId?: unknown }): { readonly responsibleStaffId?: EntityId<"staff"> | null } {
   return Object.hasOwn(row, 'responsibleStaffId') ? { responsibleStaffId: row.responsibleStaffId === null ? null : entityId('staff', row.responsibleStaffId as string) } : {};
 }
-/** Manual current SKU selection only. No caller-supplied labels, barcode or number. */
 export interface NativeTransferCreateProposal {
   readonly responsibleStaffId?: string | null;
   readonly businessDate: string; readonly note: string | null;
@@ -51,12 +50,10 @@ export function parseNativeTransferSaveProposal(input:unknown):NativeTransferSav
   requireDomain(transferJsonByteLength(result)<=TRANSFER_PREPARE_MAX_REQUEST_BYTES,'TRANSFER_PAYLOAD_TOO_LARGE','Bounded proposal required');return result;
 }
 function proposalObject(value:unknown,keys:readonly string[]):Record<string,unknown>{
-  requireDomain(value!==null&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype&&Reflect.ownKeys(value).length===keys.length,'INVALID_HTTP_INPUT','Exact own proposal required');
-  const out:Record<string,unknown>={};for(const key of keys){const d=Object.getOwnPropertyDescriptor(value,key);requireDomain(d?.enumerable&&Object.hasOwn(d,'value'),'INVALID_HTTP_INPUT','Own proposal fields required');out[key]=d.value;}return out;
+  requireDomain(value!==null&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype&&Object.keys(value).length===keys.length,'INVALID_HTTP_INPUT','Exact own proposal required');
+  const src=value as Record<string,unknown>,out:Record<string,unknown>={};for(const key of keys){requireDomain(Object.hasOwn(src,key),'INVALID_HTTP_INPUT','Own proposal fields required');out[key]=src[key];}return out;
 }
 
-/** Called only after original SAVE key/document/current-purpose/CAS have been bound.
- * It neither starts another transaction nor changes private preparation nonce scope. */
 export async function prepareNativeTransferOnTransaction(dependencies:TransferDependencies,tx:TransferTransaction,actor:TransferActor,
   proposal:NativeTransferSaveProposal,documentId:string,stored:StoredTransfer|undefined,skuIds:readonly string[]):Promise<TransferDraft>{
   const previous=stored?.document;
@@ -85,10 +82,6 @@ export async function prepareNativeTransferOnTransaction(dependencies:TransferDe
 const snapshotFields = ["productCode", "productName", "colorName", "fitName", "sizeName", "barcode"] as const;
 function sameSnapshot(a: SkuSnapshot, b: SkuSnapshot): boolean { return snapshotFields.every(key => a[key] === b[key]); }
 
-/** Explicit manual-SKU native write policy. Revalidates newly prepared snapshots
- * within SAVE's original transaction, so preparation never grants later access.
- * Existing exact snapshots remain historical facts; changed/new rows require
- * current enabled MAIN facts. Scanned CONFIRMED_OLD creation is not this profile. */
 export function createNativeManualTransferReferences(): TransferReferences {
   const source = createSourceConfirmedTransferReferences();
   return Object.freeze({ async assertValid(tx, actor, action, previous, proposed) {
@@ -111,19 +104,11 @@ const manualTransferReferences = createNativeManualTransferReferences();
 const baseTransferReferences = createSourceConfirmedTransferReferences();
 export const ordinaryTransferReferences = Object.freeze<TransferReferences>({
   async assertValid(tx, actor, action, previous, proposed) {
-    // SAVE's manual check starts with the same base policy. Other actions keep
-    // their original call sequence.
     if (action !== "SAVE") await baseTransferReferences.assertValid(tx, actor, action, previous, proposed);
     await manualTransferReferences.assertValid(tx, actor, action, previous, proposed);
   }
 });
 
-/** No business document/receipt/audit/stock is produced. PG20+ reserves only its
- * database number after authorization/reference checks. A private preparation
- * key binds the trusted actor on the original transaction, never a SAVE receipt.
- * The draft can be sent to SAVE with expectedVersion:null and a stable request key.
- * Host must opt into createNativeManualTransferReferences for SAVE revalidation.
- * Cancellation/transport lifecycle remains the caller's responsibility. */
 export function createNativeTransferPreparation(dependencies: TransferDependencies) {
   return Object.freeze({ async prepareCreate(actorInput: TransferActor, input: NativeTransferCreateProposal): Promise<TransferDraft> {
     const actor = structuredClone(actorInput), proposal = structuredClone(input);
@@ -171,10 +156,12 @@ export function createNativeTransferPreparation(dependencies: TransferDependenci
 
 function transferExistingData(input: unknown, keys: readonly string[]): Record<string, unknown> {
   requireDomain(input !== null && typeof input === "object" && Object.getPrototypeOf(input) === Object.prototype
-    && Reflect.ownKeys(input).length === keys.length, "INVALID_HTTP_INPUT", "Exact existing transfer proposal required");
+    && Object.keys(input).length === keys.length, "INVALID_HTTP_INPUT", "Exact existing transfer proposal required");
+  const src = input as Record<string, unknown>;
   const result: Record<string, unknown> = {};
   for (const key of keys) {
-    const d = Object.getOwnPropertyDescriptor(input, key); requireDomain(d && "value" in d && d.enumerable, "INVALID_HTTP_INPUT", "Own proposal data properties required"); result[key] = d.value;
+    requireDomain(Object.hasOwn(src, key), "INVALID_HTTP_INPUT", "Own proposal data properties required");
+    result[key] = src[key];
   }
   return result;
 }
@@ -187,11 +174,11 @@ export function parseNativeTransferExistingProposal(input: unknown): NativeTrans
   const note = row.note === null ? null : text(row.note);
   requireDomain(note === null || note.length <= TRANSFER_PREPARE_MAX_NOTE_LENGTH, "INVALID_HTTP_INPUT", "Bounded transfer note required");
   const values = row.lines;
-  requireDomain(Array.isArray(values) && Object.getPrototypeOf(values) === Array.prototype && values.length >= 1 && values.length <= TRANSFER_PREPARE_MAX_LINES
-    && Reflect.ownKeys(values).length === values.length + 1, "INVALID_HTTP_INPUT", "Bounded dense current transfer lines required");
+  requireDomain(Array.isArray(values) && Object.getPrototypeOf(values) === Array.prototype && values.length >= 1 && values.length <= TRANSFER_PREPARE_MAX_LINES,
+    "INVALID_HTTP_INPUT", "Bounded dense current transfer lines required");
   const lines = Array.from({ length: values.length }, (_, index) => {
-    const d = Object.getOwnPropertyDescriptor(values, String(index)); requireDomain(d && "value" in d && d.enumerable, "INVALID_HTTP_INPUT", "Own line entries required");
-    const line = transferExistingData(d.value, ["existingLineId", "skuId", "quantity"]), count = text(line.quantity);
+    requireDomain(Object.hasOwn(values, index), "INVALID_HTTP_INPUT", "Own line entries required");
+    const line = transferExistingData(values[index], ["existingLineId", "skuId", "quantity"]), count = text(line.quantity);
     requireDomain(quantity(count) > 0n, "INVALID_TRANSFER_LINE", "Transfer quantities must be positive exact integers");
     return { existingLineId: line.existingLineId === null ? null : entityId("transferLine", text(line.existingLineId)), skuId: entityId("sku", text(line.skuId)), quantity: count };
   });

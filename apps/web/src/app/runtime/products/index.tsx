@@ -6,12 +6,10 @@ import { createProductHttpReader } from '../../../transport/product-http-reader.
 import { ProductList,defaultProductListQuery } from './list.tsx';
 import { createProductManagementQuery,guardedProductManagementReader } from '../../../products/query-controller.ts';
 export interface ProductListMountOptions {notify?:(message:string)=>void;scope:ReadScope;http:HttpQueryOptions;onAccessFailure:(e:HttpQueryError)=>void;openEditor:(id:string|null)=>void;openDetails?:(id:string)=>void}
-/** Same original #products route/host; C/F1 owns routing and session. */
 export function mountProductList(host:HTMLElement,options:ProductListMountOptions){
  const root=createRoot(host),source=createProductManagementHttpReader(options.http);
  const reader=guardedProductManagementReader(options.scope,source,options.onAccessFailure),query=createProductManagementQuery(options.scope,reader);
  const prepared={reader,query};
- // The route has verified identity and resources. Start its scoped read without waiting for React's first commit.
  void query.run(defaultProductListQuery());
  root.render(<ProductList {...(options.notify?{notify:options.notify}:{})} scope={options.scope} reader={source} prepared={prepared} productReader={createProductHttpReader(options.http)} onAccessFailure={options.onAccessFailure} openEditor={options.openEditor} {...(options.openDetails?{openDetails:options.openDetails}:{})}/>);
  let disposed=false;

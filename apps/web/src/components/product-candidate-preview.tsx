@@ -5,7 +5,6 @@ import type { ProductReadOnlyReader } from '../inventory/product-contracts.ts';
 import { assertProductBasics, assertProductImages, assertProductSpecifications } from '../inventory/product-model.ts';
 import { useProductRead } from '../inventory/product-tab-state.tsx';
 
-/** Only the currently active suggestion owns these existing target-only reads. */
 export function ProductCandidatePreview(props: { readonly parent: ReadScope; readonly reader: ProductReadOnlyReader; readonly productId: string }) {
   const [owned, setOwned] = useState<{ parent: ReadScope; reader: ProductReadOnlyReader; scope: ReadScope } | null>(null);
   useEffect(() => {

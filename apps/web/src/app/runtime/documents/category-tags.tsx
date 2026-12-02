@@ -1,7 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import type { NormalSalesRow } from './normal-list-reader.ts';
-/** Explicit CURRENT read projection; never implies a saved historical category. */
 export function CategoryTags({summary,more}:{summary:NormalSalesRow['categorySummary'];more?:(anchor:HTMLButtonElement)=>void}){
  if(!summary)return <span className="tc-product-tags">分类统计未提供</span>;
  if(summary.basis==='UNKNOWN')return <span className="tc-product-tags" title="历史单据未记录分类；未按当前商品资料推断">历史未记录分类</span>;
@@ -10,8 +9,6 @@ export function CategoryTags({summary,more}:{summary:NormalSalesRow['categorySum
  return <span className="tc-product-tags" title={'按当前商品分类统计 · '+summary.items.map(text).join(' · ')}>{summary.items.map((item,index)=><span className="tc-product-tag" key={item.categoryId??index}>{text(item)}</span>)}{summary.hasMore&&(more?<button type="button" className="tc-product-tag tc-more-tag" onClick={event=>{event.stopPropagation();more(event.currentTarget);}} aria-haspopup="dialog">{label}</button>:<span className="tc-product-tag">{label}</span>)}</span>;
 }
 
-/** Detail already owns the bounded full projection; expanding never refetches or
- * substitutes a current catalogue for an unknown historical category. */
 export function FullCategoryTags({summary}:{summary:NormalSalesRow['categorySummary']}){
  const [anchor,setAnchor]=useState<HTMLButtonElement|null>(null),pop=useRef<HTMLDivElement>(null);
  const close=(focus=false)=>{if(focus)anchor?.focus();setAnchor(null);};

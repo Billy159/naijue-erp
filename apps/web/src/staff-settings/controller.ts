@@ -17,7 +17,6 @@ export interface StaffEditorSnapshot {
 }
 export interface StaffEditorOptions {
   readonly client: StaffCommandClient; readonly reader: StaffSettingsReader; readonly newRequestKey: () => string;
-  /** Enabled only by C/F1 after the shared backend and real isolated PG gate. */
   readonly writesEnabled: () => boolean;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   readonly onCommitted?: (result: StaffCommandResult) => void;
@@ -32,8 +31,6 @@ const emptyWrite = (): StaffWriteState => ({ phase: 'idle', original: null, resu
 const emptyReadback = (): StaffEditorSnapshot['readback'] => ({ phase: 'idle', record: null, error: null });
 const unresolved = (write: StaffWriteState) => ['submitting', 'uncertain', 'recovering'].includes(write.phase);
 
-/** One atomic staff+account command. Only a non-secret identity survives dispatch.
- * Session owner survives route unmount; identity invalidation clears it. */
 export class StaffSettingsController {
   readonly scope: ReadScope; readonly intent: StaffEditorIntent;
   readonly #roles: readonly StaffRoleOption[]; readonly #options: StaffEditorOptions | undefined;
@@ -57,7 +54,6 @@ export class StaffSettingsController {
   update(patch: Partial<StaffSettingsDraft>): void {
     if (!this.scope.active || this.#snapshot.disposed || !this.#snapshot.draft || this.locked || this.intent !== 'edit') return;
     const old = this.#snapshot.draft;
-    // Explicit whitelist: untyped callers cannot smuggle password/provider fields into public snapshots.
     const hall = patch.hall === undefined ? old.hall : patch.hall;
     const draft = immutable({ name: patch.name ?? old.name, role: patch.role ?? old.role,
       hall: hall ? { id: hall.id, name: hall.name } : null, contact: patch.contact ?? old.contact,
@@ -66,7 +62,6 @@ export class StaffSettingsController {
     const passwordIntent = !optOut && this.#snapshot.passwordIntent, needsPasswordReentry = !optOut && this.#snapshot.needsPasswordReentry;
     this.#publish({ ...this.#snapshot, draft, errors: Object.freeze({}), dirty: passwordIntent || JSON.stringify(draft) !== JSON.stringify(this.#baseline), passwordIntent, needsPasswordReentry, closePrompt: false });
   }
-  /** Nonsecret presence/intent only; the input must never pass plaintext here. */
   setPasswordIntent(present: boolean): void {
     if (typeof present !== 'boolean' || !this.#alive() || !this.#snapshot.draft || this.locked || this.intent !== 'edit') return;
     this.#publish({ ...this.#snapshot, passwordIntent: present, needsPasswordReentry: false, errors: Object.freeze({}),
@@ -76,7 +71,6 @@ export class StaffSettingsController {
     if (!this.#alive() || this.locked || !this.#snapshot.passwordIntent) return;
     this.#publish({ ...this.#snapshot, needsPasswordReentry: true });
   }
-  /** Existing reset intent cannot silently disappear after a definite rejection. */
   cancelPasswordReset(): void {
     if (!this.record?.account || !this.#snapshot.draft || this.locked || this.#snapshot.disposed) return;
     this.#publish({ ...this.#snapshot, passwordIntent: false, needsPasswordReentry: false, errors: Object.freeze({}),
@@ -102,7 +96,6 @@ export class StaffSettingsController {
     const original = staffReceiptIdentity(command), hadPassword = (command.action === 'CREATE' || command.action === 'EDIT') && command.account?.password != null;
     this.#publish({ ...this.#snapshot, needsPasswordReentry: hadPassword, passwordIntent: hadPassword,
       closePrompt: false, write: { phase: 'submitting', original, result: null, error: null } });
-    // No command captured by settlement callbacks or session state. Transport owns only the in-flight body.
     let pending: Promise<StaffCommandResult>;
     try { pending = options.client.execute(command, this.#controller.signal); }
     catch (error: unknown) { pending = Promise.reject(error); }
@@ -184,7 +177,6 @@ export class StaffSettingsController {
     for (const listener of [...this.#listeners]) { try { listener(); } catch { /* Cleanup must finish. */ } }
   }
 }
-/** Frozen App keeps only presentation conditions across ordinary menu returns. */
 export interface StaffSettingsViewState {
   draft: StaffSettingsQuery; executed: StaffSettingsQuery; hall: SettingsReference | null;
   readonly tableScroll: { top: number; left: number };

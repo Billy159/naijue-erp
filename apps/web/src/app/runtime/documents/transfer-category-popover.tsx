@@ -4,7 +4,6 @@ import {CategoryTags} from './category-tags.tsx';
 import {documentRowKey,type NormalTransferRow} from './normal-list-reader.ts';
 import type {ReplicaTransferSession} from './transfers-session.ts';
 import {HttpQueryError} from '../../../transport/http-query.ts';
-/** One popover/one read owner for the visible list, never one detail request per row. */
 export function useTransferCategoryPopover(session:ReplicaTransferSession,listRevision:unknown,denied:(error:HttpQueryError)=>void){
  const query=session.categoryDetails,state=useSyncExternalStore(query.subscribe,query.getSnapshot,query.getSnapshot);
  const [target,setTarget]=useState<{row:NormalTransferRow;anchor:HTMLButtonElement}|null>(null),[position,setPosition]=useState({left:8,top:8});

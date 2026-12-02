@@ -32,7 +32,6 @@ function wait<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
     if (signal.aborted) abort();
   });
 }
-/** One operation-local cooperative budget; it never changes a read's facts. */
 function outputCheckpoint(signal:AbortSignal){
   let started=performance.now();
   return async(force=false)=>{
@@ -40,8 +39,6 @@ function outputCheckpoint(signal:AbortSignal){
     if(force||performance.now()-started>=8){await wait(new Promise<void>(resolve=>setTimeout(resolve,0)),signal);started=performance.now();if(signal.aborted)throw new HttpQueryError('aborted','OUTPUT_ABORTED');}
   };
 }
-/** One authenticated full-filter read. No page loop, aggregate-as-row substitute,
- * global cache or JSON whole-response byte cap. Only committed, complete EOF escapes. */
 export function createInventoryOutputReader(options: HttpQueryOptions): InventoryOutputReader {
   const origin = new URL(options.origin);
   if (typeof options.fetch !== 'function' || !['http:', 'https:'].includes(origin.protocol) || origin.origin !== options.origin || origin.username || origin.password

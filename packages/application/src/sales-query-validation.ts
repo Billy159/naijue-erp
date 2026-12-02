@@ -1,3 +1,4 @@
+import type { SalesFilterReferenceQuery } from "./sales-query-ports.ts";
 import { DomainError } from "../../domain/src/errors.ts";
 import { businessDate, entityId } from "../../domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../domain/src/values.ts";
@@ -17,7 +18,6 @@ function id<K extends EntityKind>(kind: K, value: unknown): EntityId<K> {
 function selections<T>(value: unknown, maximum: number, parse: (value: unknown) => T): readonly T[] {
   if (!Array.isArray(value) || value.length > maximum) invalidSalesQuery();
   for (let index = 0; index < value.length; index++) if (!Object.hasOwn(value, index)) invalidSalesQuery();
-  // Array.from visits holes rather than silently preserving a sparse selection.
   const result = Array.from(value, parse);
   if (new Set(result).size !== result.length) invalidSalesQuery();
   return Object.freeze(result);
@@ -70,7 +70,6 @@ export function checkedSalesReadScope(value: SalesReadScope): SalesReadScope {
       }
       return Object.freeze(result) as SalesReadScopeClause;
     });
-    // An empty grant set is a denied scope, never shorthand for all records.
     if (!clauses.length) throw new DomainError("FORBIDDEN", "No authorized sales scope");
     return Object.freeze({ kind: "restricted", clauses: Object.freeze(clauses) });
   } catch (error) {
@@ -80,4 +79,16 @@ export function checkedSalesReadScope(value: SalesReadScope): SalesReadScope {
 }
 export function activeSalesRead(signal: AbortSignal): void {
   if (signal.aborted) throw new DomainError("SALES_READ_ABORTED", "Sales read is no longer active");
+}
+
+export function parseSalesFilterReferenceQuery(value: unknown): SalesFilterReferenceQuery {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalidSalesQuery();
+  const row = value as Record<string, unknown>;
+  const keys = ["kind", "search", "page", "pageSize"];
+  if (Object.keys(row).length !== keys.length || !keys.every(key => Object.hasOwn(row, key))) invalidSalesQuery();
+  if (!["hall", "salesperson", "customer", "warehouse"].includes(row.kind as string)
+    || typeof row.search !== "string" || row.search.length > 200 || row.search.trim() !== row.search || /[\u0000-\u001f\u007f]/.test(row.search)
+    || typeof row.page !== "number" || !Number.isSafeInteger(row.page) || row.page < 1
+    || row.pageSize !== 20 || !Number.isSafeInteger(row.page * 20)) invalidSalesQuery();
+  return Object.freeze({ kind: row.kind as SalesFilterReferenceQuery["kind"], search: row.search, page: row.page, pageSize: 20 });
 }

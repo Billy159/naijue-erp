@@ -1,4 +1,3 @@
-/** Authoritative page styles. Historical demo sheets are reference-only, never layered at runtime. */
 export const finalStyleSources:Readonly<Record<string,string>>={
  'arco-documents.css':'styles/arco-documents.css','arco-products.css':'styles/arco-products.css',
  'arco-settings.css':'styles/arco-settings.css','arco-catalogue.css':'styles/arco-catalogue.css',
@@ -12,5 +11,4 @@ export const replicaCommonStyles:readonly string[]=['ui-tokens.css','final-base.
 export const replicaRouteStyles:Readonly<Record<string,string>>={inventory:'inventory-workbench.css',products:'product-current.css',catalogue:'product-current.css',settings:'basic-settings.css',sales:'sales-current.css',transfer:'transfer-current.css'};
 export function replicaStyleGroup(route:string):string{return route==='inventory'?'inventory':route.startsWith('products')?'products':route.startsWith('sales')?'sales':route.startsWith('transfer')?'transfer':route.startsWith('settings')||route==='customers'||route==='suppliers'?'settings':'catalogue';}
 
-/** Inventory and documents share the date, product picker and read-only product drawer. */
 export const replicaRouteArco:Readonly<Record<string,string>>={inventory:'arco-documents.css',sales:'arco-documents.css',transfer:'arco-documents.css',products:'arco-products.css',catalogue:'arco-catalogue.css',settings:'arco-settings.css'};

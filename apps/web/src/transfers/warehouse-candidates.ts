@@ -15,15 +15,10 @@ export interface WarehouseCandidateSnapshot {
   readonly page: number;
   readonly hasMore: boolean;
   readonly limitReached: boolean;
-  /** Only a complete, unsearched single response proves the entire set. The
-   * existing API does not supply a cross-page catalogue snapshot/revision. */
   readonly completeUniverse: boolean;
   readonly error: unknown | null;
 }
 
-/** One popup activation, no shared cache or background enumeration. Every next
- * page requires another explicit scroll. Search/close/identity abort and detach
- * stale transports, and a synchronous busy guard serializes repeated scrolls. */
 export class WarehouseCandidates {
   readonly #scope: ReadScope;
   readonly #query: LatestQuery<TransferWarehouseParameters, TransferWarehousePage>;

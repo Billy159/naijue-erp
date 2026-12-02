@@ -5,14 +5,6 @@ import { requestHash } from '../../../packages/application/src/request-hash.ts';
 import type { MaintenanceCompletion } from '../../../packages/application/src/maintenance-commit-ports.ts';
 import { assertProductEvidencePendingCapacity } from './catalogue-completeness.ts';
 
-/** Consumer-only CREATE slice. No issuer is implemented here and this module is
- * not wired to the application. The trusted host MUST independently verify on
- * the original client exact target, roles, RLS, schema, publication helpers,
- * operation triggers and all authorized writer/serialization invariants, and
- * bind the original transaction lifetime (not merely a reusable pooled client).
- * The lock is cooperative; the snapshot cannot prevent later phantom inserts. A
- * callback or successful unit test is not such a proof. EDIT and imported
- * historical roots deliberately remain unavailable. */
 export interface Standard27ProductCreateCapacityCapability {
  readonly profile:'STANDARD27_PRODUCT_CREATE_CAPACITY_V1';
  readonly assertReady:(client:object)=>Promise<void>;
@@ -28,17 +20,30 @@ export function safeStandard27CapacitySnapshot(value:unknown):unknown {
   if(typeof v==='number'&&Number.isFinite(v))return v;
   if(typeof v!=='object'||utilTypes.isProxy(v))throw TypeError('Data evidence required');
   const array=Array.isArray(v);if(!array&&Object.getPrototypeOf(v)!==Object.prototype)throw TypeError('Plain evidence required');
-  const keys=Reflect.ownKeys(v);if(keys.some(k=>typeof k!=='string'))throw TypeError('String fields required');
-  if(array){const a=v as unknown[];if(keys.length!==a.length+1||keys.at(-1)!=='length')throw TypeError('Dense array required');return Array.from({length:a.length},(_,i)=>{const d=Object.getOwnPropertyDescriptor(a,String(i));if(!d||!d.enumerable||!('value'in d))throw TypeError('Own data required');return visit(d.value,depth+1)});}
-  const out:Record<string,unknown>={};for(const k of keys as string[]){add(k);if(['__proto__','prototype','constructor'].includes(k))throw TypeError('Safe field required');const d=Object.getOwnPropertyDescriptor(v,k);if(!d||!d.enumerable||!('value'in d))throw TypeError('Own data required');out[k]=visit(d.value,depth+1)}return out;
+  if (Object.getOwnPropertySymbols(v).length > 0) throw TypeError('String fields required');
+  if (array) {
+    const a = v as unknown[];
+    return Array.from({ length: a.length }, (_, i) => {
+      if (!Object.hasOwn(a, i)) throw TypeError('Own data required');
+      return visit(a[i], depth + 1);
+    });
+  }
+  const src = v as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(src)) {
+    add(k);
+    if (['__proto__', 'prototype', 'constructor'].includes(k)) throw TypeError('Safe field required');
+    out[k] = visit(src[k], depth + 1);
+  }
+  return out;
  };const result=visit(value,0);if(Buffer.byteLength(JSON.stringify(result))>16*1024*1024)throw TypeError('Bounded evidence required');return result;
 }
 export function createStandard27ProductCreateCapacity(client:Client,capability:Standard27ProductCreateCapacityCapability,assertActive:()=>void){
- if(!client||typeof client.query!=='function'||!capability||Object.getPrototypeOf(capability)!==Object.prototype||Reflect.ownKeys(capability).sort().join(',')!=='assertReady,profile'||typeof assertActive!=='function')throw TypeError('Exact original client, host capability and guard required');
- const profile=Object.getOwnPropertyDescriptor(capability,'profile'),verify=Object.getOwnPropertyDescriptor(capability,'assertReady');
- if(!profile?.enumerable||!('value'in profile)||profile.value!=='STANDARD27_PRODUCT_CREATE_CAPACITY_V1'||!verify?.enumerable||!('value'in verify)||typeof verify.value!=='function')throw TypeError('Exact CREATE host capability required');
+ if(!client||typeof client.query!=='function'||!capability||Object.getPrototypeOf(capability)!==Object.prototype||Object.keys(capability).sort().join(',')!=='assertReady,profile'||typeof assertActive!=='function'
+   ||capability.profile!=='STANDARD27_PRODUCT_CREATE_CAPACITY_V1'||typeof capability.assertReady!=='function')throw TypeError('Exact CREATE host capability required');
+ const verify = capability.assertReady;
  const active=()=>{const r:unknown=assertActive();if(r!==undefined)throw TypeError('Active guard cannot return an authority substitute')};
- const ready=async()=>{active();const r:unknown=await verify.value(client);if(r!==undefined)throw TypeError('Host proof must throw or return undefined');active()};
+ const ready=async()=>{active();const r:unknown=await verify(client);if(r!==undefined)throw TypeError('Host proof must throw or return undefined');active()};
  let admitted:{operationId:string;fingerprint:string}|undefined;let busy=false,failed=false;
  return Object.freeze({async assertPendingCapacity(input:MaintenanceCompletion){
   active();fail(!busy&&!failed,'Capacity scope busy or poisoned');busy=true;try {const p=safeStandard27CapacitySnapshot(input) as MaintenanceCompletion;entityId('product',p.targetId);

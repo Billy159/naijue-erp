@@ -6,7 +6,7 @@ import type { ProductBarcodePage, ProductBarcodeQuery, ProductBarcodeQueryResult
 export function checkedProductDefaultScheme(value: unknown): ProductDefaultScheme {
   requireDomain(value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype && Object.hasOwn(value, "state"),
     "INVALID_DATABASE_VALUE", "Invalid product default scheme response");
-  const row = value as Record<string, unknown>, keys = Reflect.ownKeys(row);
+  const row = value as Record<string, unknown>, keys = Object.keys(row);
   if (row.state === "NOT_SET" && keys.length === 1) return { state: "NOT_SET" };
   if (row.state === "UNAVAILABLE" && keys.length === 2 && Object.hasOwn(row, "reason") && row.reason === "NO_PRODUCT_SCHEME_FIELD")
     return { state: "UNAVAILABLE", reason: "NO_PRODUCT_SCHEME_FIELD" };
@@ -19,7 +19,7 @@ export function invalidProductDetailsQuery(): never { throw new DomainError("INV
 export function parseProductDetailsPageQuery(value: unknown): ProductDetailsPageQuery {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalidProductDetailsQuery();
   const row = value as Record<string, unknown>;
-  if (Reflect.ownKeys(row).length !== 3 || !["productId", "page", "pageSize"].every(key => Object.hasOwn(row, key))) invalidProductDetailsQuery();
+  if (Object.keys(row).length !== 3 || !["productId", "page", "pageSize"].every(key => Object.hasOwn(row, key))) invalidProductDetailsQuery();
   const { productId } = parseProductQuery({ productId: row.productId });
   if (typeof row.page !== "number" || !Number.isSafeInteger(row.page) || row.page < 1
     || (row.pageSize !== 20 && row.pageSize !== 50 && row.pageSize !== 100)
@@ -29,7 +29,7 @@ export function parseProductDetailsPageQuery(value: unknown): ProductDetailsPage
 export function parseProductBarcodeQuery(value: unknown): ProductBarcodeQuery {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalidProductDetailsQuery();
   const row = value as Record<string, unknown>, filtered = Object.hasOwn(row, "skuId"), skuView = Object.hasOwn(row, "view");
-  if (filtered && skuView || Reflect.ownKeys(row).length !== (filtered || skuView ? 4 : 3)
+  if (filtered && skuView || Object.keys(row).length !== (filtered || skuView ? 4 : 3)
     || !["productId", "page", "pageSize"].every(key => Object.hasOwn(row, key))) invalidProductDetailsQuery();
   const p = parseProductDetailsPageQuery({ productId: row.productId, page: row.page, pageSize: row.pageSize });
   if (skuView) { if (row.view !== "SKU") invalidProductDetailsQuery(); return Object.freeze({ ...p, view: "SKU" }); }
@@ -52,7 +52,7 @@ export function checkedProductBarcodeSkuPage(value: unknown, parameters: Product
   const data = (ok: unknown): void => requireDomain(ok, "INVALID_DATABASE_VALUE", "Invalid SKU barcode page response");
   const object = (input: unknown, keys: readonly string[]): Record<string, unknown> => {
     data(input !== null && typeof input === "object" && Object.getPrototypeOf(input) === Object.prototype);
-    const row = input as Record<string, unknown>; data(Reflect.ownKeys(row).length === keys.length && keys.every(key => Object.hasOwn(row, key))); return row;
+    const row = input as Record<string, unknown>; data(Object.keys(row).length === keys.length && keys.every(key => Object.hasOwn(row, key))); return row;
   };
   const integer = (v: unknown): number => { data(typeof v === "number" && Number.isSafeInteger(v) && v >= 0); return v as number; };
   const id = (v: unknown): string => { data(typeof v === "string"); return entityId("product", v as string); };
@@ -94,7 +94,7 @@ export function checkedProductDetailsScope<P extends ProductDetailsScopedRead>(r
   const parameters = parse(read.parameters), intended = parse(read.intent.parameters);
   requireDomain(JSON.stringify(parameters) === JSON.stringify(intended), "FORBIDDEN", "Intent and product parameters differ");
   const grant = read.grant;
-  requireDomain(grant && Reflect.ownKeys(grant).length === 2 && Object.hasOwn(grant, "kind") && Object.hasOwn(grant, "productId")
+  requireDomain(grant && Object.keys(grant).length === 2 && Object.hasOwn(grant, "kind") && Object.hasOwn(grant, "productId")
     && grant.kind === kind && grant.productId === parameters.productId, "FORBIDDEN", "Exact per-tab product grant required");
   return read;
 }
@@ -113,7 +113,6 @@ export function checkedProductStockPage(value: ProductWarehouseStockPage, parame
     else requireDomain(["UNKNOWN", "MISSING", "UNMAPPED", "READ_FAILED"].includes(item.state) && item.quantity === null, "INVALID_DATABASE_VALUE", "Unknown stock cannot carry a guessed quantity");
     return { warehouseId: item.warehouseId, warehouseName: item.warehouseName, skuId: item.skuId, quantity: item.quantity, state: item.state };
   });
-  // Do not serialize additional private provider/driver properties from the inventory adapter.
   return { productId: value.productId, page: value.page, pageSize: value.pageSize, total: value.total, items };
 }
 export function productDetailsIntent(kind: "prices", parameters: ReturnType<typeof parseProductQuery>): ProductDetailsReadIntent;
@@ -127,7 +126,7 @@ export function productDetailsIntent(kind: ProductDetailsReadIntent["kind"], par
 export function parseProductStockOverviewQuery(value: unknown): ProductStockOverviewQuery {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalidProductDetailsQuery();
   const row = value as Record<string, unknown>;
-  if (Reflect.ownKeys(row).length !== 2 || !["productId", "warehouseMode"].every(key => Object.hasOwn(row, key))
+  if (Object.keys(row).length !== 2 || !["productId", "warehouseMode"].every(key => Object.hasOwn(row, key))
     || (row.warehouseMode !== "NON_ZERO" && row.warehouseMode !== "ALL")) invalidProductDetailsQuery();
   const { productId } = parseProductQuery({ productId: row.productId });
   return Object.freeze({ productId, warehouseMode: row.warehouseMode });
@@ -138,7 +137,7 @@ export function checkedProductStockOverviewScope(read: ProductStockOverviewScope
   requireDomain(read.intent?.kind === "stock-overview", "FORBIDDEN", "Explicit stock overview intent required");
   const p = parseProductStockOverviewQuery(read.parameters), intended = parseProductStockOverviewQuery(read.intent.parameters), grant = read.grant;
   requireDomain(p.productId === intended.productId && p.warehouseMode === intended.warehouseMode && grant
-    && Reflect.ownKeys(grant).length === 2 && Object.hasOwn(grant, "kind") && Object.hasOwn(grant, "productId")
+    && Object.keys(grant).length === 2 && Object.hasOwn(grant, "kind") && Object.hasOwn(grant, "productId")
     && grant.kind === "stock" && grant.productId === p.productId, "FORBIDDEN", "Exact original stock-tab grant required");
   return read;
 }
@@ -151,7 +150,6 @@ function overviewCount(value: unknown, limit: number): number { overviewData(typ
 function overviewQuantity(value: unknown): string {
   overviewData(typeof value === "string" && value.length <= 100 && /^(?:0|-?[1-9]\d*)$/.test(value)); return value;
 }
-/** Validates the complete producer result without recomputing inventory or guessing missing rows. */
 export function checkedProductStockOverviewResult(value: unknown, parameters: ProductStockOverviewQuery): ProductStockOverviewResult {
   const r = overviewObject(value), c = overviewObject(r.counts), t = overviewObject(r.total);
   overviewData(r.kind === "PRODUCT_STOCK_OVERVIEW_V1" && r.productId === parameters.productId && r.warehouseMode === parameters.warehouseMode

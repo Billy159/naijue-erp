@@ -1,5 +1,3 @@
-// Temporary fixed form options from frozen Demo b8bcfe3,
-// frontend/product-master.js:28–30. Keep early shape codes as strings.
 export const productThicknessOptions = ['薄款', '常规', '厚款'] as const;
 
 export const productCollarOptions = [

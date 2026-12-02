@@ -1,7 +1,7 @@
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
-import type { StaffMaintenanceAggregate, StaffMaintenanceRecord, StaffMaintenanceTransaction, StaffMaintenanceUnitOfWork } from "../../../packages/application/src/staff-maintenance-ports.ts";
-import type { AccountMaintenanceRecord } from "../../../packages/application/src/account-maintenance-ports.ts";
+import type { StaffMaintenanceAggregate, StaffMaintenanceRecord, StaffMaintenanceTransaction, StaffMaintenanceUnitOfWork } from "../../../packages/application/src/staff-maintenance-service.ts";
+import type { AccountMaintenanceRecord } from "../../../packages/application/src/account-maintenance-service.ts";
 import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
 import { booleanValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
 const uuid = (v: unknown): string => entityId("staff", stringValue(v));

@@ -16,8 +16,6 @@ export interface InventoryProductDrawerOptions {
  readonly onAccessFailure:(error:HttpQueryError)=>void;
  readonly anchor:HTMLElement|null;readonly viewport:HTMLElement|null;readonly onClosed?:()=>void;
 }
-/** Inventory view-product's original three-tab Drawer, not the product menu's
- * six-tab route. F1 loads the unchanged ordered product CSS before calling. */
 export function openInventoryProductDrawer(options:InventoryProductDrawerOptions):()=>void {
  if(!options.parent.active)return()=>{};
  const position={top:options.viewport?.scrollTop??0,left:options.viewport?.scrollLeft??0};
@@ -41,7 +39,6 @@ function InventoryProductDrawer(p:InventoryProductDrawerOptions&{scope:ReadScope
  const changeTab=(next:string)=>{
   if(next===tab||!visible||!p.scope.active)return;
   const content=workbench.current?.querySelector<HTMLElement>('.arco-tabs-content');
-  // Capture before destroyOnHide changes the shared container's scroll height.
   if(content)positions.current.set(tab,{top:content.scrollTop,left:content.scrollLeft});
   pendingPosition.current={tab:next,...(positions.current.get(next)??{top:0,left:0})};
   setTab(next);

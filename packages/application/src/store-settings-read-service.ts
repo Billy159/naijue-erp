@@ -2,8 +2,6 @@ import type { ActorContext } from './ports.ts';
 import type { StoreSettingsKind, StoreSettingsReadDependencies, StoreSettingsReadIntent, StoreSettingsScopedRead } from './store-settings-read-ports.ts';
 import { activeStoreSettingsRead, checkedStoreSettingsActor, checkedStoreSettingsGrant, parseStoreSettingsDetailQuery, parseStoreSettingsListQuery, validateStoreSettingsDetail, validateStoreSettingsPage } from './store-settings-read-validation.ts';
 
-/** Inert directory/detail reads. Explicit server policy on EVERY request; no role,
- * transaction candidate, native-import or browser-provided authority fallback. */
 export function createStoreSettingsReadService(dependencies: StoreSettingsReadDependencies) {
   if (typeof dependencies?.authorization?.authorize !== 'function' || typeof dependencies.reader?.readList !== 'function' || typeof dependencies.reader.readDetail !== 'function') throw new TypeError('Store settings reads require explicit trusted authorization and reader');
   async function read<T>(actor: ActorContext, intent: StoreSettingsReadIntent, signal: AbortSignal, work: (read: StoreSettingsScopedRead) => Promise<T>): Promise<T> {

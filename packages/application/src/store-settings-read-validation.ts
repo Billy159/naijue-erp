@@ -77,8 +77,6 @@ function checkGrant(entry: StoreSettingsEntry, grant: StoreSettingsReadGrant): v
   if (grant.scope.kind === 'CORE_MEMBERS') {
     const ids = entry.kind === 'stores' ? grant.scope.hallIds : grant.scope.warehouseIds;
     if (!ids.includes(entry.id)) invalidResponse();
-    // Preserve actual FK identities; CORE authorizes names only inside its exact
-    // hall/warehouse sets, never an unrelated directory through a default FK.
     const reference = entry.kind === 'stores' ? entry.defaultWarehouse : entry.hall;
     const referenceIds = entry.kind === 'stores' ? grant.scope.warehouseIds : grant.scope.hallIds;
     if (reference !== null && reference.name !== null && !referenceIds.includes(reference.id)) invalidResponse();

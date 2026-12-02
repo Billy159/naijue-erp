@@ -24,8 +24,6 @@ export function createSalesDetailQuery(scope: ReadScope, reader: SalesReader): L
   return new LatestQuery({ scope, execute: read => reader.readDetail(read), versionOf: data => BigInt(data.document.header.version) });
 }
 export const salesTarget = (salesId: string): SalesDetailQuery => parseSalesDetailQuery({ salesId });
-/** Committed PostgreSQL sales codec uses scale 2. No floating point arithmetic,
- * locale Number conversion, rounding, currency guess or absolute-value coercion. */
 export function salesMoney(value: string): string {
   if (!/^(?:0|[1-9]\d*|-[1-9]\d*)$/.test(value)) throw new TypeError('Invalid exact sales amount.');
   const negative = value.startsWith('-'); const digits = negative ? value.slice(1) : value;

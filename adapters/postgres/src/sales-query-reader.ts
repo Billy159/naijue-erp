@@ -1,13 +1,11 @@
-import {HISTORICAL_SALES_HALL_PROJECTION_SQL,decodeHistoricalSalesHallProjection,decodeLegacySalesHallProjection} from './sales-historical-hall-projection.ts';
-import { historicalSaleOriginProjection } from '../../../packages/application/src/sales-retained-approval.ts';
-import { readSalesRetainedApprovalEvidence } from './sales-retained-approval-reader.ts';
-import type { PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
-import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from './ordinary-document-list-reader.ts';
-import { authorizedEffectiveDocumentIdentity, assertEffectiveDocumentPage, nullableEffectiveDocumentQuantity as normalNullableQuantity, nullableEffectiveDocumentMoney as normalNullableMoney } from '../../../packages/application/src/authorized-effective-documents.ts';
+import { HISTORICAL_SALES_HALL_PROJECTION_SQL, decodeHistoricalSalesHallProjection } from "./sales-historical-hall-projection.ts";
+import { historicalSaleOriginProjection } from "../../../packages/application/src/sales-retained-approval.ts";
+import { readSalesRetainedApprovalEvidence } from "./sales-retained-approval-reader.ts";
+import type { PublishedDocumentAnchorProfile } from "./published-document-inventory-anchor-reader.ts";
+import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from "./ordinary-document-list-reader.ts";
+import { nullableEffectiveDocumentQuantity as normalNullableQuantity, nullableEffectiveDocumentMoney as normalNullableMoney } from "../../../packages/application/src/authorized-effective-documents.ts";
 import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authorization.ts";
-import { checkedNativeRuntime26Capability, type NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
-import type { DocumentCategorySummary, DocumentProductSummary, DocumentHistoryCoverage, SalesUnifiedListPage, SalesUnifiedSummary } from "../../../packages/application/src/sales-query-ports.ts";
-import type { TransferListQuery, TransferScopedRead } from "../../../packages/application/src/transfer-query-ports.ts";
+import type { DocumentCategorySummary, DocumentProductSummary, SalesUnifiedListPage } from "../../../packages/application/src/sales-query-ports.ts";
 import type { Pool } from "pg";
 import type { SalesDocument, SalesHeaderRow, SalesLineRow, SalesSettlementRow } from "../../../packages/domain/src/documents.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
@@ -15,7 +13,7 @@ import { businessDate, decimalToMinor, entityId } from "../../../packages/domain
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import type { SalesDetail, SalesDetailQuery, SalesFilterReferencePage, SalesFilterReferenceQuery, SalesHistoryPage, SalesHistoryQuery, SalesListPage, SalesListQuery, SalesReadScope, SalesScopedRead, SalesSettlementStatistics, SalesSummary, SalesSummaryQuantities, TrustedSalesSnapshotReader } from "../../../packages/application/src/sales-query-ports.ts";
 import { activeSalesRead, checkedSalesReadScope, parseSalesDetailQuery, parseSalesHistoryQuery, parseSalesListQuery } from "../../../packages/application/src/sales-query-validation.ts";
-import { parseSalesFilterReferenceQuery } from "../../../packages/application/src/sales-reference-query-validation.ts";
+import { parseSalesFilterReferenceQuery } from "../../../packages/application/src/sales-query-validation.ts";
 import { booleanValue, integerValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
 
 export interface PgSalesQueryResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
@@ -27,7 +25,6 @@ export interface PgSalesQueryPool { connect(): Promise<PgSalesQueryClient> }
 type PgPoolCompatibility = Pool extends PgSalesQueryPool ? true : never;
 const pgPoolCompatibility: PgPoolCompatibility = true;
 void pgPoolCompatibility;
-/** Technical response bound, not a business maximum; oversized native detail fails, never truncates. */
 export const SALES_DETAIL_MAX_CURRENT_LINES = 2000;
 export const SALES_DETAIL_MAX_SETTLEMENTS = 2000;
 const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
@@ -48,7 +45,6 @@ function summaryQuantities(row: Record<string, unknown>): SalesSummaryQuantities
   requireDomain(quantity === outgoingQuantity - incomingQuantity, "INVALID_DATABASE_VALUE", "Sales quantity totals disagree");
   return { quantity, incomingQuantity, outgoingQuantity };
 }
-/** Aggregates may exceed one decimal(18,2) row. Preserve arbitrary-precision numeric sums, without row caps. */
 function aggregateMoney(value: unknown) { return decimalToMinor(stringValue(value), { scale: 2 }); }
 const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const SUMMARY_COLUMNS = `h.id, h.number, h.business_type, to_char(h.business_date, 'YYYY-MM-DD') AS business_date,
@@ -132,20 +128,12 @@ function rowOf(result: PgSalesQueryResult): Record<string, unknown> {
  * The constructor does not connect. Scripted protocol tests do not prove PostgreSQL SQL execution. */
 export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
   private readonly pool: PgSalesQueryPool;
-  private readonly normalLists: NativeDocumentListOptions | undefined;
   private readonly ordinaryDetail: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions | undefined;
   private readonly anchorProfile: PublishedDocumentAnchorProfile;
-  constructor(pool: PgSalesQueryPool, options?: NativeDocumentListOptions | OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions,
-    anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
+  constructor(pool: PgSalesQueryPool, options?: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions,
+    anchorProfile: PublishedDocumentAnchorProfile = "EXACT27") {
     this.anchorProfile = anchorProfile;
-    const ordinary = options?.profile === 'source-confirmed-ordinary-documents-v1' || options?.profile === 'source-confirmed-unified-native-v1';
-    const normalLists = ordinary ? undefined : options as NativeDocumentListOptions | undefined;
-    if (ordinary && options) this.ordinaryDetail = checkedOrdinaryDocumentListOptions(options as OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions);
-    if (!(import.meta as ImportMeta & { exact35?: boolean }).exact35 && normalLists !== undefined) {
-      const runtime26 = checkedNativeRuntime26Capability(normalLists.runtime26);
-      if (normalLists.profile !== "source-confirmed-normal-document-lists-v1" || runtime26 === undefined) throw new TypeError("Explicit original runtime and normal-list historical policy required");
-      this.normalLists = { profile: normalLists.profile, runtime26 };
-    }
+    if (options) this.ordinaryDetail = checkedOrdinaryDocumentListOptions(options);
     if (typeof pool?.connect !== "function") throw new TypeError("Sales query reader requires an explicit PostgreSQL pool");
     this.pool = pool;
   }
@@ -185,10 +173,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
         if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`h.hall_id=${p.parameter(identity.hallId)}::uuid`); }
       }
-      let candidates=`EXISTS (SELECT 1 FROM naijue_erp.sales_header h WHERE ${p.where()} AND h.${column} = r.id)`;
-      if (this.normalLists !== undefined) {
-        await normalDocumentReferenceScopeOn(client,this.normalLists,'sales',read,{scope:p.where(),values:p.values});
-      }
+      const candidates = `EXISTS (SELECT 1 FROM naijue_erp.sales_header h WHERE ${p.where()} AND h.${column} = r.id)`;
       const source = `FROM naijue_erp.${table} r WHERE ${candidates} AND ${searched}`;
       const exactTotal = count(rowOf(await query(`SELECT COUNT(*)::text AS exact_total ${source}`, [...p.values])).exact_total);
       const paging = p.page(parameters.page, parameters.pageSize);
@@ -206,36 +191,9 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
     });
   }
   async readList(read: SalesScopedRead<SalesListQuery>): Promise<SalesListPage | SalesUnifiedListPage> {
-    if ((import.meta as ImportMeta & { exact35?: boolean }).exact35) throw new TypeError('Exact35 lists require the ordinary document reader');
-    requireDomain(this.ordinaryDetail === undefined, 'ORDINARY_DOCUMENTS_NOT_READY', 'Explicit ordinary provider required for this operation');
+    if ((import.meta as ImportMeta & { exact35?: boolean }).exact35) throw new TypeError("Exact35 lists require the ordinary document reader");
+    requireDomain(this.ordinaryDetail === undefined, "ORDINARY_DOCUMENTS_NOT_READY", "Explicit ordinary provider required for this operation");
     const parameters = parseSalesListQuery(read.parameters); const p = new Predicate(checkedSalesReadScope(read.scope));
-    if (!(import.meta as ImportMeta & { exact35?: boolean }).exact35 && this.normalLists !== undefined) return this.snapshot(read.signal, async (_query, client) => {
-      const result = await normalDocumentListOn(client, this.normalLists!, "sales", { ...read, parameters }, {
-        from: `naijue_erp.sales_header h LEFT JOIN naijue_erp.hall hall ON hall.id=h.hall_id JOIN naijue_erp.warehouse wh ON wh.id=h.warehouse_id
-          JOIN naijue_erp.customer c ON c.id=h.customer_id LEFT JOIN naijue_erp.staff sp ON sp.id=h.salesperson_id
-          LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.user_account creator_account ON creator_account.id=h.created_by_account_id
-          LEFT JOIN naijue_erp.staff creator ON creator.id=CASE WHEN to_jsonb(h) ? 'created_by_staff_id' THEN (to_jsonb(h)->>'created_by_staff_id')::uuid ELSE creator_account.staff_id END`,
-        columns: `${SUMMARY_COLUMNS},hall.name AS hall_name,wh.name AS warehouse_name,c.name AS customer_name,sp.name AS salesperson_name`, scope: p.where(), values: p.values });
-      const items: SalesUnifiedSummary[] = result.rows.map(row => {
-        const identity = authorizedEffectiveDocumentIdentity(row.dataset, row.batch_id, row.id, row.version);
-        const productSummary = documentProductSummary(row), documentId = id("sales", identity.documentId), effectiveVersion = versionFromSql(identity.effectiveVersion);
-        if (identity.dataset === "LIVE") {
-          return { ...decodeSummary(row, summaryQuantities(row)), dataset: "LIVE", batchId: null, documentId, effectiveVersion, productSummary, categorySummary: documentCategorySummary(row, "QUANTITY") }; }
-        const quantity = normalNullableQuantity(row.quantity), incomingQuantity = normalNullableQuantity(row.incoming_quantity), outgoingQuantity = normalNullableQuantity(row.outgoing_quantity);
-        requireDomain(quantity === null && incomingQuantity === null && outgoingQuantity === null || quantity !== null && incomingQuantity !== null && outgoingQuantity !== null && quantity === outgoingQuantity - incomingQuantity, "INVALID_DATABASE_VALUE", "Historical signed quantity totals disagree");
-        return { ...decodeLegacySalesHallProjection(row),dataset: "HISTORY", batchId: id("operation", identity.batchId), id: documentId, documentId, version: effectiveVersion, effectiveVersion, productSummary, categorySummary: documentCategorySummary(row, "QUANTITY"),
-          number: stringValue(row.number), businessType: choice(row.business_type, ["SALE", "RETURN", "EXCHANGE"]), businessDate: row.business_date === null ? null : businessDate(stringValue(row.business_date)),
-          status: choice(row.status, ["DRAFT", "APPROVED", "VOID"]), hallId: nullableId("hall", row.hall_id), warehouseId: id("warehouse", row.warehouse_id), customerId: id("customer", row.customer_id),
-          salespersonId: nullableId("staff", row.salesperson_id), responsibleStaffId: nullableId("staff", row.responsible_staff_id), responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name),
-          hallName: nullableString(row.hall_name), warehouseName: nullableString(row.warehouse_name), customerName: nullableString(row.customer_name), salespersonName: nullableString(row.salesperson_name),
-          updatedAt: nullableString(row.updated_at), createdLocalAt: nullableString(row.created_local_at), updatedLocalAt: nullableString(row.updated_local_at),
-          quantity, incomingQuantity, outgoingQuantity, grossAmount: normalNullableMoney(row.gross_amount), orderDiscount: normalNullableMoney(row.order_discount), netDue: normalNullableMoney(row.net_due) };
-      });
-      const t = result.totals;
-      return { ...parametersPage(parameters), exactTotal: result.exactTotal, historyCoverage: result.historyCoverage, items,
-        totals: { quantity: normalNullableQuantity(t.quantity), incomingQuantity: normalNullableQuantity(t.incoming_quantity), outgoingQuantity: normalNullableQuantity(t.outgoing_quantity),
-          grossAmount: normalNullableMoney(t.gross_amount), orderDiscount: normalNullableMoney(t.order_discount), netDue: normalNullableMoney(t.net_due) } };
-    });
     p.filter(parameters);
     return this.snapshot(read.signal, async query => {
       const exactTotal = count(rowOf(await query(`SELECT COUNT(*)::text AS exact_total FROM naijue_erp.sales_header h WHERE ${p.where()}`, [...p.values])).exact_total);
@@ -402,26 +360,6 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
 }
 function parametersPage(parameters: { readonly page: number; readonly pageSize: SalesListQuery["pageSize"] }) { return { page: parameters.page, pageSize: parameters.pageSize }; }
 
-/** Exact26 normal lists reuse the original reader lease, source identity and D3
- * publication/effective fragments. This function does not acquire a connection. */
-export interface NativeDocumentListOptions { readonly profile: "source-confirmed-normal-document-lists-v1"; readonly runtime26: NativeRuntime26Capability }
-export interface NormalDocumentListResult {
-  readonly rows: readonly Record<string, unknown>[]; readonly totals: Record<string, unknown>;
-  readonly exactTotal: bigint; readonly historyCoverage: DocumentHistoryCoverage;
-}
-export async function normalDocumentReferenceScopeOn(_client: PgSalesQueryClient, _options: NativeDocumentListOptions,
-  _kind: 'sales' | 'transfers', _read: { readonly actor: SalesScopedRead<SalesListQuery>['actor']; readonly signal: AbortSignal },
-  _native: { readonly scope: string; readonly values: readonly unknown[] }): Promise<never> {
-  throw new TypeError("Historical runtime26 document queries are retired");
-}
-export async function assertNormalReferenceHistoryOn(_scoped: never): Promise<void> {
-  throw new TypeError("Historical runtime26 document queries are retired");
-}
-export async function normalDocumentListOn(_client: PgSalesQueryClient, _options: NativeDocumentListOptions,
-  _kind: 'sales' | 'transfers', _read: SalesScopedRead<SalesListQuery> | TransferScopedRead<TransferListQuery>,
-  _native: { readonly from: string; readonly columns: string; readonly scope: string; readonly values: readonly unknown[] }): Promise<NormalDocumentListResult> {
-  throw new TypeError("Historical runtime26 document queries are retired");
-}
 export function documentProductSummary(row: Record<string, unknown>): DocumentProductSummary {
   const productCount = row.product_count === null ? null : count(row.product_count);
   requireDomain(Array.isArray(row.product_items) && row.product_items.length <= 3 && typeof row.product_has_more === 'boolean', 'INVALID_DATABASE_VALUE', 'Bounded snapshot product preview required');

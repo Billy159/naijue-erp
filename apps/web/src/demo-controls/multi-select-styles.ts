@@ -1,10 +1,8 @@
-/** One action stylesheet owner, never a document/global URL cache. */
 export interface DemoMultiSelectStyles {
   load(): Promise<void>;
   dispose(): void;
 }
 
-/** Called only after first control focus/action. The emitted action is in chunks/. */
 export function createDemoMultiSelectStyles(document: Document, href?: string): DemoMultiSelectStyles {
   let link: HTMLLinkElement | null = null;
   let pending: Promise<void> | null = null;
@@ -13,7 +11,6 @@ export function createDemoMultiSelectStyles(document: Document, href?: string): 
   return {
     load() {
       if (disposed) return Promise.reject(new Error('The multi-select style owner is disposed.'));
-      // Only portable TEST ONLY builders set this after actually inlining this CSS.
       if (document.querySelector('style[data-demo-multi-select-inline]')) return Promise.resolve();
       if (pending) return pending;
       pending = new Promise<void>((resolve, reject) => {

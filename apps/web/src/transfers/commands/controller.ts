@@ -17,8 +17,6 @@ function safeReadError(error: unknown): TransferCommandError {
   return new TransferCommandError('server', 'DETAIL_READ_FAILED', 'read');
 }
 
-/** One bounded, session-owned document workspace. The host retains it across route
- * detach and disposes on identity/permission change. No reads at construction. */
 export class TransferCommandWorkspace {
   get responsibleStaff(): import('../../application/contracts.ts').DocumentResponsibleStaffCapability | undefined { return this.#options.responsibleStaff; }
   readonly responsibleAccessFailure = (kind: 'unauthenticated' | 'forbidden'): void => { this.#access(new TransferCommandError(kind, kind === 'unauthenticated' ? 'UNAUTHENTICATED' : 'FORBIDDEN', 'read', kind === 'unauthenticated' ? 401 : 403)); };
@@ -44,7 +42,6 @@ export class TransferCommandWorkspace {
   }
   readonly getSnapshot = (): TransferCommandSnapshot => this.#state;
   readonly subscribe = (listener: () => void): (() => void) => { if (this.#state.disposed) return () => {}; this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; };
-  /** A view may mark previously-read list facts stale; this is not a DTO update. */
   get mutationRevision(): number { return this.#mutationRevision; }
   matchesIdentity(scope: import('../../loading/read-scope.ts').ReadScope): boolean {
     const owner = this.#options.scope.identity, target = scope.identity;
@@ -78,7 +75,6 @@ export class TransferCommandWorkspace {
     const preparedInput = this.#state.editor?.input, preparedDraft = this.#state.editor?.draft;
     return this.#submit('SAVE', () => this.#existing === model && stillCurrent() && this.#state.editor?.input === preparedInput && this.#state.editor?.draft === preparedDraft && this.#state.editor?.detail === model.original);
   }
-  /** Complete current-reference/number preparation is mandatory. No picker or number fallback. */
   openCreate(value: TransferDraftDto): boolean {
     if (!this.#canReplace()) return false;
     let draft: TransferDraftDto; try { draft = validateTransferDraft(value); } catch { this.#notice('新单草稿不符合现有合同，未发送请求。'); return false; }
@@ -91,7 +87,6 @@ export class TransferCommandWorkspace {
     this.#publish({ editor: Object.freeze({ mode: 'EXISTING', transferId, phase: 'ready', detail: null, draft: null, input: null, inputError: false, current: null, readError: null }), write: idle(), stale: false, disposed: false, notice: null });
     return this.#loadDetail(false);
   }
-  /** Never edits approved/void/history. Current warehouse/SKU checks remain server-authoritative. */
   replaceDraft(value: TransferDraftDto): boolean {
     const editor = this.#state.editor;
     if (!this.#active() || !editor || editor.phase !== 'ready' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || editor.current
@@ -109,7 +104,6 @@ export class TransferCommandWorkspace {
     this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draft, input: frozenSnapshot(input), inputError: false }), notice: null }); return true;
   }
   submit(action: TransferCommandDto['action']): Promise<boolean> { return action === 'SAVE' && this.#existing?.getSnapshot().phase === 'ready' ? this.#existing.save() : this.#submit(action); }
-  /** Same SAVE/key/recovery owner. Coordinates never become local native IDs. */
   submitProposal(value: NativeTransferSaveProposal, beforeDispatch?: () => boolean): Promise<boolean> {
     const editor = this.#state.editor, header = editor?.detail?.document.header;
     if (!this.#active() || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || this.#state.stale || editor?.current || editor && editor.phase !== 'ready') return Promise.resolve(false);
@@ -136,15 +130,12 @@ export class TransferCommandWorkspace {
       if (!editor.draft || editor.inputError || header && header.status !== 'DRAFT' || editor.mode === 'EXISTING' && !header || editor.mode === 'EXISTING' && !this.hasDirtyDraft) return false;
     } else {
       if (!header || header.status !== (action === 'UNAPPROVE' ? 'APPROVED' : 'DRAFT')) return false;
-      // Mutations must apply to the persisted document, never silently save edits.
       if (this.hasDirtyDraft) { this.#notice('请先保存草稿并重新读取，再执行状态操作。'); return false; }
 
     }
     let command: TransferCommandDto;
     try {
       const requestKey = this.#options.newRequestKey();
-      // Bounded key tombstones avoid accidental reuse across cleared editors. At the
-      // technical session limit, no further operation is generated; recovery works.
       if (!validRequestKey(requestKey) || this.#usedKeys.has(requestKey) || this.#usedKeys.size >= 1024) throw new Error();
       command = validateTransferCommand(action === 'SAVE' ? { action, requestKey, expectedVersion: header?.version ?? null, draft: editor.draft! }
         : { action, requestKey, expectedVersion: header!.version, transferId: editor.transferId });
@@ -170,9 +161,7 @@ export class TransferCommandWorkspace {
         notice: absent ? '暂未查到回执，不代表原操作未提交。请保留原请求核实。' : '回执暂不可确认，原操作仍不确定。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
-  /** User action only. Byte-equivalent prepared payload, same key/target/CAS. */
   replayOriginal(): Promise<boolean> { const write = this.#state.write; return this.#active() && write.phase === 'uncertain' && write.command ? this.#send(write.command, true) : Promise.resolve(false); }
-  /** Explicitly stop waiting. Once invoked, server non-commit cannot be inferred. */
   cancelWaiting(): boolean {
     const write = this.#state.write;
     if (!busy(write)) return false;
@@ -181,18 +170,14 @@ export class TransferCommandWorkspace {
     this.#publish({ ...this.#state, write: Object.freeze({ ...write, phase: uncertain ? 'uncertain' : 'rejected', error: new TransferCommandError('aborted', 'WAIT_CANCELLED', uncertain ? 'uncertain' : 'not-sent') }),
       notice: uncertain ? '已停止等待，服务端可能已提交。请核实原操作，勿另建重复操作。' : '请求尚未调用，已取消本次提交。' }); return true;
   }
-  /** Reads current facts separately. Does not replace the original draft/CAS/result. */
   readCurrent(): Promise<boolean> {
     return this.#active() && !this.hasUnresolvedWrite && (this.#state.editor?.mode === 'EXISTING' || this.#state.write.phase === 'committed') ? this.#loadDetail(true) : Promise.resolve(false);
   }
-  /** A mounted ordinary detail page may read the display projection once, but
-   * only for its own confirmed operation. The same full detail checks still apply. */
   readCommittedDetail(scope: import('../../loading/read-scope.ts').ReadScope, transferId: string, readDetail: TransferCommandWorkspaceOptions['reader']['readDetail']): Promise<boolean> {
     return this.matchesIdentity(scope) && (scope.entityId === null || scope.entityId === transferId)
       && this.#state.write.phase === 'committed' && this.#state.write.result?.transferId === transferId
       && this.#state.editor?.transferId === transferId && this.#state.editor.phase !== 'loading' ? this.#loadDetail(true, { scope, readDetail }) : Promise.resolve(false);
   }
-  /** Explicit reconciliation only, after known rejection or confirmed commit. */
   adoptCurrent(): boolean {
     const editor = this.#state.editor;
     if (!this.#active() || this.hasUnresolvedWrite || !editor?.current || editor.phase !== 'ready') return false;
@@ -207,7 +192,6 @@ export class TransferCommandWorkspace {
     this.#clearExisting(); this.#detachRead(); this.#baseline = null; this.#inputBaseline = null; this.#stockBasis = null; this.#knownDocument = null;
     this.#publish({ editor: null, write: idle(), stale: false, disposed: false, notice: null }); return true;
   }
-  /** Route unmount retains one draft and original operation in the session owner. */
   suspend(): void {
     if (!this.#active()) return;
     this.#existing?.cancelPreparation();
@@ -237,8 +221,6 @@ export class TransferCommandWorkspace {
       if (!this.#current(generation, request, 'read')) return false;
       if (view && !this.matchesIdentity(view.scope)) throw new TransferCommandError('aborted', 'DETAIL_DETACHED', 'read');
       const detail = frozenSnapshot(transferDetailResponse(value, parameters, view && this.ordinaryDocuments ? true : undefined));
-      // Stock provenance is immutable. A later DTO cannot promote cutoff history
-      // into a writable runtime document (or downgrade a newly committed document).
       if (this.#stockBasis !== null && detail.stockBasis !== this.#stockBasis) throw new TransferCommandError('malformed-response', 'CHANGED_STOCK_BASIS', 'read');
       const minimum = Math.max(editor.detail?.document.header.version ?? 0, editor.current?.document.header.version ?? 0, this.#state.write.result?.version ?? 0, this.#knownDocument?.version ?? 0);
       if (detail.document.header.version < minimum) throw new TransferCommandError('malformed-response', 'REGRESSING_VERSION', 'read');
@@ -262,7 +244,6 @@ export class TransferCommandWorkspace {
     const generation = ++this.#generation, request = new AbortController(); this.#write = request; this.#writeInvoked = false;
     this.#publish({ ...this.#state, write: Object.freeze({ ...idle(), command, phase: replay ? 'replaying' : 'submitting' }), notice: null });
     try {
-      // Permit a synchronous close/cancel before invoking even an injected client.
       await Promise.resolve(); if (!this.#current(generation, request, 'write')) return false;
       if (beforeDispatch) { let allowed = false; try { allowed = beforeDispatch() === true; } catch { /* deny before transport */ } if (!this.#current(generation, request, 'write')) return false; if (!allowed) { this.#publish({ ...this.#state, write: Object.freeze({ ...idle(), phase: 'rejected', command, error: new TransferCommandError('invalid-request', 'PROPOSAL_CHANGED_BEFORE_SUBMIT', 'not-sent') }), notice: '输入已变化，未发送保存；请重新准备后保存。' }); return false; } }
       this.#writeInvoked = true;

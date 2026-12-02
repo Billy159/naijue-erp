@@ -1,4 +1,4 @@
 {
   "extends": "../tsconfig.json",
-  "include": ["../apps/api/src/postgres-read-api.ts", "../apps/api/src/postgres-read-api.test.ts", "../apps/api/src/postgres-application-api.test.ts"]
+  "include": ["../apps/api/src/create-app.ts", "../apps/api/src/routes/*.ts"]
 }

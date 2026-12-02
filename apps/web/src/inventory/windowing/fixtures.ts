@@ -2,7 +2,6 @@ import type { InventoryPage, InventoryPageSize, InventoryProduct, InventoryRow, 
 import type { InventoryLogicalCell, InventoryWindowLayout, InventoryWindowViewport } from './model.ts';
 const total = (quantity: number): StockTotal => ({ knownQuantity: String(quantity), completeness: 'complete', unknownCells: 0 });
 
-/** Synthetic structural fixture only. These metrics are not Demo measurements. */
 export const testLayout = (overrides: Partial<InventoryWindowLayout> = {}): InventoryWindowLayout => ({
   heights: { 'section-description': 0, 'section-header': 20, warehouse: 28, 'color-total': 28, 'product-total': 28 },
   sizeWidth: 40, subtotal: false, total: true, collapsedProducts: new Set(), collapsedColors: new Set(), ...overrides,

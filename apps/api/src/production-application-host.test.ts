@@ -9,7 +9,7 @@ import os from "node:os";
 import { gunzipSync, brotliDecompressSync } from "node:zlib";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { PostgresApplicationApi } from "./postgres-read-api.ts";
+import type { PostgresApplicationApi } from "./create-app.ts";
 import { createProductionRequestHandler, startProductionApplicationHost } from "./production-application-host.ts";
 import { PRODUCTION_PUBLIC_ORIGIN } from "./production-provider-composition.ts";
 import type { ProductionRuntimeConfiguration } from "./production-provider-composition.ts";

@@ -10,7 +10,6 @@ function checkedActor(actor: TransferActor): TransferActor {
     return Object.freeze({ accountId: entityId("account", actor.accountId), hallId: actor.hallId === null ? null : entityId("hall", actor.hallId), role: actor.role });
   } catch { throw new Error("Invalid trusted transfer actor"); }
 }
-/** Explicit opt-in source policy, not a default grant. Reads do not imply write/action permission. */
 export function createSourceConfirmedTransferQueryAuthorization(): TransferQueryAuthorization {
   return { async authorize(actor, _intent, signal) {
     const trusted = checkedActor(actor); activeTransferRead(signal);

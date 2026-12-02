@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PostgresPartyUnitOfWork } from "../adapters/postgres/src/party-maintenance-store.ts";
 import { createPartyMaintenanceService } from "../packages/application/src/party-maintenance-service.ts";
-import { createSourcePartyAuthorization } from "../packages/application/src/party-maintenance-policy.ts";
+import { createSourcePartyAuthorization } from "../packages/application/src/party-maintenance-service.ts";
 import type { PgSalesPool, PgSalesResult } from "../adapters/postgres/src/sales-unit-of-work.ts";
 import type { PartyTransaction } from "../packages/application/src/party-maintenance-ports.ts";
 import { partyActor, partyId } from "./support/party-synthetic-store.ts";

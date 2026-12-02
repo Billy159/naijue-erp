@@ -2,7 +2,6 @@ import type { ProductReadOnlyReader } from '../inventory/product-contracts.ts';
 import { createHttpJsonQuery, type HttpQueryOptions } from './http-query.ts';
 import { productBasicsResponse, productImageResponse, productImagesResponse, productSpecificationsResponse } from './response-validation.ts';
 
-/** Target-only reads. Constructing the reader does not read tabs, candidates, or image originals. */
 export function createProductHttpReader(options: HttpQueryOptions): ProductReadOnlyReader {
   const http = createHttpJsonQuery(options);
   return Object.freeze({

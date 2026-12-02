@@ -1,18 +1,14 @@
 import type { ActorContext } from "./ports.ts";
 import type { MaintenanceEvidenceSession, MaintenanceResult } from "./maintenance-commit-ports.ts";
-/** B05 shared settings reads; physical party tables keep their existing independent APIs. */
 export type OrganizationMaintenanceKind = "HALL" | "WAREHOUSE" | "STAFF" | "ACCOUNT" | "PAYMENT_METHOD" | "PAYMENT_ACCOUNT";
 export interface OrganizationListQuery {
   readonly search: string; readonly status: "normal" | "disabled" | "all"; readonly hallId: string | null;
   readonly page: number; readonly pageSize: 20 | 50 | 100;
 }
-/** Additive STAFF-only filters; legacy five-field queries remain unchanged. */
 export type StaffRoleFilter = "" | "ADMIN" | "WAREHOUSE" | "SALESPERSON";
-/** CLOSED selects only an existing disabled account; account:null remains ALL-only. */
 export type StaffLoginStatusFilter = "" | "open" | "closed";
 export interface StaffRoleListQuery extends OrganizationListQuery { readonly role: StaffRoleFilter }
 export interface StaffLoginStatusListQuery extends OrganizationListQuery { readonly role?: StaffRoleFilter; readonly loginStatus: StaffLoginStatusFilter }
-/** PAYMENT_ACCOUNT-only exact existing method identity; null retains all methods. */
 export interface PaymentAccountMethodListQuery extends OrganizationListQuery { readonly paymentMethodId: string | null }
 export type OrganizationReadListQuery = OrganizationListQuery | StaffRoleListQuery | StaffLoginStatusListQuery | PaymentAccountMethodListQuery;
 export interface OrganizationReference { readonly id: string; readonly name: string; readonly enabled: boolean }
@@ -40,7 +36,6 @@ export interface OrganizationReadService {
   detail(actor: ActorContext, kind: OrganizationMaintenanceKind, input: unknown): Promise<OrganizationMaintenanceRecord | null>;
 }
 
-/** Hall/warehouse command contract is separate from the frozen six-family read DTO. */
 export type OrganizationWriteKind = "HALL" | "WAREHOUSE";
 export type OrganizationWriteAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE";
 export interface HallWriteValues { readonly name: string; readonly enabled: boolean; readonly defaultCustomerId: string | null; readonly defaultSalesWarehouseId: string | null }
@@ -55,7 +50,6 @@ export type OrganizationWriteCommand = { readonly requestKey: string } & (
 );
 export interface OrganizationWriteTransaction {
   readonly evidence: MaintenanceEvidenceSession;
-  /** Serialize topology changes before current identity obtains hall row locks. */
   lockTopology(): Promise<void>;
   load(kind: OrganizationWriteKind, id: string): Promise<OrganizationWriteRecord | undefined>;
   validateChange(previous: OrganizationWriteRecord | undefined, next: OrganizationWriteRecord): Promise<void>;

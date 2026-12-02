@@ -3,7 +3,6 @@ import { AuthenticationController, readContextAuthenticationLifecycle } from '..
 import { ReadContext } from '../../../loading/read-scope.ts';
 import type { HttpQueryOptions } from '../../../transport/http-query.ts';
 
-/** The copied Demo's host supplies the same-origin backend explicitly. No reads at import/construction. */
 export function createReplicaSession(options: HttpQueryOptions) {
   const http = Object.freeze({ ...options });
   const reads = new ReadContext();
@@ -13,7 +12,6 @@ export function createReplicaSession(options: HttpQueryOptions) {
   });
   return Object.freeze({
     http, reads, auth,
-    /** A forbidden scope must be reverified on explicit re-entry, never reused or retried here. */
     onAccessFailure(error: { readonly kind: string }): void {
       if (error.kind === 'unauthenticated') auth.expire();
       else if (error.kind === 'forbidden') reads.clear();

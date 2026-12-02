@@ -7,7 +7,6 @@ import { rejectionMessage, type PartyMaintenanceController } from '../../../part
 import { validName } from '../../../parties/response-validation.ts';
 
 function Field(props:{title:string;required?:boolean;children:ReactNode}){return <div className="bs-field iw-form-field" role="group" aria-label={props.title}><span>{props.title}{props.required&&<i> *</i>}</span>{props.children}</div>;}
-/** Frozen parties Fields/Modal, with the approved independent customer/supplier identity. */
 export default function PartyForm(props:{controller:PartyMaintenanceController}){
   const {controller}=props,state=useSyncExternalStore(controller.subscribe,controller.getSnapshot,controller.getSnapshot),editor=state.editor,write=state.write,label=partyLabels[controller.kind];
   if(!editor||state.disposed||!controller.scope.active)return null;

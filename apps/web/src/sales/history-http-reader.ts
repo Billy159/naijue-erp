@@ -15,8 +15,6 @@ function id(value: unknown) { if (typeof value !== 'string') throw new TypeError
 export function createSalesHistoryHttpReader(options: HttpQueryOptions): SalesHistoryReader {
   const http = createHttpJsonQuery(options);
   return Object.freeze<SalesHistoryReader>({ readHistory(read) {
-    // LatestQuery owns a frozen null-prototype snapshot. Rebuild the plain
-    // transport object while retaining every key for the shared strict parser.
     const query = parseSalesHistoryQuery({ ...read.parameters });
     return http.post('/sales/history/query', query, read.signal, value => {
       const row = object(value, ['salesId', 'page', 'pageSize', 'exactTotal', 'items']);

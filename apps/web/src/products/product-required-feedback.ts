@@ -1,11 +1,6 @@
 import { DomainError } from '../../../../packages/domain/src/errors.ts';
 import type { ProductEditorDraft } from './product-editor-contracts.ts';
 
-/** Presentation only, after the original versioned parser rejects a draft.
- * Never repairs values, changes the command or authorizes/sends a request.
- * CREATE-only requirements follow product-maintenance-validation.ts; V2's
- * explicit empty season array is valid and is not a missing season choice.
- */
 export function productRequiredFeedback(draft: ProductEditorDraft | undefined, error: unknown): string | null {
   if (!(error instanceof DomainError) || ![
     'INVALID_PRODUCT_MAINTENANCE', 'PRODUCT_REQUIRED_FIELDS', 'PRODUCT_SCHEME_REQUIRED',

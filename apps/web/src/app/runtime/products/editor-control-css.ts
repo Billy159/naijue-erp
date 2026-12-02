@@ -1,6 +1,5 @@
 import { singleCss } from '../common/ui/control-css.ts';
 
-// Keep the transfer's single-select styling; scope Cascader and async states to the editor shadow.
 export const editorControlCss = singleCss + `
 :host{display:block;min-width:0;width:100%;font:13px Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink);--arcoblue-6:var(--ca-primary-rgb);--primary-6:var(--ca-primary-rgb);--color-text-1:var(--ca-ink);--color-text-2:var(--ca-ink-2);--color-border-2:var(--ca-control-border)}
 #root{width:100%;min-width:0}#portal{position:fixed;inset:0;z-index:1600;pointer-events:none}#portal>*{pointer-events:auto}

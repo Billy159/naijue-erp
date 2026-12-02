@@ -23,8 +23,6 @@ export interface SalesEditorSessionOptions extends SalesCommandWorkspaceOptions 
   readonly principal: AuthenticationPrincipal; readonly preparation?: SalesFormPreparationProvider;
   readonly existingPreparation?: SalesExistingPreparation; readonly existingReader?: ReturnType<typeof createCurrentFormHttpReader>;
 }
-/** Session owner for BOTH invalid raw input and the original native operation.
- * Route unmount never discards either. Current references are not fabricated. */
 export class SalesEditorSession {
   get responsibleStaff(): DocumentResponsibleStaffCapability | undefined { return this.#options.responsibleStaff; }
   readonly responsibleAccessFailure = (kind: 'unauthenticated' | 'forbidden'): void => { this.#options.scope.dispose(); try { this.#options.onAccessFailure(new SalesCommandError(kind, kind === 'unauthenticated' ? 'UNAUTHENTICATED' : 'FORBIDDEN', 'read', kind === 'unauthenticated' ? 401 : 403)); } catch { /* identity already retired */ } };
@@ -71,8 +69,6 @@ export class SalesEditorSession {
       && this.commands.allowsDocumentBasis(editor.detail) && editor.detail.document.header.status === 'DRAFT' && editor.detail.document.header.hallId !== null;
   }
   get historicalHallReferenceReader() { return this.#state.command.editor?.detail?.stockBasis === 'CUTOFF_HISTORY' ? this.#options.existingReader : undefined; }
-  /** Explicit user selection only. The server must authorize the new same-hall pair;
-   * immutable historical evidence never travels with this command. */
   applyHistoricalHallWarehouse(hall: CurrentSalesReferenceItem, warehouse: CurrentSalesReferenceItem): boolean {
     const editor = this.#state.command.editor;
     if (!this.editable || editor?.mode !== 'EXISTING' || editor.detail?.stockBasis !== 'CUTOFF_HISTORY' || !editor.draft || hall.hallId !== hall.id || warehouse.hallId !== hall.id) return false;
@@ -115,8 +111,6 @@ export class SalesEditorSession {
     return !this.#state.viewOnly && !this.#state.preparing && !disposed && editor?.mode === 'EXISTING' && !!editor.detail && !!editor.draft
       && !editor.current && !stale && !this.commands.hasUnresolvedWrite && write.phase !== 'committed' && this.actionAllowed('SAVE');
   }
-  /** Frozen cancel-edit rereads the same document before dropping local input.
-   * The original read/adopt owner still validates current status and authority. */
   async cancelEditing(discardEdits = false): Promise<boolean> {
     if (!this.canCancelEditing || this.hasDirtyDraft && !discardEdits) return false;
     const sequence = ++this.#sequence;
@@ -129,7 +123,6 @@ export class SalesEditorSession {
       if (sequence === this.#sequence && !this.#state.command.disposed) this.#publish({ ...this.#state, preparing: false });
     }
   }
-  /** UI affordances mirror only the confirmed action rule, never grant authority. */
   actionAllowed(action: SalesCommandDto['action']): boolean {
     const { editor, disposed } = this.#state.command, principal = this.#options.principal;
     if (disposed || !editor || !['ADMIN', 'WAREHOUSE', 'SALESPERSON'].includes(principal.role)) return false;
@@ -147,7 +140,6 @@ export class SalesEditorSession {
     if (sequence !== this.#sequence || !this.#options.scope.active) return false;
     this.#adoptInput(); return ok;
   }
-  /** Native prepared CREATE handoff; preparation is not a write or an access grant. */
   openPreparedCreate(draft: SalesDraftDto): boolean {
     if (!this.canLeave()) return false;
     this.#sequence++;
@@ -189,7 +181,6 @@ export class SalesEditorSession {
     if (this.hasDirtyDraft) { this.#notice('请先保存本次输入并重新读取、采用后，再执行审核或作废。'); return Promise.resolve(false); }
     return this.commands.submit(action);
   }
-  /** The view obtains the explicit discard decision before passing true. */
   adoptCurrent(discardEdits = false): boolean {
     if (this.hasDirtyDraft && !discardEdits) return false;
     const ok = this.commands.adoptCurrent(); if (ok) this.#adoptInput(); return ok;

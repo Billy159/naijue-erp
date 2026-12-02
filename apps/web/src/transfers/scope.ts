@@ -1,6 +1,5 @@
 import { ReadScope } from '../loading/read-scope.ts';
 
-/** One bounded activation, linked to the parent without owning its lifetime. */
 export function childTransferScope(parent: ReadScope, name: string, entityId: string | null = null): ReadScope {
   let scope: ReadScope;
   const abort = () => scope.dispose();

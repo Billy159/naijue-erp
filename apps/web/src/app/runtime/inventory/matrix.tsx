@@ -14,7 +14,6 @@ interface Props {visible:boolean;data:InventoryPageRows;settings:DisplaySettings
 const spacer=<span className="mx-fold-spacer" aria-hidden="true"/>;
 const indent=(control:ReactNode,label:ReactNode)=><div className="mx-indent">{control}{label}</div>;
 const metaKey=(product:InventoryProduct,fit:string|undefined)=>JSON.stringify(['meta',product.id,fit??null]);
-// Geometric padding only: no size ID, quantity, label, focus target or stock cell.
 type SectionPadding = readonly [before: number, after: number];
 const paddingCell=(tag:'th'|'td',width:number)=>width>0?(tag==='th'?<th aria-hidden data-inventory-spacing style={{width,minWidth:0,padding:0}}/>:<td aria-hidden data-inventory-spacing style={{width,minWidth:0,padding:0}}/>):null;
 const paddingColumn=(width:number)=>width>0?<col style={{width}}/>:null;
@@ -23,7 +22,6 @@ function Identity({product:p,settings:s,meta,fit}:{product:InventoryProduct;sett
  return <><div className="mx-product-identity"><strong title={p.code}>{p.code}</strong><span title={p.name}>{p.name}</span></div>{meta&&<div className="mx-meta">{fields.filter(([key,,value])=>s[key]&&value!==undefined).map(([key,label,value])=><span key={key}><em>{label}</em> {value||'未设置'}</span>)}</div>}</>;
 }
 function Fold(p:{expanded:boolean;label:string;click:()=>void;focusKey:string}){return <button data-runtime-fold={p.focusKey} type="button" className="mx-fold" aria-label={(p.expanded?'折叠':'展开')+p.label} aria-expanded={p.expanded} onClick={p.click}><ExpandCaret direction={p.expanded ? 'down' : 'right'} /></button>;}
-/** Original matrix table/row structure, driven solely by the existing canonical DTO. */
 export function InventoryMatrix(p:Props){
  const pendingFocus=useRef<{key:string;top:number;left:number}|null>(null);
  const toggleProduct=(id:string)=>{const el=p.viewport.current;pendingFocus.current={key:'p:'+id,top:el?.scrollTop??0,left:el?.scrollLeft??0};p.toggleProduct(id);};
@@ -51,8 +49,6 @@ export function InventoryMatrix(p:Props){
  const view=viewport&&current?{...viewport,fixedLeadingWidth:current.fixed.slice(0,3).reduce((a,b)=>a+b,0),fixedTrailingWidth:current.fixed.slice(3).reduce((a,b)=>a+b,0)}:null;
  const plan=model&&view?createInventoryRenderPlan(model,view,current!.gap,focus,{clampSectionsX:true}):null;
  useLayoutEffect(()=>{const pending=pendingFocus.current,el=p.viewport.current;if(!pending||!host.current||!el)return;[...host.current.querySelectorAll<HTMLElement>('[data-runtime-fold]')].find(x=>x.dataset.runtimeFold===pending.key)?.focus({preventScroll:true});el.scrollTop=pending.top;el.scrollLeft=pending.left;pendingFocus.current=null;},[plan]);
- // Measure all real size tracks at the same width. Surplus space belongs to
- // the common scroll envelope, never stretching a short group's own columns.
  const columns=(sizes:InventoryProduct['sizes']):InventoryColumnPart[]=>sizes.map((size,index)=>({kind:'column',column:{size,index,left:index*minimumSizeWidth,width:minimumSizeWidth}}));
  const header=(cols:readonly InventoryColumnPart[],padding:SectionPadding=[0,0])=> <thead><tr><th className="mx-product">款号／商品名称</th><th className="mx-color">颜色</th><th className="mx-warehouse">仓库</th>{paddingCell('th',padding[0])}{cols.map(part=>part.kind==='gap'?<th key={'gap'+part.start} colSpan={part.count} aria-hidden style={{width:part.width,minWidth:0,padding:0,border:0}}/>:<th key={part.column.size.id} data-size-id={part.column.size.id}>{part.column.size.label}</th>)}{paddingCell('th',padding[1])}<th className="mx-total-cell">合计</th><th className="ui-action-cell">操作</th></tr></thead>;
  const colgroup=(cols:readonly InventoryColumnPart[],padding:SectionPadding=[0,0])=><colgroup><col style={{width:current?.fixed[0]??fixedColumnWidths[0]}}/><col style={{width:current?.fixed[1]??fixedColumnWidths[1]}}/><col style={{width:current?.fixed[2]??fixedColumnWidths[2]}}/>{paddingColumn(padding[0])}{cols.map(part=>part.kind==='gap'?<col key={'gap'+part.start} span={part.count} style={{width:part.width/part.count}}/>:<col key={part.column.size.id} style={{width:part.column.width}}/>)}{paddingColumn(padding[1])}<col style={{width:current?.fixed[3]??fixedColumnWidths[3]}}/><col style={{width:current?.fixed[4]??fixedColumnWidths[4]}}/></colgroup>;

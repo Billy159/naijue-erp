@@ -7,17 +7,11 @@ import type { PgSalesResult } from "./sales-unit-of-work.ts";
 export const NATIVE_TRANSFER_SNAPSHOT_LIMIT = 200;
 type SnapshotQuery = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
 
-/** Bind to one exact27 transfer transaction. Only a positive, SHARE-locked
- * MAIN is stable under the v9 unique index. An empty result locks no row. */
 export function createStandardTransferSnapshotReader(query: SnapshotQuery) {
   const lockedMains = new Map<EntityId<"sku">, string>();
   return (ids: readonly EntityId<"sku">[]) => readSnapshots(query, ids, lockedMains);
 }
 
-/** Uses only the caller's original transaction. Manual SKU selection;
- * not a barcode scanner, price-completeness assertion or catalogue publication.
- * Actual absence of enabled MAIN on a proven locked SKU is NULL. Missing SKU,
- * failed reads and ambiguous MAIN remain errors; scanner binding is separate. */
 export async function loadNativeTransferSnapshots(
   query: SnapshotQuery, requested: readonly EntityId<"sku">[]
 ): Promise<ReadonlyMap<EntityId<"sku">, SkuSnapshot>> {
@@ -31,9 +25,6 @@ async function readSnapshots(query: SnapshotQuery, requested: readonly EntityId<
   const schema = await query("/* native-transfer-snapshots:schema */ SELECT EXISTS (SELECT 1 FROM naijue_erp.schema_migration WHERE version = 9) AS installed");
   requireDomain(schema.rows.length === 1 && schema.rows[0]!.installed === true,
     "NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE", "Native barcode authority is unavailable");
-  // Exact27 applies the same publication policy to these targets and barcodes.
-  // Check the barcode privileges too. A changed grant falls through to the
-  // original SQL so PostgreSQL supplies its ordinary result or permission error.
   const access = lockedMains?.size ? `, pg_catalog.has_table_privilege(current_user,'naijue_erp.sku_barcode','SELECT')
     AND pg_catalog.has_column_privilege(current_user,'naijue_erp.sku_barcode','id','UPDATE')
     AS main_access` : "";

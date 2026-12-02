@@ -1,4 +1,3 @@
-/** Shared native modal lifecycle. Callers own portal/container cleanup and close guards. */
 export function showNativeModal(dialog: HTMLDialogElement) {
   if (!dialog.open) dialog.showModal();
 }

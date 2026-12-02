@@ -19,14 +19,11 @@ import { SourceDialog } from './dialog.tsx';
 import {readDisplayPreferences,saveDisplayPreferences} from './display-preferences.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
 import { canViewProductSupplier, inventoryFilterWithoutSupplier, inventoryParametersWithoutSupplier } from '../../../products/product-supplier-visibility.ts';
-/** Session-local executed conditions only; contains no inventory result or credentials. */
 export interface InventoryQuerySnapshot {readonly identity:ReadIdentity;readonly parameters:InventoryParameters}
 export interface InventoryProductContext {readonly identity:ReadIdentity;readonly product:Selection;readonly previousQuery:InventoryQuerySnapshot|null}
 const sameIdentity=(a:ReadIdentity,b:ReadIdentity)=>a.accountId===b.accountId&&a.sessionRevision===b.sessionRevision&&a.permissionRevision===b.permissionRevision;
 export interface InventoryPageProps {
- /** Keep this entry object stable for one route. A different object is a new product entry. */
  productContext?:InventoryProductContext;
- /** Successful executed range, or null when returning to the original idle state. */
  onQueryApplied?:(snapshot:InventoryQuerySnapshot|null)=>void;
  notify?:(message:string)=>void;
  scope:ReadScope;reader:InventoryReader;productReader:ProductReadOnlyReader;outputReader:InventoryOutputReader;ledgerReader:InventoryLedgerReader;ledgerDialog:HTMLDialogElement;
@@ -43,7 +40,6 @@ const extras=[['suppliers','supplier','供应商'],['fits','fit','版型'],['sea
 const asDraft=(filter:InventoryFilter):Draft=>Object.fromEntries(Object.entries(filter).map(([key,value])=>[key,value.length?value:null])) as Draft;
 const asFilter=(draft:Draft):InventoryFilter=>Object.fromEntries(Object.entries(draft).map(([key,value])=>[key,value??[]])) as unknown as InventoryFilter;
 const label=(filter:InventoryFilter,key:keyof InventoryFilter,warehouses:readonly string[])=>key==='warehouses'?warehouses.join('、')||'无可用仓库':filter[key].map(x=>x.label).join('、')||'全部'+names[key];
-/** Accepted inventory-workbench body, with local React events and existing read models. */
 export function InventoryPage(p:InventoryPageProps){
  const showSupplier=canViewProductSupplier(p.scope.identity);
  const visibleExtras=extras.filter(([key])=>showSupplier||key!=='suppliers');
@@ -67,7 +63,6 @@ export function InventoryPage(p:InventoryPageProps){
  const [originalQuery,setOriginalQuery]=useState<{parameters:InventoryParameters|null}|null>(null);const handledContext=useRef<InventoryProductContext|null>(null),reportedSuccess=useRef<typeof success>(null);
  const mounted=useRef(false);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;totalGeneration.current++;independentTotal.cancel();query.cancel();queueMicrotask(()=>{if(!mounted.current)query.dispose();});};},[query]);
  useEffect(()=>{if(state.phase==='error'&&state.error instanceof HttpQueryError&&(state.error.kind==='forbidden'||state.error.kind==='unauthenticated')){p.onAccessFailure(state.error);p.scope.dispose();}},[state]);
- // Defer entry until after StrictMode's cleanup/setup replay, so only the live mount reads.
  useEffect(()=>{const entry=p.productContext;let live=true;queueMicrotask(()=>{if(!live||!entry||handledContext.current===entry||!p.scope.active)return;handledContext.current=entry;if(!sameIdentity(entry.identity,p.scope.identity))return;const previous=entry.previousQuery&&sameIdentity(entry.previousQuery.identity,p.scope.identity)?snapshotQueryParameters(inventoryParametersWithoutSupplier(entry.previousQuery.parameters,showSupplier)):null;setIntentRevision(n=>n+1);setOriginalQuery({parameters:previous});const parameters:InventoryParameters={filter:{...asFilter(blank()),products:[{...entry.product}]},page:1,pageSize:previous?.pageSize??100};setDraft({...blank(),products:parameters.filter.products});setPageSize(parameters.pageSize);run(parameters);});return()=>{live=false;};},[p.productContext,query,p.scope,showSupplier]);
  useEffect(()=>{if(!success||reportedSuccess.current===success||!p.scope.active)return;reportedSuccess.current=success;p.onQueryApplied?.(Object.freeze({identity:p.scope.identity,parameters:success.parameters}));},[success,p.onQueryApplied,p.scope]);
  const returnToOriginal=()=>{setIntentRevision(n=>n+1);if(!originalQuery||!p.scope.active)return;const parameters=originalQuery.parameters;setOriginalQuery(null);setLocalError('');setPopover(null);if(parameters){setDraft(asDraft(parameters.filter));setPageSize(parameters.pageSize);run(parameters);}else{totalGeneration.current++;independentTotal.reset();query.dispose();setQuery(createInventoryViewQuery(p.scope,p.reader));setDraft(blank());setPageSize(100);p.onQueryApplied?.(null);}};

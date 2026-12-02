@@ -83,8 +83,6 @@ class PostgresPartyTransaction implements PartyTransaction {
   private async reserveCode(kind: PartyKind): Promise<string> {
     requireDomain(this.loaded?.kind === kind && this.loaded.previous === undefined && this.receiptIdentity !== undefined
       && !this.written && !this.codeReserved, "TRANSACTION_SCOPE", "Reserve one code for the locked new customer or supplier only");
-    // Different party kinds have independent counters. Same-kind creators serialize until
-    // native row + receipt commit/rollback. Sequence reservations themselves do not roll back.
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:party-code:${kind}`]);
     const sequence = kind === "CUSTOMER" ? "customer_code_sequence" : "supplier_code_sequence";
     const prefix = kind === "CUSTOMER" ? "KH" : "GYS";

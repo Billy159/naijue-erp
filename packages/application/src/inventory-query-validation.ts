@@ -4,7 +4,6 @@ import type { EntityId, EntityKind } from "../../domain/src/values.ts";
 import type { InventoryCandidateKind, InventoryCandidateQuery, InventoryQuery, InventoryReadScope, InventoryStockTotal } from "./inventory-query-contracts.ts";
 import { INVENTORY_TEXT_MAX_CHARS, INVENTORY_TOTAL_MAX_CHARS, INVENTORY_SCOPE_MAX_ITEMS } from "./inventory-query-contracts.ts";
 
-// Technical request/response resource bounds, not business quantity or catalog-size rules.
 export const INVENTORY_MAX_SELECTIONS = 100;
 const KINDS = ["product", "category", "warehouse", "supplier", "fit", "season"] as const;
 export function rejectInventoryInput(): never { throw new DomainError("INVALID_INVENTORY_INPUT", "Invalid inventory read parameters"); }

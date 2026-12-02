@@ -3,24 +3,18 @@ import { cloneElement, useId, useLayoutEffect, useRef, useState, type ReactEleme
 import './standard-tabs.css';
 
 export interface StandardTab<Key extends string> { readonly key: Key; readonly label: string; readonly disabled?: boolean }
-/** Pure render adapter. Inactive owners must cancel reads/layers/listeners in
- * their own active lifecycle; retaining DOM does not perform domain cleanup. */
 export type StandardTabPanels<Key extends string> = Readonly<Partial<Record<Key, (state: { readonly active: boolean }) => ReactNode>>>;
 export type StandardTabsProps<Key extends string> = {
   readonly label: string; readonly value: Key; readonly items: readonly StandardTab<Key>[];
   readonly onChange: (key: Key) => void;
   readonly className?: string; readonly restoreFocus?: boolean;
 } & ({ readonly children: ReactNode; readonly panels?: never } | { readonly panels: StandardTabPanels<Key>; readonly children?: never });
-/** Real Arco Tabs/TabPane owns header/panel IDs and the active panel. Domain
- * owners keep their read scopes, allowed destinations and cancellation rules. */
 export function StandardTabs<Key extends string>(props: StandardTabsProps<Key>) {
   const host = useRef<HTMLDivElement>(null);
   const focusActive = () => {
     const element = host.current;
     if (!element?.isConnected) return;
     const active = element.ownerDocument.activeElement;
-    // A replacement read-owner can restore its old tab focus after lazy code
-    // mounts. A newer field/navigation/layer focus always wins.
     if (active && active !== element.ownerDocument.body && active.isConnected
       && !(element.contains(active) && active.matches('[role="tab"]'))) return;
     element.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });

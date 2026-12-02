@@ -1,5 +1,3 @@
-/** Public readiness is bounded work, not a cached proof of authority. A logical
- * timeout never frees the single physical-work slot before its cleanup settles. */
 export function createReadinessProbe(work:(signal:AbortSignal)=>Promise<boolean>, closing:()=>boolean,
   options:{timeoutMs:number;maxWaiters:number}={timeoutMs:2000,maxWaiters:32}) {
  if(!Number.isSafeInteger(options.timeoutMs)||options.timeoutMs<1||!Number.isSafeInteger(options.maxWaiters)||options.maxWaiters<1)throw new TypeError('Bounded readiness budgets required');

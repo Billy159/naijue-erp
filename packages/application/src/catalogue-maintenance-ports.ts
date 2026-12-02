@@ -12,7 +12,6 @@ export interface CategoryOrderExpected { readonly id: string; readonly expectedV
 export interface CategoryOrderMember { readonly id: string; readonly version: number; readonly displayOrder: number }
 export interface CategoryOrderEvidence {
   readonly parent_id: string | null; readonly moved_id: string; readonly undo_of_operation_id: string | null;
-  /** Canonical UUID order for immutable evidence; not a second display order. */
   readonly rows: readonly { readonly id: string; readonly version: number; readonly display_order: number }[];
 }
 export interface CategoryOrderResult extends MaintenanceResult {
@@ -48,7 +47,6 @@ export interface CatalogueMaintenanceTransaction {
   validateChange(previous: CatalogueWriteRecord | undefined, next: CatalogueWriteRecord): Promise<void>;
   assertUnreferenced(record: CatalogueWriteRecord): Promise<void>;
   put(previous: CatalogueWriteRecord | undefined, next: CatalogueWriteRecord): Promise<void>;
-  /** Present only when the trusted host supplied the exact v15 write capability. */
   readonly categoryOrder?: CategoryOrderTransaction;
 }
 export interface CatalogueMaintenanceUnitOfWork { transaction<T>(work: (tx: CatalogueMaintenanceTransaction) => Promise<T>): Promise<T> }

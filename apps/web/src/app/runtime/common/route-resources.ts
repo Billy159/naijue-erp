@@ -1,6 +1,3 @@
-/** Recovery reconstruction, not the original 640-byte source/hash.
- * Behavior follows the retained 64365270 application.js: queue both loaders,
- * await both, and reject an obsolete route before any caller may mount it. */
 export async function prepareRouteResources(
  route:string,
  signal:AbortSignal,

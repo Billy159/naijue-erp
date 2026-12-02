@@ -19,8 +19,6 @@ export interface DemoPageSizeSelectProps {
   readonly loadAction?: () => Promise<DemoPageSizeAction>;
 }
 
-/** One lightweight lifecycle shell for all pagers. Applied values/options remain
- * domain-owned; no Arco/CSS/data work happens until first focus or action. */
 export function DemoPageSizeSelect(props: DemoPageSizeSelectProps) {
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
@@ -39,7 +37,6 @@ export function DemoPageSizeSelect(props: DemoPageSizeSelectProps) {
   const available = () => attached.current && live.current.scope === props.scope && live.current.scope.active && live.current.active !== false && !live.current.disabled;
   const dismiss = () => { requested.current = false; setOpen(false); };
   const releaseStyles = () => { styles.current?.dispose(); styles.current = null; preparedView.current = null; };
-  // Scope ownership must be ready before the first visible enabled interaction.
   useLayoutEffect(() => {
     attached.current = true;
     const detach = () => {
@@ -74,8 +71,6 @@ export function DemoPageSizeSelect(props: DemoPageSizeSelectProps) {
     if (!attached.current || ticket.scope !== props.scope || ticket.generation !== generation.current || !props.scope.active || props.active === false) { focusReturn.current = null; return; }
     if (props.disabled) { ticket.disabledObserved = true; return; }
     focusReturn.current = null;
-    // Restore only focus actually lost during this selection's disabled read.
-    // New focus, pointer intent, navigation, identity and unmount revoke ownership.
     const owner = host.current;
     if (ticket.disabledObserved && owner && owner.ownerDocument.activeElement === owner.ownerDocument.body) actionFocus.current?.focus();
   });
@@ -100,8 +95,6 @@ export function DemoPageSizeSelect(props: DemoPageSizeSelectProps) {
       if (!owns()) return;
       preparedView.current = module.DemoSingleSelectAction;
       const focused = !!host.current?.contains(host.current.ownerDocument.activeElement);
-      // Focus preparation can finish before pointerup/click. Keep that button
-      // mounted until its explicit action, as in the shared multi-select shell.
       if (requested.current && focused && available()) {
         setLeaf({ View: module.DemoSingleSelectAction, focus: true, scope: props.scope }); setOpen(true);
       }

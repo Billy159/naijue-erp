@@ -5,8 +5,6 @@ import { InventoryOutputBudget } from './output-budget.ts';
 
 export const yintaiInventoryHeader = ['默认条形码','款号','商品名称','系统货号','存货分类','零售价(主)','颜色','尺码','现存量(主)','主计量'] as const;
 type Metadata = { readonly systemCode: string | null; readonly retailPrice: string | null; readonly barcodes: ReadonlyMap<string,string> };
-/** One row per actual SKU. Keep leading barcode zeroes and separate FIT SKUs;
- * warehouse totals are scoped by the already-authorized inventory result. */
 export function* yintaiProductRows(product: InventoryProduct, details: Metadata): Generator<readonly string[]> {
   for (const group of product.colorFits) {
     const skuBySize = new Map(group.skus?.map(entry => [entry.sizeId, entry.skuId]) ?? []);

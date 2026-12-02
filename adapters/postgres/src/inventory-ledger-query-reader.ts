@@ -9,11 +9,8 @@ import { checkedInventoryActor } from "../../../packages/application/src/invento
 import { checkedInventoryScope } from "../../../packages/application/src/inventory-query-validation.ts";
 import { GUARD_CAPABILITY } from "./inventory-publication-guards.ts";
 import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, stringValue } from "./codec.ts";
-import { checkedNativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
-import type { NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
 import { decodeInventoryLedgerBalancePair } from "../../../packages/application/src/inventory-ledger-balance-transition.ts";
 import type { InventoryLedgerBalanceTransition } from "../../../packages/application/src/inventory-ledger-balance-transition.ts";
-import { readInventoryKeyAdmissions } from "./inventory-key-admission-reader.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 
 export interface PgInventoryLedgerQueryResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
@@ -29,7 +26,7 @@ const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entit
 const stamp = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 /** Only constant-size publication evidence and exact key membership, not a history/source reconciliation. */
-async function publishedKey(query: Query, warehouseId: string, skuId: string, runtime26: NativeRuntime26Capability | undefined): Promise<string> {
+async function publishedKey(query: Query, warehouseId: string, skuId: string): Promise<string> {
   const rows = (await query(`/* inventory-ledger:publication */ SELECT b.id, b.checkpoint, b.completed_at IS NOT NULL AS completed,
     EXISTS (SELECT 1 FROM naijue_erp.import_record r WHERE r.import_batch_id = b.id AND r.status = 'IMPORTED'
       AND r.target_type = 'IMPORT_BATCH' AND r.target_id = b.id AND r.source_entity_type = 'INVENTORY_SCOPE_APPROVAL'
@@ -47,15 +44,9 @@ async function publishedKey(query: Query, warehouseId: string, skuId: string, ru
   const checkpoint = decodeImportCheckpoint(row.checkpoint);
   integrity(checkpoint.sequence > 0 && Object.entries(checkpoint.expected).every(([kind, expected]) => checkpoint.counts[kind as keyof typeof checkpoint.counts] === expected)
     && checkpoint.cursor === Object.values(checkpoint.counts).reduce((sum, value) => sum + value, 0), "Published inventory checkpoint is incomplete");
-  if (!runtime26) requireDomain(booleanValue(row.warehouse_published) && booleanValue(row.sku_published), "INVENTORY_NOT_READY", "Exact inventory key publication is unavailable");
+  requireDomain(booleanValue(row.warehouse_published) && booleanValue(row.sku_published), "INVENTORY_NOT_READY", "Exact inventory key publication is unavailable");
   integrity(booleanValue(one(await query(GUARD_CAPABILITY)).integrity_guards_present), "Native inventory publication guards are unavailable");
-  const batchId = id("operation", row.id);
-  if (runtime26) {
-    const [admission] = await readInventoryKeyAdmissions({ query }, [{ warehouseId, skuId }]);
-    requireDomain(admission!.admitted, "INVENTORY_NOT_READY", "Exact inventory key is outside the approved creation/cutoff scope");
-    integrity(admission!.publishedBatchId === batchId, "Inventory key admission differs from the published cutoff");
-  }
-  return batchId;
+  return id("operation", row.id);
 }
 function decodeEntry(row: Row, publishedBatchId: string): InventoryLedgerEntry {
   let source: InventoryLedgerSource;
@@ -104,13 +95,11 @@ function displayEntry(row: Row, balanceTransition: InventoryLedgerBalanceTransit
 
 export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedgerSnapshotReader {
   private readonly pool: PgInventoryLedgerQueryPool;
-  private readonly runtime26: NativeRuntime26Capability | undefined;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgInventoryLedgerQueryPool, runtime26?: NativeRuntime26Capability, runtime27?: OrdinaryDocumentRuntime27Capability) {
+  constructor(pool: PgInventoryLedgerQueryPool, runtime27?: OrdinaryDocumentRuntime27Capability) {
     if (typeof pool?.connect !== "function") throw new TypeError("Inventory ledger reader requires an explicit PostgreSQL pool");
-    if (runtime26 && runtime27) throw new TypeError("Conflicting inventory ledger runtime profiles");
-    this.pool = pool; this.runtime26 = checkedNativeRuntime26Capability(runtime26);
-    this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({profile:'source-confirmed-unified-native-v1',runtime27}).runtime27 : undefined;
+    this.pool = pool;
+    this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
   }
   private async snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgInventoryLedgerQueryClient) => Promise<T>): Promise<T> {
     activeInventoryLedgerRead(signal); const client = await this.pool.connect(); let began = false; let committing = false; let committed = false; let discard: Error | undefined;
@@ -138,7 +127,6 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
     requireDomain(warehouse, "FORBIDDEN", "Requested warehouse is outside authorized inventory scope");
     const scope = checkedInventoryScope({ hallIds: [warehouse.hallId], warehouses: [warehouse] });
     return this.snapshot(read.signal, async (query, client) => {
-      if (this.runtime26) { await this.runtime26.assertReady(client, "INVENTORY_ADMISSION"); activeInventoryLedgerRead(read.signal); }
       if (this.runtime27) { await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"); activeInventoryLedgerRead(read.signal); }
       const warehouses = await query(`/* inventory-ledger:warehouse */ SELECT w.id, w.hall_id, w.name FROM naijue_erp.warehouse w
         JOIN naijue_erp.hall h ON h.id = w.hall_id WHERE w.id = $1::uuid AND w.hall_id = $2::uuid LIMIT 2`, [parameters.warehouseId, warehouse.hallId]);
@@ -161,7 +149,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
           AND mapping_version='STANDARD_INITIAL_EXPLICIT_KEYS_V1' AND completed_at IS NOT NULL ORDER BY id LIMIT 2`)).rows;
         requireDomain(publication.length === 1 && publication[0]!.ready === true, "INVENTORY_NOT_READY", "One completely published standard baseline is required");
         batchId = id("operation", publication[0]!.id);
-      } else batchId = await publishedKey(query, parameters.warehouseId, parameters.skuId, this.runtime26);
+      } else batchId = await publishedKey(query, parameters.warehouseId, parameters.skuId);
       const columns = `l.id, l.operation_id, l.event_kind, l.warehouse_id, l.sku_id,
         l.quantity_delta::text AS quantity_delta, l.quantity_before::text AS quantity_before, l.quantity_after::text AS quantity_after, l.source_sales_line_id, sl.sales_id AS source_sales_id,
         l.source_transfer_line_id, tl.transfer_id AS source_transfer_id, l.source_import_batch_id, l.endpoint,

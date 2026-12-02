@@ -68,7 +68,6 @@ export class AccountSettingsController {
     if (this.intent === 'RESTORE' && this.record && !mayEnableLogin(this.record.staff)) errors.state = '员工当前不能开通登录，请先核对员工资料。';
     this.#publish({ ...this.#snapshot, errors: Object.freeze(errors) }); return errors;
   }
-  /** Password is an ephemeral call parameter only. No snapshot, local storage or retry payload contains it. */
   async submit(password = ''): Promise<void> {
     const options = this.#options;
     if (!options || !this.#snapshot.draft || !this.writesEnabled || this.locked || Object.keys(this.validate(typeof password === 'string' && password.length > 0)).length || this.intent === 'EDIT' && !this.#snapshot.dirty) return;
@@ -140,7 +139,6 @@ export class AccountSettingsController {
   #accessFailure(error: AccountClientError): void { if (error.kind !== 'unauthenticated' && error.kind !== 'forbidden') return; if (error.kind === 'forbidden' && (this.hasUnresolvedWrite || this.#options?.hasOtherUnresolvedWrite?.())) return; this.scope.dispose(); try { this.#options?.onAccessFailure(error.kind); } catch { /* Identity cleared. */ } }
   #publish(snapshot: AccountEditorSnapshot): void { this.#snapshot = Object.freeze({ ...snapshot, write: Object.freeze(snapshot.write), readback: Object.freeze(snapshot.readback) }); for (const listener of [...this.#listeners]) { try { listener(); } catch { /* Continue cleanup. */ } } }
 }
-/** Same source presentation lifecycle for the existing standalone account view. */
 export interface AccountSettingsViewState {
   draft: AccountSettingsQuery; executed: AccountSettingsQuery;
   readonly tableScroll: { top: number; left: number };

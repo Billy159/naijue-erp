@@ -8,7 +8,6 @@ import { HttpQueryError } from '../../../transport/http-query.ts';
 import { useProductRead,ReadNotice } from './read.tsx';
 import { ProductPhotos } from './photos.tsx';
 type Upload={key:string;file:File;url:string;role:ProductImageRole|null;colorId:string|null;replace:ProductEditorImage|null;order:number;uploadId:string|null;error:string|null};
-/** Drafts live with the editor, while gallery DOM lives only on the active tab. */
 export function useEditorMedia(p:{scope:ReadScope;productId:string|null;version:number|null;capability:ProductEditorCapability;controller:ProductEditorController;active:boolean;locked:boolean;changed:()=>void;denied:(e:HttpQueryError)=>void}){
  const [uploads,setUploads]=useState<Upload[]>([]),[removed,setRemoved]=useState<ProductEditorImage[]>([]),[error,setError]=useState('');const rows=useRef(uploads);rows.current=uploads;const urls=useRef(new Set<string>()),requests=useRef(new Map<string,AbortController>()),alive=useRef(false);
  const parameters={productId:p.productId??''};const metadata=useProductRead(p.scope,p.capability.media?.readImages,parameters,p.active&&!!p.productId,p.denied);const native=metadata.snapshot.success?.data;

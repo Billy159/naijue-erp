@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPaymentMaintenanceService } from "../packages/application/src/payment-maintenance-service.ts";
-import type { PaymentMaintenanceDependencies, PaymentRecord } from "../packages/application/src/payment-maintenance-ports.ts";
+import type { PaymentMaintenanceDependencies, PaymentRecord } from "../packages/application/src/payment-maintenance-service.ts";
 import type { MaintenanceCompletion, MaintenanceReceipt } from "../packages/application/src/maintenance-commit-ports.ts";
 import { requireDomain } from "../packages/domain/src/errors.ts";
 import { actor, sid } from "./support/synthetic-fixtures.ts";

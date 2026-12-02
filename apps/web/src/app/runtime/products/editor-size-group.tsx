@@ -12,8 +12,6 @@ export interface EditorSizeGroupRead {
  readonly cancel: () => void;
 }
 
-/** The editor owns one reader, keyed by selected group. Switching consumer tabs
- * leaves this read active; changing the group or closing the editor cancels it. */
 export function EditorSizeGroupSource(p:{scope:ReadScope;reader:ProductEditorCapability['dictionaryReader'];id:string;name:string;active:boolean;denied:(e:HttpQueryError)=>void;children:(read:EditorSizeGroupRead)=>ReactNode}){
  const [started,setStarted]=useState(p.active);
  useEffect(()=>{if(p.active&&!started)setStarted(true);},[p.active,started]);

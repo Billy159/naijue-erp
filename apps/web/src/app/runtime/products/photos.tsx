@@ -9,7 +9,6 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 export type ImageRole=Exclude<ProductImageSummary['role'],undefined|null>;
 const roles=[['MAIN','主图'],['WHITE_BACKGROUND','白底图'],['HANG_TAG','吊牌图'],['DETAIL','详情图']] as const;
-/** Complete source ProductPhotos body; uploads remain draft operations owned by editor. */
 export function ProductPhotos(p:{images:readonly ProductImageSummary[];colors:readonly Selection[]|null;scope:ReadScope;readOriginal:(id:string,signal:AbortSignal)=>Promise<string>;denied:(e:HttpQueryError)=>void;inDrawer?:boolean;unavailableEditReason?:string;onPreviewVisibleChange?:(visible:boolean)=>void;edit?:{add:(files:File[],role:ImageRole|null,colorId:string|null,replaceId?:string)=>void;remove:(id:string)=>void}}){
  const [preview,setPreview]=useState<{url:string;label:string}|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),request=useRef<AbortController|null>(null);
  useEffect(()=>()=>request.current?.abort(),[]);

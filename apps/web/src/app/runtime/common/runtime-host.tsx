@@ -101,8 +101,6 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
  }} />{state.notice === 'uncertain' && <button className="btn" style={{ position: 'fixed', right: 24, bottom: 24, zIndex: 20000 }} onClick={() => void session.auth.resolveSession()}>核验登录状态</button>}</>;
 }
 
-/** Called by C's one normal entry after removing the original script/bootstrap owners.
- * Uses the original static shell. No old application root or body fallback. */
 export function mountNormalReplica(options: ReadyPageOptions & { readonly page: HTMLElement; readonly accountHost: HTMLElement; readonly app: HTMLElement; readonly breadcrumb: HTMLElement; readonly transportMode: 'same-origin-https' | 'approved-synthetic'; readonly prepareRoute?: (route: string, signal: AbortSignal) => Promise<void> }) {
  const { session, page, app, breadcrumb } = options;
  const presentation=createRoutePresentationOwner(page);
@@ -130,7 +128,6 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
    if (!active()) return false;
    const next = await resolveInventorySourceRoute({ entry, scope: activeScope, http: session.http, signal: controller.signal });
    if (!active() || next === null) return false;
-   // Successful navigation disposes the old inventory scope; retain its actual result.
    return await navigate(next);
   } catch (error) {
    if (!active()) return false;
@@ -144,8 +141,6 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
  const toast = (message: string) => { let node = document.getElementById('toast'); if (!node) { node = document.createElement('div'); node.id = 'toast'; node.setAttribute('role', 'status'); document.body.append(node); } node.textContent = message; node.style.display = 'block'; window.clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { if (node) node.style.display = 'none'; }, 4200); };
  const canLeave = () => !pages.hasUnresolvedWrite() && (current?.canLeave() ?? true);
  const leaveHost=document.createElement('div');leaveHost.dataset.documentLeave='';document.body.append(leaveHost);const leaveRoot=createRoot(leaveHost);
- // Index only this host's same-document route entries, so a blocked Back/Forward
- // can restore the current entry without overwriting the destination.
  const routePosition=()=>{const value=history.state?.replicaRoutePosition;return Number.isSafeInteger(value)?value as number:null;};
  let currentPosition=routePosition()??0;
  let pendingLeave:{next:string;replace:boolean;historyDelta:number|null;owner:MountedReplicaPage;scope:ReadScope|null}|null=null;
@@ -171,8 +166,6 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   try {
    scope = session.reads.createScope('replica-route:' + next + ':' + request); const active = scope;
    active.signal.addEventListener('abort', () => {
-    // A permission failure clears the reader scope while retaining the signed-in identity.
-    // Ordinary navigation/identity replacement already advances serial before disposal.
     queueMicrotask(() => {
      if (disposed || request !== serial || scope !== active || !session.auth.getSnapshot().principal) return;
      dismissLeave();
@@ -190,7 +183,6 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
    status(error instanceof Error ? error.message : '页面读取失败。', () => { route = ''; if (scope?.active) void navigate(next, true); else void session.auth.resolveSession(); }); return false;
   }
  }
- // The combined menu keeps customer/supplier and account data as separate consumers.
  const click = (event: MouseEvent) => { const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('.sidebar a[data-route]') : null; if (!target || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); void navigate(target.dataset.route!); };
  const hash=()=>{
   const targetHash=location.hash,next=targetHash.slice(1)||'inventory',position=routePosition();

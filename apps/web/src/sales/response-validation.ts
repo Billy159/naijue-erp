@@ -52,9 +52,6 @@ export function salesListResponse(value: unknown, parameters: Readonly<SalesList
     for (const [expected, actual] of [[f.statuses, row.status], [f.businessTypes, row.businessType], [f.hallIds, row.hallId], [f.salespersonIds, row.salespersonId], [f.customerIds, row.customerId], [f.warehouseIds, row.warehouseId]] as const) {
       if (expected.length && !(expected as readonly unknown[]).includes(actual)) invalid();
     }
-    // Deterministic Unicode default lowercase, not the viewing browser's locale.
-    // PostgreSQL lower is database-locale-dependent; Unicode edge parity still
-    // needs real-engine verification. Other filter/identity checks stay strict.
     if ((f.startDate !== null && (row.businessDate as string) < f.startDate) || (f.endDate !== null && (row.businessDate as string) > f.endDate)
       || (f.number !== null && !(row.number as string).toLowerCase().includes(f.number.toLowerCase()))) invalid();
     const key = row.id as string; if (seen.has(key)) invalid(); seen.add(key);

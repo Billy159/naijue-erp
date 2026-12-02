@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { createStaffMaintenanceHttpPlugin } from "./staff-maintenance-http.ts";
-import type { StaffMaintenanceDependencies } from "../../../packages/application/src/staff-maintenance-ports.ts";
+import type { StaffMaintenanceDependencies } from "../../../packages/application/src/staff-maintenance-service.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { actor, sid } from "../../../tests/support/synthetic-fixtures.ts";
 import { createPasswordWorkGate, gatePasswordCodec, PasswordWorkRejected } from '../../../packages/authentication/src/password-work-gate.ts';

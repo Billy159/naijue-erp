@@ -1,4 +1,3 @@
-/** Snapshot plain read parameters, never a draft, credential or response payload. */
 export function snapshotQueryParameters<T>(parameters: T): Readonly<T> {
   const ancestors = new Set<object>();
   const copy = (value: unknown): unknown => {
@@ -15,11 +14,9 @@ export function snapshotQueryParameters<T>(parameters: T): Readonly<T> {
       result = value.map(copy);
     } else {
       const target: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-      for (const key of Reflect.ownKeys(value)) {
-        if (typeof key !== 'string') throw new TypeError('Read parameter keys must be strings.');
-        const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
-        if (!('value' in descriptor)) throw new TypeError('Read parameters cannot contain accessors.');
-        target[key] = copy(descriptor.value);
+      if (Object.getOwnPropertySymbols(value).length > 0) throw new TypeError('Read parameter keys must be strings.');
+      for (const key of Object.keys(value)) {
+        target[key] = copy((value as Record<string, unknown>)[key]);
       }
       result = target;
     }

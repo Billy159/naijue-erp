@@ -5,8 +5,6 @@ import { readDocumentInventoryAnchor } from './document-inventory-anchor-reader.
 import type { DocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import { createStandardTransferSnapshotReader, loadNativeTransferSnapshots } from "./native-transfer-snapshots.ts";
-import { createMaintainedCatalogue26TransactionProof } from './catalogue-completeness.ts';
-import type { MaintainedCatalogue26TransactionProof } from './catalogue-completeness.ts';
 import { resolveNativeDocumentSpecifications } from './native-document-specification.ts';
 import type { DocumentSpecificationResolution } from '../../../packages/application/src/document-specification.ts';
 import type { Pool } from "pg";
@@ -19,8 +17,6 @@ import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
 import { auditJson, booleanValue, integerValue, jsonObject, nullableString, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
-import { checkedNativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
-import type { NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
 
 type PgPoolCompatibility = Pool extends PgSalesPool ? true : never;
 const compatible: PgPoolCompatibility = true; void compatible;
@@ -56,38 +52,29 @@ function result(value: unknown): TransferResult {
 /** Real pg protocol adapter, never an implicit pool, retry, credential, server or migration runner. */
 export class PostgresTransferUnitOfWork implements TransferUnitOfWork {
   private readonly pool: PgSalesPool;
-  private readonly runtime26: NativeRuntime26Capability | undefined;
   private readonly runtime27: Runtime27CommandCapability | undefined;
   private readonly anchorProfile: PublishedDocumentAnchorProfile;
-  constructor(pool: PgSalesPool, options?: { readonly runtime26: NativeRuntime26Capability; readonly runtime27?: never } | { readonly runtime27: Runtime27CommandCapability; readonly runtime26?: never }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
+  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
     this.anchorProfile = anchorProfile;
     this.pool = pool;
-    if(options && 'runtime27' in options){
-      const descriptor=Object.getOwnPropertyDescriptor(options,'runtime27');
-      if(Object.getPrototypeOf(options)!==Object.prototype||Reflect.ownKeys(options).length!==1||!descriptor?.enumerable||!('value' in descriptor))throw new TypeError('Own exclusive runtime27 capability required');
-      this.runtime27=checkedRuntime27CommandCapability(descriptor.value);
-    } else if (options !== undefined) {
-      const descriptor = options && Object.getOwnPropertyDescriptor(options, "runtime26");
-      if (!options || Object.getPrototypeOf(options) !== Object.prototype || Reflect.ownKeys(options).length !== 1
-        || !descriptor?.enumerable || !("value" in descriptor) || descriptor.value === undefined)
-        throw new TypeError("Explicit closed exact26 transfer runtime options required");
-      this.runtime26 = checkedNativeRuntime26Capability(descriptor.value);
+    if (options !== undefined) {
+      if (!options || Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).length !== 1 || !Object.hasOwn(options, 'runtime27')) {
+        throw new TypeError('Own exclusive runtime27 capability required');
+      }
+      this.runtime27 = checkedRuntime27CommandCapability(options.runtime27);
     }
   }
   async transaction<T>(work: (tx: TransferTransaction) => Promise<T>): Promise<T> {
     const client = await this.pool.connect(); let tx: PostgresTransferTransaction | undefined;
     let began = false; let commitAttempted = false; let discard: Error | undefined;
     try {
-      tx = new PostgresTransferTransaction(client, this.runtime26, this.pool, this.runtime27, this.anchorProfile);
-      if (this.runtime26) await this.runtime26.assertReady(client, "INVENTORY_ADMISSION");
+      tx = new PostgresTransferTransaction(client, this.pool, this.runtime27, this.anchorProfile);
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      if(this.runtime27)await this.runtime27.assertReady(client,"DOCUMENT_COMMAND");
-      if (this.runtime26) await this.runtime26.assertReady(client, "INVENTORY_ADMISSION");
+      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       const value = await work(tx);
       tx.assertPostingComplete();
       tx.close();
-      if (this.runtime26) await this.runtime26.assertReady(client, "INVENTORY_ADMISSION");
-      if(this.runtime27)await this.runtime27.assertReady(client,"DOCUMENT_COMMAND");
+      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       commitAttempted = true; await client.query("COMMIT"); return value;
     } catch (error) {
       tx?.close();
@@ -128,35 +115,33 @@ class PostgresTransferTransaction implements TransferTransaction {
   private readonly skuFacts = new Map<string, TransferSkuFact | undefined>();
   private readonly client: PgSalesClient;
   private readonly standardCatalogue: ReturnType<typeof createStandardCatalogue27TransactionProof> | undefined;
-  private readonly specificationCatalogue: MaintainedCatalogue26TransactionProof | undefined;
-  private readonly specificationRuntime: NativeRuntime26Capability | Runtime27CommandCapability | undefined;
   private readonly specificationPool: PgSalesPool | undefined;
-  constructor(client: PgSalesClient, runtime26?: NativeRuntime26Capability, pool?: PgSalesPool, runtime27?: Runtime27CommandCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
+  constructor(client: PgSalesClient, pool?: PgSalesPool, runtime27?: Runtime27CommandCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
     this.anchorProfile = anchorProfile;
     this.runtime27 = runtime27;
-    this.standardCatalogue=runtime27?createStandardCatalogue27TransactionProof(client,runtime27,()=>requireDomain(this.active,'TRANSACTION_CLOSED','Runtime27 catalogue cannot outlive original transaction')):undefined;
-    this.client = client; this.balances = runtime27 ? PostgresPostingBalances.forRuntime27(client,runtime27,()=>requireDomain(this.active,'TRANSACTION_CLOSED','Runtime27 posting cannot outlive original transaction')) : runtime26 === undefined ? new PostgresPostingBalances((sql, values) => this.query(sql, values))
-      : PostgresPostingBalances.forRuntime26(client, runtime26, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction handle cannot be used after its callback completes"));
-    this.specificationRuntime=runtime27 ?? runtime26;this.specificationPool=pool;
-    this.specificationCatalogue=this.standardCatalogue ?? (runtime26?createMaintainedCatalogue26TransactionProof(client,runtime26,
-      ()=>requireDomain(this.active,'TRANSACTION_CLOSED','Catalogue proof must remain on its original transfer transaction')):undefined);
+    this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 catalogue cannot outlive original transaction')) : undefined;
+    this.client = client;
+    this.balances = runtime27
+      ? PostgresPostingBalances.forRuntime27(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 posting cannot outlive original transaction'))
+      : new PostgresPostingBalances((sql, values) => this.query(sql, values));
+    this.specificationPool = pool;
   }
   async resolveDocumentSkus(input: DocumentSpecificationResolution): Promise<readonly EntityId<'sku'>[]> {
     await this.assertOrdinaryOrigin();
     const bound = () => requireDomain(this.active && input.scope.kind === 'TRANSFER' && input.scope.actor.accountId === this.receiptActor
       && input.scope.documentId === this.loaded?.id,
-      'TRANSACTION_SCOPE','Specification append requires the original bound transfer SAVE');
-    bound();await this.getCurrentTransferIdentity(input.scope.actor.accountId);
-    if(this.standardCatalogue && input.selections.every(selection=>typeof selection.skuId==='string'&&selection.spec===undefined)){
-      requireDomain(input.selections.length>0&&input.selections.length<=20000, 'INVALID_LINES', 'Bounded SKU selections required');
-      const ids=input.selections.map(selection=>entityId('sku',selection.skuId!));
-      await this.standardCatalogue.assertExistingSkus(ids);bound();return ids;
+      'TRANSACTION_SCOPE', 'Specification append requires the original bound transfer SAVE');
+    bound(); await this.getCurrentTransferIdentity(input.scope.actor.accountId);
+    if (this.standardCatalogue && input.selections.every(selection => typeof selection.skuId === 'string' && selection.spec === undefined)) {
+      requireDomain(input.selections.length > 0 && input.selections.length <= 20000, 'INVALID_LINES', 'Bounded SKU selections required');
+      const ids = input.selections.map(selection => entityId('sku', selection.skuId!));
+      await this.standardCatalogue.assertExistingSkus(ids); bound(); return ids;
     }
-    requireDomain(this.specificationRuntime && this.specificationPool && this.specificationCatalogue,
-      'NATIVE_CATALOGUE_FACTS_UNAVAILABLE','Reviewed exact26 catalogue authority required');
-    this.standardSnapshots = undefined; // A specification append can write catalogue facts on this client.
-    return resolveNativeDocumentSpecifications({pool:this.specificationPool,client:this.client,runtime:this.specificationRuntime,
-      catalogue:this.specificationCatalogue,assertBound:bound},input);
+    requireDomain(this.runtime27 && this.specificationPool && this.standardCatalogue,
+      'NATIVE_CATALOGUE_FACTS_UNAVAILABLE', 'Reviewed runtime27 catalogue authority required');
+    this.standardSnapshots = undefined;
+    return resolveNativeDocumentSpecifications({ pool: this.specificationPool, client: this.client, runtime: this.runtime27,
+      catalogue: this.standardCatalogue, assertBound: bound }, input);
   }
   assertPostingComplete(): void {
     requireDomain(this.active, "TRANSACTION_CLOSED", "Posting completion requires its active original transaction");
@@ -349,8 +334,6 @@ class PostgresTransferTransaction implements TransferTransaction {
       ? await this.query(`INSERT INTO naijue_erp.transfer_header (${columns}, stock_basis) VALUES (${values.map((_v,i) => `$${i+1}`).join(",")}, 'RUNTIME_LEDGER') ON CONFLICT (id) DO NOTHING`, values)
       : await this.query(`UPDATE naijue_erp.transfer_header SET ${columns.split(", ").slice(1).map((field,i) => `${field} = $${i+2}`).join(", ")} WHERE id = $1 AND version = $17 AND stock_basis = '${loaded.stockBasis}'`, [...values,versionToSql(loaded.version)]);
     requireDomain(written.rowCount === 1, "VERSION_CONFLICT", "Transfer compare-and-swap failed");
-    // Sparse audit reflects actual row transitions. Deferred current-position uniqueness
-    // permits swaps without transient deactivate-all/rewrite-all mutations.
     for (const l of document.lines) {
       const previous = this.previousLines.get(l.id);
       if (previous !== undefined && requestHash(previous) === requestHash(l)) continue;

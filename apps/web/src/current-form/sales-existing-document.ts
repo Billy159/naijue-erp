@@ -16,8 +16,6 @@ type Reader = ReturnType<typeof createCurrentFormHttpReader>;
 class DisplayedPriceChanged extends Error {}
 function yuanMinor(raw: string): string { const [whole, fraction = ''] = raw.trim().split('.'); return (BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0'))).toString(); }
 export interface SalesExistingDocumentSnapshot { readonly phase: 'idle' | 'loading' | 'ready' | 'unavailable'; readonly proposal: SalesProposalSession | null; readonly preparing: boolean; readonly notice: string | null; readonly disposed: boolean }
-/** One saved-document proposal under the original authenticated session. Original
- * row keys are retained pointers; local new-row keys never become native IDs. */
 export class SalesExistingDocumentSession {
   readonly owner: SalesEditorSession; #original: SalesDetailDto | null;
   get original(): SalesDetailDto | null { return this.#original; }

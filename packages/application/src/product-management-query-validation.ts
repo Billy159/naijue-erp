@@ -9,7 +9,7 @@ export const PRODUCT_MANAGEMENT_MAX_SELECTIONS = 200;
 export function invalidProductManagementQuery(): never { throw new DomainError("INVALID_PRODUCT_MANAGEMENT_QUERY", "Invalid product management read parameters"); }
 export function productManagementRecord(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) invalidProductManagementQuery();
+    || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) invalidProductManagementQuery();
   return value as Record<string, unknown>;
 }
 function text(value: unknown, maximum = 1000): string {

@@ -1,6 +1,5 @@
 import type { DemoMultiOption } from './multi-select-contract.ts';
 
-/** Current candidates only. Native parent metadata is not a display label. */
 export interface CategoryBranchTreeNode {
   readonly key: string;
   readonly value: string;
@@ -11,11 +10,9 @@ export interface CategoryBranchTreeNode {
 
 export interface CategoryBranchProjection {
   readonly treeData: readonly CategoryBranchTreeNode[];
-  /** Current metadata overrides retained selected-option metadata. */
   readonly known: ReadonlyMap<string, DemoMultiOption>;
   readonly checkedIds: readonly string[];
   readonly coveredByParent: ReadonlyMap<string, string>;
-  /** Native links also prove coverage when the parent row is not loaded. */
   readonly parentById: ReadonlyMap<string, string>;
   readonly currentIds: ReadonlySet<string>;
 }

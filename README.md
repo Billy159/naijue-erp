@@ -42,12 +42,12 @@ node apps/api/src/serve-main.ts --config /abs/path/to/runtime.json
 
 ## 目录地图
 
-- `apps/api/src/`：Fastify HTTP 服务入口（`serve-main.ts`）、应用装配及各业务域路由插件
-- `apps/web/`：前端应用、样式清单、生产静态资源构建脚本与 DOM 回归测试
+- `apps/api/src/`：Fastify HTTP 服务入口（`serve-main.ts`）、总装配器（`create-app.ts`）及 `routes/` 下按认证、商品、库存、销货、调拨、基础设置拆分的域路由模块
+- `apps/web/`：前端应用（`src/app/`）、共享请求通道（`src/transport/`）、样式清单、生产静态资源构建脚本与 DOM 回归测试
 - `packages/domain/`：精确金额/数量值对象、商品/SKU/条码/单据核心领域规则
 - `packages/application/`：业务用例编排、入参校验、权限策略与端口定义
 - `packages/authentication/`：scrypt/兼容口令编解码、会话策略与登录限流工作门
-- `adapters/postgres/`：PostgreSQL 有界连接池、35 表读写仓储与基线建表 SQL（`migrations/`）
+- `adapters/postgres/`：PostgreSQL 有界连接池、35 表读写仓储与单一基线建表 SQL（`migrations/0001_baseline_schema.sql`）
 - `adapters/media/`：商品图片编解码（sharp）与私有受控媒体暂存/分发
 - `config/`：公开主机配置模板、测试站 CA 证书与本地忽略的私有密钥目录 `config/private/`
 - `scripts/ops/naijue-ctl.sh`：双环境蓝绿发布、回退与状态检查入口

@@ -24,24 +24,18 @@ function timestamp(value: string): number {
   return parsed;
 }
 export interface AuthenticationService {
-  /** Only explicit successful login creates a fresh opaque credential. The raw token must never be persisted or logged. */
   login(loginName: string, password: string, signal?: AbortSignal): Promise<{ readonly token: string; readonly principal: AuthenticationPrincipal; readonly expiresAt: string }>;
   resolve(token: string): Promise<AuthenticationPrincipal | null>;
   logout(token: string): Promise<void>;
-  /** Does not silently sign in again: every existing session, including this one, is invalidated. */
   changeOwnPassword(token: string, currentPassword: string, newPassword: string, signal?: AbortSignal): Promise<void>;
 }
-/** No account seed, listener, environment lookup, credential file, or permissive policy is constructed here. */
 export interface ReadOnlyAuthenticationResolver {
-  /** Current statement snapshot only. Never use for commands/login/password changes. */
   resolveReadOnly(token: string): Promise<AuthenticationPrincipal | null>;
 }
 export function createAuthenticationService(dependencies: AuthenticationDependencies): AuthenticationService {
   const service=buildAuthenticationService(dependencies);
   return Object.freeze({login:service.login,resolve:service.resolve,logout:service.logout,changeOwnPassword:service.changeOwnPassword});
 }
-/** Explicit separate query composition. No dummy principal, cache or fallback to
- * locked resolve. The host must keep command authentication on the old service. */
 export function createReadOnlyAuthenticationResolver(dependencies: AuthenticationDependencies & {readonly store: AuthenticationReadOnlyStore}): ReadOnlyAuthenticationResolver {
   if(typeof dependencies?.store?.readSessionSnapshot!=='function')throw new TypeError('Explicit read-only authentication snapshot store required');
   const service=buildAuthenticationService(dependencies);
@@ -81,11 +75,6 @@ async function loginWithPorts(dependencies: Pick<AuthenticationDependencies,'pas
     });
   },signal);
 }
-/** One genuine NEW_EMPTY login in the original transaction. Not a committed login
- * or target-admission capability. Parent owns transaction/connection and capacity
- * permit until its final outcome. Callback must not retain/log/publish the token.
- * Return values are deliberately ignored. Any failure requires outer rollback;
- * unknown outer COMMIT must quarantine, never retry issuance or claim absence. */
 export function withAuthenticationInCurrentTransaction(dependencies: BorrowedAuthenticationDependencies,
   credentials: BorrowedAuthenticationCredentials, useSession: (session: ProvisionalAuthenticationSession) => Promise<void>, signal?: AbortSignal): Promise<void> {
   const pending=(async()=>{
@@ -118,9 +107,6 @@ export function withAuthenticationInCurrentTransaction(dependencies: BorrowedAut
     });
   } finally {password='';}
   })();
-  // The adapter tracks/drains this whole operation if its caller forgot await.
-  // Observe this wrapper's separate Promise too, preserving rejection for any
-  // caller that does await it without creating an unhandled rejection.
   void pending.catch(()=>{});return pending;
 }
 function authenticationRules(dependencies: Pick<AuthenticationDependencies, "now" | "policy" | "passwords">) {
@@ -134,7 +120,6 @@ function authenticationRules(dependencies: Pick<AuthenticationDependencies, "now
     || Object.entries(policy.roleHallScopes).some(([role, scope]) => !role || !["OPTIONAL_HALL", "REQUIRED_HALL"].includes(scope))) {
     throw new TypeError("Authentication requires explicit trusted storage, clock, password codec, and complete policy");
   }
-  // Snapshot mutable host configuration so later accidental mutation cannot widen access.
   const employmentStatuses = new Set(policy.activeEmploymentStatuses);
   const roleHallScopes = new Map(Object.entries(policy.roleHallScopes));
   const ttlMilliseconds = policy.sessionTtlSeconds * 1000;
@@ -182,10 +167,8 @@ function buildAuthenticationService(dependencies: AuthenticationDependencies): A
     if (!initial || initial.tokenHash !== hash || initial.revokedAt !== null) return null;
     const account = await tx.getAccount(initial.accountId);
     if (!account || account.accountId !== initial.accountId) return null;
-    // Re-read after the account lock, so logout committed while waiting cannot authenticate a stale snapshot.
     const session = await tx.lockSession(hash, account.accountId);
     if (!session || session.tokenHash !== hash || session.accountId !== account.accountId || session.revokedAt !== null) return null;
-    // Read time after potentially blocking storage/account locks, not before a transaction wait.
     const { milliseconds } = clock();
     if (timestamp(session.createdAt) > milliseconds || timestamp(session.expiresAt) <= milliseconds
       || timestamp(session.expiresAt) <= timestamp(session.createdAt)) return null;
@@ -221,8 +204,6 @@ function buildAuthenticationService(dependencies: AuthenticationDependencies): A
       if(!hash)return null;
       if(!readSessionSnapshot)throw new TypeError('Read-only authentication snapshot capability unavailable');
       const snapshot=await readSessionSnapshot(hash);
-      // Time is checked after the one-statement read and released lease. This
-      // confers no serialization against a later revocation or command write.
       if(!snapshot||!sessionCurrent(snapshot.session,snapshot.account,hash))return null;
       return principal(snapshot.account);
     },

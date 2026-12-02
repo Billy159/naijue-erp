@@ -2,8 +2,6 @@ import { useEffect, useId, useState } from 'react';
 import { ReadScope } from '../loading/read-scope.ts';
 import { childTransferScope } from './scope.ts';
 
-/** A child owns only its current activation. StrictMode cleanup never reuses a
- * disposed scope, and parent identity/session/permission replacement clears it. */
 export function useTransferOwnedScope(parent: ReadScope, name: string, entityId: string | null): ReadScope | null {
   const instance = useId();
   const [owner, setOwner] = useState<{ parent: ReadScope; entityId: string | null; scope: ReadScope } | null>(null);

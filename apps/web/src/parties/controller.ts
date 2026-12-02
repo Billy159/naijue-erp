@@ -10,11 +10,9 @@ export interface PartyEditor {
 }
 export interface PartyWriteState {
   readonly phase: 'idle' | 'submitting' | 'uncertain' | 'checking' | 'replaying' | 'rejected' | 'committed';
-  /** Immutable original bytes/semantic values. Only explicit exact replay may reuse it. */
   readonly command: PartyCommand | null; readonly result: PartyResult | null; readonly error: PartyClientError | null;
   readonly receipt: 'unchecked' | 'absent' | 'failed' | 'found';
 }
-/** Bounded per-kind UI draft, independent of the last executed list range. */
 export interface PartyFilterDraft { readonly search: string; readonly enabled: PartySearch['enabled'] }
 export interface PartySnapshot { readonly filterDraft: PartyFilterDraft; readonly editor: PartyEditor | null; readonly write: PartyWriteState; readonly listStale: boolean; readonly disposed: boolean; readonly notice: string | null }
 let controllerInstance = 0;
@@ -23,23 +21,18 @@ const initialListQuery = (): PartySearch => ({ ...defaultFilterDraft(), page: 1,
 const idleWrite = (): PartyWriteState => Object.freeze({ phase: 'idle', command: null, result: null, error: null, receipt: 'unchecked' });
 export interface PartyWorkspaceOptions {
   readonly scope: ReadScope; readonly client: PartyClient;
-  /** E.g. crypto.randomUUID. Called ONCE for a fresh user-submitted action, never during recovery. */
   readonly newRequestKey: () => string;
-  /** REQUIRED host bridge to trusted auth/session lifecycle, never an automatic login/retry. */
   readonly onAccessFailure: (error: PartyClientError) => void;
 }
 const unresolved = (write: PartyWriteState): boolean => ['submitting', 'uncertain', 'checking', 'replaying'].includes(write.phase);
 function safeReadError(error: unknown): PartyClientError { return error instanceof PartyClientError ? error : new PartyClientError('server', 'READ_FAILED', 'read'); }
 
-/** One session-scoped controller per independent kind. No business read at construction.
- * The workspace owns this beyond route unmount so an uncertain command is not lost. */
 export class PartyMaintenanceController {
   readonly instanceId = String(++controllerInstance);
   readonly list: LatestQuery<PartySearch, import('./contracts.ts').PartyPage<PartyRecord>>;
   readonly scope: ReadScope;
   readonly client: PartyClient;
   readonly kind: PartyKind;
-  /** Same per-kind session owner as filterDraft; presentation only, never a result cache. */
   readonly tableScroll = { top: 0, left: 0 };
   #executedQuery: PartySearch = initialListQuery();
   readonly #options: PartyWorkspaceOptions;
@@ -50,7 +43,6 @@ export class PartyMaintenanceController {
   #write: AbortController | null = null;
   #generation = 0;
   readonly #abort = () => this.dispose();
-  /** The workspace supplies only its bounded sibling-kind recovery guard. */
   constructor(kind: PartyKind, options: PartyWorkspaceOptions, hasOtherUnresolvedWrite: () => boolean = () => false) {
     validateKind(kind);
     if (!options.scope.active || typeof options.client?.list !== 'function' || typeof options.client.detail !== 'function' || typeof options.client.execute !== 'function'
@@ -72,9 +64,7 @@ export class PartyMaintenanceController {
     if (this.#state.write.phase === 'committed') return false;
     return !!editor && (editor.action === 'CREATE' ? editor.draftName.length > 0 : editor.action === 'EDIT' && editor.record !== null && (editor.draftName !== editor.record.name || editor.draftEnabled !== editor.record.enabled));
   }
-  /** Host must consult this BEFORE navigation; unresolved commands cannot be silently discarded. */
   canLeave(): boolean { return !this.hasUnresolvedWrite && !this.hasDirtyDraft; }
-  /** Typing never dispatches a read, changes the applied range or blocks navigation. */
   setFilterDraft(draft: PartyFilterDraft): void {
     if (!this.scope.active || this.#state.disposed || this.#state.editor || typeof draft?.search !== 'string' || draft.search.length > 200 || draft.search.includes('\0') || !['ALL', 'ENABLED', 'DISABLED'].includes(draft.enabled)) return;
     this.#publish({ ...this.#state, filterDraft: Object.freeze({ search: draft.search, enabled: draft.enabled }) });
@@ -126,12 +116,10 @@ export class PartyMaintenanceController {
     this.#publish({ ...this.#state, editor: null, write: idleWrite(), notice: null }); return true;
   }
   retryDetail(): Promise<boolean> { return this.#loadDetail(this.#state.editor?.record !== null); }
-  /** Reads current server facts without replacing the rejected/uncertain draft or CAS. */
   readCurrent(): Promise<boolean> {
     if (this.hasUnresolvedWrite || this.#state.editor?.id === null) return Promise.resolve(false);
     return this.#loadDetail(true);
   }
-  /** Explicit user reconciliation after a definitive rejection, never force-overwrite. */
   prepareCurrentVersion(): boolean {
     const editor = this.#state.editor;
     if (!editor?.current || this.hasUnresolvedWrite) return false;
@@ -168,19 +156,15 @@ export class PartyMaintenanceController {
       this.#publish({ ...this.#state, write: Object.freeze({ ...original, phase: 'uncertain', error: safe, receipt: absent ? 'absent' : 'failed' }), notice: absent ? '暂未查到原操作回执，不代表未提交。请保留原请求并核实，或明确重放原请求。' : '回执暂不可读取，原操作仍未确认。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
-  /** Same key, kind, target, expectedVersion and exact name. Never an automatic retry. */
   replayOriginal(): Promise<boolean> {
     const write = this.#state.write;
     return write.phase === 'uncertain' && write.command ? this.#send(write.command, true) : Promise.resolve(false);
   }
-  /** Route unmount detaches reads. It does NOT claim to cancel a server transaction. */
   suspend(): void {
     this.list.cancel(); this.#generation++; this.#read?.abort(); this.#read = null; this.#write?.abort(); this.#write = null;
     if (this.#state.editor?.phase === 'loading') this.#publish({ ...this.#state, editor: Object.freeze({ ...this.#state.editor, phase: 'error', readError: new PartyClientError('aborted', 'DETAIL_DETACHED', 'read') }) });
     if (['submitting', 'checking', 'replaying'].includes(this.#state.write.phase)) this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: 'uncertain', error: new PartyClientError('aborted', 'WRITE_DETACHED', 'uncertain') }), notice: '请求已停止等待，服务端可能已提交。请核实原操作，勿另建重复操作。' });
   }
-  /** Called only once a legitimate route leave is established. Generic suspend
-   * retains recovery; a clean unchanged modal is not a persistent user draft. */
   leaveRoute(): boolean {
     if (this.#state.disposed || this.hasDirtyDraft || this.hasUnresolvedWrite) return false;
     return this.#state.editor ? this.discardEditor() : true;
@@ -225,7 +209,6 @@ export class PartyMaintenanceController {
     } catch (error) {
       if (!this.#current(generation, request, 'write')) return false;
       const safe = error instanceof PartyClientError ? error : new PartyClientError('malformed-response', 'UNCONFIRMED_RESPONSE', 'uncertain');
-      // A replay rejection cannot prove the original attempt did not commit.
       const uncertain = replay || !['rejected', 'not-sent'].includes(safe.outcome);
       this.#access(safe, uncertain); if (!this.scope.active) return false;
       this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: uncertain ? 'uncertain' : 'rejected', error: safe }), notice: uncertain ? '提交结果不确定。输入和原操作身份已保留；请先核实，不要重复新建。' : rejectionMessage(safe.code) }); return false;
@@ -243,10 +226,6 @@ export class PartyMaintenanceController {
   }
   #access(error: unknown, hasUnresolvedWrite = this.hasUnresolvedWrite): void {
     if (!this.scope.active || !(error instanceof PartyClientError) || !['unauthenticated', 'forbidden'].includes(error.kind)) return;
-    // A denied read/replay is not a trusted identity revision or evidence that a
-    // previous dispatched command rolled back. Keep its immutable recovery state,
-    // including when the denial came from the other kind's independent store.
-    // A current 401 or explicit identity/permission invalidation still clears it.
     if (error.kind === 'forbidden' && (hasUnresolvedWrite || this.#hasOtherUnresolvedWrite())) return;
     this.scope.dispose();
     try { this.#options.onAccessFailure(error); } catch { /* Already invalidated; never restore facts on host callback failure. */ }
@@ -259,8 +238,6 @@ export class PartyMaintenanceController {
 export function rejectionMessage(code: string): string {
   return ({ VERSION_CONFLICT: '资料已被他人修改。您的输入已保留，请读取最新状态并明确重新准备，不能强制覆盖。', CUSTOMER_DEFAULT_IN_USE: '该客户仍是已启用营业厅的默认客户，不能停用。', INVALID_PARTY_STATE: '当前状态已改变，请读取最新状态。', NO_PARTY_CHANGE: '名称和使用状态均未改变，无需提交。', PARTY_CODE_CONFLICT: '自动编号发生冲突，请由管理员核实原编码；不会修改旧编码。', PARTY_CODE_EXHAUSTED: '自动编号已达技术上限，不能创建。', VERSION_STORAGE_OVERFLOW: '资料版本已达技术上限，不能变更。', IDEMPOTENCY_CONFLICT: '操作身份已被其他内容使用，本次请求被拒绝，请核实后重新准备。' } as Readonly<Record<string, string>>)[code] ?? '请求已被拒绝，输入已保留。请检查后再提交。';
 }
-/** Session-scoped, two-entry bounded workspace. Preserve it across party route navigation.
- * Identity invalidation clears BOTH independent stores and drafts; never persists to storage. */
 export function createPartyWorkspace(options: PartyWorkspaceOptions) {
   const controllers = new Map<PartyKind, PartyMaintenanceController>();
   return Object.freeze({ scope: options.scope, get(kind: PartyKind): PartyMaintenanceController {

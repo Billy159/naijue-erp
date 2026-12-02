@@ -22,12 +22,10 @@ function SmallSelectContent(props:SmallSelectProps & {portal:HTMLElement;host:HT
   const [open, setOpen] = useState(false), [mounted, setMounted] = useState(false), [, refreshPortal] = useReducer(value => value+1, 0);
   useEffect(() => { setMounted(true); }, []);
   useEffect(() => { if (props.disabled) setOpen(false); }, [props.disabled]);
-  // Installed Arco's Portal loses its container ref during React19 StrictMode replay.
   useEffect(() => { if (!mounted || !open || props.disabled) return; let active = true; queueMicrotask(() => { if (active) refreshPortal(); }); return () => { active = false; }; }, [mounted, open, props.disabled]);
   return <ControlledSelect className="ui-flat-select" value={props.value || undefined} options={[...props.items]} aria-label={props.label} placeholder={props.placeholder ?? props.label}
     showSearch={props.search ?? false} filterOption={!props.remote} allowClear={props.clear ?? false} disabled={props.disabled ?? false} loading={props.loading ?? false} unmountOnExit
     onFocus={event => {
-      // Non-search controls still need their wrapper tab stop.
       if (!props.search) return;
       const input=event.target;if(input instanceof HTMLInputElement){const view=input.closest<HTMLElement>('[role="combobox"]');if(view)view.tabIndex=-1;}
     }}
@@ -47,7 +45,6 @@ export function readMessage(error: unknown): string {
   }
   return '资料读取失败，请重试。';
 }
-/** The original SmallSelect presentation; only its data source is server paged. */
 export function ReferenceSelect(props: { scope: ReadScope; reader?: SettingsDirectoryReader | undefined; kind: SettingsDirectoryKind; label: string; selected: SettingsReference | null; hallId?: string | null; required?: boolean; includeAll?: boolean; allLabel?: string; disabled?: boolean; placeholder?: string; onChange: (value: SettingsReference | null) => void }) {
   const [binding, setBinding] = useState<{ scope: ReadScope; reader: SettingsDirectoryReader; kind: SettingsDirectoryKind; hallId: string | null; query: LatestQuery<CandidateScrollParameters, SettingsDirectoryPage> } | null>(null);
   useEffect(() => {
@@ -73,7 +70,6 @@ export function ReferenceSelect(props: { scope: ReadScope; reader?: SettingsDire
 
 }
 
-/** The same source pagination used by inventory; settings retain their existing page-size contract. */
 export function Pager(props: { total: number; page: number; size: 20 | 50 | 100; disabled?: boolean; onPage: (page: number) => void; onSize: (size: 20 | 50 | 100) => void }) {
  return <div className="bs-pager"><Pagination total={props.total} page={props.page} size={props.size} busy={props.disabled ?? false} unit="条" pageSizes={[20,50,100]} selectLabel="每页数量" change={props.onPage} sizeChange={size=>{if(size===20||size===50||size===100)props.onSize(size);}}/></div>;
 }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { PostgresProductDetailsQueryReader } from "../adapters/postgres/src/product-details-query-reader.ts";
 import type { PgProductQueryClient } from "../adapters/postgres/src/product-query-reader.ts";
 import type { ProductBarcodeRecordQuery, ProductBarcodeSkuQuery, ProductDetailsScopedRead } from "../packages/application/src/product-details-query-ports.ts";
-import type { NativeRuntime26Capability } from "../packages/application/src/native-import-schema-contract.ts";
+import type { OrdinaryDocumentRuntime27Capability } from "../adapters/postgres/src/ordinary-document-list-reader.ts";
 import { CATALOGUE_PRICE_KEYS } from "../packages/application/src/catalogue-price-input.ts";
 import { actor, sid } from "./support/synthetic-fixtures.ts";
 const productId = sid("product", 7201), parameters = { productId, page: 1, pageSize: 20 as const };
@@ -23,13 +23,13 @@ function setup(steps: Step[], nativeVerify?: (client: PgProductQueryClient) => P
   };
   const pool = { async connect() { return client; } };
   const retained = nativeVerify === undefined ? null : { profile: "catalogue-retained-delete-v22" as const, assertVerified(target: object) { assert.equal(target, pool); } };
-  const runtime26: NativeRuntime26Capability | undefined = nativeVerify === undefined ? undefined : {
-    profile: "EXACT26", contract: "NATIVE_RUNTIME26_V1", async assertReady(target, purpose) {
-      assert.equal(target, client); assert.equal(purpose, "PRODUCT_SEASONS_READ"); assert.equal(calls.length, 1);
+  const runtime27: OrdinaryDocumentRuntime27Capability | undefined = nativeVerify === undefined ? undefined : {
+    profile: "EXACT27", contract: "UNIFIED_ORDINARY_RUNTIME27_V1", async assertReady(target, purpose) {
+      assert.equal(target, client); assert.equal(purpose, "ORDINARY_DOCUMENT_READ"); assert.equal(calls.length, 1);
       await nativeVerify(client);
     }
   };
-  return { reader: new PostgresProductDetailsQueryReader(pool, retained, runtime26), calls, releases,
+  return { reader: new PostgresProductDetailsQueryReader(pool, retained, runtime27), calls, releases,
     done() { assert.equal(steps.length, 0); assert.equal(releases.length, 1); } };
 }
 const begin = () => ({ sql: /^BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY$/ }), commit = () => ({ sql: /^COMMIT$/ }), rollback = () => ({ sql: /^ROLLBACK$/ });

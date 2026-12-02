@@ -1,17 +1,27 @@
-import type { PartyActor, PartyKind, PartyReadDependencies, PartyReadIntent, PartyScopedRead, PartyRecord } from "./party-read-ports.ts";
+import type { PartyActor, PartyKind, PartySearch, PartyRecord, PartyPage, PartyCandidate } from "./party-maintenance-ports.ts";
+export type { PartyActor, PartyKind, PartySearch, PartyRecord, PartyPage, PartyCandidate };
+export type PartyReadIntent = { readonly kind: PartyKind; readonly operation: "LIST" | "CANDIDATES"; readonly query: PartySearch }
+  | { readonly kind: PartyKind; readonly operation: "DETAIL"; readonly id: string };
+export interface PartyReadGrant { readonly kind: PartyKind; readonly operation: PartyReadIntent["operation"]; readonly targetId: string | null }
+export interface PartyReadAuthorization { authorize(actor: PartyActor, intent: PartyReadIntent, signal: AbortSignal): Promise<PartyReadGrant> }
+export interface PartyScopedRead { readonly actor: PartyActor; readonly intent: PartyReadIntent; readonly grant: PartyReadGrant; readonly signal: AbortSignal }
+export interface PartyReadReader {
+  search(read: PartyScopedRead): Promise<PartyPage<PartyRecord>>;
+  detail(read: PartyScopedRead): Promise<PartyRecord | undefined>;
+}
+export interface PartyReadDependencies { readonly authorization: PartyReadAuthorization; readonly reader: PartyReadReader }
 import { checkedPartyActor, parsePartySearch, partyKind } from "./party-maintenance-validation.ts";
 import { entityId, version } from "../../domain/src/values.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
 
 function bag(value: unknown, keys: readonly string[]): boolean {
   return !!value && typeof value === "object" && !Array.isArray(value)
-    && [Object.prototype, null].includes(Object.getPrototypeOf(value)) && Reflect.ownKeys(value).length === keys.length
-    && keys.every(key => { const d = Object.getOwnPropertyDescriptor(value, key); return !!d && "value" in d; });
+    && [Object.prototype, null].includes(Object.getPrototypeOf(value)) && Object.keys(value).length === keys.length
+    && keys.every(key => Object.hasOwn(value, key));
 }
 export function activePartyRead(signal: AbortSignal): void {
   requireDomain(signal instanceof AbortSignal && !signal.aborted, "PARTY_READ_ABORTED", "Party read aborted");
 }
-/** Shared defensive check for the service and native read-only adapter; never authorizes by itself. */
 export function checkedPartyReadScope(read: PartyScopedRead): PartyScopedRead {
   activePartyRead(read.signal); const actor = checkedPartyActor(read.actor), input = read.intent;
   const detail = input?.operation === "DETAIL";
@@ -73,4 +83,14 @@ export function createPartyReadService(dependencies: PartyReadDependencies) {
       const row = checkedPartyReadRecord(value, kind); if (row.id !== id) throw Error("Mismatched trusted party detail target"); return row;
     },
   });
+}
+
+export function createSourcePartyReadAuthorization(): PartyReadAuthorization {
+  const policy: PartyReadAuthorization = { async authorize(actor, intent, signal) {
+    activePartyRead(signal); const current = checkedPartyActor(actor), kind = partyKind(intent.kind);
+    requireDomain(["LIST", "DETAIL", "CANDIDATES"].includes(intent.operation), "FORBIDDEN", "Only party reads may be authorized");
+    requireDomain((kind === "CUSTOMER" && intent.operation === "CANDIDATES") || current.role === "ADMIN" || current.role === "WAREHOUSE", "FORBIDDEN", "Party directory role required");
+    return Object.freeze({ kind, operation: intent.operation, targetId: intent.operation === "DETAIL" ? intent.id : null });
+  } };
+  return Object.freeze(policy);
 }

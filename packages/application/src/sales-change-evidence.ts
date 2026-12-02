@@ -8,12 +8,10 @@ const lineFields = ["id", "salesId", "lineNo", "skuId", "quantity", "referencePr
 const snapshotFields = ["productCode", "productName", "colorName", "fitName", "sizeName", "barcode"] as const;
 const settlementFields = ["id", "salesId", "lineNo", "paymentAccountId", "paymentMethodId", "direction", "amount"] as const;
 
-/** Explicit native-value comparisons, not display/JSON coercions or audit reconstruction. */
 export function sameSalesLine(left: SalesLineRow, right: SalesLineRow): boolean {
   return lineFields.every(field => left[field] === right[field])
     && snapshotFields.every(field => left.snapshot[field] === right.snapshot[field]);
 }
-/** Reordering is still audited by sameSalesSettlement; it is not a new payment fact. */
 export function sameSalesSettlementFacts(left: SalesSettlementRow, right: SalesSettlementRow): boolean {
   return settlementFields.every(field => field === "lineNo" || left[field] === right[field]);
 }
@@ -21,7 +19,6 @@ export function sameSalesSettlement(left: SalesSettlementRow, right: SalesSettle
   return settlementFields.every(field => left[field] === right[field]);
 }
 
-/** Evidence only. Native document rows remain the source of truth. */
 export function salesChangeEvidence(previous: SalesDocument | undefined, next: SalesDocument): {
   readonly before: SalesAuditValues | null; readonly after: SalesAuditValues;
 } {

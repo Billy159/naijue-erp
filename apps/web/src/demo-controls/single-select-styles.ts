@@ -1,10 +1,8 @@
-/** One action stylesheet owner, never a document/global URL cache. */
 export interface DemoSingleSelectStyles {
   load(): Promise<void>;
   dispose(): void;
 }
 
-/** Called only after first control focus/action. The emitted action is in chunks/. */
 export function createDemoSingleSelectStyles(document: Document, href?: string): DemoSingleSelectStyles {
   let link: HTMLLinkElement | null = null;
   let pending: Promise<void> | null = null;
@@ -13,7 +11,6 @@ export function createDemoSingleSelectStyles(document: Document, href?: string):
   return {
     load() {
       if (disposed) return Promise.reject(new Error('The single-select style owner is disposed.'));
-      // Only portable TEST ONLY builders set this after actually inlining this CSS.
       if (document.querySelector('style[data-demo-single-select-inline]')) return Promise.resolve();
       if (pending) return pending;
       pending = new Promise<void>((resolve, reject) => {

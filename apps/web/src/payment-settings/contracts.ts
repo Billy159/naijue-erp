@@ -3,7 +3,6 @@ import type { ReadScope } from '../loading/read-scope.ts';
 import type { SettingsDirectoryReader, SettingsReference } from '../settings/stores/maintenance-contracts.ts';
 export type PaymentSettingsKind = 'methods' | 'accounts';
 interface PaymentSettingsBase { readonly id: string; readonly name: string; readonly enabled: boolean; readonly version: number }
-/** Private read-view projections, not a speculative HTTP or write contract. */
 export interface PaymentMethodRecord extends PaymentSettingsBase { readonly kind: 'methods' }
 export interface PaymentAccountRecord extends PaymentSettingsBase {
   readonly kind: 'accounts'; readonly paymentMethod: SettingsReference;
@@ -23,22 +22,19 @@ export interface PaymentSettingsReader {
   readList(kind: PaymentSettingsKind, read: QueryRead<PaymentSettingsQuery>): Promise<PaymentSettingsPage>;
   readDetail(kind: PaymentSettingsKind, read: QueryRead<{ readonly id: string }>): Promise<PaymentSettingsRecord | null>;
 }
-/** Local inputs preserve all hall references even when candidate pages change. */
 export interface PaymentSettingsDraft {
   readonly name: string; readonly enabled: boolean; readonly method: SettingsReference | null;
   readonly halls: readonly SettingsReference[];
 }
 export interface PaymentSettingsProps {
-  /** Optional actual audit read capability; absent remains unavailable. */
   readonly audit?: import('../settings/audit/contracts.ts').SettingsAuditCapability;
   readonly scope: ReadScope; readonly reader?: PaymentSettingsReader;
   readonly directory?: SettingsDirectoryReader; readonly canPrepare: boolean;
   readonly initialTab?: PaymentSettingsKind;
-  /** Keep one workspace for the authenticated session; never create it in a route render. */
   readonly workspace?: import('./controller.ts').PaymentSettingsWorkspace;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
 }
-export type PaymentCommand = import('../../../../packages/application/src/payment-maintenance-ports.ts').PaymentMaintenanceCommand;
+export type PaymentCommand = import('../../../../packages/application/src/payment-maintenance-service.ts').PaymentMaintenanceCommand;
 export interface PaymentCommandResult {
   readonly operationId: string; readonly kind: 'PAYMENT_METHOD' | 'PAYMENT_ACCOUNT';
   readonly targetId: string; readonly version: number;

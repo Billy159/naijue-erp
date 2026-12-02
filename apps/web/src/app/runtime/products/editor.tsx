@@ -23,8 +23,6 @@ const currentSchemeId=BARCODE_SCHEMES.y2026, priorSchemeId=BARCODE_SCHEMES.y2023
 const suitCategories=new Set(['西服','西裤']);
 const thicknessChoices=productThicknessOptions.map(name=>[name,name] as const);
 const thicknessLabels=new Map<string,string>(thicknessChoices),shapeLabels=new Map<string,string>(productShapeOptions);
-// Canonical labels from the same approved category mapping; a known native
-// path is never inferred from numeric IDs or from a matching substring.
 const collarRoots=new Set(['T恤','衬衫','卫衣','毛衫','夹克','风衣','派克','大衣','西服','保暖服装','皮革服装','毛皮服装']);
 const trouserRoots=new Set(['长裤','短裤','中裤']);
 function shapeChoices(path:readonly string[]){
@@ -53,7 +51,6 @@ function ProductEditorSession(p:SourceProductEditorOptions&{initialBaseline:Prod
  const [base,setBase]=useState<ProductMaintenanceDetailV2|null>(null),[values,setValues]=useState(()=>restoredDraft?.values??newValues()),[selection,setSelection]=useState(()=>restoredDraft?{colors:[...restoredDraft.selection.colors],fits:[...restoredDraft.selection.fits]}:{colors:[] as string[],fits:[] as string[]}),[labels,setLabels]=useState<ReadonlyMap<string,string>>(new Map()),[tab,setTab]=useState<string>(p.initialTab??'base'),[modal,setModal]=useState<'colors'|'fits'|'delete'|'discard'|'reload'|null>(null),[error,setError]=useState(''),[scheme,setScheme]=useState<string|null>(null),[dirty,setDirty]=useState(!!restoredDraft),[barcodeDraft,setBarcodeDraft]=useState<ProductBarcodeInput[]>([]);
  const [generateSkuIds,setGenerateSkuIds]=useState<string[]>(()=>originalCommand&&'generateBarcodeSkuIds'in originalCommand?[...(originalCommand.generateBarcodeSkuIds??[])]:[]);
  const [visited,setVisited]=useState<ReadonlySet<string>>(()=>new Set([p.initialTab??'base']));
- // Default A must be resolved by the trusted server transaction, never an RLS-filtered candidate list.
  const schemeTouched=useRef(false);
  const categoryTree=useProductRead(scope,p.catalogueOptions?.catalogue.readCategories,{},!p.productId&&!originalCommand&&!!p.catalogueOptions,p.onAccessFailure);
  const [selectedCategoryNames,setSelectedCategoryNames]=useState<readonly string[]>([]);

@@ -2,7 +2,6 @@ import { createReplicaSession, mountNormalReplica, createReplicaWorkbook } from 
 import { configureReplicaStyleAssetBase, prepareReplicaCommonStyles, prepareReplicaStyles } from './runtime-styles.ts';
 import { parseProductionHostAssets, parseExact35ProductionHostConfiguration } from '../production-host/configuration.ts';
 
-/** The copied host uses the existing real session and HTTP clients; no preview transport. */
 export async function startReplicaProductionHost() {
  const element=document.getElementById('naijue-erp-production-configuration');
  if(element?.tagName!=='SCRIPT'||element.getAttribute('type')!=='application/json'||!element.textContent||element.textContent.length>16_384)throw new TypeError('Public production configuration is missing.');
@@ -12,8 +11,6 @@ export async function startReplicaProductionHost() {
  const configuration=parseExact35ProductionHostConfiguration(value.configuration, location.origin);parseProductionHostAssets(value.assets);
  if(location.protocol!=='https:'||location.origin!==configuration.http.origin)throw new TypeError('Production requires its configured same-origin HTTPS.');
  configureReplicaStyleAssetBase(configuration.assets.basePath);
- // The deferred module runs after the shared head stylesheet has settled.
- // Keep Arco before the copied overrides without carrying its CSS as JavaScript.
  const sharedArco=document.head.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href$="/source-styles/arco.css"]');
  if(!sharedArco?.sheet)throw new Error('Shared interface stylesheet unavailable.');
  const startup=new AbortController();let owner:ReturnType<typeof mountNormalReplica>|undefined,disposed=false;

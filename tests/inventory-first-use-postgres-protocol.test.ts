@@ -216,8 +216,3 @@ for (const [kind, scenario] of [["SALES", salesScenario], ["TRANSFER", transferS
     assert.equal(client.calls.filter(c => /^INSERT INTO naijue_erp.inventory_balance/.test(c.sql)).length, kind === "SALES" ? 1 : 2);
   });
 }
-test("LIVE layer3 SOURCE ONLY: history revision/import writers still omit pair fields and are not connected to native token bridge", () => {
-  const posting = readFileSync(new URL("../adapters/postgres/src/inventory-posting-balances.ts", import.meta.url), "utf8");
-  const history = posting.slice(posting.indexOf("/* history-posting:ledger */"), posting.indexOf("const actualIds="));
-  assert.ok(history.length > 100); assert.doesNotMatch(history, /quantity_before|quantity_after|prepareLiveAppend|didAppendLive/);
-});

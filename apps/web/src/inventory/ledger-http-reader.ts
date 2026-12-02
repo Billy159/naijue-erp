@@ -25,7 +25,6 @@ function cursor(value: unknown): InventoryLedgerCursor | null {
   const row = object(value, ['postedAt', 'entryId']);
   return { postedAt: checkedInventoryLedgerTimestamp(row.postedAt, invalid), entryId: entityId('ledger', uuid(row.entryId)) };
 }
-/** Browser shape/target validation, separate from server authorization. No fabricated read scope. */
 export function checkedLedgerPage(value: unknown, parameters: InventoryLedgerQuery): InventoryLedgerPage {
   try {
     const numbered = parameters.page !== undefined;
@@ -86,8 +85,6 @@ export function checkedLedgerPage(value: unknown, parameters: InventoryLedgerQue
         if (operator.name !== null) text(operator.name);
         checkedInventoryLedgerBalanceTransition(display.balanceTransition,
           { eventKind: item.eventKind as InventoryLedgerEntry['eventKind'], sourceKind: kind as InventoryLedgerEntry['source']['kind'], quantityDelta: item.quantityDelta as string }, invalid);
-        // The authoritative source-number predicate uses PostgreSQL's locale.
-        // A second JavaScript lowercase filter could reject a valid DB match.
       }
     }
     const next = cursor(row.nextCursor);
@@ -106,8 +103,6 @@ export function createInventoryLedgerHttpReader(options: HttpQueryOptions): Inve
   const recordedHttp = createHttpJsonQuery({ ...options, fetch: async (input, init) => {
     const headers = new Headers(init.headers); headers.set('X-Naijue-Ledger-Transition', 'recorded-v1');
     const response = await fetch(input, { ...init, headers });
-    // A successful old server must not silently masquerade as supporting this
-    // contract. Non200/auth errors retain the original transport precedence.
     if (response.status === 200 && response.headers.get('X-Naijue-Ledger-Transition') !== 'recorded-v1') {
       try { void response.body?.cancel().catch(() => {}); } catch { /* Cleanup cannot mask the safe version failure. */ }
       throw new HttpQueryError('unavailable', 'INVENTORY_LEDGER_CONTRACT_UPGRADE_REQUIRED');

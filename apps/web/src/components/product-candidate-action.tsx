@@ -12,7 +12,6 @@ import { useInventoryCandidates } from './use-inventory-candidates.ts';
 import { ProductCandidatePreview } from './product-candidate-preview.tsx';
 const remoteSearch = () => undefined;
 
-/** Frozen inventory-select.jsx presentation. Only the active popup owns reads. */
 export function ProductCandidateAction(props: ProductCandidateActionProps) {
   const attached = useRef(false); const live = useRef(props); live.current = props;
   const isCurrent = () => attached.current && live.current === props && props.scope.active;

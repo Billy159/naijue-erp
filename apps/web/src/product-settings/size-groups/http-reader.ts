@@ -3,7 +3,6 @@ import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../.
 import { validateDictionaryPage, validateDictionaryScheme, validateDictionarySeason, validateDictionarySizeGroup } from '../../../../../packages/application/src/dictionary-read-validation.ts';
 import type { DictionaryBrowserReader } from './contracts.ts';
 function wire<T>(validate: () => T): T { try { return validate(); } catch { throw new HttpQueryError('malformed-response', 'INVALID_DICTIONARY_RESPONSE'); } }
-/** Same-origin session only. No source fixtures, browser roles, importer calls or retries. */
 export function createDictionaryHttpReader(options: HttpQueryOptions, features:{schemeSegments?:boolean}={}): DictionaryBrowserReader {
   const http = createHttpJsonQuery(options);
   const detailHttp=features.schemeSegments?createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-scheme-detail','scheme-segments-v1');return options.fetch(input,{...init,headers});}}):http;

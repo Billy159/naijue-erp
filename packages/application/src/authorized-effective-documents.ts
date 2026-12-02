@@ -1,11 +1,6 @@
 import { requireDomain } from '../../domain/src/errors.ts';
 import { decimalToMinor, entityId } from '../../domain/src/values.ts';
 
-/** Read facts only. Publication, current actor/hall scope and effective-revision
- * validity are proved by the existing reader on its original RR client. This
- * identity neither grants access nor makes an unpublished history row readable.
- * Original local times and instants stay distinct; neither a missing timestamp
- * nor a missing amount/quantity can be replaced with the current time or zero. */
 export type EffectiveDocumentIdentity =
   | { readonly dataset: 'LIVE'; readonly batchId: null; readonly documentId: string; readonly effectiveVersion: number }
   | { readonly dataset: 'HISTORY'; readonly batchId: string; readonly documentId: string; readonly effectiveVersion: number };
@@ -21,9 +16,6 @@ export function authorizedEffectiveDocumentIdentity(dataset: unknown, batchId: u
   return { dataset: 'HISTORY', batchId: batchId as string, documentId, effectiveVersion };
 }
 
-/** A page and its count must represent the same authorized filtered set. BigInt
- * arithmetic retains deep-page and aggregate precision; an empty page does not
- * turn a nonempty total into zero. */
 export function assertEffectiveDocumentPage(identities: readonly EffectiveDocumentIdentity[], page: number, pageSize: number, total: bigint): void {
   requireDomain(Number.isSafeInteger(page) && page > 0 && Number.isSafeInteger(pageSize) && pageSize > 0 && total >= 0n,
     'INVALID_DATABASE_VALUE', 'Exact document page and total required');

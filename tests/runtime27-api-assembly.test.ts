@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import * as api from '../apps/api/src/postgres-read-api.ts';
+import * as api from '../apps/api/src/create-app.ts';
 import { REQUIRED_NAIJUE_TABLES } from '../adapters/postgres/src/runtime27-command-issuer.ts';
 import {
   PRODUCTION_PUBLIC_ORIGIN,

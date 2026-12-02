@@ -8,7 +8,6 @@ import {createCatalogueFeature} from '../catalogue/feature.ts';
 import {createSettingsFeature} from '../settings/feature.tsx';
 export type {ReadyPageOptions,MountedReplicaPage} from './feature-contracts.ts';
 
-/** The shell selects a feature. Each feature owns its capabilities and durable workspace. */
 export function createReadyPageMounts(options:ReadyPageOptions,navigate:Navigate,prepareRoute?:PrepareRoute){
  const catalogue=createCatalogueFeature(options),inventory=createInventoryFeature(options,navigate);
  const sales=createSalesFeature(options,navigate),transfers=createTransfersFeature(options,navigate);

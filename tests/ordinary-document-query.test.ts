@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSalesQueryService } from '../packages/application/src/sales-query-service.ts';
-import { parseOrdinarySalesTotalsQuery } from '../packages/application/src/ordinary-document-query-validation.ts';
+import { parseOrdinarySalesTotalsQuery } from '../packages/application/src/ordinary-document-query.ts';
 import { documentListWire } from '../apps/api/src/document-list-wire.ts';
 import { DomainError } from '../packages/domain/src/errors.ts';
 import { actor } from './support/synthetic-fixtures.ts';

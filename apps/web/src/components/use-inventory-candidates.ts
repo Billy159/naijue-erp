@@ -5,7 +5,6 @@ import { InventoryCandidates, type InventoryCandidateSnapshot } from './inventor
 const idle: InventoryCandidateSnapshot = Object.freeze({ search: '', phase: 'idle', items: [], exactTotal: null, unfilteredTotal: null,
   page: 0, hasMore: false, limitReached: false, completeUniverse: false });
 const empty = () => idle; const none = () => () => {};
-/** Effect-owned model: replay never leaves a permanent render-time subscription. */
 export function useInventoryCandidates(scope: ReadScope | null, reader: InventoryReader, kind: CandidateKind, categoryIds: readonly string[], selectedIds: () => readonly string[]) {
   const [owned, setOwned] = useState<{ scope: ReadScope; reader: InventoryReader; kind: CandidateKind; key: string; query: InventoryCandidates } | null>(null);
   const key = categoryIds.join('\0');

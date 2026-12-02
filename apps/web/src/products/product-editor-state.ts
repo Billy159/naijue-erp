@@ -3,7 +3,6 @@ import { snapshotQueryParameters } from '../loading/query-parameters.ts';
 import { ProductMaintenanceError, type ProductEditorDraft, type ProductEditorOptions, type ProductEditorWriteState, type ProductMaintenanceCommand, type ProductMaintenanceResult, type ProductWriteValues, type ProductSkuInput, type ProductBarcodeInput } from './product-editor-contracts.ts';
 
 const initial = (): ProductEditorWriteState => Object.freeze({ phase: 'idle', command: null, result: null, receipt: null, recovery: 'unqueried', error: null });
-/** One immutable request key/body while an outcome is uncertain. No automatic write retry. */
 export class ProductEditorController {
   readonly #options: ProductEditorOptions;
   readonly #listeners = new Set<() => void>();
@@ -17,8 +16,6 @@ export class ProductEditorController {
       const command = snapshotQueryParameters(options.originalCommand);
       const version = 'values' in command ? (Object.hasOwn(command.values,'seasonIds') ? 2 : 1) : options.client.contractVersion;
       const parse = options.client.contractVersion === 2 && version === 2 ? (Object.hasOwn(command,'imageChanges') ? parseProductMaintenanceMediaCommandV2 : parseProductMaintenanceCommandV2) : parseProductMaintenanceCommand;
-      // Validate through the existing versioned contract, retaining the exact
-      // original field/array order and payload rather than rebuilding a request.
       parse(command);
       if ((command.action === 'CREATE' ? null : command.id) !== options.scope.entityId) throw new TypeError('Original product command does not match this editor target.');
       this.#state = Object.freeze({ ...initial(), phase: 'uncertain', command });
@@ -33,7 +30,6 @@ export class ProductEditorController {
     for (const listener of [...this.#listeners]) { try { listener(); } catch { /* A view notification cannot change a command outcome or prevent identity cleanup. */ } }
   }
   #active(sequence: number) { return this.#options.scope.active && this.#state.phase !== 'disposed' && sequence === this.#sequence; }
-  /** Stage and the eventual media command share one unsubmitted draft key. */
   reserveRequestKey():string{
     if(!this.#options.scope.active||!['idle','rejected'].includes(this.#state.phase))throw new Error('当前商品操作尚未完成。');
     return this.#preparedKey??=this.#options.newRequestKey();
@@ -81,7 +77,6 @@ export class ProductEditorController {
       this.dispose(); this.#options.onAccessFailure(error);
     }
   }
-  /** Caller must reload the authoritative aggregate before editing a committed version. */
   resetAfterReload(productId: string, version: number) {
     if (this.#state.phase !== 'committed' || !this.#state.result || productId !== this.#state.result.targetId || !Number.isSafeInteger(version) || version > 2147483647 || version < this.#state.result.version) throw new Error('请先读取已保存的商品版本。');
     this.#preparedKey=null;
@@ -96,7 +91,6 @@ export class ProductEditorController {
   }
 }
 
-/** Equal season sets are the same draft, while UNKNOWN and explicit empty are distinct. */
 export function productEditorDraftFingerprint(draft:{readonly values:ProductWriteValues;readonly skus:readonly ProductSkuInput[];readonly barcodes:readonly ProductBarcodeInput[]}):string {
  const values='seasonIds' in draft.values?{...draft.values,seasonIds:draft.values.seasonIds===null?null:draft.values.seasonIds.toSorted()}:draft.values;
  return JSON.stringify({values,skus:draft.skus,barcodes:draft.barcodes});

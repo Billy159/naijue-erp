@@ -4,21 +4,13 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
-import type { PgSalesResult } from "./sales-unit-of-work.ts";
-import type { PgSalesClient } from "./sales-unit-of-work.ts";
-import type { HistoryRevisionPostingContext, HistoryRevisionPostingEffect, HistoryRevisionPostingPort } from "../../../packages/application/src/inventory-posting.ts";
-import type { InventoryAdmissionRuntime } from "./inventory-key-admission-reader.ts";
-import { readInventoryKeyAdmissions } from "./inventory-key-admission-reader.ts";
-import { addQuantity, businessDate, quantity, version, nextVersion } from "../../../packages/domain/src/values.ts";
-import { checkedNativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
-import type { NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
+import type { PgSalesResult, PgSalesClient } from "./sales-unit-of-work.ts";
+import { addQuantity, quantity, version, nextVersion } from "../../../packages/domain/src/values.ts";
 
 type Query = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
 type PostingProof = Pick<InventoryLedgerRow, "warehouseId" | "skuId" | "quantityDelta" | "operationId" | "postedAt" | "reversesEntryId" | "baselineAnchorOperationId">
-  & { readonly eventKind: InventoryLedgerRow["eventKind"] | "HISTORY_REVISION" };
+  & { readonly eventKind: InventoryLedgerRow["eventKind"] };
 interface Key { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }
-/** Inert prepared facts, not a database capability. The issuing manager owns the
- * exact token; copies cannot acknowledge another manager's ledger append. */
 export interface PreparedLiveLedgerAppend {
   readonly quantityBefore: InventoryBalanceRow["quantity"];
   readonly quantityAfter: InventoryBalanceRow["quantity"];
@@ -79,44 +71,27 @@ export class PostgresPostingBalances {
   private readonly provenZero = new Set<string>();
   private readonly firstEffects = new Map<string, PostingProof>();
   private readonly liveByKey = new Map<string, PendingLiveLedgerAppend>();
-  private readonly liveTokens = new WeakMap<PreparedLiveLedgerAppend, PendingLiveLedgerAppend>();
   private liveWriteFailed = false;
   private batchId: string | undefined;
-  private readonly admissionRuntime: InventoryAdmissionRuntime | null;
   private runtime27: { readonly client: PgSalesClient; readonly capability: Runtime27CommandCapability } | undefined;
-  private runtime26: { readonly client: PgSalesClient; readonly capability: NativeRuntime26Capability } | undefined;
-  constructor(query: Query, admissionRuntime: InventoryAdmissionRuntime | null = null) {
-    this.query = query; this.admissionRuntime = admissionRuntime;
-  }
-  /** Independent successor: business SQL is derived from the exact proof client,
-   * never a separately supplied query wrapper or a copied lease. */
-  static forRuntime26(client: PgSalesClient, capability: NativeRuntime26Capability, assertActive: () => void): PostgresPostingBalances {
-    const checked = checkedNativeRuntime26Capability(capability);
-    if (checked === undefined || typeof client?.query !== "function" || typeof assertActive !== "function")
-      throw new TypeError("Explicit original client, exact26 capability and active transaction required");
-    const balances = new PostgresPostingBalances(async (sql, values) => {
-      assertActive(); const result = await client.query(sql, values); assertActive(); return result;
-    });
-    balances.runtime26 = Object.freeze({ client, capability: checked }); return balances;
+  constructor(query: Query) {
+    this.query = query;
   }
   static forRuntime27(client: PgSalesClient, capability: Runtime27CommandCapability, assertActive: () => void): PostgresPostingBalances {
-    const checked=checkedRuntime27CommandCapability(capability);
-    if(typeof client?.query!=='function'||typeof assertActive!=='function')throw new TypeError('Original active runtime27 client required');
-    const active=()=>{const result:unknown=assertActive();if(result!==undefined)throw new TypeError('Active transaction guard cannot return a substitute');};
-    const balances=new PostgresPostingBalances(async(sql,values)=>{active();const result=await client.query(sql,values);active();return result;});
-    balances.runtime27=Object.freeze({client,capability:checked});return balances;
+    const checked = checkedRuntime27CommandCapability(capability);
+    if (typeof client?.query !== "function" || typeof assertActive !== "function") throw new TypeError("Original active runtime27 client required");
+    const active = () => { const result: unknown = assertActive(); if (result !== undefined) throw new TypeError("Active transaction guard cannot return a substitute"); };
+    const balances = new PostgresPostingBalances(async (sql, values) => { active(); const result = await client.query(sql, values); active(); return result; });
+    balances.runtime27 = Object.freeze({ client, capability: checked });
+    return balances;
   }
   async lock(keys: readonly Key[]): Promise<void> {
     requireDomain(this.locked === undefined, "TRANSACTION_SCOPE", "Lock the complete posting set exactly once");
-    // Validate and capture primitive tuples BEFORE the first asynchronous boundary,
-    // including runtime admission. Readonly types do not detach caller row aliases.
-    // IDENTICAL binary JSON tuple order and SQL lock namespace to the cutoff importer.
     const unique = [...new Map(keys.map(row => {
       const warehouseId = entityId("warehouse", row.warehouseId), skuId = entityId("sku", row.skuId);
       return [key(warehouseId, skuId), { warehouseId, skuId }] as const;
     })).entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
     if (this.runtime27) await this.runtime27.capability.assertReady(this.runtime27.client, "INVENTORY_ADMISSION");
-    if (this.runtime26) await this.runtime26.capability.assertReady(this.runtime26.client, "INVENTORY_ADMISSION");
     this.locked = new Set(unique.map(([identity]) => identity));
     // Separate awaited calls make evaluation order explicit, independent of a SQL planner's target-list evaluation.
     for (const [, row] of unique) await this.query("SELECT naijue_erp.inventory_key_lock($1::uuid, $2::uuid)", [row.warehouseId, row.skuId]);
@@ -166,56 +141,20 @@ export class PostgresPostingBalances {
     this.batchId = entityId("operation", stringValue(row.id));
     return this.batchId;
   }
-  /** Only the borrowed HISTORY exact24 path batches missing-key evidence.
-   * Existing sales/transfer first-use semantics keep their original path. */
-  async assertHistoryZeros(keys: readonly Key[]): Promise<void> {
-    requireDomain(this.admissionRuntime?.profile === "EXACT24" && this.runtime26 === undefined,
-      "TRANSACTION_SCOPE", "Original historical posting context required");
-    const unique=[...new Map(keys.map(row=>[key(row.warehouseId,row.skuId),row])).entries()]
-      .filter(([identity])=>!this.provenZero.has(identity));
-    if(!unique.length)return;
-    requireDomain(unique.every(([identity])=>this.locked?.has(identity)&&!this.balances.has(identity)),"TRANSACTION_SCOPE","Only absent locked historical keys may prove zero");
-    const batchId=await this.publication();await this.admissionRuntime.assertReady({query:this.query});
-    const admissions=await readInventoryKeyAdmissions({query:this.query},unique.map(([,row])=>row));
-    requireDomain(admissions.length===unique.length&&admissions.every(row=>row.admitted&&row.publishedBatchId===batchId),"INVENTORY_NOT_READY","Every historical first key requires original native admission");
-    const rows=(await this.query(`/* history-posting:unused-keys */ SELECT k.warehouse_id::text,k.sku_id::text,
-      NOT EXISTS(SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.warehouse_id=k.warehouse_id AND b.sku_id=k.sku_id) AS balance_absent,
-      NOT EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger l WHERE l.warehouse_id=k.warehouse_id AND l.sku_id=k.sku_id) AS ledger_absent
-      FROM unnest($1::uuid[],$2::uuid[]) AS k(warehouse_id,sku_id)`,
-    [unique.map(([,row])=>row.warehouseId),unique.map(([,row])=>row.skuId)])).rows;
-    const pending=new Set(unique.map(([identity])=>identity));
-    for(const row of rows){const identity=key(stringValue(row.warehouse_id),stringValue(row.sku_id));
-      integrity(pending.delete(identity)&&row.balance_absent===true&&row.ledger_absent===true,"Historical first use cannot adopt an already used or unproven key");}
-    integrity(pending.size===0,"Every historical missing key must be observed");
-    for(const [identity] of unique)this.provenZero.add(identity);
-  }
   async assertZero(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<void> {
     const identity = key(warehouseId, skuId);
     requireDomain(this.locked?.has(identity) && !this.balances.has(identity), "TRANSACTION_SCOPE", "Only an absent locked posting key can acquire a zero proof");
     if (this.provenZero.has(identity)) return;
     if (this.runtime27) {
-      await this.runtime27.capability.assertReady(this.runtime27.client, 'INVENTORY_ADMISSION');
-      const rows=(await this.query(`/* runtime27:baseline-scope-zero */ SELECT naijue_erp.standard_inventory_key_proof($1::uuid,$2::uuid)->>'state' AS state,
-        NOT EXISTS(SELECT 1 FROM naijue_erp.inventory_balance WHERE warehouse_id=$1::uuid AND sku_id=$2::uuid) AS balance_absent,
-        NOT EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger WHERE warehouse_id=$1::uuid AND sku_id=$2::uuid) AS ledger_absent`,[warehouseId,skuId])).rows;
-      requireDomain(rows.length===1&&rows[0]!.state==='EXPLICIT_ZERO'&&rows[0]!.balance_absent===true&&rows[0]!.ledger_absent===true,
-        'INVENTORY_NOT_READY','First stock posting requires a published complete baseline scope and an unused locked key');
-      this.provenZero.add(identity);return;
-    }
-    const batchId = await this.publication();
-    if (this.runtime26 !== undefined || this.admissionRuntime !== null) {
-      if (this.runtime26) await this.runtime26.capability.assertReady(this.runtime26.client, "INVENTORY_ADMISSION");
-      else await this.admissionRuntime!.assertReady({ query: this.query });
-      const admissions = await readInventoryKeyAdmissions({ query: this.query }, [{ warehouseId, skuId }]);
-      requireDomain(admissions[0]?.admitted === true && admissions[0].publishedBatchId === batchId,
-        "INVENTORY_NOT_READY", "Exact native admission is unavailable for this published scope");
-      const unused = (await this.query(`/* posting:admitted-unused-key */ SELECT
+      await this.runtime27.capability.assertReady(this.runtime27.client, "INVENTORY_ADMISSION");
+      const rows = (await this.query(`/* runtime27:baseline-scope-zero */ SELECT naijue_erp.standard_inventory_key_proof($1::uuid,$2::uuid)->>'state' AS state,
         NOT EXISTS(SELECT 1 FROM naijue_erp.inventory_balance WHERE warehouse_id=$1::uuid AND sku_id=$2::uuid) AS balance_absent,
         NOT EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger WHERE warehouse_id=$1::uuid AND sku_id=$2::uuid) AS ledger_absent`, [warehouseId, skuId])).rows;
-      integrity(unused.length === 1 && unused[0]!.balance_absent === true && unused[0]!.ledger_absent === true,
-        "Admitted first use cannot rebuild an already-used missing balance");
+      requireDomain(rows.length === 1 && rows[0]!.state === "EXPLICIT_ZERO" && rows[0]!.balance_absent === true && rows[0]!.ledger_absent === true,
+        "INVENTORY_NOT_READY", "First stock posting requires a published complete baseline scope and an unused locked key");
       this.provenZero.add(identity); return;
     }
+    const batchId = await this.publication();
     const rows = (await this.query(`/* posting:zero-key */ SELECT w.id AS warehouse_id, s.id AS sku_id,
       EXISTS (SELECT 1 FROM naijue_erp.import_record r WHERE r.import_batch_id = $3::uuid AND r.status = 'IMPORTED'
         AND r.target_type = 'WAREHOUSE' AND r.target_id = w.id) AS warehouse_published,
@@ -239,31 +178,23 @@ export class PostgresPostingBalances {
     const identity = key(row.warehouseId, row.skuId);
     requireDomain(this.locked?.has(identity), "TRANSACTION_SCOPE", "Ledger key must belong to the complete locked posting set");
     requireDomain(this.balances.has(identity) || (this.provenZero.has(identity)
-      && (row.eventKind === "APPROVE" || (row.eventKind === "UNAPPROVE" && row.baselineAnchorOperationId != null) || (row.eventKind === "HISTORY_REVISION" && this.admissionRuntime?.profile === "EXACT24")) && row.reversesEntryId === null),
+      && (row.eventKind === "APPROVE" || (row.eventKind === "UNAPPROVE" && row.baselineAnchorOperationId != null)) && row.reversesEntryId === null),
       "INVENTORY_NOT_READY", "Ledger requires an existing balance or explicit published-zero first approval/baseline reversal proof");
     requireDomain(!this.firstEffects.has(identity), "TRANSACTION_SCOPE", "Persist the first actual balance before another same-key effect");
     requireDomain(!this.liveByKey.has(identity), "TRANSACTION_SCOPE", "Persist the prepared live effect before another same-key append");
   }
-  /** Native append seam only. Call after original coverage proof, before the
-   * original ledger INSERT. Nothing is persisted or acknowledged here. HISTORY
-   * batching deliberately continues to use assertCanAppend without snapshots. */
   prepareLiveAppend(input: InventoryLedgerRow): PreparedLiveLedgerAppend {
     const row = structuredClone(input);
-    requireDomain(this.admissionRuntime?.profile !== "EXACT24"
-      && (row.eventKind === "APPROVE" || row.eventKind === "UNAPPROVE")
+    requireDomain((row.eventKind === "APPROVE" || row.eventKind === "UNAPPROVE")
       && (row.source.kind === "SALES" || row.source.kind === "TRANSFER")
       && ((row.eventKind === "UNAPPROVE" && ((row.reversesEntryId !== null) !== (row.baselineAnchorOperationId != null)))
         || (row.eventKind === "APPROVE" && row.reversesEntryId === null && row.baselineAnchorOperationId == null))
       && row.quantityDelta !== 0n, "TRANSACTION_SCOPE", "Only exact native live effects may prepare recorded balances");
-    // A zero-net aggregate still has real line events. No first append may
-    // precede readiness of another key in the complete caller-locked set.
     requireDomain(this.locked && [...this.locked].every(identity => this.balances.has(identity) || this.provenZero.has(identity)),
       "INVENTORY_NOT_READY", "Every locked ordinary posting key requires known stock or its own explicit published-zero proof before any append");
     this.assertCanAppend(row);
     requireDomain(!this.liveWriteFailed, "TRANSACTION_SCOPE", "A failed live write requires transaction abandonment");
     const previous = this.get(row.warehouseId, row.skuId);
-    // assertCanAppend has already required explicit provenZero for an absent key.
-    // Absence itself is never the authority for assigning this zero.
     const before = previous === undefined ? quantity("0") : previous.quantity;
     const after = addQuantity(before, row.quantityDelta);
     const expected: InventoryBalanceRow = { warehouseId: row.warehouseId, skuId: row.skuId,
@@ -272,16 +203,13 @@ export class PostgresPostingBalances {
     versionToSql(expected.version);
     const token = Object.freeze({ quantityBefore: before, quantityAfter: after });
     const pending: PendingLiveLedgerAppend = { row, expected: Object.freeze(expected), token, appended: false };
-    this.liveByKey.set(key(row.warehouseId, row.skuId), pending); this.liveTokens.set(token, pending);
+    this.liveByKey.set(key(row.warehouseId, row.skuId), pending);
     return token;
   }
-  /** Call only after the original ledger INSERT acknowledged exactly one row.
-   * On any failed/uncertain append the caller must abandon its transaction. */
   didAppendLive(token: PreparedLiveLedgerAppend): void {
-    const pending = this.liveTokens.get(token);
-    requireDomain(pending && pending.token === token && !pending.appended
-      && this.liveByKey.get(key(pending.row.warehouseId, pending.row.skuId)) === pending,
-    "TRANSACTION_SCOPE", "An unacknowledged token from this exact manager is required");
+    let pending: PendingLiveLedgerAppend | undefined;
+    for (const candidate of this.liveByKey.values()) { if (candidate.token === token) { pending = candidate; break; } }
+    requireDomain(pending && !pending.appended, "TRANSACTION_SCOPE", "An unacknowledged token from this exact manager is required");
     pending.appended = true;
     if (!this.balances.has(key(pending.row.warehouseId, pending.row.skuId)))
       this.firstEffects.set(key(pending.row.warehouseId, pending.row.skuId), structuredClone(pending.row));
@@ -333,91 +261,6 @@ export class PostgresPostingBalances {
       throw error;
     }
     this.balances.set(identity, structuredClone(row)); this.firstEffects.delete(identity);
-    if (live) { this.liveByKey.delete(identity); this.liveTokens.delete(live.token); }
+    if (live) this.liveByKey.delete(identity);
   }
-}
-
-/** Borrowed-client adapter. It cannot COMMIT/ROLLBACK, create a pool or replay
- * source history. D3 must persist its controlled revision/evidence and close
- * receipt/audit/projections in the original transaction. */
-export function createPostgresHistoryRevisionPosting(runtime: InventoryAdmissionRuntime): HistoryRevisionPostingPort<Pick<PgSalesClient, "query">> {
-  if (runtime?.profile !== "EXACT24" || typeof runtime.assertReady !== "function") throw new TypeError("Explicit verified exact24 history posting capability required");
-  const assertReady = runtime.assertReady.bind(runtime);
-  return Object.freeze<HistoryRevisionPostingPort<Pick<PgSalesClient, "query">>>({ async post(client, input, effectInput) {
-    const context: HistoryRevisionPostingContext = structuredClone(input), effects: readonly HistoryRevisionPostingEffect[] = structuredClone(effectInput);
-    requireDomain(typeof client?.query === "function" && effects.length <= 20_000, "HISTORY_REVISION_INVALID", "Bounded original-client history posting required");
-    const operationId = entityId("operation", context.operationId); entityId("operation", context.revisionId); entityId("account", context.actorAccountId);
-    entityId("sales", context.documentId);
-    requireDomain((context.kind === "sales" || context.kind === "transfers") && Number.isInteger(context.toVersion) && context.toVersion > 1 && context.toVersion <= 2147483647
-      && typeof context.postedAt === "string" && !Number.isNaN(Date.parse(context.postedAt)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(context.postedAt),
-    "HISTORY_REVISION_INVALID", "Actual revision identities/version/time required");
-    if (effects.length === 0) return Object.freeze({ ledgerEntryIds: Object.freeze([]) });
-    requireDomain(context.businessDate !== null, "HISTORY_REVISION_DATE_UNAVAILABLE", "Stock correction requires the actual original business date");
-    const date = businessDate(context.businessDate), ids = new Set<string>(), endpoints = new Set<string>();
-    const pairs = new Map<string, { from?: typeof entries[number]; to?: typeof entries[number] }>();
-    const entries = effects.map(effect => {
-      const ledgerId = entityId("ledger", effect.ledgerEntryId), warehouseId = entityId("warehouse", effect.warehouseId), skuId = entityId("sku", effect.skuId), delta = quantity(effect.quantityDelta);
-      entityId("salesLine", effect.lineId);
-      const endpointKey = JSON.stringify([effect.lineId, effect.endpoint]);
-      requireDomain(delta !== 0n && !ids.has(ledgerId) && !endpoints.has(endpointKey)
-        && (context.kind === "sales" ? effect.endpoint === "SALES_WAREHOUSE" : effect.endpoint === "FROM" || effect.endpoint === "TO"),
-      "HISTORY_REVISION_INVALID", "Unique nonzero historical line/endpoint effects required"); ids.add(ledgerId); endpoints.add(endpointKey);
-      return { ...effect, ledgerId, warehouseId, skuId, delta };
-    });
-    if (context.kind === "transfers") {
-      for (const entry of entries) {
-        const pair = pairs.get(entry.lineId) ?? {}; if (entry.endpoint === "FROM") pair.from = entry; else pair.to = entry; pairs.set(entry.lineId, pair);
-      }
-      for (const pair of pairs.values()) requireDomain(pair.from && pair.to && pair.from.skuId === pair.to.skuId
-        && pair.from.warehouseId !== pair.to.warehouseId && pair.from.delta + pair.to.delta === 0n,
-      "HISTORY_REVISION_INVALID", "Each historical transfer line must conserve its two exact endpoint deltas");
-    }
-    await assertReady(client);
-    const query: Query = (sql, values = []) => client.query(sql, values);
-    const balances = new PostgresPostingBalances(query, Object.freeze({ profile: "EXACT24", assertReady }));
-    await balances.lock(entries);
-    await balances.assertHistoryZeros(entries.filter(entry=>!balances.get(entry.warehouseId,entry.skuId)));
-    const grouped = new Map<string, { warehouseId: string; skuId: string; previous: InventoryBalanceRow | undefined; running: InventoryBalanceRow["quantity"]; count: number }>();
-    for (const entry of entries) {
-      balances.assertCanAppend({ warehouseId:entry.warehouseId,skuId:entry.skuId,quantityDelta:entry.delta,
-        operationId,postedAt:context.postedAt,eventKind:"HISTORY_REVISION",reversesEntryId:null });
-      const identity=key(entry.warehouseId,entry.skuId), group=grouped.get(identity);
-      if(group){group.running=addQuantity(group.running,entry.delta);group.count++;}
-      else {const previous=balances.get(entry.warehouseId,entry.skuId);grouped.set(identity,{warehouseId:entry.warehouseId,skuId:entry.skuId,previous,running:previous?addQuantity(previous.quantity,entry.delta):entry.delta,count:1});}
-    }
-    const ledger=await query(`/* history-posting:ledger */ INSERT INTO naijue_erp.inventory_ledger
-      (id,operation_id,event_kind,warehouse_id,sku_id,quantity_delta,source_history_revision_id,
-       source_history_sales_line_id,source_history_transfer_line_id,endpoint,source_document_version,reverses_entry_id,source_import_batch_id,business_date,posted_at)
-      SELECT x.id,$2::uuid,'HISTORY_REVISION',x.warehouse_id,x.sku_id,x.delta,$6::uuid,
-       CASE WHEN $10::text='sales' THEN x.line_id ELSE NULL END,CASE WHEN $10::text='transfers' THEN x.line_id ELSE NULL END,
-       x.endpoint,$11::integer,NULL,NULL,$12::date,$13::timestamptz
-      FROM unnest($1::uuid[],$3::uuid[],$4::uuid[],$5::bigint[],$7::uuid[],$8::text[]) AS x(id,warehouse_id,sku_id,delta,line_id,endpoint)
-      WHERE $9::integer=cardinality($1::uuid[]) RETURNING id::text`,
-    [entries.map(e=>e.ledgerId),operationId,entries.map(e=>e.warehouseId),entries.map(e=>e.skuId),entries.map(e=>e.delta.toString()),context.revisionId,
-      entries.map(e=>e.lineId),entries.map(e=>e.endpoint),entries.length,context.kind,context.toVersion,date,context.postedAt]);
-    const actualIds=new Set(ledger.rows.map(row=>stringValue(row.id)));
-    integrity(ledger.rowCount===entries.length&&actualIds.size===entries.length&&entries.every(e=>actualIds.has(e.ledgerId)),"Exact historical correction ledger set was not appended");
-    const rows=[...grouped.values()].map(g=>({...g,quantity:g.running.toString(),
-      version:versionToSql(version((g.previous?.version??0)+g.count))}));
-    for(const fresh of [false,true]){
-      const selected=rows.filter(g=>(g.previous===undefined)===fresh);if(!selected.length)continue;
-      const result=await query(fresh?`/* history-posting:balances-insert */ INSERT INTO naijue_erp.inventory_balance
-        (warehouse_id,sku_id,quantity,version,last_operation_id,updated_at)
-        SELECT x.warehouse_id,x.sku_id,x.quantity,x.version,$5::uuid,$6::timestamptz
-        FROM unnest($1::uuid[],$2::uuid[],$3::bigint[],$4::integer[]) AS x(warehouse_id,sku_id,quantity,version)
-        ON CONFLICT(warehouse_id,sku_id) DO NOTHING RETURNING warehouse_id::text,sku_id::text,quantity::text,version`
-      :`/* history-posting:balances-update */ UPDATE naijue_erp.inventory_balance b
-        SET quantity=x.quantity,version=x.version,last_operation_id=$5::uuid,updated_at=$6::timestamptz
-        FROM unnest($1::uuid[],$2::uuid[],$3::bigint[],$4::integer[],$7::integer[]) AS x(warehouse_id,sku_id,quantity,version,old_version)
-        WHERE b.warehouse_id=x.warehouse_id AND b.sku_id=x.sku_id AND b.version=x.old_version
-        RETURNING b.warehouse_id::text,b.sku_id::text,b.quantity::text,b.version`,
-      [selected.map(g=>g.warehouseId),selected.map(g=>g.skuId),selected.map(g=>g.quantity),selected.map(g=>g.version),operationId,context.postedAt,...(fresh?[]:[selected.map(g=>g.previous!.version)])]);
-      const expected=new Map(selected.map(g=>[key(g.warehouseId,g.skuId),g]));
-      requireDomain(result.rowCount===selected.length&&result.rows.length===selected.length,"VERSION_CONFLICT","Historical balance batch CAS incomplete");
-      for(const row of result.rows){const identity=key(stringValue(row.warehouse_id),stringValue(row.sku_id)),g=expected.get(identity);
-        integrity(g&&row.quantity===g.quantity&&row.version===g.version,"Exact historical balance batch RETURNING mismatch");expected.delete(identity);}
-      integrity(expected.size===0,"Missing historical balance batch member");
-    }
-    return Object.freeze({ ledgerEntryIds: Object.freeze(entries.map(entry => entry.ledgerId)) });
-  } });
 }

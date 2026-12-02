@@ -19,8 +19,6 @@ import { compileSalesForm, salesInputMoney, type SalesFormInput } from './form-m
 import { settlementBalanced } from './validation.ts';
 import { SalesHistoryAction, type SalesHistoryCapability } from '../history-view.tsx';
 
-/** Bounded full-page editor using the frozen header/sections/columns. Current
- * identity/product/account pickers are explicitly unavailable in this slice. */
 export interface SalesCommandFormProps { readonly scope?: ReadScope; readonly product?: SalesProductCapability; readonly session: SalesEditorSession; readonly close: () => void; readonly history?: SalesHistoryCapability; readonly existingEditRoute?: { readonly onCommitted: (salesId: string) => void; readonly backAction?: React.ReactNode; readonly onCancelEdit?: () => void } }
 export function SalesCommandForm(props: SalesCommandFormProps) {
   const state = useSyncExternalStore(props.session.subscribe, props.session.getSnapshot, props.session.getSnapshot);
@@ -29,8 +27,6 @@ export function SalesCommandForm(props: SalesCommandFormProps) {
   const enabled = props.session.canUseExistingProposal;
   useEffect(() => { if (!enabled) return; let live = true; void import('../../current-form/sales-existing-document-form.tsx').then(module => { if (live) setBridge({ owner: props.session, View: module.SalesExistingDocumentForm }); }, () => { if (live) setFailedOwner(props.session); }); return () => { live = false; }; }, [props.session, enabled]);
   if (enabled && bridge?.owner === props.session) return <bridge.View {...props} />;
-  // Keep raw input inactive until the saved proposal has captured it. A user
-  // cannot edit a fallback concurrently with the cold SKU relation read.
   if (enabled && props.session.editable && failedOwner !== props.session) return <SalesDocumentPresentation status={<p role="status">正在准备完整旧单编辑页…</p>} />;
   return <SalesNativeCommandForm {...props} key={state.command.editor?.salesId} />;
 }
@@ -47,8 +43,6 @@ export function SalesNativeCommandForm({ session, close, history, scope, product
     if (committedRead.current?.owner === session && committedRead.current.operationId === write.result.operationId) return;
     committedRead.current = { owner: session, operationId: write.result.operationId };
     if (existingEditRoute) { const {salesId} = write.result; session.discardEditor(true); existingEditRoute.onCommitted(salesId); return; }
-    // Confirmed writes get one read-only refresh. Keep the original command,
-    // CAS and raw input until the user explicitly adopts the current document.
     void session.commands.readCurrent();
   }, [session, existingEditRoute, write.phase, write.result, editor?.salesId, editor?.current, editor?.readError, editor?.phase]);
   const savedReadback = write.phase === 'committed' ? editor?.current : null;

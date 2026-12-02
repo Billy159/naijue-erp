@@ -19,9 +19,6 @@ export function categoryPath(index: CategoryTreeIndex, id: string): readonly Cat
   return path.reverse();
 }
 export interface CategoryTreeRow { readonly item: CatalogueSettingsCategory; readonly depth: number; readonly position: number; readonly siblings: number; readonly expanded: boolean }
-/** KMP state can be copied at a branch: each child's path starts at its parent's
- * matched prefix without repeatedly materializing every ancestor name. This keeps
- * the authorized 5000-deep native tree from repeating quadratic ancestor-path walks. */
 function matchingCategoryPaths(index: CategoryTreeIndex, query: string): ReadonlySet<string> {
   const prefix = Array<number>(query.length).fill(0);
   for (let offset = 1, matched = 0; offset < query.length; offset++) {
@@ -48,16 +45,12 @@ function matchingCategoryPaths(index: CategoryTreeIndex, query: string): Readonl
     if (state.found) matching.add(row.item.id);
     for (const child of index.children.get(row.item.id) ?? []) pending.push({ item: child, ...state });
   }
-  // Preorder reversed always visits children before parents. Add each ancestor once,
-  // including context for a cross-segment path match, without walking every path.
   for (let offset = visited.length - 1; offset >= 0; offset--) {
     const item = visited[offset]!;
     if (matching.has(item.id) && item.parentId !== null) matching.add(item.parentId);
   }
   return matching;
 }
-/** Flat iterative presentation of the exact native hierarchy: no two-level truncation,
- * name-based identity, reparenting, fake 'all' node or recursive render depth limit. */
 export function visibleCategoryRows(index: CategoryTreeIndex, expanded: ReadonlySet<string>, search: string): readonly CategoryTreeRow[] {
   const query = search.trim().toLocaleLowerCase(), matching = query ? matchingCategoryPaths(index, query) : new Set<string>();
   const result: CategoryTreeRow[] = [], roots = index.children.get(null) ?? [];
@@ -72,7 +65,6 @@ export function visibleCategoryRows(index: CategoryTreeIndex, expanded: Readonly
   return result;
 }
 
-/** Build from the complete authorized tree, never its searched/visible rows. */
 export function categoryReorderDraft(index: CategoryTreeIndex, movedId: string, targetId: string, placement: 'before' | 'after'): Omit<Extract<CategoryOrderCommand, { readonly action: 'REORDER' }>, 'requestKey'> | null {
   const moved = index.byId.get(movedId), target = index.byId.get(targetId);
   if (!moved || !target || movedId === targetId || moved.parentId !== target.parentId) return null;

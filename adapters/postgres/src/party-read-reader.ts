@@ -1,10 +1,9 @@
-import type { PartyPage, PartyRecord, PartyReadReader, PartyScopedRead } from "../../../packages/application/src/party-read-ports.ts";
+import type { PartyPage, PartyRecord, PartyReadReader, PartyScopedRead } from "../../../packages/application/src/party-read-service.ts";
 import { activePartyRead, checkedPartyReadScope, checkedPartyReadRecord } from "../../../packages/application/src/party-read-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { PgSalesPool, PgSalesClient, PgSalesResult } from "./sales-unit-of-work.ts";
 import { booleanValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
-/** D1-issued proof: exact26 function body, immutable exact2 source closure and role EXECUTE ACL. */
 export interface HistoricalCustomerExclusionCapability {
   readonly profile: "historical-customer-exact2-v26";
   readonly assertVerified: (target: object) => void;
@@ -13,11 +12,9 @@ export const EXACT_HISTORICAL_CUSTOMER_EXCLUSION = "NOT naijue_erp.is_exact_hist
 export function historicalCustomerExclusionEnabled(target: object, capability: HistoricalCustomerExclusionCapability | null): boolean {
   if (capability === null) return false;
   if (typeof capability !== "object" || Array.isArray(capability) || Object.getPrototypeOf(capability) !== Object.prototype
-    || Reflect.ownKeys(capability).length !== 2) throw new TypeError("Verified historical customer capability required");
-  const p = Object.getOwnPropertyDescriptor(capability, "profile"), v = Object.getOwnPropertyDescriptor(capability, "assertVerified");
-  if (!p || !("value" in p) || p.value !== "historical-customer-exact2-v26" || !v || !("value" in v) || typeof v.value !== "function"
-    || Object.prototype.toString.call(v.value) === "[object AsyncFunction]") throw new TypeError("Synchronous exact2 source proof required");
-  const result: unknown = v.value(target);
+    || Object.keys(capability).length !== 2 || capability.profile !== "historical-customer-exact2-v26" || typeof capability.assertVerified !== "function"
+    || Object.prototype.toString.call(capability.assertVerified) === "[object AsyncFunction]") throw new TypeError("Synchronous exact2 source proof required");
+  const result: unknown = capability.assertVerified(target);
   if (result !== undefined) { if (result instanceof Promise) void result.catch(() => {}); throw new TypeError("Synchronous exact2 source proof required"); }
   return true;
 }

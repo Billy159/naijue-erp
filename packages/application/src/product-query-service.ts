@@ -15,12 +15,10 @@ function link(value: ControlledProductMediaLink, metadata: ProductImageMetadata,
     if (!value || value.imageId !== metadata.id || value.variant !== variant || typeof value.url !== "string" || /[\s\\]/.test(value.url)) throw new Error();
     const url = new URL(value.url);
     if (url.protocol !== "https:" || url.origin !== origin || url.username || url.password || url.hash || url.href !== value.url) throw new Error();
-    // A provider must issue opaque delivery references, not echo either a storage URL or storage path.
     if (value.url === metadata.fileRef || decodeURIComponent(url.pathname + url.search).includes(metadata.fileRef)) throw new Error();
     return value.url;
   } catch { throw new Error("Invalid trusted controlled product media link"); }
 }
-/** Genuine read service. No source data, policy, media URL or permissive production fallback exists. */
 export function createProductQueryService(dependencies: ProductQueryDependencies) {
   if (typeof dependencies?.authorization?.authorize !== "function" || typeof dependencies?.reader?.readBasics !== "function"
     || typeof dependencies?.reader?.readSpecifications !== "function" || typeof dependencies?.reader?.readImages !== "function"
@@ -64,7 +62,6 @@ export function createProductQueryService(dependencies: ProductQueryDependencies
         const byId = new Map(links.map(value => [value.imageId, value]));
         return { productId: result.productId, images: result.images.map(image => {
           const resolved = byId.get(image.id); if (!resolved) throw new Error("Missing trusted thumbnail link");
-          // Accessible label comes from the stored product name, not an invented image filename.
           return { id: image.id, label: result.productName, thumbnailUrl: link(resolved, image, "thumbnail", origin),
             ...(image.classification === undefined ? {} : { role: image.classification.role, colorId: image.classification.colorId }) };
         }) };

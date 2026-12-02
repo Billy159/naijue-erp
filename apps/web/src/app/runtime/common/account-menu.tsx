@@ -15,7 +15,6 @@ export interface ReplicaAccountEmployee {
 
 const roleLabel = (role: string) => ({ ADMIN: '管理员', WAREHOUSE: '仓库人员', SALESPERSON: '营业员' })[role] ?? role;
 
-/** Arco-owned popup and menu; the host supplies the password and logout actions. */
 export function AccountMenuView({ employee, onChangePassword, onLogout }: { readonly employee: ReplicaAccountEmployee; readonly onChangePassword: () => void; readonly onLogout: () => void }) {
   const name = employee.name.trim();
   const role = roleLabel(employee.role);

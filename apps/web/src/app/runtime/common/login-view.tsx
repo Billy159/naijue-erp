@@ -1,7 +1,6 @@
 import { useId, type FormEventHandler, type MouseEventHandler } from 'react';
 import { ReplicaBrand } from './brand.tsx';
 
-/** The copied Demo login surface. Authentication and remember-name persistence stay with the host. */
 export interface LoginViewProps {
   readonly username?: string;
   readonly remembered?: boolean;
