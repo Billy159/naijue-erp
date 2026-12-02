@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ReadContext } from '../loading/read-scope.ts';
 import { assertProductBasics, assertProductImage, assertProductImages, assertProductSpecifications, createProductQuery } from './product-model.ts';
-import { createSyntheticProductReader } from '../../preview/synthetic-product-reader.ts';
+import { createSyntheticProductReader } from '../../tests/synthetic-product-reader.ts';
 import type { ProductBasics, ProductSpecifications } from './product-contracts.ts';
 
 const identity = { accountId: 'SYNTHETIC-PRODUCT', sessionRevision: '1', permissionRevision: '1' };

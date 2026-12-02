@@ -1,7 +1,17 @@
 import {randomUUID} from 'node:crypto';
-import type {ProductionAccounting} from './production-generation.ts';
 /** A02 instance-local admission only. Trusted host configuration/probes supply every target, window and byte budget. */
 import type {LoginAdmission} from './login-admission.ts';
+export interface ProductionAccounting {
+  assertOpen(): Promise<void>;
+  assertFreshOpen(): void;
+  reserve(reservationId: string, kind: CapacityWriteKind, observedAt: number, freeBytes: CapacityBytes): Promise<{
+    readonly status: string;
+    readonly admitted?: Readonly<Record<CapacityWriteKind, number>>;
+    readonly active?: Readonly<Record<CapacityWriteKind, number>>;
+    readonly chargedBytes?: CapacityBytes;
+  }>;
+  complete(reservationId: string, kind: CapacityWriteKind, knownOutcome: boolean): Promise<void>;
+}
 
 export const CAPACITY_VOLUMES = ['postgres', 'wal', 'backup', 'system', 'media'] as const;
 export type CapacityVolume = typeof CAPACITY_VOLUMES[number];

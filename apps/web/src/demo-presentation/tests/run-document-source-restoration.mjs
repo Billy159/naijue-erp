@@ -6,16 +6,15 @@ import { build, transform } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { execFileSync } from 'node:child_process';
 import { resolveFrozenSourceReference } from './frozen-source-reference.mjs';
-
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(here, '../..');
 const text = relative => readFile(path.join(source, relative), 'utf8');
-execFileSync(process.execPath,['--test',path.join(here,'frozen-source-reference.test.mjs')],{stdio:'inherit'});
+execFileSync(process.execPath, ['--test', path.join(here, 'frozen-source-reference.test.mjs')], { stdio: 'inherit' });
 const frozen = process.env.FROZEN_DEMO_UI;
-const frozenRepository = path.resolve(source, '../../../../..', '奈爵服饰-8877-Demo');
-const evidence=await resolveFrozenSourceReference({repository:path.resolve(source,'../../..'),defaultRepository:frozenRepository,explicitDirectory:frozen});
-console.log('Frozen source evidence:',evidence.kind,'(eight leaves only; no full Demo/Git object claim)');
-const original=evidence.original;
+const frozenRepository = path.resolve(source, '../../../..', '奈爵服饰-8877-Demo');
+const evidence = await resolveFrozenSourceReference({ repository: path.resolve(source, '../../..'), defaultRepository: frozenRepository, explicitDirectory: frozen });
+console.log('Frozen source evidence:', evidence.kind, '(eight leaves only; no full Demo/Git object claim)');
+const original = evidence.original;
 const frame = await text('demo-presentation/frame.css');
 const controls = await text('demo-presentation/controls.css');
 const sales = await text('sales/detail.css');
@@ -53,13 +52,12 @@ assert.match(header, /output \?\? \['导出', '打印'\]\.map.*disabled title=/,
 assert.match(header, /<SalesHistoryAction \{\.\.\.\(history \? \{ capability: history \} : \{\}\)\}/, 'History is delegated through the optional explicit capability');
 assert.doesNotMatch(detail, /readList\(|readReferences\(|productReader|fetch\(/);
 assert.equal((detail.match(/void query\.run\(salesTarget\(props\.salesId\)\)/g) ?? []).length, 2);
-
 const dom = new JSDOM(`<!doctype html><style>${frame.replace(/@import[^;]+;/g, '')}\n${controls.replace(/@import[^;]+;/g, '')}\n${sales}\n${transfers}\n${documentTags}</style><div class="demo-ui"><button id="button">Button</button><input id="checkbox" type="checkbox"><input id="radio" type="radio"><input id="native"><select id="select"></select><textarea id="textarea"></textarea><span class="arco-picker"><input id="arco-date"></span><span class="arco-tree-select"><input id="arco-search"></span></div>`);
 const rules = [...dom.window.document.styleSheets[0].cssRules];
 const rule = selector => {
-  const matches = rules.filter(item => item.selectorText === selector);
-  assert.equal(matches.length, 1, `Exactly one declaration for ${selector}`);
-  return matches[0];
+    const matches = rules.filter(item => item.selectorText === selector);
+    assert.equal(matches.length, 1, `Exactly one declaration for ${selector}`);
+    return matches[0];
 };
 const value = (selector, property, expected) => assert.equal(rule(selector).style.getPropertyValue(property), expected, `${selector}: ${property}`);
 value('.demo-ui .demo-page:not(.demo-page-inventory)', 'padding', '16px 20px');
@@ -75,28 +73,33 @@ const scopedFocusException = rules.find(item => item.selectorText?.startsWith('.
 assert.ok(scopedFocusException && rules.indexOf(scopedFocusException) > rules.indexOf(focusBases[1]), 'Current native-only exception follows the control outline override');
 assert.equal(scopedFocusException.style.outline, '0px');
 const withoutFocus = selector => selector.replaceAll(':focus-visible', '');
-for (const id of ['button', 'checkbox', 'radio']) assert.equal(dom.window.document.getElementById(id).matches(withoutFocus(focusException.selectorText)), false, `${id} keeps keyboard outline`);
-for (const id of ['native', 'select', 'textarea', 'arco-date', 'arco-search']) assert.equal(dom.window.document.getElementById(id).matches(withoutFocus(focusException.selectorText)), true, `${id} avoids double inner outline`);
+for (const id of ['button', 'checkbox', 'radio'])
+    assert.equal(dom.window.document.getElementById(id).matches(withoutFocus(focusException.selectorText)), false, `${id} keeps keyboard outline`);
+for (const id of ['native', 'select', 'textarea', 'arco-date', 'arco-search'])
+    assert.equal(dom.window.document.getElementById(id).matches(withoutFocus(focusException.selectorText)), true, `${id} avoids double inner outline`);
 const nativeFocus = rules.find(item => item.selectorText?.includes(':not(:where(.arco-picker input'));
-assert.ok(nativeFocus); assert.equal(nativeFocus.style.getPropertyValue('box-shadow'), 'var(--ca-focus-ring)');
+assert.ok(nativeFocus);
+assert.equal(nativeFocus.style.getPropertyValue('box-shadow'), 'var(--ca-focus-ring)');
 assert.equal(dom.window.document.getElementById('native').matches(withoutFocus(nativeFocus.selectorText)), true);
-for (const id of ['checkbox', 'radio', 'arco-date', 'arco-search']) assert.equal(dom.window.document.getElementById(id).matches(withoutFocus(nativeFocus.selectorText)), false, `${id} does not acquire native-text inner shadow`);
+for (const id of ['checkbox', 'radio', 'arco-date', 'arco-search'])
+    assert.equal(dom.window.document.getElementById(id).matches(withoutFocus(nativeFocus.selectorText)), false, `${id} does not acquire native-text inner shadow`);
 // The current shared editor/detail adapter deliberately follows the earlier
 // frozen grid; retain both exact declarations and assert the override order.
-const sharedPaymentSelector=':is(.sales-proposal-editor,.sales-detail-facts) .sale-payment-read';
-const sharedPayments=rules.filter(item=>item.selectorText===sharedPaymentSelector);
-assert.equal(sharedPayments.length,2);
-assert.equal(sharedPayments[0].style.getPropertyValue('grid-template-columns'),'minmax(0,1fr) minmax(0,1.2fr) auto');
-assert.equal(sharedPayments[1].style.getPropertyValue('grid-template-columns'),'100px minmax(160px,1fr) 110px');
-assert.equal(sharedPayments[1].style.getPropertyValue('max-width'),'560px');
+const sharedPaymentSelector = ':is(.sales-proposal-editor,.sales-detail-facts) .sale-payment-read';
+const sharedPayments = rules.filter(item => item.selectorText === sharedPaymentSelector);
+assert.equal(sharedPayments.length, 2);
+assert.equal(sharedPayments[0].style.getPropertyValue('grid-template-columns'), 'minmax(0,1fr) minmax(0,1.2fr) auto');
+assert.equal(sharedPayments[1].style.getPropertyValue('grid-template-columns'), '100px minmax(160px,1fr) 110px');
+assert.equal(sharedPayments[1].style.getPropertyValue('max-width'), '560px');
 value('.sales-detail-facts .sale-payment-read', 'grid-template-columns', '100px minmax(160px,1fr) 110px');
 value('.sales-detail-facts .sale-payment-read', 'align-items', 'center');
 value('.sales-detail-facts .sale-payment-read>*', 'white-space', 'nowrap');
 value('.sales-detail-facts .sale-payment-read>*', 'overflow', 'hidden');
 value('.sales-detail-facts .sale-payment-read>*', 'text-overflow', 'ellipsis');
 assert.equal(rule('.sales-detail-facts .sale-payment-read').style.getPropertyValue('max-width'), '560px');
-const narrow=rules.filter(item=>item.conditionText==='(max-width:620px)').flatMap(item=>[...item.cssRules]).find(item=>item.selectorText===sharedPaymentSelector);
-assert.ok(narrow);assert.equal(narrow.style.getPropertyValue('grid-template-columns'),'80px minmax(0,1fr) 90px','Current narrow-screen read grid remains explicit');
+const narrow = rules.filter(item => item.conditionText === '(max-width:620px)').flatMap(item => [...item.cssRules]).find(item => item.selectorText === sharedPaymentSelector);
+assert.ok(narrow);
+assert.equal(narrow.style.getPropertyValue('grid-template-columns'), '80px minmax(0,1fr) 90px', 'Current narrow-screen read grid remains explicit');
 value('.transfer-list-table', 'font-size', '13px');
 value('.transfer-list-table th,.transfer-list-table td', 'padding', '4px 10px');
 value('.transfer-list-table th,.transfer-list-table td', 'font-weight', '400');
@@ -113,31 +116,36 @@ value('.erp-document-tag[data-status-appearance=pending]', 'background', 'var(--
 value('.erp-document-tag[data-status-appearance=pending]', 'color', 'var(--ca-warning)');
 value('.erp-document-tag[data-status-appearance=effective]', 'background', 'var(--ca-success-soft)');
 for (const table of [':is(.sales-proposal-editor,.sales-detail-facts) .sale-lines-table', '.transfer-list-table']) {
-  const cellRules=rules.filter(item=>item.selectorText===`${table} .ui-action-cell`);
-  assert.ok(cellRules.length>=1);assert.equal(cellRules[0].style.position,'sticky');assert.equal(cellRules[0].style.right,'0px');assert.equal(cellRules[0].style.getPropertyValue('z-index'),'2');
-  const headRules=rules.filter(item=>item.selectorText===`${table} thead .ui-action-cell`);
-  assert.equal(headRules[0].style.getPropertyValue('z-index'),'7');
-  const surface=cellRules.findLast(item=>item.style.background);
-  assert.ok(surface && surface.style.background!=='transparent','Sticky action cells retain opaque surfaces');
-  const hover=rule(`${table} tbody tr:hover td`).style.background;
-  assert.equal(hover,table.startsWith(':is')?'var(--ca-table-row-hover,#f2f3f5)':'var(--ca-table-row-hover)');
+    const cellRules = rules.filter(item => item.selectorText === `${table} .ui-action-cell`);
+    assert.ok(cellRules.length >= 1);
+    assert.equal(cellRules[0].style.position, 'sticky');
+    assert.equal(cellRules[0].style.right, '0px');
+    assert.equal(cellRules[0].style.getPropertyValue('z-index'), '2');
+    const headRules = rules.filter(item => item.selectorText === `${table} thead .ui-action-cell`);
+    assert.equal(headRules[0].style.getPropertyValue('z-index'), '7');
+    const surface = cellRules.findLast(item => item.style.background);
+    assert.ok(surface && surface.style.background !== 'transparent', 'Sticky action cells retain opaque surfaces');
+    const hover = rule(`${table} tbody tr:hover td`).style.background;
+    assert.equal(hover, table.startsWith(':is') ? 'var(--ca-table-row-hover,#f2f3f5)' : 'var(--ca-table-row-hover)');
 }
 dom.window.close();
-
 const temporary = await mkdtemp(path.join(here, '.document-source-'));
 try {
-  for (const [name, css] of [['frame', frame], ['sales-detail', sales], ['transfers', transfers]]) {
-    const result = await transform(css, { loader: 'css', logLevel: 'warning' });
-    assert.equal(result.warnings.length, 0, `${name} CSS parses without warnings`);
-  }
-  const output = path.join(temporary, 'frame.mjs');
-  await build({ stdin: { contents: "export { DemoFrame } from './demo-frame.tsx'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';", resolveDir: path.resolve(source, 'demo-presentation'), loader: 'tsx' }, outfile: output, bundle: true, platform: 'node', format: 'esm', external:['react','react/*','react-dom','react-dom/*'],banner:{js:"import {createRequire} from 'node:module';const require=createRequire(import.meta.url);"},loader:{'.css':'empty'}, jsx: 'automatic', logLevel: 'warning' });
-  const { DemoFrame, createElement, renderToStaticMarkup } = await import(pathToFileURL(output).href);
-  for (const selected of [true, false]) {
-    const rendered = new JSDOM(renderToStaticMarkup(createElement(DemoFrame, { navigation: { inventory: { selected } }, breadcrumb: [{id:'test',label:'SYNTHETIC'}], children: 'SYNTHETIC' })));
-    assert.equal(rendered.window.document.querySelector('main').classList.contains('demo-page-inventory'), selected);
-    rendered.window.close();
-  }
-} finally { await rm(temporary, { recursive: true, force: true }); }
+    for (const [name, css] of [['frame', frame], ['sales-detail', sales], ['transfers', transfers]]) {
+        const result = await transform(css, { loader: 'css', logLevel: 'warning' });
+        assert.equal(result.warnings.length, 0, `${name} CSS parses without warnings`);
+    }
+    const output = path.join(temporary, 'frame.mjs');
+    await build({ stdin: { contents: "export { DemoFrame } from './demo-frame.tsx'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';", resolveDir: path.resolve(source, 'demo-presentation'), loader: 'tsx' }, outfile: output, bundle: true, platform: 'node', format: 'esm', external: ['react', 'react/*', 'react-dom', 'react-dom/*'], banner: { js: "import {createRequire} from 'node:module';const require=createRequire(import.meta.url);" }, loader: { '.css': 'empty' }, jsx: 'automatic', logLevel: 'warning' });
+    const { DemoFrame, createElement, renderToStaticMarkup } = await import(pathToFileURL(output).href);
+    for (const selected of [true, false]) {
+        const rendered = new JSDOM(renderToStaticMarkup(createElement(DemoFrame, { navigation: { inventory: { selected } }, breadcrumb: [{ id: 'test', label: 'SYNTHETIC' }], children: 'SYNTHETIC' })));
+        assert.equal(rendered.window.document.querySelector('main').classList.contains('demo-page-inventory'), selected);
+        rendered.window.close();
+    }
+}
+finally {
+    await rm(temporary, { recursive: true, force: true });
+}
 console.log('PASS source/CSSOM/SSR: final non-inventory spacing without changing inventory marker, scoped keyboard-focus exceptions, final settlement grid, transfer font/padding/heights/badge, sticky action cells with opaque/hover surfaces; non-Demo saved blocks absent, explicit product/history capability delegation and disabled output fallback preserved.');
 console.log('LIMIT: source, CSS selector/declaration and synthetic DOM assertions only. No browser layout, real pixel parity, live request, server, database or performance acceptance.');

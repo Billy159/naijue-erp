@@ -49,3 +49,37 @@ export function integerValue(value: unknown): number {
   requireDomain(typeof value === "number" && Number.isSafeInteger(value), "INVALID_DATABASE_VALUE", "Expected database integer");
   return value;
 }
+
+export const COMPLETE_SCOPE_DECISION = "COMPLETE_SCOPE;ABSENT_IS_ZERO;ALL_FILES_VERIFIED;FINAL_DELTA_VERIFIED;NO_UNRESOLVED_EXCEPTIONS";
+
+export type ImportCheckpointTarget = "WAREHOUSE" | "SKU" | "INVENTORY_LEDGER" | "IMPORT_BATCH";
+export type ImportCheckpointCounts = Record<ImportCheckpointTarget, number>;
+export interface ImportCheckpoint {
+  readonly sequence: number;
+  readonly cursor: number;
+  readonly counts: ImportCheckpointCounts;
+  readonly expected: ImportCheckpointCounts;
+}
+const CHECKPOINT_TARGETS: readonly ImportCheckpointTarget[] = ["WAREHOUSE", "SKU", "INVENTORY_LEDGER", "IMPORT_BATCH"];
+function decodeCheckpointCounts(value: unknown, expected: boolean): ImportCheckpointCounts {
+  const row = jsonObject(value);
+  const result = Object.fromEntries(CHECKPOINT_TARGETS.map(target => [target, integerValue(row[target])])) as ImportCheckpointCounts;
+  requireDomain(Object.keys(row).length === 4 && Object.values(result).every(v => v >= 0 && v < 2147483646), "INVALID_DATABASE_VALUE", "Invalid persisted import counts");
+  if (expected) {
+    requireDomain(result.IMPORT_BATCH === 1 && result.WAREHOUSE >= 0 && result.SKU >= 0, "INVALID_DATABASE_VALUE", "Invalid expected import counts");
+  }
+  return result;
+}
+export function decodeImportCheckpoint(value: unknown): ImportCheckpoint {
+  const row = jsonObject(value);
+  const result: ImportCheckpoint = {
+    sequence: integerValue(row.sequence),
+    cursor: integerValue(row.cursor),
+    counts: decodeCheckpointCounts(row.counts, false),
+    expected: decodeCheckpointCounts(row.expected, true),
+  };
+  requireDomain(Object.keys(row).length === 4 && result.sequence >= 0 && result.sequence < 2147483646 && result.cursor >= 0
+    && result.cursor < 2147483646 && CHECKPOINT_TARGETS.every(target => result.counts[target] <= result.expected[target]),
+    "INVALID_DATABASE_VALUE", "Invalid persisted import checkpoint");
+  return result;
+}

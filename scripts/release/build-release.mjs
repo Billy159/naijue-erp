@@ -5,7 +5,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { buildProductionHost } from '../../apps/web/demo-replica/build-production-host.mjs';
+import { buildProductionHost } from '../../apps/web/build-production-host.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -69,31 +69,9 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
     platform: 'node',
     target: 'node24',
     format: 'esm',
-    define: { 'import.meta.exact35': 'true' },
     minifySyntax: true,
     sourcemap: false,
     logLevel: 'warning',
-    plugins: [{
-      name: 'stub-legacy-install-boundaries',
-      setup(b) {
-        b.onResolve({ filter: /(?:fresh35-host-session|whole-sales-admission-v1)\.mjs$/ }, args => ({ path: args.path, namespace: 'legacy-stub' }));
-        b.onLoad({ filter: /.*/, namespace: 'legacy-stub' }, () => ({
-          contents: [
-            'const unused = () => { throw new Error("Legacy install boundary is unused in unified serve-main runtime"); };',
-            'export const admitFresh35SyntheticOrdinaryPoolV1 = unused;',
-            'export const admitFresh35OrdinaryPoolV2 = unused;',
-            'export const admitFresh35CompactZeroOrdinaryPoolV2 = unused;',
-            'export const describeFresh35OrdinaryAdmissionV2 = unused;',
-            'export const closeFresh35OrdinaryAdmissionV2 = unused;',
-            'export const assertFresh35OrdinaryLeaseV2 = unused;',
-            'export const assertFresh35OrdinaryAdmissionCurrentV2 = unused;',
-            'export const consumeFresh35VerificationV1 = unused;',
-            'export const assertWholeSalesAdmissionV1 = unused;',
-          ].join('\n'),
-          loader: 'js',
-        }));
-      },
-    }],
   });
 
   const manifest = {

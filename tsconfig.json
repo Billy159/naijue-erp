@@ -43,12 +43,8 @@
     "apps/**/*.tsx"
   ],
   "exclude": [
-    "apps/web/unified-browser-harness/review-builds/**",
-    "apps/web/demo-replica/frontend/runtime/**",
-    "apps/web/demo-replica/frontend/runtime-bootstrap.ts",
-    "apps/web/demo-replica/frontend/runtime-styles.ts",
-    "apps/web/demo-replica/frontend/runtime-preview-transport.ts",
-    "apps/web/demo-replica/frontend/production-bootstrap.ts",
-    "apps/web/demo-replica/frontend/frozen-style-order.ts"
+    "apps/web/src/app/runtime/**",
+    "apps/web/src/app/runtime-styles.ts",
+    "apps/web/src/app/production-bootstrap.ts"
   ]
 }

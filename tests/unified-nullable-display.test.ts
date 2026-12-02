@@ -8,7 +8,7 @@ import { salesDetailResponse } from '../apps/web/src/sales/response-validation.t
 import { transferDetailResponse } from '../apps/web/src/transfers/response-validation.ts';
 import { detail as transferDetail } from '../apps/web/src/transfers/tests/fixtures.ts';
 import { summary } from '../apps/web/src/sales/tests/fixtures.ts';
-import { normalSalesResponse } from '../apps/web/demo-replica/frontend/runtime/documents/normal-list-reader.ts';
+import { normalSalesResponse } from '../apps/web/src/app/runtime/documents/normal-list-reader.ts';
 import { parseSalesListQuery } from '../packages/application/src/sales-query-validation.ts';
 import { PostgresTransferQueryReader } from '../adapters/postgres/src/transfer-query-reader.ts';
 import { draftFromTransferDetail, draftFromTransferInput, inputFromTransferDraft, validateTransferCommand, validateTransferDraft } from '../apps/web/src/transfers/commands/validation.ts';

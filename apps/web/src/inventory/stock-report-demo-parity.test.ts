@@ -23,7 +23,7 @@ test('Yintai template keeps columns, leading barcode zero, FIT identities, known
 });
 
 test('Yintai XLSX keeps text identity and omits unproven quantities', async ()=>{
- const {createOriginalWorkbook}=await import('../../demo-replica/frontend/runtime/common/original-workbook.ts');
+ const {createOriginalWorkbook}=await import('../app/runtime/common/original-workbook.ts');
  const {createRequire}=await import('node:module'), JSZip=createRequire(import.meta.url)('jszip');
  const p={code:'MS1',name:'衬衫',categoryLabel:'男装',sizes:[{id:'s',label:'170'},{id:'t',label:'175'}],colorFits:[
   {color:{label:'黑色'},rows:[zero,offsetting,unknown]},{color:{label:'黑色'},rows:[row('金华',{s:{state:'known',quantity:'2',skuId:'345'}},'2')]},

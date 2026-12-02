@@ -1,6 +1,6 @@
 import { assertOrdinary27ProductDriver, assertOrdinary27ProductContext } from './ordinary27-product-capacity.ts';
 import type { MaintenanceCompletion } from "../../../packages/application/src/maintenance-commit-ports.ts";
-import { COMPLETE_SCOPE_DECISION } from "../../../packages/application/src/inventory-cutoff-import.ts";
+import { COMPLETE_SCOPE_DECISION } from "./codec.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";

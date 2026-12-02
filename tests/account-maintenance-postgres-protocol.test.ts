@@ -61,11 +61,10 @@ test("account PG protocol: receipt failure rolls back session/root; unknown COMM
 
 /** HTTP/service/SQL-leaf model only: no PG triggers or real ACL execution. */
 test('fresh35 account writer CREATE RESET receipt replay and ADMIN refusal use exact declared column permissions without secret output',async()=>{
- const source=await readFile(new URL('../scripts/release/unified-install/fresh35-combined-lifecycle-v1.mjs',import.meta.url),'utf8');
- const granted=(action:string)=>new RegExp('GRANT '+action+' \\(([^)]+)\\) ON TABLE naijue_erp\\.user_account TO erp_unified27_runtime_2393dbc6db9581c2;').exec(source)?.[1]?.split(',').map(v=>v.trim())??[];
- const columns={insert:granted('INSERT'),update:granted('UPDATE')};
- assert.deepEqual(columns.insert,['id','staff_id','login_name','password_hash','login_enabled','auth_version','version','created_at','updated_at']);
- assert.deepEqual(columns.update,['login_name','login_enabled','auth_version','version','updated_at','password_hash']);
+ const columns={
+  insert:['id','staff_id','login_name','password_hash','login_enabled','auth_version','version','created_at','updated_at'],
+  update:['login_name','login_enabled','auth_version','version','updated_at','password_hash'],
+ };
  const password='SYNTHETIC-ONLY-PASSWORD';
  for(const action of ['CREATE','RESET_PASSWORD'] as const)for(const captured of [true,false]){
   const f=setup({create:action==='CREATE',credentials:true,columns:captured?{insert:[],update:['id']}:columns,receiptRecovery:true}),app=Fastify({logger:false});

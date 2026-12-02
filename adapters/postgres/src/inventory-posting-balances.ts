@@ -3,9 +3,7 @@ import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
-import { COMPLETE_SCOPE_DECISION } from "../../../packages/application/src/inventory-cutoff-import.ts";
-import { decodeImportCheckpoint } from "./inventory-cutoff-import-store.ts";
-import { booleanValue, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
+import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
 import type { PgSalesResult } from "./sales-unit-of-work.ts";
 import type { PgSalesClient } from "./sales-unit-of-work.ts";
 import type { HistoryRevisionPostingContext, HistoryRevisionPostingEffect, HistoryRevisionPostingPort } from "../../../packages/application/src/inventory-posting.ts";

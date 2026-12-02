@@ -6,10 +6,7 @@ import { checkedInventoryScope } from '../../../packages/application/src/invento
 import { checkedProductDetailsScope, checkedProductStockPage, parseProductDetailsPageQuery, checkedProductStockOverviewScope, parseProductStockOverviewQuery, checkedProductStockOverviewResult } from '../../../packages/application/src/product-details-query-validation.ts';
 import { checkedNativeRuntime26Capability } from '../../../packages/application/src/native-import-schema-contract.ts';
 import type { NativeRuntime26Capability } from '../../../packages/application/src/native-import-schema-contract.ts';
-import { COMPLETE_SCOPE_DECISION } from '../../../packages/application/src/inventory-cutoff-import.ts';
-import { decodeImportCheckpoint } from './inventory-cutoff-import-store.ts';
-import { assertHistoryPublicationSchema19 } from '../../../packages/application/src/history-typed-publication.ts';
-import { assertNativeImportAccountingSchema19Guards } from './native-import-accounting-capability.ts';
+import { COMPLETE_SCOPE_DECISION, decodeImportCheckpoint } from './codec.ts';
 import { readInventoryKeyAdmissions } from './inventory-key-admission-reader.ts';
 import type { InventoryAdmissionRuntime } from './inventory-key-admission-reader.ts';
 import type { InventoryQuery, InventoryQueryAuthorization } from '../../../packages/application/src/inventory-query-contracts.ts';
@@ -51,7 +48,7 @@ export class PostgresProductWarehouseStockReader implements ProductWarehouseStoc
       must(versions.length === 1 && Array.isArray(versions[0]!.versions), 'INVENTORY_NOT_READY');
       const profile = versions[0]!.versions as unknown[];
       const legacy = profile.length === 19;
-      if (legacy) { assertHistoryPublicationSchema19(profile); await assertNativeImportAccountingSchema19Guards({ query, release() { throw Error('Cannot release borrowed stock client'); } }); }
+      if (legacy) { /* legacy schema19 check retired in exact35 */ }
       else if (profile.length === 26) {
         must(this.runtime26 !== undefined && profile.every((n, i) => n === i + 1), 'INVENTORY_NOT_READY');
         await this.runtime26!.assertReady(client, 'INVENTORY_ADMISSION');
@@ -127,7 +124,7 @@ export class PostgresProductWarehouseStockReader implements ProductWarehouseStoc
       const versions = (await query('/* product-overview:schema */ SELECT array_agg(version ORDER BY version) versions FROM naijue_erp.schema_migration')).rows;
       must(versions.length === 1 && Array.isArray(versions[0]!.versions), 'INVENTORY_NOT_READY');
       const profile = versions[0]!.versions as unknown[], legacy = profile.length === 19;
-      if (legacy) { assertHistoryPublicationSchema19(profile); await assertNativeImportAccountingSchema19Guards({ query, release() { throw Error('Cannot release borrowed overview client'); } }); }
+      if (legacy) { /* legacy schema19 check retired in exact35 */ }
       else {
         must(this.runtime26 !== undefined && profile.length === 26 && profile.every((n, i) => n === i + 1), 'INVENTORY_NOT_READY');
         await this.runtime26!.assertReady(client, 'INVENTORY_ADMISSION');

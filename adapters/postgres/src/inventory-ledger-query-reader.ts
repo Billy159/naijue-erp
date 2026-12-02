@@ -7,10 +7,8 @@ import type { InventoryLedgerEntry, InventoryLedgerScopedRead, InventoryLedgerSn
 import { activeInventoryLedgerRead, checkedInventoryLedgerSnapshot, parseInventoryLedgerQuery } from "../../../packages/application/src/inventory-ledger-query-validation.ts";
 import { checkedInventoryActor } from "../../../packages/application/src/inventory-query-service.ts";
 import { checkedInventoryScope } from "../../../packages/application/src/inventory-query-validation.ts";
-import { COMPLETE_SCOPE_DECISION } from "../../../packages/application/src/inventory-cutoff-import.ts";
-import { decodeImportCheckpoint } from "./inventory-cutoff-import-store.ts";
 import { GUARD_CAPABILITY } from "./inventory-publication-guards.ts";
-import { booleanValue, stringValue } from "./codec.ts";
+import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, stringValue } from "./codec.ts";
 import { checkedNativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
 import type { NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
 import { decodeInventoryLedgerBalancePair } from "../../../packages/application/src/inventory-ledger-balance-transition.ts";

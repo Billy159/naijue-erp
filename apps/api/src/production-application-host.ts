@@ -1,6 +1,5 @@
 import { createRequestDiagnostic, withRequestDiagnostic } from './request-diagnostics.ts';
 import { createReadinessProbe } from './readiness-probe.ts';
-import { permitsRoot645Api, permitsRoot645DocumentApi } from './root645-acceptance.ts';
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { PRODUCT_IMAGE_CODEC_LIMITS } from "../../../adapters/media/src/sharp-product-image-codec.ts";
@@ -13,11 +12,9 @@ import { promisify } from "node:util";
 import { gzip, brotliCompress, constants } from "node:zlib";
 import type { PostgresApplicationApi } from "./postgres-read-api.ts";
 import { parseProductionRuntimeConfiguration } from "./production-provider-composition.ts";
-import { productionRuntime26HostConfiguration } from "./production-provider-composition.ts";
-import { productionRuntime26R3HostConfiguration, productionRuntime26R2HostConfiguration } from "./production-provider-composition.ts";
-import type { ProductionRuntimeConfiguration, ProductionRuntime26Configuration, ProductionRuntime26R2Configuration, ProductionRuntime26R3Configuration } from "./production-provider-composition.ts";
+import type { ProductionRuntimeConfiguration } from "./production-provider-composition.ts";
 
-export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: true | "root645" | "root645-documents" }
+export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: boolean }
 export interface ProductionApplicationHost { readonly publicOrigin: string; close(): Promise<void> }
 /** One bounded, nonblocking JSON-line emitter. Backpressure drops events, never queues business data. */
 function hostLog(write?: (line: string) => void) {
@@ -156,8 +153,6 @@ export async function createProductionRequestHandler(options: ProductionApplicat
     response.setHeader?.("x-naijue-build", config.build.buildId);
     if (isClosing() && raw.split("?",1)[0] !== "/healthz") return failure(response, 503);
     if (raw === "/api" || raw.startsWith("/api/") || raw.startsWith("/api?")) {
-      if (options.privateStage === "root645" && !permitsRoot645Api(request.method, raw)) return failure(response, 404);
-      if (options.privateStage === "root645-documents" && !permitsRoot645DocumentApi(request.method, raw)) return failure(response, 404);
       request.url = raw.slice(4) || "/"; if (request.url.startsWith("?")) request.url = "/" + request.url;
       withRequestDiagnostic(diagnostic,()=>routing(request, response)); return;
     }
@@ -263,51 +258,4 @@ export async function startProductionApplicationHost(options: ProductionApplicat
     try { await close(); } catch (cleanup) { throw new AggregateError([error, cleanup], "Production startup and cleanup failed"); }
     throw error;
   }
-}
-
-export interface ProductionRuntime26ApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntime26Configuration }
-/** Explicit successor adapter reuses the original host's captured public output
- * and request boundary. Private review metadata is never a public asset/health field. */
-export async function createProductionRuntime26RequestHandler(options: ProductionRuntime26ApplicationHostOptions,
-  isClosing: () => boolean = () => false): Promise<(request: IncomingMessage, response: ServerResponse) => void> {
-  return createProductionRequestHandler({ api: options.api, configuration: productionRuntime26HostConfiguration(options.configuration) }, isClosing);
-}
-export async function startProductionRuntime26ApplicationHost(options: ProductionRuntime26ApplicationHostOptions): Promise<ProductionApplicationHost> {
-  let configuration: ProductionRuntimeConfiguration;
-  try { configuration = productionRuntime26HostConfiguration(options.configuration); }
-  catch (error) {
-    try { await options?.api?.close(); } catch (cleanup) { throw new AggregateError([error, cleanup], "Exact26 host configuration and API cleanup failed"); }
-    throw error;
-  }
-  return startProductionApplicationHost({ api: options.api, configuration });
-}
-
-export interface ProductionRuntime26R2ApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntime26R2Configuration }
-export async function createProductionRuntime26R2RequestHandler(options: ProductionRuntime26R2ApplicationHostOptions,
-  isClosing: () => boolean = () => false): Promise<(request: IncomingMessage, response: ServerResponse) => void> {
-  return createProductionRequestHandler({ api: options.api, configuration: productionRuntime26R2HostConfiguration(options.configuration) }, isClosing);
-}
-export async function startProductionRuntime26R2ApplicationHost(options: ProductionRuntime26R2ApplicationHostOptions): Promise<ProductionApplicationHost> {
-  let configuration: ProductionRuntimeConfiguration;
-  try { configuration = productionRuntime26R2HostConfiguration(options.configuration); }
-  catch (error) {
-    try { await options?.api?.close(); } catch (cleanup) { throw new AggregateError([error, cleanup], "Exact26 R2 host configuration and API cleanup failed"); }
-    throw error;
-  }
-  return startProductionApplicationHost({ api: options.api, configuration });
-}
-
-export interface ProductionRuntime26R3ApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntime26R3Configuration }
-export async function createProductionRuntime26R3RequestHandler(options: ProductionRuntime26R3ApplicationHostOptions,
-  isClosing: () => boolean = () => false): Promise<(request: IncomingMessage, response: ServerResponse) => void> {
-  return createProductionRequestHandler({ api: options.api, configuration: productionRuntime26R3HostConfiguration(options.configuration) }, isClosing);
-}
-export async function startProductionRuntime26R3ApplicationHost(options: ProductionRuntime26R3ApplicationHostOptions): Promise<ProductionApplicationHost> {
-  let configuration: ProductionRuntimeConfiguration;
-  try { configuration = productionRuntime26R3HostConfiguration(options.configuration); }
-  catch (error) {
-    try { await options?.api?.close(); } catch (cleanup) { throw new AggregateError([error, cleanup], "Exact26 R3 host configuration and API cleanup failed"); }
-    throw error;
-  }
-  return startProductionApplicationHost({ api: options.api, configuration });
 }

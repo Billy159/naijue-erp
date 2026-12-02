@@ -1,22 +1,18 @@
-import { isRoot645Loopback, isRoot645WorkCopy, root645Database, root645Login } from "./root645-acceptance.ts";
 import http from "node:http";
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { parseProductionHostConfiguration, productionAssetUrl } from "../../web/src/production-host/configuration.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { gunzipSync, brotliDecompressSync } from "node:zlib";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { PostgresApplicationApi } from "./postgres-read-api.ts";
 import { createProductionRequestHandler, startProductionApplicationHost } from "./production-application-host.ts";
-import { createProductionRuntime26RequestHandler, startProductionRuntime26ApplicationHost } from "./production-application-host.ts";
-import { createProductionRuntime26R3RequestHandler, startProductionRuntime26R3ApplicationHost, createProductionRuntime26R2RequestHandler, startProductionRuntime26R2ApplicationHost } from "./production-application-host.ts";
-import { PRIVATE_STAGE_ORIGIN, PRODUCTION_PUBLIC_ORIGIN, ROOT645_ACCEPTANCE_ORIGIN, ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN, parseProductionRuntimeConfiguration } from "./production-provider-composition.ts";
+import { PRODUCTION_PUBLIC_ORIGIN } from "./production-provider-composition.ts";
 import type { ProductionRuntimeConfiguration } from "./production-provider-composition.ts";
-import { runProductionMain, runProductionRuntime26Main, runProductionRuntime26R2Main, runProductionRuntime26R3Main } from "../../../tests/support/historical-runtime-main.ts";
 
 function config(root: string): ProductionRuntimeConfiguration {
   return { schemaVersion: 1, profile: "source-confirmed-native-v1", documentCommands: "DISABLED", publicOrigin: PRODUCTION_PUBLIC_ORIGIN,
@@ -33,8 +29,6 @@ function apiDouble(responseHeaders: Record<string, string> = {}) {
   } }, async close() { closed++; }, postgresBackgroundFailureCount: 0 } as unknown as PostgresApplicationApi;
   return { api, routed, closed: () => closed };
 }
-const exact26Config = (root: string) => ({ ...config(root), profile: "source-confirmed-native-exact26-r1-v1" as const,
-  documentCommands: "DISABLED" as const, runtime26Review: { reviewFile: "/unopened-private-metadata-review.json", trustedReviewSha256: "d".repeat(64) } });
 function invoke(handle: (r: IncomingMessage, s: ServerResponse) => void, url: string, method = "GET", host = "1n5635n614.goho.co", headers: Record<string, string> = {}) {
   let status = 0, body: string | Buffer | undefined, responseHeaders: Record<string, unknown> = {};
   const request = { url, method, headers: { host, ...headers } } as IncomingMessage;
@@ -64,56 +58,6 @@ test("production handler strips only /api and captures actual emitted assets wit
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("Root645 acceptance admits only the retained copy and a closed loopback network", () => {
-  assert.equal(isRoot645WorkCopy(66304n, 14575512n), true);
-  assert.equal(isRoot645WorkCopy(66304n, 13502421n), false); // current formal
-  assert.equal(isRoot645WorkCopy(66304n, 14322049n), false); // original retained copy
-  assert.equal(isRoot645WorkCopy(66304n, 14569395n), false); // unrelated R4
-  assert.equal(isRoot645WorkCopy(66305n, 14575512n), false);
-  assert.equal(isRoot645Loopback(["lo"]), true);
-  assert.equal(isRoot645Loopback(["lo", "eth0"]), false);
-  assert.equal(isRoot645Loopback([]), false);
-});
-
-test("Root645 host allows the real read and authentication paths and never dispatches commands", async () => {
-  const root = await build(), p = apiDouble(), host = "root645.localhost:19443";
-  const base = config(root);
-  const cfg: ProductionRuntimeConfiguration = { ...base, publicOrigin: ROOT645_ACCEPTANCE_ORIGIN, documentCommands: "NATIVE_RUNTIME",
-    http: { host: "127.0.0.1", port: 3000, acceptedHosts: [host] },
-    postgres: { ...base.postgres, target: { ...base.postgres.target, host: "127.0.0.1",
-      port: 56791, database: root645Database, user: root645Login } },
-    authentication: { ...base.authentication, sessionTtlSeconds: 43200 } };
-  try {
-    assert.throws(() => parseProductionRuntimeConfiguration(cfg), TypeError);
-    assert.throws(() => parseProductionRuntimeConfiguration(cfg, true), TypeError);
-    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, publicOrigin: PRODUCTION_PUBLIC_ORIGIN }, "root645"), TypeError);
-    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, publicOrigin: PRIVATE_STAGE_ORIGIN }, "root645"), TypeError);
-    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, authentication: base.authentication }, "root645"), TypeError);
-    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, http: { ...cfg.http, host: "0.0.0.0" } }, "root645"), TypeError);
-    const handle = await createProductionRequestHandler({ api: { ...p.api, trustedOrigin: ROOT645_ACCEPTANCE_ORIGIN },
-      configuration: cfg, privateStage: "root645" });
-    for (const route of ["auth/login", "auth/logout", "inventory/query", "inventory/candidates/query", "sales/query", "sales/detail/query",
-      "transfers/query", "transfers/detail/query", "current-form/saved-edit-sku-batch-v2/query",
-      "product-management/query", "product-management/candidates/query", "products/image/query",
-      "products/prices/query", "products/barcodes/query", "products/stock/query", "products/stock-overview/query",
-      "catalogue-settings-read/categories/query", "catalogue-settings-read/colors/query", "catalogue-settings-read/fits/query",
-      "dictionary-read/size-groups/query", "dictionary-read/seasons/query", "dictionary-read/barcode-schemes/query",
-      "dictionary-read/barcode-scheme/query"]) {
-      assert.equal(invoke(handle, "/api/" + route, "POST", host).body, "API404", route);
-    }
-    assert.equal(invoke(handle, "/api/auth/session", "GET", host).body, "API404");
-    const routedCount = p.routed.length;
-    for (const route of ["auth/password", "sales/commands", "transfers/commands", "transfers/prepare-existing",
-      "inventory/output/query", "products/media/uploads", "products/v2/commands",
-      "catalogue/categories/commands", "product-management/query?all=true", "sales/%63ommands"]) {
-      assert.equal(invoke(handle, "/api/" + route, "POST", host).status, 404, route);
-    }
-    assert.equal(invoke(handle, "/api/sales/query", "GET", host).status, 404);
-    assert.equal(invoke(handle, "/api/sales/query", "POST", "1n5635n614.goho.co").status, 400);
-    assert.equal(p.routed.length, routedCount);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
 test("host rejects traversal, source/private files and spoofed forwarded Host", async () => {
   const root = await build(), p = apiDouble();
   try {
@@ -129,78 +73,6 @@ test("host rejects traversal, source/private files and spoofed forwarded Host", 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("Root645 document acceptance forwards only the two native command families on its private origin", async () => {
-  const root = await build(), p = apiDouble(), host = new URL(ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN).host;
-  const base = config(root);
-  const cfg: ProductionRuntimeConfiguration = { ...base, publicOrigin: ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN,
-    documentCommands: "NATIVE_RUNTIME", http: { host: "127.0.0.1", port: 3000, acceptedHosts: [host] },
-    postgres: { ...base.postgres, target: { ...base.postgres.target, host: "127.0.0.1", database: root645Database, user: root645Login } },
-    authentication: { ...base.authentication, sessionTtlSeconds: 43200 } };
-  try {
-    assert.throws(() => parseProductionRuntimeConfiguration(cfg), TypeError);
-    assert.throws(() => parseProductionRuntimeConfiguration(cfg, "root645"), TypeError);
-    assert.throws(() => parseProductionRuntimeConfiguration({ ...cfg, publicOrigin: ROOT645_ACCEPTANCE_ORIGIN }, "root645-documents"), TypeError);
-    const handle = await createProductionRequestHandler({ api: { ...p.api, trustedOrigin: ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN },
-      configuration: cfg, privateStage: "root645-documents" });
-    for (const family of ["sales", "transfers"]) {
-      for (const operation of ["commands", "prepare-create", "prepare-existing", "detail/query", "history/query"])
-        assert.equal(invoke(handle, `/api/${family}/${operation}`, "POST", host).body, "API404");
-      assert.equal(invoke(handle, `/api/${family}/receipts/isolated%3Akey`, "GET", host).body, "API404");
-    }
-    for (const route of ["sales/totals/query", "current-form/barcode/query", "current-form/sales-references/query",
-      "current-form/transfer-warehouses/query", "current-form/products/query", "current-form/product-skus/query",
-      "current-form/sku-batch/query", "current-form/saved-edit-sku-batch-v2/query"])
-      assert.equal(invoke(handle, "/api/" + route, "POST", host).body, "API404", route);
-    const count = p.routed.length;
-    for (const [method, route] of [["POST", "accounts/commands"], ["POST", "products/v2/commands"],
-      ["POST", "auth/password"], ["POST", "sales/%63ommands"], ["POST", "transfers/commands?open=1"],
-      ["GET", "sales/receipts/a/b"], ["GET", "transfers/receipts/a%2fb"]])
-      assert.equal(invoke(handle, "/api/" + route, method, host).status, 404);
-    assert.equal(invoke(handle, "/api/sales/commands", "POST", new URL(ROOT645_ACCEPTANCE_ORIGIN).host).status, 400);
-    assert.equal(p.routed.length, count);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test("production exact26 host: independent adapter keeps public asset/API boundaries and never emits private review metadata", async () => {
-  const root = await build(), p = apiDouble();
-  try {
-    const configuration = exact26Config(root), handle = await createProductionRuntime26RequestHandler({ api: p.api, configuration });
-    assert.equal(invoke(handle, "/api/current-form/products/query", "POST").body, "API404"); assert.deepEqual(p.routed, ["/current-form/products/query"]);
-    assert.equal(invoke(handle, "/assets/app.js").body, "SYNTHETIC_EMITTED_BUILD_ONLY");
-    const health = invoke(handle, "/healthz").body!; assert.equal(JSON.parse(health).databaseChecked, false);
-    assert.ok(!health.includes("runtime26") && !health.includes(configuration.runtime26Review.reviewFile) && !health.includes("d".repeat(64)));
-    assert.equal(invoke(handle, "/assets/unopened-private-metadata-review.json").status, 404);
-    await assert.rejects(createProductionRequestHandler({ api: p.api, configuration: configuration as never }), TypeError);
-    assert.equal(p.closed(), 0);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-test("production exact26 host: invalid successor configuration closes its owned API before any listener; explicit main rejects missing/relative input", async () => {
-  const p = apiDouble();
-  await assert.rejects(startProductionRuntime26ApplicationHost({ api: p.api, configuration: { ...exact26Config("/unopened"), documentCommands: "NATIVE_RUNTIME" } as never }), TypeError);
-  assert.equal(p.closed(), 1); assert.deepEqual(p.routed, []);
-  await assert.rejects(runProductionRuntime26Main([]), TypeError); await assert.rejects(runProductionRuntime26Main(["relative-config.json"]), TypeError);
-});
-test("production R2 exact26 host: separate adapter routes the supplied API while review and existing selectors remain private", async () => {
-  const root = await build(), p = apiDouble();
-  try {
-    const configuration = { ...exact26Config(root), profile: "source-confirmed-native-exact26-r2-v1" as const,
-      documentCommands: "NATIVE_RUNTIME" as const, existingPreparation: { sales: true, transfers: false } };
-    const handle = await createProductionRuntime26R2RequestHandler({ api: p.api, configuration });
-    assert.equal(invoke(handle, "/api/sales/prepare-existing", "POST").body, "API404"); assert.deepEqual(p.routed, ["/sales/prepare-existing"]);
-    const health = invoke(handle, "/healthz").body!; assert.equal(JSON.parse(health).databaseChecked, false);
-    assert.ok(!health.includes("runtime26Review") && !health.includes("existingPreparation") && !health.includes("d".repeat(64)));
-    assert.equal(invoke(handle, "/assets/app.js").body, "SYNTHETIC_EMITTED_BUILD_ONLY");
-    await assert.rejects(createProductionRuntime26RequestHandler({ api: p.api, configuration: configuration as never }), TypeError);
-    assert.equal(p.closed(), 0);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-test("production R2 exact26 host: invalid independent configuration closes owned API and missing CLI input never opens a listener", async () => {
-  const p = apiDouble(), configuration = { ...exact26Config("/unopened"), profile: "source-confirmed-native-exact26-r2-v1" as const,
-    documentCommands: "DISABLED", existingPreparation: { sales: true, transfers: true } };
-  await assert.rejects(startProductionRuntime26R2ApplicationHost({ api: p.api, configuration: configuration as never }), TypeError); assert.equal(p.closed(), 1);
-  await assert.rejects(runProductionRuntime26R2Main([]), TypeError); await assert.rejects(runProductionRuntime26R2Main(["relative-config.json"]), TypeError);
-});
-
 test("invalid build/startup closes owned API once and never opens a listener", async () => {
   const root = await build(), p = apiDouble();
   try {
@@ -210,36 +82,6 @@ test("invalid build/startup closes owned API once and never opens a listener", a
     await assert.rejects(startProductionApplicationHost({ api: { ...mismatch.api, trustedOrigin: "https://wrong.invalid" }, configuration: config(root) }), /exact public origin/);
     assert.equal(mismatch.closed(), 1);
   } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test("runtime entry refuses public or linked config before constructing application resources", async () => {
-  const root = await build();
-  try {
-    const filename = path.join(root, "runtime.json"); await writeFile(filename, JSON.stringify(config(root)), { mode: 0o644 }); await chmod(filename, 0o644);
-    await assert.rejects(runProductionMain([filename]), /private configuration/);
-    const linked = path.join(root, "runtime-link.json"); await symlink(filename, linked);
-    await assert.rejects(runProductionMain([linked]), /private configuration/);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test("production R3 media host: original API prefix and public build boundary keep private media configuration out of assets/health", async () => {
-  const root = await build(), p = apiDouble();
-  try {
-    const configuration = { ...exact26Config(root), profile: "source-confirmed-native-exact26-r3-v1" as const,
-      documentCommands: "NATIVE_RUNTIME" as const, existingPreparation: { sales: true, transfers: false }, productMedia: { root: root + "-private-media", rootKey: "native" } };
-    const handle = await createProductionRuntime26R3RequestHandler({ api: p.api, configuration });
-    invoke(handle, "/api/products/media/uploads", "POST"); invoke(handle, "/api/products/media/product/image/revision/thumbnail");
-    assert.deepEqual(p.routed, ["/products/media/uploads", "/products/media/product/image/revision/thumbnail"]);
-    assert.equal(invoke(handle, "/assets/app.js").body, "SYNTHETIC_EMITTED_BUILD_ONLY");
-    const health = invoke(handle, "/healthz").body!;
-    assert.ok(!health.includes("productMedia") && !health.includes(configuration.productMedia.root) && !health.includes("runtime26Review"));
-    assert.equal(invoke(handle, "/assets/manifest.json").status, 404);
-    await assert.rejects(createProductionRuntime26R2RequestHandler({ api: p.api, configuration: configuration as never }), TypeError);
-  } finally { await rm(root, { recursive: true, force: true }); }
-  await assert.rejects(startProductionRuntime26R3ApplicationHost({ api: p.api, configuration: {} as never }), TypeError);
-  assert.equal(p.closed(), 1);
-  await assert.rejects(runProductionRuntime26R3Main([]), TypeError);
-  await assert.rejects(runProductionRuntime26R3Main(["relative-config.json"]), TypeError);
 });
 
 test("production assets: configured build prefix resolves generated public URLs and relative chunks while other versions stay 404", async () => {
@@ -325,22 +167,6 @@ test("production compiled CSS exception retains symbolic-link and build-ancestor
     const nested = path.join(root, "source-styles/public-build"); await mkdir(nested);
     await writeFile(path.join(nested, "index.html"), "SYNTHETIC_EMITTED_HTML");
     await assert.rejects(createProductionRequestHandler({ api: p.api, configuration: config(nested) }), /Build ancestors/);
-    assert.equal(p.closed(), 0); assert.equal(p.api.app.server.listening, false);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test("production CORE v14 host: original handler accepts committed subset configuration while health/assets exclude CORE identity and metadata", async () => {
-  const root = await build(), p = apiDouble();
-  try {
-    const configuration = { ...exact26Config(root), coreInitializationRead: { profile: "COMMITTED_CORE_SETTINGS_V14" as const,
-      batchId: "14000000-0000-4000-8000-000000003000", operationId: "14000000-0000-4000-8000-000000003001", coreSourceDigest: "c".repeat(64) } };
-    const handle = await createProductionRuntime26RequestHandler({ api: p.api, configuration });
-    assert.equal(invoke(handle, "/api/store-settings-read/warehouses/query", "POST").body, "API404");
-    assert.equal(invoke(handle, "/assets/app.js").body, "SYNTHETIC_EMITTED_BUILD_ONLY");
-    const health = invoke(handle, "/healthz").body!, parsed = JSON.parse(health);
-    assert.equal(parsed.databaseChecked, false); assert.equal(parsed.dataReady, undefined); assert.equal(parsed.businessReady, undefined);
-    for (const privateValue of ["coreInitializationRead", configuration.coreInitializationRead.operationId, configuration.coreInitializationRead.batchId, configuration.coreInitializationRead.coreSourceDigest, configuration.runtime26Review.reviewFile])
-      assert.ok(!health.includes(privateValue));
     assert.equal(p.closed(), 0); assert.equal(p.api.app.server.listening, false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

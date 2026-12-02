@@ -9,7 +9,7 @@ import type { PgSalesClient, PgSalesResult } from "../adapters/postgres/src/sale
 import { assertPostingCoverage, applyInventoryEntry } from "../packages/application/src/inventory-posting.ts";
 import { createSalesService } from "../packages/application/src/sales-service.ts";
 import { createTransferService } from "../packages/application/src/transfer-service.ts";
-import { COMPLETE_SCOPE_DECISION } from "../packages/application/src/inventory-cutoff-import.ts";
+import { COMPLETE_SCOPE_DECISION } from "../adapters/postgres/src/codec.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../packages/domain/src/inventory.ts";
 import { moneyToSql } from "../adapters/postgres/src/codec.ts";
 import { quantity, version } from "../packages/domain/src/values.ts";
@@ -220,6 +220,4 @@ test("LIVE layer3 SOURCE ONLY: history revision/import writers still omit pair f
   const posting = readFileSync(new URL("../adapters/postgres/src/inventory-posting-balances.ts", import.meta.url), "utf8");
   const history = posting.slice(posting.indexOf("/* history-posting:ledger */"), posting.indexOf("const actualIds="));
   assert.ok(history.length > 100); assert.doesNotMatch(history, /quantity_before|quantity_after|prepareLiveAppend|didAppendLive/);
-  const importer = readFileSync(new URL("../adapters/postgres/src/inventory-cutoff-import-store.ts", import.meta.url), "utf8");
-  assert.doesNotMatch(importer, /quantity_before|quantity_after|prepareLiveAppend|didAppendLive/);
 });

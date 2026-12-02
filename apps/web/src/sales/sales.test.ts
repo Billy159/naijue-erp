@@ -10,7 +10,7 @@ import { salesDetailResponse, salesListResponse, salesReferencesResponse } from 
 import { createSalesHttpReader, createSalesFilterReferenceHttpReader } from './http-reader.ts';
 import { detail, summary, uuid } from './tests/fixtures.ts';
 import { entityId } from '../../../../packages/domain/src/values.ts';
-import { createSalesFixture } from '../../preview-core-pages/sales-fixture.ts';
+import { createSalesFixture } from './tests/sales-fixture.ts';
 const parameters = () => salesParameters(emptySalesFilter(), 20);
 const scope = () => new ReadContext({ accountId: 'TEST', sessionRevision: '1', permissionRevision: '1' }).createScope('TEST-SALES');
 const response = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });

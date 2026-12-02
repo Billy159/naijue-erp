@@ -7,12 +7,10 @@ import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, I
 import { checkedInventoryActor } from "../../../packages/application/src/inventory-query-service.ts";
 import { checkedCandidateSnapshot, checkedInventorySnapshot, checkedInventoryTotalSnapshot } from "../../../packages/application/src/inventory-query-response.ts";
 import { checkedInventoryScope, parseInventoryCandidateQuery, parseInventoryQuery, record } from "../../../packages/application/src/inventory-query-validation.ts";
-import { COMPLETE_SCOPE_DECISION } from "../../../packages/application/src/inventory-cutoff-import.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityKind } from "../../../packages/domain/src/values.ts";
-import { booleanValue, integerValue, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
-import { decodeImportCheckpoint } from "./inventory-cutoff-import-store.ts";
+import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, integerValue, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
 import { GUARD_CAPABILITY, maintainedInventoryAvailable } from "./inventory-publication-guards.ts";
 import { productSeasonArrayEnabled, productSeasonLabelJoin, type ProductSeasonArrayCapability } from "./product-query-reader.ts";
 import { checkedNativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";

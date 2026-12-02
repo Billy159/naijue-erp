@@ -17,7 +17,6 @@ import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import type { PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
 import { booleanValue } from "./codec.ts";
-import { assertHistoryPublicationSchema19 } from "../../../packages/application/src/history-typed-publication.ts";
 import { checkedNativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
 import type { NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
 
@@ -473,7 +472,14 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       // proof admits exact1..26; neither path exposes unpublished bindings.
       if (this.runtime27Barcode || this.runtime27Ordinary) { const v=schema[0]!.versions; requireDomain(Array.isArray(v) && Object.getPrototypeOf(v)===Array.prototype && Reflect.ownKeys(v).length===28 && v.length===27 && Array.from({length:27},(_,i)=>{const d=Object.getOwnPropertyDescriptor(v,String(i));return !!d?.enumerable && "value" in d && d.value===i+1;}).every(Boolean), "CURRENT_FORM_READ_UNAVAILABLE", "Exact complete independently reviewed barcode schema27 required"); }
       else if (this.runtime26) assertExact26BarcodeSchema(schema[0]!.versions);
-      else assertHistoryPublicationSchema19(schema[0]!.versions);
+      else {
+        const v = schema[0]!.versions;
+        requireDomain(
+          Array.isArray(v) && v.length === 19 && v.every((n, i) => n === i + 1),
+          "HISTORY_PUBLICATION_SCHEMA_NOT_READY",
+          "Exact finite schema1–19 publication profile required",
+        );
+      }
       const context = parameters.context;
       if (context.kind === "SALES_DRAFT") await this.formContext(query, identity, grant, context);
       // The header-free variants authorize catalogue identity only. Never look up

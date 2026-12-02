@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""Closed-loop HTTP API rehearsal (test) and formal post-open actions (prod).
+Runs on the server against localhost gateway or public origin using a short-lived
+admin session that is ALWAYS deleted in finally.
+"""
+import argparse
+import hashlib
+import json
+import secrets
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+PG_BIN = "/opt/naijue-erp/fresh35-combined-v1/runtime/pg/usr/lib/postgresql/17/bin/psql"
+PG_LD = "/opt/naijue-erp/fresh35-combined-v1/runtime/pg/usr/lib/x86_64-linux-gnu:/opt/naijue-erp/fresh35-combined-v1/runtime/pg/lib/x86_64-linux-gnu"
+
+SA_0039_ID = "e62c5c64-9235-7db7-443c-c9b9738b2965"
+PROD_510XF_ID = "581db25f-b14b-e8ec-8077-6e64a1a2926e"
+SCHEME_510XF_ID = "0e70e45e-1a51-4d44-afe8-0002cf3fb7ef"
+FIVE_MAIN_BARCODES = [
+    {"skuId": "43ce6b59-fd31-373c-030b-50191f985c33", "barcode": "565395661504202", "schemeId": SCHEME_510XF_ID},
+    {"skuId": "31cc83a1-d8d9-4534-a5fe-926dc0143a43", "barcode": "565395661504203", "schemeId": SCHEME_510XF_ID},
+    {"skuId": "8d60079d-33a8-5e8d-3948-99bf416f51cb", "barcode": "565395661504204", "schemeId": SCHEME_510XF_ID},
+    {"skuId": "cee0f679-ff0d-54bf-4e3a-5f2a58a22578", "barcode": "565395661504205", "schemeId": SCHEME_510XF_ID},
+    {"skuId": "c5e11c42-cba9-9c90-adac-0b971dadf434", "barcode": "565395661504206", "schemeId": SCHEME_510XF_ID},
+]
+
+
+def psql(container, port, sql):
+    r = subprocess.run(
+        [
+            "docker", "exec", "-i", "-u", "61035:61035",
+            "-e", f"LD_LIBRARY_PATH={PG_LD}",
+            container, PG_BIN, "-h", "/run/postgresql", "-p", str(port),
+            "-U", "erp35_admin_20261110_r3", "-d", "erp_fresh35_20261110_r3",
+            "-v", "ON_ERROR_STOP=1", "-Atc", sql,
+        ],
+        text=True, capture_output=True, check=True,
+    )
+    return r.stdout.strip()
+
+
+class ApiClient:
+    def __init__(self, base_url, origin, cookie, insecure=False):
+        self.base_url = base_url.rstrip("/")
+        self.origin = origin.rstrip("/")
+        self.cookie = cookie
+        self.ctx = ssl._create_unverified_context() if insecure else ssl.create_default_context()
+
+    def post(self, path, payload, extra_headers=None):
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "Origin": self.origin,
+            "Cookie": f"__Host-naijue_session={self.cookie}",
+        }
+        if extra_headers:
+            headers.update(extra_headers)
+        req = urllib.request.Request(self.base_url + path, data=data, headers=headers, method="POST")
+        t0 = time.perf_counter()
+        try:
+            with urllib.request.urlopen(req, context=self.ctx, timeout=60) as resp:
+                raw = resp.read()
+                ms = round((time.perf_counter() - t0) * 1000, 1)
+                return resp.status, json.loads(raw.decode("utf-8")), len(raw), ms
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except Exception:
+                body = {"raw": raw.decode("utf-8", "replace")[:400]}
+            return e.code, body, len(raw), ms
+
+
+def create_temp_session(container, port):
+    admin_id = psql(container, port, "SELECT id FROM naijue_erp.user_account WHERE role = 'ADMIN' AND login_enabled ORDER BY created_at LIMIT 1;")
+    token = secrets.token_urlsafe(32)
+    thash = hashlib.sha256(("naijue-erp:session:v1:" + token).encode("utf-8")).hexdigest()
+    sid = str(uuid.uuid4())
+    psql(
+        container, port,
+        f"INSERT INTO naijue_erp.auth_session (id, account_id, token_hash, created_at, expires_at) "
+        f"VALUES ('{sid}', '{admin_id}', '{thash}', now(), now() + interval '1 hour');",
+    )
+    return sid, token
+
+
+def delete_temp_session(container, port, sid):
+    try:
+        psql(container, port, f"DELETE FROM naijue_erp.auth_session WHERE id = '{sid}';")
+    except Exception:
+        pass
+
+
+def benchmark_inventory(client, runs=5):
+    times = []
+    last_bytes = 0
+    summary = {}
+    for _ in range(runs):
+        st, body, nbytes, ms = client.post("/api/inventory/query", {
+            "page": 1, "pageSize": 100, "keyword": "", "categoryIds": [], "warehouseIds": [],
+            "seasonIds": [], "fitIds": [], "stockStatus": "ALL",
+        })
+        assert st == 200, f"inventory/query failed: {st} {body}"
+        times.append(ms)
+        last_bytes = nbytes
+        summary = {
+            "exactTotalProducts": body.get("exactTotalProducts"),
+            "allMatchesTotal": body.get("allMatchesTotal"),
+            "itemsReturned": len(body.get("items") or []),
+            "warehouseLabels": len(body.get("warehouseLabels") or []),
+            "firstProductRows": len((body.get("items") or [{}])[0].get("rows") or []),
+        }
+    return {"timesMs": times, "bytes": last_bytes, **summary}
+
+
+def test_historical_transfer_unapprove(client, container, port, run_tag):
+    # Pick 1 existing baseline APPROVED transfer with 1-3 lines
+    tid = psql(
+        container, port,
+        """
+SELECT h.id FROM naijue_erp.transfer_header h
+JOIN naijue_erp.operation_receipt r ON r.target_type = 'TRANSFER' AND r.target_id = h.id AND r.action = 'MIGRATE_DOCUMENT'
+WHERE h.status = 'APPROVED' AND h.stock_basis = 'CUTOFF_HISTORY' AND h.version = 1
+  AND h.import_batch_id <> 'b1900000-2026-4113-8190-000000000535'::uuid
+  AND (SELECT count(*) FROM naijue_erp.transfer_line l WHERE l.transfer_id = h.id) BETWEEN 1 AND 3
+ORDER BY h.business_date DESC, h.id LIMIT 1;
+""",
+    )
+    assert tid, "No historical approved transfer found!"
+    st1, b1, _, ms1 = client.post("/api/transfers/commands", {
+        "action": "UNAPPROVE",
+        "requestKey": f"hist-tr-unapprove-{run_tag}-{tid[:8]}",
+        "expectedVersion": 1,
+        "transferId": tid,
+    })
+    assert st1 == 200, f"Historical transfer UNAPPROVE failed: {st1} {b1}"
+
+    # Read ledger for this transfer to verify 调拨弃审（退回）/（扣回）
+    st_l, b_l, _, _ = client.post("/api/inventory/ledger/query", {
+        "page": 1, "pageSize": 20, "documentId": tid,
+    })
+    ledger_items = b_l.get("items") or [] if st_l == 200 else []
+    ledger_types = sorted({x.get("businessTypeLabel") or x.get("eventKind") for x in ledger_items})
+
+    # Re-APPROVE immediately to keep exact stock intact!
+    st2, b2, _, ms2 = client.post("/api/transfers/commands", {
+        "action": "APPROVE",
+        "requestKey": f"hist-tr-reapprove-{run_tag}-{tid[:8]}",
+        "expectedVersion": b1["version"],
+        "transferId": tid,
+    })
+    assert st2 == 200, f"Historical transfer re-APPROVE failed: {st2} {b2}"
+    return {
+        "transferId": tid,
+        "unapproveStatus": st1, "unapproveVersion": b1["version"], "unapproveMs": ms1,
+        "ledgerCount": len(ledger_items), "ledgerTypes": ledger_types,
+        "reapproveStatus": st2, "reapproveVersion": b2["version"], "reapproveMs": ms2,
+    }
+
+
+def fix_cash_sa0039(client, container, port, run_tag):
+    # Read SA-2026-10-0039 current state from DB for exact draft fields
+    raw = psql(
+        container, port,
+        f"""
+SELECT json_build_object(
+  'header', (SELECT row_to_json(h) FROM naijue_erp.sales_header h WHERE h.id = '{SA_0039_ID}'),
+  'lines', (SELECT json_agg(row_to_json(l) ORDER BY l.line_no) FROM naijue_erp.sales_line l WHERE l.sales_id = '{SA_0039_ID}' AND l.is_current),
+  'settlements', (SELECT json_agg(row_to_json(s) ORDER BY s.line_no) FROM naijue_erp.sales_settlement s WHERE s.sales_id = '{SA_0039_ID}')
+)::text;
+""",
+    )
+    doc = json.loads(raw)
+    h = doc["header"]
+    lines = doc["lines"]
+    setts = doc["settlements"]
+    orig_ver = int(h["version"])
+
+    # If already corrected to 2614.00 and APPROVED, return idempotently
+    if h["status"] == "APPROVED" and len(setts) == 1 and str(setts[0]["amount"]) in ("2614.00", "2614"):
+        return {"alreadyCorrected": True, "salesId": SA_0039_ID, "version": orig_ver, "amount": setts[0]["amount"]}
+
+    # Step 1: UNAPPROVE SA-2026-10-0039
+    if h["status"] == "APPROVED":
+        st_u, b_u, _, _ = client.post("/api/sales/commands", {
+            "action": "UNAPPROVE",
+            "requestKey": f"sa0039-unapprove-{run_tag}",
+            "expectedVersion": orig_ver,
+            "salesId": SA_0039_ID,
+        })
+        assert st_u == 200, f"SA-0039 UNAPPROVE failed: {st_u} {b_u}"
+        cur_ver = b_u["version"]
+    else:
+        cur_ver = orig_ver
+
+    def to_minor(v):
+        if v is None:
+            return None
+        return str(int(round(float(v) * 100)))
+
+    # Try Path A: SAVE settlement amount = 261400 on SA-2026-10-0039 -> APPROVE
+    draft_a = {
+        "header": {
+            "id": h["id"],
+            "number": h["number"],
+            "businessType": h["business_type"],
+            "businessDate": str(h["business_date"])[:10],
+            "hallId": h["hall_id"],
+            "customerId": h["customer_id"],
+            "salespersonId": h["salesperson_id"],
+            "warehouseId": h["warehouse_id"],
+            "grossAmount": to_minor(h["gross_amount"]),
+            "orderDiscount": to_minor(h["order_discount"]),
+            "netDue": to_minor(h["net_due"]),
+            "note": h["note"],
+        },
+        "lines": [
+            {
+                "id": l["id"],
+                "salesId": l["sales_id"],
+                "lineNo": l["line_no"],
+                "skuId": l["sku_id"],
+                "quantity": str(int(l["quantity"])),
+                "referencePrice": to_minor(l["reference_price"]),
+                "dealPrice": to_minor(l["deal_price"]),
+                "pricingRule": l["pricing_rule"],
+                "discountTenths": l["discount_tenths"],
+                "zeroConfirmed": l["zero_confirmed"],
+                "lineAmount": to_minor(l["line_amount"]),
+                "allocatedDiscount": to_minor(l["allocated_discount"]),
+                "isGift": l["is_gift"],
+                "snapshot": {
+                    "productCode": l["product_code_snapshot"],
+                    "productName": l["product_name_snapshot"],
+                    "colorName": l["color_name_snapshot"],
+                    "fitName": l["fit_name_snapshot"],
+                    "sizeName": l["size_name_snapshot"],
+                    "barcode": l["barcode_snapshot"],
+                },
+                "isCurrent": True,
+            }
+            for l in lines
+        ],
+        "settlements": [
+            {
+                "id": s["id"],
+                "salesId": s["sales_id"],
+                "lineNo": s["line_no"],
+                "paymentAccountId": s["payment_account_id"],
+                "paymentMethodId": s["payment_method_id_snapshot"],
+                "direction": s["direction"],
+                "amount": to_minor(h["net_due"]),  # 261400
+            }
+            for s in setts
+        ],
+    }
+
+    st_s, b_s, _, _ = client.post("/api/sales/commands", {
+        "action": "SAVE",
+        "requestKey": f"sa0039-save-2614-{run_tag}",
+        "expectedVersion": cur_ver,
+        "draft": draft_a,
+    })
+    if st_s == 200:
+        st_a, b_a, _, _ = client.post("/api/sales/commands", {
+            "action": "APPROVE",
+            "requestKey": f"sa0039-approve-2614-{run_tag}",
+            "expectedVersion": b_s["version"],
+            "salesId": SA_0039_ID,
+        })
+        if st_a == 200:
+            rb = psql(container, port, f"SELECT status || '|' || version || '|' || (SELECT amount FROM naijue_erp.sales_settlement WHERE sales_id = '{SA_0039_ID}' LIMIT 1) FROM naijue_erp.sales_header WHERE id = '{SA_0039_ID}';")
+            return {"path": "A_DIRECT_CORRECTION", "salesId": SA_0039_ID, "saveStatus": st_s, "approveStatus": st_a, "readback": rb}
+        else:
+            return {"path": "A_FAILED_APPROVE", "status": st_a, "body": b_a}
+
+    # Path B (冲红重开): VOID SA-2026-10-0039 -> prepare-create + SAVE + APPROVE replacement with 2614.00
+    st_v, b_v, _, _ = client.post("/api/sales/commands", {
+        "action": "VOID",
+        "requestKey": f"sa0039-void-{run_tag}",
+        "expectedVersion": cur_ver,
+        "salesId": SA_0039_ID,
+    })
+    assert st_v == 200, f"Path A SAVE failed ({st_s} {b_s}) and Path B VOID failed ({st_v} {b_v})"
+
+    # Prepare new replacement sale via /api/sales/prepare-create
+    prop = {
+        "businessType": h["business_type"],
+        "businessDate": str(h["business_date"])[:10],
+        "hallId": h["hall_id"],
+        "warehouseId": h["warehouse_id"],
+        "customerId": h["customer_id"],
+        "salespersonId": h["salesperson_id"],
+        "orderDiscount": to_minor(h["order_discount"]),
+        "note": f"冲红重开原单 {h['number']}（原实收 2950.00 修正为 2614.00）",
+        "lines": [
+            {
+                "skuId": l["sku_id"],
+                "quantity": str(int(l["quantity"])),
+                "dealPrice": to_minor(l["deal_price"]),
+                "pricingRule": "UNIT_PRICE",
+                "discountTenths": None,
+                "zeroConfirmed": float(l["deal_price"]) == 0,
+                "isGift": bool(l["is_gift"]),
+            }
+            for l in lines
+        ],
+        "settlements": [
+            {
+                "paymentAccountId": setts[0]["payment_account_id"],
+                "direction": "RECEIVE",
+                "amount": to_minor(h["net_due"]),
+            }
+        ],
+    }
+    st_p, b_p, _, _ = client.post("/api/sales/prepare-create", prop)
+    assert st_p == 200, f"Path B prepare-create failed: {st_p} {b_p} (Path A was {st_s} {b_s})"
+    st_ns, b_ns, _, _ = client.post("/api/sales/commands", {
+        "action": "SAVE",
+        "requestKey": f"sa0039-reopen-save-{run_tag}",
+        "expectedVersion": None,
+        "draft": b_p,
+    })
+    assert st_ns == 200, f"Path B SAVE failed: {st_ns} {b_ns}"
+    new_id = b_ns["salesId"]
+    st_na, b_na, _, _ = client.post("/api/sales/commands", {
+        "action": "APPROVE",
+        "requestKey": f"sa0039-reopen-approve-{run_tag}",
+        "expectedVersion": b_ns["version"],
+        "salesId": new_id,
+    })
+    assert st_na == 200, f"Path B APPROVE failed: {st_na} {b_na}"
+    rb = psql(container, port, f"SELECT number || '|' || status || '|' || version || '|' || (SELECT amount FROM naijue_erp.sales_settlement WHERE sales_id = '{new_id}' LIMIT 1) FROM naijue_erp.sales_header WHERE id = '{new_id}';")
+    return {
+        "path": "B_VOID_AND_REOPEN", "pathAReject": {"status": st_s, "body": b_s},
+        "voidedSalesId": SA_0039_ID, "reopenedSalesId": new_id, "readback": rb,
+    }
+
+
+def enable_five_main_barcodes(client, container, port, run_tag):
+    ver = int(psql(container, port, f"SELECT version FROM naijue_erp.product WHERE id = '{PROD_510XF_ID}';"))
+    existing = psql(
+        container, port,
+        "SELECT count(*) FROM naijue_erp.sku_barcode WHERE barcode IN ('565395661504202','565395661504203','565395661504204','565395661504205','565395661504206') AND barcode_kind = 'MAIN' AND enabled;",
+    )
+    if int(existing) == 5:
+        return {"alreadyEnabled": True, "productId": PROD_510XF_ID, "version": ver, "enabledCount": 5}
+    st, body, _, ms = client.post("/api/products/v2/commands", {
+        "action": "EDIT",
+        "requestKey": f"enable-5-main-510XF5395661-{run_tag}",
+        "id": PROD_510XF_ID,
+        "expectedVersion": ver,
+        "mainBarcodeAdditions": FIVE_MAIN_BARCODES,
+    })
+    assert st == 200, f"5 MAIN barcodes EDIT failed: {st} {body}"
+    rb = psql(
+        container, port,
+        "SELECT count(*) FROM naijue_erp.sku_barcode WHERE barcode IN ('565395661504202','565395661504203','565395661504204','565395661504205','565395661504206') AND barcode_kind = 'MAIN' AND enabled;",
+    )
+    assert int(rb) == 5, f"Expected 5 enabled MAIN barcodes, got {rb}"
+    return {"status": st, "ms": ms, "productId": PROD_510XF_ID, "newVersion": body["version"], "enabledCount": int(rb)}
+
+
+def test_ordinary_docs_lifecycle(client, container, port, run_tag):
+    # Pick 1 warehouse, 1 second warehouse, 1 customer, 1 payment account, and 1 new SKU with >0 stock
+    meta = json.loads(psql(
+        container, port,
+        """
+SELECT json_build_object(
+  'wh1', (SELECT json_build_object('id',id,'hall_id',hall_id) FROM naijue_erp.warehouse WHERE enabled AND name = '多立方总仓' LIMIT 1),
+  'wh2', (SELECT json_build_object('id',id,'hall_id',hall_id) FROM naijue_erp.warehouse WHERE enabled AND name <> '多立方总仓' LIMIT 1),
+  'cust', (SELECT id FROM naijue_erp.customer WHERE enabled LIMIT 1),
+  'pa', (SELECT id FROM naijue_erp.payment_account WHERE enabled LIMIT 1),
+  'sku', (SELECT s.id FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id WHERE p.product_code = '661JK5396311' AND s.enabled LIMIT 1)
+)::text;
+""",
+    ))
+    # 1. Ordinary Transfer: prepare-create -> SAVE -> APPROVE -> UNAPPROVE -> VOID
+    st_tp, b_tp, _, _ = client.post("/api/transfers/prepare-create", {
+        "businessDate": "2026-12-02",
+        "note": f"rehearsal-transfer-{run_tag}",
+        "fromWarehouseId": meta["wh1"]["id"],
+        "toWarehouseId": meta["wh2"]["id"],
+        "lines": [{"skuId": meta["sku"], "quantity": "1"}],
+    })
+    assert st_tp == 200, f"transfer prepare-create failed: {st_tp} {b_tp}"
+    st_ts, b_ts, _, _ = client.post("/api/transfers/commands", {
+        "action": "SAVE", "requestKey": f"ord-tr-save-{run_tag}", "expectedVersion": None, "draft": b_tp,
+    })
+    assert st_ts == 200, f"transfer SAVE failed: {st_ts} {b_ts}"
+    tid = b_ts["transferId"]
+    st_ta, b_ta, _, _ = client.post("/api/transfers/commands", {
+        "action": "APPROVE", "requestKey": f"ord-tr-app-{run_tag}", "expectedVersion": b_ts["version"], "transferId": tid,
+    })
+    assert st_ta == 200, f"transfer APPROVE failed: {st_ta} {b_ta}"
+    st_tu, b_tu, _, _ = client.post("/api/transfers/commands", {
+        "action": "UNAPPROVE", "requestKey": f"ord-tr-unapp-{run_tag}", "expectedVersion": b_ta["version"], "transferId": tid,
+    })
+    assert st_tu == 200, f"transfer UNAPPROVE failed: {st_tu} {b_tu}"
+    st_tv, b_tv, _, _ = client.post("/api/transfers/commands", {
+        "action": "VOID", "requestKey": f"ord-tr-void-{run_tag}", "expectedVersion": b_tu["version"], "transferId": tid,
+    })
+    assert st_tv == 200, f"transfer VOID failed: {st_tv} {b_tv}"
+
+    # 2. Ordinary Sale: prepare-create -> SAVE -> APPROVE -> UNAPPROVE -> VOID
+    st_sp, b_sp, _, _ = client.post("/api/sales/prepare-create", {
+        "businessType": "SALE",
+        "businessDate": "2026-12-02",
+        "hallId": meta["wh1"]["hall_id"],
+        "warehouseId": meta["wh1"]["id"],
+        "customerId": meta["cust"],
+        "salespersonId": None,
+        "orderDiscount": "0",
+        "note": f"rehearsal-sale-{run_tag}",
+        "lines": [{
+            "skuId": meta["sku"], "quantity": "1", "dealPrice": "249800",
+            "pricingRule": "UNIT_PRICE", "discountTenths": None, "zeroConfirmed": False, "isGift": False,
+        }],
+        "settlements": [{"paymentAccountId": meta["pa"], "direction": "RECEIVE", "amount": "249800"}],
+    })
+    assert st_sp == 200, f"sale prepare-create failed: {st_sp} {b_sp}"
+    st_ss, b_ss, _, _ = client.post("/api/sales/commands", {
+        "action": "SAVE", "requestKey": f"ord-sa-save-{run_tag}", "expectedVersion": None, "draft": b_sp,
+    })
+    assert st_ss == 200, f"sale SAVE failed: {st_ss} {b_ss}"
+    sid = b_ss["salesId"]
+    st_sa, b_sa, _, _ = client.post("/api/sales/commands", {
+        "action": "APPROVE", "requestKey": f"ord-sa-app-{run_tag}", "expectedVersion": b_ss["version"], "salesId": sid,
+    })
+    assert st_sa == 200, f"sale APPROVE failed: {st_sa} {b_sa}"
+    st_su, b_su, _, _ = client.post("/api/sales/commands", {
+        "action": "UNAPPROVE", "requestKey": f"ord-sa-unapp-{run_tag}", "expectedVersion": b_sa["version"], "salesId": sid,
+    })
+    assert st_su == 200, f"sale UNAPPROVE failed: {st_su} {b_su}"
+    st_sv, b_sv, _, _ = client.post("/api/sales/commands", {
+        "action": "VOID", "requestKey": f"ord-sa-void-{run_tag}", "expectedVersion": b_su["version"], "salesId": sid,
+    })
+    assert st_sv == 200, f"sale VOID failed: {st_sv} {b_sv}"
+
+    return {
+        "transfer": {"id": tid, "finalStatus": b_tv["status"], "finalVersion": b_tv["version"]},
+        "sale": {"id": sid, "finalStatus": b_sv["status"], "finalVersion": b_sv["version"]},
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", choices=["test-rehearsal", "formal-post-open", "phase1-check"], required=True)
+    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--origin", required=True)
+    ap.add_argument("--db-container", required=True)
+    ap.add_argument("--db-port", type=int, required=True)
+    ap.add_argument("--insecure", action="store_true")
+    args = ap.parse_args()
+
+    run_tag = time.strftime("%Y%m%d%H%M%S")
+    sess_id, token = create_temp_session(args.db_container, args.db_port)
+    client = ApiClient(args.base_url, args.origin, token, insecure=args.insecure)
+    try:
+        out = {"mode": args.mode, "runTag": run_tag}
+        if args.mode == "phase1-check":
+            out["inventoryBenchmark"] = benchmark_inventory(client, runs=5)
+            st_w, b_w, _, _ = client.post("/api/sales/commands", {"action": "VOID", "requestKey": "ro-check", "expectedVersion": 1, "salesId": SA_0039_ID})
+            out["writeGuardStatus"] = st_w
+            assert st_w == 403, f"Expected 403 view-only guard in phase 1, got {st_w} {b_w}"
+        elif args.mode == "test-rehearsal":
+            out["inventoryBenchmark"] = benchmark_inventory(client, runs=3)
+            out["historicalTransferUnapprove"] = test_historical_transfer_unapprove(client, args.db_container, args.db_port, run_tag)
+            out["cashCorrectionSA0039"] = fix_cash_sa0039(client, args.db_container, args.db_port, run_tag)
+            out["fiveMainBarcodes"] = enable_five_main_barcodes(client, args.db_container, args.db_port, run_tag)
+            out["ordinaryLifecycle"] = test_ordinary_docs_lifecycle(client, args.db_container, args.db_port, run_tag)
+        elif args.mode == "formal-post-open":
+            out["cashCorrectionSA0039"] = fix_cash_sa0039(client, args.db_container, args.db_port, run_tag)
+            out["fiveMainBarcodes"] = enable_five_main_barcodes(client, args.db_container, args.db_port, run_tag)
+            out["historicalTransferUnapprove"] = test_historical_transfer_unapprove(client, args.db_container, args.db_port, run_tag)
+            out["inventoryBenchmark"] = benchmark_inventory(client, runs=5)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    finally:
+        delete_temp_session(args.db_container, args.db_port, sess_id)
+
+
+if __name__ == "__main__":
+    main()

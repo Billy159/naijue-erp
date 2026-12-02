@@ -65,6 +65,7 @@ productIntents.push({ kind: "image", parameters: { productId, imageId: sid("prod
 function policies(client: Client) { return createSourceConfirmedPostgresReadAuthorization({ async connect() { return client; } }); }
 const expectedScope = () => ({ hallIds: [hallB, ids.hall], warehouses: warehouseRows().map(row => ({ id: row.id, hallId: row.hall_id, label: row.name })) });
 const clerkRestriction = { hideSupplier: true } as const;
+const productBasicsClerkRestriction = { hideSupplier: true, hideYear: true } as const;
 const expectedInventoryGrant = (role: typeof roles[number]) =>
   role === "SALESPERSON" ? { ...expectedScope(), ...clerkRestriction } : expectedScope();
 
@@ -104,7 +105,7 @@ test("native read authorization: ALL sales intents are current-hall-only for sal
 test("native read authorization: each canonical role can read exact requested product facts and media, with no stock/catalog/hall scan", async () => {
   for (const role of roles) for (const intent of productIntents) {
     const client = new Client([begin(), identityStep([identity(role)]), commit()]);
-    const grant = role === "SALESPERSON" && intent.kind === "basics" ? { productId, ...clerkRestriction } : { productId };
+    const grant = role === "SALESPERSON" && intent.kind === "basics" ? { productId, ...productBasicsClerkRestriction } : { productId };
     assert.deepEqual(await policies(client).products.authorize(actor, intent, signal()), grant);
     assert.equal(client.calls.length, 3); assert.ok(client.calls.every(call => !/FROM naijue_erp.(product|sku|warehouse|inventory|import)/.test(call.sql))); client.done();
   }
@@ -174,7 +175,7 @@ test("native read authorization: invalid actors, intents/targets and pre-aborted
 test("native read authorization: actor/target facts are captured before awaits, not mutable caller replacements", async () => {
   const mutableActor = { ...actor }; const target = { productId }; const intent = { kind: "basics" as const, parameters: target };
   const client = new Client([begin(), { ...identityStep(), inspect() { mutableActor.hallId = hallB; mutableActor.accountId = sid("account", 9999); target.productId = sid("product", 9999); } }, commit()]);
-  assert.deepEqual(await policies(client).products.authorize(mutableActor, intent, signal()), { productId, ...clerkRestriction }); client.done();
+  assert.deepEqual(await policies(client).products.authorize(mutableActor, intent, signal()), { productId, ...productBasicsClerkRestriction }); client.done();
 });
 test("native read authorization: abort during acquisition releases late client without BEGIN or business reads", async () => {
   let resolve!: (client: Client) => void; const controller = new AbortController(); const client = new Client([]);
@@ -229,7 +230,7 @@ test("native read authorization: services await fresh authorization before reade
   assert.equal(businessReads, 0); deniedClient.done();
   const productClient = new Client([begin(), identityStep(), commit()]);
   const product = createProductQueryService({ authorization: policies(productClient).products, reader: { readBasics: async value => {
-    businessReads++; assert.deepEqual(value.grant, { productId, ...clerkRestriction }); productClient.done(); throw new Error("Exact target native reader");
+    businessReads++; assert.deepEqual(value.grant, { productId, ...productBasicsClerkRestriction }); productClient.done(); throw new Error("Exact target native reader");
   }, readSpecifications: read, readImages: read, readImage: read }, media: null });
   await assert.rejects(() => product.readBasics(actor, { productId }, signal()), /Exact target native reader/); assert.equal(businessReads, 1);
 });

@@ -185,31 +185,6 @@ test("SYNTHETIC transfer query HTTP: strict transport rejects query strings, mal
   assert.deepEqual(f.counts(), { policyCalls: 0, readCalls: 0 }); assert.equal(f.app.server.listening, false);
 });
 
-test('normal transfer HTTP: original POST carries explicit dataset exact totals and unknown historical creator without a write route', async t => {
-  const { PostgresTransferQueryReader } = await import('../../../adapters/postgres/src/transfer-query-reader.ts');
-  const client = { async query(sql: string):Promise<{rows:Record<string,unknown>[];rowCount:number}> {
-    // P03 now returns the original totals/page fixtures in one shared envelope.
-    if(sql.includes('normal-document-list:shared')){const total=await client.query('normal-document-list:totals'),page=await client.query('normal-document-list:page');return {rows:[{...total.rows[0],items:page.rows}],rowCount:1};}
-    if (sql.includes('read-authorization:identity')) return { rows: [{ account_id: actor.accountId, staff_id: sid('staff', 950), login_enabled: true, role: actor.role, employment_status: '在职', hall_id: actor.hallId, native_hall_id: actor.hallId, hall_enabled: true }], rowCount: 1 };
-    if (sql.includes('normal-document-list:totals')) return { rows: [{ exact_total: '1', history_valid: true, history_published: true, quantity: '9007199254740993', incoming_quantity: '0', outgoing_quantity: '9007199254740993' }], rowCount: 1 };
-    if (sql.includes('normal-document-list:page')) return { rows: [{ dataset: 'HISTORY', batch_id: sid('operation', 951), id: ids.transfer, number: 'SYNTHETIC_HISTORY', business_date: null, status: 'DRAFT', version: 2,
-      from_warehouse_id: ids.fromWarehouse, to_warehouse_id: ids.toWarehouse, responsible_staff_id: null, responsible_name: null, created_by_account_id: null, created_by_name: null, approved_by_name: null,
-      created_at: null, updated_at: null, created_local_at: null, updated_local_at: null, from_warehouse_name: null, to_warehouse_name: null, from_hall_name: null, to_hall_name: null,
-      quantity: '9007199254740993', product_count: '0', product_items: [], product_has_more: false }], rowCount: 1 };
-    return { rows: [], rowCount: 0 };
-  }, release() {} };
-  const reader = new PostgresTransferQueryReader({ async connect() { return client; } }, { profile: 'source-confirmed-normal-document-lists-v1', runtime26: { profile: 'EXACT26', contract: 'NATIVE_RUNTIME26_V1', async assertReady(actual, purpose) { assert.equal(actual, client); assert.equal(purpose, 'HISTORY_READ'); } } });
-  const app = Fastify({ logger: false }); t.after(() => app.close());
-  app.register(createTransferQueryHttpPlugin({ authenticate: async () => actor, dependencies: { authorization: { async authorize() { return { kind: 'all' }; } }, reader } })); await app.ready();
-  const response = await app.inject({ method: 'POST', url: '/transfers/query', payload: input() }); assert.equal(response.statusCode, 200, response.body);
-  const body = response.json(); assert.equal(body.totals.totalQuantity, '9007199254740993'); assert.equal(body.items[0].totalQuantity, '9007199254740993');
-  assert.equal(body.items[0].dataset, 'HISTORY'); assert.equal(body.items[0].batchId, sid('operation', 951)); assert.equal(body.items[0].documentId, ids.transfer); assert.equal(body.items[0].effectiveVersion, 2);
-  assert.equal(body.items[0].createdByAccountId, null); assert.equal(body.items[0].createdAt, null); assert.equal(body.items[0].status, 'DRAFT');
-  assert.equal(body.historyCoverage, 'PUBLISHED_AUTHORIZED'); assert.equal(response.headers['cache-control'], 'no-store'); assert.equal(app.server.listening, false);
-  assert.equal(app.hasRoute({ method: 'POST', url: '/transfers/commands' }), false);
-  assert.equal((await app.inject({ method: 'POST', url: '/transfers/query', payload: { ...input(), batchId: sid('operation', 951) } })).statusCode, 400);
-});
-
 test('ordinary transfer only opts into current list categories for the authorized category popover', async t => {
   const options: (true | undefined)[]=[];
   const app=Fastify({ logger:false });t.after(()=>app.close());

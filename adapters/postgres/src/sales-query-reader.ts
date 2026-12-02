@@ -186,12 +186,8 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`h.hall_id=${p.parameter(identity.hallId)}::uuid`); }
       }
       let candidates=`EXISTS (SELECT 1 FROM naijue_erp.sales_header h WHERE ${p.where()} AND h.${column} = r.id)`;
-      if (!(import.meta as ImportMeta & { exact35?: boolean }).exact35 && this.normalLists !== undefined){
-        const scoped=await normalDocumentReferenceScopeOn(client,this.normalLists,'sales',read,{scope:p.where(),values:p.values});
-        await assertNormalReferenceHistoryOn(scoped);
-        candidates=`r.id IN (SELECT h.${column} FROM naijue_erp.sales_header h WHERE ${scoped.liveScope}
-          UNION SELECT h.${column} FROM ${scoped.history.headerFrom} WHERE ${scoped.history.publishedPredicate} AND (${scoped.historyScope}))`;
-        p.values.splice(0,p.values.length,...scoped.values);
+      if (this.normalLists !== undefined) {
+        await normalDocumentReferenceScopeOn(client,this.normalLists,'sales',read,{scope:p.where(),values:p.values});
       }
       const source = `FROM naijue_erp.${table} r WHERE ${candidates} AND ${searched}`;
       const exactTotal = count(rowOf(await query(`SELECT COUNT(*)::text AS exact_total ${source}`, [...p.values])).exact_total);
@@ -413,153 +409,18 @@ export interface NormalDocumentListResult {
   readonly rows: readonly Record<string, unknown>[]; readonly totals: Record<string, unknown>;
   readonly exactTotal: bigint; readonly historyCoverage: DocumentHistoryCoverage;
 }
-export async function normalDocumentReferenceScopeOn(client: PgSalesQueryClient, options: NativeDocumentListOptions,
- kind: 'sales' | 'transfers', read: { readonly actor: SalesScopedRead<SalesListQuery>['actor']; readonly signal: AbortSignal },
- native: { readonly scope: string; readonly values: readonly unknown[] }) {
-  const historical = (import.meta as ImportMeta & { exact35?: boolean }).exact35 ? undefined : await import("./imported-history-query-reader.ts");
-  if (!historical) throw new TypeError("Historical document queries require the local historical runtime");
-  const active = () => { if (read.signal.aborted) throw new DomainError(kind === 'sales' ? 'SALES_READ_ABORTED' : 'TRANSFER_READ_ABORTED', 'Document read aborted'); };
-  const query: ReadQuery = async (sql, values = []) => { active(); const result = await client.query(sql, values); active(); return result; };
-  active(); await options.runtime26.assertReady(client, 'HISTORY_READ'); active();
-  const identity = await sourceConfirmedReadIdentityOn({ query }, read.actor, read.signal);
-  const values: unknown[] = [...native.values], bind = (value: unknown) => { values.push(value); return `$${values.length}`; };
-  const history = historical.importedHistoryReadSql(kind, values.length + 1); values.push(...history.values);
-  let liveScope = native.scope, historyScope = 'TRUE';
-  if (identity.role === 'SALESPERSON') {
-    requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Authoritative current hall required');
-    const hallIndex = values.length + 1, hall = `${bind(identity.hallId)}::uuid`;
-    if (kind === 'sales') {
-      liveScope = `(${liveScope}) AND h.hall_id=${hall}`;
-      historyScope = `h.hall_id=${hall}`;
-    } else {
-      liveScope = `(${liveScope}) AND (fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`;
-      // Explicit approved source rule, independent of LIVE and of the old
-      // imported-history HALL_IDS validator (which still rejects transfers).
-      historyScope = historical.importedHistoryTransferSingleHallScopeSql(hallIndex);
-    }
-  }
-  return {query,values,bind,history,liveScope,historyScope};
+export async function normalDocumentReferenceScopeOn(_client: PgSalesQueryClient, _options: NativeDocumentListOptions,
+  _kind: 'sales' | 'transfers', _read: { readonly actor: SalesScopedRead<SalesListQuery>['actor']; readonly signal: AbortSignal },
+  _native: { readonly scope: string; readonly values: readonly unknown[] }): Promise<never> {
+  throw new TypeError("Historical runtime26 document queries are retired");
 }
-export async function assertNormalReferenceHistoryOn(scoped: Awaited<ReturnType<typeof normalDocumentReferenceScopeOn>>): Promise<void> {
- const h=scoped.history;
- // This statement uses only history parameters. Native filters/search/selected
- // IDs belong to later statements; remove those unused slots for pg Parse.
- const sql=`/* normal-reference:validity */ SELECT coalesce(bool_and((${h.headerValidityPredicate}) IS TRUE AND
-   NOT EXISTS(SELECT 1 FROM ${h.lineTable} l ${h.lineEffectiveJoins} WHERE l.batch_id=h.batch_id AND l.header_id=h.id AND (${h.lineValidityPredicate}) IS NOT TRUE)),true) AS valid
-   FROM ${h.headerFrom} WHERE ${h.publishedPredicate} AND (${scoped.historyScope})`;
- const indices=[...new Set([...sql.matchAll(/\$(\d+)/g)].map(m=>Number(m[1])))].sort((a,b)=>a-b);
- const positions=new Map(indices.map((index,i)=>[index,i+1]));
- const row=rowOf(await scoped.query(sql.replace(/\$(\d+)/g,(_,index:string)=>`$${positions.get(Number(index))!}`),indices.map(index=>scoped.values[index-1])));
- requireDomain(row.valid===true,'INVALID_DATABASE_VALUE','Published historical reference facts contradict effective revision');
+export async function assertNormalReferenceHistoryOn(_scoped: never): Promise<void> {
+  throw new TypeError("Historical runtime26 document queries are retired");
 }
-export async function normalDocumentListOn(client: PgSalesQueryClient, options: NativeDocumentListOptions,
-  kind: 'sales' | 'transfers', read: SalesScopedRead<SalesListQuery> | TransferScopedRead<TransferListQuery>,
-  native: { readonly from: string; readonly columns: string; readonly scope: string; readonly values: readonly unknown[] }): Promise<NormalDocumentListResult> {
-  const {query,values,bind,history,liveScope,historyScope}=await normalDocumentReferenceScopeOn(client,options,kind,read,native);
-  const names = kind === 'sales'
-    ? 'hn.name AS hall_name,wn.name AS warehouse_name,cn.name AS customer_name,spn.name AS salesperson_name'
-    : 'fw.name AS from_warehouse_name,tw.name AS to_warehouse_name,fh.name AS from_hall_name,th.name AS to_hall_name';
-  const joins = kind === 'sales'
-    ? 'LEFT JOIN naijue_erp.hall hn ON hn.id=hb.hall_id LEFT JOIN naijue_erp.warehouse wn ON wn.id=hb.warehouse_id LEFT JOIN naijue_erp.customer cn ON cn.id=hb.customer_id LEFT JOIN naijue_erp.staff spn ON spn.id=hb.salesperson_id'
-    : 'LEFT JOIN naijue_erp.warehouse fw ON fw.id=hb.from_warehouse_id LEFT JOIN naijue_erp.warehouse tw ON tw.id=hb.to_warehouse_id LEFT JOIN naijue_erp.hall fh ON fh.id=fw.hall_id LEFT JOIN naijue_erp.hall th ON th.id=tw.hall_id';
-  const columns = kind === 'sales'
-    ? 'id,number,business_type,business_date,hall_id,customer_id,salesperson_id,warehouse_id,status,version,gross_amount,order_discount,net_due,updated_at,responsible_staff_id,responsible_name,created_by_name,hall_name,warehouse_name,customer_name,salesperson_name,created_local_at,updated_local_at,historical_hall_evidence'
-    : 'id,number,business_date,from_warehouse_id,to_warehouse_id,status,version,created_by_account_id,created_at,updated_at,responsible_staff_id,responsible_name,from_warehouse_name,to_warehouse_name,from_hall_name,to_hall_name,created_by_name,approved_by_name,created_local_at,updated_local_at';
-  const historyColumns = kind === 'sales'
-    ? 'hb.id,hb.number,hb.business_type,hb.business_date,hb.hall_id,hb.customer_id,hb.salesperson_id,hb.warehouse_id,hb.source_status AS status,hb.version,hb.gross_amount,hb.order_discount,hb.net_due,hb.updated_instant AS updated_at,hb.responsible_staff_id,hb.responsible_name,creator.name AS created_by_name,' + names + ',hb.created_local_at,hb.updated_local_at,hb.historical_hall_evidence'
-    : 'hb.id,hb.number,hb.business_date,hb.from_warehouse_id,hb.to_warehouse_id,hb.source_status AS status,hb.version,NULL::uuid AS created_by_account_id,hb.created_instant AS created_at,hb.updated_instant AS updated_at,hb.responsible_staff_id,hb.responsible_name,' + names + ',creator.name AS created_by_name,approver.name AS approved_by_name,hb.created_local_at,hb.updated_local_at';
-  // Bind each filter once and apply the same predicate inside both branches,
-  // before their materialization and historical display/reference projections.
-  // Historical dates/endpoints must use the effective revision, not raw h facts.
-  const filter = read.parameters.filter, liveFilters: string[] = [], historyFilters: string[] = [];
-  for (const [date, operator] of [[filter.startDate, '>='], [filter.endDate, '<=']] as const) if (date !== null) {
-    const parameter = bind(date);
-    liveFilters.push(`h.business_date${operator}${parameter}::date`);
-    historyFilters.push(`${history.businessDateExpression}${operator}${parameter}::date`);
-  }
-  const dimensions: readonly (readonly [readonly unknown[], string, string])[] = kind === 'sales'
-    ? (() => { const f = (read.parameters as SalesListQuery).filter; return [[f.statuses,'status','text'],[f.businessTypes,'business_type','text'],[f.hallIds,'hall_id','uuid'],[f.salespersonIds,'salesperson_id','uuid'],[f.customerIds,'customer_id','uuid'],[f.warehouseIds,'warehouse_id','uuid']] as const; })()
-    : (() => { const f = (read.parameters as TransferListQuery).filter; return [[f.statuses,'status','text'],[f.fromWarehouseIds,'from_warehouse_id','uuid'],[f.toWarehouseIds,'to_warehouse_id','uuid']] as const; })();
-  for (const [ids, column, cast] of dimensions) if (ids.length) {
-    const parameter = `${bind([...ids])}::${cast}[]`;
-    const historicalColumn = column === 'status' ? 'h.source_status'
-      : column === 'from_warehouse_id' ? history.fromWarehouseIdExpression
-      : column === 'to_warehouse_id' ? history.toWarehouseIdExpression : `h.${column}`;
-    liveFilters.push(`h.${column}=ANY(${parameter})`);
-    historyFilters.push(`${historicalColumn}=ANY(${parameter})`);
-  }
-  if (filter.number !== null) {
-    const predicate = `strpos(lower(h.number),lower(${bind(filter.number)}::text))>0`;
-    liveFilters.push(predicate); historyFilters.push(predicate);
-  }
-  // Creation order is independent from the business date or later edits. This
-  // internal key never expands the strict list wire; unknown history stays NULL.
-  const candidates = `live_candidates AS MATERIALIZED (SELECT 'LIVE'::text AS dataset,NULL::uuid AS batch_id,${native.columns},h.created_at AS sort_created_at,NULL::text AS created_local_at,NULL::text AS updated_local_at${kind==='sales'?',NULL::jsonb AS historical_hall_evidence':''} FROM ${native.from} WHERE (${liveScope}) AND (${liveFilters.join(' AND ') || 'TRUE'})),
-    history_base AS MATERIALIZED (SELECT ${history.headerColumns},h.created_instant AS sort_created_at
-      FROM ${history.headerFrom} WHERE ${history.publishedPredicate} AND (${historyScope}) AND (${historyFilters.join(' AND ') || 'TRUE'})),
-    history_candidates AS MATERIALIZED (SELECT 'HISTORY'::text AS dataset,hb.batch_id,${historyColumns},hb.sort_created_at
-      FROM history_base hb ${joins} LEFT JOIN naijue_erp.staff creator ON creator.id=hb.created_by_staff_id
-      LEFT JOIN naijue_erp.staff approver ON approver.id=hb.approved_by_staff_id),
-    candidates AS (SELECT dataset,batch_id,${columns},sort_created_at FROM live_candidates UNION ALL SELECT dataset,batch_id,${columns},sort_created_at FROM history_candidates)`;
-  const common = `${candidates},matched AS MATERIALIZED (SELECT * FROM candidates)`;
-  // Preserve the original all-authorized-history corruption check, even for
-  // documents outside the requested filters. Run it once in the totals query;
-  // the page uses the same RR snapshot after that check has passed.
-  const historyValidity = `history_validity AS (SELECT ${history.headerValidityPredicate} AS effective_valid,
-      NOT EXISTS(SELECT 1 FROM ${history.lineTable} l ${history.lineEffectiveJoins}
-        WHERE l.batch_id=h.batch_id AND l.header_id=h.id AND (${history.lineValidityPredicate}) IS NOT TRUE) AS lines_valid
-      FROM ${history.headerFrom} WHERE ${history.publishedPredicate} AND (${historyScope}))`;
-  const liveLine = kind === 'sales' ? 'sales_line' : 'transfer_line', nativeId = kind === 'sales' ? 'sales_id' : 'transfer_id';
-  const lines = (headers: string, product: boolean) => `SELECT p.dataset,p.batch_id,p.id AS document_id,l.id AS line_id,l.line_no,l.quantity::numeric AS quantity,${kind === 'sales' ? 'l.is_gift' : 'false'} AS is_gift${product ? ',s.product_id,l.product_code_snapshot,l.product_name_snapshot,cc.id AS category_id,cc.name AS category_name' : ''}
-      FROM ${headers} p JOIN naijue_erp.${liveLine} l ON p.dataset='LIVE' AND l.${nativeId}=p.id AND l.is_current${product ? ' LEFT JOIN naijue_erp.sku s ON s.id=l.sku_id LEFT JOIN naijue_erp.product cp ON cp.id=s.product_id LEFT JOIN naijue_erp.product_category cc ON cc.id=cp.category_id' : ''}
-    UNION ALL SELECT p.dataset,p.batch_id,p.id,l.id,l.line_no,coalesce(le.quantity,l.quantity)::numeric,${kind === 'sales' ? 'l.is_gift' : 'false'}${product ? ',s.product_id,l.product_code_snapshot,l.product_name_snapshot,NULL::uuid AS category_id,NULL::text AS category_name' : ''}
-      FROM ${headers} p JOIN ${history.lineTable} l ON p.dataset='HISTORY' AND l.batch_id=p.batch_id AND l.header_id=p.id ${history.lineEffectiveJoins}${product ? ' LEFT JOIN naijue_erp.sku s ON s.id=l.sku_id' : ''}`;
-  const metrics = (source: string) => `SELECT dataset,batch_id,document_id,
-      CASE WHEN count(*) FILTER(WHERE is_gift IS NULL)>0 THEN NULL ELSE sum(CASE WHEN NOT is_gift THEN quantity ELSE 0 END) END AS quantity,
-      CASE WHEN count(*) FILTER(WHERE is_gift IS NULL)>0 THEN NULL ELSE sum(CASE WHEN NOT is_gift AND quantity<0 THEN -quantity ELSE 0 END) END AS incoming_quantity,
-      CASE WHEN count(*) FILTER(WHERE is_gift IS NULL)>0 THEN NULL ELSE sum(CASE WHEN NOT is_gift AND quantity>0 THEN quantity ELSE 0 END) END AS outgoing_quantity
-      FROM ${source} GROUP BY dataset,batch_id,document_id`;
-  const metricJoin = 'q.dataset=h.dataset AND q.batch_id IS NOT DISTINCT FROM h.batch_id AND q.document_id=h.id';
-  const metricValue = (column: string) => `CASE WHEN q.document_id IS NULL THEN 0 ELSE q.${column} END`;
-  const quantityTotals = ['quantity','incoming_quantity','outgoing_quantity'].map(c => `CASE WHEN count(*) FILTER(WHERE ${metricValue(c)} IS NULL)>0 THEN NULL ELSE coalesce(sum(${metricValue(c)}),0) END::text AS ${c}`).join(',');
-  const moneyTotals = kind === 'sales' ? ',' + ['gross_amount','order_discount','net_due'].map(c => `CASE WHEN count(*) FILTER(WHERE h.${c} IS NULL)>0 THEN NULL ELSE coalesce(sum(h.${c}::numeric),0) END::text AS ${c}`).join(',') : '';
-  const pageValues=[...values,read.parameters.pageSize,String((read.parameters.page-1)*read.parameters.pageSize)];
-  const summary = rowOf(await query(`/* normal-document-list:shared */ WITH ${common},${historyValidity},
-    all_lines AS (${lines('matched',false)}),total_metrics AS (${metrics('all_lines')}),summary AS MATERIALIZED (
-    SELECT count(*)::text AS exact_total,${quantityTotals}${moneyTotals},
-      (SELECT coalesce(bool_and(effective_valid IS TRUE AND lines_valid IS TRUE),true) FROM history_validity) AS history_valid,
-      EXISTS(SELECT 1 FROM ${history.publicationFrom} WHERE ${history.publishedPredicate}) AS history_published
-    FROM matched h LEFT JOIN total_metrics q ON ${metricJoin}),
-    page_headers AS MATERIALIZED (
-      SELECT * FROM matched ORDER BY sort_created_at DESC NULLS LAST,id ASC,dataset ASC,batch_id ASC NULLS FIRST LIMIT $${values.length + 1} OFFSET $${values.length + 2}::bigint),
-    page_lines AS MATERIALIZED (${lines('page_headers', true)}),
-    category_groups AS (SELECT dataset,batch_id,document_id,category_id,category_name,min(line_no) AS first_line,
-      ${kind === 'sales' ? 'sum(quantity)' : 'CASE WHEN bool_or(product_id IS NULL) THEN NULL ELSE count(DISTINCT product_id) END'} AS value
-      FROM page_lines WHERE dataset='LIVE' AND ${kind === 'sales' ? 'is_gift IS FALSE' : 'quantity>0'}
-      GROUP BY dataset,batch_id,document_id,category_id,category_name
-      HAVING ${kind === 'sales' ? 'sum(quantity)<>0' : 'bool_or(product_id IS NULL) OR count(DISTINCT product_id)>0'}),
-    category_ranked AS (SELECT *,row_number() OVER(PARTITION BY dataset,batch_id,document_id ORDER BY first_line,category_id) AS category_row FROM category_groups),
-    category_summaries AS (SELECT dataset,batch_id,document_id,
-      jsonb_agg(jsonb_build_object('categoryId',category_id,'categoryName',category_name,'value',value::text) ORDER BY category_row) FILTER(WHERE category_row<=3) AS category_items,
-      count(*)::text AS category_count,count(*)>3 AS category_has_more FROM category_ranked GROUP BY dataset,batch_id,document_id),
-    products AS (SELECT *,row_number() OVER(PARTITION BY dataset,batch_id,document_id,coalesce(product_id::text,'line:'||line_id::text) ORDER BY line_no,line_id) AS identity_row FROM page_lines),
-    previews AS (SELECT *,row_number() OVER(PARTITION BY dataset,batch_id,document_id ORDER BY line_no,line_id) AS preview_row FROM products WHERE identity_row=1),
-    product_summaries AS (SELECT dataset,batch_id,document_id,
-      CASE WHEN count(*) FILTER(WHERE product_id IS NULL)>0 THEN NULL ELSE count(*) END::text AS product_count,
-      coalesce(jsonb_agg(jsonb_build_object('productId',product_id,'productCodeSnapshot',product_code_snapshot,'productNameSnapshot',product_name_snapshot) ORDER BY preview_row) FILTER(WHERE preview_row<=3),'[]'::jsonb) AS product_items,
-      count(*)>3 AS product_has_more FROM previews GROUP BY dataset,batch_id,document_id),
-    page_rows AS (    SELECT h.*,${['quantity','incoming_quantity','outgoing_quantity'].map(c => `${metricValue(c)}::text AS ${c}`).join(',')},
-      CASE WHEN ps.document_id IS NULL THEN '0' ELSE ps.product_count END AS product_count,coalesce(ps.product_items,'[]'::jsonb) AS product_items,coalesce(ps.product_has_more,false) AS product_has_more,coalesce(cs.category_items,'[]'::jsonb) AS category_items,coalesce(cs.category_has_more,false) AS category_has_more,coalesce(cs.category_count,'0') AS category_count
-    FROM page_headers h LEFT JOIN total_metrics q ON ${metricJoin}
-      LEFT JOIN product_summaries ps ON ps.dataset=h.dataset AND ps.batch_id IS NOT DISTINCT FROM h.batch_id AND ps.document_id=h.id
-      LEFT JOIN category_summaries cs ON cs.dataset=h.dataset AND cs.batch_id IS NOT DISTINCT FROM h.batch_id AND cs.document_id=h.id
-    ORDER BY h.sort_created_at DESC NULLS LAST,h.id ASC,h.dataset ASC,h.batch_id ASC NULLS FIRST)
-    SELECT summary.*,coalesce((SELECT jsonb_agg(to_jsonb(p)-'sort_created_at' ORDER BY p.sort_created_at DESC NULLS LAST,p.id ASC,p.dataset ASC,p.batch_id ASC NULLS FIRST) FROM page_rows p),'[]'::jsonb) AS items FROM summary`,pageValues));
-  requireDomain(summary.history_valid === true && typeof summary.history_published === 'boolean','INVALID_DATABASE_VALUE','Published historical header/line facts contradict their effective revision');
-  requireDomain(Array.isArray(summary.items),'INVALID_DATABASE_VALUE','Bounded document items required');
-  const rows=summary.items as Record<string,unknown>[],exactTotal=count(summary.exact_total);
-  assertEffectiveDocumentPage(rows.map(row => authorizedEffectiveDocumentIdentity(row.dataset, row.batch_id, row.id, row.version)), read.parameters.page, read.parameters.pageSize, exactTotal);
-  return { rows, totals: summary, exactTotal, historyCoverage: summary.history_published ? 'PUBLISHED_AUTHORIZED' : 'NOT_PUBLISHED' };
+export async function normalDocumentListOn(_client: PgSalesQueryClient, _options: NativeDocumentListOptions,
+  _kind: 'sales' | 'transfers', _read: SalesScopedRead<SalesListQuery> | TransferScopedRead<TransferListQuery>,
+  _native: { readonly from: string; readonly columns: string; readonly scope: string; readonly values: readonly unknown[] }): Promise<NormalDocumentListResult> {
+  throw new TypeError("Historical runtime26 document queries are retired");
 }
 export function documentProductSummary(row: Record<string, unknown>): DocumentProductSummary {
   const productCount = row.product_count === null ? null : count(row.product_count);

@@ -1,0 +1,40 @@
+{
+  "extends": "../../../../tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "baseUrl": ".",
+    "types": [
+      "node",
+      "react",
+      "react-dom"
+    ],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "paths": {
+      "react": [
+        "../../../../node_modules/@types/react/index.d.ts"
+      ],
+      "react/*": [
+        "../../../../node_modules/@types/react/*"
+      ],
+      "react-dom": [
+        "../../../../node_modules/@types/react-dom/index.d.ts"
+      ],
+      "react-dom/*": [
+        "../../../../node_modules/@types/react-dom/*"
+      ]
+    }
+  },
+  "include": [
+    "runtime/**/*.ts",
+    "runtime/**/*.tsx",
+    "runtime-styles.ts",
+    "production-bootstrap.ts",
+    "style-manifest.ts"
+  ],
+  "exclude": []
+}

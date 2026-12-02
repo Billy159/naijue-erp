@@ -6,7 +6,7 @@
 ## 执行进度
 - [x] 任务 0（2026-12-02）：5 组实测基线全部核对通过（Node `v24.21.0`、本地 PG `17.11`、HEAD `0763b829`、`typecheck` 0 错、`test:web:dom` 14 组全绿，双站 `ready: true, dbReady: true`，双库精确 `35` 表、`166` 函数）。
 - [x] 任务 1（2026-12-02）：建立顶层唯一主仓 `naijue-erp`（`main` 分支），保留 `tools/tplus-1900-sync/`，迁入私钥至 `config/private/release.key`（`0600`），归档历史目录至 `archive-20261202/`，重写 `README.md` 与 `AGENTS.md`。
-- [ ] 任务 2：按打包可达性清理死代码并扶正前端至 `apps/web/src/app`。
+- [x] 任务 2（2026-12-02）：按打包可达性清掉退役死代码、旧发布/导入脚本与 6 个旧浏览器测试壳，前端扶正迁入 `apps/web/src/app` 并直接写入 `<title>奈爵服饰 ERP</title>`；`find *demo-replica*` 为空、`typecheck` 0 错、`npm test` 2,984/2,984（`skipped=0`）、`test:web:dom` 与 `test:web:demo-restoration` 全绿、`build-release check-step2` 退出码 0。
 - [ ] 任务 3：导出 35 表单一基线 SQL 并拆掉全部运行时 SHA-256 指纹锁。
 - [ ] 任务 4：拆分 `create-app.ts` 路由、合并碎模块并建立架构防回潮门禁。
 - [ ] 任务 5：部署测试站 `rel-20261202-clean-v1` 全验并蓝绿切换正式站。

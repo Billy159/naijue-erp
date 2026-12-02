@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { makeSyntheticInventoryProduct } from '../../preview/synthetic-reader.ts';
+import { makeSyntheticInventoryProduct } from '../../tests/synthetic-reader.ts';
 import { emptyInventoryFilter, type InventoryProduct, type InventoryOutputData, type StockCell } from './contracts.ts';
 import { knownDisplaySources, projectInventoryColors } from './display-projection.ts';
 import { totalOf } from './model.ts';

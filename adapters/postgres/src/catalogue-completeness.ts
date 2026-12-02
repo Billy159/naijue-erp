@@ -8,7 +8,7 @@ import type { NativeCatalogueCompletenessVerifier } from "./sales-native-facts.t
 import { integerValue, jsonObject, stringValue } from "./codec.ts";
 import { checkedNativeRuntime26Capability, type NativeRuntime26Capability } from "../../../packages/application/src/native-import-schema-contract.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
-import { COMPLETE_SCOPE_DECISION } from "../../../packages/application/src/inventory-cutoff-import.ts";
+import { COMPLETE_SCOPE_DECISION } from "./codec.ts";
 import type { PgSalesClient } from "./sales-unit-of-work.ts";
 import { readDocumentAppendEvidence } from './maintenance-command-unit-of-work.ts';
 import type { DocumentAppendEvidence } from './maintenance-command-unit-of-work.ts';

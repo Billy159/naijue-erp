@@ -267,14 +267,8 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
           restrictions[0]=`(${restrictions[0]}) AND EXISTS (SELECT 1 ${RELATIONS} WHERE (h.from_warehouse_id=w.id OR h.to_warehouse_id=w.id) AND (fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))) `;
         }
       }
-      if (!(import.meta as ImportMeta & { exact35?: boolean }).exact35 && scope.kind !== "all" && this.normalLists !== undefined){
-        const scoped=await normalDocumentReferenceScopeOn(client,this.normalLists,'transfers',read,{scope:p.where(),values:p.values});
-        await assertNormalReferenceHistoryOn(scoped);
-        restrictions[0]=`w.id IN (SELECT h.from_warehouse_id ${RELATIONS} WHERE ${scoped.liveScope}
-          UNION SELECT h.to_warehouse_id ${RELATIONS} WHERE ${scoped.liveScope}
-          UNION SELECT ${scoped.history.fromWarehouseIdExpression} FROM ${scoped.history.headerFrom} WHERE ${scoped.history.publishedPredicate} AND (${scoped.historyScope})
-          UNION SELECT ${scoped.history.toWarehouseIdExpression} FROM ${scoped.history.headerFrom} WHERE ${scoped.history.publishedPredicate} AND (${scoped.historyScope}))`;
-        p.values.splice(0,p.values.length,...scoped.values);
+      if (scope.kind !== "all" && this.normalLists !== undefined) {
+        await normalDocumentReferenceScopeOn(client,this.normalLists,'transfers',read,{scope:p.where(),values:p.values});
       }
       const relation = `FROM naijue_erp.warehouse w JOIN naijue_erp.hall wh ON wh.id = w.hall_id WHERE ${restrictions.join(" AND ")}`;
       const exactTotal = count(one(await query(`SELECT COUNT(*)::text AS exact_total ${relation}`, [...p.values])).exact_total);

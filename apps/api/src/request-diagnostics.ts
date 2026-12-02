@@ -1,6 +1,5 @@
 import type { InventoryPageCheck, InventoryPageCheckError, InventoryPageCoverage, InventoryQueryProgress } from '../../../adapters/postgres/src/inventory-query-reader.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { ProductionAdmissionReason } from './production-generation.ts';
 import type { PostgresDiagnosticSample } from '../../../adapters/postgres/src/bounded-pool.ts';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
@@ -65,7 +64,7 @@ type ReadPhase = PostgresDiagnosticSample['phase']|'A';
 const readPhases = new Set<ReadPhase>(['P','Q','IP','IW','IC','IB','IT','DR','TC','TP','TM','A','SD','SH','SP','SL','SS','SO']);
 type ReadTiming = Partial<Record<ReadPhase, number>>;
 type SalesDetailMode = 'VIEW' | 'EDIT' | 'FULL';
-interface FixedReadDiagnostics { ms:ReadTiming; salesDetailMode?:SalesDetailMode; admission?:ProductionAdmissionReason; first?:ReadPhase; state?:string; pressure?:PostgresDiagnosticSample['pressure']; inventoryPageCheck?:InventoryPageCheck; inventoryCoverage?:InventoryPageCoverage; inventoryTotalsDispatched?:boolean }
+interface FixedReadDiagnostics { ms:ReadTiming; salesDetailMode?:SalesDetailMode; admission?:string; first?:ReadPhase; state?:string; pressure?:PostgresDiagnosticSample['pressure']; inventoryPageCheck?:InventoryPageCheck; inventoryCoverage?:InventoryPageCoverage; inventoryTotalsDispatched?:boolean }
 export interface RequestDiagnostic { readFacts?:FixedReadDiagnostics;readonly requestId:string;routeTemplate:string;operation:'READ'|'WRITE';stage:DiagnosticStage;errorCode:string|null;failureStage:DiagnosticStage|null;poolRejections:number;admissionRejections:number}
 const contexts=new WeakMap<IncomingMessage,RequestDiagnostic>(),local=new AsyncLocalStorage<RequestDiagnostic>();
 export function createRequestDiagnostic(request:IncomingMessage,requestId=randomUUID()):RequestDiagnostic{
@@ -76,7 +75,7 @@ export function createRequestDiagnostic(request:IncomingMessage,requestId=random
 }
 export function requestDiagnostic(request:IncomingMessage){return contexts.get(request);}
 export function withRequestDiagnostic<T>(context:RequestDiagnostic,work:()=>T):T{return local.run(context,work);}
-export function observeRequestStage(stage:DiagnosticStage,error?:unknown,sample?:PostgresDiagnosticSample|{phase:'A';elapsedMs:number;pressure?:never;admission?:ProductionAdmissionReason}):void{
+export function observeRequestStage(stage:DiagnosticStage,error?:unknown,sample?:PostgresDiagnosticSample|{phase:'A';elapsedMs:number;pressure?:never;admission?:string}):void{
  const context=local.getStore();if(!context)return;
  if(error!==undefined||!sample)context.stage=stage;
  const descriptor=error&&typeof error==='object'?Object.getOwnPropertyDescriptor(error,'code'):undefined;

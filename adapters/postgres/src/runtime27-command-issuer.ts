@@ -1,11 +1,4 @@
-import type {Fresh35OrdinaryAdmissionV2} from '../../../tools/unified-import/fresh35-host-session.mjs';
-export interface Runtime27Admission35Hooks {
-  readonly describe: (admission: Fresh35OrdinaryAdmissionV2) => { readonly database: string; readonly user: string; readonly connectPort: number; readonly serverPort?: number };
-  readonly assertLease: (admission: Fresh35OrdinaryAdmissionV2, pool: PgSalesPool, raw: PgSalesClient, assertOperational?: () => Promise<void>) => Promise<void>;
-  readonly assertCurrent: (admission: Fresh35OrdinaryAdmissionV2, pool: PgSalesPool) => Promise<void>;
-}
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
-import {PostgresCommitNotDispatched} from './bounded-pool.ts';
 import type { PgSalesClient, PgSalesPool } from './sales-unit-of-work.ts';
 import type { Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
 import type { OrdinaryDocumentRuntime27Capability } from './ordinary-document-list-reader.ts';
@@ -125,12 +118,10 @@ function runtimeIdentitySql(policyProfile: 'STANDARD_V1'|'WHOLE_V2'): string {
        AND p.polname=CASE WHEN needed.name IN ('product','sku','sku_barcode','hall','warehouse','customer','supplier','staff','product_category','color','fit','size','size_group','size_group_member','season','barcode_scheme','product_image','payment_method','payment_account','payment_account_hall') THEN 'standard_published_master_runtime' ELSE 'standard_published_runtime' END))) AS policies_ok
  FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_roles sr ON sr.rolname=session_user WHERE r.rolname=current_user`;
 }
-export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly database:string;readonly user:string;readonly port:number},policyProfile:'STANDARD_V1'|'WHOLE_V2'='STANDARD_V1',admission35?:Fresh35OrdinaryAdmissionV2,assertOperational?:()=>Promise<void>,admission35Hooks?:Runtime27Admission35Hooks):Readonly<{pool:PgSalesPool;runtime27:Runtime27CommandCapability;ordinaryRead:OrdinaryDocumentRuntime27Capability}>{
+export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly database:string;readonly user:string;readonly port:number},policyProfile:'STANDARD_V1'|'WHOLE_V2'='STANDARD_V1'):Readonly<{pool:PgSalesPool;runtime27:Runtime27CommandCapability;ordinaryRead:OrdinaryDocumentRuntime27Capability}>{
  if(!pool||typeof pool.connect!=='function'||!target||typeof target.database!=='string'||!target.database||typeof target.user!=='string'||!target.user||!Number.isInteger(target.port)||target.port<1||target.port>65535)throw TypeError('Explicit owned pool and target required');
  if(policyProfile!=='STANDARD_V1'&&policyProfile!=='WHOLE_V2')throw TypeError('Exact runtime policy profile required');
  const identitySql=runtimeIdentitySql(policyProfile);
- // A successful FOR SHARE pins the catalogue rows, but publication and privileges
- // can change under READ COMMITTED. Observe them in the existing lease check.
  const lockedCatalogueSql = `WITH identity AS MATERIALIZED (${identitySql})
  SELECT identity.*, CASE WHEN gate_ok AND policies_ok
    AND pg_catalog.has_schema_privilege(current_user,'naijue_erp','USAGE')
@@ -140,24 +131,17 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
    AND pg_catalog.has_column_privilege(current_user,'naijue_erp.sku','id','UPDATE')
    AND pg_catalog.has_column_privilege(current_user,'naijue_erp.product','id','UPDATE')
    THEN naijue_erp.standard_business_ready() END AS locked_catalogue_visible FROM identity`;
- if(admission35 && !admission35Hooks)throw TypeError('Admission35 hooks required when admission35 is supplied');
- const physical35=admission35?admission35Hooks!.describe(admission35):undefined;
- if(physical35 && (policyProfile!=='WHOLE_V2'||physical35.database!==target.database||physical35.user!==target.user||physical35.connectPort!==target.port))throw TypeError('Exact production admission target required');
- const fixed=Object.freeze({...target,port:physical35?.serverPort??target.port});
+ const fixed=Object.freeze({...target});
  const status=(client:PgSalesClient):string|null=>{const f=(client as PgSalesClient & {getTransactionStatus?:()=>string|null}).getTransactionStatus;return typeof f==='function'?f.call(client):null;};
  const leases=new WeakMap<object,{raw:PgSalesClient;active:boolean;busy:boolean;failed:boolean;roleSet:boolean;transaction:'none'|'readonly'|'other'}>();
  const queryOperational=async(raw:PgSalesClient,sql:string,assertLease?:()=>void)=>{
-  if(assertOperational)await assertOperational();
   assertLease?.();
   return raw.query(sql);
  };
  const wrapped:PgSalesPool=Object.freeze({async connect(){
-  if(assertOperational)await assertOperational();
   const raw=await pool.connect(),state={raw,active:true,busy:false,failed:false,roleSet:false,transaction:'none' as 'none'|'readonly'|'other'};
   try {
-   if(assertOperational)await assertOperational();
    requireDomain(status(raw)==='I','NATIVE_RUNTIME27_NOT_READY','Idle physical connection required');
-   if(admission35)await admission35Hooks!.assertLease(admission35,pool,raw,assertOperational);
    const switched=await queryOperational(raw,'SET ROLE erp_unified27_runtime_2393dbc6db9581c2');
    requireDomain((switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact runtime role required');
    const pathSet=await queryOperational(raw,'SET search_path TO pg_catalog'); requireDomain((pathSet as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Fixed search path required');
@@ -172,14 +156,7 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
     const control=sql.trim().toUpperCase(),cleanup=control==='ROLLBACK';
     requireDomain(state.active&&!state.busy&&(!state.failed||cleanup),'NATIVE_RUNTIME27_NOT_READY','Original idle lease required');
     state.busy=true;
-    let dispatched=false;
     try{
-     if(!cleanup){
-      if(admission35)await admission35Hooks!.assertCurrent(admission35,pool);
-      if(assertOperational)await assertOperational();
-      requireDomain(state.active&&!state.failed,'NATIVE_RUNTIME27_NOT_READY','Original active lease required after admission check');
-     }
-     dispatched=true;
      const result=await raw.query(sql,values);
      requireDomain(state.active&&(!state.failed||cleanup),'NATIVE_RUNTIME27_NOT_READY','Lease closed or poisoned during query');
      const command=(result as {command?:unknown}).command;
@@ -192,7 +169,6 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
      return result;
     }catch(error){
      state.failed=true;
-     if(!dispatched&&assertOperational&&control==='COMMIT')throw new PostgresCommitNotDispatched();
      throw error;
     }finally{state.busy=false;}
    },
@@ -203,7 +179,7 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
  const runtime27:Runtime27CommandCapability=Object.freeze({profile:'EXACT27',contract:'STANDARD_RUNTIME27_COMMAND_V1',async assertReady(client:object,purpose:Parameters<Runtime27CommandCapability['assertReady']>[1], observeLockedCatalogueVisibility?: (visible: boolean) => void){
   const state=leases.get(client);if(state?.active&&state.busy)state.failed=true;requireDomain(state&&state.active&&!state.busy&&!state.failed&&state.transaction==='other'&&status(state.raw)==='T'&&['DOCUMENT_COMMAND','CATALOGUE_READ','INVENTORY_ADMISSION'].includes(purpose),'NATIVE_RUNTIME27_NOT_READY','Original authorized lease required');
   const assertLease=()=>requireDomain(state.active&&!state.failed&&status(state.raw)==='T','NATIVE_RUNTIME27_NOT_READY','Original active transaction required before dispatch');
-  state.busy=true;try{if(admission35)await admission35Hooks!.assertCurrent(admission35,pool);
+  state.busy=true;try{
    if(!state.roleSet){const switched=await queryOperational(state.raw,'SET LOCAL ROLE erp_unified27_runtime_2393dbc6db9581c2',assertLease);requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&(switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact active runtime role required');state.roleSet=true;}const r=await queryOperational(state.raw,purpose==='CATALOGUE_READ' && observeLockedCatalogueVisibility ? lockedCatalogueSql : identitySql,assertLease);const x=r.rows[0];
    requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&r.rows.length===1&&x?.database===fixed.database&&x.role===RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port
     &&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false&&x.can_create===false&&x.version_ok===true&&x.gate_ok===true
@@ -214,7 +190,7 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
  const ordinaryRead:OrdinaryDocumentRuntime27Capability=Object.freeze({profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(client:object,purpose:'ORDINARY_DOCUMENT_READ'){
   const state=leases.get(client);if(state?.active&&state.busy)state.failed=true;requireDomain(state&&state.active&&!state.busy&&!state.failed&&state.transaction==='readonly'&&status(state.raw)==='T'&&purpose==='ORDINARY_DOCUMENT_READ','NATIVE_RUNTIME27_NOT_READY','Original authorized read lease required');
   const assertLease=()=>requireDomain(state.active&&!state.failed&&status(state.raw)==='T','NATIVE_RUNTIME27_NOT_READY','Original active transaction required before dispatch');
-  state.busy=true;try{if(admission35)await admission35Hooks!.assertCurrent(admission35,pool);
+  state.busy=true;try{
    if(!state.roleSet){const switched=await queryOperational(state.raw,'SET LOCAL ROLE erp_unified27_runtime_2393dbc6db9581c2',assertLease);requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&(switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact active runtime role required');state.roleSet=true;}const result=await queryOperational(state.raw,identitySql,assertLease);const x=result.rows[0];
    requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&result.rows.length===1&&x?.database===fixed.database&&x.role===RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port&&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false&&x.can_create===false&&x.version_ok===true&&x.gate_ok===true&&x.read_only==='on'&&x.isolation==='repeatable read'&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Runtime target, role and read-only snapshot required');
   }catch(error){state.failed=true;throw error;}finally{state.busy=false;}

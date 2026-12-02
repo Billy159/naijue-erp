@@ -3,7 +3,7 @@ import test from 'node:test';
 import { ReadContext } from '../loading/read-scope.ts';
 import { assertInventoryPage, createInventoryQuery, formatQuantity, totalLabel, totalOf } from './model.ts';
 import { emptyInventoryFilter, type InventoryPage, type StockCell, type InventoryParameters } from './contracts.ts';
-import { createSyntheticInventoryReader } from '../../preview/synthetic-reader.ts';
+import { createSyntheticInventoryReader } from '../../tests/synthetic-reader.ts';
 const identity = { accountId: 'SYNTHETIC-ACCOUNT', sessionRevision: 'SYNTHETIC-SESSION', permissionRevision: 'SYNTHETIC-PERMISSION' };
 const parameters = (): InventoryParameters => ({ filter: emptyInventoryFilter(), page: 1, pageSize: 100 });
 function setup(count = 3) {

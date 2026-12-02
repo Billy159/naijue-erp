@@ -107,8 +107,27 @@ def main():
     admin_account_id = dims["accounts"][0]["id"]
 
     wh_by_name = {w["name"]: w for w in dims["warehouses"]}
+    for alias, canonical in [
+        ("多立方总仓", "杭州多立方总仓"),
+        ("大西洋银泰ST仓库", "温州大西洋银泰ST仓库"),
+        ("戴梦得AMJ", "嘉兴戴梦得AMJ仓库"),
+        ("金华之心AMJ", "金华之心AMJ仓库"),
+        ("金华银泰仓ST仓库", "金华银泰ST仓库"),
+        ("合肥银泰中心ST仓库", "柯桥银泰ST仓库"),
+        ("合肥政务银泰ST仓库", "嘉兴江南大厦ST仓库"),
+        ("杭州庆春银泰ST仓库", "庆春银泰ST仓库"),
+        ("下沙银泰XM仓库", "杭州下沙银泰XM仓库"),
+        ("临平银泰ST仓库", "杭州临平银泰ST仓库"),
+        ("普陀天地仓库", "舟山普陀天地ST仓库"),
+        ("银泰文化店ST仓库", "杭州西湖文化ST仓库"),
+    ]:
+        if canonical in wh_by_name and alias not in wh_by_name:
+            wh_by_name[alias] = wh_by_name[canonical]
     cust_by_code = {c["code"]: c for c in dims["customers"]}
     pa_by_name = {p["name"]: p for p in dims["payment_accounts"]}
+    pa_by_prefix5 = {p["name"][:5]: p for p in dims["payment_accounts"] if p["name"][:5].isdigit()}
+    if "91109" in pa_by_prefix5:
+        pa_by_name["91110合肥政务银泰收银"] = pa_by_prefix5["91109"]
     pm_by_id = {p["id"]: p for p in dims["payment_methods"]}
     pm_by_name = {p["name"]: p for p in dims["payment_methods"]}
     color_by_id = {c["id"]: c["name"] for c in dims["colors"]}
@@ -295,7 +314,7 @@ INSERT INTO naijue_erp.sales_line (
 ) ON CONFLICT (id) DO NOTHING;
 """)
             for sidx, st in enumerate(settlements_by_parent.get(tid, []), 1):
-                pa = pa_by_name.get(st["accountName"])
+                pa = pa_by_name.get(st["accountName"]) or (pa_by_prefix5.get((st["accountName"] or "")[:5]) if (st["accountName"] or "")[:5].isdigit() else None)
                 if not pa:
                     print(f"ERROR: settlement account not found: {st['accountName']} on {h['sourceNumber']}", file=sys.stderr)
                     sys.exit(2)
