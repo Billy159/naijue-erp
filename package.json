@@ -40,6 +40,7 @@
     "check:web:new-document-harness": "tsc --noEmit -p apps/web/new-document-browser-harness/tsconfig.json && tsc --noEmit -p apps/web/new-document-browser-harness/tsconfig.sales.json && node apps/web/new-document-browser-harness/build.mjs && node --test apps/web/new-document-browser-harness/inline-assets.test.mjs apps/web/new-document-browser-harness/sales-browser.test.mjs",
     "preflight:import-v2": "node --max-old-space-size=768 scripts/import-v2/run.mjs",
     "test:history:cell-evidence": "python3 scripts/import-v2/test_history_cell_evidence.py",
+    "release:build": "node scripts/release/build-release.mjs",
     "release:pack": "node scripts/release/pack.mjs",
     "release:bind-readonly-validators": "python3 -B scripts/release/bind-readonly-validators.py",
     "ops:prepare-import-closeout": "python3 -B scripts/ops/prepare_resume_closeout.py",

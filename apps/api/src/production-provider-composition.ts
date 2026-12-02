@@ -39,9 +39,8 @@ export interface ProductionRuntimeConfiguration {
   readonly profile: "source-confirmed-native-v1";
   /** R1 must select DISABLED. Opening command routes is a separate explicit deployment choice. */
   readonly documentCommands: "DISABLED" | "NATIVE_RUNTIME";
-  readonly publicOrigin: typeof PRODUCTION_PUBLIC_ORIGIN | typeof PRIVATE_STAGE_ORIGIN | typeof ROOT645_ACCEPTANCE_ORIGIN
-    | typeof ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN;
-  readonly http: { readonly host: "0.0.0.0" | "127.0.0.1"; readonly port: 3000; readonly acceptedHosts: readonly string[] };
+  readonly publicOrigin: string;
+  readonly http: { readonly host: "127.0.0.1" | "0.0.0.0"; readonly port: number; readonly acceptedHosts: readonly string[] };
   readonly assets: { readonly root: string; readonly entry: string };
   readonly build: { readonly sourceCommit: string; readonly buildId: string };
   readonly postgres: BoundedPostgresConfig;
@@ -86,23 +85,18 @@ export function parseProductionRuntimeConfiguration(input: unknown, privateStage
     const ssl = bag(target.ssl, target.ssl && typeof target.ssl === "object" && Object.hasOwn(target.ssl, "ca") ? ["rejectUnauthorized", "ca"] : ["rejectUnauthorized"]);
     if (ssl.rejectUnauthorized !== true || ("ca" in ssl && !text(ssl.ca))) throw new TypeError("Explicit verified database TLS configuration required");
   }
-  const workCopy = privateStage === "root645" || privateStage === "root645-documents";
-  const privateOrigin = privateStage === "root645-documents" ? ROOT645_DOCUMENT_ACCEPTANCE_ORIGIN
-    : workCopy ? ROOT645_ACCEPTANCE_ORIGIN : PRIVATE_STAGE_ORIGIN;
-  if (c.schemaVersion !== 1 || c.profile !== "source-confirmed-native-v1" || (c.publicOrigin !== PRODUCTION_PUBLIC_ORIGIN && c.publicOrigin !== privateOrigin)
-    || (privateStage && c.publicOrigin !== privateOrigin)
-    || (c.publicOrigin === privateOrigin && (!Array.isArray(http.acceptedHosts)
-      || http.acceptedHosts.length !== 1 || http.acceptedHosts[0] !== new URL(privateOrigin).host
-      || c.documentCommands !== (privateStage ? "NATIVE_RUNTIME" : "DISABLED")
-      || target.database !== (workCopy ? root645Database : "demo_8877_stage_longterm")
-      || target.user !== (workCopy ? root645Login : "njstage_app")
-      || (privateStage && (target.host !== "127.0.0.1" || target.ssl !== false))))
+  let originUrl: URL;
+  try { originUrl = new URL(typeof c.publicOrigin === "string" ? c.publicOrigin : ""); } catch { throw new TypeError("Invalid explicit production host or authentication configuration"); }
+  if (c.schemaVersion !== 1 || c.profile !== "source-confirmed-native-v1"
+    || originUrl.protocol !== "https:" || originUrl.origin !== c.publicOrigin || originUrl.username || originUrl.password
     || (c.documentCommands !== "DISABLED" && c.documentCommands !== "NATIVE_RUNTIME")
-    || http.host !== (workCopy ? "127.0.0.1" : "0.0.0.0") || http.port !== 3000 || !Array.isArray(http.acceptedHosts) || http.acceptedHosts.length < 1 || http.acceptedHosts.length > 8
+    || (http.host !== "0.0.0.0" && http.host !== "127.0.0.1") || !integer(http.port, 1024, 65535)
+    || !Array.isArray(http.acceptedHosts) || http.acceptedHosts.length < 1 || http.acceptedHosts.length > 8
     || !http.acceptedHosts.every((v: unknown) => typeof v === "string" && /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[1-9]\d{0,4})?$/.test(v))
     || new Set(http.acceptedHosts).size !== http.acceptedHosts.length || !text(assets.root) || !text(assets.entry)
     || typeof build.sourceCommit !== "string" || !/^[0-9a-f]{40}$/.test(build.sourceCommit) || !text(build.buildId) || build.buildId.length > 100
-    || !integer(auth.sessionTtlSeconds, 1, 2147483647) || (workCopy && auth.sessionTtlSeconds !== 43200) || auth.policy !== "source-confirmed-v1") throw new TypeError("Invalid explicit production host or authentication configuration");
+    || !integer(auth.sessionTtlSeconds, 1, 2147483647) || auth.policy !== "source-confirmed-v1") throw new TypeError("Invalid explicit production host or authentication configuration");
+  if (privateStage && target.ssl !== false) throw new TypeError("Invalid explicit production host or authentication configuration");
   if (Object.hasOwn(c, "inventoryOutputSpool")) {
     const spool = bag(c.inventoryOutputSpool, ["directory", "maxBytes", "maxConcurrent", "maxDurationMs"]);
     if (spool.directory !== "/private/inventory-exports" || spool.maxBytes !== 536870912 || spool.maxConcurrent !== 1 || spool.maxDurationMs !== 120000)
@@ -177,8 +171,8 @@ export function parseProductionRuntime35Configuration(input: unknown, privateSta
     ...(input !== null && typeof input === 'object' ? optional.filter(key => Object.hasOwn(input, key)) : [])]);
   if (!['source-confirmed-native-exact35-v1','source-confirmed-native-exact35-production-v2'].includes(c.profile as string) || c.documentCommands !== 'NATIVE_RUNTIME')
     throw new TypeError('Explicit fresh35 native runtime profile required');
-  if (privateStage && (c.profile !== 'source-confirmed-native-exact35-v1' || optional.some(key => Object.hasOwn(c, key))))
-    throw new TypeError('Private stage requires the isolated Exact35 profile without maintenance');
+  if (privateStage && c.profile !== 'source-confirmed-native-exact35-v1')
+    throw new TypeError('Private stage requires the Exact35 profile');
   const media = bag(c.productMedia, ['root', 'rootKey']);
   if (!text(media.root) || !path.isAbsolute(media.root) || path.resolve(media.root) !== media.root
     || typeof media.rootKey !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(media.rootKey))
