@@ -80,7 +80,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     sourcemap: false,
     chunkNames: 'chunks/[name]-[hash]',
     assetNames: 'assets/[name]-[hash]',
-    define: { 'import.meta.exact35': 'true', 'process.env.NODE_ENV': '"production"' },
+    define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'warning',
     alias: Object.fromEntries(['react', 'react-dom', '@arco-design/web-react', 'jszip'].map(name => [name, path.join(root, 'node_modules', name)])),
     loader: { '.svg': 'file', '.png': 'file', '.jpg': 'file', '.woff2': 'file' },

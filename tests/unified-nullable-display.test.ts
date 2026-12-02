@@ -8,7 +8,7 @@ import { salesDetailResponse } from '../apps/web/src/sales/response-validation.t
 import { transferDetailResponse } from '../apps/web/src/transfers/response-validation.ts';
 import { detail as transferDetail } from '../apps/web/src/transfers/tests/fixtures.ts';
 import { summary } from '../apps/web/src/sales/tests/fixtures.ts';
-import { normalSalesResponse } from '../apps/web/src/app/runtime/documents/normal-list-reader.ts';
+import { ordinarySalesResponse } from '../apps/web/src/app/runtime/documents/normal-list-reader.ts';
 import { parseSalesListQuery } from '../packages/application/src/sales-query-validation.ts';
 import { PostgresTransferQueryReader } from '../adapters/postgres/src/transfer-query-reader.ts';
 import { draftFromTransferDetail, draftFromTransferInput, inputFromTransferDraft, validateTransferCommand, validateTransferDraft } from '../apps/web/src/transfers/commands/validation.ts';
@@ -109,14 +109,13 @@ test('ordinary list category unknown is tied to complete explicit null non-gift 
     productSummary: { productCount: '1', items: [{ productId: original.id, productCodeSnapshot: null, productNameSnapshot: null }], hasMore: false },
     categorySummary: { basis: 'UNKNOWN', metric: 'QUANTITY', categoryCount: null, items: [], hasMore: false },
   };
-  const page = { page: 1, pageSize: 20, exactTotal: '1', items: [row], historyCoverage: 'NOT_PUBLISHED',
-    totals: { quantity: null, incomingQuantity: null, outgoingQuantity: null, grossAmount: original.grossAmount, orderDiscount: original.orderDiscount, netDue: original.netDue } };
-  assert.strictEqual(normalSalesResponse(page, query), page);
-  assert.throws(() => normalSalesResponse({ ...page, items: [{ ...row, quantity: '0' }] }, query));
-  assert.throws(() => normalSalesResponse({ ...page, items: [{ ...row, quantity: '0', incomingQuantity: '0', outgoingQuantity: '0' }] }, query));
+  const page = { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: 1, pageSize: 20, exactTotal: '1', readRevision: 'a'.repeat(64), items: [row] };
+  assert.strictEqual(ordinarySalesResponse(page, query), page);
+  assert.throws(() => ordinarySalesResponse({ ...page, items: [{ ...row, quantity: '0' }] }, query));
+  assert.throws(() => ordinarySalesResponse({ ...page, items: [{ ...row, categorySummary: { basis: 'CURRENT', metric: 'QUANTITY', categoryCount: '0', items: [], hasMore: false } }] }, query));
   const known = { ...row, quantity: '-1', incomingQuantity: '1', outgoingQuantity: '0',
     categorySummary: { basis: 'CURRENT', metric: 'QUANTITY', categoryCount: '1', items: [{ categoryId: null, categoryName: null, value: '-1' }], hasMore: false } };
-  assert.doesNotThrow(() => normalSalesResponse({ ...page, items: [known], totals: { ...page.totals, quantity: '-1', incomingQuantity: '1', outgoingQuantity: '0' } }, query));
+  assert.doesNotThrow(() => ordinarySalesResponse({ ...page, items: [known] }, query));
 });
 
 test('scripted ordinary transfer read projects a known stored creator without inventing an account', async () => {

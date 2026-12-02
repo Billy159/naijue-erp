@@ -1,4 +1,4 @@
-# 奈爵服饰 ERP
+# 奈爵服饰 ERP v0.0.1
 
 奈爵服饰生产级业务管理系统（TypeScript + Fastify + React 19 + Arco Design + PostgreSQL 17），覆盖库存状况与流水、商品与条码管理、销货单、调拨单、往来单位及基础设置。
 
@@ -15,9 +15,9 @@
 ```bash
 export PATH="/Users/billy/.local/opt/node-v24.21.0-darwin-arm64/bin:$PATH"
 
-# 类型检查与测试
-npm run typecheck
-npm test
+# 一键全检（依赖校验 + 类型检查 + 编译构建 + 冒烟 + 全部单元测试）
+npm run check
+npm run typecheck:web
 npm run test:web:dom
 npm run test:web:demo-restoration
 
@@ -47,10 +47,9 @@ node apps/api/src/serve-main.ts --config /abs/path/to/runtime.json
 - `packages/domain/`：精确金额/数量值对象、商品/SKU/条码/单据核心领域规则
 - `packages/application/`：业务用例编排、入参校验、权限策略与端口定义
 - `packages/authentication/`：scrypt/兼容口令编解码、会话策略与登录限流工作门
-- `adapters/postgres/`：PostgreSQL 有界连接池、35 表读写仓储与单一基线建表 SQL（`migrations/0001_baseline_schema.sql`）
+- `adapters/postgres/`：PostgreSQL 有界连接池、35 表读写仓储、单一基线建表 SQL（`migrations/0001_baseline_schema.sql`）与内置基础字典种子（`migrations/0002_builtin_dictionaries.sql`）
 - `adapters/media/`：商品图片编解码（sharp）与私有受控媒体暂存/分发
 - `config/`：公开主机配置模板、测试站 CA 证书与本地忽略的私有密钥目录 `config/private/`
 - `scripts/ops/naijue-ctl.sh`：双环境蓝绿发布、回退与状态检查入口
 - `scripts/release/build-release.mjs`：前后端一体化生产发布包构建脚本
-- `tools/tplus-1900-sync/`：2026-11-30 19:00 结存对齐、零差核验与业务动作脚本（已完成上线，发版流程不自动执行）
 - `tests/`：后端业务规则、金额、权限、协议与架构门禁测试

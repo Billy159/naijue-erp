@@ -1,22 +1,83 @@
 {
-  "format": "naijue-production-target-example-v1",
-  "exampleOnly": true,
+  "schemaVersion": 1,
+  "profile": "source-confirmed-native-exact35-v1",
+  "documentCommands": "NATIVE_RUNTIME",
   "publicOrigin": "https://1n5635n614.goho.co",
-  "apiPrefix": "/api",
-  "requiredReferences": {
-    "managementConnection": "REQUIRED_ABSOLUTE_EXISTING_CONNECTION_REFERENCE",
-    "currentInventoryReceipt": "REQUIRED_CURRENT_READONLY_ERP_INVENTORY_RECEIPT",
-    "currentEntryCompareAndSwap": "REQUIRED_EXACT_OLD_ENTRY_CONFIGURATION_AND_IMAGE_PINS",
-    "releaseDirectory": "REQUIRED_NEW_ABSOLUTE_ERP_RELEASE_DIRECTORY",
-    "newDatabaseTarget": "REQUIRED_INDEPENDENT_DATABASE_AND_ROLE_REFERENCE",
-    "databaseCredentialFile": "REQUIRED_SERVER_PRIVATE_FILE_REFERENCE_NO_VALUE",
-    "sessionCredentialFile": "REQUIRED_SERVER_PRIVATE_FILE_REFERENCE_NO_VALUE",
-    "controlledMediaRoot": "REQUIRED_SERVER_PRIVATE_MEDIA_REFERENCE",
-    "applicationEntrypoint": "REQUIRED_D1_COMPILED_PRODUCTION_ENTRYPOINT",
-    "frontendBuildManifest": "REQUIRED_F1_PRODUCTION_BUILD_MANIFEST",
-    "schemaApprovalAndManifest": "REQUIRED_CONFIRMED_SCHEMA_IDENTITY_REFERENCE",
-    "freshCompleteBackupReceipt": "REQUIRED_CURRENT_APP_DB_WAL_MEDIA_CONFIG_BACKUP_RECEIPT",
-    "rollbackManifest": "REQUIRED_VERIFIED_OLD_ENTRY_AND_POST_WRITE_BOUNDARY",
-    "finiteResourcePolicy": "REQUIRED_FINITE_POOL_TIMEOUT_AND_PROCESS_LIMITS"
-  }
+  "http": {
+    "host": "127.0.0.1",
+    "port": 18081,
+    "acceptedHosts": [
+      "1n5635n614.goho.co",
+      "127.0.0.1:18081"
+    ]
+  },
+  "assets": {
+    "root": "/srv/naijue-erp/releases/rel-v0-0-1/web",
+    "entry": "index.html"
+  },
+  "build": {
+    "sourceCommit": "0000000000000000000000000000000000000000",
+    "buildId": "rel-v0-0-1"
+  },
+  "postgres": {
+    "target": {
+      "host": "127.0.0.1",
+      "port": 5432,
+      "database": "naijue_erp",
+      "user": "naijue_app_login",
+      "password": "REPLACE_WITH_DB_PASSWORD",
+      "ssl": false
+    },
+    "max": 12,
+    "maxPendingAcquisitions": 24,
+    "connectionTimeoutMillis": 5000,
+    "acquisitionTimeoutMillis": 5000,
+    "queryTimeoutMillis": 25000,
+    "statementTimeoutMillis": 20000,
+    "lockTimeoutMillis": 5000,
+    "idleInTransactionTimeoutMillis": 15000,
+    "idlePoolTimeoutMillis": 30000,
+    "disposeGraceMillis": 5000,
+    "disposeTimeoutMillis": 10000
+  },
+  "authentication": {
+    "sessionTtlSeconds": 43200,
+    "policy": "source-confirmed-v1",
+    "passwordWork": {
+      "maxConcurrent": 2,
+      "maxAnonymous": 1,
+      "retryAfterSeconds": 2
+    },
+    "loginAdmission": {
+      "global": {
+        "burst": 30,
+        "tokens": 30,
+        "intervalMillis": 60000
+      },
+      "source": {
+        "burst": 10,
+        "tokens": 10,
+        "intervalMillis": 60000
+      },
+      "sourceAccount": {
+        "burst": 5,
+        "tokens": 5,
+        "intervalMillis": 60000
+      },
+      "entryTtlMillis": 600000,
+      "maxEntries": 1024,
+      "maxRetryAfterSeconds": 60
+    }
+  },
+  "productMedia": {
+    "root": "/srv/naijue-erp/media/product-media",
+    "rootKey": "prod-media-v1"
+  },
+  "organizationMaintenance": true,
+  "catalogueMaintenance": true,
+  "paymentMaintenance": true,
+  "partyMaintenance": true,
+  "productMaintenance": true,
+  "staffMaintenance": true,
+  "staffCredentialRequestKeyFile": "/srv/naijue-erp/secrets/staff-credential-request.key"
 }

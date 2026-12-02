@@ -1,37 +1,10 @@
--- Idempotent Task 1 patch:
--- 1. Grant EXECUTE on naijue_erp.standard_import_record_proof(uuid) to runtime role (fixes historical unapprove 42501)
--- 2. Seed season (春, 夏, 秋, 冬) with exact deterministic ID for 冬 matching master-9 candidates
--- 3. Seed size_group SHOES (38..44), KIDS (90..140), and set FREE 无尺码 code='900'
--- Does NOT modify schema_migration (preserves exact 27-migration lineage).
+-- Built-in idempotent dictionary seeds for fresh database initialization:
+-- 1. Seasons: 春, 夏, 秋, 冬
+-- 2. FREE 无尺码 code='900'
+-- 3. Size groups SHOES (38..44) and KIDS (90..140)
 
 BEGIN ISOLATION LEVEL READ COMMITTED;
 
-DO $$
-DECLARE
-  r text;
-  fn_sql text;
-BEGIN
-  FOR r IN
-    SELECT rolname FROM pg_roles
-    WHERE rolname IN ('erp_unified27_runtime_2393dbc6db9581c2', 'naijue_app_runtime')
-  LOOP
-    EXECUTE format('GRANT EXECUTE ON FUNCTION naijue_erp.standard_import_record_proof(uuid) TO %I', r);
-  END LOOP;
-
-  SELECT pg_get_functiondef('naijue_erp.guard_unified_document()'::regprocedure) INTO STRICT fn_sql;
-  IF position('(original_audit->''after_values''-ARRAY[''baseline'',''sourceRecordId''])' in fn_sql) > 0 THEN
-    fn_sql := replace(
-      fn_sql,
-      '(original_audit->''after_values''-ARRAY[''baseline'',''sourceRecordId''])',
-      '((original_audit->''after_values'')-ARRAY[''baseline'',''sourceRecordId''])'
-    );
-    EXECUTE fn_sql;
-    ALTER FUNCTION naijue_erp.guard_unified_document() OWNER TO erp35_owner_20261110_r3;
-    REVOKE ALL ON FUNCTION naijue_erp.guard_unified_document() FROM PUBLIC;
-  END IF;
-END $$;
-
--- ① Season: 春, 夏, 秋, 冬 (冬 id matches master-9 SCOPED-NATIVE-ROWS.private.json)
 INSERT INTO naijue_erp.season (id, code, name, display_order)
 VALUES
   ('c1f7e580-1101-4a01-8001-000000000001'::uuid, 'SEASON_SPRING', '春', 0),
@@ -43,7 +16,6 @@ SET code = EXCLUDED.code,
     name = EXCLUDED.name,
     display_order = EXCLUDED.display_order;
 
--- ⑦ FREE 无尺码 code = '900'
 UPDATE naijue_erp.size s
 SET code = '900'
 FROM naijue_erp.size_group_member m
@@ -53,7 +25,6 @@ WHERE m.size_id = s.id
   AND s.name = '无尺码'
   AND (s.code IS NULL OR s.code = '');
 
--- ⑦ Size group SHOES (38..44) and KIDS (90..140)
 INSERT INTO naijue_erp.size_group (id, code, name)
 VALUES
   ('c1f7e580-2001-4b01-8001-000000000001'::uuid, 'SHOES', '鞋码'),

@@ -5,7 +5,7 @@ import { SalesProposalSession } from '../../../current-form/sales-proposal.ts';
 import { SalesNewDocumentSession, createSalesPreparationHttpClient } from '../../../current-form/sales-create.ts';
 import { createSalesHttpReader } from '../../../sales/http-reader.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
-import { createNormalListReader, createOrdinaryListReader, type OrdinarySalesPage, type NormalSalesPage } from './normal-list-reader.ts';
+import { createOrdinaryListReader, type OrdinarySalesPage, type NormalSalesPage } from './normal-list-reader.ts';
 import { createSalesCommandHttpClient } from '../../../sales/commands/http-client.ts';
 import { SalesEditorSession } from '../../../sales/commands/editor-session.ts';
 import type { NormalSalesRow } from './normal-list-reader.ts';
@@ -18,7 +18,7 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
   readonly newRequestKey: () => string;
   readonly responsibleStaff?: DocumentResponsibleStaffCapability;readonly responsibleReady?:boolean;
 }) {
- if((import.meta.exact35||options.documentListProfile!==undefined)&&options.documentListProfile!=='source-confirmed-ordinary-documents-v1')throw new TypeError('Unsupported document list profile.');
+ if(options.documentListProfile!=='source-confirmed-ordinary-documents-v1')throw new TypeError('Unsupported document list profile.');
   const selection:{row:NormalSalesRow|null}={row:null};
   const presentation:{businessChoice:'SALE'|'RETURN_EXCHANGE'|null;salespersonDefault:{attempted:boolean;touched:boolean;notice:string|null}}={businessChoice:null,salespersonDefault:{attempted:false,touched:false,notice:null}};
   const principal = runtime.auth.getSnapshot().principal;
@@ -30,7 +30,7 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
   const viewReader=ordinary ? createSalesHttpReader(runtime.http, 'view-v1') : reader;
   const editReader=ordinary ? createSalesHttpReader(runtime.http, 'edit-v1') : reader;
   const ordinaryReader=createOrdinaryListReader(runtime.http);
-  const listReader=import.meta.exact35||ordinary?ordinaryReader:createNormalListReader(runtime.http);
+  const listReader=ordinaryReader;
   const listQuery=new LatestQuery<SalesListQuery,NormalSalesPage|OrdinarySalesPage>({scope,execute:listReader.readSales});
   let acceptedSequence=0,needsListRefresh=false;
   const stopList=listQuery.subscribe(()=>{

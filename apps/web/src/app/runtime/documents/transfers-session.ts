@@ -8,16 +8,16 @@ import {createTransferHttpReader,createTransferWarehouseHttpReader} from '../../
 import {TransferCommandWorkspace} from '../../../transfers/commands/controller.ts';
 import {createTransferCommandHttpClient} from '../../../transfers/commands/http-client.ts';
 import {LatestQuery} from '../../../loading/latest-query.ts';
-import {createNormalListReader,createOrdinaryListReader,type NormalTransferRow,type NormalTransferPage,type OrdinaryTransferPage} from './normal-list-reader.ts';
+import {createOrdinaryListReader,type NormalTransferRow,type NormalTransferPage,type OrdinaryTransferPage} from './normal-list-reader.ts';
 import type {TransferListQuery} from '../../../transfers/contracts.ts';
 import type {ReplicaSession} from '../common/session.ts';
 export function createReplicaTransferSession(runtime:ReplicaSession,options:{documentListProfile?:'source-confirmed-ordinary-documents-v1';instanceId:string;newRequestKey:()=>string;responsibleStaff?:DocumentResponsibleStaffCapability;responsibleReady?:boolean;newTransferResponsibleReady?:true;existingTransferResponsibleReady?:true}){
- if((import.meta.exact35||options.documentListProfile!==undefined)&&options.documentListProfile!=='source-confirmed-ordinary-documents-v1')throw new TypeError('Unsupported document list profile.');
+ if(options.documentListProfile!=='source-confirmed-ordinary-documents-v1')throw new TypeError('Unsupported document list profile.');
  const principal=runtime.auth.getSnapshot().principal;if(!principal)throw new Error('请先登录。');
  const scope=runtime.reads.createScope(options.instanceId),reader=createTransferHttpReader(runtime.http),references=createTransferWarehouseHttpReader(runtime.http),current=createCurrentFormHttpReader(runtime.http);
  const ordinary=options.documentListProfile==='source-confirmed-ordinary-documents-v1',ordinaryReader=createOrdinaryListReader(runtime.http);
  const readViewedDetail=ordinary?createTransferHttpReader(runtime.http,true).readDetail:reader.readDetail;
- const listReader=import.meta.exact35||ordinary?ordinaryReader:createNormalListReader(runtime.http);
+ const listReader=ordinaryReader;
  const list=new LatestQuery<TransferListQuery,NormalTransferPage|OrdinaryTransferPage>({scope,execute:listReader.readTransfers}),categoryDetails=new LatestQuery({scope,execute:listReader.readTransferCategories});
  let acceptedSequence=0,needsListRefresh=false;
  const stopList=list.subscribe(()=>{const {phase,success}=list.getSnapshot();if(ordinary&&phase==='success'&&success&&success.sequence!==acceptedSequence){acceptedSequence=success.sequence;needsListRefresh=false;}});

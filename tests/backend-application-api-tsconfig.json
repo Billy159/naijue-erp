@@ -1,4 +1,0 @@
-{
-  "extends": "../tsconfig.json",
-  "include": ["../apps/api/src/create-app.ts", "../apps/api/src/routes/*.ts"]
-}
