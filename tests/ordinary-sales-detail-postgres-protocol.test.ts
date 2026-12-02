@@ -147,7 +147,7 @@ test('EXACT35 ordinary sales detail enables Direct History 166 detection under i
     const detail = await reader.readDetail(read());
     assert.equal(detail.stockBasis, 'CUTOFF_HISTORY');
     const call = c.calls.find(row => row.sql.includes('document-inventory:anchor'));
-    assert.deepEqual(call?.values, ['SALES', ids.sales, 'ff462d6a8a30eadea0d98991818cf15c9fd907db0d00956b3be51193846d3e83', true]);
+    assert.deepEqual(call?.values, ['SALES', ids.sales]);
     assert.ok(c.calls.every(row => !/FOR UPDATE|FOR SHARE|^INSERT|^UPDATE/.test(row.sql)));
 });
 test('historical detail exposes proven original signed-sale discount after current signs become positive', async () => {

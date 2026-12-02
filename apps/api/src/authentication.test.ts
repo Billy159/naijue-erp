@@ -430,10 +430,11 @@ test("SCRIPTED pg auth: storage/revocation error rolls back; commit failure disc
   const broken = new ProtocolClient([begin(), { sql: /^ROLLBACK$/, error: failure }]);
   await assert.rejects(pgStore(broken).transaction(async () => { throw new Error("SYNTHETIC callback failed"); }), AggregateError); broken.done(); assert.equal(broken.released[0], failure);
 });
-test("STATIC schema contract only: migration is additive session schema with no credential seed or backfill", () => {
-  const sql = readFileSync(new URL("../../../adapters/postgres/migrations/0003_auth_sessions.sql", import.meta.url), "utf8");
-  assert.match(sql, /CREATE TABLE naijue_erp.auth_session/); assert.match(sql, /token_hash text PRIMARY KEY/); assert.match(sql, /auth_version integer NOT NULL CHECK \(auth_version > 0\)/);
+test("STATIC schema contract only: baseline defines auth_session table with no credential seed or backfill", () => {
+  const sql = readFileSync(new URL("../../../adapters/postgres/migrations/0001_baseline_schema.sql", import.meta.url), "utf8");
+  assert.match(sql, /CREATE TABLE naijue_erp\.auth_session/);
+  assert.match(sql, /token_hash text NOT NULL/);
+  assert.match(sql, /auth_version integer NOT NULL/);
   assert.match(sql, /expires_at > created_at/);
-  const metadata = /INSERT INTO naijue_erp\.schema_migration \(version, description\) VALUES \(3, '[^']+'\);/;
-  assert.match(sql, metadata); assert.doesNotMatch(sql.replace(metadata, ""), /\b(?:INSERT|UPDATE|DELETE|DROP|TRUNCATE)\b/i);
+  assert.doesNotMatch(sql, /^INSERT INTO naijue_erp\.user_account|^COPY naijue_erp\.user_account/m);
 });

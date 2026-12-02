@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { BoundedPostgresPool } from '../adapters/postgres/src/bounded-pool.ts';
 import { entityId } from '../packages/domain/src/values.ts';
 import { PostgresAuthenticationStore } from '../adapters/postgres/src/auth-store.ts';
-import { createRuntime27CommandIssuer } from '../adapters/postgres/src/runtime27-command-issuer.ts';
+import { createRuntime27CommandIssuer, REQUIRED_NAIJUE_TABLES, verifyDatabaseSchemaReady } from '../adapters/postgres/src/runtime27-command-issuer.ts';
 function statusful<T extends {
     query: (sql: string, ...args: any[]) => Promise<any>;
 }>(raw: T): T & {
@@ -87,20 +87,44 @@ test('runtime27 command authority is unavailable before BEGIN or after transacti
     await assert.rejects(i.runtime27.assertReady(c, 'DOCUMENT_COMMAND'));
     c.release();
 });
-test('whole profile pins hardened function path without widening the legacy profile', async () => {
-    const queries: string[] = [];
-    const raw = { async query(sql: string) { queries.push(sql); if (sql.startsWith('SET'))
-            return { rows: [], rowCount: 0, command: 'SET' }; return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true }], rowCount: 1, command: 'SELECT' }; }, release() { } };
-    for (const profile of ['STANDARD_V1', 'WHOLE_V2'] as const) {
-        queries.length = 0;
-        const i = createRuntime27CommandIssuer({ async connect() { return statusful(raw); } }, { database: 'synthetic_test', user: 'runtime', port: 5432 }, profile), c = await i.pool.connect();
-        const sql = queries.find(q => q.includes('runtime27-command:identity'));
-        assert.ok(sql);
-        assert.ok(sql.includes(profile === 'WHOLE_V2' ? "ARRAY['search_path=pg_catalog, naijue_erp, pg_temp']" : "ARRAY['search_path=pg_catalog, naijue_erp']"));
-        if (profile === 'STANDARD_V1')
-            assert.ok(!sql.includes("ARRAY['search_path=pg_catalog, naijue_erp, pg_temp']"));
-        c.release();
-    }
+test('startup schema readiness verifies all 35 required naijue_erp tables and rejects missing tables', async () => {
+    assert.equal(REQUIRED_NAIJUE_TABLES.length, 35);
+    const all35 = [
+        'audit_change', 'auth_session', 'barcode_scheme', 'color', 'customer',
+        'fit', 'hall', 'import_batch', 'import_record', 'inventory_balance',
+        'inventory_ledger', 'operation_receipt', 'payment_account', 'payment_account_hall', 'payment_method',
+        'product', 'product_category', 'product_image', 'runtime_document_number_allocation', 'sales_header',
+        'sales_line', 'sales_settlement', 'schema_migration', 'season', 'size',
+        'size_group', 'size_group_member', 'sku', 'sku_barcode', 'staff',
+        'supplier', 'transfer_header', 'transfer_line', 'user_account', 'warehouse',
+    ];
+    let released = 0;
+    await verifyDatabaseSchemaReady({
+        async connect() {
+            return {
+                async query(sql: string) {
+                    assert.match(sql, /startup:schema-ready/);
+                    return { rows: [{ existing_tables: all35, business_ready: true }], rowCount: 1 };
+                },
+                release() { released++; },
+            };
+        },
+    });
+    assert.equal(released, 1);
+    await assert.rejects(
+        verifyDatabaseSchemaReady({
+            async connect() {
+                return {
+                    async query() {
+                        return { rows: [{ existing_tables: all35.filter(t => t !== 'sales_header'), business_ready: true }], rowCount: 1 };
+                    },
+                    release() { released++; },
+                };
+            },
+        }),
+        (err: unknown) => err instanceof Error && (err as { code?: string }).code === 'DATABASE_SCHEMA_NOT_READY' && err.message.includes('sales_header'),
+    );
+    assert.equal(released, 2);
 });
 import { createRuntime27MaintenanceCapabilities } from '../adapters/postgres/src/runtime27-command-issuer.ts';
 import { PostgresMaintenanceCommandUnitOfWork } from '../adapters/postgres/src/maintenance-command-unit-of-work.ts';

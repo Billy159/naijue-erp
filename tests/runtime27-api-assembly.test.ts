@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import * as api from '../apps/api/src/postgres-read-api.ts';
+import { REQUIRED_NAIJUE_TABLES } from '../adapters/postgres/src/runtime27-command-issuer.ts';
 import {
   PRODUCTION_PUBLIC_ORIGIN,
   createProductionRuntime35ApplicationApi,
@@ -81,6 +82,9 @@ test('exact35 full maintenance composes application with owned bounded pool and 
       }
       if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.startsWith('SET LOCAL ROLE')) {
         return { rows: [], rowCount: 0, command: 'SET' };
+      }
+      if (sql.includes('startup:schema-ready')) {
+        return { rows: [{ existing_tables: [...REQUIRED_NAIJUE_TABLES], business_ready: true }], rowCount: 1, command: 'SELECT' };
       }
       if (sql.includes('runtime27-command:identity')) {
         return {

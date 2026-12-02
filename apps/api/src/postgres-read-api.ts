@@ -30,7 +30,7 @@ import { PostgresOrganizationMaintenanceUnitOfWork, PostgresOrganizationMaintena
 import { PostgresSettingsAuditUnitOfWork } from "../../../adapters/postgres/src/settings-audit-reader.ts";
 import { PostgresProductMaintenanceUnitOfWork } from "../../../adapters/postgres/src/product-maintenance-store.ts";
 import { createOrdinary27ProductCapacityFactory } from "../../../adapters/postgres/src/ordinary27-product-capacity.ts";
-import { createRuntime27CommandIssuer, createRuntime27MaintenanceCapabilities } from "../../../adapters/postgres/src/runtime27-command-issuer.ts";
+import { createRuntime27CommandIssuer, createRuntime27MaintenanceCapabilities, verifyDatabaseSchemaReady } from "../../../adapters/postgres/src/runtime27-command-issuer.ts";
 import { PrivateProductMediaStage } from "../../../adapters/media/src/product-media-stage.ts";
 import { PrivateControlledProductMedia } from "../../../adapters/media/src/controlled-product-media.ts";
 import { SharpProductImageCodec } from "../../../adapters/media/src/sharp-product-image-codec.ts";
@@ -334,7 +334,10 @@ async function composePostgresApi({
     const readiness = async (signal?: AbortSignal): Promise<boolean> => {
       try { return await checkAdmission(signal); } catch { return false; }
     };
-    if (issuer !== null) await checkAdmission();
+    if (issuer !== null) {
+      await checkAdmission();
+      await verifyDatabaseSchemaReady(pool);
+    }
 
     const policies = options.authorization.mode === "source-confirmed-native"
       ? Object.freeze({ ...createSourceConfirmedPostgresReadAuthorization(pool), transfers: createSourceConfirmedTransferQueryAuthorization() })

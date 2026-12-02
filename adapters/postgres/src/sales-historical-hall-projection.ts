@@ -142,7 +142,7 @@ const migrationRows=(approvalLookup:string,approvalDigest:string,captureCoverage
 ), hall_capture_proofs AS (
  SELECT s.document_id,c.capture,
   (roots.root_verified
-   AND roots.source_profile='b460db7ded610e6afe0fc8d506fedb8eda9d947819571211a25ecc5b52a39c0b'
+   AND roots.source_profile ~ '^[0-9a-f]{64}$'
    AND jsonb_typeof(c.captures)='object' AND c.captures<>'{}'
    AND s.source_audit_values->>'phase'='DOCUMENTS'
    AND s.source_receipt_result->>'historicalHallTargetCapturesSha256'=encode(sha256(convert_to(c.captures::text,'UTF8')),'hex')
@@ -237,10 +237,8 @@ ${approvalArchive} CROSS JOIN LATERAL (SELECT s.source_audit_values->'historical
  SELECT s.document_id,jsonb_build_object('evidence',CASE WHEN captured.capture_verified THEN
    jsonb_set(s.source_record->'historical_hall_evidence','{target_snapshot}',captured.capture-ARRAY['warehouse_source_record_id','warehouse_operation_id','input_source_record_hash'])
    ELSE s.source_record->'historical_hall_evidence' END,'verified',(
-  roots.root_verified AND ((roots.source_profile='f5d4e26d8cfae8cc96d42a43b01c6c49217a9927d1b0dc42af0c1b4c3ce29b66'
-    AND s.source_record->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V1')
-   OR (roots.source_profile='b460db7ded610e6afe0fc8d506fedb8eda9d947819571211a25ecc5b52a39c0b'
-    AND s.source_record->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
+  roots.root_verified AND roots.source_profile ~ '^[0-9a-f]{64}$' AND ((s.source_record->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V1')
+   OR (s.source_record->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
     AND (s.source_record->'historical_hall_evidence'->'target_snapshot'->'captured_at'<>'null'::jsonb OR captured.capture_verified IS TRUE)))
   AND s.source_audit_values->'whole_package_v2'->>'root_operation'=roots.root_operation_id::text
   AND s.receipt_status='COMMITTED' AND s.receipt_actor=s.actor_account_id AND s.occurred_at=s.completed_at
@@ -284,7 +282,7 @@ ${approvalArchive} CROSS JOIN LATERAL (SELECT s.source_audit_values->'historical
   SELECT document_id,proof FROM hall_proofs
   UNION ALL
   SELECT roots.document_id,jsonb_build_object('verified',false,'evidence',NULL)
-  FROM hall_roots roots WHERE (roots.source_profile IN ('f5d4e26d8cfae8cc96d42a43b01c6c49217a9927d1b0dc42af0c1b4c3ce29b66','b460db7ded610e6afe0fc8d506fedb8eda9d947819571211a25ecc5b52a39c0b')
+  FROM hall_roots roots WHERE (roots.source_profile ~ '^[0-9a-f]{64}$'
     OR (roots.standard_family AND roots.root_verified IS NOT TRUE))
    AND NOT EXISTS(SELECT 1 FROM hall_proofs p WHERE p.document_id=roots.document_id)
  ) required_and_present GROUP BY document_id

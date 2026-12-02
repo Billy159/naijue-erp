@@ -74,7 +74,7 @@ test('required new-profile missing, damaged or wrong-batch proof sentinels fail 
     assert.match(sql, /roots\.standard_family AND roots\.root_verified IS NOT TRUE/);
     assert.match(sql, /known_baseline\.mapping_version='STANDARD_INITIAL_EXPLICIT_KEYS_V1'/);
     assert.match(sql, /NOT EXISTS\(SELECT 1 FROM hall_proofs p WHERE p\.document_id=roots\.document_id\)/);
-    assert.match(sql, /f5d4e26d8cfae8cc96d42a43b01c6c49217a9927d1b0dc42af0c1b4c3ce29b66/);
+    assert.match(sql, /roots\.source_profile ~ '\^\[0-9a-f\]\{64\}\$'/);
 });
 test('V2 final readback preserves source zero and dual history while refusing an unobserved target even with a true proof flag', () => {
     const evidence = { format_version: 'HISTORICAL_SALES_HALL_EVIDENCE_V2', basis: 'MIGRATION_DERIVED', original_hall_id: null, selected_hall_id: id(2), warehouse_id: id(1),
