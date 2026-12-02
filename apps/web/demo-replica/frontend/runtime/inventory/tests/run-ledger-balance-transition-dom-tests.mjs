@@ -65,10 +65,19 @@ try {
   assert.deepEqual([...dialog.querySelectorAll('thead th')].map(cell => cell.textContent), ['时间','业务类型','变化','变化前 → 后','来源单据','操作人']);
 
   const reversal = known(3, '-2', '0'); reversal.eventKind = 'UNAPPROVE'; reversal.reversesEntryId = inventoryId('ledger', 88);
-  const initial = [known(1, '10', '12'), known(2, '-10', '-12', '-2'), reversal, known(4, '0', '2'), known(5, '9007199254740993', '9007199254740995'), ledgerDisplayEntry(6), history(7), baseline(8), ...Array.from({ length: 12 }, (_, index) => ledgerDisplayEntry(index + 9))];
+  const transferReversal = (n, endpoint, before, after, delta) => {
+    const entry = known(n, before, after, delta);
+    entry.eventKind = 'UNAPPROVE'; entry.reversesEntryId = inventoryId('ledger', 90 + n);
+    entry.source = { kind: 'TRANSFER', transferId: inventoryId('transfer', 520), transferLineId: inventoryId('transferLine', 530), endpoint };
+    entry.display.businessType = endpoint === 'FROM' ? 'TRANSFER_OUT' : 'TRANSFER_IN';
+    return entry;
+  };
+  const initial = [known(1, '10', '12'), known(2, '-10', '-12', '-2'), reversal, known(4, '0', '2'), known(5, '9007199254740993', '9007199254740995'), ledgerDisplayEntry(6), history(7), baseline(8), transferReversal(9, 'FROM', '7', '10', '3'), transferReversal(10, 'TO', '6', '3', '-3'), ...Array.from({ length: 10 }, (_, index) => ledgerDisplayEntry(index + 11))];
   await resolve(first, initial, 21);
   assert.deepEqual(cells().slice(0, 5), ['10 → 12','-10 → -12','-2 → 0','0 → 2','9,007,199,254,740,993 → 9,007,199,254,740,995'], 'Operative DOM must render validated recorded pairs exactly, not its old hardcoded 未记录');
-  assert.deepEqual(cells().slice(5), Array(15).fill('未记录'), 'Current, historical revision and cutoff UNKNOWN stay 未记录; never fill zero or infer from current quantity');
+  assert.deepEqual(rows().slice(8, 10).map(row => [...row.cells].slice(1, 4).map(cell => cell.textContent)), [['调拨弃审（退回）', '+3', '7 → 10'], ['调拨弃审（扣回）', '-3', '6 → 3']]);
+  assert.equal(rows()[2].cells[1].textContent, '销货单弃审');
+  assert.deepEqual(cells().slice(5).filter((_, index) => index !== 3 && index !== 4), Array(13).fill('未记录'), 'Current, historical revision and cutoff UNKNOWN stay 未记录; never fill zero or infer from current quantity');
   assert.equal(rows()[4].cells[2].textContent, '+2', 'Positive quantity delta remains its existing exact cell');
   assert.equal(rows()[1].cells[2].textContent, '-2', 'Negative quantity delta never acquires an extra plus sign');
   assert.equal(rows()[7].cells[4].querySelector('a'), null, 'Cutoff baseline never gains source navigation');

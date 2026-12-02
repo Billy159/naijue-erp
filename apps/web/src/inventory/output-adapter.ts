@@ -1,3 +1,4 @@
+import { inventorySourceRowVisible } from "./display-projection.ts";
 import { canViewProductSupplier } from '../products/product-supplier-visibility.ts';
 import { InventoryOutputBudget } from './output-budget.ts';
 import type { InventoryFilter, InventoryOutputData, InventoryOutputReader, InventoryOutputChunk, InventoryProduct, StockTotal, StockCell } from './contracts.ts';
@@ -172,8 +173,14 @@ function workbookSectionHeader(product: InventoryProduct, settings: InventoryDis
   return [[product.sizeGroup.label],
     ['货号', '商品名称', ...(settings.fit ? ['版型'] : []), '颜色', '仓库', ...product.sizes.map(size => size.label)]];
 }
+function reportRowVisible(row: ReturnType<typeof colors>[number]['rows'][number]): boolean {
+  return 'sources' in row
+    ? row.sources.some(({row: source}) => inventorySourceRowVisible(source))
+    : inventorySourceRowVisible(row);
+}
 function* workbookProductRows(product: InventoryProduct, settings: InventoryDisplaySettings): Generator<readonly string[]> {
   for (const group of colors(product, settings)) for (const row of group.rows) {
+    if (!reportRowVisible(row)) continue;
     yield [product.code, product.name, ...(settings.fit ? [group.fit?.label ?? ''] : []), group.color.label, row.warehouse.label,
       ...product.sizes.map(size => outputCell(row.cells[size.id]!))];
   }
@@ -246,7 +253,9 @@ function* printTables(data:InventoryOutputData,settings:InventoryDisplaySettings
     yield `<section class="mx-section" data-size-system="${escape(first.sizeGroup.id)}"><h3${settings.sizeDescription ? '' : ' hidden'}>${escape(first.sizeGroup.label)} <small>${first.sizes.map(size => escape(size.label)).join(' / ')}</small></h3><table class="mx-table"><colgroup><col style="width:19%"><col style="width:8%"><col style="width:10%">${first.sizes.map(() => `<col style="width:${57 / first.sizes.length}%">`).join('')}<col style="width:6%"></colgroup><thead><tr><th class="mx-product">款号／商品名称</th><th class="mx-color">颜色</th><th class="mx-warehouse">仓库</th>${first.sizes.map(size => `<th data-size-id="${escape(size.id)}">${escape(size.label)}</th>`).join('')}<th class="mx-total-cell">合计</th></tr></thead><tbody>`;
     for (const product of products) {
       for (const group of colors(product, settings)) {
-        for (const row of group.rows) {
+        const rows = group.rows.filter(reportRowVisible);
+        if (!rows.length) continue;
+        for (const row of rows) {
           detailRows++;
           yield `<tr data-inventory-product="${escape(product.id)}"><td class="mx-product"><div class="mx-product-identity"><strong>${escape(product.code)}</strong><span title="${escape(product.name)}">${escape(product.name)}</span></div></td><td class="mx-color"><div class="mx-indent"><span class="mx-fold-spacer"></span>${escape(group.color.label)}</div></td><td class="mx-warehouse"><div class="mx-indent"><span class="mx-fold-spacer"></span>${escape(row.warehouse.label)}</div></td>${product.sizes.map(size => { const cell = row.cells[size.id]!; const value = outputCell(cell); return `<td class="${value === '0' ? 'mx-zero' : value.startsWith('-') ? 'minus' : ''}">${escape(value)}</td>`; }).join('')}<td class="mx-total-cell">${escape(outputTotal(row.total))}</td></tr>`;
         }

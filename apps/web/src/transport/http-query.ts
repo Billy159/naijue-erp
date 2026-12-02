@@ -129,7 +129,7 @@ async function boundedJson(response: Response, signal: AbortSignal, timedOut: ()
   }
 }
 export interface HttpJsonQuery {
-  post<T>(path: string, body: unknown, signal: AbortSignal, validate: (value: unknown) => T): Promise<T>;
+  post<T>(path: string, body: unknown, signal: AbortSignal, validate: (value: unknown) => T, inventoryView?: 'page' | 'total'): Promise<T>;
 }
 /** Construction is inert. One explicit call makes at most one structured JSON POST.
  * An endpoint may explicitly pass its shared server request budget; defaults stay 64 KiB. */
@@ -139,7 +139,7 @@ export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetByte
   const limit = boundedOption(options.maxResponseBytes, 8 * 1024 * 1024, 32 * 1024 * 1024);
   const timeoutMs = boundedOption(options.timeoutMs, 30_000, 120_000);
   const requestLimit = boundedOption(requestBudgetBytes, MAX_REQUEST_BYTES, 32 * 1024 * 1024);
-  return Object.freeze({ async post<T>(path: string, body: unknown, callerSignal: AbortSignal, validate: (value: unknown) => T): Promise<T> {
+  return Object.freeze({ async post<T>(path: string, body: unknown, callerSignal: AbortSignal, validate: (value: unknown) => T, inventoryView?: 'page' | 'total'): Promise<T> {
     // Fixed local route segments also include explicit API versions such as v2.
     if (!/^\/(?:[a-z0-9-]+\/)*[a-z0-9-]+$/.test(path) || /[\r\n]/.test(path)) throw new HttpQueryError('invalid-request', 'INVALID_QUERY_ROUTE');
     if (callerSignal.aborted) throw new HttpQueryError('aborted', 'QUERY_ABORTED');
@@ -168,7 +168,7 @@ export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetByte
       const pending = Promise.resolve().then(() => {
         ensureActive();
         return fetch(url, { method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
-          redirect: 'error', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: payload, signal });
+          redirect: 'error', headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(inventoryView ? { 'X-Naijue-Inventory-View': inventoryView } : {}) }, body: payload, signal });
       });
       void pending.then(response => { if (signal.aborted) cancelBody(response); }, () => {});
       const response = await waitForResponse(pending, signal, () => interrupted(timedOut));

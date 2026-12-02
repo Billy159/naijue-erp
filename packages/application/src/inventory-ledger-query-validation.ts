@@ -99,7 +99,8 @@ function entry(value: unknown, numbered: boolean): InventoryLedgerEntry {
   let display: InventoryLedgerEntry["display"];
   if (numbered) {
     const d = record(row.display, ["date", "businessType", "sourceNumber", "operator", "balanceTransition", "navigation"], reject);
-    if (!INVENTORY_LEDGER_BUSINESS_TYPES.includes(d.businessType as never) || d.navigation !== "NOT_CHECKED") reject();
+    if (!INVENTORY_LEDGER_BUSINESS_TYPES.includes(d.businessType as never) || d.navigation !== "NOT_CHECKED"
+      || (d.businessType === "UNAPPROVE") !== (eventKind === "UNAPPROVE")) reject();
     let date: string; try { if (typeof d.date !== "string") reject(); date = businessDate(d.date); } catch { return reject(); }
     const operator = record(d.operator, ["accountId", "name", "labelBasis"], reject);
     if (operator.labelBasis !== "CURRENT_REFERENCE" || (operator.accountId === null && operator.name !== null)) reject();

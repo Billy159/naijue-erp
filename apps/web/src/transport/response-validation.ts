@@ -1,6 +1,6 @@
 import { quantity } from '../../../../packages/domain/src/values.ts';
-import type { CandidatePage, CandidateParameters, InventoryFilter, InventoryPage, InventoryParameters, InventoryProduct } from '../inventory/contracts.ts';
-import { assertInventoryPage } from '../inventory/model.ts';
+import type { CandidatePage, CandidateParameters, InventoryFilter, InventoryPage, InventoryParameters, InventoryPageView, InventoryProduct, StockTotal } from '../inventory/contracts.ts';
+import { assertInventoryPage, assertInventoryViewPage } from '../inventory/model.ts';
 import type { ProductBasics, ProductImage, ProductImageParameters, ProductImages, ProductParameters, ProductSpecifications } from '../inventory/product-contracts.ts';
 import { assertProductBasics, assertProductImage, assertProductImages, assertProductSpecifications } from '../inventory/product-model.ts';
 
@@ -38,15 +38,27 @@ function cell(value: unknown): void {
   else reject();
 }
 export function inventoryResponse(value: unknown, parameters: Readonly<InventoryParameters>): InventoryPage {
-  const page = record(value, ['page', 'pageSize', 'exactTotalProducts', 'products', 'warehouseLabels', 'allMatchesTotal', 'readReference']);
+  const page = inventoryViewResponse(value, parameters);
+  if (!page.allMatchesTotal) return reject();
+  assertInventoryPage(page as InventoryPage, parameters);
+  return page as InventoryPage;
+}
+export function inventoryTotalResponse(value: unknown): StockTotal {
+  const row = record(value, ['allMatchesTotal']); total(row.allMatchesTotal);
+  const valueTotal = row.allMatchesTotal as StockTotal;
+  if (!/^(?:0|-?[1-9]\d*)$/.test(valueTotal.knownQuantity)) return reject();
+  return valueTotal;
+}
+export function inventoryViewResponse(value: unknown, parameters: Readonly<InventoryParameters>): InventoryPageView {
+  const page = record(value, ['page', 'pageSize', 'exactTotalProducts', 'products', 'warehouseLabels', 'readReference'], ['allMatchesTotal']);
   number(page.page, 1); number(page.exactTotalProducts, 0);
   if (![100, 200, 500].includes(page.pageSize as number)) reject();
   text(page.readReference);
   if (!/^[A-Za-z0-9._:-]{1,200}$/.test(page.readReference)) reject();
-  array(page.warehouseLabels).forEach(text); total(page.allMatchesTotal);
+  array(page.warehouseLabels).forEach(text); if (Object.hasOwn(page, 'allMatchesTotal')) total(page.allMatchesTotal);
   for (const item of array(page.products)) inventoryProductResponse(item, parameters.filter, page.warehouseLabels as readonly string[]);
-  const data = value as InventoryPage;
-  assertInventoryPage(data, parameters);
+  const data = value as InventoryPageView;
+  assertInventoryViewPage(data, parameters);
   inventoryCoordinates(data, parameters);
   return data;
 }
@@ -79,7 +91,7 @@ export function inventoryProductResponse(value: unknown, filter: InventoryFilter
 /** These cross-row/page facts are checked server-side too, but a malformed HTTP 200
  * must not bypass them merely because row totals happen to add up. This verifies
  * internal consistency, not authorization: only the server owns the trusted scope. */
-function inventoryCoordinates(data: InventoryPage, parameters: Readonly<InventoryParameters>): void {
+function inventoryCoordinates(data: InventoryPageView, parameters: Readonly<InventoryParameters>): void {
   const productIds = new Set(parameters.filter.products.map(value => value.id));
   const fitIds = new Set(parameters.filter.fits.map(value => value.id));
   const selectedWarehouses = new Set(parameters.filter.warehouses.map(value => value.id));

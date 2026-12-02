@@ -53,13 +53,17 @@ function unique(values: readonly string[]): void {
 }
 /** A failed/incomplete transport cannot become a zero-stock success. */
 export function assertInventoryPage(data: InventoryPage, parameters: Readonly<InventoryParameters>): void {
+  assertTotal(data.allMatchesTotal);
+  assertInventoryViewPage(data, parameters);
+}
+export function assertInventoryViewPage(data: import('./contracts.ts').InventoryPageView, parameters: Readonly<InventoryParameters>): void {
   if (!data || data.page !== parameters.page || data.pageSize !== parameters.pageSize || !Number.isSafeInteger(data.exactTotalProducts) || data.exactTotalProducts < 0) throw new TypeError('库存分页响应与已执行条件不一致。');
   if (!Array.isArray(data.products) || data.products.length > parameters.pageSize) throw new TypeError('库存页超出商品分页边界。');
   const expectedCount = Math.min(parameters.pageSize, Math.max(0, data.exactTotalProducts - (parameters.page - 1) * parameters.pageSize));
   if (data.products.length !== expectedCount) throw new TypeError('库存页条数与确切商品总数不一致。');
   nonempty(data.readReference);
   unique(data.products.map(product => product.id));
-  assertTotal(data.allMatchesTotal);
+  if (data.allMatchesTotal !== undefined) assertTotal(data.allMatchesTotal);
   for (const product of data.products as readonly InventoryProduct[]) {
     [product.id, product.code, product.name, product.sizeGroup.id, product.sizeGroup.label].forEach(nonempty);
     if (!product.sizes.length) throw new TypeError('库存商品缺少已核实尺码列。');
@@ -98,7 +102,15 @@ export function assertInventoryPage(data: InventoryPage, parameters: Readonly<In
     for (const size of product.sizes) sameTotal(product.sizeTotals[size.id]!, sumTotals(product.colorFits.map(group => group.sizeTotals[size.id]!)));
   }
   const pageTotal = sumTotals(data.products.map(product => product.total));
-  if (data.exactTotalProducts === data.products.length) sameTotal(data.allMatchesTotal, pageTotal);
+  if (data.allMatchesTotal && data.exactTotalProducts === data.products.length) sameTotal(data.allMatchesTotal, pageTotal);
+}
+export function createInventoryViewQuery(scope: ReadScope, reader: InventoryReader): LatestQuery<InventoryParameters, import('./contracts.ts').InventoryPageView> {
+  return new LatestQuery({ scope, execute: async read => {
+    if (!reader.readPage) {
+      const data = await reader.readInventory(read); assertInventoryPage(data, read.parameters); return data;
+    }
+    const data = await reader.readPage(read); assertInventoryViewPage(data, read.parameters); return data;
+  } });
 }
 export function createInventoryQuery(scope: ReadScope, reader: InventoryReader): LatestQuery<InventoryParameters, InventoryPage> {
   return new LatestQuery({ scope, execute: async read => {

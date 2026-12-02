@@ -281,7 +281,7 @@ function WindowedInventoryMatrix(props: MatrixProps & { readonly windowing: Inve
       const fixed=windowing.fixedWidths??[300,116,152,76,70];
       if (Math.abs(windowing.viewport.fixedLeadingWidth-(fixed[0]+fixed[1]+fixed[2]))>1 || Math.abs(windowing.viewport.fixedTrailingWidth-(fixed[3]+fixed[4]))>1) throw new RangeError('Measured sticky widths do not match the existing matrix.');
       if (props.settings.sizeDescription !== (windowing.layout.heights['section-description'] > 0)) throw new RangeError('The optional section description needs its own current measurement.');
-      const model = new InventoryWindowModel(props.data, { ...windowing.layout, hideFit:!props.settings.fit, subtotal: props.settings.subtotal, total: props.settings.total, collapsedProducts: props.collapsedProducts, collapsedColors: props.collapsedColors });
+      const model = new InventoryWindowModel(props.data, { ...windowing.layout, hideFit:!props.settings.fit, hideKnownZeroRows:true, subtotal: props.settings.subtotal, total: props.settings.total, collapsedProducts: props.collapsedProducts, collapsedColors: props.collapsedColors });
       if(!windowing.fixedWidths)for(const section of model.sections)for(let index=0;index<section.sizes.length;index++)if(model.column(section.index,index)!.width!==76)throw new RangeError('Measured size widths do not match the existing matrix.');
       return { model, error: null };
     } catch (error) { return { model: null, error: error instanceof Error ? error : new Error('Invalid matrix geometry.') }; }

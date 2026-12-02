@@ -6,7 +6,7 @@ import type { IncomingMessage } from "node:http";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { InventoryLedgerQueryDependencies, TrustedInventoryLedgerSnapshotReader } from "../../../packages/application/src/inventory-ledger-query-contracts.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
-import { inventoryActor, inventoryId, inventoryScope, ledgerEntry, ledgerParameters, ledgerSnapshot } from "../../../tests/support/synthetic-inventory-ledger-query.ts";
+import { inventoryActor, inventoryId, inventoryScope, ledgerDisplayEntry, ledgerEntry, ledgerNumberedParameters, ledgerParameters, ledgerSnapshot } from "../../../tests/support/synthetic-inventory-ledger-query.ts";
 import { createSalesSessionAuthenticator } from "./authentication.ts";
 import { createInventoryLedgerQueryHttpPlugin } from "./inventory-ledger-query-http.ts";
 import type { InventoryLedgerQueryHttpOptions } from "./inventory-ledger-query-http.ts";
@@ -130,4 +130,31 @@ test("SYNTHETIC ledger HTTP: request disconnect aborts forwarded read and late r
   await app.ready(); const pending = app.inject({ method: "POST", url: URL, payload: ledgerParameters() }); await entered; assert.ok(raw); assert.ok(forwarded);
   const before = raw.listenerCount("aborted"); raw.emit("aborted"); assert.equal(forwarded.aborted, true); release();
   const response = await pending; assert.equal(response.statusCode, 408); assert.equal(raw.listenerCount("aborted"), before - 1); assert.equal(app.server.listening, false);
+});
+
+test("SYNTHETIC ledger HTTP: typed reversal filter, recorded direction and warehouse authorization", async t => {
+  let reads = 0, allowed = true;
+  const f = await setup(t, {
+    authorization: { async authorize() { if (!allowed) throw new DomainError("FORBIDDEN", "Unauthorized test warehouse"); return inventoryScope; } },
+    reader: { async readLedger(read) {
+      reads++;
+      assert.equal(read.parameters.filter?.businessType, "UNAPPROVE");
+      const original = ledgerEntry(1, "TRANSFER");
+      const e = { ...original, eventKind: "UNAPPROVE" as const, reversesEntryId: ledgerEntry(2).id, quantityDelta: "-3",
+        display: { ...ledgerDisplayEntry(1).display!, businessType: "UNAPPROVE" as const, balanceTransition: {
+          state: "KNOWN" as const, before: "6", after: "3", reason: "RECORDED_BALANCE_TRANSITION" as const } } };
+      const snapshot = ledgerSnapshot(read, [e]);
+      return { ...snapshot, data: { ...snapshot.data, page: 1, filteredTotal: "1" } };
+    } }
+  });
+  const query = ledgerNumberedParameters({ filter: { dateFrom: null, dateTo: null, source: "", businessType: "UNAPPROVE" } });
+  const post = () => f.app.inject({ method: "POST", url: URL, payload: query, headers: { "x-naijue-ledger-transition": "recorded-v1" } });
+  const response = await post(); assert.equal(response.statusCode, 200, response.body);
+  const row = response.json().entries[0];
+  assert.equal(response.json().filteredTotal, "1");
+  assert.deepEqual([row.eventKind, row.display.businessType, row.quantityDelta, row.source.endpoint, row.display.balanceTransition.after],
+    ["UNAPPROVE", "UNAPPROVE", "-3", "TO", "3"]);
+  allowed = false;
+  assert.equal((await post()).statusCode, 403);
+  assert.equal(reads, 1);
 });

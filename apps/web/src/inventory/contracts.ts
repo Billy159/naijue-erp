@@ -90,7 +90,11 @@ export interface InventoryPage {
   readonly allMatchesTotal: StockTotal;
   readonly readReference: string;
 }
+export type InventoryPageRows = Omit<InventoryPage, 'allMatchesTotal'>;
+export type InventoryPageView = InventoryPageRows & { readonly allMatchesTotal?: StockTotal };
 export interface InventoryReader {
+  readPage?(read: QueryRead<InventoryParameters>): Promise<InventoryPageView>;
+  readTotal?(read: QueryRead<InventoryParameters>): Promise<StockTotal>;
   readInventory(read: QueryRead<InventoryParameters>): Promise<InventoryPage>;
   readCandidates(read: QueryRead<CandidateParameters>): Promise<CandidatePage>;
 }

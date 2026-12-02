@@ -188,10 +188,11 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
       let rows: Row[], filteredTotal: string | undefined;
       if (parameters.page !== undefined) {
         const f = parameters.filter!;
-        // Derive business labels from the original source, never the delta sign.
+        // A reversal is a distinct business action. For other entries, keep the original source classification.
         const displayDate = `CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN to_char(l.business_date,'YYYY-MM-DD')
             ELSE to_char(l.posted_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') END`;
         const displayBusinessType = `CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN 'BASELINE'
+            WHEN l.event_kind='UNAPPROVE' THEN 'UNAPPROVE'
             WHEN (tl.id IS NOT NULL ${this.runtime27 ? '' : 'OR htl.id IS NOT NULL'}) AND l.endpoint='TO' THEN 'TRANSFER_IN'
             WHEN (tl.id IS NOT NULL ${this.runtime27 ? '' : 'OR htl.id IS NOT NULL'}) AND l.endpoint='FROM' THEN 'TRANSFER_OUT'
             WHEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'} IN ('SALE','RETURN','EXCHANGE') THEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'}

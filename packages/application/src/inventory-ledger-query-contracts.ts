@@ -6,7 +6,7 @@ import type { InventoryLedgerBalanceTransition } from "./inventory-ledger-balanc
 /** Technical response bound, not a business history or quantity limit. */
 export const INVENTORY_LEDGER_MAX_PAGE_SIZE = 200;
 export interface InventoryLedgerCursor { readonly postedAt: string; readonly entryId: EntityId<"ledger"> }
-export const INVENTORY_LEDGER_BUSINESS_TYPES = ["BASELINE", "TRANSFER_IN", "TRANSFER_OUT", "SALE", "RETURN", "EXCHANGE", "UNKNOWN"] as const;
+export const INVENTORY_LEDGER_BUSINESS_TYPES = ["BASELINE", "TRANSFER_IN", "TRANSFER_OUT", "SALE", "RETURN", "EXCHANGE", "UNAPPROVE", "UNKNOWN"] as const;
 export type InventoryLedgerBusinessType = typeof INVENTORY_LEDGER_BUSINESS_TYPES[number];
 export interface InventoryLedgerFilter {
   /** Display date: baseline businessDate; otherwise postedAt in Asia/Shanghai. Inclusive. */

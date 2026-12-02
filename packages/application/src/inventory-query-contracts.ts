@@ -43,6 +43,8 @@ export interface InventoryQueryPage {
   readonly allMatchesTotal: InventoryStockTotal;
   readonly readReference: string;
 }
+export type InventoryPageRows = Omit<InventoryQueryPage, "allMatchesTotal">;
+export interface InventoryFilterTotal { readonly allMatchesTotal: InventoryStockTotal }
 export interface InventoryOutputSummary {
   readonly kind: "summary"; readonly readReference: string; readonly exactTotalProducts: number;
   readonly warehouseLabels: readonly string[]; readonly allMatchesTotal: InventoryStockTotal;
@@ -164,6 +166,8 @@ export interface InventoryScopedRead<P> {
  */
 export interface TrustedInventorySnapshotReader {
   readInventory(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryQueryPage>>;
+  readPage?(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryPageRows>>;
+  readTotal?(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryFilterTotal>>;
   readCandidates(read: InventoryScopedRead<InventoryCandidateQuery>): Promise<InventoryReadSnapshot<InventoryCandidatePage>>;
   /** Complete executed filter in one RR snapshot, with bounded native product batches.
    * The final complete frame is emitted only after confirmed read COMMIT.

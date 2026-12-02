@@ -1,7 +1,9 @@
-import type { InventoryCellTarget, InventoryColorFit, InventoryPage, InventoryProduct, InventoryRow, InventorySize, StockCell } from '../contracts.ts';
+import { inventorySourceRowVisible } from "../display-projection.ts";
+import type { InventoryCellTarget, InventoryColorFit, InventoryPageRows, InventoryProduct, InventoryRow, InventorySize, StockCell } from '../contracts.ts';
 
 /** Geometry is supplied by the verified renderer, never inferred from the Demo. */
 export interface InventoryWindowLayout {
+  readonly hideKnownZeroRows?: boolean;
   readonly heights: Readonly<Record<InventoryWindowRow['kind'], number>>;
   /** Optional cached per-row measurement, e.g. first-row product metadata wrap. */
   readonly measuredRowHeight?: (row: InventoryWindowRowContent) => number | undefined;
@@ -123,7 +125,7 @@ interface GroupIndex { readonly product: InventoryProduct; readonly group: Inven
  * Input must already have passed the canonical inventory response validator.
  */
 export class InventoryWindowModel {
-  readonly data: InventoryPage;
+  readonly data: InventoryPageRows;
   readonly rows: readonly InventoryWindowRow[];
   readonly sections: readonly InventoryWindowSection[];
   readonly totalHeight: number;
@@ -139,7 +141,7 @@ export class InventoryWindowModel {
   readonly #hideFit: boolean;
   readonly #displayGroups: ReadonlyMap<string, readonly GroupIndex[]>;
 
-  constructor(data: InventoryPage, layout: InventoryWindowLayout) {
+  constructor(data: InventoryPageRows, layout: InventoryWindowLayout) {
     for (const kind of ['section-header', 'warehouse', 'color-total', 'product-total'] as const) positive(layout.heights[kind], 'row height');
     nonnegative(layout.heights['section-description'], 'optional section description height');
     this.data = data;
@@ -204,7 +206,10 @@ export class InventoryWindowModel {
         for (const related of displayGroups.values()) {
           const group = related[0]!;
           const groupKey = this.#hideFit ? JSON.stringify([product.id, group.color.id, null]) : inventoryColorFitKey(product.id, group.color.id, group.fit.id);
-          const displayRows = [...new Map(related.flatMap(part => part.rows.map(row => [row.warehouse.id, row] as const))).values()];
+          const displayRows = [...new Map(related.flatMap(part => part.rows
+            .filter(row => !layout.hideKnownZeroRows || inventorySourceRowVisible(row))
+            .map(row => [row.warehouse.id, row] as const))).values()];
+          if (layout.hideKnownZeroRows && !displayRows.length) continue;
           if (collapsed) continue;
           if (this.#collapsedColors.has(groupKey)) {
             append(index, { kind: 'color-total', key: JSON.stringify(['color-total', groupKey]), product, group, groupKey, reason: 'collapsed', firstInProduct: rows.length === productStart, firstInColorFit: true });

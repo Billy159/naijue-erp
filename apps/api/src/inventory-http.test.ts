@@ -350,3 +350,36 @@ test("inventory output spool F01: deadline during final stat never starts a succ
   assert.equal(response.json().error.code, "INVENTORY_READ_ABORTED"); assert.equal(networkStarted, false);
   assert.equal(response.headers["x-inventory-readiness"], undefined); assert.equal(response.body.includes('"kind":"complete"'), false); assert.deepEqual(await readdir(directory), []);
 });
+
+test("inventory split view: page three and four omit totals, each request authorizes current scope, legacy response unchanged", async t => {
+  let pages = 0, totals = 0;
+  const f = await setup(t, { reader: { ...syntheticInventoryReader(401),
+    async readPage(read) {
+      pages++;
+      const full = syntheticInventorySnapshot(read, 401), { allMatchesTotal, ...data } = full.data;
+      assert.equal(allMatchesTotal.knownQuantity, "-802");
+      return { ...full, data };
+    },
+    async readTotal(read) {
+      totals++; assert.equal(read.parameters.page, 1);
+      return { readiness: "ready", readReference: "total-1", data: { allMatchesTotal: syntheticInventorySnapshot(read,401).data.allMatchesTotal } };
+    }
+  } });
+  const read = (view: string, payload: object) => f.app.inject({ method: "POST", url: "/inventory/query", payload,
+    headers: { "x-naijue-inventory-view": view } });
+  for (const n of [3,4]) {
+    const result = await read("page",inventoryParameters(n));
+    assert.equal(result.statusCode,200,result.body);
+    assert.equal(result.json().products.length,100);
+    assert.equal(result.json().page,n); assert.equal(result.json().allMatchesTotal,undefined);
+  }
+  assert.equal(totals,0);
+  const filter=inventoryParameters().filter, result=await read("total",{filter});
+  assert.equal(result.statusCode,200,result.body);
+  assert.deepEqual(result.json(),{allMatchesTotal:{knownQuantity:"-802",completeness:"complete",unknownCells:0}});
+  assert.equal((await read("total",{...inventoryParameters(3)})).statusCode,400);
+  assert.equal((await read("total",{filter:{...filter,warehouses:[{id:inventoryId("warehouse",999),label:"untrusted"}]}})).statusCode,403);
+  assert.equal((await read("other",{filter})).statusCode,400);
+  assert.equal(pages,2); assert.equal(totals,1); assert.equal(f.calls.authorize,4);
+  assert.equal((await f.post(inventoryParameters())).json().allMatchesTotal.knownQuantity,"-802");
+});

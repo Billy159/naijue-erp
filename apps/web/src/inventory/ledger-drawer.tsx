@@ -13,13 +13,10 @@ import type { InventoryLedgerBusinessType, InventoryLedgerCapability, InventoryL
 import { createInventoryLedgerQuery } from './ledger-http-reader.ts';
 import { formatQuantity } from './model.ts';
 import { ledgerBalanceTransitionView } from './ledger-balance-transition-view.ts';
+import { ledgerBusinessTypeLabel, ledgerBusinessTypeLabels } from './ledger-business-type.ts';
 import './ledger.css';
 
-const typeLabels: Readonly<Record<InventoryLedgerBusinessType, string>> = {
-  BASELINE: '库存初始化 / 期初', TRANSFER_IN: '调拨入', TRANSFER_OUT: '调拨出',
-  SALE: '销货出库', RETURN: '退货入库', EXCHANGE: '换货', UNKNOWN: '未知类型',
-};
-const typeOptions = [{ value: '__ledger_all_types__', label: '全部类型' }, ...Object.entries(typeLabels).map(([value, label]) => ({ value, label })),
+const typeOptions = [{ value: '__ledger_all_types__', label: '全部类型' }, ...Object.entries(ledgerBusinessTypeLabels).map(([value, label]) => ({ value, label })),
   { value: 'PURCHASE_UNAVAILABLE', label: '进货（暂未提供）', disabled: true }];
 
 /** Native last-30-days filter default, using the same Shanghai day boundary as
@@ -46,8 +43,8 @@ function LedgerTypeSelect(props: { readonly scope: ReadScope; readonly value: In
   }, [props.scope, retry]);
   return <div ref={host} data-ledger-type>{ready ? <DemoSingleSelectAction presentation="flat" label="业务类型" value={props.value ?? '__ledger_all_types__'} options={typeOptions} popupWidth={300}
     disabled={props.disabled || !props.scope.active} open={open && !props.disabled && props.scope.active} onOpenChange={setOpen}
-    onChange={value => { if (props.scope.active && !props.disabled && (value === '__ledger_all_types__' || Object.hasOwn(typeLabels, value))) props.onChange(value === '__ledger_all_types__' ? null : value as InventoryLedgerBusinessType); }} />
-    : <><UIButton disabled={!error || props.disabled} aria-label="业务类型" className="ledger-type-placeholder" onClick={() => setRetry(value => value + 1)}>{error ? '重试类型选项' : props.value ? typeLabels[props.value] : '全部类型'}</UIButton>{error && <span role="alert">类型选项未加载。</span>}</>}</div>;
+    onChange={value => { if (props.scope.active && !props.disabled && (value === '__ledger_all_types__' || Object.hasOwn(ledgerBusinessTypeLabels, value))) props.onChange(value === '__ledger_all_types__' ? null : value as InventoryLedgerBusinessType); }} />
+    : <><UIButton disabled={!error || props.disabled} aria-label="业务类型" className="ledger-type-placeholder" onClick={() => setRetry(value => value + 1)}>{error ? '重试类型选项' : props.value ? ledgerBusinessTypeLabels[props.value] : '全部类型'}</UIButton>{error && <span role="alert">类型选项未加载。</span>}</>}</div>;
 }
 
 export function InventoryLedgerDrawer(props: { readonly parent: ReadScope; readonly target: InventoryCellTarget; readonly currentQuantity?: string | null; readonly capability: InventoryLedgerCapability; readonly close: () => void }) {
@@ -131,7 +128,7 @@ function LedgerResults({ query, target, scope, capability, initialFilter }: {
     <div className="ledger-stats" aria-live="polite">{data ? `共 ${BigInt(data.filteredTotal!).toLocaleString('zh-CN')} 条 · 每页 20 条` : '每页 20 条'}</div>
     <div className="table-scroll ledger-scroll"><StandardReadTable<InventoryLedgerEntry> label="当前仓库规格库存流水" rows={data?.entries ?? []} plainCellContent columns={[
       { title: '时间', render: (_, item) => <time dateTime={item.eventKind === 'CUTOFF_BASELINE' ? item.businessDate : item.postedAt} title={item.postedAt}>{item.eventKind === 'CUTOFF_BASELINE' ? item.display!.date : new Date(item.postedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</time> },
-      { title: '业务类型', render: (_, item) => typeLabels[item.display!.businessType] },
+      { title: '业务类型', render: (_, item) => ledgerBusinessTypeLabel(item) },
       { title: '变化', render: (_, item) => `${BigInt(item.quantityDelta) > 0n ? '+' : ''}${formatQuantity(item.quantityDelta)}` },
       { title: '变化前 → 后', render: (_, item) => { const view = ledgerBalanceTransitionView(item.display!.balanceTransition); return <span title={view.title}>{view.text}</span>; } },
       { title: '来源单据', render: (_, item) => item.display!.sourceNumber === null ? '未记录'

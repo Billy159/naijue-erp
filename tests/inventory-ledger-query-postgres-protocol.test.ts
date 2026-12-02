@@ -34,6 +34,7 @@ function historyEntries(): InventoryLedgerEntry[] {
 }
 class ScriptedPool implements PgInventoryLedgerQueryPool, PgInventoryLedgerQueryClient {
   calls: { sql: string; values: unknown[] }[] = []; releases: (Error | boolean | undefined)[] = []; connects = 0;
+  runtime27 = false;
   entries: InventoryLedgerEntry[] = [ledgerEntry(0), ledgerEntry(1, "TRANSFER"), ledgerEntry(2, "CUTOFF_BASELINE")];
   transform: ((stage: string, rows: Row[]) => Row[]) | undefined;
   failAt: string | undefined; failRollback = false; afterQuery: ((stage: string) => void) | undefined;
@@ -52,6 +53,7 @@ class ScriptedPool implements PgInventoryLedgerQueryPool, PgInventoryLedgerQuery
           size_group_id: s.sizeGroup.id, size_group_name: s.sizeGroup.label, size_id: s.size.id, size_code: s.size.code, size_name: s.size.label, size_member: true }]; break;
       }
       case "publication": {
+        if (this.runtime27) { rows = [{ id: ledgerBatchId, ready: true }]; break; }
         const counts = { WAREHOUSE: 1, SKU: 1, INVENTORY_LEDGER: 1, IMPORT_BATCH: 1 };
         rows = [{ id: ledgerBatchId, completed: true, final_approval: true, warehouse_published: true, sku_published: true,
           checkpoint: { sequence: 3, cursor: 4, counts, expected: counts } }]; break;
@@ -357,7 +359,7 @@ function layer4bKnown(n:number,before:string,after:string,kind:"SALES"|"TRANSFER
   let e=layer4bDisplay(ledgerEntry(n,kind));
   if(e.source.kind==="TRANSFER"&&endpoint)e={...e,source:{...e.source,endpoint}};
   return {...e,eventKind:reverse?"UNAPPROVE":"APPROVE",reversesEntryId:reverse?inventoryId("ledger",20000+n):null,
-    quantityDelta:(BigInt(after)-BigInt(before)).toString(),display:{...e.display!,balanceTransition:{state:"KNOWN",before,after,reason:"RECORDED_BALANCE_TRANSITION"}}};
+    quantityDelta:(BigInt(after)-BigInt(before)).toString(),display:{...e.display!,...(reverse?{businessType:"UNAPPROVE" as const}:{}),balanceTransition:{state:"KNOWN",before,after,reason:"RECORDED_BALANCE_TRANSITION"}}};
 }
 test("LIVE layer4B RED reader: thirteen pre-capability NULL pairs stay UNKNOWN while six new native pairs are exact KNOWN",async()=>{
   const pool=new ScriptedPool();const old=Array.from({length:13},(_,n)=>layer4bDisplay(ledgerEntry(n,n===2?"CUTOFF_BASELINE":n%2?"TRANSFER":"SALES")));
@@ -433,5 +435,38 @@ test('SCRIPTED current 27 ledger fails closed on unpublished and malformed evide
     const runtime = { profile: 'EXACT27' as const, contract: 'UNIFIED_ORDINARY_RUNTIME27_V1' as const, async assertReady() {} };
     await assert.rejects(new PostgresInventoryLedgerQueryReader(pool, undefined, runtime).readLedger(ledgerRead()));
     assert.equal(stages(pool).at(-1), 'ROLLBACK');
+  }
+});
+
+test("SCRIPTED ledger reversal: documented action drives labels and count/page filters in both query profiles", async () => {
+  for (const runtime27 of [false, true]) {
+    const pool = new ScriptedPool(); pool.runtime27 = runtime27;
+    const from = layer4bKnown(0, "7", "10", "TRANSFER", true, "FROM");
+    const to = layer4bKnown(1, "6", "3", "TRANSFER", true, "TO");
+    const sales = layer4bKnown(2, "8", "11", "SALES", true);
+    const original = layer4bKnown(3, "10", "7", "TRANSFER", false, "FROM");
+    pool.entries = [from, to, sales, {...original, display: {...original.display!, businessType: "TRANSFER_OUT"}}];
+    const reader = new PostgresInventoryLedgerQueryReader(pool, undefined, runtime27 ? {
+      profile: "EXACT27", contract: "UNIFIED_ORDINARY_RUNTIME27_V1", async assertReady(client, purpose) {
+        assert.equal(client, pool); assert.equal(purpose, "ORDINARY_DOCUMENT_READ");
+      }
+    } : undefined);
+    const filter = async (businessType: "UNAPPROVE" | "TRANSFER_OUT" | "TRANSFER_IN" | null, page = 1) =>
+      (await reader.readLedger(ledgerRead(ledgerNumberedParameters({ page, filter: { dateFrom: null, dateTo: null, source: "", businessType } })))).data;
+    const reversal = await filter("UNAPPROVE");
+    assert.equal(reversal.filteredTotal, "3");
+    assert.deepEqual(reversal.entries.map(e => [e.display!.businessType, e.quantityDelta, e.display!.balanceTransition.after]), [
+      ["UNAPPROVE", "3", "10"], ["UNAPPROVE", "-3", "3"], ["UNAPPROVE", "3", "11"],
+    ]);
+    assert.deepEqual((await filter("TRANSFER_OUT")).entries.map(e => e.id), [original.id]);
+    assert.equal((await filter("TRANSFER_IN")).filteredTotal, "0");
+    assert.equal((await filter(null)).filteredTotal, "4");
+    assert.equal((await filter("UNAPPROVE", 2)).filteredTotal, "3");
+    assert.ok(pool.calls.filter(({values}) => values[5] === "UNAPPROVE").every(({sql}) =>
+      /WHEN l\.event_kind='UNAPPROVE' THEN 'UNAPPROVE'[\s\S]*?THEN 'TRANSFER_IN'/.test(sql)
+      && sql.includes("display_business_type=$6::text")));
+    pool.transform = (stage, rows) => ["numbered-with-count", "numbered-entries"].includes(stage) ? rows.map(row =>
+      row.id === from.id ? {...row, display_business_type:"TRANSFER_OUT"} : row) : rows;
+    await assert.rejects(filter(null), /Invalid trusted inventory ledger response/);
   }
 });

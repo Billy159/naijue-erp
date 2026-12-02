@@ -84,3 +84,11 @@ export function projectInventoryColors(product: InventoryProduct): readonly Inve
     return { color: groups[0]!.color, fit: null, rows, sources: groups, sizeTotals, get total() { return sum(groups.map(group => group.total)); } };
   });
 }
+
+
+/** Whether a display row has a nonzero or unresolved underlying inventory fact.
+ * Check raw FIT coordinates, not a net count that can cancel to zero. */
+export function inventorySourceRowVisible(row: InventoryRow): boolean {
+  if (row.total.unknownCells || row.total.knownQuantity !== "0") return true;
+  return Object.values(row.cells).some(cell => cell.state === 'unknown' || cell.state === 'known' && cell.quantity !== "0");
+}

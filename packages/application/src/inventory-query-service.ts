@@ -2,7 +2,7 @@ import type { ActorContext } from "./ports.ts";
 import { DomainError } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import type { InventoryCandidateQuery, InventoryQuery, InventoryQueryDependencies, InventoryReadIntent, InventoryReadScope } from "./inventory-query-contracts.ts";
-import { checkedCandidateSnapshot, checkedInventorySnapshot, checkedInventoryOutputFrames } from "./inventory-query-response.ts";
+import { checkedCandidateSnapshot, checkedInventorySnapshot, checkedInventoryTotalSnapshot, checkedInventoryOutputFrames } from "./inventory-query-response.ts";
 import { checkedInventoryScope, parseInventoryCandidateQuery, parseInventoryQuery, parseInventoryOutputQuery } from "./inventory-query-validation.ts";
 
 export function checkedInventoryActor(actor: ActorContext): ActorContext {
@@ -22,6 +22,8 @@ export function createInventoryQueryService(dependencies: InventoryQueryDependen
   // Capture explicit providers. No runtime fixture, role default or catalog preload is installed here.
   const authorize = dependencies.authorization.authorize.bind(dependencies.authorization);
   const readInventory = dependencies.reader.readInventory.bind(dependencies.reader);
+  const readPage = dependencies.reader.readPage?.bind(dependencies.reader) ?? readInventory;
+  const readTotal = dependencies.reader.readTotal?.bind(dependencies.reader);
   const readCandidates = dependencies.reader.readCandidates.bind(dependencies.reader);
   const readOutput = dependencies.reader.readInventoryOutput?.bind(dependencies.reader);
   async function scopeFor(actor: ActorContext, intent: InventoryReadIntent, signal: AbortSignal): Promise<InventoryReadScope> {
@@ -33,7 +35,26 @@ export function createInventoryQueryService(dependencies: InventoryQueryDependen
     }
     return scope;
   }
+  async function inventoryRead(actor: ActorContext, parameters: InventoryQuery, signal: AbortSignal) {
+    const trustedActor = checkedInventoryActor(actor);
+    let scope = await scopeFor(trustedActor, { kind: "inventory", parameters }, signal);
+    if (parameters.filter.warehouseIds.some(id => !scope.warehouses.some(w => w.id === id))) throw new DomainError("FORBIDDEN", "Requested warehouse is outside authorized scope");
+    if (parameters.filter.warehouseIds.length) scope = Object.freeze({ ...scope, warehouses: Object.freeze(scope.warehouses.filter(w => parameters.filter.warehouseIds.includes(w.id))) });
+    return Object.freeze({ actor: trustedActor, scope, parameters, signal });
+  }
   return Object.freeze({
+    async readPage(actor: ActorContext, input: unknown, signal: AbortSignal) {
+      const request = await inventoryRead(actor, parseInventoryQuery(input), signal);
+      const result = await readPage(request); active(signal);
+      if ("allMatchesTotal" in result.data) return checkedInventorySnapshot(result, request.parameters, request.scope);
+      return checkedInventorySnapshot(result, request.parameters, request.scope, true);
+    },
+    async readTotal(actor: ActorContext, input: unknown, signal: AbortSignal) {
+      const request = await inventoryRead(actor, parseInventoryOutputQuery(input), signal);
+      if (!readTotal) throw new DomainError("INVENTORY_NOT_READY", "Independent inventory summary is unavailable");
+      const result = await readTotal(request); active(signal);
+      return checkedInventoryTotalSnapshot(result);
+    },
     async *readOutput(actor: ActorContext, input: unknown, signal: AbortSignal) {
       const trustedActor = checkedInventoryActor(actor), parameters = parseInventoryOutputQuery(input);
       let scope = await scopeFor(trustedActor, { kind: "inventory", parameters }, signal);

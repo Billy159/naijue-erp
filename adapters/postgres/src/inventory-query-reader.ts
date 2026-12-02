@@ -3,9 +3,9 @@ import type { CatalogueRetainedDeleteCapability } from "./product-query-reader.t
 import type { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { INVENTORY_MATRIX_CHUNK_MAX_UNITS, INVENTORY_PRODUCT_MAX_SIZES, INVENTORY_PRODUCT_MAX_VARIANTS, INVENTORY_TEXT_MAX_CHARS, INVENTORY_TOTAL_MAX_CHARS } from "../../../packages/application/src/inventory-query-contracts.ts";
-import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryCandidate, InventoryQueryColorFit, InventoryQueryPage, InventoryQueryProduct, InventoryReadScope, InventoryReadSnapshot, InventoryScopedRead, InventorySelection, InventoryStockCell, InventoryStockTotal, InventoryOutputFrame, TrustedInventorySnapshotReader } from "../../../packages/application/src/inventory-query-contracts.ts";
+import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryCandidate, InventoryQueryColorFit, InventoryQueryPage, InventoryPageRows, InventoryFilterTotal, InventoryQueryProduct, InventoryReadScope, InventoryReadSnapshot, InventoryScopedRead, InventorySelection, InventoryStockCell, InventoryStockTotal, InventoryOutputFrame, TrustedInventorySnapshotReader } from "../../../packages/application/src/inventory-query-contracts.ts";
 import { checkedInventoryActor } from "../../../packages/application/src/inventory-query-service.ts";
-import { checkedCandidateSnapshot, checkedInventorySnapshot } from "../../../packages/application/src/inventory-query-response.ts";
+import { checkedCandidateSnapshot, checkedInventorySnapshot, checkedInventoryTotalSnapshot } from "../../../packages/application/src/inventory-query-response.ts";
 import { checkedInventoryScope, parseInventoryCandidateQuery, parseInventoryQuery, record } from "../../../packages/application/src/inventory-query-validation.ts";
 import { COMPLETE_SCOPE_DECISION } from "../../../packages/application/src/inventory-cutoff-import.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
@@ -180,7 +180,7 @@ const catalog = (seasonArray: boolean) => `WITH published_scope AS (
 // only the uniform publication policy. After readiness, that role can see
 // every explicit key in the approved baseline, including malformed proofs
 // that still have to go through the original native routine.
-const cutoffProofSets = (warehouses: "authorized_warehouses" | "page_warehouses", skus: "stock_skus" | "page_skus", batch: "$5" | "$8") => `
+const cutoffProofSets = (warehouses: "authorized_warehouses" | "page_warehouses", skus: "stock_skus" | "page_skus", batch: "$5" | "$8", batchProof = false) => `
   , cutoff_baseline AS MATERIALIZED (
     SELECT id FROM naijue_erp.import_batch WHERE status='IMPORTED'
       AND inventory_mode='CUTOFF_STOCK_BASELINE' AND mapping_version='STANDARD_INITIAL_EXPLICIT_KEYS_V1'
@@ -201,9 +201,38 @@ const cutoffProofSets = (warehouses: "authorized_warehouses" | "page_warehouses"
       CROSS JOIN sealed_cutoff b WHERE EXISTS (SELECT 1 FROM naijue_erp.import_record r
         WHERE r.import_batch_id=b.id AND r.target_id=s.id AND r.status='IMPORTED' AND r.target_type='SKU')
   ), explicit_cutoff_keys AS MATERIALIZED (
-    SELECT r.target_id FROM naijue_erp.import_record r JOIN sealed_cutoff b ON b.id=r.import_batch_id
+    SELECT ${batchProof ? "DISTINCT " : ""}r.target_id FROM naijue_erp.import_record r JOIN ${batchProof ? "cutoff_baseline" : "sealed_cutoff"} b ON b.id=r.import_batch_id
     WHERE r.target_id IS NOT NULL AND r.status='IMPORTED' AND r.target_type='INVENTORY_KEY'
   )`;
+// Hide only products whose applicable coordinates are all known zero. Leave
+// the full original catalogue in scope for the separate integrity check.
+const visibleStockProducts = `, candidate_zero_products AS MATERIALIZED (
+  SELECT p.id FROM matched_products p
+  WHERE EXISTS (SELECT 1 FROM filtered_skus s WHERE s.product_id=p.id)
+    AND NOT EXISTS (
+      SELECT 1 FROM filtered_skus s JOIN naijue_erp.inventory_balance b ON b.sku_id=s.id
+      JOIN authorized_warehouses w ON w.id=b.warehouse_id
+      WHERE s.product_id=p.id AND b.quantity IS DISTINCT FROM 0
+    )
+), stock_skus AS MATERIALIZED (
+  SELECT s.* FROM filtered_skus s JOIN candidate_zero_products p ON p.id=s.product_id
+) ${cutoffProofSets("authorized_warehouses", "stock_skus", "$8")},
+unproven_products AS MATERIALIZED (
+  SELECT DISTINCT s.product_id FROM stock_skus s CROSS JOIN authorized_warehouses w
+  LEFT JOIN cutoff_warehouses cw ON cw.id=w.id LEFT JOIN cutoff_skus cs ON cs.id=s.id
+  LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=s.id
+  WHERE b.warehouse_id IS NULL AND CASE
+    WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM explicit_cutoff_keys k
+                         WHERE k.target_id=naijue_erp.standard_inventory_key_id(w.id,s.id))
+      THEN false
+    ELSE naijue_erp.standard_inventory_key_proof(w.id,s.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+  END
+), visible_products AS MATERIALIZED (
+  SELECT p.id FROM matched_products p
+  WHERE NOT EXISTS (SELECT 1 FROM candidate_zero_products z WHERE z.id=p.id)
+    OR EXISTS (SELECT 1 FROM unproven_products u WHERE u.product_id=p.id)
+)`;
 function parameters(scope: InventoryReadScope, filter: InventoryQuery["filter"], batchId: string): unknown[] {
   return [scope.warehouses.map(row => row.id), scope.hallIds, filter.productIds, filter.categoryIds, filter.supplierIds, filter.fitIds, filter.seasonIds, batchId];
 }
@@ -259,11 +288,11 @@ async function catalogStatus(query: Query, values: unknown[], seasonArray: boole
   integrity(exactTotal !== undefined && Number.isSafeInteger(unknown), "Inventory totals cannot be represented by the native DTO");
   return { exactTotal, allMatchesTotal: total(quantity, unknown) };
 }
-async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: boolean, runtime26: NativeRuntime26Capability | undefined, retainedDelete: boolean, runtime27: boolean, pageSkuIds: readonly string[], sealedOnly = false, maintained = false): Promise<CatalogStatus | undefined> {
+async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: boolean, runtime26: NativeRuntime26Capability | undefined, retainedDelete: boolean, runtime27: boolean, pageSkuIds: readonly string[], sealedOnly = false, maintained = false, batchProof = false): Promise<CatalogStatus | undefined> {
   const excludePage = runtime27 && pageSkuIds.length > 0;
   const row = one(await query(`/* inventory:${sealedOnly ? "catalog-sealed-status" : "catalog-status"} */ ${catalog(seasonArray)}${runtime27 ? `, stock_skus AS MATERIALIZED (
       SELECT s.* FROM filtered_skus s ${excludePage ? "WHERE NOT (s.id = ANY($9::uuid[]))" : ""}
-    ) ${cutoffProofSets("authorized_warehouses", "stock_skus", "$8")}${maintained ? `, maintained_facts AS (
+    ) ${cutoffProofSets("authorized_warehouses", "stock_skus", "$8", batchProof)}${maintained ? `, maintained_facts AS (
       SELECT coalesce(bool_or(
         (k.balance_present AND (k.ledger_entries<=0 OR k.quantity IS NULL OR k.version IS NULL OR k.version<=0 OR k.last_operation_id IS NULL))
         OR (NOT k.balance_present AND (k.ledger_entries<>0 OR k.quantity IS NOT NULL OR k.version IS NOT NULL OR k.last_operation_id IS NOT NULL OR k.proof_state='NONZERO'))
@@ -297,15 +326,15 @@ async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: 
       SELECT DISTINCT l.warehouse_id,l.sku_id FROM naijue_erp.inventory_ledger l
       JOIN authorized_warehouses w ON w.id=l.warehouse_id JOIN stock_skus s ON s.id=l.sku_id
     )${sealedOnly ? "" : `, missing AS MATERIALIZED (
-      SELECT w.id warehouse_id,s.id sku_id,CASE WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL
-        THEN naijue_erp.standard_inventory_key_id(w.id,s.id) END explicit_id
+      SELECT w.id warehouse_id,s.id sku_id,${batchProof ? "cw.id IS NOT NULL AND cs.id IS NOT NULL AS sealed, naijue_erp.standard_inventory_key_id(w.id,s.id)" : "CASE WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL THEN naijue_erp.standard_inventory_key_id(w.id,s.id) END"} explicit_id
       FROM authorized_warehouses w CROSS JOIN stock_skus s
       LEFT JOIN cutoff_warehouses cw ON cw.id=w.id LEFT JOIN cutoff_skus cs ON cs.id=s.id
       WHERE NOT EXISTS (SELECT 1 FROM stored b WHERE b.warehouse_id=w.id AND b.sku_id=s.id)
     ), missing_states AS MATERIALIZED (
-      SELECT CASE WHEN explicit_id IS NOT NULL AND explicit_id NOT IN (SELECT target_id FROM explicit_cutoff_keys)
-        THEN 'EXPLICIT_ZERO' ELSE naijue_erp.standard_inventory_key_proof(warehouse_id,sku_id)->>'state' END AS state
-      FROM missing
+      ${batchProof ? `SELECT CASE WHEN k.target_id IS NOT NULL THEN naijue_erp.standard_inventory_key_proof(m.warehouse_id,m.sku_id)->>'state'
+        WHEN m.sealed THEN 'EXPLICIT_ZERO' ELSE 'UNKNOWN' END AS state
+      FROM missing m LEFT JOIN explicit_cutoff_keys k ON k.target_id=m.explicit_id` : `SELECT CASE WHEN explicit_id IS NOT NULL AND explicit_id NOT IN (SELECT target_id FROM explicit_cutoff_keys)
+        THEN 'EXPLICIT_ZERO' ELSE naijue_erp.standard_inventory_key_proof(warehouse_id,sku_id)->>'state' END AS state FROM missing`}
     )`}, stock_summary AS (
       SELECT ${sealedOnly ? `
         EXISTS (SELECT 1 FROM stored b WHERE b.quantity IS NULL OR b.version IS NULL OR b.version<=0 OR b.last_operation_id IS NULL)
@@ -314,9 +343,9 @@ async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: 
           UNION ALL
           (SELECT warehouse_id,sku_id FROM posted EXCEPT SELECT warehouse_id,sku_id FROM stored)
         )` : `EXISTS (SELECT 1 FROM missing_states WHERE state IS NULL OR state NOT IN ('UNKNOWN','EXPLICIT_ZERO'))
-        OR EXISTS (SELECT 1 FROM stored b WHERE b.quantity IS NULL OR b.version IS NULL OR b.version<=0 OR b.last_operation_id IS NULL
-          OR NOT EXISTS (SELECT 1 FROM posted l WHERE l.warehouse_id=b.warehouse_id AND l.sku_id=b.sku_id))
-        OR EXISTS (SELECT 1 FROM posted l WHERE NOT EXISTS (SELECT 1 FROM stored b WHERE b.warehouse_id=l.warehouse_id AND b.sku_id=l.sku_id))`} AS invalid_balance,
+        OR EXISTS (SELECT 1 FROM stored b WHERE b.quantity IS NULL OR b.version IS NULL OR b.version<=0 OR b.last_operation_id IS NULL)
+        OR EXISTS ((SELECT warehouse_id,sku_id FROM stored EXCEPT SELECT warehouse_id,sku_id FROM posted)
+          UNION ALL (SELECT warehouse_id,sku_id FROM posted EXCEPT SELECT warehouse_id,sku_id FROM stored))`} AS invalid_balance,
         ${sealedOnly ? "'0'::text" : "(SELECT count(*)::text FROM missing_states WHERE state IS DISTINCT FROM 'EXPLICIT_ZERO')"} AS unknown_count,
         (SELECT coalesce(sum(quantity),0)::text FROM stored) AS quantity
     )`}` : ''}
@@ -507,7 +536,7 @@ function pageCoverage(warehouses: InventoryReadScope["warehouses"], skuIds: read
 }
 
 async function productMatrices(query: Query, products: Row[], input: InventoryQuery, scope: InventoryReadScope, batchId: string, runtime27 = false,
-  observeCoverage?: (progress: InventoryPageCoverage) => void, useMaintainedPage = false): Promise<{ matrices: InventoryQueryProduct[]; skuIds: string[]; maintained: boolean }> {
+  observeCoverage?: (progress: InventoryPageCoverage) => void, useMaintainedPage = false, batchProof = false): Promise<{ matrices: InventoryQueryProduct[]; skuIds: string[]; maintained: boolean }> {
   bounded(products, input.pageSize); const pageIds = products.map(row => id("product", row.id));
   let sizes: Row[] = []; let skus: Row[] = []; let balances: Row[] = []; let skuIds: string[] = []; let maintained = false;
   if (pageIds.length) {
@@ -538,14 +567,14 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
         SELECT id,hall_id FROM naijue_erp.warehouse WHERE id=ANY($1::uuid[]) AND hall_id=ANY($2::uuid[])
       ), page_skus AS MATERIALIZED (
         SELECT id,product_id,color_id,fit_id,size_id FROM naijue_erp.sku WHERE id=ANY($3::uuid[])
-      ) ${cutoffProofSets("page_warehouses", "page_skus", "$5")}, page_explicit_cutoff_keys AS MATERIALIZED (
+      ) ${cutoffProofSets("page_warehouses", "page_skus", "$5", batchProof)}, page_explicit_cutoff_keys AS MATERIALIZED (
         SELECT DISTINCT target_id FROM explicit_cutoff_keys
       )
       SELECT w.id warehouse_id,s.id sku_id,b.quantity::text,b.version,b.last_operation_id,
         ${maintained ? "coalesce(b.balance_present,false)" : "b.warehouse_id IS NOT NULL"} balance_present,
         CASE WHEN ${maintained ? "b.balance_present" : "b.warehouse_id IS NOT NULL"} THEN NULL
           ${maintained ? "WHEN b.proof_state IS NOT NULL THEN b.proof_state" : ""}
-          WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL AND explicit.target_id IS NULL THEN 'EXPLICIT_ZERO'
+          ${batchProof ? "WHEN explicit.target_id IS NULL THEN CASE WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL THEN 'EXPLICIT_ZERO' ELSE 'UNKNOWN' END" : "WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL AND explicit.target_id IS NULL THEN 'EXPLICIT_ZERO'"}
           ELSE naijue_erp.standard_inventory_key_proof(w.id,s.id)->>'state' END zero_proof_state,
         ${maintained ? "coalesce(b.ledger_entries,0)>0" : "coalesce(ledger.present,false)"} ledger_present
       FROM page_warehouses w CROSS JOIN page_skus s
@@ -559,7 +588,7 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
         WHERE l.warehouse_id=w.id AND l.sku_id=s.id LIMIT 1
       ) ledger ON true`}
       LEFT JOIN page_explicit_cutoff_keys explicit ON explicit.target_id=CASE
-        WHEN ${maintained ? "NOT coalesce(b.balance_present,false) AND b.proof_state IS NULL" : "b.warehouse_id IS NULL"} AND cw.id IS NOT NULL AND cs.id IS NOT NULL
+        WHEN ${maintained ? "NOT coalesce(b.balance_present,false) AND b.proof_state IS NULL" : "b.warehouse_id IS NULL"} ${batchProof ? "" : "AND cw.id IS NOT NULL AND cs.id IS NOT NULL"}
         THEN naijue_erp.standard_inventory_key_id(w.id,s.id) END
       ORDER BY w.id,s.id LIMIT $4` : `/* inventory:balances */
       SELECT b.warehouse_id, b.sku_id, b.quantity::text, b.version, b.last_operation_id FROM naijue_erp.inventory_balance b
@@ -647,36 +676,53 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     let completion: Extract<InventoryOutputFrame, { kind: "complete" }> | undefined; const runtime26 = this.runtime26, retainedDelete = this.retainedDelete, runtime27 = !!this.runtime27;
     yield* this.streamSnapshot<InventoryOutputFrame>(read.signal, async function* (query) {
       const batchId = await publishedBatch(query, runtime27); await verifyWarehouses(query, scope, batchId, runtime26, runtime27);
-      const values = parameters(scope, input.filter, batchId), status = await catalogStatus(query, values, seasonArray, runtime26, retainedDelete, runtime27), readReference = `inventory:${randomUUID()}`;
+      const values = parameters(scope, input.filter, batchId);
+      const full = await catalogStatus(query, values, seasonArray, runtime26, retainedDelete, runtime27);
+      const visibility = runtime27 ? visibleStockProducts : "";
+      const exactTotal = runtime27
+        ? count(one(await query(`/* inventory:output-visible-count */ ${catalog(seasonArray)}${visibility}
+            SELECT count(*)::text AS exact_total FROM visible_products`, values)).exact_total)
+        : full.exactTotal;
+      integrity(exactTotal <= full.exactTotal, "Visible inventory exceeds the matched catalogue");
+      const status = { exactTotal, allMatchesTotal: full.allMatchesTotal }, readReference = `inventory:${randomUUID()}`;
       const warehouseLabels = scope.warehouses.map(w => w.label);
       yield { kind: "summary", readReference, exactTotalProducts: status.exactTotal, warehouseLabels, allMatchesTotal: status.allMatchesTotal };
-      let count = 0, sum = 0n, unknown = 0, lastCode: Buffer | null = null, lastId: string | null = null;
-      const pageSource = `${catalog(seasonArray)} ${productSelection(seasonArray)} ORDER BY p.product_code COLLATE "C",p.id`;
+      let countProducts = 0, sum = 0n, unknown = 0, lastCode: Buffer | null = null, lastId: string | null = null;
+      const pageSource = `${catalog(seasonArray)}${visibility} ${productSelection(seasonArray)}
+        ${runtime27 ? "JOIN visible_products visible ON visible.id=p.id" : ""} ORDER BY p.product_code COLLATE "C",p.id`;
       const cursor = status.exactTotal > 100;
       // For multi-batch output, let PostgreSQL reuse the ordered catalogue plan in
       // this transaction. The non-holdable cursor is closed by COMMIT or ROLLBACK.
       if (cursor) await query(`/* inventory:output-cursor */ DECLARE inventory_output_products NO SCROLL CURSOR FOR ${pageSource}`, values);
-      while (count < status.exactTotal) {
+      while (countProducts < status.exactTotal) {
         const products = (await (cursor
           ? query("/* inventory:output-products */ FETCH FORWARD 100 FROM inventory_output_products")
           : query(`/* inventory:output-products */ ${pageSource} LIMIT $9`, [...values, 100]))).rows;
-        const pageInput = { ...input, page: count / 100 + 1 }, { matrices } = await productMatrices(query, products, input, scope, batchId, runtime27);
+        const pageInput = { ...input, page: countProducts / 100 + 1 }, { matrices } = await productMatrices(query, products, input, scope, batchId, runtime27);
         const page = checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: pageInput.page, pageSize: 100, exactTotalProducts: status.exactTotal,
           products: matrices, warehouseLabels, allMatchesTotal: status.allMatchesTotal, readReference } }, pageInput, scope).data;
         for (const product of page.products) {
           const code = Buffer.from(product.code);
           if (lastCode !== null) { const order = Buffer.compare(lastCode, code); integrity(order < 0 || order === 0 && lastId! < product.id, "Inventory output product order did not advance"); }
-          lastCode = code; lastId = product.id; count++; sum += BigInt(product.total.knownQuantity); unknown += product.total.unknownCells;
+          lastCode = code; lastId = product.id; countProducts++; sum += BigInt(product.total.knownQuantity); unknown += product.total.unknownCells;
           yield { kind: "product", product };
         }
       }
-      integrity(count === status.exactTotal && sum.toString() === status.allMatchesTotal.knownQuantity && unknown === status.allMatchesTotal.unknownCells, "Complete inventory output differs from full-filter summary");
-      completion = { kind: "complete", readReference, exactTotalProducts: count, emittedProducts: count, allMatchesTotal: status.allMatchesTotal };
+      integrity(countProducts === status.exactTotal && sum.toString() === status.allMatchesTotal.knownQuantity && unknown === status.allMatchesTotal.unknownCells, "Complete inventory output differs from full-filter summary");
+      completion = { kind: "complete", readReference, exactTotalProducts: countProducts, emittedProducts: countProducts, allMatchesTotal: status.allMatchesTotal };
     });
     // The transaction generator returns normally only after confirmed COMMIT.
     active(read.signal); integrity(completion, "Complete inventory output is unavailable"); yield completion;
   }
   async readInventory(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryQueryPage>> {
+    return this.inventoryPage(read, false);
+  }
+  async readPage(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryPageRows>> {
+    return this.runtime27 ? this.inventoryPage(read, true) : this.readInventory(read);
+  }
+  private inventoryPage(read: InventoryScopedRead<InventoryQuery>, pageOnly: false): Promise<InventoryReadSnapshot<InventoryQueryPage>>;
+  private inventoryPage(read: InventoryScopedRead<InventoryQuery>, pageOnly: true): Promise<InventoryReadSnapshot<InventoryPageRows>>;
+  private async inventoryPage(read: InventoryScopedRead<InventoryQuery>, pageOnly: boolean): Promise<InventoryReadSnapshot<InventoryPageRows>> {
     checkedInventoryActor(read.actor); const input = checkedParameters(read.parameters); const scope = inventoryScope(read.scope, input);
     const progress = this.observeProgress;
     const observe = progress && ((sample: InventoryQueryProgress) => {
@@ -692,10 +738,31 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         return query(sql, parameters);
       } : query;
       let status = this.runtime27 ? undefined : await catalogStatus(totalsQuery, values, this.seasonArray, this.runtime26, this.retainedDelete);
-      const products = (await query(`/* inventory:products */ ${catalog(this.seasonArray)}
-        ${productSelection(this.seasonArray)}
-        ORDER BY p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint`, [...values, input.pageSize, String((input.page - 1) * input.pageSize)])).rows;
-      const { matrices, skuIds, maintained } = await productMatrices(query, products, input, scope, batchId, !!this.runtime27, observe, true);
+      const pageParameters = [...values, input.pageSize, String((input.page - 1) * input.pageSize)];
+      let products: Row[], visibleTotal: number | undefined;
+      if (this.runtime27) {
+        const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray)}${visibleStockProducts},
+          page_products AS (
+            ${productSelection(this.seasonArray)} JOIN visible_products visible ON visible.id=p.id
+            ORDER BY p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint
+          )
+          SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
+            coalesce(jsonb_agg(page_products ORDER BY product_code COLLATE "C", id),'[]'::jsonb) AS page_rows
+          FROM page_products`, pageParameters));
+        visibleTotal = count(page.exact_total);
+        integrity(Array.isArray(page.page_rows), "Invalid visible inventory page");
+        products = page.page_rows as Row[];
+      } else {
+        products = (await query(`/* inventory:products */ ${catalog(this.seasonArray)}
+          ${productSelection(this.seasonArray)}
+          ORDER BY p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint`, pageParameters)).rows;
+      }
+      const { matrices, skuIds, maintained } = await productMatrices(query, products, input, scope, batchId, !!this.runtime27, observe, true, pageOnly);
+      if (pageOnly) {
+        const readReference = `inventory:${randomUUID()}`;
+        return checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: input.page, pageSize: input.pageSize,
+          exactTotalProducts: visibleTotal, products: matrices, warehouseLabels: scope.warehouses.map(w => w.label), readReference } }, input, scope, true);
+      }
       if (!status) {
         // Both partitions are read and qualified within one RR snapshot. The
         // global catalogue checks still cover all matched products and SKUs.
@@ -706,8 +773,34 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         status = { exactTotal: rest.exactTotal, allMatchesTotal: total(sum, unknown) };
       }
       const readReference = `inventory:${randomUUID()}`;
-      return checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: input.page, pageSize: input.pageSize, exactTotalProducts: status.exactTotal,
+      return checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: input.page, pageSize: input.pageSize, exactTotalProducts: visibleTotal ?? status.exactTotal,
         products: matrices, warehouseLabels: scope.warehouses.map(row => row.label), allMatchesTotal: status.allMatchesTotal, readReference } }, input, scope);
+    });
+  }
+  async readTotal(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryFilterTotal>> {
+    checkedInventoryActor(read.actor); const input = checkedParameters(read.parameters); const scope = inventoryScope(read.scope, input);
+    return this.snapshot(read.signal, async query => {
+      const native = !!this.runtime27;
+      const batchId = await publishedBatch(query, native);
+      await verifyWarehouses(query, scope, batchId, this.runtime26, native);
+      const values = parameters(scope, input.filter, batchId);
+      const readReference = `inventory-total:${randomUUID()}`;
+      let allMatchesTotal: InventoryStockTotal;
+      if (!native) {
+        allMatchesTotal = (await catalogStatus(query, values, this.seasonArray, this.runtime26, this.retainedDelete)).allMatchesTotal;
+      } else {
+        // Bound per-statement work and reuse one RR snapshot and one pool slot.
+        let sum = 0n, unknown = 0;
+        for (let i = 0; i < scope.warehouses.length; i += NATIVE_STOCK_WAREHOUSE_BATCH) {
+          const warehouses = scope.warehouses.slice(i, i + NATIVE_STOCK_WAREHOUSE_BATCH).map(w => w.id);
+          const group = (await catalogStatusGroup(query, [warehouses, ...values.slice(1)],
+            this.seasonArray, this.runtime26, this.retainedDelete, true, [], false, false, true))!;
+          sum += aggregate(group.allMatchesTotal.knownQuantity); unknown += group.allMatchesTotal.unknownCells;
+        }
+        integrity(Number.isSafeInteger(unknown), "Inventory count cannot be represented by the native DTO");
+        allMatchesTotal = total(sum, unknown);
+      }
+      return checkedInventoryTotalSnapshot({ readReference, readiness: "ready", data: { allMatchesTotal } });
     });
   }
   async readCandidates(read: InventoryScopedRead<InventoryCandidateQuery>): Promise<InventoryReadSnapshot<InventoryCandidatePage>> {

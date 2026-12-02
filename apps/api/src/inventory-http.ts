@@ -92,7 +92,11 @@ export function createInventoryHttpPlugin(options: InventoryHttpOptions): Fastif
         }
         const actor = actors.get(request); const state = reads.get(request);
         if (!actor || !state) throw new Error("Missing trusted inventory request context");
-        const snapshot = await read(actor, request.body, state.controller.signal);
+        const view = request.headers["x-naijue-inventory-view"];
+        if (view !== undefined && (url !== "/inventory/query" || (view !== "page" && view !== "total"))) rejectInventoryInput();
+        if (url === "/inventory/query") reply.header("Vary", "X-Naijue-Inventory-View");
+        const selected = view === "page" ? service.readPage : view === "total" ? service.readTotal : read;
+        const snapshot = await selected(actor, request.body, state.controller.signal);
         return reply.header("X-Inventory-Read-Reference", snapshot.readReference)
           .header("X-Inventory-Readiness", snapshot.readiness).send(snapshot.data);
       });

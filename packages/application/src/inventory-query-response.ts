@@ -1,6 +1,6 @@
 import { DomainError } from "../../domain/src/errors.ts";
 import { Buffer } from "node:buffer";
-import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryCandidate, InventoryQueryColorFit, InventoryQueryPage, InventoryQueryProduct, InventoryQueryRow, InventoryReadScope, InventoryReadSnapshot, InventorySelection, InventoryStockCell, InventoryStockTotal, InventoryOutputFrame, InventoryOutputSummary } from "./inventory-query-contracts.ts";
+import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryCandidate, InventoryQueryColorFit, InventoryQueryPage, InventoryPageRows, InventoryFilterTotal, InventoryQueryProduct, InventoryQueryRow, InventoryReadScope, InventoryReadSnapshot, InventorySelection, InventoryStockCell, InventoryStockTotal, InventoryOutputFrame, InventoryOutputSummary } from "./inventory-query-contracts.ts";
 import { equalTotal, exactInteger, idValue, numberValue, record, rejectInventoryResponse as reject, stockTotal, sumTotals, textValue } from "./inventory-query-validation.ts";
 import type { EntityKind } from "../../domain/src/values.ts";
 import { INVENTORY_MATRIX_CHUNK_MAX_UNITS, INVENTORY_PRODUCT_MAX_SIZES, INVENTORY_PRODUCT_MAX_VARIANTS } from "./inventory-query-contracts.ts";
@@ -124,9 +124,11 @@ function envelope(value: unknown): { row: Record<string, unknown>; readReference
   return { row, readReference, readiness: "ready" };
 }
 function pageLength(total: number, page: number, size: number): number { return Math.min(size, Math.max(0, total - (page - 1) * size)); }
-export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, scope: InventoryReadScope): InventoryReadSnapshot<InventoryQueryPage> {
+export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, scope: InventoryReadScope): InventoryReadSnapshot<InventoryQueryPage>;
+export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, scope: InventoryReadScope, rowsOnly: true): InventoryReadSnapshot<InventoryPageRows>;
+export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, scope: InventoryReadScope, rowsOnly = false): InventoryReadSnapshot<InventoryPageRows> {
   const { row: envelopeRow, readReference, readiness } = envelope(value);
-  const row = record(envelopeRow.data, ["page", "pageSize", "exactTotalProducts", "products", "warehouseLabels", "allMatchesTotal", "readReference"], [], reject);
+  const row = record(envelopeRow.data, ["page", "pageSize", "exactTotalProducts", "products", "warehouseLabels", "readReference", ...(rowsOnly ? [] : ["allMatchesTotal"])], [], reject);
   if (row.page !== query.page || row.pageSize !== query.pageSize || row.readReference !== readReference) reject();
   const exactTotalProducts = numberValue(row.exactTotalProducts, 0, reject);
   if (query.filter.productIds.length && exactTotalProducts > query.filter.productIds.length) reject();
@@ -140,12 +142,19 @@ export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, 
   }
   const warehouseLabels = list(row.warehouseLabels, scope.warehouses.length).map(label => textValue(label, reject));
   if (warehouseLabels.length !== scope.warehouses.length || warehouseLabels.some((label, index) => label !== scope.warehouses[index]!.label)) reject();
+  const page = { page: query.page, pageSize: query.pageSize, exactTotalProducts, products: Object.freeze(products),
+    warehouseLabels: Object.freeze(warehouseLabels), readReference };
+  if (rowsOnly) return Object.freeze({ readReference, readiness, data: Object.freeze(page) });
   const allMatchesTotal = stockTotal(row.allMatchesTotal);
   const pageTotal = sumTotals(products.map(row => row.total));
   if (exactTotalProducts === 0 || products.length === exactTotalProducts) equalTotal(allMatchesTotal, pageTotal);
-  const data: InventoryQueryPage = Object.freeze({ page: query.page, pageSize: query.pageSize, exactTotalProducts,
-    products: Object.freeze(products), warehouseLabels: Object.freeze(warehouseLabels), allMatchesTotal, readReference });
+  const data: InventoryQueryPage = Object.freeze({ ...page, allMatchesTotal });
   return Object.freeze({ readReference, readiness, data });
+}
+export function checkedInventoryTotalSnapshot(value: unknown): InventoryReadSnapshot<InventoryFilterTotal> {
+  const { row, readReference, readiness } = envelope(value);
+  const data = record(row.data, ["allMatchesTotal"], [], reject);
+  return Object.freeze({ readReference, readiness, data: Object.freeze({ allMatchesTotal: stockTotal(data.allMatchesTotal) }) });
 }
 export async function* checkedInventoryOutputFrames(values: AsyncIterable<unknown>, query: InventoryQuery, scope: InventoryReadScope): AsyncIterable<InventoryOutputFrame> {
   let summary: InventoryOutputSummary | undefined, completion: Extract<InventoryOutputFrame, { kind: "complete" }> | undefined, completed = false, count = 0, sum = 0n, unknown = 0, previous: { code: Buffer; id: string } | undefined;

@@ -77,6 +77,7 @@ export function checkedLedgerPage(value: unknown, parameters: InventoryLedgerQue
         const date = businessDate(text(display.date)), filter = parameters.filter!;
         if (!INVENTORY_LEDGER_BUSINESS_TYPES.includes(display.businessType as never) || display.navigation !== 'NOT_CHECKED'
           || (filter.dateFrom !== null && date < filter.dateFrom) || (filter.dateTo !== null && date > filter.dateTo)
+          || (display.businessType === "UNAPPROVE" && item.eventKind !== "UNAPPROVE")
           || (filter.businessType !== null && display.businessType !== filter.businessType)) return invalid();
         if (display.sourceNumber !== null) text(display.sourceNumber);
         const operator = object(display.operator, ['accountId', 'name', 'labelBasis']);
