@@ -6,7 +6,7 @@ NODE_BIN="/Users/billy/.local/opt/node-v24.21.0-darwin-arm64/bin"
 export PATH="${NODE_BIN}:$PATH"
 
 SSH_HOST="${NAIJUE_SSH_HOST:-naijue@100.91.40.86}"
-SSH_KEY="${NAIJUE_SSH_KEY:-/Users/billy/Desktop/Workspace/project-007-业务管理系统/monitor/normal-admission-20261112-01/release-b16447fbc81f4d64.key}"
+SSH_KEY="${NAIJUE_SSH_KEY:-${ROOT}/config/private/release.key}"
 SSH_OPTS=(-o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -i "$SSH_KEY")
 
 remote() {

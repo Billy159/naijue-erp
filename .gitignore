@@ -5,3 +5,5 @@ handoff/
 .env
 .env.*
 !*.example
+config/private/
+tools/tplus-1900-sync/.*.gz
