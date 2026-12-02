@@ -74,12 +74,12 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
     sourcemap: false,
     logLevel: 'warning',
     plugins: [{
-      name: 'stub-legacy-fresh35-host-session',
+      name: 'stub-legacy-install-boundaries',
       setup(b) {
-        b.onResolve({ filter: /fresh35-host-session\.mjs$/ }, args => ({ path: args.path, namespace: 'legacy-stub' }));
+        b.onResolve({ filter: /(?:fresh35-host-session|whole-sales-admission-v1)\.mjs$/ }, args => ({ path: args.path, namespace: 'legacy-stub' }));
         b.onLoad({ filter: /.*/, namespace: 'legacy-stub' }, () => ({
           contents: [
-            'const unused = () => { throw new Error("Legacy fresh35-host-session is unused in unified serve-main runtime"); };',
+            'const unused = () => { throw new Error("Legacy install boundary is unused in unified serve-main runtime"); };',
             'export const admitFresh35SyntheticOrdinaryPoolV1 = unused;',
             'export const admitFresh35OrdinaryPoolV2 = unused;',
             'export const admitFresh35CompactZeroOrdinaryPoolV2 = unused;',
@@ -88,6 +88,7 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
             'export const assertFresh35OrdinaryLeaseV2 = unused;',
             'export const assertFresh35OrdinaryAdmissionCurrentV2 = unused;',
             'export const consumeFresh35VerificationV1 = unused;',
+            'export const assertWholeSalesAdmissionV1 = unused;',
           ].join('\n'),
           loader: 'js',
         }));
