@@ -104,6 +104,7 @@ function inventoryCoordinates(data: InventoryPageView, parameters: Readonly<Inve
   if (productIds.size && data.exactTotalProducts > productIds.size) reject();
   const skuCoordinates = new Map<string, string>();
   const warehouseLabelById = new Map<string, string>();
+  const warehouseIdByLabel = new Map<string, string>();
   const labelIndices = new Map<string, number[]>();
   for (let i = 0; i < data.warehouseLabels.length; i++) {
     const lbl = data.warehouseLabels[i]!;
@@ -127,6 +128,11 @@ function inventoryCoordinates(data: InventoryPageView, parameters: Readonly<Inve
         const candidates = labelIndices.get(row.warehouse.label);
         const nextIndex = candidates?.find(i => i > lastIndex);
         if (nextIndex === undefined) reject();
+        if (candidates!.length === 1) {
+          const prevId = warehouseIdByLabel.get(row.warehouse.label);
+          if (prevId !== undefined && prevId !== row.warehouse.id) reject();
+          warehouseIdByLabel.set(row.warehouse.label, row.warehouse.id);
+        }
         lastIndex = nextIndex;
         rowWarehouseIds.push(row.warehouse.id);
         for (const size of product.sizes) {

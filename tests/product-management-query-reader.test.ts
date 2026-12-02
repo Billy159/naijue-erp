@@ -251,7 +251,7 @@ test("season v2 reads: ANY filter stays one product row across count/page/stock 
   const g = fixture({ seasonArray: true, overrides: { "candidate-slice": [{ exact_total: "1", id: sid("season", 7103), label: "春" }] } });
   await g.reader.readCandidates({ ...read(), parameters: { kind: "season", search: "", selectedIds: [], page: 1, pageSize: 20 } });
   for (const q of g.queries.filter(q => q.sql.includes("product-management:candidate-"))) {
-    assert.match(q.sql, /FROM authorized_products p CROSS JOIN LATERAL unnest\(p.season_ids\)/); assert.match(q.sql, /SELECT DISTINCT d.id/); assert.deepEqual(q.values.slice(0, 2), [false, [productId]]);
+    assert.match(q.sql, /FROM naijue_erp\.season d/); assert.match(q.sql, /SELECT d\.id::text/); assert.deepEqual(q.values.slice(0, 2), [false, [productId]]);
   }
   const legacy = fixture(); await legacy.reader.readList(read()); assert.ok(legacy.queries.every(q => !q.sql.includes("season_ids"))); assert.match(legacy.queries.find(q => q.sql.includes("product-management:count"))!.sql, /p.season_id = ANY/);
 });

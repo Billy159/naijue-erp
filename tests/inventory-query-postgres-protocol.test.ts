@@ -67,6 +67,8 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
       case "candidate-integrity": rows = [{ ...this.flags }]; break;
       case "catalog-sealed-status": rows = [{ ...this.flags, sealed_coverage: false, exact_total: String(this.count), quantity: "0", unknown_count: "0" }]; break;
       case "catalog-status": rows = [{ ...this.flags, exact_total: String(this.count), quantity: sql.includes("'0'::text AS quantity") ? "0" : (BigInt(this.negative) * BigInt(this.count)).toString() }]; break;
+      case "output-summary": rows = [{ exact_total: String(this.count), known_quantity: (BigInt(this.negative) * BigInt(this.count)).toString() }]; break;
+      case "total": rows = [{ known_quantity: (BigInt(this.negative) * BigInt(this.count)).toString() }]; break;
       case "output-visible-count": rows = [{ exact_total: String(this.count) }]; break;
       case "output-cursor": this.outputOffset = 0; rows = []; break;
       case "products":
@@ -77,7 +79,7 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
         if (fetch) this.outputOffset += length;
         rows = Array.from({ length }, (_, i) => ({ id: productId(offset + i), product_code: `NATIVE-${String(offset + i).padStart(6, "0")}`, name: "Synthetic native product",
           size_group_id: groupId, size_group_name: "Native source group", category_name: "Native category", supplier_name: null, season_name: null }));
-        if (stage === "products" && sql.includes("visible_products AS")) rows = [{ exact_total: String(this.count), page_rows: rows }];
+        if (stage === "products" && sql.includes("visible_products AS")) rows = [{ exact_total: String(this.count), known_quantity: (BigInt(this.negative) * BigInt(this.count)).toString(), page_rows: rows }];
         break;
       }
       case "sizes": rows = (values[0] as string[]).flatMap(id => sizes.map((size, n) => ({ product_id: id, size_group_id: groupId, size_id: size.id, size_name: size.label, display_order: n }))); break;

@@ -180,7 +180,7 @@ const catalog = (seasonArray: boolean) => `WITH published_scope AS (
 // only the uniform publication policy. After readiness, that role can see
 // every explicit key in the approved baseline, including malformed proofs
 // that still have to go through the original native routine.
-const cutoffProofSets = (warehouses: "authorized_warehouses" | "page_warehouses", skus: "stock_skus" | "page_skus", batch: "$5" | "$8", batchProof = false) => `
+const cutoffProofSets = (warehouses: "authorized_warehouses" | "page_warehouses", skus: "stock_skus" | "page_skus", batch: "$5" | "$8") => `
   , cutoff_baseline AS MATERIALIZED (
     SELECT id FROM naijue_erp.import_batch WHERE status='IMPORTED'
       AND inventory_mode='CUTOFF_STOCK_BASELINE' AND mapping_version='STANDARD_INITIAL_EXPLICIT_KEYS_V1'
@@ -201,7 +201,7 @@ const cutoffProofSets = (warehouses: "authorized_warehouses" | "page_warehouses"
       CROSS JOIN sealed_cutoff b WHERE EXISTS (SELECT 1 FROM naijue_erp.import_record r
         WHERE r.import_batch_id=b.id AND r.target_id=s.id AND r.status='IMPORTED' AND r.target_type='SKU')
   ), explicit_cutoff_keys AS MATERIALIZED (
-    SELECT ${batchProof ? "DISTINCT " : ""}r.target_id FROM naijue_erp.import_record r JOIN ${batchProof ? "cutoff_baseline" : "sealed_cutoff"} b ON b.id=r.import_batch_id
+    SELECT r.target_id FROM naijue_erp.import_record r JOIN sealed_cutoff b ON b.id=r.import_batch_id
     WHERE r.target_id IS NOT NULL AND r.status='IMPORTED' AND r.target_type='INVENTORY_KEY'
   )`;
 // Direct balance visibility: include every matched product that has at least one
@@ -274,7 +274,7 @@ async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: 
   const excludePage = runtime27 && pageSkuIds.length > 0;
   const row = one(await query(`/* inventory:${sealedOnly ? "catalog-sealed-status" : "catalog-status"} */ ${catalog(seasonArray)}${runtime27 ? `, stock_skus AS MATERIALIZED (
       SELECT s.* FROM filtered_skus s ${excludePage ? "WHERE NOT (s.id = ANY($9::uuid[]))" : ""}
-    ) ${cutoffProofSets("authorized_warehouses", "stock_skus", "$8", batchProof)}${maintained ? `, maintained_facts AS (
+    ) ${cutoffProofSets("authorized_warehouses", "stock_skus", "$8")}${maintained ? `, maintained_facts AS (
       SELECT coalesce(bool_or(
         (k.balance_present AND (k.ledger_entries<=0 OR k.quantity IS NULL OR k.version IS NULL OR k.version<=0 OR k.last_operation_id IS NULL))
         OR (NOT k.balance_present AND (k.ledger_entries<>0 OR k.quantity IS NOT NULL OR k.version IS NOT NULL OR k.last_operation_id IS NOT NULL OR k.proof_state='NONZERO'))
