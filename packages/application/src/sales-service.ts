@@ -1,5 +1,5 @@
 import { SalesSettlementMismatchError } from '../../domain/src/sales-settlement-error.ts';
-import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
+import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './source-confirmed-document-number.ts';
 import { businessDate } from '../../domain/src/values.ts';
@@ -158,7 +158,8 @@ export function createSalesService(dependencies: SalesDependencies): { execute(c
             requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "Only a draft can be approved");
             const history = (needsRetainedSalesApproval(previous) || stored?.stockBasis === 'CUTOFF_HISTORY') && tx.getRetainedSalesApprovalHistory
               ? await tx.getRetainedSalesApprovalHistory(salesId, previous.header.version) : undefined;
-            const retained = history ? certifyRetainedSalesApproval(previous, history, tx) : undefined;
+            const retained = history ? certifyRetainedSalesApproval(previous, history, tx)
+              ?? (stored?.stockBasis==='CUTOFF_HISTORY' ? await certifyHistoricalReceiveAmountApproval(previous,history,tx) : undefined) : undefined;
             if(stored?.stockBasis==='CUTOFF_HISTORY' && needsRetainedSalesApproval(previous)) {
               requireDomain(history,'UNKNOWN_PRICING_FACTS','Bound historical pricing audit is required');
               assertHistoricalUnknownRowsUnchanged(previous,history);

@@ -6,10 +6,11 @@ import type { NativeSalesCreateProposal } from "../packages/application/src/nati
 import { createNativeTransactionSalesBusinessRules } from "../packages/application/src/sales-native-facts.ts";
 import { salesPreparedDraftFitsSaveBudget } from "../packages/application/src/sales-payload-budget.ts";
 import { createSalesService } from "../packages/application/src/sales-service.ts";
+import { canonicalDocumentInventorySnapshot, planPublishedDocumentInventoryAnchor } from "../packages/domain/src/document-inventory-effects.ts";
 import type { SalesDependencies } from "../packages/application/src/ports.ts";
 import { DomainError } from "../packages/domain/src/errors.ts";
 import { minorAmount, version, quantity } from "../packages/domain/src/values.ts";
-import { actor, ids, sid, snapshot } from "./support/synthetic-fixtures.ts";
+import { actor, ids, sid, snapshot, syntheticSalesIdentity } from "./support/synthetic-fixtures.ts";
 import { SyntheticStore } from "./support/synthetic-store.ts";
 const product = sid("product", 100), method = sid("paymentMethod", 101);
 const proposal = (): NativeSalesCreateProposal => ({ businessType: "SALE", businessDate: "2026-10-21", note: null,
@@ -305,6 +306,87 @@ test('historical metadata proposal preserves factual NULL pricing instead of inv
  const d=await h.deps.unitOfWork.transaction(async tx=>{await tx.getReceipt(actor.accountId,'synthetic-readonly-prepare-bind');return prepareNativeSalesOnTransaction(h.deps,tx,actor,proposal,old.header.id,await tx.getSales(old.header.id),[ids.sku]);});assert.deepEqual(d.lines,old.lines);
  // Latest instruction supersedes SAVE rejection: preserve NULLs in an incomplete draft, gate approval separately.
  const incomplete=await h.existing.prepareExisting(actor,{...input,lines:input.lines.map(l=>({...l,dealPrice:'2.00'}))});assert.equal(incomplete.draft.lines[0]!.pricingRule,null);assert.equal(incomplete.draft.header.netDue,-400n);
+});
+
+test('first historical sales reversal can correct the original RECEIVE and reapprove without changing its method or goods', async () => {
+  const h = await existingSetup();
+  const id = h.initial.header.id;
+  const stored = await h.store.transaction(async tx => (await tx.getSales(id))!.document);
+  const originalMethod = sid('paymentMethod', 921);
+  const old = { ...stored, header: { ...stored.header, status: 'APPROVED' as const,
+    grossAmount: minorAmount('261400'), netDue: minorAmount('261400'), approvedByAccountId: null, approvedByStaffId: null, approvedAt: null },
+    lines: stored.lines.map(row => ({ ...row, dealPrice: minorAmount('130700'), lineAmount: minorAmount('261400'),
+      pricingRule: null, zeroConfirmed: null, allocatedDiscount: null })),
+    settlements: stored.settlements.map(row => ({ ...row, paymentMethodId: originalMethod, amount: minorAmount('295000') })) };
+  h.store.seedCutoffHistory(old);
+  const identity = syntheticSalesIdentity({ role: 'ADMIN' });
+  h.store.seedIdentity(identity);
+  h.store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity('10'), version: version(1),
+    lastOperationId: null, updatedAt: h.deps.now() });
+  const snapshot = { ...old, kind: 'SALES' as const };
+  const operationId = sid('operation', 922), completedAt = h.deps.now();
+  const anchor = planPublishedDocumentInventoryAnchor({ snapshot,
+    receipt: { id: operationId, action: 'MIGRATE_DOCUMENT', status: 'COMMITTED', targetKind: 'SALES', targetId: id,
+      targetVersion: version(1), actorAccountId: actor.accountId, completedAt },
+    audit: { operationId, actorAccountId: actor.accountId, occurredAt: completedAt, oldVersion: null, newVersion: version(1) },
+    coverage: { state: 'CONFIRMED', baselineBatchId: sid('operation', 923), baselineManifestSha256: 'a'.repeat(64),
+      cutoffAt: completedAt, snapshotKey: canonicalDocumentInventorySnapshot(snapshot) } });
+  let sealed = true;
+  const service = createSalesService({ ...h.deps, unitOfWork: { transaction(work) {
+    return h.deps.unitOfWork.transaction(tx => work({ ...tx, async getDocumentInventoryAnchor() { return anchor; },
+      async resolveDocumentSkus() { return [ids.sku]; },
+      async getRetainedSalesApprovalHistory(target, v, requireOrigin) {
+        const result = await tx.getRetainedSalesApprovalHistory!(target, v);
+        return sealed && requireOrigin ? result : { events: result.events, assertCurrent: result.assertCurrent };
+      } }));
+  } } });
+  await service.execute({ action: 'UNAPPROVE', actor, salesId: id, expectedVersion: version(1), requestKey: 'cash-unapprove' });
+  const before = h.store.snapshot();
+  assert.deepEqual(before.ledger.map(row => row.quantityDelta), [2n]);
+  await assert.rejects(service.execute({ action: 'APPROVE', actor, salesId: id, expectedVersion: version(2),
+    requestKey: 'cash-unbalanced' }), { code: 'SETTLEMENT_MISMATCH' });
+  const { expectedVersion: _version, ...raw } = h.input();
+  const input = { ...raw, lines: raw.lines.map(line => ({ ...line, pricingRule: null, zeroConfirmed: null, dealPrice: '1307.00' })),
+    settlements: raw.settlements.map(row => ({ ...row, paymentMethodId: originalMethod, amount: '2614.00' })) };
+  const save = { action: 'SAVE' as const, actor, expectedVersion: version(2), requestKey: 'cash-save',
+    proposal: parseNativeSalesSaveProposal(input) };
+  sealed = false;
+  await assert.rejects(service.execute(save), { code: 'SETTLEMENT_METHOD_MISMATCH' });
+  sealed = true;
+  for (const [proposal, code] of [
+    [{ ...input, note: 'changed with amount' }, 'SETTLEMENT_METHOD_MISMATCH'],
+    [{ ...input, settlements: input.settlements.map(row => ({ ...row, amount: '2613.99' })) }, 'SETTLEMENT_METHOD_MISMATCH'],
+    [{ ...input, settlements: input.settlements.map(row => ({ ...row, paymentMethodId: method })) }, 'IMMUTABLE_SETTLEMENT_METHOD'],
+  ] as const) {
+    await assert.rejects(service.execute({ ...save, proposal: parseNativeSalesSaveProposal(proposal) }), { code });
+  }
+  assert.deepEqual(h.store.snapshot(), before);
+  h.store.failNextAt = 'audit';
+  await assert.rejects(service.execute(save), /SYNTHETIC injected failure: audit/);
+  assert.deepEqual(h.store.snapshot(), before);
+  const saved = await service.execute(save);
+  assert.equal(saved.version, 3);
+  assert.deepEqual(saved.ledgerEntryIds, []);
+  const savedState = h.store.snapshot();
+  const saveAudit = savedState.audit.find(row => row.operationId === saved.operationId);
+  assert.deepEqual(saveAudit?.before?.settlements, old.settlements);
+  assert.deepEqual(saveAudit?.after.settlements, old.settlements.map(row => ({ ...row, amount: minorAmount('261400') })));
+  const approve = { action: 'APPROVE' as const, actor, salesId: id, expectedVersion: version(3), requestKey: 'cash-approve' };
+  h.store.failNextAt = 'receipt';
+  await assert.rejects(service.execute(approve), /SYNTHETIC injected failure: receipt/);
+  assert.deepEqual(h.store.snapshot(), savedState);
+  const approved = await service.execute(approve);
+  assert.equal(approved.version, 4);
+  assert.deepEqual(await service.execute(approve), approved);
+  assert.deepEqual(await service.execute(save), saved);
+  const final = h.store.snapshot();
+  assert.deepEqual(final.ledger.map(row => row.quantityDelta), [2n, -2n]);
+  assert.equal([...final.balances.values()][0]?.quantity, 10n);
+  assert.equal(final.headers.get(id)?.approvedByAccountId, actor.accountId);
+  assert.equal(final.headers.get(id)?.approvedByStaffId, identity.staffId);
+  assert.deepEqual(final.migrationOrigins.get(id), old);
+  assert.deepEqual([...final.lines.values()], old.lines);
+  assert.deepEqual([...final.settlements.values()], old.settlements.map(row => ({ ...row, amount: minorAmount('261400') })));
 });
 
 test('signed-sales successor: historical SALE quantity edit saves unbalanced draft then rejects approval with exact difference',async()=>{

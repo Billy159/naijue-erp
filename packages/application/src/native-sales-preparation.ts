@@ -1,4 +1,4 @@
-import { loadHistoricalSaleOrigin, isHistoricalSignedSale } from './sales-retained-approval.ts';
+import { isHistoricalReceiveAmountCorrection, loadHistoricalSaleOrigin, isHistoricalSignedSale } from './sales-retained-approval.ts';
 import { preservesHistoricalSignedSale, allocateCurrentSalesDiscount, sameSalesLinePricingFacts } from "./sales-business-rules.ts";
 import { SALES_PREPARE_MAX_REQUEST_BYTES, SALES_PREPARE_MAX_LINES, SALES_PREPARE_MAX_NOTE_LENGTH, salesJsonByteLength, salesPreparedDraftFitsSaveBudget } from "./sales-payload-budget.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
@@ -287,13 +287,18 @@ function unchangedProposalLine(row: Omit<NativeSalesExistingProposal['lines'][nu
 
 function retainedHistoricalProposal(proposal:NativeSalesSaveProposal|NativeSalesExistingProposal,stored:StoredSales|undefined,skuIds:readonly string[]):SalesDraft|undefined {
  const previous=stored?.document;
- if(stored?.stockBasis!=='CUTOFF_HISTORY'||!previous||previous.header.businessType!=='SALE'||!previous.lines.some(l=>l.isCurrent&&l.quantity<0n))return undefined;
+ if(stored?.stockBasis!=='CUTOFF_HISTORY'||!previous||previous.header.businessType!=='SALE')return undefined;
+ const signed=previous.lines.some(l=>l.isCurrent&&l.quantity<0n);
+ const firstReversal=previous.header.status==='DRAFT'&&previous.header.version===2;
+ if(!signed&&!firstReversal)return undefined;
  const old=previous.lines.filter(l=>l.isCurrent);
  if(proposal.lines.length!==old.length||proposal.settlements.length!==previous.settlements.length)return undefined;
  if(!proposal.lines.every((r,i)=>{const l=old[i]!;return r.existingLineId===l.id&&skuIds[i]===l.skuId&&quantity(r.quantity)===l.quantity&&r.dealPrice!==null&&money(r.dealPrice)===l.dealPrice&&r.pricingRule===l.pricingRule&&r.discountTenths===l.discountTenths&&r.isGift===l.isGift&&r.zeroConfirmed===l.zeroConfirmed;}))return undefined;
- if(!proposal.settlements.every((r,i)=>{const l=previous.settlements[i]!;return r.existingSettlementId===l.id&&r.paymentAccountId===l.paymentAccountId&&r.paymentMethodId===l.paymentMethodId&&r.direction===l.direction&&money(r.amount)===l.amount;}))return undefined;
- const draft:SalesDraft={header:{id:previous.header.id,number:previous.header.number,grossAmount:previous.header.grossAmount,netDue:previous.header.netDue,businessType:proposal.businessType,businessDate:businessDate(proposal.businessDate),note:proposal.note,hallId:proposal.hallId===null?null:entityId('hall',proposal.hallId),customerId:entityId('customer',proposal.customerId),salespersonId:proposal.salespersonId===null?null:entityId('staff',proposal.salespersonId),warehouseId:entityId('warehouse',proposal.warehouseId),orderDiscount:money(proposal.orderDiscount)},lines:structuredClone(old),settlements:structuredClone(previous.settlements)};
- return preservesHistoricalSignedSale(previous,draft,stored.stockBasis)?draft:undefined;
+ if(!proposal.settlements.every((r,i)=>{const l=previous.settlements[i]!;return r.existingSettlementId===l.id&&r.paymentAccountId===l.paymentAccountId&&r.paymentMethodId===l.paymentMethodId&&r.direction===l.direction;}))return undefined;
+ const settlements=previous.settlements.map((row,index)=>({...row,amount:money(proposal.settlements[index]!.amount)}));
+ const draft:SalesDraft={header:{id:previous.header.id,number:previous.header.number,grossAmount:previous.header.grossAmount,netDue:previous.header.netDue,businessType:proposal.businessType,businessDate:businessDate(proposal.businessDate),note:proposal.note,hallId:proposal.hallId===null?null:entityId('hall',proposal.hallId),customerId:entityId('customer',proposal.customerId),salespersonId:proposal.salespersonId===null?null:entityId('staff',proposal.salespersonId),warehouseId:entityId('warehouse',proposal.warehouseId),orderDiscount:money(proposal.orderDiscount)},lines:structuredClone(old),settlements};
+ return (signed&&preservesHistoricalSignedSale(previous,draft,stored.stockBasis))
+   ||(firstReversal&&isHistoricalReceiveAmountCorrection(previous,draft))?draft:undefined;
 }
 
 /** Original pure money rules/current facts on the already-bound outer SAVE transaction. */

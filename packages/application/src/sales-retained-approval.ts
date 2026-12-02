@@ -1,8 +1,9 @@
-import type { SalesDocument, SalesHeaderRow } from '../../domain/src/documents.ts';
+import type { SalesDocument, SalesDraft, SalesHeaderRow } from '../../domain/src/documents.ts';
 import { DomainError, requireDomain } from '../../domain/src/errors.ts';
 import { entityId, version } from '../../domain/src/values.ts';
-import type { OperationReceiptRow, SalesAuditRow } from './ports.ts';
+import type { OperationReceiptRow, SalesAuditRow, SalesTransaction } from './ports.ts';
 import { canonicalRequestValue } from './canonical-request-value.ts';
+import { sameSalesLine, sameSalesSettlement } from './sales-change-evidence.ts';
 
 /** Original-transaction immutable evidence, not client input or a source/import flag. */
 export interface SalesRetainedApprovalEvent {
@@ -115,6 +116,9 @@ export function certifyRetainedSalesApproval(document:SalesDocument,history:Sale
   // Every copied value is either the locked typed native header or a validated
   // old sparse metadata value. Financial rows are never reconstructed or filled.
   const approved:SalesDocument={...structuredClone(document),header:structuredClone(restored)};
+  return issueRetainedApproval(document, approved, owner, history);
+}
+function issueRetainedApproval(document:SalesDocument,approved:SalesDocument,owner:object,history:SalesRetainedApprovalHistory):RetainedSalesApproval {
   const proof=Object.freeze({}) as RetainedSalesApproval;
   issued.set(proof,{documentEncoding:canonicalRequestValue(document),approved,owner,assertCurrent:history.assertCurrent.bind(history)});return proof;
 }
@@ -185,6 +189,54 @@ function rewindSalesHistory(document:SalesDocument,history:SalesRetainedApproval
     rowsEqual(lines,originalLines);rowsEqual(settlements,original.settlements);
   }else if(expected!==1)fail();
   history.assertCurrent();return {header,lines,settlements};
+}
+
+/** A historic discrepancy can be closed only by adjusting its original known RECEIVE to the existing net due. */
+export function isHistoricalReceiveAmountCorrection(previous:SalesDocument,next:SalesDraft):boolean {
+  const original=previous.settlements[0], row=next.settlements[0];
+  if(previous.header.businessType!=='SALE'||previous.settlements.length!==1||next.settlements.length!==1
+    ||!original||!row||original.direction!=='RECEIVE'||original.paymentMethodId===null
+    ||original.amount===previous.header.netDue||row.amount<0n||row.amount!==previous.header.netDue
+    ||!sameSalesSettlement(original,{...row,amount:original.amount}))return false;
+  const fields=['id','number','businessType','businessDate','hallId','customerId','salespersonId','warehouseId',
+    'grossAmount','orderDiscount','netDue','note'] as const;
+  if(!fields.every(key=>previous.header[key]===next.header[key])
+    ||(next.header.responsibleStaffId!==undefined&&next.header.responsibleStaffId!==previous.header.responsibleStaffId))return false;
+  const lines=previous.lines.filter(line=>line.isCurrent);
+  const current=next.lines.filter(line=>line.isCurrent);
+  return lines.length===current.length&&lines.every((line,index)=>sameSalesLine(line,current[index]!));
+}
+
+function checkedReceiveCorrectionOrigin(locked:SalesDocument,draft:SalesDraft,history:SalesRetainedApprovalHistory):SalesDocument|undefined {
+  const origin=history.migrationOrigin;
+  if(!origin||origin.header.status!=='APPROVED'||origin.header.version!==1||locked.header.status!=='DRAFT'
+    ||!isHistoricalReceiveAmountCorrection(origin,draft))return undefined;
+  const [reversal,save]=history.events;
+  if(history.events.length!==locked.header.version-1||reversal?.audit.action!=='UNAPPROVE'
+    ||(locked.header.version===3&&save?.audit.action!=='SAVE'))return undefined;
+  rewindSalesHistory(locked,history);
+  return origin;
+}
+
+export async function provesHistoricalReceiveAmountSave(locked:SalesDocument,draft:SalesDraft,tx:SalesTransaction):Promise<boolean> {
+  if(locked.header.version!==2||!isHistoricalReceiveAmountCorrection(locked,draft)||!tx.getRetainedSalesApprovalHistory)return false;
+  const history=await tx.getRetainedSalesApprovalHistory(locked.header.id,locked.header.version,true);
+  return checkedReceiveCorrectionOrigin(locked,draft,history)!==undefined;
+}
+
+export async function certifyHistoricalReceiveAmountApproval(document:SalesDocument,history:SalesRetainedApprovalHistory,
+  tx:SalesTransaction):Promise<RetainedSalesApproval|undefined> {
+  const [reversal,save]=history.events;
+  const change=save?.audit.after, row=document.settlements[0];
+  if(document.header.version!==3||document.header.businessType!=='SALE'||document.settlements.length!==1
+    ||!row||row.direction!=='RECEIVE'||row.paymentMethodId===null||row.amount!==document.header.netDue
+    ||history.events.length!==2||reversal?.audit.action!=='UNAPPROVE'
+    ||save?.audit.action!=='SAVE'||!record(change)||!Array.isArray(change.settlements)||change.settlements.length!==1
+    ||!Array.isArray(change.lines)||change.lines.length!==0
+    ||!tx.getRetainedSalesApprovalHistory)return undefined;
+  const sealed=await tx.getRetainedSalesApprovalHistory(document.header.id,document.header.version,true);
+  const origin=checkedReceiveCorrectionOrigin(document,document,sealed);
+  return origin&&issueRetainedApproval(document,structuredClone(origin),tx,sealed);
 }
 
 const historicalOrigins=new WeakMap<object,{owner:object;assertCurrent:()=>void;encoding:string;signed:boolean;unchangedSettlements:ReadonlySet<string>}>();
