@@ -87,6 +87,7 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
             'export const closeFresh35OrdinaryAdmissionV2 = unused;',
             'export const assertFresh35OrdinaryLeaseV2 = unused;',
             'export const assertFresh35OrdinaryAdmissionCurrentV2 = unused;',
+            'export const consumeFresh35VerificationV1 = unused;',
           ].join('\n'),
           loader: 'js',
         }));
