@@ -153,16 +153,25 @@ WHERE h.status = 'DRAFT' AND h.stock_basis = 'CUTOFF_HISTORY' AND h.version >= 2
 
 
 def test_historical_transfer_unapprove(client, container, port, run_tag):
-    # Pick 1 existing baseline APPROVED transfer with 1-3 lines
+    # Pick 1 existing baseline APPROVED transfer with 1-3 lines where both warehouses and all SKU/master rows are enabled
     row = psql(
         container, port,
         """
 SELECT h.id || '|' || h.from_warehouse_id || '|' || h.to_warehouse_id || '|' || (SELECT l.sku_id FROM naijue_erp.transfer_line l WHERE l.transfer_id = h.id ORDER BY l.line_no LIMIT 1)
 FROM naijue_erp.transfer_header h
+JOIN naijue_erp.warehouse fw ON fw.id = h.from_warehouse_id AND fw.enabled
+JOIN naijue_erp.warehouse tw ON tw.id = h.to_warehouse_id AND tw.enabled
 JOIN naijue_erp.operation_receipt r ON r.target_type = 'TRANSFER' AND r.target_id = h.id AND r.action = 'MIGRATE_DOCUMENT'
 WHERE h.status = 'APPROVED' AND h.stock_basis = 'CUTOFF_HISTORY' AND h.version = 1
   AND h.import_batch_id <> 'b1900000-2026-4113-8190-000000000535'::uuid
   AND (SELECT count(*) FROM naijue_erp.transfer_line l WHERE l.transfer_id = h.id) BETWEEN 1 AND 3
+  AND NOT EXISTS (
+    SELECT 1 FROM naijue_erp.transfer_line l
+    JOIN naijue_erp.sku s ON s.id = l.sku_id
+    JOIN naijue_erp.product p ON p.id = s.product_id
+    WHERE l.transfer_id = h.id
+      AND (NOT s.enabled OR NOT p.enabled)
+  )
 ORDER BY h.business_date DESC, h.id LIMIT 1;
 """,
     )
@@ -246,9 +255,9 @@ SELECT json_build_object(
     setts = doc["settlements"]
     orig_ver = int(h["version"])
 
-    # If already corrected to 2614.00 and APPROVED, return idempotently
-    if h["status"] == "APPROVED" and len(setts) == 1 and str(setts[0]["amount"]) in ("2614.00", "2614"):
-        return {"alreadyCorrected": True, "salesId": SA_0039_ID, "version": orig_ver, "amount": setts[0]["amount"]}
+    # If already corrected to net_due (2614.00) and APPROVED, return idempotently
+    if h["status"] == "APPROVED" and len(setts) == 1 and abs(float(setts[0]["amount"]) - float(h["net_due"])) < 0.005:
+        return {"alreadyCorrected": True, "salesId": SA_0039_ID, "version": orig_ver, "amount": f"{float(setts[0]['amount']):.2f}"}
 
     # Step 1: UNAPPROVE SA-2026-10-0039
     if h["status"] == "APPROVED":
@@ -338,11 +347,9 @@ SELECT json_build_object(
             "expectedVersion": b_s["version"],
             "salesId": SA_0039_ID,
         })
-        if st_a == 200:
-            rb = psql(container, port, f"SELECT status || '|' || version || '|' || (SELECT amount FROM naijue_erp.sales_settlement WHERE sales_id = '{SA_0039_ID}' LIMIT 1) FROM naijue_erp.sales_header WHERE id = '{SA_0039_ID}';")
-            return {"path": "A_DIRECT_CORRECTION", "salesId": SA_0039_ID, "saveStatus": st_s, "approveStatus": st_a, "readback": rb}
-        else:
-            return {"path": "A_FAILED_APPROVE", "status": st_a, "body": b_a}
+        assert st_a == 200, f"Path A APPROVE failed: {st_a} {b_a}"
+        rb = psql(container, port, f"SELECT status || '|' || version || '|' || (SELECT amount FROM naijue_erp.sales_settlement WHERE sales_id = '{SA_0039_ID}' LIMIT 1) FROM naijue_erp.sales_header WHERE id = '{SA_0039_ID}';")
+        return {"path": "A_DIRECT_CORRECTION", "salesId": SA_0039_ID, "saveStatus": st_s, "approveStatus": st_a, "readback": rb}
 
     # Path B (冲红重开): VOID SA-2026-10-0039 -> prepare-create + SAVE + APPROVE replacement with 2614.00
     st_v, b_v, _, _ = client.post("/api/sales/commands", {
@@ -353,21 +360,27 @@ SELECT json_build_object(
     })
     assert st_v == 200, f"Path A SAVE failed ({st_s} {b_s}) and Path B VOID failed ({st_v} {b_v})"
 
-    # Prepare new replacement sale via /api/sales/prepare-create
+    # Prepare new replacement sale via /api/sales/prepare-create (yuan strings + current paymentAccount.payment_method_id)
+    def to_yuan(v):
+        return f"{float(v):.2f}"
+
+    pa_cur_pm = psql(container, port, f"SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = '{setts[0]['payment_account_id']}';")
+    sp_id = h["salesperson_id"] or psql(container, port, "SELECT id FROM naijue_erp.staff WHERE employment_status = '在职' LIMIT 1;")
+
     prop = {
         "businessType": h["business_type"],
         "businessDate": str(h["business_date"])[:10],
         "hallId": h["hall_id"],
         "warehouseId": h["warehouse_id"],
         "customerId": h["customer_id"],
-        "salespersonId": h["salesperson_id"],
-        "orderDiscount": to_minor(h["order_discount"]),
+        "salespersonId": sp_id,
+        "orderDiscount": to_yuan(h["order_discount"]),
         "note": f"冲红重开原单 {h['number']}（原实收 2950.00 修正为 2614.00）",
         "lines": [
             {
                 "skuId": l["sku_id"],
                 "quantity": str(int(l["quantity"])),
-                "dealPrice": to_minor(l["deal_price"]),
+                "dealPrice": to_yuan(l["deal_price"]),
                 "pricingRule": "UNIT_PRICE",
                 "discountTenths": None,
                 "zeroConfirmed": float(l["deal_price"]) == 0,
@@ -378,8 +391,9 @@ SELECT json_build_object(
         "settlements": [
             {
                 "paymentAccountId": setts[0]["payment_account_id"],
+                "paymentMethodId": pa_cur_pm,
                 "direction": "RECEIVE",
-                "amount": to_minor(h["net_due"]),
+                "amount": to_yuan(h["net_due"]),
             }
         ],
     }
@@ -431,27 +445,71 @@ def enable_five_main_barcodes(client, container, port, run_tag):
     return {"status": st, "ms": ms, "productId": PROD_510XF_ID, "newVersion": body["version"], "enabledCount": int(rb)}
 
 
+def read_master_counts(container, port):
+    raw = psql(
+        container, port,
+        """
+SELECT json_build_object(
+  'suppliers', (SELECT count(*) FROM naijue_erp.supplier),
+  'products', (SELECT count(*) FROM naijue_erp.product),
+  'skus', (SELECT count(*) FROM naijue_erp.sku),
+  'barcodes', (SELECT count(*) FROM naijue_erp.sku_barcode),
+  'seasons', (SELECT count(*) FROM naijue_erp.season),
+  'sizeGroups', (SELECT count(*) FROM naijue_erp.size_group)
+)::text;
+""",
+    )
+    return json.loads(raw)
+
+
 def test_ordinary_docs_lifecycle(client, container, port, run_tag):
-    # Pick 1 warehouse, 1 second warehouse, 1 customer, 1 payment account, and 1 new SKU with >0 stock
+    # Pick:
+    # - Transfer: new product 661JK5396311 SKU with MAIN barcode & >=1 stock from its warehouse -> another enabled warehouse
+    # - Sale: an enabled store warehouse whose enabled hall has an enabled payment_account (via payment_account_hall) & enabled payment_method, plus an enabled SKU with MAIN barcode & >=1 stock
     meta = json.loads(psql(
         container, port,
         """
 SELECT json_build_object(
-  'wh1', (SELECT json_build_object('id',id,'hall_id',hall_id) FROM naijue_erp.warehouse WHERE enabled AND name = '多立方总仓' LIMIT 1),
-  'wh2', (SELECT json_build_object('id',id,'hall_id',hall_id) FROM naijue_erp.warehouse WHERE enabled AND name <> '多立方总仓' LIMIT 1),
+  'tr', (
+    SELECT json_build_object('from_wh', w.id, 'sku', s.id)
+    FROM naijue_erp.inventory_balance b
+    JOIN naijue_erp.warehouse w ON w.id = b.warehouse_id AND w.enabled
+    JOIN naijue_erp.sku s ON s.id = b.sku_id AND s.enabled
+    JOIN naijue_erp.product p ON p.id = s.product_id AND p.enabled AND p.product_code = '661JK5396311'
+    WHERE b.quantity >= 1
+      AND EXISTS (SELECT 1 FROM naijue_erp.sku_barcode sb WHERE sb.sku_id = s.id AND sb.barcode_kind = 'MAIN' AND sb.enabled)
+    ORDER BY b.quantity DESC LIMIT 1
+  ),
+  'sa', (
+    SELECT json_build_object('wh', w.id, 'hall_id', w.hall_id, 'pa_id', pa.id, 'pm_id', pa.payment_method_id, 'sku', s.id)
+    FROM naijue_erp.inventory_balance b
+    JOIN naijue_erp.warehouse w ON w.id = b.warehouse_id AND w.enabled
+    JOIN naijue_erp.hall h ON h.id = w.hall_id AND h.enabled
+    JOIN naijue_erp.payment_account_hall pah ON pah.hall_id = h.id
+    JOIN naijue_erp.payment_account pa ON pa.id = pah.payment_account_id AND pa.enabled
+    JOIN naijue_erp.payment_method pm ON pm.id = pa.payment_method_id AND pm.enabled
+    JOIN naijue_erp.sku s ON s.id = b.sku_id AND s.enabled
+    JOIN naijue_erp.product p ON p.id = s.product_id AND p.enabled
+    WHERE b.quantity >= 1
+      AND EXISTS (SELECT 1 FROM naijue_erp.sku_barcode sb WHERE sb.sku_id = s.id AND sb.barcode_kind = 'MAIN' AND sb.enabled)
+    ORDER BY b.quantity DESC LIMIT 1
+  ),
   'cust', (SELECT id FROM naijue_erp.customer WHERE enabled LIMIT 1),
-  'pa', (SELECT id FROM naijue_erp.payment_account WHERE enabled LIMIT 1),
-  'sku', (SELECT s.id FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id WHERE p.product_code = '661JK5396311' AND s.enabled LIMIT 1)
+  'sp', (SELECT id FROM naijue_erp.staff WHERE employment_status = '在职' LIMIT 1)
 )::text;
 """,
     ))
+    assert meta["tr"] and meta["sa"] and meta["cust"] and meta["sp"], f"Missing ordinary lifecycle fixtures: {meta}"
+    to_wh = meta["sa"]["wh"]
+    if to_wh == meta["tr"]["from_wh"]:
+        to_wh = psql(container, port, f"SELECT id FROM naijue_erp.warehouse WHERE enabled AND id <> '{meta['tr']['from_wh']}' LIMIT 1;")
     # 1. Ordinary Transfer: prepare-create -> SAVE -> APPROVE -> UNAPPROVE -> VOID
     st_tp, b_tp, _, _ = client.post("/api/transfers/prepare-create", {
         "businessDate": "2026-12-02",
         "note": f"rehearsal-transfer-{run_tag}",
-        "fromWarehouseId": meta["wh1"]["id"],
-        "toWarehouseId": meta["wh2"]["id"],
-        "lines": [{"skuId": meta["sku"], "quantity": "1"}],
+        "fromWarehouseId": meta["tr"]["from_wh"],
+        "toWarehouseId": to_wh,
+        "lines": [{"skuId": meta["tr"]["sku"], "quantity": "1"}],
     })
     assert st_tp == 200, f"transfer prepare-create failed: {st_tp} {b_tp}"
     st_ts, b_ts, _, _ = client.post("/api/transfers/commands", {
@@ -476,17 +534,22 @@ SELECT json_build_object(
     st_sp, b_sp, _, _ = client.post("/api/sales/prepare-create", {
         "businessType": "SALE",
         "businessDate": "2026-12-02",
-        "hallId": meta["wh1"]["hall_id"],
-        "warehouseId": meta["wh1"]["id"],
+        "hallId": meta["sa"]["hall_id"],
+        "warehouseId": meta["sa"]["wh"],
         "customerId": meta["cust"],
-        "salespersonId": None,
-        "orderDiscount": "0",
+        "salespersonId": meta["sp"],
+        "orderDiscount": "0.00",
         "note": f"rehearsal-sale-{run_tag}",
         "lines": [{
-            "skuId": meta["sku"], "quantity": "1", "dealPrice": "249800",
+            "skuId": meta["sa"]["sku"], "quantity": "1", "dealPrice": "100.00",
             "pricingRule": "UNIT_PRICE", "discountTenths": None, "zeroConfirmed": False, "isGift": False,
         }],
-        "settlements": [{"paymentAccountId": meta["pa"], "direction": "RECEIVE", "amount": "249800"}],
+        "settlements": [{
+            "paymentAccountId": meta["sa"]["pa_id"],
+            "paymentMethodId": meta["sa"]["pm_id"],
+            "direction": "RECEIVE",
+            "amount": "100.00",
+        }],
     })
     assert st_sp == 200, f"sale prepare-create failed: {st_sp} {b_sp}"
     st_ss, b_ss, _, _ = client.post("/api/sales/commands", {
@@ -540,11 +603,13 @@ def main():
             out["cashCorrectionSA0039"] = fix_cash_sa0039(client, args.db_container, args.db_port, run_tag)
             out["fiveMainBarcodes"] = enable_five_main_barcodes(client, args.db_container, args.db_port, run_tag)
             out["ordinaryLifecycle"] = test_ordinary_docs_lifecycle(client, args.db_container, args.db_port, run_tag)
+            out["masterCounts"] = read_master_counts(args.db_container, args.db_port)
         elif args.mode == "formal-post-open":
             out["cashCorrectionSA0039"] = fix_cash_sa0039(client, args.db_container, args.db_port, run_tag)
             out["fiveMainBarcodes"] = enable_five_main_barcodes(client, args.db_container, args.db_port, run_tag)
             out["historicalTransferUnapprove"] = test_historical_transfer_unapprove(client, args.db_container, args.db_port, run_tag)
             out["inventoryBenchmark"] = benchmark_inventory(client, runs=5)
+            out["masterCounts"] = read_master_counts(args.db_container, args.db_port)
         print(json.dumps(out, ensure_ascii=False, indent=2))
     finally:
         delete_temp_session(args.db_container, args.db_port, sess_id)

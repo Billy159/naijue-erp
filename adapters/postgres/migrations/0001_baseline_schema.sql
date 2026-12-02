@@ -2887,7 +2887,7 @@ BEGIN
         AND original_audit->'after_values'->>'sourceRecordId'=source_record::text
         AND original_receipt->'result_data'->>'sourceRecordId'=source_record::text
         AND original_receipt->'result_data'->>'exposureDigest'=encode(sha256(convert_to(
-         (original_audit->'after_values'-ARRAY['baseline','sourceRecordId'])::text,'UTF8')),'hex')
+         ((original_audit->'after_values')-ARRAY['baseline','sourceRecordId'])::text,'UTF8')),'hex')
         AND to_jsonb(jsonb_populate_record(NULL::naijue_erp.sales_header,source_proof->'fields'))
          =to_jsonb(jsonb_populate_record(NULL::naijue_erp.sales_header,original_header))
         AND original_header->'hall_id' IS NOT DISTINCT FROM o->'hall_id'

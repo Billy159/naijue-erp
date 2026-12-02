@@ -9,6 +9,7 @@ BEGIN ISOLATION LEVEL READ COMMITTED;
 DO $$
 DECLARE
   r text;
+  fn_sql text;
 BEGIN
   FOR r IN
     SELECT rolname FROM pg_roles
@@ -16,6 +17,18 @@ BEGIN
   LOOP
     EXECUTE format('GRANT EXECUTE ON FUNCTION naijue_erp.standard_import_record_proof(uuid) TO %I', r);
   END LOOP;
+
+  SELECT pg_get_functiondef('naijue_erp.guard_unified_document()'::regprocedure) INTO STRICT fn_sql;
+  IF position('(original_audit->''after_values''-ARRAY[''baseline'',''sourceRecordId''])' in fn_sql) > 0 THEN
+    fn_sql := replace(
+      fn_sql,
+      '(original_audit->''after_values''-ARRAY[''baseline'',''sourceRecordId''])',
+      '((original_audit->''after_values'')-ARRAY[''baseline'',''sourceRecordId''])'
+    );
+    EXECUTE fn_sql;
+    ALTER FUNCTION naijue_erp.guard_unified_document() OWNER TO erp35_owner_20261110_r3;
+    REVOKE ALL ON FUNCTION naijue_erp.guard_unified_document() FROM PUBLIC;
+  END IF;
 END $$;
 
 -- ① Season: 春, 夏, 秋, 冬 (冬 id matches master-9 SCOPED-NATIVE-ROWS.private.json)
