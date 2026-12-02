@@ -3,8 +3,8 @@ import { ordinaryTransferReferences } from "../../../packages/application/src/na
 import {productionAdmissionReason,type ProductionGeneration} from './production-generation.ts';
 import {createAccountMaintenanceHttpPlugin} from './account-maintenance-http.ts';
 import {PostgresAccountMaintenanceUnitOfWork} from '../../../adapters/postgres/src/account-maintenance-store.ts';
-import {admitFresh35SyntheticOrdinaryPoolV1,admitFresh35OrdinaryPoolV2,admitFresh35CompactZeroOrdinaryPoolV2,describeFresh35OrdinaryAdmissionV2,closeFresh35OrdinaryAdmissionV2} from '../../../tools/unified-import/fresh35-host-session.mjs';
 import type {Fresh35CurrentProductionServiceInput,Fresh35OrdinaryAdmissionV2} from '../../../tools/unified-import/fresh35-host-session.mjs';
+import type {Runtime27Admission35Hooks} from '../../../adapters/postgres/src/runtime27-command-issuer.ts';
 import type {CapacityRuntimeTarget} from './capacity-runtime-probe.ts';
 import { Ordinary27ProductWarehouseStockReader } from '../../../adapters/postgres/src/ordinary27-product-warehouse-stock-reader.ts';
 import { createOrdinary27ProductCapacityFactory } from '../../../adapters/postgres/src/ordinary27-product-capacity.ts';
@@ -702,7 +702,9 @@ async function composePostgresApi({
   let app: FastifyInstance | undefined;
   let closing = false;
   let admission35: Fresh35OrdinaryAdmissionV2 | undefined;
-  const revoke35=():void=>{if(admission35)closeFresh35OrdinaryAdmissionV2(admission35,ownedPool);};
+  let admission35Hooks: Runtime27Admission35Hooks | undefined;
+  let closeAdmission35: (() => void) | undefined;
+  const revoke35=():void=>{closeAdmission35?.();};
   const generation=productionV2?.generation;
   try {
     if(!productionV2)host.capacityRuntimePoolBinder?.(ownedPool, options.postgres.target);
@@ -712,6 +714,7 @@ async function composePostgresApi({
       ...(runtime26HistoryAuthorization !== undefined ? { requiredObservation: "HISTORY_DRAFT_TRANSFER_LINE_SET_FROM_V8" as const } : requiresRecordedLivePairs ? { requiredObservation: "RECORDED_LIVE_LEDGER_PAIRS_COMPLETE_WRITE_V8" as const } : {})
     });
     if(productionV2){
+      const fresh35=await import('../../../tools/unified-import/fresh35-host-session.mjs');
       const currentService=productionV2.currentService,compactZero=currentService?.compactZero;
       if(compactZero!==undefined){exactBag(currentService,['sha256','capacityExpiresAt','compactZero']);exactBag(compactZero,['profile','parentPins','successorSha256']);if(compactZero.profile!=='FRESH35_COMPACT_ZERO_ORDINARY_V2')throw new TypeError('Explicit compact ordinary profile required');}
       if(generation && (synthetic35 || !compactZero))throw new TypeError('Production generation requires exact installed lineage');
@@ -719,11 +722,13 @@ async function composePostgresApi({
       if(!ordinaryMaintenance || !host.capacityRuntimePoolBinder || !productionV2.capacityTarget)throw new TypeError('Production V2 requires original owned-pool capacity target');
       const {host:connectHost,port,database,user}=options.postgres.target;
       const connection={host:connectHost,port,database,user};
-      admission35=synthetic35 ? await admitFresh35SyntheticOrdinaryPoolV1(ownedPool,connection)
-        : compactZero!==undefined ? await admitFresh35CompactZeroOrdinaryPoolV2(ownedPool,connection,{sha256:currentService!.sha256,capacityExpiresAt:currentService!.capacityExpiresAt},compactZero.parentPins,compactZero.successorSha256,
+      admission35=synthetic35 ? await fresh35.admitFresh35SyntheticOrdinaryPoolV1(ownedPool,connection)
+        : compactZero!==undefined ? await fresh35.admitFresh35CompactZeroOrdinaryPoolV2(ownedPool,connection,{sha256:currentService!.sha256,capacityExpiresAt:currentService!.capacityExpiresAt},compactZero.parentPins,compactZero.successorSha256,
           generation && {admin154RecordSha256:compactZero.parentPins.sha256,record38Sha256:compactZero.successorSha256,bind:generation.bind})
-        : await admitFresh35OrdinaryPoolV2(ownedPool,connection,currentService);
-      const actual=describeFresh35OrdinaryAdmissionV2(admission35), expected=productionV2.capacityTarget;
+        : await fresh35.admitFresh35OrdinaryPoolV2(ownedPool,connection,currentService);
+      closeAdmission35=()=>{if(admission35)fresh35.closeFresh35OrdinaryAdmissionV2(admission35,ownedPool);};
+      admission35Hooks={describe:fresh35.describeFresh35OrdinaryAdmissionV2,assertLease:fresh35.assertFresh35OrdinaryLeaseV2,assertCurrent:fresh35.assertFresh35OrdinaryAdmissionCurrentV2};
+      const actual=fresh35.describeFresh35OrdinaryAdmissionV2(admission35), expected=productionV2.capacityTarget;
       if(synthetic35 && (actual.purpose!=='SYNTHETIC_ISOLATED_ORDINARY_V1' || !Number.isSafeInteger(actual.expiresAt) || actual.expiresAt! <= Date.now()))
         throw new TypeError('Current genuine synthetic ordinary admission required');
       if(actual.connectHost!==expected.host || actual.connectPort!==expected.port || actual.database!==expected.database || actual.user!==expected.role
@@ -731,7 +736,7 @@ async function composePostgresApi({
         throw new TypeError('Production V2 admission and current capacity physical target differ');
       host.capacityRuntimePoolBinder(ownedPool,options.postgres.target,admission35);
     }
-    const issuer27 = ordinary27 ? createRuntime27CommandIssuer(ownedPool, {database:options.postgres.target.database,user:options.postgres.target.user,port:options.postgres.target.port}, 'WHOLE_V2', admission35,generation?.assertOperational) : null;
+    const issuer27 = ordinary27 ? createRuntime27CommandIssuer(ownedPool, {database:options.postgres.target.database,user:options.postgres.target.user,port:options.postgres.target.port}, 'WHOLE_V2', admission35,generation?.assertOperational,admission35Hooks) : null;
     const pool = issuer27?.pool ?? (issuer === null ? ownedPool : issuer.pool);
     const ordinaryMaintenanceProof = ordinaryMaintenance && issuer27 ? createRuntime27MaintenanceCapabilities(pool, issuer27.runtime27) : null;
     const checkAdmission = async (signal?: AbortSignal): Promise<boolean> => {

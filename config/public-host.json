@@ -1,0 +1,65 @@
+{
+  "kind": "naijue-erp-production-host",
+  "http": {
+    "originMode": "same-origin",
+    "basePath": "/api"
+  },
+  "assets": {
+    "basePath": "/assets/BUILD_ID_PLACEHOLDER/"
+  },
+  "session": {
+    "verifyOnMount": true
+  },
+  "routes": {
+    "staffSettings": true,
+    "paymentSettings": true,
+    "inventory": true,
+    "sales": true,
+    "transfers": true,
+    "inventoryLedger": true,
+    "inventoryOutput": false,
+    "salesManualCreate": true,
+    "transferManualCreate": true,
+    "salesExistingEdit": true,
+    "transferExistingEdit": true,
+    "products": true,
+    "productCategories": true,
+    "barcodeSchemes": true,
+    "productViewer": true,
+    "productFullPage": true,
+    "salesProductFullPage": true,
+    "transferProductFullPage": true,
+    "accountSettings": true,
+    "productStockOverview": true,
+    "newTransferResponsibleReady": true,
+    "documentListProfile": "source-confirmed-ordinary-documents-v1",
+    "parties": {
+      "readOnly": false
+    },
+    "maintenance": {
+      "accountSettings": true,
+      "categories": true,
+      "colors": true,
+      "fits": true,
+      "paymentSettings": true,
+      "products": true,
+      "staffSettings": true,
+      "storeSettings": true
+    },
+    "productSettings": {
+      "colors": true,
+      "fits": true,
+      "groups": true,
+      "initialTab": "colors",
+      "seasons": true
+    },
+    "storeSettings": {
+      "allowHallDirectoryRead": true,
+      "allowedTabs": [
+        "stores",
+        "warehouses"
+      ],
+      "initialTab": "stores"
+    }
+  }
+}
