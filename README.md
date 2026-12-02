@@ -6,7 +6,7 @@
 
 - **Node.js**：`24.21.0`（本机路径 `/Users/billy/.local/opt/node-v24.21.0-darwin-arm64/bin`），npm `11.9.0`+
 - **数据库**：PostgreSQL `17`（本机 `/Library/PostgreSQL/17/bin`），`naijue_erp` 模式精确包含 **35 张业务表**、**166 个数据库函数**及完整行级权限策略（RLS）
-- **正式站**：`https://1n5635n614.goho.co`（蓝绿双槽零停机部署，网关层保留登录与只读查询白名单，未开放写接口返回 HTTP `403`）
+- **正式站**：`https://1n5635n614.goho.co`（蓝绿双槽零停机部署，已对齐 2026-11-30 19:00 结存并开放日常读写开单）
 - **测试站**：`https://100.91.40.86:18443`（Tailscale 内网直连，与正式库 1:1 结构，开放完整读写验收；自签 CA 见 `config/naijue-test-ca.crt`）
 - **运维私钥**：`config/private/release.key`（权限 `0600`，已在 `.gitignore` 中忽略，严禁提交入库）
 
@@ -52,5 +52,5 @@ node apps/api/src/serve-main.ts --config /abs/path/to/runtime.json
 - `config/`：公开主机配置模板、测试站 CA 证书与本地忽略的私有密钥目录 `config/private/`
 - `scripts/ops/naijue-ctl.sh`：双环境蓝绿发布、回退与状态检查入口
 - `scripts/release/build-release.mjs`：前后端一体化生产发布包构建脚本
-- `tools/tplus-1900-sync/`：在途 19:00 结存对账脚本（原样保留，发版流程不自动执行）
+- `tools/tplus-1900-sync/`：2026-11-30 19:00 结存对齐、零差核验与业务动作脚本（已完成上线，发版流程不自动执行）
 - `tests/`：后端业务规则、金额、权限、协议与架构门禁测试
