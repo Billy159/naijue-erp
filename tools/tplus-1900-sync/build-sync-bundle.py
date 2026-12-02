@@ -11,12 +11,12 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 WS = pathlib.Path("/Users/billy/Desktop/Workspace/project-007-业务管理系统")
-ROOT = WS / "naijue-erp-v0.0.1"
+ROOT = WS / "archive-20261202/naijue-erp-v0.0.1"
 DATA_DIR = ROOT / "2026年11月30日19：00T+数据"
 REV = ROOT / "outputs/FINAL-TPLUS-20261130-1900-SOURCE-REVIEW"
-OLD1111 = WS / "work/local-takeover-20261021-private-data/unified-cleaning-20261111-1000"
-CUR1116 = WS / "work/local-takeover-20261021-private-data/unified-cleaning-20261116-1100"
-OUT_PATH = WS / "work/erp-unified-20261202/tools/tplus-1900-sync/.sync-1900-bundle.json.gz"
+OLD1111 = WS / "archive-20261202/work/local-takeover-20261021-private-data/unified-cleaning-20261111-1000"
+CUR1116 = WS / "archive-20261202/work/local-takeover-20261021-private-data/unified-cleaning-20261116-1100"
+OUT_PATH = WS / "naijue-erp/tools/tplus-1900-sync/.sync-1900-bundle.json.gz"
 
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 FOUR_SUIT_CODES = {"510XF5395661", "510XF5395663", "510XK5399661", "510XK5399663"}

@@ -44,8 +44,9 @@ export function checkedLedgerPage(value: unknown, parameters: InventoryLedgerQue
     if (!Array.isArray(row.entries) || row.entries.length > parameters.pageSize) return invalid();
     const ids = new Set<string>(); let previous = parameters.after;
     for (const raw of row.entries) {
-      const item = object(raw, ['id', 'operationId', 'eventKind', 'quantityDelta', 'source', 'sourceDocumentVersion', 'reversesEntryId', 'businessDate', 'postedAt', ...(numbered ? ['display'] : [])]);
-      const entryId = entityId('ledger', uuid(item.id)); uuid(item.operationId);
+      const hasAnchor = raw !== null && typeof raw === 'object' && Object.hasOwn(raw, 'baselineAnchorOperationId');
+      const item = object(raw, ['id', 'operationId', 'eventKind', 'quantityDelta', 'source', 'sourceDocumentVersion', 'reversesEntryId', ...(hasAnchor ? ['baselineAnchorOperationId'] : []), 'businessDate', 'postedAt', ...(numbered ? ['display'] : [])]);
+      const entryId = entityId('ledger', uuid(item.id)); const operationId = uuid(item.operationId);
       if (!['APPROVE', 'UNAPPROVE', 'CUTOFF_BASELINE', 'HISTORY_REVISION'].includes(item.eventKind as string) || typeof item.quantityDelta !== 'string' || quantity(item.quantityDelta) === 0n) return invalid();
       businessDate(text(item.businessDate));
       const point = { postedAt: checkedInventoryLedgerTimestamp(item.postedAt, invalid), entryId };
@@ -54,7 +55,9 @@ export function checkedLedgerPage(value: unknown, parameters: InventoryLedgerQue
       const baseline = item.eventKind === 'CUTOFF_BASELINE';
       const historyRevision = item.eventKind === 'HISTORY_REVISION';
       if (baseline ? item.sourceDocumentVersion !== null : typeof item.sourceDocumentVersion !== 'number' || !Number.isSafeInteger(item.sourceDocumentVersion) || item.sourceDocumentVersion < (historyRevision ? 2 : 1) || item.sourceDocumentVersion > 2147483647) return invalid();
-      if ((item.eventKind === 'UNAPPROVE') !== (item.reversesEntryId !== null)) return invalid();
+      const baselineAnchorOperationId = hasAnchor ? uuid(item.baselineAnchorOperationId) : null;
+      if (item.eventKind === 'UNAPPROVE' ? (item.reversesEntryId !== null) === (baselineAnchorOperationId !== null) : (item.reversesEntryId !== null || baselineAnchorOperationId !== null)) return invalid();
+      if (baselineAnchorOperationId === operationId) return invalid();
       if (item.reversesEntryId !== null && uuid(item.reversesEntryId) === entryId) return invalid();
       const kind = (item.source as { kind?: unknown } | null)?.kind;
       if ((kind === 'HISTORY_REVISION') !== historyRevision) return invalid();

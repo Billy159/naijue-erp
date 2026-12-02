@@ -191,7 +191,7 @@ INSERT INTO naijue_erp.import_batch (
 ) VALUES (
   {sql_str(BATCH_1900_DOCS)}, 'naijue:tplus:20261130-1900', '2026-11-30T19:00+08:00',
   {sql_str(BASELINE_MANIFEST_SHA)}, '2026-11-16 03:40:00+00', 'DOCUMENT_CONVERSION_V1',
-  'DOCUMENT_CONVERSION', 'IMPORTED', '{{"sequence":1,"cursor":535}}'::jsonb,
+  'DOCUMENT_CONVERSION', 'IMPORTED', '{{"sequence":1,"cursor":535,"counts":{{}},"expected":{{}}}}'::jsonb,
   '2026-11-30 11:00:00+00', '2026-11-30 11:00:00+00', true
 ) ON CONFLICT (id) DO NOTHING;
 
@@ -201,7 +201,15 @@ INSERT INTO naijue_erp.operation_receipt (
 ) VALUES (
   {sql_str(OP_1900_STOCK)}, {sql_str(admin_account_id)}, 'tplus-1900-stock-align-20261202',
   {sql_str(BASELINE_MANIFEST_SHA)}, 'IMPORT_CHUNK', 'IMPORT', {sql_str(BASELINE_BATCH_ID)},
-  'COMMITTED', '{{"profile":"TPLUS_1900_STOCK_ALIGN_V1","alignedAt":"2026-11-30T19:00:00+08:00"}}'::jsonb,
+  'COMMITTED',
+  jsonb_build_object(
+    'operationId', {sql_str(OP_1900_STOCK)},
+    'batchId', {sql_str(BASELINE_BATCH_ID)},
+    'sequence', 1,
+    'cursor', 1,
+    'status', 'IMPORTED',
+    'ledgerEntryIds', '[]'::jsonb
+  ),
   '2026-11-30 11:00:00+00', '2026-11-30 11:00:00+00'
 ) ON CONFLICT (id) DO NOTHING;
 """)
@@ -359,12 +367,12 @@ INSERT INTO naijue_erp.transfer_header (
 INSERT INTO naijue_erp.transfer_line (
   id, transfer_id, line_no, sku_id, quantity,
   product_code_snapshot, product_name_snapshot, color_name_snapshot,
-  fit_name_snapshot, size_name_snapshot, barcode_snapshot, is_current, current_line_no
+  fit_name_snapshot, size_name_snapshot, barcode_snapshot, is_current
 ) VALUES (
   {sql_str(ln['targetId'])}, {sql_str(tid)}, {idx}, {sql_str(si['id'])}, {ln['qty']},
   {sql_str(si['product_code'])}, {sql_str(si['product_name'])},
   {sql_str(si['color_name'])}, {sql_str(si['fit_name'])}, {sql_str(si['size_name'])},
-  {sql_str(ln['bc'])}, true, {idx}
+  {sql_str(ln['bc'])}, true
 ) ON CONFLICT (id) DO NOTHING;
 """)
 
@@ -395,30 +403,26 @@ BEGIN
       )
   LOOP
     op_id := gen_random_uuid();
-    snap := jsonb_build_object(
-      'header', (SELECT to_jsonb(h) FROM naijue_erp.sales_header h WHERE h.id = rec.id),
-      'lines', COALESCE((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.line_no) FROM naijue_erp.sales_line l WHERE l.sales_id = rec.id), '[]'::jsonb),
-      'settlements', COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.line_no) FROM naijue_erp.sales_settlement s WHERE s.sales_id = rec.id), '[]'::jsonb)
-    );
+    snap := naijue_erp.unified_document_snapshot('SALES', rec.id);
     exp_digest := encode(sha256(convert_to(snap::text, 'UTF8')), 'hex');
     INSERT INTO naijue_erp.operation_receipt (
       id, actor_account_id, request_key, request_hash, action, target_type, target_id,
-      status, result_data, created_at, completed_at, target_sales_id
+      status, result_data, created_at, completed_at
     ) VALUES (
       op_id, {sql_str(admin_account_id)}::uuid, 'tplus1900-migrate-sales-' || rec.id::text, exp_digest,
       'MIGRATE_DOCUMENT', 'SALES', rec.id, 'COMMITTED',
       jsonb_build_object(
         'operationId', op_id::text, 'salesId', rec.id::text, 'batchId', {sql_str(BATCH_1900_DOCS)},
-        'status', rec.status, 'version', rec.version, 'baseline', cov,
-        'ledgerEntryIds', '[]'::jsonb, 'exposureDigest', exp_digest
-      ), ts, ts, rec.id
+        'sourceRecordId', rec.id::text, 'status', rec.status, 'version', rec.version,
+        'baseline', cov, 'ledgerEntryIds', '[]'::jsonb, 'exposureDigest', exp_digest
+      ), ts, ts
     );
     INSERT INTO naijue_erp.audit_change (
       id, operation_id, actor_account_id, object_type, object_id, action,
-      old_version, new_version, before_values, after_values, occurred_at, object_sales_id
+      old_version, new_version, before_values, after_values, occurred_at
     ) VALUES (
       gen_random_uuid(), op_id, {sql_str(admin_account_id)}::uuid, 'SALES', rec.id, 'MIGRATE_DOCUMENT',
-      NULL, rec.version, NULL, snap || jsonb_build_object('baseline', cov), ts, rec.id
+      NULL, rec.version, NULL, snap || jsonb_build_object('baseline', cov, 'sourceRecordId', rec.id::text), ts
     );
   END LOOP;
 
@@ -432,30 +436,26 @@ BEGIN
       )
   LOOP
     op_id := gen_random_uuid();
-    snap := jsonb_build_object(
-      'header', (SELECT to_jsonb(h) FROM naijue_erp.transfer_header h WHERE h.id = rec.id),
-      'lines', COALESCE((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.line_no) FROM naijue_erp.transfer_line l WHERE l.transfer_id = rec.id), '[]'::jsonb),
-      'settlements', '[]'::jsonb
-    );
+    snap := naijue_erp.unified_document_snapshot('TRANSFER', rec.id);
     exp_digest := encode(sha256(convert_to(snap::text, 'UTF8')), 'hex');
     INSERT INTO naijue_erp.operation_receipt (
       id, actor_account_id, request_key, request_hash, action, target_type, target_id,
-      status, result_data, created_at, completed_at, target_transfer_id
+      status, result_data, created_at, completed_at
     ) VALUES (
       op_id, {sql_str(admin_account_id)}::uuid, 'tplus1900-migrate-transfer-' || rec.id::text, exp_digest,
       'MIGRATE_DOCUMENT', 'TRANSFER', rec.id, 'COMMITTED',
       jsonb_build_object(
         'operationId', op_id::text, 'transferId', rec.id::text, 'batchId', {sql_str(BATCH_1900_DOCS)},
-        'status', rec.status, 'version', rec.version, 'baseline', cov,
-        'ledgerEntryIds', '[]'::jsonb, 'exposureDigest', exp_digest
-      ), ts, ts, rec.id
+        'sourceRecordId', rec.id::text, 'status', rec.status, 'version', rec.version,
+        'baseline', cov, 'ledgerEntryIds', '[]'::jsonb, 'exposureDigest', exp_digest
+      ), ts, ts
     );
     INSERT INTO naijue_erp.audit_change (
       id, operation_id, actor_account_id, object_type, object_id, action,
-      old_version, new_version, before_values, after_values, occurred_at, object_transfer_id
+      old_version, new_version, before_values, after_values, occurred_at
     ) VALUES (
       gen_random_uuid(), op_id, {sql_str(admin_account_id)}::uuid, 'TRANSFER', rec.id, 'MIGRATE_DOCUMENT',
-      NULL, rec.version, NULL, snap || jsonb_build_object('baseline', cov), ts, rec.id
+      NULL, rec.version, NULL, snap || jsonb_build_object('baseline', cov, 'sourceRecordId', rec.id::text), ts
     );
   END LOOP;
 END $anchor_535$;
@@ -493,19 +493,7 @@ BEGIN
   LOOP
     orig_base := rec.after_values->'baseline';
     orig_src := rec.after_values->'sourceRecordId';
-    IF rec.target_type = 'SALES' THEN
-      snap := jsonb_build_object(
-        'header', (SELECT to_jsonb(h) FROM naijue_erp.sales_header h WHERE h.id = rec.target_id),
-        'lines', COALESCE((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.line_no) FROM naijue_erp.sales_line l WHERE l.sales_id = rec.target_id), '[]'::jsonb),
-        'settlements', COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.line_no) FROM naijue_erp.sales_settlement s WHERE s.sales_id = rec.target_id), '[]'::jsonb)
-      );
-    ELSE
-      snap := jsonb_build_object(
-        'header', (SELECT to_jsonb(h) FROM naijue_erp.transfer_header h WHERE h.id = rec.target_id),
-        'lines', COALESCE((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.line_no) FROM naijue_erp.transfer_line l WHERE l.transfer_id = rec.target_id), '[]'::jsonb),
-        'settlements', '[]'::jsonb
-      );
-    END IF;
+    snap := naijue_erp.unified_document_snapshot(rec.target_type, rec.target_id);
     exp_digest := encode(sha256(convert_to(snap::text, 'UTF8')), 'hex');
     UPDATE naijue_erp.audit_change
     SET after_values = snap || jsonb_build_object('baseline', orig_base) || CASE WHEN orig_src IS NOT NULL THEN jsonb_build_object('sourceRecordId', orig_src) ELSE '{{}}'::jsonb END

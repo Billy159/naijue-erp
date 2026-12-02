@@ -143,3 +143,20 @@ test("SYNTHETIC ledger service: malformed trusted actor/scope cannot become a gl
   await assert.rejects(service({ reader }).readLedger({ accountId: "forged", hallId: null } as unknown as typeof inventoryActor, ledgerParameters(), new AbortController().signal));
   assert.equal(reads, 0);
 });
+
+test("SYNTHETIC ledger output: baseline-anchored historical UNAPPROVE enforces exact reversesEntryId XOR baselineAnchorOperationId", () => {
+  const read = ledgerRead();
+  const base = ledgerEntry(1, "TRANSFER");
+  const anchored = { ...base, eventKind: "UNAPPROVE" as const, reversesEntryId: null, baselineAnchorOperationId: inventoryId("operation", 777), sourceDocumentVersion: 1, quantityDelta: "1" };
+  const ok = checkedInventoryLedgerSnapshot(ledgerSnapshot(read, [anchored]), read.parameters, read.scope);
+  assert.equal(ok.data.entries[0]!.baselineAnchorOperationId, inventoryId("operation", 777));
+  assert.equal(ok.data.entries[0]!.reversesEntryId, null);
+  for (const bad of [
+    { ...anchored, reversesEntryId: inventoryId("ledger", 888) },
+    { ...anchored, baselineAnchorOperationId: anchored.operationId },
+    { ...anchored, baselineAnchorOperationId: null },
+    { ...base, baselineAnchorOperationId: inventoryId("operation", 777) },
+  ]) {
+    assert.throws(() => checkedInventoryLedgerSnapshot(ledgerSnapshot(read, [bad as never]), read.parameters, read.scope), code("INVALID_INVENTORY_LEDGER_RESPONSE"));
+  }
+});

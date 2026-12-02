@@ -80,7 +80,9 @@ function decodeEntry(row: Row, publishedBatchId: string): InventoryLedgerEntry {
   // The application response checker independently validates exact enums, quantity, timestamp and closed-source invariants.
   return { id: id("ledger", row.id), operationId: id("operation", row.operation_id), eventKind: row.event_kind as InventoryLedgerEntry["eventKind"],
     quantityDelta: stringValue(row.quantity_delta), source, sourceDocumentVersion: row.source_document_version as number | null,
-    reversesEntryId: row.reverses_entry_id === null ? null : id("ledger", row.reverses_entry_id), businessDate: row.business_date as InventoryLedgerEntry["businessDate"], postedAt: stringValue(row.posted_at) };
+    reversesEntryId: row.reverses_entry_id === null ? null : id("ledger", row.reverses_entry_id),
+    ...(row.baseline_anchor_operation_id != null ? { baselineAnchorOperationId: id("operation", row.baseline_anchor_operation_id) } : {}),
+    businessDate: row.business_date as InventoryLedgerEntry["businessDate"], postedAt: stringValue(row.posted_at) };
 }
 /** Inert injected driver seam. No pool construction, listener, migrations or database connection on construction. */
 function displayEntry(row: Row, balanceTransition: InventoryLedgerBalanceTransition): NonNullable<InventoryLedgerEntry["display"]> {
@@ -161,7 +163,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
         hr.to_version AS history_revision_version, hr.sales_id AS history_revision_sales_id, hr.transfer_id AS history_revision_transfer_id,
         hsl.header_id AS history_sales_id, hsh.batch_id AS history_sales_batch_id,
         htl.header_id AS history_transfer_id, hth.batch_id AS history_transfer_batch_id`},
-        l.source_document_version, l.reverses_entry_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${stamp("l.posted_at")} AS posted_at`;
+        l.source_document_version, l.reverses_entry_id, l.baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${stamp("l.posted_at")} AS posted_at`;
       const source = `FROM naijue_erp.inventory_ledger l JOIN naijue_erp.warehouse w ON w.id = l.warehouse_id
         LEFT JOIN naijue_erp.sales_line sl ON sl.id = l.source_sales_line_id
         LEFT JOIN naijue_erp.transfer_line tl ON tl.id = l.source_transfer_line_id

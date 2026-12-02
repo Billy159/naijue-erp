@@ -4,6 +4,7 @@ import { ReadContext } from '../loading/read-scope.ts';
 import { HttpQueryError } from '../transport/http-query.ts';
 import { parseInventoryLedgerQuery } from '../../../../packages/application/src/inventory-ledger-query-validation.ts';
 import { checkedLedgerPage, createInventoryLedgerHttpReader, createInventoryLedgerQuery } from './ledger-http-reader.ts';
+import { ledgerBusinessTypeLabel } from './ledger-business-type.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const context = () => new ReadContext({ accountId: id(1), sessionRevision: '1', permissionRevision: '1' });
@@ -126,4 +127,29 @@ test('numbered consumer retains native HISTORY_REVISION identity and nullable di
   assert.equal(parsed.entries[0]!.source.kind, 'HISTORY_REVISION'); assert.equal(parsed.entries[0]!.display!.businessType, 'RETURN');
   assert.equal(parsed.entries[0]!.display!.operator.name, null); assert.equal(parsed.entries[0]!.display!.balanceTransition.before, null);
   raw.entries[0]!.sourceDocumentVersion = 1; assert.throws(() => checkedLedgerPage(raw, numberedParameters()));
+});
+
+test('historical UNAPPROVE accepts baselineAnchorOperationId XOR reversesEntryId and preserves 调拨弃审退回/扣回 labels', () => {
+  for (const [endpoint, expectedLabel, delta] of [['FROM', '调拨弃审（退回）', '1'], ['TO', '调拨弃审（扣回）', '-1']] as const) {
+    const raw = numberedPage(1, '1');
+    Object.assign(raw.entries[0]!, {
+      eventKind: 'UNAPPROVE', quantityDelta: delta, reversesEntryId: null, baselineAnchorOperationId: id(777),
+      source: { kind: 'TRANSFER', transferId: id(12), transferLineId: id(13), endpoint },
+    });
+    Object.assign(raw.entries[0]!.display, { businessType: 'UNAPPROVE' });
+    const parsed = checkedLedgerPage(raw, numberedParameters());
+    assert.equal(parsed.entries[0]!.baselineAnchorOperationId, id(777));
+    assert.equal(ledgerBusinessTypeLabel(parsed.entries[0]!), expectedLabel);
+  }
+  const bothPresent = numberedPage(1, '1');
+  Object.assign(bothPresent.entries[0]!, { eventKind: 'UNAPPROVE', reversesEntryId: id(99), baselineAnchorOperationId: id(777) });
+  Object.assign(bothPresent.entries[0]!.display, { businessType: 'UNAPPROVE' });
+  assert.throws(() => checkedLedgerPage(bothPresent, numberedParameters()));
+  const sameOp = numberedPage(1, '1');
+  Object.assign(sameOp.entries[0]!, { eventKind: 'UNAPPROVE', reversesEntryId: null, baselineAnchorOperationId: id(11) });
+  Object.assign(sameOp.entries[0]!.display, { businessType: 'UNAPPROVE' });
+  assert.throws(() => checkedLedgerPage(sameOp, numberedParameters()));
+  const approveWithAnchor = numberedPage(1, '1');
+  Object.assign(approveWithAnchor.entries[0]!, { baselineAnchorOperationId: id(777) });
+  assert.throws(() => checkedLedgerPage(approveWithAnchor, numberedParameters()));
 });

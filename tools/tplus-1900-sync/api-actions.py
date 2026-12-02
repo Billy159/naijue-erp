@@ -33,7 +33,7 @@ FIVE_MAIN_BARCODES = [
 def psql(container, port, sql):
     r = subprocess.run(
         [
-            "docker", "exec", "-i", "-u", "61035:61035",
+            "docker", "exec", "-u", "61035:61035",
             "-e", f"LD_LIBRARY_PATH={PG_LD}",
             container, PG_BIN, "-h", "/run/postgresql", "-p", str(port),
             "-U", "erp35_admin_20261110_r3", "-d", "erp_fresh35_20261110_r3",
@@ -78,21 +78,27 @@ class ApiClient:
 
 
 def create_temp_session(container, port):
-    admin_id = psql(container, port, "SELECT id FROM naijue_erp.user_account WHERE role = 'ADMIN' AND login_enabled ORDER BY created_at LIMIT 1;")
+    row = psql(
+        container, port,
+        "SELECT u.id || '|' || u.auth_version FROM naijue_erp.user_account u "
+        "JOIN naijue_erp.staff s ON s.id = u.staff_id "
+        "WHERE s.role = 'ADMIN' AND u.login_enabled AND s.employment_status = '在职' "
+        "ORDER BY u.created_at LIMIT 1;",
+    )
+    admin_id, auth_ver = row.split("|")
     token = secrets.token_urlsafe(32)
     thash = hashlib.sha256(("naijue-erp:session:v1:" + token).encode("utf-8")).hexdigest()
-    sid = str(uuid.uuid4())
     psql(
         container, port,
-        f"INSERT INTO naijue_erp.auth_session (id, account_id, token_hash, created_at, expires_at) "
-        f"VALUES ('{sid}', '{admin_id}', '{thash}', now(), now() + interval '1 hour');",
+        f"INSERT INTO naijue_erp.auth_session (token_hash, account_id, auth_version, created_at, expires_at) "
+        f"VALUES ('{thash}', '{admin_id}', {int(auth_ver)}, now(), now() + interval '1 hour');",
     )
-    return sid, token
+    return thash, token
 
 
-def delete_temp_session(container, port, sid):
+def delete_temp_session(container, port, thash):
     try:
-        psql(container, port, f"DELETE FROM naijue_erp.auth_session WHERE id = '{sid}';")
+        psql(container, port, f"DELETE FROM naijue_erp.auth_session WHERE token_hash = '{thash}';")
     except Exception:
         pass
 
@@ -103,28 +109,56 @@ def benchmark_inventory(client, runs=5):
     summary = {}
     for _ in range(runs):
         st, body, nbytes, ms = client.post("/api/inventory/query", {
-            "page": 1, "pageSize": 100, "keyword": "", "categoryIds": [], "warehouseIds": [],
-            "seasonIds": [], "fitIds": [], "stockStatus": "ALL",
+            "filter": {"products": [], "categories": [], "warehouses": [], "suppliers": [], "fits": [], "seasons": []},
+            "page": 1, "pageSize": 100,
         })
         assert st == 200, f"inventory/query failed: {st} {body}"
         times.append(ms)
         last_bytes = nbytes
+        groups = body.get("groups") or []
         summary = {
             "exactTotalProducts": body.get("exactTotalProducts"),
             "allMatchesTotal": body.get("allMatchesTotal"),
-            "itemsReturned": len(body.get("items") or []),
+            "groupsReturned": len(groups),
             "warehouseLabels": len(body.get("warehouseLabels") or []),
-            "firstProductRows": len((body.get("items") or [{}])[0].get("rows") or []),
+            "firstProductRows": len(groups[0].get("rows") or []) if groups else 0,
         }
     return {"timesMs": times, "bytes": last_bytes, **summary}
 
 
-def test_historical_transfer_unapprove(client, container, port, run_tag):
-    # Pick 1 existing baseline APPROVED transfer with 1-3 lines
-    tid = psql(
+def restore_aborted_rehearsal_transfers(client, container, port, run_tag):
+    rows = psql(
         container, port,
         """
-SELECT h.id FROM naijue_erp.transfer_header h
+SELECT h.id || '|' || h.version
+FROM naijue_erp.transfer_header h
+WHERE h.status = 'DRAFT' AND h.stock_basis = 'CUTOFF_HISTORY' AND h.version >= 2
+  AND h.import_batch_id <> 'b1900000-2026-4113-8190-000000000535'::uuid;
+""",
+    )
+    restored = []
+    for line in rows.splitlines():
+        if not line.strip():
+            continue
+        tid, ver = line.split("|")
+        st, body, _, _ = client.post("/api/transfers/commands", {
+            "action": "APPROVE",
+            "requestKey": f"restore-hist-tr-{run_tag}-{tid[:8]}",
+            "expectedVersion": int(ver),
+            "transferId": tid,
+        })
+        assert st == 200, f"Failed to restore aborted transfer {tid}: {st} {body}"
+        restored.append({"transferId": tid, "version": body["version"]})
+    return restored
+
+
+def test_historical_transfer_unapprove(client, container, port, run_tag):
+    # Pick 1 existing baseline APPROVED transfer with 1-3 lines
+    row = psql(
+        container, port,
+        """
+SELECT h.id || '|' || h.from_warehouse_id || '|' || h.to_warehouse_id || '|' || (SELECT l.sku_id FROM naijue_erp.transfer_line l WHERE l.transfer_id = h.id ORDER BY l.line_no LIMIT 1)
+FROM naijue_erp.transfer_header h
 JOIN naijue_erp.operation_receipt r ON r.target_type = 'TRANSFER' AND r.target_id = h.id AND r.action = 'MIGRATE_DOCUMENT'
 WHERE h.status = 'APPROVED' AND h.stock_basis = 'CUTOFF_HISTORY' AND h.version = 1
   AND h.import_batch_id <> 'b1900000-2026-4113-8190-000000000535'::uuid
@@ -132,7 +166,8 @@ WHERE h.status = 'APPROVED' AND h.stock_basis = 'CUTOFF_HISTORY' AND h.version =
 ORDER BY h.business_date DESC, h.id LIMIT 1;
 """,
     )
-    assert tid, "No historical approved transfer found!"
+    assert row, "No historical approved transfer found!"
+    tid, from_wh, to_wh, sku_id = row.split("|")
     st1, b1, _, ms1 = client.post("/api/transfers/commands", {
         "action": "UNAPPROVE",
         "requestKey": f"hist-tr-unapprove-{run_tag}-{tid[:8]}",
@@ -141,25 +176,54 @@ ORDER BY h.business_date DESC, h.id LIMIT 1;
     })
     assert st1 == 200, f"Historical transfer UNAPPROVE failed: {st1} {b1}"
 
-    # Read ledger for this transfer to verify 调拨弃审（退回）/（扣回）
-    st_l, b_l, _, _ = client.post("/api/inventory/ledger/query", {
-        "page": 1, "pageSize": 20, "documentId": tid,
-    })
-    ledger_items = b_l.get("items") or [] if st_l == 200 else []
-    ledger_types = sorted({x.get("businessTypeLabel") or x.get("eventKind") for x in ledger_items})
-
-    # Re-APPROVE immediately to keep exact stock intact!
-    st2, b2, _, ms2 = client.post("/api/transfers/commands", {
-        "action": "APPROVE",
-        "requestKey": f"hist-tr-reapprove-{run_tag}-{tid[:8]}",
-        "expectedVersion": b1["version"],
-        "transferId": tid,
-    })
+    ledger_unapprove_endpoints = []
+    ledger_types = set()
+    st2 = None
+    b2 = None
+    ms2 = None
+    try:
+        # Read ledger on BOTH endpoints (from_wh & to_wh) to verify 调拨弃审（退回）/（扣回）
+        for wh_id, expected_ep in ((from_wh, "FROM"), (to_wh, "TO")):
+            st_l, b_l, _, _ = client.post(
+                "/api/inventory/ledger/query",
+                {
+                    "warehouseId": wh_id, "skuId": sku_id, "pageSize": 20, "after": None, "page": 1,
+                    "filter": {"dateFrom": None, "dateTo": None, "businessType": None, "source": ""},
+                },
+                extra_headers={"X-Naijue-Ledger-Transition": "recorded-v1"},
+            )
+            assert st_l == 200, f"inventory/ledger/query failed: {st_l} {b_l}"
+            matched = None
+            for it in (b_l.get("entries") or []):
+                disp = it.get("display") or {}
+                lbl = disp.get("businessType") or it.get("eventKind")
+                if lbl:
+                    ledger_types.add(lbl)
+                src = it.get("source") or {}
+                if it.get("eventKind") == "UNAPPROVE" and src.get("kind") == "TRANSFER" and src.get("transferId") == tid and src.get("endpoint") == expected_ep:
+                    matched = {
+                        "endpoint": expected_ep,
+                        "label": "调拨弃审（退回）" if expected_ep == "FROM" else "调拨弃审（扣回）",
+                        "quantityDelta": it.get("quantityDelta"),
+                        "baselineAnchorOperationId": it.get("baselineAnchorOperationId"),
+                        "balanceTransition": disp.get("balanceTransition"),
+                    }
+            assert matched and matched["baselineAnchorOperationId"], f"Missing UNAPPROVE {expected_ep} ledger entry with baselineAnchorOperationId: {b_l}"
+            ledger_unapprove_endpoints.append(matched)
+    finally:
+        # Re-APPROVE ALWAYS to keep exact stock intact!
+        st2, b2, _, ms2 = client.post("/api/transfers/commands", {
+            "action": "APPROVE",
+            "requestKey": f"hist-tr-reapprove-{run_tag}-{tid[:8]}",
+            "expectedVersion": b1["version"],
+            "transferId": tid,
+        })
     assert st2 == 200, f"Historical transfer re-APPROVE failed: {st2} {b2}"
     return {
         "transferId": tid,
         "unapproveStatus": st1, "unapproveVersion": b1["version"], "unapproveMs": ms1,
-        "ledgerCount": len(ledger_items), "ledgerTypes": ledger_types,
+        "ledgerBusinessTypes": sorted(ledger_types),
+        "ledgerUnapproveEndpoints": ledger_unapprove_endpoints,
         "reapproveStatus": st2, "reapproveVersion": b2["version"], "reapproveMs": ms2,
     }
 
@@ -470,6 +534,7 @@ def main():
             out["writeGuardStatus"] = st_w
             assert st_w == 403, f"Expected 403 view-only guard in phase 1, got {st_w} {b_w}"
         elif args.mode == "test-rehearsal":
+            out["restoredAbortedTransfers"] = restore_aborted_rehearsal_transfers(client, args.db_container, args.db_port, run_tag)
             out["inventoryBenchmark"] = benchmark_inventory(client, runs=3)
             out["historicalTransferUnapprove"] = test_historical_transfer_unapprove(client, args.db_container, args.db_port, run_tag)
             out["cashCorrectionSA0039"] = fix_cash_sa0039(client, args.db_container, args.db_port, run_tag)

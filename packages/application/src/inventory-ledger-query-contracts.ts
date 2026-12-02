@@ -32,7 +32,7 @@ export type InventoryLedgerSource =
 export interface InventoryLedgerEntry {
   readonly id: EntityId<"ledger">; readonly operationId: EntityId<"operation">; readonly eventKind: "APPROVE" | "UNAPPROVE" | "CUTOFF_BASELINE" | "HISTORY_REVISION";
   readonly quantityDelta: string; readonly source: InventoryLedgerSource; readonly sourceDocumentVersion: number | null;
-  readonly reversesEntryId: EntityId<"ledger"> | null; readonly businessDate: BusinessDate;
+  readonly reversesEntryId: EntityId<"ledger"> | null; readonly baselineAnchorOperationId?: EntityId<"operation">; readonly businessDate: BusinessDate;
   readonly postedAt: string;
   readonly display?: {
     readonly date: string; readonly businessType: InventoryLedgerBusinessType;

@@ -84,13 +84,17 @@ function source(value: unknown): InventoryLedgerSource {
 }
 function entry(value: unknown, numbered: boolean): InventoryLedgerEntry {
   const reject: Reject = invalidInventoryLedgerResponse;
-  const row = record(value, ["id", "operationId", "eventKind", "quantityDelta", "source", "sourceDocumentVersion", "reversesEntryId", "businessDate", "postedAt", ...(numbered ? ["display"] : [])], reject);
+  const hasAnchor = value !== null && typeof value === "object" && Object.hasOwn(value, "baselineAnchorOperationId");
+  const row = record(value, ["id", "operationId", "eventKind", "quantityDelta", "source", "sourceDocumentVersion", "reversesEntryId", ...(hasAnchor ? ["baselineAnchorOperationId"] : []), "businessDate", "postedAt", ...(numbered ? ["display"] : [])], reject);
   const provenance = source(row.source);
   if (!["APPROVE", "UNAPPROVE", "CUTOFF_BASELINE", "HISTORY_REVISION"].includes(row.eventKind as string)) reject();
   const eventKind = row.eventKind as InventoryLedgerEntry["eventKind"];
   try { if (quantity(row.quantityDelta as string) === 0n) reject(); } catch { reject(); }
+  const operationId = id("operation", row.operationId, reject);
   const reversesEntryId = row.reversesEntryId === null ? null : id("ledger", row.reversesEntryId, reject);
-  if ((eventKind === "UNAPPROVE") !== (reversesEntryId !== null) || (eventKind === "CUTOFF_BASELINE") !== (provenance.kind === "CUTOFF_BASELINE")) reject();
+  const baselineAnchorOperationId = hasAnchor ? id("operation", row.baselineAnchorOperationId, reject) : null;
+  if (eventKind === "UNAPPROVE" ? (reversesEntryId !== null) === (baselineAnchorOperationId !== null) : (reversesEntryId !== null || baselineAnchorOperationId !== null)) reject();
+  if (baselineAnchorOperationId === operationId || (eventKind === "CUTOFF_BASELINE") !== (provenance.kind === "CUTOFF_BASELINE")) reject();
   if ((eventKind === "HISTORY_REVISION") !== (provenance.kind === "HISTORY_REVISION")) reject();
   if (eventKind === "CUTOFF_BASELINE" ? row.sourceDocumentVersion !== null : typeof row.sourceDocumentVersion !== "number"
     || !Number.isSafeInteger(row.sourceDocumentVersion) || row.sourceDocumentVersion < (eventKind === "HISTORY_REVISION" ? 2 : 1) || row.sourceDocumentVersion > 2147483647) reject();
@@ -111,9 +115,11 @@ function entry(value: unknown, numbered: boolean): InventoryLedgerEntry {
         name: operator.name === null ? null : text(operator.name, reject), labelBasis: "CURRENT_REFERENCE" as const }),
       balanceTransition: transition, navigation: "NOT_CHECKED" as const });
   }
-  return Object.freeze({ id: entryId, operationId: id("operation", row.operationId, reject), eventKind, quantityDelta: row.quantityDelta as string,
+  return Object.freeze({ id: entryId, operationId, eventKind, quantityDelta: row.quantityDelta as string,
     ...(display ? { display } : {}),
-    source: provenance, sourceDocumentVersion: row.sourceDocumentVersion as number | null, reversesEntryId, businessDate: date, postedAt: checkedInventoryLedgerTimestamp(row.postedAt, reject) });
+    source: provenance, sourceDocumentVersion: row.sourceDocumentVersion as number | null, reversesEntryId,
+    ...(baselineAnchorOperationId !== null ? { baselineAnchorOperationId } : {}),
+    businessDate: date, postedAt: checkedInventoryLedgerTimestamp(row.postedAt, reject) });
 }
 export function checkedInventoryLedgerSnapshot(value: unknown, parameters: InventoryLedgerQuery, scope: InventoryReadScope): InventoryLedgerSnapshot {
   const reject: Reject = invalidInventoryLedgerResponse; const snapshot = record(value, ["readReference", "readiness", "data"], reject);
