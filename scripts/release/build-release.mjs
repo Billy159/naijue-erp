@@ -73,7 +73,25 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
     minifySyntax: true,
     sourcemap: false,
     logLevel: 'warning',
-    external: ['../../../tools/unified-import/fresh35-host-session.mjs', '*fresh35-host-session.mjs'],
+    plugins: [{
+      name: 'stub-legacy-fresh35-host-session',
+      setup(b) {
+        b.onResolve({ filter: /fresh35-host-session\.mjs$/ }, args => ({ path: args.path, namespace: 'legacy-stub' }));
+        b.onLoad({ filter: /.*/, namespace: 'legacy-stub' }, () => ({
+          contents: [
+            'const unused = () => { throw new Error("Legacy fresh35-host-session is unused in unified serve-main runtime"); };',
+            'export const admitFresh35SyntheticOrdinaryPoolV1 = unused;',
+            'export const admitFresh35OrdinaryPoolV2 = unused;',
+            'export const admitFresh35CompactZeroOrdinaryPoolV2 = unused;',
+            'export const describeFresh35OrdinaryAdmissionV2 = unused;',
+            'export const closeFresh35OrdinaryAdmissionV2 = unused;',
+            'export const assertFresh35OrdinaryLeaseV2 = unused;',
+            'export const assertFresh35OrdinaryAdmissionCurrentV2 = unused;',
+          ].join('\n'),
+          loader: 'js',
+        }));
+      },
+    }],
   });
 
   const manifest = {
@@ -90,7 +108,10 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
   const tarball = path.join(outDir, `${buildId}.tar.gz`);
   const shaFile = path.join(outDir, `${buildId}.sha256`);
   await rm(tarball, { force: true });
-  execFileSync('tar', ['-czf', tarball, '-C', outDir, buildId], { stdio: 'inherit' });
+  execFileSync('tar', ['-czf', tarball, '-C', outDir, buildId], {
+    stdio: 'inherit',
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
   const bytes = await readFile(tarball);
   const digest = createHash('sha256').update(bytes).digest('hex');
   await writeFile(shaFile, `${digest}  ${buildId}.tar.gz\n`);
