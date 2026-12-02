@@ -250,7 +250,7 @@ function validateProductDetail(value: unknown, productId: string, contractVersio
     const row=record(value,['productId','version','deletedAt','values','skus','barcodes','references']);
     if(row.productId!==productId || row.deletedAt!==null && (typeof row.deletedAt!=='string' || !Number.isFinite(Date.parse(row.deletedAt)))) return detailFailure();
     const parsed=(contractVersion === 2 ? parseProductMaintenanceCommandV2 : parseProductMaintenanceCommand)({action:'EDIT',requestKey:'validation-only',id:row.productId,expectedVersion:row.version,values:row.values,skus:row.skus,barcodes:row.barcodes});
-    if(parsed.action!=='EDIT' || parsed.skus.some(s=>s.id===null||s.expectedVersion===null) || parsed.barcodes.some(b=>b.id===null)) return detailFailure();
+    if(parsed.action!=='EDIT' || !('values' in parsed) || parsed.skus.some(s=>s.id===null||s.expectedVersion===null) || parsed.barcodes.some(b=>b.id===null)) return detailFailure();
     const refs=record(row.references,['categoryPath','supplier',contractVersion === 2 ? 'seasons' : 'season','sizeGroup','defaultBarcodeScheme']);
     const ref=(value:unknown,extra:readonly string[]=[])=>{const r=record(value,['id','name',...extra]);if(typeof r.id!=='string'||typeof r.name!=='string'||!r.name.trim())throw Error();entityId('product',r.id);return r;};
     if(!Array.isArray(refs.categoryPath)||!refs.categoryPath.length)return detailFailure();

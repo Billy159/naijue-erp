@@ -185,3 +185,40 @@ test("barcode generation validation returns definite 409 without leaking source 
     assert.equal(response.statusCode,409,response.body); assert.equal(response.json().error.code,code); assert.doesNotMatch(response.body,/PRIVATE_SOURCE_EVIDENCE/);
   }
 });
+
+test("explicit MAIN uses the V2 EDIT authorization and rejects mixed product or V1 requests", async t => {
+  const skuId = id(6), productId = id(1), schemeId = id(5);
+  const body = { action: "EDIT", requestKey: "synthetic-main-addition", id: productId, expectedVersion: 1,
+    mainBarcodeAdditions: [{ skuId, barcode: "000ABC123", schemeId }] };
+  let observedPermission: string | undefined;
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  app.register(createProductMaintenanceHttpPlugin({ authenticate: async () => actor, dependencies: {
+    now: () => "unused", newId: () => "unused",
+    unitOfWork: { seasonContract: "product-season-array-v1", async transaction(work) {
+      return work({ evidence: {
+        async assertAllowed(_actor, _kind, action) { observedPermission = action; },
+        async getReceipt() { return undefined; },
+        async complete() { throw Error("Unexpected completion"); },
+      }, async assertPendingCapacity() { throw Error("Unexpected capacity admission"); },
+      async load(id) { assert.equal(id, productId); return undefined; },
+      async readReferences() { throw Error("Unexpected reference read"); },
+      async readCandidates() { throw Error("Unexpected candidate read"); },
+      async validateReferences() { throw Error("Unexpected reference check"); },
+      async assertCanDelete() { throw Error("Unexpected delete check"); },
+      async putProduct() { throw Error("Unexpected root write"); },
+      async putSku() { throw Error("Unexpected SKU write"); },
+      async putBarcode() { throw Error("Unexpected barcode write"); },
+      });
+    } }
+  } }));
+  const post = (url: string, payload: Record<string, unknown>) => app.inject({ method: "POST", url, payload });
+  const missing = await post("/products/v2/commands", body);
+  assert.equal(missing.statusCode, 404);
+  assert.equal(missing.json().error.code, "PRODUCT_NOT_FOUND");
+  assert.equal(observedPermission, "EDIT");
+  observedPermission = undefined;
+  assert.equal((await post("/products/v2/commands", { ...body, barcodes: [] })).statusCode, 400);
+  assert.equal((await post("/products/commands", body)).statusCode, 400);
+  assert.equal(observedPermission, undefined);
+});

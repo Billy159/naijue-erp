@@ -632,3 +632,89 @@ test("document append generates a missing SKU barcode in the original transactio
   assert.equal(result.result.operationId, f.input.operationId);
   assert.equal((f.audit[0]!.after.barcodes as unknown[]).length, 1);
 });
+
+async function explicitMainFixture() {
+  const f = fixture("ready", true);
+  const created = await f.service.executeV2(actor, commandV2("explicit-main-seed"));
+  const original = f.state()!;
+  const before: ProductAggregate = {
+    ...original,
+    product: { ...original.product, systemItemCode: null, seasonIds: null },
+    barcodes: [{ ...original.barcodes[0]!, kind: "CONFIRMED_OLD", schemeId: null, enabled: false }],
+  };
+  f.seed(before);
+  const input = { action: "EDIT", id: created.targetId, expectedVersion: created.version, requestKey: "explicit-main-edit",
+    mainBarcodeAdditions: [{ skuId: before.skus[0]!.id, barcode: "000ABC123", schemeId: before.product.defaultBarcodeSchemeId! }] };
+  return { f, before, input };
+}
+
+test("explicit existing-SKU main barcode uses original EDIT transaction, preserves all other facts and replays the original key", async () => {
+  const { f, before, input } = await explicitMainFixture();
+  const writes = f.writes(), generationReads = f.barcodeReads();
+  const saved = await f.service.executeV2(actor, input), after = f.state()!;
+  const { id: barcodeId, ...binding } = after.barcodes[1]!;
+  assert.ok(barcodeId);
+  assert.deepEqual(binding, { ...input.mainBarcodeAdditions[0]!, kind: "MAIN", enabled: true });
+  assert.deepEqual(after, { product: { ...before.product, version: 2 }, skus: before.skus,
+    barcodes: [...before.barcodes, { id: barcodeId, ...binding }] });
+  assert.equal(f.writes() - writes, 2);
+  assert.equal(f.barcodeReads(), generationReads);
+  assert.deepEqual(Object.keys(f.audit[1]!.after).sort(), ["barcodes", "version"]);
+  assert.deepEqual(f.audit[1]!.before, { version: 1, barcodes: [] });
+  assert.deepEqual(await f.service.executeV2(actor, input), saved);
+  assert.equal(f.writes() - writes, 2);
+  await assert.rejects(f.service.executeV2(actor, { ...input, mainBarcodeAdditions: [{ ...input.mainBarcodeAdditions[0]!, barcode: "000ABC124" }] }),
+    { code: "IDEMPOTENCY_CONFLICT" });
+  assert.deepEqual((await f.service.receipt(actor, input.requestKey)).result, saved);
+});
+
+test("explicit existing-SKU main barcode rejects mixing, stale/invalid identity, scheme and occupied codes without writes", async () => {
+  const { f, before, input } = await explicitMainFixture();
+  const entry = input.mainBarcodeAdditions[0]!, writes = f.writes();
+  const cases = [
+    [{ ...input, values: commandV2().values }, "INVALID_PRODUCT_MAINTENANCE"],
+    [{ ...input, imageChanges: [] }, "INVALID_PRODUCT_MEDIA_COMMAND"],
+    [{ ...input, generateBarcodeSkuIds: [entry.skuId] }, "INVALID_PRODUCT_MAINTENANCE"],
+    [{ ...input, mainBarcodeAdditions: [{ ...entry, schemeId: null }] }, "INVALID_PRODUCT_MAINTENANCE"],
+    [{ ...input, mainBarcodeAdditions: [{ ...entry, barcode: "  " }] }, "INVALID_PRODUCT_MAINTENANCE"],
+    [{ ...input, mainBarcodeAdditions: [entry, { ...entry, barcode: "second" }] }, "BARCODE_CONFLICT"],
+    [{ ...input, expectedVersion: 2 }, "VERSION_CONFLICT"],
+    [{ ...input, mainBarcodeAdditions: [{ ...entry, skuId: gid(8888) }] }, "PRODUCT_BARCODE_SKU_NOT_AVAILABLE"],
+    [{ ...input, mainBarcodeAdditions: [{ ...entry, schemeId: gid(8977) }] }, "PRODUCT_BARCODE_SCHEME_NOT_READY"],
+    [{ ...input, mainBarcodeAdditions: [{ ...entry, barcode: before.barcodes[0]!.barcode }] }, "BARCODE_CONFLICT"],
+  ] as const;
+  for (const [command, code] of cases) await assert.rejects(f.service.executeV2(actor, command), { code });
+  await assert.rejects(f.service.execute(actor, input), { code: "INVALID_PRODUCT_MAINTENANCE" });
+  f.seed({ ...before, product: { ...before.product, defaultBarcodeSchemeId: null } });
+  await assert.rejects(f.service.executeV2(actor, input), { code: "PRODUCT_SCHEME_REQUIRED" });
+  f.seed({ ...before, skus: [{ ...before.skus[0]!, enabled: false }] });
+  await assert.rejects(f.service.executeV2(actor, input), { code: "PRODUCT_BARCODE_SKU_NOT_AVAILABLE" });
+  for (const enabled of [true, false]) {
+    f.seed({ ...before, barcodes: [{ ...before.barcodes[0]!, kind: "MAIN", enabled }] });
+    await assert.rejects(f.service.executeV2(actor, input), { code: "PRODUCT_BARCODE_MAIN_EXISTS" });
+  }
+  f.seed(before);
+  f.setGlobalBarcodes([entry.barcode]);
+  await assert.rejects(f.service.executeV2(actor, input), { code: "BARCODE_CONFLICT" });
+  f.setGlobalBarcodes([]);
+  f.revoke();
+  await assert.rejects(f.service.executeV2(actor, input), { code: "FORBIDDEN" });
+  assert.deepEqual(f.state(), before);
+  assert.equal(f.writes(), writes);
+  assert.equal(f.audit.length, 1);
+  assert.equal(f.receipts.has(input.requestKey), false);
+});
+
+test("explicit existing-SKU main barcode rolls back on a racing uniqueness conflict or failed receipt", async () => {
+  for (const failure of ["unique", "receipt"] as const) {
+    const { f, before, input } = await explicitMainFixture();
+    const writes = f.writes();
+    if (failure === "unique") f.setBarcodeWriteFault("conflict");
+    else f.fault(true);
+    await assert.rejects(f.service.executeV2(actor, input), failure === "unique" ? { code: "BARCODE_CONFLICT" } : /SYNTHETIC RECEIPT FAULT/);
+    assert.deepEqual(f.state(), before);
+    assert.equal(f.writes(), writes);
+    assert.equal(f.audit.length, 1);
+    assert.equal(f.receipts.has(input.requestKey), false);
+  }
+});
