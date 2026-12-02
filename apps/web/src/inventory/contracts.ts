@@ -65,6 +65,7 @@ export interface InventoryColorFit {
   readonly rows: readonly InventoryRow[];
   readonly sizeTotals: Readonly<Record<string, StockTotal>>;
   readonly total: StockTotal;
+  readonly skus?: readonly { readonly sizeId: string; readonly skuId: string }[];
 }
 export interface InventoryProduct {
   readonly id: string;

@@ -359,7 +359,19 @@ class ProductTransaction implements ProductMaintenanceTransaction {
       years: { ...distinct("year"), from: `(SELECT year::text AS value FROM (
         SELECT generate_series(2015,EXTRACT(YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::integer + 1) AS year
         UNION SELECT year FROM naijue_erp.product WHERE deleted_at IS NULL AND year IS NOT NULL) years) m` },
-      thicknesses: distinct("thickness"), "collar-pants-types": distinct("collar_pants_type")
+      thicknesses: { ...distinct("thickness"), from: `(SELECT value FROM (
+        VALUES ('薄款'), ('常规'), ('厚款')
+        UNION SELECT DISTINCT thickness::text FROM naijue_erp.product WHERE deleted_at IS NULL AND thickness IS NOT NULL) t(value)) m` },
+      "collar-pants-types": { from: `(SELECT id, name, code FROM (
+        VALUES
+          ('01','圆领','01'),('02','中领','02'),('03','高领','03'),('15','西装领','15'),('16','翻领','16'),
+          ('17','立领','17'),('18','立翻领','18'),('19','棒球领','19'),('20','带帽','20'),('21','交叉领','21'),
+          ('22','正常裤脚','22'),('23','裤脚偏小','23'),('24','裤脚偏大','24'),('26','大版裤','26'),('27','小脚裤','27')
+        UNION
+        SELECT DISTINCT collar_pants_type::text, collar_pants_type::text, NULL::text FROM naijue_erp.product
+        WHERE deleted_at IS NULL AND collar_pants_type IS NOT NULL
+          AND collar_pants_type NOT IN ('01','02','03','15','16','17','18','19','20','21','22','23','24','26','27')
+      ) s(id, name, code)) m`, where: "true", id: "m.id", name: "m.name", code: "m.code", parent: "NULL::text", version: "NULL::integer" }
     };
     const d = definitions[q.kind];
     const order = q.kind === "years" ? 'name::integer DESC,id COLLATE "C"' : 'name COLLATE "C",id COLLATE "C"';

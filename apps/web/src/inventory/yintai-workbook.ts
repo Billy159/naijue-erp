@@ -8,16 +8,19 @@ type Metadata = { readonly systemCode: string | null; readonly retailPrice: stri
 /** One row per actual SKU. Keep leading barcode zeroes and separate FIT SKUs;
  * warehouse totals are scoped by the already-authorized inventory result. */
 export function* yintaiProductRows(product: InventoryProduct, details: Metadata): Generator<readonly string[]> {
-  for (const group of product.colorFits) for (const size of product.sizes) {
-    let skuId: string | undefined, sum = 0n, unknown = false;
-    for (const row of group.rows) {
-      const cell = row.cells[size.id];
-      if (!cell || cell.state === 'not-applicable') continue;
-      if (skuId && skuId !== cell.skuId) throw new Error('库存规格身份不一致。');
-      skuId = cell.skuId;
-      if (cell.state === 'unknown') unknown = true; else sum += BigInt(cell.quantity);
+  for (const group of product.colorFits) {
+    const skuBySize = new Map(group.skus?.map(entry => [entry.sizeId, entry.skuId]) ?? []);
+    for (const size of product.sizes) {
+      let skuId: string | undefined = skuBySize.get(size.id), sum = 0n, unknown = false;
+      for (const row of group.rows) {
+        const cell = row.cells[size.id];
+        if (!cell || cell.state === 'not-applicable') continue;
+        if (skuId && skuId !== cell.skuId) throw new Error('库存规格身份不一致。');
+        skuId = cell.skuId;
+        if (cell.state === 'unknown') unknown = true; else sum += BigInt(cell.quantity);
+      }
+      if (skuId) yield [details.barcodes.get(skuId) ?? '',product.code,product.name,details.systemCode ?? '',product.categoryLabel,details.retailPrice ?? '',group.color.label,size.label,unknown?'未知':sum.toString(),''];
     }
-    if (skuId) yield [details.barcodes.get(skuId) ?? '',product.code,product.name,details.systemCode ?? '',product.categoryLabel,details.retailPrice ?? '',group.color.label,size.label,unknown?'未知':sum.toString(),''];
   }
 }
 
@@ -50,9 +53,12 @@ export async function* yintaiInventoryWorkbookRows(
       if (seen.size === total) break;
       if (!result.items.length || seen.size > total) throw new Error('条码资料不完整，请重试。');
     }
-    for (const group of product.colorFits) for (const row of group.rows) {
-      for (const cell of Object.values(row.cells)) if (cell.state !== 'not-applicable' && !seen.has(cell.skuId)) {
-        throw new Error('库存与条码规格不一致，请重新查询。');
+    for (const group of product.colorFits) {
+      for (const entry of group.skus ?? []) if (!seen.has(entry.skuId)) throw new Error('库存与条码规格不一致，请重新查询。');
+      for (const row of group.rows) {
+        for (const cell of Object.values(row.cells)) if (cell.state !== 'not-applicable' && !seen.has(cell.skuId)) {
+          throw new Error('库存与条码规格不一致，请重新查询。');
+        }
       }
     }
     const rows = yintaiProductRows(product,{systemCode:basics.systemCode,retailPrice:basics.retailPrice,barcodes});

@@ -74,12 +74,18 @@ export function inventoryProductResponse(value: unknown, filter: InventoryFilter
   const ids = sizes.map(item => (item as { id: string }).id);
   sizeTotals(product.sizeTotals, ids);
   for (const item of array(product.colorFits)) {
-    const group = record(item, ['color', 'fit', 'rows', 'sizeTotals', 'total']);
+    const group = record(item, ['color', 'fit', 'rows', 'sizeTotals', 'total'], ['skus']);
     selection(group.color); selection(group.fit); sizeTotals(group.sizeTotals, ids); total(group.total);
     for (const item of array(group.rows)) {
       const row = record(item, ['warehouse', 'cells', 'total']);
       selection(row.warehouse); total(row.total);
       Object.values(record(row.cells, ids)).forEach(cell);
+    }
+    if (Object.hasOwn(group, 'skus')) {
+      for (const entry of array(group.skus)) {
+        const pair = record(entry, ['sizeId', 'skuId']);
+        text(pair.sizeId); text(pair.skuId);
+      }
     }
   }
   const data: InventoryPage = { page: 1, pageSize: 100, exactTotalProducts: 1, products: [value as InventoryProduct], warehouseLabels, allMatchesTotal: (value as InventoryProduct).total, readReference: 'product-validation' };
@@ -97,18 +103,32 @@ function inventoryCoordinates(data: InventoryPageView, parameters: Readonly<Inve
   const selectedWarehouses = new Set(parameters.filter.warehouses.map(value => value.id));
   if (productIds.size && data.exactTotalProducts > productIds.size) reject();
   const skuCoordinates = new Map<string, string>();
-  let warehouseIds: readonly string[] | null = null;
+  const warehouseLabelById = new Map<string, string>();
+  const labelIndices = new Map<string, number[]>();
+  for (let i = 0; i < data.warehouseLabels.length; i++) {
+    const lbl = data.warehouseLabels[i]!;
+    const list = labelIndices.get(lbl);
+    if (list) list.push(i); else labelIndices.set(lbl, [i]);
+  }
   for (const product of data.products) {
     if (productIds.size && !productIds.has(product.id)) reject();
+    const colorWarehouses = new Map<string, readonly string[]>();
     for (const group of product.colorFits) {
       if (fitIds.size && !fitIds.has(group.fit.id)) reject();
-      if (group.rows.length !== data.warehouseLabels.length || (selectedWarehouses.size && group.rows.length !== selectedWarehouses.size)) reject();
-      const ids = group.rows.map(row => row.warehouse.id);
-      if (warehouseIds === null) warehouseIds = ids;
+      if (group.rows.length > data.warehouseLabels.length || (selectedWarehouses.size && group.rows.length > selectedWarehouses.size)) reject();
       const coordinateSkus = new Map<string, string | null>();
-      for (const [index, row] of group.rows.entries()) {
-        if (row.warehouse.id !== warehouseIds[index] || row.warehouse.label !== data.warehouseLabels[index]
-          || (selectedWarehouses.size && !selectedWarehouses.has(row.warehouse.id))) reject();
+      let lastIndex = -1;
+      const rowWarehouseIds: string[] = [];
+      for (const row of group.rows) {
+        if (selectedWarehouses.size && !selectedWarehouses.has(row.warehouse.id)) reject();
+        const prevLabel = warehouseLabelById.get(row.warehouse.id);
+        if (prevLabel !== undefined && prevLabel !== row.warehouse.label) reject();
+        warehouseLabelById.set(row.warehouse.id, row.warehouse.label);
+        const candidates = labelIndices.get(row.warehouse.label);
+        const nextIndex = candidates?.find(i => i > lastIndex);
+        if (nextIndex === undefined) reject();
+        lastIndex = nextIndex;
+        rowWarehouseIds.push(row.warehouse.id);
         for (const size of product.sizes) {
           const cell = row.cells[size.id]!;
           const sku = cell.state === 'not-applicable' ? null : cell.skuId;
@@ -120,6 +140,12 @@ function inventoryCoordinates(data: InventoryPageView, parameters: Readonly<Inve
             skuCoordinates.set(sku, coordinate);
           }
         }
+      }
+      const prevColorWh = colorWarehouses.get(group.color.id);
+      if (prevColorWh) {
+        if (prevColorWh.length !== rowWarehouseIds.length || prevColorWh.some((wid, idx) => wid !== rowWarehouseIds[idx])) reject();
+      } else {
+        colorWarehouses.set(group.color.id, rowWarehouseIds);
       }
     }
   }

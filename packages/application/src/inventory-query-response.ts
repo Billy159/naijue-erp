@@ -62,22 +62,28 @@ function product(value: unknown, scope: InventoryReadScope, query: InventoryQuer
   const sizeIds = sizes.map(size => size.id), sizeIdSet = new Set(sizeIds);
   const productSizeSums = sizeIds.map(() => 0n), productSizeUnknown = sizeIds.map(() => 0); let productSum = 0n, productUnknown = 0;
   const variants = new Set<string>();
+  const scopeWarehouseIndex = new Map<string, { readonly index: number; readonly label: string }>(scope.warehouses.map((w, i) => [w.id, { index: i, label: w.label }] as const));
+  const colorWarehouseOrder = new Map<string, readonly string[]>();
   const colorFits = list(row.colorFits, INVENTORY_PRODUCT_MAX_VARIANTS).map(item => {
     spend(budget, 1);
-    const group = record(item, ["color", "fit", "rows", "sizeTotals", "total"], [], reject);
+    const group = record(item, ["color", "fit", "rows", "sizeTotals", "total"], ["skus"], reject);
     const color = selection("color", group.color); const fit = selection("fit", group.fit);
     if (query.filter.fitIds.length && !query.filter.fitIds.some(id => id === fit.id)) reject();
     const variant = `${id}:${color.id}:${fit.id}`;
     if (variants.has(variant)) reject(); variants.add(variant);
     const warehouses = list(group.rows, scope.warehouses.length);
-    if (warehouses.length !== scope.warehouses.length) reject();
     // Same coordinate must be either a nonexistent SKU in every warehouse, or the identical actual SKU.
     const coordinates = new Map<string, string>();
     const variantSizeSums = sizeIds.map(() => 0n), variantSizeUnknown = sizeIds.map(() => 0); let variantSum = 0n, variantUnknown = 0;
-    const rows = warehouses.map((item, index): InventoryQueryRow => {
+    let lastWarehouseIndex = -1;
+    const rowWarehouseIds: string[] = [];
+    const rows = warehouses.map((item): InventoryQueryRow => {
       const row = record(item, ["warehouse", "cells", "total"], [], reject);
-      const warehouse = selection("warehouse", row.warehouse); const authorized = scope.warehouses[index];
-      if (!authorized || warehouse.id !== authorized.id || warehouse.label !== authorized.label) reject();
+      const warehouse = selection("warehouse", row.warehouse);
+      const authorized = scopeWarehouseIndex.get(warehouse.id);
+      if (!authorized || authorized.index <= lastWarehouseIndex || warehouse.label !== authorized.label) reject();
+      lastWarehouseIndex = authorized.index;
+      rowWarehouseIds.push(warehouse.id);
       const rawCells = sizeRecord(row.cells, sizeIds, sizeIdSet);
       spend(budget, 1 + sizes.length);
       const cells: Record<string, InventoryStockCell> = {}; let rowSum = 0n, rowUnknown = 0;
@@ -99,13 +105,36 @@ function product(value: unknown, scope: InventoryReadScope, query: InventoryQuer
       const total = checkedTotal(stockTotal(row.total), rowSum, rowUnknown); variantSum += rowSum; variantUnknown += rowUnknown;
       return Object.freeze({ warehouse, cells: Object.freeze(cells), total });
     });
+    const prevColorWarehouses = colorWarehouseOrder.get(color.id);
+    if (prevColorWarehouses) {
+      if (prevColorWarehouses.length !== rowWarehouseIds.length || prevColorWarehouses.some((wid, idx) => wid !== rowWarehouseIds[idx])) reject();
+    } else {
+      colorWarehouseOrder.set(color.id, rowWarehouseIds);
+    }
+    let skus: readonly { readonly sizeId: string; readonly skuId: string }[] | undefined;
+    if (Object.hasOwn(group, "skus")) {
+      const seenSkuSizes = new Set<string>();
+      skus = Object.freeze(list(group.skus, sizes.length).map(entry => {
+        const pair = record(entry, ["sizeId", "skuId"], [], reject);
+        const sizeId = idValue("size", pair.sizeId, reject);
+        const skuId = idValue("sku", pair.skuId, reject);
+        if (!sizeIdSet.has(sizeId) || seenSkuSizes.has(sizeId)) reject();
+        seenSkuSizes.add(sizeId);
+        const coordinate = `${variant}:${sizeId}`;
+        if (coordinates.has(sizeId) && coordinates.get(sizeId) !== skuId) reject();
+        const previous = budget.skuCoordinates.get(skuId);
+        if (previous !== undefined && previous !== coordinate) reject();
+        budget.skuCoordinates.set(skuId, coordinate);
+        return Object.freeze({ sizeId, skuId });
+      }));
+    }
     const sizeTotals = totalsBySize(group.sizeTotals, sizeIds, sizeIdSet);
     for (const [index, sizeId] of sizeIds.entries()) {
       checkedTotal(sizeTotals[sizeId]!, variantSizeSums[index]!, variantSizeUnknown[index]!);
       productSizeSums[index] = productSizeSums[index]! + variantSizeSums[index]!; productSizeUnknown[index] = productSizeUnknown[index]! + variantSizeUnknown[index]!;
     }
     const total = checkedTotal(stockTotal(group.total), variantSum, variantUnknown); productSum += variantSum; productUnknown += variantUnknown;
-    return Object.freeze({ color, fit, rows: Object.freeze(rows), sizeTotals, total }) satisfies InventoryQueryColorFit;
+    return Object.freeze({ color, fit, rows: Object.freeze(rows), sizeTotals, total, ...(skus ? { skus } : {}) }) satisfies InventoryQueryColorFit;
   });
   const sizeTotals = totalsBySize(row.sizeTotals, sizeIds, sizeIdSet);
   for (const [index, sizeId] of sizeIds.entries()) checkedTotal(sizeTotals[sizeId]!, productSizeSums[index]!, productSizeUnknown[index]!);
@@ -128,7 +157,7 @@ export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, 
 export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, scope: InventoryReadScope, rowsOnly: true): InventoryReadSnapshot<InventoryPageRows>;
 export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, scope: InventoryReadScope, rowsOnly = false): InventoryReadSnapshot<InventoryPageRows> {
   const { row: envelopeRow, readReference, readiness } = envelope(value);
-  const row = record(envelopeRow.data, ["page", "pageSize", "exactTotalProducts", "products", "warehouseLabels", "readReference", ...(rowsOnly ? [] : ["allMatchesTotal"])], [], reject);
+  const row = record(envelopeRow.data, ["page", "pageSize", "exactTotalProducts", "products", "warehouseLabels", "readReference", ...(rowsOnly ? [] : ["allMatchesTotal"])], rowsOnly ? ["allMatchesTotal"] : [], reject);
   if (row.page !== query.page || row.pageSize !== query.pageSize || row.readReference !== readReference) reject();
   const exactTotalProducts = numberValue(row.exactTotalProducts, 0, reject);
   if (query.filter.productIds.length && exactTotalProducts > query.filter.productIds.length) reject();
@@ -144,7 +173,7 @@ export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, 
   if (warehouseLabels.length !== scope.warehouses.length || warehouseLabels.some((label, index) => label !== scope.warehouses[index]!.label)) reject();
   const page = { page: query.page, pageSize: query.pageSize, exactTotalProducts, products: Object.freeze(products),
     warehouseLabels: Object.freeze(warehouseLabels), readReference };
-  if (rowsOnly) return Object.freeze({ readReference, readiness, data: Object.freeze(page) });
+  if (rowsOnly && !Object.hasOwn(row, "allMatchesTotal")) return Object.freeze({ readReference, readiness, data: Object.freeze(page) });
   const allMatchesTotal = stockTotal(row.allMatchesTotal);
   const pageTotal = sumTotals(products.map(row => row.total));
   if (exactTotalProducts === 0 || products.length === exactTotalProducts) equalTotal(allMatchesTotal, pageTotal);

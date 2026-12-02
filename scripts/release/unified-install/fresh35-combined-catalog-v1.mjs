@@ -443,7 +443,7 @@ export function fresh35CombinedOrdinaryCatalogSql(catalog,source,target,physical
  need(t.purpose==='PRODUCTION_NEW_EMPTY_EXACT35'&&physical?.systemIdentifier===t.physical.systemIdentifier&&physical.databaseOid===t.physical.databaseOid,'ORDINARY_PHYSICAL_BINDING_REQUIRED');
  const role='erp_unified27_runtime_2393dbc6db9581c2';
  const identity=`DO $ordinary35_identity$ BEGIN IF (current_database()=${q(t.proposal.database)} AND session_user=${q(t.proposal.runtime)} AND current_user=${q(role)} AND current_setting('row_security')='on' AND current_setting('session_replication_role')='origin' AND NOT pg_is_in_recovery() AND current_setting('transaction_isolation')='repeatable read' AND current_setting('transaction_read_only')='on' AND host(inet_server_addr())=${q(t.ordinary.serverAddress)} AND inet_server_port()=${t.ordinary.serverPort}) IS DISTINCT FROM true THEN RAISE EXCEPTION 'FRESH35_ORDINARY_IDENTITY_DIFFERS'; END IF; END $ordinary35_identity$;`;
- return Object.freeze({guardSql:identity+'\n'+guardSql(c.model,c.lineage,target,{requireEmpty:false,documentReadiness:c.descriptor.format===directHistory166.format}),observationSql:observationSql((c.descriptor.format==='FRESH35_BATCHED_COMMAND_SUCCESSOR_CATALOG_SPEC_V1'||c.descriptor.format==='FRESH35_SETTLEMENT24_CURRENT_WIRE_CATALOG_SPEC_V1'||c.descriptor.format===hall165.format||c.descriptor.format===directHistory166.format)?c.descriptor:describeFresh35CombinedSource(source),{runtime:true,systemIdentifierExpression:q(physical.systemIdentifier)})});
+ return Object.freeze({guardSql:identity+'\n'+guardSql(c.model,c.lineage,target,{requireEmpty:false,documentReadiness:c.descriptor.format===directHistory166.format||c.descriptor.format==='FRESH35_DIRECT_HISTORY_166_RUNTIME_PROOF_CATALOG_SPEC_V1'}),observationSql:observationSql((c.descriptor.format==='FRESH35_BATCHED_COMMAND_SUCCESSOR_CATALOG_SPEC_V1'||c.descriptor.format==='FRESH35_SETTLEMENT24_CURRENT_WIRE_CATALOG_SPEC_V1'||c.descriptor.format===hall165.format||c.descriptor.format===directHistory166.format||c.descriptor.format==='FRESH35_DIRECT_HISTORY_166_RUNTIME_PROOF_CATALOG_SPEC_V1')?c.descriptor:describeFresh35CombinedSource(source),{runtime:true,systemIdentifierExpression:q(physical.systemIdentifier)})});
 }
 export function validateFresh35CombinedOrdinaryCatalogObservation(raw,catalog,source,target){return validateCatalogObservation(raw,catalog,source,target,true,true)}
 
@@ -730,4 +730,25 @@ export function buildFresh35HallFinalize165CatalogV1(source,target,predecessorCa
 }
 export function buildFresh35DirectHistory166CatalogV1(source,target,hall165Catalog){
  return buildHallSuccessorCatalog(source,target,hall165Catalog,directHistory166);
+}
+export async function buildFresh35DirectHistory166RuntimeProofCatalogV1(source,target,directHistory166Catalog){
+ describeFresh35CombinedCatalog(directHistory166Catalog);
+ const prior=catalogs.get(directHistory166Catalog), t=describeFresh35CombinedTarget(target);
+ need(prior.source===source&&prior.target===target&&prior.descriptor.format===directHistory166.format,'DIRECT_HISTORY_166_PREDECESSOR_REQUIRED');
+ const model=structuredClone(prior.model);
+ const proofRoutine=model.routines.find(r=>normal(r.signature)==='naijue_erp.standard_import_record_proof(uuid)');
+ need(proofRoutine,'STANDARD_IMPORT_RECORD_PROOF_REQUIRED');
+ proofRoutine.acl=[t.proposal.owner+'=X/'+t.proposal.owner,'erp_unified27_runtime_2393dbc6db9581c2=X/'+t.proposal.owner].sort();
+ const sourceSetSha256=hash(JSON.stringify({parent:prior.descriptor.sourceSetSha256,runtimeProofAclGrant:'naijue_erp.standard_import_record_proof(uuid):erp_unified27_runtime_2393dbc6db9581c2'}));
+ const sql=guardSql(model,prior.lineage,target,{requireEmpty:false,documentReadiness:true});
+ const observation=observationSql({sourceSetSha256});
+ const descriptor={...prior.descriptor,format:'FRESH35_DIRECT_HISTORY_166_RUNTIME_PROOF_CATALOG_SPEC_V1',sourceSetSha256,
+  predecessorModelSha256:prior.descriptor.modelSha256,modelSha256:hash(JSON.stringify(model)),
+  guardSqlSha256:hash(sql),observationSqlSha256:hash(observation)};
+ delete descriptor.catalogSpecSha256;
+ const token=Object.freeze({profile:descriptor.format});
+ catalogs.set(token,{...prior,model,sql,observation,baseCatalog:directHistory166Catalog,
+  descriptor:freeze({...descriptor,catalogSpecSha256:hash(JSON.stringify(descriptor))})});
+ await assertFresh35CombinedCatalogCurrent(token);
+ return token;
 }

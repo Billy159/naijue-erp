@@ -1,5 +1,5 @@
 import { inventorySourceRowVisible } from "../display-projection.ts";
-import type { InventoryCellTarget, InventoryColorFit, InventoryPageRows, InventoryProduct, InventoryRow, InventorySize, StockCell } from '../contracts.ts';
+import type { InventoryCellTarget, InventoryColorFit, InventoryPageView, InventoryProduct, InventoryRow, InventorySize, StockCell } from '../contracts.ts';
 
 /** Geometry is supplied by the verified renderer, never inferred from the Demo. */
 export interface InventoryWindowLayout {
@@ -125,7 +125,7 @@ interface GroupIndex { readonly product: InventoryProduct; readonly group: Inven
  * Input must already have passed the canonical inventory response validator.
  */
 export class InventoryWindowModel {
-  readonly data: InventoryPageRows;
+  readonly data: InventoryPageView;
   readonly rows: readonly InventoryWindowRow[];
   readonly sections: readonly InventoryWindowSection[];
   readonly totalHeight: number;
@@ -141,7 +141,7 @@ export class InventoryWindowModel {
   readonly #hideFit: boolean;
   readonly #displayGroups: ReadonlyMap<string, readonly GroupIndex[]>;
 
-  constructor(data: InventoryPageRows, layout: InventoryWindowLayout) {
+  constructor(data: InventoryPageView, layout: InventoryWindowLayout) {
     for (const kind of ['section-header', 'warehouse', 'color-total', 'product-total'] as const) positive(layout.heights[kind], 'row height');
     nonnegative(layout.heights['section-description'], 'optional section description height');
     this.data = data;

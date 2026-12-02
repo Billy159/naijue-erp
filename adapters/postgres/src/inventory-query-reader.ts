@@ -204,34 +204,16 @@ const cutoffProofSets = (warehouses: "authorized_warehouses" | "page_warehouses"
     SELECT ${batchProof ? "DISTINCT " : ""}r.target_id FROM naijue_erp.import_record r JOIN ${batchProof ? "cutoff_baseline" : "sealed_cutoff"} b ON b.id=r.import_batch_id
     WHERE r.target_id IS NOT NULL AND r.status='IMPORTED' AND r.target_type='INVENTORY_KEY'
   )`;
-// Hide only products whose applicable coordinates are all known zero. Leave
-// the full original catalogue in scope for the separate integrity check.
-const visibleStockProducts = `, candidate_zero_products AS MATERIALIZED (
+// Direct balance visibility: include every matched product that has at least one
+// non-zero balance (positive, negative, or cross-fit offsetting) in authorized warehouses.
+const visibleStockProducts = `, visible_products AS MATERIALIZED (
   SELECT p.id FROM matched_products p
-  WHERE EXISTS (SELECT 1 FROM filtered_skus s WHERE s.product_id=p.id)
-    AND NOT EXISTS (
-      SELECT 1 FROM filtered_skus s JOIN naijue_erp.inventory_balance b ON b.sku_id=s.id
-      JOIN authorized_warehouses w ON w.id=b.warehouse_id
-      WHERE s.product_id=p.id AND b.quantity IS DISTINCT FROM 0
-    )
-), stock_skus AS MATERIALIZED (
-  SELECT s.* FROM filtered_skus s JOIN candidate_zero_products p ON p.id=s.product_id
-) ${cutoffProofSets("authorized_warehouses", "stock_skus", "$8")},
-unproven_products AS MATERIALIZED (
-  SELECT DISTINCT s.product_id FROM stock_skus s CROSS JOIN authorized_warehouses w
-  LEFT JOIN cutoff_warehouses cw ON cw.id=w.id LEFT JOIN cutoff_skus cs ON cs.id=s.id
-  LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=s.id
-  WHERE b.warehouse_id IS NULL AND CASE
-    WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM explicit_cutoff_keys k
-                         WHERE k.target_id=naijue_erp.standard_inventory_key_id(w.id,s.id))
-      THEN false
-    ELSE naijue_erp.standard_inventory_key_proof(w.id,s.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
-  END
-), visible_products AS MATERIALIZED (
-  SELECT p.id FROM matched_products p
-  WHERE NOT EXISTS (SELECT 1 FROM candidate_zero_products z WHERE z.id=p.id)
-    OR EXISTS (SELECT 1 FROM unproven_products u WHERE u.product_id=p.id)
+  WHERE EXISTS (
+    SELECT 1 FROM filtered_skus s
+    JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
+    JOIN authorized_warehouses w ON w.id = b.warehouse_id
+    WHERE s.product_id = p.id AND b.quantity <> 0
+  )
 )`;
 function parameters(scope: InventoryReadScope, filter: InventoryQuery["filter"], batchId: string): unknown[] {
   return [scope.warehouses.map(row => row.id), scope.hallIds, filter.productIds, filter.categoryIds, filter.supplierIds, filter.fitIds, filter.seasonIds, batchId];
@@ -376,15 +358,13 @@ async function catalogStatusGroup(query: Query, values: unknown[], seasonArray: 
 /** Candidate options do not return stock or infer any absent balance. Validate only the returned
  * native IDs and the catalogue relationships they denote, never broad off-search stock readiness. */
 async function verifyCandidateMembership(query: Query, values: unknown[], kind: InventoryCandidateQuery["kind"], ids: readonly string[], seasonArray: boolean, runtime26?: NativeRuntime26Capability, runtime27 = false): Promise<void> {
-  if (ids.length === 0 || kind === "warehouse" || kind === "category") return;
+  if (ids.length === 0 || kind === "warehouse" || kind === "category" || kind === "fit" || kind === "season") return;
   const target = { product: "p.id = ANY($9::uuid[])",
-    supplier: "native.supplier_id = ANY($9::uuid[])", season: seasonArray ? "native.season_ids && $9::uuid[]" : "native.season_id = ANY($9::uuid[])",
-    fit: "EXISTS (SELECT 1 FROM naijue_erp.sku actual WHERE actual.product_id = p.id AND actual.fit_id = ANY($9::uuid[]))" }[kind];
-  const fit = kind === "fit" ? "WHERE s.fit_id = ANY($9::uuid[])" : "";
+    supplier: "native.supplier_id = ANY($9::uuid[])" }[kind];
   const candidateScope = `${catalog(seasonArray)}, candidate_products AS (
     SELECT p.id, p.size_group_id FROM matched_products p JOIN naijue_erp.product native ON native.id = p.id WHERE ${target}
   ), candidate_skus AS (
-    SELECT s.id, s.product_id, s.size_id FROM naijue_erp.sku s JOIN candidate_products p ON p.id = s.product_id ${fit}
+    SELECT s.id, s.product_id, s.size_id FROM naijue_erp.sku s JOIN candidate_products p ON p.id = s.product_id
   )`;
   const row = one(await query(`/* inventory:candidate-integrity */ ${candidateScope} SELECT
     EXISTS (SELECT 1 FROM candidate_products p WHERE NOT EXISTS (
@@ -425,24 +405,20 @@ function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], sku
     skuIds.add(skuId); coordinates.add(coordinate); product.skus.push({ id: skuId, color, fit, sizeId });
   }
   // Keep the exact value until the output cell needs its canonical decimal text.
-  const balances = new Map<string, Map<string, bigint | null>>(scope.warehouses.map(warehouse => [warehouse.id, new Map<string, bigint | null>()] as const));
+  const balances = new Map<string, Map<string, bigint>>(scope.warehouses.map(warehouse => [warehouse.id, new Map<string, bigint>()] as const));
+  const nonZeroBySku = new Map<string, Set<string>>();
   for (const row of balanceRows) {
     const warehouseId = id("warehouse", row.warehouse_id); const skuId = id("sku", row.sku_id); const warehouseBalances = balances.get(warehouseId);
     pageIntegrity(warehouseBalances && skuIds.has(skuId) && !warehouseBalances.has(skuId), "KEY_IDENTITY", "Page balance is outside its requested formal key");
-    if (runtime27) {
-      pageIntegrity(typeof row.balance_present === "boolean" && typeof row.ledger_present === "boolean", "STOCK_PRESENCE", "Missing exact stock presence evidence");
-      if (!row.balance_present) {
-        pageIntegrity(row.ledger_present === false, "MISSING_BALANCE_LEDGER", "Native ledger exists without the expected stored balance");
-        pageIntegrity(row.quantity === null && row.version === null && row.last_operation_id === null &&
-          ["UNKNOWN", "EXPLICIT_ZERO"].includes(String(row.zero_proof_state)), "MISSING_BALANCE_PROOF", "Missing balance conflicts with its native key proof");
-        warehouseBalances.set(skuId, row.zero_proof_state === "EXPLICIT_ZERO" ? 0n : null);
-        continue;
-      }
-      pageIntegrity(row.ledger_present === true, "STORED_BALANCE_NO_LEDGER", "Stored balance has no native ledger");
-    }
     try {
       versionFromSql(row.version); id("operation", row.last_operation_id);
-      warehouseBalances.set(skuId, quantityFromSql(row.quantity));
+      const qty = quantityFromSql(row.quantity);
+      warehouseBalances.set(skuId, qty);
+      if (qty !== 0n) {
+        let whSet = nonZeroBySku.get(skuId);
+        if (!whSet) { whSet = new Set(); nonZeroBySku.set(skuId, whSet); }
+        whSet.add(warehouseId);
+      }
     } catch (error) {
       if (!(error instanceof DomainError)) throw error;
       throw new InventoryPageCheckError("STORED_BALANCE_VALUE", error.code, error.message);
@@ -452,47 +428,58 @@ function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], sku
   return [...products.values()].map(product => {
     integrity(product.sizes.length > 0, "Native product size columns are unavailable"); bounded(product.sizes, INVENTORY_PRODUCT_MAX_SIZES);
     const variants = new Map<string, { color: InventorySelection; fit: InventorySelection; skus: Map<string, string> }>();
+    const activeWarehousesByColor = new Map<string, Set<string>>();
     for (const sku of product.skus) {
       const key = `${sku.color.id}:${sku.fit.id}`; const previous = variants.get(key);
       if (previous) {
         integrity(previous.color.label === sku.color.label && previous.fit.label === sku.fit.label, "Native specification labels are inconsistent");
         previous.skus.set(sku.sizeId, sku.id);
       } else variants.set(key, { color: sku.color, fit: sku.fit, skus: new Map([[sku.sizeId, sku.id]]) });
+      const nonZeroWarehouses = nonZeroBySku.get(sku.id);
+      if (nonZeroWarehouses) {
+        let colorSet = activeWarehousesByColor.get(sku.color.id);
+        if (!colorSet) { colorSet = new Set(); activeWarehousesByColor.set(sku.color.id, colorSet); }
+        for (const wid of nonZeroWarehouses) colorSet.add(wid);
+      }
     }
     bounded([...variants.keys()], INVENTORY_PRODUCT_MAX_VARIANTS);
-    units += 1 + product.sizes.length + variants.size * (1 + scope.warehouses.length * (1 + product.sizes.length));
-    bounded({ length: units }, INVENTORY_READ_MAX_MATRIX_UNITS);
-    const productSizeSums = product.sizes.map(() => 0n), productSizeUnknown = product.sizes.map(() => 0); let productSum = 0n, productUnknown = 0;
+    const productSizeSums = product.sizes.map(() => 0n); let productSum = 0n;
     const colorFits: InventoryQueryColorFit[] = [...variants.values()].map(variant => {
-      const variantSizeSums = product.sizes.map(() => 0n), variantSizeUnknown = product.sizes.map(() => 0); let variantSum = 0n, variantUnknown = 0;
-      const rows = scope.warehouses.map(warehouse => {
+      const activeSet = activeWarehousesByColor.get(variant.color.id);
+      const activeWarehouses = activeSet ? scope.warehouses.filter(w => activeSet.has(w.id)) : [];
+      units += 1 + product.sizes.length + activeWarehouses.length * (1 + product.sizes.length);
+      bounded({ length: units }, INVENTORY_READ_MAX_MATRIX_UNITS);
+      const variantSizeSums = product.sizes.map(() => 0n); let variantSum = 0n;
+      const rows = activeWarehouses.map(warehouse => {
         const warehouseBalances = balances.get(warehouse.id)!;
-        const cells: Record<string, InventoryStockCell> = {}; let sum = 0n, unknown = 0;
+        const cells: Record<string, InventoryStockCell> = {}; let sum = 0n;
         for (let sizeIndex = 0; sizeIndex < product.sizes.length; sizeIndex++) {
           const size = product.sizes[sizeIndex]!; const skuId = variant.skus.get(size.id);
           if (skuId === undefined) cells[size.id] = { state: "not-applicable" };
           else {
-            // Runtime 27 adds only individually proven sparse zeros to this map.
-            const stored = warehouseBalances.get(skuId);
-            if (runtime27 && stored == null) { cells[size.id] = { state: "unknown", skuId }; unknown++; variantSizeUnknown[sizeIndex] = variantSizeUnknown[sizeIndex]! + 1; }
-            else { const exact = stored ?? 0n; cells[size.id] = { state: "known", skuId, quantity: exact === 0n ? "0" : exact.toString() };
-              sum += exact; variantSizeSums[sizeIndex] = variantSizeSums[sizeIndex]! + exact; }
+            const exact = warehouseBalances.get(skuId) ?? 0n;
+            cells[size.id] = { state: "known", skuId, quantity: exact === 0n ? "0" : exact.toString() };
+            sum += exact; variantSizeSums[sizeIndex] = variantSizeSums[sizeIndex]! + exact;
           }
         }
-        variantSum += sum; variantUnknown += unknown;
-        return { warehouse: { id: warehouse.id, label: warehouse.label }, cells, total: total(sum, unknown) };
+        variantSum += sum;
+        return { warehouse: { id: warehouse.id, label: warehouse.label }, cells, total: total(sum, 0) };
       });
       const sizeTotals = Object.fromEntries(product.sizes.map((size, index) => {
-        const sum = variantSizeSums[index]!, unknown = variantSizeUnknown[index]!; productSizeSums[index] = productSizeSums[index]! + sum; productSizeUnknown[index] = productSizeUnknown[index]! + unknown;
-        return [size.id, total(sum, unknown)];
+        const sum = variantSizeSums[index]!; productSizeSums[index] = productSizeSums[index]! + sum;
+        return [size.id, total(sum, 0)];
       }));
-      productSum += variantSum; productUnknown += variantUnknown;
-      return { color: variant.color, fit: variant.fit, rows, sizeTotals, total: total(variantSum, variantUnknown) };
+      productSum += variantSum;
+      const skus = product.sizes.flatMap(size => {
+        const skuId = variant.skus.get(size.id);
+        return skuId ? [{ sizeId: size.id, skuId }] : [];
+      });
+      return { color: variant.color, fit: variant.fit, rows, sizeTotals, total: total(variantSum, 0), skus };
     });
     return { id: product.id, code: label(product.row.product_code), name: label(product.row.name), categoryLabel: label(product.row.category_name),
       supplierLabel: product.row.supplier_name === null ? "" : label(product.row.supplier_name), seasonLabel: product.row.season_name === null ? "" : label(product.row.season_name),
       sizeGroup: { id: product.groupId, label: label(product.row.size_group_name) }, sizes: product.sizes, colorFits,
-      sizeTotals: Object.fromEntries(product.sizes.map((size, index) => [size.id, total(productSizeSums[index]!, productSizeUnknown[index]!)])), total: total(productSum, productUnknown) };
+      sizeTotals: Object.fromEntries(product.sizes.map((size, index) => [size.id, total(productSizeSums[index]!, 0)])), total: total(productSum, 0) };
   });
 }
 
@@ -552,53 +539,16 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
       ORDER BY p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id LIMIT $3`,
     [pageIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;
     bounded(skus, INVENTORY_READ_MAX_PAGE_SKUS); skuIds = skus.map(row => id("sku", row.id));
-    maintained = useMaintainedPage && runtime27 && skuIds.length > 0 && scope.warehouses.length > 0
-      && await maintainedInventoryAvailable(query, batchId);
-    // Resolve the RLS-visible warehouses and current-page SKU identities once in the RR snapshot.
-    // Otherwise PostgreSQL may rescan sku (including its readiness policy) for each warehouse.
-    // Keep balance and ledger probes on the pair indexes instead of scanning unrelated stock.
-    // OFFSET 0 keeps the balance probe correlated without truncating inconsistent rows.
-    // A scalar NOT IN can rescan the entire explicit-key set for every qualifying
-    // missing pair when its subplan cannot be hashed. Join the deduplicated set
-    // instead, so PostgreSQL can use a spillable hash join or a merge join.
-    // Keep the original zero-proof fallback and exact per-pair coverage.
-    balances = (await query(runtime27 ? `/* inventory:balances */
-      WITH page_warehouses AS MATERIALIZED (
-        SELECT id,hall_id FROM naijue_erp.warehouse WHERE id=ANY($1::uuid[]) AND hall_id=ANY($2::uuid[])
-      ), page_skus AS MATERIALIZED (
-        SELECT id,product_id,color_id,fit_id,size_id FROM naijue_erp.sku WHERE id=ANY($3::uuid[])
-      ) ${cutoffProofSets("page_warehouses", "page_skus", "$5", batchProof)}, page_explicit_cutoff_keys AS MATERIALIZED (
-        SELECT DISTINCT target_id FROM explicit_cutoff_keys
-      )
-      SELECT w.id warehouse_id,s.id sku_id,b.quantity::text,b.version,b.last_operation_id,
-        ${maintained ? "coalesce(b.balance_present,false)" : "b.warehouse_id IS NOT NULL"} balance_present,
-        CASE WHEN ${maintained ? "b.balance_present" : "b.warehouse_id IS NOT NULL"} THEN NULL
-          ${maintained ? "WHEN b.proof_state IS NOT NULL THEN b.proof_state" : ""}
-          ${batchProof ? "WHEN explicit.target_id IS NULL THEN CASE WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL THEN 'EXPLICIT_ZERO' ELSE 'UNKNOWN' END" : "WHEN cw.id IS NOT NULL AND cs.id IS NOT NULL AND explicit.target_id IS NULL THEN 'EXPLICIT_ZERO'"}
-          ELSE naijue_erp.standard_inventory_key_proof(w.id,s.id)->>'state' END zero_proof_state,
-        ${maintained ? "coalesce(b.ledger_entries,0)>0" : "coalesce(ledger.present,false)"} ledger_present
-      FROM page_warehouses w CROSS JOIN page_skus s
-      LEFT JOIN cutoff_warehouses cw ON cw.id=w.id LEFT JOIN cutoff_skus cs ON cs.id=s.id
-      ${maintained ? "LEFT JOIN naijue_erp.inventory_maintained_key_v1 b ON b.warehouse_id=w.id AND b.sku_id=s.id" : `LEFT JOIN LATERAL (
-        SELECT x.warehouse_id,x.quantity,x.version,x.last_operation_id FROM naijue_erp.inventory_balance x
-        WHERE x.warehouse_id=w.id AND x.sku_id=s.id OFFSET 0
-      ) b ON true
-      LEFT JOIN LATERAL (
-        SELECT true present FROM naijue_erp.inventory_ledger l
-        WHERE l.warehouse_id=w.id AND l.sku_id=s.id LIMIT 1
-      ) ledger ON true`}
-      LEFT JOIN page_explicit_cutoff_keys explicit ON explicit.target_id=CASE
-        WHEN ${maintained ? "NOT coalesce(b.balance_present,false) AND b.proof_state IS NULL" : "b.warehouse_id IS NULL"} ${batchProof ? "" : "AND cw.id IS NOT NULL AND cs.id IS NOT NULL"}
-        THEN naijue_erp.standard_inventory_key_id(w.id,s.id) END
-      ORDER BY w.id,s.id LIMIT $4` : `/* inventory:balances */
-      SELECT b.warehouse_id, b.sku_id, b.quantity::text, b.version, b.last_operation_id FROM naijue_erp.inventory_balance b
+    balances = (await query(`/* inventory:balances */
+      SELECT b.warehouse_id, b.sku_id, b.quantity::text, b.version, b.last_operation_id
+      FROM naijue_erp.inventory_balance b
       JOIN naijue_erp.warehouse w ON w.id = b.warehouse_id
-      WHERE w.id = ANY($1::uuid[]) AND w.hall_id = ANY($2::uuid[]) AND b.sku_id = ANY($3::uuid[])
+      WHERE w.id = ANY($1::uuid[]) AND w.hall_id = ANY($2::uuid[])
+        AND b.sku_id = ANY($3::uuid[]) AND b.quantity <> 0
       ORDER BY b.warehouse_id, b.sku_id LIMIT $4`,
-    [scope.warehouses.map(warehouse => warehouse.id), scope.hallIds, skuIds, INVENTORY_READ_MAX_PAGE_BALANCES + 1, ...(runtime27 ? [batchId] : [])])).rows;
+    [scope.warehouses.map(warehouse => warehouse.id), scope.hallIds, skuIds, INVENTORY_READ_MAX_PAGE_BALANCES + 1])).rows;
     if (observeCoverage) observeCoverage(pageCoverage(scope.warehouses, skuIds, balances));
     bounded(balances, INVENTORY_READ_MAX_PAGE_BALANCES);
-    if (runtime27) pageIntegrity(balances.length === skuIds.length * scope.warehouses.length, "KEY_COVERAGE", "Page stock evidence does not cover every exact warehouse/SKU");
   }
   if (!pageIds.length && observeCoverage) observeCoverage(pageCoverage(scope.warehouses, skuIds, balances));
   try {
@@ -677,19 +627,18 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     yield* this.streamSnapshot<InventoryOutputFrame>(read.signal, async function* (query) {
       const batchId = await publishedBatch(query, runtime27); await verifyWarehouses(query, scope, batchId, runtime26, runtime27);
       const values = parameters(scope, input.filter, batchId);
-      const full = await catalogStatus(query, values, seasonArray, runtime26, retainedDelete, runtime27);
-      const visibility = runtime27 ? visibleStockProducts : "";
-      const exactTotal = runtime27
-        ? count(one(await query(`/* inventory:output-visible-count */ ${catalog(seasonArray)}${visibility}
-            SELECT count(*)::text AS exact_total FROM visible_products`, values)).exact_total)
-        : full.exactTotal;
-      integrity(exactTotal <= full.exactTotal, "Visible inventory exceeds the matched catalogue");
-      const status = { exactTotal, allMatchesTotal: full.allMatchesTotal }, readReference = `inventory:${randomUUID()}`;
+      const summary = one(await query(`/* inventory:output-summary */ ${catalog(seasonArray)}${visibleStockProducts}
+        SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
+          (SELECT coalesce(sum(b.quantity), 0)::text FROM filtered_skus s
+           JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
+           JOIN authorized_warehouses w ON w.id = b.warehouse_id) AS known_quantity`, values));
+      const exactTotal = count(summary.exact_total);
+      const status = { exactTotal, allMatchesTotal: total(aggregate(summary.known_quantity), 0) }, readReference = `inventory:${randomUUID()}`;
       const warehouseLabels = scope.warehouses.map(w => w.label);
       yield { kind: "summary", readReference, exactTotalProducts: status.exactTotal, warehouseLabels, allMatchesTotal: status.allMatchesTotal };
       let countProducts = 0, sum = 0n, unknown = 0, lastCode: Buffer | null = null, lastId: string | null = null;
-      const pageSource = `${catalog(seasonArray)}${visibility} ${productSelection(seasonArray)}
-        ${runtime27 ? "JOIN visible_products visible ON visible.id=p.id" : ""} ORDER BY p.product_code COLLATE "C",p.id`;
+      const pageSource = `${catalog(seasonArray)}${visibleStockProducts} ${productSelection(seasonArray)}
+        JOIN visible_products visible ON visible.id=p.id ORDER BY p.product_code COLLATE "C",p.id`;
       const cursor = status.exactTotal > 100;
       // For multi-batch output, let PostgreSQL reuse the ordered catalogue plan in
       // this transaction. The non-holdable cursor is closed by COMMIT or ROLLBACK.
@@ -718,11 +667,11 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     return this.inventoryPage(read, false);
   }
   async readPage(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryPageRows>> {
-    return this.runtime27 ? this.inventoryPage(read, true) : this.readInventory(read);
+    return this.readInventory(read);
   }
   private inventoryPage(read: InventoryScopedRead<InventoryQuery>, pageOnly: false): Promise<InventoryReadSnapshot<InventoryQueryPage>>;
   private inventoryPage(read: InventoryScopedRead<InventoryQuery>, pageOnly: true): Promise<InventoryReadSnapshot<InventoryPageRows>>;
-  private async inventoryPage(read: InventoryScopedRead<InventoryQuery>, pageOnly: boolean): Promise<InventoryReadSnapshot<InventoryPageRows>> {
+  private async inventoryPage(read: InventoryScopedRead<InventoryQuery>, _pageOnly: boolean): Promise<InventoryReadSnapshot<InventoryQueryPage>> {
     checkedInventoryActor(read.actor); const input = checkedParameters(read.parameters); const scope = inventoryScope(read.scope, input);
     const progress = this.observeProgress;
     const observe = progress && ((sample: InventoryQueryProgress) => {
@@ -732,49 +681,26 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     return this.snapshot(read.signal, async query => {
       const batchId = await publishedBatch(query, !!this.runtime27); await verifyWarehouses(query, scope, batchId, this.runtime26, !!this.runtime27);
       const values = parameters(scope, input.filter, batchId);
-      const totalsQuery: Query = observe ? (sql, parameters) => {
-        active(read.signal);
-        observe(true);
-        return query(sql, parameters);
-      } : query;
-      let status = this.runtime27 ? undefined : await catalogStatus(totalsQuery, values, this.seasonArray, this.runtime26, this.retainedDelete);
       const pageParameters = [...values, input.pageSize, String((input.page - 1) * input.pageSize)];
-      let products: Row[], visibleTotal: number | undefined;
-      if (this.runtime27) {
-        const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray)}${visibleStockProducts},
-          page_products AS (
-            ${productSelection(this.seasonArray)} JOIN visible_products visible ON visible.id=p.id
-            ORDER BY p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint
-          )
-          SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
-            coalesce(jsonb_agg(page_products ORDER BY product_code COLLATE "C", id),'[]'::jsonb) AS page_rows
-          FROM page_products`, pageParameters));
-        visibleTotal = count(page.exact_total);
-        integrity(Array.isArray(page.page_rows), "Invalid visible inventory page");
-        products = page.page_rows as Row[];
-      } else {
-        products = (await query(`/* inventory:products */ ${catalog(this.seasonArray)}
-          ${productSelection(this.seasonArray)}
-          ORDER BY p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint`, pageParameters)).rows;
-      }
-      const { matrices, skuIds, maintained } = await productMatrices(query, products, input, scope, batchId, !!this.runtime27, observe, true, pageOnly);
-      if (pageOnly) {
-        const readReference = `inventory:${randomUUID()}`;
-        return checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: input.page, pageSize: input.pageSize,
-          exactTotalProducts: visibleTotal, products: matrices, warehouseLabels: scope.warehouses.map(w => w.label), readReference } }, input, scope, true);
-      }
-      if (!status) {
-        // Both partitions are read and qualified within one RR snapshot. The
-        // global catalogue checks still cover all matched products and SKUs.
-        const rest = await catalogStatus(totalsQuery, values, this.seasonArray, this.runtime26, this.retainedDelete, true, skuIds, maintained);
-        let sum = aggregate(rest.allMatchesTotal.knownQuantity), unknown = rest.allMatchesTotal.unknownCells;
-        for (const product of matrices) { sum += aggregate(product.total.knownQuantity); unknown += product.total.unknownCells; }
-        integrity(Number.isSafeInteger(unknown), "Inventory count cannot be represented by the native DTO");
-        status = { exactTotal: rest.exactTotal, allMatchesTotal: total(sum, unknown) };
-      }
+      const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray)}${visibleStockProducts},
+        page_products AS (
+          ${productSelection(this.seasonArray)} JOIN visible_products visible ON visible.id=p.id
+          ORDER BY p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint
+        )
+        SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
+          (SELECT coalesce(sum(b.quantity), 0)::text FROM filtered_skus s
+           JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
+           JOIN authorized_warehouses w ON w.id = b.warehouse_id) AS known_quantity,
+          coalesce(jsonb_agg(page_products ORDER BY product_code COLLATE "C", id),'[]'::jsonb) AS page_rows
+        FROM page_products`, pageParameters));
+      const exactTotalProducts = count(page.exact_total);
+      const allMatchesTotal = total(aggregate(page.known_quantity), 0);
+      integrity(Array.isArray(page.page_rows), "Invalid visible inventory page");
+      const products = page.page_rows as Row[];
+      const { matrices } = await productMatrices(query, products, input, scope, batchId, !!this.runtime27, observe, false, false);
       const readReference = `inventory:${randomUUID()}`;
-      return checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: input.page, pageSize: input.pageSize, exactTotalProducts: visibleTotal ?? status.exactTotal,
-        products: matrices, warehouseLabels: scope.warehouses.map(row => row.label), allMatchesTotal: status.allMatchesTotal, readReference } }, input, scope);
+      return checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: input.page, pageSize: input.pageSize, exactTotalProducts,
+        products: matrices, warehouseLabels: scope.warehouses.map(row => row.label), allMatchesTotal, readReference } }, input, scope);
     });
   }
   async readTotal(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryFilterTotal>> {
@@ -785,21 +711,12 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
       await verifyWarehouses(query, scope, batchId, this.runtime26, native);
       const values = parameters(scope, input.filter, batchId);
       const readReference = `inventory-total:${randomUUID()}`;
-      let allMatchesTotal: InventoryStockTotal;
-      if (!native) {
-        allMatchesTotal = (await catalogStatus(query, values, this.seasonArray, this.runtime26, this.retainedDelete)).allMatchesTotal;
-      } else {
-        // Bound per-statement work and reuse one RR snapshot and one pool slot.
-        let sum = 0n, unknown = 0;
-        for (let i = 0; i < scope.warehouses.length; i += NATIVE_STOCK_WAREHOUSE_BATCH) {
-          const warehouses = scope.warehouses.slice(i, i + NATIVE_STOCK_WAREHOUSE_BATCH).map(w => w.id);
-          const group = (await catalogStatusGroup(query, [warehouses, ...values.slice(1)],
-            this.seasonArray, this.runtime26, this.retainedDelete, true, [], false, false, true))!;
-          sum += aggregate(group.allMatchesTotal.knownQuantity); unknown += group.allMatchesTotal.unknownCells;
-        }
-        integrity(Number.isSafeInteger(unknown), "Inventory count cannot be represented by the native DTO");
-        allMatchesTotal = total(sum, unknown);
-      }
+      const row = one(await query(`/* inventory:total */ ${catalog(this.seasonArray)}
+        SELECT coalesce(sum(b.quantity), 0)::text AS known_quantity
+        FROM filtered_skus s
+        JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
+        JOIN authorized_warehouses w ON w.id = b.warehouse_id`, values));
+      const allMatchesTotal = total(aggregate(row.known_quantity), 0);
       return checkedInventoryTotalSnapshot({ readReference, readiness: "ready", data: { allMatchesTotal } });
     });
   }
@@ -856,11 +773,11 @@ function candidateSource(kind: InventoryCandidateQuery["kind"], seasonArray: boo
     case "category": return { columns: `r.id, r.name AS label, r.parent_id, NULL::boolean AS disabled, parent.name AS parent_label, CASE WHEN r.parent_id IS NULL THEN 0 ELSE 1 END AS depth, (r.parent_id IS NULL OR (parent.id IS NOT NULL AND parent.parent_id IS NULL${retainedDelete ? " AND parent.deleted_at IS NULL" : ""})) AS category_valid`, from: "FROM naijue_erp.product_category r LEFT JOIN naijue_erp.product_category parent ON parent.id = r.parent_id",
       where: `${retainedDelete ? "r.deleted_at IS NULL AND " : ""}EXISTS (SELECT 1 FROM authorized_warehouses) AND strpos(r.name, $9::text) > 0`, order: 'r.display_order, r.name COLLATE "C", r.id' };
     case "fit": return { columns: "r.id, r.name AS label, NOT r.enabled AS disabled, NULL::text AS parent_label", from: "FROM naijue_erp.fit r",
-      where: "EXISTS (SELECT 1 FROM filtered_skus s WHERE s.fit_id = r.id) AND (strpos(r.code, $9::text) > 0 OR strpos(r.name, $9::text) > 0)", order: 'r.code COLLATE "C", r.id' };
+      where: "r.enabled = true AND EXISTS (SELECT 1 FROM authorized_warehouses) AND (strpos(r.code, $9::text) > 0 OR strpos(r.name, $9::text) > 0)", order: 'r.code COLLATE "C", r.id' };
     case "supplier": return { columns: "r.id, r.name AS label, NOT r.enabled AS disabled, NULL::text AS parent_label", from: "FROM naijue_erp.supplier r",
       where: "EXISTS (SELECT 1 FROM matched_products p JOIN naijue_erp.product native ON native.id = p.id WHERE native.supplier_id = r.id) AND (strpos(r.code, $9::text) > 0 OR strpos(r.name, $9::text) > 0)", order: 'r.code COLLATE "C", r.id' };
     case "season": return { columns: "r.id, r.name AS label, NULL::boolean AS disabled, NULL::text AS parent_label", from: "FROM naijue_erp.season r",
-      where: `EXISTS (SELECT 1 FROM matched_products p JOIN naijue_erp.product native ON native.id = p.id WHERE ${seasonArray ? "r.id = ANY(native.season_ids)" : "native.season_id = r.id"}) AND (strpos(r.code, $9::text) > 0 OR strpos(r.name, $9::text) > 0)`, order: 'r.display_order, r.code COLLATE "C", r.id' };
+      where: "EXISTS (SELECT 1 FROM authorized_warehouses) AND (strpos(r.code, $9::text) > 0 OR strpos(r.name, $9::text) > 0)", order: 'r.display_order, r.code COLLATE "C", r.id' };
     default: throw new DomainError("INVALID_INVENTORY_INPUT", "Unsupported inventory candidate kind");
   }
 }

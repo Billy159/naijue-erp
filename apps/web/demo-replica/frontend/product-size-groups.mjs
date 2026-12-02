@@ -13,6 +13,7 @@ export function currentSizeGroups(){
  // Codes from the user's six-group crosswalk. Existing size IDs stay stable.
  for(const group of groups)for(const [index,size] of group.sizes.entries()){
   if(['UPPER','PANTS','WOMEN'].includes(group.id))size.code=size.name==='无尺码'?'900':String(({UPPER:201,PANTS:901,WOMEN:251})[group.id]+index);
+  else if(group.id==='FREE'&&size.name==='无尺码')size.code='900';
  }
  return groups;
 }

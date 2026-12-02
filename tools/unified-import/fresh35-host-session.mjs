@@ -1369,6 +1369,7 @@ export async function buildFresh35OrdinaryHall165Catalog(source,target,compactCa
 }
 export async function buildFresh35OrdinaryDirectHistory166Catalog(source,target,compactCatalog){
  const hall165=await buildFresh35OrdinaryHall165Catalog(source,target,compactCatalog);
- const {buildFresh35DirectHistory166CatalogV1}=await import('../../scripts/release/unified-install/fresh35-combined-catalog-v1.mjs');
- return buildFresh35DirectHistory166CatalogV1(source,target,hall165);
+ const {buildFresh35DirectHistory166CatalogV1,buildFresh35DirectHistory166RuntimeProofCatalogV1}=await import('../../scripts/release/unified-install/fresh35-combined-catalog-v1.mjs');
+ const direct166=await buildFresh35DirectHistory166CatalogV1(source,target,hall165);
+ return buildFresh35DirectHistory166RuntimeProofCatalogV1(source,target,direct166);
 }

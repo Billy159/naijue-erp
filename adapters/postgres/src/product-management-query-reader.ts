@@ -254,7 +254,7 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
   async readCandidates(read: ProductManagementScopedRead<ProductManagementCandidateQuery>): Promise<ProductManagementCandidatePage> {
     checkedProductActor(read.actor); const grant = checkedProductManagementGrant(read.grant), parameters = parseProductManagementCandidateQuery(read.parameters);
     return this.snapshot(read.signal, async query => {
-      const candidates = candidateSource(parameters.kind, this.seasonArray);
+      const candidates = candidateSource(parameters.kind, this.seasonArray, this.retainedDelete);
       // Broad whole-catalogue product reads benefit from independent count/top-N
       // plans rather than storing every matching product label in a shared spool.
       const broadProduct = parameters.kind === "product" && grant.kind === "all" && parameters.search === "" && parameters.selectedIds.length === 0;
@@ -289,24 +289,37 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
 }
 /** Only fixed trusted SQL fragments are selected by validated enum. No client field becomes SQL.
  * Dictionary options are native values related to authorized products, not all-account enumeration. */
-function candidateSource(kind: ProductManagementCandidateKind, seasonArray: boolean): string {
+function candidateSource(kind: ProductManagementCandidateKind, seasonArray: boolean, retainedDelete: boolean): string {
   switch (kind) {
     case "product": return `SELECT p.id::text, p.product_code || ' ' || p.name AS label, p.product_code AS code, p.name,
       p.product_code || ' ' || p.name || ' ' || coalesce(p.system_item_code, '') AS search_text, p.product_code AS sort_text FROM authorized_products p`;
-    case "category": return `WITH category_ids AS (
-      SELECT DISTINCT p.category_id FROM authorized_products p
-    ), visible_categories AS (
-      SELECT DISTINCT ids.id FROM category_ids p JOIN naijue_erp.product_category child ON child.id = p.category_id
-      CROSS JOIN LATERAL (VALUES (child.id), (child.parent_id)) ids(id)
-    ) SELECT c.id::text, c.name AS label, c.parent_id::text, parent.name AS parent_name, parent.parent_id::text AS parent_parent_id,
+    case "category": return `SELECT c.id::text, c.name AS label, c.parent_id::text, parent.name AS parent_name, parent.parent_id::text AS parent_parent_id,
       coalesce(parent.name || ' / ', '') || c.name AS search_text, coalesce(parent.name || ' / ', '') || c.name AS sort_text
-      FROM visible_categories v JOIN naijue_erp.product_category c ON c.id = v.id
-      LEFT JOIN naijue_erp.product_category parent ON parent.id = c.parent_id`;
-    case "year": return `SELECT DISTINCT p.year::text AS id, p.year::text || '年' AS label, p.year::text AS search_text, p.year::text AS sort_text FROM authorized_products p WHERE p.year IS NOT NULL`;
-    case "season": return `SELECT DISTINCT d.id::text, d.name AS label, d.code || ' ' || d.name AS search_text, d.code AS sort_text FROM authorized_products p ${seasonArray ? "CROSS JOIN LATERAL unnest(p.season_ids) selected(season_id) JOIN naijue_erp.season d ON d.id=selected.season_id" : "JOIN naijue_erp.season d ON d.id = p.season_id"}`;
+      FROM naijue_erp.product_category c
+      LEFT JOIN naijue_erp.product_category parent ON parent.id = c.parent_id
+      WHERE ${retainedDelete ? "c.deleted_at IS NULL AND (parent.id IS NULL OR parent.deleted_at IS NULL)" : "true"}`;
+    case "year": return `SELECT y.year::text AS id, y.year::text || '年' AS label, y.year::text AS search_text, lpad((9999 - y.year)::text, 4, '0') AS sort_text
+      FROM (SELECT generate_series(2015, EXTRACT(YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::integer + 1) AS year
+        UNION SELECT DISTINCT p.year FROM authorized_products p WHERE p.year IS NOT NULL) y`;
+    case "season": return `SELECT d.id::text, d.name AS label, d.code || ' ' || d.name AS search_text, lpad(d.display_order::text, 8, '0') || ':' || d.code AS sort_text
+      FROM naijue_erp.season d`;
     case "supplier": return `SELECT DISTINCT d.id::text, d.name AS label, d.code || ' ' || d.name AS search_text, d.code AS sort_text FROM authorized_products p JOIN naijue_erp.supplier d ON d.id = p.supplier_id WHERE d.enabled = true`;
-    case "fit": return `SELECT DISTINCT d.id::text, d.name AS label, d.code || ' ' || d.name AS search_text, d.code AS sort_text FROM authorized_products p JOIN naijue_erp.sku s ON s.product_id = p.id JOIN naijue_erp.fit d ON d.id = s.fit_id WHERE d.enabled = true`;
-    case "thickness": return `SELECT DISTINCT p.thickness AS id, p.thickness AS label, p.thickness AS search_text, p.thickness AS sort_text FROM authorized_products p WHERE p.thickness IS NOT NULL`;
-    case "shape": return `SELECT DISTINCT p.collar_pants_type AS id, p.collar_pants_type AS label, p.collar_pants_type AS search_text, p.collar_pants_type AS sort_text FROM authorized_products p WHERE p.collar_pants_type IS NOT NULL`;
+    case "fit": return `SELECT d.id::text, d.name AS label, d.code || ' ' || d.name AS search_text, d.code AS sort_text
+      FROM naijue_erp.fit d WHERE d.enabled = true${retainedDelete ? " AND d.deleted_at IS NULL" : ""}`;
+    case "thickness": return `SELECT t.id, t.label, t.label AS search_text, t.sort_text FROM (
+      VALUES ('薄款','薄款','1'), ('常规','常规','2'), ('厚款','厚款','3')
+      UNION
+      SELECT DISTINCT p.thickness, p.thickness, '9:' || p.thickness FROM authorized_products p
+      WHERE p.thickness IS NOT NULL AND p.thickness NOT IN ('薄款','常规','厚款')
+    ) AS t(id, label, sort_text)`;
+    case "shape": return `SELECT s.id, s.label, s.id || ' ' || s.label AS search_text, s.sort_text FROM (
+      VALUES
+        ('01','圆领','01'),('02','中领','02'),('03','高领','03'),('15','西装领','04'),('16','翻领','05'),
+        ('17','立领','06'),('18','立翻领','07'),('19','棒球领','08'),('20','带帽','09'),('21','交叉领','10'),
+        ('22','正常裤脚','11'),('23','裤脚偏小','12'),('24','裤脚偏大','13'),('26','大版裤','14'),('27','小脚裤','15')
+      UNION
+      SELECT DISTINCT p.collar_pants_type, p.collar_pants_type, '99:' || p.collar_pants_type FROM authorized_products p
+      WHERE p.collar_pants_type IS NOT NULL AND p.collar_pants_type NOT IN ('01','02','03','15','16','17','18','19','20','21','22','23','24','26','27')
+    ) AS s(id, label, sort_text)`;
   }
 }

@@ -25,6 +25,7 @@ export interface InventoryQueryColorFit {
   readonly rows: readonly InventoryQueryRow[];
   readonly sizeTotals: Readonly<Record<string, InventoryStockTotal>>;
   readonly total: InventoryStockTotal;
+  readonly skus?: readonly { readonly sizeId: string; readonly skuId: string }[];
 }
 export interface InventoryQueryProduct {
   readonly id: string; readonly code: string; readonly name: string;
@@ -43,7 +44,9 @@ export interface InventoryQueryPage {
   readonly allMatchesTotal: InventoryStockTotal;
   readonly readReference: string;
 }
-export type InventoryPageRows = Omit<InventoryQueryPage, "allMatchesTotal">;
+export type InventoryPageRows = Omit<InventoryQueryPage, "allMatchesTotal"> & {
+  readonly allMatchesTotal?: InventoryStockTotal;
+};
 export interface InventoryFilterTotal { readonly allMatchesTotal: InventoryStockTotal }
 export interface InventoryOutputSummary {
   readonly kind: "summary"; readonly readReference: string; readonly exactTotalProducts: number;
