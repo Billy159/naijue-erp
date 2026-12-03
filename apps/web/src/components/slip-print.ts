@@ -727,7 +727,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
 @page{size:241mm 140mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:"Songti SC","SimSun","STSong",serif}
 .sheet{position:relative;width:241mm;height:140mm;overflow:hidden;page-break-after:always;break-after:page}
 .sheet:last-child{page-break-after:auto;break-after:auto}
-.inner{position:absolute;left:12.5mm;right:12.5mm;top:0;bottom:0;padding:4mm 3.5mm 3mm;display:flex;flex-direction:column}
+.inner{position:absolute;left:12.5mm;right:12.5mm;top:0;bottom:0;padding:5.5mm 3.5mm 5.5mm;display:flex;flex-direction:column}
 .head-bar{position:relative;margin-bottom:1.5mm}h1{margin:0;font-size:15pt;font-weight:700;text-align:center;letter-spacing:1mm;line-height:1.2}
 .pager{position:absolute;right:0;top:1mm;font-size:8.5pt}
 .meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.6mm 3mm;font-size:9pt;line-height:1.4;margin-bottom:1.5mm}

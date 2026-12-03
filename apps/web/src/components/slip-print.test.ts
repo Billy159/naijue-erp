@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { detail as salesFixture } from '../sales/tests/fixtures.ts';
 import { detail as transferFixture } from '../transfers/tests/fixtures.ts';
@@ -289,8 +293,36 @@ test('8-size-column priced sales slip wraps long size headers without truncation
     ...source,
     document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '160000', orderDiscount: '0', netDue: '160000' }, lines },
   });
-  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: false });
+  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: false, offsetYMm: 5 });
   assert.match(html, /<th class="size-head">190\/3XL<\/th>/);
   assert.match(html, /<th class="size-head">195\/4XL<\/th>/);
   assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere/);
+  assert.match(html, /\.inner\{position:absolute;left:12\.5mm;right:12\.5mm;top:0;bottom:0;padding:5\.5mm 3\.5mm 5\.5mm/);
+
+  const macScript = buildLocalPrintHelperScript('macos').content;
+  assert.doesNotMatch(macScript, /\bswiftc\b|\bpython3\b/);
+  assert.match(macScript, /\/usr\/bin\/perl/);
+  assert.match(macScript, /\/usr\/bin\/plutil -lint/);
+  if (process.platform === 'darwin') {
+    const matches = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)];
+    assert.equal(matches.length, 2);
+    const dir = mkdtempSync(join(tmpdir(), 'naijue-mac-helper-'));
+    try {
+      const plPath = join(dir, 'server.pl');
+      const jxaPath = join(dir, 'render_pdf.js');
+      const jsonPath = join(dir, 'job.json');
+      const pdfPath = join(dir, 'out.pdf');
+      writeFileSync(plPath, Buffer.from(matches[0]![1]!, 'base64'));
+      writeFileSync(jxaPath, Buffer.from(matches[1]![1]!, 'base64'));
+      execFileSync('/usr/bin/perl', ['-c', plPath], { stdio: 'pipe' });
+      const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 });
+      const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 }, 'EPSON_LQ');
+      writeFileSync(jsonPath, JSON.stringify(req));
+      execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', jxaPath, jsonPath, pdfPath], { stdio: 'pipe' });
+      const pdfBytes = readFileSync(pdfPath);
+      assert.equal(pdfBytes.subarray(0, 5).toString('ascii'), '%PDF-');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });

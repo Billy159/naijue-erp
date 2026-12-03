@@ -1,5 +1,5 @@
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
-import { resolveSlipTitle, slipVoidNotice } from './slip-print.ts';
+import { clampSlipConfig, resolveSlipTitle, slipVoidNotice } from './slip-print.ts';
 
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
 
@@ -78,9 +78,10 @@ export function buildLocalPrintBridgeRequest(
   config: SlipPrintConfig,
   printerName: string,
 ): LocalPrintBridgeRequest {
-  const title = resolveSlipTitle(slip, config);
+  const cfg = clampSlipConfig(config);
+  const title = resolveSlipTitle(slip, cfg);
   const voidNotice = slipVoidNotice(slip) ?? '';
-  const showPrice = slip.kind === 'sales' && !config.hideSalesPrice;
+  const showPrice = slip.kind === 'sales' && !cfg.hideSalesPrice;
   const fixedTotal = showPrice ? 124 : 103;
   const sizeW = (209 - fixedTotal) / slip.slotCount;
   const widths = [
@@ -183,7 +184,7 @@ export function buildLocalPrintBridgeRequest(
       settlements,
       amountSummary,
       transferSummary,
-      address: slip.kind === 'sales' && config.showAddress ? config.addressText.trim() : '',
+      address: slip.kind === 'sales' && cfg.showAddress ? cfg.addressText.trim() : '',
       footer: slip.kind === 'sales' && slip.sales
         ? [`制单人：${slip.makerName}`, `打印人：${slip.sales.printerUserName}`, '签收人：________________']
         : [`制单人：${slip.makerName}`, `审核人：${slip.transfer?.auditorName ?? '—'}`, '签收人：________________'],
@@ -193,8 +194,8 @@ export function buildLocalPrintBridgeRequest(
   return {
     printerName,
     jobTitle: `${slip.number}-${title}`,
-    offsetXMm: config.offsetXMm,
-    offsetYMm: config.offsetYMm,
+    offsetXMm: cfg.offsetXMm,
+    offsetYMm: cfg.offsetYMm,
     pages: payloadPages,
   };
 }
@@ -261,8 +262,8 @@ function Print-SlipJob($job){
   $doc.add_PrintPage({
     param($s,$e)
     $p=$pages[$script:idx]; $g=$e.Graphics; $g.PageUnit=[System.Drawing.GraphicsUnit]::Display
-    $ox=(12.5+[double]$job.offsetXMm)*$mmToUnit; $oy=(4.0+[double]$job.offsetYMm)*$mmToUnit
-    $w=216.0*$mmToUnit; $h=133.0*$mmToUnit; $pen=[System.Drawing.Pen]::new([System.Drawing.Color]::Black,0.8)
+    $ox=(16.0+[double]$job.offsetXMm)*$mmToUnit; $oy=(5.5+[double]$job.offsetYMm)*$mmToUnit
+    $w=209.0*$mmToUnit; $h=129.0*$mmToUnit; $pen=[System.Drawing.Pen]::new([System.Drawing.Color]::Black,0.8)
     $brush=[System.Drawing.Brushes]::Black
     $fTitle=[System.Drawing.Font]::new('SimSun',15,[System.Drawing.FontStyle]::Bold)
     $fMeta=[System.Drawing.Font]::new('SimSun',9,[System.Drawing.FontStyle]::Regular)
@@ -356,8 +357,8 @@ function Print-SlipJob($job){
       $g.DrawString([string]$p.transferSummary[0],$fMeta,$brush,[System.Drawing.RectangleF]::new($ox,$y+6,$w*0.7,16),$sfL)
       $g.DrawString([string]$p.transferSummary[1],$fHead,$brush,[System.Drawing.RectangleF]::new($ox+$w*0.7,$y+6,$w*0.3,16),$sfR)
     }
-    $fy=$oy+$h-18
-    if($p.address){$g.DrawString([string]$p.address,$fMeta,$brush,[System.Drawing.RectangleF]::new($ox,$fy-18,$w,16),$sfL)}
+    $fy=$oy+$h-16
+    if($p.address){$g.DrawString([string]$p.address,$fMeta,$brush,[System.Drawing.RectangleF]::new($ox,$fy-17,$w,16),$sfL)}
     $ft=@($p.footer); for($i=0;$i -lt $ft.Count;$i++){$g.DrawString([string]$ft[$i],$fMeta,$brush,[System.Drawing.RectangleF]::new($ox+$i*($w/3),$fy,$w/3,16),$sfL)}
     $script:idx++; $e.HasMorePages=($script:idx -lt $pages.Count)
   })
@@ -377,6 +378,7 @@ while($true){
       Write-Http $stream 200 'OK' $origin @{ok=$true;platform='win32';printers=$list}; continue
     }
     if($req.method -eq 'POST' -and $req.path -eq '/print'){
+      if($req.headers['x-naijue-print'] -ne '1'){Write-Http $stream 403 'Forbidden' $origin @{ok=$false;error='FORBIDDEN'}; continue}
       $job=$req.body|ConvertFrom-Json; Print-SlipJob $job
       Write-Http $stream 200 'OK' $origin @{ok=$true}; continue
     }
@@ -385,214 +387,373 @@ while($true){
   finally{$client.Close()}
 }`;
 
-const MAC_PY = `import http.server, json, os, subprocess, tempfile, urllib.parse
-PORT = 19877
-BASE = os.path.expanduser('~/Library/Application Support/NaijuePrintHelper')
-SWIFT_BIN = os.path.join(BASE, 'render_pdf')
+const MAC_PERL = `use strict;
+use warnings;
+use utf8;
+use IO::Socket::INET;
+use JSON::PP qw(decode_json encode_json);
+use Encode qw(decode_utf8 encode_utf8);
+use File::Temp qw(tempfile);
 
-def list_printers():
-    default_name = ''
-    try:
-        out = subprocess.check_output(['lpstat', '-d'], text=True, stderr=subprocess.DEVNULL)
-        if ':' in out:
-            default_name = out.split(':', 1)[1].strip()
-    except Exception:
-        pass
-    printers = []
-    try:
-        out = subprocess.check_output(['lpstat', '-a'], text=True, stderr=subprocess.DEVNULL)
-        for line in out.splitlines():
-            name = line.split()[0].strip() if line.strip() else ''
-            if name:
-                printers.append({'name': name, 'isDefault': name == default_name})
-    except Exception:
-        pass
-    return printers
+$SIG{PIPE} = 'IGNORE';
+my $PORT = 19877;
+my $BASE = ($ENV{HOME} || '') . '/Library/Application Support/NaijuePrintHelper';
+my $JXA = "$BASE/render_pdf.js";
 
-class Handler(http.server.BaseHTTPRequestHandler):
-    def cors(self):
-        origin = self.headers.get('Origin') or '*'
-        self.send_header('Access-Control-Allow-Origin', origin)
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-Naijue-Print')
-        self.send_header('Access-Control-Allow-Private-Network', 'true')
-    def do_OPTIONS(self):
-        self.send_response(204); self.cors(); self.end_headers()
-    def send_json(self, code, obj):
-        body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
-        self.send_response(code); self.cors()
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers(); self.wfile.write(body)
-    def do_GET(self):
-        if self.path == '/health':
-            self.send_json(200, {'ok': True, 'platform': 'darwin', 'printers': list_printers()})
-        else:
-            self.send_json(404, {'ok': False})
-    def do_POST(self):
-        if self.path != '/print':
-            self.send_json(404, {'ok': False}); return
-        try:
-            length = int(self.headers.get('Content-Length', '0'))
-            job = json.loads(self.rfile.read(length).decode('utf-8'))
-            with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False, encoding='utf-8') as jf:
-                json.dump(job, jf, ensure_ascii=False); json_path = jf.name
-            pdf_path = json_path + '.pdf'
-            subprocess.check_call([SWIFT_BIN, json_path, pdf_path])
-            cmd = ['lp', '-o', 'media=Custom.241x140mm', '-o', 'fit-to-page=false']
-            if job.get('printerName'):
-                cmd += ['-d', str(job['printerName'])]
-            cmd.append(pdf_path)
-            subprocess.check_call(cmd)
-            os.unlink(json_path); os.unlink(pdf_path)
-            self.send_json(200, {'ok': True})
-        except Exception as e:
-            self.send_json(500, {'ok': False, 'error': str(e)})
-    def log_message(self, *args): pass
+sub list_printers {
+  my $def = '';
+  if (open(my $dfh, '-|', '/usr/bin/lpstat', '-d')) {
+    while (my $ln = <$dfh>) {
+      $ln = decode_utf8($ln);
+      if ($ln =~ /[:：]\\s*(\\S+)\\s*$/) { $def = $1; last; }
+    }
+    close $dfh;
+  }
+  my @printers;
+  if (open(my $efh, '-|', '/usr/bin/lpstat', '-e')) {
+    while (my $ln = <$efh>) {
+      $ln = decode_utf8($ln);
+      $ln =~ s/^\\s+|\\s+$//g;
+      next unless length $ln;
+      push @printers, { name => $ln, isDefault => ($ln eq $def ? JSON::PP::true : JSON::PP::false) };
+    }
+    close $efh;
+  }
+  return \\@printers;
+}
 
-if __name__ == '__main__':
-    http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler).serve_forever()
+sub write_http {
+  my ($c, $code, $reason, $origin, $obj) = @_;
+  my $o = (defined $origin && length $origin) ? $origin : '*';
+  my $body = defined $obj ? encode_json($obj) : '';
+  my $hdr = "HTTP/1.1 $code $reason\\r\\n"
+    . "Access-Control-Allow-Origin: $o\\r\\n"
+    . "Access-Control-Allow-Methods: GET, POST, OPTIONS\\r\\n"
+    . "Access-Control-Allow-Headers: Content-Type, X-Naijue-Print\\r\\n"
+    . "Access-Control-Allow-Private-Network: true\\r\\n"
+    . "Content-Type: application/json; charset=utf-8\\r\\n"
+    . "Content-Length: " . length($body) . "\\r\\n"
+    . "Connection: close\\r\\n\\r\\n";
+  print $c $hdr . $body;
+}
+
+sub read_req {
+  my ($c) = @_;
+  my $raw = '';
+  my $hdr_end = -1;
+  while ($hdr_end < 0) {
+    my $buf = '';
+    my $n = sysread($c, $buf, 4096);
+    return undef if !defined($n) || $n == 0;
+    $raw .= $buf;
+    $hdr_end = index($raw, "\\r\\n\\r\\n");
+    die 'Header too large' if length($raw) > 65536;
+  }
+  my $hdr_text = substr($raw, 0, $hdr_end);
+  my $body = substr($raw, $hdr_end + 4);
+  my @lines = split(/\\r\\n/, $hdr_text);
+  my ($method, $target) = split(/ /, $lines[0] || '');
+  return undef unless defined $method && defined $target;
+  my ($path) = split(/\\?/, $target, 2);
+  my %hdrs;
+  for my $i (1 .. $#lines) {
+    if ($lines[$i] =~ /^([^:]+):\\s*(.*)$/) { $hdrs{lc($1)} = $2; }
+  }
+  my $cl = int($hdrs{'content-length'} || 0);
+  die 'Body too large' if $cl > 5 * 1024 * 1024;
+  while (length($body) < $cl) {
+    my $buf = '';
+    my $n = sysread($c, $buf, 4096);
+    last if !defined($n) || $n == 0;
+    $body .= $buf;
+  }
+  $body = substr($body, 0, $cl) if length($body) > $cl;
+  return { method => $method, path => $path, headers => \\%hdrs, body => $body };
+}
+
+my $server = IO::Socket::INET->new(
+  LocalAddr => '127.0.0.1',
+  LocalPort => $PORT,
+  Proto     => 'tcp',
+  Listen    => 16,
+  ReuseAddr => 1,
+) or die "Cannot bind 127.0.0.1:$PORT: $!";
+
+while (my $client = $server->accept()) {
+  binmode($client);
+  my $origin = '*';
+  eval {
+    local $SIG{ALRM} = sub { die 'Request timeout' };
+    alarm(15);
+    my $req = read_req($client);
+    alarm(0);
+    return unless $req;
+    $origin = $req->{headers}{origin} || '*';
+    if ($req->{method} eq 'OPTIONS') {
+      write_http($client, 204, 'No Content', $origin, undef);
+      return;
+    }
+    if ($req->{method} eq 'GET' && $req->{path} eq '/health') {
+      write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, platform => 'darwin', printers => list_printers() });
+      return;
+    }
+    if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
+      if (($req->{headers}{'x-naijue-print'} || '') ne '1') {
+        write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' });
+        return;
+      }
+      my $job = decode_json($req->{body});
+      my ($jfh, $json_path) = tempfile('naijue_slip_XXXXXX', SUFFIX => '.json', DIR => '/tmp', UNLINK => 0);
+      binmode($jfh);
+      print $jfh $req->{body};
+      close $jfh;
+      my $pdf_path = "$json_path.pdf";
+      eval {
+        my $rc = system('/usr/bin/osascript', '-l', 'JavaScript', $JXA, $json_path, $pdf_path);
+        die "render_pdf failed ($rc)" if $rc != 0;
+        my @cmd = ('/usr/bin/lp', '-o', 'media=Custom.241x140mm', '-o', 'fit-to-page=false');
+        if (defined $job->{printerName} && length "$job->{printerName}") {
+          push @cmd, ('-d', encode_utf8("$job->{printerName}"));
+        }
+        push @cmd, $pdf_path;
+        my $lprc = system(@cmd);
+        die "lp failed ($lprc)" if $lprc != 0;
+      };
+      my $err = $@;
+      unlink $json_path, $pdf_path;
+      die $err if $err;
+      write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true });
+      return;
+    }
+    write_http($client, 404, 'Not Found', $origin, { ok => JSON::PP::false, error => 'NOT_FOUND' });
+  };
+  alarm(0);
+  if ($@) {
+    my $msg = "$@";
+    $msg =~ s/\\s+$//;
+    eval { write_http($client, 500, 'Internal Server Error', $origin, { ok => JSON::PP::false, error => $msg }); };
+  }
+  close $client;
+}
 `;
 
-const MAC_SWIFT = `import Foundation
-import CoreGraphics
-import AppKit
+const MAC_JXA = `ObjC.import("Foundation");
+ObjC.import("AppKit");
+ObjC.import("PDFKit");
 
-let args = CommandLine.arguments
-guard args.count >= 3 else { exit(2) }
-let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
-let job = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-let pages = job["pages"] as? [[String: Any]] ?? []
-let offsetX = (job["offsetXMm"] as? Double) ?? 0
-let offsetY = (job["offsetYMm"] as? Double) ?? 0
-let ptPerMm: CGFloat = 72.0 / 25.4
-var mediaBox = CGRect(x: 0, y: 0, width: 241.0 * ptPerMm, height: 140.0 * ptPerMm)
-guard let ctx = CGContext(URL(fileURLWithPath: args[2]) as CFURL, mediaBox: &mediaBox, nil) else { exit(1) }
+function run(argv) {
+  var args = Array.isArray(argv) && argv[0] === "--" ? argv.slice(1) : (argv || []);
+  if (args.length < 2) throw new Error("Usage: render_pdf.js <job.json> <out.pdf>");
+  var raw = $.NSString.stringWithContentsOfFileEncodingError(args[0], $.NSUTF8StringEncoding, null);
+  if (!raw || raw.isNil()) throw new Error("Cannot read job json");
+  var job = JSON.parse(ObjC.unwrap(raw));
+  var pages = Array.isArray(job.pages) ? job.pages : [];
+  var offsetX = Number(job.offsetXMm || 0);
+  var offsetY = Number(job.offsetYMm || 0);
+  var ptPerMm = 72.0 / 25.4;
+  var pageW = 241.0 * ptPerMm;
+  var pageH = 140.0 * ptPerMm;
+  var scale = 3;
+  var pw = Math.round(pageW * scale);
+  var ph = Math.round(pageH * scale);
 
-func drawText(_ text: String, in rect: CGRect, size: CGFloat, bold: Bool, align: NSTextAlignment, wrap: Bool = false) {
-    let style = NSMutableParagraphStyle(); style.alignment = align; style.lineBreakMode = wrap ? .byCharWrapping : .byTruncatingTail
-    let font = NSFont(name: bold ? "STSongti-SC-Bold" : "STSongti-SC-Regular", size: size) ?? NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
-    let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black, .paragraphStyle: style]
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-    (text as NSString).draw(in: rect, withAttributes: attr)
-    NSGraphicsContext.restoreGraphicsState()
+  function cocoaRect(x, y, rw, rh) {
+    return $.NSMakeRect(x, pageH - y - rh, Math.max(0, rw), Math.max(0, rh));
+  }
+  function makeAttrs(size, bold, align, wrap) {
+    var style = $.NSMutableParagraphStyle.alloc.init;
+    style.alignment = align === "left" ? $.NSTextAlignmentLeft : (align === "right" ? $.NSTextAlignmentRight : $.NSTextAlignmentCenter);
+    style.lineBreakMode = wrap ? $.NSLineBreakByCharWrapping : $.NSLineBreakByTruncatingTail;
+    var font = $.NSFont.fontWithNameSize(bold ? "STSongti-SC-Bold" : "STSongti-SC-Regular", size)
+      || (bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
+    var attrs = $.NSMutableDictionary.alloc.init;
+    attrs.setObjectForKey(font, $.NSFontAttributeName);
+    attrs.setObjectForKey($.NSColor.blackColor, $.NSForegroundColorAttributeName);
+    attrs.setObjectForKey(style, $.NSParagraphStyleAttributeName);
+    return attrs;
+  }
+  function measureH(text, width, size, bold) {
+    var s = String(text || "");
+    if (!s) return 0;
+    var attrs = makeAttrs(size, bold, "left", true);
+    var box = $.NSString.stringWithString(s).boundingRectWithSizeOptionsAttributes(
+      $.NSMakeSize(Math.max(8, width), 300),
+      $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading,
+      attrs
+    );
+    return Math.ceil(box.size.height) + 4;
+  }
+  function strokeBox(x, y, rw, rh) {
+    $.NSColor.blackColor.setStroke;
+    var bp = $.NSBezierPath.bezierPathWithRect(cocoaRect(x, y, rw, rh));
+    bp.lineWidth = 0.6;
+    bp.stroke;
+  }
+  function drawTxt(text, x, y, rw, rh, size, bold, align, wrap) {
+    var s = String(text || "");
+    if (!s) return;
+    var attrs = makeAttrs(size, bold, align, !!wrap);
+    var ns = $.NSString.stringWithString(s);
+    var opts = wrap ? ($.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading) : $.NSStringDrawingUsesFontLeading;
+    var box = ns.boundingRectWithSizeOptionsAttributes($.NSMakeSize(Math.max(4, rw), wrap ? Math.max(rh, 300) : rh + 8), opts, attrs);
+    var th = Math.min(rh, Math.ceil(box.size.height));
+    var ty = y + Math.max(0, (rh - th) / 2);
+    ns.drawInRectWithAttributes(cocoaRect(x, ty, Math.max(2, rw), Math.max(2, rh - (ty - y))), attrs);
+  }
+
+  var doc = $.PDFDocument.alloc.init;
+  for (var pi = 0; pi < pages.length; pi++) {
+    var p = pages[pi] || {};
+    var rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+      null, pw, ph, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0
+    );
+    rep.size = $.NSMakeSize(pageW, pageH);
+    var gctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+    $.NSGraphicsContext.saveGraphicsState;
+    $.NSGraphicsContext.currentContext = gctx;
+    $.NSColor.whiteColor.setFill;
+    $.NSBezierPath.fillRect($.NSMakeRect(0, 0, pageW, pageH));
+
+    var ox = (16.0 + offsetX) * ptPerMm;
+    var oy = (5.5 + offsetY) * ptPerMm;
+    var w = 209.0 * ptPerMm;
+    var h = 129.0 * ptPerMm;
+    drawTxt(p.title || "", ox, oy, w, 22, 15, true, "center", false);
+    drawTxt(p.pageLabel || "", ox, oy + 3, w, 16, 8.5, false, "right", false);
+    var y = oy + 24;
+    if (p.voidNotice) {
+      strokeBox(ox, y, w, 15);
+      drawTxt(p.voidNotice, ox + 2, y + 1, w - 4, 13, 8.5, true, "center", false);
+      y += 17;
+    }
+    var meta = Array.isArray(p.meta) ? p.meta : [];
+    for (var mi = 0; mi < meta.length; mi++) {
+      var pair = meta[mi];
+      if (!pair || pair.length < 2) continue;
+      var col = mi % 3, row = Math.floor(mi / 3);
+      var mw = (meta.length === 5 && mi === 4) ? (2 * w / 3) : (w / 3);
+      drawTxt(String(pair[0]) + "：" + String(pair[1]), ox + col * (w / 3), y + row * 14, mw, 14, 9, false, "left", false);
+    }
+    y += 30;
+    var cols = Array.isArray(p.columns) ? p.columns : [];
+    var ratios = Array.isArray(p.widthsRatio) ? p.widthsRatio : [];
+    var aligns = Array.isArray(p.alignments) ? p.alignments : [];
+    var baseRowH = 16;
+    if (cols.length > 0) {
+      var sizeEnd = aligns[cols.length - 1] === "right" ? Math.max(4, cols.length - 3) : Math.max(4, cols.length - 1);
+      var headH = baseRowH;
+      for (var ci = 4; ci < cols.length; ci++) {
+        var htxt = String(cols[ci] || "");
+        if (htxt.length > 3) {
+          var hcw = w * Number(ratios[ci] || 0) - 2;
+          headH = Math.max(headH, measureH(htxt, hcw, ci < sizeEnd ? 7.5 : 8.5, true));
+        }
+      }
+      var cx = ox;
+      for (var ci2 = 0; ci2 < cols.length; ci2++) {
+        var cw2 = w * Number(ratios[ci2] || 0);
+        strokeBox(cx, y, cw2, headH);
+        var hsz = (ci2 >= 4 && ci2 < sizeEnd) ? 7.5 : 8.5;
+        drawTxt(cols[ci2], cx + 1, y + 1, cw2 - 2, headH - 2, hsz, true, "center", ci2 >= 4);
+        cx += cw2;
+      }
+      y += headH;
+      var rows = Array.isArray(p.rows) ? p.rows : [];
+      for (var ri = 0; ri < rows.length; ri++) {
+        var r = rows[ri] || {};
+        var kind = String(r.kind || "row");
+        var cells = Array.isArray(r.cells) ? r.cells : [];
+        var isTot = kind === "total";
+        var isGrp = kind === "group";
+        var spanCols = isTot ? sizeEnd : (isGrp ? Math.min(4, cols.length) : 0);
+        var rowH = baseRowH;
+        for (var ci3 = Math.max(3, spanCols); ci3 < cols.length; ci3++) {
+          var ctxt = String(cells[ci3] || "");
+          if (ctxt.length > 3) {
+            var cw3 = w * Number(ratios[ci3] || 0) - 2;
+            var csz = (isGrp && ci3 >= 4 && ci3 < sizeEnd) ? 7.5 : 8.5;
+            rowH = Math.max(rowH, measureH(ctxt, cw3, csz, kind !== "row"));
+          }
+        }
+        cx = ox;
+        if ((isTot || isGrp) && spanCols > 0) {
+          var spanW = 0;
+          for (var si = 0; si < spanCols; si++) spanW += w * Number(ratios[si] || 0);
+          strokeBox(cx, y, spanW, rowH);
+          var label = isGrp ? String(cells[1] || "") : String(cells[spanCols - 1] || "");
+          drawTxt(label, cx + 2, y + 1, spanW - 4, rowH - 2, 8.5, true, isGrp ? "left" : "right", false);
+          cx += spanW;
+        }
+        for (var ci4 = spanCols; ci4 < cols.length; ci4++) {
+          var cw4 = w * Number(ratios[ci4] || 0);
+          strokeBox(cx, y, cw4, rowH);
+          var al = aligns[ci4] === "left" ? "left" : (aligns[ci4] === "right" ? "right" : "center");
+          var fsz4 = (isGrp && ci4 >= 4 && ci4 < sizeEnd) ? 7.5 : 8.5;
+          drawTxt(cells[ci4] || "", cx + 1, y + 1, cw4 - 2, rowH - 2, fsz4, kind !== "row", al, ci4 === 0 || ci4 >= 3);
+          cx += cw4;
+        }
+        y += rowH;
+      }
+    }
+    var settles = Array.isArray(p.settlements) ? p.settlements : [];
+    if (settles.length > 0) {
+      var sy = y + 5;
+      if (cols.length === 0) {
+        drawTxt("收退款明细（续页）", ox, sy, w, 14, 8.5, true, "left", false);
+        sy += 15;
+      }
+      var sw = w * 0.58;
+      var scw = [sw * 0.10, sw * 0.24, sw * 0.40, sw * 0.26];
+      var sh = ["序号", "结算方式", "账号名称", "收款金额"];
+      var scx = ox;
+      for (var shi = 0; shi < 4; shi++) {
+        strokeBox(scx, sy, scw[shi], 14);
+        drawTxt(sh[shi], scx + 1, sy + 1, scw[shi] - 2, 12, 8, true, "center", false);
+        scx += scw[shi];
+      }
+      sy += 14;
+      for (var sti = 0; sti < settles.length; sti++) {
+        var st = settles[sti] || {};
+        var sv = [String(st.seq || ""), String(st.method || ""), String(st.account || ""), String(st.amount || "")];
+        var srH = Math.max(14, sv[3].length > 8 ? measureH(sv[3], scw[3] - 4, 8, false) : 14);
+        scx = ox;
+        for (var sfi = 0; sfi < 4; sfi++) {
+          strokeBox(scx, sy, scw[sfi], srH);
+          var sal = sfi === 2 ? "left" : (sfi === 3 ? "right" : "center");
+          drawTxt(sv[sfi], scx + 2, sy + 1, scw[sfi] - 4, srH - 2, 8, false, sal, sfi === 0 || sfi === 3);
+          scx += scw[sfi];
+        }
+        sy += srH;
+      }
+    }
+    var ay = y + 6;
+    var amts = Array.isArray(p.amountSummary) ? p.amountSummary : [];
+    for (var ai = 0; ai < amts.length; ai++) {
+      var aw = w * 0.40;
+      var ah = Math.max(14, measureH(amts[ai], aw, 8.5, false));
+      drawTxt(amts[ai], ox + w * 0.60, ay, aw, ah, 8.5, false, "right", true);
+      ay += ah;
+    }
+    if (Array.isArray(p.transferSummary) && p.transferSummary.length >= 2) {
+      drawTxt(p.transferSummary[0], ox, y + 5, w * 0.7, 14, 8.5, false, "left", false);
+      drawTxt(p.transferSummary[1], ox + w * 0.7, y + 5, w * 0.3, 14, 8.5, true, "right", false);
+    }
+    var fy = oy + h - 14;
+    if (p.address) drawTxt(p.address, ox, fy - 15, w, 14, 8.5, false, "left", false);
+    var foot = Array.isArray(p.footer) ? p.footer : [];
+    for (var fi = 0; fi < foot.length; fi++) {
+      drawTxt(foot[fi], ox + fi * (w / 3), fy, w / 3, 14, 8.5, false, "left", false);
+    }
+    $.NSGraphicsContext.restoreGraphicsState;
+    var img = $.NSImage.alloc.initWithSize($.NSMakeSize(pageW, pageH));
+    img.addRepresentation(rep);
+    var pdfPage = $.PDFPage.alloc.initWithImage(img);
+    pdfPage.setBoundsForBox($.NSMakeRect(0, 0, pageW, pageH), $.kPDFDisplayBoxMediaBox);
+    doc.insertPageAtIndex(pdfPage, pi);
+  }
+  var outData = doc.dataRepresentation;
+  if (!outData || !outData.writeToFileAtomically(args[1], true)) throw new Error("Failed to write PDF");
 }
-
-func measureHeight(_ text: String, width: CGFloat, size: CGFloat, bold: Bool) -> CGFloat {
-    let style = NSMutableParagraphStyle(); style.lineBreakMode = .byCharWrapping
-    let font = NSFont(name: bold ? "STSongti-SC-Bold" : "STSongti-SC-Regular", size: size) ?? NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
-    let box = (text as NSString).boundingRect(with: CGSize(width: max(8, width), height: 200), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font, .paragraphStyle: style])
-    return ceil(box.height) + 4
-}
-
-for p in pages {
-    ctx.beginPDFPage(nil)
-    ctx.translateBy(x: 0, y: mediaBox.height); ctx.scaleBy(x: 1, y: -1)
-    let ox = (12.5 + CGFloat(offsetX)) * ptPerMm, oy = (4.0 + CGFloat(offsetY)) * ptPerMm
-    let w = 216.0 * ptPerMm, h = 133.0 * ptPerMm
-    drawText(p["title"] as? String ?? "", in: CGRect(x: ox, y: oy, width: w, height: 22), size: 15, bold: true, align: .center)
-    drawText(p["pageLabel"] as? String ?? "", in: CGRect(x: ox, y: oy + 3, width: w, height: 16), size: 8.5, bold: false, align: .right)
-    var y = oy + 24
-    ctx.setStrokeColor(CGColor(gray: 0, alpha: 1)); ctx.setLineWidth(0.6)
-    if let vn = p["voidNotice"] as? String, !vn.isEmpty {
-        ctx.stroke(CGRect(x: ox, y: y, width: w, height: 15))
-        drawText(vn, in: CGRect(x: ox + 2, y: y + 1, width: w - 4, height: 14), size: 8.5, bold: true, align: .center)
-        y += 17
-    }
-    let meta = p["meta"] as? [[String]] ?? []
-    for (i, pair) in meta.enumerated() where pair.count >= 2 {
-        let col = CGFloat(i % 3), row = CGFloat(i / 3)
-        let mw = (meta.count == 5 && i == 4) ? (2 * w / 3) : (w / 3)
-        drawText("\\(pair[0])：\\(pair[1])", in: CGRect(x: ox + col * (w / 3), y: y + row * 14, width: mw, height: 14), size: 9, bold: false, align: .left)
-    }
-    y += 30
-    let cols = p["columns"] as? [String] ?? []
-    let ratios = p["widthsRatio"] as? [Double] ?? []
-    let aligns = p["alignments"] as? [String] ?? []
-    let baseRowH: CGFloat = 16
-    var cx = ox
-    if !cols.isEmpty {
-        let sizeEnd = aligns.last == "right" ? max(4, cols.count - 3) : max(4, cols.count - 1)
-        var headH = baseRowH
-        for i in 4..<cols.count where cols[i].count > 3 {
-            let cw = w * CGFloat(ratios[i]) - 2
-            headH = max(headH, measureHeight(cols[i], width: cw, size: i < sizeEnd ? 7.5 : 8.5, bold: true))
-        }
-        for (i, c) in cols.enumerated() {
-            let cw = w * CGFloat(ratios[i])
-            ctx.stroke(CGRect(x: cx, y: y, width: cw, height: headH))
-            let fsz: CGFloat = (i >= 4 && i < sizeEnd) ? 7.5 : 8.5
-            drawText(c, in: CGRect(x: cx + 1, y: y + 1, width: cw - 2, height: headH - 2), size: fsz, bold: true, align: .center, wrap: i >= 4)
-            cx += cw
-        }
-        y += headH
-        for r in (p["rows"] as? [[String: Any]] ?? []) {
-            let kind = r["kind"] as? String ?? "row"
-            let cells = r["cells"] as? [String] ?? []
-            let isTot = kind == "total"
-            let isGrp = kind == "group"
-            let spanCols = isTot ? sizeEnd : (isGrp ? min(4, cols.count) : 0)
-            var rowH = baseRowH
-            for i in max(3, spanCols)..<cols.count where i < cells.count && cells[i].count > 3 {
-                let cw = w * CGFloat(ratios[i]) - 2
-                let fsz: CGFloat = (isGrp && i >= 4 && i < sizeEnd) ? 7.5 : 8.5
-                rowH = max(rowH, measureHeight(cells[i], width: cw, size: fsz, bold: kind != "row"))
-            }
-            cx = ox
-            if (isTot || isGrp) && spanCols > 0 {
-                let spanW = ratios[0..<spanCols].reduce(0.0, +) * Double(w)
-                ctx.stroke(CGRect(x: cx, y: y, width: CGFloat(spanW), height: rowH))
-                let label = isGrp ? (1 < cells.count ? cells[1] : "") : ((spanCols - 1) < cells.count ? cells[spanCols - 1] : "")
-                drawText(label, in: CGRect(x: cx + 2, y: y + 2, width: CGFloat(spanW) - 4, height: rowH - 2), size: 8.5, bold: true, align: isGrp ? .left : .right)
-                cx += CGFloat(spanW)
-            }
-            for i in spanCols..<cols.count {
-                let cw = w * CGFloat(ratios[i])
-                ctx.stroke(CGRect(x: cx, y: y, width: cw, height: rowH))
-                let a: NSTextAlignment = aligns[i] == "left" ? .left : (aligns[i] == "right" ? .right : .center)
-                let fsz: CGFloat = (isGrp && i >= 4 && i < sizeEnd) ? 7.5 : 8.5
-                drawText(i < cells.count ? cells[i] : "", in: CGRect(x: cx + 1, y: y + 1, width: cw - 2, height: rowH - 2), size: fsz, bold: kind != "row", align: a, wrap: i == 0 || i >= 3)
-                cx += cw
-            }
-            y += rowH
-        }
-    }
-    if let settles = p["settlements"] as? [[String: Any]], !settles.isEmpty {
-        var sy = y + 5
-        if cols.isEmpty { drawText("收退款明细（续页）", in: CGRect(x: ox, y: sy, width: w, height: 14), size: 8.5, bold: true, align: .left); sy += 15 }
-        let sw = w * 0.58; let scw: [CGFloat] = [sw * 0.10, sw * 0.24, sw * 0.40, sw * 0.26]; let sh = ["序号", "结算方式", "账号名称", "收款金额"]
-        cx = ox; for i in 0..<4 { ctx.stroke(CGRect(x: cx, y: sy, width: scw[i], height: 14)); drawText(sh[i], in: CGRect(x: cx + 1, y: sy + 1, width: scw[i] - 2, height: 13), size: 8, bold: true, align: .center); cx += scw[i] }
-        sy += 14
-        for st in settles {
-            let sv = [st["seq"] as? String ?? "", st["method"] as? String ?? "", st["account"] as? String ?? "", st["amount"] as? String ?? ""]
-            let srH = max(14, sv[3].count > 8 ? measureHeight(sv[3], width: scw[3] - 4, size: 8, bold: false) : 14)
-            cx = ox; for i in 0..<4 { ctx.stroke(CGRect(x: cx, y: sy, width: scw[i], height: srH)); drawText(sv[i], in: CGRect(x: cx + 2, y: sy + 1, width: scw[i] - 4, height: srH - 2), size: 8, bold: false, align: i == 2 ? .left : (i == 3 ? .right : .center), wrap: i == 0 || i == 3); cx += scw[i] }
-            sy += srH
-        }
-    }
-    var ay = y + 6
-    for line in (p["amountSummary"] as? [String] ?? []) {
-        let aw = w * 0.40
-        let ah = max(14, measureHeight(line, width: aw, size: 8.5, bold: false))
-        drawText(line, in: CGRect(x: ox + w * 0.60, y: ay, width: aw, height: ah), size: 8.5, bold: false, align: .right, wrap: true)
-        ay += ah
-    }
-    if let ts = p["transferSummary"] as? [String], ts.count >= 2 {
-        drawText(ts[0], in: CGRect(x: ox, y: y + 5, width: w * 0.7, height: 14), size: 8.5, bold: false, align: .left)
-        drawText(ts[1], in: CGRect(x: ox + w * 0.7, y: y + 5, width: w * 0.3, height: 14), size: 8.5, bold: true, align: .right)
-    }
-    let fy = oy + h - 16
-    if let addr = p["address"] as? String, !addr.isEmpty {
-        drawText(addr, in: CGRect(x: ox, y: fy - 16, width: w, height: 14), size: 8.5, bold: false, align: .left)
-    }
-    let foot = p["footer"] as? [String] ?? []
-    for (i, f) in foot.enumerated() {
-        drawText(f, in: CGRect(x: ox + CGFloat(i) * (w / 3), y: fy, width: w / 3, height: 14), size: 8.5, bold: false, align: .left)
-    }
-    ctx.endPDFPage()
-}
-ctx.closePDF()
 `;
 
 function toBase64Utf8(text: string): string {
@@ -619,19 +780,38 @@ export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { re
     ].join('\r\n') + '\r\n';
     return { filename: '奈爵本机打印小助手-Windows一键安装.bat', content };
   }
-  const pyB64 = toBase64Utf8(MAC_PY);
-  const swiftB64 = toBase64Utf8(MAC_SWIFT);
+  const perlB64 = toBase64Utf8(MAC_PERL);
+  const jxaB64 = toBase64Utf8(MAC_JXA);
   const content = `#!/usr/bin/env bash
 set -euo pipefail
 DIR="$HOME/Library/Application Support/NaijuePrintHelper"
 mkdir -p "$DIR" "$HOME/Library/LaunchAgents"
-printf '%s' '${pyB64}' | base64 -d > "$DIR/server.py"
-printf '%s' '${swiftB64}' | base64 -d > "$DIR/render_pdf.swift"
-swiftc -O "$DIR/render_pdf.swift" -o "$DIR/render_pdf"
+printf '%s' '${perlB64}' | /usr/bin/base64 -d > "$DIR/server.pl"
+printf '%s' '${jxaB64}' | /usr/bin/base64 -d > "$DIR/render_pdf.js"
 PLIST="$HOME/Library/LaunchAgents/com.naijue.print-helper.plist"
-python3 -c 'import plistlib,sys; p={"Label":"com.naijue.print-helper","ProgramArguments":["/usr/bin/python3",sys.argv[1]],"RunAtLoad":True,"KeepAlive":True}; open(sys.argv[2],"wb").write(plistlib.dumps(p))' "$DIR/server.py" "$PLIST"
-launchctl unload "$PLIST" 2>/dev/null || true
-launchctl load -w "$PLIST"
+/usr/bin/perl -e '
+my ($srv, $out) = @ARGV;
+for ($srv) { s/&/&amp;/g; s/</&lt;/g; s/>/&gt;/g; s/"/&quot;/g; }
+open my $fh, ">", $out or die $!;
+print $fh qq{<?xml version="1.0" encoding="UTF-8"?>\\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\\n<plist version="1.0"><dict><key>Label</key><string>com.naijue.print-helper</string><key>ProgramArguments</key><array><string>/usr/bin/perl</string><string>$srv</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>\\n};
+close $fh or die $!;
+' "$DIR/server.pl" "$PLIST"
+/usr/bin/plutil -lint "$PLIST" >/dev/null
+UID_VAL="$(id -u)"
+launchctl bootout "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
+launchctl bootstrap "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
+OK=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  if /usr/bin/curl -fsS --max-time 1 http://127.0.0.1:19877/health >/dev/null 2>&1; then
+    OK=1
+    break
+  fi
+  sleep 0.3
+done
+if [ "$OK" -ne 1 ]; then
+  echo "本机打印小助手未能监听 19877 端口，请检查系统权限后重试。" >&2
+  exit 1
+fi
 echo "奈爵本机打印小助手已启动并设置开机自启，请回到浏览器点击「重新检测」。"
 `;
   return { filename: 'naijue-print-helper-mac.sh', content };

@@ -12,7 +12,7 @@
 .slip-preview-body{display:flex;gap:14px;margin-top:12px;max-height:72vh;min-height:540px}
 .slip-canvas-scroll{flex:1;min-width:0;overflow:auto;padding:16px;background:#f2f3f5;border:1px solid var(--color-border-2);border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:10px}
 .slip-page-wrap{display:flex;flex-direction:column;align-items:center;gap:8px}
-.slip-sheet{position:relative;width:910px;height:529px;flex-shrink:0;font-family:"Songti SC","SimSun","STSong",serif;box-sizing:border-box}
+.slip-sheet{position:relative;width:910px;height:529px;flex-shrink:0;overflow:hidden;font-family:"Songti SC","SimSun","STSong",serif;box-sizing:border-box}
 .slip-sheet.is-print-only{background:#fff;color:#111827;border:1px solid #d1d5db;box-shadow:0 6px 20px rgba(0,0,0,.1)}
 .slip-sheet.is-realistic{background:linear-gradient(180deg,#f6cdd4 0%,#f1c1ca 48%,#f4c8d0 100%);color:#16327a;box-shadow:0 10px 26px rgba(0,0,0,.2);border-radius:2px}
 .slip-sprocket{position:absolute;top:0;bottom:0;width:47px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:14px 0;pointer-events:none;box-sizing:border-box}
@@ -23,7 +23,7 @@
 .slip-sheet.is-print-only .slip-sprocket{border-color:rgba(156,163,175,.4);background:repeating-linear-gradient(-45deg,rgba(243,244,246,.7),rgba(243,244,246,.7) 4px,transparent 4px,transparent 8px)}
 .slip-sheet.is-print-only .slip-hole{opacity:0}
 .slip-sheet.is-print-only .slip-safe-label{display:block}
-.slip-printable{position:absolute;left:47px;right:47px;top:0;bottom:0;padding:14px 14px 12px;display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden}
+.slip-printable{position:absolute;left:47px;right:47px;top:0;bottom:0;padding:21px 14px 21px;display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden}
 .slip-head-bar{position:relative;margin-bottom:6px}
 .slip-void-banner{text-align:center;font-size:12px;font-weight:700;border:1.5px solid currentColor;padding:2px 8px;margin-bottom:4px}
 .slip-settle.is-full{width:64%}.slip-settle-cont-title{font-size:12px;font-weight:700;margin-bottom:4px}
