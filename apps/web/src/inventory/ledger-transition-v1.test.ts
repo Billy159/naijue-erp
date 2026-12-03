@@ -74,5 +74,5 @@ test('LIVE layer2 RED pure view: exact known strings/zero/negative and unchanged
   assert.deepEqual(view({state:'KNOWN',before:'9007199254740993',after:'9007199254740995',reason:'RECORDED_BALANCE_TRANSITION'}),{text:'9,007,199,254,740,993 → 9,007,199,254,740,995',title:'本条流水已保存的变化前后库存'});
   assert.equal(view({state:'KNOWN',before:'-2',after:'0',reason:'RECORDED_BALANCE_TRANSITION'}).text,'-2 → 0');
   assert.deepEqual(view({state:'UNKNOWN',before:null,after:null,reason:'NO_RECORDED_BALANCE_TRANSITION'}),{text:'未知 → 未知',title:'未保存本条流水的变化前后库存'});
-  const drawer=readFileSync(new URL('./ledger-drawer.tsx',import.meta.url),'utf8');assert.ok(drawer.includes('ledgerBalanceTransitionView(item.display!.balanceTransition)'));
+  const drawer=readFileSync(new URL('../app/runtime/inventory/ledger.tsx',import.meta.url),'utf8');assert.ok(drawer.includes('ledgerBalanceTransitionView(entry.display.balanceTransition)'));
 });

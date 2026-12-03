@@ -1,4 +1,4 @@
-import { ExpandCaret } from '../../../demo-controls/expand-caret.tsx';
+import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ProductManagementReader,ProductManagementCandidateKind,ProductManagementListQuery,ProductManagementPageSize } from '../../../products/contracts.ts';
 import { emptyProductFilter,productFilterParameters } from '../../../products/contracts.ts';

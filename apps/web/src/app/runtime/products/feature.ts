@@ -13,6 +13,7 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
     return flag === true && auth.phase === 'authenticated' && (auth.principal?.role === 'ADMIN' || !admin && auth.principal?.role === 'WAREHOUSE');
   };
   let owner:ReadScope|null=null;
+  let activeUnresolvedWrite:(()=>boolean)|null=null;
   const productRecovery=new Map<string|null,ProductMaintenanceCommand>();
   const ownerScope=()=>{if(!owner?.active){owner=session.reads.createScope('replica-products-session');productRecovery.clear();}return owner;};
   const catalogueCommands=catalogue.commands,openProductInventory=inventory.openProductInventory;
@@ -63,7 +64,7 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
       };
       const dispose = module.mountProductEditor(host, { parent: scope, productId, capability, http,
         catalogueOptions: { onChanged: options.catalogue.onChanged, ...(catalogueSession ? { maintenance: catalogueSession.maintenance, commandOwners: catalogueSession.commandOwners } : {}), scope, http, catalogue: catalogueReaders.createCatalogueSettingsHttpReader(http), dictionaries: dictionary, renderPager: helpers.renderOriginalPager, categoryControlCss: helpers.originalCategoryControlCss, mountEmpty: helpers.mountOriginalEmpty, onAccessFailure: access, onCanLeaveChange: value => { inlineGuard = value; } },
-        onAccessFailure: session.onAccessFailure, onCanLeaveChange: value => { guard = value; }, onCanDiscardChange: value => { discardGuard = value; }, onRequestClose: () => { void navigate('products'); }, onOpenInventory: async product => openProductInventory(scope, product), onClose: () => handoff('products'), onSaved: id => handoff('products/view/' + encodeURIComponent(id)),
+        onAccessFailure: session.onAccessFailure, onCanLeaveChange: value => { guard = value; }, onCanDiscardChange: value => { discardGuard = value; }, onUnresolvedWriteChange: value => { activeUnresolvedWrite = value; }, onRequestClose: () => { void navigate('products'); }, onOpenInventory: async product => openProductInventory(scope, product), onClose: () => handoff('products'), onSaved: id => handoff('products/view/' + encodeURIComponent(id)),
       });
       const canDiscard = () => scope.active && discardGuard?.() === true && (inlineGuard?.() ?? true);
       return { dispose, canLeave: () => (guard?.() ?? true) && (inlineGuard?.() ?? true), canDiscard,
@@ -85,5 +86,5 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
     throw new Error('此页面尚未接入当前版本。');
   }
   const prepare=(route:string)=>route==='products'?import('./index.tsx'):route.startsWith('products/view/')?import('./detail-entry.tsx'):import('./editor-entry.tsx');
-  return {prepare,mount,hasUnresolvedWrite:()=>false,dispose(){owner?.dispose();owner=null;productRecovery.clear();}};
+  return {prepare,mount,hasUnresolvedWrite:()=>(owner?.active===true&&productRecovery.size>0)||activeUnresolvedWrite?.()===true,dispose(){activeUnresolvedWrite=null;owner?.dispose();owner=null;productRecovery.clear();}};
 }

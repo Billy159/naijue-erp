@@ -123,6 +123,26 @@ export interface InventoryActions {
   readonly onOpenCell?: (target: InventoryCellTarget) => void;
   readonly onViewProduct?: (product: Selection) => void;
 }
+export interface InventoryDisplaySettings {
+  readonly category: boolean;
+  readonly supplier: boolean;
+  readonly fit: boolean;
+  readonly sizeGroup: boolean;
+  readonly season: boolean;
+  readonly subtotal: boolean;
+  readonly total: boolean;
+  readonly sizeDescription: boolean;
+}
+export const defaultDisplaySettings: InventoryDisplaySettings = {
+  category: true,
+  supplier: false,
+  fit: false,
+  sizeGroup: false,
+  season: false,
+  subtotal: false,
+  total: true,
+  sizeDescription: false,
+};
 export function emptyInventoryFilter(): InventoryFilter {
   return { products: [], categories: [], warehouses: [], suppliers: [], fits: [], seasons: [] };
 }

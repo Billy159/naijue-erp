@@ -1,5 +1,5 @@
 import type { ProductFullPageReadOnlyReader } from "../../../products/product-page-contracts.ts";
-import { ExpandCaret } from '../../../demo-controls/expand-caret.tsx';
+import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { InventoryCellTarget, InventoryFilter, InventoryParameters, InventoryReader, InventoryOutputReader, Selection } from '../../../inventory/contracts.ts';

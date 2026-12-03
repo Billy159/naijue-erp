@@ -1,8 +1,7 @@
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type Ref } from 'react';
-import { Button, Checkbox, DatePicker, Input, Select } from '@arco-design/web-react';
+import { Button, DatePicker, Input } from '@arco-design/web-react';
 import { IconCalendar } from '@arco-design/web-react/icon';
-import type { ButtonProps, CheckboxProps, InputProps, SelectProps, TextAreaProps } from '@arco-design/web-react';
-import '@arco-design/web-react/dist/css/arco.css';
+import type { ButtonProps, InputProps } from '@arco-design/web-react';
 import './standard-controls.css';
 import dayjs from 'dayjs';
 
@@ -15,24 +14,12 @@ const classes = (base: string, extra?: string | string[]) => [base, ...(Array.is
 export const UIInput = forwardRef<HTMLInputElement, Omit<InputProps, 'className'> & { className?: string | string[] | undefined }>(function UIInput({ className, ...props }, ref) {
   return <Input {...props} className={classes('erp-input', className)} ref={instance => assignRef(ref, instance?.dom ?? null)} />;
 });
-export const UITextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function UITextArea(props, ref) {
-  return <Input.TextArea {...props} className={classes('erp-textarea', props.className)} ref={instance => assignRef(ref, instance?.dom ?? null)} />;
-});
-export function UICheckbox(props: CheckboxProps) {
-  return <Checkbox {...props} className={classes('erp-checkbox', props.className)} />;
-}
 
 export const UIButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { readonly variant?: 'primary'|'text'|'default' }>(function UIButton({ type = 'button', variant, className, ...props }, ref) {
   const primary = /(^|\s)(primary|iw-primary)(\s|$)/.test(className ?? '');
   const text = /(^|\s)(nav|iw-link|sale-link|iw-text-button|view-action)(\s|$)/.test(className ?? '');
   return <Button {...props as unknown as ButtonProps} ref={ref} htmlType={type} type={variant ?? (primary ? 'primary' : text ? 'text' : 'default')} className={classes('erp-button', className)} />;
 });
-
-export function UISelect(props: SelectProps) {
-  const host = useRef<HTMLSpanElement>(null);
-  return <span ref={host} className="erp-select-host"><Select {...props} className={classes('erp-select', props.className)} getPopupContainer={() => host.current ?? document.body} /></span>;
-}
-UISelect.Option = Select.Option;
 
 export function UIDate({ value, onChange, disabled, className, popupMount = 'local', ...inputProps }: {
   readonly value: string; readonly onChange: (value: string) => void;

@@ -3,7 +3,7 @@ import type { ProductEditorProps } from '../../../products/product-editor-contra
 import type { HttpQueryOptions } from '../../../transport/http-query.ts';
 import { ProductEditor } from './editor.tsx';
 import { ReadScope } from '../../../loading/read-scope.ts';
-export interface SourceProductEditorOptions extends ProductEditorProps {readonly http:HttpQueryOptions;readonly onCanDiscardChange?:(guard:(()=>boolean)|null)=>void;readonly onRequestClose?:()=>void;readonly catalogueOptions?:import('../catalogue/entry.tsx').CataloguePageOptions}
+export interface SourceProductEditorOptions extends ProductEditorProps {readonly http:HttpQueryOptions;readonly onCanDiscardChange?:(guard:(()=>boolean)|null)=>void;readonly onUnresolvedWriteChange?:(guard:(()=>boolean)|null)=>void;readonly onRequestClose?:()=>void;readonly catalogueOptions?:import('../catalogue/entry.tsx').CataloguePageOptions}
 export function mountProductEditor(host:HTMLElement,options:SourceProductEditorOptions){
  if(!options.parent.active)return()=>{};
  const scope=new ReadScope(options.parent.identity,options.parent.routeInstanceId+':product-editor',options.productId,()=>{});

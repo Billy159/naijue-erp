@@ -33,10 +33,9 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     ...[
       'basic-settings-v2.css',
       'runtime/settings/settings-runtime.css',
-      'runtime/settings/payment-halls.css',
       'runtime/common/account-password.css',
     ].map(name => path.join(frontend, name)),
-    ...['standard-controls.css', 'standard-overlay.css', 'document-output.css'].map(name =>
+    ...['standard-controls.css', 'standard-overlay.css', 'standard-status-tag.css', 'document-output.css'].map(name =>
       path.join(root, 'apps/web/src/components', name)),
     path.join(root, 'apps/web/src/sales/historical-hall-note.css'),
   ]);

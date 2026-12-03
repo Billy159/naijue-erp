@@ -1,5 +1,5 @@
 import {candidateQuery,useCandidateScroll,CandidateScrollStatus} from '../common/ui/candidate-scroll.tsx';
-import { ExpandCaret } from '../../../demo-controls/expand-caret.tsx';
+import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import {documentDateOrderMessage} from './date-order-message.ts';
 import {useTransferCategoryPopover} from './transfer-category-popover.tsx';
 import {Pagination} from '../common/ui/pagination.tsx';
