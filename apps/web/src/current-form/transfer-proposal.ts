@@ -207,16 +207,21 @@ export class TransferProposalSession {
     if (this.#state.disposed) return false;
     const coord = lineCoordinate(line);
     const existing = this.#state.draft.lines.find(row => lineCoordinate(row) === coord);
-    const nextMatrix = matrixEntries.length ? { ...Object.fromEntries(matrixEntries), ...this.#state.matrixQuantities } : undefined;
+    let nextLines: readonly TransferProposalLine[];
     if (existing) {
       try {
         if (!/^[1-9]\d{0,18}$/.test(existing.quantity) || !/^[1-9]\d{0,18}$/.test(line.quantity)) return false;
         const merged = quantity((BigInt(existing.quantity) + BigInt(line.quantity)).toString()).toString();
-        return this.#edit({ ...this.#state.draft, lines: this.#state.draft.lines.map(row => row === existing ? { ...row, quantity: merged } : row) }, nextMatrix);
+        nextLines = this.#state.draft.lines.map(row => row === existing ? { ...row, quantity: merged } : row);
       } catch { return false; }
+    } else {
+      if (this.#state.draft.lines.length >= DOCUMENT_PREPARE_MAX_LINES) return false;
+      nextLines = [...this.#state.draft.lines, line];
     }
-    if (this.#state.draft.lines.length >= DOCUMENT_PREPARE_MAX_LINES) return false;
-    return this.#edit({ ...this.#state.draft, lines: [...this.#state.draft.lines, line] }, nextMatrix);
+    const lineCoords = new Set(nextLines.map(lineCoordinate));
+    const safeMatrix = matrixEntries.filter(([, cell]) => !lineCoords.has(JSON.stringify([cell.product.id, cell.colorId, cell.fitId, cell.sizeId])));
+    const nextMatrix = safeMatrix.length ? { ...Object.fromEntries(safeMatrix), ...this.#state.matrixQuantities } : undefined;
+    return this.#edit({ ...this.#state.draft, lines: nextLines }, nextMatrix);
   }
   applyDefaultFromWarehouse(warehouse: CurrentTransferWarehouse, expectedDraft: TransferProposal): boolean {
     if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#state.dirty || this.#state.draft !== expectedDraft || this.#state.draft.from !== null || this.#state.draft.to?.id === warehouse.id) return false;
