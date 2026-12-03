@@ -54,8 +54,13 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 HEAD_SHA="$(git -C "$ROOT" rev-parse HEAD)"
 
 if [[ "$DRY_RUN" -eq 0 ]]; then
+  HEAD_BRANCH="$(git -C "$ROOT" symbolic-ref --quiet --short HEAD || true)"
+  if [[ -z "$HEAD_BRANCH" ]]; then
+    echo "Detached HEAD is not supported. Checkout the PR branch before running codex-review.sh." >&2
+    exit 1
+  fi
   PR_JSON_FILE="${TMP_DIR}/pr.json"
-  gh pr view --repo "$REPO" --json number,state,baseRefName,headRefOid < /dev/null > "$PR_JSON_FILE"
+  gh pr view "$HEAD_BRANCH" --repo "$REPO" --json number,state,baseRefName,headRefOid < /dev/null > "$PR_JSON_FILE"
   BASE_BRANCH="$(node -e '
 const fs = require("node:fs");
 const [prJsonPath, headSha] = process.argv.slice(1);
