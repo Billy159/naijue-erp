@@ -1,7 +1,6 @@
 import { hasUnchangedHistoricalSettlement, isHistoricalReceiveAmountCorrection, provesHistoricalReceiveAmountSave, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
-import { negateQuantity } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
 import type { SalesBusinessRules, SalesTransaction } from "./ports.ts";
 import { sameSalesLine, sameSalesSettlement, sameSalesSettlementFacts } from "./sales-change-evidence.ts";
@@ -121,10 +120,6 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
       const hallProof=await historicalHallProof(previous,document,current,tx,stockBasis);
       const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&priorApproved!==undefined&&isHistoricalReceiveAmountCorrection(priorApproved,document);
       await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof,retainedReceiveAmount)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
-    },
-    inventoryDelta(document, line) {
-      requireDomain(line.quantity !== 0n, "INVALID_SALES_QUANTITY", "Stock effect follows validated signed business quantity");
-      return negateQuantity(line.quantity);
     }
   });
 }

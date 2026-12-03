@@ -1,7 +1,7 @@
 import { defaultDocumentFit, standardDocumentFitSkus, type DocumentFitSku } from './document-fit-default.ts';
 import { BoundedReadPool,readCompleteSkuPages } from '../loading/bounded-read-pool.ts';
 import type { DictionaryListQuery, DictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-ports.ts';
-import { TRANSFER_PREPARE_MAX_LINES, TRANSFER_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/transfer-payload-budget.ts';
+import { DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/document-payload-budget.ts';
 import type { CurrentFormPage, CurrentFormProduct, CurrentFormSku, CurrentTransferWarehouse } from '../../../../packages/application/src/current-form-ports.ts';
 import { businessDate, entityId, quantity } from '../../../../packages/domain/src/values.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
@@ -118,7 +118,7 @@ export class TransferProposalSession {
     let draft: TransferProposal;
     try {
       draft = structuredClone(value);
-      if (typeof draft.businessDate !== 'string' || typeof draft.note !== 'string' || !draft.from || !draft.to || !Array.isArray(draft.lines) || !draft.lines.length || draft.lines.length > TRANSFER_PREPARE_MAX_LINES || draft.lines.some(row => typeof row.quantity !== 'string' || !row.sku || !row.existingLineId)) return false;
+      if (typeof draft.businessDate !== 'string' || typeof draft.note !== 'string' || !draft.from || !draft.to || !Array.isArray(draft.lines) || !draft.lines.length || draft.lines.length > DOCUMENT_PREPARE_MAX_LINES || draft.lines.some(row => typeof row.quantity !== 'string' || !row.sku || !row.existingLineId)) return false;
       if (new Set(draft.lines.map(row => row.existingLineId)).size !== draft.lines.length || new Set(draft.lines.map(row => row.sku?.id)).size !== draft.lines.length || new Set(draft.lines.map(row => JSON.stringify([transferProposalRowKey(transferProposalLineIdentity(row)), transferProposalLineIdentity(row).sizeId]))).size !== draft.lines.length) return false;
       const labels = new Map<string, string>();
       for (const row of draft.lines) { const key = transferProposalRowKey(transferProposalLineIdentity(row)), snapshot = row.sourceSnapshot, label = JSON.stringify(snapshot ? [snapshot.productCode, snapshot.productName, snapshot.colorName, snapshot.fitName] : [transferProposalLineIdentity(row).productCode, transferProposalLineIdentity(row).productName, transferProposalLineIdentity(row).colorName, transferProposalLineIdentity(row).fitName]); if (labels.has(key) && labels.get(key) !== label) return false; labels.set(key, label); }
@@ -166,7 +166,7 @@ export class TransferProposalSession {
     if (this.#state.draft.lines.some(row => row.sku?.id === skuId)) return this.setQuantity(skuId, value);
     const sku = this.#state.entry?.skus.find(row => row.id === skuId);
     if (!sku || value === '') return false;
-    if (this.#state.draft.lines.length >= TRANSFER_PREPARE_MAX_LINES) { this.#publish({ notice: '本草稿最多选择 200 个实际规格。' }); return false; }
+    if (this.#state.draft.lines.length >= DOCUMENT_PREPARE_MAX_LINES) { this.#publish({ notice: '本草稿最多选择 200 个实际规格。' }); return false; }
     return this.#edit({ ...this.#state.draft, lines: [...this.#state.draft.lines, { sku, quantity: value, ...(this.#state.entry?.product.id === sku.productId ? { product: this.#state.entry.product } : {}) }] });
   }
   setMatrixSizeQuantity(rowKey: string, group: DictionarySizeGroup, sizeId: string, raw: string): boolean {
@@ -250,7 +250,7 @@ export class TransferProposalSession {
       const now = this.#state.pending, known = new Map<string, CurrentFormSku>();
       for (const sku of now.skus) if (now.quantities[sku.id] || this.#state.draft.lines.some(row => row.sku?.id === sku.id)) known.set(sku.id, sku);
       for (const sku of all) { if (sku.productId !== product.id) throw new TypeError('Foreign product SKU.'); known.set(sku.id, sku); }
-      for (const sku of now.skus) if (known.size < TRANSFER_PREPARE_MAX_LINES) known.set(sku.id, sku);
+      for (const sku of now.skus) if (known.size < DOCUMENT_PREPARE_MAX_LINES) known.set(sku.id, sku);
       const refreshDefault = !this.#seeded && !this.#state.replacement && !now.userEdited && (!now.fit || !!now.defaultFit);
       const defaultFitSkus = refreshDefault ? standardDocumentFitSkus(all) : [];
       const defaultFit = defaultDocumentFit(defaultFitSkus, now.color?.id);
@@ -359,7 +359,7 @@ export class TransferProposalSession {
           next.push(change.sku ? { ...change, quantity: addition.toString(), ...pointer, ...(provenance?.skuId === change.sku.id ? { sourceSnapshot: provenance.snapshot } : {}) } : { ...change, quantity: addition.toString(), ...pointer });
         }
       }
-      if (next.length > TRANSFER_PREPARE_MAX_LINES) throw Error();
+      if (next.length > DOCUMENT_PREPARE_MAX_LINES) throw Error();
     } catch { this.#publish({ notice: '原行数量无效或已达数量／200个规格上限，输入已保留。' }); return false; }
     this.#cancelSkuRead(); this.closePicker(); const ok = this.#edit({ ...draft, lines: next }, nextMatrix);
     if (ok) this.#publish({ pending: replacement?.previousPending ?? emptyPending(), replacement: null, appendRequest: null, entry: { product: pending.product, skus: pending.skus, page: pending.page, exactTotal: pending.exactTotal } });
@@ -388,7 +388,7 @@ export class TransferProposalSession {
             if (cell.quantity !== '') { if (!/^(?:0|[1-9]\d{0,18})$/.test(cell.quantity)) throw Error(); matrixQuantity = quantity(cell.quantity); }
           }
           if (existing && matrixQuantity !== 0n) return { ok: false, message: '同规格存在冲突输入，请先核对；未覆盖原输入。' };
-          if (!existing && draft.lines.length >= TRANSFER_PREPARE_MAX_LINES) return { ok: false, message: '本草稿最多 200 个实际规格，未新增明细。' };
+          if (!existing && draft.lines.length >= DOCUMENT_PREPARE_MAX_LINES) return { ok: false, message: '本草稿最多 200 个实际规格，未新增明细。' };
           if (existing && !/^[1-9]\d{0,18}$/.test(existing.quantity)) throw Error();
           const next = quantity(((existing ? quantity(existing.quantity) : matrixQuantity) + 1n).toString()).toString();
           const provenance = existing?.existingLineId ? this.#savedLines.get(existing.existingLineId) : undefined;
@@ -459,7 +459,7 @@ export class TransferProposalSession {
     const draft = this.#state.draft;
     if (picker.kind === 'SKU') {
       if (draft.lines.some(row => row.sku?.id === id)) { this.#publish({ notice: '该实际规格已在明细中，请修改原行数量。' }); return false; }
-      if (draft.lines.length >= TRANSFER_PREPARE_MAX_LINES) { this.#publish({ notice: '本草稿最多选择 200 个实际规格。' }); return false; }
+      if (draft.lines.length >= DOCUMENT_PREPARE_MAX_LINES) { this.#publish({ notice: '本草稿最多选择 200 个实际规格。' }); return false; }
       return this.#edit({ ...draft, lines: [...draft.lines, { sku: item as CurrentFormSku, quantity: '1', ...(picker.product ? { product: picker.product } : {}) }] });
     }
     const selected = item as CurrentTransferWarehouse;
@@ -530,7 +530,7 @@ export class TransferProposalSession {
     try { businessDate(draft.businessDate); } catch { errors.push('请输入有效单据日期。'); }
     if (!draft.from || !draft.to) errors.push('请选择调出和调入仓库。');
     if (draft.from && draft.to && draft.from.id === draft.to.id) errors.push('调出和调入仓库不能相同。');
-    if (draft.note.length > TRANSFER_PREPARE_MAX_NOTE_LENGTH) errors.push('备注不能超过 10000 字符。');
+    if (draft.note.length > DOCUMENT_PREPARE_MAX_NOTE_LENGTH) errors.push('备注不能超过 10000 字符。');
     if (!draft.lines.length) errors.push('请至少添加一个实际规格。');
     for (const row of draft.lines) {
       try { if (!/^[1-9]\d{0,18}$/.test(row.quantity) || quantity(row.quantity) <= 0n) throw Error(); }

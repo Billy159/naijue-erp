@@ -1,5 +1,4 @@
-import { SALES_PREPARE_MAX_REQUEST_BYTES, SALES_PREPARED_RESPONSE_MAX_BYTES, SALES_PREPARE_MAX_LINES, SALES_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/sales-payload-budget.ts';
-import { TRANSFER_PREPARE_MAX_REQUEST_BYTES, TRANSFER_PREPARED_RESPONSE_MAX_BYTES, TRANSFER_PREPARE_MAX_LINES, TRANSFER_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/transfer-payload-budget.ts';
+import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/document-payload-budget.ts';
 import type { NativeSalesExistingProposal } from '../../../../packages/application/src/native-sales-preparation.ts';
 import type { NativeTransferExistingProposal } from '../../../../packages/application/src/native-transfer-preparation.ts';
 import { businessDate, entityId, minorAmount, quantity } from '../../../../packages/domain/src/values.ts';
@@ -31,7 +30,7 @@ function checkedExistingSalesIntent(input: NativeSalesExistingProposal): NativeS
   entityId('sales', value.salesId);
   if (!Number.isSafeInteger(value.expectedVersion) || value.expectedVersion < 1 || value.expectedVersion > 2147483647 || !['SALE', 'RETURN', 'EXCHANGE'].includes(value.businessType)) throw new TypeError('Invalid existing sales target/version.');
   businessDate(value.businessDate); if (value.hallId !== null) entityId('hall', value.hallId); entityId('customer', value.customerId); entityId('warehouse', value.warehouseId); if (value.salespersonId !== null) entityId('staff', value.salespersonId);
-  if (value.note !== null && (typeof value.note !== 'string' || value.note.length > SALES_PREPARE_MAX_NOTE_LENGTH) || !Array.isArray(value.lines) || !value.lines.length || value.lines.length > SALES_PREPARE_MAX_LINES || !Array.isArray(value.settlements) || value.settlements.length > 2000) throw new TypeError('Invalid bounded existing sales proposal.');
+  if (value.note !== null && (typeof value.note !== 'string' || value.note.length > DOCUMENT_PREPARE_MAX_NOTE_LENGTH) || !Array.isArray(value.lines) || !value.lines.length || value.lines.length > DOCUMENT_PREPARE_MAX_LINES || !Array.isArray(value.settlements) || value.settlements.length > 2000) throw new TypeError('Invalid bounded existing sales proposal.');
   const discount = existingSalesMoney(value.orderDiscount); if (value.businessType !== 'SALE' && discount !== '0') throw new TypeError('Non-sale discount must be zero.');
   const linePointers = new Set<string>(), settlementPointers = new Set<string>();
   for (const line of value.lines) {
@@ -64,7 +63,7 @@ export function checkedExistingSalesPreparation(value: unknown, intent: NativeSa
   return Object.freeze({ expectedVersion: response.expectedVersion, draft });
 }
 export function createSalesExistingPreparationHttpClient(options: HttpQueryOptions): SalesExistingPreparation {
-  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? SALES_PREPARED_RESPONSE_MAX_BYTES, SALES_PREPARED_RESPONSE_MAX_BYTES) }, SALES_PREPARE_MAX_REQUEST_BYTES);
+  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES);
   return Object.freeze({ prepareExisting(input: NativeSalesExistingProposal, signal: AbortSignal) { const intent = checkedExistingSalesIntent(input); return http.post('/sales/prepare-existing', intent, signal, value => checkedExistingSalesPreparation(value, intent)); } });
 }
 export interface TransferExistingPreparation {
@@ -77,7 +76,7 @@ function checkedExistingTransferIntent(input: NativeTransferExistingProposal): N
   const value = structuredClone(input); existingTransferKeys(value, ['transferId', 'expectedVersion', 'businessDate', 'note', 'fromWarehouseId', 'toWarehouseId', 'lines', ...(Object.hasOwn(value, 'responsibleStaffId') ? ['responsibleStaffId'] : [])]);
   if (Object.hasOwn(value, 'responsibleStaffId') && value.responsibleStaffId !== null) entityId('staff', value.responsibleStaffId!);
   entityId('transfer', value.transferId); entityId('warehouse', value.fromWarehouseId); entityId('warehouse', value.toWarehouseId); businessDate(value.businessDate);
-  if (!Number.isSafeInteger(value.expectedVersion) || value.expectedVersion < 1 || value.expectedVersion > 2147483647 || value.fromWarehouseId === value.toWarehouseId || value.note !== null && (typeof value.note !== 'string' || value.note.length > TRANSFER_PREPARE_MAX_NOTE_LENGTH) || !Array.isArray(value.lines) || !value.lines.length || value.lines.length > TRANSFER_PREPARE_MAX_LINES) throw new TypeError('Invalid existing transfer target/version/budget.');
+  if (!Number.isSafeInteger(value.expectedVersion) || value.expectedVersion < 1 || value.expectedVersion > 2147483647 || value.fromWarehouseId === value.toWarehouseId || value.note !== null && (typeof value.note !== 'string' || value.note.length > DOCUMENT_PREPARE_MAX_NOTE_LENGTH) || !Array.isArray(value.lines) || !value.lines.length || value.lines.length > DOCUMENT_PREPARE_MAX_LINES) throw new TypeError('Invalid existing transfer target/version/budget.');
   const pointers = new Set<string>();
   for (const line of value.lines) {
     existingTransferKeys(line, ['existingLineId', 'skuId', 'quantity']); entityId('sku', line.skuId);
@@ -95,6 +94,6 @@ export function checkedExistingTransferPreparation(value: unknown, intent: Nativ
   return Object.freeze({ expectedVersion: response.expectedVersion, draft });
 }
 export function createTransferExistingPreparationHttpClient(options: HttpQueryOptions): TransferExistingPreparation {
-  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? TRANSFER_PREPARED_RESPONSE_MAX_BYTES, TRANSFER_PREPARED_RESPONSE_MAX_BYTES) }, TRANSFER_PREPARE_MAX_REQUEST_BYTES);
+  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES);
   return Object.freeze({ prepareExisting(input: NativeTransferExistingProposal, signal: AbortSignal) { const intent = checkedExistingTransferIntent(input); return http.post('/transfers/prepare-existing', intent, signal, value => checkedExistingTransferPreparation(value, intent)); } });
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkedRuntime27CommandCapability } from '../packages/application/src/runtime27-command-capability.ts';
+import { checkedRuntime27CommandCapability } from '../adapters/postgres/src/runtime27-command-capability.ts';
 import { PostgresPostingBalances } from '../adapters/postgres/src/inventory-posting-balances.ts';
 import { entityId } from '../packages/domain/src/values.ts';
 const warehouseId=entityId('warehouse','00000000-0000-4000-8000-000000000001'), skuId=entityId('sku','00000000-0000-4000-8000-000000000002');

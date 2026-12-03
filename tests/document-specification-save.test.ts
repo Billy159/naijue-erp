@@ -185,7 +185,6 @@ test('ordinary composed SAVE runs one native validation at preparation and one a
       rules: ordinary ? ordinarySalesRules : {
         async assertDraftChange(...args) { counts.customSales++; await baseRules.assertDraftChange(...args); await nativeSalesRules.assertDraftChange(...args); },
         async assertReferencesAndEconomics(...args) { await baseRules.assertReferencesAndEconomics(...args); await nativeSalesRules.assertReferencesAndEconomics(...args); },
-        inventoryDelta: nativeSalesRules.inventoryDelta,
       },
       unitOfWork: { transaction(work) { return sales.dependencies.unitOfWork.transaction(tx => work({ ...tx,
         async getCurrentSalesReferenceFacts(...args) {

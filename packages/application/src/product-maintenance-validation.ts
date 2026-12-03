@@ -1,18 +1,18 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import { validateCompleteCataloguePrices } from "./catalogue-price-input.ts";
-import { partyName, partyObject, partyRequestKey } from "./party-maintenance-validation.ts";
+import { checkedNonBlankName, checkedRequestKey, plainRecord } from "./validation-primitives.ts";
 import type { ProductBarcodeInput, ProductMaintenanceCandidateQuery, ProductMaintenanceCommand, ProductMaintenanceCommandV2, ProductSkuInput, ProductWriteValues, ProductWriteValuesV2 } from "./product-maintenance-ports.ts";
 import type { ProductImageChange, ProductMaintenanceMediaCommandV2, ProductMaintenanceImageMetadata, ProductSkuSelection } from "./product-maintenance-ports.ts";
 export const PRODUCT_MAINTENANCE_MAX_SKUS = 5000, PRODUCT_MAINTENANCE_MAX_BARCODES = 20000;
 function invalid(): never { throw new DomainError("INVALID_PRODUCT_MAINTENANCE", "Invalid product maintenance command"); }
-function bag(input: unknown, keys: readonly string[]) { try { return partyObject(input, keys); } catch { return invalid(); } }
+function bag(input: unknown, keys: readonly string[]) { return plainRecord(input, keys, invalid, true); }
 function id(input: unknown, nullable = false): string | null {
   if (nullable && input === null) return null;
   try { if (typeof input !== "string") invalid(); return entityId("product", input); } catch { return invalid(); }
 }
 function text(input: unknown, nullable = false): string | null {
-  if (nullable && input === null) return null; try { return partyName(input); } catch { return invalid(); }
+  if (nullable && input === null) return null; return checkedNonBlankName(input, invalid);
 }
 function barcodeSource(input: unknown): string | null {
   if (input === null) return null;
@@ -65,13 +65,13 @@ function parseCommand(input: unknown, version: 1 | 2): ProductMaintenanceCommand
       codes.add(barcode);
       return { skuId, barcode, schemeId };
     });
-    return { action, requestKey: partyRequestKey(r.requestKey), id: id(r.id)!, expectedVersion: productMaintenanceVersion(r.expectedVersion), mainBarcodeAdditions };
+    return { action, requestKey: checkedRequestKey(r.requestKey), id: id(r.id)!, expectedVersion: productMaintenanceVersion(r.expectedVersion), mainBarcodeAdditions };
   }
   const full = action === "CREATE" || action === "EDIT";
   const selected = version === 2 && full && Object.hasOwn(input, "skuSelection");
   const refill = version === 2 && action === "EDIT" && Object.hasOwn(input, "generateBarcodeSkuIds");
   const keys = ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values", "skus", "barcodes"] : []), ...(selected ? ["skuSelection"] : []), ...(refill ? ["generateBarcodeSkuIds"] : [])];
-  const r = bag(input, keys), requestKey = partyRequestKey(r.requestKey);
+  const r = bag(input, keys), requestKey = checkedRequestKey(r.requestKey);
   if (!full) return { action: action as "DISABLE" | "RESTORE" | "DELETE", requestKey, id: id(r.id)!, expectedVersion: productMaintenanceVersion(r.expectedVersion) };
   const data = values(r.values, version);
   requireDomain(action !== "CREATE" || typeof data.systemItemCode === "string" && data.systemItemCode.trim().length > 0, "PRODUCT_SYSTEM_ITEM_CODE_REQUIRED", "新商品需要手工填写系统货号");

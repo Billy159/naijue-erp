@@ -1,4 +1,4 @@
-import { TRANSFER_COMMAND_MAX_REQUEST_BYTES } from '../../../../../packages/application/src/transfer-payload-budget.ts';
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from '../../../../../packages/application/src/document-payload-budget.ts';
 import type { HttpQueryOptions } from '../../transport/http-query.ts';
 import { createCommandHttpTransport } from '../../transport/http-command.ts';
 import { TransferCommandError, type TransferCommandClient } from './contracts.ts';
@@ -23,7 +23,7 @@ export function createTransferCommandHttpClient(options: HttpQueryOptions): Tran
     label: 'transfer command',
     defaultMaxResponseBytes: 512 * 1024,
     maxMaxResponseBytes: 2 * 1024 * 1024,
-    maxRequestBytes: TRANSFER_COMMAND_MAX_REQUEST_BYTES,
+    maxRequestBytes: DOCUMENT_COMMAND_MAX_REQUEST_BYTES,
     invalidInputCode: 'INVALID_TRANSFER_COMMAND_INPUT',
     abortedCode: 'TRANSFER_COMMAND_ABORTED',
     timeoutCode: 'TRANSFER_COMMAND_TIMEOUT',

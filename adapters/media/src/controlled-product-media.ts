@@ -5,7 +5,8 @@ import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
-import { activeProductRead, checkedProductActor, checkedProductGrant, parseProductImageQuery } from "../../../packages/application/src/product-query-validation.ts";
+import { activeProductRead, checkedProductGrant, parseProductImageQuery } from "../../../packages/application/src/product-query-validation.ts";
+import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { ControlledProductMedia, ControlledProductMediaLink, ProductImageMime, ProductMediaRead, ProductQueryAuthorization, CurrentProductImageSnapshotReader } from "../../../packages/application/src/product-query-ports.ts";
 
@@ -75,7 +76,7 @@ export class PrivateControlledProductMedia implements ControlledProductMediaProv
     this.manifests = options.manifests; this.authorization = options.authorization; this.reader = options.reader;
   }
   private checkedRead(read: ProductMediaRead): void {
-    checkedProductActor(read.actor); activeProductRead(read.signal); entityId("product", read.productId);
+    checkedActor(read.actor); activeProductRead(read.signal); entityId("product", read.productId);
     checkedProductGrant(read.grant, { productId: entityId("product", read.productId) });
     available(Array.isArray(read.images) && read.images.length <= 1000 && new Set(read.images.map(i => i.id)).size === read.images.length);
     for (const i of read.images) { entityId("product", i.id); available(i.productId === read.productId && typeof i.fileRef === "string" && i.fileRef.length > 0
@@ -195,7 +196,7 @@ export class PrivateControlledProductMedia implements ControlledProductMediaProv
     });
   }
   async deliver(input: ControlledProductMediaDelivery): Promise<ControlledProductMediaBytes> {
-    const actor = checkedProductActor(input.actor), parameters = parseProductImageQuery({ productId: input.productId, imageId: input.imageId }); activeProductRead(input.signal);
+    const actor = checkedActor(input.actor), parameters = parseProductImageQuery({ productId: input.productId, imageId: input.imageId }); activeProductRead(input.signal);
     requireDomain(/^[a-f0-9]{64}$/.test(input.revision) && (input.variant === "thumbnail" || input.variant === "original"), "PRODUCT_IMAGE_NOT_FOUND", "Product image is unavailable");
     const grant = checkedProductGrant(await this.authorization.authorize(actor, { kind: "image", parameters }, input.signal), parameters); activeProductRead(input.signal);
     const image = await this.reader.readCurrentImage({ actor, grant, parameters, signal: input.signal }); activeProductRead(input.signal);

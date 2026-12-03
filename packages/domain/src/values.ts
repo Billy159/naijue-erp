@@ -1,8 +1,8 @@
 import { requireDomain } from "./errors.ts";
 
 declare const entityIdBrand: unique symbol;
-export type EntityKind = "product" | "category" | "color" | "fit" | "size" | "sizeGroup" | "season"
-  | "sku" | "barcode" | "customer" | "supplier" | "hall" | "warehouse" | "staff" | "account"
+export type EntityKind = "product" | "productImage" | "category" | "color" | "fit" | "size" | "sizeGroup" | "season"
+  | "sku" | "barcode" | "barcodeScheme" | "customer" | "supplier" | "hall" | "warehouse" | "staff" | "account"
   | "paymentMethod" | "paymentAccount" | "sales" | "salesLine" | "settlement" | "transfer"
   | "transferLine" | "ledger" | "operation" | "audit";
 export type EntityId<K extends EntityKind> = string & { readonly [entityIdBrand]: K };

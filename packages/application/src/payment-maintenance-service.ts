@@ -1,14 +1,13 @@
 import { requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
-import { checkedProductActor } from "./product-query-validation.ts";
-import { partyRequestKey } from "./party-maintenance-validation.ts";
+import { assertMaintenanceResultMatches, diffMaintenanceFacts, readAuthorizedMaintenanceReceipt } from "./maintenance-helpers.ts";
+import { checkedActionTimestamp, checkedActor, checkedRequestKey } from "./validation-primitives.ts";
 import { parsePaymentCommand, paymentKind, type PaymentAccountValues, type PaymentMaintenanceAction, type PaymentMaintenanceCommand, type PaymentMaintenanceKind, type PaymentValues } from "./payment-maintenance-validation.ts";
 import { requestHash } from "./request-hash.ts";
 export { parsePaymentCommand, paymentKind, paymentVersion } from "./payment-maintenance-validation.ts";
 export type { PaymentAccountValues, PaymentMaintenanceAction, PaymentMaintenanceCommand, PaymentMaintenanceKind, PaymentValues } from "./payment-maintenance-validation.ts";
 import type { ActorContext } from "./ports.ts";
-import type { MaintenanceEvidenceSession, MaintenanceResult } from "./maintenance-commit-ports.ts";
-import type { MaintenanceJsonObject, MaintenanceJsonValue } from "./maintenance-commit-ports.ts";
+import type { MaintenanceEvidenceSession, MaintenanceJsonObject, MaintenanceResult } from "./maintenance-commit-ports.ts";
 function facts(row: PaymentRecord): MaintenanceJsonObject {
   return { id: row.id, name: row.name, enabled: row.enabled, version: row.version,
     ...(row.kind === "PAYMENT_ACCOUNT" ? { payment_method_id: row.paymentMethodId, payment_halls: row.hallIds.map(hallId => ({ payment_account_id: row.id, hall_id: hallId })) } : {}) };
@@ -18,7 +17,7 @@ export function createPaymentMaintenanceService(dependencies: PaymentMaintenance
     throw new TypeError("Payment maintenance requires transaction/clock/identifier providers");
   const service: PaymentMaintenanceService = {
     async execute(actorInput, kindInput, input) {
-      const actor = checkedProductActor(actorInput), kind = paymentKind(kindInput), command = parsePaymentCommand(kind, input);
+      const actor = checkedActor(actorInput), kind = paymentKind(kindInput), command = parsePaymentCommand(kind, input);
       const hash = requestHash({ actorAccountId: actor.accountId, kind, command });
       return dependencies.unitOfWork.transaction(async tx => {
         await authorizePaymentMaintenance(tx.evidence, actor, kind, command.action);
@@ -46,10 +45,8 @@ export function createPaymentMaintenanceService(dependencies: PaymentMaintenance
           requireDomain(command.action !== "RESTORE" || !previous!.enabled, "INVALID_PAYMENT_STATE", "Payment record already enabled");
           next = { ...previous!, enabled: command.action === "RESTORE", version: previous!.version + 1 };
         }
-        const timestamp = dependencies.now(), operationId = entityId("operation", dependencies.newId("operation"));
-        requireDomain(Number.isFinite(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "Trusted completion time required");
-        const oldFacts = previous ? facts(previous) : null, newFacts = facts(next), before: Record<string, MaintenanceJsonValue> = {}, after: Record<string, MaintenanceJsonValue> = {};
-        for (const [k, v] of Object.entries(newFacts)) if (oldFacts === null || requestHash(v) !== requestHash(oldFacts[k])) { after[k] = v; if (oldFacts !== null) before[k] = oldFacts[k]!; }
+        const timestamp = checkedActionTimestamp(dependencies.now()), operationId = entityId("operation", dependencies.newId("operation"));
+        const { before, after } = diffMaintenanceFacts(previous ? facts(previous) : null, facts(next));
         requireDomain(previous === undefined || Object.keys(after).some(k => k !== "version"), "NO_PAYMENT_CHANGE", "No actual payment changes supplied");
         await tx.validateChange(previous, next);
         const completion = { operationId, actorAccountId: actor.accountId, requestKey: command.requestKey, requestHash: hash, kind, action: command.action,
@@ -57,17 +54,15 @@ export function createPaymentMaintenanceService(dependencies: PaymentMaintenance
         requireDomain(typeof tx.evidence.prepare === "function", "MAINTENANCE_PREPARE_NOT_READY", "Original audit preparation is unavailable");
         await tx.evidence.prepare(completion); await tx.put(previous, next);
         const result = await tx.evidence.complete(completion);
-        requireDomain(result.kind === kind && result.targetId === id && result.operationId === operationId && result.version === next.version, "INVALID_DATABASE_VALUE", "Receipt differs from actual payment save"); return result;
+        assertMaintenanceResultMatches(result, { kind, targetId: id, operationId, version: next.version }, "Receipt differs from actual payment save"); return result;
       });
     },
     async receipt(actorInput, kindInput, requestKeyInput) {
-      const actor = checkedProductActor(actorInput), kind = paymentKind(kindInput), key = partyRequestKey(requestKeyInput);
-      return dependencies.unitOfWork.transaction(async tx => {
-        await authorizePaymentMaintenance(tx.evidence, actor, kind, "RECEIPT"); const receipt = await tx.evidence.getReceipt(actor.accountId, key, kind);
-        requireDomain(receipt && receipt.result.kind === kind, "RECEIPT_NOT_FOUND", "Original payment receipt unavailable");
-        await authorizePaymentMaintenance(tx.evidence, actor, kind, receipt.action);
-        return { requestKey: key, action: receipt.action, status: "COMMITTED", completedAt: receipt.completedAt, result: receipt.result };
-      });
+      const actor = checkedActor(actorInput), kind = paymentKind(kindInput), key = checkedRequestKey(requestKeyInput);
+      return dependencies.unitOfWork.transaction(tx => readAuthorizedMaintenanceReceipt(
+        tx.evidence, actor, kind, key, (evidence, a, action) => authorizePaymentMaintenance(evidence, a, kind, action),
+        { authorizeBeforeLookup: true, notFoundMessage: "Original payment receipt unavailable" }
+      ));
     }
   }; return Object.freeze(service);
 }
@@ -91,4 +86,4 @@ export interface PaymentMaintenanceService {
   receipt(actor: ActorContext, kind: PaymentMaintenanceKind, requestKey: string): Promise<{ readonly requestKey: string; readonly action: string; readonly status: "COMMITTED"; readonly completedAt: string; readonly result: MaintenanceResult }>;
 }
 
-export async function authorizePaymentMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: PaymentMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedProductActor(actor), kind, action); }
+export async function authorizePaymentMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: PaymentMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), kind, action); }

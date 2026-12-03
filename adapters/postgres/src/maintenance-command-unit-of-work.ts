@@ -7,7 +7,7 @@ import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import { checkedCategoryOrderEvidence, checkedCategoryOrderResult } from "../../../packages/application/src/catalogue-maintenance-validation.ts";
 import type { CategoryOrderResult } from "../../../packages/application/src/catalogue-maintenance-ports.ts";
 import type { DocumentSpecificationSaveScope } from "../../../packages/application/src/document-specification.ts";
-import type { Runtime27CommandCapability } from "../../../packages/application/src/runtime27-command-capability.ts";
+import type { Runtime27CommandCapability } from "./runtime27-command-capability.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
 
 export interface MaintenancePgContext {

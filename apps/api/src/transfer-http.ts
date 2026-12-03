@@ -1,4 +1,4 @@
-import { TRANSFER_PREPARE_MAX_REQUEST_BYTES, TRANSFER_COMMAND_MAX_REQUEST_BYTES, TRANSFER_PREPARE_MAX_LINES, TRANSFER_PREPARE_MAX_NOTE_LENGTH, transferPreparedDraftFitsSaveBudget } from "../../../packages/application/src/transfer-payload-budget.ts";
+import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_COMMAND_MAX_REQUEST_BYTES, DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH, documentPreparedDraftFitsSaveBudget } from "../../../packages/application/src/document-payload-budget.ts";
 import { parseNativeTransferExistingProposal } from "../../../packages/application/src/native-transfer-preparation.ts";
 import type { NativeTransferCreateProposal, NativeTransferExistingProposal, NativeTransferExistingPrepared } from "../../../packages/application/src/native-transfer-preparation.ts";
 import type { TransferDraft, TransferActor, TransferDependencies } from "../../../packages/application/src/transfer-ports.ts";
@@ -57,7 +57,7 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
       domainErrorMessage: (code, status) => status === 403 ? "Access denied" : code === "TRANSFER_PAYLOAD_TOO_LARGE" ? "Prepared transfer exceeds the supported payload size" : "Transfer request rejected",
       internalErrorMessage: "The request could not be completed",
     });
-    if (prepare) app.post("/transfers/prepare-create", { bodyLimit: TRANSFER_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
+    if (prepare) app.post("/transfers/prepare-create", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const actor = getActor(request);
@@ -76,26 +76,26 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
       }
       requireDomain(typeof body.businessDate === "string" && (body.note === null || typeof body.note === "string")
         && typeof body.fromWarehouseId === "string" && typeof body.toWarehouseId === "string" && Array.isArray(body.lines)
-        && body.lines.length > 0 && body.lines.length <= TRANSFER_PREPARE_MAX_LINES
-        && (body.note === null || body.note.length <= TRANSFER_PREPARE_MAX_NOTE_LENGTH), "INVALID_HTTP_INPUT", "Bounded preparation input required");
+        && body.lines.length > 0 && body.lines.length <= DOCUMENT_PREPARE_MAX_LINES
+        && (body.note === null || body.note.length <= DOCUMENT_PREPARE_MAX_NOTE_LENGTH), "INVALID_HTTP_INPUT", "Bounded preparation input required");
       const lines = body.lines.map(value => {
         const line = object(value, ["skuId", "quantity"]);
         requireDomain(typeof line.skuId === "string" && typeof line.quantity === "string", "INVALID_HTTP_INPUT", "Exact line input required");
         return { skuId: line.skuId, quantity: line.quantity };
       });
       const draft = await prepare(actor, { businessDate: body.businessDate, note: body.note, fromWarehouseId: body.fromWarehouseId, toWarehouseId: body.toWarehouseId, lines, ...responsibility });
-      requireDomain(transferPreparedDraftFitsSaveBudget(draft), "TRANSFER_PAYLOAD_TOO_LARGE", "Prepared transfer exceeds the bounded SAVE payload budget");
+      requireDomain(documentPreparedDraftFitsSaveBudget(draft), "TRANSFER_PAYLOAD_TOO_LARGE", "Prepared transfer exceeds the bounded SAVE payload budget");
       return reply.type("application/json").send(exactJson(draft));
     });
-    if (prepareExisting) app.post("/transfers/prepare-existing", { bodyLimit: TRANSFER_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
+    if (prepareExisting) app.post("/transfers/prepare-existing", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const proposal = parseNativeTransferExistingProposal(request.body), prepared = await prepareExisting(getActor(request), proposal);
       requireDomain(prepared.expectedVersion === proposal.expectedVersion && prepared.draft.header.id === proposal.transferId, "VERSION_CONFLICT", "Prepared transfer target/version differs from the original proposal");
-      requireDomain(transferPreparedDraftFitsSaveBudget(prepared.draft), "TRANSFER_PAYLOAD_TOO_LARGE", "Prepared existing transfer exceeds SAVE budget");
+      requireDomain(documentPreparedDraftFitsSaveBudget(prepared.draft), "TRANSFER_PAYLOAD_TOO_LARGE", "Prepared existing transfer exceeds SAVE budget");
       return reply.type("application/json").send(exactJson({ expectedVersion: prepared.expectedVersion, draft: prepared.draft }));
     });
-    app.post("/transfers/commands", { bodyLimit: TRANSFER_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
+    app.post("/transfers/commands", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       return reply.type("application/json").send(exactJson(await service.execute(parseTransferCommand(request.body, getActor(request)))));

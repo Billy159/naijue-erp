@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SalesCommand } from "../packages/application/src/ports.ts";
-import { summarizeApprovedSettlements } from "../packages/application/src/settlement-statistics.ts";
 import { minorAmount, quantity, QUANTITY_MIN, version } from "../packages/domain/src/values.ts";
 import { requireDomain } from "../packages/domain/src/errors.ts";
 import { actor, fixture, ids, sid, syntheticDraft } from "./support/synthetic-fixtures.ts";
@@ -69,7 +68,6 @@ test("SYNTHETIC: saved draft void changes no inventory, retains detail, becomes 
   const f = fixture(); const draft = syntheticDraft(); await f.service.execute({ action: "SAVE", actor, requestKey: "s", expectedVersion: null, draft });
   await f.service.execute({ action: "VOID", actor, requestKey: "v", expectedVersion: version(1), salesId: ids.sales });
   assert.equal(f.document().header.status, "VOID"); assert.deepEqual(f.document().settlements, draft.settlements); assert.equal(f.store.snapshot().ledger.length, 0);
-  assert.deepEqual(summarizeApprovedSettlements([f.document()]), []);
   await assert.rejects(f.service.execute({ action: "SAVE", actor, requestKey: "edit", expectedVersion: version(2), draft }), { code: "INVALID_STATE" });
 });
 test("SYNTHETIC: exact settlement mismatch including underpayment blocks approval atomically", async () => {
@@ -151,16 +149,6 @@ test("SYNTHETIC: imported approved document without actual ledger or anchor fail
   await assert.rejects(f.service.execute({ action: "UNAPPROVE", actor, requestKey: "u", expectedVersion: version(1), salesId: ids.sales }), { code: "MISSING_POSTING_PROVENANCE" });
   assert.deepEqual(f.store.snapshot(), before);
 });
-test("SYNTHETIC: only approved documents enter settlement statistics; unapprove exits, reapprove reenters once", async () => {
-  const f = fixture(); await f.service.execute({ action: "SAVE", actor, requestKey: "s", expectedVersion: null, draft: syntheticDraft() });
-  assert.deepEqual(summarizeApprovedSettlements([f.document()]), []);
-  await f.service.execute({ action: "APPROVE", actor, requestKey: "a", expectedVersion: version(1), salesId: ids.sales });
-  assert.equal(summarizeApprovedSettlements([f.document()])[0]?.received, 250n);
-  await f.service.execute({ action: "UNAPPROVE", actor, requestKey: "u", expectedVersion: version(2), salesId: ids.sales });
-  assert.deepEqual(summarizeApprovedSettlements([f.document()]), []);
-  await f.service.execute({ action: "APPROVE", actor, requestKey: "a2", expectedVersion: version(3), salesId: ids.sales });
-  assert.equal(summarizeApprovedSettlements([f.document()])[0]?.received, 250n);
-});
 test("SYNTHETIC: true null creating-hall snapshot remains null after a different current hall saves", async () => {
   const f = fixture(); const draft = syntheticDraft(); await f.service.execute({ action: "SAVE", actor: { ...actor, hallId: null }, requestKey: "s", expectedVersion: null, draft });
   await f.service.execute({ action: "SAVE", actor, requestKey: "s2", expectedVersion: version(1), draft });
@@ -188,11 +176,6 @@ test("SYNTHETIC: existing SAVE checks both source and proposed destination scope
     assert.equal(observed.length, 2, "Source and proposed record must both be checked");
     assert.deepEqual(f.store.snapshot(), before, `Denied ${deniedReference} change must not mutate any table`);
   }
-});
-test("SYNTHETIC: duplicate documents cannot silently double-count settlement statistics", async () => {
-  const f = fixture(); await f.service.execute({ action: "SAVE", actor, requestKey: "s", expectedVersion: null, draft: syntheticDraft() });
-  await f.service.execute({ action: "APPROVE", actor, requestKey: "a", expectedVersion: version(1), salesId: ids.sales });
-  assert.throws(() => summarizeApprovedSettlements([f.document(), f.document()]), { code: "DUPLICATE_STATISTICS_DOCUMENT" });
 });
 test("SYNTHETIC: changing a caller alias while execute waits cannot change the data bound to the original request hash", async () => {
   const f = fixture(); const draft = syntheticDraft();

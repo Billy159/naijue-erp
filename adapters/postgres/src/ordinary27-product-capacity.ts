@@ -1,7 +1,7 @@
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
 import { entityId } from '../../../packages/domain/src/values.ts';
 import { requestHash } from '../../../packages/application/src/request-hash.ts';
-import type { Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
+import type { Runtime27CommandCapability } from './runtime27-command-capability.ts';
 import type { MaintenanceCompletion } from '../../../packages/application/src/maintenance-commit-ports.ts';
 import type { PgSalesPool } from './sales-unit-of-work.ts';
 import type { ProductCapacityFactory } from './product-maintenance-store.ts';

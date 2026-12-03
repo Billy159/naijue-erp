@@ -25,7 +25,6 @@ test("formal SAVE existing-SKU composition preserves nine rule facts/four snapsh
     rules: {
       async assertDraftChange(...args) { ruleCalls++; await base.assertDraftChange(...args); await native.assertDraftChange(...args); },
       async assertReferencesAndEconomics(...args) { await base.assertReferencesAndEconomics(...args); await native.assertReferencesAndEconomics(...args); },
-      inventoryDelta: native.inventoryDelta,
     },
     authorization: { async assertAllowed(actor, _action, _document, tx) { accessCalls++; assert.ok(await tx!.getCurrentSalesIdentity!(actor.accountId)); } },
     newId: kind => sid(kind, seq++), now: () => "2026-10-29T00:00:00Z",

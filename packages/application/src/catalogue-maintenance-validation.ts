@@ -1,11 +1,11 @@
 import { DomainError } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
-import { partyObject, partyRequestKey } from "./party-maintenance-validation.ts";
+import { checkedRequestKey, plainRecord } from "./validation-primitives.ts";
 import type { CatalogueMaintenanceCommand, CatalogueMaintenanceKind, CategoryOrderCommand, CategoryOrderEvidence, CategoryOrderExpected, CategoryOrderResult, CategoryWriteValues, CatalogueEntryWriteValues } from "./catalogue-maintenance-ports.ts";
 import { CATALOGUE_SETTINGS_MAX_CATEGORIES } from "./catalogue-settings-read-ports.ts";
 function invalid(): never { throw new DomainError("INVALID_CATALOGUE_COMMAND", "Invalid category/color/fit command"); }
 export function catalogueMaintenanceKind(input: unknown): CatalogueMaintenanceKind { if (input !== "CATEGORY" && input !== "COLOR" && input !== "FIT") invalid(); return input; }
-function object(value: unknown, keys: readonly string[]) { try { return partyObject(value, keys); } catch { return invalid(); } }
+function object(value: unknown, keys: readonly string[]) { return plainRecord(value, keys, invalid, true); }
 function id(value: unknown): string { try { if (typeof value !== "string") invalid(); return entityId("category", value); } catch { return invalid(); } }
 function text(value: unknown, limit: number): string { if (typeof value !== "string" || !value.trim() || value.includes("\0") || value.length > limit) invalid(); return value; }
 function version(value: unknown): number { if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 2147483647) invalid(); return value; }
@@ -42,7 +42,7 @@ export function parseCatalogueMaintenanceCommand(kindInput: CatalogueMaintenance
   if (action === "REORDER" || action === "UNDO_REORDER") {
     if (kind !== "CATEGORY") invalid();
     const r = object(input, action === "REORDER" ? ["action", "requestKey", "parentId", "movedId", "expectedSiblings", "orderedIds"] : ["action", "requestKey", "originalOperationId", "expectedSiblings"]);
-    const requestKey = partyRequestKey(r.requestKey), expectedSiblings = expected(r.expectedSiblings);
+    const requestKey = checkedRequestKey(r.requestKey), expectedSiblings = expected(r.expectedSiblings);
     if (action === "UNDO_REORDER") return { action, requestKey, originalOperationId: id(r.originalOperationId), expectedSiblings };
     if (!Array.isArray(r.orderedIds) || r.orderedIds.length !== expectedSiblings.length) invalid();
     const orderedIds = r.orderedIds.map(id), movedId = id(r.movedId), identities = new Set(expectedSiblings.map(m => m.id));
@@ -50,7 +50,7 @@ export function parseCatalogueMaintenanceCommand(kindInput: CatalogueMaintenance
     return { action, requestKey, parentId: r.parentId === null ? null : id(r.parentId), movedId, expectedSiblings, orderedIds };
   }
   if (action !== "CREATE" && action !== "EDIT" && action !== "DELETE" && action !== "DISABLE" && action !== "RESTORE" || kind === "CATEGORY" && (action === "DISABLE" || action === "RESTORE")) invalid();
-  const full = action === "CREATE" || action === "EDIT", row = object(input, ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values"] : [])]), requestKey = partyRequestKey(row.requestKey);
+  const full = action === "CREATE" || action === "EDIT", row = object(input, ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values"] : [])]), requestKey = checkedRequestKey(row.requestKey);
   const target = action === "CREATE" ? null : id(row.id), version = row.expectedVersion;
   if (action !== "CREATE" && (typeof version !== "number" || !Number.isInteger(version) || version < 1 || version > 2147483647)) invalid();
   if (!full) return { action, requestKey, id: target!, expectedVersion: version as number };

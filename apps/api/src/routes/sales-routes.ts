@@ -85,7 +85,6 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
             await originalSalesRules.assertReferencesAndEconomics(...args);
             await nativeSalesRules.assertReferencesAndEconomics(...args);
           },
-          inventoryDelta: nativeSalesRules.inventoryDelta,
         },
       }
       : baseSales;

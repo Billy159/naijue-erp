@@ -1,25 +1,20 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId, version } from "../../domain/src/values.ts";
 import type { PartyActor, PartyCommand, PartyKind, PartySearch } from "./party-maintenance-ports.ts";
+import { checkedNonBlankName, checkedRequestKey, checkedRoleActor, plainRecord } from "./validation-primitives.ts";
 
 function invalid(): never { throw new DomainError("INVALID_PARTY_INPUT", "Request does not match the independent party contract"); }
 export function partyObject(input: unknown, keys: readonly string[]): Record<string, unknown> {
-  if (!input || typeof input !== "object" || Array.isArray(input) || (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)) invalid();
-  const row = input as Record<string, unknown>;
-  if (Object.keys(row).length !== keys.length || !keys.every(key => Object.hasOwn(row, key))) invalid();
-  return row;
+  return plainRecord(input, keys, invalid, true);
 }
 export function partyKind(input: unknown): PartyKind { if (input !== "CUSTOMER" && input !== "SUPPLIER") invalid(); return input; }
-export function partyRequestKey(input: unknown): string { if (typeof input !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(input)) invalid(); return input; }
-export function partyName(input: unknown): string {
-  if (typeof input !== "string" || input.trim().length === 0 || input.includes("\0") || input.length > 2048) invalid();
-  return input;
-}
+export function partyRequestKey(input: unknown): string { return checkedRequestKey(input, invalid); }
+export function partyName(input: unknown): string { return checkedNonBlankName(input, invalid); }
 export function checkedPartyActor(input: PartyActor): PartyActor {
-  if (!input || typeof input !== "object" || !["accountId", "hallId", "role"].every(key => Object.hasOwn(input, key))) throw new Error("Invalid trusted party actor");
-  if (!["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(input.role)) throw new Error("Invalid trusted party role");
-  try { return Object.freeze({ accountId: entityId("account", input.accountId), hallId: input.hallId === null ? null : entityId("hall", input.hallId), role: input.role }); }
-  catch { throw new Error("Invalid trusted party actor identity"); }
+  return checkedRoleActor(input, "Invalid trusted party actor", {
+    roleMessage: "Invalid trusted party role",
+    identityMessage: "Invalid trusted party actor identity"
+  });
 }
 export function parsePartyCommand(input: unknown, actor: PartyActor, kind: PartyKind): PartyCommand {
   if (!input || typeof input !== "object" || Array.isArray(input)) invalid();

@@ -1,8 +1,8 @@
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
 import { entityId } from '../../../packages/domain/src/values.ts';
 import { SALES_NATIVE_FACT_MAX_LINES, SALES_NATIVE_FACT_QUERY_BATCH_SIZE } from '../../../packages/application/src/sales-native-facts.ts';
-import { checkedRuntime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
-import type { Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
+import { checkedRuntime27CommandCapability } from './runtime27-command-capability.ts';
+import type { Runtime27CommandCapability } from './runtime27-command-capability.ts';
 import type { NativeCatalogueCompletenessVerifier, NativeSalesFactQuery } from './sales-native-facts.ts';
 import type { PgSalesClient } from './sales-unit-of-work.ts';
 import { requestHash } from '../../../packages/application/src/request-hash.ts';

@@ -1,5 +1,5 @@
 import { readPublishedDocumentInventoryAnchor, type PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
-import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
+import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from './runtime27-command-capability.ts';
 import { createStandardCatalogue27TransactionProof } from './standard-catalogue-completeness27.ts';
 import { readDocumentInventoryAnchor } from './document-inventory-anchor-reader.ts';
 import type { DocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';

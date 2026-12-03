@@ -4,7 +4,7 @@ import test from 'node:test';
 import { resolveNativeDocumentSpecifications } from '../adapters/postgres/src/native-document-specification.ts';
 import { createStandardCatalogue27TransactionProof } from '../adapters/postgres/src/standard-catalogue-completeness27.ts';
 import type { PgSalesClient, PgSalesPool } from '../adapters/postgres/src/sales-unit-of-work.ts';
-import type { Runtime27CommandCapability } from '../packages/application/src/runtime27-command-capability.ts';
+import type { Runtime27CommandCapability } from '../adapters/postgres/src/runtime27-command-capability.ts';
 import { PRODUCT_MAINTENANCE_MAX_SKUS, PRODUCT_MAINTENANCE_MAX_BARCODES } from '../packages/application/src/product-maintenance-validation.ts';
 import { COMPLETE_SCOPE_DECISION } from '../adapters/postgres/src/codec.ts';
 import { CATALOGUE_PRICE_KEYS } from '../packages/application/src/catalogue-price-input.ts';

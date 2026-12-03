@@ -1,4 +1,4 @@
-import { SALES_COMMAND_MAX_REQUEST_BYTES } from '../../../../../packages/application/src/sales-payload-budget.ts';
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from '../../../../../packages/application/src/document-payload-budget.ts';
 import type { HttpQueryOptions } from '../../transport/http-query.ts';
 import { createCommandHttpTransport } from '../../transport/http-command.ts';
 import { SalesCommandError, type SalesCommandClient } from './contracts.ts';
@@ -23,7 +23,7 @@ export function createSalesCommandHttpClient(options: HttpQueryOptions): SalesCo
     label: 'sales command',
     defaultMaxResponseBytes: 512 * 1024,
     maxMaxResponseBytes: 2 * 1024 * 1024,
-    maxRequestBytes: SALES_COMMAND_MAX_REQUEST_BYTES,
+    maxRequestBytes: DOCUMENT_COMMAND_MAX_REQUEST_BYTES,
     invalidInputCode: 'INVALID_SALES_COMMAND_INPUT',
     abortedCode: 'SALES_COMMAND_ABORTED',
     timeoutCode: 'SALES_COMMAND_TIMEOUT',

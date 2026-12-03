@@ -4,7 +4,7 @@ import type { InventoryPostingTransaction } from "./inventory-posting.ts";
 import type { RuntimeDocumentNumberTransaction } from "./runtime-document-number.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow, DocumentStatus } from "../../domain/src/documents.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../domain/src/inventory.ts";
-import type { EntityId, EntityKind, Quantity, Version } from "../../domain/src/values.ts";
+import type { EntityId, EntityKind, Version } from "../../domain/src/values.ts";
 import type { NativeSalesSaveProposal } from './native-sales-preparation.ts';
 import type { DocumentSpecificationResolution } from './document-specification.ts';
 
@@ -66,7 +66,6 @@ export interface SalesUnitOfWork { transaction<T>(work: (tx: SalesTransaction) =
 export interface SalesBusinessRules {
   assertDraftChange(previous: SalesDocument | undefined, draft: SalesDraft, tx?: SalesTransaction, stockBasis?: StoredSales["stockBasis"]): void | Promise<void>;
   assertReferencesAndEconomics(document: SalesDocument, tx?: SalesTransaction, retained?: RetainedSalesApproval, stockBasis?: StoredSales["stockBasis"]): void | Promise<void>;
-  inventoryDelta(document: SalesDocument, line: SalesLineRow): Quantity;
 }
 export interface SalesAuthorization {
   assertAllowed(actor: ActorContext, action: SalesAction, document: SalesDocument | SalesDraft, tx?: SalesTransaction): Promise<void>;

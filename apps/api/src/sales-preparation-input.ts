@@ -1,7 +1,7 @@
 import type { NativeSalesCreateProposal } from "../../../packages/application/src/native-sales-preparation.ts";
 import { assertActiveSalesWrite, parseNativeSalesExistingProposal } from "../../../packages/application/src/native-sales-preparation.ts";
 import type { NativeSalesExistingProposal } from "../../../packages/application/src/native-sales-preparation.ts";
-import { SALES_PREPARE_MAX_LINES, SALES_PREPARE_MAX_NOTE_LENGTH } from "../../../packages/application/src/sales-payload-budget.ts";
+import { DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from "../../../packages/application/src/document-payload-budget.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   requireDomain(value !== null && typeof value === "object" && !Array.isArray(value)
@@ -15,9 +15,9 @@ const nullable = (value: unknown): string | null => value === null ? null : text
 const boolean = (value: unknown): boolean => { requireDomain(typeof value === "boolean", "INVALID_HTTP_INPUT", "Expected explicit boolean"); return value; };
 export function parseSalesCreateProposal(input: unknown): NativeSalesCreateProposal {
   const row = object(input, ["businessType", "businessDate", "note", "hallId", "customerId", "salespersonId", "warehouseId", "orderDiscount", "lines", "settlements"]);
-  requireDomain((row.businessType === "SALE" || row.businessType === "RETURN" || row.businessType === "EXCHANGE") && Array.isArray(row.lines) && row.lines.length > 0 && row.lines.length <= SALES_PREPARE_MAX_LINES
+  requireDomain((row.businessType === "SALE" || row.businessType === "RETURN" || row.businessType === "EXCHANGE") && Array.isArray(row.lines) && row.lines.length > 0 && row.lines.length <= DOCUMENT_PREPARE_MAX_LINES
     && Array.isArray(row.settlements) && row.settlements.length <= 3, "INVALID_HTTP_INPUT", "Bounded sales input required");
-  const note = nullable(row.note); requireDomain(note === null || note.length <= SALES_PREPARE_MAX_NOTE_LENGTH, "INVALID_HTTP_INPUT", "Note exceeds limit");
+  const note = nullable(row.note); requireDomain(note === null || note.length <= DOCUMENT_PREPARE_MAX_NOTE_LENGTH, "INVALID_HTTP_INPUT", "Note exceeds limit");
   const proposal: NativeSalesCreateProposal = { businessType: row.businessType, businessDate: text(row.businessDate), note, hallId: text(row.hallId), customerId: text(row.customerId),
     salespersonId: nullable(row.salespersonId), warehouseId: text(row.warehouseId), orderDiscount: text(row.orderDiscount),
     lines: row.lines.map(value => {

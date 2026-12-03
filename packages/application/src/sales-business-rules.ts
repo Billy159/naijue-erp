@@ -4,7 +4,7 @@ import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/d
 import type { SkuRow } from "../../domain/src/catalog.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
 import { allocateSalesDiscount, discountUnitPrice } from "../../domain/src/sales-money.ts";
-import { minorAmount, multiplyMoney, negateQuantity } from "../../domain/src/values.ts";
+import { minorAmount, multiplyMoney } from "../../domain/src/values.ts";
 import type { EntityId, MinorAmount } from "../../domain/src/values.ts";
 import type { SalesBusinessRules } from "./ports.ts";
 
@@ -143,10 +143,6 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
       if (retained) retainedSalesApprovalSnapshot(retained, document, tx);
       const historicalSigned=isHistoricalSignedSale(document,stockBasis,tx);
       assertEconomics(document, retained !== undefined || historicalSigned, historicalSigned);
-    },
-    inventoryDelta(document, line) {
-      requireDomain(line.quantity !== 0n, "INVALID_SALES_QUANTITY", "Stock effect follows validated signed business quantity");
-      return negateQuantity(line.quantity);
     }
   };
 }

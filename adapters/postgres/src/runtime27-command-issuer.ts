@@ -1,6 +1,6 @@
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
 import type { PgSalesClient, PgSalesPool } from './sales-unit-of-work.ts';
-import type { Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
+import type { Runtime27CommandCapability } from './runtime27-command-capability.ts';
 import type { OrdinaryDocumentRuntime27Capability } from './ordinary-document-list-reader.ts';
 import type { ProductMediaWriteCapability, ProductImageColorSwapCapability } from './product-maintenance-store.ts';
 import type { CategoryOrderWriteCapability } from './catalogue-maintenance-store.ts';

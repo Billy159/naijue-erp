@@ -1,5 +1,5 @@
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { checkedProductActor } from "../../../packages/application/src/product-query-validation.ts";
+import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import { maintenanceKinds } from "../../../packages/application/src/maintenance-commit-ports.ts";
 import type { MaintenanceKind } from "../../../packages/application/src/maintenance-commit-ports.ts";
 import { SETTINGS_AUDIT_FIELDS } from "../../../packages/application/src/settings-audit-ports.ts";
@@ -96,7 +96,7 @@ export class PostgresSettingsAuditUnitOfWork implements SettingsAuditReader {
     }
   }
   async read(actorInput: ActorContext, input: SettingsAuditQuery, signal: AbortSignal): Promise<SettingsAuditRawPage> {
-    const actor = checkedProductActor(actorInput), query = parseSettingsAuditQuery(input); activeSettingsAudit(signal);
+    const actor = checkedActor(actorInput, "Invalid trusted settings audit actor"), query = parseSettingsAuditQuery(input); activeSettingsAudit(signal);
     const result = await this.driver.transaction(async context => {
       const { client, evidence } = context;
       await evidence.assertAllowed(actor, "HALL", "LIST"); activeSettingsAudit(signal);

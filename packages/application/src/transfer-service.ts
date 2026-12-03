@@ -10,6 +10,7 @@ import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
 import { nextVersion, version } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
 import { requestHash } from "./request-hash.ts";
+import { canonicalValuesEqual } from "./validation-primitives.ts";
 import type { TransferAuditValues, LegacyTransferCommand, StoredTransfer, TransferCommand, TransferDependencies, TransferDocument, TransferDraft, TransferResult } from "./transfer-ports.ts";
 
 function auditValues(document: TransferDocument, changedLineIds: ReadonlySet<string>): TransferAuditValues {
@@ -138,7 +139,7 @@ export function createTransferService(dependencies: TransferDependencies): { exe
       const oldLines = new Map(previous?.lines.map(line => [line.id, line]) ?? []);
       const changedLineIds = new Set(next.lines.filter(line => {
         const old = oldLines.get(line.id);
-        return old === undefined || requestHash(old) !== requestHash(line);
+        return old === undefined || !canonicalValuesEqual(old, line);
       }).map(line => line.id));
       await tx.appendAudit({ id: newId("audit"), operationId, actorAccountId: command.actor.accountId, transferId, action: command.action,
         occurredAt: timestamp, before: previous ? auditValues(previous, changedLineIds) : null, after: auditValues(next, changedLineIds) });

@@ -5,7 +5,8 @@ import { link, lstat, mkdir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
-import { checkedProductActor, checkedProductGrant } from "../../../packages/application/src/product-query-validation.ts";
+import { checkedProductGrant } from "../../../packages/application/src/product-query-validation.ts";
+import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { ProductImageMime, ProductMediaRead } from "../../../packages/application/src/product-query-ports.ts";
 import type { PrivateProductMediaBlob, PrivateProductMediaManifest, PrivateProductMediaManifestResolver } from "./controlled-product-media.ts";
@@ -149,7 +150,7 @@ export class PrivateProductMediaStage {
     return Object.freeze({ resolve: (read: ProductMediaRead) => this.resolveNativeManifests(read) });
   }
   private async resolveNativeManifests(read: ProductMediaRead): Promise<ReadonlyMap<string, PrivateProductMediaManifest>> {
-    active(read.signal); checkedProductActor(read.actor); const productId = entityId("product", read.productId); checkedProductGrant(read.grant, { productId });
+    active(read.signal); checkedActor(read.actor); const productId = entityId("product", read.productId); checkedProductGrant(read.grant, { productId });
     ready(Array.isArray(read.images) && read.images.length <= 1000 && new Set(read.images.map(i => i.id)).size === read.images.length);
     const references = new Map<string, string>();
     for (const image of read.images) {
@@ -220,7 +221,7 @@ export class PrivateProductMediaStage {
   }
   async stage(value: ProductMediaUploadInput): Promise<ProductMediaUploadDto> {
     const signal = value.signal, declaredMime = value.declaredMime;
-    const binding = { actor: checkedProductActor(value.actor), productId: scope(value.productId), commandKey: key(value.commandKey) }, uploadKey = key(value.uploadKey); active(signal);
+    const binding = { actor: checkedActor(value.actor), productId: scope(value.productId), commandKey: key(value.commandKey) }, uploadKey = key(value.uploadKey); active(signal);
     input(value.bytes instanceof Uint8Array && value.bytes.byteLength > 0);
     requireDomain(["image/png", "image/jpeg", "image/webp"].includes(declaredMime), "INVALID_MEDIA_TYPE", "Only supported binary image MIME is accepted");
     requireDomain(value.bytes.byteLength <= limits.inputBytesMax, "MEDIA_TOO_LARGE", "Original image exceeds storage limit");
@@ -258,7 +259,7 @@ export class PrivateProductMediaStage {
   }
   async consume(value: ProductMediaConsumeInput): Promise<PreparedProductMediaStage> {
     const signal = value.signal, uploadId = value.uploadId;
-    const binding = { actor: checkedProductActor(value.actor), productId: scope(value.productId), commandKey: key(value.commandKey) }; active(signal);
+    const binding = { actor: checkedActor(value.actor), productId: scope(value.productId), commandKey: key(value.commandKey) }; active(signal);
     input(typeof uploadId === "string"); entityId("product", uploadId); await this.allowed(binding, "CONSUME", signal);
     try {
       await this.layout(signal, false); const directory = path.join(this.root, "stages", uploadId);

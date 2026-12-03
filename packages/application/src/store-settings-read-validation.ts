@@ -1,14 +1,14 @@
 import { DomainError } from '../../domain/src/errors.ts';
 import { entityId } from '../../domain/src/values.ts';
 import type { ActorContext } from './ports.ts';
+import { assertSignalActive, checkedActor, plainRecord } from './validation-primitives.ts';
 import { storeSettingsPageSizes, type StoreSettingsDetail, type StoreSettingsDetailQuery, type StoreSettingsEntry, type StoreSettingsKind, type StoreSettingsListQuery, type StoreSettingsPage, type StoreSettingsReadGrant, type StoreSettingsReadIntent, type StoreSettingsReference, type StoreSettingsScope } from './store-settings-read-ports.ts';
 
 export function invalidStoreSettingsQuery(): never { throw new DomainError('STORE_SETTINGS_INVALID_QUERY', 'Invalid store settings read parameters'); }
 function invalidResponse(): never { throw new DomainError('STORE_SETTINGS_INVALID_RESPONSE', 'Invalid store settings response'); }
 function forbidden(): never { throw new DomainError('STORE_SETTINGS_FORBIDDEN', 'No grant for requested store settings read'); }
 function record(value: unknown, keys: readonly string[], reject: () => never): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) reject();
-  return value as Record<string, unknown>;
+  return plainRecord(value, keys, reject);
 }
 export function storeSettingsId(value: unknown): string {
   if (typeof value !== 'string') return invalidStoreSettingsQuery();
@@ -30,8 +30,7 @@ export function checkedStoreSettingsIntent(value: StoreSettingsReadIntent): Stor
   return invalidStoreSettingsQuery();
 }
 export function checkedStoreSettingsActor(value: ActorContext): ActorContext {
-  try { if (!value || !Object.hasOwn(value, 'hallId')) throw new Error(); return Object.freeze({ accountId: entityId('account', value.accountId), hallId: value.hallId === null ? null : entityId('hall', value.hallId) }); }
-  catch { throw new Error('Invalid trusted store settings actor'); }
+  return checkedActor(value, 'Invalid trusted store settings actor');
 }
 export function checkedStoreSettingsGrant(value: StoreSettingsReadGrant, intent: StoreSettingsReadIntent): StoreSettingsReadGrant {
   const row = record(value, ['kind', 'operation', 'scope', 'references', 'targetId'], forbidden);
@@ -57,7 +56,9 @@ export function checkedStoreSettingsGrant(value: StoreSettingsReadGrant, intent:
   }
   return Object.freeze({ kind: intent.kind, operation: intent.operation, scope, references: row.references as StoreSettingsReadGrant['references'], targetId: row.targetId as string | null });
 }
-export function activeStoreSettingsRead(signal: AbortSignal): void { if (!(signal instanceof AbortSignal)) throw new TypeError('Explicit store settings AbortSignal required'); if (signal.aborted) throw new DomainError('STORE_SETTINGS_READ_ABORTED', 'Store settings read aborted'); }
+export function activeStoreSettingsRead(signal: AbortSignal): void {
+  assertSignalActive(signal, 'STORE_SETTINGS_READ_ABORTED', 'Store settings read aborted', true);
+}
 function id(value: unknown): string { try { return storeSettingsId(value); } catch { return invalidResponse(); } }
 function text(value: unknown): string { if (typeof value !== 'string') invalidResponse(); return value as string; }
 function integer(value: unknown, minimum: number): number { if (!Number.isSafeInteger(value) || (value as number) < minimum) invalidResponse(); return value as number; }

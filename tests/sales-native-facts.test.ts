@@ -74,7 +74,7 @@ test("sales service: awaits both async original-tx rules gates before document/e
   let rejectOnce = true;
   const service = createSalesService({ unitOfWork: store, authorization: { async assertAllowed(_actor, _action, _document, tx) { authTx = tx; } },
     rules: { async assertDraftChange(_old, _draft, tx) { assert.equal(tx, authTx); saveEntered(); await saveGate; },
-      async assertReferencesAndEconomics(_document, tx) { assert.equal(tx, authTx); approveEntered(); if (rejectOnce) await approveGate; }, inventoryDelta: SYNTHETIC_RULES.inventoryDelta },
+      async assertReferencesAndEconomics(_document, tx) { assert.equal(tx, authTx); approveEntered(); if (rejectOnce) await approveGate; } },
     now: () => "2026-10-20T12:00:00Z", newId: kind => sid(kind, sequence++) });
   const saving = service.execute({ actor, action: "SAVE", requestKey: "SYNTHETIC-async-save", expectedVersion: null, draft: liveDraft() });
   await enteredSave; assert.equal(store.snapshot().headers.size, 0); assert.equal(store.snapshot().receipts.size, 0); releaseSave(); await saving;

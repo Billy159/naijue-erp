@@ -1,14 +1,14 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { businessDate, entityId } from "../../domain/src/values.ts";
-import { partyObject } from "./party-maintenance-validation.ts";
+import { assertSignalActive, plainRecord } from "./validation-primitives.ts";
 import { SETTINGS_AUDIT_ACTIONS, SETTINGS_AUDIT_FIELDS, SETTINGS_AUDIT_MODULES } from "./settings-audit-ports.ts";
 import type { SettingsAuditField, SettingsAuditItem, SettingsAuditModule, SettingsAuditQuery, SettingsAuditValue } from "./settings-audit-ports.ts";
 function invalid(): never { throw new DomainError("INVALID_SETTINGS_AUDIT_QUERY", "Invalid operation log query"); }
 function data(condition: unknown): asserts condition { requireDomain(condition, "INVALID_SETTINGS_AUDIT_DATA", "Invalid controlled operation log data"); }
-export function activeSettingsAudit(signal: AbortSignal): void { requireDomain(signal instanceof AbortSignal && !signal.aborted, "SETTINGS_AUDIT_ABORTED", "Operation log read cancelled"); }
+export function activeSettingsAudit(signal: AbortSignal): void { requireDomain(signal instanceof AbortSignal, "SETTINGS_AUDIT_ABORTED", "Operation log read cancelled"); assertSignalActive(signal, "SETTINGS_AUDIT_ABORTED", "Operation log read cancelled"); }
 export function parseSettingsAuditQuery(input: unknown): SettingsAuditQuery {
   try {
-    const r = partyObject(input, ["module", "objectId", "objectSearch", "actorSearch", "action", "dateFrom", "dateTo", "page", "pageSize"]);
+    const r = plainRecord(input, ["module", "objectId", "objectSearch", "actorSearch", "action", "dateFrom", "dateTo", "page", "pageSize"], invalid, true);
     if (r.module !== "ALL" && !SETTINGS_AUDIT_MODULES.includes(r.module as SettingsAuditModule)) invalid();
     if (r.action !== "ALL" && !SETTINGS_AUDIT_ACTIONS.includes(r.action as never)) invalid();
     if (r.objectId !== null && (r.module === "ALL" || typeof r.objectId !== "string")) invalid();

@@ -1,13 +1,12 @@
 import { DomainError } from '../../domain/src/errors.ts';
 import { entityId } from '../../domain/src/values.ts';
 import type { ActorContext } from './ports.ts';
+import { assertSignalActive, checkedActor, plainRecord } from './validation-primitives.ts';
 import { CATALOGUE_SETTINGS_MAX_CATEGORIES, catalogueSettingsPageSizes, type CatalogueSettingsCategory, type CatalogueSettingsEntry, type CatalogueSettingsListQuery, type CatalogueSettingsPage, type CatalogueSettingsReadGrant, type CatalogueSettingsReadIntent, type CatalogueSettingsTree, type CatalogueSettingsTreeQuery } from './catalogue-settings-read-ports.ts';
 
 export function invalidCatalogueSettingsQuery(): never { throw new DomainError('CATALOGUE_SETTINGS_INVALID_QUERY', 'Invalid catalogue settings read parameters'); }
 function record(value: unknown, keys: readonly string[], reject: () => never): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype
-    || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) reject();
-  return value as Record<string, unknown>;
+  return plainRecord(value, keys, reject);
 }
 export function catalogueSettingsId(value: unknown): string {
   if (typeof value !== 'string') return invalidCatalogueSettingsQuery();
@@ -39,10 +38,7 @@ export function checkedCatalogueSettingsIntent(value: CatalogueSettingsReadInten
   return invalidCatalogueSettingsQuery();
 }
 export function checkedCatalogueSettingsActor(actor: ActorContext): ActorContext {
-  try {
-    if (!actor || !Object.hasOwn(actor, 'hallId')) throw new Error();
-    return Object.freeze({ accountId: entityId('account', actor.accountId), hallId: actor.hallId === null ? null : entityId('hall', actor.hallId) });
-  } catch { throw new Error('Invalid trusted catalogue settings actor'); }
+  return checkedActor(actor, 'Invalid trusted catalogue settings actor');
 }
 export function checkedCatalogueSettingsGrant(value: CatalogueSettingsReadGrant, intent: CatalogueSettingsReadIntent): CatalogueSettingsReadGrant {
   const forbidden = (): never => { throw new DomainError('CATALOGUE_SETTINGS_FORBIDDEN', 'No grant for requested catalogue enumeration'); };
@@ -55,8 +51,7 @@ export function checkedCatalogueSettingsGrant(value: CatalogueSettingsReadGrant,
   return Object.freeze({ kind: intent.kind, operation: 'list' });
 }
 export function activeCatalogueSettingsRead(signal: AbortSignal): void {
-  if (!(signal instanceof AbortSignal)) throw new TypeError('An explicit catalogue settings AbortSignal is required');
-  if (signal.aborted) throw new DomainError('CATALOGUE_SETTINGS_READ_ABORTED', 'Catalogue settings read aborted');
+  assertSignalActive(signal, 'CATALOGUE_SETTINGS_READ_ABORTED', 'Catalogue settings read aborted', true);
 }
 function invalidResponse(): never { throw new DomainError('CATALOGUE_SETTINGS_INVALID_RESPONSE', 'Invalid catalogue settings read response'); }
 function text(value: unknown): string { if (typeof value !== 'string') return invalidResponse(); return value; }

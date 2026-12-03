@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import { createSalesHttpPlugin, exactJson } from "./sales-http.ts";
 import type { SalesHttpOptions } from "./sales-http.ts";
 import { parseSalesCreateProposal, parseSalesExistingProposal } from "./sales-preparation-input.ts";
-import { SALES_COMMAND_MAX_REQUEST_BYTES, SALES_PREPARE_MAX_REQUEST_BYTES } from "../../../packages/application/src/sales-payload-budget.ts";
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES, DOCUMENT_PREPARE_MAX_REQUEST_BYTES } from "../../../packages/application/src/document-payload-budget.ts";
 import { actor, fixture as baseFixture, ids, sid, syntheticDraft, SYNTHETIC_RULES } from "../../../tests/support/synthetic-fixtures.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 function fixture() {
@@ -41,9 +41,9 @@ test("SYNTHETIC new native fact failures are explicit 409; oversized response/pr
   }
   const app = Fastify(); t.after(() => app.close()); let signedIn = true, calls = 0;
   app.register(createSalesHttpPlugin({ dependencies: fixture().dependencies, authenticate: async () => signedIn ? actor : null,
-    preparation: { async prepareCreate() { calls++; const draft = syntheticDraft(); return { ...draft, header: { ...draft.header, note: "字".repeat(SALES_COMMAND_MAX_REQUEST_BYTES) } }; } } }));
+    preparation: { async prepareCreate() { calls++; const draft = syntheticDraft(); return { ...draft, header: { ...draft.header, note: "字".repeat(DOCUMENT_COMMAND_MAX_REQUEST_BYTES) } }; } } }));
   assert.equal((await app.inject({ method: "POST", url: "/sales/prepare-create", payload: proposal() })).statusCode, 413);
-  assert.equal((await app.inject({ method: "POST", url: "/sales/prepare-create", payload: { ...proposal(), note: "x".repeat(SALES_PREPARE_MAX_REQUEST_BYTES) } })).statusCode, 413);
+  assert.equal((await app.inject({ method: "POST", url: "/sales/prepare-create", payload: { ...proposal(), note: "x".repeat(DOCUMENT_PREPARE_MAX_REQUEST_BYTES) } })).statusCode, 413);
   signedIn = false; assert.equal((await app.inject({ method: "POST", url: "/sales/prepare-create", payload: proposal() })).statusCode, 401); assert.equal(calls, 1);
 });
 test("SYNTHETIC proposal parser rejects nonliteral booleans, extra snapshot fields, omitted null intent and >3 settlement rows", () => {
@@ -92,11 +92,11 @@ test("SYNTHETIC existing preparation HTTP enforces preparation/response budget, 
     const app = Fastify(); t.after(() => app.close()); let calls = 0;
     app.register(createSalesHttpPlugin({ dependencies: fixture().dependencies, authenticate: async () => actor, existingPreparation: { async prepareExisting() {
       calls++; const draft = syntheticDraft(); return { expectedVersion: wrong === "version" ? 2 : 1, draft: { ...draft, header: { ...draft.header,
-        id: wrong === "target" ? sid("sales", 999) : ids.sales, note: wrong === "responseBudget" ? "x".repeat(SALES_COMMAND_MAX_REQUEST_BYTES) : null } } };
+        id: wrong === "target" ? sid("sales", 999) : ids.sales, note: wrong === "responseBudget" ? "x".repeat(DOCUMENT_COMMAND_MAX_REQUEST_BYTES) : null } } };
     } } }));
     assert.equal((await app.inject({ method: "POST", url: "/sales/prepare-existing", payload: existingProposal() })).statusCode, wrong === "responseBudget" ? 413 : 409);
     assert.equal((await app.inject({ method: "POST", url: "/sales/prepare-existing", headers: { "content-type": "text/plain" }, payload: "{}" })).statusCode, 415);
-    assert.equal((await app.inject({ method: "POST", url: "/sales/prepare-existing", payload: { ...existingProposal(), note: "x".repeat(SALES_PREPARE_MAX_REQUEST_BYTES) } })).statusCode, 413);
+    assert.equal((await app.inject({ method: "POST", url: "/sales/prepare-existing", payload: { ...existingProposal(), note: "x".repeat(DOCUMENT_PREPARE_MAX_REQUEST_BYTES) } })).statusCode, 413);
     assert.equal(calls, 1);
   }
 });
