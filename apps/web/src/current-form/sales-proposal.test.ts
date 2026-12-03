@@ -992,6 +992,21 @@ test('settlement auto-fill tracks net due, split payment auto-fills remaining ba
     assert.equal(session.getSnapshot().draft.lines[0]!.key, removed.key);
     session.dispose();
 });
+test('cancelLineEdit re-syncs auto-settlement back to original draft net due', async () => {
+    const { session } = setup();
+    await fill(session);
+    const method = ref(12), account = ref(13, { paymentMethodId: uuid(12) });
+    assert.equal(session.applyDefaultSettlement(method, account, session.getSnapshot().draft), true);
+    session.updateLine(sku.id, { quantity: '1', dealPrice: '100' });
+    assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '100.00');
+    const lineKey = session.getSnapshot().draft.lines[0]!.key;
+    assert.equal(session.beginLineEdit(lineKey), true);
+    session.updateLineEdit({ dealPrice: '200' });
+    assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '200.00');
+    session.cancelLineEdit();
+    assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '100.00');
+    session.dispose();
+});
 test('selectProductWithAutoSpecs auto-selects unique color/fit/size while keeping dealPrice empty', async () => {
     const { session } = setup();
     await session.openPicker('hall');

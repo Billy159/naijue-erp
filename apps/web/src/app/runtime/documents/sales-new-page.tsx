@@ -94,7 +94,9 @@ export default function NewDocument(p:Options){
    if(opened){
     const approved=await session.editor.submit('APPROVE');
     if(!p.scope.active)return;
-    if(approved&&session.editor.getSnapshot().command.write.phase==='committed'){finishNavigation(savedId,true);return;}
+    const after=session.editor.getSnapshot().command.write;
+    if(approved&&after.phase==='committed'){finishNavigation(savedId,true);return;}
+    if(['submitting','checking','replaying','uncertain'].includes(after.phase))return;
    }
    finishNavigation(savedId,false);
   }catch{if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}

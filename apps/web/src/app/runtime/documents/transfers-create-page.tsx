@@ -64,7 +64,12 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
    s.workspace.discardEditor();
    const opened=await s.workspace.openExisting(savedId);
    if(!p.scope.active)return;
-   if(opened)await s.workspace.submit('APPROVE');
+   if(opened){
+    await s.workspace.submit('APPROVE');
+    if(!p.scope.active)return;
+    const after=s.workspace.getSnapshot().write;
+    if(['submitting','checking','replaying','uncertain'].includes(after.phase))return;
+   }
    if(p.scope.active)finishToView(savedId);
   }catch{if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
   finally{if(p.scope.active)setApproving(false);}

@@ -380,7 +380,13 @@ export class SalesProposalSession {
     const synced = this.#syncAutoSettlements(this.#state.draft, this.#state.entries, nextEdit);
     this.#publish({ draft: synced, lineEdit: nextEdit, errors: [], notice: null }); return true;
   }
-  cancelLineEdit(): void { this.closePicker(); if (!this.#state.disposed) this.#publish({ lineEdit: null }); }
+  cancelLineEdit(): void {
+    this.closePicker();
+    if (!this.#state.disposed) {
+      const synced = this.#syncAutoSettlements(this.#state.draft, this.#state.entries, null);
+      this.#publish({ draft: synced, lineEdit: null });
+    }
+  }
   #entry(direction: 'IN' | 'OUT', key?: string): SalesProposalEntry | undefined {
     const rows = this.#state.entries[direction]; return key === undefined ? rows.at(-1) : rows.find(row => row.key === key);
   }

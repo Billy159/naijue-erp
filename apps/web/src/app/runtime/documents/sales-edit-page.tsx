@@ -63,9 +63,8 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;re
    p.view.reload=true;
    const finalStatus=write.result.status;
    p.session.editor.discardEditor(true);
-   p.onCommitted();
    if(finalStatus==='DRAFT'){setActionNotice('已保存');p.retry();}
-   else p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));
+   else{p.onCommitted();p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));}
   }
  };
  const busy=actionBusy||model.preparing||editor.preparing||['submitting','checking','replaying','uncertain','committed'].includes(editor.command.write.phase);
