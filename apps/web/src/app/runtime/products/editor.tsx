@@ -107,7 +107,7 @@ function ProductEditorSession(p:SourceProductEditorOptions&{initialBaseline:Prod
  useEffect(()=>{
   p.onCanLeaveChange(()=>!dirty&&safeToLeave());
   p.onCanDiscardChange?.(()=>dirty&&safeToLeave());
-  p.onUnresolvedWriteChange?.(()=>!['idle','rejected','disposed'].includes(controller.getSnapshot().phase)||media.isUploading());
+  p.onUnresolvedWriteChange?.(()=>['submitting','checking','uncertain'].includes(controller.getSnapshot().phase)||media.isUploading());
   return()=>{p.onCanLeaveChange(null);p.onCanDiscardChange?.(null);p.onUnresolvedWriteChange?.(null);};
  },[dirty,p.onCanLeaveChange,p.onCanDiscardChange,p.onUnresolvedWriteChange,controller,media]);
  const confirmSaved=async()=>{

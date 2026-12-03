@@ -47,7 +47,7 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
       const owner = ownerScope(), productId = route === 'products/new' ? null : decodeURIComponent(route.slice('products/edit/'.length));
       const matches = (identity: typeof scope.identity) => owner.active && ['accountId','sessionRevision','permissionRevision'].every(key => identity[key as keyof typeof identity] === owner.identity[key as keyof typeof identity]);
       let guard: (() => boolean) | null = null, discardGuard: (() => boolean) | null = null, inlineGuard: (() => boolean) | null = null, destination: string | null = null, queued = false;
-      const handoff = (next: string) => { guard = null; destination = next; if (!queued) { queued = true; queueMicrotask(() => { queued = false; if (scope.active && destination) navigate(destination); }); } };
+      const handoff = (next: string) => { guard = null; activeUnresolvedWrite = null; destination = next; if (!queued) { queued = true; queueMicrotask(() => { queued = false; if (scope.active && destination) navigate(destination); }); } };
       const detailReader = full.createProductFullPageHttpReader(http, ['stock'], config.productStockOverview ? { stockOverview: true } : {});
       const dictionary = dictionaries.createDictionaryHttpReader(http), catalogueSession = await catalogueCommands(scope), maintenance = catalogueSession?.maintenance;
       if (!scope.active) return { dispose: () => {}, canLeave: () => true };
@@ -67,7 +67,7 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
         onAccessFailure: session.onAccessFailure, onCanLeaveChange: value => { guard = value; }, onCanDiscardChange: value => { discardGuard = value; }, onUnresolvedWriteChange: value => { activeUnresolvedWrite = value; }, onRequestClose: () => { void navigate('products'); }, onOpenInventory: async product => openProductInventory(scope, product), onClose: () => handoff('products'), onSaved: id => handoff('products/view/' + encodeURIComponent(id)),
       });
       const canDiscard = () => scope.active && discardGuard?.() === true && (inlineGuard?.() ?? true);
-      return { dispose, canLeave: () => (guard?.() ?? true) && (inlineGuard?.() ?? true), canDiscard,
+      return { dispose: () => { activeUnresolvedWrite = null; dispose(); }, canLeave: () => (guard?.() ?? true) && (inlineGuard?.() ?? true), canDiscard,
         discard: () => { if (!canDiscard()) return false; guard = null; return true; } };
     }
     if (route.startsWith('products/view/') && config.products && config.productFullPage) {

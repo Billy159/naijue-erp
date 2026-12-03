@@ -221,3 +221,212 @@ test('createProductsFeature tracks unresolved recovery writes accurately instead
   assert.match(featureSrc, /productRecovery\.size\s*>\s*0/);
   assert.match(featureSrc, /activeUnresolvedWrite/);
 });
+
+test('ProductEditor reports unresolved write while submitting and clears it on commit so post-save navigation succeeds', async () => {
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require('jsdom') as {
+    JSDOM: new (html: string, options?: { url?: string; pretendToBeVisual?: boolean }) => {
+      window: Record<string, unknown> & {
+        document: Document;
+        HTMLDialogElement: { prototype: { showModal: () => void; close: () => void } };
+        HTMLElement: { prototype: { getBoundingClientRect: () => DOMRect; scrollTo: () => void } };
+        close: () => void;
+      };
+    };
+  };
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: 'https://erp.example.test/',
+    pretendToBeVisual: true,
+  });
+  dom.window.HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  dom.window.HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+  dom.window.HTMLElement.prototype.scrollTo = () => {};
+  const restoreGlobals = installDomGlobals(dom.window);
+  const temp = await mkdtemp(path.join(tmpdir(), 'naijue-prod-editor-dom-'));
+  await symlink(path.join(REPO_ROOT, 'node_modules'), path.join(temp, 'node_modules'));
+  let root: { render(node: unknown): void; unmount(): void } | undefined;
+  let actFn: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
+  try {
+    const outfile = path.join(temp, 'editor-entry.mjs');
+    await build({
+      stdin: {
+        contents: `
+          export { createElement, act } from 'react';
+          export { createRoot } from 'react-dom/client';
+          export { ProductEditor } from './apps/web/src/app/runtime/products/editor.tsx';
+        `,
+        resolveDir: REPO_ROOT,
+        sourcefile: 'prod-editor-entry.tsx',
+      },
+      outfile,
+      bundle: true,
+      platform: 'browser',
+      format: 'esm',
+      jsx: 'automatic',
+      external: ['react', 'react-dom', 'react-dom/*'],
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+      plugins: [{
+        name: 'stub-editor-subcontrols',
+        setup(b) {
+          b.onLoad({ filter: /editor-fields\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const EditorChoice = () => null; export const SpecSelection = () => null;' }));
+          b.onLoad({ filter: /ui\/source-control\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceControl = () => null; export const SourceEmpty = () => null;' }));
+        },
+      }],
+      loader: { '.css': 'empty' },
+      logLevel: 'warning',
+    });
+    const mod = await import(pathToFileURL(outfile).href);
+    actFn = mod.act;
+    const host = dom.window.document.getElementById('root')!;
+    root = mod.createRoot(host);
+
+    const productId = '00000000-0000-4000-8000-000000000101';
+    const baseDetail = (version: number) => ({
+      productId,
+      version,
+      deletedAt: null,
+      values: {
+        productCode: 'NJ-101',
+        name: '测试西装',
+        categoryId: '00000000-0000-4000-8000-000000000201',
+        supplierId: '00000000-0000-4000-8000-000000000202',
+        seasonIds: [],
+        sizeGroupId: '00000000-0000-4000-8000-000000000203',
+        year: 2026,
+        systemItemCode: 'SYS-101',
+        thickness: null,
+        collarPantsType: null,
+        defaultBarcodeSchemeId: '00000000-0000-4000-8000-000000000204',
+        enabled: true,
+        prices: {
+          purchase_price: '200.00',
+          retail_price: '599.00',
+          wholesale5_price: '350.00',
+          wholesale6_price: null,
+          wholesale7_price: null,
+          wholesale8_price: null,
+          wholesale9_price: null,
+          wholesale10_price: null,
+          minimum_price: '300.00',
+        },
+      },
+      skus: [{
+        id: '00000000-0000-4000-8000-000000000301',
+        expectedVersion: version,
+        skuCode: 'NJ-101-BLK-A-M',
+        colorId: '00000000-0000-4000-8000-000000000302',
+        fitId: '00000000-0000-4000-8000-000000000303',
+        sizeId: '00000000-0000-4000-8000-000000000304',
+        enabled: true,
+      }],
+      barcodes: [{
+        id: '00000000-0000-4000-8000-000000000401',
+        barcode: '6900000001011',
+        kind: 'MAIN' as const,
+        colorId: '00000000-0000-4000-8000-000000000302',
+        fitId: '00000000-0000-4000-8000-000000000303',
+        sizeId: '00000000-0000-4000-8000-000000000304',
+        schemeId: '00000000-0000-4000-8000-000000000204',
+        enabled: true,
+      }],
+      references: {
+        categoryPath: [{ id: '00000000-0000-4000-8000-000000000201', name: '西服', code: 'XF' }],
+        supplier: { id: '00000000-0000-4000-8000-000000000202', name: '默认供应商', code: 'S1', enabled: true },
+        seasons: [],
+        sizeGroup: { id: '00000000-0000-4000-8000-000000000203', name: '标准码', code: 'SG' },
+        defaultBarcodeScheme: { id: '00000000-0000-4000-8000-000000000204', name: '2026年条码方案', code: '2026', ruleVersion: '2026', status: 'CURRENT' as const },
+      },
+    });
+
+    let resolveExecute!: (value: { operationId: string; kind: 'PRODUCT'; targetId: string; version: number }) => void;
+    let resolveConfirmRead!: (value: ReturnType<typeof baseDetail>) => void;
+    let detailReadCount = 0;
+
+    const guards: { canLeave: (() => boolean) | null; unresolvedWrite: (() => boolean) | null } = {
+      canLeave: null,
+      unresolvedWrite: null,
+    };
+    const savedIds: string[] = [];
+
+    const context = new ReadContext({ accountId: '00000000-0000-4000-8000-000000000099', sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' });
+    const scope = context.createScope('prod-editor-test');
+    const capability = {
+      loadStyles: async () => {},
+      reader: {
+        async readDetail() {
+          detailReadCount += 1;
+          if (detailReadCount === 1) return baseDetail(1);
+          return new Promise<ReturnType<typeof baseDetail>>(resolve => { resolveConfirmRead = resolve; });
+        },
+        async readCandidates() { return { kind: 'categories', page: 1, pageSize: 20, total: 0, items: [] }; },
+      },
+      client: {
+        execute() {
+          return new Promise<{ operationId: string; kind: 'PRODUCT'; targetId: string; version: number }>(resolve => {
+            resolveExecute = resolve;
+          });
+        },
+        async receipt() { throw new Error('unexpected receipt lookup'); },
+      },
+      newRequestKey: () => 'req-product-commit-test-1',
+      allowedActions: ['CREATE', 'EDIT', 'DELETE'] as const,
+      onRecoveryRequired: () => {},
+      productReader: {
+        async readProductSpecifications() { return { colors: [], fits: [], sizes: [] }; },
+      },
+      dictionaryReader: {
+        async readSizeGroups() { return { items: [], exactTotal: 0, page: 1 }; },
+      },
+    };
+
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.ProductEditor, {
+        parent: scope,
+        productId,
+        capability,
+        http: {},
+        onAccessFailure: () => {},
+        onCanLeaveChange: (guard: (() => boolean) | null) => { guards.canLeave = guard; },
+        onUnresolvedWriteChange: (guard: (() => boolean) | null) => { guards.unresolvedWrite = guard; },
+        onClose: () => {},
+        onSaved: (id: string) => { savedIds.push(id); },
+      }));
+    });
+    await actFn!(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+
+    assert.equal(detailReadCount, 1);
+    assert.equal(guards.unresolvedWrite?.(), false, 'Idle loaded editor must not report unresolved write');
+    assert.equal(guards.canLeave?.(), true, 'Clean idle editor must allow leaving');
+
+    const saveButton = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === '保存');
+    assert.ok(saveButton, 'Save button must be rendered');
+    await actFn!(async () => { saveButton!.click(); });
+
+    assert.equal(guards.unresolvedWrite?.(), true, 'In-flight submitting command must report unresolved write');
+    assert.equal(guards.canLeave?.(), false, 'In-flight submitting command must block leaving');
+
+    await actFn!(async () => {
+      resolveExecute({ operationId: 'op-1', kind: 'PRODUCT', targetId: productId, version: 2 });
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+
+    assert.equal(detailReadCount, 2, 'Committed save must trigger post-commit detail confirmation read');
+    assert.equal(guards.unresolvedWrite?.(), false, 'Committed command must clear unresolved-write guard so post-save navigation is not blocked');
+    assert.equal(guards.canLeave?.(), false, 'Manual navigation stays guarded until post-commit detail confirmation finishes');
+    assert.deepEqual(savedIds, [], 'onSaved waits until post-commit detail confirmation succeeds');
+
+    await actFn!(async () => {
+      resolveConfirmRead(baseDetail(2));
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+
+    assert.deepEqual(savedIds, [productId], 'onSaved must fire with the committed product ID');
+    assert.equal(guards.unresolvedWrite?.(), false, 'Unresolved-write guard must remain false when onSaved hands off navigation');
+    context.clear();
+  } finally {
+    if (root && actFn) await actFn(async () => { root!.unmount(); });
+    dom.window.close();
+    restoreGlobals();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
