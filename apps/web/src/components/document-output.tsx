@@ -223,7 +223,7 @@ function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocu
         </tr></thead><tbody>
           {page.entries.length === 0 ? <tr><td colSpan={totalCols} className="slip-num">没有已记录明细</td></tr> : page.entries.map((entry, idx) => entry.kind === 'group'
             ? <tr key={`g-${idx}`} className="slip-sub-group"><td colSpan={4}>尺码组切换：{entry.label}</td>{entry.sizes.map((s, i) => <td key={i} className="slip-num slip-size-head">{s}</td>)}<td className="slip-num">小计</td>{showPrice && <><td className="slip-num">单价</td><td className="slip-num">金额</td></>}</tr>
-            : <tr key={`r-${entry.seq}`}><td className="slip-num">{entry.seq}</td><td className="slip-text-wrap" title={entry.row.productName}>{entry.row.productName}</td><td className="slip-num" title={entry.row.productCode}>{entry.row.productCode}</td><td className="slip-num" title={entry.row.colorLabel}>{entry.row.colorLabel}</td>{entry.row.quantities.map((q, i) => <td key={i} className="slip-num">{q}</td>)}<td className="slip-num slip-bold">{entry.row.rowQuantity}</td>{showPrice && <><td className="slip-money">{entry.row.unitPrice ?? ''}</td><td className="slip-money">{entry.row.rowAmount ?? ''}</td></>}</tr>)}
+            : <tr key={`r-${idx}`}><td className="slip-num">{entry.seq}</td><td className="slip-text-wrap" title={entry.row.productName}>{entry.row.productName}</td><td className="slip-num" title={entry.row.productCode}>{entry.row.productCode}</td><td className="slip-num" title={entry.row.colorLabel}>{entry.row.colorLabel}</td>{entry.row.quantities.map((q, i) => <td key={i} className="slip-num">{q}</td>)}<td className="slip-num slip-bold">{entry.row.rowQuantity}</td>{showPrice && <><td className="slip-money">{entry.row.unitPrice ?? ''}</td><td className="slip-money">{entry.row.rowAmount ?? ''}</td></>}</tr>)}
           <tr className="slip-bold"><td colSpan={4 + slip.slotCount} className="slip-money">{subtotalLabel}</td><td className="slip-num">{page.pageQuantity}</td>{showPrice && <><td /><td className="slip-money">{page.pageAmountText ?? ''}</td></>}</tr>
         </tbody></table>}
         {showPrice && slip.sales && (page.settlements.length > 0 || page.isLastPage) && <>
@@ -231,7 +231,7 @@ function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocu
           <div className="slip-sales-extra">
             {page.settlements.length > 0 ? <table className={`slip-table slip-settle${page.isGoodsPage ? '' : ' is-full'}`}><colgroup><col style={{ width: '34px' }} /><col style={{ width: '88px' }} /><col /><col style={{ width: '96px' }} /></colgroup>
               <thead><tr><th>序号</th><th>结算方式</th><th>账号名称</th><th>收款金额</th></tr></thead>
-              <tbody>{page.settlements.map(s => <tr key={s.seq}><td className="slip-num">{s.seq}</td><td className="slip-num">{s.methodName}</td><td className="slip-text-wrap" title={s.accountName}>{s.accountName}</td><td className="slip-money">{s.amountText}</td></tr>)}</tbody>
+              <tbody>{page.settlements.map((s, idx) => <tr key={`s-${idx}`}><td className="slip-num">{s.seq}</td><td className="slip-num">{s.methodName}</td><td className="slip-text-wrap" title={s.accountName}>{s.accountName}</td><td className="slip-money">{s.amountText}</td></tr>)}</tbody>
             </table> : <div />}
             {page.isLastPage && <div className="slip-amount-box"><div>整单商品金额：<strong>{slip.sales.grossAmountText}</strong></div><div>抹零优惠：<strong>{slip.sales.orderDiscountText}</strong>　应结金额：<strong>{slip.sales.netDueText}</strong></div></div>}
           </div>

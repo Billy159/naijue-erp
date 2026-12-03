@@ -215,7 +215,7 @@ test('voided documents carry explicit VOID banner on HTML and bridge payload, an
   assert.equal(pages.length, 3);
   assert.equal(pages.reduce((sum, p) => sum + p.settlements.length, 0), 12);
   assert.equal(pages[1]!.isGoodsPage, false);
-  assert.equal(pages[2]!.settlements[0]!.seq, 11);
+  assert.equal(pages[2]!.settlements[0]!.seq, '11');
 
   const html = createDocumentPrintHtml(voidSales, { rowsPerPage: 5 });
   assert.match(html, /【已作废】本单已作废，不计入有效销售/);
@@ -388,37 +388,44 @@ test('horizontal offset clamps to +-3.5mm safe band, 40-char product codes wrap 
 
   const winBat = buildLocalPrintHelperScript('windows').content;
   assert.match(winBat, /Stop-Process -Id \$k -Force/);
-  assert.match(winBat, /helper\.pid/);
+  assert.match(winBat, /if\(Test-Path -LiteralPath \$pf\)\{Remove-Item -LiteralPath \$pf -Force -ErrorAction SilentlyContinue\};exit 0/);
   assert.match(winBat, /\[int\]\$r\.pid -eq \$want/);
   for (const line of winBat.split('\r\n')) {
-    assert.ok(line.length < 3000, `Windows .bat line too long: ${line.length}`);
+    assert.ok(line.length < 1000, `Windows .bat line too long: ${line.length}`);
+    if (line.startsWith('powershell -NoProfile -Command ')) {
+      assert.match(line, /;exit 0"/, 'every PowerShell -Command line must explicitly exit 0 on success');
+    }
   }
 });
 
-test('settlement continuation pages paginate by visual lines so long account names never clip past 140mm', () => {
+test('settlement continuation pages paginate by visual lines and split oversized 1000-char historical snapshots across pages without clipping', () => {
   const source = salesFixture();
   const baseSettle = source.document.settlements[0]!;
-  const longAcct = '杭州九堡服装城收款专户'.repeat(20); // 200 CJK chars -> 14 visual lines each
-  const settlements = Array.from({ length: 8 }, (_, idx) => ({
+  const hugeAcct = '杭州九堡服装城收款专户'.repeat(100); // 1000 CJK chars (2000 display units -> 7 continuation slices)
+  const settlements = [{
     ...baseSettle,
-    id: `00000000-0000-0000-0000-0000000060${String(idx).padStart(2, '0')}` as typeof baseSettle.id,
-    lineNo: idx + 1,
-    amount: String((idx + 1) * 10000),
-  }));
-  const settlementNames = settlements.map((s, idx) => ({
+    id: '00000000-0000-0000-0000-000000006001' as typeof baseSettle.id,
+    lineNo: 1,
+    amount: '12345',
+  }];
+  const settlementNames = [{
     ...source.settlementNames[0]!,
-    settlementId: s.id,
-    accountNameSnapshot: `${longAcct}-${idx + 1}`,
+    settlementId: settlements[0]!.id,
+    accountNameSnapshot: hugeAcct,
     methodNameSnapshot: '银行转账',
-  }));
+  }];
   const doc = salesDocumentOutput({
     ...source,
     settlementNames,
     document: { ...source.document, settlements },
   });
   const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
-  assert.equal(pages[0]!.settlements.length, 0, '14-line settlement does not squeeze onto goods page');
+  assert.equal(pages[0]!.settlements.length, 0, 'oversized settlement moves to continuation pages');
   const contPages = pages.filter(p => !p.isGoodsPage);
-  assert.equal(contPages.length, 8, 'each 200-char settlement occupies its own continuation page');
-  assert.equal(contPages.reduce((n, p) => n + p.settlements.length, 0), 8);
+  assert.ok(contPages.length >= 7, `1000-CJK-char account splits across >=7 pages, got ${contPages.length}`);
+  const allSlices = contPages.flatMap(p => p.settlements);
+  assert.equal(allSlices.map(s => s.accountName).join(''), hugeAcct, 'every character of 1000-char account snapshot is preserved');
+  assert.equal(allSlices[0]!.seq, '1');
+  assert.equal(allSlices[0]!.amountText, '-123.45');
+  assert.ok(allSlices.slice(1).every(s => s.seq === '续' && s.amountText === ''));
 });

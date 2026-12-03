@@ -84,10 +84,10 @@ export interface SlipPrintDocument {
 
 export type SlipPageEntry =
   | { readonly kind: 'group'; readonly label: string; readonly sizes: readonly string[] }
-  | { readonly kind: 'row'; readonly seq: number; readonly row: SlipMatrixRow };
+  | { readonly kind: 'row'; readonly seq: string; readonly row: SlipMatrixRow };
 
 export interface SlipPageSettlementItem {
-  readonly seq: number;
+  readonly seq: string;
   readonly methodName: string;
   readonly accountName: string;
   readonly amountText: string;
@@ -466,6 +466,26 @@ function displayUnits(text: string): number {
   return [...text].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
 }
 
+function splitTextByUnits(text: string, maxUnits: number): readonly string[] {
+  if (!text) return [''];
+  const out: string[] = [];
+  let buf = '';
+  let used = 0;
+  for (const ch of text) {
+    const w = ch.charCodeAt(0) > 127 ? 2 : 1;
+    if (buf && used + w > maxUnits) {
+      out.push(buf);
+      buf = ch;
+      used = w;
+    } else {
+      buf += ch;
+      used += w;
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
 function estimateHeaderVisualLines(sizes: readonly string[], slotCount: number, showPrice: boolean): number {
   const sizeMm = (209 - (showPrice ? 124 : 103)) / slotCount;
   const sizeCapUnits = Math.max(4, Math.floor((sizeMm - 1.2) / 1.45));
@@ -515,9 +535,22 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
   const maxLines = normalized.rowsPerPage;
   const showPrice = slip.kind === 'sales' && !normalized.hideSalesPrice;
   const showSettlements = showPrice;
-  const allSettlements: SlipPageSettlementItem[] = showSettlements && slip.sales
-    ? slip.sales.settlements.map((item, idx) => ({ seq: idx + 1, ...item }))
-    : [];
+  const allSettlements: SlipPageSettlementItem[] = [];
+  if (showSettlements && slip.sales) {
+    slip.sales.settlements.forEach((item, idx) => {
+      const mParts = splitTextByUnits(item.methodName, 120);
+      const aParts = splitTextByUnits(item.accountName, 300);
+      const count = Math.max(mParts.length, aParts.length);
+      for (let k = 0; k < count; k++) {
+        allSettlements.push({
+          seq: k === 0 ? String(idx + 1) : '续',
+          methodName: mParts[k] ?? '',
+          accountName: aParts[k] ?? '',
+          amountText: k === 0 ? item.amountText : '',
+        });
+      }
+    });
+  }
 
   interface RawPage {
     isGoodsPage: boolean;
@@ -545,37 +578,62 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
   } else {
     let current: RawPage | null = null;
     let currentGroupKey = '';
+    const emptyQuantities = Array.from({ length: slip.slotCount }, () => '');
+    const maxNameUnits = 7 * (showPrice ? 18 : 24);
+    const maxCodeUnits = 7 * (showPrice ? 10 : 12);
+    const maxColorUnits = 7 * (showPrice ? 10 : 12);
     for (let i = 0; i < slip.rows.length; i++) {
-      const row = slip.rows[i]!;
-      const rowLines = estimateRowVisualLines(row, slip.slotCount, showPrice);
-      const needsGroupSwitch = current !== null && row.groupKey !== currentGroupKey;
-      const groupLines = needsGroupSwitch ? estimateHeaderVisualLines(row.sizes, slip.slotCount, showPrice) : 0;
-      const neededSlots = groupLines + rowLines;
+      const baseRow = slip.rows[i]!;
+      const nParts = splitTextByUnits(baseRow.productName, maxNameUnits);
+      const cParts = splitTextByUnits(baseRow.productCode, maxCodeUnits);
+      const colParts = splitTextByUnits(baseRow.colorLabel, maxColorUnits);
+      const sliceCount = Math.max(nParts.length, cParts.length, colParts.length);
+      for (let k = 0; k < sliceCount; k++) {
+        const row: SlipMatrixRow = k === 0
+          ? { ...baseRow, productName: nParts[0] ?? '', productCode: cParts[0] ?? '', colorLabel: colParts[0] ?? '' }
+          : {
+            ...baseRow,
+            productName: nParts[k] ?? '',
+            productCode: cParts[k] ?? '',
+            colorLabel: colParts[k] ?? '',
+            quantities: emptyQuantities,
+            rowQuantity: '',
+            unitPrice: null,
+            rowAmount: null,
+            rowAmountMinor: null,
+          };
+        const rowLines = estimateRowVisualLines(row, slip.slotCount, showPrice);
+        const needsGroupSwitch = k === 0 && current !== null && row.groupKey !== currentGroupKey;
+        const groupLines = needsGroupSwitch ? estimateHeaderVisualLines(row.sizes, slip.slotCount, showPrice) : 0;
+        const neededSlots = groupLines + rowLines;
 
-      if (current === null || (current.entries.length > 0 && current.visualUsed + neededSlots > maxLines)) {
-        const headerExtraLines = Math.max(0, estimateHeaderVisualLines(row.sizes, slip.slotCount, showPrice) - 1);
-        current = {
-          isGoodsPage: true,
-          isLastGoodsPage: false,
-          headerSizes: row.sizes,
-          entries: [],
-          qty: 0n,
-          amountMinor: 0n,
-          visualUsed: headerExtraLines,
-          settlements: [],
-        };
-        pages.push(current);
-        currentGroupKey = row.groupKey;
-      } else if (needsGroupSwitch) {
-        current.entries.push({ kind: 'group', label: row.groupLabel, sizes: row.sizes });
-        currentGroupKey = row.groupKey;
-        current.visualUsed += groupLines;
+        if (current === null || (current.entries.length > 0 && current.visualUsed + neededSlots > maxLines)) {
+          const headerExtraLines = Math.max(0, estimateHeaderVisualLines(row.sizes, slip.slotCount, showPrice) - 1);
+          current = {
+            isGoodsPage: true,
+            isLastGoodsPage: false,
+            headerSizes: row.sizes,
+            entries: [],
+            qty: 0n,
+            amountMinor: 0n,
+            visualUsed: headerExtraLines,
+            settlements: [],
+          };
+          pages.push(current);
+          currentGroupKey = row.groupKey;
+        } else if (needsGroupSwitch) {
+          current.entries.push({ kind: 'group', label: row.groupLabel, sizes: row.sizes });
+          currentGroupKey = row.groupKey;
+          current.visualUsed += groupLines;
+        }
+
+        current.entries.push({ kind: 'row', seq: k === 0 ? String(i + 1) : '续', row });
+        if (k === 0) {
+          current.qty += BigInt(row.rowQuantity);
+          if (row.rowAmountMinor !== null) current.amountMinor += row.rowAmountMinor;
+        }
+        current.visualUsed += rowLines;
       }
-
-      current.entries.push({ kind: 'row', seq: i + 1, row });
-      current.qty += BigInt(row.rowQuantity);
-      if (row.rowAmountMinor !== null) current.amountMinor += row.rowAmountMinor;
-      current.visualUsed += rowLines;
     }
     if (pages.length > 0) pages[pages.length - 1]!.isLastGoodsPage = true;
   }
