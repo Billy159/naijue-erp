@@ -132,7 +132,7 @@ function Print-SlipJob($job){
         if(($isTot -or $isGrp) -and $spanCols -gt 0){
           $spanW=0.0; for($c=0;$c -lt $spanCols;$c++){$spanW+=$w*[double]$ratios[$c]}; $spanTxt=if($isGrp){[string]$cells[1]}else{[string]$cells[$spanCols-1]}
           if($spanTxt.Length -gt 6){$sz=$g.MeasureString($spanTxt,$font,[int]([math]::Max(10.0,$spanW-4))); if(($sz.Height+4) -gt $rowH){$rowH=[math]::Ceiling($sz.Height+4)}}
-          $g.DrawRectangle($pen,$cx,$y,$spanW,$rowH); $g.DrawString($spanTxt,$font,$brush,[System.Drawing.RectangleF]::new($cx+2,$y,$spanW-4,$rowH),(if($isGrp){$sfLW}else{$sfRW})); $cx+=$spanW
+          $g.DrawRectangle($pen,$cx,$y,$spanW,$rowH); $spanSf=if($isGrp){$sfLW}else{$sfRW}; $g.DrawString($spanTxt,$font,$brush,[System.Drawing.RectangleF]::new($cx+2,$y,$spanW-4,$rowH),$spanSf); $cx+=$spanW
         }
         for($c=$spanCols;$c -lt $cols.Count;$c++){$cw=$w*[double]$ratios[$c]; $g.DrawRectangle($pen,$cx,$y,$cw,$rowH); $al=$p.alignments[$c]; $cf=if($isGrp -and $c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$font}; $sf=if($al -eq 'left'){$sfLW}elseif($al -eq 'right'){$sfRW}else{$sfCW}; $g.DrawString([string]$cells[$c],$cf,$brush,[System.Drawing.RectangleF]::new($cx+1,$y,$cw-2,$rowH),$sf); $cx+=$cw}
         $y+=$rowH
