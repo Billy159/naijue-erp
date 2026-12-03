@@ -105,8 +105,12 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
     assert.ok(line.length < 1000, `Windows .bat line exceeded safe cmd.exe limit: ${line.length}`);
   }
   const winPs1B64 = winHelper.content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
-  const winPs1 = Buffer.from(winPs1B64, 'base64').toString('utf8');
+  const winPs1Buf = Buffer.from(winPs1B64, 'base64');
+  assert.deepEqual([...winPs1Buf.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+  const winPs1 = winPs1Buf.toString('utf8');
   assert.match(winPs1, /TcpListener/);
+  assert.match(winPs1, /\$parts\[1\]\.Split\('\?'\)\[0\]/);
+  assert.doesNotMatch(winPs1, /-split '\?'/);
   assert.match(winPs1, /@\(\(\$sw\*0\.10\),\(\$sw\*0\.24\),\(\$sw\*0\.40\),\(\$sw\*0\.26\)\)/);
   assert.match(buildLocalPrintHelperScript('macos').filename, /\.sh$/);
 });

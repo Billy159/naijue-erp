@@ -248,7 +248,7 @@ function Read-HttpRequest($stream){
   $bodyMs=[System.IO.MemoryStream]::new()
   if($all.Length -gt $hdrEnd){$bodyMs.Write($all,$hdrEnd,$all.Length-$hdrEnd)}
   while($bodyMs.Length -lt $cl){$n=$stream.Read($buf,0,$buf.Length); if($n -le 0){break}; $bodyMs.Write($buf,0,$n)}
-  return @{method=$parts[0];path=($parts[1] -split '\?')[0];headers=$headers;body=[System.Text.Encoding]::UTF8.GetString($bodyMs.ToArray())}
+  return @{method=$parts[0];path=$parts[1].Split('?')[0];headers=$headers;body=[System.Text.Encoding]::UTF8.GetString($bodyMs.ToArray())}
 }
 function Print-SlipJob($job){
   $doc=[System.Drawing.Printing.PrintDocument]::new()
@@ -348,6 +348,7 @@ function Print-SlipJob($job){
 }
 while($true){
   $client=$listener.AcceptTcpClient()
+  $origin=$null; $stream=$null
   try{
     $client.ReceiveTimeout=10000; $client.SendTimeout=10000; $stream=$client.GetStream()
     $req=Read-HttpRequest $stream; if($null -eq $req){continue}
@@ -363,7 +364,7 @@ while($true){
       Write-Http $stream 200 'OK' $origin @{ok=$true}; continue
     }
     Write-Http $stream 404 'Not Found' $origin @{ok=$false;error='NOT_FOUND'}
-  }catch{try{Write-Http $stream 500 'Internal Server Error' $origin @{ok=$false;error=$_.Exception.Message}}catch{}}
+  }catch{if($null -ne $stream){try{Write-Http $stream 500 'Internal Server Error' $origin @{ok=$false;error=$_.Exception.Message}}catch{}}}
   finally{$client.Close()}
 }`;
 
@@ -576,7 +577,7 @@ function toBase64Utf8(text: string): string {
 
 export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { readonly filename: string; readonly content: string } {
   if (platform === 'windows') {
-    const b64 = toBase64Utf8(WINDOWS_PS1);
+    const b64 = toBase64Utf8('\uFEFF' + WINDOWS_PS1);
     const content = [
       '@echo off',
       'chcp 65001 >nul',
