@@ -228,6 +228,30 @@ function buildFitLabels(fitNames: Iterable<string | null>): (fitName: string | n
   };
 }
 
+function makeSizeHeaderCompactor(): { readonly headerOf: (size: string) => string; readonly notesFor: (sizes: readonly string[], activeMask: readonly boolean[]) => string } {
+  const tags = new Map<string, string>();
+  const headerOf = (size: string): string => {
+    if (displayUnits(size) <= 12) return size;
+    let tag = tags.get(size);
+    if (!tag) {
+      tag = `码#${tags.size + 1}`;
+      tags.set(size, tag);
+    }
+    return tag;
+  };
+  const notesFor = (sizes: readonly string[], activeMask: readonly boolean[]): string => {
+    const notes: string[] = [];
+    for (let idx = 0; idx < sizes.length; idx++) {
+      if (!activeMask[idx]) continue;
+      const raw = sizes[idx]!;
+      const tag = tags.get(raw);
+      if (tag) notes.push(`[${tag}:${raw}]`);
+    }
+    return notes.length > 0 ? ` ${notes.join(' ')}` : '';
+  };
+  return { headerOf, notesFor };
+}
+
 export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string | null): SlipPrintDocument {
   const { header: h, lines, settlements } = data.document;
   const settleNames = new Map(data.settlementNames.map(item => [item.settlementId, item]));
@@ -312,15 +336,18 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
   };
 
   const rawRows: SlipMatrixRow[] = [];
+  const sizeCompactor = makeSizeHeaderCompactor();
   let maxCols = 6;
   for (const entry of grouped.values()) {
     const allSizes = orderedSizes[entry.family];
     const isMultiChunk = allSizes.length > MAX_SLOTS_PER_ROW;
     for (let start = 0; start < allSizes.length; start += MAX_SLOTS_PER_ROW) {
       const slice = allSizes.slice(start, start + MAX_SLOTS_PER_ROW);
-      const chunkHasActivity = slice.some(size => (entry.sizeQty.get(size) ?? 0n) !== 0n || (entry.sizeAmount.get(size) ?? 0n) !== 0n);
+      const activeMask = slice.map(size => (entry.sizeQty.get(size) ?? 0n) !== 0n || (entry.sizeAmount.get(size) ?? 0n) !== 0n);
+      const chunkHasActivity = activeMask.some(Boolean);
       if (isMultiChunk && !chunkHasActivity) continue;
       if (slice.length > maxCols) maxCols = Math.min(MAX_SLOTS_PER_ROW, slice.length);
+      const compactSizes = slice.map(sizeCompactor.headerOf);
       const chunkQty = isMultiChunk
         ? slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n)
         : entry.rowQty;
@@ -328,12 +355,12 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
         ? slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n)
         : entry.rowAmount;
       rawRows.push({
-        groupKey: `${entry.family}:${start}:${slice.join('|')}`,
+        groupKey: `${entry.family}:${start}:${compactSizes.join('|')}`,
         groupLabel: familyLabels[entry.family],
-        sizes: slice,
+        sizes: compactSizes,
         productName: entry.productName,
         productCode: entry.productCode,
-        colorLabel: entry.colorLabel,
+        colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, activeMask),
         quantities: slice.map(size => {
           const v = entry.sizeQty.get(size);
           return v !== undefined && v !== 0n ? v.toString() : '';
@@ -389,15 +416,23 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
   const fitLabelOf = buildFitLabels(matrices.flatMap(section => section.rows.map(row => row.current.fitName)));
 
   const rawRows: SlipMatrixRow[] = [];
+  const sizeCompactor = makeSizeHeaderCompactor();
   let maxCols = 6;
   for (const section of matrices) {
     const members = section.group.members;
     for (let start = 0; start < members.length; start += MAX_SLOTS_PER_ROW) {
       const slice = members.slice(start, start + MAX_SLOTS_PER_ROW);
       if (slice.length > maxCols) maxCols = Math.min(MAX_SLOTS_PER_ROW, slice.length);
-      const sizeLabels = slice.map(m => m.name);
+      const rawSizeLabels = slice.map(m => m.name);
+      const sizeLabels = rawSizeLabels.map(sizeCompactor.headerOf);
       for (const row of section.rows) {
-        const colorLabel = `${row.current.colorName}/${fitLabelOf(row.current.fitName)}`;
+        const quantities = slice.map(m => {
+          const sku = row.skus.get(m.sizeId);
+          const qty = sku ? row.quantities.get(sku.skuId) : undefined;
+          return qty !== undefined && qty !== 0n ? qty.toString() : '';
+        });
+        const colorLabel = `${row.current.colorName}/${fitLabelOf(row.current.fitName)}`
+          + sizeCompactor.notesFor(rawSizeLabels, quantities.map(Boolean));
         const chunkQty = slice.reduce((sum, m) => {
           const sku = row.skus.get(m.sizeId);
           return sum + (sku ? (row.quantities.get(sku.skuId) ?? 0n) : 0n);
@@ -410,11 +445,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
           productName: row.current.productName,
           productCode: row.current.productCode,
           colorLabel,
-          quantities: slice.map(m => {
-            const sku = row.skus.get(m.sizeId);
-            const qty = sku ? row.quantities.get(sku.skuId) : undefined;
-            return qty !== undefined && qty !== 0n ? qty.toString() : '';
-          }),
+          quantities,
           rowQuantity: (members.length > MAX_SLOTS_PER_ROW ? chunkQty : row.total).toString(),
           unitPrice: null,
           rowAmount: null,
@@ -825,7 +856,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
 .sheet{position:relative;width:241mm;height:140mm;overflow:hidden;page-break-after:always;break-after:page}
 .sheet:last-child{page-break-after:auto;break-after:auto}
 .inner{position:absolute;left:12.5mm;right:12.5mm;top:0;bottom:0;padding:5.5mm 3.5mm 5.5mm;display:flex;flex-direction:column}
-.head-bar{position:relative;margin-bottom:1.5mm}h1{margin:0;font-size:15pt;font-weight:700;text-align:center;letter-spacing:1mm;line-height:1.2}
+.head-bar{position:relative;margin-bottom:1.5mm}h1{margin:0;padding:0 18mm;font-size:15pt;font-weight:700;text-align:center;letter-spacing:1mm;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pager{position:absolute;right:0;top:1mm;font-size:8.5pt}
 .meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.6mm 3mm;font-size:9pt;line-height:1.4;margin-bottom:1.5mm}.meta>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .body{flex:1;min-height:0}
@@ -839,8 +870,8 @@ th.size-head,.sub-head td.size-head{white-space:normal;overflow:visible;text-ove
 .sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;margin-top:1.8mm}
 .settle{width:58%;font-size:8pt}.settle-full{width:58%}.settle-cont-title{font-size:8.5pt;font-weight:700;margin-bottom:1mm}
 .void-banner{text-align:center;font-size:9pt;font-weight:700;border:.35mm solid #000;padding:.5mm 2mm;margin-bottom:1.2mm}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;max-width:40%;white-space:normal;overflow-wrap:anywhere}
-.transfer-extra{display:flex;justify-content:space-between;gap:4mm;margin-top:1.8mm;font-size:8.5pt}
+.transfer-extra{display:flex;justify-content:space-between;gap:4mm;margin-top:1.8mm;font-size:8.5pt}.transfer-extra>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.transfer-extra>span:last-child{flex-shrink:0}
 .foot{margin-top:auto;padding-top:1.5mm;font-size:8.5pt;line-height:1.4}.address{margin-bottom:1mm}
-.sigs{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:3mm}
+.sigs{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:3mm}.sigs>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style></head><body>${pagesHtml}</body></html>`;
 }

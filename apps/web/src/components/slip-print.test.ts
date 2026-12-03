@@ -429,3 +429,33 @@ test('settlement continuation pages paginate by visual lines and split oversized
   assert.equal(allSlices[0]!.amountText, '-123.45');
   assert.ok(allSlices.slice(1).every(s => s.seq === '续' && s.amountText === ''));
 });
+
+test('oversized 240-char historical size snapshot compacts table header tag and preserves full text across row slices', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const hugeSize = '特体定制尺码说明'.repeat(30); // 240 CJK chars
+  const sizes = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', hugeSize];
+  const lines = sizes.map((sizeName, idx) => ({
+    ...baseLine,
+    id: `00000000-0000-0000-0000-0000000070${String(idx).padStart(2, '0')}` as typeof baseLine.id,
+    skuId: `00000000-0000-0000-0000-0000000080${String(idx).padStart(2, '0')}` as typeof baseLine.skuId,
+    quantity: '1',
+    dealPrice: '10000',
+    lineAmount: '10000',
+    isGift: false,
+    snapshot: { ...baseLine.snapshot, productCode: 'DZ-240', productName: '定制大衣', colorName: '藏青', sizeName },
+  }));
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '80000', orderDiscount: '0', netDue: '80000' }, lines },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.ok(pages.every(p => p.headerSizes.every(h => h.length <= 12)), 'every size column header stays compact <= 12 chars');
+  assert.ok(pages[0]!.headerSizes.includes('码#1'));
+  const combinedColor = pages.flatMap(p => p.entries).filter(e => e.kind === 'row').map(e => e.row.colorLabel).join('');
+  assert.ok(combinedColor.includes(`[码#1:${hugeSize}]`), 'full 240-char historical size name is preserved across row slices');
+  assert.equal(pages[0]!.pageQuantity, '8');
+  assert.equal(pages[0]!.pageAmountText, '800.00');
+  const html = createDocumentPrintHtml(doc);
+  assert.match(html, /<th class="size-head">码#1<\/th>/);
+});
