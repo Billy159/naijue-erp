@@ -128,30 +128,12 @@ export function renderSalesTotalsSummary(
   busy = false,
 ): ReactNode {
   if (state.phase === 'idle') return null;
-  if (state.phase === 'loading') return <span className="tc-totals-sub">合计计算中…</span>;
+  if (state.phase === 'loading') return '合计计算中…';
   if (state.phase === 'error') {
     return <>合计读取失败，<button type="button" className="tc-totals-retry" disabled={busy} onClick={retry}>重试</button></>;
   }
-  const { quantity, incomingQuantity, outgoingQuantity, netDue } = state.totals;
-  const hasReturn = incomingQuantity !== null && BigInt(incomingQuantity) > 0n;
-  return (
-    <>
-      合计：数量{' '}
-      {quantity === null ? (
-        <strong>—</strong>
-      ) : (
-        <>
-          <strong>{formatExactCount(quantity)}</strong> 件
-          {hasReturn && (
-            <span className="tc-totals-sub">
-              （售 {formatExactCount(outgoingQuantity ?? '0')} / 退 {formatExactCount(incomingQuantity)}）
-            </span>
-          )}
-        </>
-      )}
-      ，金额 <strong>{formatExactMoney(netDue)}</strong>
-    </>
-  );
+  const { quantity, netDue } = state.totals;
+  return `合计：数量 ${quantity === null ? '—' : `${formatExactCount(quantity)} 件`}，金额 ${formatExactMoney(netDue)}`;
 }
 
 export function renderTransferTotalsSummary(
@@ -160,9 +142,9 @@ export function renderTransferTotalsSummary(
   busy = false,
 ): ReactNode {
   if (state.phase === 'idle') return null;
-  if (state.phase === 'loading') return <span className="tc-totals-sub">合计计算中…</span>;
+  if (state.phase === 'loading') return '合计计算中…';
   if (state.phase === 'error') {
     return <>合计读取失败，<button type="button" className="tc-totals-retry" disabled={busy} onClick={retry}>重试</button></>;
   }
-  return <>合计：数量 <strong>{formatExactCount(state.totals.totalQuantity)}</strong> 件</>;
+  return `合计：数量 ${formatExactCount(state.totals.totalQuantity)} 件`;
 }
