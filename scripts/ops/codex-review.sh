@@ -82,11 +82,18 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
     exit 1
   fi
   PR_JSON_FILE="${META_DIR}/pr.json"
-  gh pr view "$HEAD_BRANCH" --repo "$REPO" --json number,state,baseRefName,headRefOid,isCrossRepository < /dev/null > "$PR_JSON_FILE"
+  gh pr list --repo "$REPO" --state open --base main --head "$HEAD_BRANCH" --json number,state,baseRefName,headRefOid,isCrossRepository < /dev/null > "$PR_JSON_FILE"
   node -e '
 const fs = require("node:fs");
-const [prJsonPath, headSha] = process.argv.slice(1);
-const pr = JSON.parse(fs.readFileSync(prJsonPath, "utf8"));
+const [prJsonPath, headSha, headBranch] = process.argv.slice(1);
+const prs = JSON.parse(fs.readFileSync(prJsonPath, "utf8"));
+if (!Array.isArray(prs) || prs.length === 0) {
+  throw new Error(`No open PR targeting "main" found for branch "${headBranch}".`);
+}
+if (prs.length > 1) {
+  throw new Error(`Multiple open PRs found for branch "${headBranch}".`);
+}
+const pr = prs[0];
 if (pr.state !== "OPEN") {
   throw new Error(`PR #${pr.number ?? "?"} is not OPEN (state=${pr.state}).`);
 }
@@ -99,7 +106,7 @@ if (pr.baseRefName !== "main") {
 if (pr.headRefOid !== headSha) {
   throw new Error(`Local HEAD (${headSha}) does not match open PR #${pr.number} head (${pr.headRefOid}). Push first.`);
 }
-' "$PR_JSON_FILE" "$HEAD_SHA"
+' "$PR_JSON_FILE" "$HEAD_SHA" "$HEAD_BRANCH"
 fi
 
 git -C "$ROOT" fetch --quiet origin main < /dev/null
