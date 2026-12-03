@@ -125,7 +125,7 @@ export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefin
   return {
     printerName: typeof src.printerName === 'string' ? src.printerName.slice(0, 200) : DEFAULT_SLIP_PRINT_CONFIG.printerName,
     viewMode: src.viewMode === 'realistic' ? 'realistic' : 'print-only',
-    offsetXMm: clampNum(src.offsetXMm, -5, 5, DEFAULT_SLIP_PRINT_CONFIG.offsetXMm, 0.5),
+    offsetXMm: clampNum(src.offsetXMm, -3.5, 3.5, DEFAULT_SLIP_PRINT_CONFIG.offsetXMm, 0.5),
     offsetYMm: clampNum(src.offsetYMm, -5, 5, DEFAULT_SLIP_PRINT_CONFIG.offsetYMm, 0.5),
     rowsPerPage: clampNum(src.rowsPerPage, 4, 8, DEFAULT_SLIP_PRINT_CONFIG.rowsPerPage, 1),
     hideSalesPrice: typeof src.hideSalesPrice === 'boolean' ? src.hideSalesPrice : DEFAULT_SLIP_PRINT_CONFIG.hideSalesPrice,
@@ -462,13 +462,17 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
   };
 }
 
+function displayUnits(text: string): number {
+  return [...text].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
+}
+
 function estimateHeaderVisualLines(sizes: readonly string[], slotCount: number, showPrice: boolean): number {
   const sizeMm = (209 - (showPrice ? 124 : 103)) / slotCount;
   const sizeCapUnits = Math.max(4, Math.floor((sizeMm - 1.2) / 1.45));
   let lines = 1;
   for (const s of sizes) {
     if (!s) continue;
-    const units = [...s].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
+    const units = displayUnits(s);
     if (units > sizeCapUnits) lines = Math.max(lines, Math.ceil(units / sizeCapUnits));
   }
   return lines;
@@ -477,9 +481,15 @@ function estimateHeaderVisualLines(sizes: readonly string[], slotCount: number, 
 function estimateRowVisualLines(row: SlipMatrixRow, slotCount: number, showPrice: boolean): number {
   const sizeMm = (209 - (showPrice ? 124 : 103)) / slotCount;
   const sizeChars = Math.max(4, Math.floor((sizeMm - 2) / 1.9));
-  const colorDisplayUnits = [...row.colorLabel].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
+  const nameCapUnits = showPrice ? 18 : 24;
+  const codeCapUnits = showPrice ? 10 : 12;
   const colorCapUnits = showPrice ? 10 : 12;
-  let lines = Math.max(1, Math.ceil(colorDisplayUnits / colorCapUnits));
+  let lines = Math.max(
+    1,
+    Math.ceil(displayUnits(row.productName) / nameCapUnits),
+    Math.ceil(displayUnits(row.productCode) / codeCapUnits),
+    Math.ceil(displayUnits(row.colorLabel) / colorCapUnits),
+  );
   for (const q of row.quantities) {
     if (q.length > sizeChars) lines = Math.max(lines, Math.ceil(q.length / sizeChars));
   }
@@ -681,7 +691,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
             return `<tr class="sub-head"><td colspan="4" class="left">尺码组切换：${escapeHtml(entry.label)}</td>${entry.sizes.map(s => `<td class="center size-head">${escapeHtml(s)}</td>`).join('')}<td class="center">小计</td>${showPrice ? '<td class="center">单价</td><td class="center">金额</td>' : ''}</tr>`;
           }
           const r = entry.row;
-          return `<tr><td class="center num-cell">${entry.seq}</td><td class="ellipsis">${escapeHtml(r.productName)}</td><td class="center ellipsis">${escapeHtml(r.productCode)}</td><td class="center num-cell">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center num-cell">${escapeHtml(q)}</td>`).join('')}<td class="center bold num-cell">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right num-cell">${escapeHtml(r.unitPrice ?? '')}</td><td class="right num-cell">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
+          return `<tr><td class="center num-cell">${entry.seq}</td><td class="left num-cell">${escapeHtml(r.productName)}</td><td class="center num-cell">${escapeHtml(r.productCode)}</td><td class="center num-cell">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center num-cell">${escapeHtml(q)}</td>`).join('')}<td class="center bold num-cell">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right num-cell">${escapeHtml(r.unitPrice ?? '')}</td><td class="right num-cell">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
         }).join('');
       }
 
@@ -700,7 +710,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
     let extraHtml = '';
     if (showPrice && slip.sales && (page.settlements.length > 0 || page.isLastPage)) {
       const settleTable = page.settlements.length > 0
-        ? `<table class="settle${page.isGoodsPage ? '' : ' settle-full'}"><thead><tr><th style="width:9mm">序号</th><th style="width:24mm">结算方式</th><th>账号名称</th><th style="width:28mm">收款金额</th></tr></thead><tbody>${page.settlements.map(s => `<tr><td class="center num-cell">${s.seq}</td><td class="center">${escapeHtml(s.methodName)}</td><td class="ellipsis">${escapeHtml(s.accountName)}</td><td class="right num-cell">${escapeHtml(s.amountText)}</td></tr>`).join('')}</tbody></table>`
+        ? `<table class="settle${page.isGoodsPage ? '' : ' settle-full'}"><thead><tr><th style="width:9mm">序号</th><th style="width:24mm">结算方式</th><th>账号名称</th><th style="width:28mm">收款金额</th></tr></thead><tbody>${page.settlements.map(s => `<tr><td class="center num-cell">${s.seq}</td><td class="center num-cell">${escapeHtml(s.methodName)}</td><td class="left num-cell">${escapeHtml(s.accountName)}</td><td class="right num-cell">${escapeHtml(s.amountText)}</td></tr>`).join('')}</tbody></table>`
         : '<div></div>';
       const amountBox = page.isLastPage
         ? `<div class="amount-box"><div>整单商品金额：<strong>${escapeHtml(slip.sales.grossAmountText)}</strong></div><div>抹零优惠：<strong>${escapeHtml(slip.sales.orderDiscountText)}</strong>　应结金额：<strong>${escapeHtml(slip.sales.netDueText)}</strong></div></div>`
@@ -730,7 +740,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
 .inner{position:absolute;left:12.5mm;right:12.5mm;top:0;bottom:0;padding:5.5mm 3.5mm 5.5mm;display:flex;flex-direction:column}
 .head-bar{position:relative;margin-bottom:1.5mm}h1{margin:0;font-size:15pt;font-weight:700;text-align:center;letter-spacing:1mm;line-height:1.2}
 .pager{position:absolute;right:0;top:1mm;font-size:8.5pt}
-.meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.6mm 3mm;font-size:9pt;line-height:1.4;margin-bottom:1.5mm}
+.meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.6mm 3mm;font-size:9pt;line-height:1.4;margin-bottom:1.5mm}.meta>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .body{flex:1;min-height:0}
 table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt;line-height:1.25}
 th,td{border:.25mm solid #000;padding:.7mm 1mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -9,6 +9,7 @@ import { detail as transferFixture } from '../transfers/tests/fixtures.ts';
 import { salesDocumentOutput, transferDocumentOutput } from './document-output-contracts.ts';
 import {
   DEFAULT_SLIP_PRINT_CONFIG,
+  clampSlipConfig,
   createDocumentPrintHtml,
   paginateSlipDocument,
   resolveSlipTitle,
@@ -345,5 +346,39 @@ test('8-size-column priced sales slip wraps long size headers without truncation
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test('horizontal offset clamps to +-3.5mm safe band, 40-char product codes wrap without truncation, and Windows installer stops stale helper before health check', () => {
+  assert.equal(clampSlipConfig({ offsetXMm: 5 }).offsetXMm, 3.5);
+  assert.equal(clampSlipConfig({ offsetXMm: -5 }).offsetXMm, -3.5);
+  assert.equal(clampSlipConfig({ offsetYMm: 5 }).offsetYMm, 5);
+
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const codeA = 'JY2026-AUTUMN-WINTER-LONG-STYLE-CODE-01A';
+  const codeB = 'JY2026-AUTUMN-WINTER-LONG-STYLE-CODE-01B';
+  const doc = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000004001' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000005001' as typeof baseLine.skuId, snapshot: { ...baseLine.snapshot, productCode: codeA, productName: '超长款号测试大衣甲款' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000004002' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000005002' as typeof baseLine.skuId, snapshot: { ...baseLine.snapshot, productCode: codeB, productName: '超长款号测试大衣乙款' } },
+      ],
+    },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  assert.equal(pages.length, 2, 'two 40-char product-code rows wrap to 4 visual lines each and split across 2 pages');
+  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  assert.match(html, new RegExp(`<td class="center num-cell">${codeA}</td>`));
+  assert.match(html, new RegExp(`<td class="center num-cell">${codeB}</td>`));
+
+  const winBat = buildLocalPrintHelperScript('windows').content;
+  assert.match(winBat, /Stop-Process -Id \$k -Force/);
+  assert.match(winBat, /helper\.pid/);
+  assert.match(winBat, /\[int\]\$r\.pid -eq \$want/);
+  for (const line of winBat.split('\r\n')) {
+    assert.ok(line.length < 3000, `Windows .bat line too long: ${line.length}`);
   }
 });

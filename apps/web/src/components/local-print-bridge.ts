@@ -225,6 +225,7 @@ const WINDOWS_PS1 = `$ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
 $listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,19877)
 $listener.Start()
+if($PSScriptRoot){[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'helper.pid'),[string]$PID,[System.Text.Encoding]::ASCII)}
 function Write-Http($stream,$code,$reason,$origin,$bodyObj){
   $o=if($origin){$origin}else{'*'}
   $bodyBytes=if($null -ne $bodyObj){[System.Text.Encoding]::UTF8.GetBytes(($bodyObj|ConvertTo-Json -Depth 12 -Compress))}else{[byte[]]@()}
@@ -273,6 +274,7 @@ function Print-SlipJob($job){
     $sfC=[System.Drawing.StringFormat]::new(); $sfC.Alignment='Center'; $sfC.LineAlignment='Center'; $sfC.Trimming='EllipsisCharacter'; $sfC.FormatFlags='NoWrap'
     $sfL=[System.Drawing.StringFormat]::new(); $sfL.Alignment='Near'; $sfL.LineAlignment='Center'; $sfL.Trimming='EllipsisCharacter'; $sfL.FormatFlags='NoWrap'
     $sfR=[System.Drawing.StringFormat]::new(); $sfR.Alignment='Far'; $sfR.LineAlignment='Center'; $sfR.Trimming='EllipsisCharacter'; $sfR.FormatFlags='NoWrap'
+    $sfLW=[System.Drawing.StringFormat]::new(); $sfLW.Alignment='Near'; $sfLW.LineAlignment='Center'
     $sfCW=[System.Drawing.StringFormat]::new(); $sfCW.Alignment='Center'; $sfCW.LineAlignment='Center'
     $sfRW=[System.Drawing.StringFormat]::new(); $sfRW.Alignment='Far'; $sfRW.LineAlignment='Center'
     $g.DrawString([string]$p.title,$fTitle,$brush,[System.Drawing.RectangleF]::new($ox,$oy,$w,24),$sfC)
@@ -309,7 +311,7 @@ function Print-SlipJob($job){
         $cells=@($r.cells); $font=if($r.kind -eq 'row'){$fCell}else{$fHead}; $rowH=$baseRowH
         $isTot=($r.kind -eq 'total'); $isGrp=($r.kind -eq 'group')
         $spanCols=if($isTot){$sizeEnd}elseif($isGrp){[math]::Min(4,$cols.Count)}else{0}
-        for($c=3;$c -lt $cols.Count;$c++){
+        for($c=1;$c -lt $cols.Count;$c++){
           if(($isTot -or $isGrp) -and $c -lt $spanCols){continue}
           $txt=[string]$cells[$c]; $cf=if($isGrp -and $c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$font}
           if($txt.Length -gt 3){
@@ -331,7 +333,7 @@ function Print-SlipJob($job){
           $g.DrawRectangle($pen,$cx,$y,$cw,$rowH)
           $al=$p.alignments[$c]
           $cf=if($isGrp -and $c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$font}
-          $sf=if($c -ge 3 -or $c -eq 0){if($al -eq 'right'){$sfRW}else{$sfCW}}elseif($al -eq 'left'){$sfL}elseif($al -eq 'right'){$sfR}else{$sfC}
+          $sf=if($al -eq 'left'){$sfLW}elseif($al -eq 'right'){$sfRW}else{$sfCW}
           $g.DrawString([string]$cells[$c],$cf,$brush,$rect,$sf); $cx+=$cw
         }
         $y+=$rowH
@@ -344,8 +346,8 @@ function Print-SlipJob($job){
       $sy+=16
       foreach($st in @($p.settlements)){
         $sv=@([string]$st.seq,[string]$st.method,[string]$st.account,[string]$st.amount); $srH=16
-        if($sv[3].Length -gt 8){$sz=$g.MeasureString($sv[3],$fCell,[int]([math]::Max(10.0,$scw[3]-4))); if(($sz.Height+4) -gt $srH){$srH=[math]::Ceiling($sz.Height+4)}}
-        $cx=$ox; for($c=0;$c -lt 4;$c++){$g.DrawRectangle($pen,$cx,$sy,$scw[$c],$srH); $sf=if($c -eq 2){$sfL}elseif($c -eq 3){$sfRW}else{$sfCW}; $g.DrawString($sv[$c],$fCell,$brush,[System.Drawing.RectangleF]::new($cx+2,$sy,$scw[$c]-4,$srH),$sf); $cx+=$scw[$c]}
+        for($c=1;$c -lt 4;$c++){if($sv[$c].Length -gt 4){$sz=$g.MeasureString($sv[$c],$fCell,[int]([math]::Max(10.0,$scw[$c]-4))); if(($sz.Height+4) -gt $srH){$srH=[math]::Ceiling($sz.Height+4)}}}
+        $cx=$ox; for($c=0;$c -lt 4;$c++){$g.DrawRectangle($pen,$cx,$sy,$scw[$c],$srH); $sf=if($c -eq 2){$sfLW}elseif($c -eq 3){$sfRW}else{$sfCW}; $g.DrawString($sv[$c],$fCell,$brush,[System.Drawing.RectangleF]::new($cx+2,$sy,$scw[$c]-4,$srH),$sf); $cx+=$scw[$c]}
         $sy+=$srH
       }
     }
@@ -375,7 +377,7 @@ while($true){
     if($req.method -eq 'GET' -and $req.path -eq '/health'){
       $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName
       $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}
-      Write-Http $stream 200 'OK' $origin @{ok=$true;platform='win32';printers=$list}; continue
+      Write-Http $stream 200 'OK' $origin @{ok=$true;platform='win32';pid=$PID;printers=$list}; continue
     }
     if($req.method -eq 'POST' -and $req.path -eq '/print'){
       if($req.headers['x-naijue-print'] -ne '1'){Write-Http $stream 403 'Forbidden' $origin @{ok=$false;error='FORBIDDEN'}; continue}
@@ -494,7 +496,7 @@ while (my $client = $server->accept()) {
       return;
     }
     if ($req->{method} eq 'GET' && $req->{path} eq '/health') {
-      write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, platform => 'darwin', printers => list_printers() });
+      write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, platform => 'darwin', pid => 0 + $$, printers => list_printers() });
       return;
     }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
@@ -667,7 +669,7 @@ function run(argv) {
         var isGrp = kind === "group";
         var spanCols = isTot ? sizeEnd : (isGrp ? Math.min(4, cols.length) : 0);
         var rowH = baseRowH;
-        for (var ci3 = Math.max(3, spanCols); ci3 < cols.length; ci3++) {
+        for (var ci3 = Math.max(1, spanCols); ci3 < cols.length; ci3++) {
           var ctxt = String(cells[ci3] || "");
           if (ctxt.length > 3) {
             var cw3 = w * Number(ratios[ci3] || 0) - 2;
@@ -689,7 +691,7 @@ function run(argv) {
           strokeBox(cx, y, cw4, rowH);
           var al = aligns[ci4] === "left" ? "left" : (aligns[ci4] === "right" ? "right" : "center");
           var fsz4 = (isGrp && ci4 >= 4 && ci4 < sizeEnd) ? 7.5 : 8.5;
-          drawTxt(cells[ci4] || "", cx + 1, y + 1, cw4 - 2, rowH - 2, fsz4, kind !== "row", al, ci4 === 0 || ci4 >= 3);
+          drawTxt(cells[ci4] || "", cx + 1, y + 1, cw4 - 2, rowH - 2, fsz4, kind !== "row", al, true);
           cx += cw4;
         }
         y += rowH;
@@ -715,12 +717,15 @@ function run(argv) {
       for (var sti = 0; sti < settles.length; sti++) {
         var st = settles[sti] || {};
         var sv = [String(st.seq || ""), String(st.method || ""), String(st.account || ""), String(st.amount || "")];
-        var srH = Math.max(14, sv[3].length > 8 ? measureH(sv[3], scw[3] - 4, 8, false) : 14);
+        var srH = 14;
+        for (var smi = 1; smi < 4; smi++) {
+          if (sv[smi].length > 4) srH = Math.max(srH, measureH(sv[smi], scw[smi] - 4, 8, false));
+        }
         scx = ox;
         for (var sfi = 0; sfi < 4; sfi++) {
           strokeBox(scx, sy, scw[sfi], srH);
           var sal = sfi === 2 ? "left" : (sfi === 3 ? "right" : "center");
-          drawTxt(sv[sfi], scx + 2, sy + 1, scw[sfi] - 4, srH - 2, 8, false, sal, sfi === 0 || sfi === 3);
+          drawTxt(sv[sfi], scx + 2, sy + 1, scw[sfi] - 4, srH - 2, 8, false, sal, true);
           scx += scw[sfi];
         }
         sy += srH;
@@ -770,8 +775,10 @@ export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { re
       '@echo off',
       'chcp 65001 >nul',
       'set "NAIJUE_BAT_SRC=%~f0"',
-      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');$ps1=Join-Path $dir \'print-helper.ps1\';[IO.File]::WriteAllBytes($ps1,[Convert]::FromBase64String($b64));$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[char]34;$cmd=\'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList ($q+$vbs+$q)" || (echo 写入或启动本机打印小助手失败 & pause & exit /b 1)',
-      'powershell -NoProfile -Command "$ok=$false;for($t=0;$t -lt 12;$t++){Start-Sleep -Milliseconds 300;try{$r=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 1;if($r.ok){$ok=$true;break}}catch{}};if(-not $ok){exit 1}" || (echo 本机打印小助手未能监听 19877 端口 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$pf=Join-Path $dir \'helper.pid\';$ids=[System.Collections.Generic.HashSet[int]]::new();if(Test-Path -LiteralPath $pf){$v=0;if([int]::TryParse([string](Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue|Select-Object -First 1),[ref]$v) -and $v -gt 0 -and $v -ne $PID){[void]$ids.Add($v)}};try{Get-CimInstance Win32_Process -Filter \'Name=\'\'powershell.exe\'\'\' -ErrorAction SilentlyContinue|Where-Object{$_.ProcessId -ne $PID -and $_.CommandLine -like \'*NaijuePrintHelper*print-helper.ps1*\'}|ForEach-Object{[void]$ids.Add([int]$_.ProcessId)}}catch{};foreach($k in $ids){try{Stop-Process -Id $k -Force -ErrorAction SilentlyContinue}catch{}};Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue" || (echo 停止旧版打印小助手失败 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "try{if(Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue){Get-NetTCPConnection -LocalPort 19877 -State Listen -ErrorAction SilentlyContinue|Where-Object{$_.OwningProcess -gt 0 -and $_.OwningProcess -ne $PID}|ForEach-Object{Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue}}}catch{};$busy=$false;for($w=0;$w -lt 15;$w++){$busy=$false;try{$c=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$c.Close();$busy=$true}catch{};if(-not $busy){break};Start-Sleep -Milliseconds 200};if($busy){exit 1}" || (echo 19877 端口仍被占用，请关闭占用程序后重试 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');$ps1=Join-Path $dir \'print-helper.ps1\';[IO.File]::WriteAllBytes($ps1,[Convert]::FromBase64String($b64));$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[char]34;$cmd=\'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList ($q+$vbs+$q)" || (echo 写入或启动本机打印小助手失败 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$ok=$false;for($t=0;$t -lt 15;$t++){Start-Sleep -Milliseconds 300;try{if(-not (Test-Path -LiteralPath $pf)){continue};$want=[int](Get-Content -LiteralPath $pf -ErrorAction Stop|Select-Object -First 1);$r=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 1;if($r.ok -and [int]$r.pid -eq $want){$ok=$true;break}}catch{}};if(-not $ok){exit 1}" || (echo 新版本机打印小助手未能监听 19877 端口 & pause & exit /b 1)',
       'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
       'pause',
       'exit /b 0',
@@ -799,6 +806,8 @@ close $fh or die $!;
 /usr/bin/plutil -lint "$PLIST" >/dev/null
 UID_VAL="$(id -u)"
 launchctl bootout "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
+/usr/bin/pkill -f "$DIR/server.pl" 2>/dev/null || true
+sleep 0.3
 launchctl bootstrap "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
 OK=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
