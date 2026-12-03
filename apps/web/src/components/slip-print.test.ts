@@ -1,0 +1,537 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { detail as salesFixture } from '../sales/tests/fixtures.ts';
+import { detail as transferFixture } from '../transfers/tests/fixtures.ts';
+import { salesDocumentOutput, transferDocumentOutput } from './document-output-contracts.ts';
+import {
+  DEFAULT_SLIP_PRINT_CONFIG,
+  clampSlipConfig,
+  createDocumentPrintHtml,
+  paginateSlipDocument,
+  resolveSlipTitle,
+} from './slip-print.ts';
+import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript, resolveLocalPrinterName } from './local-print-bridge.ts';
+
+test('sales and transfer print HTML use 241mm x 140mm wide-edge paper and default Naijue titles', () => {
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.viewMode, 'print-only');
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesTitle, '奈爵服饰 · 销货单');
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferTitle, '奈爵服饰 · 调拨单');
+
+  const salesDoc = salesDocumentOutput(salesFixture(), { operatorName: '陈敏' });
+  const salesHtml = createDocumentPrintHtml(salesDoc);
+  assert.match(salesHtml, /@page\{size:241mm 140mm;margin:0\}/);
+  assert.match(salesHtml, /<h1>奈爵服饰 · 销货单<\/h1>/);
+  assert.match(salesHtml, /打印人：<\/strong>陈敏/);
+  assert.match(salesHtml, /杭州市上城区九堡科兴街多立方公寓16幢8号/);
+
+  const transferDoc = transferDocumentOutput(transferFixture());
+  assert.equal(transferDoc.title, '奈爵服饰 · 调拨单');
+  const transferHtml = createDocumentPrintHtml(transferDoc);
+  assert.match(transferHtml, /@page\{size:241mm 140mm;margin:0\}/);
+  assert.match(transferHtml, /<h1>奈爵服饰 · 调拨单<\/h1>/);
+  assert.match(transferHtml, /9007199254740995/); // exact BigInt sum preserved
+});
+
+test('hideSalesPrice hides unit price, amount, discount and settlements WITHOUT renaming document title', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const multiLineSales = {
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE' as const, grossAmount: '90000', orderDiscount: '1800', netDue: '88200' },
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000000801' as typeof baseLine.id, quantity: '2', dealPrice: '32000', lineAmount: '64000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'JY2608', productName: '羊毛大衣', colorName: '藏青', sizeName: '170/M' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000000802' as typeof baseLine.id, quantity: '1', dealPrice: '26000', lineAmount: '26000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'JY2608', productName: '羊毛大衣', colorName: '藏青', sizeName: '190/3XL' } },
+      ],
+    },
+  };
+  const doc = salesDocumentOutput(multiLineSales, { operatorName: '李仓库' });
+  // Same style+color with different dealPrice splits into 2 rows
+  assert.equal(doc.slipPrint?.rows.length, 2);
+
+  const hiddenHtml = createDocumentPrintHtml(doc, { hideSalesPrice: true });
+  assert.match(hiddenHtml, /<h1>奈爵服饰 · 销货单<\/h1>/);
+  assert.doesNotMatch(hiddenHtml, /无价|发货联|仓库拣货装箱|单据类型/);
+  assert.doesNotMatch(hiddenHtml, /<th>单价<\/th>|<th>金额<\/th>|收款金额|抹零：/);
+  assert.equal(resolveSlipTitle(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true }), '奈爵服饰 · 销货单');
+});
+
+test('multi-size-group pagination counts group switch rows and repeats header, subtotal and signatures per page', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const lines = [
+    ...['JY01', 'JY02', 'JY03', 'JY04'].map((code, idx) => ({
+      ...baseLine,
+      id: `00000000-0000-0000-0000-00000000090${idx}` as typeof baseLine.id,
+      quantity: '2',
+      dealPrice: '10000',
+      lineAmount: '20000',
+      isGift: false,
+      snapshot: { ...baseLine.snapshot, productCode: code, productName: `外套${idx}`, colorName: '黑', sizeName: '175/L' },
+    })),
+    ...['KZ01', 'KZ02'].map((code, idx) => ({
+      ...baseLine,
+      id: `00000000-0000-0000-0000-00000000091${idx}` as typeof baseLine.id,
+      quantity: '3',
+      dealPrice: '12000',
+      lineAmount: '36000',
+      isGift: false,
+      snapshot: { ...baseLine.snapshot, productCode: code, productName: `西裤${idx}`, colorName: '灰', sizeName: '32' },
+    })),
+  ];
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '152000', orderDiscount: '0', netDue: '152000' }, lines },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  // 4 tops rows + switching to pants needs 2 slots (sub-header + row) > 5, so pants cleanly start on page 2
+  assert.equal(pages.length, 2);
+  assert.equal(pages[0]!.pageQuantity, '8');
+  assert.equal(pages[1]!.pageQuantity, '6');
+
+  const html = createDocumentPrintHtml(doc, { rowsPerPage: 5 });
+  assert.match(html, /第 1 \/ 2 页/);
+  assert.match(html, /第 2 \/ 2 页/);
+  assert.equal((html.match(/签收人：/g) ?? []).length, 2);
+
+  const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON LQ-630K');
+  assert.equal(req.pages.length, 2);
+  assert.equal(req.printerName, 'EPSON LQ-630K');
+  const winHelper = buildLocalPrintHelperScript('windows');
+  assert.match(winHelper.filename, /\.bat$/);
+  assert.doesNotMatch(winHelper.content, /'%~f0'|'%DIR%'|HttpListener/);
+  assert.match(winHelper.content, /Start-Process wscript\.exe -ArgumentList \(\$q\+\$vbs\+\$q\)/);
+  for (const line of winHelper.content.split(/\r?\n/)) {
+    assert.ok(line.length < 1000, `Windows .bat line exceeded safe cmd.exe limit: ${line.length}`);
+  }
+  const winPs1B64 = winHelper.content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
+  const winPs1Buf = Buffer.from(winPs1B64, 'base64');
+  assert.deepEqual([...winPs1Buf.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+  const winPs1 = winPs1Buf.toString('utf8');
+  assert.match(winPs1, /TcpListener/);
+  assert.match(winPs1, /\$parts\[1\]\.Split\('\?'\)\[0\]/);
+  assert.doesNotMatch(winPs1, /-split '\?'/);
+  assert.match(winPs1, /@\(\(\$sw\*0\.10\),\(\$sw\*0\.24\),\(\$sw\*0\.40\),\(\$sw\*0\.26\)\)/);
+  assert.match(buildLocalPrintHelperScript('macos').filename, /\.sh$/);
+});
+
+test('wrapped long quantities consume multi-line visual budget in pagination and color/fit cell wraps without ellipsis', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  // 4 rows each carrying a 16-digit quantity (each wraps to ~3 visual lines) with rowsPerPage=5 must paginate across multiple pages
+  const lines = Array.from({ length: 4 }, (_, idx) => ({
+    ...baseLine,
+    id: `00000000-0000-0000-0000-00000000400${idx}` as typeof baseLine.id,
+    quantity: '9007199254740993',
+    dealPrice: '100',
+    lineAmount: '900719925474099300',
+    isGift: false,
+    snapshot: { ...baseLine.snapshot, productCode: `BIG-${idx}`, productName: `超大件数款${idx}`, colorName: '深藏青色', fitName: 'Y版（修身）', sizeName: '175/L' },
+  }));
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '3602879701896397200', orderDiscount: '0', netDue: '3602879701896397200' }, lines },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  assert.ok(pages.length >= 2, `Expected wrapped 16-digit rows to paginate, got ${pages.length} page(s)`);
+  const html = createDocumentPrintHtml(doc, { rowsPerPage: 5 });
+  assert.match(html, /<td class="center num-cell">深藏青色\/Y版<\/td>/);
+});
+
+test('single fitName is preserved on sales print and null fitName never merges with known fitName', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  // Single fitName Y版（修身）must stay visible in printed HTML
+  const singleDoc = salesDocumentOutput(source);
+  assert.match(singleDoc.slipPrint!.rows[0]!.colorLabel, /Y版/);
+  assert.match(createDocumentPrintHtml(singleDoc), /颜色\/版型/);
+  assert.match(createDocumentPrintHtml(singleDoc), /TEST 保存颜色\/Y版/);
+
+  // Same product, color, size, dealPrice, but fitName Y版 vs null must stay separate rows
+  const mixed = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE', grossAmount: '60000', orderDiscount: '0', netDue: '60000' },
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000003001' as typeof baseLine.id, quantity: '1', dealPrice: '30000', lineAmount: '30000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'JY01', productName: '西服', colorName: '藏青', fitName: 'Y版（修身）', sizeName: '175/L' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000003002' as typeof baseLine.id, quantity: '1', dealPrice: '30000', lineAmount: '30000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'JY01', productName: '西服', colorName: '藏青', fitName: null, sizeName: '175/L' } },
+      ],
+    },
+  });
+  assert.equal(mixed.slipPrint!.rows.length, 2);
+  assert.deepEqual(mixed.slipPrint!.rows.map(r => r.colorLabel), ['藏青/Y版', '藏青/未记录']);
+
+  // Missing historical settlement snapshot names must print as 未记录, never current master names
+  const missingSettle = salesDocumentOutput({
+    ...source,
+    settlementNames: source.settlementNames.map(s => ({ ...s, methodNameSnapshot: null, accountNameSnapshot: null, currentMethodName: '当前新方式', currentAccountName: '当前新账户' })),
+  });
+  assert.deepEqual(missingSettle.slipPrint!.sales!.settlements.map(s => [s.methodName, s.accountName]), [['未记录', '未记录']]);
+  const missingHtml = createDocumentPrintHtml(missingSettle);
+  assert.doesNotMatch(missingHtml, /当前新方式|当前新账户/);
+
+  // Two distinct SKUs with all-null historical snapshots must remain separate rows and never merge into one cell
+  const nullSnap = { productCode: null, productName: null, colorName: null, fitName: null, sizeName: null, barcode: null };
+  const unknownSkus = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE', grossAmount: '60000', orderDiscount: '0', netDue: '60000' },
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000005001' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000006001' as typeof baseLine.skuId, quantity: '2', dealPrice: '15000', lineAmount: '30000', isGift: false, snapshot: nullSnap },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000005002' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000006002' as typeof baseLine.skuId, quantity: '2', dealPrice: '15000', lineAmount: '30000', isGift: false, snapshot: nullSnap },
+      ],
+    },
+  });
+  assert.equal(unknownSkus.slipPrint!.rows.length, 2);
+  assert.deepEqual(unknownSkus.slipPrint!.rows.map(r => r.rowQuantity), ['2', '2']);
+});
+
+test('voided documents carry explicit VOID banner on HTML and bridge payload, and >2 settlements paginate onto continuation sheets', () => {
+  const source = salesFixture();
+  const baseSettlement = source.document.settlements[0]!;
+  const manySettlements = Array.from({ length: 12 }, (_, idx) => ({
+    ...baseSettlement,
+    id: `00000000-0000-0000-0000-0000000020${String(idx).padStart(2, '0')}` as typeof baseSettlement.id,
+    lineNo: idx + 1,
+    amount: '1000',
+  }));
+  const voidSales = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, status: 'VOID' },
+      settlements: manySettlements,
+    },
+  });
+  const pages = paginateSlipDocument(voidSales.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  // 1 goods page (holds 2 inline settlements) + 2 continuation settlement pages (8 + 2) = 3 pages, zero clipped rows
+  assert.equal(pages.length, 3);
+  assert.equal(pages.reduce((sum, p) => sum + p.settlements.length, 0), 12);
+  assert.equal(pages[1]!.isGoodsPage, false);
+  assert.equal(pages[2]!.settlements[0]!.seq, '11');
+
+  const html = createDocumentPrintHtml(voidSales, { rowsPerPage: 5 });
+  assert.match(html, /【已作废】本单已作废，不计入有效销售/);
+  assert.match(html, /收退款明细（续页）/);
+
+  const req = buildLocalPrintBridgeRequest(voidSales.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
+  assert.equal(req.pages[0]!.voidNotice, '【已作废】本单已作废，不计入有效销售');
+  assert.equal(req.pages.reduce((sum, p) => sum + p.settlements.length, 0), 12);
+
+  const voidTransfer = transferDocumentOutput({
+    ...transferFixture(),
+    document: {
+      ...transferFixture().document,
+      header: { ...transferFixture().document.header, status: 'VOID' },
+    },
+  });
+  assert.match(createDocumentPrintHtml(voidTransfer), /【已作废】本单已作废，不计入有效调拨/);
+});
+
+test('multi-chunk (>8 sizes) sales row attributes exact amount per chunk without emitting zero-qty ghost rows, and numeric cells wrap instead of truncating', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  // 9 distinct numeric sizes so sizes split across 2 chunks (8 + 1); product B only has the 9th size
+  const sizes = ['28', '29', '30', '31', '32', '33', '34', '35', '36'];
+  const lines = [
+    ...sizes.map((sizeName, idx) => ({
+      ...baseLine,
+      id: `00000000-0000-0000-0000-0000000010${String(idx).padStart(2, '0')}` as typeof baseLine.id,
+      quantity: '1',
+      dealPrice: '10000',
+      lineAmount: '10000',
+      isGift: false,
+      snapshot: { ...baseLine.snapshot, productCode: 'KZ-ALL', productName: '全码西裤', colorName: '黑', sizeName },
+    })),
+    {
+      ...baseLine,
+      id: '00000000-0000-0000-0000-000000001099' as typeof baseLine.id,
+      quantity: '2',
+      dealPrice: '15000',
+      lineAmount: '30000',
+      isGift: false,
+      snapshot: { ...baseLine.snapshot, productCode: 'KZ-36', productName: '大码西裤', colorName: '蓝', sizeName: '36' },
+    },
+  ];
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '120000', orderDiscount: '0', netDue: '120000' }, lines },
+  });
+  const rows = doc.slipPrint!.rows;
+  // KZ-ALL produces 2 chunks (800.00 + 100.00), KZ-36 only appears in chunk 2 (300.00, no 0-qty ghost row in chunk 1)
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map(r => [r.productCode, r.rowQuantity, r.rowAmount]), [
+    ['KZ-ALL', '8', '800.00'],
+    ['KZ-ALL', '1', '100.00'],
+    ['KZ-36', '2', '300.00'],
+  ]);
+  const transferHtml = createDocumentPrintHtml(transferDocumentOutput(transferFixture()));
+  assert.match(transferHtml, /td\.num-cell\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere/);
+});
+
+test('8-size-column priced sales slip wraps long size headers without truncation and reserves extra header height', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const eightSizes = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL'];
+  const lines = eightSizes.map((sizeName, idx) => ({
+    ...baseLine,
+    id: `00000000-0000-0000-0000-0000000020${String(idx).padStart(2, '0')}` as typeof baseLine.id,
+    skuId: `00000000-0000-0000-0000-0000000030${String(idx).padStart(2, '0')}` as typeof baseLine.skuId,
+    quantity: '1',
+    dealPrice: '20000',
+    lineAmount: '20000',
+    isGift: false,
+    snapshot: { ...baseLine.snapshot, productCode: 'DY-8', productName: '八码大衣', colorName: '黑', sizeName },
+  }));
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '160000', orderDiscount: '0', netDue: '160000' }, lines },
+  });
+  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: false, offsetYMm: 5 });
+  assert.match(html, /<th class="size-head">190\/3XL<\/th>/);
+  assert.match(html, /<th class="size-head">195\/4XL<\/th>/);
+  assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere/);
+  assert.match(html, /\.inner\{position:absolute;left:12\.5mm;right:12\.5mm;top:0;bottom:0;padding:5\.5mm 3\.5mm 5\.5mm/);
+
+  const macScript = buildLocalPrintHelperScript('macos').content;
+  assert.doesNotMatch(macScript, /\bswiftc\b|\bpython3\b|\bpkill\b/);
+  assert.match(macScript, /\/usr\/bin\/perl/);
+  assert.match(macScript, /\/usr\/bin\/plutil -lint/);
+  assert.match(macScript, /helper\.pid/);
+  assert.match(macScript, /naijue-print-helper/);
+  assert.match(macScript, /\/shutdown/);
+  assert.match(macScript, /SuccessfulExit/);
+  if (process.platform === 'darwin') {
+    const matches = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)];
+    assert.equal(matches.length, 2);
+    const plSource = Buffer.from(matches[0]![1]!, 'base64');
+    const jxaSource = Buffer.from(matches[1]![1]!, 'base64');
+    const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 });
+    const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 }, 'EPSON_LQ');
+    let dir: string | null = null;
+    try {
+      dir = mkdtempSync(join(tmpdir(), 'naijue-mac-helper-'));
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EROFS') throw err;
+    }
+    if (dir) {
+      try {
+        const plPath = join(dir, 'server.pl');
+        const jxaPath = join(dir, 'render_pdf.js');
+        const jsonPath = join(dir, 'job.json');
+        const pdfPath = join(dir, 'out.pdf');
+        writeFileSync(plPath, plSource);
+        writeFileSync(jxaPath, jxaSource);
+        execFileSync('/usr/bin/perl', ['-c', plPath], { stdio: 'pipe' });
+        writeFileSync(jsonPath, JSON.stringify(req));
+        execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', jxaPath, jsonPath, pdfPath], { stdio: 'pipe' });
+        const pdfBytes = readFileSync(pdfPath);
+        assert.equal(pdfBytes.subarray(0, 5).toString('ascii'), '%PDF-');
+        const inspectOut = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
+          ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
+          function run(argv) {
+            var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
+            var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(683, 397), $.kPDFDisplayBoxMediaBox);
+            var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
+            var whitePx = 0, inkPx = 0;
+            for (var y = 10; y < 390; y += 3) {
+              for (var x = 30; x < 650; x += 3) {
+                var c = rep.colorAtXY(x, y);
+                if (c.redComponent > 0.95 && c.alphaComponent > 0.95) whitePx++;
+                if (c.redComponent < 0.4 && c.alphaComponent > 0.9) inkPx++;
+              }
+            }
+            return JSON.stringify({ pages: Number(doc.pageCount), whitePx: whitePx, inkPx: inkPx });
+          }
+        `, '--', pdfPath], { encoding: 'utf8' }).trim();
+        const inspected = JSON.parse(inspectOut) as { pages: number; whitePx: number; inkPx: number };
+        assert.ok(inspected.pages >= 1);
+        assert.ok(inspected.whitePx > 1000, `expected white paper pixels, got ${inspectOut}`);
+        assert.ok(inspected.inkPx > 50, `expected black ink pixels, got ${inspectOut}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    } else {
+      execFileSync('/usr/bin/perl', ['-c'], { input: plSource, stdio: 'pipe' });
+    }
+  }
+});
+
+test('horizontal offset clamps to +-3.5mm safe band, 40-char product codes wrap without truncation, and Windows installer stops stale helper before health check', () => {
+  assert.equal(clampSlipConfig({ offsetXMm: 5 }).offsetXMm, 3.5);
+  assert.equal(clampSlipConfig({ offsetXMm: -5 }).offsetXMm, -3.5);
+  assert.equal(clampSlipConfig({ offsetYMm: 5 }).offsetYMm, 5);
+
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const codeA = 'JY2026-AUTUMN-WINTER-LONG-STYLE-CODE-01A';
+  const codeB = 'JY2026-AUTUMN-WINTER-LONG-STYLE-CODE-01B';
+  const doc = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000004001' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000005001' as typeof baseLine.skuId, snapshot: { ...baseLine.snapshot, productCode: codeA, productName: '超长款号测试大衣甲款' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000004002' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000005002' as typeof baseLine.skuId, snapshot: { ...baseLine.snapshot, productCode: codeB, productName: '超长款号测试大衣乙款' } },
+      ],
+    },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  assert.equal(pages.length, 2, 'two 40-char product-code rows wrap to 4 visual lines each and split across 2 pages');
+  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  assert.match(html, new RegExp(`<td class="center num-cell">${codeA}</td>`));
+  assert.match(html, new RegExp(`<td class="center num-cell">${codeB}</td>`));
+
+  const winBat = buildLocalPrintHelperScript('windows').content;
+  assert.doesNotMatch(winBat, /Get-NetTCPConnection|Stop-Process/);
+  assert.match(winBat, /\/health' -TimeoutSec 20/);
+  assert.match(winBat, /\/shutdown/);
+  assert.match(winBat, /if\(Test-Path -LiteralPath \$pf\)\{Remove-Item -LiteralPath \$pf -Force -ErrorAction SilentlyContinue\};exit 0/);
+  assert.match(winBat, /\[int\]\$r\.pid -eq \$want/);
+  for (const line of winBat.split('\r\n')) {
+    assert.ok(line.length < 1000, `Windows .bat line too long: ${line.length}`);
+    if (line.startsWith('powershell -NoProfile -Command ')) {
+      assert.match(line, /;exit 0"/, 'every PowerShell -Command line must explicitly exit 0 on success');
+    }
+  }
+});
+
+test('settlement continuation pages paginate by visual lines and split oversized 1000-char historical snapshots across pages without clipping', () => {
+  const source = salesFixture();
+  const baseSettle = source.document.settlements[0]!;
+  const hugeAcct = '杭州九堡服装城收款专户'.repeat(100); // 1000 CJK chars (2000 display units -> 7 continuation slices)
+  const settlements = [{
+    ...baseSettle,
+    id: '00000000-0000-0000-0000-000000006001' as typeof baseSettle.id,
+    lineNo: 1,
+    amount: '12345',
+  }];
+  const settlementNames = [{
+    ...source.settlementNames[0]!,
+    settlementId: settlements[0]!.id,
+    accountNameSnapshot: hugeAcct,
+    methodNameSnapshot: '银行转账',
+  }];
+  const doc = salesDocumentOutput({
+    ...source,
+    settlementNames,
+    document: { ...source.document, settlements },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.equal(pages[0]!.settlements.length, 0, 'oversized settlement moves to continuation pages');
+  const contPages = pages.filter(p => !p.isGoodsPage);
+  assert.ok(contPages.length >= 7, `1000-CJK-char account splits across >=7 pages, got ${contPages.length}`);
+  const allSlices = contPages.flatMap(p => p.settlements);
+  assert.equal(allSlices.map(s => s.accountName).join(''), hugeAcct, 'every character of 1000-char account snapshot is preserved');
+  assert.equal(allSlices[0]!.seq, '1');
+  assert.equal(allSlices[0]!.amountText, '-123.45');
+  assert.ok(allSlices.slice(1).every(s => s.seq === '续' && s.amountText === ''));
+});
+
+test('oversized 240-char historical size snapshot compacts table header tag and preserves full text across row slices', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const hugeSize = '特体定制尺码说明'.repeat(30); // 240 CJK chars
+  const sizes = ['码#1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', hugeSize];
+  const lines = sizes.map((sizeName, idx) => ({
+    ...baseLine,
+    id: `00000000-0000-0000-0000-0000000070${String(idx).padStart(2, '0')}` as typeof baseLine.id,
+    skuId: `00000000-0000-0000-0000-0000000080${String(idx).padStart(2, '0')}` as typeof baseLine.skuId,
+    quantity: '1',
+    dealPrice: '10000',
+    lineAmount: '10000',
+    isGift: false,
+    snapshot: { ...baseLine.snapshot, productCode: 'DZ-240', productName: '定制大衣', colorName: '藏青', sizeName },
+  }));
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '80000', orderDiscount: '0', netDue: '80000' }, lines },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.ok(pages.every(p => p.headerSizes.every(h => h.length <= 12)), 'every size column header stays compact <= 12 chars');
+  assert.equal(new Set(pages[0]!.headerSizes).size, 8, 'compact tag avoids colliding with literal size 码#1');
+  assert.ok(pages[0]!.headerSizes.includes('码#1') && pages[0]!.headerSizes.includes('码#2'));
+  const combinedColor = pages.flatMap(p => p.entries).filter(e => e.kind === 'row').map(e => e.row.colorLabel).join('');
+  assert.ok(combinedColor.includes(`[码#2:${hugeSize}]`), 'full 240-char historical size name is preserved across row slices');
+  assert.equal(pages[0]!.pageQuantity, '8');
+  assert.equal(pages[0]!.pageAmountText, '800.00');
+  const html = createDocumentPrintHtml(doc);
+  assert.match(html, /<th class="size-head">码#2<\/th>/);
+
+  const multilineAcct = Array.from({ length: 40 }, (_, i) => `户${i}`).join('\n');
+  const mlDoc = salesDocumentOutput({
+    ...source,
+    settlementNames: [{ ...source.settlementNames[0]!, accountNameSnapshot: multilineAcct }],
+  });
+  const mlPages = paginateSlipDocument(mlDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  const mlReq = buildLocalPrintBridgeRequest(mlDoc.slipPrint!, mlPages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
+  assert.doesNotMatch(JSON.stringify(mlReq.pages), /\\n|\\r/, 'embedded newlines collapse to spaces for native renderers');
+  assert.ok(mlPages.flatMap(p => p.settlements).map(s => s.accountName).join('').includes('户39'));
+});
+
+test('sales slip preserves non-gift quantity summary for mixed gift orders and marks unknown gift intent as 未记录', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const paidGiftDoc = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE', grossAmount: '20000', orderDiscount: '0', netDue: '20000' },
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009001' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009101' as typeof baseLine.skuId, quantity: '1', dealPrice: '20000', lineAmount: '20000', isGift: false },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009002' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009102' as typeof baseLine.skuId, quantity: '1', dealPrice: '0', lineAmount: '0', isGift: true },
+      ],
+    },
+  });
+  const html = createDocumentPrintHtml(paidGiftDoc);
+  assert.match(html, /数量（不含赠品）：1/);
+  const unpricedHtml = createDocumentPrintHtml(paidGiftDoc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true });
+  assert.match(unpricedHtml, /数量（不含赠品）：1/);
+  const pages = paginateSlipDocument(paidGiftDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  const req = buildLocalPrintBridgeRequest(paidGiftDoc.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
+  assert.ok(JSON.stringify(req.pages).includes('数量（不含赠品）：1'));
+
+  const unknownGiftDoc = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE' },
+      lines: [{ ...baseLine, quantity: '3', isGift: null }],
+    },
+  });
+  assert.match(createDocumentPrintHtml(unknownGiftDoc), /数量（不含赠品）：未记录/);
+
+  // Saved sizes differing only by embedded newline vs space stay distinct columns with unambiguous attribution
+  const nlCollisionDoc = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009201' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009301' as typeof baseLine.skuId, quantity: '-2', snapshot: { ...baseLine.snapshot, sizeName: '定制\n加长' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009202' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009302' as typeof baseLine.skuId, quantity: '-3', snapshot: { ...baseLine.snapshot, sizeName: '定制 加长' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009203' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009303' as typeof baseLine.skuId, quantity: '-4', snapshot: { ...baseLine.snapshot, sizeName: '定制↵加长' } },
+      ],
+    },
+  });
+  const nlPages = paginateSlipDocument(nlCollisionDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  const nonEmptyHeaders = nlPages[0]!.headerSizes.filter(Boolean);
+  assert.equal(nonEmptyHeaders.length, 3);
+  assert.equal(new Set(nonEmptyHeaders).size, 3, 'all 3 visually similar saved sizes get distinct column headers');
+  const nlReq = buildLocalPrintBridgeRequest(nlCollisionDoc.slipPrint!, nlPages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
+  assert.doesNotMatch(JSON.stringify(nlReq.pages), /(?<!\\)\\n|\\r/);
+
+  const bridge = { connected: true, printers: [{ name: 'Adobe PDF', isDefault: false }, { name: 'EPSON LQ-630K', isDefault: true }] };
+  assert.equal(resolveLocalPrinterName('', bridge), 'EPSON LQ-630K');
+  assert.equal(resolveLocalPrinterName('RemovedPrinter', bridge), 'EPSON LQ-630K');
+  assert.equal(resolveLocalPrinterName('Adobe PDF', bridge), 'Adobe PDF');
+  assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: true, printers: [] }), '');
+  assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: false, printers: bridge.printers }), '');
+});

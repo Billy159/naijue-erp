@@ -3,6 +3,7 @@ import { salesHallLabel, historicalHallFacts } from '../sales/historical-hall.ts
 import type { SalesDetailDto } from '../sales/contracts.ts';
 import type { TransferDetailDto } from '../transfers/contracts.ts';
 import { transferMatrix } from '../transfers/matrix.ts';
+import { buildSalesSlipPrint, buildTransferSlipPrint, type SlipPrintDocument } from './slip-print.ts';
 
 export interface DocumentOutput {
   readonly kind: 'sales' | 'transfer'; readonly id: string; readonly version: number;
@@ -12,6 +13,7 @@ export interface DocumentOutput {
   readonly printSections?: readonly DocumentOutputSection[];
   readonly printMetadata?: readonly (readonly [string, string | null])[];
   readonly printSummary?: { readonly productCount: string | null; readonly categorySummary?: NonNullable<TransferDetailDto['categorySummary']> };
+  readonly slipPrint?: SlipPrintDocument;
   readonly totals: readonly (readonly [string, string])[];
   readonly notes: readonly string[];
 }
@@ -29,7 +31,7 @@ const lineColumns = ['原行编号', 'SKU 编号', '款号', '商品名称', '�
 function printColumns(section: DocumentOutputSection, indices: readonly number[]): DocumentOutputSection {
   return { title: section.title, columns: indices.map(index => section.columns[index]!), rows: section.rows.map(row => indices.map(index => row[index]!)) };
 }
-export function salesDocumentOutput(data: SalesDetailDto): DocumentOutput {
+export function salesDocumentOutput(data: SalesDetailDto, options?: { readonly operatorName?: string | null }): DocumentOutput {
   const { header: h, lines, settlements } = data.document;
   const pureReturn = isCurrentPureReturn(data);
   const names = new Map(data.settlementNames.map(row => [row.settlementId, row]));
@@ -61,6 +63,7 @@ export function salesDocumentOutput(data: SalesDetailDto): DocumentOutput {
         [row[2],row[3]].map(value=>value??'未记录').join(' / ')+(row[14]==='是'?'（赠品）':''),
         [row[4],row[5],row[6]].map(value=>value??'未记录').join(' / '),
         printSigned(row[7]),row[11]??null,printSigned(row[12])])}),
+    slipPrint: buildSalesSlipPrint(data, options?.operatorName),
     notes: ['商品与收退款名称为原保存记录；营业厅、客户、营业员和仓库名称为当前资料。', '金额单位：元；未记录的事实标为“未记录”。', ...(h.status === 'VOID' ? ['本单已作废，不计入有效销售。'] : [])],
   };
 }
@@ -80,6 +83,7 @@ export function transferDocumentOutput(data: TransferDetailDto): DocumentOutput 
       }), row.total.toString()]),
     })),
     printSummary: { productCount: history ? null : String(new Set(matrices.flatMap(section => section.rows.map(row => row.current.productId))).size), ...(categorySummary ? { categorySummary } : {}) },
+    slipPrint: buildTransferSlipPrint(data),
     totals: [['数量', lines.reduce((sum, row) => sum + BigInt(row.quantity), 0n).toString()]],
     notes: ['打印矩阵按当前规范规格展示；导出逐行保留原保存名称、规格和条码。仓库与人员名称为当前资料。', '数量为本单数量，不代表实时库存。', ...(data.stockBasis === 'CUTOFF_HISTORY' ? ['历史导入记录。'] : [])],
   };
