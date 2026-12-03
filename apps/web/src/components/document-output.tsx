@@ -4,6 +4,7 @@ import { StandardOverlay } from './standard-overlay.tsx';
 import type { DocumentOutput } from './document-output-contracts.ts';
 import {
   createDocumentPrintHtml,
+  formatSlipSubtotalLabel,
   paginateSlipDocument,
   readSlipPrintConfig,
   resetSlipPrintConfig,
@@ -193,11 +194,7 @@ function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocu
   const tx = (config.offsetXMm * pxPerMm).toFixed(1), ty = (config.offsetYMm * pxPerMm).toFixed(1);
   const fixedPx = showPrice ? 484 : 402;
   const sizeW = ((788 - fixedPx) / slip.slotCount).toFixed(2);
-  const subtotalLabel = page.totalPages > 1
-    ? (page.isLastGoodsPage
-      ? (slip.kind === 'sales' ? `本页小计（整单总计 ${slip.totalQuantity} 件${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）` : `本页小计（整单总计 ${slip.totalQuantity} 件）`)
-      : '本页小计')
-    : '合 计';
+  const subtotalLabel = formatSlipSubtotalLabel(slip, page, showPrice);
   return <article className={`slip-sheet ${config.viewMode === 'realistic' ? 'is-realistic' : 'is-print-only'}`} aria-label={`第 ${page.pageIndex + 1} 页打印预览`}>
     <SlipSprocketStrip side="left" /><SlipSprocketStrip side="right" />
     <div className="slip-printable" style={{ transform: `translate(${tx}px, ${ty}px)` }}>

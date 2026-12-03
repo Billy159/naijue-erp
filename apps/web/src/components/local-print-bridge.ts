@@ -1,5 +1,5 @@
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
-import { clampSlipConfig, resolveSlipTitle, slipVoidNotice } from './slip-print.ts';
+import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, slipVoidNotice } from './slip-print.ts';
 
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
 
@@ -128,13 +128,7 @@ export function buildLocalPrintBridgeRequest(
           }
         }
       }
-      const subtotalLabel = page.totalPages > 1
-        ? (page.isLastGoodsPage
-          ? (slip.kind === 'sales'
-            ? `本页小计（整单总计 ${slip.totalQuantity} 件${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）`
-            : `本页小计（整单总计 ${slip.totalQuantity} 件）`)
-          : '本页小计')
-        : '合 计';
+      const subtotalLabel = formatSlipSubtotalLabel(slip, page, showPrice);
       rows.push({
         kind: 'total',
         cells: [
@@ -322,9 +316,10 @@ function Print-SlipJob($job){
         $cx=$ox
         if(($isTot -or $isGrp) -and $spanCols -gt 0){
           $spanW=0.0; for($c=0;$c -lt $spanCols;$c++){$spanW+=$w*[double]$ratios[$c]}
-          $g.DrawRectangle($pen,$cx,$y,$spanW,$rowH)
           $spanTxt=if($isGrp){[string]$cells[1]}else{[string]$cells[$spanCols-1]}
-          $spanSf=if($isGrp){$sfL}else{$sfR}
+          if($spanTxt.Length -gt 6){$sz=$g.MeasureString($spanTxt,$font,[int]([math]::Max(10.0,$spanW-4))); if(($sz.Height+4) -gt $rowH){$rowH=[math]::Ceiling($sz.Height+4)}}
+          $g.DrawRectangle($pen,$cx,$y,$spanW,$rowH)
+          $spanSf=if($isGrp){$sfLW}else{$sfRW}
           $g.DrawString($spanTxt,$font,$brush,[System.Drawing.RectangleF]::new($cx+2,$y,$spanW-4,$rowH),$spanSf)
           $cx+=$spanW
         }
@@ -555,8 +550,10 @@ function run(argv) {
         cx = ox;
         if ((isTot || isGrp) && spanCols > 0) {
           var spanW = 0; for (var si = 0; si < spanCols; si++) spanW += w * Number(ratios[si] || 0);
+          var spanLbl = isGrp ? String(cells[1] || "") : String(cells[spanCols - 1] || "");
+          if (spanLbl.length > 6) rowH = Math.max(rowH, measureH(spanLbl, spanW - 4, 8.5, true));
           strokeBox(cx, y, spanW, rowH);
-          drawTxt(isGrp ? String(cells[1] || "") : String(cells[spanCols - 1] || ""), cx + 2, y + 1, spanW - 4, rowH - 2, 8.5, true, isGrp ? "left" : "right", false);
+          drawTxt(spanLbl, cx + 2, y + 1, spanW - 4, rowH - 2, 8.5, true, isGrp ? "left" : "right", true);
           cx += spanW;
         }
         for (var ci4 = spanCols; ci4 < cols.length; ci4++) {

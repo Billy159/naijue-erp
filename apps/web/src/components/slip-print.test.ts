@@ -474,3 +474,36 @@ test('oversized 240-char historical size snapshot compacts table header tag and 
   assert.doesNotMatch(JSON.stringify(mlReq.pages), /\\n|\\r/, 'embedded newlines collapse to spaces for native renderers');
   assert.ok(mlPages.flatMap(p => p.settlements).map(s => s.accountName).join('').includes('户39'));
 });
+
+test('sales slip preserves non-gift quantity summary for mixed gift orders and marks unknown gift intent as 未记录', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const paidGiftDoc = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE', grossAmount: '20000', orderDiscount: '0', netDue: '20000' },
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009001' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009101' as typeof baseLine.skuId, quantity: '1', dealPrice: '20000', lineAmount: '20000', isGift: false },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009002' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009102' as typeof baseLine.skuId, quantity: '1', dealPrice: '0', lineAmount: '0', isGift: true },
+      ],
+    },
+  });
+  const html = createDocumentPrintHtml(paidGiftDoc);
+  assert.match(html, /数量（不含赠品）：1/);
+  const unpricedHtml = createDocumentPrintHtml(paidGiftDoc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true });
+  assert.match(unpricedHtml, /数量（不含赠品）：1/);
+  const pages = paginateSlipDocument(paidGiftDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  const req = buildLocalPrintBridgeRequest(paidGiftDoc.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
+  assert.ok(JSON.stringify(req.pages).includes('数量（不含赠品）：1'));
+
+  const unknownGiftDoc = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE' },
+      lines: [{ ...baseLine, quantity: '3', isGift: null }],
+    },
+  });
+  assert.match(createDocumentPrintHtml(unknownGiftDoc), /数量（不含赠品）：未记录/);
+});

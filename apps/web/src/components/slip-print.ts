@@ -1,4 +1,5 @@
 import type { SalesDetailDto } from '../sales/contracts.ts';
+import { isCurrentPureReturn } from '../sales/sales-return-display.ts';
 import type { TransferDetailDto } from '../transfers/contracts.ts';
 import { transferMatrix } from '../transfers/matrix.ts';
 import type { DocumentOutput } from './document-output-contracts.ts';
@@ -71,6 +72,7 @@ export interface SlipPrintDocument {
     readonly orderDiscountText: string;
     readonly grossAmountText: string;
     readonly netDueText: string;
+    readonly nonGiftQtySummary: string;
     readonly printerUserName: string;
     readonly settlements: readonly SlipSettlementRow[];
   };
@@ -389,6 +391,14 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
     quantities: padQuantities(row.quantities, slotCount),
   }));
 
+  const giftKnown = lines.every(row => row.isGift !== null);
+  const incoming = lines.filter(row => row.isGift === false && BigInt(row.quantity) < 0n).reduce((sum, row) => sum - BigInt(row.quantity), 0n);
+  const outgoing = lines.filter(row => row.isGift === false && BigInt(row.quantity) > 0n).reduce((sum, row) => sum + BigInt(row.quantity), 0n);
+  const pureReturn = isCurrentPureReturn(data);
+  const nonGiftQtySummary = h.businessType === 'SALE'
+    ? `数量（不含赠品）：${giftKnown ? (outgoing - incoming).toString() : '未记录'}`
+    : `${pureReturn ? '退货数量（不含赠品）' : '退回数量（不含赠品）'}：${giftKnown ? incoming.toString() : '未记录'}${!pureReturn ? ` 换出数量（不含赠品）：${giftKnown ? outgoing.toString() : '未记录'}` : ''}`;
+
   return {
     kind: 'sales',
     status: h.status,
@@ -405,6 +415,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
       orderDiscountText: formatMinorMoney(h.orderDiscount),
       grossAmountText: formatMinorMoney(h.grossAmount),
       netDueText: formatMinorMoney(h.netDue),
+      nonGiftQtySummary,
       printerUserName: cleanInline(operatorName?.trim() || '—'),
       settlements: settlements.map(row => {
         const ref = settleNames.get(row.id);
@@ -734,6 +745,18 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
   }));
 }
 
+export function formatSlipSubtotalLabel(slip: SlipPrintDocument, page: SlipRenderedPage, showPrice: boolean): string {
+  const nonGift = slip.kind === 'sales' && slip.sales ? slip.sales.nonGiftQtySummary : '';
+  if (page.totalPages > 1) {
+    if (!page.isLastGoodsPage) return '本页小计';
+    if (slip.kind === 'sales') {
+      return `本页小计（整单总计 ${slip.totalQuantity} 件，${nonGift}${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）`;
+    }
+    return `本页小计（整单总计 ${slip.totalQuantity} 件）`;
+  }
+  return slip.kind === 'sales' ? `合 计（${nonGift}）` : '合 计';
+}
+
 export function slipVoidNotice(slip: SlipPrintDocument): string | null {
   if (slip.status !== 'VOID') return null;
   return slip.kind === 'sales'
@@ -824,15 +847,9 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
         }).join('');
       }
 
-      const subtotalLabel = page.totalPages > 1
-        ? (page.isLastGoodsPage
-          ? (slip.kind === 'sales'
-            ? `本页小计（整单总计 ${slip.totalQuantity} 件${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）`
-            : `本页小计（整单总计 ${slip.totalQuantity} 件）`)
-          : '本页小计')
-        : '合 计';
+      const subtotalLabel = formatSlipSubtotalLabel(slip, page, showPrice);
 
-      bodyRows += `<tr class="bold"><td colspan="${4 + slip.slotCount}" class="right">${escapeHtml(subtotalLabel)}</td><td class="center num-cell">${escapeHtml(page.pageQuantity)}</td>${showPrice ? `<td></td><td class="right num-cell">${escapeHtml(page.pageAmountText ?? '')}</td>` : ''}</tr>`;
+      bodyRows += `<tr class="bold"><td colspan="${4 + slip.slotCount}" class="right num-cell">${escapeHtml(subtotalLabel)}</td><td class="center num-cell">${escapeHtml(page.pageQuantity)}</td>${showPrice ? `<td></td><td class="right num-cell">${escapeHtml(page.pageAmountText ?? '')}</td>` : ''}</tr>`;
       goodsTableHtml = `<table class="main">${colgroup}<thead><tr><th>序</th><th>存货名称</th><th>款号</th><th>颜色/版型</th>${page.headerSizes.map(s => `<th class="size-head">${escapeHtml(s)}</th>`).join('')}<th>数量</th>${showPrice ? '<th>单价</th><th>金额</th>' : ''}</tr></thead><tbody>${bodyRows}</tbody></table>`;
     }
 
