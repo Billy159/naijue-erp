@@ -58,7 +58,7 @@ export function createTransferService(dependencies: TransferDependencies): {
         requireDomain(receipt.requestHash === fingerprint, "IDEMPOTENCY_CONFLICT", "The original key has different content");
         const current = await tx.getTransfer(receipt.targetTransferId);
         requireDomain(current, "DOCUMENT_NOT_FOUND", "Committed target is unavailable");
-        await authorization.assertAllowed(submitted.actor, submitted.action, current.document, undefined, tx);
+        await authorization.assertAllowed(submitted.actor, submitted.action, current.document, undefined, tx, "RECEIPT");
         return receipt.result;
       }
       let command:LegacyTransferCommand,proposalHandled=false,resolvedStored:StoredTransfer|undefined,preparedAt:string|undefined,preparedOperationId:EntityId<'operation'>|undefined;

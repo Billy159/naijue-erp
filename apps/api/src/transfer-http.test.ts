@@ -1,4 +1,5 @@
 import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/document-payload-budget.ts";
+import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
@@ -319,30 +320,40 @@ test("A01 transfer HTTP carries exact capacity errors and keeps rejected SAVE at
   }
 });
 
-test("SYNTHETIC transfer HTTP: salesperson cannot submit UNAPPROVE but can recover a pre-upgrade committed UNAPPROVE receipt within hall visibility", async t => {
+test("SYNTHETIC transfer HTTP: salesperson cannot submit UNAPPROVE but can recover or replay a pre-upgrade committed UNAPPROVE receipt within hall visibility", async t => {
   const f = await setup(t);
   assert.equal((await f.post(save())).statusCode, 200);
   assert.equal((await f.command("APPROVE", 1)).statusCode, 200);
   assert.equal((await f.command("UNAPPROVE", 2, "new-unapprove")).statusCode, 403);
+  const legacyResult = { operationId: sid("operation", 9001), transferId: ids.transfer, version: 3 as never, status: "DRAFT" as const, ledgerEntryIds: [] };
   await f.store.transaction(async tx => {
     await tx.insertReceipt({
       id: sid("operation", 9001),
       actorAccountId: actor.accountId,
       requestKey: "legacy-unapprove",
-      requestHash: "legacy-hash",
+      requestHash: requestHash({ action: "UNAPPROVE", requestKey: "legacy-unapprove", expectedVersion: 2, transferId: ids.transfer, actor: { accountId: actor.accountId } } as never),
       action: "UNAPPROVE",
       targetTransferId: ids.transfer,
       status: "COMMITTED",
-      result: { operationId: sid("operation", 9001), transferId: ids.transfer, version: 3 as never, status: "DRAFT", ledgerEntryIds: [] },
+      result: legacyResult,
       completedAt: "2026-10-20T12:00:00Z",
     });
   });
+  const before = f.store.snapshot();
   const recovered = await f.app.inject({ url: "/transfers/receipts/legacy-unapprove" });
   assert.equal(recovered.statusCode, 200, recovered.body);
   assert.equal(recovered.json().action, "UNAPPROVE");
   assert.equal(recovered.json().requestKey, "legacy-unapprove");
+  const replayed = await f.command("UNAPPROVE", 2, "legacy-unapprove");
+  assert.equal(replayed.statusCode, 200, replayed.body);
+  assert.deepEqual(replayed.json(), legacyResult);
+  assert.deepEqual(f.store.snapshot(), before);
+  const mismatched = await f.command("UNAPPROVE", 1, "legacy-unapprove");
+  assert.equal(mismatched.statusCode, 409, mismatched.body);
+  assert.equal(mismatched.json().error.code, "IDEMPOTENCY_CONFLICT");
   const current = f.store.snapshot().identities.get(actor.accountId)!;
   f.authenticateAs({ ...actor, hallId: ids.otherHall });
   f.store.seedIdentity({ ...current, hallId: ids.otherHall, hallEnabled: true });
   assert.equal((await f.app.inject({ url: "/transfers/receipts/legacy-unapprove" })).statusCode, 403);
+  assert.equal((await f.command("UNAPPROVE", 2, "legacy-unapprove")).statusCode, 403);
 });
