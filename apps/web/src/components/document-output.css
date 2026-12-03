@@ -23,20 +23,20 @@
 .slip-sheet.is-print-only .slip-sprocket{border-color:rgba(156,163,175,.4);background:repeating-linear-gradient(-45deg,rgba(243,244,246,.7),rgba(243,244,246,.7) 4px,transparent 4px,transparent 8px)}
 .slip-sheet.is-print-only .slip-hole{opacity:0}
 .slip-sheet.is-print-only .slip-safe-label{display:block}
-.slip-printable{position:absolute;left:47px;right:47px;top:0;bottom:0;padding:10px 13px 9px;display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden}
-.slip-head-bar{position:relative;margin-bottom:2px}
-.slip-void-banner{text-align:center;font-size:10px;font-weight:700;border:1px solid currentColor;padding:1px 6px;margin-bottom:2px}
+.slip-printable{position:absolute;left:47px;right:47px;top:0;bottom:0;padding:8px 13px 8px;display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden}
+.slip-head-bar{position:relative;margin-bottom:1.5px}
+.slip-void-banner{text-align:center;font-size:9.5px;font-weight:700;border:1px solid currentColor;padding:.5px 6px;margin-bottom:1.5px}
 .slip-settle.is-full{width:58%}.slip-settle-cont-title{font-size:10px;font-weight:700;margin-bottom:2px}
 .slip-helper-tip{color:var(--color-text-3);font-size:11px;word-break:break-all}
-.slip-title{padding:0 68px;font-size:13.5px;font-weight:700;letter-spacing:2px;text-align:center;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.slip-pager{position:absolute;right:0;top:2px;font-size:8.5px}
-.slip-meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:1px 10px;font-size:9px;line-height:12px;margin-bottom:3px}.slip-meta>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slip-title{padding:0 68px;font-size:13px;font-weight:700;letter-spacing:2px;text-align:center;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slip-pager{position:absolute;right:0;top:1.5px;font-size:8.5px}
+.slip-meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.5px 10px;font-size:8.5px;line-height:11px;margin-bottom:2px}.slip-meta>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .slip-body{flex:1;min-height:0}
-.slip-sheet .slip-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8px;line-height:9.5px}
+.slip-sheet .slip-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:7.5px;line-height:9px}
 .slip-sheet.is-print-only .slip-table th,.slip-sheet.is-print-only .slip-table td{border:.75px solid #111827}
 .slip-sheet.is-realistic .slip-table th,.slip-sheet.is-realistic .slip-table td{border:.75px solid #1b3b8c}
-.slip-sheet .slip-table th,.slip-sheet .slip-table td{padding:1px 2.5px;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;height:11px}
-.slip-sheet .slip-table th{font-weight:700;text-align:center;background:transparent;height:13px;padding:1.5px 2px}
+.slip-sheet .slip-table th,.slip-sheet .slip-table td{padding:.5px 2px;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;height:10px}
+.slip-sheet .slip-table th{font-weight:700;text-align:center;background:transparent;height:12px;padding:1px 2px}
 .slip-sheet.is-realistic .slip-table th{background:rgba(27,59,140,.06);color:#16327a}
 .slip-sheet.is-print-only .slip-table th{background:transparent;color:#111827}
 .slip-sheet .slip-table th.slip-size-head,.slip-sheet .slip-table td.slip-size-head{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all;font-size:7.5px;line-height:9px;padding:1px 1.5px}

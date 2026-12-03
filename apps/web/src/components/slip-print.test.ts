@@ -14,7 +14,7 @@ import {
   paginateSlipDocument,
   resolveSlipTitle,
 } from './slip-print.ts';
-import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript, resolveLocalPrinterName } from './local-print-bridge.ts';
+import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript, probeLocalPrintBridge, resolveLocalPrinterName } from './local-print-bridge.ts';
 
 test('sales and transfer print HTML use 241mm x 93mm wide-edge paper and default Naijue titles', () => {
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.viewMode, 'print-only');
@@ -541,7 +541,7 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: false, printers: bridge.printers }), '');
 });
 
-test('20-row transfer slip fits on one 241x93mm page, realistic th is shaded, and settings isolate by document kind', () => {
+test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner height, outdated helper is rejected, and Mac PDF renders footer cleanly', async () => {
   const tSource = transferFixture();
   const baseLine = tSource.document.lines[0]!, baseSku = tSource.catalog.skus[0]!;
   const skus = Array.from({ length: 20 }, (_, idx) => ({
@@ -564,6 +564,71 @@ test('20-row transfer slip fits on one 241x93mm page, realistic th is shaded, an
   const tPages = paginateSlipDocument(tDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
   assert.equal(tPages.length, 1);
   assert.equal(tPages[0]!.entries.filter(e => e.kind === 'row').length, 20);
+  const tReq = buildLocalPrintBridgeRequest(tDoc.slipPrint!, tPages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 }, 'EPSON_LQ');
+  assert.equal(tReq.paperWidthMm, 241);
+  assert.equal(tReq.paperHeightMm, 93);
+
+  const voidTransferDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus }, document: { ...tSource.document, header: { ...tSource.document.header, status: 'VOID' }, lines: twentyLines } });
+  const voidPages = paginateSlipDocument(voidTransferDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.equal(voidPages.length, 2, 'VOID transfer reserves banner budget and overflows rows 19-20 to page 2');
+  assert.equal(voidPages[0]!.entries.filter(e => e.kind === 'row').length, 18);
+
+  const winPs1B64 = buildLocalPrintHelperScript('windows').content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
+  const winPs1 = Buffer.from(winPs1B64, 'base64').toString('utf8');
+  assert.match(winPs1, /Naijue241x93.*949,366/);
+  assert.match(winPs1, /paperSize='241x93mm'/);
+
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true, service: 'naijue-print-helper', platform: 'win32', printers: [{ name: 'EPSON', isDefault: true }] }), { status: 200 })) as typeof fetch;
+    const oldStatus = await probeLocalPrintBridge();
+    assert.equal(oldStatus.connected, false);
+    assert.equal(oldStatus.outdated, true);
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true, service: 'naijue-print-helper', version: 2, paperSize: '241x93mm', platform: 'win32', printers: [{ name: 'EPSON', isDefault: true }] }), { status: 200 })) as typeof fetch;
+    const newStatus = await probeLocalPrintBridge();
+    assert.equal(newStatus.connected, true);
+    assert.equal(newStatus.outdated, undefined);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  if (process.platform === 'darwin') {
+    const macScript = buildLocalPrintHelperScript('macos').content;
+    const jxaMatch = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)][1]!;
+    const plSource = Buffer.from([...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)][0]![1]!, 'base64').toString('utf8');
+    assert.match(plSource, /media=Custom\.241x93mm/);
+    assert.match(plSource, /paperSize => '241x93mm'/);
+    let dir: string | null = null;
+    try { dir = mkdtempSync(join(tmpdir(), 'naijue-20r-')); } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EROFS') throw err;
+    }
+    if (dir) {
+      try {
+        const jxaPath = join(dir, 'render.js'), jsonPath = join(dir, 'job.json'), pdfPath = join(dir, 'out.pdf');
+        writeFileSync(jxaPath, Buffer.from(jxaMatch[1]!, 'base64'));
+        writeFileSync(jsonPath, JSON.stringify(tReq));
+        execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', jxaPath, jsonPath, pdfPath], { stdio: 'pipe' });
+        const bottomInk = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
+          ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
+          function run(argv) {
+            var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
+            var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(1024, 395), $.kPDFDisplayBoxMediaBox);
+            var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
+            var inkBottom = 0;
+            for (var y = 365; y < 392; y += 1) for (var x = 80; x < 940; x += 2) {
+              var c = rep.colorAtXY(x, y); if (c.redComponent < 0.45 && c.alphaComponent > 0.9) inkBottom++;
+            }
+            return JSON.stringify({ pages: Number(doc.pageCount), inkBottom: inkBottom });
+          }
+        `, '--', pdfPath], { encoding: 'utf8' }).trim();
+        const parsed = JSON.parse(bottomInk) as { pages: number; inkBottom: number };
+        assert.equal(parsed.pages, 1);
+        assert.ok(parsed.inkBottom > 20, `expected 20-row footer ink in bottom safe band, got ${bottomInk}`);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+  }
 
   const legacyClamped = clampSlipConfig({ rowsPerPage: 16 } as unknown as Record<string, unknown>);
   assert.equal(legacyClamped.salesRowsPerPage, 16);
