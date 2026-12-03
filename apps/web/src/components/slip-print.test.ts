@@ -389,7 +389,9 @@ test('horizontal offset clamps to +-3.5mm safe band, 40-char product codes wrap 
   assert.match(html, new RegExp(`<td class="center num-cell">${codeB}</td>`));
 
   const winBat = buildLocalPrintHelperScript('windows').content;
-  assert.match(winBat, /Stop-Process -Id \$k -Force/);
+  assert.doesNotMatch(winBat, /Get-NetTCPConnection/);
+  assert.match(winBat, /\/shutdown/);
+  assert.match(winBat, /NaijuePrintHelper\*print-helper\.ps1/);
   assert.match(winBat, /if\(Test-Path -LiteralPath \$pf\)\{Remove-Item -LiteralPath \$pf -Force -ErrorAction SilentlyContinue\};exit 0/);
   assert.match(winBat, /\[int\]\$r\.pid -eq \$want/);
   for (const line of winBat.split('\r\n')) {
