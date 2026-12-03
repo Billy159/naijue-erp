@@ -51,8 +51,8 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
       signal: combined,
     });
     if (!response.ok) return { connected: false, printers: [] };
-    const data = await response.json() as { ok?: boolean; platform?: string; printers?: unknown };
-    if (!data?.ok || !Array.isArray(data.printers)) return { connected: false, printers: [] };
+    const data = await response.json() as { ok?: boolean; service?: string; platform?: string; printers?: unknown };
+    if (!data?.ok || data.service !== 'naijue-print-helper' || !Array.isArray(data.printers)) return { connected: false, printers: [] };
     const printers: LocalPrinterInfo[] = [];
     for (const item of data.printers) {
       if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
@@ -377,7 +377,7 @@ while($true){
     if($req.method -eq 'GET' -and $req.path -eq '/health'){
       $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName
       $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}
-      Write-Http $stream 200 'OK' $origin @{ok=$true;platform='win32';pid=$PID;printers=$list}; continue
+      Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';platform='win32';pid=$PID;printers=$list}; continue
     }
     if($req.method -eq 'POST' -and $req.path -eq '/print'){
       if($req.headers['x-naijue-print'] -ne '1'){Write-Http $stream 403 'Forbidden' $origin @{ok=$false;error='FORBIDDEN'}; continue}
@@ -441,13 +441,14 @@ sub read_req {
   return { method => $method, path => $path, headers => \\%hdrs, body => $body };
 }
 my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $PORT, Proto => 'tcp', Listen => 16, ReuseAddr => 1) or die "Cannot bind 127.0.0.1:$PORT: $!";
+if (open(my $pfh, '>', "$BASE/helper.pid")) { print $pfh "$$"; close $pfh; }
 while (my $client = $server->accept()) {
   binmode($client); my $origin = '*';
   eval {
     local $SIG{ALRM} = sub { die 'Request timeout' }; alarm(15); my $req = read_req($client); alarm(0); return unless $req;
     $origin = $req->{headers}{origin} || '*';
     if ($req->{method} eq 'OPTIONS') { write_http($client, 204, 'No Content', $origin, undef); return; }
-    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
+    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
       if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
       my $job = decode_json($req->{body});
@@ -613,7 +614,7 @@ export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { re
       'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$pf=Join-Path $dir \'helper.pid\';$ids=[System.Collections.Generic.HashSet[int]]::new();if(Test-Path -LiteralPath $pf){$v=0;if([int]::TryParse([string](Get-Content -LiteralPath $pf -ErrorAction SilentlyContinue|Select-Object -First 1),[ref]$v) -and $v -gt 0 -and $v -ne $PID){[void]$ids.Add($v)}};try{Get-CimInstance Win32_Process -Filter \'Name=\'\'powershell.exe\'\'\' -ErrorAction SilentlyContinue|Where-Object{$_.ProcessId -ne $PID -and $_.CommandLine -like \'*NaijuePrintHelper*print-helper.ps1*\'}|ForEach-Object{[void]$ids.Add([int]$_.ProcessId)}}catch{};foreach($k in $ids){try{Stop-Process -Id $k -Force -ErrorAction SilentlyContinue}catch{}};if(Test-Path -LiteralPath $pf){Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue};exit 0" || (echo 停止旧版打印小助手失败 & pause & exit /b 1)',
       'powershell -NoProfile -Command "try{if(Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue){Get-NetTCPConnection -LocalPort 19877 -State Listen -ErrorAction SilentlyContinue|Where-Object{$_.OwningProcess -gt 0 -and $_.OwningProcess -ne $PID}|ForEach-Object{Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue}}}catch{};$busy=$false;for($w=0;$w -lt 15;$w++){$busy=$false;try{$c=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$c.Close();$busy=$true}catch{};if(-not $busy){break};Start-Sleep -Milliseconds 200};if($busy){exit 1};exit 0" || (echo 19877 端口仍被占用，请关闭占用程序后重试 & pause & exit /b 1)',
       'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');$ps1=Join-Path $dir \'print-helper.ps1\';[IO.File]::WriteAllBytes($ps1,[Convert]::FromBase64String($b64));$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[char]34;$cmd=\'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList ($q+$vbs+$q);exit 0" || (echo 写入或启动本机打印小助手失败 & pause & exit /b 1)',
-      'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$ok=$false;for($t=0;$t -lt 15;$t++){Start-Sleep -Milliseconds 300;try{if(-not (Test-Path -LiteralPath $pf)){continue};$want=[int](Get-Content -LiteralPath $pf -ErrorAction Stop|Select-Object -First 1);$r=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 1;if($r.ok -and [int]$r.pid -eq $want){$ok=$true;break}}catch{}};if(-not $ok){exit 1};exit 0" || (echo 新版本机打印小助手未能监听 19877 端口 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$ok=$false;for($t=0;$t -lt 15;$t++){Start-Sleep -Milliseconds 300;try{if(-not (Test-Path -LiteralPath $pf)){continue};$want=[int](Get-Content -LiteralPath $pf -ErrorAction Stop|Select-Object -First 1);$r=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 1;if($r.ok -and $r.service -eq \'naijue-print-helper\' -and [int]$r.pid -eq $want){$ok=$true;break}}catch{}};if(-not $ok){exit 1};exit 0" || (echo 新版本机打印小助手未能监听 19877 端口 & pause & exit /b 1)',
       'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
       'pause',
       'exit /b 0',
@@ -640,15 +641,31 @@ close $fh or die $!;
 ' "$DIR/server.pl" "$PLIST"
 /usr/bin/plutil -lint "$PLIST" >/dev/null
 UID_VAL="$(id -u)"
-launchctl bootout "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
+launchctl bootout "gui/$UID_VAL/com.naijue.print-helper" 2>/dev/null || launchctl bootout "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
 /usr/bin/pkill -f "$DIR/server.pl" 2>/dev/null || true
-sleep 0.3
+rm -f "$DIR/helper.pid"
+BUSY=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  if /usr/bin/perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>19877,Proto=>"tcp",Timeout=>0.2)?0:1)'; then
+    BUSY=1; sleep 0.2
+  else
+    BUSY=0; break
+  fi
+done
+if [ "$BUSY" -eq 1 ]; then
+  echo "19877 端口已被其他程序占用，请关闭占用程序后重试。" >&2
+  exit 1
+fi
 launchctl bootstrap "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
 OK=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-  if /usr/bin/curl -fsS --max-time 1 http://127.0.0.1:19877/health >/dev/null 2>&1; then
-    OK=1
-    break
+  if [ -s "$DIR/helper.pid" ]; then
+    WANT_PID="$(cat "$DIR/helper.pid")"
+    BODY="$(/usr/bin/curl -fsS --max-time 1 http://127.0.0.1:19877/health 2>/dev/null || true)"
+    if [ -n "$BODY" ] && /usr/bin/perl -MJSON::PP -e 'my $d=eval{decode_json($ARGV[0])}; exit(($d && $d->{ok} && ($d->{service}//"") eq "naijue-print-helper" && int($d->{pid}//0)==int($ARGV[1]))?0:1)' "$BODY" "$WANT_PID"; then
+      OK=1
+      break
+    fi
   fi
   sleep 0.3
 done

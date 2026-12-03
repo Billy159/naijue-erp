@@ -228,13 +228,18 @@ function buildFitLabels(fitNames: Iterable<string | null>): (fitName: string | n
   };
 }
 
-function makeSizeHeaderCompactor(): { readonly headerOf: (size: string) => string; readonly notesFor: (sizes: readonly string[], activeMask: readonly boolean[]) => string } {
+function makeSizeHeaderCompactor(existingSizes: Iterable<string>): { readonly headerOf: (size: string) => string; readonly notesFor: (sizes: readonly string[], activeMask: readonly boolean[]) => string } {
+  const used = new Set<string>(existingSizes);
   const tags = new Map<string, string>();
+  let seq = 1;
   const headerOf = (size: string): string => {
     if (displayUnits(size) <= 12) return size;
     let tag = tags.get(size);
     if (!tag) {
-      tag = `码#${tags.size + 1}`;
+      while (used.has(`码#${seq}`)) seq += 1;
+      tag = `码#${seq}`;
+      seq += 1;
+      used.add(tag);
       tags.set(size, tag);
     }
     return tag;
@@ -336,7 +341,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
   };
 
   const rawRows: SlipMatrixRow[] = [];
-  const sizeCompactor = makeSizeHeaderCompactor();
+  const sizeCompactor = makeSizeHeaderCompactor([...familySizes.tops, ...familySizes.numeric, ...familySizes.other]);
   let maxCols = 6;
   for (const entry of grouped.values()) {
     const allSizes = orderedSizes[entry.family];
@@ -416,7 +421,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
   const fitLabelOf = buildFitLabels(matrices.flatMap(section => section.rows.map(row => row.current.fitName)));
 
   const rawRows: SlipMatrixRow[] = [];
-  const sizeCompactor = makeSizeHeaderCompactor();
+  const sizeCompactor = makeSizeHeaderCompactor(matrices.flatMap(section => section.group.members.map(m => m.name)));
   let maxCols = 6;
   for (const section of matrices) {
     const members = section.group.members;

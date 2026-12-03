@@ -304,6 +304,8 @@ test('8-size-column priced sales slip wraps long size headers without truncation
   assert.doesNotMatch(macScript, /\bswiftc\b|\bpython3\b/);
   assert.match(macScript, /\/usr\/bin\/perl/);
   assert.match(macScript, /\/usr\/bin\/plutil -lint/);
+  assert.match(macScript, /helper\.pid/);
+  assert.match(macScript, /naijue-print-helper/);
   if (process.platform === 'darwin') {
     const matches = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)];
     assert.equal(matches.length, 2);
@@ -434,7 +436,7 @@ test('oversized 240-char historical size snapshot compacts table header tag and 
   const source = salesFixture();
   const baseLine = source.document.lines[0]!;
   const hugeSize = '特体定制尺码说明'.repeat(30); // 240 CJK chars
-  const sizes = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', hugeSize];
+  const sizes = ['码#1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', hugeSize];
   const lines = sizes.map((sizeName, idx) => ({
     ...baseLine,
     id: `00000000-0000-0000-0000-0000000070${String(idx).padStart(2, '0')}` as typeof baseLine.id,
@@ -451,11 +453,12 @@ test('oversized 240-char historical size snapshot compacts table header tag and 
   });
   const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
   assert.ok(pages.every(p => p.headerSizes.every(h => h.length <= 12)), 'every size column header stays compact <= 12 chars');
-  assert.ok(pages[0]!.headerSizes.includes('码#1'));
+  assert.equal(new Set(pages[0]!.headerSizes).size, 8, 'compact tag avoids colliding with literal size 码#1');
+  assert.ok(pages[0]!.headerSizes.includes('码#1') && pages[0]!.headerSizes.includes('码#2'));
   const combinedColor = pages.flatMap(p => p.entries).filter(e => e.kind === 'row').map(e => e.row.colorLabel).join('');
-  assert.ok(combinedColor.includes(`[码#1:${hugeSize}]`), 'full 240-char historical size name is preserved across row slices');
+  assert.ok(combinedColor.includes(`[码#2:${hugeSize}]`), 'full 240-char historical size name is preserved across row slices');
   assert.equal(pages[0]!.pageQuantity, '8');
   assert.equal(pages[0]!.pageAmountText, '800.00');
   const html = createDocumentPrintHtml(doc);
-  assert.match(html, /<th class="size-head">码#1<\/th>/);
+  assert.match(html, /<th class="size-head">码#2<\/th>/);
 });
