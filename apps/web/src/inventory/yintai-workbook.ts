@@ -23,7 +23,7 @@ export function* yintaiProductRows(product: InventoryProduct, details: Metadata)
 }
 
 function inlineProductMetadata(product: InventoryProduct): Metadata | null {
-  if (product.systemCode === undefined || product.retailPrice === undefined || !product.colorFits.every(g => g.skus?.every(s => s.mainBarcode !== undefined))) return null;
+  if (product.systemCode === undefined || product.retailPrice === undefined || !product.colorFits.every(g => g.skus?.length === product.sizes.length && g.skus.every(s => s.mainBarcode !== undefined))) return null;
   const barcodes = new Map<string, string>();
   for (const g of product.colorFits) for (const s of g.skus ?? []) if (s.mainBarcode) barcodes.set(s.skuId, s.mainBarcode);
   return { systemCode: product.systemCode, retailPrice: product.retailPrice, barcodes };

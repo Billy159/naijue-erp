@@ -426,6 +426,9 @@ test("v17 editing fills missing only and preserves retained IDs codes disabled s
     assert.deepEqual(f.state()!.skus, next.skus);
     assert.equal(f.selectionReads(), reads);
     await assert.rejects(f.service.executeV2(actor, { ...c, requestKey: "v17-group-change", expectedVersion: 3, values: { ...c.values, sizeGroupId: gid(899) } }), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
+    const writesBefore = f.writes();
+    await assert.rejects(f.service.executeV2(actor, { action: "EDIT", requestKey: "v17-group-change-no-selection", id: first.targetId, expectedVersion: 3, values: { ...c.values, sizeGroupId: gid(899) }, skus: [], barcodes: [] }), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
+    assert.equal(f.writes(), writesBefore);
 });
 test("v17 malformed input overlap complete-group bounds and missing original reader reject without writes", async () => {
     const c = { ...commandV2("v17-negative"), skus: [], barcodes: [], skuSelection: { colorIds: [gid(806)], fitIds: [gid(807)] } };
