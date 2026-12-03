@@ -39,7 +39,7 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
       acceptedSequence=state.success.sequence;needsListRefresh=false;
     }
   });
-  const list=Object.freeze({list:listQuery,dispose:()=>listQuery.dispose()});
+  const list=Object.freeze({list:listQuery,readTotals:listReader.readSalesTotals,dispose:()=>listQuery.dispose()});
   const proposal = new SalesProposalSession(scope, current, runtime.onAccessFailure);
   const editor = new SalesEditorSession({
     scope, principal, reader: editReader, ...(ordinary ? {documentListProfile: options.documentListProfile} : {}),

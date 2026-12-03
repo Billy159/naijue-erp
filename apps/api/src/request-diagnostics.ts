@@ -83,6 +83,7 @@ const readRoutes = new Set([
   '/transfers/history/query',
   '/transfers/query',
   '/transfers/receipts/:requestKey',
+  '/transfers/totals/query',
   '/transfers/warehouses/query',
 ]);
 const routes = new Set([
