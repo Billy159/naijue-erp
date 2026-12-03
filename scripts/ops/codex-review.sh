@@ -175,10 +175,11 @@ EOF
 GIT_DIR_PATH="$(git -C "$ROOT" rev-parse --absolute-git-dir)"
 LIVE_LOG_FILE="${CODEX_REVIEW_LOG_FILE:-${GIT_DIR_PATH}/codex-review-live.log}"
 HEARTBEAT_SEC="${CODEX_REVIEW_HEARTBEAT_SEC:-15}"
-if [[ ! "$HEARTBEAT_SEC" =~ ^[0-9]+$ ]] || [[ "$HEARTBEAT_SEC" -lt 1 ]]; then
+if [[ ! "$HEARTBEAT_SEC" =~ ^[0-9]+$ ]] || (( 10#$HEARTBEAT_SEC < 1 )); then
   echo "Invalid CODEX_REVIEW_HEARTBEAT_SEC '$HEARTBEAT_SEC': must be a positive integer." >&2
   exit 2
 fi
+HEARTBEAT_SEC="$((10#$HEARTBEAT_SEC))"
 
 DIFF_BYTES="$(wc -c < "$DIFF_FILE" | tr -d ' ')"
 DIFF_FILES_COUNT="$(git -C "$ROOT" diff --name-only "${BASE_OID}..${HEAD_SHA}" | wc -l | tr -d ' ')"
@@ -275,13 +276,38 @@ let lastOutputAt = Date.now();
 let phase = "启动中";
 let cmdCount = 0;
 let activeCmd = "";
+let stdoutClosed = false;
+let stderrClosed = false;
 const announcedCmdIds = new Set();
+
+process.stdout.on("error", err => {
+  if (err && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED")) {
+    stdoutClosed = true;
+  }
+});
+
+process.stderr.on("error", err => {
+  if (err && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED")) {
+    stderrClosed = true;
+  }
+});
+
+function safeWrite(stream, closedGetter, setClosed, text) {
+  if (closedGetter() || stream.destroyed || !stream.writable) return;
+  try {
+    stream.write(text);
+  } catch (err) {
+    if (err && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED")) {
+      setClosed();
+    }
+  }
+}
 
 function emit(message) {
   const clean = String(message || "").replace(/\s+/g, " ").trim();
   if (!clean) return;
   const line = `[${formatElapsed()}] ${clean}`;
-  process.stdout.write(`${line}\n`);
+  safeWrite(process.stdout, () => stdoutClosed, () => { stdoutClosed = true; }, `${line}\n`);
   appendLog(line);
   lastOutputAt = Date.now();
 }
@@ -290,7 +316,7 @@ function emitErr(message) {
   const clean = String(message || "").replace(/\r/g, "").trim();
   if (!clean) return;
   const line = `[${formatElapsed()}] [stderr] ${clean}`;
-  process.stderr.write(`${line}\n`);
+  safeWrite(process.stderr, () => stderrClosed, () => { stderrClosed = true; }, `${line}\n`);
   appendLog(line);
   lastOutputAt = Date.now();
 }
@@ -405,9 +431,16 @@ function handleJsonLine(rawLine) {
       return;
     }
     if (itemType === "agent_message") {
-      phase = "汇总审查结论";
       activeCmd = "";
-      emit("已收到结构化审查结果，正在校验...");
+      const msgText = typeof item.text === "string" ? item.text.trim() : "";
+      if (msgText.startsWith("{")) {
+        phase = "汇总审查结论";
+        emit("已收到结构化审查结果，正在校验...");
+      } else {
+        phase = "深度分析中";
+        const firstLine = msgText.split(/\r?\n/).map(l => l.trim()).find(Boolean) || "";
+        if (firstLine) emit(`审查说明：${truncate(firstLine, 92)}`);
+      }
       return;
     }
     if (itemType === "error") {
@@ -523,6 +556,10 @@ fi
 
 if ! node -e '
 const fs = require("node:fs");
+process.stdout.on("error", err => {
+  if (err && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED")) return;
+  throw err;
+});
 const [outJsonPath, round, stateFile, descFile, liveLogFile] = process.argv.slice(1);
 const raw = fs.readFileSync(outJsonPath, "utf8");
 const data = JSON.parse(raw);
