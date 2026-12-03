@@ -389,9 +389,9 @@ test('horizontal offset clamps to +-3.5mm safe band, 40-char product codes wrap 
   assert.match(html, new RegExp(`<td class="center num-cell">${codeB}</td>`));
 
   const winBat = buildLocalPrintHelperScript('windows').content;
-  assert.doesNotMatch(winBat, /Get-NetTCPConnection/);
+  assert.doesNotMatch(winBat, /Get-NetTCPConnection|Stop-Process/);
+  assert.match(winBat, /\/health' -TimeoutSec 20/);
   assert.match(winBat, /\/shutdown/);
-  assert.match(winBat, /NaijuePrintHelper\*print-helper\.ps1/);
   assert.match(winBat, /if\(Test-Path -LiteralPath \$pf\)\{Remove-Item -LiteralPath \$pf -Force -ErrorAction SilentlyContinue\};exit 0/);
   assert.match(winBat, /\[int\]\$r\.pid -eq \$want/);
   for (const line of winBat.split('\r\n')) {
@@ -463,4 +463,14 @@ test('oversized 240-char historical size snapshot compacts table header tag and 
   assert.equal(pages[0]!.pageAmountText, '800.00');
   const html = createDocumentPrintHtml(doc);
   assert.match(html, /<th class="size-head">码#2<\/th>/);
+
+  const multilineAcct = Array.from({ length: 40 }, (_, i) => `户${i}`).join('\n');
+  const mlDoc = salesDocumentOutput({
+    ...source,
+    settlementNames: [{ ...source.settlementNames[0]!, accountNameSnapshot: multilineAcct }],
+  });
+  const mlPages = paginateSlipDocument(mlDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  const mlReq = buildLocalPrintBridgeRequest(mlDoc.slipPrint!, mlPages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
+  assert.doesNotMatch(JSON.stringify(mlReq.pages), /\\n|\\r/, 'embedded newlines collapse to spaces for native renderers');
+  assert.ok(mlPages.flatMap(p => p.settlements).map(s => s.accountName).join('').includes('户39'));
 });

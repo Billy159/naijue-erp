@@ -115,6 +115,10 @@ export function formatMinorMoney(minor: string): string {
   return `${neg ? '-' : ''}${yuan}.${cents}`;
 }
 
+function cleanInline(text: string): string {
+  return text.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ');
+}
+
 export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefined): SlipPrintConfig {
   const src = input ?? {};
   const clampNum = (value: unknown, min: number, max: number, fallback: number, step: number): number => {
@@ -129,10 +133,10 @@ export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefin
     offsetYMm: clampNum(src.offsetYMm, -5, 5, DEFAULT_SLIP_PRINT_CONFIG.offsetYMm, 0.5),
     rowsPerPage: clampNum(src.rowsPerPage, 4, 8, DEFAULT_SLIP_PRINT_CONFIG.rowsPerPage, 1),
     hideSalesPrice: typeof src.hideSalesPrice === 'boolean' ? src.hideSalesPrice : DEFAULT_SLIP_PRINT_CONFIG.hideSalesPrice,
-    salesTitle: typeof src.salesTitle === 'string' ? src.salesTitle.slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.salesTitle,
-    transferTitle: typeof src.transferTitle === 'string' ? src.transferTitle.slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.transferTitle,
+    salesTitle: typeof src.salesTitle === 'string' ? cleanInline(src.salesTitle).slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.salesTitle,
+    transferTitle: typeof src.transferTitle === 'string' ? cleanInline(src.transferTitle).slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.transferTitle,
     showAddress: typeof src.showAddress === 'boolean' ? src.showAddress : DEFAULT_SLIP_PRINT_CONFIG.showAddress,
-    addressText: typeof src.addressText === 'string' ? src.addressText.slice(0, 160) : DEFAULT_SLIP_PRINT_CONFIG.addressText,
+    addressText: typeof src.addressText === 'string' ? cleanInline(src.addressText).slice(0, 160) : DEFAULT_SLIP_PRINT_CONFIG.addressText,
   };
 }
 
@@ -285,15 +289,15 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
     const qty = BigInt(line.quantity);
     const amount = BigInt(line.lineAmount);
     totalQuantity += qty;
-    const size = line.snapshot.sizeName?.trim() || '未记录';
+    const size = cleanInline(line.snapshot.sizeName?.trim() || '未记录');
     const family = classifySize(size);
     familySizes[family].add(size);
 
-    const baseColor = line.snapshot.colorName ?? '未记录';
+    const baseColor = cleanInline(line.snapshot.colorName ?? '未记录');
     const fitRaw = line.snapshot.fitName;
-    const colorLabel = `${baseColor}/${fitLabelOf(fitRaw)}`;
-    const displayName = (line.snapshot.productName ?? '未记录') + (line.isGift === true ? '（赠品）' : '');
-    const productCode = line.snapshot.productCode ?? '未记录';
+    const colorLabel = `${baseColor}/${cleanInline(fitLabelOf(fitRaw))}`;
+    const displayName = cleanInline((line.snapshot.productName ?? '未记录') + (line.isGift === true ? '（赠品）' : ''));
+    const productCode = cleanInline(line.snapshot.productCode ?? '未记录');
     const sign = qty < 0n ? 'NEG' : 'POS';
     const completeSnapshot = Boolean(
       line.snapshot.productCode?.trim()
@@ -393,21 +397,21 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
     slotCount,
     rows,
     totalQuantity: totalQuantity.toString(),
-    note: h.note?.trim() ?? '',
-    makerName: data.referenceNames.createdByName ?? '—',
+    note: cleanInline(h.note?.trim() ?? ''),
+    makerName: cleanInline(data.referenceNames.createdByName ?? '—'),
     sales: {
-      warehouseName: data.referenceNames.warehouseName ?? '未记录',
-      customerName: data.referenceNames.customerName ?? '未记录',
+      warehouseName: cleanInline(data.referenceNames.warehouseName ?? '未记录'),
+      customerName: cleanInline(data.referenceNames.customerName ?? '未记录'),
       orderDiscountText: formatMinorMoney(h.orderDiscount),
       grossAmountText: formatMinorMoney(h.grossAmount),
       netDueText: formatMinorMoney(h.netDue),
-      printerUserName: operatorName?.trim() || '—',
+      printerUserName: cleanInline(operatorName?.trim() || '—'),
       settlements: settlements.map(row => {
         const ref = settleNames.get(row.id);
         const signedMinor = row.direction === 'REFUND' ? (-BigInt(row.amount)).toString() : row.amount;
         return {
-          methodName: ref?.methodNameSnapshot ?? '未记录',
-          accountName: ref?.accountNameSnapshot ?? '未记录',
+          methodName: cleanInline(ref?.methodNameSnapshot ?? '未记录'),
+          accountName: cleanInline(ref?.accountNameSnapshot ?? '未记录'),
           amountText: formatMinorMoney(signedMinor),
         };
       }),
@@ -428,7 +432,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
     for (let start = 0; start < members.length; start += MAX_SLOTS_PER_ROW) {
       const slice = members.slice(start, start + MAX_SLOTS_PER_ROW);
       if (slice.length > maxCols) maxCols = Math.min(MAX_SLOTS_PER_ROW, slice.length);
-      const rawSizeLabels = slice.map(m => m.name);
+      const rawSizeLabels = slice.map(m => cleanInline(m.name));
       const sizeLabels = rawSizeLabels.map(sizeCompactor.headerOf);
       for (const row of section.rows) {
         const quantities = slice.map(m => {
@@ -436,7 +440,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
           const qty = sku ? row.quantities.get(sku.skuId) : undefined;
           return qty !== undefined && qty !== 0n ? qty.toString() : '';
         });
-        const colorLabel = `${row.current.colorName}/${fitLabelOf(row.current.fitName)}`
+        const colorLabel = `${cleanInline(row.current.colorName)}/${cleanInline(fitLabelOf(row.current.fitName))}`
           + sizeCompactor.notesFor(rawSizeLabels, quantities.map(Boolean));
         const chunkQty = slice.reduce((sum, m) => {
           const sku = row.skus.get(m.sizeId);
@@ -445,10 +449,10 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
         if (members.length > MAX_SLOTS_PER_ROW && chunkQty === 0n) continue;
         rawRows.push({
           groupKey: `${section.group.sizeGroupId}:${start}`,
-          groupLabel: section.group.name,
+          groupLabel: cleanInline(section.group.name),
           sizes: sizeLabels,
-          productName: row.current.productName,
-          productCode: row.current.productCode,
+          productName: cleanInline(row.current.productName),
+          productCode: cleanInline(row.current.productCode),
           colorLabel,
           quantities,
           rowQuantity: (members.length > MAX_SLOTS_PER_ROW ? chunkQty : row.total).toString(),
@@ -487,13 +491,13 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
     slotCount,
     rows,
     totalQuantity,
-    note: h.note?.trim() ?? '',
-    makerName: data.references.createdByName ?? '—',
+    note: cleanInline(h.note?.trim() ?? ''),
+    makerName: cleanInline(data.references.createdByName ?? '—'),
     transfer: {
-      fromWarehouseName: data.references.fromWarehouseName,
-      toWarehouseName: data.references.toWarehouseName,
-      auditorName: data.references.approvedByName ?? '—',
-      summaryText,
+      fromWarehouseName: cleanInline(data.references.fromWarehouseName),
+      toWarehouseName: cleanInline(data.references.toWarehouseName),
+      auditorName: cleanInline(data.references.approvedByName ?? '—'),
+      summaryText: summaryText ? cleanInline(summaryText) : null,
     },
   };
 }
@@ -574,15 +578,15 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
   const allSettlements: SlipPageSettlementItem[] = [];
   if (showSettlements && slip.sales) {
     slip.sales.settlements.forEach((item, idx) => {
-      const mParts = splitTextByUnits(item.methodName, 120);
-      const aParts = splitTextByUnits(item.accountName, 300);
+      const mParts = splitTextByUnits(cleanInline(item.methodName), 120);
+      const aParts = splitTextByUnits(cleanInline(item.accountName), 300);
       const count = Math.max(mParts.length, aParts.length);
       for (let k = 0; k < count; k++) {
         allSettlements.push({
           seq: k === 0 ? String(idx + 1) : '续',
           methodName: mParts[k] ?? '',
           accountName: aParts[k] ?? '',
-          amountText: k === 0 ? item.amountText : '',
+          amountText: k === 0 ? cleanInline(item.amountText) : '',
         });
       }
     });
@@ -620,15 +624,17 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
     const maxColorUnits = 7 * (showPrice ? 10 : 12);
     for (let i = 0; i < slip.rows.length; i++) {
       const baseRow = slip.rows[i]!;
-      const nParts = splitTextByUnits(baseRow.productName, maxNameUnits);
-      const cParts = splitTextByUnits(baseRow.productCode, maxCodeUnits);
-      const colParts = splitTextByUnits(baseRow.colorLabel, maxColorUnits);
+      const nParts = splitTextByUnits(cleanInline(baseRow.productName), maxNameUnits);
+      const cParts = splitTextByUnits(cleanInline(baseRow.productCode), maxCodeUnits);
+      const colParts = splitTextByUnits(cleanInline(baseRow.colorLabel), maxColorUnits);
+      const cleanSizes = baseRow.sizes.map(cleanInline);
       const sliceCount = Math.max(nParts.length, cParts.length, colParts.length);
       for (let k = 0; k < sliceCount; k++) {
         const row: SlipMatrixRow = k === 0
-          ? { ...baseRow, productName: nParts[0] ?? '', productCode: cParts[0] ?? '', colorLabel: colParts[0] ?? '' }
+          ? { ...baseRow, sizes: cleanSizes, productName: nParts[0] ?? '', productCode: cParts[0] ?? '', colorLabel: colParts[0] ?? '' }
           : {
             ...baseRow,
+            sizes: cleanSizes,
             productName: nParts[k] ?? '',
             productCode: cParts[k] ?? '',
             colorLabel: colParts[k] ?? '',
