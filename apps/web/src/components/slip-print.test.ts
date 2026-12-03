@@ -99,14 +99,39 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
   assert.equal(req.printerName, 'EPSON LQ-630K');
   const winHelper = buildLocalPrintHelperScript('windows');
   assert.match(winHelper.filename, /\.bat$/);
-  assert.doesNotMatch(winHelper.content, /'%~f0'|'%DIR%'/);
+  assert.doesNotMatch(winHelper.content, /'%~f0'|'%DIR%'|HttpListener/);
+  assert.match(winHelper.content, /Start-Process wscript\.exe -ArgumentList \(\$q\+\$vbs\+\$q\)/);
   for (const line of winHelper.content.split(/\r?\n/)) {
     assert.ok(line.length < 1000, `Windows .bat line exceeded safe cmd.exe limit: ${line.length}`);
   }
   const winPs1B64 = winHelper.content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
   const winPs1 = Buffer.from(winPs1B64, 'base64').toString('utf8');
+  assert.match(winPs1, /TcpListener/);
   assert.match(winPs1, /@\(\(\$sw\*0\.10\),\(\$sw\*0\.24\),\(\$sw\*0\.40\),\(\$sw\*0\.26\)\)/);
   assert.match(buildLocalPrintHelperScript('macos').filename, /\.sh$/);
+});
+
+test('wrapped long quantities consume multi-line visual budget in pagination and color/fit cell wraps without ellipsis', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  // 4 rows each carrying a 16-digit quantity (each wraps to ~3 visual lines) with rowsPerPage=5 must paginate across multiple pages
+  const lines = Array.from({ length: 4 }, (_, idx) => ({
+    ...baseLine,
+    id: `00000000-0000-0000-0000-00000000400${idx}` as typeof baseLine.id,
+    quantity: '9007199254740993',
+    dealPrice: '100',
+    lineAmount: '900719925474099300',
+    isGift: false,
+    snapshot: { ...baseLine.snapshot, productCode: `BIG-${idx}`, productName: `超大件数款${idx}`, colorName: '深藏青色', fitName: 'Y版（修身）', sizeName: '175/L' },
+  }));
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '3602879701896397200', orderDiscount: '0', netDue: '3602879701896397200' }, lines },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  assert.ok(pages.length >= 2, `Expected wrapped 16-digit rows to paginate, got ${pages.length} page(s)`);
+  const html = createDocumentPrintHtml(doc, { rowsPerPage: 5 });
+  assert.match(html, /<td class="center num-cell">深藏青色\/Y版<\/td>/);
 });
 
 test('single fitName is preserved on sales print and null fitName never merges with known fitName', () => {

@@ -286,11 +286,12 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
   const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
   const [printing, setPrinting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState(false), [ready, setReady] = useState(false); const frame = useRef<HTMLIFrameElement>(null);
+  const [error, setError] = useState(false), [loadedHtml, setLoadedHtml] = useState(''); const frame = useRef<HTMLIFrameElement>(null);
   const visible = enabled && preview?.key === sourceKey;
   const slip = visible ? preview?.data.slipPrint : undefined;
   const pages = useMemo(() => (slip ? paginateSlipDocument(slip, config) : []), [slip, config]);
   const printHtml = useMemo(() => (visible && preview ? createDocumentPrintHtml(preview.data, config) : ''), [visible, preview, config]);
+  const ready = visible && printHtml !== '' && loadedHtml === printHtml;
 
   const refreshBridge = async (signal?: AbortSignal) => {
     const status = await probeLocalPrintBridge(signal);
@@ -304,7 +305,7 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
       });
     }
   };
-  useEffect(() => { if (!enabled || preview && preview.key !== sourceKey) { setPreview(null); setReady(false); setError(false); setNotice(null); } }, [enabled, sourceKey, preview]);
+  useEffect(() => { if (!enabled || preview && preview.key !== sourceKey) { setPreview(null); setLoadedHtml(''); setError(false); setNotice(null); } }, [enabled, sourceKey, preview]);
   useEffect(() => {
     if (!visible) return;
     setNotice(null);
@@ -341,7 +342,7 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
   useEffect(() => {
     if (!visible) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); setPreview(null); setReady(false); return; }
+      if (event.key === 'Escape') { event.preventDefault(); setPreview(null); setLoadedHtml(''); return; }
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (event.key === 'Enter' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && tag !== 'BUTTON' && tag !== 'SUMMARY') {
         event.preventDefault(); void executePrintRef.current();
@@ -363,11 +364,11 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
   };
   return <><UIButton type="button" className="iw-text-button" disabled={!enabled || loading} title={!enabled ? unavailableReason : undefined} onClick={() => void withDocument(download)}>导出</UIButton>
     <UIButton type="button" className="iw-text-button" disabled={!enabled || loading} title={!enabled ? unavailableReason : undefined} onClick={() => void withDocument(data => {
-      setConfig(readSlipPrintConfig()); setSettingsOpen(false); setReady(false); setPreview({ key: sourceKey, data }); setError(false);
+      setConfig(readSlipPrintConfig()); setSettingsOpen(false); setLoadedHtml(''); setPreview({ key: sourceKey, data }); setError(false);
     })}>打印</UIButton>
     {loading && <span role="status">正在核对单据…</span>}
     {error && <span className="document-output-error" role="alert">单据输出未完成，请检查当前单据后重试。</span>}
-    {visible && preview && <StandardOverlay title={preview.data.kind === 'transfer' ? '调拨单打印预览' : '销货单打印预览'} label="单据打印预览" closeLabel="关闭打印预览" width="min(96vw, 1320px)" close={() => { setPreview(null); setReady(false); }}>
+    {visible && preview && <StandardOverlay title={preview.data.kind === 'transfer' ? '调拨单打印预览' : '销货单打印预览'} label="单据打印预览" closeLabel="关闭打印预览" width="min(96vw, 1320px)" close={() => { setPreview(null); setLoadedHtml(''); }}>
       <div className="slip-preview-topbar">
         <div className="slip-preview-summary">
           <span>共 {pages.length || 1} 页 · 241×140mm（宽边进纸，每页最多 {config.rowsPerPage} 行）</span>
@@ -443,7 +444,7 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
           {bridge.connected && <button type="button" className="slip-mini-btn slip-full-btn" disabled={printing || !ready} onClick={browserPrint}>改用浏览器打印窗口</button>}
         </aside>}
       </div>
-      <iframe ref={frame} className="document-output-hidden-frame" title="已保存单据打印内容" sandbox="allow-same-origin allow-modals" srcDoc={printHtml} onLoad={() => { if (current.current.sourceKey === preview.key && current.current.enabled) setReady(true); }} />
+      <iframe ref={frame} className="document-output-hidden-frame" title="已保存单据打印内容" sandbox="allow-same-origin allow-modals" srcDoc={printHtml} onLoad={() => { if (current.current.sourceKey === preview.key && current.current.enabled && frame.current?.getAttribute('srcdoc') === printHtml) setLoadedHtml(printHtml); }} />
     </StandardOverlay>}
   </>;
 }

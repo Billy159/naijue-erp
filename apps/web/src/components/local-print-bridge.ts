@@ -222,19 +222,33 @@ export async function sendToLocalPrintBridge(payload: LocalPrintBridgeRequest, s
 
 const WINDOWS_PS1 = `$ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
-$listener=[System.Net.HttpListener]::new()
-$listener.Prefixes.Add('http://127.0.0.1:19877/')
+$listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,19877)
 $listener.Start()
-function Write-Json($res,$code,$obj){
-  $bytes=[System.Text.Encoding]::UTF8.GetBytes(($obj|ConvertTo-Json -Depth 12 -Compress))
-  $res.StatusCode=$code; $res.ContentType='application/json; charset=utf-8'
-  $res.ContentLength64=$bytes.Length; $res.OutputStream.Write($bytes,0,$bytes.Length); $res.Close()
+function Write-Http($stream,$code,$reason,$origin,$bodyObj){
+  $o=if($origin){$origin}else{'*'}
+  $bodyBytes=if($null -ne $bodyObj){[System.Text.Encoding]::UTF8.GetBytes(($bodyObj|ConvertTo-Json -Depth 12 -Compress))}else{[byte[]]@()}
+  $hdr="HTTP/1.1 $code $reason\`r\`nAccess-Control-Allow-Origin: $o\`r\`nAccess-Control-Allow-Methods: GET, POST, OPTIONS\`r\`nAccess-Control-Allow-Headers: Content-Type, X-Naijue-Print\`r\`nAccess-Control-Allow-Private-Network: true\`r\`nContent-Type: application/json; charset=utf-8\`r\`nContent-Length: $($bodyBytes.Length)\`r\`nConnection: close\`r\`n\`r\`n"
+  $hdrBytes=[System.Text.Encoding]::ASCII.GetBytes($hdr)
+  $stream.Write($hdrBytes,0,$hdrBytes.Length)
+  if($bodyBytes.Length -gt 0){$stream.Write($bodyBytes,0,$bodyBytes.Length)}
+  $stream.Flush()
 }
-function Add-Cors($req,$res){
-  $origin=$req.Headers['Origin']; if($origin){$res.Headers.Add('Access-Control-Allow-Origin',$origin)}else{$res.Headers.Add('Access-Control-Allow-Origin','*')}
-  $res.Headers.Add('Access-Control-Allow-Methods','GET, POST, OPTIONS')
-  $res.Headers.Add('Access-Control-Allow-Headers','Content-Type, X-Naijue-Print')
-  $res.Headers.Add('Access-Control-Allow-Private-Network','true')
+function Read-HttpRequest($stream){
+  $ms=[System.IO.MemoryStream]::new(); $buf=New-Object byte[] 4096; $hdrEnd=-1
+  while($hdrEnd -lt 0){
+    $n=$stream.Read($buf,0,$buf.Length); if($n -le 0){return $null}
+    $ms.Write($buf,0,$n); $all=$ms.ToArray()
+    for($i=0;$i -le $all.Length-4;$i++){if($all[$i] -eq 13 -and $all[$i+1] -eq 10 -and $all[$i+2] -eq 13 -and $all[$i+3] -eq 10){$hdrEnd=$i+4;break}}
+    if($all.Length -gt 65536){throw 'Header too large'}
+  }
+  $all=$ms.ToArray(); $hdrText=[System.Text.Encoding]::ASCII.GetString($all,0,$hdrEnd)
+  $lines=$hdrText -split "\`r\`n"; $parts=$lines[0] -split ' '
+  $headers=@{}; for($i=1;$i -lt $lines.Count;$i++){$ln=$lines[$i]; $idx=$ln.IndexOf(':'); if($idx -gt 0){$headers[$ln.Substring(0,$idx).Trim().ToLower()]=$ln.Substring($idx+1).Trim()}}
+  $cl=if($headers.ContainsKey('content-length')){[int]$headers['content-length']}else{0}
+  $bodyMs=[System.IO.MemoryStream]::new()
+  if($all.Length -gt $hdrEnd){$bodyMs.Write($all,$hdrEnd,$all.Length-$hdrEnd)}
+  while($bodyMs.Length -lt $cl){$n=$stream.Read($buf,0,$buf.Length); if($n -le 0){break}; $bodyMs.Write($buf,0,$n)}
+  return @{method=$parts[0];path=($parts[1] -split '\?')[0];headers=$headers;body=[System.Text.Encoding]::UTF8.GetString($bodyMs.ToArray())}
 }
 function Print-SlipJob($job){
   $doc=[System.Drawing.Printing.PrintDocument]::new()
@@ -281,9 +295,9 @@ function Print-SlipJob($job){
         $cells=@($r.cells); $font=if($r.kind -eq 'row'){$fCell}else{$fHead}; $rowH=$baseRowH
         $isTot=($r.kind -eq 'total')
         $spanCols=if($isTot){if($p.alignments[$cols.Count-1] -eq 'right'){$cols.Count-3}else{$cols.Count-1}}else{0}
-        for($c=4;$c -lt $cols.Count;$c++){
+        for($c=3;$c -lt $cols.Count;$c++){
           if($isTot -and $c -lt $spanCols){continue}
-          $txt=[string]$cells[$c]; if($txt.Length -gt 5){
+          $txt=[string]$cells[$c]; if($txt.Length -gt 3){
             $cw=[math]::Max(10.0,($w*[double]$ratios[$c])-4); $sz=$g.MeasureString($txt,$font,[int]$cw)
             if(($sz.Height+4) -gt $rowH){$rowH=[math]::Ceiling($sz.Height+4)}
           }
@@ -299,7 +313,7 @@ function Print-SlipJob($job){
           $cw=$w*[double]$ratios[$c]; $rect=[System.Drawing.RectangleF]::new($cx+2,$y,$cw-4,$rowH)
           $g.DrawRectangle($pen,$cx,$y,$cw,$rowH)
           $al=$p.alignments[$c]
-          $sf=if($c -ge 4 -or $c -eq 0){if($al -eq 'right'){$sfRW}else{$sfCW}}elseif($al -eq 'left'){$sfL}elseif($al -eq 'right'){$sfR}else{$sfC}
+          $sf=if($c -ge 3 -or $c -eq 0){if($al -eq 'right'){$sfRW}else{$sfCW}}elseif($al -eq 'left'){$sfL}elseif($al -eq 'right'){$sfR}else{$sfC}
           $g.DrawString([string]$cells[$c],$font,$brush,$rect,$sf); $cx+=$cw
         }
         $y+=$rowH
@@ -332,22 +346,25 @@ function Print-SlipJob($job){
   })
   $doc.Print(); $doc.Dispose()
 }
-while($listener.IsListening){
-  $ctx=$listener.GetContext(); $req=$ctx.Request; $res=$ctx.Response; Add-Cors $req $res
+while($true){
+  $client=$listener.AcceptTcpClient()
   try{
-    if($req.HttpMethod -eq 'OPTIONS'){$res.StatusCode=204; $res.Close(); continue}
-    if($req.Url.AbsolutePath -eq '/health'){
+    $client.ReceiveTimeout=10000; $client.SendTimeout=10000; $stream=$client.GetStream()
+    $req=Read-HttpRequest $stream; if($null -eq $req){continue}
+    $origin=$req.headers['origin']
+    if($req.method -eq 'OPTIONS'){Write-Http $stream 204 'No Content' $origin $null; continue}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){
       $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName
       $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}
-      Write-Json $res 200 @{ok=$true;platform='win32';printers=$list}; continue
+      Write-Http $stream 200 'OK' $origin @{ok=$true;platform='win32';printers=$list}; continue
     }
-    if($req.HttpMethod -eq 'POST' -and $req.Url.AbsolutePath -eq '/print'){
-      $sr=[System.IO.StreamReader]::new($req.InputStream,[System.Text.Encoding]::UTF8)
-      $job=$sr.ReadToEnd()|ConvertFrom-Json; $sr.Close(); Print-SlipJob $job
-      Write-Json $res 200 @{ok=$true}; continue
+    if($req.method -eq 'POST' -and $req.path -eq '/print'){
+      $job=$req.body|ConvertFrom-Json; Print-SlipJob $job
+      Write-Http $stream 200 'OK' $origin @{ok=$true}; continue
     }
-    Write-Json $res 404 @{ok=$false;error='NOT_FOUND'}
-  }catch{Write-Json $res 500 @{ok=$false;error=$_.Exception.Message}}
+    Write-Http $stream 404 'Not Found' $origin @{ok=$false;error='NOT_FOUND'}
+  }catch{try{Write-Http $stream 500 'Internal Server Error' $origin @{ok=$false;error=$_.Exception.Message}}catch{}}
+  finally{$client.Close()}
 }`;
 
 const MAC_PY = `import http.server, json, os, subprocess, tempfile, urllib.parse
@@ -491,7 +508,7 @@ for p in pages {
             let isTot = kind == "total"
             let spanCols = isTot ? (aligns.last == "right" ? max(0, cols.count - 3) : max(0, cols.count - 1)) : 0
             var rowH = baseRowH
-            for i in max(4, spanCols)..<cols.count where i < cells.count && cells[i].count > 5 {
+            for i in max(3, spanCols)..<cols.count where i < cells.count && cells[i].count > 3 {
                 let cw = w * CGFloat(ratios[i]) - 4
                 rowH = max(rowH, measureHeight(cells[i], width: cw, size: 8.5, bold: kind != "row"))
             }
@@ -507,7 +524,7 @@ for p in pages {
                 let cw = w * CGFloat(ratios[i])
                 ctx.stroke(CGRect(x: cx, y: y, width: cw, height: rowH))
                 let a: NSTextAlignment = aligns[i] == "left" ? .left : (aligns[i] == "right" ? .right : .center)
-                drawText(i < cells.count ? cells[i] : "", in: CGRect(x: cx + 2, y: y + 2, width: cw - 4, height: rowH - 2), size: 8.5, bold: kind != "row", align: a, wrap: i == 0 || i >= 4)
+                drawText(i < cells.count ? cells[i] : "", in: CGRect(x: cx + 2, y: y + 2, width: cw - 4, height: rowH - 2), size: 8.5, bold: kind != "row", align: a, wrap: i == 0 || i >= 3)
                 cx += cw
             }
             y += rowH
@@ -564,7 +581,8 @@ export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { re
       '@echo off',
       'chcp 65001 >nul',
       'set "NAIJUE_BAT_SRC=%~f0"',
-      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');$ps1=Join-Path $dir \'print-helper.ps1\';[IO.File]::WriteAllBytes($ps1,[Convert]::FromBase64String($b64));$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[char]34;$cmd=\'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList @($vbs)" || (echo 安装本机打印小助手失败 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');$ps1=Join-Path $dir \'print-helper.ps1\';[IO.File]::WriteAllBytes($ps1,[Convert]::FromBase64String($b64));$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[char]34;$cmd=\'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList ($q+$vbs+$q)" || (echo 写入或启动本机打印小助手失败 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$ok=$false;for($t=0;$t -lt 12;$t++){Start-Sleep -Milliseconds 300;try{$r=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 1;if($r.ok){$ok=$true;break}}catch{}};if(-not $ok){exit 1}" || (echo 本机打印小助手未能监听 19877 端口 & pause & exit /b 1)',
       'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
       'pause',
       'exit /b 0',

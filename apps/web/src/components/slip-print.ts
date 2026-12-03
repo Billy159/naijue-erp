@@ -448,10 +448,28 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
   };
 }
 
+function estimateRowVisualLines(row: SlipMatrixRow, slotCount: number, showPrice: boolean): number {
+  const sizeMm = (209 - (showPrice ? 128 : 98)) / slotCount;
+  const sizeChars = Math.max(4, Math.floor((sizeMm - 2) / 1.9));
+  const colorDisplayUnits = [...row.colorLabel].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
+  const colorCapUnits = showPrice ? 10 : 12;
+  let lines = Math.max(1, Math.ceil(colorDisplayUnits / colorCapUnits));
+  for (const q of row.quantities) {
+    if (q.length > sizeChars) lines = Math.max(lines, Math.ceil(q.length / sizeChars));
+  }
+  if (row.rowQuantity.length > 6) lines = Math.max(lines, Math.ceil(row.rowQuantity.length / 6));
+  if (showPrice) {
+    if (row.unitPrice && row.unitPrice.length > 9) lines = Math.max(lines, Math.ceil(row.unitPrice.length / 9));
+    if (row.rowAmount && row.rowAmount.length > 10) lines = Math.max(lines, Math.ceil(row.rowAmount.length / 10));
+  }
+  return lines;
+}
+
 export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintConfig): readonly SlipRenderedPage[] {
   const normalized = clampSlipConfig(config);
   const maxLines = normalized.rowsPerPage;
-  const showSettlements = slip.kind === 'sales' && !normalized.hideSalesPrice;
+  const showPrice = slip.kind === 'sales' && !normalized.hideSalesPrice;
+  const showSettlements = showPrice;
   const allSettlements: SlipPageSettlementItem[] = showSettlements && slip.sales
     ? slip.sales.settlements.map((item, idx) => ({ seq: idx + 1, ...item }))
     : [];
@@ -484,10 +502,11 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
     let currentGroupKey = '';
     for (let i = 0; i < slip.rows.length; i++) {
       const row = slip.rows[i]!;
+      const rowLines = estimateRowVisualLines(row, slip.slotCount, showPrice);
       const needsGroupSwitch = current !== null && row.groupKey !== currentGroupKey;
-      const neededSlots = needsGroupSwitch ? 2 : 1;
+      const neededSlots = (needsGroupSwitch ? 1 : 0) + rowLines;
 
-      if (current === null || current.visualUsed + neededSlots > maxLines) {
+      if (current === null || (current.entries.length > 0 && current.visualUsed + neededSlots > maxLines)) {
         current = {
           isGoodsPage: true,
           isLastGoodsPage: false,
@@ -509,7 +528,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
       current.entries.push({ kind: 'row', seq: i + 1, row });
       current.qty += BigInt(row.rowQuantity);
       if (row.rowAmountMinor !== null) current.amountMinor += row.rowAmountMinor;
-      current.visualUsed += 1;
+      current.visualUsed += rowLines;
     }
     if (pages.length > 0) pages[pages.length - 1]!.isLastGoodsPage = true;
   }
@@ -634,7 +653,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
             return `<tr class="sub-head"><td colspan="4" class="left">尺码组切换：${escapeHtml(entry.label)}</td>${entry.sizes.map(s => `<td class="center">${escapeHtml(s)}</td>`).join('')}<td class="center">小计</td>${showPrice ? '<td class="center">单价</td><td class="center">金额</td>' : ''}</tr>`;
           }
           const r = entry.row;
-          return `<tr><td class="center num-cell">${entry.seq}</td><td class="ellipsis">${escapeHtml(r.productName)}</td><td class="center ellipsis">${escapeHtml(r.productCode)}</td><td class="center ellipsis">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center num-cell">${escapeHtml(q)}</td>`).join('')}<td class="center bold num-cell">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right num-cell">${escapeHtml(r.unitPrice ?? '')}</td><td class="right num-cell">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
+          return `<tr><td class="center num-cell">${entry.seq}</td><td class="ellipsis">${escapeHtml(r.productName)}</td><td class="center ellipsis">${escapeHtml(r.productCode)}</td><td class="center num-cell">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center num-cell">${escapeHtml(q)}</td>`).join('')}<td class="center bold num-cell">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right num-cell">${escapeHtml(r.unitPrice ?? '')}</td><td class="right num-cell">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
         }).join('');
       }
 
