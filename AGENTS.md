@@ -16,6 +16,6 @@
 - **全自动 PR 迭代标准流程**（主干 `main` 禁止直接推送，一律走 PR）：
   1. 从最新 `origin/main` 切独立分支开发（若需用 `git worktree` 并行，工作树必须建在仓库目录外如 `../work/<branch>`，切勿建在仓库子目录内，以免触发 `tests/architecture-gate.test.ts` 的代码行数门禁）。
   2. 本地跑通检查（`npm run check && npm run typecheck:web && npm run test:web:dom && npm run test:web:demo-restoration`）后提交推送，开草稿 PR：`gh pr create --draft --base main --title "..." --body "..."`。
-  3. 运行受保护主干上的 Codex 只读交叉审查脚本：`git fetch origin main && bash <(git show origin/main:scripts/ops/codex-review.sh) --round 1`（日常一律从受保护的 `origin/main` 读取可信脚本与内嵌 Schema 执行，避免任何 PR 通过修改工作树脚本绕过门禁；仅首次主干尚无该脚本的引导 PR 在人工核验后执行分支内脚本。若报出真漏洞则修复重推并跑 `--round 2`、`--round 3`，最多 3 轮，通过后自动回写 `codex-review` 状态为 `success`）。
+  3. 运行受保护主干上的 Codex 只读交叉审查脚本：`git fetch origin main && bash <(git show origin/main:scripts/ops/codex-review.sh) --round 1`（日常一律从受保护的 `origin/main` 读取可信脚本与内嵌 Schema 执行，避免任何 PR 通过修改工作树脚本绕过门禁；主干已有门禁后，任何触碰 `.github/` 或 `scripts/ops/codex-review.sh` 的 PR 默认会被拦截，须经 Billy 批准后传 `--allow-gate-edit`；仅首次主干尚无该脚本的引导 PR 在人工核验后执行分支内脚本。若报出真漏洞则修复重推并跑 `--round 2`、`--round 3`，最多 3 轮，通过后自动回写 `codex-review` 状态为 `success`）。
   4. 转正式并挂上自动合并：`gh pr ready && gh pr merge --auto --squash --delete-branch`，等待 `ci-check` 与 `codex-review` 双绿后由 GitHub 自动 Squash 合并并删分支。
   5. 切回本地 `main` 执行 `git pull --ff-only origin main`；若改动涉及运行代码（`apps/`、`packages/`、`adapters/`、`config/public-host.json`），按 `deploy-test` → 核实 → `promote` → `status` 完成上线闭环；仅改文档或本地脚本时无需重启线上服务。
