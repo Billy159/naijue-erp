@@ -39,6 +39,7 @@ interface CacheEntry<T> {
 
 export function useDocumentListTotals<F, T>(options: {
   readonly scope: ReadScope;
+  readonly busy: boolean;
   readonly filter: F | null;
   readonly exactTotal: string | null;
   readonly readRevision: string | null;
@@ -48,7 +49,7 @@ export function useDocumentListTotals<F, T>(options: {
   readonly onAccessFailure: (error: HttpQueryError) => void;
   readonly onConflictRetry: () => void;
 }): { readonly state: DocumentTotalsState<T>; readonly retry: () => void } {
-  const { scope, filter, exactTotal, readRevision, listSequence, zeroTotals, readTotals, onAccessFailure, onConflictRetry } = options;
+  const { scope, busy, filter, exactTotal, readRevision, listSequence, zeroTotals, readTotals, onAccessFailure, onConflictRetry } = options;
   const cacheKey = filter && exactTotal !== null && readRevision
     ? JSON.stringify([filter, exactTotal, readRevision.slice(-SNAPSHOT_SUFFIX_WIDTH)])
     : null;
@@ -110,6 +111,7 @@ export function useDocumentListTotals<F, T>(options: {
   }
 
   const retry = () => {
+    if (busy) return;
     if (state.phase === 'error' && state.conflict) {
       onConflictRetry();
       return;
@@ -123,11 +125,12 @@ export function useDocumentListTotals<F, T>(options: {
 export function renderSalesTotalsSummary(
   state: DocumentTotalsState<OrdinarySalesTotalsPage['totals']>,
   retry: () => void,
+  busy = false,
 ): ReactNode {
   if (state.phase === 'idle') return null;
   if (state.phase === 'loading') return <span className="tc-totals-sub">合计计算中…</span>;
   if (state.phase === 'error') {
-    return <>合计读取失败，<button type="button" className="tc-totals-retry" onClick={retry}>重试</button></>;
+    return <>合计读取失败，<button type="button" className="tc-totals-retry" disabled={busy} onClick={retry}>重试</button></>;
   }
   const { quantity, incomingQuantity, outgoingQuantity, netDue } = state.totals;
   const hasReturn = incomingQuantity !== null && BigInt(incomingQuantity) > 0n;
@@ -154,11 +157,12 @@ export function renderSalesTotalsSummary(
 export function renderTransferTotalsSummary(
   state: DocumentTotalsState<OrdinaryTransferTotalsPage['totals']>,
   retry: () => void,
+  busy = false,
 ): ReactNode {
   if (state.phase === 'idle') return null;
   if (state.phase === 'loading') return <span className="tc-totals-sub">合计计算中…</span>;
   if (state.phase === 'error') {
-    return <>合计读取失败，<button type="button" className="tc-totals-retry" onClick={retry}>重试</button></>;
+    return <>合计读取失败，<button type="button" className="tc-totals-retry" disabled={busy} onClick={retry}>重试</button></>;
   }
   return <>合计：数量 <strong>{formatExactCount(state.totals.totalQuantity)}</strong> 件</>;
 }

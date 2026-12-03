@@ -143,14 +143,17 @@ test('global Pagination omits current-range copy and renders right-aligned plain
     };
 
     function Harness(props: {
+      busy?: boolean;
       filter: { tag: string };
       exactTotal: string;
       readRevision: string;
       page: number;
       listSequence: number;
     }) {
+      const isBusy = !!props.busy;
       const totals = mod.useDocumentListTotals({
         scope,
+        busy: isBusy,
         filter: props.filter,
         exactTotal: props.exactTotal,
         readRevision: props.readRevision,
@@ -167,7 +170,8 @@ test('global Pagination omits current-range copy and renders right-aligned plain
         page: props.page,
         size: 20,
         total: BigInt(props.exactTotal),
-        summary: mod.renderSalesTotalsSummary(totals.state, totals.retry),
+        busy: isBusy,
+        summary: mod.renderSalesTotalsSummary(totals.state, totals.retry, isBusy),
         change: () => {},
       });
     }
@@ -222,14 +226,24 @@ test('global Pagination omits current-range copy and renders right-aligned plain
     });
     assert.equal(host.querySelector('.iw-pagination-summary')?.textContent, '合计：数量 —，金额 ¥35,400.00');
 
-    // 6. 409 conflict retry triggers list refresh callback instead of looping on stale revision
+    // 6. 409 conflict retry is blocked while a new list query is busy, and fires once idle
     mode = 'conflict';
     await mod.act(async () => {
-      root.render(mod.createElement(Harness, { filter: { tag: 'conflict' }, exactTotal: '10', readRevision: revConflict, page: 1, listSequence: 6 }));
+      root.render(mod.createElement(Harness, { busy: true, filter: { tag: 'conflict' }, exactTotal: '10', readRevision: revConflict, page: 1, listSequence: 6 }));
     });
     assert.ok(host.querySelector('.iw-pagination-summary')?.textContent?.includes('合计读取失败'));
+    const busyRetryBtn = host.querySelector('.tc-totals-retry') as HTMLButtonElement;
+    assert.ok(busyRetryBtn);
+    assert.equal(busyRetryBtn.disabled, true);
+    await mod.act(async () => { busyRetryBtn.click(); });
+    assert.equal(conflictRetries, 0);
+
+    await mod.act(async () => {
+      root.render(mod.createElement(Harness, { busy: false, filter: { tag: 'conflict' }, exactTotal: '10', readRevision: revConflict, page: 1, listSequence: 6 }));
+    });
     const retryBtn = host.querySelector('.tc-totals-retry') as HTMLButtonElement;
     assert.ok(retryBtn);
+    assert.equal(retryBtn.disabled, false);
     await mod.act(async () => { retryBtn.click(); });
     assert.equal(conflictRetries, 1);
 
