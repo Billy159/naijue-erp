@@ -191,7 +191,10 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   const principal = session.auth.getSnapshot().principal;
   if (disposed || !principal) return false;
   if (!canAccessRoute(next, principal.role)) { next = 'inventory'; replace = true; }
-  if (next === route && current && scope?.active) return true;
+  if (next === route && current && scope?.active) {
+   if (replace && location.hash !== '#' + next) history.replaceState({ replicaRoutePosition: currentPosition }, '', '#' + next);
+   return true;
+  }
   if (!canLeave()) { if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
   clearPage(); route = next; presentation.activate(next); const request = serial;
   breadcrumb.textContent = captions[next] ?? (next.startsWith('transfer/')?'库存管理 / 调拨单':next.startsWith('sales/')?'销售管理 / 销货单':next.startsWith('products/')?'商品管理 / 商品信息':'业务页面');
