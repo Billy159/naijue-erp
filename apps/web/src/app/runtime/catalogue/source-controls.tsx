@@ -7,6 +7,8 @@ import { CatalogueEditorController, type CatalogueEditorDraft } from '../../../p
 import type { CatalogueMaintenanceCommand, CatalogueMaintenanceResult } from '../../../product-settings/catalogue-maintenance-http-client.ts';
 import type { CatalogueMaintenanceCapability } from '../../../product-settings/colors/contracts.ts';
 import type { CataloguePageOptions } from './entry.tsx';
+import { unsavedChanges } from '../common/dialog-copy.ts';
+import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { Pagination } from '../common/ui/pagination.tsx';
 
 export const tabs = [['colors', '颜色'], ['groups', '尺码组'], ['fits', '版型'], ['seasons', '季节']] as const;
@@ -76,8 +78,14 @@ export function useCommand(options: CataloguePageOptions, capability: CatalogueM
 }
 export function Recovery({ controller }: { controller: CatalogueEditorController }) {
   const state = controller.getSnapshot();
-  return <div className="inline-error" role="alert">{state.error?.message}{state.phase === 'submitting' ? '正在保存…' : state.phase === 'checking' ? '正在查回原请求…' : null}
-    {state.phase === 'uncertain' && <><button className="btn ghost" onClick={() => { if (controller.getSnapshot().phase === 'uncertain') void controller.recover(); }}>查回原请求结果</button><button className="btn ghost" onClick={() => { if (controller.getSnapshot().phase === 'uncertain') void controller.retryOriginal(); }}>按原请求重试</button></>}</div>;
+  const autoChecked = useRef<string | null>(null);
+  useEffect(() => {
+    const key = state.command?.requestKey ?? null;
+    if (state.phase !== 'uncertain' || !key) { if (state.phase === 'idle' || state.phase === 'committed') autoChecked.current = null; return; }
+    if (autoChecked.current !== key) { autoChecked.current = key; void controller.recover(); }
+  }, [state.phase, state.command?.requestKey, controller]);
+  return <div className="inline-error" role="alert">{state.phase === 'submitting' ? '正在保存…' : state.phase === 'checking' ? '网络较慢，正在自动确认保存结果…' : state.phase === 'uncertain' ? '网络响应较慢，已填内容已保留。' : state.error?.message}
+    {state.phase === 'uncertain' && <> <button className="btn ghost" onClick={() => { if (controller.getSnapshot().phase === 'uncertain') void controller.recover(); }}>重新核对</button><button className="btn ghost" onClick={() => { if (controller.getSnapshot().phase === 'uncertain') void controller.retryOriginal(); }}>重新提交</button></>}</div>;
 }
 
 export function EntryEditor({ options, capability, entry, resumeCommand, close, saved, guard }: {
@@ -88,9 +96,9 @@ export function EntryEditor({ options, capability, entry, resumeCommand, close, 
   guard: (value: (() => boolean) | null, locked?: boolean) => void;
 }) {
   const resumedValues = resumeCommand && 'values' in resumeCommand && 'code' in resumeCommand.values ? resumeCommand.values : null;
-  const [name, setName] = useState(resumedValues?.name ?? entry?.name ?? ''), [code, setCode] = useState(resumedValues?.code ?? entry?.code ?? ''), [confirm, setConfirm] = useState(resumeCommand?.action === 'DELETE'), [error, setError] = useState('');
+  const [name, setName] = useState(resumedValues?.name ?? entry?.name ?? ''), [code, setCode] = useState(resumedValues?.code ?? entry?.code ?? ''), [enabled, setEnabled] = useState(resumedValues?.enabled ?? entry?.enabled ?? true), [confirm, setConfirm] = useState(resumeCommand?.action === 'DELETE'), [discardConfirm, setDiscardConfirm] = useState(false), [error, setError] = useState('');
   const { controller, state } = useCommand(options, capability);
-  const dirty = name !== (entry?.name ?? '') || code !== (entry?.code ?? '');
+  const dirty = name !== (entry?.name ?? '') || code !== (entry?.code ?? '') || (!!entry && enabled !== entry.enabled);
   const busy = !!state && !['idle', 'rejected'].includes(state.phase);
   const finishing = useRef(false);
   const title = capability.kind === 'COLOR' ? '颜色' : '版型';
@@ -116,27 +124,28 @@ export function EntryEditor({ options, capability, entry, resumeCommand, close, 
   const submit = async (deleting = false) => {
     if (!controller || busy) return;
     if (!deleting && (!name.trim() || !code.trim())) { setError('请填写必填资料'); return; }
-    if (!deleting && capability.kind === 'FIT' && (!entry || code.trim() !== entry.code) && !/^[356789]$/.test(code.trim())) { setError('版型编码请填写 3、5、6、7、8 或 9。'); return; }
+    if (!deleting && capability.kind === 'FIT' && (!entry || code.trim() !== entry.code) && !/^[356789]$/.test(code.trim())) { setError('版型代码请填写 3、5、6、7、8 或 9。'); return; }
     const target = entry ?? (resumeCommand && 'id' in resumeCommand ? { id: resumeCommand.id, version: resumeCommand.expectedVersion } : null);
     const action = deleting ? 'DELETE' : entry ? 'EDIT' : 'CREATE';
     if (!capability.allowedActions.includes(action)) return;
     if (deleting && !target) return;
     const draft: CatalogueEditorDraft = deleting && target ? { action: 'DELETE', id: target.id, expectedVersion: target.version }
-      : entry ? { action: 'EDIT', id: entry.id, expectedVersion: entry.version, values: { name: name.trim(), code: code.trim(), enabled: entry.enabled } }
+      : entry ? { action: 'EDIT', id: entry.id, expectedVersion: entry.version, values: { name: name.trim(), code: code.trim(), enabled } }
       : { action: 'CREATE', values: { name: name.trim(), code: code.trim(), enabled: true } };
     setError(''); try { await controller.submit(draft); } catch (value) { setError(value instanceof Error ? value.message : '请求未发送'); }
   };
-  const cancel = () => { if (!busy) close(); };
-  return <SourceModal title={confirm ? `删除${title}？` : `${entry ? '编辑' : '新增'}${title}`} close={cancel} footer={<>
+  const cancel = () => { if (busy) return; if (dirty) setDiscardConfirm(true); else close(); };
+  return <><SourceModal title={confirm ? `删除${title}？` : `${entry ? '编辑' : '新增'}${title}`} close={cancel} footer={<>
     {!confirm && entry && capability.allowedActions.includes('DELETE') && <button className="btn ghost pc-danger pc-delete-left" disabled={busy} onClick={() => setConfirm(true)}>删除</button>}
     <button className="btn" disabled={busy} onClick={() => confirm && entry ? setConfirm(false) : cancel()}>取消</button>
-    <button className={`btn ${confirm ? 'pc-danger-solid' : 'primary'}`} disabled={busy || !capability.allowedActions.includes(confirm ? 'DELETE' : entry ? 'EDIT' : 'CREATE')} onClick={() => void submit(confirm)}>{confirm ? '确定' : '保存'}</button>
+    <button className={`btn ${confirm ? 'pc-danger-solid' : 'primary'}`} disabled={busy || !capability.allowedActions.includes(confirm ? 'DELETE' : entry ? 'EDIT' : 'CREATE')} onClick={() => void submit(confirm)}>{confirm ? '确认删除' : busy ? '保存中…' : '保存'}</button>
   </>}>
-    {confirm ? <p>还在使用的{title}不能删，删掉后也不能再选。</p> : <form id="pc-dict-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
+    {confirm ? <p>还在使用的{title}不能删，若暂不使用可改为「已停用」。</p> : <form id="pc-dict-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
       <div className="field"><span className="pc-field-caption">{title}名称</span><div id="pc-dict-name"><Input name="name" value={name} maxLength={40} disabled={busy || !capability.allowedActions.includes(entry ? 'EDIT' : 'CREATE')} onChange={setName} /></div></div>
-      <div className="field"><span className="pc-field-caption">{title}代码</span><div id="pc-dict-code"><Input name="code" value={code} maxLength={12} disabled={busy || !capability.allowedActions.includes(entry ? 'EDIT' : 'CREATE')} onChange={setCode} /></div></div>
+      <div className="field"><span className="pc-field-caption">{title}代码</span><div id="pc-dict-code"><Input name="code" value={code} maxLength={12} {...(capability.kind === 'FIT' ? { placeholder: '请填写 3、5、6、7、8 或 9' } : {})} disabled={busy || !capability.allowedActions.includes(entry ? 'EDIT' : 'CREATE')} onChange={setCode} /></div></div>
+      {entry && <div className="field"><span className="pc-field-caption">使用状态</span><label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><input type="checkbox" checked={enabled} disabled={busy || !capability.allowedActions.includes('EDIT')} onChange={event => setEnabled(event.target.checked)} /><span>{enabled ? '正常（可在商品中使用）' : '已停用（新商品不可再选）'}</span></label></div>}
     </form>}
     <div className="inline-error" role="alert">{error}</div>{controller && <Recovery controller={controller} />}
-    {state?.phase === 'committed' && <div className="inline-error">保存已提交，最新资料尚待确认。<button className="btn ghost" onClick={() => void finish()}>重新读取资料</button></div>}
-  </SourceModal>;
+    {state?.phase === 'committed' && <div className="inline-error">保存已提交，正在刷新列表…<button className="btn ghost" onClick={() => void finish()}>重新读取</button></div>}
+  </SourceModal>{discardConfirm && <ConfirmDialog tone="danger" title={unsavedChanges.discardTitle} cancelLabel="继续编辑" confirmLabel="放弃修改" onCancel={() => setDiscardConfirm(false)} onConfirm={() => { setDiscardConfirm(false); close(); }}><p>{unsavedChanges.discardBody}</p></ConfirmDialog>}</>;
 }

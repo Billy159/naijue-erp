@@ -27,6 +27,11 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
  const principal = state.principal, passwordBusy = state.phase === 'changing-password';
  const [passwordLoad,setPasswordLoad] = useState<{principal:NonNullable<typeof principal>;phase:'loading'|'error'|'ready';view?:typeof import('./account-change-dialog.tsx')['ChangeOwnPasswordDialogView']}|null>(null);
  const [accountAttempt,setAccountAttempt]=useState(0),[accountLoad,setAccountLoad]=useState<{principal:NonNullable<typeof principal>;views:typeof import('./account-menu.tsx')|null;failed:boolean}|null>(null);
+ const autoVerifiedUncertain = useRef(false);
+ useEffect(()=>{
+  if(state.notice!=='uncertain'){autoVerifiedUncertain.current=false;return;}
+  if(!autoVerifiedUncertain.current&&!session.auth.busy){autoVerifiedUncertain.current=true;void session.auth.resolveSession();}
+ },[state.notice,session]);
  useEffect(()=>{
   setPasswordOpen(false);setPasswordLoad(null);setFields(emptyPasswords());setErrors({});
   return()=>{passwordRequest.current++;};
@@ -66,17 +71,20 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
   const next: { currentPassword?: string; newPassword?: string; confirmation?: string } = {};
   if (!fields.currentPassword) next.currentPassword = '请输入原密码';
   if (!fields.newPassword) next.newPassword = '请输入新密码';
-  else if (fields.newPassword.length < 8 || new TextEncoder().encode(fields.newPassword).length > 1024) next.newPassword = '新密码至少 8 位且不超过 1024 字节';
+  else if (fields.newPassword.length < 8 || new TextEncoder().encode(fields.newPassword).length > 1024) next.newPassword = '新密码至少 8 位';
   if (!fields.confirmation) next.confirmation = '请再次输入新密码';
   else if (fields.confirmation !== fields.newPassword) next.confirmation = '两次新密码不一致';
   if (Object.keys(next).length) { setErrors(next); return; }
   if (!mayChangeIdentity()) { setErrors({ form: '请先保存或取消当前业务编辑，再修改密码。' }); return; }
   setErrors({});
   const ok = await session.auth.changeOwnPassword({ currentPassword: fields.currentPassword, newPassword: fields.newPassword });
-  setFields(emptyPasswords());
   if(!accountCurrent())return;
-  if (ok) setPasswordOpen(false);
-  else setErrors({ form: session.auth.getSnapshot().notice === 'uncertain' ? '修改结果未确认，请恢复连接后使用新密码验证登录；请勿立即重复提交。' : session.auth.getSnapshot().error?.message ?? '修改未完成，请稍后重试' });
+  if (ok) { setFields(emptyPasswords()); setPasswordOpen(false); }
+  else {
+   const snap = session.auth.getSnapshot();
+   if (snap.error?.kind === 'credentials') setFields(old => ({ ...old, currentPassword: '' }));
+   setErrors({ form: snap.notice === 'uncertain' ? '网络响应较慢，请稍后使用新密码验证登录，无需重复提交。' : snap.error?.message ?? '修改未完成，请稍后重试' });
+  }
  };
  if(principal&&!accountViews)return createPortal(<div role={accountLoad?.failed?'alert':'status'}>{accountLoad?.failed?<><span>账号菜单加载失败。</span><button className="btn" onClick={()=>setAccountAttempt(value=>value+1)}>重试账号菜单</button><button className="btn" onClick={logout}>退出登录</button></>:<span>正在加载账号菜单…</span>}</div>,accountHost);
  if (principal&&accountViews) {
@@ -92,13 +100,20 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
  </>;}
  if (state.phase === 'unresolved' || state.phase === 'resolving' || state.phase === 'logging-out') return <section className="login-overlay iw-arco-controls"><div className="login-panel" role="status">正在核对登录状态…</div></section>;
  let remembered = ''; try { remembered = localStorage.getItem('erp-remember-name') ?? ''; } catch { /* Display preference only. */ }
- const message = state.notice === 'password-changed' ? '密码已修改，请使用新密码重新登录' : state.notice === 'uncertain' ? '操作结果未确认，请核验登录状态。' : state.error?.message ?? (state.notice === 'expired' ? '登录已失效，请重新登录' : '');
+ const message = state.notice === 'password-changed' ? '密码已修改，请使用新密码重新登录' : state.notice === 'uncertain' ? '网络响应较慢，正在自动核对登录状态…' : state.error?.message ?? (state.notice === 'expired' ? '登录已失效，请重新登录' : '');
  return <><LoginView username={remembered} remembered={!!remembered} message={message} passwordVisible={passwordVisible} busy={session.auth.busy} onTogglePassword={() => setPasswordVisible(value => !value)} onSubmit={event => {
   event.preventDefault(); if (session.auth.busy) return;
   const form = event.currentTarget, data = new FormData(form), loginName = String(data.get('username') ?? '').trim(), password = String(data.get('password') ?? ''), remember = data.get('remember') === 'on';
-  const input = form.elements.namedItem('password'); if (input instanceof HTMLInputElement) input.value = '';
-  void session.auth.login({ loginName, password }).then(ok => { if (ok) try { if (remember) localStorage.setItem('erp-remember-name', loginName); else localStorage.removeItem('erp-remember-name'); } catch { /* Display preference only. */ } });
- }} />{state.notice === 'uncertain' && <button className="btn" style={{ position: 'fixed', right: 24, bottom: 24, zIndex: 20000 }} onClick={() => void session.auth.resolveSession()}>核验登录状态</button>}</>;
+  const input = form.elements.namedItem('password');
+  void session.auth.login({ loginName, password }).then(ok => {
+   if (ok) {
+    if (input instanceof HTMLInputElement) input.value = '';
+    try { if (remember) localStorage.setItem('erp-remember-name', loginName); else localStorage.removeItem('erp-remember-name'); } catch { /* Display preference only. */ }
+   } else if (session.auth.getSnapshot().error?.kind === 'credentials' && input instanceof HTMLInputElement) {
+    input.value = ''; input.focus();
+   }
+  });
+ }} />{state.notice === 'uncertain' && <button className="btn" style={{ position: 'fixed', right: 24, bottom: 24, zIndex: 20000 }} onClick={() => void session.auth.resolveSession()}>重新检查登录状态</button>}</>;
 }
 
 export function mountNormalReplica(options: ReadyPageOptions & { readonly page: HTMLElement; readonly accountHost: HTMLElement; readonly app: HTMLElement; readonly breadcrumb: HTMLElement; readonly transportMode: 'same-origin-https' | 'approved-synthetic'; readonly prepareRoute?: (route: string, signal: AbortSignal) => Promise<void> }) {
@@ -152,8 +167,30 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
  };
  const clearPage = () => { sourceNavigation?.abort(); sourceNavigation = null; dismissLeave();serial++; current?.dispose(); current = null; scope?.dispose(); scope = null; presentation.clear(); page.replaceChildren(); };
  const status = (message: string, retry?: () => void, retryLabel = '重试加载资料') => { page.replaceChildren(); const box = document.createElement('div'); box.className = 'iw-state'; box.setAttribute('role', retry ? 'alert' : 'status'); box.textContent = message; if (retry) { const button = document.createElement('button'); button.className = 'btn'; button.textContent = retryLabel; button.onclick = retry; box.append(' ', button); } page.append(box); };
+ const canAccessRoute = (target: string, role: string): boolean => {
+  if (role === 'SALESPERSON') return !target.startsWith('settings/') && target !== 'customers' && target !== 'suppliers';
+  if (role === 'WAREHOUSE') return target !== 'settings/staff' && target !== 'settings/accounts';
+  return true;
+ };
+ const syncSidebarVisibility = (role: string | null) => {
+  const nav = document.querySelector<HTMLElement>('.sidebar nav');
+  if (!nav) return;
+  const links = Array.from(nav.querySelectorAll<HTMLAnchorElement>('a[data-route]'));
+  for (const link of links) link.hidden = !!role && !canAccessRoute(link.dataset.route ?? '', role);
+  const parents = Array.from(nav.querySelectorAll<HTMLElement>('.nav.parent'));
+  for (const parent of parents) {
+   let cursor = parent.nextElementSibling, hasVisible = false;
+   while (cursor && !cursor.classList.contains('parent')) {
+    if (cursor instanceof HTMLAnchorElement && !cursor.hidden) { hasVisible = true; break; }
+    cursor = cursor.nextElementSibling;
+   }
+   parent.hidden = !hasVisible;
+  }
+ };
  async function navigate(next: string, replace = false, historyDelta:number|null=null): Promise<boolean> {
-  if (disposed || !session.auth.getSnapshot().principal) return false;
+  const principal = session.auth.getSnapshot().principal;
+  if (disposed || !principal) return false;
+  if (!canAccessRoute(next, principal.role)) { next = 'inventory'; replace = true; }
   if (next === route && current && scope?.active) return true;
   if (!canLeave()) { if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
   clearPage(); route = next; presentation.activate(next); const request = serial;
@@ -180,7 +217,10 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
    current = mounted; return true;
   } catch (error) {
    if (disposed || request !== serial) return false;
-   status(error instanceof Error ? error.message : '页面读取失败。', () => { route = ''; if (scope?.active) void navigate(next, true); else void session.auth.resolveSession(); }); return false;
+   const message = error instanceof HttpQueryError
+    ? ({ unauthenticated: '登录已失效，请重新登录。', forbidden: '当前账号无权查看此页面。', network: '无法连接服务器，请稍后重试。', timeout: '页面加载超时，请重试。' } as Readonly<Record<string, string>>)[error.kind] ?? '页面加载失败，请重试。'
+    : error instanceof Error && /[\u4e00-\u9fff]/.test(error.message) ? error.message : '页面读取失败，请重试。';
+   status(message, () => { route = ''; if (scope?.active) void navigate(next, true); else void session.auth.resolveSession(); }); return false;
   }
  }
  const click = (event: MouseEvent) => { const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('.sidebar a[data-route]') : null; if (!target || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); void navigate(target.dataset.route!); };
@@ -197,6 +237,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
  const authChanged = () => {
   const state = session.auth.getSnapshot(), principal = state.principal;
   app.inert = !principal;
+  syncSidebarVisibility(principal?.role ?? null);
   if (!principal) { identity = null; clearPage(); route = ''; return; }
   if (identity !== principal) { identity = principal; clearPage(); route = ''; void navigate(location.hash.slice(1) || 'inventory', true); }
  };

@@ -11,7 +11,7 @@ import { settingsAuditModulesFor } from '../../../../../../packages/application/
 import type {ReadyPageOptions,MountedReplicaPage,Navigate,PrepareRoute} from '../common/feature-contracts.ts';
 const roles = Object.freeze([
   { value: 'ADMIN', label: '管理员', requiresHall: false },
-  { value: 'WAREHOUSE', label: '仓库', requiresHall: false },
+  { value: 'WAREHOUSE', label: '仓库人员', requiresHall: false },
   { value: 'SALESPERSON', label: '营业员', requiresHall: true },
 ]);
 

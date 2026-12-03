@@ -1,4 +1,5 @@
-import { uncertainOperation } from '../common/dialog-copy.ts';
+import { unsavedChanges, uncertainOperation } from '../common/dialog-copy.ts';
+import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { SettingsDialog } from './settings-dialog.tsx';
 import { Button, Input, Switch } from '@arco-design/web-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -16,23 +17,23 @@ function Detail(props:Props&{detail:NonNullable<Props['detail']>}){
  return <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title={`编辑${names[props.kind]}`} autoFocus={false} onCancel={()=>props.close()} footer={<Button onClick={()=>props.close()}>取消</Button>}>{state.phase==='loading'||state.phase==='idle'?<p role="status">正在加载…</p>:state.phase==='error'?<p className="bs-error" role="alert">{readMessage(state.error)}<Button onClick={()=>{if(state.request)void props.detail.run(state.request.parameters);}}>重试</Button></p>:<p role="status">{state.success?.data?'正在打开…':'找不到这条资料。'}</p>}</SettingsDialog>;
 }
 function Editor(props:Props&{editor:PaymentSettingsController}){
- const {editor,kind}=props,state=useSyncExternalStore(editor.subscribe,editor.getSnapshot,editor.getSnapshot),confirmed=useRef(false),close=useRef(props.close);
+ const {editor,kind}=props,state=useSyncExternalStore(editor.subscribe,editor.getSnapshot,editor.getSnapshot),confirmed=useRef(false),close=useRef(props.close),autoRecovered=useRef<string|null>(null);
  close.current=props.close;
- const [readback,setReadback]=useState<'idle'|'loading'|'error'>('idle'),[readbackAttempt,retryReadback]=useState(0);
  const result=state.write.phase==='committed'?state.write.result:null;
- useEffect(()=>{if(!result||confirmed.current)return;if(!props.detail){setReadback('error');return;}let active=true;setReadback('loading');
-  void props.detail.run({id:result.targetId}).then(outcome=>{if(!active||!props.scope.active)return;if(outcome.status==='success'&&outcome.data?.id===result.targetId&&outcome.data.kind===kind&&outcome.data.version>=result.version){confirmed.current=true;close.current(true);}else setReadback('error');});
-  return()=>{active=false;};
- },[result,props.detail,props.scope,kind,readbackAttempt]);
+ useEffect(()=>{if(!result||confirmed.current)return;confirmed.current=true;close.current(true);},[result]);
+ useEffect(()=>{
+  const key=state.write.command?.requestKey??null;
+  if(state.write.phase!=='uncertain'||!key){if(state.write.phase==='idle'||state.write.phase==='committed')autoRecovered.current=null;return;}
+  if(autoRecovered.current!==key){autoRecovered.current=key;void editor.recover();}
+ },[state.write.phase,state.write.command?.requestKey,editor]);
  if(state.disposed||!state.draft)return null;
- const draft=state.draft,editing=editor.record!==null,locked=editor.locked,cancel=()=>{if(state.write.phase==='committed')return;if(editor.discard())props.close();};
- return <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls runtime-settings" title={`${editing?'编辑':'新增'}${names[kind]}`} closable={state.write.phase!=='committed'} autoFocus={false} onCancel={cancel} onOk={()=>{void editor.submit();}} confirmLoading={['submitting','recovering'].includes(state.write.phase)} okText="保存" cancelButtonProps={{disabled:state.write.phase==='committed'}} okButtonProps={{disabled:!editor.writesEnabled||locked}}>
+ const draft=state.draft,editing=editor.record!==null,locked=editor.locked,cancel=()=>{if(state.write.phase==='committed'){props.close(true);return;}if(editor.requestClose())props.close();};
+ return <><SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls runtime-settings" title={`${editing?'编辑':'新增'}${names[kind]}`} autoFocus={false} onCancel={cancel} onOk={()=>{void editor.submit();}} confirmLoading={['submitting','recovering'].includes(state.write.phase)} okText="保存" okButtonProps={{disabled:!editor.writesEnabled||locked}}>
  <div className="bs-form-fields iw-form-fields"><Field title={kind==='accounts'?'账户名称':'名称'} required error={state.errors.name}><Input className="iw-arco-input" aria-label={kind==='accounts'?'账户名称':'名称'} value={draft.name} disabled={locked} autoComplete="off" onChange={name=>editor.update({name})}/></Field>
- {kind==='accounts'&&<><Field title="所属收款方式" required={!editing} error={state.errors.method}>{editing?<div className="bs-readonly">{draft.method?.name??'名称未提供'}</div>:<ReferenceSelect scope={props.scope} reader={props.directory} kind="payment-methods" label="所属收款方式" selected={draft.method} required disabled={locked} onChange={method=>editor.update({method})}/>}</Field>
+ {kind==='accounts'&&<><Field title="所属收款方式" required={!editing} error={state.errors.method}>{editing?<div className="bs-readonly">{draft.method?.name??'—'}</div>:<ReferenceSelect scope={props.scope} reader={props.directory} kind="payment-methods" label="所属收款方式" selected={draft.method} required disabled={locked} onChange={method=>editor.update({method})}/>}</Field>
  </>}
- {editing&&<Field title="使用状态"><div className="bs-switch"><Switch aria-label="使用状态" checked={draft.enabled} disabled={locked} onChange={enabled=>editor.update({enabled})}/><span>{draft.enabled?'正常':'已停用'}</span></div></Field>}</div>
+ {editing&&<Field title="使用状态"><div className="bs-switch"><Switch aria-label="使用状态" checked={draft.enabled} disabled={locked} onChange={enabled=>editor.update({enabled})}/><span>{draft.enabled?'正常':'已停用'}</span></div>{!draft.enabled&&<small>停用后新单据不能再选此{names[kind]}，历史记录不变。</small>}</Field>}</div>
  {!editor.writesEnabled&&<p className="runtime-settings-note" role="status">这里暂时不能保存。</p>}{state.write.phase==='rejected'&&<p className="bs-error" role="alert">{paymentRejectionMessage(state.write.error?.code??'')}</p>}
  {state.write.phase==='uncertain'&&<section className="bs-error" role="alert"><p>{uncertainOperation.body}</p><Button onClick={()=>{void editor.recover();}}>{uncertainOperation.check}</Button></section>}
- {state.write.phase==='committed'&&<p role={readback==='error'?'alert':'status'}>{readback==='error'?'已保存，暂时看不到最新资料。':'已保存，正在打开…'}{readback==='error'&&<Button onClick={()=>retryReadback(value=>value+1)}>重试</Button>}</p>}
- </SettingsDialog>;
+ </SettingsDialog>{state.closePrompt&&<ConfirmDialog tone="danger" title={unsavedChanges.discardTitle} cancelLabel="继续编辑" confirmLabel="放弃修改" onCancel={()=>editor.keepEditing()} onConfirm={()=>{if(editor.discard())props.close();}}><p>{unsavedChanges.discardBody}</p></ConfirmDialog>}</>;
 }
