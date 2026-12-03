@@ -573,6 +573,11 @@ test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner heigh
   assert.equal(voidPages.length, 2, 'VOID transfer reserves banner budget and overflows rows 19-20 to page 2');
   assert.equal(voidPages[0]!.entries.filter(e => e.kind === 'row').length, 18);
 
+  const wideSkus = skus.map((sku, idx) => ({ ...sku, productName: 'W'.repeat(32), productCode: `W${idx}` }));
+  const wideTransferDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus: wideSkus }, document: { ...tSource.document, lines: twentyLines } });
+  const widePages = paginateSlipDocument(wideTransferDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.ok(widePages.length >= 3, `32-wide-W names wrap multi-line and must split across >=3 pages, got ${widePages.length}`);
+
   const winPs1B64 = buildLocalPrintHelperScript('windows').content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
   const winPs1 = Buffer.from(winPs1B64, 'base64').toString('utf8');
   assert.match(winPs1, /Naijue241x93.*949,366/);

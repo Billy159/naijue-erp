@@ -244,13 +244,14 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
     },
   };
 }
-function displayUnits(text: string): number { return [...text].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0); }
+function charHalfUnits(ch: string): number { return ch.charCodeAt(0) > 127 || /[MWmw@#%&]/.test(ch) ? 4 : /[A-Z]/.test(ch) ? 3 : 2; }
+function displayUnits(text: string): number { let half = 0; for (const ch of text) half += charHalfUnits(ch); return Math.ceil(half / 2); }
 function splitTextByUnits(text: string, maxUnits: number): readonly string[] {
   if (!text) return [''];
-  const out: string[] = []; let buf = '', used = 0;
+  const out: string[] = [], limitHalf = maxUnits * 2; let buf = '', used = 0;
   for (const ch of text) {
-    const w = ch.charCodeAt(0) > 127 ? 2 : 1;
-    if (buf && used + w > maxUnits) { out.push(buf); buf = ch; used = w; } else { buf += ch; used += w; }
+    const w = charHalfUnits(ch);
+    if (buf && used + w > limitHalf) { out.push(buf); buf = ch; used = w; } else { buf += ch; used += w; }
   }
   if (buf) out.push(buf);
   return out;
@@ -263,7 +264,7 @@ function estimateHeaderVisualLines(sizes: readonly string[], slotCount: number, 
 }
 function estimateRowVisualLines(row: SlipMatrixRow, slotCount: number, showPrice: boolean): number {
   const sizeChars = Math.max(4, Math.floor(((209 - (showPrice ? 124 : 103)) / slotCount - 2) / 1.9));
-  let lines = Math.max(1, Math.ceil(displayUnits(row.productName) / (showPrice ? 22 : 32)), Math.ceil(displayUnits(row.productCode) / (showPrice ? 14 : 16)), Math.ceil(displayUnits(row.colorLabel) / (showPrice ? 12 : 14)));
+  let lines = Math.max(1, Math.ceil(displayUnits(row.productName) / (showPrice ? 20 : 30)), Math.ceil(displayUnits(row.productCode) / (showPrice ? 14 : 16)), Math.ceil(displayUnits(row.colorLabel) / (showPrice ? 12 : 14)));
   for (const q of row.quantities) if (q.length > sizeChars) lines = Math.max(lines, Math.ceil(q.length / sizeChars));
   if (row.rowQuantity.length > 6) lines = Math.max(lines, Math.ceil(row.rowQuantity.length / 6));
   if (showPrice) {
@@ -292,7 +293,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
   } else {
     let current: RawPage | null = null, currentGroupKey = '';
     const emptyQuantities = Array.from({ length: slip.slotCount }, () => ''), sliceBudget = Math.max(7, Math.min(18, maxLines));
-    const maxNameUnits = sliceBudget * (showPrice ? 22 : 32), maxCodeUnits = sliceBudget * (showPrice ? 14 : 16), maxColorUnits = sliceBudget * (showPrice ? 12 : 14);
+    const maxNameUnits = sliceBudget * (showPrice ? 20 : 30), maxCodeUnits = sliceBudget * (showPrice ? 14 : 16), maxColorUnits = sliceBudget * (showPrice ? 12 : 14);
     for (let i = 0; i < slip.rows.length; i++) {
       const baseRow = slip.rows[i]!, nParts = splitTextByUnits(cleanInline(baseRow.productName), maxNameUnits), cParts = splitTextByUnits(cleanInline(baseRow.productCode), maxCodeUnits), colParts = splitTextByUnits(cleanInline(baseRow.colorLabel), maxColorUnits), cleanSizes = baseRow.sizes.map(cleanInline);
       const sliceCount = Math.max(nParts.length, cParts.length, colParts.length);
