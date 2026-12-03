@@ -139,10 +139,12 @@ test('first click opens deferred native output; cancel/retry keep executed filte
     const { createRequire } = await import('node:module');
     const require = createRequire(import.meta.url);
     const { JSDOM } = require('jsdom');
-    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { mkdtemp, rm, symlink } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
     const { fileURLToPath, pathToFileURL } = await import('node:url');
-    const { join, dirname } = await import('node:path');
-    const here = dirname(fileURLToPath(import.meta.url)), temporary = await mkdtemp(join(here, 'tests/.output-consumer-'));
+    const { join, dirname, resolve } = await import('node:path');
+    const here = dirname(fileURLToPath(import.meta.url)), temporary = await mkdtemp(join(tmpdir(), 'naijue-output-consumer-'));
+    await symlink(resolve('node_modules'), join(temporary, 'node_modules'));
     const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://synthetic.test/' });
     const globals = new Map<string, PropertyDescriptor | undefined>();
     for (const key of ['window', 'document', 'HTMLElement', 'HTMLDialogElement', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'IS_REACT_ACT_ENVIRONMENT']) {
