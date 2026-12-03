@@ -217,6 +217,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
     readonly colorLabel: string;
     readonly unitPrice: string;
     readonly sizeQty: Map<string, bigint>;
+    readonly sizeAmount: Map<string, bigint>;
     rowQty: bigint;
     rowAmount: bigint;
   }
@@ -253,12 +254,14 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
         colorLabel,
         unitPrice: formatMinorMoney(line.dealPrice),
         sizeQty: new Map(),
+        sizeAmount: new Map(),
         rowQty: 0n,
         rowAmount: 0n,
       };
       grouped.set(rowKey, entry);
     }
     entry.sizeQty.set(size, (entry.sizeQty.get(size) ?? 0n) + qty);
+    entry.sizeAmount.set(size, (entry.sizeAmount.get(size) ?? 0n) + amount);
     entry.rowQty += qty;
     entry.rowAmount += amount;
   }
@@ -276,17 +279,17 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
   let maxCols = 6;
   for (const entry of grouped.values()) {
     const allSizes = orderedSizes[entry.family];
+    const isMultiChunk = allSizes.length > MAX_SLOTS_PER_ROW;
     for (let start = 0; start < allSizes.length; start += MAX_SLOTS_PER_ROW) {
       const slice = allSizes.slice(start, start + MAX_SLOTS_PER_ROW);
-      const chunkHasQty = slice.some(size => (entry.sizeQty.get(size) ?? 0n) !== 0n);
-      if (start > 0 && !chunkHasQty) continue;
+      const chunkHasActivity = slice.some(size => (entry.sizeQty.get(size) ?? 0n) !== 0n || (entry.sizeAmount.get(size) ?? 0n) !== 0n);
+      if (isMultiChunk && !chunkHasActivity) continue;
       if (slice.length > maxCols) maxCols = Math.min(MAX_SLOTS_PER_ROW, slice.length);
-      const isMultiChunk = allSizes.length > MAX_SLOTS_PER_ROW;
       const chunkQty = isMultiChunk
         ? slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n)
         : entry.rowQty;
       const chunkAmt = isMultiChunk
-        ? (start === 0 ? entry.rowAmount : 0n)
+        ? slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n)
         : entry.rowAmount;
       rawRows.push({
         groupKey: `${entry.family}:${start}:${slice.join('|')}`,
@@ -370,7 +373,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
           const sku = row.skus.get(m.sizeId);
           return sum + (sku ? (row.quantities.get(sku.skuId) ?? 0n) : 0n);
         }, 0n);
-        if (members.length > MAX_SLOTS_PER_ROW && start > 0 && chunkQty === 0n) continue;
+        if (members.length > MAX_SLOTS_PER_ROW && chunkQty === 0n) continue;
         rawRows.push({
           groupKey: `${section.group.sizeGroupId}:${start}`,
           groupLabel: section.group.name,
@@ -573,7 +576,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
           return `<tr class="sub-head"><td colspan="4" class="left">尺码组切换：${escapeHtml(entry.label)}</td>${entry.sizes.map(s => `<td class="center">${escapeHtml(s)}</td>`).join('')}<td class="center">小计</td>${showPrice ? '<td class="center">单价</td><td class="center">金额</td>' : ''}</tr>`;
         }
         const r = entry.row;
-        return `<tr><td class="center">${entry.seq}</td><td class="ellipsis">${escapeHtml(r.productName)}</td><td class="center ellipsis">${escapeHtml(r.productCode)}</td><td class="center ellipsis">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center">${escapeHtml(q)}</td>`).join('')}<td class="center bold">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right">${escapeHtml(r.unitPrice ?? '')}</td><td class="right">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
+        return `<tr><td class="center num-cell">${entry.seq}</td><td class="ellipsis">${escapeHtml(r.productName)}</td><td class="center ellipsis">${escapeHtml(r.productCode)}</td><td class="center ellipsis">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center num-cell">${escapeHtml(q)}</td>`).join('')}<td class="center bold num-cell">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right num-cell">${escapeHtml(r.unitPrice ?? '')}</td><td class="right num-cell">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
       }).join('');
     }
 
@@ -585,7 +588,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
         : '本页小计')
       : '合 计';
 
-    bodyRows += `<tr class="bold"><td colspan="${4 + slip.slotCount}" class="right">${escapeHtml(subtotalLabel)}</td><td class="center">${escapeHtml(page.pageQuantity)}</td>${showPrice ? `<td></td><td class="right">${escapeHtml(page.pageAmountText ?? '')}</td>` : ''}</tr>`;
+    bodyRows += `<tr class="bold"><td colspan="${4 + slip.slotCount}" class="right">${escapeHtml(subtotalLabel)}</td><td class="center num-cell">${escapeHtml(page.pageQuantity)}</td>${showPrice ? `<td></td><td class="right num-cell">${escapeHtml(page.pageAmountText ?? '')}</td>` : ''}</tr>`;
 
     let extraHtml = '';
     if (page.isLastPage && showPrice && slip.sales) {
@@ -619,6 +622,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
 .body{flex:1;min-height:0}
 table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt;line-height:1.25}
 th,td{border:.25mm solid #000;padding:.7mm 1mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+td.num-cell{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all}
 th{text-align:center;font-weight:700}
 .sub-head td{font-weight:700;font-size:8pt}
 .center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

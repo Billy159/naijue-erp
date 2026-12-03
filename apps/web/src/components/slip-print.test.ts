@@ -97,6 +97,51 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
   const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON LQ-630K');
   assert.equal(req.pages.length, 2);
   assert.equal(req.printerName, 'EPSON LQ-630K');
-  assert.match(buildLocalPrintHelperScript('windows').filename, /\.bat$/);
+  const winHelper = buildLocalPrintHelperScript('windows');
+  assert.match(winHelper.filename, /\.bat$/);
+  for (const line of winHelper.content.split(/\r?\n/)) {
+    assert.ok(line.length < 1000, `Windows .bat line exceeded safe cmd.exe limit: ${line.length}`);
+  }
   assert.match(buildLocalPrintHelperScript('macos').filename, /\.command$/);
+});
+
+test('multi-chunk (>8 sizes) sales row attributes exact amount per chunk without emitting zero-qty ghost rows, and numeric cells wrap instead of truncating', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  // 9 distinct numeric sizes so sizes split across 2 chunks (8 + 1); product B only has the 9th size
+  const sizes = ['28', '29', '30', '31', '32', '33', '34', '35', '36'];
+  const lines = [
+    ...sizes.map((sizeName, idx) => ({
+      ...baseLine,
+      id: `00000000-0000-0000-0000-0000000010${String(idx).padStart(2, '0')}` as typeof baseLine.id,
+      quantity: '1',
+      dealPrice: '10000',
+      lineAmount: '10000',
+      isGift: false,
+      snapshot: { ...baseLine.snapshot, productCode: 'KZ-ALL', productName: '全码西裤', colorName: '黑', sizeName },
+    })),
+    {
+      ...baseLine,
+      id: '00000000-0000-0000-0000-000000001099' as typeof baseLine.id,
+      quantity: '2',
+      dealPrice: '15000',
+      lineAmount: '30000',
+      isGift: false,
+      snapshot: { ...baseLine.snapshot, productCode: 'KZ-36', productName: '大码西裤', colorName: '蓝', sizeName: '36' },
+    },
+  ];
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '120000', orderDiscount: '0', netDue: '120000' }, lines },
+  });
+  const rows = doc.slipPrint!.rows;
+  // KZ-ALL produces 2 chunks (800.00 + 100.00), KZ-36 only appears in chunk 2 (300.00, no 0-qty ghost row in chunk 1)
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map(r => [r.productCode, r.rowQuantity, r.rowAmount]), [
+    ['KZ-ALL', '8', '800.00'],
+    ['KZ-ALL', '1', '100.00'],
+    ['KZ-36', '2', '300.00'],
+  ]);
+  const transferHtml = createDocumentPrintHtml(transferDocumentOutput(transferFixture()));
+  assert.match(transferHtml, /td\.num-cell\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere/);
 });

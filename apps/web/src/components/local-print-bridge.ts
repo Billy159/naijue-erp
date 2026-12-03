@@ -492,17 +492,20 @@ function toBase64Utf8(text: string): string {
 export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { readonly filename: string; readonly content: string } {
   if (platform === 'windows') {
     const b64 = toBase64Utf8(WINDOWS_PS1);
-    const content = [
+  const content = [
       '@echo off',
       'chcp 65001 >nul',
-      'set DIR=%LOCALAPPDATA%\\NaijuePrintHelper',
+      'set "DIR=%LOCALAPPDATA%\\NaijuePrintHelper"',
       'if not exist "%DIR%" mkdir "%DIR%"',
-      `powershell -NoProfile -Command "[IO.File]::WriteAllBytes('%DIR%\\print-helper.ps1',[Convert]::FromBase64String('${b64}'))"`,
-      'set VBS=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\NaijuePrintHelper.vbs',
-      'echo CreateObject("Wscript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""%DIR%\\print-helper.ps1""", 0, False > "%VBS%"',
+      'powershell -NoProfile -Command "$lines=Get-Content -LiteralPath \'%~f0\';$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');[IO.File]::WriteAllBytes(\'%DIR%\\print-helper.ps1\',[Convert]::FromBase64String($b64))" || (echo 写入打印小助手脚本失败 & pause & exit /b 1)',
+      'set "VBS=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\NaijuePrintHelper.vbs"',
+      'echo CreateObject("Wscript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""%DIR%\\print-helper.ps1""", 0, False > "%VBS%" || (echo 创建开机自启项失败 & pause & exit /b 1)',
       'wscript.exe "%VBS%"',
-      'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页刷新检测即可。',
+      'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
       'pause',
+      'exit /b 0',
+      '::NAIJUE_B64_START::',
+      ...(b64.match(/.{1,76}/g) ?? []),
     ].join('\r\n') + '\r\n';
     return { filename: '奈爵本机打印小助手-Windows一键安装.bat', content };
   }

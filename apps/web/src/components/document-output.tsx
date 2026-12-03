@@ -320,8 +320,10 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
         await sendToLocalPrintBridge(buildLocalPrintBridgeRequest(slip, pages, config, targetPrinter));
         setNotice(`已直接发送到「${targetPrinter}」（241×140mm，共 ${pages.length} 页）。`);
       } catch (err) {
-        setNotice(`${err instanceof Error ? err.message : '本机打印小助手发送失败'}，已为你准备浏览器打印窗口。`);
-        browserPrint();
+        const timedOut = err instanceof Error && err.name === 'AbortError';
+        setNotice(timedOut
+          ? '本机打印小助手响应超时，任务可能已进入打印机队列。请先核对纸张是否已打出，避免重复打印；若确认未出纸，可点下方「改用浏览器打印窗口」。'
+          : `${err instanceof Error ? err.message : '本机打印小助手发送失败'}，请核对打印机状态后重试，或点击「改用浏览器打印窗口」。`);
       } finally { setPrinting(false); }
       return;
     }
@@ -375,7 +377,7 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
           </UIButton>
         </div>
       </div>
-      {notice && <div className="slip-preview-notice" role="status">{notice}</div>}
+      {notice && <div className="slip-preview-notice" role="status"><span>{notice}</span>{bridge.connected && !printing && <button type="button" className="slip-link-btn" onClick={browserPrint}>改用浏览器打印窗口</button>}</div>}
       <div className="slip-preview-body">
         <div className="slip-canvas-scroll">
           {slip ? pages.map((page, idx) => <div key={page.pageIndex} className="slip-page-wrap">
