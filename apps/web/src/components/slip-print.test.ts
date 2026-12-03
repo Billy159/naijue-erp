@@ -161,6 +161,15 @@ test('single fitName is preserved on sales print and null fitName never merges w
   });
   assert.equal(mixed.slipPrint!.rows.length, 2);
   assert.deepEqual(mixed.slipPrint!.rows.map(r => r.colorLabel), ['藏青/Y版', '藏青/未记录']);
+
+  // Missing historical settlement snapshot names must print as 未记录, never current master names
+  const missingSettle = salesDocumentOutput({
+    ...source,
+    settlementNames: source.settlementNames.map(s => ({ ...s, methodNameSnapshot: null, accountNameSnapshot: null, currentMethodName: '当前新方式', currentAccountName: '当前新账户' })),
+  });
+  assert.deepEqual(missingSettle.slipPrint!.sales!.settlements.map(s => [s.methodName, s.accountName]), [['未记录', '未记录']]);
+  const missingHtml = createDocumentPrintHtml(missingSettle);
+  assert.doesNotMatch(missingHtml, /当前新方式|当前新账户/);
 });
 
 test('voided documents carry explicit VOID banner on HTML and bridge payload, and >2 settlements paginate onto continuation sheets', () => {

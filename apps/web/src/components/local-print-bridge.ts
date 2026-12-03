@@ -81,7 +81,7 @@ export function buildLocalPrintBridgeRequest(
   const title = resolveSlipTitle(slip, config);
   const voidNotice = slipVoidNotice(slip) ?? '';
   const showPrice = slip.kind === 'sales' && !config.hideSalesPrice;
-  const fixedTotal = showPrice ? 128 : 98;
+  const fixedTotal = showPrice ? 124 : 103;
   const sizeW = (209 - fixedTotal) / slip.slotCount;
   const widths = [
     7.5,

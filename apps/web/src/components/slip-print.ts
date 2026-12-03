@@ -360,8 +360,8 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
         const ref = settleNames.get(row.id);
         const signedMinor = row.direction === 'REFUND' ? (-BigInt(row.amount)).toString() : row.amount;
         return {
-          methodName: ref?.methodNameSnapshot ?? ref?.currentMethodName ?? '未记录',
-          accountName: ref?.accountNameSnapshot ?? ref?.currentAccountName ?? '未记录',
+          methodName: ref?.methodNameSnapshot ?? '未记录',
+          accountName: ref?.accountNameSnapshot ?? '未记录',
           amountText: formatMinorMoney(signedMinor),
         };
       }),
@@ -449,7 +449,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
 }
 
 function estimateRowVisualLines(row: SlipMatrixRow, slotCount: number, showPrice: boolean): number {
-  const sizeMm = (209 - (showPrice ? 128 : 98)) / slotCount;
+  const sizeMm = (209 - (showPrice ? 124 : 103)) / slotCount;
   const sizeChars = Math.max(4, Math.floor((sizeMm - 2) / 1.9));
   const colorDisplayUnits = [...row.colorLabel].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
   const colorCapUnits = showPrice ? 10 : 12;
@@ -592,7 +592,7 @@ function escapeHtml(value: string): string {
 
 function buildPrintColgroup(kind: 'sales' | 'transfer', slotCount: number, hidePrice: boolean): string {
   const showPrice = kind === 'sales' && !hidePrice;
-  const fixedTotalMm = showPrice ? 128 : 98;
+  const fixedTotalMm = showPrice ? 124 : 103;
   const sizeW = ((209 - fixedTotalMm) / slotCount).toFixed(2);
   const cols = [
     '<col style="width:7.5mm">',

@@ -191,7 +191,8 @@ function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocu
   const totalCols = 4 + slip.slotCount + 1 + (showPrice ? 2 : 0);
   const pxPerMm = 910 / 241;
   const tx = (config.offsetXMm * pxPerMm).toFixed(1), ty = (config.offsetYMm * pxPerMm).toFixed(1);
-  const sizeW = ((209 - (showPrice ? 128 : 98)) / slip.slotCount * (816 / 209)).toFixed(1);
+  const fixedPx = showPrice ? 484 : 402;
+  const sizeW = ((788 - fixedPx) / slip.slotCount).toFixed(2);
   const subtotalLabel = page.totalPages > 1
     ? (page.isLastGoodsPage
       ? (slip.kind === 'sales' ? `本页小计（整单总计 ${slip.totalQuantity} 件${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）` : `本页小计（整单总计 ${slip.totalQuantity} 件）`)
