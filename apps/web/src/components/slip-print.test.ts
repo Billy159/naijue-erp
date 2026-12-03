@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { detail as salesFixture } from '../sales/tests/fixtures.ts';
+import { detail as transferFixture } from '../transfers/tests/fixtures.ts';
+import { salesDocumentOutput, transferDocumentOutput } from './document-output-contracts.ts';
+import {
+  DEFAULT_SLIP_PRINT_CONFIG,
+  createDocumentPrintHtml,
+  paginateSlipDocument,
+  resolveSlipTitle,
+} from './slip-print.ts';
+import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript } from './local-print-bridge.ts';
+
+test('sales and transfer print HTML use 241mm x 140mm wide-edge paper and default Naijue titles', () => {
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.viewMode, 'print-only');
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesTitle, '奈爵服饰 · 销货单');
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferTitle, '奈爵服饰 · 调拨单');
+
+  const salesDoc = salesDocumentOutput(salesFixture(), { operatorName: '陈敏' });
+  const salesHtml = createDocumentPrintHtml(salesDoc);
+  assert.match(salesHtml, /@page\{size:241mm 140mm;margin:0\}/);
+  assert.match(salesHtml, /<h1>奈爵服饰 · 销货单<\/h1>/);
+  assert.match(salesHtml, /打印人：<\/strong>陈敏/);
+  assert.match(salesHtml, /杭州市上城区九堡科兴街多立方公寓16幢8号/);
+
+  const transferDoc = transferDocumentOutput(transferFixture());
+  assert.equal(transferDoc.title, '奈爵服饰 · 调拨单');
+  const transferHtml = createDocumentPrintHtml(transferDoc);
+  assert.match(transferHtml, /@page\{size:241mm 140mm;margin:0\}/);
+  assert.match(transferHtml, /<h1>奈爵服饰 · 调拨单<\/h1>/);
+  assert.match(transferHtml, /9007199254740995/); // exact BigInt sum preserved
+});
+
+test('hideSalesPrice hides unit price, amount, discount and settlements WITHOUT renaming document title', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const multiLineSales = {
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE' as const, grossAmount: '90000', orderDiscount: '1800', netDue: '88200' },
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000000801' as typeof baseLine.id, quantity: '2', dealPrice: '32000', lineAmount: '64000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'JY2608', productName: '羊毛大衣', colorName: '藏青', sizeName: '170/M' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000000802' as typeof baseLine.id, quantity: '1', dealPrice: '26000', lineAmount: '26000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'JY2608', productName: '羊毛大衣', colorName: '藏青', sizeName: '190/3XL' } },
+      ],
+    },
+  };
+  const doc = salesDocumentOutput(multiLineSales, { operatorName: '李仓库' });
+  // Same style+color with different dealPrice splits into 2 rows
+  assert.equal(doc.slipPrint?.rows.length, 2);
+
+  const hiddenHtml = createDocumentPrintHtml(doc, { hideSalesPrice: true });
+  assert.match(hiddenHtml, /<h1>奈爵服饰 · 销货单<\/h1>/);
+  assert.doesNotMatch(hiddenHtml, /无价|发货联|仓库拣货装箱|单据类型/);
+  assert.doesNotMatch(hiddenHtml, /<th>单价<\/th>|<th>金额<\/th>|收款金额|抹零：/);
+  assert.equal(resolveSlipTitle(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true }), '奈爵服饰 · 销货单');
+});
+
+test('multi-size-group pagination counts group switch rows and repeats header, subtotal and signatures per page', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const lines = [
+    ...['JY01', 'JY02', 'JY03', 'JY04'].map((code, idx) => ({
+      ...baseLine,
+      id: `00000000-0000-0000-0000-00000000090${idx}` as typeof baseLine.id,
+      quantity: '2',
+      dealPrice: '10000',
+      lineAmount: '20000',
+      isGift: false,
+      snapshot: { ...baseLine.snapshot, productCode: code, productName: `外套${idx}`, colorName: '黑', sizeName: '175/L' },
+    })),
+    ...['KZ01', 'KZ02'].map((code, idx) => ({
+      ...baseLine,
+      id: `00000000-0000-0000-0000-00000000091${idx}` as typeof baseLine.id,
+      quantity: '3',
+      dealPrice: '12000',
+      lineAmount: '36000',
+      isGift: false,
+      snapshot: { ...baseLine.snapshot, productCode: code, productName: `西裤${idx}`, colorName: '灰', sizeName: '32' },
+    })),
+  ];
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '152000', orderDiscount: '0', netDue: '152000' }, lines },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  // 4 tops rows + switching to pants needs 2 slots (sub-header + row) > 5, so pants cleanly start on page 2
+  assert.equal(pages.length, 2);
+  assert.equal(pages[0]!.pageQuantity, '8');
+  assert.equal(pages[1]!.pageQuantity, '6');
+
+  const html = createDocumentPrintHtml(doc, { rowsPerPage: 5 });
+  assert.match(html, /第 1 \/ 2 页/);
+  assert.match(html, /第 2 \/ 2 页/);
+  assert.equal((html.match(/签收人：/g) ?? []).length, 2);
+
+  const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON LQ-630K');
+  assert.equal(req.pages.length, 2);
+  assert.equal(req.printerName, 'EPSON LQ-630K');
+  assert.match(buildLocalPrintHelperScript('windows').filename, /\.bat$/);
+  assert.match(buildLocalPrintHelperScript('macos').filename, /\.command$/);
+});

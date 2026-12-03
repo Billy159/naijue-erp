@@ -1,0 +1,631 @@
+import type { SalesDetailDto } from '../sales/contracts.ts';
+import type { TransferDetailDto } from '../transfers/contracts.ts';
+import { transferMatrix } from '../transfers/matrix.ts';
+import type { DocumentOutput } from './document-output-contracts.ts';
+
+export type SlipPreviewViewMode = 'print-only' | 'realistic';
+
+export interface SlipPrintConfig {
+  readonly printerName: string;
+  readonly viewMode: SlipPreviewViewMode;
+  readonly offsetXMm: number;
+  readonly offsetYMm: number;
+  readonly rowsPerPage: number;
+  readonly hideSalesPrice: boolean;
+  readonly salesTitle: string;
+  readonly transferTitle: string;
+  readonly showAddress: boolean;
+  readonly addressText: string;
+}
+
+export const SLIP_PRINT_STORAGE_KEY = 'naijue.erp.slipPrintConfig.v1';
+export const DEFAULT_SLIP_ADDRESS =
+  '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰卫亚服饰）  0571-88951680 18958021881';
+
+export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({
+  printerName: '',
+  viewMode: 'print-only',
+  offsetXMm: 0,
+  offsetYMm: 0,
+  rowsPerPage: 5,
+  hideSalesPrice: false,
+  salesTitle: '奈爵服饰 · 销货单',
+  transferTitle: '奈爵服饰 · 调拨单',
+  showAddress: true,
+  addressText: DEFAULT_SLIP_ADDRESS,
+});
+
+export interface SlipMatrixRow {
+  readonly groupKey: string;
+  readonly groupLabel: string;
+  readonly sizes: readonly string[];
+  readonly productName: string;
+  readonly productCode: string;
+  readonly colorLabel: string;
+  readonly quantities: readonly string[];
+  readonly rowQuantity: string;
+  readonly unitPrice: string | null;
+  readonly rowAmount: string | null;
+}
+
+export interface SlipSettlementRow {
+  readonly methodName: string;
+  readonly accountName: string;
+  readonly amountText: string;
+}
+
+export interface SlipPrintDocument {
+  readonly kind: 'sales' | 'transfer';
+  readonly number: string;
+  readonly businessDate: string;
+  readonly slotCount: number;
+  readonly rows: readonly SlipMatrixRow[];
+  readonly totalQuantity: string;
+  readonly note: string;
+  readonly makerName: string;
+  readonly sales?: {
+    readonly warehouseName: string;
+    readonly customerName: string;
+    readonly orderDiscountText: string;
+    readonly grossAmountText: string;
+    readonly netDueText: string;
+    readonly printerUserName: string;
+    readonly settlements: readonly SlipSettlementRow[];
+  };
+  readonly transfer?: {
+    readonly fromWarehouseName: string;
+    readonly toWarehouseName: string;
+    readonly auditorName: string;
+    readonly summaryText: string | null;
+  };
+}
+
+export type SlipPageEntry =
+  | { readonly kind: 'group'; readonly label: string; readonly sizes: readonly string[] }
+  | { readonly kind: 'row'; readonly seq: number; readonly row: SlipMatrixRow };
+
+export interface SlipRenderedPage {
+  readonly pageIndex: number;
+  readonly totalPages: number;
+  readonly isLastPage: boolean;
+  readonly headerSizes: readonly string[];
+  readonly entries: readonly SlipPageEntry[];
+  readonly pageQuantity: string;
+  readonly pageAmountText: string | null;
+}
+
+export function formatMinorMoney(minor: string): string {
+  const value = BigInt(minor);
+  const neg = value < 0n;
+  const abs = neg ? -value : value;
+  const yuan = (abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const cents = String(abs % 100n).padStart(2, '0');
+  return `${neg ? '-' : ''}${yuan}.${cents}`;
+}
+
+export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefined): SlipPrintConfig {
+  const src = input ?? {};
+  const clampNum = (value: unknown, min: number, max: number, fallback: number, step: number): number => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+    const bounded = Math.min(max, Math.max(min, value));
+    return Math.round(bounded / step) * step;
+  };
+  return {
+    printerName: typeof src.printerName === 'string' ? src.printerName.slice(0, 200) : DEFAULT_SLIP_PRINT_CONFIG.printerName,
+    viewMode: src.viewMode === 'realistic' ? 'realistic' : 'print-only',
+    offsetXMm: clampNum(src.offsetXMm, -5, 5, DEFAULT_SLIP_PRINT_CONFIG.offsetXMm, 0.5),
+    offsetYMm: clampNum(src.offsetYMm, -5, 5, DEFAULT_SLIP_PRINT_CONFIG.offsetYMm, 0.5),
+    rowsPerPage: clampNum(src.rowsPerPage, 4, 8, DEFAULT_SLIP_PRINT_CONFIG.rowsPerPage, 1),
+    hideSalesPrice: typeof src.hideSalesPrice === 'boolean' ? src.hideSalesPrice : DEFAULT_SLIP_PRINT_CONFIG.hideSalesPrice,
+    salesTitle: typeof src.salesTitle === 'string' ? src.salesTitle.slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.salesTitle,
+    transferTitle: typeof src.transferTitle === 'string' ? src.transferTitle.slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.transferTitle,
+    showAddress: typeof src.showAddress === 'boolean' ? src.showAddress : DEFAULT_SLIP_PRINT_CONFIG.showAddress,
+    addressText: typeof src.addressText === 'string' ? src.addressText.slice(0, 160) : DEFAULT_SLIP_PRINT_CONFIG.addressText,
+  };
+}
+
+export function readSlipPrintConfig(): SlipPrintConfig {
+  try {
+    const raw = globalThis.localStorage?.getItem(SLIP_PRINT_STORAGE_KEY);
+    if (!raw) return DEFAULT_SLIP_PRINT_CONFIG;
+    return clampSlipConfig(JSON.parse(raw) as Partial<SlipPrintConfig>);
+  } catch {
+    return DEFAULT_SLIP_PRINT_CONFIG;
+  }
+}
+
+export function saveSlipPrintConfig(config: SlipPrintConfig): SlipPrintConfig {
+  const normalized = clampSlipConfig(config);
+  try {
+    globalThis.localStorage?.setItem(SLIP_PRINT_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage unavailability in restricted browser contexts.
+  }
+  return normalized;
+}
+
+export function resetSlipPrintConfig(): SlipPrintConfig {
+  try {
+    globalThis.localStorage?.removeItem(SLIP_PRINT_STORAGE_KEY);
+  } catch {
+    // Ignore storage unavailability.
+  }
+  return DEFAULT_SLIP_PRINT_CONFIG;
+}
+
+function shortFit(fitName: string | null): string {
+  if (!fitName) return '未记录';
+  const trimmed = fitName.trim();
+  const idx = trimmed.indexOf('（');
+  return idx > 0 ? trimmed.slice(0, idx) : trimmed;
+}
+
+function classifySize(size: string): 'tops' | 'numeric' | 'other' {
+  const s = size.trim();
+  if (/^\d{3}\//.test(s) || /^(?:XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL)$/i.test(s)) return 'tops';
+  if (/^\d{2}$/.test(s)) {
+    const n = parseInt(s, 10);
+    if (n >= 24 && n <= 48) return 'numeric';
+  }
+  return 'other';
+}
+
+const ALPHA_RANK: Readonly<Record<string, number>> = {
+  XXS: 1, XS: 2, S: 3, M: 4, L: 5, XL: 6, '2XL': 7, XXL: 7, '3XL': 8, XXXL: 8, '4XL': 9, '5XL': 10, '6XL': 11,
+};
+
+function compareSizes(a: string, b: string): number {
+  const na = /^(\d+)/.exec(a.trim()), nb = /^(\d+)/.exec(b.trim());
+  if (na && nb) {
+    const diff = parseInt(na[1]!, 10) - parseInt(nb[1]!, 10);
+    if (diff !== 0) return diff;
+  }
+  const ra = ALPHA_RANK[a.trim().toUpperCase()] ?? 99;
+  const rb = ALPHA_RANK[b.trim().toUpperCase()] ?? 99;
+  if (ra !== rb) return ra - rb;
+  return a.localeCompare(b, 'zh-CN');
+}
+
+function padSizes(sizes: readonly string[], slotCount: number): readonly string[] {
+  if (sizes.length >= slotCount) return sizes.slice(0, slotCount);
+  return [...sizes, ...Array.from({ length: slotCount - sizes.length }, () => '')];
+}
+
+function padQuantities(quantities: readonly string[], slotCount: number): readonly string[] {
+  if (quantities.length >= slotCount) return quantities.slice(0, slotCount);
+  return [...quantities, ...Array.from({ length: slotCount - quantities.length }, () => '')];
+}
+
+const MAX_SLOTS_PER_ROW = 8;
+
+export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string | null): SlipPrintDocument {
+  const { header: h, lines, settlements } = data.document;
+  const settleNames = new Map(data.settlementNames.map(item => [item.settlementId, item]));
+
+  const fitsByStyleColor = new Map<string, Set<string>>();
+  for (const line of lines) {
+    const key = JSON.stringify([line.snapshot.productCode ?? '', line.snapshot.productName ?? '', line.snapshot.colorName ?? '']);
+    const set = fitsByStyleColor.get(key) ?? new Set<string>();
+    if (line.snapshot.fitName) set.add(line.snapshot.fitName);
+    fitsByStyleColor.set(key, set);
+  }
+
+  interface GroupedSalesRow {
+    readonly family: 'tops' | 'numeric' | 'other';
+    readonly productName: string;
+    readonly productCode: string;
+    readonly colorLabel: string;
+    readonly unitPrice: string;
+    readonly sizeQty: Map<string, bigint>;
+    rowQty: bigint;
+    rowAmount: bigint;
+  }
+
+  const familySizes: Record<'tops' | 'numeric' | 'other', Set<string>> = {
+    tops: new Set(), numeric: new Set(), other: new Set(),
+  };
+  const grouped = new Map<string, GroupedSalesRow>();
+  let totalQuantity = 0n;
+
+  for (const line of lines) {
+    const qty = BigInt(line.quantity);
+    const amount = BigInt(line.lineAmount);
+    totalQuantity += qty;
+    const size = line.snapshot.sizeName?.trim() || '未记录';
+    const family = classifySize(size);
+    familySizes[family].add(size);
+
+    const styleColorKey = JSON.stringify([line.snapshot.productCode ?? '', line.snapshot.productName ?? '', line.snapshot.colorName ?? '']);
+    const multiFit = (fitsByStyleColor.get(styleColorKey)?.size ?? 0) > 1;
+    const baseColor = line.snapshot.colorName ?? '未记录';
+    const colorLabel = multiFit ? `${baseColor}·${shortFit(line.snapshot.fitName)}` : baseColor;
+    const displayName = (line.snapshot.productName ?? '未记录') + (line.isGift === true ? '（赠品）' : '');
+    const productCode = line.snapshot.productCode ?? '未记录';
+    const sign = qty < 0n ? 'NEG' : 'POS';
+    const rowKey = JSON.stringify([family, sign, productCode, displayName, colorLabel, line.dealPrice, String(line.isGift)]);
+
+    let entry = grouped.get(rowKey);
+    if (!entry) {
+      entry = {
+        family,
+        productName: displayName,
+        productCode,
+        colorLabel,
+        unitPrice: formatMinorMoney(line.dealPrice),
+        sizeQty: new Map(),
+        rowQty: 0n,
+        rowAmount: 0n,
+      };
+      grouped.set(rowKey, entry);
+    }
+    entry.sizeQty.set(size, (entry.sizeQty.get(size) ?? 0n) + qty);
+    entry.rowQty += qty;
+    entry.rowAmount += amount;
+  }
+
+  const familyLabels: Readonly<Record<'tops' | 'numeric' | 'other', string>> = {
+    tops: '上装尺码', numeric: '裤装尺码', other: '其他尺码',
+  };
+  const orderedSizes: Record<'tops' | 'numeric' | 'other', string[]> = {
+    tops: [...familySizes.tops].sort(compareSizes),
+    numeric: [...familySizes.numeric].sort(compareSizes),
+    other: [...familySizes.other],
+  };
+
+  const rawRows: SlipMatrixRow[] = [];
+  let maxCols = 6;
+  for (const entry of grouped.values()) {
+    const allSizes = orderedSizes[entry.family];
+    for (let start = 0; start < allSizes.length; start += MAX_SLOTS_PER_ROW) {
+      const slice = allSizes.slice(start, start + MAX_SLOTS_PER_ROW);
+      const chunkHasQty = slice.some(size => (entry.sizeQty.get(size) ?? 0n) !== 0n);
+      if (start > 0 && !chunkHasQty) continue;
+      if (slice.length > maxCols) maxCols = Math.min(MAX_SLOTS_PER_ROW, slice.length);
+      const isMultiChunk = allSizes.length > MAX_SLOTS_PER_ROW;
+      const chunkQty = isMultiChunk
+        ? slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n)
+        : entry.rowQty;
+      const chunkAmt = isMultiChunk
+        ? (start === 0 ? entry.rowAmount : 0n)
+        : entry.rowAmount;
+      rawRows.push({
+        groupKey: `${entry.family}:${start}:${slice.join('|')}`,
+        groupLabel: familyLabels[entry.family],
+        sizes: slice,
+        productName: entry.productName,
+        productCode: entry.productCode,
+        colorLabel: entry.colorLabel,
+        quantities: slice.map(size => {
+          const v = entry.sizeQty.get(size);
+          return v !== undefined && v !== 0n ? v.toString() : '';
+        }),
+        rowQuantity: chunkQty.toString(),
+        unitPrice: entry.unitPrice,
+        rowAmount: formatMinorMoney(chunkAmt.toString()),
+      });
+    }
+  }
+
+  const slotCount = Math.min(MAX_SLOTS_PER_ROW, Math.max(6, maxCols));
+  const rows = rawRows.map(row => ({
+    ...row,
+    sizes: padSizes(row.sizes, slotCount),
+    quantities: padQuantities(row.quantities, slotCount),
+  }));
+
+  return {
+    kind: 'sales',
+    number: h.number,
+    businessDate: h.businessDate,
+    slotCount,
+    rows,
+    totalQuantity: totalQuantity.toString(),
+    note: h.note?.trim() ?? '',
+    makerName: data.referenceNames.createdByName ?? '—',
+    sales: {
+      warehouseName: data.referenceNames.warehouseName ?? '未记录',
+      customerName: data.referenceNames.customerName ?? '未记录',
+      orderDiscountText: formatMinorMoney(h.orderDiscount),
+      grossAmountText: formatMinorMoney(h.grossAmount),
+      netDueText: formatMinorMoney(h.netDue),
+      printerUserName: operatorName?.trim() || '—',
+      settlements: settlements.map(row => {
+        const ref = settleNames.get(row.id);
+        const signedMinor = row.direction === 'REFUND' ? (-BigInt(row.amount)).toString() : row.amount;
+        return {
+          methodName: ref?.methodNameSnapshot ?? ref?.currentMethodName ?? '未记录',
+          accountName: ref?.accountNameSnapshot ?? ref?.currentAccountName ?? '未记录',
+          amountText: formatMinorMoney(signedMinor),
+        };
+      }),
+    },
+  };
+}
+
+export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocument {
+  const { header: h, lines } = data.document;
+  const matrices = transferMatrix(data);
+  const fitsByProductColor = new Map<string, Set<string>>();
+  for (const section of matrices) {
+    for (const row of section.rows) {
+      const key = `${row.current.productId}:${row.current.colorId}`;
+      const set = fitsByProductColor.get(key) ?? new Set<string>();
+      set.add(row.current.fitId);
+      fitsByProductColor.set(key, set);
+    }
+  }
+
+  const rawRows: SlipMatrixRow[] = [];
+  let maxCols = 6;
+  for (const section of matrices) {
+    const members = section.group.members;
+    for (let start = 0; start < members.length; start += MAX_SLOTS_PER_ROW) {
+      const slice = members.slice(start, start + MAX_SLOTS_PER_ROW);
+      if (slice.length > maxCols) maxCols = Math.min(MAX_SLOTS_PER_ROW, slice.length);
+      const sizeLabels = slice.map(m => m.name);
+      for (const row of section.rows) {
+        const multiFit = (fitsByProductColor.get(`${row.current.productId}:${row.current.colorId}`)?.size ?? 0) > 1;
+        const colorLabel = multiFit ? `${row.current.colorName}·${shortFit(row.current.fitName)}` : row.current.colorName;
+        const chunkQty = slice.reduce((sum, m) => {
+          const sku = row.skus.get(m.sizeId);
+          return sum + (sku ? (row.quantities.get(sku.skuId) ?? 0n) : 0n);
+        }, 0n);
+        if (members.length > MAX_SLOTS_PER_ROW && start > 0 && chunkQty === 0n) continue;
+        rawRows.push({
+          groupKey: `${section.group.sizeGroupId}:${start}`,
+          groupLabel: section.group.name,
+          sizes: sizeLabels,
+          productName: row.current.productName,
+          productCode: row.current.productCode,
+          colorLabel,
+          quantities: slice.map(m => {
+            const sku = row.skus.get(m.sizeId);
+            const qty = sku ? row.quantities.get(sku.skuId) : undefined;
+            return qty !== undefined && qty !== 0n ? qty.toString() : '';
+          }),
+          rowQuantity: (members.length > MAX_SLOTS_PER_ROW ? chunkQty : row.total).toString(),
+          unitPrice: null,
+          rowAmount: null,
+        });
+      }
+    }
+  }
+
+  const slotCount = Math.min(MAX_SLOTS_PER_ROW, Math.max(6, maxCols));
+  const rows = rawRows.map(row => ({
+    ...row,
+    sizes: padSizes(row.sizes, slotCount),
+    quantities: padQuantities(row.quantities, slotCount),
+  }));
+
+  const totalQuantity = lines.reduce((sum, line) => sum + BigInt(line.quantity), 0n).toString();
+  const history = data.stockBasis === 'CUTOFF_HISTORY';
+  let summaryText: string | null = null;
+  if (!history) {
+    const styleCount = new Set(matrices.flatMap(section => section.rows.map(row => row.current.productId))).size;
+    const cat = data.categorySummary;
+    const catText = cat && cat.basis === 'CURRENT' && cat.metric === 'PRODUCT_COUNT' && !cat.hasMore && cat.items.length
+      ? ' · ' + cat.items.map(item => `${item.categoryName ?? '待确认分类'} ${item.value}款`).join(' · ')
+      : '';
+    summaryText = `共 ${styleCount} 款${catText}`;
+  }
+
+  return {
+    kind: 'transfer',
+    number: h.number,
+    businessDate: h.businessDate,
+    slotCount,
+    rows,
+    totalQuantity,
+    note: h.note?.trim() ?? '',
+    makerName: data.references.createdByName ?? '—',
+    transfer: {
+      fromWarehouseName: data.references.fromWarehouseName,
+      toWarehouseName: data.references.toWarehouseName,
+      auditorName: data.references.approvedByName ?? '—',
+      summaryText,
+    },
+  };
+}
+
+function parseFormattedMinor(formatted: string): bigint {
+  const clean = formatted.replace(/,/g, '');
+  const neg = clean.startsWith('-');
+  const abs = neg ? clean.slice(1) : clean;
+  const [yuan = '0', cents = '00'] = abs.split('.');
+  const minor = BigInt(yuan) * 100n + BigInt(cents.padEnd(2, '0').slice(0, 2));
+  return neg ? -minor : minor;
+}
+
+export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintConfig): readonly SlipRenderedPage[] {
+  const maxLines = clampSlipConfig(config).rowsPerPage;
+  if (slip.rows.length === 0) {
+    return [{
+      pageIndex: 0,
+      totalPages: 1,
+      isLastPage: true,
+      headerSizes: Array.from({ length: slip.slotCount }, () => ''),
+      entries: [],
+      pageQuantity: '0',
+      pageAmountText: slip.kind === 'sales' ? '0.00' : null,
+    }];
+  }
+
+  interface RawPage {
+    headerSizes: readonly string[];
+    entries: SlipPageEntry[];
+    qty: bigint;
+    amountMinor: bigint;
+  }
+
+  const pages: RawPage[] = [];
+  let current: RawPage | null = null;
+  let currentGroupKey = '';
+  let visualUsed = 0;
+
+  for (let i = 0; i < slip.rows.length; i++) {
+    const row = slip.rows[i]!;
+    const needsGroupSwitch = current !== null && row.groupKey !== currentGroupKey;
+    const neededSlots = needsGroupSwitch ? 2 : 1;
+
+    if (current === null || visualUsed + neededSlots > maxLines) {
+      current = { headerSizes: row.sizes, entries: [], qty: 0n, amountMinor: 0n };
+      pages.push(current);
+      currentGroupKey = row.groupKey;
+      visualUsed = 0;
+    } else if (needsGroupSwitch) {
+      current.entries.push({ kind: 'group', label: row.groupLabel, sizes: row.sizes });
+      currentGroupKey = row.groupKey;
+      visualUsed += 1;
+    }
+
+    current.entries.push({ kind: 'row', seq: i + 1, row });
+    current.qty += BigInt(row.rowQuantity);
+    if (row.rowAmount !== null) current.amountMinor += parseFormattedMinor(row.rowAmount);
+    visualUsed += 1;
+  }
+
+  const totalPages = pages.length;
+  return pages.map((page, index) => ({
+    pageIndex: index,
+    totalPages,
+    isLastPage: index === totalPages - 1,
+    headerSizes: page.headerSizes,
+    entries: page.entries,
+    pageQuantity: page.qty.toString(),
+    pageAmountText: slip.kind === 'sales' ? formatMinorMoney(page.amountMinor.toString()) : null,
+  }));
+}
+
+export function resolveSlipTitle(slip: SlipPrintDocument, config: SlipPrintConfig): string {
+  if (slip.kind === 'sales') {
+    return config.salesTitle.trim() || DEFAULT_SLIP_PRINT_CONFIG.salesTitle;
+  }
+  return config.transferTitle.trim() || DEFAULT_SLIP_PRINT_CONFIG.transferTitle;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildPrintColgroup(kind: 'sales' | 'transfer', slotCount: number, hidePrice: boolean): string {
+  const showPrice = kind === 'sales' && !hidePrice;
+  const fixedTotalMm = showPrice ? 128 : 98;
+  const sizeW = ((209 - fixedTotalMm) / slotCount).toFixed(2);
+  const cols = [
+    '<col style="width:7.5mm">',
+    `<col style="width:${showPrice ? '34' : '45'}mm">`,
+    `<col style="width:${showPrice ? '20' : '23'}mm">`,
+    `<col style="width:${showPrice ? '13.5' : '15.5'}mm">`,
+    ...Array.from({ length: slotCount }, () => `<col style="width:${sizeW}mm">`),
+    '<col style="width:12mm">',
+    ...(showPrice ? ['<col style="width:16.5mm">', '<col style="width:20.5mm">'] : []),
+  ];
+  return `<colgroup>${cols.join('')}</colgroup>`;
+}
+
+export function createDocumentPrintHtml(document: DocumentOutput, configInput?: Partial<SlipPrintConfig>): string {
+  const config = clampSlipConfig(configInput);
+  const slip = document.slipPrint;
+  if (!slip) {
+    const cell = (v: string | null) => escapeHtml(v ?? '未记录');
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(document.number)} · ${escapeHtml(document.title)}</title><style>@page{size:241mm 140mm;margin:0}*{box-sizing:border-box}body{margin:0;background:#fff;color:#000;font-family:"Songti SC","SimSun",serif;font-size:10pt}.paper{padding:4mm 15mm}table{width:100%;border-collapse:collapse}th,td{border:.25mm solid #000;padding:.8mm 1mm;text-align:left}</style></head><body><main class="paper"><h1>${escapeHtml(document.title)}</h1><div>${document.metadata.map(([k, v]) => `<span>${escapeHtml(k)}：${cell(v)} </span>`).join('')}</div>${document.sections.map(s => `<table><thead><tr>${s.columns.map(c => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${s.rows.map(r => `<tr>${r.map(v => `<td>${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('')}</main></body></html>`;
+  }
+
+  const pages = paginateSlipDocument(slip, config);
+  const title = resolveSlipTitle(slip, config);
+  const hidePrice = slip.kind === 'sales' && config.hideSalesPrice;
+  const showPrice = slip.kind === 'sales' && !hidePrice;
+  const totalCols = 4 + slip.slotCount + 1 + (showPrice ? 2 : 0);
+  const colgroup = buildPrintColgroup(slip.kind, slip.slotCount, hidePrice);
+  const tx = `${config.offsetXMm.toFixed(1)}mm`;
+  const ty = `${config.offsetYMm.toFixed(1)}mm`;
+
+  const pagesHtml = pages.map(page => {
+    const metaHtml = slip.kind === 'sales' && slip.sales
+      ? `<div class="meta">
+          <div><strong>单据日期：</strong>${escapeHtml(slip.businessDate)}</div>
+          <div><strong>单据编号：</strong>${escapeHtml(slip.number)}</div>
+          <div><strong>仓库：</strong>${escapeHtml(slip.sales.warehouseName)}</div>
+          <div><strong>客户：</strong>${escapeHtml(slip.sales.customerName)}</div>
+          ${hidePrice ? '' : `<div><strong>抹零：</strong>${escapeHtml(slip.sales.orderDiscountText)}</div>`}
+          <div class="ellipsis"${hidePrice ? ' style="grid-column:span 2"' : ''}><strong>备注：</strong>${escapeHtml(slip.note || '—')}</div>
+        </div>`
+      : `<div class="meta">
+          <div><strong>单据日期：</strong>${escapeHtml(slip.businessDate)}</div>
+          <div><strong>单据编号：</strong>${escapeHtml(slip.number)}</div>
+          <div class="ellipsis"><strong>备注：</strong>${escapeHtml(slip.note || '—')}</div>
+          <div><strong>调出仓库：</strong>${escapeHtml(slip.transfer?.fromWarehouseName ?? '未记录')}</div>
+          <div style="grid-column:span 2"><strong>调入仓库：</strong>${escapeHtml(slip.transfer?.toWarehouseName ?? '未记录')}</div>
+        </div>`;
+
+    let bodyRows = '';
+    if (page.entries.length === 0) {
+      bodyRows = `<tr><td colspan="${totalCols}" class="center">没有已记录明细</td></tr>`;
+    } else {
+      bodyRows = page.entries.map(entry => {
+        if (entry.kind === 'group') {
+          return `<tr class="sub-head"><td colspan="4" class="left">尺码组切换：${escapeHtml(entry.label)}</td>${entry.sizes.map(s => `<td class="center">${escapeHtml(s)}</td>`).join('')}<td class="center">小计</td>${showPrice ? '<td class="center">单价</td><td class="center">金额</td>' : ''}</tr>`;
+        }
+        const r = entry.row;
+        return `<tr><td class="center">${entry.seq}</td><td class="ellipsis">${escapeHtml(r.productName)}</td><td class="center ellipsis">${escapeHtml(r.productCode)}</td><td class="center ellipsis">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center">${escapeHtml(q)}</td>`).join('')}<td class="center bold">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right">${escapeHtml(r.unitPrice ?? '')}</td><td class="right">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
+      }).join('');
+    }
+
+    const subtotalLabel = page.totalPages > 1
+      ? (page.isLastPage
+        ? (slip.kind === 'sales'
+          ? `本页小计（整单总计 ${slip.totalQuantity} 件${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）`
+          : `本页小计（整单总计 ${slip.totalQuantity} 件）`)
+        : '本页小计')
+      : '合 计';
+
+    bodyRows += `<tr class="bold"><td colspan="${4 + slip.slotCount}" class="right">${escapeHtml(subtotalLabel)}</td><td class="center">${escapeHtml(page.pageQuantity)}</td>${showPrice ? `<td></td><td class="right">${escapeHtml(page.pageAmountText ?? '')}</td>` : ''}</tr>`;
+
+    let extraHtml = '';
+    if (page.isLastPage && showPrice && slip.sales) {
+      const settleTable = slip.sales.settlements.length > 0
+        ? `<table class="settle"><thead><tr><th style="width:9mm">序号</th><th style="width:24mm">结算方式</th><th>账号名称</th><th style="width:24mm">收款金额</th></tr></thead><tbody>${slip.sales.settlements.map((s, idx) => `<tr><td class="center">${idx + 1}</td><td class="center">${escapeHtml(s.methodName)}</td><td class="ellipsis">${escapeHtml(s.accountName)}</td><td class="right">${escapeHtml(s.amountText)}</td></tr>`).join('')}</tbody></table>`
+        : '<div></div>';
+      extraHtml = `<div class="sales-extra">${settleTable}<div class="amount-box"><div>整单商品金额：<strong>${escapeHtml(slip.sales.grossAmountText)}</strong></div><div>抹零优惠：<strong>${escapeHtml(slip.sales.orderDiscountText)}</strong>　应结金额：<strong>${escapeHtml(slip.sales.netDueText)}</strong></div></div></div>`;
+    } else if (page.isLastPage && slip.kind === 'transfer' && slip.transfer) {
+      extraHtml = `<div class="transfer-extra"><span>${slip.transfer.summaryText ? `<strong>商品汇总：</strong>${escapeHtml(slip.transfer.summaryText)}` : ''}</span><span><strong>整单调拨总数：</strong>${escapeHtml(slip.totalQuantity)} 件</span></div>`;
+    }
+
+    const addressHtml = slip.kind === 'sales' && config.showAddress && config.addressText.trim()
+      ? `<div class="address ellipsis">${escapeHtml(config.addressText.trim())}</div>`
+      : '';
+
+    const sigHtml = slip.kind === 'sales' && slip.sales
+      ? `<div class="sigs"><div><strong>制单人：</strong>${escapeHtml(slip.makerName)}</div><div><strong>打印人：</strong>${escapeHtml(slip.sales.printerUserName)}</div><div><strong>签收人：</strong>__________________</div></div>`
+      : `<div class="sigs"><div><strong>制单人：</strong>${escapeHtml(slip.makerName)}</div><div><strong>审核人：</strong>${escapeHtml(slip.transfer?.auditorName ?? '—')}</div><div><strong>签收人：</strong>__________________</div></div>`;
+
+    return `<article class="sheet"><div class="inner" style="transform:translate(${tx},${ty})"><div class="head-bar"><h1>${escapeHtml(title)}</h1><span class="pager">第 ${page.pageIndex + 1} / ${page.totalPages} 页</span></div>${metaHtml}<div class="body"><table class="main">${colgroup}<thead><tr><th>序</th><th>存货名称</th><th>款号</th><th>颜色</th>${page.headerSizes.map(s => `<th>${escapeHtml(s)}</th>`).join('')}<th>数量</th>${showPrice ? '<th>单价</th><th>金额</th>' : ''}</tr></thead><tbody>${bodyRows}</tbody></table>${extraHtml}</div><div class="foot">${addressHtml}${sigHtml}</div></div></article>`;
+  }).join('');
+
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(slip.number)} · ${escapeHtml(title)}</title><style>
+@page{size:241mm 140mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:"Songti SC","SimSun","STSong",serif}
+.sheet{position:relative;width:241mm;height:140mm;overflow:hidden;page-break-after:always;break-after:page}
+.sheet:last-child{page-break-after:auto;break-after:auto}
+.inner{position:absolute;left:12.5mm;right:12.5mm;top:0;bottom:0;padding:4mm 3.5mm 3mm;display:flex;flex-direction:column}
+.head-bar{position:relative;margin-bottom:1.5mm}h1{margin:0;font-size:15pt;font-weight:700;text-align:center;letter-spacing:1mm;line-height:1.2}
+.pager{position:absolute;right:0;top:1mm;font-size:8.5pt}
+.meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.6mm 3mm;font-size:9pt;line-height:1.4;margin-bottom:1.5mm}
+.body{flex:1;min-height:0}
+table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt;line-height:1.25}
+th,td{border:.25mm solid #000;padding:.7mm 1mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+th{text-align:center;font-weight:700}
+.sub-head td{font-weight:700;font-size:8pt}
+.center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;margin-top:1.8mm}
+.settle{width:58%;font-size:8pt}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;white-space:nowrap}
+.transfer-extra{display:flex;justify-content:space-between;gap:4mm;margin-top:1.8mm;font-size:8.5pt}
+.foot{margin-top:auto;padding-top:1.5mm;font-size:8.5pt;line-height:1.4}.address{margin-bottom:1mm}
+.sigs{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:3mm}
+</style></head><body>${pagesHtml}</body></html>`;
+}
