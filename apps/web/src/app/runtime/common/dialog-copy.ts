@@ -6,8 +6,8 @@ export const unsavedChanges = {
 } as const;
 
 export const uncertainOperation = {
-  title: '操作结果还没确认',
-  body: '先查结果，查清前别再提交。',
-  check: '查结果',
-  retry: '重试上次操作',
+  title: '正在确认保存结果',
+  body: '网络响应较慢，系统正在自动核对是否已保存成功；已填内容不会丢失。',
+  check: '立即核对',
+  retry: '重新提交',
 } as const;

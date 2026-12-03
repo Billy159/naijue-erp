@@ -65,10 +65,7 @@ function PartyPage(props: PartyRuntimeProps & { controller: PartyMaintenanceCont
     const result = state.write.phase === 'committed' ? state.write.result : null;
     if (result && lastCommit.current !== result.operationId) { lastCommit.current = result.operationId; void controller.queryList(controller.executedQuery); }
   }, [state.write, controller]);
-  useEffect(()=>{if(!committed||!state.editor)return;const abort=new AbortController();setReadback('loading');
-    void controller.client.detail(controller.kind,committed.partyId,AbortSignal.any([controller.scope.signal,abort.signal])).then(record=>{if(abort.signal.aborted||!controller.scope.active)return;if(record.id===committed.partyId&&record.version>=committed.version&&record.code===committed.code)controller.discardEditor();else setReadback('error');},error=>{if(abort.signal.aborted||!controller.scope.active)return;setReadback('error');if(error instanceof PartyClientError&&(error.kind==='unauthenticated'||error.kind==='forbidden')){controller.scope.dispose();props.audit?.onAccessFailure(error.kind);}});
-    return()=>abort.abort();
-  },[committed,controller,readbackAttempt]);
+  useEffect(()=>{if(!committed||!state.editor)return;controller.discardEditor();},[committed,state.editor,controller]);
   useLayoutEffect(() => { if (table.current && query.phase === 'success') { table.current.scrollTop = controller.tableScroll.top; table.current.scrollLeft = controller.tableScroll.left; } }, [query.phase, query.success, controller]);
   if (state.disposed || !controller.scope.active) return null;
   const current = redacted || denied ? null : query.success, data = current?.data;
@@ -87,7 +84,7 @@ function PartyPage(props: PartyRuntimeProps & { controller: PartyMaintenanceCont
     <Pager total={data?.total??0} page={applied.page} size={applied.pageSize} disabled={busy} onPage={page=>{void controller.queryList({...applied,page});}} onSize={pageSize=>{void controller.queryList({...applied,page:1,pageSize});}}/>
     {state.write.phase!=='committed' && state.editor && (!props.readOnly || controller.hasUnresolvedWrite) && (formModule ? <formModule.default controller={controller}/> : <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title={`${state.editor.action==='CREATE'?'新增':'编辑'}${label}`} autoFocus={false} onCancel={()=>{controller.discardEditor();}} footer={<Button onClick={()=>{controller.discardEditor();}}>取消</Button>}>
       <p role={formError?'alert':'status'}>{formError?'没打开，填好的内容还在。':'正在加载…'}{formError&&<Button type="text" onClick={()=>setFormAttempt(value=>value+1)}>重试</Button>}</p></SettingsDialog>)}
-    {committed&&state.editor&&<SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title="已保存" closable={false} onCancel={()=>{}} footer={<Button disabled>关闭</Button>}><p role={readback==='error'?'alert':'status'}>{readback==='error'?'暂时看不到最新资料。':'正在打开…'}</p>{readback==='error'&&<Button onClick={()=>retryReadback(value=>value+1)}>重试</Button>}</SettingsDialog>}
+    {committed&&state.editor&&<SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title="已保存" onCancel={()=>{controller.discardEditor();}} footer={<Button onClick={()=>{controller.discardEditor();}}>关闭</Button>}><p role={readback==='error'?'alert':'status'}>{readback==='error'?'已保存，正在刷新列表…':'已保存'}</p>{readback==='error'&&<Button onClick={()=>retryReadback(value=>value+1)}>重试</Button>}</SettingsDialog>}
     {auditOpen&&props.audit&&(auditModule?<auditModule.default scope={controller.scope} capability={props.audit} onAccessFailure={props.audit.onAccessFailure} close={()=>{setAuditOpen(false);restoreFocus();}}/>:<SettingsDialog visible title="基础设置操作记录" onCancel={()=>{setAuditOpen(false);restoreFocus();}} footer={<Button onClick={()=>{setAuditOpen(false);restoreFocus();}}>取消</Button>}><p role={auditError?'alert':'status'}>{auditError?'操作记录没打开。':'正在加载…'}{auditError&&<Button type="text" onClick={()=>setAuditAttempt(value=>value+1)}>重试</Button>}</p></SettingsDialog>)}
   </SettingsTabPanel></section></div>;
 }

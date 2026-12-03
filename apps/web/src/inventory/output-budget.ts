@@ -1,5 +1,5 @@
 export const inventoryOutputLimits=Object.freeze({rows:10000,cells:250000,rowBytes:16*1024*1024,xmlBytes:16*1024*1024,zipBytes:8*1024*1024});
-export class InventoryOutputTooLargeError extends Error{constructor(){super('结果超过当前浏览器导出预算，请缩小查询范围。');this.name='InventoryOutputTooLargeError';}}
+export class InventoryOutputTooLargeError extends Error{constructor(){super('当前结果行数过多，请缩小筛选范围后再导出或打印。');this.name='InventoryOutputTooLargeError';}}
 const encoder=new TextEncoder();
 export class InventoryOutputBudget{
  #rows=0;#cells=0;#rowBytes=0;#xmlBytes=0;#zipBytes=0;

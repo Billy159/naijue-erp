@@ -106,7 +106,8 @@ test('HTTP validation rejects oversize/empty inputs without fetching and sanitiz
 });
 test('HTTP status mappings distinguish old-password rejection and expiry without retaining server messages', async () => {
   const samples = [[401, 'UNAUTHENTICATED', 'unauthenticated'], [422, 'PASSWORD_REJECTED', 'password-rejected'],
-    [403, 'ORIGIN_REJECTED', 'forbidden'], [400, 'INVALID_AUTH_INPUT', 'invalid-input'], [500, 'INTERNAL_ERROR', 'server']] as const;
+    [403, 'ORIGIN_REJECTED', 'forbidden'], [429, 'AUTHENTICATION_BUSY', 'busy'], [503, 'CAPACITY_ADMISSION_UNAVAILABLE', 'busy'],
+    [400, 'INVALID_AUTH_INPUT', 'invalid-input'], [500, 'INTERNAL_ERROR', 'server']] as const;
   for (const [status, code, kind] of samples) {
     const http = createAuthHttpClient({ origin, basePath: '', fetch: async () => response({ error: { code, message: 'discard' } }, status) });
     await assert.rejects(http.session(signal()), (error: unknown) => error instanceof AuthClientError && error.kind === kind);
@@ -178,13 +179,14 @@ test('successful password change clears all scopes and requires explicit fresh l
   assert.equal(s.changes.at(-1)?.reason, 'password-changed'); s.model.dispose();
 });
 test('old-password/policy rejection retain verified identity, real expiry/uncertain writes clear it', async () => {
-  for (const kind of ['credentials', 'password-rejected', 'unauthenticated', 'network'] as const) {
+  for (const kind of ['credentials', 'password-rejected', 'busy', 'unauthenticated', 'network'] as const) {
     const s = controller(client({ changeOwnPassword: async () => { throw new AuthClientError(kind); } }));
     await s.model.login(credentials); const scope = s.readContext.createScope('SYNTHETIC-READ');
     await s.model.changeOwnPassword({ currentPassword: 'synthetic-old', newPassword: 'synthetic-new' });
     assert.equal(s.model.getSnapshot().error?.kind, kind);
-    assert.equal(s.model.getSnapshot().principal !== null, kind === 'credentials' || kind === 'password-rejected');
-    assert.equal(scope.active, kind === 'credentials' || kind === 'password-rejected'); s.model.dispose();
+    const keepIdentity = kind === 'credentials' || kind === 'password-rejected' || kind === 'busy';
+    assert.equal(s.model.getSnapshot().principal !== null, keepIdentity);
+    assert.equal(scope.active, keepIdentity); s.model.dispose();
   }
 });
 test('logout failure is not success, cancellation/disposal/expiry clear host context and detach late responses', async () => {

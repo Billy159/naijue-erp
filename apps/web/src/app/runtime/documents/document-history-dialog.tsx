@@ -73,12 +73,11 @@ export function DocumentHistoryDialog(props: {
         data?.items.map(row => (
           <article className="tc-history" key={row.id}>
             <strong>
-              {ACTION_LABELS[row.action]} · v{row.oldVersion ?? '—'} → v{row.newVersion}
+              {ACTION_LABELS[row.action]} · 第 {row.newVersion} 版
             </strong>
             <small>
-              账号 {row.actorAccountId} · {new Date(row.occurredAt).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })}
+              {new Date(row.occurredAt).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })}
             </small>
-            <p>原因与修改前后值暂不可用</p>
           </article>
         ))
       )}
