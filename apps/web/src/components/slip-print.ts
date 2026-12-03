@@ -239,6 +239,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
     readonly productCode: string;
     readonly colorLabel: string;
     readonly unitPrice: string;
+    readonly sizeSkuIds: Map<string, string>;
     readonly sizeQty: Map<string, bigint>;
     readonly sizeAmount: Map<string, bigint>;
     rowQty: bigint;
@@ -265,7 +266,18 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
     const displayName = (line.snapshot.productName ?? '未记录') + (line.isGift === true ? '（赠品）' : '');
     const productCode = line.snapshot.productCode ?? '未记录';
     const sign = qty < 0n ? 'NEG' : 'POS';
-    const rowKey = JSON.stringify([family, sign, productCode, displayName, baseColor, fitRaw ?? null, line.dealPrice, String(line.isGift)]);
+    const completeSnapshot = Boolean(
+      line.snapshot.productCode?.trim()
+      && line.snapshot.productName?.trim()
+      && line.snapshot.colorName?.trim()
+      && line.snapshot.fitName?.trim()
+      && line.snapshot.sizeName?.trim(),
+    );
+    const baseKey = JSON.stringify([family, sign, productCode, displayName, baseColor, fitRaw ?? null, line.dealPrice, String(line.isGift), completeSnapshot ? '' : line.skuId]);
+    const existing = grouped.get(baseKey);
+    const rowKey = existing && existing.sizeSkuIds.has(size) && existing.sizeSkuIds.get(size) !== line.skuId
+      ? `${baseKey}:${line.id}`
+      : baseKey;
 
     let entry = grouped.get(rowKey);
     if (!entry) {
@@ -275,6 +287,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
         productCode,
         colorLabel,
         unitPrice: formatMinorMoney(line.dealPrice),
+        sizeSkuIds: new Map(),
         sizeQty: new Map(),
         sizeAmount: new Map(),
         rowQty: 0n,
@@ -282,6 +295,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
       };
       grouped.set(rowKey, entry);
     }
+    entry.sizeSkuIds.set(size, line.skuId);
     entry.sizeQty.set(size, (entry.sizeQty.get(size) ?? 0n) + qty);
     entry.sizeAmount.set(size, (entry.sizeAmount.get(size) ?? 0n) + amount);
     entry.rowQty += qty;

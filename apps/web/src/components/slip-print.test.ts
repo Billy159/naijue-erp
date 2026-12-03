@@ -170,6 +170,22 @@ test('single fitName is preserved on sales print and null fitName never merges w
   assert.deepEqual(missingSettle.slipPrint!.sales!.settlements.map(s => [s.methodName, s.accountName]), [['未记录', '未记录']]);
   const missingHtml = createDocumentPrintHtml(missingSettle);
   assert.doesNotMatch(missingHtml, /当前新方式|当前新账户/);
+
+  // Two distinct SKUs with all-null historical snapshots must remain separate rows and never merge into one cell
+  const nullSnap = { productCode: null, productName: null, colorName: null, fitName: null, sizeName: null, barcode: null };
+  const unknownSkus = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE', grossAmount: '60000', orderDiscount: '0', netDue: '60000' },
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000005001' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000006001' as typeof baseLine.skuId, quantity: '2', dealPrice: '15000', lineAmount: '30000', isGift: false, snapshot: nullSnap },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000005002' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000006002' as typeof baseLine.skuId, quantity: '2', dealPrice: '15000', lineAmount: '30000', isGift: false, snapshot: nullSnap },
+      ],
+    },
+  });
+  assert.equal(unknownSkus.slipPrint!.rows.length, 2);
+  assert.deepEqual(unknownSkus.slipPrint!.rows.map(r => r.rowQuantity), ['2', '2']);
 });
 
 test('voided documents carry explicit VOID banner on HTML and bridge payload, and >2 settlements paginate onto continuation sheets', () => {
