@@ -430,3 +430,129 @@ test('ProductEditor reports unresolved write while submitting and clears it on c
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('TransferScanner locks input immediately on failed scan and resumes only after explicit operator action', async () => {
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require('jsdom') as {
+    JSDOM: new (html: string, opts: { url: string; pretendToBeVisual: boolean }) => {
+      window: Record<string, unknown> & {
+        document: Document;
+        HTMLInputElement: typeof HTMLInputElement;
+        Event: typeof Event;
+        KeyboardEvent: typeof KeyboardEvent;
+        close: () => void;
+      };
+    };
+  };
+  const dom = new JSDOM('<!doctype html><div id="root"><button id="anchor">扫码</button></div>', {
+    url: 'https://erp.example.test/',
+    pretendToBeVisual: true,
+  });
+  const restoreGlobals = installDomGlobals(dom.window);
+  const temp = await mkdtemp(path.join(tmpdir(), 'naijue-prod-scan-dom-'));
+  await symlink(path.join(REPO_ROOT, 'node_modules'), path.join(temp, 'node_modules'));
+  let root: { render(node: unknown): void; unmount(): void } | undefined;
+  let actFn: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
+  try {
+    const outfile = path.join(temp, 'scan-entry.mjs');
+    await build({
+      stdin: {
+        contents: `
+          export { createElement, act } from 'react';
+          export { createRoot } from 'react-dom/client';
+          export { default as TransferScanner } from './apps/web/src/app/runtime/documents/transfer-scanner.tsx';
+        `,
+        resolveDir: REPO_ROOT,
+        sourcefile: 'prod-scan-entry.tsx',
+      },
+      outfile,
+      bundle: true,
+      platform: 'browser',
+      format: 'esm',
+      jsx: 'automatic',
+      external: ['react', 'react-dom', 'react-dom/*'],
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+      loader: { '.css': 'empty' },
+      logLevel: 'warning',
+    });
+    const mod = await import(pathToFileURL(outfile).href);
+    actFn = mod.act;
+    const host = dom.window.document.getElementById('root')!;
+    const anchor = dom.window.document.getElementById('anchor') as HTMLElement;
+    root = mod.createRoot(host);
+
+    let scanCalls = 0;
+    const listeners = new Set<() => void>();
+    let scanSnapshot = { phase: 'idle', message: '' };
+    const controller = {
+      subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+      getSnapshot: () => scanSnapshot,
+      scan: async (code: string) => {
+        scanCalls++;
+        scanSnapshot = { phase: 'not-found', message: `条码 ${code} 不存在` };
+        for (const fn of listeners) fn();
+        return false;
+      },
+      dispose: () => {},
+    };
+    const draft = { businessDate: '2026-12-03', note: '', from: null, to: null, lines: [] };
+    const proposalSnapshot = { draft, matrixQuantities: {} };
+    const session = {
+      canScan: true,
+      subscribe: () => () => {},
+      getSnapshot: () => proposalSnapshot,
+      setQuantity: () => true,
+      removeLine: () => true,
+      restoreLine: () => true,
+    };
+
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.TransferScanner, {
+        controller,
+        session,
+        anchor,
+        busy: false,
+        close: () => {},
+      }));
+    });
+
+    const input = dom.window.document.getElementById('transfer-scan-input') as HTMLInputElement;
+    assert.ok(input);
+    assert.equal(input.disabled, false);
+
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
+    await actFn!(async () => {
+      setter.call(input, 'BAD-CODE-001');
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(resolve => setTimeout(resolve, 25));
+    });
+
+    assert.equal(scanCalls, 1);
+    assert.equal(input.disabled, true, 'Failed warehouse scan MUST lock #transfer-scan-input immediately');
+    assert.match(dom.window.document.body.textContent ?? '', /扫码失败 · 已暂停/);
+
+    await actFn!(async () => {
+      setter.call(input, 'SHOULD-BE-BLOCKED');
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(resolve => setTimeout(resolve, 25));
+    });
+    assert.equal(scanCalls, 1, 'Paused scanner must ignore subsequent Enter scans until operator clears error');
+
+    const ignoreBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
+    assert.ok(ignoreBtn);
+    await actFn!(async () => {
+      ignoreBtn.click();
+      await new Promise(resolve => setTimeout(resolve, 25));
+    });
+    assert.equal(input.disabled, false, 'Clicking 忽略并继续 must unlock #transfer-scan-input');
+  } finally {
+    if (root && actFn) await actFn(async () => { root!.unmount(); });
+    dom.window.close();
+    restoreGlobals();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
