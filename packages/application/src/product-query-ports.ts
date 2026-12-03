@@ -65,6 +65,26 @@ export interface ControlledProductMedia {
   resolveOriginal(read: ProductMediaRead): Promise<ControlledProductMediaLink>;
   resolveAvailableThumbnails?(read: ProductMediaRead): Promise<readonly ControlledProductMediaLink[]>;
 }
+export const PRODUCT_IMAGE_UPLOAD_MAX_BYTES = 8_388_608;
+export interface ControlledProductMediaDelivery {
+  readonly actor: ActorContext; readonly productId: string; readonly imageId: string;
+  readonly revision: string; readonly variant: "thumbnail" | "original"; readonly signal: AbortSignal;
+}
+export interface ControlledProductMediaBytes { readonly bytes: Buffer; readonly mime: ProductImageMime }
+export interface ControlledProductMediaProvider extends ControlledProductMedia {
+  deliver(input: ControlledProductMediaDelivery): Promise<ControlledProductMediaBytes>;
+}
+export interface ProductMediaUploadInput {
+  readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadKey: string;
+  readonly declaredMime: string; readonly bytes: Uint8Array; readonly signal: AbortSignal;
+  readonly assertWriteAdmission?: () => Promise<void>;
+}
+export interface ProductMediaUploadDto {
+  readonly uploadId: string; readonly mime: ProductImageMime; readonly byteSize: string; readonly expiresAt: string;
+}
+export interface ProductMediaStage {
+  stage(input: ProductMediaUploadInput): Promise<ProductMediaUploadDto>;
+}
 export interface ProductQueryDependencies {
   readonly authorization: ProductQueryAuthorization; readonly reader: TrustedProductSnapshotReader;
   readonly media: ControlledProductMedia | null;

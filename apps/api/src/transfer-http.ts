@@ -103,15 +103,7 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
     app.get<{ Params: { requestKey: string } }>("/transfers/receipts/:requestKey", async (request, reply) => {
       assertNoQuery(request.query);
       const actor = getActor(request), requestKey = parseRequestKey(request.params.requestKey);
-      const receipt = await dependencies.unitOfWork.transaction(async tx => {
-        const found = await tx.getReceipt(actor.accountId, requestKey);
-        requireDomain(found, "RECEIPT_NOT_FOUND", "Operation receipt is unavailable");
-        const stored = await tx.getTransfer(found.targetTransferId);
-        requireDomain(stored, "DOCUMENT_NOT_FOUND", "Operation target is unavailable");
-        await dependencies.authorization.assertAllowed(actor, found.action, stored.document, undefined, tx);
-        return { requestKey: found.requestKey, action: found.action, status: found.status, completedAt: found.completedAt, result: found.result };
-      });
-      return reply.type("application/json").send(exactJson(receipt));
+      return reply.type("application/json").send(exactJson(await service.receipt(actor, requestKey)));
     });
   };
 }

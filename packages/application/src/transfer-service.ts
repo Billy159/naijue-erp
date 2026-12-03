@@ -11,7 +11,7 @@ import { nextVersion, version } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
 import { requestHash } from "./request-hash.ts";
 import { canonicalValuesEqual } from "./validation-primitives.ts";
-import type { TransferAuditValues, LegacyTransferCommand, StoredTransfer, TransferCommand, TransferDependencies, TransferDocument, TransferDraft, TransferResult } from "./transfer-ports.ts";
+import type { TransferActor, TransferAuditValues, LegacyTransferCommand, StoredTransfer, TransferCommand, TransferDependencies, TransferDocument, TransferDraft, TransferReceiptRow, TransferResult } from "./transfer-ports.ts";
 
 function auditValues(document: TransferDocument, changedLineIds: ReadonlySet<string>): TransferAuditValues {
   const { number, businessDate, fromWarehouseId, toWarehouseId, status, version, note, responsibleStaffId, createdByStaffId, approvedByStaffId } = document.header;
@@ -32,7 +32,18 @@ function validateDraft(draft: TransferDraft, previous?: TransferDocument): void 
   }
   planTransferEffects({ ...draft.header, status: "DRAFT", version: version(1) }, draft.lines);
 }
-export function createTransferService(dependencies: TransferDependencies): { execute(command: TransferCommand): Promise<TransferResult> } {
+export interface TransferReceiptView {
+  readonly requestKey: string;
+  readonly action: TransferReceiptRow["action"];
+  readonly status: TransferReceiptRow["status"];
+  readonly completedAt: string;
+  readonly result: TransferResult;
+}
+
+export function createTransferService(dependencies: TransferDependencies): {
+  execute(command: TransferCommand): Promise<TransferResult>;
+  receipt(actor: TransferActor, requestKey: string): Promise<TransferReceiptView>;
+} {
   const { unitOfWork, authorization, references, now, newId } = dependencies;
   if (typeof unitOfWork?.transaction !== "function" || typeof authorization?.assertAllowed !== "function" || typeof references?.assertValid !== "function"
     || typeof now !== "function" || typeof newId !== "function") throw new TypeError("Transfer requires explicit trusted policy, references and storage");
@@ -147,6 +158,16 @@ export function createTransferService(dependencies: TransferDependencies): { exe
       await tx.insertReceipt({ id: operationId, actorAccountId: command.actor.accountId, requestKey: command.requestKey, requestHash: fingerprint,
         action: command.action, targetTransferId: transferId, status: "COMMITTED", result, completedAt: timestamp });
       return result;
+    });
+  },
+  async receipt(actor, requestKey) {
+    return unitOfWork.transaction(async tx => {
+      const found = await tx.getReceipt(actor.accountId, requestKey);
+      requireDomain(found, "RECEIPT_NOT_FOUND", "Operation receipt is unavailable");
+      const stored = await tx.getTransfer(found.targetTransferId);
+      requireDomain(stored, "DOCUMENT_NOT_FOUND", "Operation target is unavailable");
+      await authorization.assertAllowed(actor, found.action, stored.document, undefined, tx);
+      return { requestKey: found.requestKey, action: found.action, status: found.status, completedAt: found.completedAt, result: found.result };
     });
   } };
 }

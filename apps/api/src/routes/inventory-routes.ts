@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { PgSalesPool as PgPool } from "../../../../adapters/postgres/src/sales-unit-of-work.ts";
+import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { PostgresInventoryQueryReader } from "../../../../adapters/postgres/src/inventory-query-reader.ts";
 import { PostgresInventoryLedgerQueryReader } from "../../../../adapters/postgres/src/inventory-ledger-query-reader.ts";
 import type { Runtime27CommandIssuer } from "../../../../adapters/postgres/src/runtime27-command-issuer.ts";

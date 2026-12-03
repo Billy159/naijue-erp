@@ -9,7 +9,14 @@ import { entityId } from "../../../packages/domain/src/values.ts";
 import { checkedProductGrant } from "../../../packages/application/src/product-query-validation.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
-import type { ProductImageMime, ProductMediaRead } from "../../../packages/application/src/product-query-ports.ts";
+import type {
+  ProductImageMime,
+  ProductMediaRead,
+  ProductMediaStage,
+  ProductMediaUploadDto,
+  ProductMediaUploadInput,
+} from "../../../packages/application/src/product-query-ports.ts";
+export type { ProductMediaStage, ProductMediaUploadDto, ProductMediaUploadInput };
 import type { PrivateProductMediaBlob, PrivateProductMediaManifest, PrivateProductMediaManifestResolver } from "./controlled-product-media.ts";
 import { SharpProductImageCodec, PRODUCT_IMAGE_CODEC_PROFILE, PRODUCT_IMAGE_CODEC_LIMITS } from "./sharp-product-image-codec.ts";
 import type { ValidatedProductImage } from "./sharp-product-image-codec.ts";
@@ -23,12 +30,6 @@ export interface ProductMediaStageOptions {
   readonly root: string; readonly rootKey: string; readonly publicRoots: readonly string[];
   readonly codec: SharpProductImageCodec; readonly authorize: ProductMediaStageAuthorization; readonly now: () => Date;
 }
-export interface ProductMediaUploadInput {
-  readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadKey: string;
-  readonly declaredMime: string; readonly bytes: Uint8Array; readonly signal: AbortSignal;
-  readonly assertWriteAdmission?: () => Promise<void>;
-}
-export interface ProductMediaUploadDto { readonly uploadId: string; readonly mime: ProductImageMime; readonly byteSize: string; readonly expiresAt: string }
 export interface ProductMediaConsumeInput {
   readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadId: string; readonly signal: AbortSignal;
 }
@@ -63,7 +64,7 @@ const storedId = (value: unknown): void => { ready(typeof value === "string" && 
  * A complete immutable per-upload directory is fsynced before its manifest is exclusively hard-linked
  * into the original-key index. Concurrent losers remain private orphans; only the one indexed upload
  * is consumable. A replay re-reads the winning files rather than trusting an in-memory result. */
-export class PrivateProductMediaStage {
+export class PrivateProductMediaStage implements ProductMediaStage {
   readonly profile = PRODUCT_MEDIA_STAGE_PROFILE;
   private readonly root: string; private readonly rootKey: string; private readonly publicRoots: readonly string[];
   private readonly codec: SharpProductImageCodec; private readonly authorize: ProductMediaStageAuthorization; private readonly now: () => Date;

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { PostgresAuthenticationStore } from "../../../../adapters/postgres/src/auth-store.ts";
-import type { PgSalesPool as PgPool } from "../../../../adapters/postgres/src/sales-unit-of-work.ts";
+import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { createAuthenticationService } from "../../../../packages/authentication/src/service.ts";
 import { createNodeScryptPasswords, isNodeScryptPasswordHash, NODE_SCRYPT_DUMMY_HASH } from "../../../../packages/authentication/src/passwords.ts";
 import { createNodeMigratedLegacyPasswords, isNodeMigratedPasswordHash } from "../../../../packages/authentication/src/legacy-passwords.ts";

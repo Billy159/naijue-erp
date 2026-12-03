@@ -8,7 +8,18 @@ import { entityId } from "../../../packages/domain/src/values.ts";
 import { activeProductRead, checkedProductGrant, parseProductImageQuery } from "../../../packages/application/src/product-query-validation.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
-import type { ControlledProductMedia, ControlledProductMediaLink, ProductImageMime, ProductMediaRead, ProductQueryAuthorization, CurrentProductImageSnapshotReader } from "../../../packages/application/src/product-query-ports.ts";
+import type {
+  ControlledProductMedia,
+  ControlledProductMediaBytes,
+  ControlledProductMediaDelivery,
+  ControlledProductMediaLink,
+  ControlledProductMediaProvider,
+  ProductImageMime,
+  ProductMediaRead,
+  ProductQueryAuthorization,
+  CurrentProductImageSnapshotReader,
+} from "../../../packages/application/src/product-query-ports.ts";
+export type { ControlledProductMediaBytes, ControlledProductMediaDelivery, ControlledProductMediaProvider };
 
 export interface PrivateProductMediaBlob {
   readonly rootKey: string; readonly relativePath: string; readonly mime: ProductImageMime;
@@ -21,14 +32,6 @@ export interface PrivateProductMediaManifest {
 }
 export interface PrivateProductMediaManifestResolver {
   resolve(read: ProductMediaRead): Promise<ReadonlyMap<string, PrivateProductMediaManifest>>;
-}
-export interface ControlledProductMediaDelivery {
-  readonly actor: ActorContext; readonly productId: string; readonly imageId: string;
-  readonly revision: string; readonly variant: "thumbnail" | "original"; readonly signal: AbortSignal;
-}
-export interface ControlledProductMediaBytes { readonly bytes: Buffer; readonly mime: ProductImageMime }
-export interface ControlledProductMediaProvider extends ControlledProductMedia {
-  deliver(input: ControlledProductMediaDelivery): Promise<ControlledProductMediaBytes>;
 }
 export interface PrivateControlledProductMediaOptions {
   readonly deliveryOrigin: string; readonly basePath: string;

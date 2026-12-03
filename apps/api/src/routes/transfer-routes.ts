@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { PgSalesPool as PgPool } from "../../../../adapters/postgres/src/sales-unit-of-work.ts";
+import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { PostgresOrdinaryDocumentListReader, type NativeOrdinaryDocumentListOptions } from "../../../../adapters/postgres/src/ordinary-document-list-reader.ts";
 import { PostgresTransferQueryReader } from "../../../../adapters/postgres/src/transfer-query-reader.ts";
 import { PostgresTransferUnitOfWork } from "../../../../adapters/postgres/src/transfer-unit-of-work.ts";

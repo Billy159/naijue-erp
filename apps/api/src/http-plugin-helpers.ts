@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
+import { observeRequestStage } from "./request-diagnostics.ts";
 
 export interface HttpAuthenticationInput {
   readonly headers: Readonly<IncomingHttpHeaders>;
@@ -50,10 +51,20 @@ export function hasUnexpectedQuery(query: unknown): boolean {
 export function sendTransportError(error: unknown, reply: FastifyReply, internalMessage: string, includeJsonErrors = true) {
   if (includeJsonErrors) {
     const code = (error as { code?: string })?.code;
-    if (code === "FST_ERR_CTP_BODY_TOO_LARGE") return reply.code(413).send({ error: { code: "BODY_TOO_LARGE", message: "Request body is too large" } });
-    if (code === "FST_ERR_CTP_INVALID_JSON_BODY" || code === "FST_ERR_CTP_EMPTY_JSON_BODY") return reply.code(400).send({ error: { code: "INVALID_JSON", message: "A valid JSON body is required" } });
-    if (code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") return replyUnsupportedMediaType(reply);
+    if (code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+      observeRequestStage("VALIDATION", { code: "BODY_TOO_LARGE" });
+      return reply.code(413).send({ error: { code: "BODY_TOO_LARGE", message: "Request body is too large" } });
+    }
+    if (code === "FST_ERR_CTP_INVALID_JSON_BODY" || code === "FST_ERR_CTP_EMPTY_JSON_BODY") {
+      observeRequestStage("VALIDATION", { code: "INVALID_JSON" });
+      return reply.code(400).send({ error: { code: "INVALID_JSON", message: "A valid JSON body is required" } });
+    }
+    if (code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
+      observeRequestStage("VALIDATION", { code: "UNSUPPORTED_MEDIA_TYPE" });
+      return replyUnsupportedMediaType(reply);
+    }
   }
+  observeRequestStage("HANDLER", { code: "INTERNAL_ERROR" });
   return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: internalMessage } });
 }
 
@@ -99,6 +110,7 @@ export function installAuthenticatedPlugin<TActor>(app: FastifyInstance, config:
       actor = await authenticate({ headers: Object.freeze({ ...request.headers }), ip: request.ip, method: request.method, url: request.url });
     }
     if (actor === null) {
+      observeRequestStage("AUTHENTICATION", { code: "UNAUTHENTICATED" });
       const payload = { error: { code: "UNAUTHENTICATED", message: "Authentication required" } };
       return exactSerialize ? reply.code(401).type("application/json").send(exactSerialize(payload)) : reply.code(401).send(payload);
     }
@@ -121,6 +133,7 @@ export function installAuthenticatedPlugin<TActor>(app: FastifyInstance, config:
         ? statuses(error.code)
         : (Object.hasOwn(statuses, error.code) ? statuses[error.code] : undefined);
       if (status !== undefined) {
+        observeRequestStage("HANDLER", { code: error.code });
         const message = domainErrorMessage ? domainErrorMessage(error.code, status, error) : (status === 403 ? "Access denied" : "Request rejected");
         const extra = domainErrorExtra?.(error);
         const payload = { error: { code: error.code, message, ...(extra ?? {}) } };

@@ -1,18 +1,19 @@
 import type { FastifyPluginAsync } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
+import { PRODUCT_IMAGE_UPLOAD_MAX_BYTES } from "../../../packages/application/src/product-query-ports.ts";
+import type { ControlledProductMediaProvider, ProductMediaStage } from "../../../packages/application/src/product-query-ports.ts";
 import type { ProductQueryAuthenticationInput } from "./product-query-http.ts";
-import type { ControlledProductMediaProvider } from "../../../adapters/media/src/controlled-product-media.ts";
-import type { PrivateProductMediaStage } from "../../../adapters/media/src/product-media-stage.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
 import { CapacityAdmissionRejected } from './capacity-admission.ts';
 import type { CapacityAdmission, CapacityAdmissionLease } from './capacity-admission.ts';
-const uploadLimit = 8388608;
+import { observeRequestStage } from "./request-diagnostics.ts";
+const uploadLimit = PRODUCT_IMAGE_UPLOAD_MAX_BYTES;
 export interface ProductMediaHttpOptions {
   readonly authenticate: (input: ProductQueryAuthenticationInput) => Promise<ActorContext | null>;
   readonly provider: Pick<ControlledProductMediaProvider, "deliver"> | null;
-  readonly imageStage?: Pick<PrivateProductMediaStage, "stage"> | null;
+  readonly imageStage?: Pick<ProductMediaStage, "stage"> | null;
   readonly capacityAdmission?: CapacityAdmission;
 }
 export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): FastifyPluginAsync {
@@ -37,14 +38,20 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
     app.addHook("onRequest", async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").header("X-Content-Type-Options", "nosniff");
       const actor = await options.authenticate({ headers: Object.freeze({ ...request.headers }), ip: request.ip, method: request.method, url: request.url });
-      if (actor === null) return reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "Authentication required" } }); actors.set(request, actor);
+      if (actor === null) {
+        observeRequestStage("AUTHENTICATION", { code: "UNAUTHENTICATED" });
+        return reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "Authentication required" } });
+      }
+      actors.set(request, actor);
     });
     app.addHook("onResponse", async request => { actors.delete(request); await finish(request); });
     app.addHook('onError', async request => { await finish(request); });
     app.addHook('onRequestAbort', async request => { await finish(request); });
     app.setErrorHandler((error, request, reply) => {
-      if (error instanceof CapacityAdmissionRejected)
+      if (error instanceof CapacityAdmissionRejected) {
+        observeRequestStage("HANDLER", { code: error.code });
         return reply.header('Retry-After', String(error.retryAfterSeconds)).code(503).send({error: {code:error.code,message:error.message}});
+      }
       const statuses: Readonly<Record<string, number>> = { FORBIDDEN: 403, PRODUCT_IMAGE_NOT_FOUND: 404, PRODUCT_MEDIA_NOT_READY: 503, PRODUCT_READ_ABORTED: 408,
         INVALID_PRODUCT_QUERY: 400, INVALID_PRODUCT_IMAGE_QUERY: 400, INVALID_HTTP_INPUT: 400, INVALID_ID: 400,
         INVALID_UPLOAD: 400, INVALID_MEDIA_TYPE: 400, INVALID_MEDIA_DIMENSIONS: 400, MEDIA_TOO_LARGE: 413,
@@ -52,7 +59,9 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
       const parserStatuses: Readonly<Record<string, number>> = { FST_ERR_CTP_BODY_TOO_LARGE: 413, FST_ERR_CTP_INVALID_MEDIA_TYPE: 415 };
       const status = error instanceof DomainError ? statuses[error.code] : parserStatuses[(error as { code?: string }).code ?? ""];
       const code = error instanceof DomainError ? error.code : status === 413 ? "BODY_TOO_LARGE" : status === 415 ? "UNSUPPORTED_MEDIA_TYPE" : "INTERNAL_ERROR";
-      return reply.code(status ?? 500).send({ error: { code: status === undefined ? "INTERNAL_ERROR" : code,
+      const finalCode = status === undefined ? "INTERNAL_ERROR" : code;
+      observeRequestStage("HANDLER", { code: finalCode });
+      return reply.code(status ?? 500).send({ error: { code: finalCode,
         message: request.method === "POST" ? "Product image upload could not be completed" : "Controlled product image could not be delivered" } });
     });
     app.post<{ Body: Buffer }>("/products/media/uploads", { bodyLimit: uploadLimit, async onRequest(request, reply) {
