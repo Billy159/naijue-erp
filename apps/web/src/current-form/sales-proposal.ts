@@ -159,6 +159,7 @@ export class SalesProposalSession {
   #savedDiscount: string | null = null;
   get preservesHistoricalSale(): boolean { return this.#savedSignedSale; }
   #salespersonDefaultClosed = false;
+  readonly #touchedDefaults = new Set<'hall' | 'customer' | 'warehouse' | 'settlement'>();
   readonly #specSkus = new Map<string, readonly CurrentFormSku[]>();
   readonly #dictionaryGroups = new Map<string, DictionarySizeGroup>();
   #savedWarehouse: { readonly hallId: string; readonly warehouseId: string } | null = null;
@@ -189,12 +190,12 @@ export class SalesProposalSession {
     return true;
   }
   applyDefaultReference(kind: 'hall' | 'customer' | 'warehouse', candidate: CurrentSalesReferenceItem, expectedDraft: SalesProposal): boolean {
-    if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#state.draft !== expectedDraft || this.#state.draft[kind] !== null) return false;
+    if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#touchedDefaults.has(kind) || this.#state.draft !== expectedDraft || this.#state.draft[kind] !== null) return false;
     this.#publish({ draft: { ...this.#state.draft, [kind]: structuredClone(candidate) }, errors: [], notice: null, totals: null });
     return true;
   }
   applyDefaultSettlement(method: CurrentSalesReferenceItem, account: CurrentSalesReferenceItem, expectedDraft: SalesProposal): boolean {
-    if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#state.draft !== expectedDraft
+    if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#touchedDefaults.has('settlement') || this.#state.draft !== expectedDraft
       || this.#state.draft.settlements.length > 0 || account.paymentMethodId !== method.id) return false;
     const key = `local-settlement-${++this.#nextSettlement}`;
     const baseDraft: SalesProposal = {
@@ -602,6 +603,7 @@ export class SalesProposalSession {
   addSettlement(): boolean {
     const draft = this.#state.draft;
     if (this.#state.disposed) return false;
+    this.#touchedDefaults.add('settlement');
     if (!draft.hall || draft.settlements.length >= 3) { this.#publish({ notice: !draft.hall ? '请先选择营业厅，再添加收退款。' : '最多添加3笔收退款，原输入已保留。' }); return false; }
     let existingSettled = 0n;
     try {
@@ -629,11 +631,13 @@ export class SalesProposalSession {
   async openPaymentPicker(key: string | null, kind: 'paymentMethod' | 'paymentAccount'): Promise<void> {
     const row = this.#state.draft.settlements.find(row => row.key === key);
     if (this.#state.disposed || this.#state.lineEdit || key !== null && !row || kind === 'paymentAccount' && (!this.#state.draft.hall || !row?.method)) return;
+    this.#touchedDefaults.add('settlement');
     this.#entryTarget = null; this.#settlementTarget = key; this.#inlineSettlement = true;
     await this.#read(kind, '', 1, null, kind === 'paymentAccount' ? row!.method : null);
   }
   updateSignedSettlement(key: string | null, raw: string): boolean {
     if (this.#state.disposed) return false;
+    this.#touchedDefaults.add('settlement');
     // First visible amount accepts local draft intent before hall selection.
     // It does not authorize a hall-scoped picker or create a valid settlement:
     // method/account remain unknown and native SAVE validation is unchanged.
@@ -648,10 +652,12 @@ export class SalesProposalSession {
   }
   updateSettlement(key: string, patch: { readonly amount?: string; readonly direction?: 'RECEIVE' | 'REFUND' }): boolean {
     if (!this.#state.draft.settlements.some(row => row.key === key)) return false;
+    this.#touchedDefaults.add('settlement');
     if (patch.amount !== undefined) this.#manualSettlementKeys.add(key);
     return this.#edit({ ...this.#state.draft, settlements: this.#state.draft.settlements.map(row => row.key === key ? { ...row, ...patch } : row) });
   }
   removeSettlement(key: string): boolean {
+    this.#touchedDefaults.add('settlement');
     this.#manualSettlementKeys.delete(key);
     return this.#edit({ ...this.#state.draft, settlements: this.#state.draft.settlements.filter(row => row.key !== key) });
   }
@@ -660,8 +666,9 @@ export class SalesProposalSession {
     this.closePicker();
     const draft = this.#state.draft;
     if (kind === 'salesperson') this.#salespersonDefaultClosed = true;
-    if (kind === 'paymentMethod' || kind === 'paymentAccount') return this.#edit({ ...draft, settlements: draft.settlements.map(row => row.key === paymentKey ? { ...row, account: null, ...(kind === 'paymentMethod' ? { method: null } : {}) } : row) });
-    if (kind === 'hall') return this.#edit({ ...draft, hall: null, salesperson: null, customer: null, warehouse: null, settlements: draft.settlements.map(row => ({ ...row, method: null, account: null })) });
+    if (kind === 'paymentMethod' || kind === 'paymentAccount') { this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, settlements: draft.settlements.map(row => row.key === paymentKey ? { ...row, account: null, ...(kind === 'paymentMethod' ? { method: null } : {}) } : row) }); }
+    if (kind === 'hall') { this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, hall: null, salesperson: null, customer: null, warehouse: null, settlements: draft.settlements.map(row => ({ ...row, method: null, account: null })) }); }
+    if (kind === 'customer' || kind === 'warehouse') this.#touchedDefaults.add(kind);
     return this.#edit({ ...draft, [kind]: null });
   }
   clearSalesperson(): boolean { return this.clearReference('salesperson'); }
@@ -712,6 +719,8 @@ export class SalesProposalSession {
     if (this.#state.disposed) return;
     if (this.#state.lineEdit) { this.#publish({ notice: '请先确认或取消当前行的改选。' }); return; }
     if (kind === 'salesperson') this.#salespersonDefaultClosed = true;
+    if (kind === 'hall' || kind === 'customer' || kind === 'warehouse') this.#touchedDefaults.add(kind);
+    if (kind === 'paymentMethod') this.#touchedDefaults.add('settlement');
     if (kind !== 'hall' && kind !== 'salesperson' && (kind !== 'product' || this.#seeded) && !this.#state.draft.hall) { this.#publish({ notice: '请先选择营业厅。' }); return; }
     this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false;
     await this.#read(kind, '', 1, null, null);
@@ -719,6 +728,7 @@ export class SalesProposalSession {
   async openSettlementPicker(key: string): Promise<void> {
     if (this.#state.disposed || !this.#state.draft.hall || !this.#state.draft.settlements.some(row => row.key === key)) return;
     if (this.#state.lineEdit) { this.#publish({ notice: '请先确认或取消当前行的改选。' }); return; }
+    this.#touchedDefaults.add('settlement');
     this.#settlementTarget = key; this.#entryTarget = null; this.#inlineSettlement = false;
     await this.#read('paymentMethod', '', 1, null, null);
   }
@@ -823,7 +833,7 @@ export class SalesProposalSession {
       if (consumed || this.#state.disposed || !this.#scope.active || this.#state.draft !== draft || this.#state.entries !== entries || this.#state.lineEdit !== lineEdit || this.#state.picker !== null) return false;
       consumed = true;
       this.#cancelRead(); this.#savedLines.clear(); this.#specSkus.clear(); this.#savedWarehouse = null;
-      this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#salespersonDefaultClosed = true; this.#manualSettlementKeys.clear(); this.#revision++;
+      this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#salespersonDefaultClosed = true; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); this.#manualSettlementKeys.clear(); this.#revision++;
       this.#publish({ draft: { ...draft, hall, customer: null, salesperson: null, warehouse: null, lines: [], settlements: [], orderDiscount: '0.00' }, entries: emptyEntries(), lineEdit: null, picker: null, dirty: true, errors: [], notice: null, totals: null });
       return true;
     };
@@ -881,6 +891,7 @@ export class SalesProposalSession {
       this.#publish({ notice: '切换营业厅会改变候选范围。请先确认重置草稿，再选择新厅。' }); return false;
     }
     if (p.kind === 'salesperson') this.#salespersonDefaultClosed = true;
+    if (p.kind === 'hall' || p.kind === 'customer' || p.kind === 'warehouse') this.#touchedDefaults.add(p.kind);
     this.closePicker(); return this.#edit({ ...draft, [p.kind]: item });
   }
   get hasSpecificationInputs(): boolean {
@@ -1004,6 +1015,7 @@ export class SalesProposalSession {
   reset(discardConfirmed = false): boolean {
     if (this.#state.disposed || this.#state.dirty && !discardConfirmed) return false;
     this.#salespersonDefaultClosed = false;
+    this.#touchedDefaults.clear();
     this.#manualSettlementKeys.clear();
     this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear(); this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#revision++; this.#publish({ draft: empty(), dirty: false, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); return true;
   }

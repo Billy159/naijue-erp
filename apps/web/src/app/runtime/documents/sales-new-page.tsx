@@ -23,36 +23,41 @@ export default function NewDocument(p:Options){
   const signal=AbortSignal.any([controller.signal,p.scope.signal,session.scope.signal]);
   const current=()=>active&&!signal.aborted&&!defaultState.touched&&session.proposal.matchesIdentity(p.scope)&&writableNew();
   void(async()=>{try{
+   const beforeSp=session.proposal.getSnapshot().draft;
    const exact=await session.current.readAuthenticatedSalesperson(signal);
    if(!current())return;
    defaultState.attempted=true;
-   if(exact?.id===session.currentEmployee.id&&session.proposal.applyDefaultSalesperson(exact,session.currentEmployee.id,session.proposal.getSnapshot().draft))defaultNotice(null);
+   if(exact?.id===session.currentEmployee.id&&session.proposal.applyDefaultSalesperson(exact,session.currentEmployee.id,beforeSp))defaultNotice(null);
    else if(!session.proposal.getSnapshot().draft.salesperson)defaultNotice('当前登录员工未在可选在职人员中找到，请手工选择营业员。');
    if(!current())return;
    const preferredHallId=p.principal.hallId??exact?.hallId??null;
    let hall=session.proposal.getSnapshot().draft.hall;
    if(!hall){
+    const beforeHall=session.proposal.getSnapshot().draft;
     const halls=await session.current.readSalesReferences({kind:'hall',hallId:null,search:'',page:1,pageSize:20},signal);
     if(!current())return;
     const matchedHall=preferredHallId?halls.items.find(row=>row.id===preferredHallId):halls.items.length===1?halls.items[0]:undefined;
-    if(matchedHall&&session.proposal.applyDefaultReference('hall',matchedHall,session.proposal.getSnapshot().draft))hall=session.proposal.getSnapshot().draft.hall;
+    if(matchedHall&&session.proposal.applyDefaultReference('hall',matchedHall,beforeHall))hall=session.proposal.getSnapshot().draft.hall;
    }
    if(!hall||!current())return;
    const hallId=entityId('hall',hall.id);
+   const beforeWh=session.proposal.getSnapshot().draft;
    const warehouses=await session.current.readSalesReferences({kind:'warehouse',hallId,search:'',page:1,pageSize:20},signal).catch(()=>null);
    if(!current()||session.proposal.getSnapshot().draft.hall?.id!==hall.id)return;
    if(warehouses){
     const rec=warehouses.recommendationAvailability==='AVAILABLE'?warehouses.items.filter(row=>row.isRecommended===true):[];
     const targetWh=rec.length===1?rec[0]:warehouses.items.length===1?warehouses.items[0]:undefined;
-    if(targetWh&&targetWh.hallId===hall.id)session.proposal.applyDefaultReference('warehouse',targetWh,session.proposal.getSnapshot().draft);
+    if(targetWh&&targetWh.hallId===hall.id)session.proposal.applyDefaultReference('warehouse',targetWh,beforeWh);
    }
+   const beforeCust=session.proposal.getSnapshot().draft;
    const customers=await session.current.readSalesReferences({kind:'customer',hallId,search:'',page:1,pageSize:20},signal).catch(()=>null);
    if(!current()||session.proposal.getSnapshot().draft.hall?.id!==hall.id)return;
    if(customers){
     const rec=customers.recommendationAvailability==='AVAILABLE'?customers.items.filter(row=>row.isRecommended===true):[];
     const targetCust=rec.length===1?rec[0]:customers.items.length===1?customers.items[0]:undefined;
-    if(targetCust)session.proposal.applyDefaultReference('customer',targetCust,session.proposal.getSnapshot().draft);
+    if(targetCust)session.proposal.applyDefaultReference('customer',targetCust,beforeCust);
    }
+   const beforeSettle=session.proposal.getSnapshot().draft;
    const methods=await session.current.readSalesReferences({kind:'paymentMethod',hallId,search:'',page:1,pageSize:20},signal).catch(()=>null);
    if(!current()||session.proposal.getSnapshot().draft.hall?.id!==hall.id)return;
    if(methods&&session.proposal.getSnapshot().draft.settlements.length===0){
@@ -64,7 +69,7 @@ export default function NewDocument(p:Options){
      if(accounts){
       const recA=accounts.recommendationAvailability==='AVAILABLE'?accounts.items.filter(row=>row.isRecommended===true):[];
       const targetAccount=recA.length===1?recA[0]:accounts.items.length===1?accounts.items[0]:undefined;
-      if(targetAccount)session.proposal.applyDefaultSettlement(targetMethod,targetAccount,session.proposal.getSnapshot().draft);
+      if(targetAccount)session.proposal.applyDefaultSettlement(targetMethod,targetAccount,beforeSettle);
      }
     }
    }
