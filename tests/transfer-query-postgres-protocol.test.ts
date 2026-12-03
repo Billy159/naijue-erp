@@ -200,7 +200,7 @@ test("transfer pg query: exact counts cannot be driver numbers and pages cannot 
 test("transfer pg query: commit uncertainty is not retried and discards the client", async () => {
     const failure = new Error("SYNTHETIC unknown commit");
     const client = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "0" }] },
-        { sql: /^SELECT h.id/, rows: [] }, { sql: /^COMMIT$/, error: failure }, rollback()]);
+        { sql: /^SELECT h.id/, rows: [] }, { sql: /^COMMIT$/, error: failure }]);
     await assert.rejects(() => reader(client).readList(read(parameters())), error => error === failure);
     assert.equal(client.releases[0], failure);
     client.done();

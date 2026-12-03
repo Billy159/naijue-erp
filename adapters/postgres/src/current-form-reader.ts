@@ -13,10 +13,10 @@ import { activeCurrentFormRead, checkedCurrentFormActor, checkedCurrentFormGrant
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
-import type { PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
+import { runRepeatableReadSnapshot, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import { booleanValue } from "./codec.ts";
 
-type Query = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
+type Query = (sql: string, values?: unknown[]) => Promise<PgQueryResult>;
 function denied(): never { throw new DomainError("FORBIDDEN", "Current form is not available to this account"); }
 function id<K extends EntityKind>(kind: K, value: unknown): EntityId<K> {
   requireDomain(typeof value === "string", "INVALID_DATABASE_VALUE", "Expected native reference identity");
@@ -78,12 +78,12 @@ function sku(row: Record<string, unknown>): CurrentFormSku {
  * catalogue, barcode/minimum fabrication, write authority or cross-request cache.
  * Signals bound callback work; host-provided pool timeouts bound in-flight pg work. */
 export class PostgresCurrentFormReader implements CurrentFormReader {
-  private readonly pool: PgSalesPool;
+  private readonly pool: PgPool;
   private readonly authorize: CurrentFormAuthorization["authorize"];
   private readonly recommendationTimeoutMillis: number;
   private readonly excludeHistoricalCustomers: boolean;
   private readonly runtime27Ordinary: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgSalesPool, authorization: CurrentFormAuthorization, options?: { readonly recommendationTimeoutMillis?: number; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability; readonly runtime27Ordinary?: OrdinaryDocumentRuntime27Capability }) {
+  constructor(pool: PgPool, authorization: CurrentFormAuthorization, options?: { readonly recommendationTimeoutMillis?: number; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability; readonly runtime27Ordinary?: OrdinaryDocumentRuntime27Capability }) {
     if (typeof pool?.connect !== "function" || typeof authorization?.authorize !== "function")
       throw new TypeError("Current forms require an explicit PostgreSQL pool and trusted form authorization provider");
     const timeout = options?.recommendationTimeoutMillis ?? 250;
@@ -106,26 +106,22 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       || (hallId !== null && (row.native_hall_id !== hallId || row.hall_enabled !== true))) denied();
     return Object.freeze({ accountId: id("account", row.account_id), staffId: id("staff", row.staff_id), role: row.role, hallId });
   }
-  private async snapshot<T>(actor: ActorContext, intent: CurrentFormIntent, signal: AbortSignal,
+  private snapshot<T>(actor: ActorContext, intent: CurrentFormIntent, signal: AbortSignal,
     work: (query: Query, identity: CurrentFormIdentity, grant: CurrentFormReadGrant) => Promise<T>): Promise<T> {
-    const trusted = checkedCurrentFormActor(actor); activeCurrentFormRead(signal);
-    const client = await this.pool.connect(); let began = false; let committing = false; let committed = false; let discard: Error | undefined;
-    const query: Query = async (sql, values = []) => { activeCurrentFormRead(signal); const result = await client.query(sql, values); activeCurrentFormRead(signal); return result; };
-    try {
-      activeCurrentFormRead(signal); await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true; activeCurrentFormRead(signal);
-      if (this.runtime27Ordinary && (intent.kind === "products" || intent.kind === "saved-edit-sku-batch" || intent.kind === "product-skus" || intent.kind === "sku-batch" || intent.kind === "barcode")) await this.runtime27Ordinary.assertReady(client, "ORDINARY_DOCUMENT_READ");
+    const trusted = checkedCurrentFormActor(actor);
+    const needsOrdinary = this.runtime27Ordinary && (intent.kind === "products" || intent.kind === "saved-edit-sku-batch" || intent.kind === "product-skus" || intent.kind === "sku-batch" || intent.kind === "barcode");
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activeCurrentFormRead(signal),
+      label: "Current form",
+      checkAfterQuery: true,
+      checkAfterBegin: true,
+      ...(needsOrdinary ? { beforeWork: client => this.runtime27Ordinary!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
+    }, async query => {
       const identity = await this.identity(query, trusted);
       const grant = checkedCurrentFormGrant(await this.authorize(Object.freeze({ actor: trusted, identity }), Object.freeze(intent), signal));
-      activeCurrentFormRead(signal); const result = await work(query, identity, grant); activeCurrentFormRead(signal); committing = true;
-      await client.query("COMMIT"); committed = true; activeCurrentFormRead(signal); return result;
-    } catch (error) {
-      if (!began || (committing && !committed)) discard = error instanceof Error ? error : new Error("Current form snapshot failed");
-      if (began && !committed) try { await client.query("ROLLBACK"); } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : new Error("Current form rollback failed");
-        throw new AggregateError([error, rollbackError], "Current form read and rollback failed; connection discarded");
-      }
-      throw error;
-    } finally { client.release(discard); }
+      activeCurrentFormRead(signal);
+      return work(query, identity, grant);
+    });
   }
   private async salesHall(query: Query, identity: CurrentFormIdentity, grant: CurrentFormReadGrant, hallId: EntityId<"hall">): Promise<void> {
     if ((identity.role === "SALESPERSON" && identity.hallId !== hallId) || (grant.kind === "halls" && !grant.hallIds.includes(hallId))) denied();

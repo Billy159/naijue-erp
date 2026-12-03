@@ -1,14 +1,12 @@
-import type { Pool } from 'pg';
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from './pg-transactions.ts';
 import type { DictionaryBarcodeScheme, DictionaryKind, DictionaryPage, DictionaryReader, DictionaryScopedRead, DictionarySeason, DictionarySize, DictionarySizeGroup } from '../../../packages/application/src/dictionary-read-ports.ts';
 import { activeDictionaryRead, checkedDictionaryActor, checkedDictionaryGrant, checkedDictionaryIntent, dictionaryId, validateDictionaryPage, validateDictionaryScheme, validateDictionarySeason, validateDictionarySizeGroup } from '../../../packages/application/src/dictionary-read-validation.ts';
 import { DomainError, requireDomain } from '../../../packages/domain/src/errors.ts';
 import { integerValue, stringValue } from './codec.ts';
 
-export interface PgDictionaryResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgDictionaryClient { query(text: string, values?: unknown[]): Promise<PgDictionaryResult>; release(error?: Error | boolean): void }
-export interface PgDictionaryPool { connect(): Promise<PgDictionaryClient> }
-type PgPoolCompatibility = Pool extends PgDictionaryPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
+export type PgDictionaryResult = PgQueryResult;
+export type PgDictionaryClient = PgClient;
+export type PgDictionaryPool = PgPool;
 export const DICTIONARY_MAX_GROUP_MEMBERS = 1000;
 type Query = (sql: string, values?: unknown[]) => Promise<PgDictionaryResult>;
 const TABLES = { 'size-groups': 'size_group', seasons: 'season', 'barcode-schemes': 'barcode_scheme' } as const;
@@ -32,20 +30,11 @@ export class PostgresDictionaryReadReader implements DictionaryReader {
     const intent = checkedDictionaryIntent(read.intent); checkedDictionaryActor(read.actor); checkedDictionaryGrant(read.grant, intent); activeDictionaryRead(read.signal);
     requireDomain(intent.kind === kind && intent.operation === operation, 'FORBIDDEN', 'Mismatched dictionary reader target'); return intent;
   }
-  private async snapshot<T>(signal: AbortSignal, work: (query: Query) => Promise<T>): Promise<T> {
-    activeDictionaryRead(signal); const client = await this.pool.connect(); let began = false, committing = false; let discard: Error | undefined;
-    const query: Query = (sql, values = []) => { activeDictionaryRead(signal); return client.query(sql, values); };
-    try {
-      activeDictionaryRead(signal); await query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); began = true;
-      const value = await work(query); activeDictionaryRead(signal); committing = true; await query('COMMIT'); activeDictionaryRead(signal); return value;
-    } catch (error) {
-      if (!began || committing) discard = error instanceof Error ? error : new Error('Dictionary snapshot failed');
-      if (began) try { await client.query('ROLLBACK'); } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : new Error('Dictionary rollback failed');
-        throw new AggregateError([error, rollbackError], 'Dictionary read and rollback failed; client discarded');
-      }
-      throw error;
-    } finally { client.release(discard); }
+  private snapshot<T>(signal: AbortSignal, work: (query: Query) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activeDictionaryRead(signal),
+      label: 'Dictionary',
+    }, work);
   }
   private async list<T extends { readonly id: string }>(read: DictionaryScopedRead, kind: DictionaryKind, work: (query: Query, rows: readonly Record<string, unknown>[]) => Promise<readonly T[]>, validate: (value: unknown) => T): Promise<DictionaryPage<T>> {
     const intent = this.validate(read, kind, 'list'); if (intent.operation !== 'list') throw new Error('Expected dictionary list'); const parameters = intent.parameters;

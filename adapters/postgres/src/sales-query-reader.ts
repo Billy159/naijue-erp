@@ -6,25 +6,20 @@ import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type Ordi
 import { nullableEffectiveDocumentQuantity as normalNullableQuantity, nullableEffectiveDocumentMoney as normalNullableMoney } from "../../../packages/application/src/authorized-effective-documents.ts";
 import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authorization.ts";
 import type { DocumentCategorySummary, DocumentProductSummary, SalesUnifiedListPage } from "../../../packages/application/src/sales-query-ports.ts";
-import type { Pool } from "pg";
-import type { SalesDocument, SalesHeaderRow, SalesLineRow, SalesSettlementRow } from "../../../packages/domain/src/documents.ts";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
+import { decodeSalesHeader as decodeHeader, decodeSalesLine as decodeLine, decodeSalesSettlement as decodeSettlement } from "./sales-document-codec.ts";
+import type { SalesDocument } from "../../../packages/domain/src/documents.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import { businessDate, decimalToMinor, entityId } from "../../../packages/domain/src/values.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import type { SalesDetail, SalesDetailQuery, SalesFilterReferencePage, SalesFilterReferenceQuery, SalesHistoryPage, SalesHistoryQuery, SalesListPage, SalesListQuery, SalesReadScope, SalesScopedRead, SalesSettlementStatistics, SalesSummary, SalesSummaryQuantities, TrustedSalesSnapshotReader } from "../../../packages/application/src/sales-query-ports.ts";
 import { activeSalesRead, checkedSalesReadScope, parseSalesDetailQuery, parseSalesHistoryQuery, parseSalesListQuery } from "../../../packages/application/src/sales-query-validation.ts";
 import { parseSalesFilterReferenceQuery } from "../../../packages/application/src/sales-query-validation.ts";
-import { booleanValue, integerValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
 
-export interface PgSalesQueryResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgSalesQueryClient {
-  query(text: string, values?: unknown[]): Promise<PgSalesQueryResult>;
-  release(error?: Error | boolean): void;
-}
-export interface PgSalesQueryPool { connect(): Promise<PgSalesQueryClient> }
-type PgPoolCompatibility = Pool extends PgSalesQueryPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true;
-void pgPoolCompatibility;
+export type PgSalesQueryResult = PgQueryResult;
+export type PgSalesQueryClient = PgClient;
+export type PgSalesQueryPool = PgPool;
 export const SALES_DETAIL_MAX_CURRENT_LINES = 2000;
 export const SALES_DETAIL_MAX_SETTLEMENTS = 2000;
 const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
@@ -62,28 +57,6 @@ function decodeSummary(row: Record<string, unknown>, quantities: SalesSummaryQua
     status: choice(row.status, ["DRAFT", "APPROVED", "VOID"]), version: versionFromSql(row.version),
     grossAmount: moneyFromSql(row.gross_amount), orderDiscount: moneyFromSql(row.order_discount), netDue: moneyFromSql(row.net_due), updatedAt: nullableString(row.updated_at), ...quantities, responsibleStaffId: nullableId("staff", row.responsible_staff_id), responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name),
     hallName: nullableString(row.hall_name), warehouseName: stringValue(row.warehouse_name), customerName: stringValue(row.customer_name), salespersonName: nullableString(row.salesperson_name) };
-}
-function decodeHeader(row: Record<string, unknown>): SalesHeaderRow {
-  return { id: id("sales", row.id), number: stringValue(row.number), businessType: choice(row.business_type, ["SALE", "RETURN", "EXCHANGE"]),
-    businessDate: businessDate(stringValue(row.business_date)), hallId: nullableId("hall", row.hall_id), customerId: id("customer", row.customer_id),
-    salespersonId: nullableId("staff", row.salesperson_id), warehouseId: id("warehouse", row.warehouse_id), status: choice(row.status, ["DRAFT", "APPROVED", "VOID"]),
-    version: versionFromSql(row.version), grossAmount: moneyFromSql(row.gross_amount), orderDiscount: moneyFromSql(row.order_discount), netDue: moneyFromSql(row.net_due),
-    note: nullableString(row.note), responsibleStaffId: nullableId("staff", row.responsible_staff_id), createdByAccountId: nullableId("account", row.created_by_account_id), createdHallId: nullableId("hall", row.created_hall_id),
-    createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at), approvedByAccountId: nullableId("account", row.approved_by_account_id), approvedAt: nullableString(row.approved_at),
-    ...(row.unified_staff_columns === true ? { createdByStaffId: nullableId("staff", row.created_by_staff_id), approvedByStaffId: nullableId("staff", row.approved_by_staff_id) } : {}) };
-}
-function decodeLine(row: Record<string, unknown>): SalesLineRow {
-  return { id: id("salesLine", row.id), salesId: id("sales", row.sales_id), lineNo: integerValue(row.line_no), skuId: id("sku", row.sku_id),
-    quantity: quantityFromSql(row.quantity), referencePrice: row.reference_price === null ? null : moneyFromSql(row.reference_price), dealPrice: moneyFromSql(row.deal_price),
-    pricingRule: row.pricing_rule === null ? null : choice(row.pricing_rule, ["UNIT_PRICE", "DISCOUNT"] as const), discountTenths: row.discount_tenths === null ? null : integerValue(row.discount_tenths),
-    zeroConfirmed: row.zero_confirmed === null ? null : booleanValue(row.zero_confirmed), lineAmount: moneyFromSql(row.line_amount),
-    allocatedDiscount: row.allocated_discount === null ? null : moneyFromSql(row.allocated_discount), isGift: row.is_gift === null ? null : booleanValue(row.is_gift), isCurrent: booleanValue(row.is_current),
-    snapshot: { productCode: nullableString(row.product_code_snapshot), productName: nullableString(row.product_name_snapshot), colorName: nullableString(row.color_name_snapshot),
-      fitName: nullableString(row.fit_name_snapshot), sizeName: nullableString(row.size_name_snapshot), barcode: nullableString(row.barcode_snapshot) } };
-}
-function decodeSettlement(row: Record<string, unknown>): SalesSettlementRow {
-  return { id: id("settlement", row.id), salesId: id("sales", row.sales_id), lineNo: integerValue(row.line_no), paymentAccountId: id("paymentAccount", row.payment_account_id), paymentMethodId: nullableId("paymentMethod", row.payment_method_id_snapshot),
-    direction: choice(row.direction, ["RECEIVE", "REFUND"]), amount: moneyFromSql(row.amount) };
 }
 /** Only internal static column names enter SQL; every scope/filter value is a driver parameter. */
 class Predicate {
@@ -137,25 +110,12 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
     if (typeof pool?.connect !== "function") throw new TypeError("Sales query reader requires an explicit PostgreSQL pool");
     this.pool = pool;
   }
-  private async snapshot<T>(signal: AbortSignal, work: (query: ReadQuery, client: PgSalesQueryClient) => Promise<T>): Promise<T> {
-    activeSalesRead(signal);
-    const client = await this.pool.connect(); let began = false; let committing = false; let discard: Error | undefined;
-    const query: ReadQuery = (sql, values = []) => { activeSalesRead(signal); return client.query(sql, values); };
-    try {
-      activeSalesRead(signal); await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      const result = await work(query, client); activeSalesRead(signal);
-      committing = true; await query("COMMIT"); return result;
-    } catch (error) {
-      if (!began || committing) discard = error instanceof Error ? error : new Error("Sales snapshot failed");
-      if (began) {
-        try { await client.query("ROLLBACK"); }
-        catch (rollbackError) {
-          discard = rollbackError instanceof Error ? rollbackError : new Error("Sales snapshot rollback failed");
-          throw new AggregateError([error, rollbackError], "Sales read and rollback failed; client discarded");
-        }
-      }
-      throw error;
-    } finally { client.release(discard); }
+  private snapshot<T>(signal: AbortSignal, work: (query: ReadQuery, client: PgSalesQueryClient) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activeSalesRead(signal),
+      label: "Sales",
+      checkAfterCommit: false,
+    }, work);
   }
   async readReferences(read: SalesScopedRead<SalesFilterReferenceQuery>): Promise<SalesFilterReferencePage> {
     requireDomain(this.ordinaryDetail === undefined || this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1', 'ORDINARY_DOCUMENTS_NOT_READY', 'Explicit ordinary provider required for this operation');

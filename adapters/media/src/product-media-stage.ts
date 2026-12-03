@@ -1,4 +1,5 @@
 import { productImageSignatureMatches } from "./product-image-signature.ts";
+import { isContainedPath, readVerifiedPrivateFile } from "./private-file-read.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, realpath } from "node:fs/promises";
@@ -54,7 +55,7 @@ const hash = (bytes: Buffer | string): string => createHash("sha256").update(byt
 const key = (value: unknown): string => { input(typeof value === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(value)); return value; };
 const scope = (value: unknown): string | null => { if (value === null) return null; input(typeof value === "string"); return entityId("product", value); };
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
-const contained = (root: string, target: string): boolean => { const rel = path.relative(root, target); return rel === "" || rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel); };
+const contained = isContainedPath;
 const stageKey = (actor: string, commandKey: string, uploadKey: string): string => hash(JSON.stringify([actor, commandKey, uploadKey]));
 const storedId = (value: unknown): void => { ready(typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value)); };
 
@@ -108,15 +109,12 @@ export class PrivateProductMediaStage {
     active(signal); await this.privateDirectory(path.dirname(file)); const expected = await lstat(file);
     ready(expected.isFile() && !expected.isSymbolicLink() && (expected.mode & 0o777) === 0o600 && expected.size > 0 && expected.size <= maximum
       && (typeof process.getuid !== "function" || expected.uid === process.getuid()) && contained(this.root, await realpath(file)));
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const before = await handle.stat(); ready(before.isFile() && before.dev === expected.dev && before.ino === expected.ino && before.size === expected.size);
-      const buffer = Buffer.alloc(before.size + 1); let length = 0;
-      while (length < buffer.length) { active(signal); const part = await handle.read(buffer, length, buffer.length - length, length); if (!part.bytesRead) break; length += part.bytesRead; }
-      const after = await handle.stat(), current = await lstat(file);
-      ready(length === before.size && after.size === before.size && after.mtimeMs === before.mtimeMs && after.ino === current.ino && after.dev === current.dev
-        && !current.isSymbolicLink() && contained(this.root, await realpath(file))); active(signal); return buffer.subarray(0, length);
-    } finally { await handle.close(); }
+    const bytes = await readVerifiedPrivateFile({
+      file, root: this.root, expected, expectedSize: expected.size,
+      assertActive: () => active(signal), assertAvailable: ready
+    });
+    active(signal);
+    return bytes;
   }
   private record(bytes: Buffer): StoredStage {
     let parsed: unknown; try { parsed = JSON.parse(bytes.toString("utf8")); } catch { ready(false); }

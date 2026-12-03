@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from './pg-transactions.ts';
 import type { CatalogueSettingsCategory, CatalogueSettingsEntry, CatalogueSettingsKind, CatalogueSettingsPage, CatalogueSettingsReader, CatalogueSettingsScopedRead, CatalogueSettingsTree } from '../../../packages/application/src/catalogue-settings-read-ports.ts';
 import { CATALOGUE_SETTINGS_MAX_CATEGORIES } from '../../../packages/application/src/catalogue-settings-read-ports.ts';
 import { activeCatalogueSettingsRead, catalogueSettingsId, checkedCatalogueSettingsActor, checkedCatalogueSettingsGrant, checkedCatalogueSettingsIntent, validateCatalogueSettingsEntry, validateCatalogueSettingsPage, validateCatalogueSettingsTreeGrant } from '../../../packages/application/src/catalogue-settings-read-validation.ts';
@@ -7,11 +7,9 @@ import { booleanValue, integerValue, stringValue } from './codec.ts';
 import { catalogueRetainedDeleteEnabled, type CatalogueRetainedDeleteCapability } from './product-query-reader.ts';
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from './ordinary-document-list-reader.ts';
 
-export interface PgCatalogueSettingsResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgCatalogueSettingsClient { query(text: string, values?: unknown[]): Promise<PgCatalogueSettingsResult>; release(error?: Error | boolean): void }
-export interface PgCatalogueSettingsPool { connect(): Promise<PgCatalogueSettingsClient> }
-type PgPoolCompatibility = Pool extends PgCatalogueSettingsPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
+export type PgCatalogueSettingsResult = PgQueryResult;
+export type PgCatalogueSettingsClient = PgClient;
+export type PgCatalogueSettingsPool = PgPool;
 export interface CatalogueSettingsCoreReadCapability {
   readonly profile: 'COMMITTED_CORE_SETTINGS_V14';
   assertReady(client: PgCatalogueSettingsClient, read: CatalogueSettingsScopedRead): Promise<readonly string[]>;
@@ -41,21 +39,12 @@ export class PostgresCatalogueSettingsReadReader implements CatalogueSettingsRea
     const grant = checkedCatalogueSettingsGrant(read.grant, intent); activeCatalogueSettingsRead(read.signal);
     requireDomain(intent.kind === kind, 'CATALOGUE_SETTINGS_FORBIDDEN', 'Mismatched catalogue reader kind'); return { intent, grant };
   }
-  private async snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgCatalogueSettingsClient) => Promise<T>): Promise<T> {
-    activeCatalogueSettingsRead(signal); const client = await this.pool.connect(); let began = false, committing = false, discard: Error | undefined;
-    const query: Query = (sql, values = []) => { activeCatalogueSettingsRead(signal); return client.query(sql, values); };
-    try {
-      activeCatalogueSettingsRead(signal); await query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); began = true;
-      if (this.ordinaryRead) { await this.ordinaryRead.assertReady(client, 'ORDINARY_DOCUMENT_READ'); activeCatalogueSettingsRead(signal); }
-      const value = await work(query, client); activeCatalogueSettingsRead(signal); committing = true; await query('COMMIT'); activeCatalogueSettingsRead(signal); return value;
-    } catch (error) {
-      if (!began || committing) discard = error instanceof Error ? error : new Error('Catalogue snapshot failed');
-      if (began) try { await client.query('ROLLBACK'); } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : new Error('Catalogue rollback failed');
-        throw new AggregateError([error, rollbackError], 'Catalogue read and rollback failed; client discarded');
-      }
-      throw error;
-    } finally { client.release(discard); }
+  private snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgCatalogueSettingsClient) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activeCatalogueSettingsRead(signal),
+      label: 'Catalogue',
+      ...(this.ordinaryRead ? { beforeWork: client => this.ordinaryRead!.assertReady(client, 'ORDINARY_DOCUMENT_READ') } : {}),
+    }, work);
   }
   private async list(read: CatalogueSettingsScopedRead, kind: 'colors' | 'fits'): Promise<CatalogueSettingsPage<CatalogueSettingsEntry>> {
     const { intent } = this.validate(read, kind); if (intent.operation !== 'list') throw new Error('Expected catalogue list'); const parameters = intent.parameters;

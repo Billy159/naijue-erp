@@ -208,7 +208,7 @@ test('acquire/begin/read/commit/rollback failures release exactly once, discard 
     await assert.rejects(() => reader(queryFailure).readList(read()), failure);
     assert.equal(queryFailure.releases[0], undefined);
     queryFailure.done();
-    const commitFailure = new Client([begin(), count(0), { sql: /^SELECT n.id/, rows: [] }, { sql: /^COMMIT$/, error: failure }, rollback()]);
+    const commitFailure = new Client([begin(), count(0), { sql: /^SELECT n.id/, rows: [] }, { sql: /^COMMIT$/, error: failure }]);
     await assert.rejects(() => reader(commitFailure).readList(read()), failure);
     assert.equal(commitFailure.releases[0], failure);
     commitFailure.done();

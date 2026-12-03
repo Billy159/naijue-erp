@@ -486,7 +486,7 @@ test("current forms: failed begin/commit/rollback clean up exactly once, discard
     await assert.rejects(() => reader(began).readSalesReferences(actor, reference(), signal()), error => error === failure);
     assert.equal(began.releases[0], failure);
     began.done();
-    const uncertain = new Client([begin(), identity(), total("0"), page([]), { sql: /^COMMIT$/, error: failure }, rollback()]);
+    const uncertain = new Client([begin(), identity(), total("0"), page([]), { sql: /^COMMIT$/, error: failure }]);
     await assert.rejects(() => reader(uncertain).readSalesReferences(actor, reference(), signal()), error => error === failure);
     assert.equal(uncertain.releases[0], failure);
     uncertain.done();

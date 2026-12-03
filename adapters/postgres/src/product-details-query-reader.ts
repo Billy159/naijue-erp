@@ -7,6 +7,7 @@ import type { CataloguePriceKey } from "../../../packages/application/src/catalo
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { booleanValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
+import { runRepeatableReadSnapshot } from "./pg-transactions.ts";
 import type { PgProductQueryClient, PgProductQueryPool, PgProductQueryResult } from "./product-query-reader.ts";
 import { catalogueRetainedDeleteEnabled, type CatalogueRetainedDeleteCapability } from "./product-query-reader.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
@@ -36,19 +37,13 @@ export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshot
     this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
     this.retainedDelete = this.runtime27 ? true : catalogueRetainedDeleteEnabled(pool, capability);
   }
-  private async snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgProductQueryClient) => Promise<T>): Promise<T> {
-    activeProductRead(signal); const client = await this.pool.connect(); let began = false, committing = false; let discard: Error | undefined;
-    const query: Query = (sql, values = []) => { activeProductRead(signal); return client.query(sql, values); };
-    try {
-      await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      if (this.runtime27) { await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"); activeProductRead(signal); }
-      const result = await work(query, client); activeProductRead(signal); committing = true; await client.query("COMMIT"); return result;
-    } catch (error) {
-      if (!began || committing) discard = error instanceof Error ? error : new Error("Product details snapshot failed");
-      if (began && !committing) try { await client.query("ROLLBACK"); }
-      catch (rollbackError) { discard = rollbackError instanceof Error ? rollbackError : new Error("Product details rollback failed"); throw new AggregateError([error, rollbackError], "Product details and rollback failed"); }
-      throw error;
-    } finally { client.release(discard); }
+  private snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgProductQueryClient) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activeProductRead(signal),
+      label: "Product details",
+      checkAfterCommit: false,
+      ...(this.runtime27 ? { beforeWork: client => this.runtime27!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
+    }, work);
   }
   async readPrices(read: ProductDetailsScopedRead<ProductQuery>): Promise<ProductPriceDetails | null> {
     checkedProductDetailsScope(read); requireDomain(read.intent.kind === "prices", "FORBIDDEN", "Price-tab grant required");

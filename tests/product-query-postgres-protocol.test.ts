@@ -178,7 +178,7 @@ test("product pg protocol: begin/connect/query/commit/rollback failures clean up
     await assert.rejects(() => reader(failed).readBasics(read(parameters)), error => error === failure);
     assert.equal(failed.releases[0], undefined);
     failed.done();
-    const uncertain = new Client([begin(), { sql: /^SELECT p.id/, rows: [] }, { sql: /^COMMIT$/, error: failure }, rollback()]);
+    const uncertain = new Client([begin(), { sql: /^SELECT p.id/, rows: [] }, { sql: /^COMMIT$/, error: failure }]);
     await assert.rejects(() => reader(uncertain).readBasics(read(parameters)), error => error === failure);
     assert.equal(uncertain.releases[0], failure);
     uncertain.done();

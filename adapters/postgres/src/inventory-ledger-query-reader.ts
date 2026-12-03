@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
@@ -13,11 +13,9 @@ import { decodeInventoryLedgerBalancePair } from "../../../packages/application/
 import type { InventoryLedgerBalanceTransition } from "../../../packages/application/src/inventory-ledger-balance-transition.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 
-export interface PgInventoryLedgerQueryResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgInventoryLedgerQueryClient { query(text: string, values?: unknown[]): Promise<PgInventoryLedgerQueryResult>; release(error?: Error | boolean): void }
-export interface PgInventoryLedgerQueryPool { connect(): Promise<PgInventoryLedgerQueryClient> }
-type PgPoolCompatibility = Pool extends PgInventoryLedgerQueryPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
+export type PgInventoryLedgerQueryResult = PgQueryResult;
+export type PgInventoryLedgerQueryClient = PgClient;
+export type PgInventoryLedgerQueryPool = PgPool;
 type Query = (sql: string, values?: unknown[]) => Promise<PgInventoryLedgerQueryResult>;
 type Row = Record<string, unknown>;
 function integrity(condition: unknown, message: string): asserts condition { requireDomain(condition, "INVENTORY_INTEGRITY_FAILED", message); }
@@ -103,25 +101,11 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
     this.pool = pool;
     this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
   }
-  private async snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgInventoryLedgerQueryClient) => Promise<T>): Promise<T> {
-    activeInventoryLedgerRead(signal); const client = await this.pool.connect(); let began = false; let committing = false; let committed = false; let discard: Error | undefined;
-    const query: Query = async (sql, values = []) => { activeInventoryLedgerRead(signal); return client.query(sql, values); };
-    try {
-      activeInventoryLedgerRead(signal); await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      const result = await work(query, client); activeInventoryLedgerRead(signal); committing = true; await query("COMMIT"); committed = true;
-      // A late abort suppresses publication, but a confirmed completed read transaction needs no rollback/discard.
-      activeInventoryLedgerRead(signal); return result;
-    } catch (error) {
-      if (!committed && (!began || committing)) discard = error instanceof Error ? error : new Error("Inventory ledger snapshot failed");
-      if (began && !committing) {
-        try { await client.query("ROLLBACK"); }
-        catch (rollbackError) {
-          discard = rollbackError instanceof Error ? rollbackError : new Error("Inventory ledger rollback failed");
-          throw new AggregateError([error, rollbackError], "Inventory ledger read and rollback failed; client discarded");
-        }
-      }
-      throw error;
-    } finally { client.release(discard); }
+  private snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgInventoryLedgerQueryClient) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activeInventoryLedgerRead(signal),
+      label: "Inventory ledger",
+    }, work);
   }
   async readLedger(read: InventoryLedgerScopedRead): Promise<InventoryLedgerSnapshot> {
     checkedInventoryActor(read.actor); const parameters = parseInventoryLedgerQuery(read.parameters); const supplied = checkedInventoryScope(read.scope);

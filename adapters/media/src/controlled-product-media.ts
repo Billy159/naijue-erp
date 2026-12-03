@@ -1,7 +1,7 @@
 import { productImageSignatureMatches } from "./product-image-signature.ts";
+import { isContainedPath, readVerifiedPrivateFile } from "./private-file-read.ts";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
@@ -37,7 +37,7 @@ export interface PrivateControlledProductMediaOptions {
   readonly authorization: ProductQueryAuthorization; readonly reader: CurrentProductImageSnapshotReader;
 }
 function available(ok: unknown): asserts ok { requireDomain(ok, "PRODUCT_MEDIA_NOT_READY", "Controlled product media is unavailable"); }
-function inside(root: string, file: string): boolean { const r = path.relative(root, file); return r === "" || r !== ".." && !r.startsWith(`..${path.sep}`) && !path.isAbsolute(r); }
+const inside = isContainedPath;
 const fingerprint = (manifest: PrivateProductMediaManifest): string => createHash("sha256").update(JSON.stringify([
   manifest.productId, manifest.imageId, manifest.fileRef,
   ...[manifest.original, manifest.thumbnail].map(b => b === null ? null : [b.rootKey, b.relativePath, b.mime, b.byteSize.toString(), b.sha256])
@@ -138,17 +138,13 @@ export class PrivateControlledProductMedia implements ControlledProductMediaProv
       if (n < segments.length - 1) available(info.isDirectory() && (info.mode & 0o022) === 0); else available(info.isFile() && info.size === Number(blob.byteSize));
     }
     available(inside(root, await realpath(file))); const expected = await lstat(file);
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const before = await handle.stat(); available(before.isFile() && before.dev === expected.dev && before.ino === expected.ino && before.size === Number(blob.byteSize));
-      const result = Buffer.alloc(Number(blob.byteSize) + 1); let length = 0;
-      while (length < result.length) { activeProductRead(signal); const chunk = await handle.read(result, length, result.length - length, length); if (chunk.bytesRead === 0) break; length += chunk.bytesRead; }
-      const after = await handle.stat(), current = await lstat(file);
-      available(length === Number(blob.byteSize) && after.size === before.size && after.mtimeMs === before.mtimeMs && after.ino === current.ino && after.dev === current.dev
-        && !current.isSymbolicLink() && inside(root, await realpath(file)) && createHash("sha256").update(result.subarray(0, length)).digest("hex") === blob.sha256
-        && productImageSignatureMatches(result.subarray(0, length), blob.mime));
-      activeProductRead(signal); return result.subarray(0, length);
-    } finally { await handle.close(); }
+    const bytes = await readVerifiedPrivateFile({
+      file, root, expected, expectedSize: Number(blob.byteSize),
+      assertActive: () => activeProductRead(signal), assertAvailable: available
+    });
+    available(createHash("sha256").update(bytes).digest("hex") === blob.sha256 && productImageSignatureMatches(bytes, blob.mime));
+    activeProductRead(signal);
+    return bytes;
   }
   private async flushByteBatch(key: string, batch: PendingByteBatch, blob: PrivateProductMediaBlob): Promise<void> {
     // Seal before ANY filesystem path/descriptor verification. Later arrivals must start a new read.

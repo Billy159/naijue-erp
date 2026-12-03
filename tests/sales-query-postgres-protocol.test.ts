@@ -237,7 +237,7 @@ test("sales query pg protocol: decoding failure rolls back, unknown commit outco
   const invalid = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: 4 }] }, rollback()]);
   await assert.rejects(() => reader(invalid).readList(read(parameters())), { code: "INVALID_DATABASE_VALUE" }); assert.equal(invalid.releases[0], undefined); invalid.done();
   const failure = new Error("SYNTHETIC lost commit response");
-  const uncertain = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "0" }] }, { sql: /^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/, rows: [] }, { sql: /^COMMIT$/, error: failure }, rollback()]);
+  const uncertain = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "0" }] }, { sql: /^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/, rows: [] }, { sql: /^COMMIT$/, error: failure }]);
   await assert.rejects(() => reader(uncertain).readList(read(parameters())), error => error === failure); assert.equal(uncertain.releases[0], failure); uncertain.done();
 });
 test("sales query pg protocol: begin/connect/rollback errors release or discard correctly; no hidden retries", async () => {

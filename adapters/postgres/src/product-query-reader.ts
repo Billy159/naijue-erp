@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import type { ProductBasicsDto, ProductImageMetadata, ProductImageMetadataSet, ProductImageMime, ProductImageQuery, ProductQuery, ProductScopedRead, ProductSelection, ProductSpecificationsDto, TrustedProductSnapshotReader } from "../../../packages/application/src/product-query-ports.ts";
 import { activeProductRead, checkedProductActor, checkedProductGrant, parseProductImageQuery, parseProductQuery } from "../../../packages/application/src/product-query-validation.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
@@ -7,12 +7,9 @@ import type { EntityKind } from "../../../packages/domain/src/values.ts";
 import { integerValue, nullableString, stringValue } from "./codec.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 
-export interface PgProductQueryResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgProductQueryClient {
-  query(text: string, values?: unknown[]): Promise<PgProductQueryResult>;
-  release(error?: Error | boolean): void;
-}
-export interface PgProductQueryPool { connect(): Promise<PgProductQueryClient> }
+export type PgProductQueryResult = PgQueryResult;
+export type PgProductQueryClient = PgClient;
+export type PgProductQueryPool = PgPool;
 export interface CatalogueRetainedDeleteCapability {
   readonly profile: "catalogue-retained-delete-v22";
   readonly assertVerified: (pool: PgProductQueryPool) => void;
@@ -48,8 +45,6 @@ export function productSeasonLabelJoin(array: boolean): string {
     FROM naijue_erp.season d WHERE d.id=ANY(p.season_ids)) se ON true`
     : "LEFT JOIN naijue_erp.season se ON se.id = p.season_id";
 }
-type PgPoolCompatibility = Pool extends PgProductQueryPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
 export const PRODUCT_READ_MAX_SKUS = 5000;
 export const PRODUCT_READ_MAX_GROUP_MEMBERS = 1000;
 export const PRODUCT_READ_MAX_IMAGES = 1000;
@@ -101,25 +96,13 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
   private validate<P extends ProductQuery>(read: ProductScopedRead<P>, parameters: P): void {
     checkedProductActor(read.actor); checkedProductGrant(read.grant, parameters); activeProductRead(read.signal);
   }
-  private async snapshot<T>(signal: AbortSignal, work: (query: Query) => Promise<T>): Promise<T> {
-    activeProductRead(signal);
-    const client = await this.pool.connect(); let began = false; let committing = false; let discard: Error | undefined;
-    const query: Query = (sql, values = []) => { activeProductRead(signal); return client.query(sql, values); };
-    try {
-      activeProductRead(signal); await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      if (this.runtime27) { await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"); activeProductRead(signal); }
-      const result = await work(query); activeProductRead(signal); committing = true; await query("COMMIT"); return result;
-    } catch (error) {
-      if (!began || committing) discard = error instanceof Error ? error : new Error("Product snapshot failed");
-      if (began) {
-        try { await client.query("ROLLBACK"); }
-        catch (rollbackError) {
-          discard = rollbackError instanceof Error ? rollbackError : new Error("Product rollback failed");
-          throw new AggregateError([error, rollbackError], "Product read and rollback failed; client discarded");
-        }
-      }
-      throw error;
-    } finally { client.release(discard); }
+  private snapshot<T>(signal: AbortSignal, work: (query: Query) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activeProductRead(signal),
+      label: "Product",
+      checkAfterCommit: false,
+      ...(this.runtime27 ? { beforeWork: client => this.runtime27!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
+    }, work);
   }
   async readBasics(read: ProductScopedRead<ProductQuery>): Promise<ProductBasicsDto | null> {
     const parameters = parseProductQuery(read.parameters); this.validate(read, parameters);

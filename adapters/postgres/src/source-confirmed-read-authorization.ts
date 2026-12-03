@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQuery, type PgQueryResult } from "./pg-transactions.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { InventoryQueryAuthorization, InventoryReadScope } from "../../../packages/application/src/inventory-query-contracts.ts";
 import { checkedInventoryActor } from "../../../packages/application/src/inventory-query-service.ts";
@@ -11,14 +11,9 @@ import { DomainError, requireDomain } from "../../../packages/domain/src/errors.
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 
-export interface PgReadAuthorizationResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgReadAuthorizationClient {
-  query(text: string, values?: unknown[]): Promise<PgReadAuthorizationResult>;
-  release(error?: Error | boolean): void;
-}
-export interface PgReadAuthorizationPool { connect(): Promise<PgReadAuthorizationClient> }
-type PgPoolCompatibility = Pool extends PgReadAuthorizationPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
+export type PgReadAuthorizationResult = PgQueryResult;
+export type PgReadAuthorizationClient = PgClient;
+export type PgReadAuthorizationPool = PgPool;
 
 export interface SourceConfirmedPostgresReadAuthorization {
   readonly inventory: InventoryQueryAuthorization;
@@ -39,7 +34,7 @@ function nativeId<K extends "account" | "staff" | "hall" | "warehouse">(kind: K,
   try { return entityId(kind, value); } catch { return denied(); }
 }
 
-async function currentIdentity(query: Query, actor: ActorContext): Promise<CurrentIdentity> {
+export async function readActiveAccountIdentity(query: PgQuery, actor: ActorContext): Promise<CurrentIdentity> {
   const rows = (await query(`/* read-authorization:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
     s.role, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
     FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
@@ -58,7 +53,7 @@ async function currentIdentity(query: Query, actor: ActorContext): Promise<Curre
 
 export async function sourceConfirmedReadIdentityOn(client: Pick<PgReadAuthorizationClient, "query">, actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
   if (signal.aborted) denied();
-  const identity = await currentIdentity((sql, values) => client.query(sql, values), checkedInventoryActor(actor));
+  const identity = await readActiveAccountIdentity((sql, values) => client.query(sql, values), checkedInventoryActor(actor));
   if (signal.aborted || ("role" in actor && actor.role !== identity.role)) denied();
   return identity;
 }
@@ -78,24 +73,16 @@ async function allInventoryWarehouses(query: Query): Promise<InventoryReadScope>
 
 export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAuthorizationPool): SourceConfirmedPostgresReadAuthorization {
   if (typeof pool?.connect !== "function") throw new TypeError("Native read authorization requires an explicit trusted PostgreSQL pool");
-  async function snapshot<T>(actor: ActorContext, signal: AbortSignal, active: (signal: AbortSignal) => void,
+  function snapshot<T>(actor: ActorContext, signal: AbortSignal, active: (signal: AbortSignal) => void,
     work: (identity: CurrentIdentity, query: Query) => Promise<T>): Promise<T> {
-    active(signal); const client = await pool.connect();
-    let began = false; let committing = false; let committed = false; let discard: Error | undefined;
-    const query: Query = async (sql, values = []) => { active(signal); const result = await client.query(sql, values); active(signal); return result; };
-    try {
-      await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      const identity = await currentIdentity(query, actor);
-      const result = await work(identity, query); active(signal); committing = true;
-      await client.query("COMMIT"); committed = true; active(signal); return result;
-    } catch (error) {
-      if (!began || (committing && !committed)) discard = error instanceof Error ? error : new Error("Native read authorization failed");
-      if (began && !committed) try { await client.query("ROLLBACK"); } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : new Error("Native read authorization rollback failed");
-        throw new AggregateError([error, rollbackError], "Native read authorization and rollback failed; connection discarded");
-      }
-      throw error;
-    } finally { client.release(discard); }
+    return runRepeatableReadSnapshot(pool, {
+      assertActive: () => active(signal),
+      label: "Native read authorization",
+      checkAfterQuery: true,
+    }, async query => {
+      const identity = await readActiveAccountIdentity(query, actor);
+      return work(identity, query);
+    });
   }
   return Object.freeze({
     inventory: Object.freeze<InventoryQueryAuthorization>({ async authorize(actor, intent, signal) {

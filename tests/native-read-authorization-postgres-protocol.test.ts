@@ -196,7 +196,7 @@ test("native read authorization: failed SELECT/COMMIT rolls back, failed BEGIN/C
   await assert.rejects(() => policies(failedRead).sales.authorize(actor, salesIntents[0]!, signal()), /synthetic read failure/); assert.equal(failedRead.releases[0], undefined); failedRead.done();
   const failedBegin = new Client([{ ...begin(), error: new Error("synthetic begin failure") }]);
   await assert.rejects(() => policies(failedBegin).sales.authorize(actor, salesIntents[0]!, signal()), /synthetic begin failure/); assert.ok(failedBegin.releases[0] instanceof Error); failedBegin.done();
-  const failedCommit = new Client([begin(), identityStep(), { ...commit(), error: new Error("synthetic commit failure") }, rollback()]);
+  const failedCommit = new Client([begin(), identityStep(), { ...commit(), error: new Error("synthetic commit failure") }]);
   await assert.rejects(() => policies(failedCommit).products.authorize(actor, productIntents[0]!, signal()), /synthetic commit failure/); assert.ok(failedCommit.releases[0] instanceof Error); failedCommit.done();
   const failedRollback = new Client([begin(), identityStep([]), { ...rollback(), error: new Error("synthetic rollback failure") }]);
   await assert.rejects(() => policies(failedRollback).sales.authorize(actor, salesIntents[0]!, signal()), AggregateError); assert.ok(failedRollback.releases[0] instanceof Error); failedRollback.done();

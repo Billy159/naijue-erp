@@ -299,10 +299,3 @@ export function decodeHistoricalSalesHallProjection(row:Record<string,unknown>):
  requireDomain(row.stock_basis==='CUTOFF_HISTORY','INVALID_DATABASE_VALUE','Historical hall observation requires a historical document');
  return {historicalHallEvidence:evidence!,historicalHallDiffersFromCurrent:evidence!.selected_hall_id!==row.hall_id||evidence!.warehouse_id!==row.warehouse_id};
 }
-
-/** Already published, scope-checked typed legacy source, with its immutable
- * field_provenance carried by the same read snapshot. */
-export function decodeLegacySalesHallProjection(row:Record<string,unknown>):{readonly historicalHallEvidence?:HistoricalSalesHallEvidence;readonly historicalHallDiffersFromCurrent?:boolean} {
- if(row.historical_hall_evidence===undefined||row.historical_hall_evidence===null)return {};
- return decodeHistoricalSalesHallProjection({...row,stock_basis:'CUTOFF_HISTORY',historical_hall_proofs:[{verified:true,evidence:row.historical_hall_evidence}]});
-}

@@ -1,14 +1,12 @@
-import type { Pool } from 'pg';
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from './pg-transactions.ts';
 import type { StoreSettingsCoreReadCapability, StoreSettingsEntry, StoreSettingsKind, StoreSettingsPage, StoreSettingsDetail, StoreSettingsReadGrant, StoreSettingsReadIntent, StoreSettingsReader, StoreSettingsScopedRead } from '../../../packages/application/src/store-settings-read-ports.ts';
 import { activeStoreSettingsRead, checkedStoreSettingsActor, checkedStoreSettingsGrant, checkedStoreSettingsIntent, storeSettingsId, validateStoreSettingsDetail, validateStoreSettingsEntry, validateStoreSettingsPage } from '../../../packages/application/src/store-settings-read-validation.ts';
 import { DomainError, requireDomain } from '../../../packages/domain/src/errors.ts';
 import { booleanValue, integerValue, stringValue } from './codec.ts';
 
-export interface PgStoreSettingsResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgStoreSettingsClient { query(text: string, values?: unknown[]): Promise<PgStoreSettingsResult>; release(error?: Error | boolean): void }
-export interface PgStoreSettingsPool { connect(): Promise<PgStoreSettingsClient> }
-type PgPoolCompatibility = Pool extends PgStoreSettingsPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
+export type PgStoreSettingsResult = PgQueryResult;
+export type PgStoreSettingsClient = PgClient;
+export type PgStoreSettingsPool = PgPool;
 type Query = (sql: string, values?: unknown[]) => Promise<PgStoreSettingsResult>;
 function nativeId(value: unknown): string { try { return storeSettingsId(value); } catch { throw new DomainError('INVALID_DATABASE_VALUE', 'Invalid native store identity'); } }
 function total(rows: readonly Record<string, unknown>[]): number {
@@ -42,17 +40,11 @@ export class PostgresStoreSettingsReadReader implements StoreSettingsReader {
     requireDomain(grant.scope.kind !== 'CORE_MEMBERS' || this.core !== undefined, 'STORE_SETTINGS_FORBIDDEN', 'Committed CORE settings proof is unavailable');
     return { intent, grant, scoped: Object.freeze({ actor, intent, grant, signal: read.signal }) };
   }
-  private async snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgStoreSettingsClient) => Promise<T>): Promise<T> {
-    activeStoreSettingsRead(signal); const client = await this.pool.connect(); let began = false, committing = false, discard: Error | undefined;
-    const query: Query = (sql, values = []) => { activeStoreSettingsRead(signal); return client.query(sql, values); };
-    try {
-      activeStoreSettingsRead(signal); await query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); began = true;
-      const value = await work(query, client); activeStoreSettingsRead(signal); committing = true; await query('COMMIT'); activeStoreSettingsRead(signal); return value;
-    } catch (error) {
-      if (!began || committing) discard = error instanceof Error ? error : new Error('Store settings snapshot failed');
-      if (began) try { await client.query('ROLLBACK'); } catch (rollbackError) { discard = rollbackError instanceof Error ? rollbackError : new Error('Store settings rollback failed'); throw new AggregateError([error, rollbackError], 'Store settings read and rollback failed; client discarded'); }
-      throw error;
-    } finally { client.release(discard); }
+  private snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgStoreSettingsClient) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activeStoreSettingsRead(signal),
+      label: 'Store settings',
+    }, work);
   }
   private async verifyCore(client: PgStoreSettingsClient, read: StoreSettingsScopedRead): Promise<void> {
     if (read.grant.scope.kind !== 'CORE_MEMBERS') return;
