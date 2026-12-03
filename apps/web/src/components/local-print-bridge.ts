@@ -2,40 +2,19 @@ import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './sli
 import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, slipVoidNotice } from './slip-print.ts';
 
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
-
-export interface LocalPrinterInfo {
-  readonly name: string;
-  readonly isDefault: boolean;
-}
-
-export interface LocalPrintBridgeStatus {
-  readonly connected: boolean;
-  readonly platform?: string;
-  readonly printers: readonly LocalPrinterInfo[];
-}
-
+export interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
+export interface LocalPrintBridgeStatus { readonly connected: boolean; readonly platform?: string; readonly printers: readonly LocalPrinterInfo[]; }
 export interface LocalPrintBridgePagePayload {
-  readonly title: string;
-  readonly voidNotice: string;
-  readonly pageLabel: string;
-  readonly isGoodsPage: boolean;
-  readonly meta: readonly (readonly [string, string])[];
-  readonly columns: readonly string[];
-  readonly alignments: readonly ('left' | 'center' | 'right')[];
-  readonly widthsRatio: readonly number[];
+  readonly title: string; readonly voidNotice: string; readonly pageLabel: string; readonly isGoodsPage: boolean;
+  readonly meta: readonly (readonly [string, string])[]; readonly columns: readonly string[];
+  readonly alignments: readonly ('left' | 'center' | 'right')[]; readonly widthsRatio: readonly number[];
   readonly rows: readonly { readonly kind: 'group' | 'row' | 'total'; readonly cells: readonly string[] }[];
   readonly settlements: readonly { readonly seq: string; readonly method: string; readonly account: string; readonly amount: string }[];
-  readonly amountSummary: readonly string[];
-  readonly transferSummary: readonly [string, string] | null;
-  readonly address: string;
-  readonly footer: readonly string[];
+  readonly amountSummary: readonly string[]; readonly transferSummary: readonly [string, string] | null;
+  readonly address: string; readonly footer: readonly string[];
 }
-
 export interface LocalPrintBridgeRequest {
-  readonly printerName: string;
-  readonly jobTitle: string;
-  readonly offsetXMm: number;
-  readonly offsetYMm: number;
+  readonly printerName: string; readonly jobTitle: string; readonly offsetXMm: number; readonly offsetYMm: number;
   readonly pages: readonly LocalPrintBridgePagePayload[];
 }
 
@@ -391,11 +370,14 @@ while($true){
 const MAC_PERL = `use strict;
 use warnings;
 use utf8;
+use IO::Select;
 use IO::Socket::INET;
 use JSON::PP qw(decode_json encode_json);
 use Encode qw(decode_utf8 encode_utf8);
 use File::Temp qw(tempfile);
 $SIG{PIPE} = 'IGNORE';
+my $stopping = 0;
+$SIG{TERM} = $SIG{INT} = sub { $stopping = 1; };
 my $PORT = 19877;
 my $BASE = ($ENV{HOME} || '') . '/Library/Application Support/NaijuePrintHelper';
 my $JXA = "$BASE/render_pdf.js";
@@ -441,13 +423,20 @@ sub read_req {
 }
 my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $PORT, Proto => 'tcp', Listen => 16, ReuseAddr => 1) or die "Cannot bind 127.0.0.1:$PORT: $!";
 if (open(my $pfh, '>', "$BASE/helper.pid")) { print $pfh "$$"; close $pfh; }
-while (my $client = $server->accept()) {
+my $sel = IO::Select->new($server);
+while (!$stopping) {
+  next unless $sel->can_read(0.3);
+  my $client = $server->accept() or next;
   binmode($client); my $origin = '*';
   eval {
     local $SIG{ALRM} = sub { die 'Request timeout' }; alarm(15); my $req = read_req($client); alarm(0); return unless $req;
     $origin = $req->{headers}{origin} || '*';
     if ($req->{method} eq 'OPTIONS') { write_http($client, 204, 'No Content', $origin, undef); return; }
     if ($req->{method} eq 'GET' && $req->{path} eq '/health') { write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
+    if ($req->{method} eq 'POST' && $req->{path} eq '/shutdown') {
+      if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
+      write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); $stopping = 1; return;
+    }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
       if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
       my $job = decode_json($req->{body});
@@ -469,6 +458,8 @@ while (my $client = $server->accept()) {
   if ($@) { my $msg = "$@"; $msg =~ s/\\s+$//; eval { write_http($client, 500, 'Internal Server Error', $origin, { ok => JSON::PP::false, error => $msg }); }; }
   close $client;
 }
+close $server;
+exit 0;
 `;
 
 const MAC_JXA = `ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
@@ -612,8 +603,8 @@ export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { re
       '@echo off',
       'chcp 65001 >nul',
       'set "NAIJUE_BAT_SRC=%~f0"',
-      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$pf=Join-Path $dir \'helper.pid\';$up=$false;try{$t=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$t.Close();$up=$true}catch{};if($up){$h=$null;try{$h=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 20}catch{exit 1};if($h.service -ne \'naijue-print-helper\'){exit 1};try{Invoke-RestMethod -Method Post -Uri \'http://127.0.0.1:19877/shutdown\' -Headers @{\'X-Naijue-Print\'=\'1\'} -TimeoutSec 10|Out-Null}catch{}};if(Test-Path -LiteralPath $pf){Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue};exit 0" || (echo 19877 端口正忙或被其他程序占用，请等待当前打印完成或关闭占用程序后重试 & pause & exit /b 1)',
-      'powershell -NoProfile -Command "$busy=$false;for($w=0;$w -lt 15;$w++){$busy=$false;try{$c=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$c.Close();$busy=$true}catch{};if(-not $busy){break};Start-Sleep -Milliseconds 200};if($busy){exit 1};exit 0" || (echo 旧版小助手尚未退出或 19877 端口被占用，请稍后重试 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$up=$false;try{$t=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$t.Close();$up=$true}catch{};if($up){$h=$null;try{$h=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 20}catch{exit 1};if($h.service -ne \'naijue-print-helper\'){exit 1};try{Invoke-RestMethod -Method Post -Uri \'http://127.0.0.1:19877/shutdown\' -Headers @{\'X-Naijue-Print\'=\'1\'} -TimeoutSec 20|Out-Null}catch{exit 1}};exit 0" || (echo 19877 端口正忙或被其他程序占用，请等待当前打印完成或关闭占用程序后重试 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$busy=$false;for($w=0;$w -lt 15;$w++){$busy=$false;try{$c=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$c.Close();$busy=$true}catch{};if(-not $busy){break};Start-Sleep -Milliseconds 200};if($busy){exit 1};if(Test-Path -LiteralPath $pf){Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue};exit 0" || (echo 旧版小助手尚未退出或 19877 端口被占用，请稍后重试 & pause & exit /b 1)',
       'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');$ps1=Join-Path $dir \'print-helper.ps1\';[IO.File]::WriteAllBytes($ps1,[Convert]::FromBase64String($b64));$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[char]34;$cmd=\'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList ($q+$vbs+$q);exit 0" || (echo 写入或启动本机打印小助手失败 & pause & exit /b 1)',
       'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$ok=$false;for($t=0;$t -lt 15;$t++){Start-Sleep -Milliseconds 300;try{if(-not (Test-Path -LiteralPath $pf)){continue};$want=[int](Get-Content -LiteralPath $pf -ErrorAction Stop|Select-Object -First 1);$r=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 1;if($r.ok -and $r.service -eq \'naijue-print-helper\' -and [int]$r.pid -eq $want){$ok=$true;break}}catch{}};if(-not $ok){exit 1};exit 0" || (echo 新版本机打印小助手未能监听 19877 端口 & pause & exit /b 1)',
       'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
@@ -629,29 +620,18 @@ export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { re
   const content = `#!/usr/bin/env bash
 set -euo pipefail
 DIR="$HOME/Library/Application Support/NaijuePrintHelper"
+PLIST="$HOME/Library/LaunchAgents/com.naijue.print-helper.plist"
 if /usr/bin/perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>19877,Proto=>"tcp",Timeout=>0.2)?0:1)'; then
   CUR_BODY="$(/usr/bin/curl -fsS --max-time 20 http://127.0.0.1:19877/health 2>/dev/null || true)"
   if [ -z "$CUR_BODY" ] || ! /usr/bin/perl -MJSON::PP -e 'my $d=eval{decode_json($ARGV[0])}; exit(($d && $d->{ok} && ($d->{service}//"") eq "naijue-print-helper")?0:1)' "$CUR_BODY"; then
     echo "19877 端口正忙或已被其他程序占用，请等待当前打印完成或关闭占用程序后重试。" >&2
     exit 1
   fi
+  if ! /usr/bin/curl -fsS -X POST -H 'X-Naijue-Print: 1' --max-time 20 http://127.0.0.1:19877/shutdown >/dev/null 2>&1; then
+    echo "旧版打印小助手尚未响应退出，请等待当前打印完成后重试。" >&2
+    exit 1
+  fi
 fi
-mkdir -p "$DIR" "$HOME/Library/LaunchAgents"
-printf '%s' '${perlB64}' | /usr/bin/base64 -d > "$DIR/server.pl"
-printf '%s' '${jxaB64}' | /usr/bin/base64 -d > "$DIR/render_pdf.js"
-PLIST="$HOME/Library/LaunchAgents/com.naijue.print-helper.plist"
-/usr/bin/perl -e '
-my ($srv, $out) = @ARGV;
-for ($srv) { s/&/&amp;/g; s/</&lt;/g; s/>/&gt;/g; s/"/&quot;/g; }
-open my $fh, ">", $out or die $!;
-print $fh qq{<?xml version="1.0" encoding="UTF-8"?>\\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\\n<plist version="1.0"><dict><key>Label</key><string>com.naijue.print-helper</string><key>ProgramArguments</key><array><string>/usr/bin/perl</string><string>$srv</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>\\n};
-close $fh or die $!;
-' "$DIR/server.pl" "$PLIST"
-/usr/bin/plutil -lint "$PLIST" >/dev/null
-UID_VAL="$(id -u)"
-launchctl bootout "gui/$UID_VAL/com.naijue.print-helper" 2>/dev/null || launchctl bootout "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
-/usr/bin/pkill -f "$DIR/server.pl" 2>/dev/null || true
-rm -f "$DIR/helper.pid"
 BUSY=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
   if /usr/bin/perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>19877,Proto=>"tcp",Timeout=>0.2)?0:1)'; then
@@ -661,9 +641,23 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
   fi
 done
 if [ "$BUSY" -eq 1 ]; then
-  echo "19877 端口已被其他程序占用，请关闭占用程序后重试。" >&2
+  echo "旧版小助手尚未退出或 19877 端口被占用，请稍后重试。" >&2
   exit 1
 fi
+UID_VAL="$(id -u)"
+launchctl bootout "gui/$UID_VAL/com.naijue.print-helper" 2>/dev/null || launchctl bootout "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
+mkdir -p "$DIR" "$HOME/Library/LaunchAgents"
+rm -f "$DIR/helper.pid"
+printf '%s' '${perlB64}' | /usr/bin/base64 -d > "$DIR/server.pl"
+printf '%s' '${jxaB64}' | /usr/bin/base64 -d > "$DIR/render_pdf.js"
+/usr/bin/perl -e '
+my ($srv, $out) = @ARGV;
+for ($srv) { s/&/&amp;/g; s/</&lt;/g; s/>/&gt;/g; s/"/&quot;/g; }
+open my $fh, ">", $out or die $!;
+print $fh qq{<?xml version="1.0" encoding="UTF-8"?>\\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\\n<plist version="1.0"><dict><key>Label</key><string>com.naijue.print-helper</string><key>ProgramArguments</key><array><string>/usr/bin/perl</string><string>$srv</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ExitTimeOut</key><integer>30</integer></dict></plist>\\n};
+close $fh or die $!;
+' "$DIR/server.pl" "$PLIST"
+/usr/bin/plutil -lint "$PLIST" >/dev/null
 launchctl bootstrap "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
 OK=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do

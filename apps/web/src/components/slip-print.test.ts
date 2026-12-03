@@ -301,11 +301,13 @@ test('8-size-column priced sales slip wraps long size headers without truncation
   assert.match(html, /\.inner\{position:absolute;left:12\.5mm;right:12\.5mm;top:0;bottom:0;padding:5\.5mm 3\.5mm 5\.5mm/);
 
   const macScript = buildLocalPrintHelperScript('macos').content;
-  assert.doesNotMatch(macScript, /\bswiftc\b|\bpython3\b/);
+  assert.doesNotMatch(macScript, /\bswiftc\b|\bpython3\b|\bpkill\b/);
   assert.match(macScript, /\/usr\/bin\/perl/);
   assert.match(macScript, /\/usr\/bin\/plutil -lint/);
   assert.match(macScript, /helper\.pid/);
   assert.match(macScript, /naijue-print-helper/);
+  assert.match(macScript, /\/shutdown/);
+  assert.match(macScript, /SuccessfulExit/);
   if (process.platform === 'darwin') {
     const matches = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)];
     assert.equal(matches.length, 2);
