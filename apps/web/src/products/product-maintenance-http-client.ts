@@ -2,27 +2,17 @@ import type { ProductMaintenanceDetail as ProductMaintenanceDetailV1, ProductMai
 import { parseProductMaintenanceCommand, parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2 } from '../../../../packages/application/src/product-maintenance-validation.ts';
 import { entityId } from '../../../../packages/domain/src/values.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
+import { exactRecord, validateMaintenanceCommandReceipt, validateMaintenanceMutationResult } from '../transport/response-validation.ts';
 import type { ProductEditorMediaReader, ProductEditorImages, ProductMaintenanceReader, ProductMaintenanceDetail, ProductMaintenanceCandidatePage, ProductMaintenanceCandidateQuery } from './product-editor-contracts.ts';
 import { parseProductMaintenanceCandidates } from '../../../../packages/application/src/product-maintenance-validation.ts';
 import { ProductMaintenanceError, type ProductMaintenanceClient, type ProductMaintenanceCommand, type ProductMaintenanceResult, type ProductMaintenanceReceipt, type ProductMediaUploader } from './product-editor-contracts.ts';
 const PRODUCT_COMMAND_MAX_REQUEST_BYTES = 1_048_576;
-function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) throw new TypeError('Invalid product response');
-  const row = value as Record<string, unknown>;
-  if (Object.keys(row).length !== keys.length || keys.some(key => !Object.hasOwn(row, key))) throw new TypeError('Invalid product response');
-  return row;
-}
+const record = (value: unknown, keys: readonly string[]) => exactRecord(value, keys, 'Invalid product response');
 export function validateProductResult(value: unknown, command: ProductMaintenanceCommand): ProductMaintenanceResult {
-  const row = record(value, ['operationId','kind','targetId','version']);
-  if (row.kind !== 'PRODUCT' || typeof row.operationId !== 'string' || typeof row.targetId !== 'string'
-    || row.version !== (command.action === 'CREATE' ? 1 : command.expectedVersion + 1) || command.action !== 'CREATE' && row.targetId !== command.id) throw new TypeError('Invalid product result');
-  return { operationId: entityId('operation', row.operationId), kind: 'PRODUCT', targetId: entityId('product', row.targetId), version: row.version as number };
+  return validateMaintenanceMutationResult(value, 'PRODUCT', command, { message: 'Invalid product result' });
 }
 export function validateProductReceipt(value: unknown, command: ProductMaintenanceCommand): ProductMaintenanceReceipt {
-  const row = record(value, ['requestKey','action','status','completedAt','result']);
-  if (row.requestKey !== command.requestKey || row.action !== command.action || row.status !== 'COMMITTED' || typeof row.completedAt !== 'string'
-    || !/(?:Z|[+-]\d{2}:\d{2})$/.test(row.completedAt) || !Number.isFinite(Date.parse(row.completedAt))) throw new TypeError('Invalid product receipt');
-  return { requestKey: command.requestKey, action: command.action, status: 'COMMITTED', completedAt: row.completedAt, result: validateProductResult(row.result, command) };
+  return validateMaintenanceCommandReceipt(value, command, raw => validateProductResult(raw, command), { message: 'Invalid product receipt' });
 }
 import { createCommandHttpTransport, defaultCommandStatusKind } from '../transport/http-command.ts';
 

@@ -1,6 +1,6 @@
 import { catalogueMaintenanceKind, parseCatalogueMaintenanceCommand, checkedCategoryOrderResult } from '../../../../packages/application/src/catalogue-maintenance-validation.ts';
-import { entityId } from '../../../../packages/domain/src/values.ts';
 import type { HttpQueryOptions } from '../transport/http-query.ts';
+import { validateMaintenanceCommandReceipt, validateMaintenanceMutationResult } from '../transport/response-validation.ts';
 import type { CatalogueMaintenanceKind, CatalogueMaintenanceAction, CatalogueMaintenanceCommand, CategoryOrderResult } from '../../../../packages/application/src/catalogue-maintenance-ports.ts';
 export type { CatalogueMaintenanceKind, CatalogueMaintenanceAction, CatalogueMaintenanceCommand, CategoryWriteValues, CatalogueEntryWriteValues } from '../../../../packages/application/src/catalogue-maintenance-ports.ts';
 export type CatalogueMaintenanceResult = {readonly operationId:string;readonly kind:CatalogueMaintenanceKind;readonly targetId:string;readonly version:number} | CategoryOrderResult;
@@ -16,12 +16,6 @@ export class CatalogueMaintenanceError extends Error {
  }
 }
 const CATALOGUE_COMMAND_MAX_REQUEST_BYTES = 8192;
-function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) throw new TypeError('Invalid catalogue response');
-  const row = value as Record<string, unknown>;
-  if (Object.keys(row).length !== keys.length || keys.some(key => !Object.hasOwn(row, key))) throw new TypeError('Invalid catalogue response');
-  return row;
-}
 export function validateCatalogueResult(value: unknown, command: CatalogueMaintenanceCommand, kind: CatalogueMaintenanceKind): CatalogueMaintenanceResult {
   if (command.action === 'REORDER' || command.action === 'UNDO_REORDER') {
     if (kind !== 'CATEGORY') throw new TypeError('Invalid catalogue order kind');
@@ -35,17 +29,10 @@ export function validateCatalogueResult(value: unknown, command: CatalogueMainte
     if (command.action==='REORDER'&&result.targetId!==order.members.filter(member=>member.version===expected.get(member.id)!+1).map(member=>member.id).sort()[0]) throw new TypeError('Invalid catalogue order anchor');
     return result;
   }
-  const row = record(value, ['operationId','kind','targetId','version']);
-  if (row.kind !== kind || typeof row.operationId !== 'string' || typeof row.targetId !== 'string'
-    || typeof row.version !== 'number' || !Number.isSafeInteger(row.version) || row.version < 1 || row.version > 2147483647
-    || row.version !== (command.action === 'CREATE' ? 1 : command.expectedVersion + 1) || command.action !== 'CREATE' && row.targetId !== command.id) throw new TypeError('Invalid catalogue result');
-  return { operationId: entityId('operation', row.operationId), kind, targetId: entityId('category', row.targetId), version: row.version as number };
+  return validateMaintenanceMutationResult(value, kind, command, { message: 'Invalid catalogue result' });
 }
 export function validateCatalogueReceipt(value: unknown, command: CatalogueMaintenanceCommand, kind: CatalogueMaintenanceKind): CatalogueMaintenanceReceipt {
-  const row = record(value, ['requestKey','action','status','completedAt','result']);
-  if (row.requestKey !== command.requestKey || row.action !== command.action || row.status !== 'COMMITTED' || typeof row.completedAt !== 'string'
-    || !/(?:Z|[+-]\d{2}:\d{2})$/.test(row.completedAt) || !Number.isFinite(Date.parse(row.completedAt))) throw new TypeError('Invalid catalogue receipt');
-  return { requestKey: command.requestKey, action: command.action, status: 'COMMITTED', completedAt: row.completedAt, result: validateCatalogueResult(row.result, command, kind) };
+  return validateMaintenanceCommandReceipt(value, command, raw => validateCatalogueResult(raw, command, kind), { message: 'Invalid catalogue receipt' });
 }
 import { createCommandHttpTransport } from '../transport/http-command.ts';
 

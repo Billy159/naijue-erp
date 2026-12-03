@@ -1,15 +1,13 @@
 import type { AccountCommand, AccountCommandReceipt, AccountCommandResult, AccountReceiptIdentity, AccountSettingsRecord, AccountStaffCandidate } from './contracts.ts';
 import type { StaffSettingsRecord } from '../staff-settings/contracts.ts';
-const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
-const version = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 2147483647;
-const key = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,200}$/.test(value);
+import { exactRecord, isLowercaseUuid, isRequestKey, isSafeVersion, validateMaintenanceCommandReceipt, validateMaintenanceMutationResult } from '../transport/response-validation.ts';
+const uuid = isLowercaseUuid;
+const version = isSafeVersion;
+const key = isRequestKey;
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 export const validLoginName = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !value.includes('\0') && bytes(value) <= 256;
 export const validPassword = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && bytes(value) <= 1024;
-function exact(value: unknown, keys: readonly string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new TypeError('Invalid account shape');
-  const row = value as Record<string, unknown>; if (Object.keys(row).length !== keys.length || !keys.every(name => Object.hasOwn(row, name))) throw new TypeError('Invalid account shape'); return row;
-}
+const exact = (value: unknown, keys: readonly string[]) => exactRecord(value, keys, 'Invalid account shape', true);
 export function validateAccountCommand(value: unknown): AccountCommand {
   const action = (value as { action?: unknown } | null)?.action;
   if (action !== 'CREATE' && action !== 'EDIT' && action !== 'DISABLE' && action !== 'RESTORE' && action !== 'RESET_PASSWORD') throw new TypeError('Invalid account action');
@@ -41,16 +39,10 @@ export function validateAccountReceiptIdentity(value: unknown): AccountReceiptId
   return action === 'CREATE' ? { action, requestKey: row.requestKey } : { action, requestKey: row.requestKey, id: row.id as string, expectedVersion: row.expectedVersion as number };
 }
 export function validateAccountResult(value: unknown, original: AccountReceiptIdentity): AccountCommandResult {
-  const row = exact(value, ['operationId', 'kind', 'targetId', 'version']);
-  if (!uuid(row.operationId) || !uuid(row.targetId) || row.kind !== 'ACCOUNT' || !version(row.version)
-    || row.version !== (original.action === 'CREATE' ? 1 : original.expectedVersion + 1) || original.action !== 'CREATE' && row.targetId !== original.id) throw new TypeError('Invalid account result');
-  return Object.freeze({ operationId: row.operationId, kind: 'ACCOUNT', targetId: row.targetId, version: row.version });
+  return validateMaintenanceMutationResult(value, 'ACCOUNT', original, { allowNullPrototype: true, message: 'Invalid account result' });
 }
 export function validateAccountReceipt(value: unknown, original: AccountReceiptIdentity): AccountCommandReceipt {
-  const row = exact(value, ['requestKey', 'action', 'status', 'completedAt', 'result']);
-  if (row.requestKey !== original.requestKey || row.action !== original.action || row.status !== 'COMMITTED' || typeof row.completedAt !== 'string'
-    || row.completedAt.length > 64 || !Number.isFinite(Date.parse(row.completedAt)) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(row.completedAt)) throw new TypeError('Invalid account receipt');
-  return Object.freeze({ requestKey: original.requestKey, action: original.action, status: 'COMMITTED', completedAt: row.completedAt, result: validateAccountResult(row.result, original) });
+  return validateMaintenanceCommandReceipt(value, original, raw => validateAccountResult(raw, original), { allowNullPrototype: true, message: 'Invalid account receipt' });
 }
 export function accountStaffCandidate(row: StaffSettingsRecord): AccountStaffCandidate {
   return { id: row.id, name: row.name, role: row.role, employmentStatus: row.employmentStatus, hallId: row.hall?.id ?? null, hasAccount: row.account !== null };

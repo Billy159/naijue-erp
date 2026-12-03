@@ -1,3 +1,13 @@
+import {
+  boundedResourceOption,
+  cancelBody,
+  createDeadlineContext,
+  readBoundedResponseJson,
+  resolveSameOriginBase,
+  waitForResponse,
+} from './http-stream.ts';
+export { cancelBody, waitForResponse };
+
 export type QueryFetch = (input: string, init: RequestInit) => Promise<Response>;
 export interface HttpQueryOptions {
   readonly fetch: QueryFetch;
@@ -27,7 +37,6 @@ export class HttpQueryError extends Error {
   }
 }
 const MAX_REQUEST_BYTES = 65_536;
-const MAX_RESPONSE_CHUNKS = 65_536;
 const serverCodes: Readonly<Record<number, readonly string[]>> = {
   400: ['INVALID_INVENTORY_INPUT', 'INVALID_PRODUCT_QUERY', 'INVALID_JSON'], 401: ['UNAUTHENTICATED'],
   403: ['FORBIDDEN'], 404: ['PRODUCT_IMAGE_NOT_FOUND'], 408: ['INVENTORY_READ_ABORTED', 'PRODUCT_READ_ABORTED'],
@@ -43,83 +52,6 @@ function statusError(status: number, code?: string): HttpQueryError {
     500: 'INTERNAL_ERROR', 501: 'NOT_IMPLEMENTED', 503: 'SERVICE_UNAVAILABLE' };
   return new HttpQueryError(kinds[status] ?? 'http', code ?? fallback[status] ?? 'HTTP_ERROR', status);
 }
-function boundedOption(value: number | undefined, fallback: number, maximum: number): number {
-  const result = value ?? fallback;
-  if (!Number.isSafeInteger(result) || result < 1 || result > maximum) throw new TypeError('Invalid HTTP query resource limit.');
-  return result;
-}
-function endpointBase(origin: string, basePath: string): string {
-  let parsed: URL;
-  try { parsed = new URL(origin); } catch { throw new TypeError('An explicit HTTP application origin is required.'); }
-  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== origin || parsed.username || parsed.password) {
-    throw new TypeError('An explicit HTTP application origin without credentials or path is required.');
-  }
-  if (typeof basePath !== 'string' || (basePath !== '' && !/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]*$/.test(basePath))) {
-    throw new TypeError('A same-origin deployment basePath is required.');
-  }
-  return `${parsed.origin}${basePath.replace(/\/$/, '')}`;
-}
-function interrupted(timedOut: () => boolean): HttpQueryError {
-  return timedOut() ? new HttpQueryError('timeout', 'QUERY_TIMEOUT') : new HttpQueryError('aborted', 'QUERY_ABORTED');
-}
-export function waitForResponse<T>(pending: Promise<T>, signal: AbortSignal, interruption: () => Error): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => { cleanup(); reject(interruption()); };
-    const cleanup = () => signal.removeEventListener('abort', abort);
-    signal.addEventListener('abort', abort, { once: true });
-    // Install handlers even on an already-aborted read so late rejection is always consumed.
-    pending.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
-    if (signal.aborted) abort();
-  });
-}
-export function cancelBody(response: Response): void {
-  try { void response.body?.cancel().catch(() => {}); } catch { /* Cleanup must not mask the safe error. */ }
-}
-function jsonContent(response: Response): boolean {
-  return response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/json';
-}
-async function boundedJson(response: Response, signal: AbortSignal, timedOut: () => boolean, limit: number, ensureActive: () => void): Promise<unknown> {
-  try { ensureActive(); } catch (error) { cancelBody(response); throw error; }
-  if (!jsonContent(response) || !response.body) { cancelBody(response); throw new HttpQueryError('malformed-response', 'INVALID_RESPONSE'); }
-  const declared = response.headers.get('content-length');
-  if (declared !== null && (!/^\d+$/.test(declared) || !Number.isSafeInteger(Number(declared)))) {
-    cancelBody(response); throw new HttpQueryError('malformed-response', 'INVALID_RESPONSE');
-  }
-  if (declared !== null && Number(declared) > limit) { cancelBody(response); throw new HttpQueryError('too-large', 'RESPONSE_TOO_LARGE'); }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0, count = 0, finished = false;
-  const abort = () => { try { void reader.cancel().catch(() => {}); } catch { /* Best-effort detach. */ } };
-  signal.addEventListener('abort', abort, { once: true });
-  try {
-    while (true) {
-      ensureActive();
-      const part = await waitForResponse(reader.read(), signal, () => interrupted(timedOut));
-      ensureActive();
-      if (part.done) { finished = true; break; }
-      length += part.value.byteLength; count++;
-      if (length > limit || count > MAX_RESPONSE_CHUNKS) throw new HttpQueryError('too-large', 'RESPONSE_TOO_LARGE');
-      chunks.push(part.value);
-    }
-    ensureActive();
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const chunk of chunks) { ensureActive(); bytes.set(chunk, offset); offset += chunk.byteLength; }
-    let text: string, data: unknown;
-    ensureActive();
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-    catch { ensureActive(); throw new HttpQueryError('malformed-response', 'INVALID_RESPONSE'); }
-    ensureActive();
-    try { data = JSON.parse(text) as unknown; }
-    catch { ensureActive(); throw new HttpQueryError('malformed-response', 'INVALID_RESPONSE'); }
-    ensureActive();
-    return data;
-  } finally {
-    signal.removeEventListener('abort', abort);
-    if (!finished) abort();
-    try { reader.releaseLock(); } catch { /* A broken/aborted stream must not retain the query. */ }
-  }
-}
 export interface HttpJsonQuery {
   post<T>(path: string, body: unknown, signal: AbortSignal, validate: (value: unknown) => T, inventoryView?: 'page' | 'total'): Promise<T>;
 }
@@ -127,10 +59,14 @@ export interface HttpJsonQuery {
  * An endpoint may explicitly pass its shared server request budget; defaults stay 64 KiB. */
 export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetBytes?: number): HttpJsonQuery {
   if (typeof options?.fetch !== 'function') throw new TypeError('An injected fetch implementation is required.');
-  const fetch = options.fetch, base = endpointBase(options.origin, options.basePath);
-  const limit = boundedOption(options.maxResponseBytes, 8 * 1024 * 1024, 32 * 1024 * 1024);
-  const timeoutMs = boundedOption(options.timeoutMs, 30_000, 120_000);
-  const requestLimit = boundedOption(requestBudgetBytes, MAX_REQUEST_BYTES, 32 * 1024 * 1024);
+  const fetch = options.fetch;
+  const base = resolveSameOriginBase(options.origin, options.basePath, {
+    originMessage: 'An explicit HTTP application origin is required.',
+    clientMessage: 'An explicit same-origin HTTP application origin and basePath are required.',
+  });
+  const limit = boundedResourceOption(options.maxResponseBytes, 8 * 1024 * 1024, 32 * 1024 * 1024, 'Invalid HTTP query resource limit.');
+  const timeoutMs = boundedResourceOption(options.timeoutMs, 30_000, 120_000, 'Invalid HTTP query resource limit.');
+  const requestLimit = boundedResourceOption(requestBudgetBytes, MAX_REQUEST_BYTES, 32 * 1024 * 1024, 'Invalid HTTP query resource limit.');
   return Object.freeze({ async post<T>(path: string, body: unknown, callerSignal: AbortSignal, validate: (value: unknown) => T, inventoryView?: 'page' | 'total'): Promise<T> {
     // Fixed local route segments also include explicit API versions such as v2.
     if (!/^\/(?:[a-z0-9-]+\/)*[a-z0-9-]+$/.test(path) || /[\r\n]/.test(path)) throw new HttpQueryError('invalid-request', 'INVALID_QUERY_ROUTE');
@@ -142,19 +78,19 @@ export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetByte
       payload = serialized;
     } catch { throw new HttpQueryError('invalid-request', 'INVALID_QUERY_BODY'); }
     if (new TextEncoder().encode(payload).byteLength > requestLimit) throw new HttpQueryError('too-large', 'REQUEST_TOO_LARGE');
-    const controller = new AbortController();
-    const deadline = performance.now() + timeoutMs;
-    let timeout = false;
-    const timer = setTimeout(() => { timeout = true; controller.abort(); }, timeoutMs);
-    const signal = AbortSignal.any([callerSignal, controller.signal]);
-    const timedOut = () => timeout && !callerSignal.aborted;
-    // Immediate stream promises can starve the timer's task queue. Check the same
-    // monotonic budget synchronously as well; timers still detach stalled promises.
-    const ensureActive = () => {
-      if (callerSignal.aborted) throw new HttpQueryError('aborted', 'QUERY_ABORTED');
-      if (timeout || performance.now() >= deadline) { timeout = true; controller.abort(); throw interrupted(timedOut); }
-      if (signal.aborted) throw interrupted(timedOut);
-    };
+    const deadline = createDeadlineContext(callerSignal, timeoutMs, timedOut =>
+      timedOut ? new HttpQueryError('timeout', 'QUERY_TIMEOUT') : new HttpQueryError('aborted', 'QUERY_ABORTED'),
+    );
+    const { signal, checkpoint: ensureActive, interrupted } = deadline;
+    const readJson = (response: Response, maxBytes: number) =>
+      readBoundedResponseJson(response, {
+        signal,
+        limit: maxBytes,
+        checkpoint: ensureActive,
+        interrupted,
+        invalidError: () => new HttpQueryError('malformed-response', 'INVALID_RESPONSE'),
+        tooLargeError: () => new HttpQueryError('too-large', 'RESPONSE_TOO_LARGE'),
+      });
     const url = `${base}${path}`;
     try {
       const pending = Promise.resolve().then(() => {
@@ -163,7 +99,7 @@ export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetByte
           redirect: 'error', headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(inventoryView ? { 'X-Naijue-Inventory-View': inventoryView } : {}) }, body: payload, signal });
       });
       void pending.then(response => { if (signal.aborted) cancelBody(response); }, () => {});
-      const response = await waitForResponse(pending, signal, () => interrupted(timedOut));
+      const response = await waitForResponse(pending, signal, interrupted);
       try { ensureActive(); } catch (error) { cancelBody(response); throw error; }
       if (response.redirected || response.type === 'opaqueredirect' || (response.url && response.url !== url)) {
         cancelBody(response); throw new HttpQueryError('malformed-response', 'UNEXPECTED_REDIRECT');
@@ -171,7 +107,7 @@ export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetByte
       if (!response.ok) {
         let code: string | undefined;
         try {
-          const data = await boundedJson(response, signal, timedOut, Math.min(limit, 16_384), ensureActive);
+          const data = await readJson(response, Math.min(limit, 16_384));
           if (data && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length === 1 && 'error' in data) {
             const error = data.error;
             if (error && typeof error === 'object' && !Array.isArray(error) && Object.keys(error).length === 2
@@ -182,7 +118,7 @@ export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetByte
         throw statusError(response.status, code);
       }
       if (response.status !== 200) { cancelBody(response); throw new HttpQueryError('malformed-response', 'INVALID_RESPONSE'); }
-      const data = await boundedJson(response, signal, timedOut, limit, ensureActive);
+      const data = await readJson(response, limit);
       ensureActive();
       let result: T;
       try { result = validate(data); } catch { ensureActive(); throw new HttpQueryError('malformed-response', 'INVALID_RESPONSE'); }
@@ -194,6 +130,6 @@ export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetByte
       ensureActive();
       if (error instanceof HttpQueryError) throw error;
       throw new HttpQueryError('network', 'NETWORK_ERROR');
-    } finally { clearTimeout(timer); }
+    } finally { deadline.cleanup(); }
   } });
 }

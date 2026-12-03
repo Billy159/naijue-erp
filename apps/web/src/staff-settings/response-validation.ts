@@ -29,14 +29,11 @@ export function projectAccountSettingsRecord(item: import('../../../../packages/
 }
 
 import type { StaffCommand, StaffCommandReceipt, StaffCommandResult, StaffReceiptIdentity } from './contracts.ts';
-const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
-const version = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 2147483647;
-const key = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,200}$/.test(value);
-function exact(value: unknown, keys: readonly string[]): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new TypeError('Invalid staff shape');
-  const row = value as Record<string, unknown>;
-  if (Object.keys(row).length !== keys.length || !keys.every(name => Object.hasOwn(row, name))) throw new TypeError('Invalid staff shape'); return row;
-}
+import { exactRecord, isLowercaseUuid, isRequestKey, isSafeVersion, validateMaintenanceCommandReceipt, validateMaintenanceMutationResult } from '../transport/response-validation.ts';
+const uuid = isLowercaseUuid;
+const version = isSafeVersion;
+const key = isRequestKey;
+const exact = (value: unknown, keys: readonly string[]) => exactRecord(value, keys, 'Invalid staff shape', true);
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 export function validateStaffCommand(value: unknown): StaffCommand {
   const action = (value as { action?: unknown } | null)?.action;
@@ -76,16 +73,10 @@ export function validateStaffReceiptIdentity(value: unknown): StaffReceiptIdenti
   return action === 'CREATE' ? { action, requestKey: row.requestKey } : { action, requestKey: row.requestKey, id: row.id as string, expectedVersion: row.expectedVersion as number };
 }
 export function validateStaffResult(value: unknown, original: StaffReceiptIdentity): StaffCommandResult {
-  const row = exact(value, ['operationId', 'kind', 'targetId', 'version']);
-  if (!uuid(row.operationId) || !uuid(row.targetId) || row.kind !== 'STAFF' || !version(row.version) || row.version !== (original.action === 'CREATE' ? 1 : original.expectedVersion + 1)
-    || original.action !== 'CREATE' && row.targetId !== original.id) throw new TypeError('Invalid staff result');
-  return Object.freeze({ operationId: row.operationId, kind: 'STAFF', targetId: row.targetId, version: row.version as number });
+  return validateMaintenanceMutationResult(value, 'STAFF', original, { allowNullPrototype: true, message: 'Invalid staff result' });
 }
 export function validateStaffReceipt(value: unknown, original: StaffReceiptIdentity): StaffCommandReceipt {
-  const row = exact(value, ['requestKey', 'action', 'status', 'completedAt', 'result']);
-  if (row.requestKey !== original.requestKey || row.action !== original.action || row.status !== 'COMMITTED' || typeof row.completedAt !== 'string'
-    || row.completedAt.length > 64 || !Number.isFinite(Date.parse(row.completedAt)) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(row.completedAt)) throw new TypeError('Invalid staff receipt');
-  return Object.freeze({ requestKey: original.requestKey, action: original.action, status: 'COMMITTED', completedAt: row.completedAt, result: validateStaffResult(row.result, original) });
+  return validateMaintenanceCommandReceipt(value, original, raw => validateStaffResult(raw, original), { allowNullPrototype: true, message: 'Invalid staff receipt' });
 }
 export function safeStaffEditorRecord(record: StaffSettingsRecord): StaffSettingsRecord {
   return { id: record.id, name: record.name, role: record.role, hall: record.hall ? { id: record.hall.id, name: record.hall.name } : null,
