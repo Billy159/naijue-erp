@@ -5,10 +5,10 @@ import { transferMatrix } from '../transfers/matrix.ts';
 import type { DocumentOutput } from './document-output-contracts.ts';
 
 export type SlipPreviewViewMode = 'print-only' | 'realistic';
-export interface SlipPrintConfig { readonly printerName: string; readonly viewMode: SlipPreviewViewMode; readonly offsetXMm: number; readonly offsetYMm: number; readonly rowsPerPage: number; readonly hideSalesPrice: boolean; readonly salesTitle: string; readonly transferTitle: string; readonly showAddress: boolean; readonly addressText: string; }
+export interface SlipPrintConfig { readonly printerName: string; readonly viewMode: SlipPreviewViewMode; readonly offsetXMm: number; readonly offsetYMm: number; readonly salesRowsPerPage: number; readonly transferRowsPerPage: number; readonly hideSalesPrice: boolean; readonly salesTitle: string; readonly transferTitle: string; readonly showAddress: boolean; readonly addressText: string; }
 export const SLIP_PRINT_STORAGE_KEY = 'naijue.erp.slipPrintConfig.v1';
 export const DEFAULT_SLIP_ADDRESS = '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰卫亚服饰）  0571-88951680 18958021881';
-export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({ printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, rowsPerPage: 5, hideSalesPrice: false, salesTitle: '奈爵服饰 · 销货单', transferTitle: '奈爵服饰 · 调拨单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS });
+export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({ printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, salesRowsPerPage: 12, transferRowsPerPage: 20, hideSalesPrice: false, salesTitle: '奈爵服饰 · 销货单', transferTitle: '奈爵服饰 · 调拨单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS });
 export interface SlipMatrixRow { readonly groupKey: string; readonly groupLabel: string; readonly sizes: readonly string[]; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly quantities: readonly string[]; readonly rowQuantity: string; readonly unitPrice: string | null; readonly rowAmount: string | null; readonly rowAmountMinor: bigint | null; }
 export interface SlipSettlementRow { readonly methodName: string; readonly accountName: string; readonly amountText: string; }
 export interface SlipPrintDocument {
@@ -27,14 +27,16 @@ export function formatMinorMoney(minor: string): string {
 function cleanInline(text: string): string { return text.replace(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/g, '↵'); }
 export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefined): SlipPrintConfig {
   const src = input ?? {};
+  const legacyRows = (src as { readonly rowsPerPage?: unknown }).rowsPerPage;
   const clampNum = (v: unknown, min: number, max: number, fb: number, step: number): number =>
     typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(max, Math.max(min, v)) / step) * step : fb;
   return {
     printerName: typeof src.printerName === 'string' ? src.printerName.slice(0, 200) : DEFAULT_SLIP_PRINT_CONFIG.printerName,
     viewMode: src.viewMode === 'realistic' ? 'realistic' : 'print-only',
     offsetXMm: clampNum(src.offsetXMm, -3.5, 3.5, DEFAULT_SLIP_PRINT_CONFIG.offsetXMm, 0.5),
-    offsetYMm: clampNum(src.offsetYMm, -5, 5, DEFAULT_SLIP_PRINT_CONFIG.offsetYMm, 0.5),
-    rowsPerPage: clampNum(src.rowsPerPage, 4, 8, DEFAULT_SLIP_PRINT_CONFIG.rowsPerPage, 1),
+    offsetYMm: clampNum(src.offsetYMm, -3.5, 3.5, DEFAULT_SLIP_PRINT_CONFIG.offsetYMm, 0.5),
+    salesRowsPerPage: clampNum(src.salesRowsPerPage ?? legacyRows, 4, 15, DEFAULT_SLIP_PRINT_CONFIG.salesRowsPerPage, 1),
+    transferRowsPerPage: clampNum(src.transferRowsPerPage ?? legacyRows, 4, 20, DEFAULT_SLIP_PRINT_CONFIG.transferRowsPerPage, 1),
     hideSalesPrice: typeof src.hideSalesPrice === 'boolean' ? src.hideSalesPrice : DEFAULT_SLIP_PRINT_CONFIG.hideSalesPrice,
     salesTitle: typeof src.salesTitle === 'string' ? cleanInline(src.salesTitle).slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.salesTitle,
     transferTitle: typeof src.transferTitle === 'string' ? cleanInline(src.transferTitle).slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.transferTitle,
@@ -242,13 +244,14 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
     },
   };
 }
-function displayUnits(text: string): number { return [...text].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0); }
+function charHalfUnits(ch: string): number { return ch.charCodeAt(0) > 127 || /[MWmw@#%&]/.test(ch) ? 4 : /[A-Z]/.test(ch) ? 3 : 2; }
+function displayUnits(text: string): number { let half = 0; for (const ch of text) half += charHalfUnits(ch); return Math.ceil(half / 2); }
 function splitTextByUnits(text: string, maxUnits: number): readonly string[] {
   if (!text) return [''];
-  const out: string[] = []; let buf = '', used = 0;
+  const out: string[] = [], limitHalf = maxUnits * 2; let buf = '', used = 0;
   for (const ch of text) {
-    const w = ch.charCodeAt(0) > 127 ? 2 : 1;
-    if (buf && used + w > maxUnits) { out.push(buf); buf = ch; used = w; } else { buf += ch; used += w; }
+    const w = charHalfUnits(ch);
+    if (buf && used + w > limitHalf) { out.push(buf); buf = ch; used = w; } else { buf += ch; used += w; }
   }
   if (buf) out.push(buf);
   return out;
@@ -261,7 +264,7 @@ function estimateHeaderVisualLines(sizes: readonly string[], slotCount: number, 
 }
 function estimateRowVisualLines(row: SlipMatrixRow, slotCount: number, showPrice: boolean): number {
   const sizeChars = Math.max(4, Math.floor(((209 - (showPrice ? 124 : 103)) / slotCount - 2) / 1.9));
-  let lines = Math.max(1, Math.ceil(displayUnits(row.productName) / (showPrice ? 18 : 24)), Math.ceil(displayUnits(row.productCode) / (showPrice ? 10 : 12)), Math.ceil(displayUnits(row.colorLabel) / (showPrice ? 10 : 12)));
+  let lines = Math.max(1, Math.ceil(displayUnits(row.productName) / (showPrice ? 20 : 30)), Math.ceil(displayUnits(row.productCode) / (showPrice ? 14 : 16)), Math.ceil(displayUnits(row.colorLabel) / (showPrice ? 12 : 14)));
   for (const q of row.quantities) if (q.length > sizeChars) lines = Math.max(lines, Math.ceil(q.length / sizeChars));
   if (row.rowQuantity.length > 6) lines = Math.max(lines, Math.ceil(row.rowQuantity.length / 6));
   if (showPrice) {
@@ -274,7 +277,8 @@ function estimateSettlementVisualLines(item: SlipPageSettlementItem): number {
   return Math.max(1, Math.ceil(displayUnits(item.methodName) / 12), Math.ceil(displayUnits(item.accountName) / 30), Math.ceil(item.amountText.length / 14));
 }
 export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintConfig): readonly SlipRenderedPage[] {
-  const normalized = clampSlipConfig(config), maxLines = normalized.rowsPerPage, showPrice = slip.kind === 'sales' && !normalized.hideSalesPrice;
+  const normalized = clampSlipConfig(config), baseMaxLines = slip.kind === 'transfer' ? normalized.transferRowsPerPage : normalized.salesRowsPerPage, showPrice = slip.kind === 'sales' && !normalized.hideSalesPrice;
+  const maxLines = slip.status === 'VOID' ? Math.max(4, baseMaxLines - 2) : baseMaxLines;
   const allSettlements: SlipPageSettlementItem[] = [];
   if (showPrice && slip.sales) {
     slip.sales.settlements.forEach((item, idx) => {
@@ -288,8 +292,8 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
     pages.push({ isGoodsPage: true, isLastGoodsPage: true, headerSizes: Array.from({ length: slip.slotCount }, () => ''), entries: [], qty: 0n, amountMinor: 0n, visualUsed: 1, settlements: [] });
   } else {
     let current: RawPage | null = null, currentGroupKey = '';
-    const emptyQuantities = Array.from({ length: slip.slotCount }, () => '');
-    const maxNameUnits = 7 * (showPrice ? 18 : 24), maxCodeUnits = 7 * (showPrice ? 10 : 12), maxColorUnits = 7 * (showPrice ? 10 : 12);
+    const emptyQuantities = Array.from({ length: slip.slotCount }, () => ''), sliceBudget = Math.max(7, Math.min(18, maxLines));
+    const maxNameUnits = sliceBudget * (showPrice ? 20 : 30), maxCodeUnits = sliceBudget * (showPrice ? 14 : 16), maxColorUnits = sliceBudget * (showPrice ? 12 : 14);
     for (let i = 0; i < slip.rows.length; i++) {
       const baseRow = slip.rows[i]!, nParts = splitTextByUnits(cleanInline(baseRow.productName), maxNameUnits), cParts = splitTextByUnits(cleanInline(baseRow.productCode), maxCodeUnits), colParts = splitTextByUnits(cleanInline(baseRow.colorLabel), maxColorUnits), cleanSizes = baseRow.sizes.map(cleanInline);
       const sliceCount = Math.max(nParts.length, cParts.length, colParts.length);
@@ -313,7 +317,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
     if (pages.length > 0) pages[pages.length - 1]!.isLastGoodsPage = true;
   }
   if (allSettlements.length > 0) {
-    const lastGoods = pages[pages.length - 1]!, inlineBudget = Math.min(2, Math.max(0, 7 - lastGoods.visualUsed));
+    const lastGoods = pages[pages.length - 1]!, inlineBudget = Math.min(2, Math.max(0, Math.floor((14 - lastGoods.visualUsed) / 1.5)));
     let inlineUsed = 0, offset = 0;
     while (offset < allSettlements.length && lastGoods.settlements.length < 2) {
       const item = allSettlements[offset]!, lines = estimateSettlementVisualLines(item);
@@ -324,7 +328,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
       const bucket: SlipPageSettlementItem[] = []; let contUsed = 0;
       while (offset < allSettlements.length) {
         const item = allSettlements[offset]!, lines = estimateSettlementVisualLines(item);
-        if (bucket.length > 0 && (bucket.length >= 8 || contUsed + lines > 12)) break;
+        if (bucket.length > 0 && (bucket.length >= 6 || contUsed + lines > 8)) break;
         bucket.push(item); contUsed += lines; offset += 1;
       }
       pages.push({ isGoodsPage: false, isLastGoodsPage: false, headerSizes: [], entries: [], qty: 0n, amountMinor: 0n, visualUsed: 0, settlements: bucket });
@@ -363,7 +367,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
   const config = clampSlipConfig(configInput), slip = document.slipPrint;
   if (!slip) {
     const cell = (v: string | null) => escapeHtml(v ?? '未记录');
-    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(document.number)} · ${escapeHtml(document.title)}</title><style>@page{size:241mm 140mm;margin:0}*{box-sizing:border-box}body{margin:0;background:#fff;color:#000;font-family:"Songti SC","SimSun",serif;font-size:10pt}.paper{padding:4mm 15mm}table{width:100%;border-collapse:collapse}th,td{border:.25mm solid #000;padding:.8mm 1mm;text-align:left}</style></head><body><main class="paper"><h1>${escapeHtml(document.title)}</h1><div>${document.metadata.map(([k, v]) => `<span>${escapeHtml(k)}：${cell(v)} </span>`).join('')}</div>${document.sections.map(s => `<table><thead><tr>${s.columns.map(c => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${s.rows.map(r => `<tr>${r.map(v => `<td>${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('')}</main></body></html>`;
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(document.number)} · ${escapeHtml(document.title)}</title><style>@page{size:241mm 93mm;margin:0}*{box-sizing:border-box}body{margin:0;background:#fff;color:#000;font-family:"Songti SC","SimSun",serif;font-size:8.5pt}.paper{padding:3.5mm 15mm}table{width:100%;border-collapse:collapse}th,td{border:.25mm solid #000;padding:.5mm .8mm;text-align:left}</style></head><body><main class="paper"><h1>${escapeHtml(document.title)}</h1><div>${document.metadata.map(([k, v]) => `<span>${escapeHtml(k)}：${cell(v)} </span>`).join('')}</div>${document.sections.map(s => `<table><thead><tr>${s.columns.map(c => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${s.rows.map(r => `<tr>${r.map(v => `<td>${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('')}</main></body></html>`;
   }
   const pages = paginateSlipDocument(slip, config), title = resolveSlipTitle(slip, config), voidBanner = slipVoidNotice(slip);
   const hidePrice = slip.kind === 'sales' && config.hideSalesPrice, showPrice = slip.kind === 'sales' && !hidePrice;
@@ -398,5 +402,5 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
     const voidHtml = voidBanner ? `<div class="void-banner">${escapeHtml(voidBanner)}</div>` : '';
     return `<article class="sheet"><div class="inner" style="transform:translate(${tx},${ty})"><div class="head-bar"><h1>${escapeHtml(title)}</h1><span class="pager">第 ${page.pageIndex + 1} / ${page.totalPages} 页</span></div>${voidHtml}${metaHtml}<div class="body">${goodsTableHtml}${extraHtml}</div><div class="foot">${addressHtml}${sigHtml}</div></div></article>`;
   }).join('');
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(slip.number)} · ${escapeHtml(title)}</title><style>@page{size:241mm 140mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:"Songti SC","SimSun","STSong",serif}.sheet{position:relative;width:241mm;height:140mm;overflow:hidden;page-break-after:always;break-after:page}.sheet:last-child{page-break-after:auto;break-after:auto}.inner{position:absolute;left:12.5mm;right:12.5mm;top:0;bottom:0;padding:5.5mm 3.5mm 5.5mm;display:flex;flex-direction:column}.head-bar{position:relative;margin-bottom:1.5mm}h1{margin:0;padding:0 18mm;font-size:15pt;font-weight:700;text-align:center;letter-spacing:1mm;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pager{position:absolute;right:0;top:1mm;font-size:8.5pt}.meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.6mm 3mm;font-size:9pt;line-height:1.4;margin-bottom:1.5mm}.meta>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.body{flex:1;min-height:0}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt;line-height:1.25}th,td{border:.25mm solid #000;padding:.7mm 1mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}td.num-cell{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all}th{text-align:center;font-weight:700}th.size-head,.sub-head td.size-head{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all;font-size:7.5pt;line-height:1.15;padding:.4mm .5mm}.sub-head td{font-weight:700;font-size:8pt}.center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;margin-top:1.8mm}.settle{width:58%;font-size:8pt}.settle-full{width:58%}.settle-cont-title{font-size:8.5pt;font-weight:700;margin-bottom:1mm}.void-banner{text-align:center;font-size:9pt;font-weight:700;border:.35mm solid #000;padding:.5mm 2mm;margin-bottom:1.2mm}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;max-width:40%;white-space:normal;overflow-wrap:anywhere}.transfer-extra{display:flex;justify-content:space-between;gap:4mm;margin-top:1.8mm;font-size:8.5pt}.transfer-extra>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.transfer-extra>span:last-child{flex-shrink:0}.foot{margin-top:auto;padding-top:1.5mm;font-size:8.5pt;line-height:1.4}.address{margin-bottom:1mm}.sigs{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:3mm}.sigs>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style></head><body>${pagesHtml}</body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(slip.number)} · ${escapeHtml(title)}</title><style>@page{size:241mm 93mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:"Songti SC","SimSun","STSong",serif}.sheet{position:relative;width:241mm;height:93mm;overflow:hidden;page-break-after:always;break-after:page}.sheet:last-child{page-break-after:auto;break-after:auto}.inner{position:absolute;left:12.5mm;right:12.5mm;top:0;bottom:0;padding:3.5mm 3.5mm 3.5mm;display:flex;flex-direction:column}.head-bar{position:relative;margin-bottom:.4mm}h1{margin:0;padding:0 16mm;font-size:10.5pt;font-weight:700;text-align:center;letter-spacing:.6mm;line-height:1.12;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pager{position:absolute;right:0;top:.3mm;font-size:6.8pt}.meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.2mm 2.5mm;font-size:7pt;line-height:1.2;margin-bottom:.6mm}.meta>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.body{flex:1;min-height:0}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:6.2pt;line-height:1.08}th,td{border:.2mm solid #000;padding:.18mm .65mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}td.num-cell{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all}th{text-align:center;font-weight:700}th.size-head,.sub-head td.size-head{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all;font-size:5.8pt;line-height:1.05;padding:.15mm .3mm}.sub-head td{font-weight:700;font-size:6.2pt}.center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:3mm;margin-top:.8mm}.settle{width:58%;font-size:6.2pt}.settle-full{width:58%}.settle-cont-title{font-size:7pt;font-weight:700;margin-bottom:.4mm}.void-banner{text-align:center;font-size:7pt;font-weight:700;border:.28mm solid #000;padding:.2mm 1.5mm;margin-bottom:.5mm}.amount-box{font-size:6.8pt;text-align:right;line-height:1.3;max-width:40%;white-space:normal;overflow-wrap:anywhere}.transfer-extra{display:flex;justify-content:space-between;gap:3mm;margin-top:.5mm;font-size:6.8pt}.transfer-extra>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.transfer-extra>span:last-child{flex-shrink:0}.foot{margin-top:auto;padding-top:.5mm;font-size:6.8pt;line-height:1.2}.address{margin-bottom:.3mm}.sigs{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:2.5mm}.sigs>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style></head><body>${pagesHtml}</body></html>`;
 }

@@ -14,16 +14,18 @@ import {
   paginateSlipDocument,
   resolveSlipTitle,
 } from './slip-print.ts';
-import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript, resolveLocalPrinterName } from './local-print-bridge.ts';
+import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript, probeLocalPrintBridge, resolveLocalPrinterName } from './local-print-bridge.ts';
 
-test('sales and transfer print HTML use 241mm x 140mm wide-edge paper and default Naijue titles', () => {
+test('sales and transfer print HTML use 241mm x 93mm wide-edge paper and default Naijue titles', () => {
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.viewMode, 'print-only');
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesTitle, '奈爵服饰 · 销货单');
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferTitle, '奈爵服饰 · 调拨单');
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferRowsPerPage, 20);
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesRowsPerPage, 12);
 
   const salesDoc = salesDocumentOutput(salesFixture(), { operatorName: '陈敏' });
   const salesHtml = createDocumentPrintHtml(salesDoc);
-  assert.match(salesHtml, /@page\{size:241mm 140mm;margin:0\}/);
+  assert.match(salesHtml, /@page\{size:241mm 93mm;margin:0\}/);
   assert.match(salesHtml, /<h1>奈爵服饰 · 销货单<\/h1>/);
   assert.match(salesHtml, /打印人：<\/strong>陈敏/);
   assert.match(salesHtml, /杭州市上城区九堡科兴街多立方公寓16幢8号/);
@@ -31,7 +33,7 @@ test('sales and transfer print HTML use 241mm x 140mm wide-edge paper and defaul
   const transferDoc = transferDocumentOutput(transferFixture());
   assert.equal(transferDoc.title, '奈爵服饰 · 调拨单');
   const transferHtml = createDocumentPrintHtml(transferDoc);
-  assert.match(transferHtml, /@page\{size:241mm 140mm;margin:0\}/);
+  assert.match(transferHtml, /@page\{size:241mm 93mm;margin:0\}/);
   assert.match(transferHtml, /<h1>奈爵服饰 · 调拨单<\/h1>/);
   assert.match(transferHtml, /9007199254740995/); // exact BigInt sum preserved
 });
@@ -88,13 +90,13 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
     ...source,
     document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '152000', orderDiscount: '0', netDue: '152000' }, lines },
   });
-  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 5 });
   // 4 tops rows + switching to pants needs 2 slots (sub-header + row) > 5, so pants cleanly start on page 2
   assert.equal(pages.length, 2);
   assert.equal(pages[0]!.pageQuantity, '8');
   assert.equal(pages[1]!.pageQuantity, '6');
 
-  const html = createDocumentPrintHtml(doc, { rowsPerPage: 5 });
+  const html = createDocumentPrintHtml(doc, { salesRowsPerPage: 5 });
   assert.match(html, /第 1 \/ 2 页/);
   assert.match(html, /第 2 \/ 2 页/);
   assert.equal((html.match(/签收人：/g) ?? []).length, 2);
@@ -104,7 +106,8 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
   assert.equal(req.printerName, 'EPSON LQ-630K');
   const winHelper = buildLocalPrintHelperScript('windows');
   assert.match(winHelper.filename, /\.bat$/);
-  assert.doesNotMatch(winHelper.content, /'%~f0'|'%DIR%'|HttpListener/);
+  assert.doesNotMatch(winHelper.content, /'%~f0'|'%DIR%'|HttpListener|\$q=\[char\]34;/);
+  assert.match(winHelper.content, /\$q=\[string\]\[char\]34;/);
   assert.match(winHelper.content, /Start-Process wscript\.exe -ArgumentList \(\$q\+\$vbs\+\$q\)/);
   for (const line of winHelper.content.split(/\r?\n/)) {
     assert.ok(line.length < 1000, `Windows .bat line exceeded safe cmd.exe limit: ${line.length}`);
@@ -137,9 +140,9 @@ test('wrapped long quantities consume multi-line visual budget in pagination and
     ...source,
     document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '3602879701896397200', orderDiscount: '0', netDue: '3602879701896397200' }, lines },
   });
-  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 5 });
   assert.ok(pages.length >= 2, `Expected wrapped 16-digit rows to paginate, got ${pages.length} page(s)`);
-  const html = createDocumentPrintHtml(doc, { rowsPerPage: 5 });
+  const html = createDocumentPrintHtml(doc, { salesRowsPerPage: 5 });
   assert.match(html, /<td class="center num-cell">深藏青色\/Y版<\/td>/);
 });
 
@@ -210,14 +213,14 @@ test('voided documents carry explicit VOID banner on HTML and bridge payload, an
       settlements: manySettlements,
     },
   });
-  const pages = paginateSlipDocument(voidSales.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
-  // 1 goods page (holds 2 inline settlements) + 2 continuation settlement pages (8 + 2) = 3 pages, zero clipped rows
+  const pages = paginateSlipDocument(voidSales.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 5 });
+  // 1 goods page (holds 2 inline settlements) + 2 continuation settlement pages (6 + 4) = 3 pages, zero clipped rows
   assert.equal(pages.length, 3);
   assert.equal(pages.reduce((sum, p) => sum + p.settlements.length, 0), 12);
   assert.equal(pages[1]!.isGoodsPage, false);
-  assert.equal(pages[2]!.settlements[0]!.seq, '11');
+  assert.equal(pages[2]!.settlements[0]!.seq, '9');
 
-  const html = createDocumentPrintHtml(voidSales, { rowsPerPage: 5 });
+  const html = createDocumentPrintHtml(voidSales, { salesRowsPerPage: 5 });
   assert.match(html, /【已作废】本单已作废，不计入有效销售/);
   assert.match(html, /收退款明细（续页）/);
 
@@ -294,11 +297,11 @@ test('8-size-column priced sales slip wraps long size headers without truncation
     ...source,
     document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '160000', orderDiscount: '0', netDue: '160000' }, lines },
   });
-  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: false, offsetYMm: 5 });
+  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: false, offsetYMm: 3.5 });
   assert.match(html, /<th class="size-head">190\/3XL<\/th>/);
   assert.match(html, /<th class="size-head">195\/4XL<\/th>/);
   assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere/);
-  assert.match(html, /\.inner\{position:absolute;left:12\.5mm;right:12\.5mm;top:0;bottom:0;padding:5\.5mm 3\.5mm 5\.5mm/);
+  assert.match(html, /\.inner\{position:absolute;left:12\.5mm;right:12\.5mm;top:0;bottom:0;padding:3\.5mm 3\.5mm 3\.5mm/);
 
   const macScript = buildLocalPrintHelperScript('macos').content;
   assert.doesNotMatch(macScript, /\bswiftc\b|\bpython3\b|\bpkill\b/);
@@ -313,8 +316,8 @@ test('8-size-column priced sales slip wraps long size headers without truncation
     assert.equal(matches.length, 2);
     const plSource = Buffer.from(matches[0]![1]!, 'base64');
     const jxaSource = Buffer.from(matches[1]![1]!, 'base64');
-    const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 });
-    const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 }, 'EPSON_LQ');
+    const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 });
+    const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 }, 'EPSON_LQ');
     let dir: string | null = null;
     try {
       dir = mkdtempSync(join(tmpdir(), 'naijue-mac-helper-'));
@@ -339,11 +342,11 @@ test('8-size-column priced sales slip wraps long size headers without truncation
           ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
           function run(argv) {
             var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
-            var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(683, 397), $.kPDFDisplayBoxMediaBox);
+            var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(1024, 395), $.kPDFDisplayBoxMediaBox);
             var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
             var whitePx = 0, inkPx = 0;
-            for (var y = 10; y < 390; y += 3) {
-              for (var x = 30; x < 650; x += 3) {
+            for (var y = 12; y < 380; y += 2) {
+              for (var x = 40; x < 980; x += 2) {
                 var c = rep.colorAtXY(x, y);
                 if (c.redComponent > 0.95 && c.alphaComponent > 0.95) whitePx++;
                 if (c.redComponent < 0.4 && c.alphaComponent > 0.9) inkPx++;
@@ -368,7 +371,10 @@ test('8-size-column priced sales slip wraps long size headers without truncation
 test('horizontal offset clamps to +-3.5mm safe band, 40-char product codes wrap without truncation, and Windows installer stops stale helper before health check', () => {
   assert.equal(clampSlipConfig({ offsetXMm: 5 }).offsetXMm, 3.5);
   assert.equal(clampSlipConfig({ offsetXMm: -5 }).offsetXMm, -3.5);
-  assert.equal(clampSlipConfig({ offsetYMm: 5 }).offsetYMm, 5);
+  assert.equal(clampSlipConfig({ offsetYMm: 5 }).offsetYMm, 3.5);
+  assert.equal(clampSlipConfig({ salesRowsPerPage: 20 }).salesRowsPerPage, 15);
+  assert.equal(clampSlipConfig({ transferRowsPerPage: 20 }).transferRowsPerPage, 20);
+  assert.equal(clampSlipConfig({ transferRowsPerPage: 25 }).transferRowsPerPage, 20);
 
   const source = salesFixture();
   const baseLine = source.document.lines[0]!;
@@ -384,9 +390,9 @@ test('horizontal offset clamps to +-3.5mm safe band, 40-char product codes wrap 
       ],
     },
   });
-  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
-  assert.equal(pages.length, 2, 'two 40-char product-code rows wrap to 4 visual lines each and split across 2 pages');
-  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 5 });
+  assert.equal(pages.length, 2, 'two 40-char product-code rows wrap to 3 visual lines each and split across 2 pages');
+  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 5 });
   assert.match(html, new RegExp(`<td class="center num-cell">${codeA}</td>`));
   assert.match(html, new RegExp(`<td class="center num-cell">${codeB}</td>`));
 
@@ -534,4 +540,129 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   assert.equal(resolveLocalPrinterName('Adobe PDF', bridge), 'Adobe PDF');
   assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: true, printers: [] }), '');
   assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: false, printers: bridge.printers }), '');
+});
+
+test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner height, outdated helper is rejected, and Mac PDF renders footer cleanly', async () => {
+  const tSource = transferFixture();
+  const baseLine = tSource.document.lines[0]!, baseSku = tSource.catalog.skus[0]!;
+  const skus = Array.from({ length: 20 }, (_, idx) => ({
+    ...baseSku,
+    skuId: `00000000-0000-0000-0000-0000000200${String(idx).padStart(2, '0')}` as typeof baseSku.skuId,
+    productId: `00000000-0000-0000-0000-0000000300${String(idx).padStart(2, '0')}` as typeof baseSku.productId,
+    productCode: `DB-${String(idx + 1).padStart(2, '0')}`,
+    productName: `调拨款${idx + 1}`,
+    colorName: '藏青',
+    fitName: '常规',
+  }));
+  const twentyLines = skus.map((sku, idx) => ({
+    ...baseLine,
+    id: `00000000-0000-0000-0000-0000000100${String(idx).padStart(2, '0')}` as typeof baseLine.id,
+    lineNo: idx + 1,
+    skuId: sku.skuId,
+    quantity: '2',
+  }));
+  const tDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus }, document: { ...tSource.document, lines: twentyLines } });
+  const tPages = paginateSlipDocument(tDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.equal(tPages.length, 1);
+  assert.equal(tPages[0]!.entries.filter(e => e.kind === 'row').length, 20);
+  const tReq = buildLocalPrintBridgeRequest(tDoc.slipPrint!, tPages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 }, 'EPSON_LQ');
+  assert.equal(tReq.paperWidthMm, 241);
+  assert.equal(tReq.paperHeightMm, 93);
+
+  const voidTransferDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus }, document: { ...tSource.document, header: { ...tSource.document.header, status: 'VOID' }, lines: twentyLines } });
+  const voidPages = paginateSlipDocument(voidTransferDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.equal(voidPages.length, 2, 'VOID transfer reserves banner budget and overflows rows 19-20 to page 2');
+  assert.equal(voidPages[0]!.entries.filter(e => e.kind === 'row').length, 18);
+
+  const wideSkus = skus.map((sku, idx) => ({ ...sku, productName: 'W'.repeat(32), productCode: `W${idx}` }));
+  const wideTransferDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus: wideSkus }, document: { ...tSource.document, lines: twentyLines } });
+  const widePages = paginateSlipDocument(wideTransferDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.ok(widePages.length >= 3, `32-wide-W names wrap multi-line and must split across >=3 pages, got ${widePages.length}`);
+
+  const winPs1B64 = buildLocalPrintHelperScript('windows').content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
+  const winPs1 = Buffer.from(winPs1B64, 'base64').toString('utf8');
+  assert.match(winPs1, /Naijue241x93.*949,366/);
+  assert.match(winPs1, /paperSize='241x93mm'/);
+
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true, service: 'naijue-print-helper', platform: 'win32', printers: [{ name: 'EPSON', isDefault: true }] }), { status: 200 })) as typeof fetch;
+    const oldStatus = await probeLocalPrintBridge();
+    assert.equal(oldStatus.connected, false);
+    assert.equal(oldStatus.outdated, true);
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true, service: 'naijue-print-helper', version: 2, paperSize: '241x93mm', platform: 'win32', printers: [{ name: 'EPSON', isDefault: true }] }), { status: 200 })) as typeof fetch;
+    const newStatus = await probeLocalPrintBridge();
+    assert.equal(newStatus.connected, true);
+    assert.equal(newStatus.outdated, undefined);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  if (process.platform === 'darwin') {
+    const macScript = buildLocalPrintHelperScript('macos').content;
+    const jxaMatch = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)][1]!;
+    const plSource = Buffer.from([...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)][0]![1]!, 'base64').toString('utf8');
+    assert.match(plSource, /media=Custom\.241x93mm/);
+    assert.match(plSource, /paperSize => '241x93mm'/);
+    let dir: string | null = null;
+    try { dir = mkdtempSync(join(tmpdir(), 'naijue-20r-')); } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EROFS') throw err;
+    }
+    if (dir) {
+      try {
+        const jxaPath = join(dir, 'render.js'), jsonPath = join(dir, 'job.json'), pdfPath = join(dir, 'out.pdf');
+        writeFileSync(jxaPath, Buffer.from(jxaMatch[1]!, 'base64'));
+        writeFileSync(jsonPath, JSON.stringify(tReq));
+        execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', jxaPath, jsonPath, pdfPath], { stdio: 'pipe' });
+        const bottomInk = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
+          ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
+          function run(argv) {
+            var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
+            var page = doc.pageAtIndex(0), b = page.boundsForBox($.kPDFDisplayBoxMediaBox);
+            var pw = Math.round(b.size.width * 3), ph = Math.round(b.size.height * 3);
+            var thumb = page.thumbnailOfSizeForBox($.NSMakeSize(pw, ph), $.kPDFDisplayBoxMediaBox);
+            var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
+            var totalInk = 0, summaryInk = 0, inkBottom = 0;
+            for (var y = Math.round(226*3); y < Math.round(234*3); y += 2) for (var x = Math.round(380*3); x < Math.round(580*3); x += 2) if (rep.colorAtXY(x, y).redComponent < 0.5) totalInk++;
+            for (var y2 = Math.round(236*3); y2 < Math.round(244*3); y2 += 2) for (var x2 = Math.round(55*3); x2 < Math.round(580*3); x2 += 2) if (rep.colorAtXY(x2, y2).redComponent < 0.5) summaryInk++;
+            for (var y3 = Math.round(254*3); y3 < Math.round(263*3); y3 += 2) for (var x3 = Math.round(45*3); x3 < Math.round(250*3); x3 += 2) if (rep.colorAtXY(x3, y3).redComponent < 0.5) inkBottom++;
+            return JSON.stringify({ pages: Number(doc.pageCount), totalInk: totalInk, summaryInk: summaryInk, inkBottom: inkBottom });
+          }
+        `, '--', pdfPath], { encoding: 'utf8' }).trim();
+        const parsed = JSON.parse(bottomInk) as { pages: number; totalInk: number; summaryInk: number; inkBottom: number };
+        assert.equal(parsed.pages, 1);
+        assert.ok(parsed.totalInk > 20 && parsed.summaryInk > 20 && parsed.inkBottom > 20, `expected 20-row total/summary/footer ink within 93mm page, got ${bottomInk}`);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+  }
+
+  const legacyClamped = clampSlipConfig({ rowsPerPage: 16 } as unknown as Record<string, unknown>);
+  assert.equal(legacyClamped.salesRowsPerPage, 15);
+  assert.equal(legacyClamped.transferRowsPerPage, 16);
+
+  const sSource = salesFixture(), sBase = sSource.document.lines[0]!;
+  const twentySales = Array.from({ length: 20 }, (_, idx) => ({
+    ...sBase,
+    id: `00000000-0000-0000-0000-0000000210${String(idx).padStart(2, '0')}` as typeof sBase.id,
+    skuId: `00000000-0000-0000-0000-0000000220${String(idx).padStart(2, '0')}` as typeof sBase.skuId,
+    quantity: '1',
+    dealPrice: '10000',
+    lineAmount: '10000',
+    isGift: false,
+    snapshot: { ...sBase.snapshot, productCode: `XS-${idx + 1}`, productName: `销货款${idx + 1}`, colorName: '黑', fitName: '常规', sizeName: '175/L' },
+  }));
+  const twentySalesDoc = salesDocumentOutput({ ...sSource, document: { ...sSource.document, header: { ...sSource.document.header, businessType: 'SALE', grossAmount: '200000', orderDiscount: '0', netDue: '200000' }, settlements: [], lines: twentySales } });
+  const salesCapPages = paginateSlipDocument(twentySalesDoc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 20 });
+  assert.equal(salesCapPages.length, 2, 'priced sales slip caps at 15 rows per page so amount summary never collides with address/footer');
+  assert.equal(salesCapPages[0]!.entries.filter(e => e.kind === 'row').length, 15);
+
+  const css = readFileSync(new URL('./document-output.css', import.meta.url), 'utf8');
+  assert.match(css, /\.slip-sheet\{[^}]*height:351px/);
+  assert.match(css, /\.slip-sheet\.is-realistic \.slip-table th\{[^}]*background:/);
+
+  const tsx = readFileSync(new URL('./document-output.tsx', import.meta.url), 'utf8');
+  assert.match(tsx, /isTransfer \? '4\. 单据抬头' : '4\. 单据抬头与底部地址'/);
+  assert.match(tsx, /\{!isTransfer && <label className="slip-check-card">/);
 });
