@@ -56,6 +56,7 @@ export interface SlipSettlementRow {
 
 export interface SlipPrintDocument {
   readonly kind: 'sales' | 'transfer';
+  readonly status: 'DRAFT' | 'APPROVED' | 'VOID';
   readonly number: string;
   readonly businessDate: string;
   readonly slotCount: number;
@@ -84,14 +85,24 @@ export type SlipPageEntry =
   | { readonly kind: 'group'; readonly label: string; readonly sizes: readonly string[] }
   | { readonly kind: 'row'; readonly seq: number; readonly row: SlipMatrixRow };
 
+export interface SlipPageSettlementItem {
+  readonly seq: number;
+  readonly methodName: string;
+  readonly accountName: string;
+  readonly amountText: string;
+}
+
 export interface SlipRenderedPage {
   readonly pageIndex: number;
   readonly totalPages: number;
   readonly isLastPage: boolean;
+  readonly isGoodsPage: boolean;
+  readonly isLastGoodsPage: boolean;
   readonly headerSizes: readonly string[];
   readonly entries: readonly SlipPageEntry[];
   readonly pageQuantity: string;
   readonly pageAmountText: string | null;
+  readonly settlements: readonly SlipPageSettlementItem[];
 }
 
 export function formatMinorMoney(minor: string): string {
@@ -318,6 +329,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
 
   return {
     kind: 'sales',
+    status: h.status,
     number: h.number,
     businessDate: h.businessDate,
     slotCount,
@@ -415,6 +427,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
 
   return {
     kind: 'transfer',
+    status: h.status,
     number: h.number,
     businessDate: h.businessDate,
     slotCount,
@@ -441,51 +454,88 @@ function parseFormattedMinor(formatted: string): bigint {
 }
 
 export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintConfig): readonly SlipRenderedPage[] {
-  const maxLines = clampSlipConfig(config).rowsPerPage;
-  if (slip.rows.length === 0) {
-    return [{
-      pageIndex: 0,
-      totalPages: 1,
-      isLastPage: true,
-      headerSizes: Array.from({ length: slip.slotCount }, () => ''),
-      entries: [],
-      pageQuantity: '0',
-      pageAmountText: slip.kind === 'sales' ? '0.00' : null,
-    }];
-  }
+  const normalized = clampSlipConfig(config);
+  const maxLines = normalized.rowsPerPage;
+  const showSettlements = slip.kind === 'sales' && !normalized.hideSalesPrice;
+  const allSettlements: SlipPageSettlementItem[] = showSettlements && slip.sales
+    ? slip.sales.settlements.map((item, idx) => ({ seq: idx + 1, ...item }))
+    : [];
 
   interface RawPage {
+    isGoodsPage: boolean;
+    isLastGoodsPage: boolean;
     headerSizes: readonly string[];
     entries: SlipPageEntry[];
     qty: bigint;
     amountMinor: bigint;
+    visualUsed: number;
+    settlements: SlipPageSettlementItem[];
   }
 
   const pages: RawPage[] = [];
-  let current: RawPage | null = null;
-  let currentGroupKey = '';
-  let visualUsed = 0;
+  if (slip.rows.length === 0) {
+    pages.push({
+      isGoodsPage: true,
+      isLastGoodsPage: true,
+      headerSizes: Array.from({ length: slip.slotCount }, () => ''),
+      entries: [],
+      qty: 0n,
+      amountMinor: 0n,
+      visualUsed: 1,
+      settlements: [],
+    });
+  } else {
+    let current: RawPage | null = null;
+    let currentGroupKey = '';
+    for (let i = 0; i < slip.rows.length; i++) {
+      const row = slip.rows[i]!;
+      const needsGroupSwitch = current !== null && row.groupKey !== currentGroupKey;
+      const neededSlots = needsGroupSwitch ? 2 : 1;
 
-  for (let i = 0; i < slip.rows.length; i++) {
-    const row = slip.rows[i]!;
-    const needsGroupSwitch = current !== null && row.groupKey !== currentGroupKey;
-    const neededSlots = needsGroupSwitch ? 2 : 1;
+      if (current === null || current.visualUsed + neededSlots > maxLines) {
+        current = {
+          isGoodsPage: true,
+          isLastGoodsPage: false,
+          headerSizes: row.sizes,
+          entries: [],
+          qty: 0n,
+          amountMinor: 0n,
+          visualUsed: 0,
+          settlements: [],
+        };
+        pages.push(current);
+        currentGroupKey = row.groupKey;
+      } else if (needsGroupSwitch) {
+        current.entries.push({ kind: 'group', label: row.groupLabel, sizes: row.sizes });
+        currentGroupKey = row.groupKey;
+        current.visualUsed += 1;
+      }
 
-    if (current === null || visualUsed + neededSlots > maxLines) {
-      current = { headerSizes: row.sizes, entries: [], qty: 0n, amountMinor: 0n };
-      pages.push(current);
-      currentGroupKey = row.groupKey;
-      visualUsed = 0;
-    } else if (needsGroupSwitch) {
-      current.entries.push({ kind: 'group', label: row.groupLabel, sizes: row.sizes });
-      currentGroupKey = row.groupKey;
-      visualUsed += 1;
+      current.entries.push({ kind: 'row', seq: i + 1, row });
+      current.qty += BigInt(row.rowQuantity);
+      if (row.rowAmount !== null) current.amountMinor += parseFormattedMinor(row.rowAmount);
+      current.visualUsed += 1;
     }
+    if (pages.length > 0) pages[pages.length - 1]!.isLastGoodsPage = true;
+  }
 
-    current.entries.push({ kind: 'row', seq: i + 1, row });
-    current.qty += BigInt(row.rowQuantity);
-    if (row.rowAmount !== null) current.amountMinor += parseFormattedMinor(row.rowAmount);
-    visualUsed += 1;
+  // Paginate settlement rows so large settlement lists (up to 200 rows) never overflow a 140mm sheet.
+  if (allSettlements.length > 0) {
+    const lastGoods = pages[pages.length - 1]!;
+    const inlineCap = Math.min(3, Math.max(0, 8 - lastGoods.visualUsed));
+    lastGoods.settlements = allSettlements.slice(0, inlineCap);
+    for (let offset = inlineCap; offset < allSettlements.length; offset += 8) {
+      pages.push({
+        isGoodsPage: false,
+        isLastGoodsPage: false,
+        headerSizes: [],
+        entries: [],
+        qty: 0n,
+        amountMinor: 0n,
+        visualUsed: 0,
+        settlements: allSettlements.slice(offset, offset + 8),
+      });
+    }
   }
 
   const totalPages = pages.length;
@@ -493,11 +543,21 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
     pageIndex: index,
     totalPages,
     isLastPage: index === totalPages - 1,
+    isGoodsPage: page.isGoodsPage,
+    isLastGoodsPage: page.isLastGoodsPage,
     headerSizes: page.headerSizes,
     entries: page.entries,
     pageQuantity: page.qty.toString(),
     pageAmountText: slip.kind === 'sales' ? formatMinorMoney(page.amountMinor.toString()) : null,
+    settlements: page.settlements,
   }));
+}
+
+export function slipVoidNotice(slip: SlipPrintDocument): string | null {
+  if (slip.status !== 'VOID') return null;
+  return slip.kind === 'sales'
+    ? '【已作废】本单已作废，不计入有效销售'
+    : '【已作废】本单已作废，不计入有效调拨';
 }
 
 export function resolveSlipTitle(slip: SlipPrintDocument, config: SlipPrintConfig): string {
@@ -542,6 +602,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
 
   const pages = paginateSlipDocument(slip, config);
   const title = resolveSlipTitle(slip, config);
+  const voidBanner = slipVoidNotice(slip);
   const hidePrice = slip.kind === 'sales' && config.hideSalesPrice;
   const showPrice = slip.kind === 'sales' && !hidePrice;
   const totalCols = 4 + slip.slotCount + 1 + (showPrice ? 2 : 0);
@@ -567,35 +628,42 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
           <div style="grid-column:span 2"><strong>调入仓库：</strong>${escapeHtml(slip.transfer?.toWarehouseName ?? '未记录')}</div>
         </div>`;
 
-    let bodyRows = '';
-    if (page.entries.length === 0) {
-      bodyRows = `<tr><td colspan="${totalCols}" class="center">没有已记录明细</td></tr>`;
-    } else {
-      bodyRows = page.entries.map(entry => {
-        if (entry.kind === 'group') {
-          return `<tr class="sub-head"><td colspan="4" class="left">尺码组切换：${escapeHtml(entry.label)}</td>${entry.sizes.map(s => `<td class="center">${escapeHtml(s)}</td>`).join('')}<td class="center">小计</td>${showPrice ? '<td class="center">单价</td><td class="center">金额</td>' : ''}</tr>`;
-        }
-        const r = entry.row;
-        return `<tr><td class="center num-cell">${entry.seq}</td><td class="ellipsis">${escapeHtml(r.productName)}</td><td class="center ellipsis">${escapeHtml(r.productCode)}</td><td class="center ellipsis">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center num-cell">${escapeHtml(q)}</td>`).join('')}<td class="center bold num-cell">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right num-cell">${escapeHtml(r.unitPrice ?? '')}</td><td class="right num-cell">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
-      }).join('');
+    let goodsTableHtml = '';
+    if (page.isGoodsPage) {
+      let bodyRows = '';
+      if (page.entries.length === 0) {
+        bodyRows = `<tr><td colspan="${totalCols}" class="center">没有已记录明细</td></tr>`;
+      } else {
+        bodyRows = page.entries.map(entry => {
+          if (entry.kind === 'group') {
+            return `<tr class="sub-head"><td colspan="4" class="left">尺码组切换：${escapeHtml(entry.label)}</td>${entry.sizes.map(s => `<td class="center">${escapeHtml(s)}</td>`).join('')}<td class="center">小计</td>${showPrice ? '<td class="center">单价</td><td class="center">金额</td>' : ''}</tr>`;
+          }
+          const r = entry.row;
+          return `<tr><td class="center num-cell">${entry.seq}</td><td class="ellipsis">${escapeHtml(r.productName)}</td><td class="center ellipsis">${escapeHtml(r.productCode)}</td><td class="center ellipsis">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center num-cell">${escapeHtml(q)}</td>`).join('')}<td class="center bold num-cell">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right num-cell">${escapeHtml(r.unitPrice ?? '')}</td><td class="right num-cell">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
+        }).join('');
+      }
+
+      const subtotalLabel = page.totalPages > 1
+        ? (page.isLastGoodsPage
+          ? (slip.kind === 'sales'
+            ? `本页小计（整单总计 ${slip.totalQuantity} 件${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）`
+            : `本页小计（整单总计 ${slip.totalQuantity} 件）`)
+          : '本页小计')
+        : '合 计';
+
+      bodyRows += `<tr class="bold"><td colspan="${4 + slip.slotCount}" class="right">${escapeHtml(subtotalLabel)}</td><td class="center num-cell">${escapeHtml(page.pageQuantity)}</td>${showPrice ? `<td></td><td class="right num-cell">${escapeHtml(page.pageAmountText ?? '')}</td>` : ''}</tr>`;
+      goodsTableHtml = `<table class="main">${colgroup}<thead><tr><th>序</th><th>存货名称</th><th>款号</th><th>颜色</th>${page.headerSizes.map(s => `<th>${escapeHtml(s)}</th>`).join('')}<th>数量</th>${showPrice ? '<th>单价</th><th>金额</th>' : ''}</tr></thead><tbody>${bodyRows}</tbody></table>`;
     }
 
-    const subtotalLabel = page.totalPages > 1
-      ? (page.isLastPage
-        ? (slip.kind === 'sales'
-          ? `本页小计（整单总计 ${slip.totalQuantity} 件${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）`
-          : `本页小计（整单总计 ${slip.totalQuantity} 件）`)
-        : '本页小计')
-      : '合 计';
-
-    bodyRows += `<tr class="bold"><td colspan="${4 + slip.slotCount}" class="right">${escapeHtml(subtotalLabel)}</td><td class="center num-cell">${escapeHtml(page.pageQuantity)}</td>${showPrice ? `<td></td><td class="right num-cell">${escapeHtml(page.pageAmountText ?? '')}</td>` : ''}</tr>`;
-
     let extraHtml = '';
-    if (page.isLastPage && showPrice && slip.sales) {
-      const settleTable = slip.sales.settlements.length > 0
-        ? `<table class="settle"><thead><tr><th style="width:9mm">序号</th><th style="width:24mm">结算方式</th><th>账号名称</th><th style="width:24mm">收款金额</th></tr></thead><tbody>${slip.sales.settlements.map((s, idx) => `<tr><td class="center">${idx + 1}</td><td class="center">${escapeHtml(s.methodName)}</td><td class="ellipsis">${escapeHtml(s.accountName)}</td><td class="right">${escapeHtml(s.amountText)}</td></tr>`).join('')}</tbody></table>`
+    if (showPrice && slip.sales && (page.settlements.length > 0 || page.isLastPage)) {
+      const settleTable = page.settlements.length > 0
+        ? `<table class="settle${page.isGoodsPage ? '' : ' settle-full'}"><thead><tr><th style="width:9mm">序号</th><th style="width:24mm">结算方式</th><th>账号名称</th><th style="width:28mm">收款金额</th></tr></thead><tbody>${page.settlements.map(s => `<tr><td class="center num-cell">${s.seq}</td><td class="center">${escapeHtml(s.methodName)}</td><td class="ellipsis">${escapeHtml(s.accountName)}</td><td class="right num-cell">${escapeHtml(s.amountText)}</td></tr>`).join('')}</tbody></table>`
         : '<div></div>';
-      extraHtml = `<div class="sales-extra">${settleTable}<div class="amount-box"><div>整单商品金额：<strong>${escapeHtml(slip.sales.grossAmountText)}</strong></div><div>抹零优惠：<strong>${escapeHtml(slip.sales.orderDiscountText)}</strong>　应结金额：<strong>${escapeHtml(slip.sales.netDueText)}</strong></div></div></div>`;
+      const amountBox = page.isLastPage
+        ? `<div class="amount-box"><div>整单商品金额：<strong>${escapeHtml(slip.sales.grossAmountText)}</strong></div><div>抹零优惠：<strong>${escapeHtml(slip.sales.orderDiscountText)}</strong>　应结金额：<strong>${escapeHtml(slip.sales.netDueText)}</strong></div></div>`
+        : '';
+      extraHtml = `${page.isGoodsPage ? '' : '<div class="settle-cont-title">收退款明细（续页）</div>'}<div class="sales-extra">${settleTable}${amountBox}</div>`;
     } else if (page.isLastPage && slip.kind === 'transfer' && slip.transfer) {
       extraHtml = `<div class="transfer-extra"><span>${slip.transfer.summaryText ? `<strong>商品汇总：</strong>${escapeHtml(slip.transfer.summaryText)}` : ''}</span><span><strong>整单调拨总数：</strong>${escapeHtml(slip.totalQuantity)} 件</span></div>`;
     }
@@ -608,7 +676,9 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
       ? `<div class="sigs"><div><strong>制单人：</strong>${escapeHtml(slip.makerName)}</div><div><strong>打印人：</strong>${escapeHtml(slip.sales.printerUserName)}</div><div><strong>签收人：</strong>__________________</div></div>`
       : `<div class="sigs"><div><strong>制单人：</strong>${escapeHtml(slip.makerName)}</div><div><strong>审核人：</strong>${escapeHtml(slip.transfer?.auditorName ?? '—')}</div><div><strong>签收人：</strong>__________________</div></div>`;
 
-    return `<article class="sheet"><div class="inner" style="transform:translate(${tx},${ty})"><div class="head-bar"><h1>${escapeHtml(title)}</h1><span class="pager">第 ${page.pageIndex + 1} / ${page.totalPages} 页</span></div>${metaHtml}<div class="body"><table class="main">${colgroup}<thead><tr><th>序</th><th>存货名称</th><th>款号</th><th>颜色</th>${page.headerSizes.map(s => `<th>${escapeHtml(s)}</th>`).join('')}<th>数量</th>${showPrice ? '<th>单价</th><th>金额</th>' : ''}</tr></thead><tbody>${bodyRows}</tbody></table>${extraHtml}</div><div class="foot">${addressHtml}${sigHtml}</div></div></article>`;
+    const voidHtml = voidBanner ? `<div class="void-banner">${escapeHtml(voidBanner)}</div>` : '';
+
+    return `<article class="sheet"><div class="inner" style="transform:translate(${tx},${ty})"><div class="head-bar"><h1>${escapeHtml(title)}</h1><span class="pager">第 ${page.pageIndex + 1} / ${page.totalPages} 页</span></div>${voidHtml}${metaHtml}<div class="body">${goodsTableHtml}${extraHtml}</div><div class="foot">${addressHtml}${sigHtml}</div></div></article>`;
   }).join('');
 
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(slip.number)} · ${escapeHtml(title)}</title><style>
@@ -627,7 +697,8 @@ th{text-align:center;font-weight:700}
 .sub-head td{font-weight:700;font-size:8pt}
 .center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;margin-top:1.8mm}
-.settle{width:58%;font-size:8pt}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;white-space:nowrap}
+.settle{width:58%;font-size:8pt}.settle-full{width:64%}.settle-cont-title{font-size:8.5pt;font-weight:700;margin-bottom:1mm}
+.void-banner{text-align:center;font-size:9pt;font-weight:700;border:.35mm solid #000;padding:.5mm 2mm;margin-bottom:1.2mm}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;white-space:nowrap}
 .transfer-extra{display:flex;justify-content:space-between;gap:4mm;margin-top:1.8mm;font-size:8.5pt}
 .foot{margin-top:auto;padding-top:1.5mm;font-size:8.5pt;line-height:1.4}.address{margin-bottom:1mm}
 .sigs{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:3mm}

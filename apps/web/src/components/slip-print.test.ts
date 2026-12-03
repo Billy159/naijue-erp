@@ -102,7 +102,52 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
   for (const line of winHelper.content.split(/\r?\n/)) {
     assert.ok(line.length < 1000, `Windows .bat line exceeded safe cmd.exe limit: ${line.length}`);
   }
-  assert.match(buildLocalPrintHelperScript('macos').filename, /\.command$/);
+  const winPs1B64 = winHelper.content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
+  const winPs1 = Buffer.from(winPs1B64, 'base64').toString('utf8');
+  assert.match(winPs1, /@\(\(\$sw\*0\.10\),\(\$sw\*0\.24\),\(\$sw\*0\.40\),\(\$sw\*0\.26\)\)/);
+  assert.match(buildLocalPrintHelperScript('macos').filename, /\.sh$/);
+});
+
+test('voided documents carry explicit VOID banner on HTML and bridge payload, and >3 settlements paginate onto continuation sheets', () => {
+  const source = salesFixture();
+  const baseSettlement = source.document.settlements[0]!;
+  const manySettlements = Array.from({ length: 12 }, (_, idx) => ({
+    ...baseSettlement,
+    id: `00000000-0000-0000-0000-0000000020${String(idx).padStart(2, '0')}` as typeof baseSettlement.id,
+    lineNo: idx + 1,
+    amount: '1000',
+  }));
+  const voidSales = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, status: 'VOID' },
+      settlements: manySettlements,
+    },
+  });
+  const pages = paginateSlipDocument(voidSales.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
+  // 1 goods page (holds 3 inline settlements) + 2 continuation settlement pages (8 + 1) = 3 pages, zero clipped rows
+  assert.equal(pages.length, 3);
+  assert.equal(pages.reduce((sum, p) => sum + p.settlements.length, 0), 12);
+  assert.equal(pages[1]!.isGoodsPage, false);
+  assert.equal(pages[2]!.settlements[0]!.seq, 12);
+
+  const html = createDocumentPrintHtml(voidSales, { rowsPerPage: 5 });
+  assert.match(html, /【已作废】本单已作废，不计入有效销售/);
+  assert.match(html, /收退款明细（续页）/);
+
+  const req = buildLocalPrintBridgeRequest(voidSales.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
+  assert.equal(req.pages[0]!.voidNotice, '【已作废】本单已作废，不计入有效销售');
+  assert.equal(req.pages.reduce((sum, p) => sum + p.settlements.length, 0), 12);
+
+  const voidTransfer = transferDocumentOutput({
+    ...transferFixture(),
+    document: {
+      ...transferFixture().document,
+      header: { ...transferFixture().document.header, status: 'VOID' },
+    },
+  });
+  assert.match(createDocumentPrintHtml(voidTransfer), /【已作废】本单已作废，不计入有效调拨/);
 });
 
 test('multi-chunk (>8 sizes) sales row attributes exact amount per chunk without emitting zero-qty ghost rows, and numeric cells wrap instead of truncating', () => {

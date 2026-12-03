@@ -9,6 +9,7 @@ import {
   resetSlipPrintConfig,
   resolveSlipTitle,
   saveSlipPrintConfig,
+  slipVoidNotice,
   type SlipPrintConfig,
   type SlipPrintDocument,
   type SlipRenderedPage,
@@ -16,6 +17,7 @@ import {
 import {
   buildLocalPrintBridgeRequest,
   downloadLocalPrintHelper,
+  MAC_HELPER_INSTALL_COMMAND,
   probeLocalPrintBridge,
   sendToLocalPrintBridge,
   type LocalPrintBridgeStatus,
@@ -184,13 +186,14 @@ function SlipSprocketStrip({ side }: { readonly side: 'left' | 'right' }) {
 }
 function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocument; readonly page: SlipRenderedPage; readonly config: SlipPrintConfig }) {
   const title = resolveSlipTitle(slip, config);
+  const voidBanner = slipVoidNotice(slip);
   const showPrice = slip.kind === 'sales' && !config.hideSalesPrice;
   const totalCols = 4 + slip.slotCount + 1 + (showPrice ? 2 : 0);
   const pxPerMm = 910 / 241;
   const tx = (config.offsetXMm * pxPerMm).toFixed(1), ty = (config.offsetYMm * pxPerMm).toFixed(1);
   const sizeW = ((209 - (showPrice ? 128 : 98)) / slip.slotCount * (816 / 209)).toFixed(1);
   const subtotalLabel = page.totalPages > 1
-    ? (page.isLastPage
+    ? (page.isLastGoodsPage
       ? (slip.kind === 'sales' ? `本页小计（整单总计 ${slip.totalQuantity} 件${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）` : `本页小计（整单总计 ${slip.totalQuantity} 件）`)
       : '本页小计')
     : '合 计';
@@ -198,6 +201,7 @@ function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocu
     <SlipSprocketStrip side="left" /><SlipSprocketStrip side="right" />
     <div className="slip-printable" style={{ transform: `translate(${tx}px, ${ty}px)` }}>
       <div className="slip-head-bar"><div className="slip-title">{title}</div><span className="slip-pager">第 {page.pageIndex + 1} / {page.totalPages} 页</span></div>
+      {voidBanner && <div className="slip-void-banner">{voidBanner}</div>}
       {slip.kind === 'sales' && slip.sales ? <div className="slip-meta">
         <div><strong>单据日期：</strong>{slip.businessDate}</div><div><strong>单据编号：</strong>{slip.number}</div><div><strong>仓库：</strong>{slip.sales.warehouseName}</div>
         <div><strong>客户：</strong>{slip.sales.customerName}</div>{showPrice && <div><strong>抹零：</strong>{slip.sales.orderDiscountText}</div>}
@@ -209,7 +213,7 @@ function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocu
         <div style={{ gridColumn: 'span 2' }}><strong>调入仓库：</strong>{slip.transfer?.toWarehouseName ?? '未记录'}</div>
       </div>}
       <div className="slip-body">
-        <table className="slip-table"><colgroup>
+        {page.isGoodsPage && <table className="slip-table"><colgroup>
           <col style={{ width: '30px' }} /><col style={{ width: showPrice ? '134px' : '176px' }} /><col style={{ width: showPrice ? '78px' : '90px' }} /><col style={{ width: showPrice ? '52px' : '60px' }} />
           {Array.from({ length: slip.slotCount }, (_, i) => <col key={i} style={{ width: `${sizeW}px` }} />)}
           <col style={{ width: '46px' }} />{showPrice && <><col style={{ width: '64px' }} /><col style={{ width: '80px' }} /></>}
@@ -220,14 +224,17 @@ function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocu
             ? <tr key={`g-${idx}`} className="slip-sub-group"><td colSpan={4}>尺码组切换：{entry.label}</td>{entry.sizes.map((s, i) => <td key={i} className="slip-num">{s}</td>)}<td className="slip-num">小计</td>{showPrice && <><td className="slip-num">单价</td><td className="slip-num">金额</td></>}</tr>
             : <tr key={`r-${entry.seq}`}><td className="slip-num">{entry.seq}</td><td title={entry.row.productName}>{entry.row.productName}</td><td className="slip-num" title={entry.row.productCode}>{entry.row.productCode}</td><td className="slip-num" title={entry.row.colorLabel}>{entry.row.colorLabel}</td>{entry.row.quantities.map((q, i) => <td key={i} className="slip-num">{q}</td>)}<td className="slip-num slip-bold">{entry.row.rowQuantity}</td>{showPrice && <><td className="slip-money">{entry.row.unitPrice ?? ''}</td><td className="slip-money">{entry.row.rowAmount ?? ''}</td></>}</tr>)}
           <tr className="slip-bold"><td colSpan={4 + slip.slotCount} className="slip-money">{subtotalLabel}</td><td className="slip-num">{page.pageQuantity}</td>{showPrice && <><td /><td className="slip-money">{page.pageAmountText ?? ''}</td></>}</tr>
-        </tbody></table>
-        {page.isLastPage && showPrice && slip.sales && <div className="slip-sales-extra">
-          {slip.sales.settlements.length > 0 ? <table className="slip-table slip-settle"><colgroup><col style={{ width: '34px' }} /><col style={{ width: '88px' }} /><col /><col style={{ width: '88px' }} /></colgroup>
-            <thead><tr><th>序号</th><th>结算方式</th><th>账号名称</th><th>收款金额</th></tr></thead>
-            <tbody>{slip.sales.settlements.map((s, i) => <tr key={i}><td className="slip-num">{i + 1}</td><td className="slip-num">{s.methodName}</td><td title={s.accountName}>{s.accountName}</td><td className="slip-money">{s.amountText}</td></tr>)}</tbody>
-          </table> : <div />}
-          <div className="slip-amount-box"><div>整单商品金额：<strong>{slip.sales.grossAmountText}</strong></div><div>抹零优惠：<strong>{slip.sales.orderDiscountText}</strong>　应结金额：<strong>{slip.sales.netDueText}</strong></div></div>
-        </div>}
+        </tbody></table>}
+        {showPrice && slip.sales && (page.settlements.length > 0 || page.isLastPage) && <>
+          {!page.isGoodsPage && <div className="slip-settle-cont-title">收退款明细（续页）</div>}
+          <div className="slip-sales-extra">
+            {page.settlements.length > 0 ? <table className={`slip-table slip-settle${page.isGoodsPage ? '' : ' is-full'}`}><colgroup><col style={{ width: '34px' }} /><col style={{ width: '88px' }} /><col /><col style={{ width: '96px' }} /></colgroup>
+              <thead><tr><th>序号</th><th>结算方式</th><th>账号名称</th><th>收款金额</th></tr></thead>
+              <tbody>{page.settlements.map(s => <tr key={s.seq}><td className="slip-num">{s.seq}</td><td className="slip-num">{s.methodName}</td><td title={s.accountName}>{s.accountName}</td><td className="slip-money">{s.amountText}</td></tr>)}</tbody>
+            </table> : <div />}
+            {page.isLastPage && <div className="slip-amount-box"><div>整单商品金额：<strong>{slip.sales.grossAmountText}</strong></div><div>抹零优惠：<strong>{slip.sales.orderDiscountText}</strong>　应结金额：<strong>{slip.sales.netDueText}</strong></div></div>}
+          </div>
+        </>}
         {page.isLastPage && slip.kind === 'transfer' && slip.transfer && <div className="slip-transfer-extra">
           <span>{slip.transfer.summaryText ? <><strong>商品汇总：</strong>{slip.transfer.summaryText}</> : null}</span>
           <span><strong>整单调拨总数：</strong>{slip.totalQuantity} 件</span>
@@ -307,7 +314,7 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
   }, [visible]);
 
   const browserPrint = () => {
-    if (!visible || !ready) return;
+    if (!visible || !ready || printing) return;
     try { if (!frame.current?.contentWindow) throw new Error(); frame.current.contentWindow.focus(); frame.current.contentWindow.print(); } catch { setError(true); }
   };
   const executePrint = async () => {
@@ -394,9 +401,10 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
             </select> : <div className="slip-helper-box">
               <p>未检测到本机打印小助手，当前走浏览器弹窗打印。仓库电脑安装一次小助手即可绑死针式机一键直出：</p>
               <div className="slip-helper-btns">
-                <button type="button" className="slip-mini-btn" onClick={() => downloadLocalPrintHelper('windows')}>下载 Windows 小助手</button>
-                <button type="button" className="slip-mini-btn" onClick={() => downloadLocalPrintHelper('macos')}>下载 Mac 小助手</button>
+                <button type="button" className="slip-mini-btn" onClick={() => downloadLocalPrintHelper('windows')}>下载 Windows 安装脚本</button>
+                <button type="button" className="slip-mini-btn" onClick={() => { downloadLocalPrintHelper('macos'); setNotice(`Mac 脚本已下载，请在终端执行：${MAC_HELPER_INSTALL_COMMAND}`); }}>下载 Mac 安装脚本</button>
               </div>
+              <small className="slip-helper-tip">Mac 下载后在终端执行：<code>{MAC_HELPER_INSTALL_COMMAND}</code></small>
             </div>}
           </section>
           <details className="slip-settings-section slip-offset-details">
@@ -432,7 +440,7 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
             <UIButton type="button" className="iw-button iw-primary" onClick={() => { const saved = saveSlipPrintConfig(config); setConfig(saved); setNotice('已保存为当前电脑的默认打印设置。'); }}>保存为本机默认</UIButton>
             <UIButton type="button" className="iw-button" onClick={() => { setConfig(resetSlipPrintConfig()); setNotice('已恢复默认打印设置。'); }}>恢复默认</UIButton>
           </div>
-          {bridge.connected && <button type="button" className="slip-mini-btn slip-full-btn" onClick={browserPrint}>改用浏览器打印窗口</button>}
+          {bridge.connected && <button type="button" className="slip-mini-btn slip-full-btn" disabled={printing || !ready} onClick={browserPrint}>改用浏览器打印窗口</button>}
         </aside>}
       </div>
       <iframe ref={frame} className="document-output-hidden-frame" title="已保存单据打印内容" sandbox="allow-same-origin allow-modals" srcDoc={printHtml} onLoad={() => { if (current.current.sourceKey === preview.key && current.current.enabled) setReady(true); }} />
