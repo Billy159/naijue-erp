@@ -508,4 +508,23 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
     },
   });
   assert.match(createDocumentPrintHtml(unknownGiftDoc), /数量（不含赠品）：未记录/);
+
+  // Saved sizes differing only by embedded newline vs space stay distinct columns with unambiguous attribution
+  const nlCollisionDoc = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009201' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009301' as typeof baseLine.skuId, quantity: '-2', snapshot: { ...baseLine.snapshot, sizeName: '定制\n加长' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009202' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009302' as typeof baseLine.skuId, quantity: '-3', snapshot: { ...baseLine.snapshot, sizeName: '定制 加长' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009203' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009303' as typeof baseLine.skuId, quantity: '-4', snapshot: { ...baseLine.snapshot, sizeName: '定制↵加长' } },
+      ],
+    },
+  });
+  const nlPages = paginateSlipDocument(nlCollisionDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  const nonEmptyHeaders = nlPages[0]!.headerSizes.filter(Boolean);
+  assert.equal(nonEmptyHeaders.length, 3);
+  assert.equal(new Set(nonEmptyHeaders).size, 3, 'all 3 visually similar saved sizes get distinct column headers');
+  const nlReq = buildLocalPrintBridgeRequest(nlCollisionDoc.slipPrint!, nlPages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
+  assert.doesNotMatch(JSON.stringify(nlReq.pages), /(?<!\\)\\n|\\r/);
 });

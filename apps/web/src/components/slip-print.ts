@@ -5,106 +5,46 @@ import { transferMatrix } from '../transfers/matrix.ts';
 import type { DocumentOutput } from './document-output-contracts.ts';
 
 export type SlipPreviewViewMode = 'print-only' | 'realistic';
-
 export interface SlipPrintConfig {
-  readonly printerName: string;
-  readonly viewMode: SlipPreviewViewMode;
-  readonly offsetXMm: number;
-  readonly offsetYMm: number;
-  readonly rowsPerPage: number;
-  readonly hideSalesPrice: boolean;
-  readonly salesTitle: string;
-  readonly transferTitle: string;
-  readonly showAddress: boolean;
-  readonly addressText: string;
+  readonly printerName: string; readonly viewMode: SlipPreviewViewMode; readonly offsetXMm: number; readonly offsetYMm: number;
+  readonly rowsPerPage: number; readonly hideSalesPrice: boolean; readonly salesTitle: string; readonly transferTitle: string;
+  readonly showAddress: boolean; readonly addressText: string;
 }
-
 export const SLIP_PRINT_STORAGE_KEY = 'naijue.erp.slipPrintConfig.v1';
-export const DEFAULT_SLIP_ADDRESS =
-  '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰卫亚服饰）  0571-88951680 18958021881';
-
+export const DEFAULT_SLIP_ADDRESS = '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰卫亚服饰）  0571-88951680 18958021881';
 export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({
-  printerName: '',
-  viewMode: 'print-only',
-  offsetXMm: 0,
-  offsetYMm: 0,
-  rowsPerPage: 5,
-  hideSalesPrice: false,
-  salesTitle: '奈爵服饰 · 销货单',
-  transferTitle: '奈爵服饰 · 调拨单',
-  showAddress: true,
-  addressText: DEFAULT_SLIP_ADDRESS,
+  printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, rowsPerPage: 5, hideSalesPrice: false,
+  salesTitle: '奈爵服饰 · 销货单', transferTitle: '奈爵服饰 · 调拨单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS,
 });
-
 export interface SlipMatrixRow {
-  readonly groupKey: string;
-  readonly groupLabel: string;
-  readonly sizes: readonly string[];
-  readonly productName: string;
-  readonly productCode: string;
-  readonly colorLabel: string;
-  readonly quantities: readonly string[];
-  readonly rowQuantity: string;
-  readonly unitPrice: string | null;
-  readonly rowAmount: string | null;
-  readonly rowAmountMinor: bigint | null;
+  readonly groupKey: string; readonly groupLabel: string; readonly sizes: readonly string[];
+  readonly productName: string; readonly productCode: string; readonly colorLabel: string;
+  readonly quantities: readonly string[]; readonly rowQuantity: string;
+  readonly unitPrice: string | null; readonly rowAmount: string | null; readonly rowAmountMinor: bigint | null;
 }
-
-export interface SlipSettlementRow {
-  readonly methodName: string;
-  readonly accountName: string;
-  readonly amountText: string;
-}
-
+export interface SlipSettlementRow { readonly methodName: string; readonly accountName: string; readonly amountText: string; }
 export interface SlipPrintDocument {
-  readonly kind: 'sales' | 'transfer';
-  readonly status: 'DRAFT' | 'APPROVED' | 'VOID';
-  readonly number: string;
-  readonly businessDate: string;
-  readonly slotCount: number;
-  readonly rows: readonly SlipMatrixRow[];
-  readonly totalQuantity: string;
-  readonly note: string;
-  readonly makerName: string;
+  readonly kind: 'sales' | 'transfer'; readonly status: 'DRAFT' | 'APPROVED' | 'VOID'; readonly number: string;
+  readonly businessDate: string; readonly slotCount: number; readonly rows: readonly SlipMatrixRow[];
+  readonly totalQuantity: string; readonly note: string; readonly makerName: string;
   readonly sales?: {
-    readonly warehouseName: string;
-    readonly customerName: string;
-    readonly orderDiscountText: string;
-    readonly grossAmountText: string;
-    readonly netDueText: string;
-    readonly nonGiftQtySummary: string;
-    readonly printerUserName: string;
-    readonly settlements: readonly SlipSettlementRow[];
+    readonly warehouseName: string; readonly customerName: string; readonly orderDiscountText: string;
+    readonly grossAmountText: string; readonly netDueText: string; readonly nonGiftQtySummary: string;
+    readonly printerUserName: string; readonly settlements: readonly SlipSettlementRow[];
   };
   readonly transfer?: {
-    readonly fromWarehouseName: string;
-    readonly toWarehouseName: string;
-    readonly auditorName: string;
-    readonly summaryText: string | null;
+    readonly fromWarehouseName: string; readonly toWarehouseName: string;
+    readonly auditorName: string; readonly summaryText: string | null;
   };
 }
-
 export type SlipPageEntry =
   | { readonly kind: 'group'; readonly label: string; readonly sizes: readonly string[] }
   | { readonly kind: 'row'; readonly seq: string; readonly row: SlipMatrixRow };
-
-export interface SlipPageSettlementItem {
-  readonly seq: string;
-  readonly methodName: string;
-  readonly accountName: string;
-  readonly amountText: string;
-}
-
+export interface SlipPageSettlementItem { readonly seq: string; readonly methodName: string; readonly accountName: string; readonly amountText: string; }
 export interface SlipRenderedPage {
-  readonly pageIndex: number;
-  readonly totalPages: number;
-  readonly isLastPage: boolean;
-  readonly isGoodsPage: boolean;
-  readonly isLastGoodsPage: boolean;
-  readonly headerSizes: readonly string[];
-  readonly entries: readonly SlipPageEntry[];
-  readonly pageQuantity: string;
-  readonly pageAmountText: string | null;
+  readonly pageIndex: number; readonly totalPages: number; readonly isLastPage: boolean;
+  readonly isGoodsPage: boolean; readonly isLastGoodsPage: boolean; readonly headerSizes: readonly string[];
+  readonly entries: readonly SlipPageEntry[]; readonly pageQuantity: string; readonly pageAmountText: string | null;
   readonly settlements: readonly SlipPageSettlementItem[];
 }
 
@@ -118,7 +58,7 @@ export function formatMinorMoney(minor: string): string {
 }
 
 function cleanInline(text: string): string {
-  return text.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ');
+  return text.replace(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/g, '↵');
 }
 
 export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefined): SlipPrintConfig {
@@ -234,29 +174,42 @@ function buildFitLabels(fitNames: Iterable<string | null>): (fitName: string | n
   };
 }
 
-function makeSizeHeaderCompactor(existingSizes: Iterable<string>): { readonly headerOf: (size: string) => string; readonly notesFor: (sizes: readonly string[], activeMask: readonly boolean[]) => string } {
-  const used = new Set<string>(existingSizes);
-  const tags = new Map<string, string>();
+function makeSizeHeaderCompactor(rawSizes: Iterable<string>): { readonly headerOf: (raw: string) => string; readonly notesFor: (sizes: readonly string[], activeMask: readonly boolean[]) => string } {
+  const baseLabelOf = (raw: string): string => (raw === '\0NULL' || raw.trim() === '' ? '未记录' : cleanInline(raw.trim()));
+  const owners = new Map<string, Set<string>>();
+  for (const raw of rawSizes) {
+    const label = baseLabelOf(raw);
+    const set = owners.get(label) ?? new Set<string>();
+    set.add(raw);
+    owners.set(label, set);
+  }
+  const used = new Set<string>();
+  for (const [label, set] of owners) {
+    if (set.size === 1 && displayUnits(label) <= 12) used.add(label);
+  }
+  const tags = new Map<string, { readonly tag: string; readonly detail: string }>();
   let seq = 1;
-  const headerOf = (size: string): string => {
-    if (displayUnits(size) <= 12) return size;
-    let tag = tags.get(size);
-    if (!tag) {
+  const headerOf = (raw: string): string => {
+    const label = baseLabelOf(raw);
+    const collides = (owners.get(label)?.size ?? 0) > 1;
+    if (!collides && displayUnits(label) <= 12) return label;
+    let entry = tags.get(raw);
+    if (!entry) {
       while (used.has(`码#${seq}`)) seq += 1;
-      tag = `码#${seq}`;
+      const tag = `码#${seq}`;
       seq += 1;
       used.add(tag);
-      tags.set(size, tag);
+      entry = { tag, detail: collides ? (raw === '\0NULL' ? '未记录(空)' : JSON.stringify(raw)) : label };
+      tags.set(raw, entry);
     }
-    return tag;
+    return entry.tag;
   };
   const notesFor = (sizes: readonly string[], activeMask: readonly boolean[]): string => {
     const notes: string[] = [];
     for (let idx = 0; idx < sizes.length; idx++) {
       if (!activeMask[idx]) continue;
-      const raw = sizes[idx]!;
-      const tag = tags.get(raw);
-      if (tag) notes.push(`[${tag}:${raw}]`);
+      const entry = tags.get(sizes[idx]!);
+      if (entry) notes.push(`[${entry.tag}:${entry.detail}]`);
     }
     return notes.length > 0 ? ` ${notes.join(' ')}` : '';
   };
@@ -291,8 +244,8 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
     const qty = BigInt(line.quantity);
     const amount = BigInt(line.lineAmount);
     totalQuantity += qty;
-    const size = cleanInline(line.snapshot.sizeName?.trim() || '未记录');
-    const family = classifySize(size);
+    const size = line.snapshot.sizeName === null ? '\0NULL' : line.snapshot.sizeName;
+    const family = classifySize(cleanInline(line.snapshot.sizeName?.trim() || '未记录'));
     familySizes[family].add(size);
 
     const baseColor = cleanInline(line.snapshot.colorName ?? '未记录');
@@ -308,7 +261,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
       && line.snapshot.fitName?.trim()
       && line.snapshot.sizeName?.trim(),
     );
-    const baseKey = JSON.stringify([family, sign, productCode, displayName, baseColor, fitRaw ?? null, line.dealPrice, String(line.isGift), completeSnapshot ? '' : line.skuId]);
+    const baseKey = JSON.stringify([family, sign, line.snapshot.productCode, line.snapshot.productName, line.snapshot.colorName, fitRaw ?? null, line.dealPrice, String(line.isGift), completeSnapshot ? '' : line.skuId]);
     const existing = grouped.get(baseKey);
     const rowKey = existing && existing.sizeSkuIds.has(size) && existing.sizeSkuIds.get(size) !== line.skuId
       ? `${baseKey}:${line.id}`
@@ -340,9 +293,10 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
   const familyLabels: Readonly<Record<'tops' | 'numeric' | 'other', string>> = {
     tops: '上装尺码', numeric: '裤装尺码', other: '其他尺码',
   };
+  const rawSizeCmp = (a: string, b: string) => compareSizes(a === '\0NULL' ? '未记录' : a.trim() || '未记录', b === '\0NULL' ? '未记录' : b.trim() || '未记录');
   const orderedSizes: Record<'tops' | 'numeric' | 'other', string[]> = {
-    tops: [...familySizes.tops].sort(compareSizes),
-    numeric: [...familySizes.numeric].sort(compareSizes),
+    tops: [...familySizes.tops].sort(rawSizeCmp),
+    numeric: [...familySizes.numeric].sort(rawSizeCmp),
     other: [...familySizes.other],
   };
 
@@ -443,7 +397,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
     for (let start = 0; start < members.length; start += MAX_SLOTS_PER_ROW) {
       const slice = members.slice(start, start + MAX_SLOTS_PER_ROW);
       if (slice.length > maxCols) maxCols = Math.min(MAX_SLOTS_PER_ROW, slice.length);
-      const rawSizeLabels = slice.map(m => cleanInline(m.name));
+      const rawSizeLabels = slice.map(m => m.name);
       const sizeLabels = rawSizeLabels.map(sizeCompactor.headerOf);
       for (const row of section.rows) {
         const quantities = slice.map(m => {
