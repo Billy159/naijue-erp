@@ -396,153 +396,82 @@ use IO::Socket::INET;
 use JSON::PP qw(decode_json encode_json);
 use Encode qw(decode_utf8 encode_utf8);
 use File::Temp qw(tempfile);
-
 $SIG{PIPE} = 'IGNORE';
 my $PORT = 19877;
 my $BASE = ($ENV{HOME} || '') . '/Library/Application Support/NaijuePrintHelper';
 my $JXA = "$BASE/render_pdf.js";
-
 sub list_printers {
   my $def = '';
   if (open(my $dfh, '-|', '/usr/bin/lpstat', '-d')) {
-    while (my $ln = <$dfh>) {
-      $ln = decode_utf8($ln);
-      if ($ln =~ /[:：]\\s*(\\S+)\\s*$/) { $def = $1; last; }
-    }
+    while (my $ln = <$dfh>) { $ln = decode_utf8($ln); if ($ln =~ /[:：]\\s*(\\S+)\\s*$/) { $def = $1; last; } }
     close $dfh;
   }
   my @printers;
   if (open(my $efh, '-|', '/usr/bin/lpstat', '-e')) {
     while (my $ln = <$efh>) {
-      $ln = decode_utf8($ln);
-      $ln =~ s/^\\s+|\\s+$//g;
-      next unless length $ln;
+      $ln = decode_utf8($ln); $ln =~ s/^\\s+|\\s+$//g; next unless length $ln;
       push @printers, { name => $ln, isDefault => ($ln eq $def ? JSON::PP::true : JSON::PP::false) };
     }
     close $efh;
   }
   return \\@printers;
 }
-
 sub write_http {
   my ($c, $code, $reason, $origin, $obj) = @_;
   my $o = (defined $origin && length $origin) ? $origin : '*';
   my $body = defined $obj ? encode_json($obj) : '';
-  my $hdr = "HTTP/1.1 $code $reason\\r\\n"
-    . "Access-Control-Allow-Origin: $o\\r\\n"
-    . "Access-Control-Allow-Methods: GET, POST, OPTIONS\\r\\n"
-    . "Access-Control-Allow-Headers: Content-Type, X-Naijue-Print\\r\\n"
-    . "Access-Control-Allow-Private-Network: true\\r\\n"
-    . "Content-Type: application/json; charset=utf-8\\r\\n"
-    . "Content-Length: " . length($body) . "\\r\\n"
-    . "Connection: close\\r\\n\\r\\n";
-  print $c $hdr . $body;
+  print $c "HTTP/1.1 $code $reason\\r\\nAccess-Control-Allow-Origin: $o\\r\\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\\r\\nAccess-Control-Allow-Headers: Content-Type, X-Naijue-Print\\r\\nAccess-Control-Allow-Private-Network: true\\r\\nContent-Type: application/json; charset=utf-8\\r\\nContent-Length: " . length($body) . "\\r\\nConnection: close\\r\\n\\r\\n" . $body;
 }
-
 sub read_req {
   my ($c) = @_;
-  my $raw = '';
-  my $hdr_end = -1;
+  my ($raw, $hdr_end) = ('', -1);
   while ($hdr_end < 0) {
-    my $buf = '';
-    my $n = sysread($c, $buf, 4096);
-    return undef if !defined($n) || $n == 0;
-    $raw .= $buf;
-    $hdr_end = index($raw, "\\r\\n\\r\\n");
-    die 'Header too large' if length($raw) > 65536;
+    my $buf = ''; my $n = sysread($c, $buf, 4096); return undef if !defined($n) || $n == 0;
+    $raw .= $buf; $hdr_end = index($raw, "\\r\\n\\r\\n"); die 'Header too large' if length($raw) > 65536;
   }
-  my $hdr_text = substr($raw, 0, $hdr_end);
-  my $body = substr($raw, $hdr_end + 4);
+  my ($hdr_text, $body) = (substr($raw, 0, $hdr_end), substr($raw, $hdr_end + 4));
   my @lines = split(/\\r\\n/, $hdr_text);
   my ($method, $target) = split(/ /, $lines[0] || '');
   return undef unless defined $method && defined $target;
   my ($path) = split(/\\?/, $target, 2);
-  my %hdrs;
-  for my $i (1 .. $#lines) {
-    if ($lines[$i] =~ /^([^:]+):\\s*(.*)$/) { $hdrs{lc($1)} = $2; }
-  }
-  my $cl = int($hdrs{'content-length'} || 0);
-  die 'Body too large' if $cl > 5 * 1024 * 1024;
-  while (length($body) < $cl) {
-    my $buf = '';
-    my $n = sysread($c, $buf, 4096);
-    last if !defined($n) || $n == 0;
-    $body .= $buf;
-  }
+  my %hdrs; for my $i (1 .. $#lines) { $hdrs{lc($1)} = $2 if $lines[$i] =~ /^([^:]+):\\s*(.*)$/; }
+  my $cl = int($hdrs{'content-length'} || 0); die 'Body too large' if $cl > 5 * 1024 * 1024;
+  while (length($body) < $cl) { my $buf = ''; my $n = sysread($c, $buf, 4096); last if !defined($n) || $n == 0; $body .= $buf; }
   $body = substr($body, 0, $cl) if length($body) > $cl;
   return { method => $method, path => $path, headers => \\%hdrs, body => $body };
 }
-
-my $server = IO::Socket::INET->new(
-  LocalAddr => '127.0.0.1',
-  LocalPort => $PORT,
-  Proto     => 'tcp',
-  Listen    => 16,
-  ReuseAddr => 1,
-) or die "Cannot bind 127.0.0.1:$PORT: $!";
-
+my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $PORT, Proto => 'tcp', Listen => 16, ReuseAddr => 1) or die "Cannot bind 127.0.0.1:$PORT: $!";
 while (my $client = $server->accept()) {
-  binmode($client);
-  my $origin = '*';
+  binmode($client); my $origin = '*';
   eval {
-    local $SIG{ALRM} = sub { die 'Request timeout' };
-    alarm(15);
-    my $req = read_req($client);
-    alarm(0);
-    return unless $req;
+    local $SIG{ALRM} = sub { die 'Request timeout' }; alarm(15); my $req = read_req($client); alarm(0); return unless $req;
     $origin = $req->{headers}{origin} || '*';
-    if ($req->{method} eq 'OPTIONS') {
-      write_http($client, 204, 'No Content', $origin, undef);
-      return;
-    }
-    if ($req->{method} eq 'GET' && $req->{path} eq '/health') {
-      write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, platform => 'darwin', pid => 0 + $$, printers => list_printers() });
-      return;
-    }
+    if ($req->{method} eq 'OPTIONS') { write_http($client, 204, 'No Content', $origin, undef); return; }
+    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
-      if (($req->{headers}{'x-naijue-print'} || '') ne '1') {
-        write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' });
-        return;
-      }
+      if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
       my $job = decode_json($req->{body});
       my ($jfh, $json_path) = tempfile('naijue_slip_XXXXXX', SUFFIX => '.json', DIR => '/tmp', UNLINK => 0);
-      binmode($jfh);
-      print $jfh $req->{body};
-      close $jfh;
+      binmode($jfh); print $jfh $req->{body}; close $jfh;
       my $pdf_path = "$json_path.pdf";
       eval {
-        my $rc = system('/usr/bin/osascript', '-l', 'JavaScript', $JXA, $json_path, $pdf_path);
-        die "render_pdf failed ($rc)" if $rc != 0;
+        my $rc = system('/usr/bin/osascript', '-l', 'JavaScript', $JXA, $json_path, $pdf_path); die "render_pdf failed ($rc)" if $rc != 0;
         my @cmd = ('/usr/bin/lp', '-o', 'media=Custom.241x140mm', '-o', 'fit-to-page=false');
-        if (defined $job->{printerName} && length "$job->{printerName}") {
-          push @cmd, ('-d', encode_utf8("$job->{printerName}"));
-        }
-        push @cmd, $pdf_path;
-        my $lprc = system(@cmd);
-        die "lp failed ($lprc)" if $lprc != 0;
+        push @cmd, ('-d', encode_utf8("$job->{printerName}")) if defined $job->{printerName} && length "$job->{printerName}";
+        push @cmd, $pdf_path; my $lprc = system(@cmd); die "lp failed ($lprc)" if $lprc != 0;
       };
-      my $err = $@;
-      unlink $json_path, $pdf_path;
-      die $err if $err;
-      write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true });
-      return;
+      my $err = $@; unlink $json_path, $pdf_path; die $err if $err;
+      write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); return;
     }
     write_http($client, 404, 'Not Found', $origin, { ok => JSON::PP::false, error => 'NOT_FOUND' });
   };
   alarm(0);
-  if ($@) {
-    my $msg = "$@";
-    $msg =~ s/\\s+$//;
-    eval { write_http($client, 500, 'Internal Server Error', $origin, { ok => JSON::PP::false, error => $msg }); };
-  }
+  if ($@) { my $msg = "$@"; $msg =~ s/\\s+$//; eval { write_http($client, 500, 'Internal Server Error', $origin, { ok => JSON::PP::false, error => $msg }); }; }
   close $client;
 }
 `;
 
-const MAC_JXA = `ObjC.import("Foundation");
-ObjC.import("AppKit");
-ObjC.import("PDFKit");
-
+const MAC_JXA = `ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
 function run(argv) {
   var args = Array.isArray(argv) && argv[0] === "--" ? argv.slice(1) : (argv || []);
   if (args.length < 2) throw new Error("Usage: render_pdf.js <job.json> <out.pdf>");
@@ -550,148 +479,85 @@ function run(argv) {
   if (!raw || raw.isNil()) throw new Error("Cannot read job json");
   var job = JSON.parse(ObjC.unwrap(raw));
   var pages = Array.isArray(job.pages) ? job.pages : [];
-  var offsetX = Number(job.offsetXMm || 0);
-  var offsetY = Number(job.offsetYMm || 0);
-  var ptPerMm = 72.0 / 25.4;
-  var pageW = 241.0 * ptPerMm;
-  var pageH = 140.0 * ptPerMm;
-  var scale = 3;
-  var pw = Math.round(pageW * scale);
-  var ph = Math.round(pageH * scale);
-
-  function cocoaRect(x, y, rw, rh) {
-    return $.NSMakeRect(x, pageH - y - rh, Math.max(0, rw), Math.max(0, rh));
-  }
+  var offsetX = Number(job.offsetXMm || 0), offsetY = Number(job.offsetYMm || 0), ptPerMm = 72.0 / 25.4;
+  var pageW = 241.0 * ptPerMm, pageH = 140.0 * ptPerMm, scale = 3, pw = Math.round(pageW * scale), ph = Math.round(pageH * scale);
+  function cocoaRect(x, y, rw, rh) { return $.NSMakeRect(x, pageH - y - rh, Math.max(0, rw), Math.max(0, rh)); }
   function makeAttrs(size, bold, align, wrap) {
     var style = $.NSMutableParagraphStyle.alloc.init;
     style.setAlignment(align === "left" ? $.NSTextAlignmentLeft : (align === "right" ? $.NSTextAlignmentRight : $.NSTextAlignmentCenter));
     style.setLineBreakMode(wrap ? $.NSLineBreakByCharWrapping : $.NSLineBreakByTruncatingTail);
-    var font = $.NSFont.fontWithNameSize(bold ? "STSongti-SC-Bold" : "STSongti-SC-Regular", size)
-      || (bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
+    var font = $.NSFont.fontWithNameSize(bold ? "STSongti-SC-Bold" : "STSongti-SC-Regular", size) || (bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
     var attrs = $.NSMutableDictionary.alloc.init;
-    attrs.setObjectForKey(font, $.NSFontAttributeName);
-    attrs.setObjectForKey($.NSColor.blackColor, $.NSForegroundColorAttributeName);
-    attrs.setObjectForKey(style, $.NSParagraphStyleAttributeName);
+    attrs.setObjectForKey(font, $.NSFontAttributeName); attrs.setObjectForKey($.NSColor.blackColor, $.NSForegroundColorAttributeName); attrs.setObjectForKey(style, $.NSParagraphStyleAttributeName);
     return attrs;
   }
   function measureH(text, width, size, bold) {
-    var s = String(text || "");
-    if (!s) return 0;
-    var attrs = makeAttrs(size, bold, "left", true);
-    var box = $.NSString.stringWithString(s).boundingRectWithSizeOptionsAttributes(
-      $.NSMakeSize(Math.max(8, width), 300),
-      $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading,
-      attrs
-    );
+    var s = String(text || ""); if (!s) return 0;
+    var box = $.NSString.stringWithString(s).boundingRectWithSizeOptionsAttributes($.NSMakeSize(Math.max(8, width), 300), $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading, makeAttrs(size, bold, "left", true));
     return Math.ceil(box.size.height) + 4;
   }
-  function strokeBox(x, y, rw, rh) {
-    $.NSColor.blackColor.setStroke;
-    var bp = $.NSBezierPath.bezierPathWithRect(cocoaRect(x, y, rw, rh));
-    bp.setLineWidth(0.6);
-    bp.stroke;
-  }
+  function strokeBox(x, y, rw, rh) { $.NSColor.blackColor.setStroke; var bp = $.NSBezierPath.bezierPathWithRect(cocoaRect(x, y, rw, rh)); bp.setLineWidth(0.6); bp.stroke; }
   function drawTxt(text, x, y, rw, rh, size, bold, align, wrap) {
-    var s = String(text || "");
-    if (!s) return;
-    var attrs = makeAttrs(size, bold, align, !!wrap);
-    var ns = $.NSString.stringWithString(s);
+    var s = String(text || ""); if (!s) return;
+    var attrs = makeAttrs(size, bold, align, !!wrap), ns = $.NSString.stringWithString(s);
     var opts = wrap ? ($.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading) : $.NSStringDrawingUsesFontLeading;
     var box = ns.boundingRectWithSizeOptionsAttributes($.NSMakeSize(Math.max(4, rw), wrap ? Math.max(rh, 300) : rh + 8), opts, attrs);
-    var th = Math.min(rh, Math.ceil(box.size.height));
-    var ty = y + Math.max(0, (rh - th) / 2);
+    var th = Math.min(rh, Math.ceil(box.size.height)), ty = y + Math.max(0, (rh - th) / 2);
     ns.drawInRectWithAttributes(cocoaRect(x, ty, Math.max(2, rw), Math.max(2, rh - (ty - y))), attrs);
   }
-
   var doc = $.PDFDocument.alloc.init;
   for (var pi = 0; pi < pages.length; pi++) {
     var p = pages[pi] || {};
-    var rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
-      null, pw, ph, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0
-    );
+    var rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, pw, ph, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0);
     rep.setSize($.NSMakeSize(pageW, pageH));
     var gctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
-    $.NSGraphicsContext.saveGraphicsState;
-    $.NSGraphicsContext.setCurrentContext(gctx);
-    $.NSColor.whiteColor.setFill;
-    $.NSBezierPath.fillRect($.NSMakeRect(0, 0, pageW, pageH));
-
-    var ox = (16.0 + offsetX) * ptPerMm;
-    var oy = (5.5 + offsetY) * ptPerMm;
-    var w = 209.0 * ptPerMm;
-    var h = 129.0 * ptPerMm;
+    $.NSGraphicsContext.saveGraphicsState; $.NSGraphicsContext.setCurrentContext(gctx);
+    $.NSColor.whiteColor.setFill; $.NSBezierPath.fillRect($.NSMakeRect(0, 0, pageW, pageH));
+    var ox = (16.0 + offsetX) * ptPerMm, oy = (5.5 + offsetY) * ptPerMm, w = 209.0 * ptPerMm, h = 129.0 * ptPerMm;
     drawTxt(p.title || "", ox, oy, w, 22, 15, true, "center", false);
     drawTxt(p.pageLabel || "", ox, oy + 3, w, 16, 8.5, false, "right", false);
     var y = oy + 24;
-    if (p.voidNotice) {
-      strokeBox(ox, y, w, 15);
-      drawTxt(p.voidNotice, ox + 2, y + 1, w - 4, 13, 8.5, true, "center", false);
-      y += 17;
-    }
+    if (p.voidNotice) { strokeBox(ox, y, w, 15); drawTxt(p.voidNotice, ox + 2, y + 1, w - 4, 13, 8.5, true, "center", false); y += 17; }
     var meta = Array.isArray(p.meta) ? p.meta : [];
     for (var mi = 0; mi < meta.length; mi++) {
-      var pair = meta[mi];
-      if (!pair || pair.length < 2) continue;
-      var col = mi % 3, row = Math.floor(mi / 3);
-      var mw = (meta.length === 5 && mi === 4) ? (2 * w / 3) : (w / 3);
+      var pair = meta[mi]; if (!pair || pair.length < 2) continue;
+      var col = mi % 3, row = Math.floor(mi / 3), mw = (meta.length === 5 && mi === 4) ? (2 * w / 3) : (w / 3);
       drawTxt(String(pair[0]) + "：" + String(pair[1]), ox + col * (w / 3), y + row * 14, mw, 14, 9, false, "left", false);
     }
     y += 30;
-    var cols = Array.isArray(p.columns) ? p.columns : [];
-    var ratios = Array.isArray(p.widthsRatio) ? p.widthsRatio : [];
-    var aligns = Array.isArray(p.alignments) ? p.alignments : [];
-    var baseRowH = 16;
+    var cols = Array.isArray(p.columns) ? p.columns : [], ratios = Array.isArray(p.widthsRatio) ? p.widthsRatio : [], aligns = Array.isArray(p.alignments) ? p.alignments : [], baseRowH = 16;
     if (cols.length > 0) {
-      var sizeEnd = aligns[cols.length - 1] === "right" ? Math.max(4, cols.length - 3) : Math.max(4, cols.length - 1);
-      var headH = baseRowH;
+      var sizeEnd = aligns[cols.length - 1] === "right" ? Math.max(4, cols.length - 3) : Math.max(4, cols.length - 1), headH = baseRowH;
       for (var ci = 4; ci < cols.length; ci++) {
         var htxt = String(cols[ci] || "");
-        if (htxt.length > 3) {
-          var hcw = w * Number(ratios[ci] || 0) - 2;
-          headH = Math.max(headH, measureH(htxt, hcw, ci < sizeEnd ? 7.5 : 8.5, true));
-        }
+        if (htxt.length > 3) headH = Math.max(headH, measureH(htxt, w * Number(ratios[ci] || 0) - 2, ci < sizeEnd ? 7.5 : 8.5, true));
       }
       var cx = ox;
       for (var ci2 = 0; ci2 < cols.length; ci2++) {
-        var cw2 = w * Number(ratios[ci2] || 0);
-        strokeBox(cx, y, cw2, headH);
-        var hsz = (ci2 >= 4 && ci2 < sizeEnd) ? 7.5 : 8.5;
-        drawTxt(cols[ci2], cx + 1, y + 1, cw2 - 2, headH - 2, hsz, true, "center", ci2 >= 4);
+        var cw2 = w * Number(ratios[ci2] || 0); strokeBox(cx, y, cw2, headH);
+        drawTxt(cols[ci2], cx + 1, y + 1, cw2 - 2, headH - 2, (ci2 >= 4 && ci2 < sizeEnd) ? 7.5 : 8.5, true, "center", ci2 >= 4);
         cx += cw2;
       }
       y += headH;
       var rows = Array.isArray(p.rows) ? p.rows : [];
       for (var ri = 0; ri < rows.length; ri++) {
-        var r = rows[ri] || {};
-        var kind = String(r.kind || "row");
-        var cells = Array.isArray(r.cells) ? r.cells : [];
-        var isTot = kind === "total";
-        var isGrp = kind === "group";
-        var spanCols = isTot ? sizeEnd : (isGrp ? Math.min(4, cols.length) : 0);
-        var rowH = baseRowH;
+        var r = rows[ri] || {}, kind = String(r.kind || "row"), cells = Array.isArray(r.cells) ? r.cells : [], isTot = kind === "total", isGrp = kind === "group";
+        var spanCols = isTot ? sizeEnd : (isGrp ? Math.min(4, cols.length) : 0), rowH = baseRowH;
         for (var ci3 = Math.max(1, spanCols); ci3 < cols.length; ci3++) {
           var ctxt = String(cells[ci3] || "");
-          if (ctxt.length > 3) {
-            var cw3 = w * Number(ratios[ci3] || 0) - 2;
-            var csz = (isGrp && ci3 >= 4 && ci3 < sizeEnd) ? 7.5 : 8.5;
-            rowH = Math.max(rowH, measureH(ctxt, cw3, csz, kind !== "row"));
-          }
+          if (ctxt.length > 3) rowH = Math.max(rowH, measureH(ctxt, w * Number(ratios[ci3] || 0) - 2, (isGrp && ci3 >= 4 && ci3 < sizeEnd) ? 7.5 : 8.5, kind !== "row"));
         }
         cx = ox;
         if ((isTot || isGrp) && spanCols > 0) {
-          var spanW = 0;
-          for (var si = 0; si < spanCols; si++) spanW += w * Number(ratios[si] || 0);
+          var spanW = 0; for (var si = 0; si < spanCols; si++) spanW += w * Number(ratios[si] || 0);
           strokeBox(cx, y, spanW, rowH);
-          var label = isGrp ? String(cells[1] || "") : String(cells[spanCols - 1] || "");
-          drawTxt(label, cx + 2, y + 1, spanW - 4, rowH - 2, 8.5, true, isGrp ? "left" : "right", false);
+          drawTxt(isGrp ? String(cells[1] || "") : String(cells[spanCols - 1] || ""), cx + 2, y + 1, spanW - 4, rowH - 2, 8.5, true, isGrp ? "left" : "right", false);
           cx += spanW;
         }
         for (var ci4 = spanCols; ci4 < cols.length; ci4++) {
-          var cw4 = w * Number(ratios[ci4] || 0);
-          strokeBox(cx, y, cw4, rowH);
+          var cw4 = w * Number(ratios[ci4] || 0); strokeBox(cx, y, cw4, rowH);
           var al = aligns[ci4] === "left" ? "left" : (aligns[ci4] === "right" ? "right" : "center");
-          var fsz4 = (isGrp && ci4 >= 4 && ci4 < sizeEnd) ? 7.5 : 8.5;
-          drawTxt(cells[ci4] || "", cx + 1, y + 1, cw4 - 2, rowH - 2, fsz4, kind !== "row", al, true);
+          drawTxt(cells[ci4] || "", cx + 1, y + 1, cw4 - 2, rowH - 2, (isGrp && ci4 >= 4 && ci4 < sizeEnd) ? 7.5 : 8.5, kind !== "row", al, true);
           cx += cw4;
         }
         y += rowH;
@@ -700,58 +566,27 @@ function run(argv) {
     var settles = Array.isArray(p.settlements) ? p.settlements : [];
     if (settles.length > 0) {
       var sy = y + 5;
-      if (cols.length === 0) {
-        drawTxt("收退款明细（续页）", ox, sy, w, 14, 8.5, true, "left", false);
-        sy += 15;
-      }
-      var sw = w * 0.58;
-      var scw = [sw * 0.10, sw * 0.24, sw * 0.40, sw * 0.26];
-      var sh = ["序号", "结算方式", "账号名称", "收款金额"];
-      var scx = ox;
-      for (var shi = 0; shi < 4; shi++) {
-        strokeBox(scx, sy, scw[shi], 14);
-        drawTxt(sh[shi], scx + 1, sy + 1, scw[shi] - 2, 12, 8, true, "center", false);
-        scx += scw[shi];
-      }
+      if (cols.length === 0) { drawTxt("收退款明细（续页）", ox, sy, w, 14, 8.5, true, "left", false); sy += 15; }
+      var sw = w * 0.58, scw = [sw * 0.10, sw * 0.24, sw * 0.40, sw * 0.26], sh = ["序号", "结算方式", "账号名称", "收款金额"], scx = ox;
+      for (var shi = 0; shi < 4; shi++) { strokeBox(scx, sy, scw[shi], 14); drawTxt(sh[shi], scx + 1, sy + 1, scw[shi] - 2, 12, 8, true, "center", false); scx += scw[shi]; }
       sy += 14;
       for (var sti = 0; sti < settles.length; sti++) {
-        var st = settles[sti] || {};
-        var sv = [String(st.seq || ""), String(st.method || ""), String(st.account || ""), String(st.amount || "")];
-        var srH = 14;
-        for (var smi = 1; smi < 4; smi++) {
-          if (sv[smi].length > 4) srH = Math.max(srH, measureH(sv[smi], scw[smi] - 4, 8, false));
-        }
+        var st = settles[sti] || {}, sv = [String(st.seq || ""), String(st.method || ""), String(st.account || ""), String(st.amount || "")], srH = 14;
+        for (var smi = 1; smi < 4; smi++) if (sv[smi].length > 4) srH = Math.max(srH, measureH(sv[smi], scw[smi] - 4, 8, false));
         scx = ox;
-        for (var sfi = 0; sfi < 4; sfi++) {
-          strokeBox(scx, sy, scw[sfi], srH);
-          var sal = sfi === 2 ? "left" : (sfi === 3 ? "right" : "center");
-          drawTxt(sv[sfi], scx + 2, sy + 1, scw[sfi] - 4, srH - 2, 8, false, sal, true);
-          scx += scw[sfi];
-        }
+        for (var sfi = 0; sfi < 4; sfi++) { strokeBox(scx, sy, scw[sfi], srH); drawTxt(sv[sfi], scx + 2, sy + 1, scw[sfi] - 4, srH - 2, 8, false, sfi === 2 ? "left" : (sfi === 3 ? "right" : "center"), true); scx += scw[sfi]; }
         sy += srH;
       }
     }
-    var ay = y + 6;
-    var amts = Array.isArray(p.amountSummary) ? p.amountSummary : [];
-    for (var ai = 0; ai < amts.length; ai++) {
-      var aw = w * 0.40;
-      var ah = Math.max(14, measureH(amts[ai], aw, 8.5, false));
-      drawTxt(amts[ai], ox + w * 0.60, ay, aw, ah, 8.5, false, "right", true);
-      ay += ah;
-    }
-    if (Array.isArray(p.transferSummary) && p.transferSummary.length >= 2) {
-      drawTxt(p.transferSummary[0], ox, y + 5, w * 0.7, 14, 8.5, false, "left", false);
-      drawTxt(p.transferSummary[1], ox + w * 0.7, y + 5, w * 0.3, 14, 8.5, true, "right", false);
-    }
+    var ay = y + 6, amts = Array.isArray(p.amountSummary) ? p.amountSummary : [];
+    for (var ai = 0; ai < amts.length; ai++) { var aw = w * 0.40, ah = Math.max(14, measureH(amts[ai], aw, 8.5, false)); drawTxt(amts[ai], ox + w * 0.60, ay, aw, ah, 8.5, false, "right", true); ay += ah; }
+    if (Array.isArray(p.transferSummary) && p.transferSummary.length >= 2) { drawTxt(p.transferSummary[0], ox, y + 5, w * 0.7, 14, 8.5, false, "left", false); drawTxt(p.transferSummary[1], ox + w * 0.7, y + 5, w * 0.3, 14, 8.5, true, "right", false); }
     var fy = oy + h - 14;
     if (p.address) drawTxt(p.address, ox, fy - 15, w, 14, 8.5, false, "left", false);
     var foot = Array.isArray(p.footer) ? p.footer : [];
-    for (var fi = 0; fi < foot.length; fi++) {
-      drawTxt(foot[fi], ox + fi * (w / 3), fy, w / 3, 14, 8.5, false, "left", false);
-    }
+    for (var fi = 0; fi < foot.length; fi++) drawTxt(foot[fi], ox + fi * (w / 3), fy, w / 3, 14, 8.5, false, "left", false);
     $.NSGraphicsContext.restoreGraphicsState;
-    var img = $.NSImage.alloc.initWithSize($.NSMakeSize(pageW, pageH));
-    img.addRepresentation(rep);
+    var img = $.NSImage.alloc.initWithSize($.NSMakeSize(pageW, pageH)); img.addRepresentation(rep);
     var pdfPage = $.PDFPage.alloc.initWithImage(img);
     pdfPage.setBoundsForBox($.NSMakeRect(0, 0, pageW, pageH), $.kPDFDisplayBoxMediaBox);
     doc.insertPageAtIndex(pdfPage, pi);

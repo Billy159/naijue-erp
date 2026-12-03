@@ -501,6 +501,15 @@ function estimateRowVisualLines(row: SlipMatrixRow, slotCount: number, showPrice
   return lines;
 }
 
+function estimateSettlementVisualLines(item: SlipPageSettlementItem): number {
+  return Math.max(
+    1,
+    Math.ceil(displayUnits(item.methodName) / 12),
+    Math.ceil(displayUnits(item.accountName) / 30),
+    Math.ceil(item.amountText.length / 14),
+  );
+}
+
 export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintConfig): readonly SlipRenderedPage[] {
   const normalized = clampSlipConfig(config);
   const maxLines = normalized.rowsPerPage;
@@ -571,12 +580,32 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
     if (pages.length > 0) pages[pages.length - 1]!.isLastGoodsPage = true;
   }
 
-  // Paginate settlement rows so large settlement lists (up to 200 rows) never overflow a 140mm sheet.
+  // Paginate settlement rows by estimated visual lines so long account names never overflow a 140mm sheet.
   if (allSettlements.length > 0) {
     const lastGoods = pages[pages.length - 1]!;
-    const inlineCap = Math.min(2, Math.max(0, 7 - lastGoods.visualUsed));
-    lastGoods.settlements = allSettlements.slice(0, inlineCap);
-    for (let offset = inlineCap; offset < allSettlements.length; offset += 8) {
+    const inlineBudget = Math.min(2, Math.max(0, 7 - lastGoods.visualUsed));
+    let inlineUsed = 0;
+    let offset = 0;
+    while (offset < allSettlements.length && lastGoods.settlements.length < 2) {
+      const item = allSettlements[offset]!;
+      const lines = estimateSettlementVisualLines(item);
+      if (inlineUsed + lines > inlineBudget) break;
+      lastGoods.settlements.push(item);
+      inlineUsed += lines;
+      offset += 1;
+    }
+    const contBudget = 12;
+    while (offset < allSettlements.length) {
+      const bucket: SlipPageSettlementItem[] = [];
+      let contUsed = 0;
+      while (offset < allSettlements.length) {
+        const item = allSettlements[offset]!;
+        const lines = estimateSettlementVisualLines(item);
+        if (bucket.length > 0 && (bucket.length >= 8 || contUsed + lines > contBudget)) break;
+        bucket.push(item);
+        contUsed += lines;
+        offset += 1;
+      }
       pages.push({
         isGoodsPage: false,
         isLastGoodsPage: false,
@@ -585,7 +614,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
         qty: 0n,
         amountMinor: 0n,
         visualUsed: 0,
-        settlements: allSettlements.slice(offset, offset + 8),
+        settlements: bucket,
       });
     }
   }
@@ -750,7 +779,7 @@ th.size-head,.sub-head td.size-head{white-space:normal;overflow:visible;text-ove
 .sub-head td{font-weight:700;font-size:8pt}
 .center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;margin-top:1.8mm}
-.settle{width:58%;font-size:8pt}.settle-full{width:64%}.settle-cont-title{font-size:8.5pt;font-weight:700;margin-bottom:1mm}
+.settle{width:58%;font-size:8pt}.settle-full{width:58%}.settle-cont-title{font-size:8.5pt;font-weight:700;margin-bottom:1mm}
 .void-banner{text-align:center;font-size:9pt;font-weight:700;border:.35mm solid #000;padding:.5mm 2mm;margin-bottom:1.2mm}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;max-width:40%;white-space:normal;overflow-wrap:anywhere}
 .transfer-extra{display:flex;justify-content:space-between;gap:4mm;margin-top:1.8mm;font-size:8.5pt}
 .foot{margin-top:auto;padding-top:1.5mm;font-size:8.5pt;line-height:1.4}.address{margin-bottom:1mm}

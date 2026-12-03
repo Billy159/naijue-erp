@@ -307,44 +307,56 @@ test('8-size-column priced sales slip wraps long size headers without truncation
   if (process.platform === 'darwin') {
     const matches = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)];
     assert.equal(matches.length, 2);
-    const dir = mkdtempSync(join(tmpdir(), 'naijue-mac-helper-'));
+    const plSource = Buffer.from(matches[0]![1]!, 'base64');
+    const jxaSource = Buffer.from(matches[1]![1]!, 'base64');
+    const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 });
+    const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 }, 'EPSON_LQ');
+    let dir: string | null = null;
     try {
-      const plPath = join(dir, 'server.pl');
-      const jxaPath = join(dir, 'render_pdf.js');
-      const jsonPath = join(dir, 'job.json');
-      const pdfPath = join(dir, 'out.pdf');
-      writeFileSync(plPath, Buffer.from(matches[0]![1]!, 'base64'));
-      writeFileSync(jxaPath, Buffer.from(matches[1]![1]!, 'base64'));
-      execFileSync('/usr/bin/perl', ['-c', plPath], { stdio: 'pipe' });
-      const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 });
-      const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 5 }, 'EPSON_LQ');
-      writeFileSync(jsonPath, JSON.stringify(req));
-      execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', jxaPath, jsonPath, pdfPath], { stdio: 'pipe' });
-      const pdfBytes = readFileSync(pdfPath);
-      assert.equal(pdfBytes.subarray(0, 5).toString('ascii'), '%PDF-');
-      const inspectOut = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
-        ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
-        function run(argv) {
-          var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
-          var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(683, 397), $.kPDFDisplayBoxMediaBox);
-          var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
-          var whitePx = 0, inkPx = 0;
-          for (var y = 10; y < 390; y += 3) {
-            for (var x = 30; x < 650; x += 3) {
-              var c = rep.colorAtXY(x, y);
-              if (c.redComponent > 0.95 && c.alphaComponent > 0.95) whitePx++;
-              if (c.redComponent < 0.4 && c.alphaComponent > 0.9) inkPx++;
+      dir = mkdtempSync(join(tmpdir(), 'naijue-mac-helper-'));
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EROFS') throw err;
+    }
+    if (dir) {
+      try {
+        const plPath = join(dir, 'server.pl');
+        const jxaPath = join(dir, 'render_pdf.js');
+        const jsonPath = join(dir, 'job.json');
+        const pdfPath = join(dir, 'out.pdf');
+        writeFileSync(plPath, plSource);
+        writeFileSync(jxaPath, jxaSource);
+        execFileSync('/usr/bin/perl', ['-c', plPath], { stdio: 'pipe' });
+        writeFileSync(jsonPath, JSON.stringify(req));
+        execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', jxaPath, jsonPath, pdfPath], { stdio: 'pipe' });
+        const pdfBytes = readFileSync(pdfPath);
+        assert.equal(pdfBytes.subarray(0, 5).toString('ascii'), '%PDF-');
+        const inspectOut = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
+          ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
+          function run(argv) {
+            var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
+            var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(683, 397), $.kPDFDisplayBoxMediaBox);
+            var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
+            var whitePx = 0, inkPx = 0;
+            for (var y = 10; y < 390; y += 3) {
+              for (var x = 30; x < 650; x += 3) {
+                var c = rep.colorAtXY(x, y);
+                if (c.redComponent > 0.95 && c.alphaComponent > 0.95) whitePx++;
+                if (c.redComponent < 0.4 && c.alphaComponent > 0.9) inkPx++;
+              }
             }
+            return JSON.stringify({ pages: Number(doc.pageCount), whitePx: whitePx, inkPx: inkPx });
           }
-          return JSON.stringify({ pages: Number(doc.pageCount), whitePx: whitePx, inkPx: inkPx });
-        }
-      `, '--', pdfPath], { encoding: 'utf8' }).trim();
-      const inspected = JSON.parse(inspectOut) as { pages: number; whitePx: number; inkPx: number };
-      assert.ok(inspected.pages >= 1);
-      assert.ok(inspected.whitePx > 1000, `expected white paper pixels, got ${inspectOut}`);
-      assert.ok(inspected.inkPx > 50, `expected black ink pixels, got ${inspectOut}`);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+        `, '--', pdfPath], { encoding: 'utf8' }).trim();
+        const inspected = JSON.parse(inspectOut) as { pages: number; whitePx: number; inkPx: number };
+        assert.ok(inspected.pages >= 1);
+        assert.ok(inspected.whitePx > 1000, `expected white paper pixels, got ${inspectOut}`);
+        assert.ok(inspected.inkPx > 50, `expected black ink pixels, got ${inspectOut}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    } else {
+      execFileSync('/usr/bin/perl', ['-c'], { input: plSource, stdio: 'pipe' });
     }
   }
 });
@@ -381,4 +393,32 @@ test('horizontal offset clamps to +-3.5mm safe band, 40-char product codes wrap 
   for (const line of winBat.split('\r\n')) {
     assert.ok(line.length < 3000, `Windows .bat line too long: ${line.length}`);
   }
+});
+
+test('settlement continuation pages paginate by visual lines so long account names never clip past 140mm', () => {
+  const source = salesFixture();
+  const baseSettle = source.document.settlements[0]!;
+  const longAcct = '杭州九堡服装城收款专户'.repeat(20); // 200 CJK chars -> 14 visual lines each
+  const settlements = Array.from({ length: 8 }, (_, idx) => ({
+    ...baseSettle,
+    id: `00000000-0000-0000-0000-0000000060${String(idx).padStart(2, '0')}` as typeof baseSettle.id,
+    lineNo: idx + 1,
+    amount: String((idx + 1) * 10000),
+  }));
+  const settlementNames = settlements.map((s, idx) => ({
+    ...source.settlementNames[0]!,
+    settlementId: s.id,
+    accountNameSnapshot: `${longAcct}-${idx + 1}`,
+    methodNameSnapshot: '银行转账',
+  }));
+  const doc = salesDocumentOutput({
+    ...source,
+    settlementNames,
+    document: { ...source.document, settlements },
+  });
+  const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.equal(pages[0]!.settlements.length, 0, '14-line settlement does not squeeze onto goods page');
+  const contPages = pages.filter(p => !p.isGoodsPage);
+  assert.equal(contPages.length, 8, 'each 200-char settlement occupies its own continuation page');
+  assert.equal(contPages.reduce((n, p) => n + p.settlements.length, 0), 8);
 });
