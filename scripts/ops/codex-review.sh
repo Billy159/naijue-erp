@@ -214,10 +214,13 @@ EOF
 } > "$PROMPT_FILE"
 
 post_status "pending" "Codex review running (round ${ROUND}/3)"
+trap '' PIPE
 
 CODEX_MODEL="${CODEX_REVIEW_MODEL:-gpt-6.2-sol}"
-echo "==> Running Codex read-only review (${CODEX_MODEL}, effort=${EFFORT}, round ${ROUND}/3, ${DIFF_FILES_COUNT} file(s), ${DIFF_BYTES} bytes) on ${HEAD_SHA:0:7}..."
-echo "==> Live progress log: ${LIVE_LOG_FILE}"
+{
+  echo "==> Running Codex read-only review (${CODEX_MODEL}, effort=${EFFORT}, round ${ROUND}/3, ${DIFF_FILES_COUNT} file(s), ${DIFF_BYTES} bytes) on ${HEAD_SHA:0:7}..."
+  echo "==> Live progress log: ${LIVE_LOG_FILE}"
+} 2>/dev/null || true
 
 if ! node -e '
 const fs = require("node:fs");
@@ -337,7 +340,7 @@ function summarizeCommand(rawCmd) {
   if (diffMatch) {
     return `查看改动文件：${truncate(diffMatch[1].replace(/^["\x27]|["\x27]$/g, ""), 76)}`;
   }
-  const showMatch = cmd.match(/\bgit\b[\s\S]*?\bshow\b[\s\S]*?[0-9a-f]{7,40}:([^\s"\x27]+)/i);
+  const showMatch = cmd.match(/\bgit\b[\s\S]*?\bshow\b[\s\S]*?[0-9a-f]{7,40}:([^\s"\x27\\]+)/i);
   if (showMatch) {
     return `读取上下文：${truncate(showMatch[1], 76)}`;
   }
