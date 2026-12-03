@@ -76,11 +76,12 @@ post_status() {
 }
 
 if [[ "$DRY_RUN" -eq 0 ]]; then
-  HEAD_BRANCH="$(git -C "$ROOT" symbolic-ref --quiet --short HEAD || true)"
-  if [[ -z "$HEAD_BRANCH" ]]; then
+  HEAD_REF="$(git -C "$ROOT" symbolic-ref --quiet HEAD || true)"
+  if [[ "$HEAD_REF" != refs/heads/* ]]; then
     echo "Detached HEAD is not supported. Checkout the PR branch before running codex-review.sh." >&2
     exit 1
   fi
+  HEAD_BRANCH="${HEAD_REF#refs/heads/}"
   PR_JSON_FILE="${META_DIR}/pr.json"
   gh pr list --repo "$REPO" --state open --base main --head "$HEAD_BRANCH" --json number,state,baseRefName,headRefOid,isCrossRepository < /dev/null > "$PR_JSON_FILE"
   node -e '

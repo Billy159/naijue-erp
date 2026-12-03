@@ -15,7 +15,7 @@
   - 查看双环境状态：`./scripts/ops/naijue-ctl.sh status`
 - **全自动 PR 迭代标准流程**（主干 `main` 禁止直接推送，一律走 PR）：
   1. 从最新 `origin/main` 切独立分支开发（若需用 `git worktree` 并行，工作树必须建在仓库目录外如 `../work/<branch>`，切勿建在仓库子目录内，以免触发 `tests/architecture-gate.test.ts` 的代码行数门禁）。
-  2. 本地跑通检查（`npm run check && npm run typecheck:web && npm run test:web:dom && npm run test:web:demo-restoration`）后提交推送，开草稿 PR：`gh pr create --draft --base main --title "..." --body "..."`。
+  2. 本地跑通检查（`npm run check && npm run typecheck:web && npm run test:web:dom && npm run test:web:demo-restoration`）后提交推送，开草稿 PR 并保存链接：`PR_URL="$(gh pr create --draft --base main --title "..." --body "...")"`。
   3. 运行 Codex 只读交叉审查：`./scripts/ops/codex-review.sh --round 1`（若报出真漏洞则修复重推并跑 `--round 2`、`--round 3`，最多 3 轮，通过后自动回写 `codex-review` 状态为 `success`）。
-  4. 转正式并挂上自动合并：`gh pr ready && gh pr merge --auto --squash --delete-branch`，等待 `ci-check` 与 `codex-review` 双绿后由 GitHub 自动 Squash 合并并删分支。
-  5. 切回本地 `main` 执行 `git pull --ff-only origin main`；若改动涉及运行代码（`apps/`、`packages/`、`adapters/`、`config/public-host.json`），按 `deploy-test` → 核实 → `promote` → `status` 完成上线闭环；仅改文档或本地脚本时无需重启线上服务。
+  4. 转正式并挂上自动合并：`gh pr ready "$PR_URL" && gh pr merge "$PR_URL" --auto --squash`（不带 `--delete-branch`，仓库已开启 `delete_branch_on_merge=true`，由 GitHub 在双绿自动 Squash 合并后自动删除远端分支，避免独立 worktree 冲突）。
+  5. 同步主干并清理本地分支：在主工作树执行 `git checkout main && git pull --ff-only origin main`（若在独立 `git worktree` 开发则先在主工作树 `git pull --ff-only origin main`，再 `git worktree remove <worktree-dir>`），然后 `git branch -d <branch>`；若改动涉及运行代码（`apps/`、`packages/`、`adapters/`、`config/public-host.json`），按 `deploy-test` → 核实 → `promote` → `status` 完成上线闭环；仅改文档或本地脚本时无需重启线上服务。
