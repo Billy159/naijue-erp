@@ -17,8 +17,13 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
  const scanPending=useRef(0),[scanPendingCount,setScanPendingCount]=useState(0);
  const pendingScan=(count:number)=>{scanPending.current=count;setScanPendingCount(count);};
  const stopScan=useRef<()=>void>(()=>{}),defaultRequest=useRef<AbortController|null>(null);
- const [discard,setDiscard]=useState(false),[recovery,setRecovery]=useState(true),[notice,setNotice]=useState<string|null>(null);
- useEffect(()=>{if(write.phase==='uncertain')setRecovery(true);},[write.phase]);
+ const [discard,setDiscard]=useState(false),[recovery,setRecovery]=useState(true),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false),autoChecked=useRef<string|null>(null);
+ useEffect(()=>{
+  const key=write.command?.requestKey??null;
+  if(write.phase!=='uncertain'||!key){if(write.phase==='idle'||write.phase==='committed')autoChecked.current=null;return;}
+  setRecovery(true);
+  if(autoChecked.current!==key){autoChecked.current=key;void s.workspace.checkReceipt().then(()=>{done();});}
+ },[write.phase,write.command?.requestKey]);
  const responsibleIntent=()=>{s.proposal.touchResponsibleStaff();defaultRequest.current?.abort();setNotice(null);};
  useEffect(()=>{
   const writableNew=()=>!s.workspace.hasUnresolvedWrite&&s.workspace.getSnapshot().write.phase==='idle'
@@ -38,9 +43,27 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
   }catch(error){if(mayDefault()){if(error instanceof Error&&'kind'in error&&['unauthenticated','forbidden'].includes(String(error.kind)))p.denied(error as HttpQueryError);else setNotice('当前员工资料未能读取，请手动选择负责人。');}}})();
   return()=>{active=false;controller.abort();if(defaultRequest.current===controller)defaultRequest.current=null;};
  },[s,p.scope,responsibleStaff]);
- const busy=created.preparing||['submitting','checking','replaying','uncertain','committed'].includes(write.phase);
- const done=()=>{const current=s.workspace.getSnapshot().write;if(current.phase==='committed'&&current.result){const id=current.result.transferId;Object.assign(p.view,{draft:emptyTransferFilter(),applied:emptyTransferFilter(),scrollTop:0,scrollLeft:0,reload:true});delete p.view.requested;p.reset();p.navigate('transfer/view/'+encodeURIComponent(id));}};
- const save=async()=>{if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或明确关闭扫码后再保存。');return;}stopScan.current();setNotice(null);try{await s.create.save();done();}catch{if(p.scope.active)setNotice('保存尚未完成，输入已保留。');}};
+ const busy=approving||created.preparing||['submitting','checking','replaying','uncertain','committed'].includes(write.phase);
+ const finishToView=(id:string)=>{Object.assign(p.view,{draft:emptyTransferFilter(),applied:emptyTransferFilter(),scrollTop:0,scrollLeft:0,reload:true});delete p.view.requested;p.reset();p.navigate('transfer/view/'+encodeURIComponent(id));};
+ const done=()=>{const current=s.workspace.getSnapshot().write;if(current.phase==='committed'&&current.result)finishToView(current.result.transferId);};
+ const save=async(andApprove=false)=>{
+  if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或关闭扫码后再保存。');return;}
+  stopScan.current();setNotice(null);
+  if(andApprove)setApproving(true);
+  try{
+   await s.create.save();
+   const current=s.workspace.getSnapshot().write;
+   if(current.phase!=='committed'||!current.result)return;
+   const savedId=current.result.transferId;
+   if(!andApprove){finishToView(savedId);return;}
+   s.workspace.discardEditor();
+   const opened=await s.workspace.openExisting(savedId);
+   if(!p.scope.active)return;
+   if(opened)await s.workspace.submit('APPROVE');
+   if(p.scope.active)finishToView(savedId);
+  }catch{if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
+  finally{if(p.scope.active)setApproving(false);}
+ };
  const recover=async(task:Promise<boolean>)=>{await task;done();};
- return <>{scanPendingCount>0&&<p role="status">还有{scanPendingCount}次扫码正在核对，请完成后保存。</p>}<TransferProposalForm onScanPendingChange={pendingScan} registerScanCloser={close=>{stopScan.current=close;}} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={s.proposal} scope={p.scope} onResponsibleIntent={responsibleIntent} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??created.notice??command.notice} {...(responsibleStaff?{responsibleStaff}:{})} actions={<><button type="button" className="btn tc-back-link" disabled={busy} onClick={()=>transferCanLeave(s)?p.navigate('transfer'):setDiscard(true)}>返回列表</button><button type="button" className="btn" disabled={busy||scanPendingCount>0} onClick={()=>void save()}>保存</button><button type="button" className="btn primary" disabled title="保存并读取当前单据后可用">审核</button><button type="button" className="btn tc-secondary-action" disabled title="导出暂不可用">导出</button><button type="button" className="btn tc-secondary-action" disabled title="打印暂不可用">打印</button><button type="button" className="btn tc-secondary-action" disabled title="保存并读取当前单据后可用">操作历史</button></>}/>{['submitting','checking','replaying'].includes(write.phase)&&<p role="status">正在处理原操作… <button type="button" className="btn" onClick={()=>s.workspace.cancelWaiting()}>停止等待</button></p>}{write.phase==='committed'&&<button type="button" className="btn" onClick={done}>读取已保存单据</button>}{write.phase==='uncertain'&&(recovery?<SaleDialog variant="transfer" title={uncertainOperation.title} close={()=>setRecovery(false)} footer={<><button type="button" className="btn" onClick={()=>void recover(s.workspace.checkReceipt())}>{uncertainOperation.check}</button><button type="button" className="btn" onClick={()=>void recover(s.workspace.replayOriginal())}>{uncertainOperation.retry}</button></>}><p>{command.notice??uncertainOperation.body}</p></SaleDialog>:<button type="button" className="btn" onClick={()=>setRecovery(true)}>核实原操作</button>)}{discard&&<ConfirmDialog variant="transfer" tone="danger" title={unsavedChanges.leaveTitle} onCancel={()=>setDiscard(false)} onConfirm={()=>{if(!s.create.getSnapshot().preparing&&!s.workspace.hasUnresolvedWrite&&s.workspace.discardEditor()&&s.proposal.reset(true)){p.reset();p.navigate('transfer');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
+ return <>{scanPendingCount>0&&<p role="status">还有{scanPendingCount}次扫码正在核对，请完成后保存。</p>}<TransferProposalForm onScanPendingChange={pendingScan} registerScanCloser={close=>{stopScan.current=close;}} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={s.proposal} scope={p.scope} onResponsibleIntent={responsibleIntent} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??created.notice??command.notice} {...(responsibleStaff?{responsibleStaff}:{})} actions={<><button type="button" className="btn tc-back-link" disabled={busy} onClick={()=>transferCanLeave(s)?p.navigate('transfer'):setDiscard(true)}>返回列表</button><button type="button" className="btn" disabled={busy||scanPendingCount>0} onClick={()=>void save(false)}>{busy&&!approving?'保存中…':'保存'}</button><button type="button" className="btn primary" disabled={busy||scanPendingCount>0} onClick={()=>void save(true)}>{approving?'保存并审核中…':'保存并审核'}</button></>}/>{['submitting','checking','replaying'].includes(write.phase)&&<p role="status">正在处理保存请求，请稍候… <button type="button" className="btn" onClick={()=>s.workspace.cancelWaiting()}>取消等待</button></p>}{write.phase==='committed'&&<button type="button" className="btn" onClick={done}>查看已保存单据</button>}{write.phase==='uncertain'&&(recovery?<SaleDialog variant="transfer" title={uncertainOperation.title} close={()=>setRecovery(false)} footer={<><button type="button" className="btn" onClick={()=>void recover(s.workspace.checkReceipt())}>{uncertainOperation.check}</button><button type="button" className="btn primary" onClick={()=>void recover(s.workspace.replayOriginal())}>{uncertainOperation.retry}</button></>}><p>{command.notice??uncertainOperation.body}</p></SaleDialog>:<button type="button" className="btn" onClick={()=>setRecovery(true)}>查看保存进度</button>)}{discard&&<ConfirmDialog variant="transfer" tone="danger" title={unsavedChanges.leaveTitle} cancelLabel="继续编辑" confirmLabel="放弃并返回" onCancel={()=>setDiscard(false)} onConfirm={()=>{if(!s.create.getSnapshot().preparing&&!s.workspace.hasUnresolvedWrite&&s.workspace.discardEditor()&&s.proposal.reset(true)){p.reset();p.navigate('transfer');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
 }

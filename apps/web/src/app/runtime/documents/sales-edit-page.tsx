@@ -1,3 +1,5 @@
+import {AsyncLeaf} from '../common/async-leaf.tsx';
+import {salesDocumentOutput} from '../../../components/document-output-contracts.ts';
 import {DocumentDetailBack} from './document-detail-back.tsx';
 import { unsavedChanges } from '../common/dialog-copy.ts';
 import { SalesNativeCommandForm } from '../../../sales/commands/form.tsx';
@@ -12,6 +14,8 @@ import type { SalesExistingDocumentSession } from '../../../current-form/sales-e
 import type {Options} from './sales-page-contracts.ts';
 import {WriteRecovery} from './sales-write-recovery.tsx';
 import {SalesReadBody} from './sales-read-body.tsx';
+const loadDocumentOutputActions=()=>import('../../../components/document-output.tsx').then(module=>({default:module.DocumentOutputActions}));
+const loadHistory=()=>import('./sales-history.tsx');
 function useEditExit(p:Options&{id:string},busy:boolean,dirty:()=>boolean){
  const [destination,setDestination]=useState<'list'|'document'|null>(null);
  const finish=(next:'list'|'document')=>{
@@ -52,14 +56,54 @@ export default function EditDocument(p:Options&{id:string}) {
 function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;retry:()=>void}){
  const model=useSyncExternalStore(p.model.subscribe,p.model.getSnapshot,p.model.getSnapshot),editor=useSyncExternalStore(p.session.editor.subscribe,p.session.editor.getSnapshot,p.session.editor.getSnapshot);
  const [businessChoice,setBusinessChoice]=useState<'SALE'|'RETURN_EXCHANGE'|null>(salesBusinessMode(p.model.original?.document.header.businessType??'SALE'));
- const done=()=>{const write=p.session.editor.getSnapshot().command.write;if(write.phase==='committed'&&write.result){p.session.editor.discardEditor(true);p.onCommitted();p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));}};
- const busy=model.preparing||editor.preparing||['submitting','checking','replaying','uncertain','committed'].includes(editor.command.write.phase);
+ const [confirmAction,setConfirmAction]=useState<'APPROVE'|'VOID'|null>(null),[actionBusy,setActionBusy]=useState(false),[actionNotice,setActionNotice]=useState(''),[historyOpen,setHistoryOpen]=useState(false);
+ const done=()=>{
+  const write=p.session.editor.getSnapshot().command.write;
+  if(write.phase==='committed'&&write.result){
+   p.view.reload=true;
+   const finalStatus=write.result.status;
+   p.session.editor.discardEditor(true);
+   p.onCommitted();
+   if(finalStatus==='DRAFT'){setActionNotice('已保存');p.retry();}
+   else p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));
+  }
+ };
+ const busy=actionBusy||model.preparing||editor.preparing||['submitting','checking','replaying','uncertain','committed'].includes(editor.command.write.phase);
  const exit=useEditExit(p,busy,()=>p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft);
- if(model.phase!=='ready'||!model.proposal){const original=p.model.original;const actions=<><button type="button" className="btn" disabled={busy} onClick={exit.cancel}>返回单据</button><button type="button" className="btn primary" disabled={busy} onClick={p.retry}>重试编辑资料</button></>;return <>{original?<SalesReadBody detail={original} backAction={exit.back} actions={actions}/>:<section className="tc-workbench tc-editor sale-workbench sale-editor"><div className="tc-head">{exit.back}<h1>编辑销货单</h1><div className="actions">{actions}</div></div></section>}<p role="alert">{model.notice??'完整编辑资料未就绪，已保留读取的原单据，尚未启用修改。'}</p><WriteRecovery session={p.session} committed={done}/>{exit.dialog}</>;}
+ const runStatusAction=async()=>{
+  const intent=confirmAction;setConfirmAction(null);
+  if(!intent||!p.scope.active)return;
+  setActionNotice('');setActionBusy(true);
+  try{
+   if(intent==='APPROVE'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
+    const saved=await p.model.save();
+    if(!p.scope.active)return;
+    if(!saved||p.session.editor.getSnapshot().command.write.phase!=='committed')return;
+    p.view.reload=true;
+    p.session.editor.discardEditor(true);
+    if(!await p.session.editor.openExisting(p.id)||!p.scope.active){p.retry();return;}
+   }else if(intent==='VOID'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
+    p.session.editor.discardEditor(true);
+    if(!await p.session.editor.openExisting(p.id)||!p.scope.active)return;
+   }
+   await p.session.editor.submit(intent);
+   if(!p.scope.active)return;
+   const write=p.session.editor.getSnapshot().command.write;
+   if(write.phase==='committed'&&write.result){
+    p.view.reload=true;p.session.editor.discardEditor(true);p.onCommitted();
+    p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));
+   }else{
+    setActionNotice(p.session.editor.getSnapshot().command.notice??'操作尚未完成，请检查后重试。');
+   }
+  }finally{if(p.scope.active)setActionBusy(false);}
+ };
+ if(model.phase!=='ready'||!model.proposal){const original=p.model.original;const actions=<><button type="button" className="btn" disabled={busy} onClick={()=>p.navigate('sales')}>返回列表</button><button type="button" className="btn primary" disabled={busy} onClick={p.retry}>重试读取</button></>;return <>{original?<SalesReadBody detail={original} backAction={exit.back} actions={actions}/>:<section className="tc-workbench tc-editor sale-workbench sale-editor"><div className="tc-head">{exit.back}<h1>销货单</h1><div className="actions">{actions}</div></div></section>}<p role="alert">{model.notice??'单据编辑资料读取未完成，请重试。'}</p><WriteRecovery session={p.session} committed={done}/>{exit.dialog}</>;}
 
- const original=p.model.original;
+ const original=p.model.original,header=original?.document.header,dirty=p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft;
+ const canApprove=!!header&&(p.principal.role!=='SALESPERSON'||header.createdByAccountId===p.principal.accountId);
  const categoryDetail=p.scope.active&&!model.disposed&&model.proposal.matchesIdentity(p.scope)&&original?.document.header.id===p.id&&editor.command.editor?.detail===original?original:null;
- return <><HistoricalHallNote evidence={p.model.original?.historicalHallEvidence} differsFromCurrent={p.model.original?.historicalHallEvidence ? p.model.original.historicalHallEvidence.selected_hall_id !== model.proposal?.getSnapshot().draft.hall?.id || p.model.original.historicalHallEvidence.warehouse_id !== model.proposal?.getSnapshot().draft.warehouse?.id : false}/>{model.phase==='ready'&&model.proposal?<SalesProposalForm businessChoice={businessChoice} chooseBusiness={setBusinessChoice} currentEmployeeId={p.session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={model.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} number={p.model.original?.document.header.number??p.id} {...(categoryDetail?{savedCategoryDetail:categoryDetail}:{})} busy={busy} backAction={exit.back} notice={model.notice??editor.notice??editor.command.notice} actions={<><button className="btn" disabled={busy} onClick={exit.cancel}>取消修改</button><button className="btn primary" disabled={busy||!businessChoice} onClick={()=>{if(businessChoice)void p.model.save().then(done);}}>保存</button></>}/>:<p role="alert">{model.notice??'完整编辑资料尚未就绪。'}</p>}<WriteRecovery session={p.session} committed={done}/>{exit.dialog}</>;
+ const readHistory=p.session.reader.readHistory;
+ return <><HistoricalHallNote evidence={p.model.original?.historicalHallEvidence} differsFromCurrent={p.model.original?.historicalHallEvidence ? p.model.original.historicalHallEvidence.selected_hall_id !== model.proposal?.getSnapshot().draft.hall?.id || p.model.original.historicalHallEvidence.warehouse_id !== model.proposal?.getSnapshot().draft.warehouse?.id : false}/>{model.phase==='ready'&&model.proposal?<SalesProposalForm businessChoice={businessChoice} chooseBusiness={setBusinessChoice} currentEmployeeId={p.session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={model.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} number={p.model.original?.document.header.number??p.id} {...(categoryDetail?{savedCategoryDetail:categoryDetail}:{})} busy={busy} backAction={exit.back} notice={actionNotice||model.notice||editor.notice||editor.command.notice} actions={<><button type="button" className="btn sale-delete-action" disabled={busy} onClick={()=>setConfirmAction('VOID')}>作废</button><button type="button" className="btn" disabled={busy||!businessChoice} onClick={()=>{if(businessChoice){setActionNotice('');void p.model.save().then(done);}}}>{busy&&!actionBusy?'保存中…':'保存'}</button>{canApprove&&<button type="button" className="btn primary" disabled={busy||!businessChoice} onClick={()=>setConfirmAction('APPROVE')}>{actionBusy?'审核中…':'审核'}</button>}{original&&<AsyncLeaf load={loadDocumentOutputActions} scope={p.scope} label="输出功能" pending={<><button className="btn" disabled>导出</button><button className="btn" disabled>打印</button></>}>{DocumentOutputActions=><DocumentOutputActions sourceKey={`${original.document.header.id}:${original.document.header.version}`} {...(!busy&&!dirty&&p.scope.active?{getDocument:()=>salesDocumentOutput(original)}:{})} unavailableReason="请先保存当前修改后再导出或打印"/>}</AsyncLeaf>}{readHistory&&<button type="button" className="btn" disabled={busy} onClick={()=>setHistoryOpen(true)}>操作历史</button>}</>}/>:<p role="alert">{model.notice??'编辑资料尚未就绪。'}</p>}<WriteRecovery session={p.session} committed={done}/>{historyOpen&&readHistory&&<AsyncLeaf load={loadHistory} scope={p.scope} label="操作历史" pending={<p role="status">正在加载操作历史…</p>} close={()=>setHistoryOpen(false)}>{History=><History scope={p.scope} id={p.id} reader={{readHistory}} close={()=>setHistoryOpen(false)} denied={p.denied}/>}</AsyncLeaf>}{confirmAction&&<ConfirmDialog tone={confirmAction==='VOID'?'danger':'normal'} title={confirmAction==='VOID'?'作废这张单吗？':'审核这张单吗？'} confirmLabel={confirmAction==='VOID'?'确认作废':dirty?'保存并审核':'确认审核'} onCancel={()=>setConfirmAction(null)} onConfirm={()=>void runStatusAction()}><p>{confirmAction==='VOID'?`作废后，单据 ${header?.number??''} 不能再修改或审核，但仍可查看。`:dirty?'将先保存当前修改，随后按这张单更新库存和结算记录。':'审核后，会按这张单更新库存和结算记录。'}</p></ConfirmDialog>}{exit.dialog}</>;
 }
 
 export function PreservingFactsForm(p:Options&{id:string}){

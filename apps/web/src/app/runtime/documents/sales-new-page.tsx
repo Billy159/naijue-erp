@@ -1,3 +1,4 @@
+import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { unsavedChanges } from '../common/dialog-copy.ts';
 import {emptySalesFilter} from '../../../sales/contracts.ts';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -9,8 +10,8 @@ import {WriteRecovery} from './sales-write-recovery.tsx';
 import {salesCanLeave} from './sales-session.ts';
 export default function NewDocument(p:Options){
  const session=p.session,created=useSyncExternalStore(session.create.subscribe,session.create.getSnapshot,session.create.getSnapshot),editor=useSyncExternalStore(session.editor.subscribe,session.editor.getSnapshot,session.editor.getSnapshot);
- const [discard,setDiscard]=useState(false),[notice,setNotice]=useState<string|null>(null);
- const [businessChoice,setBusinessChoice]=useState(session.presentation.businessChoice);const chooseBusiness=(value:'SALE'|'RETURN_EXCHANGE'|null)=>{session.presentation.businessChoice=value;setBusinessChoice(value);};
+ const [discard,setDiscard]=useState(false),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false);
+ const [businessChoice,setBusinessChoice]=useState(session.presentation.businessChoice??'SALE');const chooseBusiness=(value:'SALE'|'RETURN_EXCHANGE'|null)=>{session.presentation.businessChoice=value;setBusinessChoice(value??'SALE');};
  const defaultState=session.presentation.salespersonDefault,defaultRequest=useRef<AbortController|null>(null);
  const [salespersonNotice,setSalespersonNotice]=useState(defaultState.notice);
  const defaultNotice=(value:string|null)=>{defaultState.notice=value;setSalespersonNotice(value);};
@@ -27,11 +28,77 @@ export default function NewDocument(p:Options){
    defaultState.attempted=true;
    if(exact?.id===session.currentEmployee.id&&session.proposal.applyDefaultSalesperson(exact,session.currentEmployee.id,session.proposal.getSnapshot().draft))defaultNotice(null);
    else if(!session.proposal.getSnapshot().draft.salesperson)defaultNotice('当前登录员工未在可选在职人员中找到，请手工选择营业员。');
+   if(!current())return;
+   const preferredHallId=p.principal.hallId??exact?.hallId??null;
+   let hall=session.proposal.getSnapshot().draft.hall;
+   if(!hall){
+    const halls=await session.current.readSalesReferences({kind:'hall',hallId:null,search:'',page:1,pageSize:20},signal);
+    if(!current())return;
+    const matchedHall=preferredHallId?halls.items.find(row=>row.id===preferredHallId):halls.items.length===1?halls.items[0]:undefined;
+    if(matchedHall&&session.proposal.applyDefaultReference('hall',matchedHall,session.proposal.getSnapshot().draft))hall=session.proposal.getSnapshot().draft.hall;
+   }
+   if(!hall||!current())return;
+   const hallId=entityId('hall',hall.id);
+   const [warehouses,customers,methods]=await Promise.all([
+    session.current.readSalesReferences({kind:'warehouse',hallId,search:'',page:1,pageSize:20},signal).catch(()=>null),
+    session.current.readSalesReferences({kind:'customer',hallId,search:'',page:1,pageSize:20},signal).catch(()=>null),
+    session.current.readSalesReferences({kind:'paymentMethod',hallId,search:'',page:1,pageSize:20},signal).catch(()=>null),
+   ]);
+   if(!current()||session.proposal.getSnapshot().draft.hall?.id!==hall.id)return;
+   if(warehouses){
+    const rec=warehouses.recommendationAvailability==='AVAILABLE'?warehouses.items.filter(row=>row.isRecommended===true):[];
+    const targetWh=rec.length===1?rec[0]:warehouses.items.length===1?warehouses.items[0]:undefined;
+    if(targetWh&&targetWh.hallId===hall.id)session.proposal.applyDefaultReference('warehouse',targetWh,session.proposal.getSnapshot().draft);
+   }
+   if(customers){
+    const rec=customers.recommendationAvailability==='AVAILABLE'?customers.items.filter(row=>row.isRecommended===true):[];
+    const targetCust=rec.length===1?rec[0]:customers.items.length===1?customers.items[0]:undefined;
+    if(targetCust)session.proposal.applyDefaultReference('customer',targetCust,session.proposal.getSnapshot().draft);
+   }
+   if(methods&&session.proposal.getSnapshot().draft.settlements.length===0){
+    const recM=methods.recommendationAvailability==='AVAILABLE'?methods.items.filter(row=>row.isRecommended===true):[];
+    const targetMethod=recM.length===1?recM[0]:methods.items.length===1?methods.items[0]:undefined;
+    if(targetMethod){
+     const accounts=await session.current.readSalesReferences({kind:'paymentAccount',hallId,paymentMethodId:entityId('paymentMethod',targetMethod.id),search:'',page:1,pageSize:20},signal).catch(()=>null);
+     if(!current()||session.proposal.getSnapshot().draft.hall?.id!==hall.id)return;
+     if(accounts){
+      const recA=accounts.recommendationAvailability==='AVAILABLE'?accounts.items.filter(row=>row.isRecommended===true):[];
+      const targetAccount=recA.length===1?recA[0]:accounts.items.length===1?accounts.items[0]:undefined;
+      if(targetAccount)session.proposal.applyDefaultSettlement(targetMethod,targetAccount,session.proposal.getSnapshot().draft);
+     }
+    }
+   }
   }catch(error){if(current()){defaultState.attempted=true;if(error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(error.kind))p.denied(error);else defaultNotice('当前登录员工资料读取失败，请手工选择在职营业员。');}}})();
   return()=>{active=false;controller.abort();if(defaultRequest.current===controller)defaultRequest.current=null;};
- },[session,p.scope]);
- const busy=created.preparing||['submitting','checking','replaying','uncertain','committed'].includes(editor.command.write.phase);
- const done=()=>{const result=session.editor.getSnapshot().command.write.result;if(result&&session.editor.getSnapshot().command.write.phase==='committed'){Object.assign(p.view,{draft:emptySalesFilter(),applied:emptySalesFilter(),scrollTop:0,scrollLeft:0,reload:true});delete p.view.requested;session.proposal.reset(true);session.editor.discardEditor(true);p.onCommitted();p.navigate('sales/view/'+encodeURIComponent(result.salesId));}};
- const save=async()=>{if(!businessChoice){setNotice('请选择业务类型。');return;}setNotice(null);try{await session.create.save();done();}catch{setNotice('保存尚未完成，输入已保留。');}};
- return <><SalesProposalForm onSalespersonIntent={salespersonIntent} businessChoice={businessChoice} chooseBusiness={chooseBusiness} currentEmployeeId={session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={session.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??salespersonNotice??created.notice??editor.notice??editor.command.notice} actions={<><button className="btn" disabled={busy} onClick={()=>salesCanLeave(session)?p.navigate('sales'):setDiscard(true)}>返回列表</button><button className="btn primary" disabled={busy} onClick={()=>void save()}>保存</button><button type="button" className="btn primary" disabled title="保存并读取当前单据后可审核">审核</button><button type="button" className="btn" disabled title="保存并读取单据后可导出">导出</button><button type="button" className="btn" disabled title="保存并读取单据后可打印">打印</button></>}/><WriteRecovery session={session} committed={done}/>{discard&&<ConfirmDialog tone="danger" title={unsavedChanges.leaveTitle} onCancel={()=>setDiscard(false)} onConfirm={()=>{if(session.editor.discardEditor(true)&&session.proposal.reset(true)){setDiscard(false);p.onDiscarded();p.navigate('sales');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
+ },[session,p.scope,p.principal.hallId]);
+ const busy=approving||created.preparing||['submitting','checking','replaying','uncertain','committed'].includes(editor.command.write.phase);
+ const finishNavigation=(salesId:string,approved:boolean)=>{
+  Object.assign(p.view,{draft:emptySalesFilter(),applied:emptySalesFilter(),scrollTop:0,scrollLeft:0,reload:true});
+  delete p.view.requested;session.proposal.reset(true);session.editor.discardEditor(true);p.onCommitted();
+  p.navigate((approved||!p.existingEdit?'sales/view/':'sales/edit/')+encodeURIComponent(salesId));
+ };
+ const done=()=>{const result=session.editor.getSnapshot().command.write.result;if(result&&session.editor.getSnapshot().command.write.phase==='committed'){finishNavigation(result.salesId,result.status==='APPROVED');}};
+ const save=async(andApprove=false)=>{
+  if(!businessChoice){setNotice('请选择业务类型。');return;}
+  setNotice(null);
+  if(andApprove)setApproving(true);
+  try{
+   await session.create.save();
+   const write=session.editor.getSnapshot().command.write;
+   if(write.phase!=='committed'||!write.result)return;
+   const savedId=write.result.salesId;
+   if(!andApprove){finishNavigation(savedId,false);return;}
+   session.editor.discardEditor(true);
+   const opened=await session.editor.openExisting(savedId);
+   if(!p.scope.active)return;
+   if(opened){
+    const approved=await session.editor.submit('APPROVE');
+    if(!p.scope.active)return;
+    if(approved&&session.editor.getSnapshot().command.write.phase==='committed'){finishNavigation(savedId,true);return;}
+   }
+   finishNavigation(savedId,false);
+  }catch{if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
+  finally{if(p.scope.active)setApproving(false);}
+ };
+ return <><SalesProposalForm onSalespersonIntent={salespersonIntent} businessChoice={businessChoice} chooseBusiness={chooseBusiness} currentEmployeeId={session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={session.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??salespersonNotice??created.notice??editor.notice??editor.command.notice} actions={<><button className="btn" disabled={busy} onClick={()=>salesCanLeave(session)?p.navigate('sales'):setDiscard(true)}>返回列表</button><button className="btn" disabled={busy} onClick={()=>void save(false)}>{busy&&!approving?'保存中…':'保存'}</button><button type="button" className="btn primary" disabled={busy} onClick={()=>void save(true)}>{approving?'保存并审核中…':'保存并审核'}</button></>}/><WriteRecovery session={session} committed={done}/>{discard&&<ConfirmDialog tone="danger" title={unsavedChanges.leaveTitle} cancelLabel="继续编辑" confirmLabel="放弃并返回" onCancel={()=>setDiscard(false)} onConfirm={()=>{if(session.editor.discardEditor(true)&&session.proposal.reset(true)){setDiscard(false);p.onDiscarded();p.navigate('sales');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
 }

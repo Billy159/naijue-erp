@@ -88,7 +88,7 @@ export class TransferNewDocumentSession {
     }
     const proposal = this.proposal.validate(); if (!proposal) return false;
     const intent = checkedIntent(transferPreparationIntent(proposal)), sequence = ++this.#sequence, request = new AbortController(); this.#request = request;
-    this.#publish({ preparing: true, notice: '正在读取原生新单准备；尚未发送保存命令。' });
+    this.#publish({ preparing: true, notice: '正在保存调拨单…' });
     try {
       const prepared = await this.#preparation.prepareCreate(intent, AbortSignal.any([request.signal, this.#scope.signal]));
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active || this.proposal.getSnapshot().draft !== proposal) return false;
@@ -99,7 +99,7 @@ export class TransferNewDocumentSession {
     } catch (error) {
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active) return false;
       if (error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* Scope already cleared. */ } return false; }
-      this.#publish({ notice: '原生新单准备失败或不匹配，未发送保存命令；草稿仍保留。请检查服务或当前SKU主条码。' }); return false;
+      this.#publish({ notice: '调拨单保存未通过校验（可能商品规格或仓库状态刚有变动），已保留当前输入，请核对后重试。' }); return false;
     } finally { if (this.#request === request) { this.#request = null; if (!this.#state.disposed) this.#publish({ preparing: false }); } }
   }
   readonly dispose = (): void => {
