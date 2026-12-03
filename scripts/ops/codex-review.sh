@@ -124,7 +124,7 @@ if [[ "$HEAD_SHA" == "$BASE_OID" ]]; then
 fi
 
 CHANGED_NUL="${META_DIR}/changed.nul"
-git -C "$ROOT" diff --name-only -z --no-renames "${BASE_OID}..${HEAD_SHA}" > "$CHANGED_NUL"
+git -C "$ROOT" diff --name-only -z --no-renames --diff-filter=d "${BASE_OID}..${HEAD_SHA}" > "$CHANGED_NUL"
 
 if ! node -e '
 const fs = require("node:fs");
@@ -184,7 +184,7 @@ cat <<'EOF' > "$SCHEMA_FILE"
 }
 EOF
 
-git -C "$ROOT" diff --no-ext-diff --no-textconv "${BASE_OID}..${HEAD_SHA}" > "$DIFF_FILE"
+git -C "$ROOT" diff --no-ext-diff --no-textconv "${BASE_OID}..${HEAD_SHA}" -- . ':!config/private' ':!*.key' ':!*.pem' ':!*.p12' ':!.env' ':!.env.*' ':!**/.env' ':!**/.env.*' > "$DIFF_FILE"
 DIFF_BYTES="$(wc -c < "$DIFF_FILE" | tr -d ' ')"
 
 {
