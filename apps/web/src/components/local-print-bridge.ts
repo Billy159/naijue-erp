@@ -250,7 +250,7 @@ function run(argv) {
     var s = String(text || ""); if (!s) return;
     var attrs = makeAttrs(size, bold, align, !!wrap), ns = $.NSString.stringWithString(s), opts = wrap ? ($.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading) : $.NSStringDrawingUsesFontLeading;
     var box = ns.boundingRectWithSizeOptionsAttributes($.NSMakeSize(Math.max(4, rw), wrap ? Math.max(rh, 300) : rh + 6), opts, attrs), th = Math.min(rh, Math.ceil(box.size.height)), ty = y + Math.max(0, (rh - th) / 2);
-    ns.drawInRectWithAttributes(cocoaRect(x, ty, Math.max(2, rw), Math.max(2, rh - (ty - y))), attrs);
+    ns.drawInRectWithAttributes(cocoaRect(x, ty, Math.max(2, rw), Math.max(th, rh - (ty - y))), attrs);
   }
   var doc = $.PDFDocument.alloc.init;
   for (var pi = 0; pi < pages.length; pi++) {
@@ -258,41 +258,41 @@ function run(argv) {
     rep.setSize($.NSMakeSize(pageW, pageH)); var gctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
     $.NSGraphicsContext.saveGraphicsState; $.NSGraphicsContext.setCurrentContext(gctx); $.NSColor.whiteColor.setFill; $.NSBezierPath.fillRect($.NSMakeRect(0, 0, pageW, pageH));
     var ox = (16.0 + offsetX) * ptPerMm, oy = (3.5 + offsetY) * ptPerMm, w = 209.0 * ptPerMm, h = 86.0 * ptPerMm;
-    drawTxt(p.title || "", ox, oy, w, 12.5, 10.5, true, "center", false); drawTxt(p.pageLabel || "", ox, oy + 1, w, 10, 6.8, false, "right", false); var y = oy + 13;
-    if (p.voidNotice) { strokeBox(ox, y, w, 10.5); drawTxt(p.voidNotice, ox + 2, y + 0.5, w - 4, 9.5, 7, true, "center", false); y += 11.5; }
+    drawTxt(p.title || "", ox, oy, w, 12, 10, true, "center", false); drawTxt(p.pageLabel || "", ox, oy + 1, w, 9.5, 6.5, false, "right", false); var y = oy + 12.5;
+    if (p.voidNotice) { strokeBox(ox, y, w, 10); drawTxt(p.voidNotice, ox + 2, y + 0.2, w - 4, 9.6, 6.8, true, "center", false); y += 11; }
     var meta = Array.isArray(p.meta) ? p.meta : [];
-    for (var mi = 0; mi < meta.length; mi++) { var pair = meta[mi]; if (!pair || pair.length < 2) continue; var col = mi % 3, row = Math.floor(mi / 3), mw = (meta.length === 5 && mi === 4) ? (2 * w / 3) : (w / 3); drawTxt(String(pair[0]) + "：" + String(pair[1]), ox + col * (w / 3), y + row * 8.5, mw, 8.5, 7, false, "left", false); }
-    y += 18; var cols = Array.isArray(p.columns) ? p.columns : [], ratios = Array.isArray(p.widthsRatio) ? p.widthsRatio : [], aligns = Array.isArray(p.alignments) ? p.alignments : [], baseRowH = 7.8;
+    for (var mi = 0; mi < meta.length; mi++) { var pair = meta[mi]; if (!pair || pair.length < 2) continue; var col = mi % 3, row = Math.floor(mi / 3), mw = (meta.length === 5 && mi === 4) ? (2 * w / 3) : (w / 3); drawTxt(String(pair[0]) + "：" + String(pair[1]), ox + col * (w / 3), y + row * 8.2, mw, 8.2, 6.8, false, "left", false); }
+    y += 17; var cols = Array.isArray(p.columns) ? p.columns : [], ratios = Array.isArray(p.widthsRatio) ? p.widthsRatio : [], aligns = Array.isArray(p.alignments) ? p.alignments : [], baseRowH = 8.4;
     if (cols.length > 0) {
-      var sizeEnd = aligns[cols.length - 1] === "right" ? Math.max(4, cols.length - 3) : Math.max(4, cols.length - 1), headH = 9;
-      for (var ci = 4; ci < cols.length; ci++) { var htxt = String(cols[ci] || ""); if (htxt.length > 3) headH = Math.max(headH, measureH(htxt, w * Number(ratios[ci] || 0) - 2, ci < sizeEnd ? 5.6 : 6.0, true, headH)); }
-      var cx = ox; for (var ci2 = 0; ci2 < cols.length; ci2++) { var cw2 = w * Number(ratios[ci2] || 0); strokeBox(cx, y, cw2, headH); drawTxt(cols[ci2], cx + 1, y + 0.5, cw2 - 2, headH - 1, (ci2 >= 4 && ci2 < sizeEnd) ? 5.6 : 6.0, true, "center", ci2 >= 4); cx += cw2; }
+      var sizeEnd = aligns[cols.length - 1] === "right" ? Math.max(4, cols.length - 3) : Math.max(4, cols.length - 1), headH = 9.0;
+      for (var ci = 4; ci < cols.length; ci++) { var htxt = String(cols[ci] || ""); if (htxt.length > 3) headH = Math.max(headH, measureH(htxt, w * Number(ratios[ci] || 0) - 2, ci < sizeEnd ? 5.4 : 5.6, true, headH)); }
+      var cx = ox; for (var ci2 = 0; ci2 < cols.length; ci2++) { var cw2 = w * Number(ratios[ci2] || 0); strokeBox(cx, y, cw2, headH); drawTxt(cols[ci2], cx + 1, y + 0.1, cw2 - 2, headH - 0.2, (ci2 >= 4 && ci2 < sizeEnd) ? 5.4 : 5.6, true, "center", ci2 >= 4); cx += cw2; }
       y += headH; var rows = Array.isArray(p.rows) ? p.rows : [];
       for (var ri = 0; ri < rows.length; ri++) {
         var r = rows[ri] || {}, kind = String(r.kind || "row"), cells = Array.isArray(r.cells) ? r.cells : [], isTot = kind === "total", isGrp = kind === "group", spanCols = isTot ? sizeEnd : (isGrp ? Math.min(4, cols.length) : 0), rowH = baseRowH;
-        for (var ci3 = Math.max(1, spanCols); ci3 < cols.length; ci3++) { var ctxt = String(cells[ci3] || ""); if (ctxt.length > 3) rowH = Math.max(rowH, measureH(ctxt, w * Number(ratios[ci3] || 0) - 2, (isGrp && ci3 >= 4 && ci3 < sizeEnd) ? 5.6 : 6.0, kind !== "row", rowH)); }
+        for (var ci3 = Math.max(1, spanCols); ci3 < cols.length; ci3++) { var ctxt = String(cells[ci3] || ""); if (ctxt.length > 3) rowH = Math.max(rowH, measureH(ctxt, w * Number(ratios[ci3] || 0) - 2, (isGrp && ci3 >= 4 && ci3 < sizeEnd) ? 5.4 : 5.6, kind !== "row", rowH)); }
         cx = ox;
-        if ((isTot || isGrp) && spanCols > 0) { var spanW = 0; for (var si = 0; si < spanCols; si++) spanW += w * Number(ratios[si] || 0); var spanLbl = isGrp ? String(cells[1] || "") : String(cells[spanCols - 1] || ""); if (spanLbl.length > 6) rowH = Math.max(rowH, measureH(spanLbl, spanW - 4, 6.0, true, rowH)); strokeBox(cx, y, spanW, rowH); drawTxt(spanLbl, cx + 2, y + 0.5, spanW - 4, rowH - 1, 6.0, true, isGrp ? "left" : "right", true); cx += spanW; }
-        for (var ci4 = spanCols; ci4 < cols.length; ci4++) { var cw4 = w * Number(ratios[ci4] || 0); strokeBox(cx, y, cw4, rowH); var al = aligns[ci4] === "left" ? "left" : (aligns[ci4] === "right" ? "right" : "center"); drawTxt(cells[ci4] || "", cx + 1, y + 0.5, cw4 - 2, rowH - 1, (isGrp && ci4 >= 4 && ci4 < sizeEnd) ? 5.6 : 6.0, kind !== "row", al, true); cx += cw4; }
+        if ((isTot || isGrp) && spanCols > 0) { var spanW = 0; for (var si = 0; si < spanCols; si++) spanW += w * Number(ratios[si] || 0); var spanLbl = isGrp ? String(cells[1] || "") : String(cells[spanCols - 1] || ""); if (spanLbl.length > 6) rowH = Math.max(rowH, measureH(spanLbl, spanW - 4, 5.6, true, rowH)); strokeBox(cx, y, spanW, rowH); drawTxt(spanLbl, cx + 2, y + 0.1, spanW - 4, rowH - 0.2, 5.6, true, isGrp ? "left" : "right", true); cx += spanW; }
+        for (var ci4 = spanCols; ci4 < cols.length; ci4++) { var cw4 = w * Number(ratios[ci4] || 0); strokeBox(cx, y, cw4, rowH); var al = aligns[ci4] === "left" ? "left" : (aligns[ci4] === "right" ? "right" : "center"); drawTxt(cells[ci4] || "", cx + 1, y + 0.1, cw4 - 2, rowH - 0.2, (isGrp && ci4 >= 4 && ci4 < sizeEnd) ? 5.4 : 5.6, kind !== "row", al, true); cx += cw4; }
         y += rowH;
       }
     }
     var settles = Array.isArray(p.settlements) ? p.settlements : [];
     if (settles.length > 0) {
-      var sy = y + 3; if (cols.length === 0) { drawTxt("收退款明细（续页）", ox, sy, w, 9.5, 6.8, true, "left", false); sy += 10.5; }
+      var sy = y + 2.5; if (cols.length === 0) { drawTxt("收退款明细（续页）", ox, sy, w, 9.0, 6.5, true, "left", false); sy += 10; }
       var sw = w * 0.58, scw = [sw * 0.10, sw * 0.24, sw * 0.40, sw * 0.26], sh = ["序号", "结算方式", "账号名称", "收款金额"], scx = ox;
-      for (var shi = 0; shi < 4; shi++) { strokeBox(scx, sy, scw[shi], 9.5); drawTxt(sh[shi], scx + 1, sy + 0.5, scw[shi] - 2, 8.5, 6.0, true, "center", false); scx += scw[shi]; } sy += 9.5;
+      for (var shi = 0; shi < 4; shi++) { strokeBox(scx, sy, scw[shi], 9.0); drawTxt(sh[shi], scx + 1, sy + 0.1, scw[shi] - 2, 8.8, 5.6, true, "center", false); scx += scw[shi]; } sy += 9.0;
       for (var sti = 0; sti < settles.length; sti++) {
-        var st = settles[sti] || {}, sv = [String(st.seq || ""), String(st.method || ""), String(st.account || ""), String(st.amount || "")], srH = 9.5;
-        for (var smi = 1; smi < 4; smi++) if (sv[smi].length > 4) srH = Math.max(srH, measureH(sv[smi], scw[smi] - 4, 6.0, false, srH));
-        scx = ox; for (var sfi = 0; sfi < 4; sfi++) { strokeBox(scx, sy, scw[sfi], srH); drawTxt(sv[sfi], scx + 2, sy + 0.5, scw[sfi] - 4, srH - 1, 6.0, false, sfi === 2 ? "left" : (sfi === 3 ? "right" : "center"), true); scx += scw[sfi]; } sy += srH;
+        var st = settles[sti] || {}, sv = [String(st.seq || ""), String(st.method || ""), String(st.account || ""), String(st.amount || "")], srH = 9.0;
+        for (var smi = 1; smi < 4; smi++) if (sv[smi].length > 4) srH = Math.max(srH, measureH(sv[smi], scw[smi] - 4, 5.6, false, srH));
+        scx = ox; for (var sfi = 0; sfi < 4; sfi++) { strokeBox(scx, sy, scw[sfi], srH); drawTxt(sv[sfi], scx + 2, sy + 0.1, scw[sfi] - 4, srH - 0.2, 5.6, false, sfi === 2 ? "left" : (sfi === 3 ? "right" : "center"), true); scx += scw[sfi]; } sy += srH;
       }
     }
-    var ay = y + 3, amts = Array.isArray(p.amountSummary) ? p.amountSummary : [];
-    for (var ai = 0; ai < amts.length; ai++) { var aw = w * 0.40, ah = measureH(amts[ai], aw, 6.8, false, 9.5); drawTxt(amts[ai], ox + w * 0.60, ay, aw, ah, 6.8, false, "right", true); ay += ah; }
-    if (Array.isArray(p.transferSummary) && p.transferSummary.length >= 2) { drawTxt(p.transferSummary[0], ox, y + 2, w * 0.7, 9, 6.8, false, "left", false); drawTxt(p.transferSummary[1], ox + w * 0.7, y + 2, w * 0.3, 9, 6.8, true, "right", false); }
-    var fy = oy + h - 9.5; if (p.address) drawTxt(p.address, ox, fy - 9.5, w, 9, 6.8, false, "left", false);
-    var foot = Array.isArray(p.footer) ? p.footer : []; for (var fi = 0; fi < foot.length; fi++) drawTxt(foot[fi], ox + fi * (w / 3), fy, w / 3, 9.5, 6.8, false, "left", false);
+    var ay = y + 2.5, amts = Array.isArray(p.amountSummary) ? p.amountSummary : [];
+    for (var ai = 0; ai < amts.length; ai++) { var aw = w * 0.40, ah = measureH(amts[ai], aw, 6.5, false, 9.0); drawTxt(amts[ai], ox + w * 0.60, ay, aw, ah, 6.5, false, "right", true); ay += ah; }
+    if (Array.isArray(p.transferSummary) && p.transferSummary.length >= 2) { drawTxt(p.transferSummary[0], ox, y + 1.5, w * 0.7, 9.0, 6.5, false, "left", false); drawTxt(p.transferSummary[1], ox + w * 0.7, y + 1.5, w * 0.3, 9.0, 6.5, true, "right", false); }
+    var fy = oy + h - 9.0; if (p.address) drawTxt(p.address, ox, fy - 9.0, w, 8.8, 6.5, false, "left", false);
+    var foot = Array.isArray(p.footer) ? p.footer : []; for (var fi = 0; fi < foot.length; fi++) drawTxt(foot[fi], ox + fi * (w / 3), fy, w / 3, 8.8, 6.5, false, "left", false);
     $.NSGraphicsContext.restoreGraphicsState; var img = $.NSImage.alloc.initWithSize($.NSMakeSize(pageW, pageH)); img.addRepresentation(rep);
     var pdfPage = $.PDFPage.alloc.initWithImage(img); pdfPage.setBoundsForBox($.NSMakeRect(0, 0, pageW, pageH), $.kPDFDisplayBoxMediaBox); doc.insertPageAtIndex(pdfPage, pi);
   }

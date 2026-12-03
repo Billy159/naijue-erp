@@ -619,18 +619,20 @@ test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner heigh
           ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
           function run(argv) {
             var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
-            var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(1024, 395), $.kPDFDisplayBoxMediaBox);
+            var page = doc.pageAtIndex(0), b = page.boundsForBox($.kPDFDisplayBoxMediaBox);
+            var pw = Math.round(b.size.width * 3), ph = Math.round(b.size.height * 3);
+            var thumb = page.thumbnailOfSizeForBox($.NSMakeSize(pw, ph), $.kPDFDisplayBoxMediaBox);
             var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
-            var inkBottom = 0;
-            for (var y = 365; y < 392; y += 1) for (var x = 80; x < 940; x += 2) {
-              var c = rep.colorAtXY(x, y); if (c.redComponent < 0.45 && c.alphaComponent > 0.9) inkBottom++;
-            }
-            return JSON.stringify({ pages: Number(doc.pageCount), inkBottom: inkBottom });
+            var totalInk = 0, summaryInk = 0, inkBottom = 0;
+            for (var y = Math.round(226*3); y < Math.round(234*3); y += 2) for (var x = Math.round(380*3); x < Math.round(580*3); x += 2) if (rep.colorAtXY(x, y).redComponent < 0.5) totalInk++;
+            for (var y2 = Math.round(236*3); y2 < Math.round(244*3); y2 += 2) for (var x2 = Math.round(55*3); x2 < Math.round(580*3); x2 += 2) if (rep.colorAtXY(x2, y2).redComponent < 0.5) summaryInk++;
+            for (var y3 = Math.round(254*3); y3 < Math.round(263*3); y3 += 2) for (var x3 = Math.round(45*3); x3 < Math.round(250*3); x3 += 2) if (rep.colorAtXY(x3, y3).redComponent < 0.5) inkBottom++;
+            return JSON.stringify({ pages: Number(doc.pageCount), totalInk: totalInk, summaryInk: summaryInk, inkBottom: inkBottom });
           }
         `, '--', pdfPath], { encoding: 'utf8' }).trim();
-        const parsed = JSON.parse(bottomInk) as { pages: number; inkBottom: number };
+        const parsed = JSON.parse(bottomInk) as { pages: number; totalInk: number; summaryInk: number; inkBottom: number };
         assert.equal(parsed.pages, 1);
-        assert.ok(parsed.inkBottom > 20, `expected 20-row footer ink in bottom safe band, got ${bottomInk}`);
+        assert.ok(parsed.totalInk > 20 && parsed.summaryInk > 20 && parsed.inkBottom > 20, `expected 20-row total/summary/footer ink within 93mm page, got ${bottomInk}`);
       } finally { rmSync(dir, { recursive: true, force: true }); }
     }
   }
