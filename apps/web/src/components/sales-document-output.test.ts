@@ -20,6 +20,7 @@ function fixture(businessType: 'SALE' | 'RETURN' | 'EXCHANGE') {
 
 test('signed SALE keeps signs and gift classification on paper without changing export or totals', () => {
   const doc = salesDocumentOutput(fixture('SALE'));
+  assert.equal(doc.title, '奈爵服饰 · 销货单');
   const printed = doc.printSections![0]!;
   assert.equal(printed.title, '销售商品');
   assert.deepEqual(printed.rows.map(row => [row[2], row[4]]), [['2', '60.00'], ['-1', '-30.00'], ['-2', '0.00']]);

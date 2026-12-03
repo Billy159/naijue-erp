@@ -203,6 +203,15 @@ export class TransferProposalSession {
     if (ok && !lines.some(row => transferProposalRowKey(transferProposalLineIdentity(row)) === key)) this.#publish({ matrixQuantities: Object.fromEntries(Object.entries(this.#state.matrixQuantities).filter(([, cell]) => cell.rowKey !== key)) });
     return ok;
   }
+  restoreSnapshot(expectedDraft: TransferProposal, expectedMatrix: TransferProposalSnapshot['matrixQuantities'], previousDraft: TransferProposal, previousMatrix: TransferProposalSnapshot['matrixQuantities']): boolean {
+    if (this.#state.disposed || this.#state.replacement || this.#state.draft !== expectedDraft || this.#state.matrixQuantities !== expectedMatrix) return false;
+    return this.#edit(previousDraft, previousMatrix);
+  }
+  applyDefaultFromWarehouse(warehouse: CurrentTransferWarehouse, expectedDraft: TransferProposal): boolean {
+    if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#state.dirty || this.#state.draft !== expectedDraft || this.#state.draft.from !== null || this.#state.draft.to?.id === warehouse.id) return false;
+    this.#publish({ draft: { ...this.#state.draft, from: structuredClone(warehouse) }, errors: [], notice: null });
+    return true;
+  }
   removeGroup(key: string): boolean {
     if (!this.#state.draft.lines.some(row => transferProposalRowKey(transferProposalLineIdentity(row)) === key)) return false;
     const ok = this.#edit({ ...this.#state.draft, lines: this.#state.draft.lines.filter(row => transferProposalRowKey(transferProposalLineIdentity(row)) !== key) });
@@ -229,6 +238,23 @@ export class TransferProposalSession {
     if (this.#state.disposed || !product) return false;
     this.closePicker(); this.#cancelSkuRead(); this.#pending({ ...emptyPending(), product, query: product.code });
     await this.readPendingSkus(1); return true;
+  }
+  async selectPendingProductWithAutoSpecs(id: string): Promise<{ readonly ok: boolean; readonly readyForQty: boolean }> {
+    const ok = await this.selectPendingProduct(id);
+    if (!ok || this.#state.disposed) return { ok, readyForQty: false };
+    const now = this.#state.pending;
+    if (now.phase !== 'ready' || !now.product || !now.skus.length || now.color) return { ok, readyForQty: !!(now.color && now.fit) };
+    const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
+    if (colors.length === 1) {
+      this.selectPendingSpec('color', colors[0]!.id);
+      const afterColor = this.#state.pending;
+      if (afterColor.color && !afterColor.fit) {
+        const fits = [...new Map(afterColor.skus.filter(sku => sku.colorId === afterColor.color!.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
+        if (fits.length === 1) this.selectPendingSpec('fit', fits[0]!.id);
+      }
+    }
+    const latest = this.#state.pending;
+    return { ok, readyForQty: !!(latest.color && latest.fit) };
   }
   async readPendingSkus(page = this.#state.pending.page): Promise<void> {
     const pending = this.#state.pending; let product = pending.product;
@@ -523,7 +549,7 @@ export class TransferProposalSession {
   validate(): TransferProposal | null {
     if (Object.values(this.#state.matrixQuantities).some(cell => cell.quantity !== '' && cell.quantity !== '0')) { this.#publish({ notice: '组内新尺码尚无真实 SKU，矩阵数量草稿已保留；未发送保存。' }); return null; }
     if (this.#state.disposed) return null;
-    if (this.#state.draft.lines.some(row => row.sku === null)) { this.#publish({ notice: '本地规格尚无真实 SKU，请用顶部保存提交实际规格坐标。' }); return null; }
+    if (this.#state.draft.lines.some(row => row.sku === null)) { this.#publish({ notice: '请点击顶部「保存」来保存新添加的规格。' }); return null; }
     if (this.#state.replacement) { this.#publish({ errors: ['请先确认或取消当前行改选。'] }); return null; }
     if (this.#state.pending.product || this.#state.pending.query.trim() || Object.values(this.#state.pending.quantities).some(raw => raw !== '')) { this.#publish({ errors: ['请完成或清除底部尚未完成的录入。'] }); return null; }
     const draft = this.#state.draft, errors: string[] = [];

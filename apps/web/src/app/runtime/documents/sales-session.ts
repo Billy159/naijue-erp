@@ -20,7 +20,7 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
 }) {
  if(options.documentListProfile!=='source-confirmed-ordinary-documents-v1')throw new TypeError('Unsupported document list profile.');
   const selection:{row:NormalSalesRow|null}={row:null};
-  const presentation:{businessChoice:'SALE'|'RETURN_EXCHANGE'|null;salespersonDefault:{attempted:boolean;touched:boolean;notice:string|null}}={businessChoice:null,salespersonDefault:{attempted:false,touched:false,notice:null}};
+  const presentation:{businessChoice:'SALE'|'RETURN_EXCHANGE'|null;salespersonDefault:{attempted:boolean;touched:boolean;notice:string|null}}={businessChoice:'SALE',salespersonDefault:{attempted:false,touched:false,notice:null}};
   const principal = runtime.auth.getSnapshot().principal;
   if (!principal) throw new Error('An authenticated session is required to open sales.');
   const scope = runtime.reads.createScope(options.instanceId);

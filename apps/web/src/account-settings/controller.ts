@@ -59,7 +59,7 @@ export class AccountSettingsController {
     const draft = this.#snapshot.draft; if (!draft || !this.#alive()) return Object.freeze({});
     const errors: Record<string, string> = {};
     if (this.intent === 'CREATE' || this.intent === 'EDIT') {
-      if (!validLoginName(draft.loginName)) errors.loginName = '请输入有效登录账号（最多256字节，不含空字符）。';
+      if (!validLoginName(draft.loginName)) errors.loginName = '请输入有效的登录账号（不要超过 80 个字）。';
       if (draft.loginEnabled && draft.staff && !mayEnableLogin(draft.staff)) errors.loginEnabled = '开通登录需要在职员工、有效角色及所需营业厅。';
     }
     if (this.intent === 'CREATE' && (!draft.staff || draft.staff.hasAccount)) errors.staff = '请选择尚未开通账号的实际员工。';
@@ -166,6 +166,6 @@ export type AccountSettingsWorkspace = ReturnType<typeof createAccountSettingsWo
 export function accountRejectionMessage(code: string): string {
   return ({ VERSION_CONFLICT: '账号已被他人修改，请关闭并重新读取，不能强制覆盖。', ACCOUNT_LOGIN_CONFLICT: '登录名已被使用，或所选员工已有账号。', LAST_AVAILABLE_ADMIN: '必须保留至少一名可正常登录的在职管理员。',
     ACCOUNT_REFERENCE_UNAVAILABLE: '员工不存在、已有账号或当前不允许开通登录，请重新读取员工资料。', INVALID_ACCOUNT_STATE: '登录状态已改变，请重新读取。', ACCOUNT_NOT_FOUND: '账号不存在或不可访问。',
-    NO_ACCOUNT_CHANGE: '资料没有变化，无需提交。', VERSION_STORAGE_OVERFLOW: '资料版本已达技术上限。', IDEMPOTENCY_CONFLICT: '操作身份已被其他内容使用，请核实后重新准备。',
+    NO_ACCOUNT_CHANGE: '资料没有变化，无需提交。', VERSION_STORAGE_OVERFLOW: '资料修改次数已达上限，请联系管理员。', IDEMPOTENCY_CONFLICT: '本次提交与之前的请求重复，请刷新查看最新结果。',
     INVALID_ACCOUNT_PASSWORD: '密码不符合当前要求，请重新输入。', ACCOUNT_CREDENTIALS_NOT_READY: '账号服务暂未就绪，本次保存未执行。', STAFF_READ_FAILED: '员工资料读取失败，请重试读取后再保存。', HTTPS_REQUIRED: '请通过安全连接提交密码。' } as Readonly<Record<string, string>>)[code] ?? '请求未被接受，请检查填写内容后再提交。';
 }

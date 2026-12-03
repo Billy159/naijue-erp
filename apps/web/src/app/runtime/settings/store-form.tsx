@@ -1,4 +1,5 @@
-import { uncertainOperation } from '../common/dialog-copy.ts';
+import { unsavedChanges, uncertainOperation } from '../common/dialog-copy.ts';
+import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { SettingsDialog } from './settings-dialog.tsx';
 import { Button, Input, Switch } from '@arco-design/web-react';
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
@@ -33,21 +34,26 @@ function Detail(props: Props & { detail: NonNullable<Props['detail']> }) {
 }
 function Editor(props: Props & { editor: StoreMaintenanceController }) {
   const { editor, kind } = props;
-  const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot, editor.getSnapshot), committed = useRef(false);
+  const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot, editor.getSnapshot), committed = useRef(false), autoRecovered = useRef<string | null>(null);
   useEffect(() => { if (state.write.phase === 'committed' && !committed.current) { committed.current = true; props.onSaved(); props.close(); } }, [state.write.phase, props.onSaved, props.close]);
+  useEffect(() => {
+    const key = state.write.command?.requestKey ?? null;
+    if (state.write.phase !== 'uncertain' || !key) { if (state.write.phase === 'idle' || state.write.phase === 'committed') autoRecovered.current = null; return; }
+    if (autoRecovered.current !== key) { autoRecovered.current = key; void editor.recover(); }
+  }, [state.write.phase, state.write.command?.requestKey, editor]);
   if (state.disposed || !state.draft) return null;
   const draft = state.draft, editing = editor.record !== null, locked = editor.locked;
-  const cancel = () => { if (editor.discard()) props.close(); };
-  return <SettingsDialog className="bs-modal iw-arco-modal iw-arco-controls runtime-settings" visible title={`${editing ? '编辑' : '新增'}${names[kind]}`} onCancel={cancel} onOk={() => { void editor.submit(); }} confirmLoading={state.write.phase === 'submitting' || state.write.phase === 'recovering'}
+  const cancel = () => { if (editor.requestClose()) props.close(); };
+  return <><SettingsDialog className="bs-modal iw-arco-modal iw-arco-controls runtime-settings" visible title={`${editing ? '编辑' : '新增'}${names[kind]}`} onCancel={cancel} onOk={() => { void editor.submit(); }} confirmLoading={state.write.phase === 'submitting' || state.write.phase === 'recovering'}
     okText="保存" autoFocus={false} okButtonProps={{ disabled: !editor.writesEnabled || locked }}>
     <div className="bs-form-fields iw-form-fields"><Field title="名称" required error={state.errors.name}><Input className="iw-arco-input" aria-label="名称" value={draft.name} autoComplete="off" disabled={locked} onChange={name => editor.update({ name })}/></Field>
       {kind === 'stores' ? <><Field title="默认零售客户" error={state.errors.customer}><ReferenceSelect scope={props.scope} reader={props.directory} kind="customers" label="默认零售客户" selected={draft.customer} disabled={locked} onChange={customer => editor.update({ customer })}/></Field>
-        <Field title="默认出库仓" error={state.errors.warehouse}><ReferenceSelect scope={props.scope} reader={props.directory} kind="warehouses" label="默认出库仓" selected={draft.warehouse} hallId={editor.record?.id ?? null} disabled={locked || !editing} onChange={warehouse => editor.update({ warehouse })}/>{!editing && <small>先添加营业厅和仓库，再选默认出库仓。</small>}</Field></>
+        {editing && <Field title="默认出库仓" error={state.errors.warehouse}><ReferenceSelect scope={props.scope} reader={props.directory} kind="warehouses" label="默认出库仓" selected={draft.warehouse} hallId={editor.record?.id ?? null} disabled={locked} onChange={warehouse => editor.update({ warehouse })}/></Field>}</>
         : <Field title="所属营业厅" required error={state.errors.hall}><ReferenceSelect scope={props.scope} reader={props.directory} kind="halls" label="所属营业厅" selected={draft.hall} required disabled={locked} onChange={hall => editor.update({ hall })}/></Field>}
-      {editing && <Field title="使用状态"><div className="bs-switch"><Switch aria-label="使用状态" checked={draft.enabled} disabled={locked} onChange={enabled => editor.update({ enabled })}/><span>{draft.enabled ? '正常' : '已停用'}</span></div></Field>}
+      {editing && <Field title="使用状态"><div className="bs-switch"><Switch aria-label="使用状态" checked={draft.enabled} disabled={locked} onChange={enabled => editor.update({ enabled })}/><span>{draft.enabled ? '正常' : '已停用'}</span></div>{!draft.enabled && <small>停用后新单据将不能再选择此{names[kind]}，历史单据不受影响。</small>}</Field>}
     </div>
     {!editor.writesEnabled && <p className="runtime-settings-note" role="status">这里暂时不能保存。</p>}
     {state.write.phase === 'rejected' && <p className="bs-error" role="alert">{storeRejectionMessage(state.write.error?.code ?? '')}</p>}
     {(state.write.phase === 'uncertain' || state.write.phase === 'recovering') && <div className="bs-error" role="alert">{uncertainOperation.body}<Button type="text" loading={state.write.phase === 'recovering'} disabled={state.write.phase === 'recovering'} onClick={() => { void editor.recover(); }}>{uncertainOperation.check}</Button></div>}
-  </SettingsDialog>;
+  </SettingsDialog>{state.closePrompt && <ConfirmDialog tone="danger" title={unsavedChanges.discardTitle} cancelLabel="继续编辑" confirmLabel="放弃修改" onCancel={() => editor.keepEditing()} onConfirm={() => { if (editor.discard()) props.close(); }}><p>{unsavedChanges.discardBody}</p></ConfirmDialog>}</>;
 }

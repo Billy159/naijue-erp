@@ -515,7 +515,7 @@ test('PF01 rejects row accumulation before EOF, closes producer and publishes no
         } } };
     await assert.rejects(async () => { for await (const row of inventoryWorkbookRowsStream(source, read(), settings)) {
         published++;
-    } }, /浏览器导出预算/);
+    } }, /缩小筛选范围/);
     assert.equal(published, 0);
     assert.equal(closed, true);
 });

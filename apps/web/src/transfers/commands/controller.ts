@@ -124,7 +124,7 @@ export class TransferCommandWorkspace {
     const editor = this.#state.editor;
     if (!this.#active() || !editor || editor.phase !== 'ready' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || editor.current || this.#state.stale) return false;
     const detail = editor.detail, header = detail?.document.header;
-    if (detail && !this.allowsDocumentBasis(detail)) { this.#notice('历史单据尚未开放基线感知写入，未发送请求。'); return false; }
+    if (detail && !this.allowsDocumentBasis(detail)) { this.#notice('这是系统切换前的历史单据，暂不支持修改或弃审。'); return false; }
     if (header && header.version >= Number.MAX_SAFE_INTEGER) return false;
     if (action === 'SAVE') {
       if (!editor.draft || editor.inputError || header && header.status !== 'DRAFT' || editor.mode === 'EXISTING' && !header || editor.mode === 'EXISTING' && !this.hasDirtyDraft) return false;
@@ -256,7 +256,7 @@ export class TransferCommandWorkspace {
       this.#access(safe); if (!this.#active()) return false;
       const uncertain = replay || !['not-sent', 'rejected'].includes(safe.outcome);
       this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: uncertain ? 'uncertain' : 'rejected', error: safe }),
-        notice: uncertain ? '提交结果不确定。原操作身份、版本和内容已保留，请先核实。' : ({ VERSION_CONFLICT: '版本冲突，草稿已保留。请读取当前单据并明确重新准备，不能强制覆盖。', SKU_UNAVAILABLE: '当前 SKU 已停用或不可用，操作未通过，草稿已保留。', WAREHOUSE_UNAVAILABLE: '当前调拨仓库不可用，操作未通过，草稿已保留。', INVENTORY_NOT_READY: '初始库存尚未准备完成，操作未通过，草稿已保留。', MISSING_POSTING_PROVENANCE: '缺少完整原始双端库存流水，操作未通过，原内容已保留。' } as Readonly<Record<string, string>>)[safe.code] ?? '请求已拒绝，草稿已保留。' }); return false;
+        notice: uncertain ? '网络响应较慢，正在自动确认保存结果，请稍候。' : ({ VERSION_CONFLICT: '这张调拨单刚被其他人改过，已保留您填的内容，请刷新后再保存。', SKU_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。', WAREHOUSE_UNAVAILABLE: '所选调拨仓库已停用或不可用，请重新选择。', INVENTORY_NOT_READY: '仓库期初库存尚未就绪，暂时无法操作。', MISSING_POSTING_PROVENANCE: '这是系统切换前的历史调拨单，暂不支持取消审核。' } as Readonly<Record<string, string>>)[safe.code] ?? '本次操作未能完成，请检查单据信息后重试。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
   #accept(result: TransferCommandResultDto, command: TransferCommandDto, receipt: TransferCommandReceiptDto | null): void {
@@ -267,7 +267,7 @@ export class TransferCommandWorkspace {
     const editor = this.#state.editor ?? Object.freeze({ mode: 'EXISTING' as const, transferId: result.transferId, phase: 'ready' as const, detail: null, draft: null, input: null, inputError: false, current: null, readError: null });
     if (!this.#state.editor) this.#stockBasis = 'RUNTIME_LEDGER';
     this.#publish({ ...this.#state, editor, write: Object.freeze({ phase: 'committed', command, result, receipt, recovery: receipt ? 'found' : 'unqueried', error: null }), stale: true,
-      notice: '原操作已确认；显示内容不是最新单据，请重新读取并明确采用后继续。' });
+      notice: '已保存，正在刷新最新单据…' });
   }
   #editableDraft(detail: TransferDetailDto): TransferDraftDto | null { if (!this.allowsDocumentBasis(detail) || detail.document.header.status !== 'DRAFT') return null; try { return draftFromTransferDetail(detail); } catch { return null; } }
   #clearExisting(): void { const model = this.#existing; this.#existing = null; this.#existingUnsubscribe?.(); this.#existingUnsubscribe = null; model?.dispose(); }
