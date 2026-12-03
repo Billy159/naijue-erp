@@ -19,16 +19,9 @@ export interface LocalPrintBridgeRequest {
 }
 
 export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<LocalPrintBridgeStatus> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 700);
-  const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 700), combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   try {
-    const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/health`, {
-      method: 'GET',
-      mode: 'cors',
-      headers: { 'X-Naijue-Print': '1' },
-      signal: combined,
-    });
+    const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/health`, { method: 'GET', mode: 'cors', headers: { 'X-Naijue-Print': '1' }, signal: combined });
     if (!response.ok) return { connected: false, printers: [] };
     const data = await response.json() as { ok?: boolean; service?: string; platform?: string; printers?: unknown };
     if (!data?.ok || data.service !== 'naijue-print-helper' || !Array.isArray(data.printers)) return { connected: false, printers: [] };
@@ -39,159 +32,47 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
         if (name) printers.push({ name, isDefault: Boolean((item as { isDefault?: unknown }).isDefault) });
       }
     }
-    return {
-      connected: true,
-      ...(typeof data.platform === 'string' ? { platform: data.platform } : {}),
-      printers,
-    };
-  } catch {
-    return { connected: false, printers: [] };
-  } finally {
-    clearTimeout(timer);
-  }
+    return { connected: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers };
+  } catch { return { connected: false, printers: [] }; } finally { clearTimeout(timer); }
 }
-
-export function buildLocalPrintBridgeRequest(
-  slip: SlipPrintDocument,
-  pages: readonly SlipRenderedPage[],
-  config: SlipPrintConfig,
-  printerName: string,
-): LocalPrintBridgeRequest {
-  const cfg = clampSlipConfig(config);
-  const title = resolveSlipTitle(slip, cfg);
-  const voidNotice = slipVoidNotice(slip) ?? '';
-  const showPrice = slip.kind === 'sales' && !cfg.hideSalesPrice;
-  const fixedTotal = showPrice ? 124 : 103;
-  const sizeW = (209 - fixedTotal) / slip.slotCount;
-  const widths = [
-    7.5,
-    showPrice ? 30 : 41,
-    showPrice ? 19.5 : 22.5,
-    showPrice ? 18 : 20,
-    ...Array.from({ length: slip.slotCount }, () => sizeW),
-    12,
-    ...(showPrice ? [16.5, 20.5] : []),
-  ];
-  const sumW = widths.reduce((a, b) => a + b, 0);
-  const widthsRatio = widths.map(w => Number((w / sumW).toFixed(4)));
-  const alignments: readonly ('left' | 'center' | 'right')[] = [
-    'center', 'left', 'center', 'center',
-    ...Array.from({ length: slip.slotCount }, () => 'center' as const),
-    'center',
-    ...(showPrice ? ['right' as const, 'right' as const] : []),
-  ];
-
+export function buildLocalPrintBridgeRequest(slip: SlipPrintDocument, pages: readonly SlipRenderedPage[], config: SlipPrintConfig, printerName: string): LocalPrintBridgeRequest {
+  const cfg = clampSlipConfig(config), title = resolveSlipTitle(slip, cfg), voidNotice = slipVoidNotice(slip) ?? '', showPrice = slip.kind === 'sales' && !cfg.hideSalesPrice;
+  const sizeW = (209 - (showPrice ? 124 : 103)) / slip.slotCount;
+  const widths = [7.5, showPrice ? 30 : 41, showPrice ? 19.5 : 22.5, showPrice ? 18 : 20, ...Array.from({ length: slip.slotCount }, () => sizeW), 12, ...(showPrice ? [16.5, 20.5] : [])];
+  const sumW = widths.reduce((a, b) => a + b, 0), widthsRatio = widths.map(w => Number((w / sumW).toFixed(4)));
+  const alignments: readonly ('left' | 'center' | 'right')[] = ['center', 'left', 'center', 'center', ...Array.from({ length: slip.slotCount }, () => 'center' as const), 'center', ...(showPrice ? ['right' as const, 'right' as const] : [])];
   const payloadPages: LocalPrintBridgePagePayload[] = pages.map(page => {
     const columns = page.isGoodsPage ? ['序', '存货名称', '款号', '颜色/版型', ...page.headerSizes, '数量', ...(showPrice ? ['单价', '金额'] : [])] : [];
     const rows: { kind: 'group' | 'row' | 'total'; cells: string[] }[] = [];
     if (page.isGoodsPage) {
-      if (page.entries.length === 0) {
-        rows.push({ kind: 'row', cells: ['', '没有已记录明细', ...Array.from({ length: columns.length - 2 }, () => '')] });
-      } else {
-        for (const entry of page.entries) {
-          if (entry.kind === 'group') {
-            rows.push({
-              kind: 'group',
-              cells: ['', `尺码组切换：${entry.label}`, '', '', ...entry.sizes, '小计', ...(showPrice ? ['单价', '金额'] : [])],
-            });
-          } else {
-            const r = entry.row;
-            rows.push({
-              kind: 'row',
-              cells: [
-                String(entry.seq), r.productName, r.productCode, r.colorLabel,
-                ...r.quantities, r.rowQuantity,
-                ...(showPrice ? [r.unitPrice ?? '', r.rowAmount ?? ''] : []),
-              ],
-            });
-          }
-        }
+      if (page.entries.length === 0) rows.push({ kind: 'row', cells: ['', '没有已记录明细', ...Array.from({ length: columns.length - 2 }, () => '')] });
+      else for (const entry of page.entries) {
+        rows.push(entry.kind === 'group'
+          ? { kind: 'group', cells: ['', `尺码组切换：${entry.label}`, '', '', ...entry.sizes, '小计', ...(showPrice ? ['单价', '金额'] : [])] }
+          : { kind: 'row', cells: [String(entry.seq), entry.row.productName, entry.row.productCode, entry.row.colorLabel, ...entry.row.quantities, entry.row.rowQuantity, ...(showPrice ? [entry.row.unitPrice ?? '', entry.row.rowAmount ?? ''] : [])] });
       }
-      const subtotalLabel = formatSlipSubtotalLabel(slip, page, showPrice);
-      rows.push({
-        kind: 'total',
-        cells: [
-          ...Array.from({ length: 3 + slip.slotCount }, () => ''),
-          subtotalLabel,
-          page.pageQuantity,
-          ...(showPrice ? ['', page.pageAmountText ?? ''] : []),
-        ],
-      });
+      rows.push({ kind: 'total', cells: [...Array.from({ length: 3 + slip.slotCount }, () => ''), formatSlipSubtotalLabel(slip, page, showPrice), page.pageQuantity, ...(showPrice ? ['', page.pageAmountText ?? ''] : [])] });
     }
-
     const meta: [string, string][] = slip.kind === 'sales' && slip.sales
-      ? [
-        ['单据日期', slip.businessDate],
-        ['单据编号', slip.number],
-        ['仓库', slip.sales.warehouseName],
-        ['客户', slip.sales.customerName],
-        ...(showPrice ? [['抹零', slip.sales.orderDiscountText] as [string, string]] : []),
-        ['备注', slip.note || '—'],
-      ]
-      : [
-        ['单据日期', slip.businessDate],
-        ['单据编号', slip.number],
-        ['备注', slip.note || '—'],
-        ['调出仓库', slip.transfer?.fromWarehouseName ?? '未记录'],
-        ['调入仓库', slip.transfer?.toWarehouseName ?? '未记录'],
-      ];
-
-    const settlements = page.settlements.map(s => ({ seq: String(s.seq), method: s.methodName, account: s.accountName, amount: s.amountText }));
-    const amountSummary = page.isLastPage && showPrice && slip.sales
-      ? [`整单商品金额：${slip.sales.grossAmountText}`, `抹零优惠：${slip.sales.orderDiscountText}  应结金额：${slip.sales.netDueText}`]
-      : [];
-    const transferSummary: [string, string] | null = page.isLastPage && slip.kind === 'transfer' && slip.transfer
-      ? [slip.transfer.summaryText ? `商品汇总：${slip.transfer.summaryText}` : '', `整单调拨总数：${slip.totalQuantity} 件`]
-      : null;
-
+      ? [['单据日期', slip.businessDate], ['单据编号', slip.number], ['仓库', slip.sales.warehouseName], ['客户', slip.sales.customerName], ...(showPrice ? [['抹零', slip.sales.orderDiscountText] as [string, string]] : []), ['备注', slip.note || '—']]
+      : [['单据日期', slip.businessDate], ['单据编号', slip.number], ['备注', slip.note || '—'], ['调出仓库', slip.transfer?.fromWarehouseName ?? '未记录'], ['调入仓库', slip.transfer?.toWarehouseName ?? '未记录']];
     return {
-      title,
-      voidNotice,
-      pageLabel: `第 ${page.pageIndex + 1} / ${page.totalPages} 页`,
-      isGoodsPage: page.isGoodsPage,
-      meta,
-      columns,
-      alignments,
-      widthsRatio,
-      rows,
-      settlements,
-      amountSummary,
-      transferSummary,
+      title, voidNotice, pageLabel: `第 ${page.pageIndex + 1} / ${page.totalPages} 页`, isGoodsPage: page.isGoodsPage, meta, columns, alignments, widthsRatio, rows,
+      settlements: page.settlements.map(s => ({ seq: String(s.seq), method: s.methodName, account: s.accountName, amount: s.amountText })),
+      amountSummary: page.isLastPage && showPrice && slip.sales ? [`整单商品金额：${slip.sales.grossAmountText}`, `抹零优惠：${slip.sales.orderDiscountText}  应结金额：${slip.sales.netDueText}`] : [],
+      transferSummary: page.isLastPage && slip.kind === 'transfer' && slip.transfer ? [slip.transfer.summaryText ? `商品汇总：${slip.transfer.summaryText}` : '', `整单调拨总数：${slip.totalQuantity} 件`] : null,
       address: slip.kind === 'sales' && cfg.showAddress ? cfg.addressText.trim() : '',
-      footer: slip.kind === 'sales' && slip.sales
-        ? [`制单人：${slip.makerName}`, `打印人：${slip.sales.printerUserName}`, '签收人：________________']
-        : [`制单人：${slip.makerName}`, `审核人：${slip.transfer?.auditorName ?? '—'}`, '签收人：________________'],
+      footer: slip.kind === 'sales' && slip.sales ? [`制单人：${slip.makerName}`, `打印人：${slip.sales.printerUserName}`, '签收人：________________'] : [`制单人：${slip.makerName}`, `审核人：${slip.transfer?.auditorName ?? '—'}`, '签收人：________________'],
     };
   });
-
-  return {
-    printerName,
-    jobTitle: `${slip.number}-${title}`,
-    offsetXMm: cfg.offsetXMm,
-    offsetYMm: cfg.offsetYMm,
-    pages: payloadPages,
-  };
+  return { printerName, jobTitle: `${slip.number}-${title}`, offsetXMm: cfg.offsetXMm, offsetYMm: cfg.offsetYMm, pages: payloadPages };
 }
-
 export async function sendToLocalPrintBridge(payload: LocalPrintBridgeRequest, signal?: AbortSignal): Promise<void> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15_000), combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   try {
-    const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/print`, {
-      method: 'POST',
-      mode: 'cors',
-      headers: { 'Content-Type': 'application/json', 'X-Naijue-Print': '1' },
-      body: JSON.stringify(payload),
-      signal: combined,
-    });
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw new Error(text || `本机打印小助手返回错误（${response.status}）`);
-    }
-  } finally {
-    clearTimeout(timer);
-  }
+    const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/print`, { method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/json', 'X-Naijue-Print': '1' }, body: JSON.stringify(payload), signal: combined });
+    if (!response.ok) { const text = await response.text().catch(() => ''); throw new Error(text || `本机打印小助手返回错误（${response.status}）`); }
+  } finally { clearTimeout(timer); }
 }
 
 const WINDOWS_PS1 = `$ErrorActionPreference='Stop'
@@ -590,8 +471,7 @@ function run(argv) {
 `;
 
 function toBase64Utf8(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = '';
+  const bytes = new TextEncoder().encode(text); let binary = '';
   for (const b of bytes) binary += String.fromCharCode(b);
   return btoa(binary);
 }
@@ -680,19 +560,8 @@ echo "奈爵本机打印小助手已启动并设置开机自启，请回到浏�
   return { filename: 'naijue-print-helper-mac.sh', content };
 }
 export const MAC_HELPER_INSTALL_COMMAND = 'bash ~/Downloads/naijue-print-helper-mac.sh';
-
 export function downloadLocalPrintHelper(platform: 'windows' | 'macos'): void {
-  const { filename, content } = buildLocalPrintHelperScript(platform);
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.hidden = true;
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  const { filename, content } = buildLocalPrintHelperScript(platform), url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  const link = document.createElement('a'); link.href = url; link.download = filename; link.hidden = true; document.body.append(link);
+  try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
