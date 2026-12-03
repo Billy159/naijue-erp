@@ -7,3 +7,6 @@ handoff/
 !*.example
 config/private/
 tools/tplus-1900-sync/.*.gz
+*.key
+*.pem
+*.p12

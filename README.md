@@ -24,6 +24,9 @@ npm run test:web:demo-restoration
 # 打包发布制品（输出 dist/releases/<buildId>.tar.gz 与 .sha256）
 node scripts/release/build-release.mjs --build-id <buildId>
 
+# 全自动 PR 交叉审查（Codex 只读审查并回写 GitHub codex-review 门禁状态，最多 3 轮）
+./scripts/ops/codex-review.sh --round 1
+
 # 本地启动后端服务（需提供权限 0600 的私有运行时 JSON，字段参考 config/release/production-target.example.json）
 node apps/api/src/serve-main.ts --config /abs/path/to/runtime.json
 ```
@@ -50,6 +53,9 @@ node apps/api/src/serve-main.ts --config /abs/path/to/runtime.json
 - `adapters/postgres/`：PostgreSQL 有界连接池、35 表读写仓储、单一基线建表 SQL（`migrations/0001_baseline_schema.sql`）与内置基础字典种子（`migrations/0002_builtin_dictionaries.sql`）
 - `adapters/media/`：商品图片编解码（sharp）与私有受控媒体暂存/分发
 - `config/`：公开主机配置模板、测试站 CA 证书与本地忽略的私有密钥目录 `config/private/`
+- `.github/workflows/ci.yml`：GitHub Actions 全量自动检查流水线（`ci-check`，覆盖依赖校验、类型检查、构建、单测与前端 DOM 测试）
+- `docs/decisions.md`：Billy 已拍板决定与“定了不做的事”清单
+- `scripts/ops/codex-review.sh`：本机 Codex（`gpt-6.2-sol` 只读）交叉审查脚本，结果写回 GitHub `codex-review` 状态
 - `scripts/ops/naijue-ctl.sh`：双环境蓝绿发布、回退与状态检查入口
 - `scripts/release/build-release.mjs`：前后端一体化生产发布包构建脚本
 - `tests/`：后端业务规则、金额、权限、协议与架构门禁测试
