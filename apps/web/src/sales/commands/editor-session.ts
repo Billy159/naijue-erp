@@ -171,7 +171,7 @@ export class SalesEditorSession {
     if (this.#existing?.getSnapshot().phase === 'ready') return this.#existing.save();
     if (!this.editable || !this.#state.input) return false;
     const base = this.#state.command.editor!.draft!, result = compileSalesForm(base, this.#state.input);
-    if (!result.ok) { this.#publish({ ...this.#state, errors: result.errors, notice: '输入尚未通过校验，未发送保存请求。' }); return false; }
+    if (!result.ok) { this.#publish({ ...this.#state, errors: result.errors, notice: '请先修正表单里的错误项后再保存。' }); return false; }
     if (!this.commands.replaceDraft(result.draft)) return false;
     if (!this.commands.hasDirtyDraft) { this.#baseline = JSON.stringify(this.#state.input); this.#notice('业务内容未改变，无需保存。'); return false; }
     return this.commands.submit('SAVE');

@@ -117,9 +117,9 @@ export class SalesNewDocumentSession {
     }
     const proposal = this.proposal.validate(); if (!proposal) return false;
     let intent: NativeSalesCreateProposal;
-    try { intent = salesPreparationIntent(proposal); } catch { this.#publish({ notice: '价格或收退输入不符合原生金额边界（最多3笔收退），未发送准备或保存请求。' }); return false; }
+    try { intent = salesPreparationIntent(proposal); } catch { this.#publish({ notice: '价格或收退金额格式不正确（最多 3 笔收退款），请核对后再保存。' }); return false; }
     const sequence = ++this.#sequence, request = new AbortController(); this.#request = request;
-    this.#publish({ preparing: true, notice: '正在核实原生九价完整性凭据、最低价及新单资料；尚未发送保存命令。' });
+    this.#publish({ preparing: true, notice: '正在保存销货单…' });
     try {
       const prepared = await this.#preparation.prepareCreate(intent, AbortSignal.any([request.signal, this.#scope.signal]));
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active || this.proposal.getSnapshot().draft !== proposal) return false;
@@ -133,7 +133,7 @@ export class SalesNewDocumentSession {
     } catch (error) {
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active) return false;
       if (error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* Cleared first. */ } return false; }
-      this.#publish({ notice: '原生新单准备失败或价格已变化，未发送保存命令。请核实九价完整性凭据、最低价、主条码与当前资料；输入仍保留。' }); return false;
+      this.#publish({ notice: '保存未通过校验（可能商品价格刚有变动或低于最低限价），已保留当前输入，请核对后重试。' }); return false;
     } finally { if (this.#request === request) { this.#request = null; if (!this.#state.disposed) this.#publish({ preparing: false }); } }
   }
   readonly dispose = (): void => { if (this.#state.disposed) return; this.cancelPreparation(); this.#unsubscribe(); this.#scope.signal.removeEventListener('abort', this.dispose); this.#publish({ disposed: true, preparing: false, notice: null }); this.#listeners.clear(); };

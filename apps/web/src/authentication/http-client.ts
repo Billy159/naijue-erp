@@ -46,6 +46,7 @@ function errorKind(status: number, body: unknown): AuthClientError {
   if (status === 401) return new AuthClientError(code === 'INVALID_CREDENTIALS' ? 'credentials' : 'unauthenticated');
   if (status === 422 && code === 'PASSWORD_REJECTED') return new AuthClientError('password-rejected');
   if (status === 403) return new AuthClientError('forbidden');
+  if (status === 429 || status === 503) return new AuthClientError('busy');
   if ([400, 413, 415].includes(status)) return new AuthClientError('invalid-input');
   return new AuthClientError('server');
 }

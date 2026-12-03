@@ -14,19 +14,18 @@ export function TransferScanReadOnly({ detail, anchor, close }: {
   }, [anchor]);
 
   const { header, lines } = detail.document;
-  const hint = header.status === 'APPROVED' ? '已审核，修改前请先弃审' : '当前单据只读，不能录入或修改数量';
+  const hint = header.status === 'APPROVED' ? '已审核，仅查看录入记录（如需修改请先弃审）' : '此单已作废，仅查看录入记录';
   const columns = ['款号／商品名称', '颜色', '版型', '尺码', '数量'];
-  return createPortal(<aside id="transfer-scan-drawer" role="dialog" aria-label="调拨扫码录入" data-read-only=""
+  return createPortal(<aside id="transfer-scan-drawer" role="dialog" aria-label="查看扫码记录" data-read-only=""
     onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
       close();
     } }}>
-    <header className="tsd-header"><h2>扫码录入</h2><span className="tsd-doc">{header.number}</span><button type="button" className="tsd-close" aria-label="关闭扫码抽屉" ref={closeButton} onClick={close}>×</button></header>
-    <section className="tsd-feedback" data-state="idle"><div className="tsd-feedback-top"><strong>只读</strong></div><p>{hint}</p></section>
-    <div className="tsd-scan-control"><label htmlFor="transfer-scan-input">条码</label><input id="transfer-scan-input" type="text" disabled placeholder={hint}/></div>
+    <header className="tsd-header"><h2>查看扫码记录</h2><span className="tsd-doc">{header.number}</span><button type="button" className="tsd-close" aria-label="关闭扫码记录" ref={closeButton} onClick={close}>×</button></header>
+    <p className="hint" style={{ margin: '0 0 8px' }}>{hint}</p>
     <div className="tsd-list-title"><h3>录入明细</h3><span data-transfer-count>{lines.length} 条明细</span></div>
-    <div className="tsd-read-table" role="table" aria-label="调拨扫码录入明细（只读）">
+    <div className="tsd-read-table" role="table" aria-label="调拨扫码录入明细">
       <div className="tsd-grid-head" role="row">{columns.map(label => <span role="columnheader" key={label}>{label}</span>)}</div>
       <div className="tsd-list" role="rowgroup">{lines.map(({ id, snapshot, quantity }) =>
         <div className="tsd-row" role="row" key={id}>

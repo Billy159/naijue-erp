@@ -94,7 +94,7 @@ export class AuthenticationController {
       return;
     }
     const uncertain = (operation === 'password' || operation === 'logout' || operation === 'login')
-      && !['invalid-input', 'credentials', 'password-rejected', 'forbidden'].includes(safe.kind);
+      && !['invalid-input', 'credentials', 'password-rejected', 'forbidden', 'busy'].includes(safe.kind);
     if (uncertain) this.#identity('uncertain');
     this.#publish({ phase: safe.kind === 'aborted' ? 'cancelled' : 'error', principal: uncertain ? null : this.#state.principal,
       operation, error: safe, notice: uncertain ? 'uncertain' : null });

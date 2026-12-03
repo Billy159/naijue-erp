@@ -93,7 +93,7 @@ export class SalesCommandWorkspace {
     const editor = this.#state.editor;
     if (!this.#active() || !editor || editor.phase !== 'ready' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || editor.current || this.#state.stale) return false;
     const detail = editor.detail, header = detail?.document.header;
-    if (detail && !this.allowsDocumentBasis(detail)) { this.#notice('历史单据尚未开放基线感知写入，未发送请求。'); return false; }
+    if (detail && !this.allowsDocumentBasis(detail)) { this.#notice('这是系统切换前的历史单据，暂不支持修改或弃审。'); return false; }
     if (header && header.version >= Number.MAX_SAFE_INTEGER) return false;
     if (action === 'SAVE') {
       if (!editor.draft || header && header.status !== 'DRAFT' || editor.mode === 'EXISTING' && !header || editor.mode === 'EXISTING' && !this.hasDirtyDraft) return false;
@@ -222,18 +222,22 @@ export class SalesCommandWorkspace {
       this.#access(safe); if (!this.#active()) return false;
       const uncertain = replay || !['not-sent', 'rejected'].includes(safe.outcome);
       this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: uncertain ? 'uncertain' : 'rejected', error: safe }),
-        notice: uncertain ? '提交结果不确定。原操作身份、版本和内容已保留，请先核实。' : safe.code === 'VERSION_CONFLICT' ? '版本冲突，草稿已保留。请读取当前单据并明确重新准备，不能强制覆盖。'
+        notice: uncertain ? '网络响应较慢，正在自动确认保存结果，请稍候。' : safe.code === 'VERSION_CONFLICT' ? '这张单刚被其他人改过，已保留您填的内容，请刷新查看最新单据后再保存。'
           : safe.code === 'HISTORICAL_HALL_PROVENANCE_REQUIRED' ? (command.action === 'SAVE' ? '这张销货单的营业厅信息无法核实，本次未保存。' : '这张销货单的营业厅信息无法核实，本次操作未完成。')
-          : safe.code === 'SETTLEMENT_METHOD_MISMATCH' ? '当前收退账户与原选付款方式不再匹配，已保留原选择；请重新准备有效收退资料，不能自动换方式。'
-            : safe.code === 'UNKNOWN_SETTLEMENT_FACTS' ? '本次变更的收退款缺少明确付款方式等必要事实，原未知方式只能在原明细未变时保留。请核实真实资料，不能自动补齐。'
-            : safe.code === 'HISTORICAL_SETTLEMENT_FACTS_MISSING' ? '历史收退款资料缺失，不能按零或已结清审核。草稿已保留，请核实并补录真实发生的收退款。'
-            : safe.code === 'HISTORICAL_SALE_TYPE_CHANGED' ? '历史销货单必须保留原业务类型，草稿已保留。'
-            : safe.code === 'LINE_AMOUNT_MISMATCH' ? '服务端未接受本次修改：明细金额与数量、成交单价不一致。原金额、数量、单价及厅仓选择均已保留，未自动重算；请核实实际资料。'
-            : safe.code === 'UNKNOWN_PRICING_FACTS' ? '服务端未接受本次修改：历史价格、赠品或优惠分摊依据尚未完整确认。原事实与厅仓选择已保留，不能自动补价或重算。'
-            : safe.code === 'HISTORICAL_DISCOUNT_CHANGED' ? '历史原优惠／抹零须保留原金额，不能改成新优惠；草稿已保留。'
-            : safe.code === 'MIXED_SALES_ORDER_DISCOUNT' ? '正负明细混合单不使用整单优惠／抹零，请清除整单优惠后重试；草稿及明细已保留。'
+          : safe.code === 'BELOW_MINIMUM_PRICE' ? '有商品的成交单价低于最低限价，请调高单价后再保存。'
+          : safe.code === 'SKU_UNAVAILABLE' ? '单据里有已停用或不存在的商品规格，请核对后重选。'
+          : safe.code === 'SALES_REFERENCE_UNAVAILABLE' ? '所选营业厅、客户、仓库、营业员或收款账户已停用，请重新选择。'
+          : safe.code === 'INSUFFICIENT_STOCK' ? '出库仓库存不足，暂时无法审核。'
+          : safe.code === 'SETTLEMENT_METHOD_MISMATCH' ? '所选资金账户和支付方式不匹配，请重新选择。'
+            : safe.code === 'UNKNOWN_SETTLEMENT_FACTS' ? '收退款缺少支付方式信息，请补全后再保存。'
+            : safe.code === 'HISTORICAL_SETTLEMENT_FACTS_MISSING' ? '历史单据缺少收退款记录，请补录实际收退款后再审核。'
+            : safe.code === 'HISTORICAL_SALE_TYPE_CHANGED' ? '历史销货单不能更改业务类型。'
+            : safe.code === 'LINE_AMOUNT_MISMATCH' ? '明细金额与数量、单价不一致，请检查后重试。'
+            : safe.code === 'UNKNOWN_PRICING_FACTS' ? '部分历史明细缺少价格或赠品信息，请核对后重试。'
+            : safe.code === 'HISTORICAL_DISCOUNT_CHANGED' ? '历史销货单不能更改原优惠金额。'
+            : safe.code === 'MIXED_SALES_ORDER_DISCOUNT' ? '同时含正负数量的单据不能填整单优惠，请清零后重试。'
             : safe.code === 'SETTLEMENT_MISMATCH' ? settlementNotice(safe)
-            : safe.code === 'IMMUTABLE_SETTLEMENT_METHOD' ? '保留原收退账户及明细时，不能替换原付款方式编号；草稿已保留。' : '请求已拒绝，草稿已保留。' }); return false;
+            : safe.code === 'IMMUTABLE_SETTLEMENT_METHOD' ? '该笔历史收退款的支付方式不可直接替换，请删除重录或保留原方式。' : '本次操作未能完成，请检查单据信息（如单价、收款、状态）后重试。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
   #accept(result: SalesCommandResultDto, command: SalesCommandDto, receipt: SalesCommandReceiptDto | null): void {
@@ -243,7 +247,7 @@ export class SalesCommandWorkspace {
     const editor = this.#state.editor ?? Object.freeze({ mode: 'EXISTING' as const, salesId: result.salesId, phase: 'ready' as const, detail: null, draft: null, current: null, readError: null });
     if (!this.#state.editor) this.#stockBasis = 'RUNTIME_LEDGER';
     this.#publish({ ...this.#state, editor, write: Object.freeze({ phase: 'committed', command, result, receipt, recovery: receipt ? 'found' : 'unqueried', error: null }), stale: true,
-      notice: '原操作已确认；显示内容不是最新单据，请重新读取并明确采用后继续。' });
+      notice: '已保存，正在刷新最新单据…' });
   }
   #editableDraft(detail: SalesDetailDto): SalesDraftDto | null { if (!this.allowsDocumentBasis(detail) || detail.document.header.status !== 'DRAFT') return null; try { return draftFromSalesDetail(detail); } catch { return null; } }
   #canReplace(): boolean { return this.#active() && !this.hasUnresolvedWrite && !this.hasDirtyDraft; }

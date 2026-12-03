@@ -49,7 +49,7 @@ export function salesDocumentOutput(data: SalesDetailDto): DocumentOutput {
   const giftKnown = lines.every(row => row.isGift !== null);
   const incoming = lines.filter(row => row.isGift === false && BigInt(row.quantity) < 0n).reduce((sum, row) => sum - BigInt(row.quantity), 0n);
   const outgoing = lines.filter(row => row.isGift === false && BigInt(row.quantity) > 0n).reduce((sum, row) => sum + BigInt(row.quantity), 0n);
-  return { kind: 'sales', id: h.id, version: h.version, title: `奈爵服饰 · 销货单（${types[h.businessType]}）`, number: h.number,
+  return { kind: 'sales', id: h.id, version: h.version, title: '奈爵服饰 · 销货单', number: h.number,
     metadata: [['单据日期', h.businessDate], ['单据编号', h.number], ['状态', statuses[h.status]], ['版本', String(h.version)], ['营业厅', salesHallLabel(data.referenceNames.hallName, h.hallId, data.historicalHallEvidence, data.stockBasis === 'CUTOFF_HISTORY', data.historicalHallDiffersFromCurrent)], ['客户', data.referenceNames.customerName],
       ['营业员', data.referenceNames.salespersonName], ['仓库', data.referenceNames.warehouseName], ['创建账号编号', h.createdByAccountId], ['创建时间', h.createdAt], ['审核账号编号', h.approvedByAccountId], ['审核时间', h.approvedAt], ['最后更新', h.updatedAt], ['备注', h.note], ...(data.historicalHallEvidence ? [...historicalHallFacts(data.historicalHallEvidence), ['当前值与导入取值不同', data.historicalHallDiffersFromCurrent ? '是，原始取值依据保留' : '否'] as const] : [])], sections,
     totals: [...(h.businessType === 'SALE' ? [['数量（不含赠品）', giftKnown ? (outgoing - incoming).toString() : '未记录'] as const] : [[pureReturn ? '退货数量（不含赠品）' : '退回数量（不含赠品）', giftKnown ? incoming.toString() : '未记录'] as const, ...(!pureReturn ? [['换出数量（不含赠品）', giftKnown ? outgoing.toString() : '未记录'] as const] : [])]),
@@ -70,7 +70,7 @@ export function transferDocumentOutput(data: TransferDetailDto): DocumentOutput 
   // A current native catalogue must never supply missing historical classification.
   const history = data.stockBasis === 'CUTOFF_HISTORY';
   const categorySummary = history ? { basis: 'UNKNOWN', metric: 'PRODUCT_COUNT', categoryCount: null, items: [], hasMore: false } as const : data.categorySummary;
-  return { kind: 'transfer', id: h.id, version: h.version, title: '杰威亚服饰发货单（调拨单）', number: h.number,
+  return { kind: 'transfer', id: h.id, version: h.version, title: '奈爵服饰 · 调拨单', number: h.number,
     metadata: [['单据日期', h.businessDate], ['单据编号', h.number], ['状态', statuses[h.status]], ['版本', String(h.version)], ['调出仓库', data.references.fromWarehouseName], ['调入仓库', data.references.toWarehouseName],
       ['制单人', data.references.createdByName], ['创建时间', h.createdAt], ['审核人', data.references.approvedByName], ['审核时间', h.approvedAt], ['最后更新', h.updatedAt], ['备注', h.note]],
     sections: [{ title: '调拨原保存明细', columns: lineColumns, rows: lines.map(row => [row.id, row.skuId, row.snapshot.productCode, row.snapshot.productName, row.snapshot.colorName, row.snapshot.fitName, row.snapshot.sizeName, row.quantity, row.snapshot.barcode]) }],
@@ -81,6 +81,6 @@ export function transferDocumentOutput(data: TransferDetailDto): DocumentOutput 
     })),
     printSummary: { productCount: history ? null : String(new Set(matrices.flatMap(section => section.rows.map(row => row.current.productId))).size), ...(categorySummary ? { categorySummary } : {}) },
     totals: [['数量', lines.reduce((sum, row) => sum + BigInt(row.quantity), 0n).toString()]],
-    notes: ['打印矩阵按当前规范规格展示；导出逐行保留原保存名称、规格和条码。仓库与人员名称为当前资料。', '数量为本单数量，不代表实时库存。', ...(data.stockBasis === 'CUTOFF_HISTORY' ? ['历史截止导入记录。'] : [])],
+    notes: ['打印矩阵按当前规范规格展示；导出逐行保留原保存名称、规格和条码。仓库与人员名称为当前资料。', '数量为本单数量，不代表实时库存。', ...(data.stockBasis === 'CUTOFF_HISTORY' ? ['历史导入记录。'] : [])],
   };
 }

@@ -6,12 +6,18 @@ import { SettingsAuditController } from '../../../settings/audit/controller.ts';
 import { auditActionLabels, auditModuleLabels, type SettingsAuditItem, type SettingsAuditValue } from '../../../settings/audit/contracts.ts';
 import { Pager, readMessage, SmallSelect } from './controls.tsx';
 
-function valueText(value: SettingsAuditValue): string {
-  if (value.state === 'ABSENT') return '未记录';
+const hiddenAuditFields = new Set(['created_operation_id', 'auth_version', 'created_at', 'updated_at', 'accounts', 'payment_halls']);
+function valueText(field: string, value: SettingsAuditValue): string {
+  if (value.state === 'ABSENT') return '—';
   if (value.state === 'NULL') return '空';
   if (value.state === 'IDS') return value.value.join('、') || '空';
-  if (value.state === 'ROW_COUNT') return `${value.value} 行`;
-  return typeof value.value === 'boolean' ? value.value ? '是' : '否' : String(value.value);
+  if (value.state === 'ROW_COUNT') return `${value.value} 项`;
+  if (typeof value.value === 'boolean') {
+    if (field === 'enabled') return value.value ? '正常' : '已停用';
+    if (field === 'login_enabled') return value.value ? '已开通' : '已关闭';
+    return value.value ? '是' : '否';
+  }
+  return String(value.value);
 }
 export default function AuditDrawer(props: { scope: ReadScope; capability: SettingsAuditCapability; onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void; close: () => void }) {
   const [binding, setBinding] = useState<{ scope: ReadScope; capability: SettingsAuditCapability; controller: SettingsAuditController } | null>(null);
@@ -45,7 +51,7 @@ function AuditBody(props: Parameters<typeof AuditDrawer>[0] & { controller: Sett
       { title: '模块', width: 92, render: (_,row) => auditModuleLabels[row.module] },
       { title: '对象', width: 145, render: (_,row) => row.object.name ?? row.object.code ?? '名称未提供' },
       { title: '操作', width: 98, render: (_,row) => row.action ? auditActionLabels[row.action] : '未记录' },
-      { title: '变化字段', render: (_,row) => <>{row.changes.map((change,index) => <div key={index}>{change.label}：{valueText(change.before)} → {valueText(change.after)}</div>)}{row.credentialActions.map((action,index) => <div key={`credential:${index}`}>{action === 'CREATE' ? '设置登录密码' : '重置密码'}</div>)}</> },
+      { title: '变化字段', render: (_,row) => <>{row.changes.filter(change => !hiddenAuditFields.has(change.field)).map((change,index) => <div key={index}>{change.label}：{valueText(change.field, change.before)} → {valueText(change.field, change.after)}</div>)}{row.credentialActions.map((action,index) => <div key={`credential:${index}`}>{action === 'CREATE' ? '设置登录密码' : '重置密码'}</div>)}</> },
     ]}/></div>
   </Drawer>;
 }
