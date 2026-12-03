@@ -130,6 +130,7 @@ if [[ "$HEAD_SHA" == "$BASE_OID" ]]; then
 fi
 
 NAME_STATUS_NUL="${META_DIR}/name-status.nul"
+COMMIT_ADDED_NUL="${META_DIR}/commit-added.nul"
 STAT_FILE="${META_DIR}/stat.txt"
 DIFF_FILE="${META_DIR}/changes.diff"
 SAFE_FILES_TXT="${META_DIR}/safe-files.txt"
@@ -140,12 +141,13 @@ STATE_FILE="${META_DIR}/state.txt"
 DESC_FILE="${META_DIR}/desc.txt"
 
 git -C "$ROOT" diff --name-status -z --no-renames "${BASE_OID}..${HEAD_SHA}" > "$NAME_STATUS_NUL"
+git -C "$ROOT" log --no-merges --diff-filter=d --name-only --pretty=format: -z --no-renames "${BASE_OID}..${HEAD_SHA}" > "$COMMIT_ADDED_NUL"
 
 set +e
 node -e '
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
-const [nameStatusPath, root, range, statFile, diffFile, safeFilesTxt] = process.argv.slice(1);
+const [nameStatusPath, commitAddedPath, root, range, statFile, diffFile, safeFilesTxt] = process.argv.slice(1);
 const raw = fs.readFileSync(nameStatusPath, "utf8");
 const tokens = raw.split("\0");
 
@@ -156,6 +158,12 @@ function isSecretPath(p) {
   if ((base === ".env" || base.startsWith(".env.")) && !base.endsWith(".example")) return true;
   if (/\.(key|pem|p12)$/i.test(base)) return true;
   return false;
+}
+
+const intermediateHit = fs.readFileSync(commitAddedPath, "utf8").split("\0").filter(Boolean).find(isSecretPath);
+if (intermediateHit) {
+  console.error(`Blocked: PR commit history introduces secret/private path: ${intermediateHit}`);
+  process.exit(10);
 }
 
 const deletedSecrets = [];
@@ -190,7 +198,7 @@ const diffOut = execFileSync("git", [...baseArgs, range, "--", ".", ...excludeSp
 fs.writeFileSync(statFile, statOut, "utf8");
 fs.writeFileSync(diffFile, diffOut, "utf8");
 fs.writeFileSync(safeFilesTxt, safeFiles.join("\n") + (safeFiles.length ? "\n" : ""), "utf8");
-' "$NAME_STATUS_NUL" "$ROOT" "${BASE_OID}..${HEAD_SHA}" "$STAT_FILE" "$DIFF_FILE" "$SAFE_FILES_TXT"
+' "$NAME_STATUS_NUL" "$COMMIT_ADDED_NUL" "$ROOT" "${BASE_OID}..${HEAD_SHA}" "$STAT_FILE" "$DIFF_FILE" "$SAFE_FILES_TXT"
 GUARD_RC=$?
 set -e
 
