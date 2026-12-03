@@ -270,3 +270,27 @@ test('multi-chunk (>8 sizes) sales row attributes exact amount per chunk without
   const transferHtml = createDocumentPrintHtml(transferDocumentOutput(transferFixture()));
   assert.match(transferHtml, /td\.num-cell\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere/);
 });
+
+test('8-size-column priced sales slip wraps long size headers without truncation and reserves extra header height', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  const eightSizes = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL'];
+  const lines = eightSizes.map((sizeName, idx) => ({
+    ...baseLine,
+    id: `00000000-0000-0000-0000-0000000020${String(idx).padStart(2, '0')}` as typeof baseLine.id,
+    skuId: `00000000-0000-0000-0000-0000000030${String(idx).padStart(2, '0')}` as typeof baseLine.skuId,
+    quantity: '1',
+    dealPrice: '20000',
+    lineAmount: '20000',
+    isGift: false,
+    snapshot: { ...baseLine.snapshot, productCode: 'DY-8', productName: '八码大衣', colorName: '黑', sizeName },
+  }));
+  const doc = salesDocumentOutput({
+    ...source,
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '160000', orderDiscount: '0', netDue: '160000' }, lines },
+  });
+  const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: false });
+  assert.match(html, /<th class="size-head">190\/3XL<\/th>/);
+  assert.match(html, /<th class="size-head">195\/4XL<\/th>/);
+  assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere/);
+});

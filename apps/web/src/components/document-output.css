@@ -37,6 +37,7 @@
 .slip-sheet.is-realistic .slip-table th,.slip-sheet.is-realistic .slip-table td{border:1px solid #1b3b8c}
 .slip-table th,.slip-table td{padding:3px 4px;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .slip-table th{font-weight:700;text-align:center}
+.slip-table th.slip-size-head,.slip-table td.slip-size-head{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all;font-size:10.5px;line-height:1.15;padding:2px}
 .slip-sub-group td{font-weight:700;font-size:11px;background:rgba(0,0,0,.04)}
 .slip-table td.slip-num{text-align:center;font-variant-numeric:tabular-nums;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all}.slip-table td.slip-money{text-align:right;font-variant-numeric:tabular-nums;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all}.slip-bold{font-weight:700}
 .slip-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

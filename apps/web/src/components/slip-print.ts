@@ -462,6 +462,18 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
   };
 }
 
+function estimateHeaderVisualLines(sizes: readonly string[], slotCount: number, showPrice: boolean): number {
+  const sizeMm = (209 - (showPrice ? 124 : 103)) / slotCount;
+  const sizeCapUnits = Math.max(4, Math.floor((sizeMm - 1.2) / 1.45));
+  let lines = 1;
+  for (const s of sizes) {
+    if (!s) continue;
+    const units = [...s].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
+    if (units > sizeCapUnits) lines = Math.max(lines, Math.ceil(units / sizeCapUnits));
+  }
+  return lines;
+}
+
 function estimateRowVisualLines(row: SlipMatrixRow, slotCount: number, showPrice: boolean): number {
   const sizeMm = (209 - (showPrice ? 124 : 103)) / slotCount;
   const sizeChars = Math.max(4, Math.floor((sizeMm - 2) / 1.9));
@@ -518,9 +530,11 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
       const row = slip.rows[i]!;
       const rowLines = estimateRowVisualLines(row, slip.slotCount, showPrice);
       const needsGroupSwitch = current !== null && row.groupKey !== currentGroupKey;
-      const neededSlots = (needsGroupSwitch ? 1 : 0) + rowLines;
+      const groupLines = needsGroupSwitch ? estimateHeaderVisualLines(row.sizes, slip.slotCount, showPrice) : 0;
+      const neededSlots = groupLines + rowLines;
 
       if (current === null || (current.entries.length > 0 && current.visualUsed + neededSlots > maxLines)) {
+        const headerExtraLines = Math.max(0, estimateHeaderVisualLines(row.sizes, slip.slotCount, showPrice) - 1);
         current = {
           isGoodsPage: true,
           isLastGoodsPage: false,
@@ -528,7 +542,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
           entries: [],
           qty: 0n,
           amountMinor: 0n,
-          visualUsed: 0,
+          visualUsed: headerExtraLines,
           settlements: [],
         };
         pages.push(current);
@@ -536,7 +550,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
       } else if (needsGroupSwitch) {
         current.entries.push({ kind: 'group', label: row.groupLabel, sizes: row.sizes });
         currentGroupKey = row.groupKey;
-        current.visualUsed += 1;
+        current.visualUsed += groupLines;
       }
 
       current.entries.push({ kind: 'row', seq: i + 1, row });
@@ -664,7 +678,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
       } else {
         bodyRows = page.entries.map(entry => {
           if (entry.kind === 'group') {
-            return `<tr class="sub-head"><td colspan="4" class="left">尺码组切换：${escapeHtml(entry.label)}</td>${entry.sizes.map(s => `<td class="center">${escapeHtml(s)}</td>`).join('')}<td class="center">小计</td>${showPrice ? '<td class="center">单价</td><td class="center">金额</td>' : ''}</tr>`;
+            return `<tr class="sub-head"><td colspan="4" class="left">尺码组切换：${escapeHtml(entry.label)}</td>${entry.sizes.map(s => `<td class="center size-head">${escapeHtml(s)}</td>`).join('')}<td class="center">小计</td>${showPrice ? '<td class="center">单价</td><td class="center">金额</td>' : ''}</tr>`;
           }
           const r = entry.row;
           return `<tr><td class="center num-cell">${entry.seq}</td><td class="ellipsis">${escapeHtml(r.productName)}</td><td class="center ellipsis">${escapeHtml(r.productCode)}</td><td class="center num-cell">${escapeHtml(r.colorLabel)}</td>${r.quantities.map(q => `<td class="center num-cell">${escapeHtml(q)}</td>`).join('')}<td class="center bold num-cell">${escapeHtml(r.rowQuantity)}</td>${showPrice ? `<td class="right num-cell">${escapeHtml(r.unitPrice ?? '')}</td><td class="right num-cell">${escapeHtml(r.rowAmount ?? '')}</td>` : ''}</tr>`;
@@ -680,7 +694,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
         : '合 计';
 
       bodyRows += `<tr class="bold"><td colspan="${4 + slip.slotCount}" class="right">${escapeHtml(subtotalLabel)}</td><td class="center num-cell">${escapeHtml(page.pageQuantity)}</td>${showPrice ? `<td></td><td class="right num-cell">${escapeHtml(page.pageAmountText ?? '')}</td>` : ''}</tr>`;
-      goodsTableHtml = `<table class="main">${colgroup}<thead><tr><th>序</th><th>存货名称</th><th>款号</th><th>颜色/版型</th>${page.headerSizes.map(s => `<th>${escapeHtml(s)}</th>`).join('')}<th>数量</th>${showPrice ? '<th>单价</th><th>金额</th>' : ''}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+      goodsTableHtml = `<table class="main">${colgroup}<thead><tr><th>序</th><th>存货名称</th><th>款号</th><th>颜色/版型</th>${page.headerSizes.map(s => `<th class="size-head">${escapeHtml(s)}</th>`).join('')}<th>数量</th>${showPrice ? '<th>单价</th><th>金额</th>' : ''}</tr></thead><tbody>${bodyRows}</tbody></table>`;
     }
 
     let extraHtml = '';
@@ -722,6 +736,7 @@ table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt;lin
 th,td{border:.25mm solid #000;padding:.7mm 1mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 td.num-cell{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all}
 th{text-align:center;font-weight:700}
+th.size-head,.sub-head td.size-head{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all;font-size:7.5pt;line-height:1.15;padding:.4mm .5mm}
 .sub-head td{font-weight:700;font-size:8pt}
 .center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;margin-top:1.8mm}

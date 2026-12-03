@@ -267,6 +267,7 @@ function Print-SlipJob($job){
     $fTitle=[System.Drawing.Font]::new('SimSun',15,[System.Drawing.FontStyle]::Bold)
     $fMeta=[System.Drawing.Font]::new('SimSun',9,[System.Drawing.FontStyle]::Regular)
     $fHead=[System.Drawing.Font]::new('SimSun',8.5,[System.Drawing.FontStyle]::Bold)
+    $fSizeHead=[System.Drawing.Font]::new('SimSun',7.5,[System.Drawing.FontStyle]::Bold)
     $fCell=[System.Drawing.Font]::new('SimSun',8.5,[System.Drawing.FontStyle]::Regular)
     $sfC=[System.Drawing.StringFormat]::new(); $sfC.Alignment='Center'; $sfC.LineAlignment='Center'; $sfC.Trimming='EllipsisCharacter'; $sfC.FormatFlags='NoWrap'
     $sfL=[System.Drawing.StringFormat]::new(); $sfL.Alignment='Near'; $sfL.LineAlignment='Center'; $sfL.Trimming='EllipsisCharacter'; $sfL.FormatFlags='NoWrap'
@@ -285,36 +286,52 @@ function Print-SlipJob($job){
     }
     $y+=34; $ratios=@($p.widthsRatio); $cols=@($p.columns); $baseRowH=18
     if($cols.Count -gt 0){
+      $sizeEnd=if($p.alignments[$cols.Count-1] -eq 'right'){[math]::Max(4,$cols.Count-3)}else{[math]::Max(4,$cols.Count-1)}
+      $headH=$baseRowH
+      for($c=4;$c -lt $cols.Count;$c++){
+        $txt=[string]$cols[$c]; $hf=if($c -lt $sizeEnd){$fSizeHead}else{$fHead}
+        if($txt.Length -gt 3){
+          $cw=[math]::Max(10.0,($w*[double]$ratios[$c])-2); $sz=$g.MeasureString($txt,$hf,[int]$cw)
+          if(($sz.Height+4) -gt $headH){$headH=[math]::Ceiling($sz.Height+4)}
+        }
+      }
       $cx=$ox
       for($c=0;$c -lt $cols.Count;$c++){
-        $cw=$w*[double]$ratios[$c]; $rect=[System.Drawing.RectangleF]::new($cx,$y,$cw,$baseRowH)
-        $g.DrawRectangle($pen,$cx,$y,$cw,$baseRowH); $g.DrawString([string]$cols[$c],$fHead,$brush,$rect,$sfC); $cx+=$cw
+        $cw=$w*[double]$ratios[$c]; $rect=[System.Drawing.RectangleF]::new($cx+1,$y,$cw-2,$headH)
+        $g.DrawRectangle($pen,$cx,$y,$cw,$headH)
+        $hf=if($c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$fHead}
+        $hsf=if($c -ge 4){$sfCW}else{$sfC}
+        $g.DrawString([string]$cols[$c],$hf,$brush,$rect,$hsf); $cx+=$cw
       }
-      $y+=$baseRowH
+      $y+=$headH
       foreach($r in @($p.rows)){
         $cells=@($r.cells); $font=if($r.kind -eq 'row'){$fCell}else{$fHead}; $rowH=$baseRowH
-        $isTot=($r.kind -eq 'total')
-        $spanCols=if($isTot){if($p.alignments[$cols.Count-1] -eq 'right'){$cols.Count-3}else{$cols.Count-1}}else{0}
+        $isTot=($r.kind -eq 'total'); $isGrp=($r.kind -eq 'group')
+        $spanCols=if($isTot){$sizeEnd}elseif($isGrp){[math]::Min(4,$cols.Count)}else{0}
         for($c=3;$c -lt $cols.Count;$c++){
-          if($isTot -and $c -lt $spanCols){continue}
-          $txt=[string]$cells[$c]; if($txt.Length -gt 3){
-            $cw=[math]::Max(10.0,($w*[double]$ratios[$c])-4); $sz=$g.MeasureString($txt,$font,[int]$cw)
+          if(($isTot -or $isGrp) -and $c -lt $spanCols){continue}
+          $txt=[string]$cells[$c]; $cf=if($isGrp -and $c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$font}
+          if($txt.Length -gt 3){
+            $cw=[math]::Max(10.0,($w*[double]$ratios[$c])-2); $sz=$g.MeasureString($txt,$cf,[int]$cw)
             if(($sz.Height+4) -gt $rowH){$rowH=[math]::Ceiling($sz.Height+4)}
           }
         }
         $cx=$ox
-        if($isTot -and $spanCols -gt 0){
+        if(($isTot -or $isGrp) -and $spanCols -gt 0){
           $spanW=0.0; for($c=0;$c -lt $spanCols;$c++){$spanW+=$w*[double]$ratios[$c]}
           $g.DrawRectangle($pen,$cx,$y,$spanW,$rowH)
-          $g.DrawString([string]$cells[$spanCols-1],$font,$brush,[System.Drawing.RectangleF]::new($cx+2,$y,$spanW-4,$rowH),$sfR)
+          $spanTxt=if($isGrp){[string]$cells[1]}else{[string]$cells[$spanCols-1]}
+          $spanSf=if($isGrp){$sfL}else{$sfR}
+          $g.DrawString($spanTxt,$font,$brush,[System.Drawing.RectangleF]::new($cx+2,$y,$spanW-4,$rowH),$spanSf)
           $cx+=$spanW
         }
         for($c=$spanCols;$c -lt $cols.Count;$c++){
-          $cw=$w*[double]$ratios[$c]; $rect=[System.Drawing.RectangleF]::new($cx+2,$y,$cw-4,$rowH)
+          $cw=$w*[double]$ratios[$c]; $rect=[System.Drawing.RectangleF]::new($cx+1,$y,$cw-2,$rowH)
           $g.DrawRectangle($pen,$cx,$y,$cw,$rowH)
           $al=$p.alignments[$c]
+          $cf=if($isGrp -and $c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$font}
           $sf=if($c -ge 3 -or $c -eq 0){if($al -eq 'right'){$sfRW}else{$sfCW}}elseif($al -eq 'left'){$sfL}elseif($al -eq 'right'){$sfR}else{$sfC}
-          $g.DrawString([string]$cells[$c],$font,$brush,$rect,$sf); $cx+=$cw
+          $g.DrawString([string]$cells[$c],$cf,$brush,$rect,$sf); $cx+=$cw
         }
         $y+=$rowH
       }
@@ -496,36 +513,46 @@ for p in pages {
     let baseRowH: CGFloat = 16
     var cx = ox
     if !cols.isEmpty {
+        let sizeEnd = aligns.last == "right" ? max(4, cols.count - 3) : max(4, cols.count - 1)
+        var headH = baseRowH
+        for i in 4..<cols.count where cols[i].count > 3 {
+            let cw = w * CGFloat(ratios[i]) - 2
+            headH = max(headH, measureHeight(cols[i], width: cw, size: i < sizeEnd ? 7.5 : 8.5, bold: true))
+        }
         for (i, c) in cols.enumerated() {
             let cw = w * CGFloat(ratios[i])
-            ctx.stroke(CGRect(x: cx, y: y, width: cw, height: baseRowH))
-            drawText(c, in: CGRect(x: cx + 2, y: y + 2, width: cw - 4, height: baseRowH - 2), size: 8.5, bold: true, align: .center)
+            ctx.stroke(CGRect(x: cx, y: y, width: cw, height: headH))
+            let fsz: CGFloat = (i >= 4 && i < sizeEnd) ? 7.5 : 8.5
+            drawText(c, in: CGRect(x: cx + 1, y: y + 1, width: cw - 2, height: headH - 2), size: fsz, bold: true, align: .center, wrap: i >= 4)
             cx += cw
         }
-        y += baseRowH
+        y += headH
         for r in (p["rows"] as? [[String: Any]] ?? []) {
             let kind = r["kind"] as? String ?? "row"
             let cells = r["cells"] as? [String] ?? []
             let isTot = kind == "total"
-            let spanCols = isTot ? (aligns.last == "right" ? max(0, cols.count - 3) : max(0, cols.count - 1)) : 0
+            let isGrp = kind == "group"
+            let spanCols = isTot ? sizeEnd : (isGrp ? min(4, cols.count) : 0)
             var rowH = baseRowH
             for i in max(3, spanCols)..<cols.count where i < cells.count && cells[i].count > 3 {
-                let cw = w * CGFloat(ratios[i]) - 4
-                rowH = max(rowH, measureHeight(cells[i], width: cw, size: 8.5, bold: kind != "row"))
+                let cw = w * CGFloat(ratios[i]) - 2
+                let fsz: CGFloat = (isGrp && i >= 4 && i < sizeEnd) ? 7.5 : 8.5
+                rowH = max(rowH, measureHeight(cells[i], width: cw, size: fsz, bold: kind != "row"))
             }
             cx = ox
-            if isTot && spanCols > 0 {
+            if (isTot || isGrp) && spanCols > 0 {
                 let spanW = ratios[0..<spanCols].reduce(0.0, +) * Double(w)
                 ctx.stroke(CGRect(x: cx, y: y, width: CGFloat(spanW), height: rowH))
-                let label = (spanCols - 1) < cells.count ? cells[spanCols - 1] : ""
-                drawText(label, in: CGRect(x: cx + 2, y: y + 2, width: CGFloat(spanW) - 4, height: rowH - 2), size: 8.5, bold: true, align: .right)
+                let label = isGrp ? (1 < cells.count ? cells[1] : "") : ((spanCols - 1) < cells.count ? cells[spanCols - 1] : "")
+                drawText(label, in: CGRect(x: cx + 2, y: y + 2, width: CGFloat(spanW) - 4, height: rowH - 2), size: 8.5, bold: true, align: isGrp ? .left : .right)
                 cx += CGFloat(spanW)
             }
             for i in spanCols..<cols.count {
                 let cw = w * CGFloat(ratios[i])
                 ctx.stroke(CGRect(x: cx, y: y, width: cw, height: rowH))
                 let a: NSTextAlignment = aligns[i] == "left" ? .left : (aligns[i] == "right" ? .right : .center)
-                drawText(i < cells.count ? cells[i] : "", in: CGRect(x: cx + 2, y: y + 2, width: cw - 4, height: rowH - 2), size: 8.5, bold: kind != "row", align: a, wrap: i == 0 || i >= 3)
+                let fsz: CGFloat = (isGrp && i >= 4 && i < sizeEnd) ? 7.5 : 8.5
+                drawText(i < cells.count ? cells[i] : "", in: CGRect(x: cx + 1, y: y + 1, width: cw - 2, height: rowH - 2), size: fsz, bold: kind != "row", align: a, wrap: i == 0 || i >= 3)
                 cx += cw
             }
             y += rowH
