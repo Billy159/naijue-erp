@@ -6,7 +6,7 @@ function validIdentityId(kind: "account" | "staff" | "hall", value: unknown): bo
   try { return typeof value === "string" && entityId(kind, value) === value; } catch { return false; }
 }
 export function createSourceConfirmedTransferAuthorization(): TransferAuthorization {
-  return { async assertAllowed(actor, _action, document, previous, tx) {
+  return { async assertAllowed(actor, action, document, previous, tx) {
     requireDomain(tx, "TRANSFER_POLICY_CONTEXT_REQUIRED", "Transfer authorization requires transaction-local trusted warehouse facts");
     requireDomain(typeof tx.getCurrentTransferIdentity === "function", "FORBIDDEN", "Transfer action requires current transaction identity");
     const identity = await tx.getCurrentTransferIdentity(actor.accountId);
@@ -20,6 +20,7 @@ export function createSourceConfirmedTransferAuthorization(): TransferAuthorizat
       await tx.getWarehouseFact(document.header.toWarehouseId)];
     requireDomain(warehouses.every((row): row is TransferWarehouseFact => row !== undefined), "WAREHOUSE_UNAVAILABLE", "Both warehouses must exist");
     if (identity.role !== "SALESPERSON") return;
+    requireDomain(action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove transfers");
     requireDomain(identity.hallId !== null, "FORBIDDEN", "Salesperson requires an authoritative hall");
     const creator = previous?.header ?? ("createdRole" in document.header ? (document as TransferDocument).header : undefined);
     const createdHere = creator ? creator.createdRole === "SALESPERSON" && creator.createdHallId === identity.hallId

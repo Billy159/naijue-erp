@@ -31,7 +31,7 @@ export function createSalesQueryHttpPlugin(options: SalesQueryHttpOptions): Fast
       internalErrorMessage: "The sales read could not be completed",
     });
     for (const [url, read] of [["/sales/totals/query", service.readTotals], ["/sales/query", service.readList], ["/sales/references/query", service.readReferences],
-      ["/sales/detail/query", service.readDetail], ["/sales/history/query", service.readHistory], ["/sales/settlement-statistics/query", service.readSettlementStatistics]] as const) {
+      ["/sales/detail/query", service.readDetail], ["/sales/history/query", service.readHistory]] as const) {
       if (options.listProfile === "ordinary-v1" && options.ordinaryHistory !== true && url === "/sales/history/query") continue;
       app.post(url, { bodyLimit: 65_536 }, async (request, reply) => {
         if (hasUnexpectedQuery(request.query)) invalidSalesQuery();

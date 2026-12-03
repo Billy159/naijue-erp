@@ -52,7 +52,6 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
           readEditDetail: sales.readEditDetail.bind(sales),
           readReferences: sales.readReferences.bind(sales),
           readHistory: sales.readHistory.bind(sales),
-          readSettlementStatistics: sales.readSettlementStatistics.bind(sales),
         },
       },
     }));

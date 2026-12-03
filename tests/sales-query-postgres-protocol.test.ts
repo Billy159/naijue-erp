@@ -188,51 +188,6 @@ test("sales query pg protocol: audit metadata exact count/page reapply current s
     } }, commit()]);
   const result = await reader(client).readHistory(read({ salesId: ids.sales, page: 2, pageSize: 20 as const })); assert.equal(result.exactTotal, 21n); assert.equal(result.items[0]!.oldVersion, 2); client.done();
 });
-test("sales query pg protocol: one settlement rollup retains approved scope, exact full amounts and second account page", async () => {
-  const input = { ...parameters(), page: 2 };
-  const client = new ProtocolClient([begin(), { sql: /^WITH authorized AS/, rows: [{
-    exact_approved_documents: "901", exact_total_accounts: "21", received: "19999999999999999.98", refunded: "1.25",
-    accounts: [{ payment_account_id: ids.payment, received: "90071992547409.93", refunded: "0.00" }],
-  }], inspect(values, sql) {
-    scoped(values, sql); assert.match(sql, /h.status = 'APPROVED'/);
-    assert.equal((sql.match(/FROM naijue_erp.sales_settlement/g) ?? []).length, 1);
-    assert.match(sql, /per_account AS MATERIALIZED/);
-    assert.match(sql, /JOIN authorized a ON a.id = s.sales_id\s+GROUP BY s.payment_account_id/);
-    assert.match(sql, /SELECT COUNT\(\*\)::text FROM authorized/);
-    assert.match(sql, /FROM per_account ORDER BY payment_account_id LIMIT/);
-    assert.match(sql, /'received', received::text, 'refunded', refunded::text\) ORDER BY payment_account_id/);
-    assert.deepEqual(values.slice(-2), [20, "20"]);
-  } }, commit()]);
-  const result = await reader(client).readSettlementStatistics(read(input));
-  assert.equal(result.received, 1999999999999999998n); assert.equal(result.refunded, 125n);
-  assert.equal(result.exactApprovedDocuments, 901n); assert.equal(result.exactTotalAccounts, 21n);
-  assert.equal(result.accounts[0]!.received, 9007199254740993n);
-  assert.equal(client.calls.length, 3); client.done();
-});
-
-test("sales query pg protocol: settlement empty page retains totals, including approved documents without settlements", async () => {
-  for (const [total, expectedReceived, docs] of [["0", "0.00", "7"], ["20", "125.01", "22"]] as const) {
-    const client = new ProtocolClient([begin(), { sql: /^WITH authorized AS/, rows: [{
-      exact_approved_documents: docs, exact_total_accounts: total, received: expectedReceived, refunded: "0.00", accounts: [],
-    }] }, commit()]);
-    const result = await reader(client).readSettlementStatistics(read({ ...parameters(), page: 2 }));
-    assert.equal(result.exactApprovedDocuments, BigInt(docs));
-    assert.equal(result.exactTotalAccounts, BigInt(total));
-    assert.equal(result.received, total === "0" ? 0n : 12501n);
-    assert.deepEqual(result.accounts, []);
-    client.done();
-  }
-});
-
-test("sales query pg protocol: malformed settlement account projection fails closed", async () => {
-  for (const accounts of [[], [{ payment_account_id: ids.payment, received: 9007199254740993n, refunded: "0.00" }]]) {
-    const client = new ProtocolClient([begin(), { sql: /^WITH authorized AS/, rows: [{
-      exact_approved_documents: "1", exact_total_accounts: "1", received: "0", refunded: "0", accounts,
-    }] }, rollback()]);
-    await assert.rejects(() => reader(client).readSettlementStatistics(read(parameters())), { code: "INVALID_DATABASE_VALUE" });
-    client.done();
-  }
-});
 test("sales query pg protocol: decoding failure rolls back, unknown commit outcome is not retried and discards client", async () => {
   const invalid = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: 4 }] }, rollback()]);
   await assert.rejects(() => reader(invalid).readList(read(parameters())), { code: "INVALID_DATABASE_VALUE" }); assert.equal(invalid.releases[0], undefined); invalid.done();
@@ -327,11 +282,6 @@ test("sales query pg protocol: list/count and settlement rollup share identical 
     assert.equal(sql.split(" WHERE ")[1]!.split("\n")[0], listWhere); assert.deepEqual(values.slice(0, -2), filterValues);
   } }, commit()]);
   await reader(listClient).readList(read(input)); listClient.done(); assert.equal(listClient.calls.length, 4);
-  const statsClient = new ProtocolClient([begin(), { sql: /^WITH authorized AS/, rows: [{ exact_approved_documents: "0", exact_total_accounts: "0", received: "0.00", refunded: "0.00", accounts: [] }], inspect(values, sql) {
-    assert.ok(sql.includes(`WHERE ${listWhere} AND h.status = 'APPROVED'`)); assert.deepEqual(values.slice(0, -2), filterValues);
-  } }, commit()]);
-  const statistics = await reader(statsClient).readSettlementStatistics(read(input)); statsClient.done(); assert.equal(statsClient.calls.length, 3);
-  assert.equal(statistics.exactApprovedDocuments, 0n); assert.equal(statistics.exactTotalAccounts, 0n);
 });
 test("sales query pg protocol: empty selections add no filter and malformed lists never acquire a client", async () => {
   const client = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "0" }], inspect(values, sql) {
@@ -340,9 +290,9 @@ test("sales query pg protocol: empty selections add no filter and malformed list
   } }, { sql: /^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/, rows: [] }, commit()]);
   await reader(client).readList(read(parameters())); client.done();
   let acquired = 0; const direct = new PostgresSalesQueryReader({ async connect() { acquired++; throw new Error("must not acquire"); } });
-  for (const method of ["readList", "readSettlementStatistics"] as const) for (const value of [null, "DRAFT", ["DRAFT", "DRAFT"], Array(1), ["UNKNOWN"]]) {
+  for (const value of [null, "DRAFT", ["DRAFT", "DRAFT"], Array(1), ["UNKNOWN"]]) {
     const input = parameters(); Object.assign(input.filter, { statuses: value });
-    await assert.rejects(() => direct[method](read(input)), { code: "INVALID_SALES_QUERY" });
+    await assert.rejects(() => direct.readList(read(input)), { code: "INVALID_SALES_QUERY" });
   }
   assert.equal(acquired, 0);
 });

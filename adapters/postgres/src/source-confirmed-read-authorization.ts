@@ -102,7 +102,7 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
     } }),
     sales: Object.freeze<SalesQueryAuthorization>({ async authorize(actor, intent, signal) {
       const trusted = checkedInventoryActor(actor);
-      if (!["list", "detail", "history", "settlement-statistics"].includes(intent?.kind)) throw new TypeError("Unsupported sales read intent");
+      if (!["list", "detail", "history"].includes(intent?.kind)) throw new TypeError("Unsupported sales read intent");
       return snapshot(trusted, signal, activeSalesRead, async identity => {
         if (identity.role !== "SALESPERSON") return Object.freeze({ kind: "all" as const });
         if (identity.hallId === null) denied();

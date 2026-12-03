@@ -6,7 +6,7 @@ import Fastify from "fastify";
 import type { TransferActor, TransferAuthorization, TransferDependencies, TransferReferences, TransferRole, TransferUnitOfWork } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { sid } from "../../../tests/support/synthetic-fixtures.ts";
-import { actor, draft as syntheticDraft, fixture, ids } from "../../../tests/support/synthetic-transfer.ts";
+import { actor, draft as syntheticDraft, fixture, ids, warehouseActor } from "../../../tests/support/synthetic-transfer.ts";
 import { exactJson } from "./sales-http.ts";
 import { createTransferHttpPlugin } from "./transfer-http.ts";
 import type { TransferHttpOptions } from "./transfer-http.ts";
@@ -50,7 +50,10 @@ test("SYNTHETIC transfer HTTP: save/approve/unapprove/edit/reapprove is two-ende
   assert.equal(f.document().header.createdRole, actor.role);
   const approved = await f.command("APPROVE", 1); assert.equal(approved.statusCode, 200, approved.body); assert.equal(approved.json().ledgerEntryIds.length, value.lines.length * 2);
   assert.equal(f.balance(ids.fromWarehouse, ids.sku), from - moved); assert.equal(f.balance(ids.toWarehouse, ids.sku), to + moved);
+  assert.equal((await f.command("UNAPPROVE", 2, "sp-unapprove")).statusCode, 403);
+  f.authenticateAs(warehouseActor);
   assert.equal((await f.command("UNAPPROVE", 2)).statusCode, 200);
+  f.authenticateAs(actor);
   assert.equal(f.balance(ids.fromWarehouse, ids.sku), from); assert.equal(f.balance(ids.toWarehouse, ids.sku), to);
   value.header.note = "SYNTHETIC HTTP EDIT";
   assert.equal((await f.post(save(value, "edit", 3))).statusCode, 200);
@@ -208,6 +211,7 @@ test("SYNTHETIC transfer HTTP: missing inventory and missing original effect evi
   assert.deepEqual(f.store.snapshot(), before);
   const g = await setup(t); await g.post(save());
   g.store.seedDocument({ ...g.document(), header: { ...g.document().header, status: "APPROVED" } }, "CUTOFF_HISTORY");
+  g.authenticateAs(warehouseActor);
   const history = g.store.snapshot(); const response = await g.command("UNAPPROVE", 1);
   assert.equal(response.statusCode, 409); assert.equal(response.json().error.code, "MISSING_POSTING_PROVENANCE"); assert.deepEqual(g.store.snapshot(), history);
 });

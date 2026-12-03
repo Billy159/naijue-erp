@@ -16,7 +16,7 @@ test('Fastify diagnostic hooks retain pool failure stage and no caller request I
  assert.equal(response.statusCode,200);assert.equal(context?.errorCode,'DB_TIMEOUT');assert.equal(context?.failureStage,'DB_QUERY');assert.equal(context?.stage,'SERIALIZE');assert.ok(!JSON.stringify(context).includes('SECRET'));await app.close();
 });
 test('known POST read templates are not mislabeled as writes',()=>{
- for(const route of ['/catalogue-settings-read/by-id','/inventory/candidates/query','/sales/detail/query','/sales/references/query','/sales/history/query','/sales/settlement-statistics/query','/transfers/detail/query','/products/basics/query']){
+ for(const route of ['/catalogue-settings-read/by-id','/inventory/candidates/query','/sales/detail/query','/sales/references/query','/sales/history/query','/transfers/detail/query','/products/basics/query']){
   const context=createRequestDiagnostic({url:'/api'+route+'?PRIVATE',method:'POST'} as IncomingMessage);
   assert.equal(context.routeTemplate,route);assert.equal(context.operation,'READ');
  }

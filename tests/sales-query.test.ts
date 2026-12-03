@@ -13,8 +13,7 @@ function dependencies(overrides: Partial<SalesQueryDependencies> = {}): SalesQue
     async readReferences(read) { return { page: read.parameters.page, exactTotal: 0n, items: [] }; },
     async readList(read) { return { page: read.parameters.page, pageSize: read.parameters.pageSize, exactTotal: 0n, items: [] }; },
     async readDetail() { throw new Error("SYNTHETIC detail not supplied"); },
-    async readHistory(read) { return { salesId: read.parameters.salesId, page: read.parameters.page, pageSize: read.parameters.pageSize, exactTotal: 0n, items: [] }; },
-    async readSettlementStatistics(read) { return { page: read.parameters.page, pageSize: read.parameters.pageSize, exactTotalAccounts: 0n, exactApprovedDocuments: 0n, received: 0n as never, refunded: 0n as never, accounts: [] }; }
+    async readHistory(read) { return { salesId: read.parameters.salesId, page: read.parameters.page, pageSize: read.parameters.pageSize, exactTotal: 0n, items: [] }; }
   };
   return { authorization: { async authorize() { return { kind: "restricted", clauses: [{ hallId: ids.hall }] }; } }, reader, ...overrides };
 }
@@ -92,7 +91,7 @@ test("sales query: all six lists reject missing, scalar, sparse, duplicate, unkn
   }
 });
 test("sales query: multi-value arrays are copied and frozen before both policy awaits, never narrowed to first value", async () => {
-  for (const method of ["readList", "readSettlementStatistics"] as const) {
+  {
     const filter = { ...salesQueryInput().filter, statuses: ["DRAFT", "APPROVED", "VOID"], businessTypes: ["SALE", "RETURN", "EXCHANGE"],
       hallIds: [ids.hall, sid("hall", 99)], salespersonIds: [sid("staff", 44), sid("staff", 45)],
       customerIds: [ids.customer, sid("customer", 46)], warehouseIds: [ids.warehouse, sid("warehouse", 48)] };
@@ -100,17 +99,17 @@ test("sales query: multi-value arrays are copied and frozen before both policy a
     let reached!: () => void; let release!: () => void;
     const entered = new Promise<void>(resolve => { reached = resolve; }); const gate = new Promise<void>(resolve => { release = resolve; });
     const d = dependencies({ authorization: { async authorize(_actor, intent) {
-      assert.equal(intent.kind, method === "readList" ? "list" : "settlement-statistics");
+      assert.equal(intent.kind, "list");
       assert.deepEqual(intent.parameters, input);
       for (const value of Object.values((intent.parameters as SalesListQuery).filter).filter(Array.isArray)) assert.ok(Object.isFrozen(value));
       reached(); await gate; return { kind: "restricted", clauses: [{ hallId: ids.hall }] };
     } } });
-    const previous = d.reader[method].bind(d.reader);
-    Object.assign(d.reader, { [method]: async (read: Parameters<typeof previous>[0]) => {
+    const previous = d.reader.readList.bind(d.reader);
+    Object.assign(d.reader, { readList: async (read: Parameters<typeof previous>[0]) => {
       assert.deepEqual(read.parameters.filter, expected); assert.deepEqual(read.scope, { kind: "restricted", clauses: [{ hallId: ids.hall }] });
       return previous(read);
     } });
-    const pending = createSalesQueryService(d)[method](actor, input, signal()); await entered;
+    const pending = createSalesQueryService(d).readList(actor, input, signal()); await entered;
     filter.statuses.splice(0); filter.businessTypes.splice(0); filter.hallIds.push(sid("hall", 888)); filter.salespersonIds.splice(0);
     filter.customerIds.splice(0); filter.warehouseIds.splice(0); release(); await pending;
   }

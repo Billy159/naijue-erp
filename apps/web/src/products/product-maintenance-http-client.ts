@@ -1,5 +1,5 @@
-import type { ProductMaintenanceDetail as ProductMaintenanceDetailV1, ProductMaintenanceDetailV2 } from '../../../../packages/application/src/product-maintenance-ports.ts';
-import { parseProductMaintenanceCommand, parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2 } from '../../../../packages/application/src/product-maintenance-validation.ts';
+import type { ProductMaintenanceDetailV2 } from '../../../../packages/application/src/product-maintenance-ports.ts';
+import { parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2 } from '../../../../packages/application/src/product-maintenance-validation.ts';
 import { entityId } from '../../../../packages/domain/src/values.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
 import { exactRecord, validateMaintenanceCommandReceipt, validateMaintenanceMutationResult } from '../transport/response-validation.ts';
@@ -29,10 +29,9 @@ const receiptCodes: Readonly<Record<number, readonly string[]>> = {
   400: ['INVALID_HTTP_INPUT','INVALID_PARTY_INPUT'], 401: ['UNAUTHENTICATED'], 403: ['FORBIDDEN'], 404: ['RECEIPT_NOT_FOUND'], 500: ['INTERNAL_ERROR'],
 };
 
-export function createProductMaintenanceHttpClient(options: HttpQueryOptions): ProductMaintenanceClient { return productMaintenanceHttpClient(options, 1).client; }
-export function createProductMaintenanceHttpClientV2(options: HttpQueryOptions): ProductMaintenanceClient { return productMaintenanceHttpClient(options, 2).client; }
-export function createProductMediaUploadHttpClient(options:HttpQueryOptions):ProductMediaUploader{return productMaintenanceHttpClient(options,2).upload;}
-function productMaintenanceHttpClient(options: HttpQueryOptions, contractVersion: 1 | 2): {readonly client:ProductMaintenanceClient;readonly upload:ProductMediaUploader} {
+export function createProductMaintenanceHttpClientV2(options: HttpQueryOptions): ProductMaintenanceClient { return productMaintenanceHttpClient(options).client; }
+export function createProductMediaUploadHttpClient(options:HttpQueryOptions):ProductMediaUploader{return productMaintenanceHttpClient(options).upload;}
+function productMaintenanceHttpClient(options: HttpQueryOptions): {readonly client:ProductMaintenanceClient;readonly upload:ProductMediaUploader} {
   const { checked, request } = createCommandHttpTransport(options, {
     label: 'product command',
     defaultMaxResponseBytes: 512 * 1024,
@@ -48,14 +47,14 @@ function productMaintenanceHttpClient(options: HttpQueryOptions, contractVersion
     createError: (kind, code, outcome, status) => new ProductMaintenanceError(kind, code, outcome, status),
     isError: (error): error is ProductMaintenanceError => error instanceof ProductMaintenanceError,
   });
-  const commandVersion = (command: ProductMaintenanceCommand) => 'values' in command ? (Object.hasOwn(command.values, 'seasonIds') ? 2 : 1) : contractVersion;
-  const parseOriginal = (command: ProductMaintenanceCommand) => commandVersion(command) === 2 ? (Object.hasOwn(command,'imageChanges')?parseProductMaintenanceMediaCommandV2(command):parseProductMaintenanceCommandV2(command)) : parseProductMaintenanceCommand(command);
+  const parseOriginal = (command: ProductMaintenanceCommand) => Object.hasOwn(command, 'imageChanges')
+    ? parseProductMaintenanceMediaCommandV2(command)
+    : parseProductMaintenanceCommandV2(command);
   const client=Object.freeze({
-    contractVersion,
+    contractVersion: 2 as const,
     async execute(command, signal) {
-      const input = checked(() => { if (contractVersion === 1 && commandVersion(command) === 2) throw new TypeError('V2 capability required'); return parseOriginal(command); }, true);
-      const version = commandVersion(input);
-      return request(version === 2 ? '/products/v2/commands' : '/products/commands', signal, value => validateProductResult(value, input), input);
+      const input = checked(() => parseOriginal(command), true);
+      return request('/products/v2/commands', signal, value => validateProductResult(value, input), input);
     },
     async receipt(command, signal) {
       const input = checked(() => parseOriginal(command));
@@ -74,25 +73,21 @@ function productMaintenanceHttpClient(options: HttpQueryOptions, contractVersion
 }
 
 function detailFailure(): never { throw new HttpQueryError('malformed-response','INVALID_PRODUCT_MAINTENANCE_RESPONSE'); }
-export function validateProductMaintenanceDetail(value: unknown, productId: string): ProductMaintenanceDetailV1 { return validateProductDetail(value, productId, 1) as ProductMaintenanceDetailV1; }
-export function validateProductMaintenanceDetailV2(value: unknown, productId: string): ProductMaintenanceDetailV2 { return validateProductDetail(value, productId, 2) as ProductMaintenanceDetailV2; }
-function validateProductDetail(value: unknown, productId: string, contractVersion: 1 | 2): ProductMaintenanceDetail {
+export function validateProductMaintenanceDetailV2(value: unknown, productId: string): ProductMaintenanceDetailV2 {
   try {
     const row=record(value,['productId','version','deletedAt','values','skus','barcodes','references']);
     if(row.productId!==productId || row.deletedAt!==null && (typeof row.deletedAt!=='string' || !Number.isFinite(Date.parse(row.deletedAt)))) return detailFailure();
-    const parsed=(contractVersion === 2 ? parseProductMaintenanceCommandV2 : parseProductMaintenanceCommand)({action:'EDIT',requestKey:'validation-only',id:row.productId,expectedVersion:row.version,values:row.values,skus:row.skus,barcodes:row.barcodes});
+    const parsed=parseProductMaintenanceCommandV2({action:'EDIT',requestKey:'validation-only',id:row.productId,expectedVersion:row.version,values:row.values,skus:row.skus,barcodes:row.barcodes});
     if(parsed.action!=='EDIT' || !('values' in parsed) || parsed.skus.some(s=>s.id===null||s.expectedVersion===null) || parsed.barcodes.some(b=>b.id===null)) return detailFailure();
-    const refs=record(row.references,['categoryPath','supplier',contractVersion === 2 ? 'seasons' : 'season','sizeGroup','defaultBarcodeScheme']);
+    const refs=record(row.references,['categoryPath','supplier','seasons','sizeGroup','defaultBarcodeScheme']);
     const ref=(value:unknown,extra:readonly string[]=[])=>{const r=record(value,['id','name',...extra]);if(typeof r.id!=='string'||typeof r.name!=='string'||!r.name.trim())throw Error();entityId('product',r.id);return r;};
     if(!Array.isArray(refs.categoryPath)||!refs.categoryPath.length)return detailFailure();
     const categoryIds=refs.categoryPath.map(x=>ref(x).id);
     if(new Set(categoryIds).size!==categoryIds.length || categoryIds.at(-1)!==parsed.values.categoryId || ref(refs.sizeGroup).id!==parsed.values.sizeGroupId)return detailFailure();
     if(refs.supplier===null?parsed.values.supplierId!==null:ref(refs.supplier,['enabled']).id!==parsed.values.supplierId||typeof (refs.supplier as {enabled:unknown}).enabled!=='boolean')return detailFailure();
-    if ('seasonIds' in parsed.values) {
-      if (!Array.isArray(refs.seasons)) return detailFailure();
-      const expected = new Set(parsed.values.seasonIds ?? []), actual = refs.seasons.map(value => ref(value).id);
-      if (actual.length !== expected.size || new Set(actual).size !== actual.length || actual.some(id => typeof id !== 'string' || !expected.has(id))) return detailFailure();
-    } else if(refs.season===null?parsed.values.seasonId!==null:ref(refs.season).id!==parsed.values.seasonId)return detailFailure();
+    if (!Array.isArray(refs.seasons)) return detailFailure();
+    const expected = new Set(parsed.values.seasonIds ?? []), actual = refs.seasons.map(value => ref(value).id);
+    if (actual.length !== expected.size || new Set(actual).size !== actual.length || actual.some(id => typeof id !== 'string' || !expected.has(id))) return detailFailure();
     if(refs.defaultBarcodeScheme===null){if(parsed.values.defaultBarcodeSchemeId!==null)return detailFailure();}
     else{const r=ref(refs.defaultBarcodeScheme,['ruleVersion','status']);if(r.id!==parsed.values.defaultBarcodeSchemeId||typeof r.ruleVersion!=='string'||!r.ruleVersion.trim()||!['CURRENT','HISTORICAL'].includes(r.status as string))return detailFailure();}
     return value as ProductMaintenanceDetail;

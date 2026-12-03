@@ -58,7 +58,7 @@ const warehouses = (rows: Record<string, unknown>[] = warehouseRows()): Step => 
 const inventoryIntent: InventoryReadIntent = { kind: "inventory", parameters: { page: 1, pageSize: 100,
   filter: { productIds: [], categoryIds: [], warehouseIds: [], supplierIds: [], fitIds: [], seasonIds: [] } } };
 const salesQuery = { page: 1, pageSize: 20 as const, filter: { startDate: null, endDate: null, statuses: [], businessTypes: [], hallIds: [hallB], salespersonIds: [], customerIds: [], warehouseIds: [], number: null } };
-const salesIntents: SalesReadIntent[] = [{ kind: "list", parameters: salesQuery }, { kind: "settlement-statistics", parameters: salesQuery },
+const salesIntents: SalesReadIntent[] = [{ kind: "list", parameters: salesQuery },
   { kind: "detail", parameters: { salesId: ids.sales } }, { kind: "history", parameters: { salesId: ids.sales, page: 1, pageSize: 20 } }];
 const productIntents: ProductReadIntent[] = ["basics", "specifications", "images"].map(kind => ({ kind: kind as "basics" | "specifications" | "images", parameters: { productId } }));
 productIntents.push({ kind: "image", parameters: { productId, imageId: sid("product", 2006) } });
@@ -214,11 +214,11 @@ test("native read authorization: abort after acknowledged COMMIT withholds each 
   }
 });
 test("native read authorization: services await fresh authorization before reader count/page/sum/detail/history work; denial performs no business read", async () => {
-  for (const method of ["readList", "readDetail", "readHistory", "readSettlementStatistics", "readReferences"] as const) {
+  for (const method of ["readList", "readDetail", "readHistory", "readReferences"] as const) {
     const client = new Client([begin(), identityStep(), commit()]); let reads = 0; const stopped = new Error("Synthetic business read boundary");
     const read = async (value: { scope: unknown }) => { reads++; assert.deepEqual(client.calls.map(call => call.sql === "COMMIT" ? "COMMIT" : "select"), ["select", "select", "COMMIT"]);
       assert.deepEqual(value.scope, { kind: "restricted", clauses: [{ hallId: ids.hall }] }); throw stopped; };
-    const service = createSalesQueryService({ authorization: policies(client).sales, reader: { readList: read, readDetail: read, readHistory: read, readSettlementStatistics: read, readReferences: read } });
+    const service = createSalesQueryService({ authorization: policies(client).sales, reader: { readList: read, readDetail: read, readHistory: read, readReferences: read } });
     const input = method === "readReferences" ? { kind: "hall", search: "", page: 1, pageSize: 20 } : method === "readDetail" ? { salesId: ids.sales }
       : method === "readHistory" ? { salesId: ids.sales, page: 1, pageSize: 20 } : salesQuery;
     await assert.rejects(() => service[method](actor, input, signal()), error => error === stopped); assert.equal(reads, 1); client.done();

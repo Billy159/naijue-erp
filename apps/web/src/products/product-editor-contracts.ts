@@ -1,4 +1,4 @@
-import type { ProductMaintenanceCommand as ProductMaintenanceCommandV1, ProductMaintenanceCommandV2, ProductMaintenanceMediaCommandV2, ProductMaintenanceResult, ProductWriteValues as ProductWriteValuesV1, ProductWriteValuesV2, ProductMaintenanceDetail as ProductMaintenanceDetailV1, ProductMaintenanceDetailV2 } from '../../../../packages/application/src/product-maintenance-ports.ts';
+import type { ProductMaintenanceCommandV2, ProductMaintenanceMediaCommandV2, ProductMaintenanceResult, ProductWriteValuesV2, ProductMaintenanceDetailV2 } from '../../../../packages/application/src/product-maintenance-ports.ts';
 import type { Selection } from '../inventory/contracts.ts';
 import type { ReadIdentity, ReadScope } from '../loading/read-scope.ts';
 import type { QueryRead } from '../loading/latest-query.ts';
@@ -10,11 +10,11 @@ import type { ProductFullPageReadOnlyReader } from './product-page-contracts.ts'
 import type { CatalogueSettingsBrowserReader, CatalogueMaintenanceCapability } from '../product-settings/colors/contracts.ts';
 export type { ProductMaintenanceResult, ProductAggregate, ProductSkuInput, ProductBarcodeInput, ProductMaintenanceCommandV2, ProductMaintenanceDetailV2, ProductWriteValuesV2 } from '../../../../packages/application/src/product-maintenance-ports.ts';
 export type { ProductMaintenanceCandidateQuery, ProductMaintenanceCandidateKind, ProductMaintenanceCandidatePage } from '../../../../packages/application/src/product-maintenance-ports.ts';
-export type ProductMaintenanceCommand = ProductMaintenanceCommandV1 | ProductMaintenanceCommandV2 | ProductMaintenanceMediaCommandV2;
-export type ProductMaintenanceDetail = ProductMaintenanceDetailV1 | ProductMaintenanceDetailV2;
-export type ProductWriteValues = ProductWriteValuesV1 | ProductWriteValuesV2;
+export type ProductMaintenanceCommand = ProductMaintenanceCommandV2 | ProductMaintenanceMediaCommandV2;
+export type ProductMaintenanceDetail = ProductMaintenanceDetailV2;
+export type ProductWriteValues = ProductWriteValuesV2;
 export interface ProductMaintenanceReader {
-  readonly contractVersion?: 1 | 2;
+  readonly contractVersion?: 2;
   readDetail(read: QueryRead<{ readonly productId: string }>): Promise<ProductMaintenanceDetail>;
   readCandidates(read: QueryRead<ProductMaintenanceCandidateQuery>): Promise<ProductMaintenanceCandidatePage>;
 }
@@ -62,7 +62,7 @@ export class ProductMaintenanceError extends Error {
   }
 }
 export interface ProductMaintenanceClient {
-  readonly contractVersion?: 1 | 2;
+  readonly contractVersion?: 2;
   execute(command: ProductMaintenanceCommand, signal: AbortSignal): Promise<ProductMaintenanceResult>;
   receipt(command: ProductMaintenanceCommand, signal: AbortSignal): Promise<ProductMaintenanceReceipt>;
 }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { PostgresProductMaintenanceUnitOfWork, withProductMaintenanceTransaction } from "../adapters/postgres/src/product-maintenance-store.ts";
 import type { PgProductMaintenanceDriver } from "../adapters/postgres/src/product-maintenance-store.ts";
 import { appendProductSkusInTransaction, createProductMaintenanceService } from "../packages/application/src/product-maintenance-service.ts";
-import type { DocumentProductSkuAppendInput, ProductMaintenanceCommand, ProductMaintenanceDependencies, ProductMaintenanceTransaction } from "../packages/application/src/product-maintenance-ports.ts";
+import type { DocumentProductSkuAppendInput, ProductMaintenanceCommandV2, ProductMaintenanceDependencies, ProductMaintenanceTransaction } from "../packages/application/src/product-maintenance-ports.ts";
 import { CATALOGUE_PRICE_KEYS } from "../packages/application/src/catalogue-price-input.ts";
 import { actor, sid } from "./support/synthetic-fixtures.ts";
 import type { ProductMediaWriteCapability, PgProductMaintenanceContext, ProductImageColorSwapCapability } from "../adapters/postgres/src/product-maintenance-store.ts";
@@ -198,13 +198,11 @@ function imageWriteProtocol(options: {
         values: unknown[];
     }[] = [];
     let prepared = false, reads = 0, context: PgProductMaintenanceContext;
-    const row = imageRow(), rows = new Map<string, Record<string, unknown>>([[row.id, row]]), v = (command as Extract<ProductMaintenanceCommand, {
-        action: "CREATE";
-    }>).values;
+    const row = imageRow(), rows = new Map<string, Record<string, unknown>>([[row.id, row]]), v = command.values;
     if (options.cycleCount)
         for (let n = 1; n < options.cycleCount; n++)
             rows.set(id(12002 + n), { ...row, id: id(12002 + n), color_id: id(6 + n), created_by_account_id: actor.accountId });
-    const root = { id: id(12001), product_code: v.productCode, name: v.name, category_id: v.categoryId, supplier_id: v.supplierId, season_id: v.seasonId, size_group_id: v.sizeGroupId, year: v.year,
+    const root = { id: id(12001), product_code: v.productCode, name: v.name, category_id: v.categoryId, supplier_id: v.supplierId, season_id: id(4), size_group_id: v.sizeGroupId, year: v.year,
         system_item_code: v.systemItemCode, thickness: v.thickness, collar_pants_type: v.collarPantsType, default_barcode_scheme_id: v.defaultBarcodeSchemeId, enabled: true, version: 7, deleted_at: null, ...v.prices };
     const unused = async (): Promise<never> => { throw Error("UNEXPECTED_SHARED_WRITE"); };
     const driver: PgProductMaintenanceDriver = { async transaction(work) {
@@ -384,12 +382,12 @@ test("W15 product images SQL empty/absent/read failure/bad membership and orderi
     for (const rows of [[{ ...imageRow(), valid_color: false }], [{ ...imageRow(), byte_size: "0" }], [{ ...imageRow(), product_id: id(9) }], [imageRow(), imageRow()], Array.from({ length: 1001 }, () => imageRow())])
         await assert.rejects(imageProtocol({ rows }).service.readImages(actor, input, signal), { code: "INVALID_DATABASE_VALUE" });
 });
-const command: Extract<ProductMaintenanceCommand, {
+const command: Extract<ProductMaintenanceCommandV2, {
     action: "CREATE";
 }> = { action: "CREATE", requestKey: "leaf-create", values: {
-        productCode: "REAL-CODE-0001", name: "SYNTHETIC", categoryId: id(1), supplierId: id(2), sizeGroupId: id(3), seasonId: id(4), year: 2026,
+        productCode: "REAL-CODE-0001", name: "SYNTHETIC", categoryId: id(1), supplierId: id(2), sizeGroupId: id(3), seasonIds: [id(4)], year: 2026,
         systemItemCode: "0000123", thickness: null, collarPantsType: null, defaultBarcodeSchemeId: id(5), enabled: true,
-        prices: Object.fromEntries(CATALOGUE_PRICE_KEYS.map(k => [k, k === "retail_price" ? "0.00" : null])) as Extract<ProductMaintenanceCommand, {
+        prices: Object.fromEntries(CATALOGUE_PRICE_KEYS.map(k => [k, k === "retail_price" ? "0.00" : null])) as Extract<ProductMaintenanceCommandV2, {
             action: "CREATE";
         }>["values"]["prices"]
     }, skus: [{ id: null, expectedVersion: null, skuCode: "0001-A", colorId: id(6), fitId: id(7), sizeId: id(8), enabled: true }],
@@ -428,7 +426,7 @@ function setup(options: {
                         else if (options.retained && sql.includes("FROM naijue_erp.product WHERE")) {
                             const v = command.values;
                             rows = [{ id: id(20), product_code: v.productCode, name: v.name,
-                                    category_id: v.categoryId, supplier_id: v.supplierId, season_id: v.seasonId, season_ids: [], size_group_id: v.sizeGroupId, year: v.year,
+                                    category_id: v.categoryId, supplier_id: v.supplierId, season_id: id(4), season_ids: [], size_group_id: v.sizeGroupId, year: v.year,
                                     system_item_code: v.systemItemCode, thickness: v.thickness, collar_pants_type: v.collarPantsType, default_barcode_scheme_id: v.defaultBarcodeSchemeId,
                                     enabled: true, version: 7, deleted_at: null, ...v.prices }];
                         }
@@ -457,7 +455,7 @@ function setup(options: {
         } };
     const dependencies: ProductMaintenanceDependencies = { newId: kind => sid(kind, seq++), now: () => "2026-10-22T06:00:00Z",
         unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { ...(options.capacity === "missing" ? {} : { capacity: (context: PgProductMaintenanceContext) => async () => { assert.ok(context.client); assert.equal(prepared.length, 0); if (options.capacity === "full")
-                    throw Object.assign(Error("SYNTHETIC_CAPACITY_FULL"), { code: "PRODUCT_EVIDENCE_CAPACITY_EXCEEDED" }); } }), deletionGuard: null, ...(options.seasonArray ? { seasonCapability: { profile: "product-season-array-v1" as const, assertVerified(target: object) { assert.equal(target, driver); } } } : {}) }) };
+                    throw Object.assign(Error("SYNTHETIC_CAPACITY_FULL"), { code: "PRODUCT_EVIDENCE_CAPACITY_EXCEEDED" }); } }), deletionGuard: null, ...(options.seasonArray !== false ? { seasonCapability: { profile: "product-season-array-v1" as const, assertVerified(target: object) { assert.equal(target, driver); } } } : {}) }) };
     return { service: createProductMaintenanceService(dependencies), calls, driver, prepared, completed: () => completed };
 }
 function borrowedAppendInput(): DocumentProductSkuAppendInput {
@@ -502,7 +500,7 @@ test("v11 borrowed product append PG: foreign/no-size outside actual product gro
     assert.equal(queries, 0);
 });
 test("product leaf PG: actual root/SKU/raw-barcode inserts stay in injected D1 context with explicit nullable prices and creation operation", async () => {
-    const f = setup(), result = await f.service.execute(actor, command);
+    const f = setup(), result = await f.service.executeV2(actor, command);
     const writes = f.calls.filter(c => c.sql.startsWith("INSERT"));
     assert.equal(writes.length, 3);
     assert.equal(f.completed(), 1);
@@ -519,15 +517,15 @@ test("product leaf PG: actual root/SKU/raw-barcode inserts stay in injected D1 c
 });
 test("product leaf PG: missing membership blocks all native writes; raw-code collision maps safely before evidence completion", async () => {
     const f = setup({ badSize: true });
-    await assert.rejects(f.service.execute(actor, command), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
+    await assert.rejects(f.service.executeV2(actor, command), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
     assert.equal(f.calls.filter(c => c.sql.startsWith("INSERT")).length, 0);
     assert.equal(f.completed(), 0);
     const g = setup({ barcodeCollision: true });
-    await assert.rejects(g.service.execute(actor, command), { code: "BARCODE_CONFLICT" });
+    await assert.rejects(g.service.executeV2(actor, command), { code: "BARCODE_CONFLICT" });
     assert.equal(g.completed(), 0);
 });
 test("all-size seam PG protocol: original EDIT appends a dictionary size and a bound 2026 MAIN; incompatible group remains blocked", async () => {
-    const { seasonId: _legacy, ...v } = command.values, values = { ...v, seasonIds: [], defaultBarcodeSchemeId: "0e70e45e-1a51-4d44-afe8-0002cf3fb7ef" };
+    const values = { ...command.values, seasonIds: [], defaultBarcodeSchemeId: "0e70e45e-1a51-4d44-afe8-0002cf3fb7ef" };
     const added = { ...command.skus[0]!, skuCode: "EXPLICIT-SYNTHETIC-NEW-SIZE", sizeId: id(9) };
     const edit = { action: "EDIT", requestKey: "same-group-new-size", id: id(20), expectedVersion: 7, values, skus: [added], barcodes: [] };
     const f = setup({ seasonArray: true, retained: true, members: [id(8), id(9)], barcode2026: true }), saved = await f.service.executeV2(actor, edit);
@@ -689,7 +687,7 @@ test("season v2 PG: actual array column and dictionary locks share driver; EDIT 
             } };
         const unitOfWork = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null, seasonCapability: { profile: "product-season-array-v1", assertVerified(actual) { assert.equal(actual, driver); } } });
         const service = createProductMaintenanceService({ unitOfWork, newId: () => id(999), now: () => "2026-10-22T08:00:00Z" });
-        const { seasonId: _scalar, ...values } = command.values;
+        const values = command.values;
         await service.executeV2(actor, { action: "EDIT", requestKey: "array-edit", id: target, expectedVersion: 1, values: { ...values, name: "CHANGED", seasonIds: [id(44), id(4)] }, skus: [], barcodes: [] });
         const rootRead = calls.find(c => c.sql.includes("FROM naijue_erp.product WHERE"))!;
         assert.match(rootRead.sql, /season_ids/);
@@ -712,8 +710,8 @@ test("season v2 PG: actual array column and dictionary locks share driver; EDIT 
     }
 });
 test("season v2 PG: missing dictionary, malformed stored array and mismatched proof reject rather than partial writes", async () => {
-    const f = setup();
-    const { seasonId: _scalar, ...values } = command.values;
+    const f = setup({ seasonArray: false });
+    const values = command.values;
     await assert.rejects(f.service.executeV2(actor, { ...command, values: { ...values, seasonIds: [] } }), { code: "PRODUCT_SEASON_NOT_READY" });
     assert.equal(f.calls.length, 0);
     const missing = setup({ seasonArray: true });
@@ -742,7 +740,7 @@ test("season v2 PG: missing dictionary, malformed stored array and mismatched pr
 test("A01 PG leaf missing/full capacity rejects before prepared evidence or root/child writes", async () => {
     for (const capacity of ["missing", "full"] as const) {
         const f = setup({ capacity });
-        await assert.rejects(f.service.execute(actor, command), { code: capacity === "missing" ? "PRODUCT_EVIDENCE_CAPACITY_NOT_READY" : "PRODUCT_EVIDENCE_CAPACITY_EXCEEDED" });
+        await assert.rejects(f.service.executeV2(actor, command), { code: capacity === "missing" ? "PRODUCT_EVIDENCE_CAPACITY_NOT_READY" : "PRODUCT_EVIDENCE_CAPACITY_EXCEEDED" });
         assert.equal(f.prepared.length, 0);
         assert.equal(f.completed(), 0);
         assert.ok(f.calls.every(c => !/^(INSERT|UPDATE|DELETE)/.test(c.sql)));

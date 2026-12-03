@@ -2,10 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { quantity, version } from "../packages/domain/src/values.ts";
-import { actor, draft, fixture, ids, sid } from "./support/synthetic-transfer.ts";
-import type { TransferCommand, TransferDraft, TransferDocument } from "../packages/application/src/transfer-ports.ts";
+import { actor, draft, fixture, ids, sid, warehouseActor } from "./support/synthetic-transfer.ts";
+import type { TransferActor, TransferCommand, TransferDraft, TransferDocument } from "../packages/application/src/transfer-ports.ts";
 const save = (value: TransferDraft = draft(), expectedVersion: number | null = null, requestKey = "save"): TransferCommand => ({ actor, action:"SAVE", requestKey, expectedVersion:expectedVersion===null?null:version(expectedVersion), draft:value });
-const action = (name:"APPROVE"|"UNAPPROVE"|"VOID", expectedVersion:number, requestKey:string=name): TransferCommand => ({ actor,action:name,requestKey,expectedVersion:version(expectedVersion),transferId:ids.transfer });
+const action = (name:"APPROVE"|"UNAPPROVE"|"VOID", expectedVersion:number, requestKey:string=name, who:TransferActor=name==="UNAPPROVE"?warehouseActor:actor): TransferCommand => ({ actor:who,action:name,requestKey,expectedVersion:version(expectedVersion),transferId:ids.transfer });
 test("SYNTHETIC transfer: save is stock-neutral; approve posts both endpoints with exact quantities and trusted creator", async()=>{
   const f=fixture(); const value=draft(["9007199254740993"]);
   await f.service.execute(save(value)); assert.equal(f.balance(ids.fromWarehouse),0n); assert.equal(f.balance(ids.toWarehouse),0n);
@@ -84,18 +84,22 @@ test("SYNTHETIC transfer: imported ordinary draft uses the same approval and ret
   await f.service.execute(action("APPROVE",1)); assert.equal(f.balance(ids.fromWarehouse),-2n); assert.equal(f.balance(ids.toWarehouse),2n);
   assert.equal(f.store.snapshot().transfers.get(ids.transfer)?.stockBasis,"CUTOFF_HISTORY"); assert.equal(before.ledger.length,0);
 });
-test("SYNTHETIC transfer policy: salesperson may approve and unapprove a visible transfer made by another salesperson",async()=>{
+test("SYNTHETIC transfer policy: salesperson may approve a visible transfer made by another salesperson, but cannot unapprove",async()=>{
   const f=fixture(); await f.service.execute(save()); const other={...actor,accountId:sid("account",240)};
   f.store.seedIdentity({accountId:other.accountId,staffId:sid("staff",242),loginEnabled:true,role:"SALESPERSON",employmentStatus:"在职",hallId:ids.hall,hallEnabled:true});
-  await f.service.execute({...action("APPROVE",1),actor:other}); await f.service.execute({...action("UNAPPROVE",2),actor:other}); assert.equal(f.balance(ids.fromWarehouse),0n);
+  await f.service.execute({...action("APPROVE",1),actor:other});
+  await assert.rejects(f.service.execute({...action("UNAPPROVE",2,"sp-unapprove-own"),actor}),{code:"FORBIDDEN"});
+  await assert.rejects(f.service.execute({...action("UNAPPROVE",2,"sp-unapprove-other"),actor:other}),{code:"FORBIDDEN"});
+  await f.service.execute(action("UNAPPROVE",2)); assert.equal(f.balance(ids.fromWarehouse),0n);
 });
 test("SYNTHETIC transfer policy: trusted creator hall OR either endpoint hall, not creator current hall or client-selected worker",async()=>{
   const f=fixture(); await f.service.execute(save());
   for(const warehouseId of [ids.fromWarehouse,ids.toWarehouse]) f.store.seedWarehouse({id:warehouseId,hallId:ids.otherHall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
   await f.service.execute(action("APPROVE",1)); // original hall creation remains visible even after both warehouse halls differ
-  const outsider={...actor,hallId:sid("hall",999)}; await assert.rejects(f.service.execute({...action("UNAPPROVE",2),actor:outsider}),{code:"FORBIDDEN"});
+  await f.service.execute(action("UNAPPROVE",2));
+  const outsider={...actor,hallId:sid("hall",999)}; await assert.rejects(f.service.execute({...action("APPROVE",3,"outsider-approve"),actor:outsider}),{code:"FORBIDDEN"});
   f.store.seedIdentity({...f.store.snapshot().identities.get(actor.accountId)!,hallId:ids.otherHall});
-  await f.service.execute({...action("UNAPPROVE",2),actor:{...actor,hallId:ids.otherHall}}); // endpoint branch
+  await f.service.execute({...action("APPROVE",3,"endpoint-approve"),actor:{...actor,hallId:ids.otherHall}}); // endpoint branch
 });
 test("SYNTHETIC transfer policy: SAVE checks old and proposed scope, preserving original creator role/hall",async()=>{
   let calls=0; const f=fixture({authorization:{async assertAllowed(_a,_action,document,previous){calls++; if(previous&&document.header.toWarehouseId!==previous.header.toWarehouseId) throw Object.assign(new Error("scope"),{code:"FORBIDDEN"});}}});

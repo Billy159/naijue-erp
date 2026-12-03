@@ -49,11 +49,6 @@ async function setup(t: TestContext, options: {
             return { salesId: read.parameters.salesId, page: read.parameters.page, pageSize: read.parameters.pageSize, exactTotal: 1n,
                 items: [{ id: sid("audit", 500), operationId: sid("operation", 501), actorAccountId: actor.accountId, action: "SAVE", occurredAt: "2026-10-20T00:00:00Z", oldVersion: null, newVersion: version(1) }] };
         },
-        async readSettlementStatistics(read) {
-            check();
-            return { page: read.parameters.page, pageSize: read.parameters.pageSize, exactTotalAccounts: 1n, exactApprovedDocuments: 2n,
-                received: minorAmount("9007199254740993"), refunded: minorAmount("125"), accounts: [{ paymentAccountId: ids.payment, received: minorAmount("9007199254740993"), refunded: minorAmount("125") }] };
-        }
     };
     if (options.viewReader)
         reader.readViewDetail = async (read) => { viewCalls++; return reader.readDetail(read); };
@@ -109,12 +104,9 @@ test("SYNTHETIC sales query HTTP: five read routes use current trusted actor/pol
     assert.equal(history.statusCode, 200);
     assert.equal(history.json().exactTotal, "1");
     assert.equal(history.json().items[0].oldVersion, null);
-    const stats = await f.post("/sales/settlement-statistics/query", input());
-    assert.equal(stats.statusCode, 200);
-    assert.equal(stats.json().received, "9007199254740993");
-    assert.equal(stats.json().refunded, "125");
-    assert.deepEqual(f.intents.map(intent => intent.kind), ["list", "list", "detail", "history", "settlement-statistics"]);
-    assert.deepEqual(f.counts(), { policyCalls: 5, readCalls: 5 });
+    assert.equal((await f.post("/sales/settlement-statistics/query", input())).statusCode, 404);
+    assert.deepEqual(f.intents.map(intent => intent.kind), ["list", "list", "detail", "history"]);
+    assert.deepEqual(f.counts(), { policyCalls: 4, readCalls: 4 });
     assert.equal(f.app.server.listening, false);
 });
 test("SYNTHETIC sales query HTTP: authentication missing/malformed/failing and missing providers never default to global", async (t) => {
@@ -122,7 +114,7 @@ test("SYNTHETIC sales query HTTP: authentication missing/malformed/failing and m
     assert.throws(() => createSalesQueryHttpPlugin({ authenticate: async () => actor } as unknown as SalesQueryHttpOptions), /explicit trusted authorization/);
     const f = await setup(t);
     f.authenticateAs(null);
-    for (const [url, payload] of [["/sales/query", input()], ["/sales/references/query", { kind: "hall", search: "", page: 1, pageSize: 20 }], ["/sales/detail/query", { salesId: ids.sales }], ["/sales/history/query", { salesId: ids.sales, page: 1, pageSize: 20 }], ["/sales/settlement-statistics/query", input()]] as const) {
+    for (const [url, payload] of [["/sales/query", input()], ["/sales/references/query", { kind: "hall", search: "", page: 1, pageSize: 20 }], ["/sales/detail/query", { salesId: ids.sales }], ["/sales/history/query", { salesId: ids.sales, page: 1, pageSize: 20 }]] as const) {
         assert.equal((await f.post(url, payload)).statusCode, 401);
     }
     assert.deepEqual(f.counts(), { policyCalls: 0, readCalls: 0 });
@@ -242,7 +234,7 @@ test("SYNTHETIC sales filter references HTTP: simulated disconnect aborts forwar
             authorization: { async authorize() { return { kind: "restricted", clauses: [{ hallId: ids.hall }] }; } }, reader: {
                 async readReferences(read) { forwarded = read.signal; reading(); await gate; return { page: 1, exactTotal: 0n, items: [] }; },
                 async readList() { throw new Error("Unexpected list read"); }, async readDetail() { throw new Error("Unexpected detail read"); },
-                async readHistory() { throw new Error("Unexpected history read"); }, async readSettlementStatistics() { throw new Error("Unexpected statistics read"); }
+                async readHistory() { throw new Error("Unexpected history read"); }
             }
         } }));
     await app.ready();
@@ -265,21 +257,19 @@ test("SYNTHETIC sales query HTTP: list and statistics forward every selected val
             hallIds: [ids.hall, sid("hall", 99)], salespersonIds: [sid("staff", 44), sid("staff", 45)], customerIds: [ids.customer, sid("customer", 46)],
             warehouseIds: [ids.warehouse, sid("warehouse", 48)], number: "%_\\' literal" } };
     const f = await setup(t);
-    for (const url of ["/sales/query", "/sales/settlement-statistics/query"]) {
-        const response = await f.post(url, payload);
-        assert.equal(response.statusCode, 200);
-        const intent = f.intents.at(-1)!;
-        assert.deepEqual(intent.parameters, payload);
-        assert.ok(Object.isFrozen(intent.parameters));
-        assert.ok(Object.values((intent.parameters as SalesListQuery).filter).filter(Array.isArray).every(Object.isFrozen));
-        assert.equal(response.headers["cache-control"], "no-store");
-        assert.equal(typeof (url === "/sales/query" ? response.json().exactTotal : response.json().received), "string");
-    }
-    assert.deepEqual(f.counts(), { policyCalls: 2, readCalls: 2 });
+    const response = await f.post("/sales/query", payload);
+    assert.equal(response.statusCode, 200);
+    const intent = f.intents.at(-1)!;
+    assert.deepEqual(intent.parameters, payload);
+    assert.ok(Object.isFrozen(intent.parameters));
+    assert.ok(Object.values((intent.parameters as SalesListQuery).filter).filter(Array.isArray).every(Object.isFrozen));
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.equal(typeof response.json().exactTotal, "string");
+    assert.deepEqual(f.counts(), { policyCalls: 1, readCalls: 1 });
 });
 test("SYNTHETIC sales query HTTP: both query routes reject scalar aliases and invalid/duplicate/over-bound lists before policy", async (t) => {
     const f = await setup(t);
-    for (const url of ["/sales/query", "/sales/settlement-statistics/query"]) {
+    for (const url of ["/sales/query"]) {
         for (const [key, value] of [["statuses", null], ["statuses", "DRAFT"], ["statuses", ["DRAFT", "DRAFT"]], ["statuses", ["UNKNOWN"]],
             ["statuses", ["DRAFT", "APPROVED", "VOID", "DRAFT"]], ["businessTypes", ["RETURN_EXCHANGE"]], ["businessTypes", ["RETURN", "RETURN"]],
             ["hallIds", ["invalid"]], ["salespersonIds", [null]], ["customerIds", [ids.customer, ids.customer]],
@@ -297,11 +287,9 @@ test("SYNTHETIC sales query HTTP: the total body cap remains independent of vali
             hallIds: Array.from({ length: 1000 }, (_, index) => sid("hall", index + 100)),
             warehouseIds: Array.from({ length: 1000 }, (_, index) => sid("warehouse", index + 100)) } };
     assert.ok(Buffer.byteLength(JSON.stringify(payload)) > 65536);
-    for (const url of ["/sales/query", "/sales/settlement-statistics/query"]) {
-        const result = await f.post(url, payload);
-        assert.equal(result.statusCode, 413);
-        assert.equal(result.json().error.code, "BODY_TOO_LARGE");
-    }
+    const result = await f.post("/sales/query", payload);
+    assert.equal(result.statusCode, 413);
+    assert.equal(result.json().error.code, "BODY_TOO_LARGE");
     assert.deepEqual(f.counts(), { policyCalls: 0, readCalls: 0 });
 });
 test('sales detail HTTP retains exact v2 summaries only for explicit opt-in', async (t) => { const f = await setup(t); for (const value of [undefined, 'category-v1', 'unknown', 'category-v2']) {

@@ -117,14 +117,14 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 58,500", () => {
+test("architecture gate: non-test code and SQL total line count stays <= 58,000", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
     totalLines += (content.match(/\n/g) ?? []).length;
   }
-  assert.ok(totalLines <= 58_500, `Non-test code+SQL line count ${totalLines} exceeds 58,500 limit across ${files.length} files.`);
+  assert.ok(totalLines <= 58_000, `Non-test code+SQL line count ${totalLines} exceeds 58,000 limit across ${files.length} files.`);
 });
 
 test("architecture gate: tests/ contains only TypeScript files", () => {
@@ -373,7 +373,7 @@ test("architecture gate: test suite hygiene (TypeScript only, all *.test.ts exec
 });
 
 test("architecture gate: request-diagnostics route registry stays synced with HTTP plugins", () => {
-  for (const retired of ["/auth/change-password", "/product-maintenance/commands", "/accounts/commands"]) {
+  for (const retired of ["/auth/change-password", "/product-maintenance/commands", "/accounts/commands", "/sales/settlement-statistics/query", "/products/commands"]) {
     assert.equal(DIAGNOSTIC_ROUTES.has(retired), false, `Retired route ${retired} must not remain in DIAGNOSTIC_ROUTES`);
   }
   assert.equal(DIAGNOSTIC_ROUTES.has("/auth/password"), true, "/auth/password must be registered in DIAGNOSTIC_ROUTES");
