@@ -407,3 +407,22 @@ test("architecture gate: request-diagnostics route registry stays synced with HT
   }
   assert.deepEqual(missing, [], `API route(s) missing from apps/api/src/request-diagnostics.ts:\n${missing.join("\n")}`);
 });
+
+test("architecture gate: canonical UI role and hall terminology in apps/web/src", () => {
+  const violations: string[] = [];
+  const forbiddenTerms = /(?:业务员|销售员|导购|店员|仓管|库管|展厅)/;
+  const webTsFiles = collectFiles(
+    path.join(REPO_ROOT, "apps/web/src"),
+    (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
+  );
+  for (const file of webTsFiles) {
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const match = forbiddenTerms.exec(lines[i]!);
+      if (match) {
+        violations.push(`${path.relative(REPO_ROOT, file)}:${i + 1}: found "${match[0]}" — use canonical system terms (营业员, 仓库人员, 管理员, 营业厅)`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Found non-canonical UI role/hall terminology:\n${violations.join("\n")}`);
+});
