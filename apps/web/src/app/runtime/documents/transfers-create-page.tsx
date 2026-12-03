@@ -17,7 +17,7 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
  const scanPending=useRef(0),[scanPendingCount,setScanPendingCount]=useState(0);
  const pendingScan=(count:number)=>{scanPending.current=count;setScanPendingCount(count);};
  const stopScan=useRef<()=>void>(()=>{}),defaultRequest=useRef<AbortController|null>(null);
- const [discard,setDiscard]=useState(false),[recovery,setRecovery]=useState(true),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false),autoChecked=useRef<string|null>(null);
+ const [discard,setDiscard]=useState(false),[recovery,setRecovery]=useState(true),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false),autoChecked=useRef<string|null>(null),pendingApproveKey=useRef<string|null>(null);
  useEffect(()=>{
   const key=write.command?.requestKey??null;
   if(write.phase!=='uncertain'||!key){if(write.phase==='idle'||write.phase==='committed')autoChecked.current=null;return;}
@@ -50,17 +50,9 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
  },[s,p.scope,responsibleStaff]);
  const busy=approving||created.preparing||['submitting','checking','replaying','uncertain','committed'].includes(write.phase);
  const finishToView=(id:string)=>{Object.assign(p.view,{draft:emptyTransferFilter(),applied:emptyTransferFilter(),scrollTop:0,scrollLeft:0,reload:true});delete p.view.requested;p.reset();p.navigate('transfer/view/'+encodeURIComponent(id));};
- const done=()=>{const current=s.workspace.getSnapshot().write;if(current.phase==='committed'&&current.result)finishToView(current.result.transferId);};
- const save=async(andApprove=false)=>{
-  if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或关闭扫码后再保存。');return;}
-  stopScan.current();setNotice(null);
-  if(andApprove)setApproving(true);
+ const approveSaved=async(savedId:string,savedVersion:number)=>{
+  setApproving(true);
   try{
-   await s.create.save();
-   const current=s.workspace.getSnapshot().write;
-   if(current.phase!=='committed'||!current.result)return;
-   const savedId=current.result.transferId,savedVersion=current.result.version;
-   if(!andApprove){finishToView(savedId);return;}
    s.workspace.discardEditor();
    const opened=await s.workspace.openExisting(savedId);
    if(!p.scope.active)return;
@@ -72,6 +64,31 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
     if(['submitting','checking','replaying','uncertain'].includes(after.phase))return;
    }
    if(p.scope.active)finishToView(savedId);
+  }finally{if(p.scope.active)setApproving(false);}
+ };
+ const done=()=>{
+  const current=s.workspace.getSnapshot().write;
+  if(current.phase!=='committed'||!current.result)return;
+  const reqKey=current.command?.requestKey??null;
+  if(reqKey&&pendingApproveKey.current===reqKey&&current.result.status==='DRAFT'){
+   pendingApproveKey.current=null;
+   void approveSaved(current.result.transferId,current.result.version);
+   return;
+  }
+  pendingApproveKey.current=null;
+  finishToView(current.result.transferId);
+ };
+ const save=async(andApprove=false)=>{
+  if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或关闭扫码后再保存。');return;}
+  stopScan.current();setNotice(null);pendingApproveKey.current=null;
+  if(andApprove)setApproving(true);
+  try{
+   await s.create.save();
+   const current=s.workspace.getSnapshot().write;
+   if(andApprove&&['submitting','checking','replaying','uncertain'].includes(current.phase)){pendingApproveKey.current=current.command?.requestKey??null;return;}
+   if(current.phase!=='committed'||!current.result)return;
+   if(!andApprove){finishToView(current.result.transferId);return;}
+   await approveSaved(current.result.transferId,current.result.version);
   }catch{if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
   finally{if(p.scope.active)setApproving(false);}
  };

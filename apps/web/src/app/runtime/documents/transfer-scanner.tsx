@@ -2,7 +2,7 @@ import {createPortal} from 'react-dom';
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import type {DocumentScanController} from '../../../components/document-scan-controller.ts';
 import type {TransferProposalLine,TransferProposalSession,TransferProposalSnapshot} from '../../../current-form/transfer-proposal.ts';
-import {transferProposalLineIdentity,transferProposalRowKey} from '../../../current-form/transfer-proposal.ts';
+import {transferProposalLineIdentity} from '../../../current-form/transfer-proposal.ts';
 
 function playErrorBeep(){
  try{
@@ -31,7 +31,7 @@ export default function TransferScanner(p:{controller:DocumentScanController;ses
  useLayoutEffect(()=>{if(feedback==='error')retry.current?.focus({preventScroll:true});if(feedback==='success'&&success){const node=Array.from(list.current?.querySelectorAll<HTMLElement>('[data-transfer-sku]')??[]).find(row=>row.dataset.transferSku===success.key);if(node&&list.current){const bounds=node.getBoundingClientRect(),viewport=list.current.getBoundingClientRect();if(bounds.top<viewport.top)list.current.scrollTop+=bounds.top-viewport.top;else if(bounds.bottom>viewport.bottom)list.current.scrollTop+=bounds.bottom-viewport.bottom;}}},[feedback,success]);
  const dismiss=()=>{epoch.current++;p.controller.dispose();p.close();};
  const resume=(restore:boolean)=>{epoch.current++;paused.current=false;expectedDraft.current=p.session.getSnapshot().draft;setFeedback('idle');changeRaw(restore?failedCode:'');requestAnimationFrame(()=>{if(attached.current){input.current?.focus({preventScroll:true});if(restore)input.current?.select();}});};
- const removeWithUndo=(line:TransferProposalLine,label:string)=>{if(!line.sku)return;const rowKey=transferProposalRowKey(transferProposalLineIdentity(line));const matrix=Object.entries(p.session.getSnapshot().matrixQuantities).filter(([,cell])=>cell.rowKey===rowKey);const restoredQty=/^[1-9]\d{0,18}$/.test(line.quantity)?line.quantity:lastPositiveQty.current.get(line.sku.id)??'1';const safeLine=restoredQty===line.quantity?line:{...line,quantity:restoredQty};if(p.session.removeLine(line.sku.id)){if(pending.current===0)expectedDraft.current=p.session.getSnapshot().draft;setUndoLine({line:safeLine,matrix,label});}};
+ const removeWithUndo=(line:TransferProposalLine,label:string)=>{if(!line.sku)return;const beforeMatrix=p.session.getSnapshot().matrixQuantities;const restoredQty=/^[1-9]\d{0,18}$/.test(line.quantity)?line.quantity:lastPositiveQty.current.get(line.sku.id)??'1';const safeLine=restoredQty===line.quantity?line:{...line,quantity:restoredQty};if(p.session.removeLine(line.sku.id)){const afterMatrix=p.session.getSnapshot().matrixQuantities;const matrix=Object.entries(beforeMatrix).filter(([key])=>!(key in afterMatrix));if(pending.current===0)expectedDraft.current=p.session.getSnapshot().draft;setUndoLine({line:safeLine,matrix,label});}};
  const scan=()=>{
   if(composing.current||p.busy||paused.current||!p.session.canScan)return;
   const submitted=rawRef.current.trim();if(!submitted)return;

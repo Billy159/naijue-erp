@@ -6,7 +6,7 @@ import { SalesNativeCommandForm } from '../../../sales/commands/form.tsx';
 import { SalesHallReassignment } from '../../../current-form/sales-hall-reassignment.tsx';
 import { HistoricalHallNote } from '../../../sales/historical-hall-note.tsx';
 import {isLegacyExchangeSale,salesBusinessMode} from '../../../current-form/sales-business-mode.ts';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { SalesProposalForm, salesPaymentSummary } from './proposal-form.tsx';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { HttpQueryError } from '../../../transport/http-query.ts';
@@ -56,10 +56,36 @@ export default function EditDocument(p:Options&{id:string}) {
 function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;retry:()=>void}){
  const model=useSyncExternalStore(p.model.subscribe,p.model.getSnapshot,p.model.getSnapshot),editor=useSyncExternalStore(p.session.editor.subscribe,p.session.editor.getSnapshot,p.session.editor.getSnapshot);
  const [businessChoice,setBusinessChoice]=useState<'SALE'|'RETURN_EXCHANGE'|null>(salesBusinessMode(p.model.original?.document.header.businessType??'SALE'));
- const [confirmAction,setConfirmAction]=useState<'APPROVE'|'VOID'|null>(null),[actionBusy,setActionBusy]=useState(false),[actionNotice,setActionNotice]=useState(''),[historyOpen,setHistoryOpen]=useState(false);
+ const [confirmAction,setConfirmAction]=useState<'APPROVE'|'VOID'|null>(null),[actionBusy,setActionBusy]=useState(false),[actionNotice,setActionNotice]=useState(''),[historyOpen,setHistoryOpen]=useState(false),pendingApproveKey=useRef<string|null>(null);
+ const approveAfterSave=async(savedVersion:number)=>{
+  setActionBusy(true);
+  try{
+   p.view.reload=true;
+   p.session.editor.discardEditor(true);
+   if(!await p.session.editor.openExisting(p.id)||!p.scope.active){p.retry();return;}
+   const reopened=p.session.editor.getSnapshot().command.editor?.detail?.document.header;
+   if(!reopened||reopened.version!==savedVersion||reopened.status!=='DRAFT'){setActionNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');p.retry();return;}
+   await p.session.editor.submit('APPROVE');
+   if(!p.scope.active)return;
+   const write=p.session.editor.getSnapshot().command.write;
+   if(write.phase==='committed'&&write.result){
+    p.view.reload=true;p.session.editor.discardEditor(true);p.onCommitted();
+    p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));
+   }else if(!['submitting','checking','replaying','uncertain'].includes(write.phase)){
+    setActionNotice(p.session.editor.getSnapshot().command.notice??'操作尚未完成，请检查后重试。');
+   }
+  }finally{if(p.scope.active)setActionBusy(false);}
+ };
  const done=()=>{
   const write=p.session.editor.getSnapshot().command.write;
   if(write.phase==='committed'&&write.result){
+   const reqKey=write.command?.requestKey??null;
+   if(reqKey&&pendingApproveKey.current===reqKey&&write.result.status==='DRAFT'){
+    pendingApproveKey.current=null;
+    void approveAfterSave(write.result.version);
+    return;
+   }
+   pendingApproveKey.current=null;
    p.view.reload=true;
    const finalStatus=write.result.status;
    p.session.editor.discardEditor(true);
@@ -73,19 +99,16 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;re
   const intent=confirmAction;setConfirmAction(null);
   if(!intent||!p.scope.active)return;
   const originalVersion=p.model.original?.document.header.version??null;
-  setActionNotice('');setActionBusy(true);
+  setActionNotice('');pendingApproveKey.current=null;setActionBusy(true);
   try{
    if(intent==='APPROVE'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
     const saved=await p.model.save();
     if(!p.scope.active)return;
     const saveWrite=p.session.editor.getSnapshot().command.write;
+    if(['submitting','checking','replaying','uncertain'].includes(saveWrite.phase)){pendingApproveKey.current=saveWrite.command?.requestKey??null;return;}
     if(!saved||saveWrite.phase!=='committed'||!saveWrite.result)return;
-    const savedVersion=saveWrite.result.version;
-    p.view.reload=true;
-    p.session.editor.discardEditor(true);
-    if(!await p.session.editor.openExisting(p.id)||!p.scope.active){p.retry();return;}
-    const reopened=p.session.editor.getSnapshot().command.editor?.detail?.document.header;
-    if(!reopened||reopened.version!==savedVersion||reopened.status!=='DRAFT'){setActionNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');p.retry();return;}
+    await approveAfterSave(saveWrite.result.version);
+    return;
    }else if(intent==='VOID'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
     p.session.editor.discardEditor(true);
     if(!await p.session.editor.openExisting(p.id)||!p.scope.active)return;
@@ -98,7 +121,7 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;re
    if(write.phase==='committed'&&write.result){
     p.view.reload=true;p.session.editor.discardEditor(true);p.onCommitted();
     p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));
-   }else{
+   }else if(!['submitting','checking','replaying','uncertain'].includes(write.phase)){
     setActionNotice(p.session.editor.getSnapshot().command.notice??'操作尚未完成，请检查后重试。');
    }
   }finally{if(p.scope.active)setActionBusy(false);}

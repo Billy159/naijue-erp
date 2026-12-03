@@ -207,7 +207,7 @@ export class TransferProposalSession {
     if (this.#state.disposed || this.#state.draft.lines.length >= DOCUMENT_PREPARE_MAX_LINES) return false;
     const coord = lineCoordinate(line);
     if (this.#state.draft.lines.some(row => lineCoordinate(row) === coord)) return false;
-    const nextMatrix = matrixEntries.length ? { ...this.#state.matrixQuantities, ...Object.fromEntries(matrixEntries) } : undefined;
+    const nextMatrix = matrixEntries.length ? { ...Object.fromEntries(matrixEntries), ...this.#state.matrixQuantities } : undefined;
     return this.#edit({ ...this.#state.draft, lines: [...this.#state.draft.lines, line] }, nextMatrix);
   }
   applyDefaultFromWarehouse(warehouse: CurrentTransferWarehouse, expectedDraft: TransferProposal): boolean {
