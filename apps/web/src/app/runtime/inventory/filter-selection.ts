@@ -2,7 +2,7 @@ import type { Selection } from '../../../inventory/contracts.ts';
 
 export class SelectionBudgetError extends Error {constructor(maximum:number){super(`最多${maximum}项，当前选择已保留。`);}}
 export function assertSelectionBudget(value:readonly Selection[]|null,maximum:number):void{if(value&&new Set(value.map(item=>item.id)).size>maximum)throw new SelectionBudgetError(maximum);}
-export function pasteCodes(raw:string,maximum:number,maxLength:number):string[]{if(new TextEncoder().encode(raw).byteLength>65536)throw new Error('粘贴内容超过64KiB，当前选择已保留。');const codes=[...new Set(raw.split(/[\s,，;；、]+/).filter(Boolean))];if(codes.length>maximum)throw new SelectionBudgetError(maximum);if(codes.some(code=>code.length>maxLength||/[\u0000-\u001f\u007f]/.test(code)))throw new Error('款号长度或字符不符合查询要求，当前选择已保留。');return codes;}
+export function pasteCodes(raw:string,maximum:number,maxLength:number):string[]{if(new TextEncoder().encode(raw).byteLength>65536)throw new Error('一次粘贴的内容太多，请分批粘贴，当前选择已保留。');const codes=[...new Set(raw.split(/[\s,，;；、]+/).filter(Boolean))];if(codes.length>maximum)throw new SelectionBudgetError(maximum);if(codes.some(code=>code.length>maxLength||/[\u0000-\u001f\u007f]/.test(code)))throw new Error('款号长度或字符不符合查询要求，当前选择已保留。');return codes;}
 export const ALL_FILTER_VALUE='__inventory_all__';
 type Choice=Selection&{readonly disabled?:boolean};
 type Extra={readonly trigger?:{readonly value?:unknown;readonly _key?:unknown;readonly key?:unknown};readonly checked?:boolean};

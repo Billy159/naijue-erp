@@ -37,8 +37,13 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
     const result=await responsibleStaff.readCandidates({parameters:{search:'',page,pageSize:20},signal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:null});
     if(!mayDefault())return;
     const exact=result.items.find(item=>item.id===s.currentEmployee.id);
-    if(exact){s.proposal.applyDefaultResponsibleStaff(exact,s.currentEmployee.id,s.proposal.getSnapshot().draft);return;}
-    if(page*20>=result.total){setNotice('当前员工尚未在可选资料中找到，未自动指定负责人；可手动选择。');return;}
+    if(exact){s.proposal.applyDefaultResponsibleStaff(exact,s.currentEmployee.id,s.proposal.getSnapshot().draft);break;}
+    if(page*20>=result.total){setNotice('当前员工尚未在可选资料中找到，未自动指定负责人；可手动选择。');break;}
+   }
+   if(!active||signal.aborted||!s.proposal.matchesIdentity(p.scope)||!writableNew()||s.proposal.getSnapshot().draft.from)return;
+   const fromPage=await s.current.readTransferWarehouses({direction:'FROM',search:'',page:1,pageSize:20},signal).catch(()=>null);
+   if(active&&!signal.aborted&&fromPage&&fromPage.exactTotal===1n&&fromPage.items.length===1&&writableNew()){
+    s.proposal.applyDefaultFromWarehouse(fromPage.items[0]!,s.proposal.getSnapshot().draft);
    }
   }catch(error){if(mayDefault()){if(error instanceof Error&&'kind'in error&&['unauthenticated','forbidden'].includes(String(error.kind)))p.denied(error as HttpQueryError);else setNotice('当前员工资料未能读取，请手动选择负责人。');}}})();
   return()=>{active=false;controller.abort();if(defaultRequest.current===controller)defaultRequest.current=null;};
