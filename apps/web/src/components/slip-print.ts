@@ -5,48 +5,20 @@ import { transferMatrix } from '../transfers/matrix.ts';
 import type { DocumentOutput } from './document-output-contracts.ts';
 
 export type SlipPreviewViewMode = 'print-only' | 'realistic';
-export interface SlipPrintConfig {
-  readonly printerName: string; readonly viewMode: SlipPreviewViewMode; readonly offsetXMm: number; readonly offsetYMm: number;
-  readonly rowsPerPage: number; readonly hideSalesPrice: boolean; readonly salesTitle: string; readonly transferTitle: string;
-  readonly showAddress: boolean; readonly addressText: string;
-}
+export interface SlipPrintConfig { readonly printerName: string; readonly viewMode: SlipPreviewViewMode; readonly offsetXMm: number; readonly offsetYMm: number; readonly rowsPerPage: number; readonly hideSalesPrice: boolean; readonly salesTitle: string; readonly transferTitle: string; readonly showAddress: boolean; readonly addressText: string; }
 export const SLIP_PRINT_STORAGE_KEY = 'naijue.erp.slipPrintConfig.v1';
 export const DEFAULT_SLIP_ADDRESS = '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰卫亚服饰）  0571-88951680 18958021881';
-export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({
-  printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, rowsPerPage: 5, hideSalesPrice: false,
-  salesTitle: '奈爵服饰 · 销货单', transferTitle: '奈爵服饰 · 调拨单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS,
-});
-export interface SlipMatrixRow {
-  readonly groupKey: string; readonly groupLabel: string; readonly sizes: readonly string[];
-  readonly productName: string; readonly productCode: string; readonly colorLabel: string;
-  readonly quantities: readonly string[]; readonly rowQuantity: string;
-  readonly unitPrice: string | null; readonly rowAmount: string | null; readonly rowAmountMinor: bigint | null;
-}
+export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({ printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, rowsPerPage: 5, hideSalesPrice: false, salesTitle: '奈爵服饰 · 销货单', transferTitle: '奈爵服饰 · 调拨单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS });
+export interface SlipMatrixRow { readonly groupKey: string; readonly groupLabel: string; readonly sizes: readonly string[]; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly quantities: readonly string[]; readonly rowQuantity: string; readonly unitPrice: string | null; readonly rowAmount: string | null; readonly rowAmountMinor: bigint | null; }
 export interface SlipSettlementRow { readonly methodName: string; readonly accountName: string; readonly amountText: string; }
 export interface SlipPrintDocument {
-  readonly kind: 'sales' | 'transfer'; readonly status: 'DRAFT' | 'APPROVED' | 'VOID'; readonly number: string;
-  readonly businessDate: string; readonly slotCount: number; readonly rows: readonly SlipMatrixRow[];
-  readonly totalQuantity: string; readonly note: string; readonly makerName: string;
-  readonly sales?: {
-    readonly warehouseName: string; readonly customerName: string; readonly orderDiscountText: string;
-    readonly grossAmountText: string; readonly netDueText: string; readonly nonGiftQtySummary: string;
-    readonly printerUserName: string; readonly settlements: readonly SlipSettlementRow[];
-  };
-  readonly transfer?: {
-    readonly fromWarehouseName: string; readonly toWarehouseName: string;
-    readonly auditorName: string; readonly summaryText: string | null;
-  };
+  readonly kind: 'sales' | 'transfer'; readonly status: 'DRAFT' | 'APPROVED' | 'VOID'; readonly number: string; readonly businessDate: string; readonly slotCount: number; readonly rows: readonly SlipMatrixRow[]; readonly totalQuantity: string; readonly note: string; readonly makerName: string;
+  readonly sales?: { readonly warehouseName: string; readonly customerName: string; readonly orderDiscountText: string; readonly grossAmountText: string; readonly netDueText: string; readonly nonGiftQtySummary: string; readonly printerUserName: string; readonly settlements: readonly SlipSettlementRow[]; };
+  readonly transfer?: { readonly fromWarehouseName: string; readonly toWarehouseName: string; readonly auditorName: string; readonly summaryText: string | null; };
 }
-export type SlipPageEntry =
-  | { readonly kind: 'group'; readonly label: string; readonly sizes: readonly string[] }
-  | { readonly kind: 'row'; readonly seq: string; readonly row: SlipMatrixRow };
+export type SlipPageEntry = { readonly kind: 'group'; readonly label: string; readonly sizes: readonly string[] } | { readonly kind: 'row'; readonly seq: string; readonly row: SlipMatrixRow };
 export interface SlipPageSettlementItem { readonly seq: string; readonly methodName: string; readonly accountName: string; readonly amountText: string; }
-export interface SlipRenderedPage {
-  readonly pageIndex: number; readonly totalPages: number; readonly isLastPage: boolean;
-  readonly isGoodsPage: boolean; readonly isLastGoodsPage: boolean; readonly headerSizes: readonly string[];
-  readonly entries: readonly SlipPageEntry[]; readonly pageQuantity: string; readonly pageAmountText: string | null;
-  readonly settlements: readonly SlipPageSettlementItem[];
-}
+export interface SlipRenderedPage { readonly pageIndex: number; readonly totalPages: number; readonly isLastPage: boolean; readonly isGoodsPage: boolean; readonly isLastGoodsPage: boolean; readonly headerSizes: readonly string[]; readonly entries: readonly SlipPageEntry[]; readonly pageQuantity: string; readonly pageAmountText: string | null; readonly settlements: readonly SlipPageSettlementItem[]; }
 
 export function formatMinorMoney(minor: string): string {
   const value = BigInt(minor), neg = value < 0n, abs = neg ? -value : value;
@@ -426,19 +398,5 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
     const voidHtml = voidBanner ? `<div class="void-banner">${escapeHtml(voidBanner)}</div>` : '';
     return `<article class="sheet"><div class="inner" style="transform:translate(${tx},${ty})"><div class="head-bar"><h1>${escapeHtml(title)}</h1><span class="pager">第 ${page.pageIndex + 1} / ${page.totalPages} 页</span></div>${voidHtml}${metaHtml}<div class="body">${goodsTableHtml}${extraHtml}</div><div class="foot">${addressHtml}${sigHtml}</div></div></article>`;
   }).join('');
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(slip.number)} · ${escapeHtml(title)}</title><style>
-@page{size:241mm 140mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:"Songti SC","SimSun","STSong",serif}
-.sheet{position:relative;width:241mm;height:140mm;overflow:hidden;page-break-after:always;break-after:page}.sheet:last-child{page-break-after:auto;break-after:auto}
-.inner{position:absolute;left:12.5mm;right:12.5mm;top:0;bottom:0;padding:5.5mm 3.5mm 5.5mm;display:flex;flex-direction:column}
-.head-bar{position:relative;margin-bottom:1.5mm}h1{margin:0;padding:0 18mm;font-size:15pt;font-weight:700;text-align:center;letter-spacing:1mm;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pager{position:absolute;right:0;top:1mm;font-size:8.5pt}
-.meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.6mm 3mm;font-size:9pt;line-height:1.4;margin-bottom:1.5mm}.meta>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.body{flex:1;min-height:0}
-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt;line-height:1.25}th,td{border:.25mm solid #000;padding:.7mm 1mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-td.num-cell{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all}th{text-align:center;font-weight:700}
-th.size-head,.sub-head td.size-head{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all;font-size:7.5pt;line-height:1.15;padding:.4mm .5mm}.sub-head td{font-weight:700;font-size:8pt}
-.center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;margin-top:1.8mm}.settle{width:58%;font-size:8pt}.settle-full{width:58%}.settle-cont-title{font-size:8.5pt;font-weight:700;margin-bottom:1mm}
-.void-banner{text-align:center;font-size:9pt;font-weight:700;border:.35mm solid #000;padding:.5mm 2mm;margin-bottom:1.2mm}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;max-width:40%;white-space:normal;overflow-wrap:anywhere}
-.transfer-extra{display:flex;justify-content:space-between;gap:4mm;margin-top:1.8mm;font-size:8.5pt}.transfer-extra>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.transfer-extra>span:last-child{flex-shrink:0}
-.foot{margin-top:auto;padding-top:1.5mm;font-size:8.5pt;line-height:1.4}.address{margin-bottom:1mm}.sigs{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:3mm}.sigs>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-</style></head><body>${pagesHtml}</body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(slip.number)} · ${escapeHtml(title)}</title><style>@page{size:241mm 140mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:"Songti SC","SimSun","STSong",serif}.sheet{position:relative;width:241mm;height:140mm;overflow:hidden;page-break-after:always;break-after:page}.sheet:last-child{page-break-after:auto;break-after:auto}.inner{position:absolute;left:12.5mm;right:12.5mm;top:0;bottom:0;padding:5.5mm 3.5mm 5.5mm;display:flex;flex-direction:column}.head-bar{position:relative;margin-bottom:1.5mm}h1{margin:0;padding:0 18mm;font-size:15pt;font-weight:700;text-align:center;letter-spacing:1mm;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pager{position:absolute;right:0;top:1mm;font-size:8.5pt}.meta{display:grid;grid-template-columns:1.05fr 1.25fr 1fr;gap:.6mm 3mm;font-size:9pt;line-height:1.4;margin-bottom:1.5mm}.meta>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.body{flex:1;min-height:0}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt;line-height:1.25}th,td{border:.25mm solid #000;padding:.7mm 1mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}td.num-cell{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all}th{text-align:center;font-weight:700}th.size-head,.sub-head td.size-head{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:break-all;font-size:7.5pt;line-height:1.15;padding:.4mm .5mm}.sub-head td{font-weight:700;font-size:8pt}.center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;margin-top:1.8mm}.settle{width:58%;font-size:8pt}.settle-full{width:58%}.settle-cont-title{font-size:8.5pt;font-weight:700;margin-bottom:1mm}.void-banner{text-align:center;font-size:9pt;font-weight:700;border:.35mm solid #000;padding:.5mm 2mm;margin-bottom:1.2mm}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;max-width:40%;white-space:normal;overflow-wrap:anywhere}.transfer-extra{display:flex;justify-content:space-between;gap:4mm;margin-top:1.8mm;font-size:8.5pt}.transfer-extra>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.transfer-extra>span:last-child{flex-shrink:0}.foot{margin-top:auto;padding-top:1.5mm;font-size:8.5pt;line-height:1.4}.address{margin-bottom:1mm}.sigs{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:3mm}.sigs>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style></head><body>${pagesHtml}</body></html>`;
 }
