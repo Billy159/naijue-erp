@@ -497,6 +497,7 @@ const heartbeatTimer = setInterval(() => {
     emit(`仍在运行中（阶段：${phase}${detail}，已执行 ${cmdCount} 次检查）`);
   }
 }, Math.min(5000, heartbeatMs));
+heartbeatTimer.unref();
 
 function cleanup() {
   finished = true;
@@ -504,10 +505,10 @@ function cleanup() {
 }
 
 for (const sig of ["SIGINT", "SIGTERM"]) {
-  process.on(sig, () => {
+  process.once(sig, () => {
     cleanup();
+    process.exitCode = sig === "SIGINT" ? 130 : 143;
     try { child.kill(sig); } catch {}
-    process.exit(sig === "SIGINT" ? 130 : 143);
   });
 }
 
@@ -537,20 +538,23 @@ child.stderr.on("data", chunk => {
 });
 
 child.on("error", err => {
+  if (finished) return;
   cleanup();
   emitErr(`无法启动 codex：${err?.message || err}`);
-  process.exit(1);
+  process.exitCode = 1;
 });
 
 child.on("close", (code, signal) => {
+  if (finished) return;
   cleanup();
   if (stdoutBuf.trim()) handleJsonLine(stdoutBuf);
   if (stderrBuf.trim()) emitErr(truncate(stderrBuf, 160));
   if (code === 0) {
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
   emitErr(`codex 进程异常结束（exit=${code ?? "null"}, signal=${signal ?? "none"}）`);
-  process.exit(typeof code === "number" && code > 0 ? code : 1);
+  process.exitCode = typeof code === "number" && code > 0 ? code : 1;
 });
 ' "$CODEX_MODEL" "$EFFORT" "$SCHEMA_FILE" "$OUT_JSON" "$SANDBOX_CWD" "$PROMPT_FILE" "$LIVE_LOG_FILE" "$ROUND" "$HEAD_SHA" "$DIFF_FILES_COUNT" "$DIFF_BYTES" "$HEARTBEAT_SEC"; then
   post_status "error" "Codex review execution failed (round ${ROUND}/3)"
