@@ -42,7 +42,7 @@
 .slip-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .slip-sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:6px}
 .slip-settle{width:58%;font-size:11.5px}
-.slip-amount-box{font-size:12px;text-align:right;line-height:1.5;white-space:nowrap}
+.slip-amount-box{font-size:12px;text-align:right;line-height:1.5;max-width:40%;white-space:normal;overflow-wrap:anywhere}
 .slip-transfer-extra{display:flex;justify-content:space-between;gap:12px;margin-top:6px;font-size:11.5px}
 .slip-foot{margin-top:auto;padding-top:4px;font-size:11.5px;line-height:1.38}
 .slip-address{margin-bottom:4px}

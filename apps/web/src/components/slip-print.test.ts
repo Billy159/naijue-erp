@@ -99,6 +99,7 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
   assert.equal(req.printerName, 'EPSON LQ-630K');
   const winHelper = buildLocalPrintHelperScript('windows');
   assert.match(winHelper.filename, /\.bat$/);
+  assert.doesNotMatch(winHelper.content, /'%~f0'|'%DIR%'/);
   for (const line of winHelper.content.split(/\r?\n/)) {
     assert.ok(line.length < 1000, `Windows .bat line exceeded safe cmd.exe limit: ${line.length}`);
   }
@@ -108,7 +109,32 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
   assert.match(buildLocalPrintHelperScript('macos').filename, /\.sh$/);
 });
 
-test('voided documents carry explicit VOID banner on HTML and bridge payload, and >3 settlements paginate onto continuation sheets', () => {
+test('single fitName is preserved on sales print and null fitName never merges with known fitName', () => {
+  const source = salesFixture();
+  const baseLine = source.document.lines[0]!;
+  // Single fitName Y版（修身）must stay visible in printed HTML
+  const singleDoc = salesDocumentOutput(source);
+  assert.match(singleDoc.slipPrint!.rows[0]!.colorLabel, /Y版/);
+  assert.match(createDocumentPrintHtml(singleDoc), /颜色\/版型/);
+  assert.match(createDocumentPrintHtml(singleDoc), /TEST 保存颜色\/Y版/);
+
+  // Same product, color, size, dealPrice, but fitName Y版 vs null must stay separate rows
+  const mixed = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE', grossAmount: '60000', orderDiscount: '0', netDue: '60000' },
+      lines: [
+        { ...baseLine, id: '00000000-0000-0000-0000-000000003001' as typeof baseLine.id, quantity: '1', dealPrice: '30000', lineAmount: '30000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'JY01', productName: '西服', colorName: '藏青', fitName: 'Y版（修身）', sizeName: '175/L' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000003002' as typeof baseLine.id, quantity: '1', dealPrice: '30000', lineAmount: '30000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'JY01', productName: '西服', colorName: '藏青', fitName: null, sizeName: '175/L' } },
+      ],
+    },
+  });
+  assert.equal(mixed.slipPrint!.rows.length, 2);
+  assert.deepEqual(mixed.slipPrint!.rows.map(r => r.colorLabel), ['藏青/Y版', '藏青/未记录']);
+});
+
+test('voided documents carry explicit VOID banner on HTML and bridge payload, and >2 settlements paginate onto continuation sheets', () => {
   const source = salesFixture();
   const baseSettlement = source.document.settlements[0]!;
   const manySettlements = Array.from({ length: 12 }, (_, idx) => ({
@@ -126,11 +152,11 @@ test('voided documents carry explicit VOID banner on HTML and bridge payload, an
     },
   });
   const pages = paginateSlipDocument(voidSales.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, rowsPerPage: 5 });
-  // 1 goods page (holds 3 inline settlements) + 2 continuation settlement pages (8 + 1) = 3 pages, zero clipped rows
+  // 1 goods page (holds 2 inline settlements) + 2 continuation settlement pages (8 + 2) = 3 pages, zero clipped rows
   assert.equal(pages.length, 3);
   assert.equal(pages.reduce((sum, p) => sum + p.settlements.length, 0), 12);
   assert.equal(pages[1]!.isGoodsPage, false);
-  assert.equal(pages[2]!.settlements[0]!.seq, 12);
+  assert.equal(pages[2]!.settlements[0]!.seq, 11);
 
   const html = createDocumentPrintHtml(voidSales, { rowsPerPage: 5 });
   assert.match(html, /【已作废】本单已作废，不计入有效销售/);

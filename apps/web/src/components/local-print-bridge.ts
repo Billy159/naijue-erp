@@ -85,9 +85,9 @@ export function buildLocalPrintBridgeRequest(
   const sizeW = (209 - fixedTotal) / slip.slotCount;
   const widths = [
     7.5,
-    showPrice ? 34 : 45,
-    showPrice ? 20 : 23,
-    showPrice ? 13.5 : 15.5,
+    showPrice ? 30 : 41,
+    showPrice ? 19.5 : 22.5,
+    showPrice ? 18 : 20,
     ...Array.from({ length: slip.slotCount }, () => sizeW),
     12,
     ...(showPrice ? [16.5, 20.5] : []),
@@ -102,7 +102,7 @@ export function buildLocalPrintBridgeRequest(
   ];
 
   const payloadPages: LocalPrintBridgePagePayload[] = pages.map(page => {
-    const columns = page.isGoodsPage ? ['序', '存货名称', '款号', '颜色', ...page.headerSizes, '数量', ...(showPrice ? ['单价', '金额'] : [])] : [];
+    const columns = page.isGoodsPage ? ['序', '存货名称', '款号', '颜色/版型', ...page.headerSizes, '数量', ...(showPrice ? ['单价', '金额'] : [])] : [];
     const rows: { kind: 'group' | 'row' | 'total'; cells: string[] }[] = [];
     if (page.isGoodsPage) {
       if (page.entries.length === 0) {
@@ -317,7 +317,10 @@ function Print-SlipJob($job){
         $sy+=$srH
       }
     }
-    $ay=$y+8; foreach($line in @($p.amountSummary)){$g.DrawString([string]$line,$fMeta,$brush,[System.Drawing.RectangleF]::new($ox+$w*0.58,$ay,$w*0.42,16),$sfR); $ay+=16}
+    $ay=$y+8; foreach($line in @($p.amountSummary)){
+      $aw=$w*0.40; $sz=$g.MeasureString([string]$line,$fMeta,[int]([math]::Max(20.0,$aw))); $ah=[math]::Max(16,[math]::Ceiling($sz.Height+2))
+      $g.DrawString([string]$line,$fMeta,$brush,[System.Drawing.RectangleF]::new($ox+$w*0.60,$ay,$aw,$ah),$sfRW); $ay+=$ah
+    }
     if($p.transferSummary){
       $g.DrawString([string]$p.transferSummary[0],$fMeta,$brush,[System.Drawing.RectangleF]::new($ox,$y+6,$w*0.7,16),$sfL)
       $g.DrawString([string]$p.transferSummary[1],$fHead,$brush,[System.Drawing.RectangleF]::new($ox+$w*0.7,$y+6,$w*0.3,16),$sfR)
@@ -524,7 +527,12 @@ for p in pages {
         }
     }
     var ay = y + 6
-    for line in (p["amountSummary"] as? [String] ?? []) { drawText(line, in: CGRect(x: ox + w * 0.58, y: ay, width: w * 0.42, height: 14), size: 8.5, bold: false, align: .right); ay += 14 }
+    for line in (p["amountSummary"] as? [String] ?? []) {
+        let aw = w * 0.40
+        let ah = max(14, measureHeight(line, width: aw, size: 8.5, bold: false))
+        drawText(line, in: CGRect(x: ox + w * 0.60, y: ay, width: aw, height: ah), size: 8.5, bold: false, align: .right, wrap: true)
+        ay += ah
+    }
     if let ts = p["transferSummary"] as? [String], ts.count >= 2 {
         drawText(ts[0], in: CGRect(x: ox, y: y + 5, width: w * 0.7, height: 14), size: 8.5, bold: false, align: .left)
         drawText(ts[1], in: CGRect(x: ox + w * 0.7, y: y + 5, width: w * 0.3, height: 14), size: 8.5, bold: true, align: .right)
@@ -552,15 +560,11 @@ function toBase64Utf8(text: string): string {
 export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { readonly filename: string; readonly content: string } {
   if (platform === 'windows') {
     const b64 = toBase64Utf8(WINDOWS_PS1);
-  const content = [
+    const content = [
       '@echo off',
       'chcp 65001 >nul',
-      'set "DIR=%LOCALAPPDATA%\\NaijuePrintHelper"',
-      'if not exist "%DIR%" mkdir "%DIR%"',
-      'powershell -NoProfile -Command "$lines=Get-Content -LiteralPath \'%~f0\';$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');[IO.File]::WriteAllBytes(\'%DIR%\\print-helper.ps1\',[Convert]::FromBase64String($b64))" || (echo 写入打印小助手脚本失败 & pause & exit /b 1)',
-      'set "VBS=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\NaijuePrintHelper.vbs"',
-      'echo CreateObject("Wscript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""%DIR%\\print-helper.ps1""", 0, False > "%VBS%" || (echo 创建开机自启项失败 & pause & exit /b 1)',
-      'wscript.exe "%VBS%"',
+      'set "NAIJUE_BAT_SRC=%~f0"',
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');$ps1=Join-Path $dir \'print-helper.ps1\';[IO.File]::WriteAllBytes($ps1,[Convert]::FromBase64String($b64));$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[char]34;$cmd=\'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList @($vbs)" || (echo 安装本机打印小助手失败 & pause & exit /b 1)',
       'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
       'pause',
       'exit /b 0',
@@ -579,15 +583,7 @@ printf '%s' '${pyB64}' | base64 -d > "$DIR/server.py"
 printf '%s' '${swiftB64}' | base64 -d > "$DIR/render_pdf.swift"
 swiftc -O "$DIR/render_pdf.swift" -o "$DIR/render_pdf"
 PLIST="$HOME/Library/LaunchAgents/com.naijue.print-helper.plist"
-cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>com.naijue.print-helper</string>
-  <key>ProgramArguments</key><array><string>/usr/bin/python3</string><string>$DIR/server.py</string></array>
-  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
-</dict></plist>
-EOF
+python3 -c 'import plistlib,sys; p={"Label":"com.naijue.print-helper","ProgramArguments":["/usr/bin/python3",sys.argv[1]],"RunAtLoad":True,"KeepAlive":True}; open(sys.argv[2],"wb").write(plistlib.dumps(p))' "$DIR/server.py" "$PLIST"
 launchctl unload "$PLIST" 2>/dev/null || true
 launchctl load -w "$PLIST"
 echo "奈爵本机打印小助手已启动并设置开机自启，请回到浏览器点击「重新检测」。"

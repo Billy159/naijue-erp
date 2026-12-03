@@ -46,6 +46,7 @@ export interface SlipMatrixRow {
   readonly rowQuantity: string;
   readonly unitPrice: string | null;
   readonly rowAmount: string | null;
+  readonly rowAmountMinor: bigint | null;
 }
 
 export interface SlipSettlementRow {
@@ -209,17 +210,28 @@ function padQuantities(quantities: readonly string[], slotCount: number): readon
 
 const MAX_SLOTS_PER_ROW = 8;
 
+function buildFitLabels(fitNames: Iterable<string | null>): (fitName: string | null) => string {
+  const shortOwners = new Map<string, Set<string>>();
+  for (const raw of fitNames) {
+    if (!raw) continue;
+    const trimmed = raw.trim();
+    const s = shortFit(trimmed);
+    const set = shortOwners.get(s) ?? new Set<string>();
+    set.add(trimmed);
+    shortOwners.set(s, set);
+  }
+  return (fitName: string | null): string => {
+    if (!fitName || !fitName.trim()) return '未记录';
+    const trimmed = fitName.trim();
+    const s = shortFit(trimmed);
+    return (shortOwners.get(s)?.size ?? 0) > 1 ? trimmed : s;
+  };
+}
+
 export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string | null): SlipPrintDocument {
   const { header: h, lines, settlements } = data.document;
   const settleNames = new Map(data.settlementNames.map(item => [item.settlementId, item]));
-
-  const fitsByStyleColor = new Map<string, Set<string>>();
-  for (const line of lines) {
-    const key = JSON.stringify([line.snapshot.productCode ?? '', line.snapshot.productName ?? '', line.snapshot.colorName ?? '']);
-    const set = fitsByStyleColor.get(key) ?? new Set<string>();
-    if (line.snapshot.fitName) set.add(line.snapshot.fitName);
-    fitsByStyleColor.set(key, set);
-  }
+  const fitLabelOf = buildFitLabels(lines.map(line => line.snapshot.fitName));
 
   interface GroupedSalesRow {
     readonly family: 'tops' | 'numeric' | 'other';
@@ -247,14 +259,13 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
     const family = classifySize(size);
     familySizes[family].add(size);
 
-    const styleColorKey = JSON.stringify([line.snapshot.productCode ?? '', line.snapshot.productName ?? '', line.snapshot.colorName ?? '']);
-    const multiFit = (fitsByStyleColor.get(styleColorKey)?.size ?? 0) > 1;
     const baseColor = line.snapshot.colorName ?? '未记录';
-    const colorLabel = multiFit ? `${baseColor}·${shortFit(line.snapshot.fitName)}` : baseColor;
+    const fitRaw = line.snapshot.fitName;
+    const colorLabel = `${baseColor}/${fitLabelOf(fitRaw)}`;
     const displayName = (line.snapshot.productName ?? '未记录') + (line.isGift === true ? '（赠品）' : '');
     const productCode = line.snapshot.productCode ?? '未记录';
     const sign = qty < 0n ? 'NEG' : 'POS';
-    const rowKey = JSON.stringify([family, sign, productCode, displayName, colorLabel, line.dealPrice, String(line.isGift)]);
+    const rowKey = JSON.stringify([family, sign, productCode, displayName, baseColor, fitRaw ?? null, line.dealPrice, String(line.isGift)]);
 
     let entry = grouped.get(rowKey);
     if (!entry) {
@@ -316,6 +327,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
         rowQuantity: chunkQty.toString(),
         unitPrice: entry.unitPrice,
         rowAmount: formatMinorMoney(chunkAmt.toString()),
+        rowAmountMinor: chunkAmt,
       });
     }
   }
@@ -360,15 +372,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto, operatorName?: string 
 export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocument {
   const { header: h, lines } = data.document;
   const matrices = transferMatrix(data);
-  const fitsByProductColor = new Map<string, Set<string>>();
-  for (const section of matrices) {
-    for (const row of section.rows) {
-      const key = `${row.current.productId}:${row.current.colorId}`;
-      const set = fitsByProductColor.get(key) ?? new Set<string>();
-      set.add(row.current.fitId);
-      fitsByProductColor.set(key, set);
-    }
-  }
+  const fitLabelOf = buildFitLabels(matrices.flatMap(section => section.rows.map(row => row.current.fitName)));
 
   const rawRows: SlipMatrixRow[] = [];
   let maxCols = 6;
@@ -379,8 +383,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
       if (slice.length > maxCols) maxCols = Math.min(MAX_SLOTS_PER_ROW, slice.length);
       const sizeLabels = slice.map(m => m.name);
       for (const row of section.rows) {
-        const multiFit = (fitsByProductColor.get(`${row.current.productId}:${row.current.colorId}`)?.size ?? 0) > 1;
-        const colorLabel = multiFit ? `${row.current.colorName}·${shortFit(row.current.fitName)}` : row.current.colorName;
+        const colorLabel = `${row.current.colorName}/${fitLabelOf(row.current.fitName)}`;
         const chunkQty = slice.reduce((sum, m) => {
           const sku = row.skus.get(m.sizeId);
           return sum + (sku ? (row.quantities.get(sku.skuId) ?? 0n) : 0n);
@@ -401,6 +404,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
           rowQuantity: (members.length > MAX_SLOTS_PER_ROW ? chunkQty : row.total).toString(),
           unitPrice: null,
           rowAmount: null,
+          rowAmountMinor: null,
         });
       }
     }
@@ -442,15 +446,6 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
       summaryText,
     },
   };
-}
-
-function parseFormattedMinor(formatted: string): bigint {
-  const clean = formatted.replace(/,/g, '');
-  const neg = clean.startsWith('-');
-  const abs = neg ? clean.slice(1) : clean;
-  const [yuan = '0', cents = '00'] = abs.split('.');
-  const minor = BigInt(yuan) * 100n + BigInt(cents.padEnd(2, '0').slice(0, 2));
-  return neg ? -minor : minor;
 }
 
 export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintConfig): readonly SlipRenderedPage[] {
@@ -513,7 +508,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
 
       current.entries.push({ kind: 'row', seq: i + 1, row });
       current.qty += BigInt(row.rowQuantity);
-      if (row.rowAmount !== null) current.amountMinor += parseFormattedMinor(row.rowAmount);
+      if (row.rowAmountMinor !== null) current.amountMinor += row.rowAmountMinor;
       current.visualUsed += 1;
     }
     if (pages.length > 0) pages[pages.length - 1]!.isLastGoodsPage = true;
@@ -522,7 +517,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
   // Paginate settlement rows so large settlement lists (up to 200 rows) never overflow a 140mm sheet.
   if (allSettlements.length > 0) {
     const lastGoods = pages[pages.length - 1]!;
-    const inlineCap = Math.min(3, Math.max(0, 8 - lastGoods.visualUsed));
+    const inlineCap = Math.min(2, Math.max(0, 7 - lastGoods.visualUsed));
     lastGoods.settlements = allSettlements.slice(0, inlineCap);
     for (let offset = inlineCap; offset < allSettlements.length; offset += 8) {
       pages.push({
@@ -582,9 +577,9 @@ function buildPrintColgroup(kind: 'sales' | 'transfer', slotCount: number, hideP
   const sizeW = ((209 - fixedTotalMm) / slotCount).toFixed(2);
   const cols = [
     '<col style="width:7.5mm">',
-    `<col style="width:${showPrice ? '34' : '45'}mm">`,
-    `<col style="width:${showPrice ? '20' : '23'}mm">`,
-    `<col style="width:${showPrice ? '13.5' : '15.5'}mm">`,
+    `<col style="width:${showPrice ? '30' : '41'}mm">`,
+    `<col style="width:${showPrice ? '19.5' : '22.5'}mm">`,
+    `<col style="width:${showPrice ? '18' : '20'}mm">`,
     ...Array.from({ length: slotCount }, () => `<col style="width:${sizeW}mm">`),
     '<col style="width:12mm">',
     ...(showPrice ? ['<col style="width:16.5mm">', '<col style="width:20.5mm">'] : []),
@@ -652,7 +647,7 @@ export function createDocumentPrintHtml(document: DocumentOutput, configInput?: 
         : '合 计';
 
       bodyRows += `<tr class="bold"><td colspan="${4 + slip.slotCount}" class="right">${escapeHtml(subtotalLabel)}</td><td class="center num-cell">${escapeHtml(page.pageQuantity)}</td>${showPrice ? `<td></td><td class="right num-cell">${escapeHtml(page.pageAmountText ?? '')}</td>` : ''}</tr>`;
-      goodsTableHtml = `<table class="main">${colgroup}<thead><tr><th>序</th><th>存货名称</th><th>款号</th><th>颜色</th>${page.headerSizes.map(s => `<th>${escapeHtml(s)}</th>`).join('')}<th>数量</th>${showPrice ? '<th>单价</th><th>金额</th>' : ''}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+      goodsTableHtml = `<table class="main">${colgroup}<thead><tr><th>序</th><th>存货名称</th><th>款号</th><th>颜色/版型</th>${page.headerSizes.map(s => `<th>${escapeHtml(s)}</th>`).join('')}<th>数量</th>${showPrice ? '<th>单价</th><th>金额</th>' : ''}</tr></thead><tbody>${bodyRows}</tbody></table>`;
     }
 
     let extraHtml = '';
@@ -698,7 +693,7 @@ th{text-align:center;font-weight:700}
 .center{text-align:center;font-variant-numeric:tabular-nums}.right{text-align:right;font-variant-numeric:tabular-nums}.left{text-align:left}.bold{font-weight:700}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sales-extra{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;margin-top:1.8mm}
 .settle{width:58%;font-size:8pt}.settle-full{width:64%}.settle-cont-title{font-size:8.5pt;font-weight:700;margin-bottom:1mm}
-.void-banner{text-align:center;font-size:9pt;font-weight:700;border:.35mm solid #000;padding:.5mm 2mm;margin-bottom:1.2mm}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;white-space:nowrap}
+.void-banner{text-align:center;font-size:9pt;font-weight:700;border:.35mm solid #000;padding:.5mm 2mm;margin-bottom:1.2mm}.amount-box{font-size:8.5pt;text-align:right;line-height:1.5;max-width:40%;white-space:normal;overflow-wrap:anywhere}
 .transfer-extra{display:flex;justify-content:space-between;gap:4mm;margin-top:1.8mm;font-size:8.5pt}
 .foot{margin-top:auto;padding-top:1.5mm;font-size:8.5pt;line-height:1.4}.address{margin-bottom:1mm}
 .sigs{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:3mm}

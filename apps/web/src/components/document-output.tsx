@@ -214,11 +214,11 @@ function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocu
       </div>}
       <div className="slip-body">
         {page.isGoodsPage && <table className="slip-table"><colgroup>
-          <col style={{ width: '30px' }} /><col style={{ width: showPrice ? '134px' : '176px' }} /><col style={{ width: showPrice ? '78px' : '90px' }} /><col style={{ width: showPrice ? '52px' : '60px' }} />
+          <col style={{ width: '30px' }} /><col style={{ width: showPrice ? '118px' : '160px' }} /><col style={{ width: showPrice ? '76px' : '88px' }} /><col style={{ width: showPrice ? '70px' : '78px' }} />
           {Array.from({ length: slip.slotCount }, (_, i) => <col key={i} style={{ width: `${sizeW}px` }} />)}
           <col style={{ width: '46px' }} />{showPrice && <><col style={{ width: '64px' }} /><col style={{ width: '80px' }} /></>}
         </colgroup><thead><tr>
-          <th>序</th><th>存货名称</th><th>款号</th><th>颜色</th>{page.headerSizes.map((s, i) => <th key={i}>{s}</th>)}<th>数量</th>{showPrice && <><th>单价</th><th>金额</th></>}
+          <th>序</th><th>存货名称</th><th>款号</th><th>颜色/版型</th>{page.headerSizes.map((s, i) => <th key={i}>{s}</th>)}<th>数量</th>{showPrice && <><th>单价</th><th>金额</th></>}
         </tr></thead><tbody>
           {page.entries.length === 0 ? <tr><td colSpan={totalCols} className="slip-num">没有已记录明细</td></tr> : page.entries.map((entry, idx) => entry.kind === 'group'
             ? <tr key={`g-${idx}`} className="slip-sub-group"><td colSpan={4}>尺码组切换：{entry.label}</td>{entry.sizes.map((s, i) => <td key={i} className="slip-num">{s}</td>)}<td className="slip-num">小计</td>{showPrice && <><td className="slip-num">单价</td><td className="slip-num">金额</td></>}</tr>
