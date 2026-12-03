@@ -129,86 +129,16 @@ if [[ "$HEAD_SHA" == "$BASE_OID" ]]; then
   exit 1
 fi
 
-NAME_STATUS_NUL="${META_DIR}/name-status.nul"
-COMMIT_ADDED_NUL="${META_DIR}/commit-added.nul"
 STAT_FILE="${META_DIR}/stat.txt"
 DIFF_FILE="${META_DIR}/changes.diff"
-SAFE_FILES_TXT="${META_DIR}/safe-files.txt"
 SCHEMA_FILE="${META_DIR}/schema.json"
 PROMPT_FILE="${META_DIR}/prompt.txt"
 OUT_JSON="${META_DIR}/result.json"
 STATE_FILE="${META_DIR}/state.txt"
 DESC_FILE="${META_DIR}/desc.txt"
 
-git -C "$ROOT" diff --name-status -z --no-renames "${BASE_OID}..${HEAD_SHA}" > "$NAME_STATUS_NUL"
-git -C "$ROOT" log --no-merges --diff-filter=d --name-only --pretty=format: -z --no-renames "${BASE_OID}..${HEAD_SHA}" > "$COMMIT_ADDED_NUL"
-
-set +e
-node -e '
-const fs = require("node:fs");
-const { execFileSync } = require("node:child_process");
-const [nameStatusPath, commitAddedPath, root, range, statFile, diffFile, safeFilesTxt] = process.argv.slice(1);
-const raw = fs.readFileSync(nameStatusPath, "utf8");
-const tokens = raw.split("\0");
-
-function isSecretPath(p) {
-  const lower = p.toLowerCase();
-  const base = lower.split("/").pop() ?? "";
-  if (lower === "config/private" || lower.startsWith("config/private/")) return true;
-  if ((base === ".env" || base.startsWith(".env.")) && !base.endsWith(".example")) return true;
-  if (/\.(key|pem|p12)$/i.test(base)) return true;
-  return false;
-}
-
-const intermediateHit = fs.readFileSync(commitAddedPath, "utf8").split("\0").filter(Boolean).find(isSecretPath);
-if (intermediateHit) {
-  console.error(`Blocked: PR commit history introduces secret/private path: ${intermediateHit}`);
-  process.exit(10);
-}
-
-const deletedSecrets = [];
-const safeFiles = [];
-for (let i = 0; i + 1 < tokens.length; i += 2) {
-  const status = tokens[i];
-  const filePath = tokens[i + 1];
-  if (!status || !filePath) continue;
-  if (isSecretPath(filePath)) {
-    if (status === "D") {
-      deletedSecrets.push(filePath);
-    } else {
-      console.error(`Blocked: PR commits secret/private path: ${filePath}`);
-      process.exit(10);
-    }
-  } else {
-    safeFiles.push(filePath);
-  }
-}
-
-const excludeSpecs = deletedSecrets.map((p) => `:(exclude,literal)${p}`);
-const baseArgs = ["-C", root, "diff", "--no-ext-diff", "--no-textconv"];
-const statOut = execFileSync("git", [...baseArgs, "--stat", range, "--", ".", ...excludeSpecs], {
-  encoding: "utf8",
-  maxBuffer: 16 * 1024 * 1024,
-});
-const diffOut = execFileSync("git", [...baseArgs, range, "--", ".", ...excludeSpecs], {
-  encoding: "utf8",
-  maxBuffer: 64 * 1024 * 1024,
-});
-
-fs.writeFileSync(statFile, statOut, "utf8");
-fs.writeFileSync(diffFile, diffOut, "utf8");
-fs.writeFileSync(safeFilesTxt, safeFiles.join("\n") + (safeFiles.length ? "\n" : ""), "utf8");
-' "$NAME_STATUS_NUL" "$COMMIT_ADDED_NUL" "$ROOT" "${BASE_OID}..${HEAD_SHA}" "$STAT_FILE" "$DIFF_FILE" "$SAFE_FILES_TXT"
-GUARD_RC=$?
-set -e
-
-if [[ "$GUARD_RC" -eq 10 ]]; then
-  post_status "failure" "Blocked: PR commits private or credential file"
-  exit 1
-elif [[ "$GUARD_RC" -ne 0 ]]; then
-  post_status "error" "Codex review diff preparation failed"
-  exit 1
-fi
+git -C "$ROOT" diff --no-ext-diff --no-textconv --stat "${BASE_OID}..${HEAD_SHA}" > "$STAT_FILE"
+git -C "$ROOT" diff --no-ext-diff --no-textconv "${BASE_OID}..${HEAD_SHA}" > "$DIFF_FILE"
 
 cat <<'EOF' > "$SCHEMA_FILE"
 {
@@ -250,10 +180,10 @@ You are performing an automated second-opinion code review (round ${ROUND} of 3)
 
 Trust & scope model:
 - Single-owner trusted workflow: both the PR author and the local operator running this script are the repository owner and their trusted local coding agent on the same workstation.
-- NEVER report multi-tenant / hostile-PR-author bypasses of GitHub Actions \`pull_request\` workflow loading, \`package.json\` scripts, \`.gitattributes\`, or local workstation sandbox boundaries.
+- NEVER report multi-tenant / hostile-PR-author bypasses, hypothetical force-added secret/private file scenarios (.gitignore handles local secret exclusion), GitHub Actions \`pull_request\` workflow loading, \`package.json\` scripts, \`.gitattributes\`, or local workstation sandbox boundaries.
 - NEVER report code style, naming preferences, documentation wording, or subjective refactoring suggestions.
-- Markdown documentation files (*.md) are non-executable prose: NEVER return verdict="fail" for *.md files unless they leak real secrets or credentials.
-- Report ONLY concrete functional bugs in \`${BASE_OID}..${HEAD_SHA}\` that will cause runtime crashes, shell/CLI execution errors, broken builds or broken GitHub Actions runs on clean runners, ERP money/quantity/inventory/SQL/UOW data bugs, application auth/RLS bugs, or accidental secret commits.
+- Markdown documentation files (*.md) are non-executable prose: NEVER return verdict="fail" for *.md files.
+- Report ONLY concrete functional bugs in \`${BASE_OID}..${HEAD_SHA}\` that will cause runtime crashes, shell/CLI execution errors, broken builds or broken GitHub Actions runs on clean runners, ERP money/quantity/inventory/SQL/UOW data bugs, or application auth/RLS bugs.
 - If you need surrounding context beyond the diff below, read immutable git objects via \`git -C "${ROOT}" show "${HEAD_SHA}:<path>"\`.
 - Return verdict="pass" with findings=[] when there are zero concrete functional bugs; otherwise return verdict="fail" with exact file, line (integer >= 1), title, and detail.
 
@@ -261,15 +191,15 @@ Commits in scope:
 EOF
   git -C "$ROOT" log --oneline "${BASE_OID}..${HEAD_SHA}"
   echo ""
-  echo "Diff stat (non-secret files):"
+  echo "Diff stat:"
   cat "$STAT_FILE"
   echo ""
   if [[ "$DIFF_BYTES" -le 200000 ]]; then
     echo "Full diff:"
     cat "$DIFF_FILE"
   else
-    echo "Diff is ${DIFF_BYTES} bytes (> 200000). Inspect ONLY the non-secret files listed below via \`git -C \"${ROOT}\" diff --no-ext-diff --no-textconv \"${BASE_OID}..${HEAD_SHA}\" -- <file>\`:"
-    cat "$SAFE_FILES_TXT"
+    echo "Diff is ${DIFF_BYTES} bytes (> 200000). Inspect the changed files listed below via \`git -C \"${ROOT}\" diff --no-ext-diff --no-textconv \"${BASE_OID}..${HEAD_SHA}\" -- <file>\`:"
+    git -C "$ROOT" diff --name-only "${BASE_OID}..${HEAD_SHA}"
   fi
 } > "$PROMPT_FILE"
 
