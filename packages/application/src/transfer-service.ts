@@ -166,7 +166,7 @@ export function createTransferService(dependencies: TransferDependencies): {
       requireDomain(found, "RECEIPT_NOT_FOUND", "Operation receipt is unavailable");
       const stored = await tx.getTransfer(found.targetTransferId);
       requireDomain(stored, "DOCUMENT_NOT_FOUND", "Operation target is unavailable");
-      await authorization.assertAllowed(actor, found.action, stored.document, undefined, tx);
+      await authorization.assertAllowed(actor, found.action, stored.document, undefined, tx, "RECEIPT");
       return { requestKey: found.requestKey, action: found.action, status: found.status, completedAt: found.completedAt, result: found.result };
     });
   } };

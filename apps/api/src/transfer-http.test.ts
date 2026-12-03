@@ -26,9 +26,9 @@ async function setup(t: TestContext, options: {
   const dependencies: TransferDependencies = { ...data.dependencies,
     unitOfWork: options.unitOfWork ?? data.dependencies.unitOfWork,
     references: options.references ?? data.dependencies.references,
-    authorization: { async assertAllowed(context, action, document, previous, tx) {
-      await data.dependencies.authorization.assertAllowed(context, action, document, previous, tx);
-      await options.authorize?.(context, action, document, previous, tx);
+    authorization: { async assertAllowed(context, action, document, previous, tx, mode) {
+      await data.dependencies.authorization.assertAllowed(context, action, document, previous, tx, mode);
+      await options.authorize?.(context, action, document, previous, tx, mode);
     } }
   };
   app.register(createTransferHttpPlugin({ authenticate: options.authenticate ?? (async () => authenticated), dependencies }));
@@ -317,4 +317,32 @@ test("A01 transfer HTTP carries exact capacity errors and keeps rejected SAVE at
     assert.doesNotMatch(response.body, /PRIVATE_CAPACITY_FACTS/);
     assert.deepEqual(f.store.snapshot(), before);
   }
+});
+
+test("SYNTHETIC transfer HTTP: salesperson cannot submit UNAPPROVE but can recover a pre-upgrade committed UNAPPROVE receipt within hall visibility", async t => {
+  const f = await setup(t);
+  assert.equal((await f.post(save())).statusCode, 200);
+  assert.equal((await f.command("APPROVE", 1)).statusCode, 200);
+  assert.equal((await f.command("UNAPPROVE", 2, "new-unapprove")).statusCode, 403);
+  await f.store.transaction(async tx => {
+    await tx.insertReceipt({
+      id: sid("operation", 9001),
+      actorAccountId: actor.accountId,
+      requestKey: "legacy-unapprove",
+      requestHash: "legacy-hash",
+      action: "UNAPPROVE",
+      targetTransferId: ids.transfer,
+      status: "COMMITTED",
+      result: { operationId: sid("operation", 9001), transferId: ids.transfer, version: 3 as never, status: "DRAFT", ledgerEntryIds: [] },
+      completedAt: "2026-10-20T12:00:00Z",
+    });
+  });
+  const recovered = await f.app.inject({ url: "/transfers/receipts/legacy-unapprove" });
+  assert.equal(recovered.statusCode, 200, recovered.body);
+  assert.equal(recovered.json().action, "UNAPPROVE");
+  assert.equal(recovered.json().requestKey, "legacy-unapprove");
+  const current = f.store.snapshot().identities.get(actor.accountId)!;
+  f.authenticateAs({ ...actor, hallId: ids.otherHall });
+  f.store.seedIdentity({ ...current, hallId: ids.otherHall, hallEnabled: true });
+  assert.equal((await f.app.inject({ url: "/transfers/receipts/legacy-unapprove" })).statusCode, 403);
 });
