@@ -204,10 +204,18 @@ export class TransferProposalSession {
     return ok;
   }
   restoreLine(line: TransferProposalLine, matrixEntries: readonly (readonly [string, TransferProposalSnapshot['matrixQuantities'][string]])[] = []): boolean {
-    if (this.#state.disposed || this.#state.draft.lines.length >= DOCUMENT_PREPARE_MAX_LINES) return false;
+    if (this.#state.disposed) return false;
     const coord = lineCoordinate(line);
-    if (this.#state.draft.lines.some(row => lineCoordinate(row) === coord)) return false;
+    const existing = this.#state.draft.lines.find(row => lineCoordinate(row) === coord);
     const nextMatrix = matrixEntries.length ? { ...Object.fromEntries(matrixEntries), ...this.#state.matrixQuantities } : undefined;
+    if (existing) {
+      try {
+        if (!/^[1-9]\d{0,18}$/.test(existing.quantity) || !/^[1-9]\d{0,18}$/.test(line.quantity)) return false;
+        const merged = quantity((BigInt(existing.quantity) + BigInt(line.quantity)).toString()).toString();
+        return this.#edit({ ...this.#state.draft, lines: this.#state.draft.lines.map(row => row === existing ? { ...row, quantity: merged } : row) }, nextMatrix);
+      } catch { return false; }
+    }
+    if (this.#state.draft.lines.length >= DOCUMENT_PREPARE_MAX_LINES) return false;
     return this.#edit({ ...this.#state.draft, lines: [...this.#state.draft.lines, line] }, nextMatrix);
   }
   applyDefaultFromWarehouse(warehouse: CurrentTransferWarehouse, expectedDraft: TransferProposal): boolean {

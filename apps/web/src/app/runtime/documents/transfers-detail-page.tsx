@@ -20,7 +20,7 @@ const loadHistory=()=>import('./transfers-history.tsx');
 export default function NativeTransfer(p:Options&{id:string}){
  const scanPending=useRef(0),[scanPendingCount,setScanPendingCount]=useState(0);
  const pendingScan=(count:number)=>{scanPending.current=count;setScanPendingCount(count);};
- const stopScan=useRef<()=>void>(()=>{}),autoEditVersion=useRef<number|null>(null),autoChecked=useRef<string|null>(null),pendingApproveKey=useRef<string|null>(null);
+ const stopScan=useRef<()=>void>(()=>{}),autoEditVersion=useRef<number|null>(null),autoChecked=useRef<string|null>(null),pendingApproveKey=useRef<string|null>(null),pendingApproveVersion=useRef<number|null>(null);
  const [query]=useState(()=>new LatestQuery({scope:p.scope,execute:p.session.readViewedDetail,versionOf:detail=>BigInt(detail.document.header.version)})),state=useSyncExternalStore(query.subscribe,query.getSnapshot,query.getSnapshot),workspace=p.session.workspace,writeState=useSyncExternalStore(workspace.subscribe,workspace.getSnapshot,workspace.getSnapshot);
  const [editing,setEditing]=useState(false),[history,setHistory]=useState(false),[discard,setDiscard]=useState<'document'|'list'|null>(null),[confirm,setConfirm]=useState<'APPROVE'|'UNAPPROVE'|'VOID'|null>(null),[notice,setNotice]=useState(''),[recovery,setRecovery]=useState(true),[preparing,setPreparing]=useState(false);
  const run=()=>query.run({transferId:entityId('transfer',p.id)});
@@ -32,25 +32,29 @@ export default function NativeTransfer(p:Options&{id:string}){
   if(autoChecked.current!==key){autoChecked.current=key;void recover(workspace.checkReceipt());}
  },[writeState.write.phase,writeState.write.command?.requestKey]);
  const busy=preparing||workspace.existingDocument?.getSnapshot().preparing===true||['submitting','checking','replaying','uncertain','committed'].includes(writeState.write.phase);
- const refresh=async(suppressAutoEdit=false)=>{
+ const refresh=async(suppressAutoEdit=false):Promise<boolean>=>{
   const write=workspace.getSnapshot().write;
   const active=()=>workspace.matchesIdentity(p.scope)&&query.getSnapshot().phase!=='disposed';
-  if(!active()||write.phase!=='committed'||write.result?.transferId!==p.id||workspace.getSnapshot().editor?.phase==='loading')return;
+  if(!active()||write.phase!=='committed'||write.result?.transferId!==p.id||workspace.getSnapshot().editor?.phase==='loading')return false;
   const wait=workspace.readCommittedDetail(p.scope,p.id,p.session.readViewedDetail);
   if(await wait&&active()&&workspace.getSnapshot().write===write){
    const current=workspace.getSnapshot().editor?.current, shown=query.getSnapshot().success?.data;
    if(current?.document.header.id===p.id&&(!shown||current.document.header.version>=shown.document.header.version)&&workspace.adoptCurrent()&&active()){
     if(suppressAutoEdit)autoEditVersion.current=current.document.header.version;
     query.acceptAuthoritative({transferId:entityId('transfer',p.id)},current);
-    setEditing(false);p.view.reload=true;setNotice('已重新读取服务器单据。');return;
+    setEditing(false);p.view.reload=true;setNotice('已重新读取服务器单据。');return true;
    }
   }
   if(active()&&workspace.getSnapshot().write===write)setNotice('原操作已确认，当前单据尚需重新读取。');
+  return false;
  };
  const continueSavedApprove=async(savedVersion:number)=>{
-  await refresh(true);
+  pendingApproveVersion.current=savedVersion;
+  const ok=await refresh(true);
+  if(!ok||!p.scope.active)return;
+  pendingApproveVersion.current=null;
   const refreshed=query.getSnapshot().success?.data;
-  if(!refreshed||!p.scope.active)return;
+  if(!refreshed)return;
   if(refreshed.document.header.version!==savedVersion||refreshed.document.header.status!=='DRAFT'){
    autoEditVersion.current=null;
    setNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');
@@ -76,7 +80,7 @@ export default function NativeTransfer(p:Options&{id:string}){
   }
  };
  const begin=async(shown:TransferDetailDto)=>{setPreparing(true);try{if(!await workspace.openExisting(p.id)){setNotice('单据尚未读取完成，请重试。');return;}const current=workspace.getSnapshot().editor;if(current?.detail?.document.header.version!==shown.document.header.version){workspace.discardEditor();p.view.reload=true;await run();setNotice('单据已更新，请核对最新内容。');return;}if(!current.draft||!current.input){setNotice('这张历史调拨单暂不支持直接修改。');return;}const full=workspace.prepareExistingDocument();if(full)await full.initialize();if(!p.scope.active)return;const ready=full?.getSnapshot();if(ready?.phase!=='ready'||!ready.proposal){setEditing(false);setNotice(ready?.notice??'编辑资料读取未完成，已保留原单据，请重试。');return;}setEditing(true);setNotice('');}catch(error){if(p.scope.active){if(error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(error.kind))p.denied(error);else setNotice('编辑资料读取失败，已保留原单据，请重试。');}}finally{if(p.scope.active)setPreparing(false);}};
- const statusAction=async()=>{const action=confirm,shown=state.success?.data;setConfirm(null);if(!action||!shown)return;setNotice('');pendingApproveKey.current=null;setPreparing(true);try{
+ const statusAction=async()=>{const action=confirm,shown=state.success?.data;setConfirm(null);if(!action||!shown)return;setNotice('');pendingApproveKey.current=null;pendingApproveVersion.current=null;setPreparing(true);try{
   if(editing&&action==='APPROVE'&&workspace.hasDirtyDraft){
    if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成后再审核。');return;}
    stopScan.current();
@@ -94,10 +98,10 @@ export default function NativeTransfer(p:Options&{id:string}){
   else if(result==='changed'){p.view.reload=true;await run();setNotice('单据已更新，请核对最新内容后再操作。');}
   else setNotice(workspace.getSnapshot().notice??'状态操作尚未完成，请检查后重试。');
  }finally{if(p.scope.active)setPreparing(false);}};
- const save=async()=>{if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或明确关闭扫码后再保存。');return;}stopScan.current();setNotice('');pendingApproveKey.current=null;await workspace.submit('SAVE');if(workspace.getSnapshot().write.phase==='committed')await refresh();};
+ const save=async()=>{if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或明确关闭扫码后再保存。');return;}stopScan.current();setNotice('');pendingApproveKey.current=null;pendingApproveVersion.current=null;await workspace.submit('SAVE');if(workspace.getSnapshot().write.phase==='committed')await refresh();};
  const finishDiscard=(destination:'document'|'list')=>{
   if(busy||!p.scope.active||!workspace.discardEditor())return;
-  pendingApproveKey.current=null;stopScan.current();setEditing(false);setDiscard(null);
+  pendingApproveKey.current=null;pendingApproveVersion.current=null;stopScan.current();setEditing(false);setDiscard(null);
   if(destination==='list')p.navigate('transfer');else void run();
  };
  const leaveEditor=(destination:'document'|'list')=>{
@@ -118,7 +122,7 @@ export default function NativeTransfer(p:Options&{id:string}){
  },[data,p.id,p.existingEdit,editing,busy]);
  if(awaitingCurrent){
   const loading=writeState.editor?.phase==='loading';
-  return <section className="tc-workbench tc-editor"><div className="tc-head">{loadingBack}<h1>查看调拨单</h1></div><p role="status">{loading?'原操作已确认，正在读取当前单据…':notice||'原操作已确认，当前单据尚需重新读取。'}</p>{!loading&&<button className="btn" onClick={()=>void refresh()}>重新读取单据</button>}</section>;
+  return <section className="tc-workbench tc-editor"><div className="tc-head">{loadingBack}<h1>查看调拨单</h1></div><p role="status">{loading?'原操作已确认，正在读取当前单据…':notice||'原操作已确认，当前单据尚需重新读取。'}</p>{!loading&&<button className="btn" onClick={()=>{const v=pendingApproveVersion.current;if(v!==null){setPreparing(true);void continueSavedApprove(v).finally(()=>{if(p.scope.active)setPreparing(false);});}else void refresh();}}>重新读取单据</button>}</section>;
  }
  if(!data)return <section className="tc-workbench tc-editor"><div className="tc-head">{loadingBack}<h1>查看调拨单</h1></div><p role={state.error?'alert':'status'}>{state.error?'调拨单读取失败。':'正在读取调拨单…'}{!!state.error&&<button className="btn" onClick={()=>void run()}>重试</button>}</p></section>;
  const h=data.document.header,editable=p.existingEdit&&(p.session.ordinary||data.stockBasis==='RUNTIME_LEDGER');
