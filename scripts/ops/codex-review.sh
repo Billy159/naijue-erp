@@ -195,6 +195,7 @@ Trust & scope model:
 - Single-owner trusted workflow: both the PR author and the local operator running this script are the repository owner and their trusted local coding agent on the same workstation.
 - NEVER report multi-tenant / hostile-PR-author bypasses of GitHub Actions \`pull_request\` workflow loading, \`package.json\` scripts, \`.gitattributes\`, or local workstation sandbox boundaries.
 - NEVER report code style, naming preferences, documentation wording, or subjective refactoring suggestions.
+- Markdown documentation files (*.md) are non-executable prose: NEVER return verdict="fail" for *.md files unless they leak real secrets or credentials.
 - Report ONLY concrete functional bugs in \`${BASE_OID}..${HEAD_SHA}\` that will cause runtime crashes, shell/CLI execution errors, broken builds or broken GitHub Actions runs on clean runners, ERP money/quantity/inventory/SQL/UOW data bugs, application auth/RLS bugs, or accidental secret commits.
 - If you need surrounding context beyond the diff below, read immutable git objects via \`git -C "${ROOT}" show "${HEAD_SHA}:<path>"\`.
 - Return verdict="pass" with findings=[] when there are zero concrete functional bugs; otherwise return verdict="fail" with exact file, line (integer >= 1), title, and detail.
