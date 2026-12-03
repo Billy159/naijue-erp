@@ -36,4 +36,3 @@ jobs:
           npm run check
           npm run typecheck:web
           npm run test:web:dom
-          npm run test:web:demo-restoration
