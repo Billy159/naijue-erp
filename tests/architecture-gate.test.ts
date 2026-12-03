@@ -4,6 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import ts from "typescript";
 import { parseProductionRuntime35Configuration } from "../apps/api/src/production-provider-composition.ts";
+import { DIAGNOSTIC_READ_ROUTES, DIAGNOSTIC_ROUTES } from "../apps/api/src/request-diagnostics.ts";
+import { finalStyleSources } from "../apps/web/src/app/style-manifest.ts";
 
 const REPO_ROOT = process.cwd();
 const SOURCE_ROOTS = ["apps", "packages", "adapters"] as const;
@@ -115,14 +117,14 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 65,000", () => {
+test("architecture gate: non-test code and SQL total line count stays <= 58,500", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
     totalLines += (content.match(/\n/g) ?? []).length;
   }
-  assert.ok(totalLines <= 65_000, `Non-test code+SQL line count ${totalLines} exceeds 65,000 limit across ${files.length} files.`);
+  assert.ok(totalLines <= 58_500, `Non-test code+SQL line count ${totalLines} exceeds 58,500 limit across ${files.length} files.`);
 });
 
 test("architecture gate: tests/ contains only TypeScript files", () => {
@@ -205,4 +207,203 @@ test("architecture gate: baseline schema grants runtime maintenance write, seque
     [],
     `Runtime maintenance DB privileges incomplete in ${schemaPath}. Add the missing GRANT statements to ${role}:\n${missing.join("\n")}`,
   );
+});
+
+function extractAllModuleSpecifiers(file: string): string[] {
+  const source = fs.readFileSync(file, "utf8");
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const specifiers: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      specifiers.push(node.moduleSpecifier.text);
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+      specifiers.push(node.argument.literal.text);
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0]!)) {
+      specifiers.push(node.arguments[0]!.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return specifiers;
+}
+
+test("architecture gate: strict layered import matrix (runtime and type imports)", () => {
+  const violations: string[] = [];
+  for (const file of collectBusinessTsFiles()) {
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    for (const rawSpec of extractAllModuleSpecifiers(file)) {
+      const clean = rawSpec.split("?")[0]!;
+      const resolved = clean.startsWith(".") ? path.relative(REPO_ROOT, path.resolve(path.dirname(file), clean)).replace(/\\/g, "/") : clean;
+      if (rel.startsWith("packages/domain/src/")) {
+        if (!resolved.startsWith("packages/domain/src/")) {
+          violations.push(`${rel} -> ${resolved} (packages/domain must remain pure with zero external or cross-layer imports)`);
+        }
+      } else if (rel.startsWith("packages/authentication/src/")) {
+        if (!resolved.startsWith("packages/authentication/src/") && !resolved.startsWith("packages/domain/src/") && resolved !== "node:crypto" && resolved !== "node:buffer") {
+          violations.push(`${rel} -> ${resolved} (packages/authentication may only import domain, itself, and node:crypto/node:buffer)`);
+        }
+      } else if (rel.startsWith("packages/application/src/")) {
+        if (!resolved.startsWith("packages/application/src/") && !resolved.startsWith("packages/domain/src/") && !resolved.startsWith("packages/authentication/src/") && resolved !== "node:crypto" && resolved !== "node:buffer") {
+          violations.push(`${rel} -> ${resolved} (packages/application may only import domain, authentication, itself, and node:crypto/node:buffer)`);
+        }
+      } else if (rel.startsWith("adapters/postgres/src/")) {
+        if (resolved.startsWith("adapters/media/") || resolved.startsWith("apps/")) {
+          violations.push(`${rel} -> ${resolved} (adapters/postgres cannot import adapters/media or apps/*)`);
+        }
+      } else if (rel.startsWith("adapters/media/src/")) {
+        if (resolved.startsWith("adapters/postgres/") || resolved.startsWith("apps/")) {
+          violations.push(`${rel} -> ${resolved} (adapters/media cannot import adapters/postgres or apps/*)`);
+        }
+      } else if (rel.startsWith("apps/web/src/")) {
+        if (resolved.startsWith("apps/api/") || resolved.startsWith("adapters/") || resolved.startsWith("node:") || ["fastify", "pg", "sharp"].includes(resolved)) {
+          violations.push(`${rel} -> ${resolved} (apps/web cannot import backend API, adapters, server packages, or node:* builtins)`);
+        }
+      } else if (/^apps\/api\/src\/[^/]+-http\.ts$/.test(rel)) {
+        if (resolved.startsWith("adapters/")) {
+          violations.push(`${rel} -> ${resolved} (HTTP plugins in apps/api/src/*-http.ts must depend on packages/application ports, never adapters/*)`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Found layered architecture import violation(s):\n${violations.join("\n")}`);
+});
+
+test("architecture gate: zero raw naijue_erp SQL in non-test apps/api source files", () => {
+  const violations: string[] = [];
+  const apiFiles = collectFiles(
+    path.join(REPO_ROOT, "apps/api/src"),
+    (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
+  );
+  for (const file of apiFiles) {
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i]!.includes("naijue_erp.")) {
+        violations.push(`${path.relative(REPO_ROOT, file)}:${i + 1}: move SQL into adapters/postgres/src/`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Found raw SQL in apps/api/src:\n${violations.join("\n")}`);
+});
+
+test("architecture gate: frontend single-tree hygiene (no orphan tsconfigs or unreachable non-test files)", () => {
+  const webSrcRoot = path.join(REPO_ROOT, "apps/web/src");
+  const nestedTsconfigs = collectFiles(webSrcRoot, (_rel, name) => name === "tsconfig.json")
+    .map(file => path.relative(REPO_ROOT, file).replace(/\\/g, "/"))
+    .filter(rel => rel !== "apps/web/src/app/tsconfig.json");
+  assert.deepEqual(nestedTsconfigs, [], `Found orphan nested tsconfig.json under apps/web/src:\n${nestedTsconfigs.join("\n")}`);
+
+  const webFiles = collectFiles(
+    webSrcRoot,
+    (rel, name) => /\.(ts|tsx|css)$/.test(name) && !name.endsWith(".d.ts") && !isTestFile(name) && !/(?:^|\/)fixtures(?:\.test-support)?\.ts$/.test(rel),
+  );
+  const visited = new Set<string>();
+  const queue: string[] = [
+    path.join(webSrcRoot, "app/production-bootstrap.ts"),
+    path.join(webSrcRoot, "app/style-manifest.ts"),
+    path.join(webSrcRoot, "production-host/configuration.ts"),
+    path.join(webSrcRoot, "app/styles/arco-shell.css"),
+    ...Object.values(finalStyleSources).map(src => path.join(webSrcRoot, "app", src)),
+  ];
+  const resolveLocal = (fromFile: string, spec: string): string | null => {
+    const clean = spec.split("?")[0]!;
+    if (!clean.startsWith(".")) return null;
+    const base = path.resolve(path.dirname(fromFile), clean);
+    if (fs.existsSync(base) && fs.statSync(base).isFile()) return base;
+    for (const ext of [".ts", ".tsx", ".css"]) {
+      if (fs.existsSync(base + ext)) return base + ext;
+    }
+    return null;
+  };
+  while (queue.length > 0) {
+    const current = queue.pop()!;
+    if (visited.has(current) || !fs.existsSync(current)) continue;
+    visited.add(current);
+    if (current.endsWith(".css")) {
+      const css = fs.readFileSync(current, "utf8");
+      for (const match of css.matchAll(/@import\s+(?:url\()?["']([^"']+)["']\)?/g)) {
+        const target = resolveLocal(current, match[1]!);
+        if (target) queue.push(target);
+      }
+    } else {
+      for (const spec of extractAllModuleSpecifiers(current)) {
+        const target = resolveLocal(current, spec);
+        if (target) queue.push(target);
+      }
+    }
+  }
+  const unreachable = webFiles
+    .filter(file => !visited.has(file))
+    .map(file => path.relative(REPO_ROOT, file).replace(/\\/g, "/"))
+    .sort();
+  assert.deepEqual(
+    unreachable,
+    [],
+    `Found unreachable non-test frontend file(s) not referenced by production entrypoints:\n${unreachable.join("\n")}`,
+  );
+});
+
+test("architecture gate: test suite hygiene (TypeScript only, all *.test.ts executed by package.json)", () => {
+  const walkAll = (dir: string, out: string[] = []): string[] => {
+    if (!fs.existsSync(dir)) return out;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".git") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkAll(full, out);
+      else out.push(full);
+    }
+    return out;
+  };
+  const allRepoFiles = walkAll(REPO_ROOT);
+  const nonTsTests = allRepoFiles
+    .filter(file => /\.(test|spec)\.(mjs|js|cjs)$/.test(path.basename(file)))
+    .map(file => path.relative(REPO_ROOT, file).replace(/\\/g, "/"))
+    .sort();
+  assert.deepEqual(nonTsTests, [], `Found non-TypeScript test file(s); migrate to .test.ts:\n${nonTsTests.join("\n")}`);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const testGlobs = [...(pkg.scripts.test ?? "").split(/\s+/), ...(pkg.scripts["test:web:dom"] ?? "").split(/\s+/)]
+    .filter(token => token.endsWith(".test.ts"));
+  const matchers = testGlobs.map(glob => new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]+") + "$"));
+  const uncovered = allRepoFiles
+    .filter(file => file.endsWith(".test.ts"))
+    .map(file => path.relative(REPO_ROOT, file).replace(/\\/g, "/"))
+    .filter(rel => !matchers.some(rx => rx.test(rel)))
+    .sort();
+  assert.deepEqual(uncovered, [], `Found *.test.ts file(s) not covered by package.json test scripts:\n${uncovered.join("\n")}`);
+});
+
+test("architecture gate: request-diagnostics route registry stays synced with HTTP plugins", () => {
+  for (const retired of ["/auth/change-password", "/product-maintenance/commands", "/accounts/commands"]) {
+    assert.equal(DIAGNOSTIC_ROUTES.has(retired), false, `Retired route ${retired} must not remain in DIAGNOSTIC_ROUTES`);
+  }
+  assert.equal(DIAGNOSTIC_ROUTES.has("/auth/password"), true, "/auth/password must be registered in DIAGNOSTIC_ROUTES");
+  assert.equal(DIAGNOSTIC_ROUTES.has("/healthz"), true, "/healthz must be registered in DIAGNOSTIC_ROUTES");
+  assert.equal(DIAGNOSTIC_ROUTES.has("/readyz"), true, "/readyz must be registered in DIAGNOSTIC_ROUTES");
+  assert.equal(DIAGNOSTIC_READ_ROUTES.has("/products/media/:productId/:imageId/:revision/:variant"), true);
+
+  const apiDir = path.join(REPO_ROOT, "apps/api/src");
+  const httpFiles = fs.readdirSync(apiDir)
+    .filter(name => (name.endsWith("-http.ts") || name === "authentication.ts") && !isTestFile(name))
+    .map(name => path.join(apiDir, name));
+
+  const missing: string[] = [];
+  const routePattern = /^\/[a-z][a-z0-9-]*\/[a-z0-9/_:-]*(?:\/query|\/commands|\/by-id|\/uploads|\/prepare-[a-z]+|\/receipts\/:requestKey)$/;
+  for (const file of httpFiles) {
+    const source = fs.readFileSync(file, "utf8");
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+        && ["get", "post", "put", "patch", "delete"].includes(node.expression.name.text) && node.arguments.length >= 1) {
+        const arg0 = node.arguments[0]!;
+        if (ts.isStringLiteral(arg0) && arg0.text.startsWith("/") && !DIAGNOSTIC_ROUTES.has(arg0.text)) {
+          missing.push(`${path.basename(file)}: ${arg0.text}`);
+        }
+      } else if (ts.isStringLiteral(node) && routePattern.test(node.text) && !DIAGNOSTIC_ROUTES.has(node.text)) {
+        missing.push(`${path.basename(file)}: ${node.text}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  assert.deepEqual(missing, [], `API route(s) missing from apps/api/src/request-diagnostics.ts:\n${missing.join("\n")}`);
 });
