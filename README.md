@@ -24,8 +24,8 @@ npm run test:web:demo-restoration
 # 打包发布制品（输出 dist/releases/<buildId>.tar.gz 与 .sha256）
 node scripts/release/build-release.mjs --build-id <buildId>
 
-# 全自动 PR 交叉审查（Codex 只读审查并回写 GitHub codex-review 门禁状态，最多 3 轮）
-./scripts/ops/codex-review.sh --round 1
+# 全自动 PR 交叉审查（始终从受保护的 origin/main 读取可信脚本执行 Codex 只读审查，最多 3 轮）
+git fetch origin main && bash <(git show origin/main:scripts/ops/codex-review.sh) --round 1
 
 # 本地启动后端服务（需提供权限 0600 的私有运行时 JSON，字段参考 config/release/production-target.example.json）
 node apps/api/src/serve-main.ts --config /abs/path/to/runtime.json
