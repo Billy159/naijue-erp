@@ -54,11 +54,15 @@ async function setup(t: TestContext, options: { authenticate?: TransferQueryHttp
   return { app, intents, reads, counts: () => ({ policyCalls, readCalls }), authenticateAs: (value: TransferActor | null) => { currentActor = value; },
     post: (url: string, payload: unknown) => app.inject({ method: "POST", url, payload: JSON.stringify(payload), headers: { "content-type": "application/json" } }) };
 }
-test("retired transfer aggregate has no route, policy lookup or database read", async t => {
+test("transfer totals route rejects malformed input before policy and fails closed when reader omits readTotals", async t => {
   const f = await setup(t);
-  const result = await f.post("/transfers/totals/query", {});
-  assert.equal(result.statusCode, 404);
+  const bad = await f.post("/transfers/totals/query", {});
+  assert.equal(bad.statusCode, 400);
   assert.deepEqual(f.counts(), { policyCalls: 0, readCalls: 0 });
+  const missing = await f.post("/transfers/totals/query", { filter: input().filter, expectedRevision: "a".repeat(64) });
+  assert.equal(missing.statusCode, 503);
+  assert.equal(missing.json().error.code, "ORDINARY_DOCUMENTS_NOT_READY");
+  assert.deepEqual(f.counts(), { policyCalls: 1, readCalls: 0 });
 });
 test("SYNTHETIC transfer query HTTP: three read routes use trusted actor/policy, never listen, and serialize exact counts/quantities", async t => {
   const f = await setup(t); assert.equal(f.app.server.listening, false);

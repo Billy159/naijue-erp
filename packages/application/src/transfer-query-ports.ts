@@ -1,4 +1,4 @@
-import type { OrdinaryDocumentPage, OrdinaryTransferSummary } from './ordinary-document-query.ts';
+import type { OrdinaryDocumentPage, OrdinaryDocumentTotals, OrdinaryTransferSummary, OrdinaryTransferTotals, OrdinaryTransferTotalsQuery } from './ordinary-document-query.ts';
 import type { DocumentListIdentity, DocumentHistoryCoverage } from "./sales-query-ports.ts";
 import type { DocumentStatus } from "../../domain/src/documents.ts";
 import type { BusinessDate, EntityId, Version } from "../../domain/src/values.ts";
@@ -71,6 +71,7 @@ export interface TransferDetail {
 }
 export interface TrustedTransferSnapshotReader {
   readHistory?(read: TransferScopedRead<TransferHistoryQuery>): Promise<TransferHistoryPage>;
+  readTotals?(read: TransferScopedRead<OrdinaryTransferTotalsQuery>): Promise<OrdinaryDocumentTotals<OrdinaryTransferTotals>>;
   readList(read: TransferScopedRead<TransferListQuery>): Promise<TransferListPage | TransferUnifiedListPage | OrdinaryDocumentPage<OrdinaryTransferSummary>>;
   readDetail(read: TransferScopedRead<TransferDetailQuery>, currentListCategories?: true): Promise<TransferDetail>;
   readWarehouses(read: TransferScopedRead<TransferWarehouseQuery>): Promise<TransferWarehousePage>;

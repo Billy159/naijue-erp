@@ -351,8 +351,17 @@ test('native initial page gets exact count and bounded rows through one guarded 
         assert.equal(page.exactTotal, 1n);
         assert.equal(page.items.length, 1);
         assert.ok(!('exact_total' in page.items[0]!) && !('list_order_created_at' in page.items[0]!));
-        if (kind === 'transfers')
+        if (kind === 'transfers') {
+            c.calls = [];
+            c.totals = { exact_total: '1', total_quantity: '2' };
+            const totals = await f.readTransferTotals({ ...transfer(), parameters: { filter: transferFilter, expectedRevision: page.readRevision } });
+            assert.equal(totals.readRevision, page.readRevision);
+            assert.equal(totals.exactTotal, 1n);
+            assert.equal(totals.totals.totalQuantity, 2n);
+            assert.ok(c.calls.some(x => x.sql.startsWith('/* ordinary-document:totals:transfers')));
+            assert.ok(!c.calls.some(x => x.sql.startsWith('/* ordinary-document:initial-page:')));
             continue;
+        }
         c.calls = [];
         c.totals = { exact_total: '1', quantity: '2', incoming_quantity: '0', outgoing_quantity: '2', gross_amount: '2.00', order_discount: '0.00', net_due: '2.00' };
         const totals = await f.readSalesTotals({ ...sales(), parameters: { filter: salesFilter, expectedRevision: page.readRevision } });
@@ -417,4 +426,29 @@ test('ordinary sales list projects current category names for cutoff history wit
     assert.deepEqual(result.items[0]!.currentCategoryNames, ['西服', '长裤']);
     assert.equal(result.items[0]!.quantity, null);
     assert.equal(result.items[0]!.categorySummary.basis, 'UNKNOWN');
+});
+test('ordinary transfer totals verify revision, enforce hall scope, and reject changed page or invalid tokens', async () => {
+    const c = new Client();
+    c.exactTotal = '2';
+    c.pageRows = [transferRow(), transferRow({ id: id(15), number: '新调0015', quantity: '8' })];
+    c.totals = { exact_total: '2', total_quantity: '10' };
+    const f = reader(c);
+    const page = await f.reader.readTransferList(transfer());
+    const result = await f.reader.readTransferTotals({ ...transfer(), parameters: { filter: transferFilter, expectedRevision: page.readRevision } });
+    assert.equal(result.profile, 'ORDINARY_DOCUMENT_TOTALS_V1');
+    assert.equal(result.exactTotal, 2n);
+    assert.equal(result.totals.totalQuantity, 10n);
+    const sql = c.calls.find(x => x.sql.includes('ordinary-document:totals:transfers'))!.sql;
+    assertOrdinary(sql);
+    assert.match(sql, /FROM naijue_erp\.transfer_header h JOIN naijue_erp\.warehouse fw/);
+    assert.match(sql, /JOIN naijue_erp\.transfer_line l ON l\.transfer_id=h\.id AND l\.is_current/);
+    c.exactTotal = '3';
+    c.pageRows.push(transferRow({ id: id(16), number: '新调0016', quantity: '1' }));
+    await assert.rejects(f.reader.readTransferTotals({ ...transfer(), parameters: { filter: transferFilter, expectedRevision: page.readRevision } }), e => rejected(e, 'DOCUMENT_READ_CHANGED'));
+    c.exactTotal = '2';
+    c.pageRows.pop();
+    await assert.rejects(f.reader.readTransferTotals({ ...transfer(), parameters: { filter: { ...transferFilter, number: 'AL' }, expectedRevision: page.readRevision } }), e => rejected(e, 'DOCUMENT_READ_CHANGED'));
+    const fresh = reader(new Client());
+    await assert.rejects(fresh.reader.readTransferTotals({ ...transfer(), parameters: { filter: transferFilter, expectedRevision: 'bad' } }), e => rejected(e, 'INVALID_TRANSFER_QUERY'));
+    assert.equal(fresh.connects(), 0);
 });

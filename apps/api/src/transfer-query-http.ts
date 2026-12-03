@@ -1,4 +1,4 @@
-import { documentListWire, requireOrdinaryDocumentProfile, transferDetailWire } from "./document-list-wire.ts";
+import { documentListWire, ordinaryDocumentTotalsWire, requireOrdinaryDocumentProfile, transferDetailWire } from "./document-list-wire.ts";
 import type { FastifyPluginAsync } from "fastify";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import type { TransferQueryDependencies } from "../../../packages/application/src/transfer-query-ports.ts";
@@ -29,19 +29,20 @@ export function createTransferQueryHttpPlugin(options: TransferQueryHttpOptions)
       domainErrorMessage: (_code, status) => status === 403 ? "Access denied" : "Transfer read rejected",
       internalErrorMessage: "The transfer read could not be completed",
     });
-    for (const [url, read] of [["/transfers/history/query", service.readHistory], ["/transfers/query", service.readList],
+    for (const [url, read] of [["/transfers/totals/query", service.readTotals], ["/transfers/history/query", service.readHistory], ["/transfers/query", service.readList],
       ["/transfers/detail/query", service.readDetail], ["/transfers/warehouses/query", service.readWarehouses]] as const) {
       if (options.listProfile === "ordinary-v1" && options.ordinaryHistory !== true && url === "/transfers/history/query") continue;
       app.post(url, { bodyLimit: 65_536 }, async (request, reply) => {
         if (hasUnexpectedQuery(request.query)) invalidTransferQuery();
         if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
         const { actor, controller } = getContext(request);
-        if (options.listProfile === "ordinary-v1" && url === "/transfers/query") requireOrdinaryDocumentProfile(request.headers["x-naijue-document-list"]);
+        if (options.listProfile === "ordinary-v1" && (url === "/transfers/query" || url === "/transfers/totals/query")) requireOrdinaryDocumentProfile(request.headers["x-naijue-document-list"]);
         const listCategoryDetail = options.listProfile === "ordinary-v1" && url === "/transfers/detail/query"
           && request.headers["x-naijue-document-list"] === "ordinary-v1" && request.headers["x-naijue-document-summary"] === "category-v2";
         const result = listCategoryDetail ? await service.readDetail(actor, request.body, controller.signal, true) : await read(actor, request.body, controller.signal);
         return reply.type("application/json").send(exactJson(
           url === "/transfers/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"])
+          : url === "/transfers/totals/query" ? ordinaryDocumentTotalsWire(result)
           : url === "/transfers/detail/query" ? transferDetailWire(result, request.headers["x-naijue-document-summary"]) : result));
       });
     }

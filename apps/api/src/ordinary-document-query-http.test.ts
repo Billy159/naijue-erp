@@ -36,23 +36,21 @@ for (const kind of ['sales', 'transfers'] as const) {
         assert.equal(listed.json().exactTotal, '9007199254740993');
         assert.equal((await post(`/${kind}/query`, { filter, page: 3, pageSize: 20 }, 'wrong')).statusCode, 400);
         assert.equal((await post(`/${kind}/query`, { filter, page: 3, pageSize: 20 }, '')).statusCode, 400);
-        if (kind === 'sales') {
-            assert.equal((await post(`/${kind}/totals/query`, { filter, expectedRevision: revision }, '')).statusCode, 400);
-            const totals = await post(`/${kind}/totals/query`, { filter, expectedRevision: revision });
-            assert.equal(totals.statusCode, 200);
-            assert.equal(totals.json().exactTotal, '9007199254740993');
-            assert.equal(totals.headers['cache-control'], 'no-store');
-            assert.deepEqual(intents.at(-1), { kind: 'list', parameters: { filter, page: 1, pageSize: 20 } });
-            const before = calls;
-            for (const invalid of [{ filter, expectedRevision: revision, page: 1 }, { filter, expectedRevision: 'x' }, { filter, expectedRevision: revision, scope: { kind: 'all' } }])
-                assert.equal((await post(`/${kind}/totals/query`, invalid)).statusCode, 400);
-            assert.equal(calls, before);
-            for (const [code, status] of [['ORDINARY_DOCUMENTS_NOT_READY', 503], ['ORDINARY_READ_CHANGED', 409], ['DOCUMENT_READ_CHANGED', 409]] as const) {
-                failure = code;
-                const res = await post(`/${kind}/totals/query`, { filter, expectedRevision: revision });
-                assert.equal(res.statusCode, status);
-                assert.ok(!res.body.includes('PRIVATE'));
-            }
+        assert.equal((await post(`/${kind}/totals/query`, { filter, expectedRevision: revision }, '')).statusCode, 400);
+        const totals = await post(`/${kind}/totals/query`, { filter, expectedRevision: revision });
+        assert.equal(totals.statusCode, 200);
+        assert.equal(totals.json().exactTotal, '9007199254740993');
+        assert.equal(totals.headers['cache-control'], 'no-store');
+        assert.deepEqual(intents.at(-1), { kind: 'list', parameters: { filter, page: 1, pageSize: 20 } });
+        const before = calls;
+        for (const invalid of [{ filter, expectedRevision: revision, page: 1 }, { filter, expectedRevision: 'x' }, { filter, expectedRevision: revision, scope: { kind: 'all' } }])
+            assert.equal((await post(`/${kind}/totals/query`, invalid)).statusCode, 400);
+        assert.equal(calls, before);
+        for (const [code, status] of [['ORDINARY_DOCUMENTS_NOT_READY', 503], ['ORDINARY_READ_CHANGED', 409], ['DOCUMENT_READ_CHANGED', 409]] as const) {
+            failure = code;
+            const res = await post(`/${kind}/totals/query`, { filter, expectedRevision: revision });
+            assert.equal(res.statusCode, status);
+            assert.ok(!res.body.includes('PRIVATE'));
         }
     });
 }
@@ -104,7 +102,7 @@ test('Exact35 registers ordinary sales and transfer queries and authenticates be
     registerSalesRoutes(app, { pool, auth, authorization: policy, issuer, now: () => '2026-12-02T00:00:00.000Z' });
     registerTransferRoutes(app, { pool, auth, authorization: policy, issuer, now: () => '2026-12-02T00:00:00.000Z' });
     await app.ready();
-    for (const [kind, routes] of [['sales', ['query', 'totals/query', 'detail/query', 'history/query']], ['transfers', ['query', 'detail/query', 'history/query']]] as const) {
+    for (const [kind, routes] of [['sales', ['query', 'totals/query', 'detail/query', 'history/query']], ['transfers', ['query', 'totals/query', 'detail/query', 'history/query']]] as const) {
         for (const route of routes) {
             const url = `/${kind}/${route}`;
             assert.ok(app.hasRoute({ method: 'POST', url }), url);

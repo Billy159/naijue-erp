@@ -190,4 +190,11 @@ body.tc-mode .sidebar-note,body.tc-mode .proto-tag{visibility:hidden}
 .tc-doc-header>.tc-entry-actions{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;flex-wrap:wrap}
 .tc-doc-header>.tc-entry-actions>.btn{width:auto;min-width:110px}
 .tc-list-pagination>.tc-document-pagination{width:100%}
+.iw-pagination-summary{margin-left:auto;padding-right:6px;color:var(--secondary);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.iw-pagination-summary strong{color:var(--text);font-weight:500}
+.iw-pagination-summary .tc-totals-sub{color:var(--secondary)}
+.iw-pagination-summary .tc-totals-retry{border:0;background:transparent;padding:0;min-height:auto;height:auto;color:var(--primary);font-size:12px;font-weight:400;vertical-align:baseline}
+.iw-pagination-summary .tc-totals-retry:hover,.iw-pagination-summary .tc-totals-retry:focus-visible{text-decoration:underline;background:transparent;border-color:transparent}
+.iw-pagination-with-summary .actions{margin-left:0}
+@media (max-width:650px){.iw-pagination-summary{margin-left:0;padding-right:0;white-space:normal}}
 
