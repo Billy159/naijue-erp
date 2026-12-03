@@ -372,6 +372,7 @@ test('horizontal offset clamps to +-3.5mm safe band, 40-char product codes wrap 
   assert.equal(clampSlipConfig({ offsetXMm: 5 }).offsetXMm, 3.5);
   assert.equal(clampSlipConfig({ offsetXMm: -5 }).offsetXMm, -3.5);
   assert.equal(clampSlipConfig({ offsetYMm: 5 }).offsetYMm, 3.5);
+  assert.equal(clampSlipConfig({ salesRowsPerPage: 20 }).salesRowsPerPage, 15);
   assert.equal(clampSlipConfig({ transferRowsPerPage: 20 }).transferRowsPerPage, 20);
   assert.equal(clampSlipConfig({ transferRowsPerPage: 25 }).transferRowsPerPage, 20);
 
@@ -638,8 +639,24 @@ test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner heigh
   }
 
   const legacyClamped = clampSlipConfig({ rowsPerPage: 16 } as unknown as Record<string, unknown>);
-  assert.equal(legacyClamped.salesRowsPerPage, 16);
+  assert.equal(legacyClamped.salesRowsPerPage, 15);
   assert.equal(legacyClamped.transferRowsPerPage, 16);
+
+  const sSource = salesFixture(), sBase = sSource.document.lines[0]!;
+  const twentySales = Array.from({ length: 20 }, (_, idx) => ({
+    ...sBase,
+    id: `00000000-0000-0000-0000-0000000210${String(idx).padStart(2, '0')}` as typeof sBase.id,
+    skuId: `00000000-0000-0000-0000-0000000220${String(idx).padStart(2, '0')}` as typeof sBase.skuId,
+    quantity: '1',
+    dealPrice: '10000',
+    lineAmount: '10000',
+    isGift: false,
+    snapshot: { ...sBase.snapshot, productCode: `XS-${idx + 1}`, productName: `销货款${idx + 1}`, colorName: '黑', fitName: '常规', sizeName: '175/L' },
+  }));
+  const twentySalesDoc = salesDocumentOutput({ ...sSource, document: { ...sSource.document, header: { ...sSource.document.header, businessType: 'SALE', grossAmount: '200000', orderDiscount: '0', netDue: '200000' }, settlements: [], lines: twentySales } });
+  const salesCapPages = paginateSlipDocument(twentySalesDoc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 20 });
+  assert.equal(salesCapPages.length, 2, 'priced sales slip caps at 15 rows per page so amount summary never collides with address/footer');
+  assert.equal(salesCapPages[0]!.entries.filter(e => e.kind === 'row').length, 15);
 
   const css = readFileSync(new URL('./document-output.css', import.meta.url), 'utf8');
   assert.match(css, /\.slip-sheet\{[^}]*height:351px/);

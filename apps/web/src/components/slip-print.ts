@@ -35,7 +35,7 @@ export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefin
     viewMode: src.viewMode === 'realistic' ? 'realistic' : 'print-only',
     offsetXMm: clampNum(src.offsetXMm, -3.5, 3.5, DEFAULT_SLIP_PRINT_CONFIG.offsetXMm, 0.5),
     offsetYMm: clampNum(src.offsetYMm, -3.5, 3.5, DEFAULT_SLIP_PRINT_CONFIG.offsetYMm, 0.5),
-    salesRowsPerPage: clampNum(src.salesRowsPerPage ?? legacyRows, 4, 20, DEFAULT_SLIP_PRINT_CONFIG.salesRowsPerPage, 1),
+    salesRowsPerPage: clampNum(src.salesRowsPerPage ?? legacyRows, 4, 15, DEFAULT_SLIP_PRINT_CONFIG.salesRowsPerPage, 1),
     transferRowsPerPage: clampNum(src.transferRowsPerPage ?? legacyRows, 4, 20, DEFAULT_SLIP_PRINT_CONFIG.transferRowsPerPage, 1),
     hideSalesPrice: typeof src.hideSalesPrice === 'boolean' ? src.hideSalesPrice : DEFAULT_SLIP_PRINT_CONFIG.hideSalesPrice,
     salesTitle: typeof src.salesTitle === 'string' ? cleanInline(src.salesTitle).slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.salesTitle,
