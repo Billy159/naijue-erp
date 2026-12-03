@@ -202,13 +202,14 @@ test('global Pagination omits current-range copy and renders right-aligned plain
     assert.equal(calls, 1);
     assert.equal(host.querySelector('.iw-pagination-summary')?.textContent, '合计：数量 54,820 件，金额 ¥18,462,310.00');
 
-    // 3. Mixed return/exchange shows breakdown
+    // 3. Mixed return/exchange renders net quantity cleanly without breakdown parenthetical
     mode = 'mixed';
     await mod.act(async () => {
       root.render(mod.createElement(Harness, { filter: { tag: 'mixed' }, exactTotal: '38', readRevision: revMixed, page: 1, listSequence: 3 }));
     });
     assert.equal(calls, 2);
-    assert.equal(host.querySelector('.iw-pagination-summary')?.textContent, '合计：数量 61 件（售 65 / 退 4），金额 ¥24,890.00');
+    assert.equal(host.querySelector('.iw-pagination-summary')?.textContent, '合计：数量 61 件，金额 ¥24,890.00');
+    assert.equal(host.querySelectorAll('.iw-pagination-summary strong').length, 0);
 
     // 4. Zero results immediately renders zero totals with no extra request
     await mod.act(async () => {
