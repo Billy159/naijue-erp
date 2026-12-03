@@ -562,8 +562,8 @@ function run(argv) {
   }
   function makeAttrs(size, bold, align, wrap) {
     var style = $.NSMutableParagraphStyle.alloc.init;
-    style.alignment = align === "left" ? $.NSTextAlignmentLeft : (align === "right" ? $.NSTextAlignmentRight : $.NSTextAlignmentCenter);
-    style.lineBreakMode = wrap ? $.NSLineBreakByCharWrapping : $.NSLineBreakByTruncatingTail;
+    style.setAlignment(align === "left" ? $.NSTextAlignmentLeft : (align === "right" ? $.NSTextAlignmentRight : $.NSTextAlignmentCenter));
+    style.setLineBreakMode(wrap ? $.NSLineBreakByCharWrapping : $.NSLineBreakByTruncatingTail);
     var font = $.NSFont.fontWithNameSize(bold ? "STSongti-SC-Bold" : "STSongti-SC-Regular", size)
       || (bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
     var attrs = $.NSMutableDictionary.alloc.init;
@@ -586,7 +586,7 @@ function run(argv) {
   function strokeBox(x, y, rw, rh) {
     $.NSColor.blackColor.setStroke;
     var bp = $.NSBezierPath.bezierPathWithRect(cocoaRect(x, y, rw, rh));
-    bp.lineWidth = 0.6;
+    bp.setLineWidth(0.6);
     bp.stroke;
   }
   function drawTxt(text, x, y, rw, rh, size, bold, align, wrap) {
@@ -607,10 +607,10 @@ function run(argv) {
     var rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
       null, pw, ph, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0
     );
-    rep.size = $.NSMakeSize(pageW, pageH);
+    rep.setSize($.NSMakeSize(pageW, pageH));
     var gctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
     $.NSGraphicsContext.saveGraphicsState;
-    $.NSGraphicsContext.currentContext = gctx;
+    $.NSGraphicsContext.setCurrentContext(gctx);
     $.NSColor.whiteColor.setFill;
     $.NSBezierPath.fillRect($.NSMakeRect(0, 0, pageW, pageH));
 

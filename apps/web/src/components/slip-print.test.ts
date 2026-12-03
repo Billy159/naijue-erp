@@ -321,6 +321,27 @@ test('8-size-column priced sales slip wraps long size headers without truncation
       execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', jxaPath, jsonPath, pdfPath], { stdio: 'pipe' });
       const pdfBytes = readFileSync(pdfPath);
       assert.equal(pdfBytes.subarray(0, 5).toString('ascii'), '%PDF-');
+      const inspectOut = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
+        ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
+        function run(argv) {
+          var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
+          var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(683, 397), $.kPDFDisplayBoxMediaBox);
+          var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
+          var whitePx = 0, inkPx = 0;
+          for (var y = 10; y < 390; y += 3) {
+            for (var x = 30; x < 650; x += 3) {
+              var c = rep.colorAtXY(x, y);
+              if (c.redComponent > 0.95 && c.alphaComponent > 0.95) whitePx++;
+              if (c.redComponent < 0.4 && c.alphaComponent > 0.9) inkPx++;
+            }
+          }
+          return JSON.stringify({ pages: Number(doc.pageCount), whitePx: whitePx, inkPx: inkPx });
+        }
+      `, '--', pdfPath], { encoding: 'utf8' }).trim();
+      const inspected = JSON.parse(inspectOut) as { pages: number; whitePx: number; inkPx: number };
+      assert.ok(inspected.pages >= 1);
+      assert.ok(inspected.whitePx > 1000, `expected white paper pixels, got ${inspectOut}`);
+      assert.ok(inspected.inkPx > 50, `expected black ink pixels, got ${inspectOut}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
