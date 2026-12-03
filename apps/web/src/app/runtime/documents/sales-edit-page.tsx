@@ -72,18 +72,25 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;re
  const runStatusAction=async()=>{
   const intent=confirmAction;setConfirmAction(null);
   if(!intent||!p.scope.active)return;
+  const originalVersion=p.model.original?.document.header.version??null;
   setActionNotice('');setActionBusy(true);
   try{
    if(intent==='APPROVE'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
     const saved=await p.model.save();
     if(!p.scope.active)return;
-    if(!saved||p.session.editor.getSnapshot().command.write.phase!=='committed')return;
+    const saveWrite=p.session.editor.getSnapshot().command.write;
+    if(!saved||saveWrite.phase!=='committed'||!saveWrite.result)return;
+    const savedVersion=saveWrite.result.version;
     p.view.reload=true;
     p.session.editor.discardEditor(true);
     if(!await p.session.editor.openExisting(p.id)||!p.scope.active){p.retry();return;}
+    const reopened=p.session.editor.getSnapshot().command.editor?.detail?.document.header;
+    if(!reopened||reopened.version!==savedVersion||reopened.status!=='DRAFT'){setActionNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');p.retry();return;}
    }else if(intent==='VOID'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
     p.session.editor.discardEditor(true);
     if(!await p.session.editor.openExisting(p.id)||!p.scope.active)return;
+    const reopened=p.session.editor.getSnapshot().command.editor?.detail?.document.header;
+    if(!reopened||(originalVersion!==null&&reopened.version!==originalVersion)||reopened.status!=='DRAFT'){setActionNotice('单据已被其他人修改，请核对最新内容后再确认作废。');p.retry();return;}
    }
    await p.session.editor.submit(intent);
    if(!p.scope.active)return;

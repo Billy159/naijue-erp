@@ -53,17 +53,23 @@ export default function NativeTransfer(p:Options&{id:string}){
    if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成后再审核。');return;}
    stopScan.current();
    await workspace.submit('SAVE');
-   if(!p.scope.active||workspace.getSnapshot().write.phase!=='committed')return;
+   const saveWrite=workspace.getSnapshot().write;
+   if(!p.scope.active||saveWrite.phase!=='committed'||!saveWrite.result)return;
+   const savedVersion=saveWrite.result.version;
    await refresh();
    const refreshed=query.getSnapshot().success?.data;
    if(!refreshed||!p.scope.active)return;
+   if(refreshed.document.header.version!==savedVersion||refreshed.document.header.status!=='DRAFT'){
+    setNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');
+    return;
+   }
    const result=await submitDisplayedTransferAction(p.session,refreshed,'APPROVE');
    if(result==='committed')await refresh();
    else if(result==='changed'){p.view.reload=true;await run();setNotice('单据已更新，请核对最新内容后再操作。');}
    else setNotice(workspace.getSnapshot().notice??'审核尚未完成，已保存草稿。');
    return;
   }
-  if(editing&&action==='VOID'){stopScan.current();workspace.discardEditor();setEditing(false);}
+  if(editing&&(action==='VOID'||action==='APPROVE')){stopScan.current();workspace.discardEditor();setEditing(false);}
   const result=await submitDisplayedTransferAction(p.session,shown,action);
   if(result==='committed')await refresh();
   else if(result==='changed'){p.view.reload=true;await run();setNotice('单据已更新，请核对最新内容后再操作。');}

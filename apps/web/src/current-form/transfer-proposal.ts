@@ -203,11 +203,12 @@ export class TransferProposalSession {
     if (ok && !lines.some(row => transferProposalRowKey(transferProposalLineIdentity(row)) === key)) this.#publish({ matrixQuantities: Object.fromEntries(Object.entries(this.#state.matrixQuantities).filter(([, cell]) => cell.rowKey !== key)) });
     return ok;
   }
-  restoreLine(line: TransferProposalLine): boolean {
+  restoreLine(line: TransferProposalLine, matrixEntries: readonly (readonly [string, TransferProposalSnapshot['matrixQuantities'][string]])[] = []): boolean {
     if (this.#state.disposed || this.#state.draft.lines.length >= DOCUMENT_PREPARE_MAX_LINES) return false;
     const coord = lineCoordinate(line);
     if (this.#state.draft.lines.some(row => lineCoordinate(row) === coord)) return false;
-    return this.#edit({ ...this.#state.draft, lines: [...this.#state.draft.lines, line] });
+    const nextMatrix = matrixEntries.length ? { ...this.#state.matrixQuantities, ...Object.fromEntries(matrixEntries) } : undefined;
+    return this.#edit({ ...this.#state.draft, lines: [...this.#state.draft.lines, line] }, nextMatrix);
   }
   applyDefaultFromWarehouse(warehouse: CurrentTransferWarehouse, expectedDraft: TransferProposal): boolean {
     if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#state.dirty || this.#state.draft !== expectedDraft || this.#state.draft.from !== null || this.#state.draft.to?.id === warehouse.id) return false;

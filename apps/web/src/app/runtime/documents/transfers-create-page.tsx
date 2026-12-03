@@ -59,12 +59,13 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
    await s.create.save();
    const current=s.workspace.getSnapshot().write;
    if(current.phase!=='committed'||!current.result)return;
-   const savedId=current.result.transferId;
+   const savedId=current.result.transferId,savedVersion=current.result.version;
    if(!andApprove){finishToView(savedId);return;}
    s.workspace.discardEditor();
    const opened=await s.workspace.openExisting(savedId);
    if(!p.scope.active)return;
-   if(opened){
+   const reopened=s.workspace.getSnapshot().editor?.detail?.document.header;
+   if(opened&&reopened&&reopened.version===savedVersion&&reopened.status==='DRAFT'){
     await s.workspace.submit('APPROVE');
     if(!p.scope.active)return;
     const after=s.workspace.getSnapshot().write;

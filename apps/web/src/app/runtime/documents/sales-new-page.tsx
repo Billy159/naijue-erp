@@ -86,12 +86,13 @@ export default function NewDocument(p:Options){
    await session.create.save();
    const write=session.editor.getSnapshot().command.write;
    if(write.phase!=='committed'||!write.result)return;
-   const savedId=write.result.salesId;
+   const savedId=write.result.salesId,savedVersion=write.result.version;
    if(!andApprove){finishNavigation(savedId,false);return;}
    session.editor.discardEditor(true);
    const opened=await session.editor.openExisting(savedId);
    if(!p.scope.active)return;
-   if(opened){
+   const reopened=session.editor.getSnapshot().command.editor?.detail?.document.header;
+   if(opened&&reopened&&reopened.version===savedVersion&&reopened.status==='DRAFT'){
     const approved=await session.editor.submit('APPROVE');
     if(!p.scope.active)return;
     const after=session.editor.getSnapshot().command.write;
