@@ -503,7 +503,7 @@ test('TransferScanner locks input immediately on failed scan and resumes only af
       getSnapshot: () => proposalSnapshot,
       setQuantity: () => true,
       removeLine: () => true,
-      restoreLine: () => true,
+      restoreSnapshot: () => true,
     };
 
     await actFn!(async () => {

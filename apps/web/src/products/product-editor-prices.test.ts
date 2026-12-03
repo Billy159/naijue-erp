@@ -98,12 +98,20 @@ test('ProductEditorPrices DOM paste validates atomically and supports tabs, CRLF
       return event;
     }
 
-    for (const raw of ['11\nabc\n33', '11\n-1', '11\n1.234', '11\n1e3', '11\n10000000000000000']) {
+    for (const raw of ['11\nabc\n33', '11\n-1', '11\n1.234', '11\n1e3', '11\n10000000000000000', '11\n12,50']) {
       assert.equal((await paste(raw)).defaultPrevented, true);
       assert.deepEqual(prices, original);
       assert.equal(changes.length, 0);
       assert.match(errors[0] ?? '', /非负金额/);
     }
+    assert.equal((await paste('12,50')).defaultPrevented, true);
+    assert.deepEqual(prices, original);
+    assert.equal(changes.length, 0);
+    assert.match(errors[0] ?? '', /非负金额/);
+    await paste('¥1,280.50\t2,000');
+    assert.equal(prices.purchase_price, '1280.50');
+    assert.equal(prices.retail_price, '2000');
+    assert.equal(changes.length, 1);
     await paste('1\n2\n3\n4\n5\n6\n7\n8\n9\n10');
     assert.deepEqual(prices, original);
     assert.match(errors[0] ?? '', /最多可粘贴 9 项/);

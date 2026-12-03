@@ -39,32 +39,38 @@ export default function EditDocument(p:Options&{id:string}) {
  const exit=useEditExit(p,editor.commands.hasUnresolvedWrite,()=>editor.hasDirtyDraft);
  const [legacyExchange,setLegacyExchange]=useState<NonNullable<ReturnType<typeof editor.getSnapshot>['command']['editor']>['detail']|null>(null);
  const [fallback,setFallback]=useState<'ordinary'|'preserving'|null>(null);
- const [model,setModel]=useState<SalesExistingDocumentSession|null>(null),[notice,setNotice]=useState('正在读取单据…'),[attempt,setAttempt]=useState(0),[loading,setLoading]=useState(true);
+ const [model,setModel]=useState<SalesExistingDocumentSession|null>(null),[notice,setNotice]=useState('正在读取单据…'),[bannerNotice,setBannerNotice]=useState(''),[attempt,setAttempt]=useState(0),[loading,setLoading]=useState(true);
+ useEffect(()=>{setBannerNotice('');},[p.id]);
  useEffect(()=>{let active=true;setModel(null);setFallback(null);setLegacyExchange(null);setLoading(true);setNotice('正在读取单据…');void(async()=>{try{if(!await editor.openExisting(p.id)){if(active&&p.scope.active)setNotice('单据未能读取，当前输入已保留。');return;}const loaded=editor.getSnapshot().command.editor?.detail;if(loaded&&isLegacyExchangeSale(loaded.document)){if(active&&p.scope.active)setLegacyExchange(loaded);return;}if(p.session.ordinary&&editor.editable&&!editor.canUseExistingProposal){const detail=editor.getSnapshot().command.editor?.detail;if(detail?.stockBasis==='CUTOFF_HISTORY'&&detail.document.header.hallId===null){if(active&&p.scope.active)setFallback('ordinary');return;}if(detail&&(detail.document.header.hallId===null||(detail.stockBasis==='CUTOFF_HISTORY'&&detail.document.header.businessType==='SALE'&&detail.document.lines.some(row=>row.quantity.startsWith('-')))||detail.document.lines.some(row=>row.pricingRule===null||row.zeroConfirmed===null||row.isGift===null||row.allocatedDiscount===null)||detail.document.settlements.some(row=>row.paymentMethodId===null))){if(active&&p.scope.active)setFallback('preserving');return;}}const next=editor.prepareExistingDocument();if(!next){if(active&&p.scope.active)setNotice('当前单据编辑资料未就绪，请返回单据核对后重试。');return;}if(active&&p.scope.active)setNotice('正在核对商品规格…');await next.initialize();if(active&&p.scope.active){setModel(next);setNotice(next.getSnapshot().notice??'');}}catch(error){if(active&&p.scope.active){if(error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(error.kind))p.denied(error);else setNotice('编辑资料读取失败，当前输入已保留。');}}finally{if(active&&p.scope.active)setLoading(false);}})();return()=>{active=false;};},[p.id,attempt]);
  if(legacyExchange)return <><SalesReadBody detail={legacyExchange} backAction={exit.back} actions={<button type="button" className="btn" onClick={exit.cancel}>返回单据</button>}/><p role="status">旧版换货记录只能查看，原商品、数量和金额不变。补发商品请另开销售单。</p>{exit.dialog}</>;
  if(fallback==='ordinary')return <><SalesNativeCommandForm session={editor} scope={p.scope} close={exit.cancel} existingEditRoute={{backAction:exit.back,onCancelEdit:exit.cancel,onCommitted:salesId=>{p.onCommitted();p.navigate('sales/view/'+encodeURIComponent(salesId));}}}/>{exit.dialog}</>;
  if(fallback==='preserving')return <PreservingFactsForm {...p}/>;
- return model?<ExistingForm {...p} model={model} retry={()=>setAttempt(value=>value+1)}/>:<section className="tc-workbench tc-editor sale-workbench sale-editor sale-edit-preparation">
+ return model?<ExistingForm {...p} model={model} bannerNotice={bannerNotice} clearBanner={()=>setBannerNotice('')} reload={(msg='')=>{setBannerNotice(msg);setAttempt(value=>value+1);}}/>:<section className="tc-workbench tc-editor sale-workbench sale-editor sale-edit-preparation">
   <div className="tc-head">{exit.back}<h1>编辑销货单</h1><div className="actions"><button type="button" className="btn" onClick={exit.cancel}>返回单据</button>
    {!loading&&<button type="button" className="btn primary" onClick={()=>setAttempt(value=>value+1)}>重试</button>}</div></div>
   <div className="sale-edit-preparation-panel" aria-busy={loading}>
    {loading?<><p className="sale-edit-preparation-status" role="status"><span className="sale-edit-preparation-spinner" aria-hidden/>{notice}</p>
-    <div className="sale-edit-preparation-placeholder" aria-hidden><span/><span/><span/></div></>:<p className="sale-edit-preparation-status" role="alert">{notice}</p>}
+    <div className="sale-edit-preparation-placeholder" aria-hidden><span/><span/><span/></div></>:<p className="sale-edit-preparation-status" role="alert">{bannerNotice?`${bannerNotice}（${notice}）`:notice}</p>}
   </div>
  {exit.dialog}</section>;
 }
-function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;retry:()=>void}){
+function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;bannerNotice:string;clearBanner:()=>void;reload:(msg?:string)=>void}){
  const model=useSyncExternalStore(p.model.subscribe,p.model.getSnapshot,p.model.getSnapshot),editor=useSyncExternalStore(p.session.editor.subscribe,p.session.editor.getSnapshot,p.session.editor.getSnapshot);
  const [businessChoice,setBusinessChoice]=useState<'SALE'|'RETURN_EXCHANGE'|null>(salesBusinessMode(p.model.original?.document.header.businessType??'SALE'));
- const [confirmAction,setConfirmAction]=useState<'APPROVE'|'VOID'|null>(null),[actionBusy,setActionBusy]=useState(false),[actionNotice,setActionNotice]=useState(''),[historyOpen,setHistoryOpen]=useState(false),pendingApproveKey=useRef<string|null>(null);
+ const [confirmAction,setConfirmAction]=useState<'APPROVE'|'VOID'|null>(null),[actionBusy,setActionBusy]=useState(false),[actionNotice,setActionNotice]=useState(''),[historyOpen,setHistoryOpen]=useState(false),pendingApproveKey=useRef<string|null>(null),disposedAction=useRef<'APPROVE'|'VOID'|null>(null);
+ useEffect(()=>{
+  if(!model.disposed||actionBusy||editor.command.write.phase!=='rejected'||!p.scope.active)return;
+  const reason=editor.command.notice??(disposedAction.current==='VOID'?'作废未完成，请核对后再试。':'审核未通过，请修正后再试。');
+  p.reload(disposedAction.current==='VOID'?reason:`草稿已保存；${reason}`);
+ },[model.disposed,actionBusy,editor.command.write.phase,editor.command.notice]);
  const approveAfterSave=async(savedVersion:number)=>{
-  setActionBusy(true);
+  disposedAction.current='APPROVE';setActionBusy(true);
   try{
    p.view.reload=true;
    p.session.editor.discardEditor(true);
-   if(!await p.session.editor.openExisting(p.id)||!p.scope.active){p.retry();return;}
+   if(!await p.session.editor.openExisting(p.id)||!p.scope.active){if(p.scope.active)p.reload('草稿已保存；重新打开单据失败，请核对后再审核。');return;}
    const reopened=p.session.editor.getSnapshot().command.editor?.detail?.document.header;
-   if(!reopened||reopened.version!==savedVersion||reopened.status!=='DRAFT'){setActionNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');p.retry();return;}
+   if(!reopened||reopened.version!==savedVersion||reopened.status!=='DRAFT'){p.reload('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');return;}
    await p.session.editor.submit('APPROVE');
    if(!p.scope.active)return;
    const write=p.session.editor.getSnapshot().command.write;
@@ -72,7 +78,7 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;re
     p.view.reload=true;p.session.editor.discardEditor(true);p.onCommitted();
     p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));
    }else if(!['submitting','checking','replaying','uncertain'].includes(write.phase)){
-    setActionNotice(p.session.editor.getSnapshot().command.notice??'操作尚未完成，请检查后重试。');
+    p.reload('草稿已保存；'+(p.session.editor.getSnapshot().command.notice??'审核未通过，请修正后再试。'));
    }
   }finally{if(p.scope.active)setActionBusy(false);}
  };
@@ -89,7 +95,7 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;re
    p.view.reload=true;
    const finalStatus=write.result.status;
    p.session.editor.discardEditor(true);
-   if(finalStatus==='DRAFT'){setActionNotice('已保存');p.retry();}
+   if(finalStatus==='DRAFT'){p.reload('已保存');}
    else{p.onCommitted();p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));}
   }
  };
@@ -99,7 +105,8 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;re
   const intent=confirmAction;setConfirmAction(null);
   if(!intent||!p.scope.active)return;
   const originalVersion=p.model.original?.document.header.version??null;
-  setActionNotice('');pendingApproveKey.current=null;setActionBusy(true);
+  let discarded=false;
+  p.clearBanner();setActionNotice('');pendingApproveKey.current=null;setActionBusy(true);
   try{
    if(intent==='APPROVE'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
     const saved=await p.model.save();
@@ -110,10 +117,11 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;re
     await approveAfterSave(saveWrite.result.version);
     return;
    }else if(intent==='VOID'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
+    discarded=true;disposedAction.current='VOID';
     p.session.editor.discardEditor(true);
-    if(!await p.session.editor.openExisting(p.id)||!p.scope.active)return;
+    if(!await p.session.editor.openExisting(p.id)||!p.scope.active){if(p.scope.active)p.reload('重新读取单据失败，请核对后再作废。');return;}
     const reopened=p.session.editor.getSnapshot().command.editor?.detail?.document.header;
-    if(!reopened||(originalVersion!==null&&reopened.version!==originalVersion)||reopened.status!=='DRAFT'){setActionNotice('单据已被其他人修改，请核对最新内容后再确认作废。');p.retry();return;}
+    if(!reopened||(originalVersion!==null&&reopened.version!==originalVersion)||reopened.status!=='DRAFT'){p.reload('单据已被其他人修改，请核对最新内容后再确认作废。');return;}
    }
    await p.session.editor.submit(intent);
    if(!p.scope.active)return;
@@ -122,17 +130,19 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;re
     p.view.reload=true;p.session.editor.discardEditor(true);p.onCommitted();
     p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));
    }else if(!['submitting','checking','replaying','uncertain'].includes(write.phase)){
-    setActionNotice(p.session.editor.getSnapshot().command.notice??'操作尚未完成，请检查后重试。');
+    const reason=p.session.editor.getSnapshot().command.notice??'操作尚未完成，请检查后重试。';
+    if(discarded)p.reload(reason);
+    else setActionNotice(reason);
    }
   }finally{if(p.scope.active)setActionBusy(false);}
  };
- if(model.phase!=='ready'||!model.proposal){const original=p.model.original;const actions=<><button type="button" className="btn" disabled={busy} onClick={()=>p.navigate('sales')}>返回列表</button><button type="button" className="btn primary" disabled={busy} onClick={p.retry}>重试读取</button></>;return <>{original?<SalesReadBody detail={original} backAction={exit.back} actions={actions}/>:<section className="tc-workbench tc-editor sale-workbench sale-editor"><div className="tc-head">{exit.back}<h1>销货单</h1><div className="actions">{actions}</div></div></section>}<p role="alert">{model.notice??'单据编辑资料读取未完成，请重试。'}</p><WriteRecovery session={p.session} committed={done}/>{exit.dialog}</>;}
+ if(model.phase!=='ready'||!model.proposal){const original=p.model.original;const actions=<><button type="button" className="btn" disabled={busy} onClick={()=>p.navigate('sales')}>返回列表</button><button type="button" className="btn primary" disabled={busy} onClick={()=>p.reload()}>重试读取</button></>;return <>{original?<SalesReadBody detail={original} backAction={exit.back} actions={actions}/>:<section className="tc-workbench tc-editor sale-workbench sale-editor"><div className="tc-head">{exit.back}<h1>销货单</h1><div className="actions">{actions}</div></div></section>}<p role="alert">{actionNotice||p.bannerNotice||model.notice||'单据编辑资料读取未完成，请重试。'}</p><WriteRecovery session={p.session} committed={done}/>{exit.dialog}</>;}
 
  const original=p.model.original,header=original?.document.header,dirty=p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft;
  const canApprove=!!header&&(p.principal.role!=='SALESPERSON'||header.createdByAccountId===p.principal.accountId);
  const categoryDetail=p.scope.active&&!model.disposed&&model.proposal.matchesIdentity(p.scope)&&original?.document.header.id===p.id&&editor.command.editor?.detail===original?original:null;
  const readHistory=p.session.reader.readHistory;
- return <><HistoricalHallNote evidence={p.model.original?.historicalHallEvidence} differsFromCurrent={p.model.original?.historicalHallEvidence ? p.model.original.historicalHallEvidence.selected_hall_id !== model.proposal?.getSnapshot().draft.hall?.id || p.model.original.historicalHallEvidence.warehouse_id !== model.proposal?.getSnapshot().draft.warehouse?.id : false}/>{model.phase==='ready'&&model.proposal?<SalesProposalForm businessChoice={businessChoice} chooseBusiness={setBusinessChoice} currentEmployeeId={p.session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={model.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} number={p.model.original?.document.header.number??p.id} {...(categoryDetail?{savedCategoryDetail:categoryDetail}:{})} busy={busy} backAction={exit.back} notice={actionNotice||model.notice||editor.notice||editor.command.notice} actions={<><button type="button" className="btn sale-delete-action" disabled={busy} onClick={()=>setConfirmAction('VOID')}>作废</button><button type="button" className="btn" disabled={busy||!businessChoice} onClick={()=>{if(businessChoice){setActionNotice('');void p.model.save().then(done);}}}>{busy&&!actionBusy?'保存中…':'保存'}</button>{canApprove&&<button type="button" className="btn primary" disabled={busy||!businessChoice} onClick={()=>setConfirmAction('APPROVE')}>{actionBusy?'审核中…':'审核'}</button>}{original&&<AsyncLeaf load={loadDocumentOutputActions} scope={p.scope} label="输出功能" pending={<><button className="btn" disabled>导出</button><button className="btn" disabled>打印</button></>}>{DocumentOutputActions=><DocumentOutputActions sourceKey={`${original.document.header.id}:${original.document.header.version}`} {...(!busy&&!dirty&&p.scope.active?{getDocument:()=>salesDocumentOutput(original)}:{})} unavailableReason="请先保存当前修改后再导出或打印"/>}</AsyncLeaf>}{readHistory&&<button type="button" className="btn" disabled={busy} onClick={()=>setHistoryOpen(true)}>操作历史</button>}</>}/>:<p role="alert">{model.notice??'编辑资料尚未就绪。'}</p>}<WriteRecovery session={p.session} committed={done}/>{historyOpen&&readHistory&&<AsyncLeaf load={loadHistory} scope={p.scope} label="操作历史" pending={<p role="status">正在加载操作历史…</p>} close={()=>setHistoryOpen(false)}>{History=><History scope={p.scope} id={p.id} reader={{readHistory}} close={()=>setHistoryOpen(false)} denied={p.denied}/>}</AsyncLeaf>}{confirmAction&&<ConfirmDialog tone={confirmAction==='VOID'?'danger':'normal'} title={confirmAction==='VOID'?'作废这张单吗？':'审核这张单吗？'} confirmLabel={confirmAction==='VOID'?'确认作废':dirty?'保存并审核':'确认审核'} onCancel={()=>setConfirmAction(null)} onConfirm={()=>void runStatusAction()}><p>{confirmAction==='VOID'?`作废后，单据 ${header?.number??''} 不能再修改或审核，但仍可查看。`:dirty?'将先保存当前修改，随后按这张单更新库存和结算记录。':'审核后，会按这张单更新库存和结算记录。'}</p></ConfirmDialog>}{exit.dialog}</>;
+ return <><HistoricalHallNote evidence={p.model.original?.historicalHallEvidence} differsFromCurrent={p.model.original?.historicalHallEvidence ? p.model.original.historicalHallEvidence.selected_hall_id !== model.proposal?.getSnapshot().draft.hall?.id || p.model.original.historicalHallEvidence.warehouse_id !== model.proposal?.getSnapshot().draft.warehouse?.id : false}/>{model.phase==='ready'&&model.proposal?<SalesProposalForm businessChoice={businessChoice} chooseBusiness={setBusinessChoice} currentEmployeeId={p.session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={model.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} number={p.model.original?.document.header.number??p.id} {...(categoryDetail?{savedCategoryDetail:categoryDetail}:{})} busy={busy} backAction={exit.back} notice={actionNotice||p.bannerNotice||model.notice||editor.notice||editor.command.notice} actions={<><button type="button" className="btn sale-delete-action" disabled={busy} onClick={()=>setConfirmAction('VOID')}>作废</button><button type="button" className="btn" disabled={busy||!businessChoice} onClick={()=>{if(businessChoice){p.clearBanner();setActionNotice('');void p.model.save().then(done);}}}>{busy&&!actionBusy?'保存中…':'保存'}</button>{canApprove&&<button type="button" className="btn primary" disabled={busy||!businessChoice} onClick={()=>setConfirmAction('APPROVE')}>{actionBusy?'审核中…':'审核'}</button>}{original&&<AsyncLeaf load={loadDocumentOutputActions} scope={p.scope} label="输出功能" pending={<><button className="btn" disabled>导出</button><button className="btn" disabled>打印</button></>}>{DocumentOutputActions=><DocumentOutputActions sourceKey={`${original.document.header.id}:${original.document.header.version}`} {...(!busy&&!dirty&&p.scope.active?{getDocument:()=>salesDocumentOutput(original)}:{})} unavailableReason="请先保存当前修改后再导出或打印"/>}</AsyncLeaf>}{readHistory&&<button type="button" className="btn" disabled={busy} onClick={()=>setHistoryOpen(true)}>操作历史</button>}</>}/>:<p role="alert">{model.notice??'编辑资料尚未就绪。'}</p>}<WriteRecovery session={p.session} committed={done}/>{historyOpen&&readHistory&&<AsyncLeaf load={loadHistory} scope={p.scope} label="操作历史" pending={<p role="status">正在加载操作历史…</p>} close={()=>setHistoryOpen(false)}>{History=><History scope={p.scope} id={p.id} reader={{readHistory}} close={()=>setHistoryOpen(false)} denied={p.denied}/>}</AsyncLeaf>}{confirmAction&&<ConfirmDialog tone={confirmAction==='VOID'?'danger':'normal'} title={confirmAction==='VOID'?'作废这张单吗？':'审核这张单吗？'} confirmLabel={confirmAction==='VOID'?'确认作废':dirty?'保存并审核':'确认审核'} onCancel={()=>setConfirmAction(null)} onConfirm={()=>void runStatusAction()}><p>{confirmAction==='VOID'?`作废后，单据 ${header?.number??''} 不能再修改或审核，但仍可查看。`:dirty?'将先保存当前修改，随后按这张单更新库存和结算记录。':'审核后，会按这张单更新库存和结算记录。'}</p></ConfirmDialog>}{exit.dialog}</>;
 }
 
 export function PreservingFactsForm(p:Options&{id:string}){

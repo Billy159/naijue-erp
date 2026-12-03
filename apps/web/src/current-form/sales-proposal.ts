@@ -334,9 +334,9 @@ export class SalesProposalSession {
     if (this.#state.lineEdit?.key === key) this.cancelLineEdit();
     return this.#edit({ ...this.#state.draft, lines: this.#state.draft.lines.filter(row => row.key !== key) });
   }
-  restoreLine(line: SalesProposalLine, index: number): boolean {
+  restoreLine(line: SalesProposalLine, index: number, expectedDraft?: SalesProposal): boolean {
     const rows = this.#state.draft.lines;
-    if (this.#state.disposed || rows.length >= 200 || rows.some(row => row.key === line.key)) return false;
+    if (this.#state.disposed || this.#state.lineEdit || (expectedDraft && this.#state.draft !== expectedDraft) || rows.length >= 200 || rows.some(row => row.key === line.key)) return false;
     const at = Math.max(0, Math.min(index, rows.length));
     return this.#edit({ ...this.#state.draft, lines: [...rows.slice(0, at), line, ...rows.slice(at)] });
   }
