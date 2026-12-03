@@ -129,7 +129,8 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
                 if (fetch)
                     this.outputOffset += length;
                 rows = Array.from({ length }, (_, i) => ({ id: productId(offset + i), product_code: `NATIVE-${String(offset + i).padStart(6, "0")}`, name: "Synthetic native product",
-                    size_group_id: groupId, size_group_name: "Native source group", category_name: "Native category", supplier_name: null, season_name: null }));
+                    size_group_id: groupId, size_group_name: "Native source group", category_name: "Native category", supplier_name: null, season_name: null,
+                    ...(stage === "output-products" ? { system_item_code: null, retail_price: null } : {}) }));
                 if (stage === "products" && sql.includes("visible_products AS"))
                     rows = [{ exact_total: String(this.count), known_quantity: (BigInt(this.negative) * BigInt(this.count)).toString(), page_rows: rows }];
                 break;
@@ -140,8 +141,11 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
             case "skus":
                 rows = (values[0] as string[]).flatMap(id => {
                     const n = Number(id.slice(-12)) - 1000;
-                    return sizes.slice(0, 3).map((size, index) => ({ id: skuId(n, index), product_id: id, color_id: colorId, fit_id: fitId, size_id: size.id, color_name: "Native color", fit_name: "Y版（修身）" }));
+                    return sizes.map((size, index) => ({ id: skuId(n, index), product_id: id, color_id: colorId, fit_id: fitId, size_id: size.id, color_name: "Native color", fit_name: "Y版（修身）" }));
                 });
+                break;
+            case "main-barcodes":
+                rows = [];
                 break;
             case "balances":
                 rows = (values[2] as string[]).flatMap((id): Record<string, unknown>[] => {
@@ -409,7 +413,7 @@ test("inventory category SQL contract: one positive-array predicate is shared by
         const balance = pool.calls.find(call => call.sql.includes("inventory:balances"))!;
         assert.deepEqual(balance.values[0], inventoryScope.warehouses.map(row => row.id));
         assert.deepEqual(balance.values[1], inventoryScope.hallIds);
-        assert.deepEqual(balance.values[2], [skuId(0, 0), skuId(0, 1), skuId(0, 2)]);
+        assert.deepEqual(balance.values[2], [skuId(0, 0), skuId(0, 1), skuId(0, 2), skuId(0, 3)]);
         assert.doesNotMatch(balance.sql, /product_category|matched_products|filtered_skus/);
         assert.equal(result.data.exactTotalProducts, 1);
         assert.equal(result.data.products.length, 1);
@@ -516,7 +520,7 @@ test("inventory assembly CPU397: exact mixed-sign row, variant, product and size
         if (stage === "skus")
             return (pool.calls.at(-1)!.values[0] as string[]).flatMap(product => {
                 const n = Number(product.slice(-12)) - 1000;
-                return [0, 1].flatMap(v => sizes.slice(0, 3).map((size, s) => ({ id: actualSku(n, v, s), product_id: product,
+                return [0, 1].flatMap(v => sizes.map((size, s) => ({ id: actualSku(n, v, s), product_id: product,
                     color_id: colorId, fit_id: inventoryId("fit", 21 + v), size_id: size.id, color_name: "Native color", fit_name: `Native fit${v}` })));
             });
         if (stage === "balances")
@@ -539,12 +543,17 @@ test("inventory assembly CPU397: exact mixed-sign row, variant, product and size
             for (const [w, row] of variant.rows.entries()) {
                 assert.equal(row.total.knownQuantity, ((values[v]![w]![0]! + values[v]![w]![1]!) * sign).toString());
                 assert.deepEqual(row.cells[sizes[2]!.id], { state: "known", skuId: actualSku(n, v, 2), quantity: "0" });
-                assert.deepEqual(row.cells[sizes[3]!.id], { state: "not-applicable" });
+                assert.deepEqual(row.cells[sizes[3]!.id], { state: "known", skuId: actualSku(n, v, 3), quantity: "0" });
             }
         }
     }
     assert.equal(stages(pool).at(-1), "COMMIT");
     assert.deepEqual(pool.releases, [undefined]);
+
+    const incompleteSkuPool = new ScriptedPool();
+    incompleteSkuPool.transform = (stage, rows) => stage === "skus" ? rows.slice(0, 3) : rows;
+    await assert.rejects(new PostgresInventoryQueryReader(incompleteSkuPool).readInventory(read(incompleteSkuPool)), code("INVENTORY_INTEGRITY_FAILED"));
+    assert.equal(stages(incompleteSkuPool).at(-1), "ROLLBACK");
 });
 // Protocol-only retained category regression; does not issue a production capability.
 const retainedCategoryProof = (pool: ScriptedPool) => ({ profile: "catalogue-retained-delete-v22" as const,

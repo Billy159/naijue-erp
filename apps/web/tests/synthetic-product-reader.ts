@@ -43,7 +43,7 @@ export function createSyntheticProductReader(options: { readonly delayMs?: numbe
       const product = makeSyntheticInventoryProduct(index, emptyInventoryFilter());
       const colors = [...new Map(product.colorFits.map(group => [group.color.id, group.color])).values()];
       const fits = [...new Map(product.colorFits.map(group => [group.fit.id, group.fit])).values()];
-      const skus = product.colorFits.flatMap(group => Object.entries(group.rows[0]!.cells).flatMap(([sizeId, cell]) => cell.state === 'not-applicable' ? [] : [{ id: cell.skuId, colorId: group.color.id, fitId: group.fit.id, sizeId }]));
+      const skus = product.colorFits.flatMap(group => Object.entries(group.rows[0]!.cells).map(([sizeId, cell]) => ({ id: cell.skuId, colorId: group.color.id, fitId: group.fit.id, sizeId })));
       return { productId: product.id, sizeGroup: product.sizeGroup, colors, fits, sizes: product.sizes, skus };
     },
     async readProductImages(read): Promise<ProductImages> {

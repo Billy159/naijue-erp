@@ -106,7 +106,7 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
             const groupWarehouses = group.rows.map(row => row.warehouse.id);
             if (!warehouseIds) warehouseIds = groupWarehouses;
             if (groupWarehouses.some((id, index) => warehouseIds![index] !== id)) return invalid();
-            for (const row of group.rows) for (const cell of Object.values(row.cells)) if (cell.state !== 'not-applicable') productSkus.add(cell.skuId);
+            for (const row of group.rows) for (const cell of Object.values(row.cells)) productSkus.add(cell.skuId);
           }
           for (const sku of productSkus) { if (skus.has(sku)) return invalid(); skus.add(sku); }
           ids.add(product.id); emittedProducts++; sum += BigInt(product.total.knownQuantity); unknownCells += product.total.unknownCells; if (!Number.isSafeInteger(unknownCells)) return invalid(); return {kind:'product',product};
@@ -163,7 +163,8 @@ function sections(data: InventoryOutputData): readonly (readonly InventoryProduc
 }
 const colors = (product: InventoryProduct, settings: InventoryDisplaySettings) => settings.fit ? product.colorFits : projectInventoryColors(product);
 const outputTotal = (t: StockTotal) => t.completeness === 'complete' ? t.knownQuantity : `已知 ${t.knownQuantity}（${t.unknownCells}格未知）`;
-const outputCell = (c: StockCell | InventoryDisplayCell) => c.state === 'known' ? c.quantity : c.state === 'not-applicable' ? '—' : 'knownQuantity' in c ? outputTotal({knownQuantity:c.knownQuantity,unknownCells:c.unknownCells,completeness:'incomplete'}) : '未知';
+const printTotalCell = (t: StockTotal) => t.completeness === 'complete' ? (t.knownQuantity === '0' ? '' : t.knownQuantity) : outputTotal(t);
+const outputCell = (c: StockCell | InventoryDisplayCell) => c.state === 'known' ? (c.quantity === '0' ? '' : c.quantity) : 'knownQuantity' in c ? outputTotal({knownQuantity:c.knownQuantity,unknownCells:c.unknownCells,completeness:'incomplete'}) : '未知';
 
 function workbookSectionHeader(product: InventoryProduct, settings: InventoryDisplaySettings): readonly (readonly string[])[] {
   return [[product.sizeGroup.label],
@@ -245,7 +246,7 @@ function* printTables(data:InventoryOutputData,settings:InventoryDisplaySettings
   let detailRows = 0;
   for(const products of sections(data)){
     const first = products[0]!;
-    const aggregate = (product: InventoryProduct, label: string, kind: string, totals: Readonly<Record<string, StockTotal>>, total: StockTotal) => `<tr class="mx-${kind}"><td class="mx-product">${escape(label)}</td><td class="mx-color"></td><td class="mx-warehouse"></td>${product.sizes.map(size => `<td>${escape(outputTotal(totals[size.id]!))}</td>`).join('')}<td class="mx-total-cell">${escape(outputTotal(total))}</td></tr>`;
+    const aggregate = (product: InventoryProduct, label: string, kind: string, totals: Readonly<Record<string, StockTotal>>, total: StockTotal) => `<tr class="mx-${kind}"><td class="mx-product">${escape(label)}</td><td class="mx-color"></td><td class="mx-warehouse"></td>${product.sizes.map(size => `<td>${escape(printTotalCell(totals[size.id]!))}</td>`).join('')}<td class="mx-total-cell">${escape(printTotalCell(total))}</td></tr>`;
     yield `<section class="mx-section" data-size-system="${escape(first.sizeGroup.id)}"><h3${settings.sizeDescription ? '' : ' hidden'}>${escape(first.sizeGroup.label)} <small>${first.sizes.map(size => escape(size.label)).join(' / ')}</small></h3><table class="mx-table"><colgroup><col style="width:19%"><col style="width:8%"><col style="width:10%">${first.sizes.map(() => `<col style="width:${57 / first.sizes.length}%">`).join('')}<col style="width:6%"></colgroup><thead><tr><th class="mx-product">款号／商品名称</th><th class="mx-color">颜色</th><th class="mx-warehouse">仓库</th>${first.sizes.map(size => `<th data-size-id="${escape(size.id)}">${escape(size.label)}</th>`).join('')}<th class="mx-total-cell">合计</th></tr></thead><tbody>`;
     for (const product of products) {
       for (const group of colors(product, settings)) {
@@ -253,7 +254,7 @@ function* printTables(data:InventoryOutputData,settings:InventoryDisplaySettings
         if (!rows.length) continue;
         for (const row of rows) {
           detailRows++;
-          yield `<tr data-inventory-product="${escape(product.id)}"><td class="mx-product"><div class="mx-product-identity"><strong>${escape(product.code)}</strong><span title="${escape(product.name)}">${escape(product.name)}</span></div></td><td class="mx-color"><div class="mx-indent"><span class="mx-fold-spacer"></span>${escape(group.color.label)}</div></td><td class="mx-warehouse"><div class="mx-indent"><span class="mx-fold-spacer"></span>${escape(row.warehouse.label)}</div></td>${product.sizes.map(size => { const cell = row.cells[size.id]!; const value = outputCell(cell); return `<td class="${value === '0' ? 'mx-zero' : value.startsWith('-') ? 'minus' : ''}">${escape(value)}</td>`; }).join('')}<td class="mx-total-cell">${escape(outputTotal(row.total))}</td></tr>`;
+          yield `<tr data-inventory-product="${escape(product.id)}"><td class="mx-product"><div class="mx-product-identity"><strong>${escape(product.code)}</strong><span title="${escape(product.name)}">${escape(product.name)}</span></div></td><td class="mx-color"><div class="mx-indent"><span class="mx-fold-spacer"></span>${escape(group.color.label)}</div></td><td class="mx-warehouse"><div class="mx-indent"><span class="mx-fold-spacer"></span>${escape(row.warehouse.label)}</div></td>${product.sizes.map(size => { const cell = row.cells[size.id]!; const value = outputCell(cell); return `<td class="${value === '' ? 'mx-zero' : value.startsWith('-') ? 'minus' : ''}">${escape(value)}</td>`; }).join('')}<td class="mx-total-cell">${escape(printTotalCell(row.total))}</td></tr>`;
         }
         if (settings.subtotal) yield aggregate(product, '颜色小计', 'subtotal', group.sizeTotals, group.total);
       }

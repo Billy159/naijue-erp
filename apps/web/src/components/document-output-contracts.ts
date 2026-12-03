@@ -79,7 +79,8 @@ export function transferDocumentOutput(data: TransferDetailDto): DocumentOutput 
     sections: [{ title: '调拨原保存明细', columns: lineColumns, rows: lines.map(row => [row.id, row.skuId, row.snapshot.productCode, row.snapshot.productName, row.snapshot.colorName, row.snapshot.fitName, row.snapshot.sizeName, row.quantity, row.snapshot.barcode]) }],
     printSections: matrices.map(section => ({ title: section.group.name, columns: ['商品名称', '款号', '颜色', '版型', ...section.group.members.map(size => size.name), '小计'],
       rows: section.rows.map(row => [row.current.productName, row.current.productCode, row.current.colorName, row.current.fitName, ...section.group.members.map(size => {
-        const sku = row.skus.get(size.sizeId); return sku ? row.quantities.get(sku.skuId)?.toString() ?? '' : '—';
+        const sku = row.skus.get(size.sizeId), qty = sku ? row.quantities.get(sku.skuId) : undefined;
+        return qty !== undefined && qty !== 0n ? qty.toString() : '';
       }), row.total.toString()]),
     })),
     printSummary: { productCount: history ? null : String(new Set(matrices.flatMap(section => section.rows.map(row => row.current.productId))).size), ...(categorySummary ? { categorySummary } : {}) },

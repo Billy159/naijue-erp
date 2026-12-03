@@ -15,7 +15,7 @@ test('screenshot-shaped two FIT × two warehouse rows become two display rows wi
     const rows = group.rows.map((row, rowIndex) => {
       const cells: Record<string, StockCell> = Object.fromEntries(input.sizes.map((size, index) => {
         const original = row.cells[size.id]!;
-        return [size.id, index < 3 && original.state === 'known' ? { ...original, quantity: quantities[groupIndex]![rowIndex]![index]! } : { state: 'not-applicable' }];
+        return [size.id, { ...original, quantity: index < 3 ? quantities[groupIndex]![rowIndex]![index]! : '0' }];
       }));
       return { warehouse: row.warehouse, cells, total: totalOf(Object.values(cells)) };
     });
@@ -58,7 +58,7 @@ test('hidden FIT projects only real product/color/warehouse/size identities and 
   for (const size of input.sizes) assert.equal(projected.reduce((sum, group) => sum + BigInt(group.sizeTotals[size.id]!.knownQuantity), 0n).toString(), input.sizeTotals[size.id]!.knownQuantity);
 });
 
-test('projection keeps exact large signed sums, zero and non-applicable source states', () => {
+test('projection keeps exact large signed sums, zero and full-size zero source states', () => {
   const input = structuredClone(product());
   const [y, a] = input.colorFits;
   const yCells = y!.rows[0]!.cells as Record<string, StockCell>;
@@ -67,7 +67,7 @@ test('projection keeps exact large signed sums, zero and non-applicable source s
   aCells['test-size-0'] = { state: 'known', skuId: 'EXACT-A', quantity: '-2' };
   yCells['test-size-1'] = { state: 'known', skuId: 'ZERO-Y', quantity: '-2' };
   aCells['test-size-1'] = { state: 'known', skuId: 'ZERO-A', quantity: '2' };
-  yCells['test-size-2'] = { state: 'not-applicable' };
+  yCells['test-size-2'] = { state: 'known', skuId: 'ZERO-Y2', quantity: '0' };
   aCells['test-size-2'] = { state: 'known', skuId: 'ONLY-A', quantity: '0' };
   yCells['test-size-3'] = { state: 'known', skuId: 'NEGATIVE-Y', quantity: '-5' };
   aCells['test-size-3'] = { state: 'known', skuId: 'NEGATIVE-A', quantity: '2' };
@@ -79,9 +79,10 @@ test('projection keeps exact large signed sums, zero and non-applicable source s
   assert.deepEqual(row.cells['test-size-1']!.state === 'known' && row.cells['test-size-1']!.quantity, '0');
   assert.deepEqual(row.cells['test-size-2']!.state === 'known' && row.cells['test-size-2']!.quantity, '0');
   assert.deepEqual(row.cells['test-size-3']!.state === 'known' && row.cells['test-size-3']!.quantity, '-3');
-  assert.equal(row.cells['test-size-2']!.sources.length, 2, 'Explicit absent source fact is retained too');
-  assert.deepEqual(knownDisplaySources(row.cells['test-size-2']!).map(source => source.cell.skuId), ['ONLY-A']);
-  assert.equal(row.cells['test-size-7']!.state, 'not-applicable');
+  assert.equal(row.cells['test-size-2']!.sources.length, 2);
+  assert.deepEqual(knownDisplaySources(row.cells['test-size-2']!).map(source => source.cell.skuId), ['ZERO-Y2', 'ONLY-A']);
+  assert.equal(row.cells['test-size-7']!.state, 'known');
+  assert.equal(row.cells['test-size-7']!.state === 'known' && row.cells['test-size-7']!.quantity, '0');
   assert.equal(row.total.knownQuantity, totalOf([...(Object.values(yCells)), ...Object.values(aCells)]).knownQuantity);
 });
 
@@ -148,9 +149,9 @@ test('full-model workbook/print consumers traverse lazy colors without losing id
   assert.equal(rows.filter(row => row[0] === first.code).length, 4);
   assert.equal(rows.filter(row => row[0] === second.code).length, 4);
   assert.ok(rows.some(row => row.includes('另一组')));
-  assert.ok(rows.some(row => row.includes('0')));
+  assert.ok(!rows.some(row => row.includes('0')));
   assert.ok(rows.some(row => row.includes('-2')));
-  assert.ok(rows.some(row => row.includes('—')));
+  assert.ok(!rows.some(row => row.includes('—')));
   assert.match(html, /SECOND/); assert.match(html, /另一组/); assert.match(html, /颜色小计/); assert.match(html, /商品合计/);
   assert.ok(html.includes(first.total.knownQuantity));
 });

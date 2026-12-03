@@ -263,18 +263,18 @@ export class InventoryWindowModel {
   }
 
   #displayAddress(address: InventoryLogicalCell): InventoryLogicalCell | null {
-    if (!this.#hideFit) { const cell = this.resolveCell(address)?.cell; return cell && cell.state !== 'not-applicable' ? address : null; }
+    if (!this.#hideFit) { const cell = this.resolveCell(address)?.cell; return cell ? address : null; }
     const parts = this.#displayGroups.get(JSON.stringify([address.productId, address.colorId, null])) ?? [];
     for (const entry of [...parts.filter(part => part.group.fit.id === address.fitId), ...parts.filter(part => part.group.fit.id !== address.fitId)]) {
       const cell = entry.warehouses.get(address.warehouseId)?.cells[address.sizeId];
-      if (cell && cell.state !== 'not-applicable') return { ...address, fitId: entry.group.fit.id };
+      if (cell) return { ...address, fitId: entry.group.fit.id };
     }
     return null;
   }
 
   cellTarget(address: InventoryLogicalCell): InventoryCellTarget | null {
     const cell = this.resolveCell(address);
-    if (!cell || cell.cell.state === 'not-applicable') return null;
+    if (!cell) return null;
     return { productId: cell.product.id, productLabel: `${cell.product.code} ${cell.product.name}`, color: cell.group.color, fit: cell.group.fit, size: cell.size, warehouse: cell.source.warehouse, skuId: cell.cell.skuId, readReference: this.data.readReference };
   }
 

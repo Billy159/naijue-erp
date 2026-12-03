@@ -20,7 +20,7 @@ function total(known: bigint): InventoryStockTotal {
  * -2 for the first SKU and an explicit zero for the second. The third has no stock in this complete source.
  * Incomplete/unproven source fixtures belong in whole-query rejection tests, never in published cells. */
 function completeSyntheticSource(index: number) {
-  const skuBySize = new Map([0, 1, 2].map(n => [inventoryId("size", 10 + n), inventoryId("sku", 10000 + index * 4 + n)]));
+  const skuBySize = new Map([0, 1, 2, 3].map(n => [inventoryId("size", 10 + n), inventoryId("sku", 10000 + index * 4 + n)]));
   const balances = new Map([[inventoryId("sku", 10000 + index * 4), "-2"], [inventoryId("sku", 10001 + index * 4), "0"]]);
   return { publication: "complete" as const, skuBySize, balances };
 }
@@ -33,9 +33,8 @@ function syntheticProduct(index: number, scope: InventoryReadScope): InventoryQu
     color: { id: inventoryId("color", 20), label: "SYNTHETIC COLOR" }, fit: { id: inventoryId("fit", 21), label: "Y版（修身）" },
     rows: scope.warehouses.map(warehouse => ({ warehouse: { id: warehouse.id, label: warehouse.label }, cells: {
       ...Object.fromEntries(sizes.map(size => {
-        const skuId = source.skuBySize.get(size.id);
-        return [size.id, skuId === undefined ? { state: "not-applicable" as const }
-          : { state: "known" as const, skuId, quantity: source.balances.get(skuId) ?? "0" }];
+        const skuId = source.skuBySize.get(size.id)!;
+        return [size.id, { state: "known" as const, skuId, quantity: source.balances.get(skuId) ?? "0" }];
       }))
     }, total: total(-2n) })), sizeTotals: perSize, total: productTotal
   };

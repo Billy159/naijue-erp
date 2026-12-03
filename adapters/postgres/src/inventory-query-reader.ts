@@ -178,7 +178,7 @@ async function verifyCandidateMembership(query: Query, values: unknown[], kind: 
 
 interface ProductFacts { readonly row: Row; readonly id: string; readonly groupId: string; readonly sizes: InventorySelection[]; readonly sizeIds: Set<string>; readonly skus: SkuFacts[] }
 interface SkuFacts { readonly id: string; readonly color: InventorySelection; readonly fit: InventorySelection; readonly sizeId: string }
-function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], skuRows: readonly Row[], balanceRows: readonly Row[], scope: InventoryReadScope, runtime27 = false): InventoryQueryProduct[] {
+function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], skuRows: readonly Row[], balanceRows: readonly Row[], scope: InventoryReadScope, _runtime27 = false, mainBarcodes?: ReadonlyMap<string, string>, includeOutputMeta = false): InventoryQueryProduct[] {
   const products = new Map<string, ProductFacts>();
   for (const row of productRows) {
     const productId = id("product", row.id); integrity(!products.has(productId), "Repeated native product identity");
@@ -236,6 +236,7 @@ function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], sku
       }
     }
     bounded([...variants.keys()], INVENTORY_PRODUCT_MAX_VARIANTS);
+    bounded({ length: units + variants.size * (1 + product.sizes.length) }, INVENTORY_READ_MAX_MATRIX_UNITS);
     const productSizeSums = product.sizes.map(() => 0n); let productSum = 0n;
     const colorFits: InventoryQueryColorFit[] = [...variants.values()].map(variant => {
       const activeSet = activeWarehousesByColor.get(variant.color.id);
@@ -248,12 +249,10 @@ function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], sku
         const cells: Record<string, InventoryStockCell> = {}; let sum = 0n;
         for (let sizeIndex = 0; sizeIndex < product.sizes.length; sizeIndex++) {
           const size = product.sizes[sizeIndex]!; const skuId = variant.skus.get(size.id);
-          if (skuId === undefined) cells[size.id] = { state: "not-applicable" };
-          else {
-            const exact = warehouseBalances.get(skuId) ?? 0n;
-            cells[size.id] = { state: "known", skuId, quantity: exact === 0n ? "0" : exact.toString() };
-            sum += exact; variantSizeSums[sizeIndex] = variantSizeSums[sizeIndex]! + exact;
-          }
+          pageIntegrity(skuId !== undefined, "PAGE_MATRIX", "Every product color/fit variant must cover all member sizes");
+          const exact = warehouseBalances.get(skuId) ?? 0n;
+          cells[size.id] = { state: "known", skuId, quantity: exact === 0n ? "0" : exact.toString() };
+          sum += exact; variantSizeSums[sizeIndex] = variantSizeSums[sizeIndex]! + exact;
         }
         variantSum += sum;
         return { warehouse: { id: warehouse.id, label: warehouse.label }, cells, total: total(sum, 0) };
@@ -265,19 +264,24 @@ function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], sku
       productSum += variantSum;
       const skus = product.sizes.flatMap(size => {
         const skuId = variant.skus.get(size.id);
-        return skuId ? [{ sizeId: size.id, skuId }] : [];
+        pageIntegrity(skuId !== undefined, "PAGE_MATRIX", "Every product color/fit variant must cover all member sizes");
+        return [{ sizeId: size.id, skuId, ...(includeOutputMeta ? { mainBarcode: mainBarcodes?.get(skuId) ?? null } : {}) }];
       });
       return { color: variant.color, fit: variant.fit, rows, sizeTotals, total: total(variantSum, 0), skus };
     });
     return { id: product.id, code: label(product.row.product_code), name: label(product.row.name), categoryLabel: label(product.row.category_name),
       supplierLabel: product.row.supplier_name === null ? "" : label(product.row.supplier_name), seasonLabel: product.row.season_name === null ? "" : label(product.row.season_name),
+      ...(includeOutputMeta ? {
+        systemCode: product.row.system_item_code == null ? null : stringValue(product.row.system_item_code),
+        retailPrice: product.row.retail_price == null ? null : stringValue(product.row.retail_price),
+      } : {}),
       sizeGroup: { id: product.groupId, label: label(product.row.size_group_name) }, sizes: product.sizes, colorFits,
       sizeTotals: Object.fromEntries(product.sizes.map((size, index) => [size.id, total(productSizeSums[index]!, 0)])), total: total(productSum, 0) };
   });
 }
 
-const productSelection = (seasonArray: boolean) => `SELECT p.id, p.product_code, p.name, p.size_group_id, g.name AS size_group_name, c.name AS category_name,
-          su.name AS supplier_name, se.name AS season_name FROM matched_products mp JOIN naijue_erp.product p ON p.id = mp.id
+const productSelection = (seasonArray: boolean, includeOutputMeta = false) => `SELECT p.id, p.product_code, p.name, p.size_group_id, g.name AS size_group_name, c.name AS category_name,
+          su.name AS supplier_name, se.name AS season_name${includeOutputMeta ? ", p.system_item_code, p.retail_price::text AS retail_price" : ""} FROM matched_products mp JOIN naijue_erp.product p ON p.id = mp.id
         JOIN naijue_erp.product_category c ON c.id = p.category_id JOIN naijue_erp.size_group g ON g.id = p.size_group_id
         LEFT JOIN naijue_erp.supplier su ON su.id = p.supplier_id ${productSeasonLabelJoin(seasonArray)}`;
 export interface InventoryPageCoverage {
@@ -316,9 +320,10 @@ function pageCoverage(warehouses: InventoryReadScope["warehouses"], skuIds: read
 }
 
 async function productMatrices(query: Query, products: Row[], input: InventoryQuery, scope: InventoryReadScope, batchId: string, runtime27 = false,
-  observeCoverage?: (progress: InventoryPageCoverage) => void, useMaintainedPage = false, batchProof = false): Promise<{ matrices: InventoryQueryProduct[]; skuIds: string[]; maintained: boolean }> {
+  observeCoverage?: (progress: InventoryPageCoverage) => void, _useMaintainedPage = false, _batchProof = false, includeOutputMeta = false): Promise<{ matrices: InventoryQueryProduct[]; skuIds: string[]; maintained: boolean }> {
   bounded(products, input.pageSize); const pageIds = products.map(row => id("product", row.id));
-  let sizes: Row[] = []; let skus: Row[] = []; let balances: Row[] = []; let skuIds: string[] = []; let maintained = false;
+  let sizes: Row[] = []; let skus: Row[] = []; let balances: Row[] = []; let skuIds: string[] = []; const maintained = false;
+  const mainBarcodes = new Map<string, string>();
   if (pageIds.length) {
     sizes = (await query(`/* inventory:sizes */ SELECT p.id AS product_id, p.size_group_id, m.size_id, s.name AS size_name, m.display_order
       FROM naijue_erp.product p JOIN naijue_erp.size_group_member m ON m.size_group_id = p.size_group_id
@@ -332,6 +337,17 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
       ORDER BY p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id LIMIT $3`,
     [pageIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;
     bounded(skus, INVENTORY_READ_MAX_PAGE_SKUS); skuIds = skus.map(row => id("sku", row.id));
+    if (includeOutputMeta && skuIds.length) {
+      const barcodeRows = (await query(`/* inventory:main-barcodes */ SELECT b.sku_id, b.barcode
+        FROM naijue_erp.sku_barcode b
+        WHERE b.sku_id = ANY($1::uuid[]) AND b.enabled = true AND b.barcode_kind = 'MAIN'
+        ORDER BY b.sku_id`, [skuIds])).rows;
+      for (const row of barcodeRows) {
+        const skuId = id("sku", row.sku_id);
+        integrity(!mainBarcodes.has(skuId), "Duplicate enabled main barcode for one SKU");
+        mainBarcodes.set(skuId, label(row.barcode));
+      }
+    }
     balances = (await query(`/* inventory:balances */
       SELECT b.warehouse_id, b.sku_id, b.quantity::text, b.version, b.last_operation_id
       FROM naijue_erp.inventory_balance b
@@ -345,7 +361,7 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
   }
   if (!pageIds.length && observeCoverage) observeCoverage(pageCoverage(scope.warehouses, skuIds, balances));
   try {
-    return { matrices: pageProducts(products, sizes, skus, balances, scope, runtime27), skuIds, maintained };
+    return { matrices: pageProducts(products, sizes, skus, balances, scope, runtime27, mainBarcodes, includeOutputMeta), skuIds, maintained };
   } catch (error) {
     if (error instanceof InventoryPageCheckError || !(error instanceof DomainError)) throw error;
     throw new InventoryPageCheckError("PAGE_MATRIX", error.code, error.message);
@@ -414,7 +430,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
       const warehouseLabels = scope.warehouses.map(w => w.label);
       yield { kind: "summary", readReference, exactTotalProducts: status.exactTotal, warehouseLabels, allMatchesTotal: status.allMatchesTotal };
       let countProducts = 0, sum = 0n, unknown = 0, lastCode: Buffer | null = null, lastId: string | null = null;
-      const pageSource = `${catalog(seasonArray)}${visibleStockProducts} ${productSelection(seasonArray)}
+      const pageSource = `${catalog(seasonArray)}${visibleStockProducts} ${productSelection(seasonArray, true)}
         JOIN visible_products visible ON visible.id=p.id ORDER BY p.product_code COLLATE "C",p.id`;
       const cursor = status.exactTotal > 100;
       // For multi-batch output, let PostgreSQL reuse the ordered catalogue plan in
@@ -424,7 +440,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         const products = (await (cursor
           ? query("/* inventory:output-products */ FETCH FORWARD 100 FROM inventory_output_products")
           : query(`/* inventory:output-products */ ${pageSource} LIMIT $9`, [...values, 100]))).rows;
-        const pageInput = { ...input, page: countProducts / 100 + 1 }, { matrices } = await productMatrices(query, products, input, scope, batchId, runtime27);
+        const pageInput = { ...input, page: countProducts / 100 + 1 }, { matrices } = await productMatrices(query, products, input, scope, batchId, runtime27, undefined, false, false, true);
         const page = checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: pageInput.page, pageSize: 100, exactTotalProducts: status.exactTotal,
           products: matrices, warehouseLabels, allMatchesTotal: status.allMatchesTotal, readReference } }, pageInput, scope).data;
         for (const product of page.products) {

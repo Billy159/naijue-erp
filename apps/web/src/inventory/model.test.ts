@@ -32,12 +32,14 @@ test('preserves full size labels, FIT identities, complete-source zero/negative/
   assert.ok(cells.some(cell => cell.state === 'known' && cell.quantity === '0'));
   assert.equal(p.colorFits[0]!.rows[0]!.cells['test-size-3']!.state, 'known');
   assert.equal((p.colorFits[0]!.rows[0]!.cells['test-size-3'] as { quantity: string }).quantity, '0');
-  assert.ok(cells.some(cell => cell.state === 'not-applicable'));
+  assert.ok(cells.every(cell => cell.state === 'known'));
+  assert.equal((p.colorFits[0]!.rows[0]!.cells['test-size-7'] as { quantity: string }).quantity, '0');
   assert.equal(p.total.completeness, 'complete'); s.context.clear();
 });
-test('integer totals reject unknown instead of coercing it to zero and keep large exact values', () => {
-  const total = totalOf([{ state: 'known', skuId: 'SYNTHETIC-A', quantity: '9007199254740993' }, { state: 'known', skuId: 'SYNTHETIC-B', quantity: '-2' }, { state: 'not-applicable' }]);
+test('integer totals reject unknown and not-applicable instead of coercing to zero and keep large exact values', () => {
+  const total = totalOf([{ state: 'known', skuId: 'SYNTHETIC-A', quantity: '9007199254740993' }, { state: 'known', skuId: 'SYNTHETIC-B', quantity: '-2' }]);
   assert.equal(total.knownQuantity, '9007199254740991'); assert.equal(total.unknownCells, 0); assert.equal(totalLabel(total), '9,007,199,254,740,991');
+  assert.throws(() => totalOf([{ state: 'not-applicable' }] as unknown as StockCell[]), /未完整核实/);
   assert.throws(() => totalOf([{ state: 'unknown', skuId: 'SYNTHETIC-C', reason: 'SYNTHETIC missing quantity' }] as unknown as StockCell[]), /未完整核实/);
   assert.equal(formatQuantity('-9007199254740993'), '-9,007,199,254,740,993');
   assert.throws(() => formatQuantity('1.1')); assert.throws(() => formatQuantity('NaN'));
