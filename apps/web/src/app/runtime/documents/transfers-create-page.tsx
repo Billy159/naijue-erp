@@ -17,10 +17,10 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
  const scanPending=useRef(0),[scanPendingCount,setScanPendingCount]=useState(0);
  const pendingScan=(count:number)=>{scanPending.current=count;setScanPendingCount(count);};
  const stopScan=useRef<()=>void>(()=>{}),defaultRequest=useRef<AbortController|null>(null);
- const [discard,setDiscard]=useState(false),[recovery,setRecovery]=useState(true),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false),autoChecked=useRef<string|null>(null),pendingApproveKey=useRef<string|null>(null);
+ const [discard,setDiscard]=useState(false),[recovery,setRecovery]=useState(true),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false),autoChecked=useRef<string|null>(null),approveAfterSavePending=useRef(false);
  useEffect(()=>{
   const key=write.command?.requestKey??null;
-  if(write.phase!=='uncertain'||!key){if(write.phase==='idle'||write.phase==='committed')autoChecked.current=null;return;}
+  if(write.phase!=='uncertain'||!key){if(write.phase==='idle'||write.phase==='committed')autoChecked.current=null;if(write.phase==='rejected')approveAfterSavePending.current=false;return;}
   setRecovery(true);
   if(autoChecked.current!==key){autoChecked.current=key;void s.workspace.checkReceipt().then(()=>{done();});}
  },[write.phase,write.command?.requestKey]);
@@ -69,28 +69,29 @@ export default function NewTransfer(p:{session:ReplicaTransferSession;scope:Read
  };
  const done=()=>{
   const current=s.workspace.getSnapshot().write;
+  if(current.phase==='rejected'){approveAfterSavePending.current=false;return;}
   if(current.phase!=='committed'||!current.result)return;
-  const reqKey=current.command?.requestKey??null;
-  if(reqKey&&pendingApproveKey.current===reqKey&&current.result.status==='DRAFT'){
-   pendingApproveKey.current=null;
+  if(approveAfterSavePending.current&&current.result.status==='DRAFT'){
+   approveAfterSavePending.current=false;
    void approveSaved(current.result.transferId,current.result.version);
    return;
   }
-  pendingApproveKey.current=null;
+  approveAfterSavePending.current=false;
   finishToView(current.result.transferId);
  };
  const save=async(andApprove=false)=>{
   if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或关闭扫码后再保存。');return;}
-  stopScan.current();setNotice(null);pendingApproveKey.current=null;
+  stopScan.current();setNotice(null);approveAfterSavePending.current=andApprove;
   if(andApprove)setApproving(true);
   try{
    await s.create.save();
    const current=s.workspace.getSnapshot().write;
-   if(andApprove&&['submitting','checking','replaying','uncertain'].includes(current.phase)){pendingApproveKey.current=current.command?.requestKey??null;return;}
-   if(current.phase!=='committed'||!current.result)return;
-   if(!andApprove){finishToView(current.result.transferId);return;}
+   if(['submitting','checking','replaying','uncertain'].includes(current.phase))return;
+   if(current.phase!=='committed'||!current.result){approveAfterSavePending.current=false;return;}
+   if(!approveAfterSavePending.current){finishToView(current.result.transferId);return;}
+   approveAfterSavePending.current=false;
    await approveSaved(current.result.transferId,current.result.version);
-  }catch{if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
+  }catch{approveAfterSavePending.current=false;if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
   finally{if(p.scope.active)setApproving(false);}
  };
  const recover=async(task:Promise<boolean>)=>{await task;done();};

@@ -10,7 +10,7 @@ import {WriteRecovery} from './sales-write-recovery.tsx';
 import {salesCanLeave} from './sales-session.ts';
 export default function NewDocument(p:Options){
  const session=p.session,created=useSyncExternalStore(session.create.subscribe,session.create.getSnapshot,session.create.getSnapshot),editor=useSyncExternalStore(session.editor.subscribe,session.editor.getSnapshot,session.editor.getSnapshot);
- const [discard,setDiscard]=useState(false),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false),pendingApproveKey=useRef<string|null>(null);
+ const [discard,setDiscard]=useState(false),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false),approveAfterSavePending=useRef(false);
  const [businessChoice,setBusinessChoice]=useState(session.presentation.businessChoice??'SALE');const chooseBusiness=(value:'SALE'|'RETURN_EXCHANGE'|null)=>{session.presentation.businessChoice=value;setBusinessChoice(value??'SALE');};
  const defaultState=session.presentation.salespersonDefault,defaultRequest=useRef<AbortController|null>(null);
  const [salespersonNotice,setSalespersonNotice]=useState(defaultState.notice);
@@ -101,29 +101,30 @@ export default function NewDocument(p:Options){
  };
  const done=()=>{
   const write=session.editor.getSnapshot().command.write;
+  if(write.phase==='rejected'){approveAfterSavePending.current=false;return;}
   if(write.phase!=='committed'||!write.result)return;
-  const reqKey=write.command?.requestKey??null;
-  if(reqKey&&pendingApproveKey.current===reqKey&&write.result.status==='DRAFT'){
-   pendingApproveKey.current=null;
+  if(approveAfterSavePending.current&&write.result.status==='DRAFT'){
+   approveAfterSavePending.current=false;
    void approveSaved(write.result.salesId,write.result.version);
    return;
   }
-  pendingApproveKey.current=null;
+  approveAfterSavePending.current=false;
   finishNavigation(write.result.salesId,write.result.status==='APPROVED');
  };
  const save=async(andApprove=false)=>{
   if(!businessChoice){setNotice('请选择业务类型。');return;}
-  setNotice(null);pendingApproveKey.current=null;
+  setNotice(null);approveAfterSavePending.current=andApprove;
   if(andApprove)setApproving(true);
   try{
    await session.create.save();
    const write=session.editor.getSnapshot().command.write;
-   if(andApprove&&['submitting','checking','replaying','uncertain'].includes(write.phase)){pendingApproveKey.current=write.command?.requestKey??null;return;}
-   if(write.phase!=='committed'||!write.result)return;
-   if(!andApprove){finishNavigation(write.result.salesId,false);return;}
+   if(['submitting','checking','replaying','uncertain'].includes(write.phase))return;
+   if(write.phase!=='committed'||!write.result){approveAfterSavePending.current=false;return;}
+   if(!approveAfterSavePending.current){finishNavigation(write.result.salesId,false);return;}
+   approveAfterSavePending.current=false;
    await approveSaved(write.result.salesId,write.result.version);
-  }catch{if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
+  }catch{approveAfterSavePending.current=false;if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
   finally{if(p.scope.active)setApproving(false);}
  };
- return <><SalesProposalForm onSalespersonIntent={salespersonIntent} businessChoice={businessChoice} chooseBusiness={chooseBusiness} currentEmployeeId={session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={session.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??salespersonNotice??created.notice??editor.notice??editor.command.notice} actions={<><button className="btn" disabled={busy} onClick={()=>salesCanLeave(session)?p.navigate('sales'):setDiscard(true)}>返回列表</button><button className="btn" disabled={busy} onClick={()=>void save(false)}>{busy&&!approving?'保存中…':'保存'}</button><button type="button" className="btn primary" disabled={busy} onClick={()=>void save(true)}>{approving?'保存并审核中…':'保存并审核'}</button></>}/><WriteRecovery session={session} committed={done}/>{discard&&<ConfirmDialog tone="danger" title={unsavedChanges.leaveTitle} cancelLabel="继续编辑" confirmLabel="放弃并返回" onCancel={()=>setDiscard(false)} onConfirm={()=>{pendingApproveKey.current=null;if(session.editor.discardEditor(true)&&session.proposal.reset(true)){setDiscard(false);p.onDiscarded();p.navigate('sales');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
+ return <><SalesProposalForm onSalespersonIntent={salespersonIntent} businessChoice={businessChoice} chooseBusiness={chooseBusiness} currentEmployeeId={session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={session.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??salespersonNotice??created.notice??editor.notice??editor.command.notice} actions={<><button className="btn" disabled={busy} onClick={()=>salesCanLeave(session)?p.navigate('sales'):setDiscard(true)}>返回列表</button><button className="btn" disabled={busy} onClick={()=>void save(false)}>{busy&&!approving?'保存中…':'保存'}</button><button type="button" className="btn primary" disabled={busy} onClick={()=>void save(true)}>{approving?'保存并审核中…':'保存并审核'}</button></>}/><WriteRecovery session={session} committed={done}/>{discard&&<ConfirmDialog tone="danger" title={unsavedChanges.leaveTitle} cancelLabel="继续编辑" confirmLabel="放弃并返回" onCancel={()=>setDiscard(false)} onConfirm={()=>{approveAfterSavePending.current=false;if(session.editor.discardEditor(true)&&session.proposal.reset(true)){setDiscard(false);p.onDiscarded();p.navigate('sales');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
 }

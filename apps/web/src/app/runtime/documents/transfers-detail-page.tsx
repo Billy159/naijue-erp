@@ -20,7 +20,7 @@ const loadHistory=()=>import('./transfers-history.tsx');
 export default function NativeTransfer(p:Options&{id:string}){
  const scanPending=useRef(0),[scanPendingCount,setScanPendingCount]=useState(0);
  const pendingScan=(count:number)=>{scanPending.current=count;setScanPendingCount(count);};
- const stopScan=useRef<()=>void>(()=>{}),autoEditVersion=useRef<number|null>(null),autoChecked=useRef<string|null>(null),pendingApproveKey=useRef<string|null>(null),pendingApproveVersion=useRef<number|null>(null);
+ const stopScan=useRef<()=>void>(()=>{}),autoEditVersion=useRef<number|null>(null),autoChecked=useRef<string|null>(null),approveAfterSavePending=useRef(false),pendingApproveVersion=useRef<number|null>(null);
  const [query]=useState(()=>new LatestQuery({scope:p.scope,execute:p.session.readViewedDetail,versionOf:detail=>BigInt(detail.document.header.version)})),state=useSyncExternalStore(query.subscribe,query.getSnapshot,query.getSnapshot),workspace=p.session.workspace,writeState=useSyncExternalStore(workspace.subscribe,workspace.getSnapshot,workspace.getSnapshot);
  const [editing,setEditing]=useState(false),[unsupportedEdit,setUnsupportedEdit]=useState(false),[history,setHistory]=useState(false),[discard,setDiscard]=useState<'document'|'list'|null>(null),[confirm,setConfirm]=useState<'APPROVE'|'UNAPPROVE'|'VOID'|null>(null),[notice,setNotice]=useState(''),[recovery,setRecovery]=useState(true),[preparing,setPreparing]=useState(false);
  const run=()=>query.run({transferId:entityId('transfer',p.id)});
@@ -66,30 +66,29 @@ export default function NativeTransfer(p:Options&{id:string}){
   else{if(!['submitting','checking','replaying','uncertain'].includes(workspace.getSnapshot().write.phase))autoEditVersion.current=null;setNotice(workspace.getSnapshot().notice??'审核尚未完成，已保存草稿。');}
  };
  const recover=async(task:Promise<boolean>)=>{
-  const reqKey=workspace.getSnapshot().write.command?.requestKey??null;
-  const shouldApprove=reqKey!==null&&pendingApproveKey.current===reqKey;
   await task;
   const after=workspace.getSnapshot().write;
-  if(after.phase==='rejected'&&shouldApprove)pendingApproveKey.current=null;
+  if(after.phase==='rejected'){approveAfterSavePending.current=false;return;}
   if(after.phase==='committed'){
-   if(shouldApprove&&after.result&&after.result.status==='DRAFT'){
-    pendingApproveKey.current=null;setPreparing(true);
+   if(approveAfterSavePending.current&&after.result&&after.result.status==='DRAFT'){
+    approveAfterSavePending.current=false;setPreparing(true);
     try{await continueSavedApprove(after.result.version);}
     finally{if(p.scope.active)setPreparing(false);}
-   }else{pendingApproveKey.current=null;await refresh();}
+   }else{approveAfterSavePending.current=false;await refresh();}
   }
  };
  const begin=async(shown:TransferDetailDto)=>{setPreparing(true);try{if(!await workspace.openExisting(p.id)){setNotice('单据尚未读取完成，请重试。');return;}const current=workspace.getSnapshot().editor;if(current?.detail?.document.header.version!==shown.document.header.version){workspace.discardEditor();p.view.reload=true;await run();setNotice('单据已更新，请核对最新内容。');return;}if(!current.draft||!current.input){setUnsupportedEdit(true);setNotice('这张历史调拨单暂不支持直接修改。');return;}const full=workspace.prepareExistingDocument();if(full)await full.initialize();if(!p.scope.active)return;const ready=full?.getSnapshot();if(ready?.phase!=='ready'||!ready.proposal){setEditing(false);setNotice(ready?.notice??'编辑资料读取未完成，已保留原单据，请重试。');return;}setUnsupportedEdit(false);setEditing(true);setNotice('');}catch(error){if(p.scope.active){if(error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(error.kind))p.denied(error);else setNotice('编辑资料读取失败，已保留原单据，请重试。');}}finally{if(p.scope.active)setPreparing(false);}};
- const statusAction=async()=>{const action=confirm,shown=state.success?.data;setConfirm(null);if(!action||!shown)return;setNotice('');pendingApproveKey.current=null;pendingApproveVersion.current=null;setPreparing(true);try{
+ const statusAction=async()=>{const action=confirm,shown=state.success?.data;setConfirm(null);if(!action||!shown)return;setNotice('');approveAfterSavePending.current=false;pendingApproveVersion.current=null;setPreparing(true);try{
   if(editing&&action==='APPROVE'&&workspace.hasDirtyDraft){
    if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成后再审核。');return;}
    stopScan.current();
+   approveAfterSavePending.current=true;
    await workspace.submit('SAVE');
    const saveWrite=workspace.getSnapshot().write;
    if(!p.scope.active)return;
-   if(['submitting','checking','replaying','uncertain'].includes(saveWrite.phase)){pendingApproveKey.current=saveWrite.command?.requestKey??null;return;}
-   if(saveWrite.phase!=='committed'||!saveWrite.result)return;
-   await continueSavedApprove(saveWrite.result.version);
+   if(['submitting','checking','replaying','uncertain'].includes(saveWrite.phase))return;
+   if(saveWrite.phase!=='committed'||!saveWrite.result){approveAfterSavePending.current=false;return;}
+   if(approveAfterSavePending.current){approveAfterSavePending.current=false;await continueSavedApprove(saveWrite.result.version);}
    return;
   }
   if(editing&&(action==='VOID'||action==='APPROVE')){stopScan.current();workspace.discardEditor();setEditing(false);}
@@ -98,10 +97,10 @@ export default function NativeTransfer(p:Options&{id:string}){
   else if(result==='changed'){p.view.reload=true;await run();setNotice('单据已更新，请核对最新内容后再操作。');}
   else setNotice(workspace.getSnapshot().notice??'状态操作尚未完成，请检查后重试。');
  }finally{if(p.scope.active)setPreparing(false);}};
- const save=async()=>{if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或明确关闭扫码后再保存。');return;}stopScan.current();setNotice('');pendingApproveKey.current=null;pendingApproveVersion.current=null;await workspace.submit('SAVE');if(workspace.getSnapshot().write.phase==='committed')await refresh();};
+ const save=async()=>{if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或明确关闭扫码后再保存。');return;}stopScan.current();setNotice('');approveAfterSavePending.current=false;pendingApproveVersion.current=null;await workspace.submit('SAVE');if(workspace.getSnapshot().write.phase==='committed')await refresh();};
  const finishDiscard=(destination:'document'|'list')=>{
   if(busy||!p.scope.active||!workspace.discardEditor())return;
-  pendingApproveKey.current=null;pendingApproveVersion.current=null;stopScan.current();setEditing(false);setDiscard(null);
+  approveAfterSavePending.current=false;pendingApproveVersion.current=null;stopScan.current();setEditing(false);setDiscard(null);
   if(destination==='list')p.navigate('transfer');else void run();
  };
  const leaveEditor=(destination:'document'|'list')=>{

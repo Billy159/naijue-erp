@@ -57,8 +57,9 @@ export default function EditDocument(p:Options&{id:string}) {
 function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;bannerNotice:string;clearBanner:()=>void;reload:(msg?:string)=>void}){
  const model=useSyncExternalStore(p.model.subscribe,p.model.getSnapshot,p.model.getSnapshot),editor=useSyncExternalStore(p.session.editor.subscribe,p.session.editor.getSnapshot,p.session.editor.getSnapshot);
  const [businessChoice,setBusinessChoice]=useState<'SALE'|'RETURN_EXCHANGE'|null>(salesBusinessMode(p.model.original?.document.header.businessType??'SALE'));
- const [confirmAction,setConfirmAction]=useState<'APPROVE'|'VOID'|null>(null),[actionBusy,setActionBusy]=useState(false),[actionNotice,setActionNotice]=useState(''),[historyOpen,setHistoryOpen]=useState(false),pendingApproveKey=useRef<string|null>(null),disposedAction=useRef<'APPROVE'|'VOID'|null>(null);
+ const [confirmAction,setConfirmAction]=useState<'APPROVE'|'VOID'|null>(null),[actionBusy,setActionBusy]=useState(false),[actionNotice,setActionNotice]=useState(''),[historyOpen,setHistoryOpen]=useState(false),approveAfterSavePending=useRef(false),disposedAction=useRef<'APPROVE'|'VOID'|null>(null);
  useEffect(()=>{
+  if(editor.command.write.phase==='rejected')approveAfterSavePending.current=false;
   if(!model.disposed||actionBusy||editor.command.write.phase!=='rejected'||!p.scope.active)return;
   const reason=editor.command.notice??(disposedAction.current==='VOID'?'作废未完成，请核对后再试。':'审核未通过，请修正后再试。');
   p.reload(disposedAction.current==='VOID'?reason:`草稿已保存；${reason}`);
@@ -84,14 +85,14 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;ba
  };
  const done=()=>{
   const write=p.session.editor.getSnapshot().command.write;
+  if(write.phase==='rejected'){approveAfterSavePending.current=false;return;}
   if(write.phase==='committed'&&write.result){
-   const reqKey=write.command?.requestKey??null;
-   if(reqKey&&pendingApproveKey.current===reqKey&&write.result.status==='DRAFT'){
-    pendingApproveKey.current=null;
+   if(approveAfterSavePending.current&&write.result.status==='DRAFT'){
+    approveAfterSavePending.current=false;
     void approveAfterSave(write.result.version);
     return;
    }
-   pendingApproveKey.current=null;
+   approveAfterSavePending.current=false;
    p.view.reload=true;
    const finalStatus=write.result.status;
    p.session.editor.discardEditor(true);
@@ -106,15 +107,16 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;ba
   if(!intent||!p.scope.active)return;
   const originalVersion=p.model.original?.document.header.version??null;
   let discarded=false;
-  p.clearBanner();setActionNotice('');pendingApproveKey.current=null;setActionBusy(true);
+  p.clearBanner();setActionNotice('');approveAfterSavePending.current=false;setActionBusy(true);
   try{
    if(intent==='APPROVE'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
+    approveAfterSavePending.current=true;
     const saved=await p.model.save();
     if(!p.scope.active)return;
     const saveWrite=p.session.editor.getSnapshot().command.write;
-    if(['submitting','checking','replaying','uncertain'].includes(saveWrite.phase)){pendingApproveKey.current=saveWrite.command?.requestKey??null;return;}
-    if(!saved||saveWrite.phase!=='committed'||!saveWrite.result)return;
-    await approveAfterSave(saveWrite.result.version);
+    if(['submitting','checking','replaying','uncertain'].includes(saveWrite.phase))return;
+    if(!saved||saveWrite.phase!=='committed'||!saveWrite.result){approveAfterSavePending.current=false;return;}
+    if(approveAfterSavePending.current){approveAfterSavePending.current=false;await approveAfterSave(saveWrite.result.version);}
     return;
    }else if(intent==='VOID'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
     discarded=true;disposedAction.current='VOID';
