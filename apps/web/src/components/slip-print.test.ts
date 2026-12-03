@@ -14,7 +14,7 @@ import {
   paginateSlipDocument,
   resolveSlipTitle,
 } from './slip-print.ts';
-import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript } from './local-print-bridge.ts';
+import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript, resolveLocalPrinterName } from './local-print-bridge.ts';
 
 test('sales and transfer print HTML use 241mm x 140mm wide-edge paper and default Naijue titles', () => {
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.viewMode, 'print-only');
@@ -527,4 +527,11 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   assert.equal(new Set(nonEmptyHeaders).size, 3, 'all 3 visually similar saved sizes get distinct column headers');
   const nlReq = buildLocalPrintBridgeRequest(nlCollisionDoc.slipPrint!, nlPages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
   assert.doesNotMatch(JSON.stringify(nlReq.pages), /(?<!\\)\\n|\\r/);
+
+  const bridge = { connected: true, printers: [{ name: 'Adobe PDF', isDefault: false }, { name: 'EPSON LQ-630K', isDefault: true }] };
+  assert.equal(resolveLocalPrinterName('', bridge), 'EPSON LQ-630K');
+  assert.equal(resolveLocalPrinterName('RemovedPrinter', bridge), 'EPSON LQ-630K');
+  assert.equal(resolveLocalPrinterName('Adobe PDF', bridge), 'Adobe PDF');
+  assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: true, printers: [] }), '');
+  assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: false, printers: bridge.printers }), '');
 });

@@ -18,6 +18,10 @@ export interface LocalPrintBridgeRequest {
   readonly pages: readonly LocalPrintBridgePagePayload[];
 }
 
+export function resolveLocalPrinterName(configuredName: string, bridge: LocalPrintBridgeStatus): string {
+  if (!bridge.connected || bridge.printers.length === 0) return '';
+  return configuredName && bridge.printers.some(p => p.name === configuredName) ? configuredName : (bridge.printers.find(p => p.isDefault) ?? bridge.printers[0]!).name;
+}
 export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<LocalPrintBridgeStatus> {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 700), combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   try {
