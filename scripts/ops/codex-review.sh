@@ -172,7 +172,16 @@ cat <<'EOF' > "$SCHEMA_FILE"
 }
 EOF
 
+GIT_DIR_PATH="$(git -C "$ROOT" rev-parse --absolute-git-dir)"
+LIVE_LOG_FILE="${CODEX_REVIEW_LOG_FILE:-${GIT_DIR_PATH}/codex-review-live.log}"
+HEARTBEAT_SEC="${CODEX_REVIEW_HEARTBEAT_SEC:-15}"
+if [[ ! "$HEARTBEAT_SEC" =~ ^[0-9]+$ ]] || [[ "$HEARTBEAT_SEC" -lt 1 ]]; then
+  echo "Invalid CODEX_REVIEW_HEARTBEAT_SEC '$HEARTBEAT_SEC': must be a positive integer." >&2
+  exit 2
+fi
+
 DIFF_BYTES="$(wc -c < "$DIFF_FILE" | tr -d ' ')"
+DIFF_FILES_COUNT="$(git -C "$ROOT" diff --name-only "${BASE_OID}..${HEAD_SHA}" | wc -l | tr -d ' ')"
 
 {
   cat <<EOF
@@ -205,39 +214,336 @@ EOF
 
 post_status "pending" "Codex review running (round ${ROUND}/3)"
 
-echo "==> Running Codex read-only review (${CODEX_REVIEW_MODEL:-gpt-6.2-sol}, effort=${EFFORT}, round ${ROUND}/3) on ${HEAD_SHA:0:7}..."
-if ! codex exec \
-  -m "${CODEX_REVIEW_MODEL:-gpt-6.2-sol}" \
-  -c "model_reasoning_effort=\"${EFFORT}\"" \
-  -s read-only \
-  --ephemeral \
-  --skip-git-repo-check \
-  --ignore-rules \
-  --output-schema "$SCHEMA_FILE" \
-  -o "$OUT_JSON" \
-  -C "$SANDBOX_CWD" \
-  - < "$PROMPT_FILE"; then
+CODEX_MODEL="${CODEX_REVIEW_MODEL:-gpt-6.2-sol}"
+echo "==> Running Codex read-only review (${CODEX_MODEL}, effort=${EFFORT}, round ${ROUND}/3, ${DIFF_FILES_COUNT} file(s), ${DIFF_BYTES} bytes) on ${HEAD_SHA:0:7}..."
+echo "==> Live progress log: ${LIVE_LOG_FILE}"
+
+if ! node -e '
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+
+const [
+  model,
+  effort,
+  schemaFile,
+  outJson,
+  sandboxCwd,
+  promptFile,
+  liveLogFile,
+  round,
+  headSha,
+  fileCount,
+  diffBytesRaw,
+  heartbeatSecRaw
+] = process.argv.slice(1);
+
+const startedAt = Date.now();
+const diffKb = (Math.max(0, Number(diffBytesRaw) || 0) / 1024).toFixed(1);
+const heartbeatMs = Math.max(1000, (Number(heartbeatSecRaw) || 15) * 1000);
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function formatElapsed() {
+  const sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  return `${pad2(Math.floor(sec / 60))}:${pad2(sec % 60)}`;
+}
+
+function formatClock() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+function appendLog(line) {
+  try {
+    fs.appendFileSync(liveLogFile, `[${formatClock()}] ${line}\n`, "utf8");
+  } catch {}
+}
+
+try {
+  fs.mkdirSync(path.dirname(liveLogFile), { recursive: true });
+  fs.writeFileSync(
+    liveLogFile,
+    `[${formatClock()}] ==> Codex review started (${model}, effort=${effort}, round ${round}/3, commit ${headSha.slice(0, 7)}, ${fileCount} file(s), ${diffKb} KB)\n`,
+    "utf8"
+  );
+} catch {}
+
+let lastOutputAt = Date.now();
+let phase = "启动中";
+let cmdCount = 0;
+let activeCmd = "";
+const announcedCmdIds = new Set();
+
+function emit(message) {
+  const clean = String(message || "").replace(/\s+/g, " ").trim();
+  if (!clean) return;
+  const line = `[${formatElapsed()}] ${clean}`;
+  process.stdout.write(`${line}\n`);
+  appendLog(line);
+  lastOutputAt = Date.now();
+}
+
+function emitErr(message) {
+  const clean = String(message || "").replace(/\r/g, "").trim();
+  if (!clean) return;
+  const line = `[${formatElapsed()}] [stderr] ${clean}`;
+  process.stderr.write(`${line}\n`);
+  appendLog(line);
+  lastOutputAt = Date.now();
+}
+
+function truncate(text, maxLen = 96) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1)}…`;
+}
+
+function summarizeCommand(rawCmd) {
+  let cmd = String(rawCmd || "").trim();
+  cmd = cmd.replace(/^(?:\/bin\/(?:ba|z)?sh|sh|bash|zsh)\s+-(?:l?c)\s+/, "");
+  if ((cmd.startsWith("\"") && cmd.endsWith("\"")) || (cmd.startsWith("\x27") && cmd.endsWith("\x27"))) {
+    cmd = cmd.slice(1, -1).trim();
+  }
+  const diffMatch = cmd.match(/\bgit\b[\s\S]*?\bdiff\b[\s\S]*?\s--\s+(.+)$/);
+  if (diffMatch) {
+    return `查看改动文件：${truncate(diffMatch[1].replace(/^["\x27]|["\x27]$/g, ""), 76)}`;
+  }
+  const showMatch = cmd.match(/\bgit\b[\s\S]*?\bshow\b[\s\S]*?[0-9a-f]{7,40}:([^\s"\x27]+)/i);
+  if (showMatch) {
+    return `读取上下文：${truncate(showMatch[1], 76)}`;
+  }
+  return `执行检查命令：${truncate(cmd, 76)}`;
+}
+
+function summarizeReasoning(item) {
+  const raw = typeof item?.text === "string"
+    ? item.text
+    : (Array.isArray(item?.summary) ? item.summary.map(s => (typeof s === "string" ? s : (s?.text || ""))).join("\n") : "");
+  const lines = raw.split(/\r?\n/).map(l => l.replace(/^\*\*|\*\*$/g, "").replace(/^#+\s*/, "").trim()).filter(Boolean);
+  if (lines.length === 0) return "";
+  return truncate(lines[0], 92);
+}
+
+function handleJsonLine(rawLine) {
+  const trimmed = rawLine.trim();
+  if (!trimmed) return;
+  let ev;
+  try {
+    ev = JSON.parse(trimmed);
+  } catch {
+    emit(truncate(trimmed, 120));
+    return;
+  }
+  if (!ev || typeof ev !== "object") return;
+  const evType = typeof ev.type === "string" ? ev.type : "";
+
+  if (evType === "thread.started") {
+    phase = "深度分析中";
+    emit("审查会话已建立，正在加载本次改动...");
+    return;
+  }
+  if (evType === "turn.started" || evType === "task_started") {
+    phase = "深度分析中";
+    emit(`开始第 ${round}/3 轮代码审查（共 ${fileCount} 个文件，${diffKb} KB）`);
+    return;
+  }
+  if (evType === "item.started") {
+    const item = ev.item && typeof ev.item === "object" ? ev.item : {};
+    const itemType = typeof item.type === "string" ? item.type : "";
+    if (itemType === "reasoning") {
+      phase = "深度分析中";
+      return;
+    }
+    if (itemType === "command_execution") {
+      const cmd = typeof item.command === "string" ? item.command : (typeof item.cmd === "string" ? item.cmd : "");
+      if (cmd) {
+        cmdCount += 1;
+        phase = "检查代码文件";
+        activeCmd = summarizeCommand(cmd);
+        if (item.id) announcedCmdIds.add(String(item.id));
+        emit(`步骤 ${cmdCount}：正在${activeCmd}`);
+      }
+      return;
+    }
+    if (itemType === "agent_message") {
+      phase = "汇总审查结论";
+      activeCmd = "";
+      emit("正在整理最终审查结论...");
+      return;
+    }
+    return;
+  }
+  if (evType === "item.completed") {
+    const item = ev.item && typeof ev.item === "object" ? ev.item : ev;
+    const itemType = typeof item.type === "string" ? item.type : "";
+    if (itemType === "reasoning") {
+      phase = "深度分析中";
+      const summary = summarizeReasoning(item);
+      if (summary) emit(`分析进展：${summary}`);
+      return;
+    }
+    if (itemType === "command_execution") {
+      const cmd = typeof item.command === "string" ? item.command : (typeof item.cmd === "string" ? item.cmd : "");
+      const itemId = item.id ? String(item.id) : "";
+      const label = cmd ? summarizeCommand(cmd) : (activeCmd || "执行检查命令");
+      const exitCode = Number.isInteger(item.exit_code)
+        ? item.exit_code
+        : (Number.isInteger(item.exitCode) ? item.exitCode : (item.status === "failed" ? 1 : 0));
+      const durationMs = Math.max(0, Number(item.duration_ms ?? item.durationMs ?? 0) || 0);
+      if (!itemId || !announcedCmdIds.has(itemId)) {
+        cmdCount += 1;
+        emit(`步骤 ${cmdCount}：${label}${exitCode !== 0 ? `（退出码 ${exitCode}）` : ""}`);
+      } else if (exitCode !== 0 || durationMs >= 1500) {
+        const durSec = (durationMs / 1000).toFixed(1);
+        emit(`步骤 ${cmdCount} 完成：${label}（${durSec}s${exitCode !== 0 ? `，退出码 ${exitCode}` : ""}）`);
+      }
+      activeCmd = "";
+      phase = "深度分析中";
+      return;
+    }
+    if (itemType === "agent_message") {
+      phase = "汇总审查结论";
+      activeCmd = "";
+      emit("已收到结构化审查结果，正在校验...");
+      return;
+    }
+    if (itemType === "error") {
+      const msg = item.message || item.error?.message || (typeof item.error === "string" ? item.error : "");
+      if (msg) emit(`提示：${truncate(msg, 120)}`);
+      return;
+    }
+    return;
+  }
+  if (evType === "turn.completed") {
+    const usage = ev.usage && typeof ev.usage === "object" ? ev.usage : null;
+    const outTok = Number(usage?.output_tokens ?? usage?.outputTokens ?? 0) || 0;
+    const usageNote = outTok > 0 ? `，输出 ${outTok} tokens` : "";
+    emit(`Codex 审查执行完成（共执行 ${cmdCount} 次文件检查${usageNote}）`);
+    return;
+  }
+  if (evType === "turn.failed" || evType === "error") {
+    const msg = ev.error?.message || ev.message || (typeof ev.error === "string" ? ev.error : "未知错误");
+    emitErr(`Codex 审查异常：${truncate(msg, 140)}`);
+  }
+}
+
+const promptText = fs.readFileSync(promptFile, "utf8");
+const child = spawn(
+  "codex",
+  [
+    "exec",
+    "-m", model,
+    "-c", `model_reasoning_effort="${effort}"`,
+    "-s", "read-only",
+    "--ephemeral",
+    "--skip-git-repo-check",
+    "--ignore-rules",
+    "--json",
+    "--output-schema", schemaFile,
+    "-o", outJson,
+    "-C", sandboxCwd,
+    "-"
+  ],
+  { stdio: ["pipe", "pipe", "pipe"] }
+);
+
+let stdoutBuf = "";
+let stderrBuf = "";
+let finished = false;
+
+const heartbeatTimer = setInterval(() => {
+  if (finished) return;
+  if (Date.now() - lastOutputAt >= heartbeatMs) {
+    const detail = activeCmd ? `，当前${activeCmd}` : "";
+    emit(`仍在运行中（阶段：${phase}${detail}，已执行 ${cmdCount} 次检查）`);
+  }
+}, Math.min(5000, heartbeatMs));
+
+function cleanup() {
+  finished = true;
+  clearInterval(heartbeatTimer);
+}
+
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    cleanup();
+    try { child.kill(sig); } catch {}
+    process.exit(sig === "SIGINT" ? 130 : 143);
+  });
+}
+
+child.stdin.on("error", () => {});
+child.stdin.end(promptText);
+
+child.stdout.setEncoding("utf8");
+child.stdout.on("data", chunk => {
+  stdoutBuf += chunk;
+  let nl;
+  while ((nl = stdoutBuf.indexOf("\n")) >= 0) {
+    const line = stdoutBuf.slice(0, nl);
+    stdoutBuf = stdoutBuf.slice(nl + 1);
+    handleJsonLine(line);
+  }
+});
+
+child.stderr.setEncoding("utf8");
+child.stderr.on("data", chunk => {
+  stderrBuf += chunk;
+  let nl;
+  while ((nl = stderrBuf.indexOf("\n")) >= 0) {
+    const line = stderrBuf.slice(0, nl);
+    stderrBuf = stderrBuf.slice(nl + 1);
+    if (line.trim()) emitErr(truncate(line, 160));
+  }
+});
+
+child.on("error", err => {
+  cleanup();
+  emitErr(`无法启动 codex：${err?.message || err}`);
+  process.exit(1);
+});
+
+child.on("close", (code, signal) => {
+  cleanup();
+  if (stdoutBuf.trim()) handleJsonLine(stdoutBuf);
+  if (stderrBuf.trim()) emitErr(truncate(stderrBuf, 160));
+  if (code === 0) {
+    process.exit(0);
+  }
+  emitErr(`codex 进程异常结束（exit=${code ?? "null"}, signal=${signal ?? "none"}）`);
+  process.exit(typeof code === "number" && code > 0 ? code : 1);
+});
+' "$CODEX_MODEL" "$EFFORT" "$SCHEMA_FILE" "$OUT_JSON" "$SANDBOX_CWD" "$PROMPT_FILE" "$LIVE_LOG_FILE" "$ROUND" "$HEAD_SHA" "$DIFF_FILES_COUNT" "$DIFF_BYTES" "$HEARTBEAT_SEC"; then
   post_status "error" "Codex review execution failed (round ${ROUND}/3)"
   exit 1
 fi
 
 if ! node -e '
 const fs = require("node:fs");
-const [outJsonPath, round, stateFile, descFile] = process.argv.slice(1);
+const [outJsonPath, round, stateFile, descFile, liveLogFile] = process.argv.slice(1);
 const raw = fs.readFileSync(outJsonPath, "utf8");
 const data = JSON.parse(raw);
 if ((data.verdict !== "pass" && data.verdict !== "fail") || !Array.isArray(data.findings)) {
   throw new Error("Invalid Codex review JSON shape");
 }
 const passed = data.verdict === "pass" && data.findings.length === 0;
-console.log(`\nCodex review verdict: ${passed ? "PASS" : "FAIL"} (round ${round}/3)`);
-console.log(`Summary: ${data.summary}`);
+const lines = [
+  `\nCodex review verdict: ${passed ? "PASS" : "FAIL"} (round ${round}/3)`,
+  `Summary: ${data.summary}`
+];
 if (data.findings.length > 0) {
-  console.log("Blocking findings:");
+  lines.push("Blocking findings:");
   for (const f of data.findings) {
-    console.log(`- [${f.file}:${f.line}] ${f.title} — ${f.detail}`);
+    lines.push(`- [${f.file}:${f.line}] ${f.title} — ${f.detail}`);
   }
 }
+for (const l of lines) console.log(l);
+try {
+  fs.appendFileSync(liveLogFile, `${lines.join("\n")}\n`, "utf8");
+} catch {}
 const state = passed ? "success" : "failure";
 const rawDesc = passed
   ? `Codex review passed (round ${round}/3, 0 blocking issues)`
@@ -245,7 +551,7 @@ const rawDesc = passed
 const desc = rawDesc.replace(/\s+/g, " ").trim().slice(0, 120);
 fs.writeFileSync(stateFile, state, "utf8");
 fs.writeFileSync(descFile, desc, "utf8");
-' "$OUT_JSON" "$ROUND" "$STATE_FILE" "$DESC_FILE"; then
+' "$OUT_JSON" "$ROUND" "$STATE_FILE" "$DESC_FILE" "$LIVE_LOG_FILE"; then
   post_status "error" "Codex review returned invalid output (round ${ROUND}/3)"
   exit 1
 fi
