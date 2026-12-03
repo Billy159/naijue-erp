@@ -9,7 +9,7 @@ import { requireDomain } from "../../domain/src/errors.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
 import { addMoney, checkedQuantity, entityId, minorAmount, negateMoney, nextVersion, version } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
-import type { SalesCommand, LegacySalesCommand, StoredSales, SalesDependencies, SalesResult } from "./ports.ts";
+import type { ActorContext, OperationReceiptRow, SalesCommand, LegacySalesCommand, StoredSales, SalesDependencies, SalesResult } from "./ports.ts";
 import { requestHash } from "./request-hash.ts";
 import { planDocumentInventoryTransition } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentInventoryPriorEvidence } from "../../domain/src/document-inventory-effects.ts";
@@ -62,7 +62,18 @@ function mergeRetainedLines(previous: SalesDocument | undefined, incoming: reado
   return [...(previous?.lines ?? []).filter(line => !currentIds.has(line.id)).map(line => ({ ...line, isCurrent: false })), ...incoming];
 }
 
-export function createSalesService(dependencies: SalesDependencies): { execute(command: SalesCommand): Promise<SalesResult> } {
+export interface SalesReceiptView {
+  readonly requestKey: string;
+  readonly action: OperationReceiptRow["action"];
+  readonly status: OperationReceiptRow["status"];
+  readonly completedAt: string;
+  readonly result: SalesResult;
+}
+
+export function createSalesService(dependencies: SalesDependencies): {
+  execute(command: SalesCommand): Promise<SalesResult>;
+  receipt(actor: ActorContext, requestKey: string): Promise<SalesReceiptView>;
+} {
   const { unitOfWork, rules, authorization, now, newId } = dependencies;
   return {
     async execute(input) {
@@ -193,6 +204,16 @@ export function createSalesService(dependencies: SalesDependencies): { execute(c
           action: command.action, targetSalesId: salesId, status: "COMMITTED", result, completedAt: timestamp });
         return result;
       });
-    }
+    },
+    async receipt(actor, requestKey) {
+      return unitOfWork.transaction(async tx => {
+        const found = await tx.getReceipt(actor.accountId, requestKey);
+        requireDomain(found, "RECEIPT_NOT_FOUND", "Operation receipt is unavailable");
+        const stored = await tx.getSales(found.targetSalesId);
+        requireDomain(stored, "DOCUMENT_NOT_FOUND", "Operation target is unavailable");
+        await authorization.assertAllowed(actor, found.action, stored.document, tx);
+        return { requestKey: found.requestKey, action: found.action, status: found.status, completedAt: found.completedAt, result: found.result };
+      });
+    },
   };
 }

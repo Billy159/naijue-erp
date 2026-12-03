@@ -1,18 +1,18 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import { validateCompleteCataloguePrices } from "./catalogue-price-input.ts";
-import { partyName, partyObject, partyRequestKey } from "./party-maintenance-validation.ts";
-import type { ProductBarcodeInput, ProductMaintenanceCandidateQuery, ProductMaintenanceCommand, ProductMaintenanceCommandV2, ProductSkuInput, ProductWriteValues, ProductWriteValuesV2 } from "./product-maintenance-ports.ts";
+import { checkedNonBlankName, checkedRequestKey, plainRecord } from "./validation-primitives.ts";
+import type { ProductBarcodeInput, ProductMaintenanceCandidateQuery, ProductMaintenanceCommandV2, ProductSkuInput, ProductWriteValuesV2 } from "./product-maintenance-ports.ts";
 import type { ProductImageChange, ProductMaintenanceMediaCommandV2, ProductMaintenanceImageMetadata, ProductSkuSelection } from "./product-maintenance-ports.ts";
 export const PRODUCT_MAINTENANCE_MAX_SKUS = 5000, PRODUCT_MAINTENANCE_MAX_BARCODES = 20000;
 function invalid(): never { throw new DomainError("INVALID_PRODUCT_MAINTENANCE", "Invalid product maintenance command"); }
-function bag(input: unknown, keys: readonly string[]) { try { return partyObject(input, keys); } catch { return invalid(); } }
+function bag(input: unknown, keys: readonly string[]) { return plainRecord(input, keys, invalid, true); }
 function id(input: unknown, nullable = false): string | null {
   if (nullable && input === null) return null;
   try { if (typeof input !== "string") invalid(); return entityId("product", input); } catch { return invalid(); }
 }
 function text(input: unknown, nullable = false): string | null {
-  if (nullable && input === null) return null; try { return partyName(input); } catch { return invalid(); }
+  if (nullable && input === null) return null; return checkedNonBlankName(input, invalid);
 }
 function barcodeSource(input: unknown): string | null {
   if (input === null) return null;
@@ -37,19 +37,19 @@ export function parseProductSeasonIds(input: unknown): readonly string[] | null 
   for (const value of input) { const key = id(value)!; if (seen.has(key)) invalid(); seen.add(key); result.push(key); }
   return Object.freeze(result.sort());
 }
-function values(input: unknown, version: 1 | 2): ProductWriteValues | ProductWriteValuesV2 {
-  const r = bag(input, ["productCode", "name", "categoryId", "supplierId", version === 2 ? "seasonIds" : "seasonId", "sizeGroupId", "year", "systemItemCode", "thickness", "collarPantsType", "defaultBarcodeSchemeId", "enabled", "prices"]);
+function valuesV2(input: unknown): ProductWriteValuesV2 {
+  const r = bag(input, ["productCode", "name", "categoryId", "supplierId", "seasonIds", "sizeGroupId", "year", "systemItemCode", "thickness", "collarPantsType", "defaultBarcodeSchemeId", "enabled", "prices"]);
   if (r.year !== null && (typeof r.year !== "number" || !Number.isInteger(r.year) || r.year < -2147483648 || r.year > 2147483647)) invalid();
   return Object.freeze({ productCode: text(r.productCode)!, name: text(r.name)!, categoryId: id(r.categoryId)!, supplierId: id(r.supplierId, true),
-    ...(version === 2 ? { seasonIds: parseProductSeasonIds(r.seasonIds) } : { seasonId: id(r.seasonId, true) }), sizeGroupId: id(r.sizeGroupId)!, year: r.year as number | null, systemItemCode: barcodeSource(r.systemItemCode),
+    seasonIds: parseProductSeasonIds(r.seasonIds), sizeGroupId: id(r.sizeGroupId)!, year: r.year as number | null, systemItemCode: barcodeSource(r.systemItemCode),
     thickness: text(r.thickness, true), collarPantsType: text(r.collarPantsType, true), defaultBarcodeSchemeId: id(r.defaultBarcodeSchemeId, true),
     enabled: bool(r.enabled), prices: validateCompleteCataloguePrices(r.prices) });
 }
-function parseCommand(input: unknown, version: 1 | 2): ProductMaintenanceCommand | ProductMaintenanceCommandV2 {
+export function parseProductMaintenanceCommandV2(input: unknown): ProductMaintenanceCommandV2 {
   if (!input || typeof input !== "object" || Array.isArray(input)) invalid(); const action = (input as Record<string, unknown>).action;
   if (!["CREATE", "EDIT", "DISABLE", "RESTORE", "DELETE"].includes(action as string)) invalid();
   if (Object.hasOwn(input, "mainBarcodeAdditions")) {
-    if (version !== 2 || action !== "EDIT") invalid();
+    if (action !== "EDIT") invalid();
     const r = bag(input, ["action", "requestKey", "id", "expectedVersion", "mainBarcodeAdditions"]);
     const additions = r.mainBarcodeAdditions;
     if (!Array.isArray(additions) || additions.length === 0 || additions.length > PRODUCT_MAINTENANCE_MAX_SKUS
@@ -65,19 +65,19 @@ function parseCommand(input: unknown, version: 1 | 2): ProductMaintenanceCommand
       codes.add(barcode);
       return { skuId, barcode, schemeId };
     });
-    return { action, requestKey: partyRequestKey(r.requestKey), id: id(r.id)!, expectedVersion: productMaintenanceVersion(r.expectedVersion), mainBarcodeAdditions };
+    return { action, requestKey: checkedRequestKey(r.requestKey), id: id(r.id)!, expectedVersion: productMaintenanceVersion(r.expectedVersion), mainBarcodeAdditions };
   }
   const full = action === "CREATE" || action === "EDIT";
-  const selected = version === 2 && full && Object.hasOwn(input, "skuSelection");
-  const refill = version === 2 && action === "EDIT" && Object.hasOwn(input, "generateBarcodeSkuIds");
+  const selected = full && Object.hasOwn(input, "skuSelection");
+  const refill = action === "EDIT" && Object.hasOwn(input, "generateBarcodeSkuIds");
   const keys = ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values", "skus", "barcodes"] : []), ...(selected ? ["skuSelection"] : []), ...(refill ? ["generateBarcodeSkuIds"] : [])];
-  const r = bag(input, keys), requestKey = partyRequestKey(r.requestKey);
+  const r = bag(input, keys), requestKey = checkedRequestKey(r.requestKey);
   if (!full) return { action: action as "DISABLE" | "RESTORE" | "DELETE", requestKey, id: id(r.id)!, expectedVersion: productMaintenanceVersion(r.expectedVersion) };
-  const data = values(r.values, version);
+  const data = valuesV2(r.values);
   requireDomain(action !== "CREATE" || typeof data.systemItemCode === "string" && data.systemItemCode.trim().length > 0, "PRODUCT_SYSTEM_ITEM_CODE_REQUIRED", "新商品需要手工填写系统货号");
-  requireDomain(action !== "CREATE" || !("seasonIds" in data) || data.seasonIds !== null, "INVALID_PRODUCT_MAINTENANCE", "CREATE requires an explicit season array");
-  requireDomain(action !== "CREATE" || (/^[A-Za-z0-9_-]+$/.test(data.productCode) && data.supplierId !== null && ("seasonIds" in data || data.seasonId !== null)
-    && data.year !== null), "PRODUCT_REQUIRED_FIELDS", "New product requires code, supplier, year and season");
+  requireDomain(action !== "CREATE" || data.seasonIds !== null, "INVALID_PRODUCT_MAINTENANCE", "CREATE requires an explicit season array");
+  requireDomain(action !== "CREATE" || (/^[A-Za-z0-9_-]+$/.test(data.productCode) && data.supplierId !== null && data.year !== null),
+    "PRODUCT_REQUIRED_FIELDS", "New product requires code, supplier, year and season");
   if (!Array.isArray(r.skus) || !Array.isArray(r.barcodes)) invalid();
   requireDomain(r.skus.length <= PRODUCT_MAINTENANCE_MAX_SKUS && r.barcodes.length <= PRODUCT_MAINTENANCE_MAX_BARCODES,
     "PRODUCT_MAINTENANCE_TOO_LARGE", "Product command exceeds technical bound");
@@ -108,18 +108,15 @@ function parseCommand(input: unknown, version: 1 | 2): ProductMaintenanceCommand
     raw.add(b.barcode); if (barcodeId !== null) barcodeIds.add(barcodeId);
     return { id: barcodeId, barcode: b.barcode, colorId: id(b.colorId)!, fitId: id(b.fitId)!, sizeId: id(b.sizeId)!, kind: b.kind as "MAIN" | "CONFIRMED_OLD", schemeId: id(b.schemeId, true), enabled: bool(b.enabled) };
   });
-  if (action === "CREATE") return { action, requestKey, values: data, skus, barcodes, ...(skuSelection === undefined ? {} : { skuSelection }) } as ProductMaintenanceCommand | ProductMaintenanceCommandV2;
+  if (action === "CREATE") return { action, requestKey, values: data as ProductWriteValuesV2 & { readonly seasonIds: readonly string[] }, skus, barcodes, ...(skuSelection === undefined ? {} : { skuSelection }) };
   let generateBarcodeSkuIds: readonly string[] | undefined;
   if (refill) {
     if (!Array.isArray(r.generateBarcodeSkuIds) || r.generateBarcodeSkuIds.length === 0 || r.generateBarcodeSkuIds.length > PRODUCT_MAINTENANCE_MAX_SKUS || Object.keys(r.generateBarcodeSkuIds).length !== r.generateBarcodeSkuIds.length) invalid();
     const parsed = r.generateBarcodeSkuIds.map(v => id(v)!); if (new Set(parsed).size !== parsed.length) invalid();
     generateBarcodeSkuIds = Object.freeze(parsed.sort());
   }
-  return { action: "EDIT", requestKey, id: id(r.id)!, expectedVersion: productMaintenanceVersion(r.expectedVersion), values: data, skus, barcodes, ...(skuSelection === undefined ? {} : { skuSelection }), ...(generateBarcodeSkuIds === undefined ? {} : { generateBarcodeSkuIds }) } as ProductMaintenanceCommand | ProductMaintenanceCommandV2;
+  return { action: "EDIT", requestKey, id: id(r.id)!, expectedVersion: productMaintenanceVersion(r.expectedVersion), values: data, skus, barcodes, ...(skuSelection === undefined ? {} : { skuSelection }), ...(generateBarcodeSkuIds === undefined ? {} : { generateBarcodeSkuIds }) };
 }
-
-export function parseProductMaintenanceCommand(input: unknown): ProductMaintenanceCommand { return parseCommand(input, 1) as ProductMaintenanceCommand; }
-export function parseProductMaintenanceCommandV2(input: unknown): ProductMaintenanceCommandV2 { return parseCommand(input, 2) as ProductMaintenanceCommandV2; }
 
 export function parseProductMaintenanceMediaCommandV2(input: unknown): ProductMaintenanceMediaCommandV2 {
   try {

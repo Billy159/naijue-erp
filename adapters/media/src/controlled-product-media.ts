@@ -1,13 +1,25 @@
 import { productImageSignatureMatches } from "./product-image-signature.ts";
+import { isContainedPath, readVerifiedPrivateFile } from "./private-file-read.ts";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
-import { activeProductRead, checkedProductActor, checkedProductGrant, parseProductImageQuery } from "../../../packages/application/src/product-query-validation.ts";
+import { activeProductRead, checkedProductGrant, parseProductImageQuery } from "../../../packages/application/src/product-query-validation.ts";
+import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
-import type { ControlledProductMedia, ControlledProductMediaLink, ProductImageMime, ProductMediaRead, ProductQueryAuthorization, CurrentProductImageSnapshotReader } from "../../../packages/application/src/product-query-ports.ts";
+import type {
+  ControlledProductMedia,
+  ControlledProductMediaBytes,
+  ControlledProductMediaDelivery,
+  ControlledProductMediaLink,
+  ControlledProductMediaProvider,
+  ProductImageMime,
+  ProductMediaRead,
+  ProductQueryAuthorization,
+  CurrentProductImageSnapshotReader,
+} from "../../../packages/application/src/product-query-ports.ts";
+export type { ControlledProductMediaBytes, ControlledProductMediaDelivery, ControlledProductMediaProvider };
 
 export interface PrivateProductMediaBlob {
   readonly rootKey: string; readonly relativePath: string; readonly mime: ProductImageMime;
@@ -21,14 +33,6 @@ export interface PrivateProductMediaManifest {
 export interface PrivateProductMediaManifestResolver {
   resolve(read: ProductMediaRead): Promise<ReadonlyMap<string, PrivateProductMediaManifest>>;
 }
-export interface ControlledProductMediaDelivery {
-  readonly actor: ActorContext; readonly productId: string; readonly imageId: string;
-  readonly revision: string; readonly variant: "thumbnail" | "original"; readonly signal: AbortSignal;
-}
-export interface ControlledProductMediaBytes { readonly bytes: Buffer; readonly mime: ProductImageMime }
-export interface ControlledProductMediaProvider extends ControlledProductMedia {
-  deliver(input: ControlledProductMediaDelivery): Promise<ControlledProductMediaBytes>;
-}
 export interface PrivateControlledProductMediaOptions {
   readonly deliveryOrigin: string; readonly basePath: string;
   readonly privateRoots: Readonly<Record<string, string>>; readonly publicRoots: readonly string[];
@@ -36,7 +40,7 @@ export interface PrivateControlledProductMediaOptions {
   readonly authorization: ProductQueryAuthorization; readonly reader: CurrentProductImageSnapshotReader;
 }
 function available(ok: unknown): asserts ok { requireDomain(ok, "PRODUCT_MEDIA_NOT_READY", "Controlled product media is unavailable"); }
-function inside(root: string, file: string): boolean { const r = path.relative(root, file); return r === "" || r !== ".." && !r.startsWith(`..${path.sep}`) && !path.isAbsolute(r); }
+const inside = isContainedPath;
 const fingerprint = (manifest: PrivateProductMediaManifest): string => createHash("sha256").update(JSON.stringify([
   manifest.productId, manifest.imageId, manifest.fileRef,
   ...[manifest.original, manifest.thumbnail].map(b => b === null ? null : [b.rootKey, b.relativePath, b.mime, b.byteSize.toString(), b.sha256])
@@ -75,7 +79,7 @@ export class PrivateControlledProductMedia implements ControlledProductMediaProv
     this.manifests = options.manifests; this.authorization = options.authorization; this.reader = options.reader;
   }
   private checkedRead(read: ProductMediaRead): void {
-    checkedProductActor(read.actor); activeProductRead(read.signal); entityId("product", read.productId);
+    checkedActor(read.actor); activeProductRead(read.signal); entityId("product", read.productId);
     checkedProductGrant(read.grant, { productId: entityId("product", read.productId) });
     available(Array.isArray(read.images) && read.images.length <= 1000 && new Set(read.images.map(i => i.id)).size === read.images.length);
     for (const i of read.images) { entityId("product", i.id); available(i.productId === read.productId && typeof i.fileRef === "string" && i.fileRef.length > 0
@@ -137,17 +141,13 @@ export class PrivateControlledProductMedia implements ControlledProductMediaProv
       if (n < segments.length - 1) available(info.isDirectory() && (info.mode & 0o022) === 0); else available(info.isFile() && info.size === Number(blob.byteSize));
     }
     available(inside(root, await realpath(file))); const expected = await lstat(file);
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const before = await handle.stat(); available(before.isFile() && before.dev === expected.dev && before.ino === expected.ino && before.size === Number(blob.byteSize));
-      const result = Buffer.alloc(Number(blob.byteSize) + 1); let length = 0;
-      while (length < result.length) { activeProductRead(signal); const chunk = await handle.read(result, length, result.length - length, length); if (chunk.bytesRead === 0) break; length += chunk.bytesRead; }
-      const after = await handle.stat(), current = await lstat(file);
-      available(length === Number(blob.byteSize) && after.size === before.size && after.mtimeMs === before.mtimeMs && after.ino === current.ino && after.dev === current.dev
-        && !current.isSymbolicLink() && inside(root, await realpath(file)) && createHash("sha256").update(result.subarray(0, length)).digest("hex") === blob.sha256
-        && productImageSignatureMatches(result.subarray(0, length), blob.mime));
-      activeProductRead(signal); return result.subarray(0, length);
-    } finally { await handle.close(); }
+    const bytes = await readVerifiedPrivateFile({
+      file, root, expected, expectedSize: Number(blob.byteSize),
+      assertActive: () => activeProductRead(signal), assertAvailable: available
+    });
+    available(createHash("sha256").update(bytes).digest("hex") === blob.sha256 && productImageSignatureMatches(bytes, blob.mime));
+    activeProductRead(signal);
+    return bytes;
   }
   private async flushByteBatch(key: string, batch: PendingByteBatch, blob: PrivateProductMediaBlob): Promise<void> {
     // Seal before ANY filesystem path/descriptor verification. Later arrivals must start a new read.
@@ -195,7 +195,7 @@ export class PrivateControlledProductMedia implements ControlledProductMediaProv
     });
   }
   async deliver(input: ControlledProductMediaDelivery): Promise<ControlledProductMediaBytes> {
-    const actor = checkedProductActor(input.actor), parameters = parseProductImageQuery({ productId: input.productId, imageId: input.imageId }); activeProductRead(input.signal);
+    const actor = checkedActor(input.actor), parameters = parseProductImageQuery({ productId: input.productId, imageId: input.imageId }); activeProductRead(input.signal);
     requireDomain(/^[a-f0-9]{64}$/.test(input.revision) && (input.variant === "thumbnail" || input.variant === "original"), "PRODUCT_IMAGE_NOT_FOUND", "Product image is unavailable");
     const grant = checkedProductGrant(await this.authorization.authorize(actor, { kind: "image", parameters }, input.signal), parameters); activeProductRead(input.signal);
     const image = await this.reader.readCurrentImage({ actor, grant, parameters, signal: input.signal }); activeProductRead(input.signal);

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { entityId } from "../../domain/src/values.ts";
-import type { AuthenticationAccount, AuthenticationReadOnlyStore, AuthenticationDependencies, AuthenticationLoginSnapshot, AuthenticationPrincipal, AuthenticationSession, AuthenticationTransaction, AuthenticationLoginTransaction, BorrowedAuthenticationDependencies, BorrowedAuthenticationCredentials, ProvisionalAuthenticationSession } from "./ports.ts";
+import type { AuthenticationAccount, AuthenticationDependencies, AuthenticationLoginSnapshot, AuthenticationPrincipal, AuthenticationSession, AuthenticationTransaction, AuthenticationLoginTransaction } from "./ports.ts";
 import { assertAuthenticationActive } from './password-work-gate.ts';
 
 export class AuthenticationError extends Error {
@@ -29,17 +29,9 @@ export interface AuthenticationService {
   logout(token: string): Promise<void>;
   changeOwnPassword(token: string, currentPassword: string, newPassword: string, signal?: AbortSignal): Promise<void>;
 }
-export interface ReadOnlyAuthenticationResolver {
-  resolveReadOnly(token: string): Promise<AuthenticationPrincipal | null>;
-}
 export function createAuthenticationService(dependencies: AuthenticationDependencies): AuthenticationService {
   const service=buildAuthenticationService(dependencies);
   return Object.freeze({login:service.login,resolve:service.resolve,logout:service.logout,changeOwnPassword:service.changeOwnPassword});
-}
-export function createReadOnlyAuthenticationResolver(dependencies: AuthenticationDependencies & {readonly store: AuthenticationReadOnlyStore}): ReadOnlyAuthenticationResolver {
-  if(typeof dependencies?.store?.readSessionSnapshot!=='function')throw new TypeError('Explicit read-only authentication snapshot store required');
-  const service=buildAuthenticationService(dependencies);
-  return Object.freeze({resolveReadOnly:service.resolveReadOnly});
 }
 type LoginResult = { readonly token: string; readonly principal: AuthenticationPrincipal; readonly expiresAt: string };
 interface LoginPorts {
@@ -74,40 +66,6 @@ async function loginWithPorts(dependencies: Pick<AuthenticationDependencies,'pas
       return {token,principal:identity,expiresAt};
     });
   },signal);
-}
-export function withAuthenticationInCurrentTransaction(dependencies: BorrowedAuthenticationDependencies,
-  credentials: BorrowedAuthenticationCredentials, useSession: (session: ProvisionalAuthenticationSession) => Promise<void>, signal?: AbortSignal): Promise<void> {
-  const pending=(async()=>{
-  if (typeof dependencies?.store?.runInCurrentTransaction!=='function' || typeof useSession!=='function') throw new TypeError('Explicit borrowed authentication scope required');
-  const rules=authenticationRules(dependencies);
-  const accountId=entityId('account',credentials?.accountId),staffId=entityId('staff',credentials?.staffId);
-  const loginName=credentials?.loginName;let password=credentials?.password;
-  const passwords=dependencies.passwords;
-  const issuance=dependencies.issuance;
-  if (issuance?.kind!=='ISOLATED_SYNTHETIC_NO_CAPACITY_POLICY' && (issuance?.kind!=='PARENT_HELD_CAPACITY'||typeof issuance.assertValid!=='function')) throw new TypeError('Explicit parent-owned issuance policy required');
-  const permit=issuance.kind==='PARENT_HELD_CAPACITY'?issuance.assertValid.bind(issuance):undefined;
-  const assertValid=()=>{
-    const returned:unknown=permit?.();
-    if(returned!==undefined) {
-      if(returned&&typeof (returned as {then?:unknown}).then==='function')void Promise.resolve(returned).catch(()=>{});
-      throw new TypeError('Synchronous parent-held capacity assertion required');
-    }
-  };
-  try {
-    await dependencies.store.runInCurrentTransaction(async operations=>{
-      const issued=await loginWithPorts({passwords},rules,{
-        readSnapshot:name=>operations.readLoginSnapshot(name),locked:work=>operations.withLockedAccount(work),
-        admitted:work=>work(assertValid),
-        expected:(principal,account)=>principal.accountId===accountId&&principal.staffId===staffId&&principal.loginName===loginName
-          &&principal.role==='ADMIN'&&principal.hallId===null&&principal.authVersion===1&&account.employmentStatus==='在职'
-      },loginName,password,signal);
-      assertAuthenticationActive(signal);assertValid();
-      await useSession(Object.freeze({state:'PROVISIONAL_CURRENT_TRANSACTION',...issued}));
-      assertAuthenticationActive(signal);assertValid();
-    });
-  } finally {password='';}
-  })();
-  void pending.catch(()=>{});return pending;
 }
 function authenticationRules(dependencies: Pick<AuthenticationDependencies, "now" | "policy" | "passwords">) {
   const policy = dependencies?.policy;
@@ -152,13 +110,12 @@ function authenticationRules(dependencies: Pick<AuthenticationDependencies, "now
   }
   return {clock,sameCredential,sessionCurrent,principal,assertNewPassword,ttlMilliseconds};
 }
-function buildAuthenticationService(dependencies: AuthenticationDependencies): AuthenticationService & ReadOnlyAuthenticationResolver {
+function buildAuthenticationService(dependencies: AuthenticationDependencies): AuthenticationService {
   if (typeof dependencies?.store?.transaction !== "function" || typeof dependencies?.store?.readLoginSnapshot !== 'function'
     || typeof dependencies?.store?.readPasswordChangeSnapshot !== 'function') throw new TypeError("Authentication requires explicit trusted storage, clock, password codec, and complete policy");
   const rules=authenticationRules(dependencies);
   const {clock,sameCredential,sessionCurrent,principal,assertNewPassword}=rules;
   const {store,passwords}=dependencies;
-  const readSessionSnapshot=store.readSessionSnapshot?.bind(store);
   const admission=dependencies.sessionAdmission;
   if (admission !== undefined && typeof admission.acquire !== 'function') throw new TypeError('Explicit session capacity admission required');
   const sessionAdmission=admission===undefined?undefined:{acquire:admission.acquire.bind(admission)};
@@ -198,14 +155,6 @@ function buildAuthenticationService(dependencies: AuthenticationDependencies): A
           }
         }
       },loginName,password,signal);
-    },
-    async resolveReadOnly(token: string) {
-      const hash=sessionTokenHash(token);
-      if(!hash)return null;
-      if(!readSessionSnapshot)throw new TypeError('Read-only authentication snapshot capability unavailable');
-      const snapshot=await readSessionSnapshot(hash);
-      if(!snapshot||!sessionCurrent(snapshot.session,snapshot.account,hash))return null;
-      return principal(snapshot.account);
     },
     async resolve(token: string) {
       const hash = sessionTokenHash(token);

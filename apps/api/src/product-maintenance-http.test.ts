@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify, { type LightMyRequestResponse } from "fastify";
 import { createProductMaintenanceHttpPlugin } from "./product-maintenance-http.ts";
-import type { ProductAggregate, ProductMaintenanceCommand, ProductMaintenanceDependencies, ProductMaintenanceEvidence, ProductWriteValues } from "../../../packages/application/src/product-maintenance-ports.ts";
+import type { ProductAggregate, ProductMaintenanceCommandV2, ProductMaintenanceDependencies, ProductMaintenanceEvidence, ProductWriteValuesV2 } from "../../../packages/application/src/product-maintenance-ports.ts";
 import { CATALOGUE_PRICE_KEYS } from "../../../packages/application/src/catalogue-price-input.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { actor, sid } from "../../../tests/support/synthetic-fixtures.ts";
@@ -50,10 +50,10 @@ test("media metadata POST disconnected during authentication never starts its re
   assert.equal(response.json().error.code, "PRODUCT_READ_ABORTED");
   assert.equal(transactions, 0);
 });
-const values: ProductWriteValues = { productCode: "SYNTHETIC_01", name: "SYNTHETIC", categoryId: id(1), supplierId: id(2), seasonId: id(3), sizeGroupId: id(4),
+const values: ProductWriteValuesV2 & { readonly seasonIds: readonly string[] } = { productCode: "SYNTHETIC_01", name: "SYNTHETIC", categoryId: id(1), supplierId: id(2), seasonIds: [id(3)], sizeGroupId: id(4),
   year: 2026, systemItemCode: "00001", thickness: null, collarPantsType: null, defaultBarcodeSchemeId: id(5), enabled: true,
-  prices: Object.fromEntries(CATALOGUE_PRICE_KEYS.map(k => [k, k === "retail_price" ? "0.00" : null])) as ProductWriteValues["prices"] };
-const command: ProductMaintenanceCommand = { action: "CREATE", requestKey: "synthetic-http-create", values,
+  prices: Object.fromEntries(CATALOGUE_PRICE_KEYS.map(k => [k, k === "retail_price" ? "0.00" : null])) as ProductWriteValuesV2["prices"] };
+const command: ProductMaintenanceCommandV2 = { action: "CREATE", requestKey: "synthetic-http-create", values,
   skus: [{ id: null, expectedVersion: null, skuCode: "EXACT-SKU", colorId: id(6), fitId: id(7), sizeId: id(8), enabled: true }], barcodes: [] };
 test("v17 HTTP original V2 accepts selection without client SKU codes; unsupported original provider is503 and unrelated wire fields remain400", async t => {
   let current = true, granted = true, mutations = 0;
@@ -65,14 +65,13 @@ test("v17 HTTP original V2 accepts selection without client SKU codes; unsupport
         async assertPendingCapacity() {}, async load() { return undefined; }, readReferences: unexpected, readCandidates: unexpected, validateReferences: unexpected, assertCanDelete: unexpected, putProduct: unexpected, putSku: unexpected, putBarcode: unexpected });
     } }
   } }));
-  const { seasonId, ...old } = values;
-  const body = { ...command, values: { ...old, seasonIds: [seasonId] }, skus: [], barcodes: [], skuSelection: { colorIds: [id(6)], fitIds: [id(7)] } };
+  const body = { ...command, skus: [], barcodes: [], skuSelection: { colorIds: [id(6)], fitIds: [id(7)] } };
   const response = await app.inject({ method: "POST", url: "/products/v2/commands", payload: body });
   assert.equal(response.statusCode, 503, response.body); assert.equal(response.json().error.code, "PRODUCT_SPEC_GENERATION_NOT_READY");
   assert.equal(response.headers["cache-control"], "no-store"); assert.equal(mutations, 0);
   for (const payload of [{ ...body, actor }, { ...body, skuSelection: { ...body.skuSelection, sizes: [id(8)] } }, { ...body, skuSelection: { ...body.skuSelection, skuCode: "INVENTED" } }])
     assert.equal((await app.inject({ method: "POST", url: "/products/v2/commands", payload })).statusCode, 400);
-  assert.equal((await app.inject({ method: "POST", url: "/products/commands", payload: { ...command, skuSelection: body.skuSelection } })).statusCode, 400);
+  assert.equal((await app.inject({ method: "POST", url: "/products/commands", payload: body })).statusCode, 404);
   granted = false; assert.equal((await app.inject({ method: "POST", url: "/products/v2/commands", payload: body })).statusCode, 403);
   current = false; assert.equal((await app.inject({ method: "POST", url: "/products/v2/commands", payload: body })).statusCode, 401);
   assert.equal(mutations, 0); assert.equal(app.server.listening, false);
@@ -87,8 +86,7 @@ test("v19 HTTP original V2 keeps required manual code400 and missing actual barc
         async assertPendingCapacity() {}, async load() { return undefined; }, readReferences: unexpected, readCandidates: unexpected, validateReferences: unexpected, assertCanDelete: unexpected, putProduct: unexpected, putSku: unexpected, putBarcode: unexpected });
     } }
   } }));
-  const { seasonId, ...old } = values;
-  const body = { ...command, values: { ...old, systemItemCode: "0000123", defaultBarcodeSchemeId: "0e70e45e-1a51-4d44-afe8-0002cf3fb7ef", seasonIds: [seasonId] }, barcodes: [] };
+  const body = { ...command, values: { ...values, systemItemCode: "0000123", defaultBarcodeSchemeId: "0e70e45e-1a51-4d44-afe8-0002cf3fb7ef" }, barcodes: [] };
   const unavailable = await app.inject({ method: "POST", url: "/products/v2/commands", payload: body });
   assert.equal(unavailable.statusCode, 503, unavailable.body); assert.equal(unavailable.json().error.code, "PRODUCT_SPEC_GENERATION_NOT_READY");
   const blank = await app.inject({ method: "POST", url: "/products/v2/commands", payload: { ...body, values: { ...body.values, systemItemCode: null } } });
@@ -101,7 +99,7 @@ test("W17 media extended V2 is closed before mutation without actual stage/drive
   const app = Fastify({ logger: false }); t.after(() => app.close()); app.register(createProductMaintenanceHttpPlugin({ authenticate: async () => actor, dependencies: {
     now: () => "2026-10-23T00:00:00Z", newId: () => id(1), unitOfWork: { seasonContract: "product-season-array-v1", async transaction(work) { return work(tx); } }
   } }));
-  const { seasonId, ...oldValues } = values, body = { ...command, values: { ...oldValues, seasonIds: [seasonId] }, imageChanges: [] };
+  const body = { ...command, imageChanges: [] };
   const closed = await app.inject({ method: "POST", url: "/products/v2/commands", payload: body }); assert.equal(closed.statusCode, 503, closed.body); assert.equal(closed.json().error.code, "PRODUCT_MEDIA_NOT_READY");
   assert.equal(closed.headers["cache-control"], "no-store"); assert.equal(touched, 0);
   const invalid = await app.inject({ method: "POST", url: "/products/v2/commands", payload: { ...body, imageChanges: [{ action: "ADD", uploadId: id(17001), role: null, colorId: null, displayOrder: 0 }] } });
@@ -111,6 +109,7 @@ test("product maintenance HTTP: save/replay/original receipt traverses the actua
   let p: ProductAggregate | undefined, seq = 100, writes = 0, active = true, granted = true;
   const receipts = new Map<string, NonNullable<Awaited<ReturnType<ProductMaintenanceEvidence["getReceipt"]>>>>();
   const dependencies: ProductMaintenanceDependencies = { newId: kind => sid(kind, seq++), now: () => "2026-10-22T06:00:00Z", unitOfWork: {
+    seasonContract: "product-season-array-v1",
     async transaction(work) { return work({ evidence: {
       async assertAllowed() { if (!granted) throw new DomainError("FORBIDDEN", "PRIVATE_POLICY"); }, async getReceipt(_actor, key) { return receipts.get(key); },
       async prepare() {}, async complete(c) { const result = { operationId: c.operationId, kind: c.kind, targetId: c.targetId, version: c.newVersion };
@@ -118,6 +117,7 @@ test("product maintenance HTTP: save/replay/original receipt traverses the actua
     }, async assertPendingCapacity() {}, async load(target) { return p?.product.id === target ? p : undefined; },
     async readReferences(root) { return { categoryPath: [{ id: root.categoryId, name: "SYNTHETIC CATEGORY" }], sizeGroup: { id: root.sizeGroupId, name: "SYNTHETIC GROUP" },
       supplier: root.supplierId === null ? null : { id: root.supplierId, name: "SYNTHETIC SUPPLIER", enabled: true }, season: root.seasonId === null ? null : { id: root.seasonId, name: "SYNTHETIC SEASON" },
+      seasons: (root.seasonIds ?? []).map(sid => ({ id: sid, name: "SYNTHETIC SEASON" })),
       defaultBarcodeScheme: root.defaultBarcodeSchemeId === null ? null : { id: root.defaultBarcodeSchemeId, name: "SYNTHETIC SCHEME", ruleVersion: "1", status: "CURRENT" as const } }; },
     async readCandidates(q) { return { kind: q.kind, page: q.page, pageSize: q.pageSize, total: 0, items: [] }; },
     async validateReferences() {}, async assertCanDelete() {},
@@ -127,7 +127,7 @@ test("product maintenance HTTP: save/replay/original receipt traverses the actua
   } };
   const app = Fastify({ logger: false }); t.after(() => app.close());
   app.register(createProductMaintenanceHttpPlugin({ authenticate: async () => active ? actor : null, dependencies })); await app.ready();
-  const post = (payload: unknown, suffix = "") => app.inject({ method: "POST", url: `/products/commands${suffix}`, payload: JSON.stringify(payload), headers: { "content-type": "application/json" } });
+  const post = (payload: unknown, suffix = "") => app.inject({ method: "POST", url: `/products/v2/commands${suffix}`, payload: JSON.stringify(payload), headers: { "content-type": "application/json" } });
   const saved = await post(command); assert.equal(saved.statusCode, 200, saved.body); assert.equal(saved.json().kind, "PRODUCT"); assert.equal(saved.headers["cache-control"], "no-store");
   assert.deepEqual((await post(command)).json(), saved.json()); assert.equal(writes, 2);
   const detail = await app.inject({ method: "POST", url: "/products/maintenance/detail/query", payload: { productId: saved.json().targetId } });
@@ -150,7 +150,7 @@ test("season v2 HTTP: new routes require verified contract; old editor upgrade a
   Object.defineProperty(unitOfWork, "seasonContract", { get: () => ready ? "product-season-array-v1" : undefined });
   const dependencies = { unitOfWork, now: () => "unused", newId: () => "unused" };
   const app = Fastify({ logger: false }); t.after(() => app.close()); app.register(createProductMaintenanceHttpPlugin({ authenticate: async () => active ? actor : null, dependencies })); await app.ready();
-  const { seasonId: _scalar, ...data } = values, v2 = { ...command, values: { ...data, seasonIds: [] } };
+  const v2 = { ...command, values: { ...values, seasonIds: [] } };
   const post = (url: string, payload: unknown) => app.inject({ method: "POST", url, payload: JSON.stringify(payload), headers: { "content-type": "application/json" } });
   for (const [url, body] of [["/products/v2/commands", v2], ["/products/maintenance/v2/detail/query", { productId: id(1) }]] as const) {
     const result = await post(url, body); assert.equal(result.statusCode, 503, result.body); assert.equal(result.json().error.code, "PRODUCT_SEASON_NOT_READY"); assert.equal(result.headers["cache-control"], "no-store");
@@ -159,8 +159,7 @@ test("season v2 HTTP: new routes require verified contract; old editor upgrade a
   assert.equal((await post("/products/v2/commands?seasonIds=x", v2)).statusCode, 400);
   ready = true;
   const oldCommand = await post("/products/commands", command);
-  assert.equal(oldCommand.statusCode, 409, oldCommand.body);
-  assert.equal(oldCommand.json().error.code, "PRODUCT_EDIT_CONTRACT_UPGRADE_REQUIRED");
+  assert.equal(oldCommand.statusCode, 404, oldCommand.body);
   active = false; assert.equal((await post("/products/v2/commands", v2)).statusCode, 401); assert.equal(app.server.listening, false);
 });
 
@@ -170,8 +169,8 @@ test("A01 product HTTP carries exact capacity rejection without exposing private
     const app = Fastify({ logger: false }); t.after(() => app.close());
     app.register(createProductMaintenanceHttpPlugin({ authenticate: async () => actor,
       dependencies: { now: () => "2026-10-29T00:00:00Z", newId: kind => sid(kind, 18100),
-        unitOfWork: { async transaction() { throw new DomainError(code, "PRIVATE_CAPACITY_FACTS"); } } } }));
-    const response: LightMyRequestResponse = await app.inject({ method: "POST", url: "/products/commands", payload: command });
+        unitOfWork: { seasonContract: "product-season-array-v1", async transaction() { throw new DomainError(code, "PRIVATE_CAPACITY_FACTS"); } } } }));
+    const response: LightMyRequestResponse = await app.inject({ method: "POST", url: "/products/v2/commands", payload: command });
     assert.equal(response.statusCode, status, response.body); assert.equal(response.json().error.code, code);
     assert.doesNotMatch(response.body, /PRIVATE_CAPACITY_FACTS/);
   }
@@ -180,8 +179,8 @@ test("A01 product HTTP carries exact capacity rejection without exposing private
 test("barcode generation validation returns definite 409 without leaking source evidence", async t => {
   for (const code of ["PRODUCT_BARCODE_ITEM_CODE_REQUIRED", "PRODUCT_BARCODE_FIT_CODE_REQUIRED", "PRODUCT_BARCODE_COLOR_CODE_REQUIRED", "PRODUCT_BARCODE_SIZE_CODE_REQUIRED", "PRODUCT_BARCODE_HISTORICAL_MAPPING_REQUIRED", "PRODUCT_BARCODE_SOURCE_PRODUCT_REQUIRED", "PRODUCT_BARCODE_HISTORICAL_COLOR_REQUIRED", "PRODUCT_BARCODE_HISTORICAL_SIZE_REQUIRED", "PRODUCT_BARCODE_SCHEME_NOT_READY", "PRODUCT_BARCODE_SKU_NOT_AVAILABLE", "PRODUCT_BARCODE_MAIN_EXISTS", "BARCODE_CONFLICT"]) {
     const app=Fastify({logger:false}); t.after(()=>app.close());
-    app.register(createProductMaintenanceHttpPlugin({authenticate:async()=>actor,dependencies:{now:()=>"2026-10-29T00:00:00Z",newId:kind=>sid(kind,18100),unitOfWork:{async transaction(){throw new DomainError(code,"PRIVATE_SOURCE_EVIDENCE");}}}}));
-    const response: LightMyRequestResponse = await app.inject({method:"POST",url:"/products/commands",payload:command});
+    app.register(createProductMaintenanceHttpPlugin({authenticate:async()=>actor,dependencies:{now:()=>"2026-10-29T00:00:00Z",newId:kind=>sid(kind,18100),unitOfWork:{seasonContract:"product-season-array-v1",async transaction(){throw new DomainError(code,"PRIVATE_SOURCE_EVIDENCE");}}}}));
+    const response: LightMyRequestResponse = await app.inject({method:"POST",url:"/products/v2/commands",payload:command});
     assert.equal(response.statusCode,409,response.body); assert.equal(response.json().error.code,code); assert.doesNotMatch(response.body,/PRIVATE_SOURCE_EVIDENCE/);
   }
 });
@@ -219,6 +218,6 @@ test("explicit MAIN uses the V2 EDIT authorization and rejects mixed product or 
   assert.equal(observedPermission, "EDIT");
   observedPermission = undefined;
   assert.equal((await post("/products/v2/commands", { ...body, barcodes: [] })).statusCode, 400);
-  assert.equal((await post("/products/commands", body)).statusCode, 400);
+  assert.equal((await post("/products/commands", body)).statusCode, 404);
   assert.equal(observedPermission, undefined);
 });

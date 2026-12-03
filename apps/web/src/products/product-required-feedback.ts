@@ -18,12 +18,11 @@ export function productRequiredFeedback(draft: ProductEditorDraft | undefined, e
     if (blank(v.systemItemCode)) missing.push('系统货号');
     if (v.year === null) missing.push('年份');
     if (v.supplierId === null) missing.push('供应商');
-    if (!('seasonIds' in v) && v.seasonId === null) missing.push('季节');
   }
   if (blank(v.sizeGroupId)) missing.push('尺码组（规格页）');
   if (missing.length) return `请补全必填资料：${missing.join('、')}。未发送保存请求。`;
   if (draft.action === 'CREATE' && !/^[A-Za-z0-9_-]+$/.test(v.productCode)) return '款号只能使用英文字母、数字、下划线或短横线。未发送保存请求。';
-  if (draft.action === 'CREATE' && 'seasonIds' in v && v.seasonIds === null) return '请明确季节选择；可不选季节，但不能保留未知状态。未发送保存请求。';
+  if (draft.action === 'CREATE' && v.seasonIds === null) return '请明确季节选择；可不选季节，但不能保留未知状态。未发送保存请求。';
   if (error.code === 'PRODUCT_MAINTENANCE_TOO_LARGE') return '商品规格或条码数量超过原有技术上限，请检查后重试。未发送保存请求。';
   if (error.code === 'PRODUCT_SPEC_CONFLICT') return '商品规格身份或颜色、版型、尺码组合重复，请检查规格页。未发送保存请求。';
   if (error.code === 'BARCODE_CONFLICT') return '条码原文或身份重复，请检查条码页。未发送保存请求。';

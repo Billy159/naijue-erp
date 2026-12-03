@@ -15,6 +15,7 @@ export const ids = { transfer: sid("transfer", 200), fromWarehouse: sid("warehou
   hall: sid("hall", 203), otherHall: sid("hall", 204), account: sid("account", 205), sku: sid("sku", 206), sku2: sid("sku", 207),
   line: sid("transferLine", 208), line2: sid("transferLine", 209) };
 export const actor: TransferActor = { accountId: ids.account, hallId: ids.hall, role: "SALESPERSON" };
+export const warehouseActor: TransferActor = { accountId: sid("account", 243), hallId: null, role: "WAREHOUSE" };
 export const balanceKey = (warehouse: string, sku: string): string => JSON.stringify([warehouse, sku]);
 const receiptKey = (account: string, key: string): string => JSON.stringify([account, key]);
 export function draft(quantities: readonly string[] = ["2"]): TransferDraft {
@@ -81,6 +82,7 @@ export class SyntheticTransferStore implements TransferUnitOfWork {
 export function fixture(options: { readonly authorization?: TransferDependencies["authorization"]; readonly references?: TransferDependencies["references"] } = {}) {
   const store = new SyntheticTransferStore();
   store.seedIdentity({accountId:ids.account,staffId:sid("staff",241),loginEnabled:true,role:"SALESPERSON",employmentStatus:"在职",hallId:ids.hall,hallEnabled:true});
+  store.seedIdentity({accountId:warehouseActor.accountId,staffId:sid("staff",243),loginEnabled:true,role:"WAREHOUSE",employmentStatus:"在职",hallId:null,hallEnabled:null});
   for(const warehouseId of [ids.fromWarehouse,ids.toWarehouse]) {
     store.seedWarehouse({ id:warehouseId,hallId:ids.hall,enabled:true,hallEnabled:true,hasNonzeroInventory:false });
     for(const skuId of [ids.sku,ids.sku2]) store.seedBalance({ warehouseId,skuId,quantity:quantity("0"),version:version(1),lastOperationId:null,updatedAt:"2026-10-20T00:00:00Z" });

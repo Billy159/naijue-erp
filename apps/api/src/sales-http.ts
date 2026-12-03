@@ -1,5 +1,5 @@
 import { SalesSettlementMismatchError } from "../../../packages/domain/src/sales-settlement-error.ts";
-import { SALES_PREPARE_MAX_REQUEST_BYTES, SALES_COMMAND_MAX_REQUEST_BYTES, salesPreparedDraftFitsSaveBudget } from "../../../packages/application/src/sales-payload-budget.ts";
+import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_COMMAND_MAX_REQUEST_BYTES, documentPreparedDraftFitsSaveBudget } from "../../../packages/application/src/document-payload-budget.ts";
 import type { NativeSalesCreateProposal, NativeSalesExistingProposal, NativeSalesExistingPrepared } from "../../../packages/application/src/native-sales-preparation.ts";
 import type { SalesDraft } from "../../../packages/domain/src/documents.ts";
 import { parseSalesCreateProposal, parseSalesExistingProposal } from "./sales-preparation-input.ts";
@@ -51,7 +51,7 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
   const dependencies = options?.dependencies;
   if (typeof options?.authenticate !== "function" || typeof dependencies?.unitOfWork?.transaction !== "function"
     || typeof dependencies?.authorization?.assertAllowed !== "function" || typeof dependencies?.rules?.assertDraftChange !== "function"
-    || typeof dependencies?.rules?.assertReferencesAndEconomics !== "function" || typeof dependencies?.rules?.inventoryDelta !== "function"
+    || typeof dependencies?.rules?.assertReferencesAndEconomics !== "function"
     || typeof dependencies?.now !== "function" || typeof dependencies?.newId !== "function") {
     throw new TypeError("Sales HTTP requires explicit trusted authentication, authorization, business rules, and storage providers");
   }
@@ -69,22 +69,22 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       domainErrorExtra: error => error instanceof SalesSettlementMismatchError ? { settlement: { netDue: error.netDue.toString(), settled: error.settled.toString(), difference: error.difference.toString() } } : undefined,
       internalErrorMessage: "The request could not be completed",
     });
-    if (prepare) app.post("/sales/prepare-create", { bodyLimit: SALES_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
+    if (prepare) app.post("/sales/prepare-create", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const draft = await prepare(getActor(request), parseSalesCreateProposal(request.body));
-      requireDomain(salesPreparedDraftFitsSaveBudget(draft), "SALES_PAYLOAD_TOO_LARGE", "Prepared sales exceeds SAVE budget");
+      requireDomain(documentPreparedDraftFitsSaveBudget(draft), "SALES_PAYLOAD_TOO_LARGE", "Prepared sales exceeds SAVE budget");
       return reply.type("application/json").send(exactJson(draft));
     });
-    if (prepareExisting) app.post("/sales/prepare-existing", { bodyLimit: SALES_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
+    if (prepareExisting) app.post("/sales/prepare-existing", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const proposal = parseSalesExistingProposal(request.body), prepared = await prepareExisting(getActor(request), proposal);
       requireDomain(prepared.expectedVersion === proposal.expectedVersion && prepared.draft.header.id === proposal.salesId, "VERSION_CONFLICT", "Prepared target/version differs from the original existing proposal");
-      requireDomain(salesPreparedDraftFitsSaveBudget(prepared.draft), "SALES_PAYLOAD_TOO_LARGE", "Prepared existing sales exceeds SAVE budget");
+      requireDomain(documentPreparedDraftFitsSaveBudget(prepared.draft), "SALES_PAYLOAD_TOO_LARGE", "Prepared existing sales exceeds SAVE budget");
       return reply.type("application/json").send(exactJson({ expectedVersion: prepared.expectedVersion, draft: prepared.draft }));
     });
-    app.post("/sales/commands", { bodyLimit: SALES_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
+    app.post("/sales/commands", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       return reply.type("application/json").send(exactJson(await service.execute(parseSalesCommand(request.body, getActor(request)))));
@@ -92,15 +92,7 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
     app.get<{ Params: { requestKey: string } }>("/sales/receipts/:requestKey", async (request, reply) => {
       assertNoQuery(request.query);
       const actor = getActor(request), requestKey = parseRequestKey(request.params.requestKey);
-      const receipt = await dependencies.unitOfWork.transaction(async tx => {
-        const found = await tx.getReceipt(actor.accountId, requestKey);
-        requireDomain(found, "RECEIPT_NOT_FOUND", "Operation receipt is unavailable");
-        const stored = await tx.getSales(found.targetSalesId);
-        requireDomain(stored, "DOCUMENT_NOT_FOUND", "Operation target is unavailable");
-        await dependencies.authorization.assertAllowed(actor, found.action, stored.document, tx);
-        return { requestKey: found.requestKey, action: found.action, status: found.status, completedAt: found.completedAt, result: found.result };
-      });
-      return reply.type("application/json").send(exactJson(receipt));
+      return reply.type("application/json").send(exactJson(await service.receipt(actor, requestKey)));
     });
   };
 }

@@ -1,7 +1,7 @@
 import { addOrdinaryDetailScopeOn, checkedOrdinaryDocumentListOptions, type OrdinaryDocumentListOptions, type NativeOrdinaryDocumentListOptions } from "./ordinary-document-list-reader.ts";
 import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authorization.ts";
 import type { TransferUnifiedListPage } from "../../../packages/application/src/transfer-query-ports.ts";
-import type { Pool } from "pg";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import type { TransferLineRow } from "../../../packages/domain/src/documents.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
@@ -11,11 +11,9 @@ import type { TransferCatalogSku, TransferDetail, TransferDetailCatalog, Transfe
 import { activeTransferRead, checkedTransferReadScope, parseTransferDetailQuery, parseTransferHistoryQuery, parseTransferListQuery, parseTransferWarehouseQuery } from "../../../packages/application/src/transfer-query-validation.ts";
 import { booleanValue, integerValue, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
 
-export interface PgTransferQueryResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgTransferQueryClient { query(text: string, values?: unknown[]): Promise<PgTransferQueryResult>; release(error?: Error | boolean): void }
-export interface PgTransferQueryPool { connect(): Promise<PgTransferQueryClient> }
-type PgPoolCompatibility = Pool extends PgTransferQueryPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
+export type PgTransferQueryResult = PgQueryResult;
+export type PgTransferQueryClient = PgClient;
+export type PgTransferQueryPool = PgPool;
 export const TRANSFER_DETAIL_MAX_CURRENT_LINES = 2000;
 export const TRANSFER_DETAIL_MAX_CATALOG_SKUS = 20_000;
 export const TRANSFER_DETAIL_MAX_SIZE_MEMBERS = 20_000;
@@ -177,24 +175,12 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
     if (typeof pool?.connect !== "function") throw new TypeError("Transfer query reader requires an explicit PostgreSQL pool");
     this.pool = pool;
   }
-  private async snapshot<T>(signal: AbortSignal, work: (query: ReadQuery, client: PgTransferQueryClient) => Promise<T>): Promise<T> {
-    activeTransferRead(signal);
-    const client = await this.pool.connect(); let began = false; let committing = false; let discard: Error | undefined;
-    const query: ReadQuery = (sql, values = []) => { activeTransferRead(signal); return client.query(sql, values); };
-    try {
-      activeTransferRead(signal); await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      const result = await work(query, client); activeTransferRead(signal); committing = true; await query("COMMIT"); return result;
-    } catch (error) {
-      if (!began || committing) discard = error instanceof Error ? error : new Error("Transfer snapshot failed");
-      if (began) {
-        try { await client.query("ROLLBACK"); }
-        catch (rollbackError) {
-          discard = rollbackError instanceof Error ? rollbackError : new Error("Transfer snapshot rollback failed");
-          throw new AggregateError([error, rollbackError], "Transfer read and rollback failed; client discarded");
-        }
-      }
-      throw error;
-    } finally { client.release(discard); }
+  private snapshot<T>(signal: AbortSignal, work: (query: ReadQuery, client: PgTransferQueryClient) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activeTransferRead(signal),
+      label: "Transfer",
+      checkAfterCommit: false,
+    }, work);
   }
   async readList(read: TransferScopedRead<TransferListQuery>): Promise<TransferListPage | TransferUnifiedListPage> {
     if ((import.meta as ImportMeta & { exact35?: boolean }).exact35) throw new TypeError("Exact35 lists require the ordinary document reader");

@@ -398,7 +398,7 @@ test('H06 logs fixed fields only, bounded size/rate, one finish or cancellation 
  try{
   const handle=await createProductionRequestHandler({api:p.api,configuration:config(root),writeLog:(line:string)=>{lines.push(line);}});
   const request=(cancel=false)=>{
-   const req=Object.assign(new EventEmitter(),{url:'/api/products/commands?token=SECRET_QUERY',method:'POST',headers:{host:'web:8080',cookie:'SECRET_COOKIE','x-request-id':'SECRET_HEADER'},body:'SECRET_BODY'}) as unknown as IncomingMessage;
+   const req=Object.assign(new EventEmitter(),{url:'/api/products/v2/commands?token=SECRET_QUERY',method:'POST',headers:{host:'web:8080',cookie:'SECRET_COOKIE','x-request-id':'SECRET_HEADER'},body:'SECRET_BODY'}) as unknown as IncomingMessage;
    const res=Object.assign(new EventEmitter(),{statusCode:0,writableEnded:false,writeHead(n:number){this.statusCode=n;},end(this:{writableEnded:boolean;emit(event:string):boolean}){if(!cancel){this.writableEnded=true;this.emit('finish');}},destroy(){}}) as unknown as ServerResponse;
    handle(req,res);if(cancel)res.emit('close');else res.emit('close');
   };

@@ -49,7 +49,10 @@ export function createProductManagementQueryHttpPlugin(options: ProductManagemen
       let actor: ActorContext | null;
       try { actor = await awaitRead(authenticate({ headers: Object.freeze({ ...request.headers }), ip: request.ip, method: request.method, url: request.url }), controller.signal, cancelled); }
       catch (error) { if (controller.signal.aborted) throw cancelled(); throw new Error("Trusted product management authentication failed"); }
-      if (actor === null) return reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "Authentication required" } });
+      if (actor === null) {
+        observeRequestStage("AUTHENTICATION", { code: "UNAUTHENTICATED" });
+        return reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "Authentication required" } });
+      }
       actors.set(request, actor);
     });
     app.addHook("preParsing", (request, _reply, payload, done) => {
@@ -92,13 +95,26 @@ export function createProductManagementQueryHttpPlugin(options: ProductManagemen
         const statuses: Readonly<Record<string, number>> = { INVALID_PRODUCT_MANAGEMENT_QUERY: 400, FORBIDDEN: 403,
           PRODUCT_MANAGEMENT_READ_TOO_LARGE: 413, PRODUCT_MANAGEMENT_READ_ABORTED: 408, PRODUCT_MANAGEMENT_STOCK_NOT_READY: 503, PRODUCT_MANAGEMENT_READ_TIMEOUT: 503 };
         const status = Object.hasOwn(statuses, error.code) ? statuses[error.code] : undefined;
-        if (status !== undefined) return reply.code(status).send({ error: { code: error.code,
-          message: status === 403 ? "Access denied" : status === 503 ? "Complete stock scope is unavailable" : "Product management read rejected" } });
+        if (status !== undefined) {
+          observeRequestStage("HANDLER", { code: error.code });
+          return reply.code(status).send({ error: { code: error.code,
+            message: status === 403 ? "Access denied" : status === 503 ? "Complete stock scope is unavailable" : "Product management read rejected" } });
+        }
       }
       const code = (error as { code?: string }).code;
-      if (code === "FST_ERR_CTP_BODY_TOO_LARGE") return reply.code(413).send({ error: { code: "BODY_TOO_LARGE", message: "Request body is too large" } });
-      if (code === "FST_ERR_CTP_INVALID_JSON_BODY" || code === "FST_ERR_CTP_EMPTY_JSON_BODY") return reply.code(400).send({ error: { code: "INVALID_JSON", message: "A valid JSON body is required" } });
-      if (code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") return reply.code(415).send({ error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "Use application/json" } });
+      if (code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+        observeRequestStage("VALIDATION", { code: "BODY_TOO_LARGE" });
+        return reply.code(413).send({ error: { code: "BODY_TOO_LARGE", message: "Request body is too large" } });
+      }
+      if (code === "FST_ERR_CTP_INVALID_JSON_BODY" || code === "FST_ERR_CTP_EMPTY_JSON_BODY") {
+        observeRequestStage("VALIDATION", { code: "INVALID_JSON" });
+        return reply.code(400).send({ error: { code: "INVALID_JSON", message: "A valid JSON body is required" } });
+      }
+      if (code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
+        observeRequestStage("VALIDATION", { code: "UNSUPPORTED_MEDIA_TYPE" });
+        return reply.code(415).send({ error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "Use application/json" } });
+      }
+      observeRequestStage("HANDLER", { code: "INTERNAL_ERROR" });
       return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "The product management read could not be completed" } });
     });
     for (const [url, read] of [["/product-management/query", service.readList], ["/product-management/candidates/query", service.readCandidates]] as const) {

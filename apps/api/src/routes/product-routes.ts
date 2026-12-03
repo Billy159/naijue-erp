@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import type { PgSalesPool as PgPool } from "../../../../adapters/postgres/src/sales-unit-of-work.ts";
+import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { PostgresProductQueryReader } from "../../../../adapters/postgres/src/product-query-reader.ts";
 import { PostgresProductManagementQueryReader } from "../../../../adapters/postgres/src/product-management-query-reader.ts";
 import { PostgresProductDetailsQueryReader } from "../../../../adapters/postgres/src/product-details-query-reader.ts";
@@ -21,7 +21,7 @@ import { activeProductRead } from "../../../../packages/application/src/product-
 import { requireDomain } from "../../../../packages/domain/src/errors.ts";
 import type { CapacityAdmission } from "../capacity-admission.ts";
 import type { PostgresApplicationApiOptions, ProductMediaConfiguration } from "./types.ts";
-import type { SourceConfirmedApplicationReadAuthorization } from "./settings-routes.ts";
+import type { SourceConfirmedApplicationReadAuthorization } from "../../../../adapters/postgres/src/source-confirmed-read-authorization.ts";
 import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import { createProductQueryHttpPlugin } from "../product-query-http.ts";
 import { createProductManagementQueryHttpPlugin } from "../product-management-query-http.ts";

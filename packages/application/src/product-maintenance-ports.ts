@@ -67,17 +67,9 @@ export type ProductMaintenanceCandidateKind = "categories" | "suppliers" | "seas
 export interface ProductMaintenanceCandidateQuery { readonly kind: ProductMaintenanceCandidateKind; readonly search: string; readonly page: number; readonly pageSize: 20 | 50 | 100 }
 export interface ProductMaintenanceCandidate { readonly id: string; readonly name: string; readonly code: string | null; readonly parentId: string | null; readonly version: number | null }
 export interface ProductMaintenanceCandidatePage { readonly kind: ProductMaintenanceCandidateKind; readonly page: number; readonly pageSize: 20 | 50 | 100; readonly total: number; readonly items: readonly ProductMaintenanceCandidate[] }
-export interface ProductMaintenanceDetail {
-  readonly productId: string; readonly version: number; readonly deletedAt: string | null; readonly values: ProductWriteValues;
-  readonly skus: readonly ProductSkuInput[]; readonly barcodes: readonly ProductBarcodeInput[]; readonly references: ProductDetailReferences;
-}
-export type ProductMaintenanceCommand = { readonly requestKey: string } & (
-  { readonly action: "CREATE"; readonly values: ProductWriteValues; readonly skus: readonly ProductSkuInput[]; readonly barcodes: readonly ProductBarcodeInput[] }
-  | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: number; readonly values: ProductWriteValues; readonly skus: readonly ProductSkuInput[]; readonly barcodes: readonly ProductBarcodeInput[] }
-  | { readonly action: "DISABLE" | "RESTORE" | "DELETE"; readonly id: string; readonly expectedVersion: number }
-);
-export interface ProductMaintenanceDetailV2 extends Omit<ProductMaintenanceDetail, "values" | "references"> {
-  readonly values: ProductWriteValuesV2;
+export interface ProductMaintenanceDetailV2 {
+  readonly productId: string; readonly version: number; readonly deletedAt: string | null; readonly values: ProductWriteValuesV2;
+  readonly skus: readonly ProductSkuInput[]; readonly barcodes: readonly ProductBarcodeInput[];
   readonly references: Omit<ProductDetailReferences, "season" | "seasons"> & { readonly seasons: readonly ProductDetailReference[] };
 }
 export interface ProductSkuSelection { readonly colorIds: readonly string[]; readonly fitIds: readonly string[] }

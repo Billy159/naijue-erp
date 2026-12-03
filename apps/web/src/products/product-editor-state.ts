@@ -1,4 +1,4 @@
-import { parseProductMaintenanceCommand, parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2 } from '../../../../packages/application/src/product-maintenance-validation.ts';
+import { parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2 } from '../../../../packages/application/src/product-maintenance-validation.ts';
 import { snapshotQueryParameters } from '../loading/query-parameters.ts';
 import { ProductMaintenanceError, type ProductEditorDraft, type ProductEditorOptions, type ProductEditorWriteState, type ProductMaintenanceCommand, type ProductMaintenanceResult, type ProductWriteValues, type ProductSkuInput, type ProductBarcodeInput } from './product-editor-contracts.ts';
 
@@ -14,8 +14,7 @@ export class ProductEditorController {
     if (typeof options.newRequestKey !== 'function' || typeof options.onRecoveryRequired !== 'function' || typeof options.onAccessFailure !== 'function') throw new TypeError('Explicit product editor session owners are required.');
     if (options.originalCommand !== undefined) {
       const command = snapshotQueryParameters(options.originalCommand);
-      const version = 'values' in command ? (Object.hasOwn(command.values,'seasonIds') ? 2 : 1) : options.client.contractVersion;
-      const parse = options.client.contractVersion === 2 && version === 2 ? (Object.hasOwn(command,'imageChanges') ? parseProductMaintenanceMediaCommandV2 : parseProductMaintenanceCommandV2) : parseProductMaintenanceCommand;
+      const parse = Object.hasOwn(command, 'imageChanges') ? parseProductMaintenanceMediaCommandV2 : parseProductMaintenanceCommandV2;
       parse(command);
       if ((command.action === 'CREATE' ? null : command.id) !== options.scope.entityId) throw new TypeError('Original product command does not match this editor target.');
       this.#state = Object.freeze({ ...initial(), phase: 'uncertain', command });
@@ -36,7 +35,7 @@ export class ProductEditorController {
   }
   async submit(draft: ProductEditorDraft): Promise<void> {
     if (!this.#options.scope.active || !['idle', 'rejected'].includes(this.#state.phase)) throw new Error('当前商品操作尚未完成，请先查回原请求结果。');
-    const parse = this.#options.client.contractVersion === 2 ? (Object.hasOwn(draft,'imageChanges')?parseProductMaintenanceMediaCommandV2:parseProductMaintenanceCommandV2) : parseProductMaintenanceCommand;
+    const parse = Object.hasOwn(draft, 'imageChanges') ? parseProductMaintenanceMediaCommandV2 : parseProductMaintenanceCommandV2;
     const command = snapshotQueryParameters(parse({ ...draft, requestKey: Object.hasOwn(draft,'imageChanges')?(this.#preparedKey??this.#options.newRequestKey()):this.#options.newRequestKey() }));
     await this.#execute(command);
   }
@@ -92,7 +91,7 @@ export class ProductEditorController {
 }
 
 export function productEditorDraftFingerprint(draft:{readonly values:ProductWriteValues;readonly skus:readonly ProductSkuInput[];readonly barcodes:readonly ProductBarcodeInput[]}):string {
- const values='seasonIds' in draft.values?{...draft.values,seasonIds:draft.values.seasonIds===null?null:draft.values.seasonIds.toSorted()}:draft.values;
+ const values={...draft.values,seasonIds:draft.values.seasonIds===null?null:draft.values.seasonIds.toSorted()};
  return JSON.stringify({values,skus:draft.skus,barcodes:draft.barcodes});
 }
 

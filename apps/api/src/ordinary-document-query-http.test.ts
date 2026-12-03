@@ -23,7 +23,7 @@ for (const kind of ['sales', 'transfers'] as const) {
                 parameters: unknown;
                 scope: unknown;
             }) { calls++; assert.deepEqual(read.parameters, { filter, expectedRevision: revision }); assert.deepEqual(read.scope, { kind: 'restricted', clauses: [kind === 'sales' ? { hallId: ids.hall } : { fromHallId: ids.hall }] }); if (failure)
-                throw new DomainError(failure, 'PRIVATE SQL'); return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1' as const, readRevision: revision, exactTotal: 9007199254740993n, totals: kind === 'sales' ? { quantity: null, incomingQuantity: null, outgoingQuantity: null, grossAmount: 2n, orderDiscount: 0n, netDue: 2n } : { totalQuantity: 2n } }; }, async readReferences() { throw Error(); }, async readDetail() { throw Error(); }, async readHistory() { throw Error(); }, async readSettlementStatistics() { throw Error(); }, async readWarehouses() { throw Error(); } };
+                throw new DomainError(failure, 'PRIVATE SQL'); return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1' as const, readRevision: revision, exactTotal: 9007199254740993n, totals: kind === 'sales' ? { quantity: null, incomingQuantity: null, outgoingQuantity: null, grossAmount: 2n, orderDiscount: 0n, netDue: 2n } : { totalQuantity: 2n } }; }, async readReferences() { throw Error(); }, async readDetail() { throw Error(); }, async readHistory() { throw Error(); }, async readWarehouses() { throw Error(); } };
         const options = { listProfile: 'ordinary-v1' as const, authenticate: async () => ({ ...actor, role: 'ADMIN' as const }), dependencies: { authorization: { async authorize(_actor: unknown, intent: unknown) { intents.push(intent); return { kind: 'restricted' as const, clauses: [kind === 'sales' ? { hallId: ids.hall } : { fromHallId: ids.hall }] }; } }, reader } };
         const app = Fastify();
         t.after(() => app.close());
@@ -63,7 +63,7 @@ for (const kind of ['sales', 'transfers'] as const) {
             let histories = 0;
             let policies = 0;
             const readHistory = async () => { histories++; return { page: 1, pageSize: 20, exactTotal: 0n, items: [] }; };
-            const reader = { async readList() { throw Error(); }, async readTotals() { throw Error(); }, async readReferences() { throw Error(); }, async readDetail() { throw Error(); }, async readSettlementStatistics() { throw Error(); }, async readWarehouses() { throw Error(); }, readHistory };
+            const reader = { async readList() { throw Error(); }, async readTotals() { throw Error(); }, async readReferences() { throw Error(); }, async readDetail() { throw Error(); }, async readWarehouses() { throw Error(); }, readHistory };
             const options = { ...(ordinary ? { listProfile: 'ordinary-v1' as const } : {}), ...(mode === 'ordinary-with-history' ? { ordinaryHistory: true as const } : {}), authenticate: async () => ({ ...actor, role: 'ADMIN' as const }), dependencies: { authorization: { async authorize() { policies++; return { kind: 'all' as const }; } }, reader } };
             const app = Fastify();
             t.after(() => app.close());
@@ -78,7 +78,7 @@ for (const kind of ['sales', 'transfers'] as const) {
         }
     });
     test(`SYNTHETIC ${kind}: ordinary plugin requires no historical provider`, async (t) => {
-        const reader = { async readList() { return { profile: 'ORDINARY_DOCUMENT_LIST_V1' as const, page: 1, pageSize: 20, exactTotal: 0n, readRevision: revision, items: [] }; }, async readTotals() { throw Error(); }, async readReferences() { throw Error(); }, async readDetail() { throw Error(); }, async readSettlementStatistics() { throw Error(); }, async readWarehouses() { throw Error(); } };
+        const reader = { async readList() { return { profile: 'ORDINARY_DOCUMENT_LIST_V1' as const, page: 1, pageSize: 20, exactTotal: 0n, readRevision: revision, items: [] }; }, async readTotals() { throw Error(); }, async readReferences() { throw Error(); }, async readDetail() { throw Error(); }, async readWarehouses() { throw Error(); } };
         const options = { listProfile: 'ordinary-v1' as const, authenticate: async () => ({ ...actor, role: 'ADMIN' as const }), dependencies: { authorization: { async authorize() { return { kind: 'all' as const }; } }, reader } };
         const app = Fastify();
         t.after(() => app.close());

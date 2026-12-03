@@ -12,7 +12,7 @@ function dependencies(): SalesQueryDependencies {
   return { authorization: { async authorize() { return { kind: "restricted", clauses: [{ hallId: ids.hall }] }; } }, reader: {
     async readReferences(read) { return { page: read.parameters.page, exactTotal: 0n, items: [] }; },
     async readList() { throw new Error("Unexpected list read"); }, async readDetail() { throw new Error("Unexpected detail read"); },
-    async readHistory() { throw new Error("Unexpected history read"); }, async readSettlementStatistics() { throw new Error("Unexpected statistics read"); }
+    async readHistory() { throw new Error("Unexpected history read"); }
   } };
 }
 test("sales filter references: strict bounded literal parser rejects authority, active-only form semantics and malformed paging", () => {
@@ -44,7 +44,7 @@ test("sales filter references: current neutral list grant, immutable input/actor
   const scope = { kind: "restricted", clauses: [{ hallId: ids.hall, warehouseId: ids.warehouse }] } as const;
   d.authorization.authorize = async (context, intent, signal) => {
     assert.deepEqual(context, actor); assert.ok(Object.isFrozen(context)); assert.ok(signal instanceof AbortSignal);
-    assert.equal(intent.kind, "list"); const list = intent as Extract<SalesReadIntent, { kind: "list" | "settlement-statistics" }>;
+    assert.equal(intent.kind, "list"); const list = intent as Extract<SalesReadIntent, { kind: "list" }>;
     assert.deepEqual(list.parameters.filter, { startDate: null, endDate: null, statuses: [], businessTypes: [], hallIds: [], salespersonIds: [], customerIds: [], warehouseIds: [], number: null });
     assert.ok(Object.values(list.parameters.filter).filter(Array.isArray).every(Object.isFrozen)); assert.equal(list.parameters.page, 1); assert.equal(list.parameters.pageSize, 20);
     assert.ok(Object.isFrozen(intent)); assert.ok(Object.isFrozen(list.parameters.filter)); reached(); await gate; return scope;

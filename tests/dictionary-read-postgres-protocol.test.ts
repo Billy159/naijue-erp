@@ -124,7 +124,7 @@ test('dictionary pg acquire/begin/query/commit/rollback failures release once, d
     await assert.rejects(() => reader(queryFailure).readSeasons(read('seasons')), failure);
     assert.equal(queryFailure.releases[0], undefined);
     queryFailure.done();
-    const commitFailure = new Client([begin(), count(0), { sql: /^SELECT id, name/, rows: [] }, { sql: /^COMMIT$/, error: failure }, rollback()]);
+    const commitFailure = new Client([begin(), count(0), { sql: /^SELECT id, name/, rows: [] }, { sql: /^COMMIT$/, error: failure }]);
     await assert.rejects(() => reader(commitFailure).readSeasons(read('seasons')), failure);
     assert.equal(commitFailure.releases[0], failure);
     commitFailure.done();

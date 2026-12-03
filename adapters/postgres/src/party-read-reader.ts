@@ -2,7 +2,7 @@ import type { PartyPage, PartyRecord, PartyReadReader, PartyScopedRead } from ".
 import { activePartyRead, checkedPartyReadScope, checkedPartyReadRecord } from "../../../packages/application/src/party-read-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
-import type { PgSalesPool, PgSalesClient, PgSalesResult } from "./sales-unit-of-work.ts";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import { booleanValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
 export interface HistoricalCustomerExclusionCapability {
   readonly profile: "historical-customer-exact2-v26";
@@ -20,30 +20,21 @@ export function historicalCustomerExclusionEnabled(target: object, capability: H
 }
 export interface PartyCoreReadCapability {
   readonly profile: "COMMITTED_CORE_SETTINGS_V14";
-  assertReady(client: PgSalesClient, read: PartyScopedRead): Promise<readonly string[]>;
+  assertReady(client: PgClient, read: PartyScopedRead): Promise<readonly string[]>;
 }
-type Query = (text: string, values?: unknown[]) => Promise<PgSalesResult>;
+type Query = (text: string, values?: unknown[]) => Promise<PgQueryResult>;
 const stamp = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const columns = `id, code, name, enabled, version, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at`;
 /** Real read-only adapter. Abort checks are between bounded queries/acquisition; not in-flight PG cancellation. */
 export class PostgresPartyReadReader implements PartyReadReader {
   private readonly coreRead: PartyCoreReadCapability | null;
-  private readonly pool: PgSalesPool; private readonly excludeHistorical: boolean;
-  constructor(pool: PgSalesPool, capability: HistoricalCustomerExclusionCapability | null = null, coreRead: PartyCoreReadCapability | null = null) { this.coreRead = coreRead; if (typeof pool?.connect !== "function") throw TypeError("Explicit party read pool required"); this.pool = pool; this.excludeHistorical = historicalCustomerExclusionEnabled(pool, capability); }
-  private async snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgSalesClient) => Promise<T>): Promise<T> {
-    activePartyRead(signal); const client = await this.pool.connect(); let began = false, committing = false, discard: Error | undefined;
-    const query: Query = (text, values = []) => { activePartyRead(signal); return client.query(text, values); };
-    try {
-      await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      const result = await work(query, client); activePartyRead(signal); committing = true; await query("COMMIT"); activePartyRead(signal); return result;
-    } catch (error) {
-      if (!began || committing) discard = error instanceof Error ? error : Error("Party read transaction failed");
-      else try { await client.query("ROLLBACK"); } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : Error("Party read rollback failed");
-        throw new AggregateError([error, rollbackError], "Party read/rollback failed; connection discarded");
-      }
-      throw error;
-    } finally { client.release(discard); }
+  private readonly pool: PgPool; private readonly excludeHistorical: boolean;
+  constructor(pool: PgPool, capability: HistoricalCustomerExclusionCapability | null = null, coreRead: PartyCoreReadCapability | null = null) { this.coreRead = coreRead; if (typeof pool?.connect !== "function") throw TypeError("Explicit party read pool required"); this.pool = pool; this.excludeHistorical = historicalCustomerExclusionEnabled(pool, capability); }
+  private snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgClient) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => activePartyRead(signal),
+      label: "Party",
+    }, work);
   }
   private record(row: Record<string, unknown>, read: PartyScopedRead): PartyRecord {
     const kind = read.intent.kind;

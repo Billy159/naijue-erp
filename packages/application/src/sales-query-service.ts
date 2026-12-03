@@ -2,20 +2,17 @@ import { requireDomain } from "../../domain/src/errors.ts";
 import { parseOrdinarySalesTotalsQuery } from "./ordinary-document-query.ts";
 import type { ActorContext } from "./ports.ts";
 import type { SalesQueryDependencies, SalesReadIntent, SalesScopedRead } from "./sales-query-ports.ts";
-import { entityId } from "../../domain/src/values.ts";
+import { checkedActor as checkedCanonicalActor } from "./validation-primitives.ts";
 import { parseSalesFilterReferenceQuery } from "./sales-query-validation.ts";
 import { activeSalesRead, checkedSalesReadScope, parseSalesDetailQuery, parseSalesHistoryQuery, parseSalesListQuery } from "./sales-query-validation.ts";
 
 function checkedActor(actor: ActorContext): ActorContext {
-  try {
-    if (!actor || !Object.hasOwn(actor, "hallId")) throw new Error("Missing hall fact");
-    return Object.freeze({ accountId: entityId("account", actor.accountId), hallId: actor.hallId === null ? null : entityId("hall", actor.hallId) });
-  } catch { throw new Error("Invalid trusted sales actor"); }
+  return checkedCanonicalActor(actor, "Invalid trusted sales actor");
 }
 export function createSalesQueryService(dependencies: SalesQueryDependencies) {
   if (typeof dependencies?.authorization?.authorize !== "function" || typeof dependencies?.reader?.readList !== "function"
     || typeof dependencies?.reader?.readDetail !== "function"
-    || typeof dependencies?.reader?.readSettlementStatistics !== "function" || typeof dependencies?.reader?.readReferences !== "function") throw new TypeError("Sales queries require explicit trusted authorization and snapshot reader providers");
+    || typeof dependencies?.reader?.readReferences !== "function") throw new TypeError("Sales queries require explicit trusted authorization and snapshot reader providers");
   const authorize = dependencies.authorization.authorize.bind(dependencies.authorization);
   const reader = dependencies.reader;
   async function read<P, R>(actor: ActorContext, parameters: P, intent: SalesReadIntent, signal: AbortSignal, work: (read: SalesScopedRead<P>) => Promise<R>): Promise<R> {
@@ -56,9 +53,5 @@ export function createSalesQueryService(dependencies: SalesQueryDependencies) {
         return reader.readHistory(scoped);
       });
     },
-    readSettlementStatistics(actor: ActorContext, input: unknown, signal: AbortSignal) {
-      const parameters = parseSalesListQuery(input);
-      return read(actor, parameters, { kind: "settlement-statistics", parameters }, signal, reader.readSettlementStatistics.bind(reader));
-    }
   });
 }

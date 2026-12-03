@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Pool } from 'pg';
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from './pg-transactions.ts';
 import type { ActorContext } from '../../../packages/application/src/ports.ts';
 import type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query.ts';
 import type { DocumentCategorySummary, DocumentProductSummary, SalesListQuery, SalesQueryFilter, SalesReadScope, SalesScopedRead, SalesSummaryQuantities } from '../../../packages/application/src/sales-query-ports.ts';
@@ -11,14 +11,9 @@ import { businessDate, decimalToMinor, entityId, type EntityKind } from '../../.
 import { moneyFromSql, nullableString, stringValue, versionFromSql } from './codec.ts';
 import { sourceConfirmedReadIdentityOn, type CurrentIdentity } from './source-confirmed-read-authorization.ts';
 
-export interface PgOrdinaryDocumentResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgOrdinaryDocumentClient {
-  query(sql: string, values?: unknown[]): Promise<PgOrdinaryDocumentResult>;
-  release(error?: Error | boolean): void;
-}
-export interface PgOrdinaryDocumentPool { connect(): Promise<PgOrdinaryDocumentClient> }
-type PgCompatibility = Pool extends PgOrdinaryDocumentPool ? true : never;
-const pgCompatibility: PgCompatibility = true; void pgCompatibility;
+export type PgOrdinaryDocumentResult = PgQueryResult;
+export type PgOrdinaryDocumentClient = PgClient;
+export type PgOrdinaryDocumentPool = PgPool;
 export interface OrdinaryDocumentRuntime27Capability {
   readonly profile: 'EXACT27'; readonly contract: 'UNIFIED_ORDINARY_RUNTIME27_V1';
   readonly assertReady: (client: object, purpose: 'ORDINARY_DOCUMENT_READ') => Promise<void>;
@@ -339,13 +334,15 @@ export class PostgresOrdinaryDocumentListReader {
   constructor(pool: PgOrdinaryDocumentPool, options: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions) {
     this.#options = checkedOrdinaryDocumentListOptions(options); if (typeof pool?.connect !== 'function') throw new TypeError('Explicit ordinary PostgreSQL pool required'); this.#pool = pool;
   }
-  async #snapshot<T>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, work: (query: Query, p: Predicate, context: RevisionContext) => Promise<T>): Promise<T> {
+  #snapshot<T>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, work: (query: Query, p: Predicate, context: RevisionContext) => Promise<T>): Promise<T> {
     const active = () => { if (signal.aborted) throw new DomainError(kind === 'sales' ? 'SALES_READ_ABORTED' : 'TRANSFER_READ_ABORTED', 'Ordinary document read aborted'); };
-    active(); const client = await this.#pool.connect(); let began = false, committed = false, committing = false; let discard: Error | undefined;
-    const query: Query = async (sql, values = []) => { active(); const result = await client.query(sql, values); active(); return result; };
-    try {
-      active(); await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); began = true; active();
-      await this.#options.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ'); active();
+    return runRepeatableReadSnapshot(this.#pool, {
+      assertActive: active,
+      label: 'Ordinary',
+      checkAfterQuery: true,
+      checkAfterBegin: true,
+      beforeWork: client => this.#options.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ'),
+    }, async query => {
       const identity = await sourceConfirmedReadIdentityOn({ query }, actor, signal); active();
       const native = this.#options.profile === 'source-confirmed-unified-native-v1';
       const revision = one(await query(`/* ordinary-document:revision */ SELECT pg_current_snapshot()::text AS read_snapshot,${stamp('pg_postmaster_start_time()')} AS database_started_at,naijue_erp.standard_business_ready() AS business_ready${native ? ", concat_ws(':', coalesce(inet_server_addr()::text, 'local'), inet_server_port()::text, (SELECT oid::text FROM pg_database WHERE datname=current_database()), current_database()) AS database_identity" : ''}`));
@@ -356,13 +353,8 @@ export class PostgresOrdinaryDocumentListReader {
       const target = native ? stringValue(revision.database_identity) : `${this.#options.databaseGeneration}:${this.#options.schemaDigest}`;
       requireDomain(target.length > 0, 'INVALID_DATABASE_VALUE', 'Actual database identity required');
       const queryIdentity = ['ORDINARY_DOCUMENT_LIST_V1', target, started, actor.accountId, identity, revisionScope(scope), kind, revisionFilter(parameters.filter)];
-      const result = await work(query, new Predicate(kind, scope, identity, parameters, native), { queryIdentity, snapshot }); active();
-      committing = true; await client.query('COMMIT'); committed = true; active(); return result;
-    } catch (error) {
-      if (!began || committing && !committed) discard = error instanceof Error ? error : new Error('Ordinary snapshot failed');
-      if (began && !committed) try { await client.query('ROLLBACK'); } catch (rollbackError) { discard = rollbackError instanceof Error ? rollbackError : new Error('Ordinary rollback failed'); throw new AggregateError([error, rollbackError], 'Ordinary read and rollback failed; client discarded'); }
-      throw error;
-    } finally { client.release(discard); }
+      return work(query, new Predicate(kind, scope, identity, parameters, native), { queryIdentity, snapshot });
+    });
   }
   async #readPageRows(query: Query, p: Predicate, kind: Kind, parameters: Parameters, combineInitialRead = false): Promise<PageRows> {
     const offset = (BigInt(parameters.page) - 1n) * BigInt(parameters.pageSize);

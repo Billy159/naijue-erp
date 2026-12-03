@@ -1,4 +1,4 @@
-import { TRANSFER_PREPARE_MAX_LINES, TRANSFER_PREPARE_MAX_NOTE_LENGTH, TRANSFER_PREPARE_MAX_REQUEST_BYTES, transferJsonByteLength, transferPreparedDraftFitsSaveBudget } from "./transfer-payload-budget.ts";
+import { DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH, DOCUMENT_PREPARE_MAX_REQUEST_BYTES, documentJsonByteLength, documentPreparedDraftFitsSaveBudget } from "./document-payload-budget.ts";
 import type { EntityId } from "../../domain/src/values.ts";
 import type { SkuSnapshot } from "../../domain/src/documents.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
@@ -34,8 +34,8 @@ export interface NativeTransferSaveProposal extends Omit<NativeTransferCreatePro
 export function parseNativeTransferSaveProposal(input:unknown):NativeTransferSaveProposal {
   const p=proposalObject(input,['transferId','businessDate','note','fromWarehouseId','toWarehouseId','lines', ...responsibleKeys(input)]);
   requireDomain(p.transferId===null||typeof p.transferId==='string','INVALID_HTTP_INPUT','Actual target or explicit new target required');
-  requireDomain(p.note===null||typeof p.note==='string'&&p.note.length<=TRANSFER_PREPARE_MAX_NOTE_LENGTH,'INVALID_HTTP_INPUT','Bounded note required');
-  requireDomain(Array.isArray(p.lines)&&p.lines.length>0&&p.lines.length<=TRANSFER_PREPARE_MAX_LINES,'INVALID_LINES','Bounded current lines required');
+  requireDomain(p.note===null||typeof p.note==='string'&&p.note.length<=DOCUMENT_PREPARE_MAX_NOTE_LENGTH,'INVALID_HTTP_INPUT','Bounded note required');
+  requireDomain(Array.isArray(p.lines)&&p.lines.length>0&&p.lines.length<=DOCUMENT_PREPARE_MAX_LINES,'INVALID_LINES','Bounded current lines required');
   const lines=p.lines.map(value=>{
     requireDomain(value!==null&&typeof value==='object','INVALID_HTTP_INPUT','Actual line required');
     const which=Object.hasOwn(value,'skuId')?'skuId':'spec';
@@ -47,7 +47,7 @@ export function parseNativeTransferSaveProposal(input:unknown):NativeTransferSav
   const result={transferId:p.transferId===null?null:entityId('transfer',p.transferId as string),businessDate:businessDate(p.businessDate as string),
     note:p.note as string|null,fromWarehouseId:entityId('warehouse',p.fromWarehouseId as string),toWarehouseId:entityId('warehouse',p.toWarehouseId as string),lines,...responsibleIntent(p)};
   requireDomain(result.transferId!==null||lines.every(l=>l.existingLineId===null),'INVALID_HTTP_INPUT','New target cannot adopt old rows');
-  requireDomain(transferJsonByteLength(result)<=TRANSFER_PREPARE_MAX_REQUEST_BYTES,'TRANSFER_PAYLOAD_TOO_LARGE','Bounded proposal required');return result;
+  requireDomain(documentJsonByteLength(result)<=DOCUMENT_PREPARE_MAX_REQUEST_BYTES,'TRANSFER_PAYLOAD_TOO_LARGE','Bounded proposal required');return result;
 }
 function proposalObject(value:unknown,keys:readonly string[]):Record<string,unknown>{
   requireDomain(value!==null&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype&&Object.keys(value).length===keys.length,'INVALID_HTTP_INPUT','Exact own proposal required');
@@ -77,7 +77,7 @@ export async function prepareNativeTransferOnTransaction(dependencies:TransferDe
   const draft={header,lines:lines.map(l=>{if(!fresh.has(l.id))return l;const snapshot=snapshots.get(l.skuId);requireDomain(snapshot,'NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE','Actual selected snapshot required');return {...l,snapshot:{...snapshot}};})};
   await dependencies.references.assertValid(tx,actor,'SAVE',previous,draft);
   const result=!previous&&tx.reserveRuntimeDocumentNumber?{...draft,header:{...header,number:await tx.reserveRuntimeDocumentNumber({kind:'TRANSFER',documentId:header.id,actorAccountId:actor.accountId})}}:draft;
-  requireDomain(transferPreparedDraftFitsSaveBudget(result),'TRANSFER_PAYLOAD_TOO_LARGE','Prepared SAVE exceeds original budget');return result;
+  requireDomain(documentPreparedDraftFitsSaveBudget(result),'TRANSFER_PAYLOAD_TOO_LARGE','Prepared SAVE exceeds original budget');return result;
 }
 const snapshotFields = ["productCode", "productName", "colorName", "fitName", "sizeName", "barcode"] as const;
 function sameSnapshot(a: SkuSnapshot, b: SkuSnapshot): boolean { return snapshotFields.every(key => a[key] === b[key]); }
@@ -113,11 +113,11 @@ export function createNativeTransferPreparation(dependencies: TransferDependenci
   return Object.freeze({ async prepareCreate(actorInput: TransferActor, input: NativeTransferCreateProposal): Promise<TransferDraft> {
     const actor = structuredClone(actorInput), proposal = structuredClone(input);
     requireDomain(proposal && typeof proposal === "object" && (proposal.note === null || typeof proposal.note === "string")
-      && Array.isArray(proposal.lines) && proposal.lines.length > 0 && proposal.lines.length <= TRANSFER_PREPARE_MAX_LINES,
+      && Array.isArray(proposal.lines) && proposal.lines.length > 0 && proposal.lines.length <= DOCUMENT_PREPARE_MAX_LINES,
     "INVALID_LINES", "A bounded actual current selection is required");
-    requireDomain(proposal.note === null || proposal.note.length <= TRANSFER_PREPARE_MAX_NOTE_LENGTH,
+    requireDomain(proposal.note === null || proposal.note.length <= DOCUMENT_PREPARE_MAX_NOTE_LENGTH,
       "INVALID_HTTP_INPUT", "Transfer note exceeds the preparation limit");
-    requireDomain(transferJsonByteLength(proposal) <= TRANSFER_PREPARE_MAX_REQUEST_BYTES,
+    requireDomain(documentJsonByteLength(proposal) <= DOCUMENT_PREPARE_MAX_REQUEST_BYTES,
       "TRANSFER_PAYLOAD_TOO_LARGE", "Transfer preparation exceeds its bounded request budget");
     const id = entityId("transfer", dependencies.newId("transfer"));
     const header = { id, number: sourceConfirmedCreateDocumentNumber("TRANSFER", id), businessDate: businessDate(proposal.businessDate),
@@ -147,7 +147,7 @@ export function createNativeTransferPreparation(dependencies: TransferDependenci
       await dependencies.references.assertValid(tx, actor, "SAVE", undefined, draft);
       const prepared: TransferDraft = tx.reserveRuntimeDocumentNumber ? { ...draft, header: { ...draft.header,
         number: await tx.reserveRuntimeDocumentNumber({ kind: "TRANSFER", documentId: id, actorAccountId: actor.accountId }) } } : draft;
-      requireDomain(transferPreparedDraftFitsSaveBudget(prepared), "TRANSFER_PAYLOAD_TOO_LARGE",
+      requireDomain(documentPreparedDraftFitsSaveBudget(prepared), "TRANSFER_PAYLOAD_TOO_LARGE",
         "Prepared transfer exceeds the bounded SAVE payload budget");
       return structuredClone(prepared);
     });
@@ -172,9 +172,9 @@ export function parseNativeTransferExistingProposal(input: unknown): NativeTrans
   requireDomain(typeof row.expectedVersion === "number" && Number.isInteger(row.expectedVersion) && row.expectedVersion >= 1 && row.expectedVersion <= 2147483647,
     "INVALID_VERSION", "Actual native integer version required");
   const note = row.note === null ? null : text(row.note);
-  requireDomain(note === null || note.length <= TRANSFER_PREPARE_MAX_NOTE_LENGTH, "INVALID_HTTP_INPUT", "Bounded transfer note required");
+  requireDomain(note === null || note.length <= DOCUMENT_PREPARE_MAX_NOTE_LENGTH, "INVALID_HTTP_INPUT", "Bounded transfer note required");
   const values = row.lines;
-  requireDomain(Array.isArray(values) && Object.getPrototypeOf(values) === Array.prototype && values.length >= 1 && values.length <= TRANSFER_PREPARE_MAX_LINES,
+  requireDomain(Array.isArray(values) && Object.getPrototypeOf(values) === Array.prototype && values.length >= 1 && values.length <= DOCUMENT_PREPARE_MAX_LINES,
     "INVALID_HTTP_INPUT", "Bounded dense current transfer lines required");
   const lines = Array.from({ length: values.length }, (_, index) => {
     requireDomain(Object.hasOwn(values, index), "INVALID_HTTP_INPUT", "Own line entries required");
@@ -184,7 +184,7 @@ export function parseNativeTransferExistingProposal(input: unknown): NativeTrans
   });
   const proposal: NativeTransferExistingProposal = { transferId: entityId("transfer", text(row.transferId)), expectedVersion: row.expectedVersion,
     businessDate: businessDate(text(row.businessDate)), note, fromWarehouseId: entityId("warehouse", text(row.fromWarehouseId)), toWarehouseId: entityId("warehouse", text(row.toWarehouseId)), lines, ...responsibleIntent(row) };
-  requireDomain(transferJsonByteLength(proposal) <= TRANSFER_PREPARE_MAX_REQUEST_BYTES, "TRANSFER_PAYLOAD_TOO_LARGE", "Existing transfer preparation exceeds request budget");
+  requireDomain(documentJsonByteLength(proposal) <= DOCUMENT_PREPARE_MAX_REQUEST_BYTES, "TRANSFER_PAYLOAD_TOO_LARGE", "Existing transfer preparation exceeds request budget");
   return proposal;
 }
 function existingTransferReadScope(original: TransferTransaction) {
@@ -250,7 +250,7 @@ export function createNativeTransferExistingPreparation(dependencies: TransferDe
         await manualTransferReferences.assertValid(tx, actor, "SAVE", previous, draft);
         const references = dependencies.references;
         if (references !== ordinaryTransferReferences) await references.assertValid(tx, actor, "SAVE", previous, draft);
-        requireDomain(transferPreparedDraftFitsSaveBudget(draft), "TRANSFER_PAYLOAD_TOO_LARGE", "Prepared existing transfer exceeds SAVE budget"); scope.finish();
+        requireDomain(documentPreparedDraftFitsSaveBudget(draft), "TRANSFER_PAYLOAD_TOO_LARGE", "Prepared existing transfer exceeds SAVE budget"); scope.finish();
         return structuredClone({ expectedVersion: previous.header.version, draft });
       } finally { scope.close(); }
     });

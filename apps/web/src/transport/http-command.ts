@@ -1,4 +1,12 @@
-import { cancelBody, waitForResponse, type HttpQueryOptions } from './http-query.ts';
+import type { HttpQueryOptions } from './http-query.ts';
+import {
+  boundedResourceOption,
+  cancelBody,
+  createDeadlineContext,
+  readBoundedResponseJson,
+  resolveSameOriginBase,
+  waitForResponse,
+} from './http-stream.ts';
 
 export type CommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict'
   | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
@@ -34,8 +42,6 @@ export interface CommandHttpTransport {
   request<T>(path: string, callerSignal: AbortSignal, validate: (value: unknown) => T, body?: unknown, extra?: CommandRequestExtra): Promise<T>;
 }
 
-const MAX_RESPONSE_CHUNKS = 65_536;
-
 export function defaultCommandStatusKind(status: number): CommandErrorKind {
   if (status === 401) return 'unauthenticated';
   if (status === 403) return 'forbidden';
@@ -43,23 +49,6 @@ export function defaultCommandStatusKind(status: number): CommandErrorKind {
   if (status === 409) return 'conflict';
   if ([400, 413, 415, 422].includes(status)) return 'invalid-request';
   return 'server';
-}
-
-function resourceLimit(value: number | undefined, fallback: number, maximum: number, label: string): number {
-  const result = value ?? fallback;
-  if (!Number.isSafeInteger(result) || result < 1 || result > maximum) throw new TypeError(`Invalid ${label} HTTP resource limit.`);
-  return result;
-}
-
-function endpointBase(options: HttpQueryOptions, label: string): string {
-  let origin: URL;
-  try { origin = new URL(options?.origin); } catch { throw new TypeError('An explicit HTTP application origin is required.'); }
-  if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== options.origin || origin.username || origin.password
-    || typeof options.fetch !== 'function' || typeof options.basePath !== 'string'
-    || (options.basePath !== '' && !/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]*$/.test(options.basePath))) {
-    throw new TypeError(`An explicit same-origin ${label} HTTP client is required.`);
-  }
-  return `${origin.origin}${options.basePath.replace(/\/$/, '')}`;
 }
 
 function matchKnownError(
@@ -81,9 +70,14 @@ export function createCommandHttpTransport<E extends Error>(
   options: HttpQueryOptions,
   config: CommandHttpTransportConfig<E>,
 ): CommandHttpTransport {
-  const base = endpointBase(options, config.label), fetch = options.fetch;
-  const limit = resourceLimit(options.maxResponseBytes, config.defaultMaxResponseBytes, config.maxMaxResponseBytes, config.label);
-  const timeoutMs = resourceLimit(options.timeoutMs, 30_000, 120_000, config.label);
+  if (typeof options?.fetch !== 'function') throw new TypeError(`An explicit same-origin ${config.label} HTTP client is required.`);
+  const base = resolveSameOriginBase(options.origin, options.basePath, {
+    originMessage: 'An explicit HTTP application origin is required.',
+    clientMessage: `An explicit same-origin ${config.label} HTTP client is required.`,
+  });
+  const fetch = options.fetch;
+  const limit = boundedResourceOption(options.maxResponseBytes, config.defaultMaxResponseBytes, config.maxMaxResponseBytes, `Invalid ${config.label} HTTP resource limit.`);
+  const timeoutMs = boundedResourceOption(options.timeoutMs, 30_000, 120_000, `Invalid ${config.label} HTTP resource limit.`);
   const resolveStatusKind = config.statusKind ?? defaultCommandStatusKind;
   const isRejected = config.isRejected ?? ((status: number) => status >= 400 && status < 500);
 
@@ -114,59 +108,20 @@ export function createCommandHttpTransport<E extends Error>(
       catch { throw fail('invalid-request', config.invalidInputCode); }
       if (new TextEncoder().encode(payload).byteLength > config.maxRequestBytes) throw fail('invalid-request', 'REQUEST_TOO_LARGE');
     }
-    const controller = new AbortController();
-    const signal = AbortSignal.any([callerSignal, controller.signal]);
-    const deadline = performance.now() + timeoutMs;
-    let timedOut = false;
-    const interrupted = () => fail(timedOut && !callerSignal.aborted ? 'timeout' : 'aborted', timedOut && !callerSignal.aborted ? config.timeoutCode : config.abortedCode);
-    const checkpoint = () => {
-      if (callerSignal.aborted) throw interrupted();
-      if (timedOut || performance.now() >= deadline) { timedOut = true; controller.abort(); throw interrupted(); }
-      if (signal.aborted) throw interrupted();
-    };
-    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    const deadline = createDeadlineContext(callerSignal, timeoutMs, timedOut =>
+      fail(timedOut ? 'timeout' : 'aborted', timedOut ? config.timeoutCode : config.abortedCode),
+    );
+    const { signal, checkpoint, interrupted } = deadline;
     let response: Response | null = null;
-
-    async function json(res: Response, maximum: number): Promise<unknown> {
-      try { checkpoint(); } catch (error) { cancelBody(res); throw error; }
-      if (res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json' || !res.body) {
-        cancelBody(res); throw fail('malformed-response', 'INVALID_RESPONSE');
-      }
-      const declared = res.headers.get('content-length');
-      if (declared !== null && (!/^\d+$/.test(declared) || !Number.isSafeInteger(Number(declared)))) {
-        cancelBody(res); throw fail('malformed-response', 'INVALID_RESPONSE');
-      }
-      if (declared !== null && Number(declared) > maximum) { cancelBody(res); throw fail('malformed-response', 'RESPONSE_TOO_LARGE'); }
-      const reader = res.body.getReader(), chunks: Uint8Array[] = [];
-      let length = 0, finished = false;
-      const abort = () => { try { void reader.cancel().catch(() => {}); } catch { /* Best effort detach. */ } };
-      signal.addEventListener('abort', abort, { once: true });
-      try {
-        while (true) {
-          checkpoint();
-          const part = await waitForResponse(reader.read(), signal, interrupted);
-          checkpoint();
-          if (part.done) { finished = true; break; }
-          length += part.value.byteLength;
-          if (length > maximum || chunks.length >= MAX_RESPONSE_CHUNKS) throw fail('malformed-response', 'RESPONSE_TOO_LARGE');
-          chunks.push(part.value);
-        }
-        checkpoint();
-        const bytes = new Uint8Array(length); let offset = 0;
-        for (const chunk of chunks) { checkpoint(); bytes.set(chunk, offset); offset += chunk.byteLength; }
-        let decoded: string, parsed: unknown;
-        try { decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-        catch { checkpoint(); throw fail('malformed-response', 'INVALID_RESPONSE'); }
-        checkpoint();
-        try { parsed = JSON.parse(decoded) as unknown; }
-        catch { checkpoint(); throw fail('malformed-response', 'INVALID_RESPONSE'); }
-        checkpoint(); return parsed;
-      } finally {
-        signal.removeEventListener('abort', abort);
-        if (!finished) abort();
-        try { reader.releaseLock(); } catch { /* A broken stream cannot retain a call. */ }
-      }
-    }
+    const json = (res: Response, maximum: number) =>
+      readBoundedResponseJson(res, {
+        signal,
+        limit: maximum,
+        checkpoint,
+        interrupted,
+        invalidError: () => fail('malformed-response', 'INVALID_RESPONSE'),
+        tooLargeError: () => fail('malformed-response', 'RESPONSE_TOO_LARGE'),
+      });
 
     const url = `${base}${path}`;
     try {
@@ -215,7 +170,7 @@ export function createCommandHttpTransport<E extends Error>(
       try { checkpoint(); } catch (interruption: unknown) { if (response) cancelBody(response); throw interruption; }
       if (config.isError(error)) throw error;
       throw fail('network', 'NETWORK_ERROR');
-    } finally { clearTimeout(timer); }
+    } finally { deadline.cleanup(); }
   }
 
   return { base, checked, request };

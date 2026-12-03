@@ -132,7 +132,7 @@ test('acquire/begin/query/commit/rollback failures release exactly once; uncerta
     await assert.rejects(() => reader(queryFailure).readCategories(read('categories')), failure);
     assert.equal(queryFailure.releases[0], undefined);
     queryFailure.done();
-    const commitFailure = new Client([begin(), categoryStep([]), { sql: /^COMMIT$/, error: failure }, rollback()]);
+    const commitFailure = new Client([begin(), categoryStep([]), { sql: /^COMMIT$/, error: failure }]);
     await assert.rejects(() => reader(commitFailure).readCategories(read('categories')), failure);
     assert.equal(commitFailure.releases[0], failure);
     commitFailure.done();

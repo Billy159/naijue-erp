@@ -1,13 +1,12 @@
 import { requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
-import { checkedProductActor } from "./product-query-validation.ts";
-import { partyRequestKey } from "./party-maintenance-validation.ts";
+import { assertMaintenanceResultMatches, diffMaintenanceFacts } from "./maintenance-helpers.ts";
+import { canonicalValuesEqual, checkedActionTimestamp, checkedActor, checkedRequestKey } from "./validation-primitives.ts";
 import { requestHash } from "./request-hash.ts";
-import type { MaintenanceEvidenceSession } from "./maintenance-commit-ports.ts";
+import type { MaintenanceEvidenceSession, MaintenanceJsonObject } from "./maintenance-commit-ports.ts";
 import type { CatalogueMaintenanceKind } from "./catalogue-maintenance-ports.ts";
-export async function authorizeCatalogueMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: CatalogueMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedProductActor(actor), kind, action); }
+export async function authorizeCatalogueMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, kind: CatalogueMaintenanceKind, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), kind, action); }
 import { catalogueMaintenanceKind, parseCatalogueMaintenanceCommand, isCategoryOrderCommand, checkedCategoryOrderResult } from "./catalogue-maintenance-validation.ts";
-import type { MaintenanceJsonObject, MaintenanceJsonValue } from "./maintenance-commit-ports.ts";
 import type { CatalogueMaintenanceDependencies, CatalogueMaintenanceService, CatalogueMaintenanceTransaction, CatalogueWriteRecord, CategoryWriteRecord, CategoryOrderCommand, CategoryOrderEvidence, CategoryOrderResult, CategoryWriteValues, CatalogueEntryWriteValues } from "./catalogue-maintenance-ports.ts";
 import type { ActorContext } from "./ports.ts";
 function facts(row: CatalogueWriteRecord): MaintenanceJsonObject {
@@ -34,7 +33,7 @@ export function createCatalogueMaintenanceService(dependencies: CatalogueMainten
         && before.parent_id === after.parent_id && before.moved_id === after.moved_id && before.undo_of_operation_id === null && after.undo_of_operation_id === null
         && before.rows.length === after.rows.length && before.rows.every(r => { const n = next.get(r.id); return n && n.version === r.version + (n.display_order === r.display_order ? 0 : 1); })
         && result.order.parentId === parentId && result.order.undoOfOperationId === null
-        && requestHash([...result.order.members].sort(byId).map(r => ({ id: r.id, version: r.version, display_order: r.displayOrder }))) === requestHash(after.rows),
+        && canonicalValuesEqual([...result.order.members].sort(byId).map(r => ({ id: r.id, version: r.version, display_order: r.displayOrder })), after.rows),
       "INVALID_DATABASE_VALUE", "Original reorder proof is incoherent");
     }
     const rows = [...await order.loadSiblings(parentId)].sort(byOrder), code = command.action === "REORDER" ? "CATEGORY_ORDER_CONFLICT" : "CATEGORY_UNDO_CONFLICT";
@@ -43,11 +42,11 @@ export function createCatalogueMaintenanceService(dependencies: CatalogueMainten
     const currentIds = rows.map(r => r.id);
     let targetOrders: Map<string, number>;
     if (command.action === "REORDER") {
-      requireDomain(currentIds.includes(movedId) && requestHash(currentIds.filter(id => id !== movedId)) === requestHash(command.orderedIds.filter(id => id !== movedId)), code, "Only the selected sibling may move");
-      requireDomain(requestHash(currentIds) !== requestHash(command.orderedIds), "NO_CATALOGUE_CHANGE", "Category order is unchanged");
+      requireDomain(currentIds.includes(movedId) && canonicalValuesEqual(currentIds.filter(id => id !== movedId), command.orderedIds.filter(id => id !== movedId)), code, "Only the selected sibling may move");
+      requireDomain(!canonicalValuesEqual(currentIds, command.orderedIds), "NO_CATALOGUE_CHANGE", "Category order is unchanged");
       targetOrders = new Map(command.orderedIds.map((id, index) => [id, index]));
     } else {
-      requireDomain(requestHash(orderEvidence(rows, parentId, movedId, null).rows) === requestHash(original!.after.rows), code, "Category poststate changed after the original reorder");
+      requireDomain(canonicalValuesEqual(orderEvidence(rows, parentId, movedId, null).rows, original!.after.rows), code, "Category poststate changed after the original reorder");
       targetOrders = new Map(original!.before.rows.map(r => [r.id, r.display_order]));
     }
     const next = rows.map(r => {
@@ -63,8 +62,7 @@ export function createCatalogueMaintenanceService(dependencies: CatalogueMainten
     const old = rows.find(r => r.id === anchor.id)!;
     const undoOf = command.action === "UNDO_REORDER" ? command.originalOperationId : null;
     const before = orderEvidence(rows, parentId, movedId, undoOf), after = orderEvidence(next, parentId, movedId, undoOf);
-    const timestamp = dependencies.now(), operationId = entityId("operation", dependencies.newId("operation"));
-    requireDomain(Number.isFinite(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "Trusted completion time required");
+    const timestamp = checkedActionTimestamp(dependencies.now()), operationId = entityId("operation", dependencies.newId("operation"));
     const completion = { operationId, actorAccountId: actor.accountId, requestKey: command.requestKey, requestHash: hash,
       kind: "CATEGORY" as const, action: command.action, targetId: anchor.id, oldVersion: old.version, newVersion: anchor.version,
       beforeValues: { version: old.version, display_order: old.displayOrder, category_order: before as unknown as MaintenanceJsonObject },
@@ -74,12 +72,12 @@ export function createCatalogueMaintenanceService(dependencies: CatalogueMainten
     const result = checkedCategoryOrderResult(await tx.evidence.complete(completion));
     const expected: CategoryOrderResult = { operationId, kind: "CATEGORY", targetId: anchor.id, version: anchor.version,
       order: { parentId, undoOfOperationId: undoOf, members: [...next].sort(byOrder).map(r => ({ id: r.id, version: r.version, displayOrder: r.displayOrder })) } };
-    requireDomain(requestHash(result) === requestHash(expected), "INVALID_DATABASE_VALUE", "Category receipt differs from the actual complete sibling save");
+    requireDomain(canonicalValuesEqual(result, expected), "INVALID_DATABASE_VALUE", "Category receipt differs from the actual complete sibling save");
     return result;
   }
   return Object.freeze({
     async execute(actorInput, kindInput, input) {
-      const actor = checkedProductActor(actorInput), kind = catalogueMaintenanceKind(kindInput), command = parseCatalogueMaintenanceCommand(kind, input), hash = requestHash({ actorAccountId: actor.accountId, kind, command });
+      const actor = checkedActor(actorInput), kind = catalogueMaintenanceKind(kindInput), command = parseCatalogueMaintenanceCommand(kind, input), hash = requestHash({ actorAccountId: actor.accountId, kind, command });
       return dependencies.unitOfWork.transaction(async tx => {
         await tx.lockDirectory();
         if (isCategoryOrderCommand(command)) {
@@ -100,7 +98,7 @@ export function createCatalogueMaintenanceService(dependencies: CatalogueMainten
             "INVALID_CATALOGUE_COMMAND", "New FIT business code must be one of 3, 5, 6, 7, 8 or 9; existing legacy codes may remain unchanged");
         }
         requireDomain(!previous || previous.deletedAt === null, "CATALOGUE_DELETED", "Deleted identity cannot be restored or modified"); requireDomain(!previous || previous.version < 2147483647, "VERSION_STORAGE_OVERFLOW", "Version exhausted");
-        const timestamp = dependencies.now(), operationId = entityId("operation", dependencies.newId("operation")); requireDomain(Number.isFinite(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "Trusted completion time required");
+        const timestamp = checkedActionTimestamp(dependencies.now()), operationId = entityId("operation", dependencies.newId("operation"));
         let next: CatalogueWriteRecord;
         if (command.action === "CREATE" || command.action === "EDIT") {
           const base = { id, version: (previous?.version ?? 0) + 1, deletedAt: null };
@@ -110,16 +108,15 @@ export function createCatalogueMaintenanceService(dependencies: CatalogueMainten
           const entry = previous!; requireDomain(entry.kind !== "CATEGORY", "INVALID_CATALOGUE_COMMAND", "Categories have no enabled state");
           requireDomain(command.action === "DISABLE" ? entry.enabled : !entry.enabled, "INVALID_CATALOGUE_STATE", "State already applied"); next = { ...entry, version: entry.version + 1, enabled: command.action === "RESTORE" };
         }
-        const old = previous ? facts(previous) : null, current = facts(next), before: Record<string, MaintenanceJsonValue> = {}, after: Record<string, MaintenanceJsonValue> = {};
-        for (const [k, v] of Object.entries(current)) if (old === null || requestHash(v) !== requestHash(old[k])) { after[k] = v; if (old !== null) before[k] = old[k]!; }
+        const { before, after } = diffMaintenanceFacts(previous ? facts(previous) : null, facts(next));
         requireDomain(previous === undefined || Object.keys(after).some(k => k !== "version"), "NO_CATALOGUE_CHANGE", "No catalogue change supplied");
         await tx.validateChange(previous, next); await tx.put(previous, next);
         const result = await tx.evidence.complete({ operationId, actorAccountId: actor.accountId, requestKey: command.requestKey, requestHash: hash, kind, action: command.action, targetId: id, oldVersion: previous?.version ?? null, newVersion: next.version, beforeValues: previous ? before : null, afterValues: after, completedAt: timestamp });
-        requireDomain(result.kind === kind && result.targetId === id && result.operationId === operationId && result.version === next.version, "INVALID_DATABASE_VALUE", "Receipt differs from actual catalogue save"); return result;
+        assertMaintenanceResultMatches(result, { kind, targetId: id, operationId, version: next.version }, "Receipt differs from actual catalogue save"); return result;
       });
     },
     async receipt(actorInput, kindInput, keyInput) {
-      const actor = checkedProductActor(actorInput), kind = catalogueMaintenanceKind(kindInput), key = partyRequestKey(keyInput);
+      const actor = checkedActor(actorInput), kind = catalogueMaintenanceKind(kindInput), key = checkedRequestKey(keyInput);
       return dependencies.unitOfWork.transaction(async tx => { await tx.lockDirectory(); await authorizeCatalogueMaintenance(tx.evidence, actor, kind, "RECEIPT"); const original = await tx.evidence.getReceipt(actor.accountId, key, kind); requireDomain(original && original.result.kind === kind, "RECEIPT_NOT_FOUND", "Original catalogue receipt unavailable"); await authorizeCatalogueMaintenance(tx.evidence, actor, kind, original.action);
         const order = original.action === "REORDER" || original.action === "UNDO_REORDER";
         if (order) { requireDomain(kind === "CATEGORY" && tx.categoryOrder, "CATALOGUE_ORDER_NOT_READY", "Verified category order receipt is unavailable"); await tx.categoryOrder.assertReady(); }

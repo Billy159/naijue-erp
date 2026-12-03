@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import { BoundedPostgresPool, type PostgresPoolDriverFactory } from "../../../adapters/postgres/src/bounded-pool.ts";
-import { createSourceConfirmedPostgresReadAuthorization } from "../../../adapters/postgres/src/source-confirmed-read-authorization.ts";
+import {
+  createSourceConfirmedApplicationReadAuthorization,
+  createSourceConfirmedPostgresReadAuthorization,
+  type SourceConfirmedApplicationReadAuthorization,
+} from "../../../adapters/postgres/src/source-confirmed-read-authorization.ts";
 import { createRuntime27CommandIssuer, createRuntime27MaintenanceCapabilities, verifyDatabaseSchemaReady } from "../../../adapters/postgres/src/runtime27-command-issuer.ts";
 import { createSourceConfirmedTransferQueryAuthorization } from "../../../packages/application/src/transfer-query-service.ts";
 import { installRequestDiagnostics, observeRequestStage, requestDiagnostic } from "./request-diagnostics.ts";
@@ -10,11 +14,7 @@ import { registerInventoryRoutes } from "./routes/inventory-routes.ts";
 import { registerProductRoutes } from "./routes/product-routes.ts";
 import { registerSalesRoutes } from "./routes/sales-routes.ts";
 import { registerTransferRoutes } from "./routes/transfer-routes.ts";
-import {
-  createSourceConfirmedApplicationReadAuthorization,
-  registerSettingsRoutes,
-  type SourceConfirmedApplicationReadAuthorization,
-} from "./routes/settings-routes.ts";
+import { registerSettingsRoutes } from "./routes/settings-routes.ts";
 import type {
   PostgresApplicationApi,
   PostgresApplicationApiOptions,
@@ -51,15 +51,6 @@ function exactHttpsOrigin(value: unknown): value is string {
   }
 }
 
-export async function createPostgresReadApi(options: PostgresReadApiOptions, createDriver?: PostgresPoolDriverFactory): Promise<PostgresReadApi> {
-  return composePostgresApi({ options, createDriver, runtime35: false });
-}
-
-export async function createPostgresApplicationApi(options: PostgresApplicationApiOptions, createDriver?: PostgresPoolDriverFactory): Promise<PostgresApplicationApi> {
-  if (!options || typeof options !== "object") throw new TypeError("Explicit application configuration required");
-  return await composePostgresApi({ options, createDriver, runtime35: false }) as PostgresApplicationApi;
-}
-
 export async function createPostgresRuntime35ApplicationApi(
   options: PostgresApplicationApiOptions,
   createDriver?: PostgresPoolDriverFactory,
@@ -68,20 +59,6 @@ export async function createPostgresRuntime35ApplicationApi(
   if (!options || typeof options !== "object" || !options.documentCommands || !options.currentForms) {
     throw new TypeError("Exact35 native document commands and current forms required");
   }
-  return await composePostgresApi({ options, createDriver, runtime35: true, media }) as PostgresApplicationApi;
-}
-
-async function composePostgresApi({
-  options,
-  createDriver,
-  runtime35,
-  media,
-}: {
-  readonly options: PostgresApplicationApiOptions;
-  readonly createDriver: PostgresPoolDriverFactory | undefined;
-  readonly runtime35: boolean;
-  readonly media?: ProductMediaConfiguration | undefined;
-}): Promise<PostgresReadApi | PostgresApplicationApi> {
   const authConfig = options?.authentication;
   const work = authConfig?.work;
   const capacity = options?.capacityAdmission;
@@ -95,18 +72,16 @@ async function composePostgresApi({
   let app: FastifyInstance | undefined;
   let closing = false;
   try {
-    const issuer = runtime35
-      ? createRuntime27CommandIssuer(ownedPool, {
-        database: options.postgres.target.database,
-        user: options.postgres.target.user,
-        port: options.postgres.target.port,
-      }, "WHOLE_V2")
-      : null;
-    const pool = issuer?.pool ?? ownedPool;
-    const maintenanceProof = issuer ? createRuntime27MaintenanceCapabilities(pool, issuer.runtime27) : null;
+    const issuer = createRuntime27CommandIssuer(ownedPool, {
+      database: options.postgres.target.database,
+      user: options.postgres.target.user,
+      port: options.postgres.target.port,
+    }, "WHOLE_V2");
+    const pool = issuer.pool;
+    const maintenanceProof = createRuntime27MaintenanceCapabilities(pool, issuer.runtime27);
 
     const checkAdmission = async (signal?: AbortSignal): Promise<boolean> => {
-      if (closing || signal?.aborted || issuer === null) return false;
+      if (closing || signal?.aborted) return false;
       const client = await pool.connect();
       let began = false;
       let rollbackAttempted = false;
@@ -132,10 +107,8 @@ async function composePostgresApi({
     const readiness = async (signal?: AbortSignal): Promise<boolean> => {
       try { return await checkAdmission(signal); } catch { return false; }
     };
-    if (issuer !== null) {
-      await checkAdmission();
-      await verifyDatabaseSchemaReady(pool);
-    }
+    await checkAdmission();
+    await verifyDatabaseSchemaReady(pool);
 
     const policies = options.authorization.mode === "source-confirmed-native"
       ? Object.freeze({ ...createSourceConfirmedPostgresReadAuthorization(pool), transfers: createSourceConfirmedTransferQueryAuthorization() })

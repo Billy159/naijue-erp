@@ -24,7 +24,7 @@ export interface SalesFilterReferencePage { readonly page: number; readonly exac
 export interface SalesDetailQuery { readonly salesId: EntityId<"sales"> }
 export interface SalesHistoryQuery extends SalesDetailQuery { readonly page: number; readonly pageSize: SalesQueryPageSize }
 export type SalesReadIntent =
-  | { readonly kind: "list" | "settlement-statistics"; readonly parameters: SalesListQuery }
+  | { readonly kind: "list"; readonly parameters: SalesListQuery }
   | { readonly kind: "detail"; readonly parameters: SalesDetailQuery }
   | { readonly kind: "history"; readonly parameters: SalesHistoryQuery };
 export interface SalesReadScopeClause {
@@ -98,11 +98,6 @@ export interface SalesHistoryEntry {
   readonly action: SalesAction; readonly occurredAt: string; readonly oldVersion: Version | null; readonly newVersion: Version;
 }
 export interface SalesHistoryPage { readonly salesId: EntityId<"sales">; readonly page: number; readonly pageSize: SalesQueryPageSize; readonly exactTotal: bigint; readonly items: readonly SalesHistoryEntry[] }
-export interface SalesSettlementAccountTotal { readonly paymentAccountId: EntityId<"paymentAccount">; readonly received: MinorAmount; readonly refunded: MinorAmount }
-export interface SalesSettlementStatistics {
-  readonly page: number; readonly pageSize: SalesQueryPageSize; readonly exactTotalAccounts: bigint; readonly exactApprovedDocuments: bigint;
-  readonly received: MinorAmount; readonly refunded: MinorAmount; readonly accounts: readonly SalesSettlementAccountTotal[];
-}
 export interface TrustedSalesSnapshotReader {
   readTotals?(read: SalesScopedRead<OrdinarySalesTotalsQuery>): Promise<OrdinaryDocumentTotals<OrdinarySalesTotals>>;
   readReferences(read: SalesScopedRead<SalesFilterReferenceQuery>): Promise<SalesFilterReferencePage>;
@@ -111,6 +106,5 @@ export interface TrustedSalesSnapshotReader {
   readViewDetail?(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail>;
   readEditDetail?(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail>;
   readHistory?(read: SalesScopedRead<SalesHistoryQuery>): Promise<SalesHistoryPage>;
-  readSettlementStatistics(read: SalesScopedRead<SalesListQuery>): Promise<SalesSettlementStatistics>;
 }
 export interface SalesQueryDependencies { readonly authorization: SalesQueryAuthorization; readonly reader: TrustedSalesSnapshotReader }

@@ -1,8 +1,7 @@
 import { inventorySourceRowVisible } from "./display-projection.ts";
 import { canViewProductSupplier } from '../products/product-supplier-visibility.ts';
 import { InventoryOutputBudget } from './output-budget.ts';
-import type { InventoryFilter, InventoryOutputData, InventoryOutputReader, InventoryOutputChunk, InventoryProduct, StockTotal, StockCell } from './contracts.ts';
-import type { InventoryDisplaySettings } from './inventory-matrix.tsx';
+import type { InventoryDisplaySettings, InventoryFilter, InventoryOutputData, InventoryOutputReader, InventoryOutputChunk, InventoryProduct, StockTotal, StockCell } from './contracts.ts';
 import { projectInventoryColors, type InventoryDisplayCell } from './display-projection.ts';
 import { assertQuantity } from './model.ts';
 import { inventoryProductResponse } from '../transport/response-validation.ts';

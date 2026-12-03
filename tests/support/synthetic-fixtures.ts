@@ -48,8 +48,7 @@ export const SYNTHETIC_RULES: SalesBusinessRules = {
       requireDomain(!line.isGift || line.dealPrice === 0n, "SYNTHETIC_RULE", "Synthetic gift must be zero price");
     }
     requireDomain(document.header.netDue === current.reduce((sum, line) => sum + line.lineAmount, 0n), "SYNTHETIC_RULE", "Synthetic totals must agree");
-  },
-  inventoryDelta(_document, line) { return negateQuantity(line.quantity); }
+  }
 };
 export function fixture(options: { readonly authorize?: SalesAuthorization["assertAllowed"]; readonly rules?: SalesBusinessRules } = {}) {
   const store = new SyntheticStore();

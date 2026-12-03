@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import Empty from '@arco-design/web-react/es/Empty';
 import arcoCss from '@arco-design/web-react/dist/css/arco.css?inline';
 import emptyCss from '@arco-design/web-react/es/Empty/style/index.css?inline';
+import { emptyCss as sharedEmptyCss } from './ui/control-css.ts';
 
 const categoryCss = `
 :host{display:block;min-width:0;width:100%;font:13px Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink);--arcoblue-6:var(--ca-primary-rgb);--primary-6:var(--ca-primary-rgb);--color-text-1:var(--ca-ink);--color-text-2:var(--ca-ink-2);--color-border-2:var(--ca-control-border)}
@@ -35,17 +36,7 @@ export const renderOriginalPager = (options: Record<string, unknown>): string =>
 
 export function mountOriginalEmpty(host: HTMLElement): () => void {
  const shadow=host.shadowRoot??host.attachShadow({mode:'open'}),style=document.createElement('style'),app=document.createElement('div');
- style.textContent=`${emptyCss}
-      :host{display:flex;align-items:center;justify-content:center;width:100%;height:100%;font:13px Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink)}
-      .arco-empty{padding:0}
-      .arco-empty .arco-empty-wrapper{color:var(--ca-ink-3)}
-      .arco-empty .arco-empty-image{font-size:56px;line-height:1;margin-bottom:12px}
-      .arco-empty .arco-icon{width:1em;height:1em}
-      .arco-empty .arco-empty-description{font-size:13px;color:var(--ca-ink-2)}
-      .inv-empty-copy{display:flex;flex-direction:column;align-items:center;gap:6px}
-      .inv-empty-copy strong{font-size:15px;line-height:22px;font-weight:600;color:var(--ca-ink)}
-      .inv-empty-copy span{line-height:20px;color:var(--ca-ink-2)}
-    `;
+ style.textContent=emptyCss+sharedEmptyCss;
  shadow.append(style,app);const root=createRoot(app);root.render(<Empty description={<div className="inv-empty-copy"><strong>{host.dataset.title}</strong><span>{host.dataset.description}</span></div>}/>);
  return()=>{root.unmount();style.remove();app.remove();};
 }

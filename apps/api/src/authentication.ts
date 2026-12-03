@@ -8,6 +8,7 @@ import { PasswordWorkRejected } from '../../../packages/authentication/src/passw
 import { LoginAdmissionRejected } from './login-admission.ts';
 import type { LoginAdmission } from './login-admission.ts';
 import { CapacityAdmissionRejected } from './capacity-admission.ts';
+import { observeRequestStage } from './request-diagnostics.ts';
 
 const COOKIE = "__Host-naijue_session";
 class RequestRejected extends Error {
@@ -79,22 +80,42 @@ export function createAuthenticationHttpPlugin(options: AuthenticationHttpOption
       cookieToken(request.headers);
     });
     app.setErrorHandler((error, _request, reply) => {
-      if (error instanceof CapacityAdmissionRejected)
+      if (error instanceof CapacityAdmissionRejected) {
+        observeRequestStage('AUTHENTICATION', { code: error.code });
         return reply.header('Retry-After', String(error.retryAfterSeconds)).code(503).send({error: {code: error.code, message: error.message}});
-      if (error instanceof LoginAdmissionRejected || error instanceof PasswordWorkRejected && error.code === 'PASSWORD_WORK_BUSY')
+      }
+      if (error instanceof LoginAdmissionRejected || error instanceof PasswordWorkRejected && error.code === 'PASSWORD_WORK_BUSY') {
+        observeRequestStage('AUTHENTICATION', { code: error instanceof LoginAdmissionRejected ? 'LOGIN_ADMISSION_BUSY' : 'PASSWORD_WORK_BUSY' });
         return reply.header('Retry-After', String(error.retryAfterSeconds)).code(429).send({error: {code: 'AUTHENTICATION_BUSY', message: 'Authentication capacity is temporarily unavailable'}});
-      if (error instanceof PasswordWorkRejected && error.code === 'AUTHENTICATION_CANCELLED')
+      }
+      if (error instanceof PasswordWorkRejected && error.code === 'AUTHENTICATION_CANCELLED') {
+        observeRequestStage('AUTHENTICATION', { code: 'AUTHENTICATION_CANCELLED' });
         return reply.code(408).send({error: {code: 'AUTHENTICATION_CANCELLED', message: 'Authentication request ended'}});
-      if (error instanceof RequestRejected) return reply.code(error.code === "ORIGIN_REJECTED" ? 403 : 400).send({ error: { code: error.code, message: "Authentication request rejected" } });
+      }
+      if (error instanceof RequestRejected) {
+        observeRequestStage('AUTHENTICATION', { code: error.code });
+        return reply.code(error.code === "ORIGIN_REJECTED" ? 403 : 400).send({ error: { code: error.code, message: "Authentication request rejected" } });
+      }
       if (error instanceof AuthenticationError) {
+        observeRequestStage('AUTHENTICATION', { code: error.code });
         const status = error.code === "INVALID_AUTH_INPUT" ? 400 : error.code === "PASSWORD_REJECTED" ? 422 : 401;
         return reply.code(status).send({ error: { code: error.code, message: error.message } });
       }
       const code = (error as { code?: string }).code;
-      if (code === "FST_ERR_CTP_BODY_TOO_LARGE") return reply.code(413).send({ error: { code: "BODY_TOO_LARGE", message: "Request body is too large" } });
-      if (code === "FST_ERR_CTP_INVALID_JSON_BODY" || code === "FST_ERR_CTP_EMPTY_JSON_BODY") return reply.code(400).send({ error: { code: "INVALID_JSON", message: "A valid JSON body is required" } });
-      if (code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") return reply.code(415).send({ error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "Use application/json" } });
+      if (code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+        observeRequestStage('VALIDATION', { code: 'BODY_TOO_LARGE' });
+        return reply.code(413).send({ error: { code: "BODY_TOO_LARGE", message: "Request body is too large" } });
+      }
+      if (code === "FST_ERR_CTP_INVALID_JSON_BODY" || code === "FST_ERR_CTP_EMPTY_JSON_BODY") {
+        observeRequestStage('VALIDATION', { code: 'INVALID_JSON' });
+        return reply.code(400).send({ error: { code: "INVALID_JSON", message: "A valid JSON body is required" } });
+      }
+      if (code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
+        observeRequestStage('VALIDATION', { code: 'UNSUPPORTED_MEDIA_TYPE' });
+        return reply.code(415).send({ error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "Use application/json" } });
+      }
       // Never serialize provider, policy, SQL, password or cookie contents.
+      observeRequestStage('AUTHENTICATION', { code: 'INTERNAL_ERROR' });
       return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "The request could not be completed" } });
     });
     const json = (headers: Readonly<IncomingHttpHeaders>): void => {
@@ -145,20 +166,36 @@ export function createAuthenticationHttpPlugin(options: AuthenticationHttpOption
     });
   };
 }
+export interface SessionRequestInput {
+  readonly headers: Readonly<IncomingHttpHeaders>;
+  readonly method: string;
+  readonly url: string;
+}
+
+export async function resolveSessionPrincipal(
+  service: Pick<AuthenticationService, "resolve">,
+  trustedOrigin: string,
+  input: SessionRequestInput,
+): ReturnType<AuthenticationService["resolve"]> {
+  try {
+    if (!input || typeof input.method !== "string" || typeof input.url !== "string" || !input.url.startsWith("/") || input.url.startsWith("//") || !input.headers) {
+      return null;
+    }
+    cookieRequest(input.headers, input.method, trustedOrigin);
+    const token = cookieToken(input.headers);
+    if (!token) return null;
+    return await service.resolve(token);
+  } catch (error) {
+    if (error instanceof RequestRejected) return null;
+    throw error;
+  }
+}
+
 /** Plug directly into SalesHttpOptions.authenticate. Business authorization remains separately mandatory. */
 export function createSalesSessionAuthenticator(options: AuthenticationHttpOptions): (input: SalesAuthenticationInput) => Promise<ActorContext | null> {
   const { service, trustedOrigin } = configuration(options);
   return async input => {
-    try {
-      if (typeof input?.method !== "string" || typeof input?.url !== "string" || !input.url.startsWith("/") || input.url.startsWith("//")) return null;
-      cookieRequest(input.headers, input.method, trustedOrigin);
-      const token = cookieToken(input.headers);
-      if (!token) return null;
-      const principal = await service.resolve(token);
-      return principal ? Object.freeze({ accountId: principal.accountId, hallId: principal.hallId }) : null;
-    } catch (error) {
-      if (error instanceof RequestRejected) return null;
-      throw error;
-    }
+    const principal = await resolveSessionPrincipal(service, trustedOrigin, input);
+    return principal ? Object.freeze({ accountId: principal.accountId, hallId: principal.hallId }) : null;
   };
 }

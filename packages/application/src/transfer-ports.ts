@@ -76,7 +76,7 @@ export interface TransferTransaction extends InventoryPostingTransaction, Runtim
 }
 export interface TransferUnitOfWork { transaction<T>(work: (tx: TransferTransaction) => Promise<T>): Promise<T> }
 export interface TransferAuthorization {
-  assertAllowed(actor: TransferActor, action: TransferAction, document: TransferDocument | TransferDraft, previous?: TransferDocument, tx?: TransferTransaction): Promise<void>;
+  assertAllowed(actor: TransferActor, action: TransferAction, document: TransferDocument | TransferDraft, previous?: TransferDocument, tx?: TransferTransaction, mode?: "COMMAND" | "RECEIPT"): Promise<void>;
 }
 export interface TransferReferences {
   assertValid(tx: TransferTransaction, actor: TransferActor, action: TransferAction, previous: TransferDocument | undefined, proposed: TransferDocument | TransferDraft): Promise<void>;

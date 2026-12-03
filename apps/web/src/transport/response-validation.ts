@@ -4,6 +4,90 @@ import { assertInventoryPage, assertInventoryViewPage } from '../inventory/model
 import type { ProductBasics, ProductImage, ProductImageParameters, ProductImages, ProductParameters, ProductSpecifications } from '../inventory/product-contracts.ts';
 import { assertProductBasics, assertProductImage, assertProductImages, assertProductSpecifications } from '../inventory/product-model.ts';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const REQUEST_KEY_RE = /^[A-Za-z0-9._:-]{1,200}$/;
+const ISO_OFFSET_RE = /(?:Z|[+-]\d{2}:\d{2})$/;
+
+export const isLowercaseUuid = (value: unknown): value is string => typeof value === 'string' && UUID_RE.test(value);
+export const isSafeVersion = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 2147483647;
+export const isRequestKey = (value: unknown): value is string => typeof value === 'string' && REQUEST_KEY_RE.test(value);
+export const isIsoTimestamp = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 64 && ISO_OFFSET_RE.test(value) && Number.isFinite(Date.parse(value));
+
+export function exactRecord(
+  value: unknown,
+  keys: readonly string[],
+  message = 'Invalid response shape',
+  allowNullPrototype = false,
+): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(message);
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && !(allowNullPrototype && proto === null)) throw new TypeError(message);
+  const row = value as Record<string, unknown>;
+  if (Object.keys(row).length !== keys.length || !keys.every(key => Object.hasOwn(row, key))) throw new TypeError(message);
+  return row;
+}
+
+export function expectedPageRowCount(total: string | number | bigint, page: number, pageSize: number): number {
+  const remaining = BigInt(total) - BigInt(page - 1) * BigInt(pageSize);
+  const limit = BigInt(pageSize);
+  return Number(remaining < 0n ? 0n : remaining > limit ? limit : remaining);
+}
+
+export interface MaintenanceMutationCommandShape {
+  readonly action: string;
+  readonly id?: string;
+  readonly expectedVersion?: number;
+}
+
+export function validateMaintenanceMutationResult<K extends string>(
+  value: unknown,
+  expectedKind: K,
+  original: MaintenanceMutationCommandShape,
+  options?: { readonly allowNullPrototype?: boolean; readonly message?: string },
+): { readonly operationId: string; readonly kind: K; readonly targetId: string; readonly version: number } {
+  const message = options?.message ?? 'Invalid maintenance result';
+  const row = exactRecord(value, ['operationId', 'kind', 'targetId', 'version'], message, options?.allowNullPrototype);
+  const expectedVersion = original.action === 'CREATE' ? 1 : (original.expectedVersion ?? 0) + 1;
+  if (
+    !isLowercaseUuid(row.operationId) ||
+    !isLowercaseUuid(row.targetId) ||
+    row.kind !== expectedKind ||
+    !isSafeVersion(row.version) ||
+    row.version !== expectedVersion ||
+    (original.action !== 'CREATE' && row.targetId !== original.id)
+  ) {
+    throw new TypeError(message);
+  }
+  return Object.freeze({ operationId: row.operationId, kind: expectedKind, targetId: row.targetId, version: row.version });
+}
+
+export function validateMaintenanceCommandReceipt<A extends string, R>(
+  value: unknown,
+  original: { readonly requestKey: string; readonly action: A },
+  validateResult: (raw: unknown) => R,
+  options?: { readonly allowNullPrototype?: boolean; readonly message?: string },
+): { readonly requestKey: string; readonly action: A; readonly status: 'COMMITTED'; readonly completedAt: string; readonly result: R } {
+  const message = options?.message ?? 'Invalid maintenance receipt';
+  const row = exactRecord(value, ['requestKey', 'action', 'status', 'completedAt', 'result'], message, options?.allowNullPrototype);
+  if (
+    row.requestKey !== original.requestKey ||
+    row.action !== original.action ||
+    row.status !== 'COMMITTED' ||
+    !isIsoTimestamp(row.completedAt)
+  ) {
+    throw new TypeError(message);
+  }
+  return Object.freeze({
+    requestKey: original.requestKey,
+    action: original.action,
+    status: 'COMMITTED' as const,
+    completedAt: row.completedAt,
+    result: validateResult(row.result),
+  });
+}
+
 function reject(): never { throw new TypeError('Invalid query response.'); }
 function record(value: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) reject();

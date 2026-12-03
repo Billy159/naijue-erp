@@ -1,4 +1,4 @@
-import { ExpandCaret } from '../../../demo-controls/expand-caret.tsx';
+import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import {isCurrentPureReturnListRow} from '../../../sales/sales-return-display.ts';
 import { salesHallLabel } from '../../../sales/historical-hall.ts';
 import {documentDateOrderMessage} from './date-order-message.ts';

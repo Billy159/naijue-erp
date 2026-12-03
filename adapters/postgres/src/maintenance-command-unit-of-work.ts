@@ -4,57 +4,53 @@ import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
+import { canonicalValuesEqual } from "../../../packages/application/src/validation-primitives.ts";
 import { checkedCategoryOrderEvidence, checkedCategoryOrderResult } from "../../../packages/application/src/catalogue-maintenance-validation.ts";
 import type { CategoryOrderResult } from "../../../packages/application/src/catalogue-maintenance-ports.ts";
 import type { DocumentSpecificationSaveScope } from "../../../packages/application/src/document-specification.ts";
-import type { Runtime27CommandCapability } from "../../../packages/application/src/runtime27-command-capability.ts";
-import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
+import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from "./runtime27-command-capability.ts";
+import type { PgClient, PgPool, PgQueryResult } from "./pg-transactions.ts";
 
 export interface MaintenancePgContext {
-  readonly client: { query(sql: string, values?: unknown[]): Promise<PgSalesResult> };
+  readonly client: { query(sql: string, values?: unknown[]): Promise<PgQueryResult> };
   readonly evidence: MaintenanceEvidenceSession;
 }
 export interface MaintenancePgUnitOfWork { transaction<T>(work: (context: MaintenancePgContext) => Promise<T>): Promise<T> }
 type Query = MaintenancePgContext["client"]["query"];
-const ownedDrivers = new WeakMap<object, PgSalesPool>();
-const ownedContexts = new WeakMap<object, { pool: PgSalesPool; client: PgSalesClient; evidence: Evidence; assertActive: () => void; managedProductPrecommit: boolean; categoryOrderGuard?: () => Promise<void>; productGuard?: () => Promise<void> }>();
+const ownedDrivers = new WeakMap<object, PgPool>();
+const ownedContexts = new WeakMap<object, { pool: PgPool; client: PgClient; evidence: Evidence; assertActive: () => void; managedProductPrecommit: boolean; categoryOrderGuard?: () => Promise<void>; productGuard?: () => Promise<void> }>();
 interface DocumentAppendScope { readonly parent: DocumentSpecificationSaveScope; readonly productId: string; readonly operationId: string; readonly requestKey: string; readonly expectedVersion: number; readonly skuFacts: readonly Record<string, string | number | boolean>[] }
 export interface DocumentAppendEvidence { readonly purpose: 'DOCUMENT_SKU_APPEND_V1' }
-const documentAppends = new WeakMap<object, { client: PgSalesClient; completion: MaintenanceCompletion; parent: DocumentSpecificationSaveScope; active: () => void }>();
-export function readDocumentAppendEvidence(token: DocumentAppendEvidence, client: PgSalesClient): Readonly<{ completion: MaintenanceCompletion; parent: DocumentSpecificationSaveScope }> {
+const documentAppends = new WeakMap<object, { client: PgClient; completion: MaintenanceCompletion; parent: DocumentSpecificationSaveScope; active: () => void }>();
+export function readDocumentAppendEvidence(token: DocumentAppendEvidence, client: PgClient): Readonly<{ completion: MaintenanceCompletion; parent: DocumentSpecificationSaveScope }> {
   const actual = documentAppends.get(token); requireDomain(actual?.client === client, 'TRANSACTION_SCOPE', 'Original same-client document append proof required');
   actual.active(); return { completion: structuredClone(actual.completion), parent: structuredClone(actual.parent) };
 }
-export function assertMaintenanceDriverPool(driver: object, pool: PgSalesPool): void {
+export function assertMaintenanceDriverPool(driver: object, pool: PgPool): void {
   requireDomain(ownedDrivers.get(driver) === pool, "NATIVE_RUNTIME26_NOT_READY", "Actual maintenance driver must own the verified pool");
 }
-export function maintenanceContextClient(context: object, pool: PgSalesPool): PgSalesClient {
+export function maintenanceContextClient(context: object, pool: PgPool): PgClient {
   const owned = ownedContexts.get(context);
   requireDomain(owned !== undefined && owned.pool === pool, "NATIVE_RUNTIME26_NOT_READY", "Original active maintenance context required");
   owned.assertActive(); return owned.client;
 }
-export function bindMaintenanceCategoryOrderGuard(context: object, pool: PgSalesPool, guard: () => Promise<void>): void {
+export function bindMaintenanceCategoryOrderGuard(context: object, pool: PgPool, guard: () => Promise<void>): void {
   maintenanceContextClient(context, pool);
   requireDomain(typeof guard === "function", "NATIVE_RUNTIME26_NOT_READY", "Actual category order runtime recheck required");
   const owned = ownedContexts.get(context)!;
   owned.categoryOrderGuard ??= guard; owned.evidence.enableCategoryOrder();
 }
-export function assertMaintenanceManagedProductContext(context: object, pool: PgSalesPool): void {
-  maintenanceContextClient(context, pool);
-  requireDomain(ownedContexts.get(context)!.managedProductPrecommit === true,
-    'TRANSACTION_SCOPE', 'Managed product precommit lifecycle required; borrowed document context rejected');
-}
-export function bindMaintenanceProductGuard(context: object, pool: PgSalesPool, guard: () => Promise<void>): void {
+export function bindMaintenanceProductGuard(context: object, pool: PgPool, guard: () => Promise<void>): void {
   maintenanceContextClient(context, pool);
   const owned = ownedContexts.get(context)!;
   requireDomain(typeof guard === "function" && !owned.productGuard, "TRANSACTION_SCOPE", "One original product guard required");
   owned.productGuard = guard;
 }
-export function assertMaintenanceProductCompletion(context: object, pool: PgSalesPool, fingerprint: string): void {
+export function assertMaintenanceProductCompletion(context: object, pool: PgPool, fingerprint: string): void {
   maintenanceContextClient(context, pool);
   ownedContexts.get(context)!.evidence.assertProductCompletion(fingerprint);
 }
-export function assertMaintenanceProductImagesPrepared(context: object, pool: PgSalesPool, completion: MaintenanceCompletion): void {
+export function assertMaintenanceProductImagesPrepared(context: object, pool: PgPool, completion: MaintenanceCompletion): void {
   maintenanceContextClient(context, pool);
   ownedContexts.get(context)!.evidence.assertProductImagesPrepared(completion);
 }
@@ -102,8 +98,8 @@ function categoryOrderResult(value: MaintenanceCompletion): CategoryOrderResult 
   const ordered = [...after.rows].sort(byOrder);
   if (value.action === "REORDER") {
     const original = [...before.rows].sort(byOrder).map(r => r.id), final = ordered.map(r => r.id);
-    requireDomain(ordered.every((r, i) => r.display_order === i) && requestHash(original) !== requestHash(final)
-      && requestHash(original.filter(id => id !== before.moved_id)) === requestHash(final.filter(id => id !== after.moved_id)),
+    requireDomain(ordered.every((r, i) => r.display_order === i) && !canonicalValuesEqual(original, final)
+      && canonicalValuesEqual(original.filter(id => id !== before.moved_id), final.filter(id => id !== after.moved_id)),
     "INVALID_MAINTENANCE_EVIDENCE", "Only the selected sibling may move into a complete contiguous order");
   }
   return checkedCategoryOrderResult({ operationId: value.operationId, kind: "CATEGORY", targetId: value.targetId, version: value.newVersion,
@@ -161,18 +157,18 @@ class Evidence implements MaintenanceEvidenceSession {
     await this.query("/* maintenance:administrator-lock */ SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["naijue:maintenance:available-admin:v1"]);
     this.administratorLock = true;
   }
-  private async current(actor: string): Promise<Identity> {
+  private async current(actor: string, lockRows = true): Promise<Identity> {
     this.assertActive();
     this.bind(actor); if (this.identity) return this.identity;
     const rows = (await this.query(`/* maintenance:identity */ SELECT a.id AS account_id,a.login_enabled,s.id AS staff_id,s.role,s.employment_status,s.hall_id
-      FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id=a.staff_id WHERE a.id=$1::uuid FOR SHARE OF a,s`, [actor])).rows;
+      FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id=a.staff_id WHERE a.id=$1::uuid${lockRows ? " FOR SHARE OF a,s" : ""}`, [actor])).rows;
     requireDomain(rows.length === 1, "FORBIDDEN", "Current maintenance identity unavailable"); const row = rows[0]!;
     requireDomain(row.account_id === actor && typeof row.staff_id === "string" && row.login_enabled === true && row.employment_status === "在职"
       && (row.role === "ADMIN" || row.role === "WAREHOUSE" || row.role === "SALESPERSON"), "FORBIDDEN", "Current maintenance identity unavailable"); uuid(row.staff_id);
     const hallId = row.hall_id === null ? null : typeof row.hall_id === "string" ? uuid(row.hall_id) : undefined;
     requireDomain(hallId !== undefined && (row.role !== "SALESPERSON" || hallId !== null), "FORBIDDEN", "Current maintenance hall unavailable");
     if (hallId !== null) {
-      const halls = (await this.query("/* maintenance:hall */ SELECT id,enabled FROM naijue_erp.hall WHERE id=$1::uuid FOR SHARE", [hallId])).rows;
+      const halls = (await this.query(`/* maintenance:hall */ SELECT id,enabled FROM naijue_erp.hall WHERE id=$1::uuid${lockRows ? " FOR SHARE" : ""}`, [hallId])).rows;
       requireDomain(halls.length === 1 && halls[0]!.id === hallId && halls[0]!.enabled === true, "FORBIDDEN", "Current maintenance hall unavailable");
     }
     return this.identity = Object.freeze({ accountId: actor, hallId, role: row.role });
@@ -188,10 +184,11 @@ class Evidence implements MaintenanceEvidenceSession {
   }
   async assertAllowed(actor: ActorContext, family: MaintenanceKind, action: string): Promise<void> {
     this.assertActive();
-    await this.prepareIdentity(family);
-    const identity = await this.current(actor.accountId); this.role(identity, family);
-    if (this.document) requireDomain(action === 'EDIT', 'FORBIDDEN', 'Document delegation authorizes only this product append');
+    kind(family);
     const write = maintenanceActions[family].includes(action);
+    if (write) await this.prepareIdentity(family);
+    const identity = await this.current(actor.accountId, write); this.role(identity, family);
+    if (this.document) requireDomain(action === 'EDIT', 'FORBIDDEN', 'Document delegation authorizes only this product append');
     requireDomain(identity.hallId === actor.hallId && (write || maintenanceReadIntents.some(intent => intent === action)), "FORBIDDEN", "Current maintenance scope/action unavailable");
     if (write) this.allowed.add(`${family}:${action}`);
   }
@@ -252,8 +249,8 @@ class Evidence implements MaintenanceEvidenceSession {
       requireDomain(value.kind === 'PRODUCT' && value.action === 'EDIT' && value.targetId === d.productId && value.operationId === d.operationId
         && value.actorAccountId === d.parent.actor.accountId && value.requestKey === d.requestKey && value.completedAt === d.parent.completedAt
         && value.oldVersion === d.expectedVersion && value.newVersion === d.expectedVersion + 1
-        && requestHash(value.beforeValues) === requestHash({ version: d.expectedVersion, skus: [], ...(hasBarcodes ? { barcodes: [] } : {}) })
-        && requestHash(value.afterValues) === requestHash({ version: d.expectedVersion + 1, skus: d.skuFacts, ...(hasBarcodes ? { barcodes } : {}) }),
+        && canonicalValuesEqual(value.beforeValues, { version: d.expectedVersion, skus: [], ...(hasBarcodes ? { barcodes: [] } : {}) })
+        && canonicalValuesEqual(value.afterValues, { version: d.expectedVersion + 1, skus: d.skuFacts, ...(hasBarcodes ? { barcodes } : {}) }),
       'TRANSACTION_SCOPE', 'Document append cannot mutate retained root, SKU, barcode or image facts');
     }
     return { value, result };
@@ -302,7 +299,7 @@ class Evidence implements MaintenanceEvidenceSession {
  * releases or acquires a connection. The exact parent is closed by the deferred
  * database constraint before the outer SAVE may commit. */
 export async function withDocumentSpecificationMaintenanceContext<T>(input: {
-  readonly pool: PgSalesPool; readonly client: PgSalesClient; readonly runtime: Runtime27CommandCapability;
+  readonly pool: PgPool; readonly client: PgClient; readonly runtime: Runtime27CommandCapability;
   readonly assertBound: () => void; readonly append: DocumentAppendScope;
 }, work: (context: MaintenancePgContext) => Promise<T>): Promise<Readonly<{ value: T; proof: DocumentAppendEvidence }>> {
   const append = structuredClone(input.append); input.assertBound();
@@ -328,9 +325,12 @@ export async function withDocumentSpecificationMaintenanceContext<T>(input: {
 /** One original client for leaf writes, current permissions, global key, audit and
  * receipt. Caller owns the shared bounded pool. No retry/migration or hidden pool. */
 export class PostgresMaintenanceCommandUnitOfWork implements MaintenancePgUnitOfWork {
-  private readonly pool: PgSalesPool;
-  constructor(pool: PgSalesPool) {
-    if (typeof pool?.connect !== "function") throw new TypeError("Explicit shared PostgreSQL pool required"); this.pool = pool;
+  private readonly pool: PgPool;
+  private readonly runtime27: Runtime27CommandCapability | undefined;
+  constructor(pool: PgPool, runtime27?: Runtime27CommandCapability) {
+    if (typeof pool?.connect !== "function") throw new TypeError("Explicit shared PostgreSQL pool required");
+    this.pool = pool;
+    this.runtime27 = runtime27 === undefined ? undefined : checkedRuntime27CommandCapability(runtime27);
     ownedDrivers.set(this, pool);
   }
   async transaction<T>(work: (context: MaintenancePgContext) => Promise<T>): Promise<T> {
@@ -342,7 +342,9 @@ export class PostgresMaintenanceCommandUnitOfWork implements MaintenancePgUnitOf
     ownedContexts.set(context, { pool: this.pool, client, evidence, assertActive, managedProductPrecommit: true });
     try {
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
+      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       const result = await work(context);
+      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       if (evidence.hasCategoryOrderCompletion()) {
         const guard = ownedContexts.get(context)?.categoryOrderGuard;
         requireDomain(guard, "CATALOGUE_ORDER_NOT_READY", "Category aggregate requires the original v15 precommit guard");

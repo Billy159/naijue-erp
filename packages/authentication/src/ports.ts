@@ -31,10 +31,6 @@ export interface AuthenticationPasswordChangeSnapshot {
   readonly account: AuthenticationAccount;
   readonly session: AuthenticationSession;
 }
-export interface AuthenticationSessionSnapshot {
-  readonly account: Omit<AuthenticationAccount, 'passwordHash'>;
-  readonly session: AuthenticationSession;
-}
 export interface AuthenticationTransaction {
   findAccountByLogin(loginName: string): Promise<AuthenticationAccount | undefined>;
   getAccount(accountId: EntityId<"account">): Promise<AuthenticationAccount | undefined>;
@@ -45,44 +41,11 @@ export interface AuthenticationTransaction {
   changePassword(accountId: EntityId<"account">, expectedAuthVersion: number, expectedPasswordHash: string, passwordHash: string, changedAt: string): Promise<boolean>;
 }
 export interface AuthenticationStore {
-  readSessionSnapshot?(tokenHash: string): Promise<AuthenticationSessionSnapshot | undefined>;
   readLoginSnapshot(loginName: string): Promise<AuthenticationLoginSnapshot | undefined>;
   readPasswordChangeSnapshot(tokenHash: string): Promise<AuthenticationPasswordChangeSnapshot | undefined>;
   transaction<T>(work: (tx: AuthenticationTransaction) => Promise<T>, onOutcome?: (known: boolean) => void): Promise<T>;
 }
-export interface AuthenticationReadOnlyStore extends AuthenticationStore {
-  readSessionSnapshot(tokenHash: string): Promise<AuthenticationSessionSnapshot | undefined>;
-}
 export type AuthenticationLoginTransaction = Pick<AuthenticationTransaction, 'getAccount' | 'insertSession'>;
-export interface BorrowedAuthenticationLoginOperations {
-  readLoginSnapshot(loginName: string): Promise<AuthenticationLoginSnapshot | undefined>;
-  withLockedAccount<T>(work: (tx: AuthenticationLoginTransaction) => Promise<T>): Promise<T>;
-}
-export interface BorrowedAuthenticationLoginStore {
-  runInCurrentTransaction(work: (operations: BorrowedAuthenticationLoginOperations) => Promise<void>): Promise<void>;
-}
-export type BorrowedAuthenticationIssuance =
-  { readonly kind: 'PARENT_HELD_CAPACITY'; readonly assertValid: () => void }
-  | { readonly kind: 'ISOLATED_SYNTHETIC_NO_CAPACITY_POLICY' };
-export interface BorrowedAuthenticationDependencies {
-  readonly store: BorrowedAuthenticationLoginStore;
-  readonly now: () => string;
-  readonly policy: AuthenticationPolicy;
-  readonly passwords: AuthenticationPasswordWork;
-  readonly issuance: BorrowedAuthenticationIssuance;
-}
-export interface BorrowedAuthenticationCredentials {
-  readonly loginName: string;
-  readonly password: string;
-  readonly accountId: EntityId<'account'>;
-  readonly staffId: EntityId<'staff'>;
-}
-export interface ProvisionalAuthenticationSession {
-  readonly state: 'PROVISIONAL_CURRENT_TRANSACTION';
-  readonly token: string;
-  readonly principal: AuthenticationPrincipal;
-  readonly expiresAt: string;
-}
 export interface PasswordCodec {
   hash(password: string): Promise<string>;
   verify(password: string, encoded: string): Promise<boolean>;

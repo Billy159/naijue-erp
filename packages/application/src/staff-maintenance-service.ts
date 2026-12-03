@@ -1,24 +1,20 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import { requestHash } from "./request-hash.ts";
-import { checkedProductActor } from "./product-query-validation.ts";
-import { partyName, partyObject, partyRequestKey } from "./party-maintenance-validation.ts";
+import { assertMaintenanceResultMatches, diffMaintenanceFacts, readAuthorizedMaintenanceReceipt } from "./maintenance-helpers.ts";
+import { checkedActionTimestamp, checkedActor, checkedNonBlankName, checkedRequestKey, plainRecord } from "./validation-primitives.ts";
 import type { ActorContext } from "./ports.ts";
-import type { MaintenanceEvidenceSession, MaintenanceResult } from "./maintenance-commit-ports.ts";
+import type { MaintenanceEvidenceSession, MaintenanceJsonObject, MaintenanceResult } from "./maintenance-commit-ports.ts";
 import { accountLoginName, accountMaintenanceFacts, accountPassword, type AccountMaintenanceCredentials, type AccountMaintenanceRecord } from "./account-maintenance-service.ts";
-import type { MaintenanceJsonObject, MaintenanceJsonValue } from "./maintenance-commit-ports.ts";
 function facts(row: StaffMaintenanceRecord): MaintenanceJsonObject { return { id: row.id, name: row.name, hall_id: row.hallId, role: row.role, contact: row.contact, employment_status: row.employmentStatus, version: row.version }; }
-function timestamp(value: string): string {
-  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(Z|[+-]\d\d:\d\d)$/.exec(value); requireDomain(match && Number.isFinite(Date.parse(value)), "INVALID_ACTION_TIME", "Trusted exact time required");
-  return `${new Date(value).toISOString().slice(0, 19)}.${(match[2] ?? "").padEnd(6, "0")}Z`;
-}
+function timestamp(value: string): string { return checkedActionTimestamp(value, true); }
 export function createStaffMaintenanceService(dependencies: StaffMaintenanceDependencies): StaffMaintenanceService {
   if (typeof dependencies?.unitOfWork?.transaction !== "function" || typeof dependencies?.now !== "function" || typeof dependencies?.newId !== "function" || !Object.hasOwn(dependencies, "credentials")) throw new TypeError("Staff writes require explicit providers");
   const credentials = dependencies.credentials;
   if (credentials !== null && (typeof credentials.passwords?.hash !== "function" || typeof credentials.credentialRequestTag !== "function" || typeof credentials.assertNewPassword !== "function")) throw new TypeError("Complete credential providers required");
   return Object.freeze({
     async execute(actorInput, input) {
-      const actor = checkedProductActor(actorInput), command = parseStaffMaintenanceCommand(input), full = command.action === "CREATE" || command.action === "EDIT", accountInput = full ? command.account : null, password = accountInput?.password ?? null;
+      const actor = checkedActor(actorInput), command = parseStaffMaintenanceCommand(input), full = command.action === "CREATE" || command.action === "EDIT", accountInput = full ? command.account : null, password = accountInput?.password ?? null;
       let fingerprint: unknown = command;
       if (password !== null) {
         requireDomain(credentials !== null, "ACCOUNT_CREDENTIALS_NOT_READY", "Trusted credential providers unavailable"); const tag = credentials.credentialRequestTag(password); requireDomain(/^[0-9a-f]{64}$/.test(tag), "INVALID_CREDENTIAL_PROVIDER", "Private stable credential tag required");
@@ -68,8 +64,7 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
           requireDomain(oldAccount.version < 2147483647 && oldAccount.authVersion < 2147483647, "VERSION_STORAGE_OVERFLOW", "Account version exhausted");
           account = { ...account!, version: oldAccount.version + 1, authVersion: oldAccount.authVersion + 1, updatedAt: completedAt };
         }
-        const old = previous ? facts(previous.staff) : null, current = facts(staff), before: Record<string, MaintenanceJsonValue> = {}, after: Record<string, MaintenanceJsonValue> = {};
-        for (const [k, v] of Object.entries(current)) if (old === null || requestHash(v) !== requestHash(old[k])) { after[k] = v; if (old !== null) before[k] = old[k]!; }
+        const { before, after } = diffMaintenanceFacts(previous ? facts(previous.staff) : null, facts(staff));
         if (accountChanged || command.action === "LEAVE" || command.action === "REINSTATE") { if (previous) before.accounts = oldAccount ? [accountMaintenanceFacts(oldAccount)] : []; after.accounts = account ? [accountMaintenanceFacts(account)] : []; }
         requireDomain(previous === undefined || accountChanged || Object.keys(after).some(k => k !== "version"), "NO_STAFF_CHANGE", "No staff or linked account change supplied");
         await tx.validateChange(previous, { staff, account });
@@ -79,13 +74,15 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
         await tx.evidence.prepare(completion);
         await tx.putStaff(previous?.staff, staff); if (accountChanged) await tx.putAccount(oldAccount, account!, encoded);
         const result = await tx.evidence.complete(completion);
-        requireDomain(result.kind === "STAFF" && result.targetId === id && result.operationId === operationId && result.version === staff.version, "INVALID_DATABASE_VALUE", "Receipt differs from actual staff save"); return result;
+        assertMaintenanceResultMatches(result, { kind: "STAFF", targetId: id, operationId, version: staff.version }, "Receipt differs from actual staff save"); return result;
       });
     },
     async receipt(actorInput, keyInput) {
-      const actor = checkedProductActor(actorInput), key = partyRequestKey(keyInput);
-      return dependencies.unitOfWork.transaction(async tx => { const receipt = await tx.evidence.getReceipt(actor.accountId, key, "STAFF"); await authorizeStaffMaintenance(tx.evidence, actor, "RECEIPT"); requireDomain(receipt && receipt.result.kind === "STAFF", "RECEIPT_NOT_FOUND", "Original staff receipt unavailable"); await authorizeStaffMaintenance(tx.evidence, actor, receipt.action);
-        return { requestKey: key, action: receipt.action, status: "COMMITTED" as const, completedAt: receipt.completedAt, result: receipt.result }; });
+      const actor = checkedActor(actorInput), key = checkedRequestKey(keyInput);
+      return dependencies.unitOfWork.transaction(tx => readAuthorizedMaintenanceReceipt(
+        tx.evidence, actor, "STAFF", key, authorizeStaffMaintenance,
+        { notFoundMessage: "Original staff receipt unavailable" }
+      ));
     }
   } satisfies StaffMaintenanceService);
 }
@@ -116,22 +113,22 @@ export interface StaffMaintenanceService {
   receipt(actor: ActorContext, requestKey: string): Promise<{ readonly requestKey: string; readonly action: string; readonly status: "COMMITTED"; readonly completedAt: string; readonly result: MaintenanceResult }>;
 }
 
-export async function authorizeStaffMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, action: string): Promise<void> { await evidence.assertAllowed(checkedProductActor(actor), "STAFF", action); }
+export async function authorizeStaffMaintenance(evidence: MaintenanceEvidenceSession, actor: ActorContext, action: string): Promise<void> { await evidence.assertAllowed(checkedActor(actor), "STAFF", action); }
 
 function invalid(): never { throw new DomainError("INVALID_STAFF_COMMAND", "Invalid staff maintenance command"); }
-function object(value: unknown, keys: readonly string[]) { try { return partyObject(value, keys); } catch { return invalid(); } }
+function object(value: unknown, keys: readonly string[]) { return plainRecord(value, keys, invalid, true); }
 function id(value: unknown): string { try { if (typeof value !== "string") invalid(); return entityId("staff", value); } catch { return invalid(); } }
 function version(value: unknown): number { if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 2147483647) invalid(); return value; }
 export function parseStaffMaintenanceCommand(input: unknown): StaffMaintenanceCommand {
   if (!input || typeof input !== "object" || Array.isArray(input)) invalid(); const action = (input as Record<string, unknown>).action;
   if (action !== "CREATE" && action !== "EDIT" && action !== "LEAVE" && action !== "REINSTATE") invalid();
-  const full = action === "CREATE" || action === "EDIT", r = object(input, ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values", "account"] : [])]), requestKey = partyRequestKey(r.requestKey);
+  const full = action === "CREATE" || action === "EDIT", r = object(input, ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values", "account"] : [])]), requestKey = checkedRequestKey(r.requestKey);
   const target = action === "CREATE" ? null : id(r.id), expected = action === "CREATE" ? null : version(r.expectedVersion);
   if (!full) return { action, requestKey, id: target!, expectedVersion: expected! };
   const v = object(r.values, ["name", "role", "hallId", "contact"]);
   if (v.role !== "ADMIN" && v.role !== "WAREHOUSE" && v.role !== "SALESPERSON") invalid();
   if (v.contact !== null && (typeof v.contact !== "string" || v.contact.includes("\0") || v.contact.length > 2048)) invalid();
-  const values: StaffWriteValues = { name: partyName(v.name), role: v.role, hallId: v.hallId === null ? null : id(v.hallId), contact: v.contact };
+  const values: StaffWriteValues = { name: checkedNonBlankName(v.name), role: v.role, hallId: v.hallId === null ? null : id(v.hallId), contact: v.contact };
   if (values.role === "SALESPERSON" && values.hallId === null) invalid();
   let account: StaffAccountInput | null = null;
   if (r.account !== null) {

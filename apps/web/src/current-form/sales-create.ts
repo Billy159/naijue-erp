@@ -1,4 +1,4 @@
-import { SALES_PREPARE_MAX_REQUEST_BYTES, SALES_PREPARED_RESPONSE_MAX_BYTES, SALES_PREPARE_MAX_LINES, SALES_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/sales-payload-budget.ts';
+import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/document-payload-budget.ts';
 import type { NativeSalesCreateProposal } from '../../../../packages/application/src/native-sales-preparation.ts';
 import { businessDate, entityId, minorAmount, quantity } from '../../../../packages/domain/src/values.ts';
 import { discountUnitPrice } from '../../../../packages/domain/src/sales-money.ts';
@@ -36,9 +36,9 @@ function keys(value: unknown, expected: readonly string[]): void {
 function checkedIntent(input: NativeSalesCreateProposal): NativeSalesCreateProposal {
   const value = structuredClone(input);
   keys(value, ['businessType', 'businessDate', 'note', 'hallId', 'customerId', 'salespersonId', 'warehouseId', 'orderDiscount', 'lines', 'settlements']);
-  if (!['SALE', 'RETURN', 'EXCHANGE'].includes(value.businessType) || value.note !== null && (typeof value.note !== 'string' || value.note.length > SALES_PREPARE_MAX_NOTE_LENGTH)) throw new TypeError('Invalid SALE intent.');
+  if (!['SALE', 'RETURN', 'EXCHANGE'].includes(value.businessType) || value.note !== null && (typeof value.note !== 'string' || value.note.length > DOCUMENT_PREPARE_MAX_NOTE_LENGTH)) throw new TypeError('Invalid SALE intent.');
   businessDate(value.businessDate); entityId('hall', value.hallId); entityId('customer', value.customerId); entityId('warehouse', value.warehouseId); if (value.salespersonId !== null) entityId('staff', value.salespersonId);
-  if (value.businessType !== 'SALE' && moneyMinor(value.orderDiscount) !== '0' || yuan(value.orderDiscount) !== value.orderDiscount || !Array.isArray(value.lines) || !value.lines.length || value.lines.length > SALES_PREPARE_MAX_LINES || !Array.isArray(value.settlements) || value.settlements.length > 3) throw new TypeError('Invalid bounded sales intent.');
+  if (value.businessType !== 'SALE' && moneyMinor(value.orderDiscount) !== '0' || yuan(value.orderDiscount) !== value.orderDiscount || !Array.isArray(value.lines) || !value.lines.length || value.lines.length > DOCUMENT_PREPARE_MAX_LINES || !Array.isArray(value.settlements) || value.settlements.length > 3) throw new TypeError('Invalid bounded sales intent.');
   for (const row of value.lines) {
     keys(row, ['skuId', 'quantity', 'dealPrice', 'pricingRule', 'discountTenths', 'isGift', 'zeroConfirmed']); entityId('sku', row.skuId);
     if (!/^-?[1-9]\d{0,18}$/.test(row.quantity) || quantity(row.quantity) === 0n || typeof row.isGift !== 'boolean' || typeof row.zeroConfirmed !== 'boolean') throw new TypeError('Invalid sales line.');
@@ -65,7 +65,7 @@ function checkedPreparation(value: unknown, intent: NativeSalesCreateProposal): 
   return draft;
 }
 export function createSalesPreparationHttpClient(options: HttpQueryOptions): SalesCreatePreparation {
-  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? SALES_PREPARED_RESPONSE_MAX_BYTES, SALES_PREPARED_RESPONSE_MAX_BYTES) }, SALES_PREPARE_MAX_REQUEST_BYTES);
+  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES);
   return Object.freeze({ prepareCreate(input: NativeSalesCreateProposal, signal: AbortSignal) {
     const intent = checkedIntent(input); return http.post('/sales/prepare-create', intent, signal, value => checkedPreparation(value, intent));
   } });

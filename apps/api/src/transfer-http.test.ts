@@ -1,4 +1,5 @@
-import { TRANSFER_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/transfer-payload-budget.ts";
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/document-payload-budget.ts";
+import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
@@ -6,7 +7,7 @@ import Fastify from "fastify";
 import type { TransferActor, TransferAuthorization, TransferDependencies, TransferReferences, TransferRole, TransferUnitOfWork } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { sid } from "../../../tests/support/synthetic-fixtures.ts";
-import { actor, draft as syntheticDraft, fixture, ids } from "../../../tests/support/synthetic-transfer.ts";
+import { actor, draft as syntheticDraft, fixture, ids, warehouseActor } from "../../../tests/support/synthetic-transfer.ts";
 import { exactJson } from "./sales-http.ts";
 import { createTransferHttpPlugin } from "./transfer-http.ts";
 import type { TransferHttpOptions } from "./transfer-http.ts";
@@ -26,9 +27,9 @@ async function setup(t: TestContext, options: {
   const dependencies: TransferDependencies = { ...data.dependencies,
     unitOfWork: options.unitOfWork ?? data.dependencies.unitOfWork,
     references: options.references ?? data.dependencies.references,
-    authorization: { async assertAllowed(context, action, document, previous, tx) {
-      await data.dependencies.authorization.assertAllowed(context, action, document, previous, tx);
-      await options.authorize?.(context, action, document, previous, tx);
+    authorization: { async assertAllowed(context, action, document, previous, tx, mode) {
+      await data.dependencies.authorization.assertAllowed(context, action, document, previous, tx, mode);
+      await options.authorize?.(context, action, document, previous, tx, mode);
     } }
   };
   app.register(createTransferHttpPlugin({ authenticate: options.authenticate ?? (async () => authenticated), dependencies }));
@@ -50,7 +51,10 @@ test("SYNTHETIC transfer HTTP: save/approve/unapprove/edit/reapprove is two-ende
   assert.equal(f.document().header.createdRole, actor.role);
   const approved = await f.command("APPROVE", 1); assert.equal(approved.statusCode, 200, approved.body); assert.equal(approved.json().ledgerEntryIds.length, value.lines.length * 2);
   assert.equal(f.balance(ids.fromWarehouse, ids.sku), from - moved); assert.equal(f.balance(ids.toWarehouse, ids.sku), to + moved);
+  assert.equal((await f.command("UNAPPROVE", 2, "sp-unapprove")).statusCode, 403);
+  f.authenticateAs(warehouseActor);
   assert.equal((await f.command("UNAPPROVE", 2)).statusCode, 200);
+  f.authenticateAs(actor);
   assert.equal(f.balance(ids.fromWarehouse, ids.sku), from); assert.equal(f.balance(ids.toWarehouse, ids.sku), to);
   value.header.note = "SYNTHETIC HTTP EDIT";
   assert.equal((await f.post(save(value, "edit", 3))).statusCode, 200);
@@ -208,6 +212,7 @@ test("SYNTHETIC transfer HTTP: missing inventory and missing original effect evi
   assert.deepEqual(f.store.snapshot(), before);
   const g = await setup(t); await g.post(save());
   g.store.seedDocument({ ...g.document(), header: { ...g.document().header, status: "APPROVED" } }, "CUTOFF_HISTORY");
+  g.authenticateAs(warehouseActor);
   const history = g.store.snapshot(); const response = await g.command("UNAPPROVE", 1);
   assert.equal(response.statusCode, 409); assert.equal(response.json().error.code, "MISSING_POSTING_PROVENANCE"); assert.deepEqual(g.store.snapshot(), history);
 });
@@ -282,7 +287,7 @@ test("SYNTHETIC transfer HTTP: malformed JSON/media/body limits and extra query 
   ]);
   for (const response of responses) assert.equal(response.statusCode, 400, response.body);
   assert.equal((await f.app.inject({ method: "POST", url: "/transfers/commands", payload: "text" })).statusCode, 415);
-  assert.equal((await f.app.inject({ method: "POST", url: "/transfers/commands", headers: { "content-type": "application/json" }, payload: JSON.stringify({ padding: "x".repeat(TRANSFER_COMMAND_MAX_REQUEST_BYTES) }) })).statusCode, 413);
+  assert.equal((await f.app.inject({ method: "POST", url: "/transfers/commands", headers: { "content-type": "application/json" }, payload: JSON.stringify({ padding: "x".repeat(DOCUMENT_COMMAND_MAX_REQUEST_BYTES) }) })).statusCode, 413);
   assert.equal(calls, 0);
 });
 test("SYNTHETIC transfer HTTP: bigint quantity reaches trusted references exactly, without a numeric round trip", async t => {
@@ -313,4 +318,42 @@ test("A01 transfer HTTP carries exact capacity errors and keeps rejected SAVE at
     assert.doesNotMatch(response.body, /PRIVATE_CAPACITY_FACTS/);
     assert.deepEqual(f.store.snapshot(), before);
   }
+});
+
+test("SYNTHETIC transfer HTTP: salesperson cannot submit UNAPPROVE but can recover or replay a pre-upgrade committed UNAPPROVE receipt within hall visibility", async t => {
+  const f = await setup(t);
+  assert.equal((await f.post(save())).statusCode, 200);
+  assert.equal((await f.command("APPROVE", 1)).statusCode, 200);
+  assert.equal((await f.command("UNAPPROVE", 2, "new-unapprove")).statusCode, 403);
+  const legacyResult = { operationId: sid("operation", 9001), transferId: ids.transfer, version: 3 as never, status: "DRAFT" as const, ledgerEntryIds: [] };
+  await f.store.transaction(async tx => {
+    await tx.insertReceipt({
+      id: sid("operation", 9001),
+      actorAccountId: actor.accountId,
+      requestKey: "legacy-unapprove",
+      requestHash: requestHash({ action: "UNAPPROVE", requestKey: "legacy-unapprove", expectedVersion: 2, transferId: ids.transfer, actor: { accountId: actor.accountId } } as never),
+      action: "UNAPPROVE",
+      targetTransferId: ids.transfer,
+      status: "COMMITTED",
+      result: legacyResult,
+      completedAt: "2026-10-20T12:00:00Z",
+    });
+  });
+  const before = f.store.snapshot();
+  const recovered = await f.app.inject({ url: "/transfers/receipts/legacy-unapprove" });
+  assert.equal(recovered.statusCode, 200, recovered.body);
+  assert.equal(recovered.json().action, "UNAPPROVE");
+  assert.equal(recovered.json().requestKey, "legacy-unapprove");
+  const replayed = await f.command("UNAPPROVE", 2, "legacy-unapprove");
+  assert.equal(replayed.statusCode, 200, replayed.body);
+  assert.deepEqual(replayed.json(), legacyResult);
+  assert.deepEqual(f.store.snapshot(), before);
+  const mismatched = await f.command("UNAPPROVE", 1, "legacy-unapprove");
+  assert.equal(mismatched.statusCode, 409, mismatched.body);
+  assert.equal(mismatched.json().error.code, "IDEMPOTENCY_CONFLICT");
+  const current = f.store.snapshot().identities.get(actor.accountId)!;
+  f.authenticateAs({ ...actor, hallId: ids.otherHall });
+  f.store.seedIdentity({ ...current, hallId: ids.otherHall, hallEnabled: true });
+  assert.equal((await f.app.inject({ url: "/transfers/receipts/legacy-unapprove" })).statusCode, 403);
+  assert.equal((await f.command("UNAPPROVE", 2, "legacy-unapprove")).statusCode, 403);
 });

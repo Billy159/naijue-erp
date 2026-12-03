@@ -5,7 +5,7 @@ import type { ProductSkuRecord } from '../../../packages/application/src/product
 import { DomainError, requireDomain } from '../../../packages/domain/src/errors.ts';
 import { entityId } from '../../../packages/domain/src/values.ts';
 import type { EntityId } from '../../../packages/domain/src/values.ts';
-import type { Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
+import type { Runtime27CommandCapability } from './runtime27-command-capability.ts';
 import type { StandardCatalogue27TransactionProof } from './standard-catalogue-completeness27.ts';
 import { withDocumentSpecificationMaintenanceContext } from './maintenance-command-unit-of-work.ts';
 import { withProductMaintenanceTransaction } from './product-maintenance-store.ts';

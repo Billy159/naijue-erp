@@ -1,7 +1,7 @@
 import { readPublishedDocumentInventoryAnchor, type PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
 import { readSalesRetainedApprovalEvidence } from './sales-retained-approval-reader.ts';
 import { isHistoricalReceiveAmountCorrection, type SalesRetainedApprovalHistory } from '../../../packages/application/src/sales-retained-approval.ts';
-import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from '../../../packages/application/src/runtime27-command-capability.ts';
+import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from './runtime27-command-capability.ts';
 import { createStandardCatalogue27TransactionProof } from './standard-catalogue-completeness27.ts';
 import { readDocumentInventoryAnchor } from './document-inventory-anchor-reader.ts';
 import type { DocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';
@@ -14,7 +14,8 @@ import { checkedNativeSalesFactInput, PostgresNativeSalesFacts } from "./sales-n
 import type { NativeCatalogueCompletenessVerifier, NativeSalesHistoricalCustomers } from "./sales-native-facts.ts";
 import type { NativeSalesReferenceFacts, NativeSalesReferenceMode } from "../../../packages/application/src/sales-native-facts.ts";
 import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
-import type { Pool } from "pg";
+import { type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
+import { decodeSalesHeader as decodeHeader, decodeSalesLine as decodeLine, decodeSalesSettlement as decodeSettlement } from "./sales-document-codec.ts";
 import type { OperationReceiptRow, SalesAuditRow, SalesCurrentIdentity, SalesResult, SalesTransaction, SalesUnitOfWork, StoredSales } from "../../../packages/application/src/ports.ts";
 import { sameSalesLine, sameSalesSettlement } from "../../../packages/application/src/sales-change-evidence.ts";
 import type { SalesDocument, SalesDraft, SalesHeaderRow, SalesLineRow, SalesSettlementRow } from "../../../packages/domain/src/documents.ts";
@@ -22,19 +23,13 @@ import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
-import { auditJson, booleanValue, integerValue, jsonObject, moneyFromSql, moneyToSql, nullableString, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
+import { auditJson, booleanValue, jsonObject, moneyToSql, nullableString, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
 import { resolveNativeDocumentSpecifications } from './native-document-specification.ts';
 import type { DocumentSpecificationResolution } from '../../../packages/application/src/document-specification.ts';
 
-export interface PgSalesResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgSalesClient {
-  query(text: string, values?: unknown[]): Promise<PgSalesResult>;
-  release(error?: Error | boolean): void;
-}
-export interface PgSalesPool { connect(): Promise<PgSalesClient> }
-type PgPoolCompatibility = Pool extends PgSalesPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true;
-void pgPoolCompatibility;
+export type PgSalesResult = PgQueryResult;
+export type PgSalesClient = PgClient;
+export type PgSalesPool = PgPool;
 
 const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
 const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
@@ -56,30 +51,6 @@ const LINE_SELECT = `SELECT id, sales_id, line_no, sku_id, quantity::text, refer
   FROM naijue_erp.sales_line WHERE sales_id = $1 ORDER BY line_no, id`;
 const SETTLEMENT_SELECT = `SELECT id, sales_id, line_no, payment_account_id, payment_method_id_snapshot, direction, amount::text
   FROM naijue_erp.sales_settlement WHERE sales_id = $1 ORDER BY line_no, id`;
-
-function decodeHeader(row: Record<string, unknown>): SalesHeaderRow {
-  return { id: id("sales", row.id), number: stringValue(row.number), businessType: choice(row.business_type, ["SALE", "RETURN", "EXCHANGE"]),
-    businessDate: businessDate(stringValue(row.business_date)), hallId: nullableId("hall", row.hall_id), customerId: id("customer", row.customer_id),
-    salespersonId: nullableId("staff", row.salesperson_id), warehouseId: id("warehouse", row.warehouse_id), status: choice(row.status, ["DRAFT", "APPROVED", "VOID"]),
-    version: versionFromSql(row.version), grossAmount: moneyFromSql(row.gross_amount), orderDiscount: moneyFromSql(row.order_discount), netDue: moneyFromSql(row.net_due),
-    note: nullableString(row.note), responsibleStaffId: nullableId("staff", row.responsible_staff_id), createdByAccountId: nullableId("account", row.created_by_account_id), createdHallId: nullableId("hall", row.created_hall_id),
-    createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at), approvedByAccountId: nullableId("account", row.approved_by_account_id), approvedAt: nullableString(row.approved_at),
-    ...(row.unified_staff_columns === true ? { createdByStaffId: nullableId("staff", row.created_by_staff_id), approvedByStaffId: nullableId("staff", row.approved_by_staff_id) } : {}) };
-}
-function decodeLine(row: Record<string, unknown>): SalesLineRow {
-  return { id: id("salesLine", row.id), salesId: id("sales", row.sales_id), lineNo: integerValue(row.line_no), skuId: id("sku", row.sku_id),
-    quantity: quantityFromSql(row.quantity), referencePrice: row.reference_price === null ? null : moneyFromSql(row.reference_price), dealPrice: moneyFromSql(row.deal_price),
-    pricingRule: row.pricing_rule === null ? null : choice(row.pricing_rule, ["UNIT_PRICE", "DISCOUNT"] as const),
-    discountTenths: row.discount_tenths === null ? null : integerValue(row.discount_tenths),
-    zeroConfirmed: row.zero_confirmed === null ? null : booleanValue(row.zero_confirmed),
-    lineAmount: moneyFromSql(row.line_amount), allocatedDiscount: row.allocated_discount === null ? null : moneyFromSql(row.allocated_discount), isGift: row.is_gift === null ? null : booleanValue(row.is_gift), isCurrent: booleanValue(row.is_current),
-    snapshot: { productCode: nullableString(row.product_code_snapshot), productName: nullableString(row.product_name_snapshot), colorName: nullableString(row.color_name_snapshot),
-      fitName: nullableString(row.fit_name_snapshot), sizeName: nullableString(row.size_name_snapshot), barcode: nullableString(row.barcode_snapshot) } };
-}
-function decodeSettlement(row: Record<string, unknown>): SalesSettlementRow {
-  return { id: id("settlement", row.id), salesId: id("sales", row.sales_id), lineNo: integerValue(row.line_no), paymentAccountId: id("paymentAccount", row.payment_account_id), paymentMethodId: nullableId("paymentMethod", row.payment_method_id_snapshot),
-    direction: choice(row.direction, ["RECEIVE", "REFUND"]), amount: moneyFromSql(row.amount) };
-}
 
 function decodeResult(value: unknown): SalesResult {
   const row = jsonObject(value);

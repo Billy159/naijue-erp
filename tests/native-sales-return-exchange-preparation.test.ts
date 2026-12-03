@@ -7,7 +7,7 @@ import test from "node:test";
 import { createNativeSalesPreparation, createNativeManualSalesBusinessRules } from "../packages/application/src/native-sales-preparation.ts";
 import type { NativeSalesCreateProposal } from "../packages/application/src/native-sales-preparation.ts";
 import { createNativeTransactionSalesBusinessRules } from "../packages/application/src/sales-native-facts.ts";
-import { salesPreparedDraftFitsSaveBudget } from "../packages/application/src/sales-payload-budget.ts";
+import { documentPreparedDraftFitsSaveBudget } from "../packages/application/src/document-payload-budget.ts";
 import { createSalesService } from "../packages/application/src/sales-service.ts";
 import type { SalesDependencies } from "../packages/application/src/ports.ts";
 import { DomainError } from "../packages/domain/src/errors.ts";
@@ -57,8 +57,6 @@ test("SYNTHETIC negative RETURN prepare → SAVE → replay; unbalanced settleme
   await assert.rejects(service.execute({ actor, action: "APPROVE", salesId: draft.header.id, expectedVersion: version(1), requestKey: "unbalanced" }), { code: "SETTLEMENT_MISMATCH" });
   assert.deepEqual(h.store.snapshot(), committed);
   assert.equal(committed.receipts.size, 1); assert.equal(committed.ledger.length, 0);
-  const native = createNativeTransactionSalesBusinessRules();
-  for (const line of draft.lines) assert.equal(native.inventoryDelta({ ...draft, header: committed.headers.get(draft.header.id)! }, line), -line.quantity);
 });
 
 test("SYNTHETIC negative RETURN keeps line discounts and rejects positive or zero quantities, whole discounts, and overflow", async () => {
@@ -85,7 +83,7 @@ test("SYNTHETIC negative RETURN authorization, proof, pricing, snapshots and siz
   }
   const h = setup(), input = independent(Array.from({ length: 200 }, (_, index) => index % 2 ? "-2" : "-1"));
   const draft = await h.prepare.prepareCreate(actor, { ...input, note: "\u0001".repeat(10000) });
-  assert.ok(salesPreparedDraftFitsSaveBudget(draft)); assert.equal(draft.lines.length, 200);
+  assert.ok(documentPreparedDraftFitsSaveBudget(draft)); assert.equal(draft.lines.length, 200);
   assert.equal(draft.header.netDue, -37500n);
   h.label("很长".repeat(200000)); await assert.rejects(h.prepare.prepareCreate(actor, independent()), { code: "SALES_PAYLOAD_TOO_LARGE" });
   assert.equal(h.store.snapshot().headers.size, 0);

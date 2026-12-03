@@ -1,6 +1,6 @@
 import { catalogueRetainedDeleteEnabled } from "./product-query-reader.ts";
 import type { CatalogueRetainedDeleteCapability } from "./product-query-reader.ts";
-import type { Pool } from "pg";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import { randomUUID } from "node:crypto";
 import { INVENTORY_MATRIX_CHUNK_MAX_UNITS, INVENTORY_PRODUCT_MAX_SIZES, INVENTORY_PRODUCT_MAX_VARIANTS, INVENTORY_TEXT_MAX_CHARS, INVENTORY_TOTAL_MAX_CHARS } from "../../../packages/application/src/inventory-query-contracts.ts";
 import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryCandidate, InventoryQueryColorFit, InventoryQueryPage, InventoryPageRows, InventoryFilterTotal, InventoryQueryProduct, InventoryReadScope, InventoryReadSnapshot, InventoryScopedRead, InventorySelection, InventoryStockCell, InventoryStockTotal, InventoryOutputFrame, TrustedInventorySnapshotReader } from "../../../packages/application/src/inventory-query-contracts.ts";
@@ -15,14 +15,9 @@ import { GUARD_CAPABILITY } from "./inventory-publication-guards.ts";
 import { productSeasonArrayEnabled, productSeasonLabelJoin, type ProductSeasonArrayCapability } from "./product-query-reader.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 
-export interface PgInventoryQueryResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgInventoryQueryClient {
-  query(text: string, values?: unknown[]): Promise<PgInventoryQueryResult>;
-  release(error?: Error | boolean): void;
-}
-export interface PgInventoryQueryPool { connect(): Promise<PgInventoryQueryClient> }
-type PgPoolCompatibility = Pool extends PgInventoryQueryPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
+export type PgInventoryQueryResult = PgQueryResult;
+export type PgInventoryQueryClient = PgClient;
+export type PgInventoryQueryPool = PgPool;
 export const INVENTORY_READ_MAX_PAGE_SIZES = 50_000;
 export const INVENTORY_READ_MAX_PAGE_SKUS = 50_000;
 export const INVENTORY_READ_MAX_PAGE_BALANCES = 250_000;
@@ -372,29 +367,17 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     this.observeProgress = observeProgress;
     if (typeof pool?.connect !== "function") throw new TypeError("Inventory query reader requires an explicit PostgreSQL pool");
     this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
-    this.retainedDelete = catalogueRetainedDeleteEnabled(pool, retainedDelete);
-    this.pool = pool; this.seasonArray = productSeasonArrayEnabled(pool, seasonArray);
+    this.retainedDelete = this.runtime27 ? true : catalogueRetainedDeleteEnabled(pool, retainedDelete);
+    this.pool = pool;
+    this.seasonArray = this.runtime27 ? true : productSeasonArrayEnabled(pool, seasonArray);
   }
-  private async snapshot<T>(signal: AbortSignal, work: (query: Query) => Promise<T>): Promise<T> {
-    active(signal); const client = await this.pool.connect(); let began = false; let committing = false; let committed = false; let discard: Error | undefined;
-    const query: Query = (sql, values = []) => { active(signal); return client.query(sql, values); };
-    try {
-      active(signal); await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      if (this.runtime27) { await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"); active(signal); }
-      const result = await work(query); active(signal); committing = true; await query("COMMIT"); committed = true; active(signal); return result;
-    } catch (error) {
-      if (error instanceof InventoryPageCheckError) {
-        try { this.observePageCheck?.(error); } catch { /* Diagnostics must not alter rollback or response behavior. */ }
-      }
-      if (!committed && (!began || committing)) discard = error instanceof Error ? error : new Error("Inventory snapshot failed");
-      // An attempted COMMIT has an unknown outcome; discard it, never issue a second transaction-ending command.
-      // A confirmed COMMIT followed by cancellation only suppresses the response; the connection is healthy.
-      if (began && !committing) try { await client.query("ROLLBACK"); } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : new Error("Inventory rollback failed");
-        throw new AggregateError([error, rollbackError], "Inventory read and rollback failed; connection discarded");
-      }
-      throw error;
-    } finally { client.release(discard); }
+  private snapshot<T>(signal: AbortSignal, work: (query: Query) => Promise<T>): Promise<T> {
+    return runRepeatableReadSnapshot(this.pool, {
+      assertActive: () => active(signal),
+      label: "Inventory",
+      ...(this.runtime27 ? { beforeWork: client => this.runtime27!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
+      onError: error => { if (error instanceof InventoryPageCheckError) this.observePageCheck?.(error); },
+    }, work);
   }
   private async *streamSnapshot<T>(signal: AbortSignal, work: (query: Query) => AsyncIterable<T>): AsyncIterable<T> {
     active(signal); const client = await this.pool.connect(); let began = false, committing = false, committed = false;

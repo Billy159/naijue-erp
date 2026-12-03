@@ -15,14 +15,12 @@ import type { LoginRateBudget } from "./login-admission.ts";
 import type { InventoryOutputSpoolOptions } from "./inventory-http.ts";
 import type { CapacityAdmission } from "./capacity-admission.ts";
 import {
-  createPostgresApplicationApi,
   createPostgresRuntime35ApplicationApi,
   type PostgresApplicationApi,
   type PostgresApplicationApiOptions,
 } from "./create-app.ts";
 
 export const PRODUCTION_PUBLIC_ORIGIN = "https://1n5635n614.goho.co";
-export const PRIVATE_STAGE_ORIGIN = "https://localhost:18443";
 
 export interface MaintenanceSelection {
   readonly organizationMaintenance?: true;
@@ -138,12 +136,10 @@ export function parseProductionRuntimeConfiguration(input: unknown, privateStage
   return structuredClone(c) as unknown as ProductionRuntimeConfiguration;
 }
 
-export function productionApplicationOptions(
-  input: unknown,
+function buildProductionApplicationOptions(
+  config: Pick<ProductionRuntimeConfiguration, "inventoryOutputSpool" | "postgres" | "publicOrigin" | "authentication" | "documentCommands">,
   capacityAdmission?: CapacityAdmission,
-  privateStage = false,
 ): PostgresApplicationApiOptions {
-  const config = parseProductionRuntimeConfiguration(input, privateStage);
   return {
     ...(capacityAdmission === undefined ? {} : { capacityAdmission }),
     ...(config.inventoryOutputSpool === undefined ? {} : { inventoryOutputSpool: config.inventoryOutputSpool }),
@@ -171,6 +167,14 @@ export function productionApplicationOptions(
       },
     }),
   };
+}
+
+export function productionApplicationOptions(
+  input: unknown,
+  capacityAdmission?: CapacityAdmission,
+  privateStage = false,
+): PostgresApplicationApiOptions {
+  return buildProductionApplicationOptions(parseProductionRuntimeConfiguration(input, privateStage), capacityAdmission);
 }
 
 export function parseProductionRuntime35Configuration(input: unknown, privateStage = false): ProductionRuntime35Configuration {
@@ -249,18 +253,10 @@ export async function createProductionRuntime35ApplicationApi(
   capacityAdmission?: CapacityAdmission,
 ): Promise<PostgresApplicationApi> {
   const config = parseProductionRuntime35Configuration(input);
-  const options = productionApplicationOptions(productionRuntime35HostConfiguration(config), capacityAdmission);
+  const options = buildProductionApplicationOptions(config, capacityAdmission);
   return createPostgresRuntime35ApplicationApi(
     { ...options, ...maintenanceOptions(config, staffCredentialRequestTag) },
     driver,
     { ...config.productMedia, publicRoots: [config.assets.root] },
   );
-}
-
-export async function createProductionApplicationApi(
-  input: unknown,
-  driver?: PostgresPoolDriverFactory,
-  capacityAdmission?: CapacityAdmission,
-): Promise<PostgresApplicationApi> {
-  return createPostgresApplicationApi(productionApplicationOptions(input, capacityAdmission), driver);
 }

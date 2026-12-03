@@ -393,8 +393,9 @@ test('exchange price display follows discount/unit price/gift exactly while pres
     h.context.clear();
 });
 test('actual proposal form keeps both exchange directions in one table and renders linked price/gift fields', async () => {
-    const { build } = await import('esbuild'), { mkdtemp, rm } = await import('node:fs/promises'), { pathToFileURL } = await import('node:url'), { resolve, join } = await import('node:path');
-    const temp = await mkdtemp(resolve('apps/web/src/current-form/.exchange-form-'));
+    const { build } = await import('esbuild'), { mkdtemp, rm, symlink } = await import('node:fs/promises'), { tmpdir } = await import('node:os'), { pathToFileURL } = await import('node:url'), { resolve, join } = await import('node:path');
+    const temp = await mkdtemp(join(tmpdir(), 'naijue-exchange-form-'));
+    await symlink(resolve('node_modules'), join(temp, 'node_modules'));
     try {
         const output = join(temp, 'form.mjs');
         await build({ entryPoints: ['apps/web/src/app/runtime/documents/proposal-form.tsx'], outfile: output, bundle: true, platform: 'node', format: 'esm', jsx: 'automatic', external: ['react', 'react-dom', 'react-dom/*'], plugins: [{ name: 'nonvisual-picker-only', setup(b) { b.onLoad({ filter: /source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate=()=>null;export const SourceSingle=()=>null;' })); b.onLoad({ filter: /proposal-picker\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const ProposalReference=()=>null;export const ProposalPopup=()=>null;export const ProposalTrigger=p=>p.children;' })); b.onLoad({ filter: /native-dialog\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SaleDialog=p=><div>{p.children}{p.footer}</div>;' })); } }] });

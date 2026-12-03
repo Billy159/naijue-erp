@@ -1,4 +1,12 @@
 import { entityId } from '../../../../packages/domain/src/values.ts';
+import {
+  boundedResourceOption,
+  cancelBody,
+  createDeadlineContext,
+  readBoundedResponseJson,
+  resolveSameOriginBase,
+  waitForResponse,
+} from '../transport/http-stream.ts';
 import { AuthClientError, validLoginInput, validPasswordInput, type AuthClient, type AuthenticationPrincipal, type LoginResult } from './contracts.ts';
 
 export interface AuthHttpOptions {
@@ -32,60 +40,6 @@ function loginResult(value: unknown): LoginResult {
   if (typeof row.expiresAt !== 'string' || !Number.isFinite(Date.parse(row.expiresAt)) || new Date(row.expiresAt).toISOString() !== row.expiresAt) throw new AuthClientError('invalid-response');
   return Object.freeze({ principal: principal(row.principal), expiresAt: row.expiresAt });
 }
-function cancelBody(response: Response): void {
-  try { void response.body?.cancel().catch(() => {}); } catch { /* Best effort; never retain response data. */ }
-}
-function waitFor<T>(pending: Promise<T>, signal: AbortSignal, interrupted: () => AuthClientError): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const cleanup = () => signal.removeEventListener('abort', abort);
-    const abort = () => { cleanup(); reject(interrupted()); };
-    signal.addEventListener('abort', abort, { once: true });
-    pending.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
-    if (signal.aborted) abort();
-  });
-}
-async function json(response: Response, signal: AbortSignal, interrupted: () => AuthClientError, checkpoint: () => void): Promise<unknown> {
-  checkpoint();
-  if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json' || !response.body) {
-    cancelBody(response); throw new AuthClientError('invalid-response');
-  }
-  const length = response.headers.get('content-length');
-  if (length !== null && (!/^\d+$/.test(length) || !Number.isSafeInteger(Number(length)) || Number(length) > MAX_RESPONSE_BYTES)) {
-    cancelBody(response); throw new AuthClientError('invalid-response');
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0, complete = false;
-  const abort = () => { try { void reader.cancel().catch(() => {}); } catch { /* Best effort. */ } };
-  signal.addEventListener('abort', abort, { once: true });
-  try {
-    while (true) {
-      checkpoint();
-      const chunk = await waitFor(reader.read(), signal, interrupted);
-      checkpoint();
-      if (chunk.done) { complete = true; break; }
-      size += chunk.value.byteLength;
-      if (size > MAX_RESPONSE_BYTES || chunks.length >= MAX_RESPONSE_BYTES) throw new AuthClientError('invalid-response');
-      chunks.push(chunk.value);
-    }
-    checkpoint();
-    const bytes = new Uint8Array(size); let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    let decoded: string;
-    try { decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-    catch { checkpoint(); throw new AuthClientError('invalid-response'); }
-    checkpoint();
-    let parsed: unknown;
-    try { parsed = JSON.parse(decoded) as unknown; }
-    catch { checkpoint(); throw new AuthClientError('invalid-response'); }
-    checkpoint();
-    return parsed;
-  } finally {
-    signal.removeEventListener('abort', abort);
-    if (!complete) abort();
-    try { reader.releaseLock(); } catch { /* Detach a cancelled stream. */ }
-  }
-}
 function errorKind(status: number, body: unknown): AuthClientError {
   let code: unknown;
   if (body && typeof body === 'object' && 'error' in body && body.error && typeof body.error === 'object' && 'code' in body.error) code = body.error.code;
@@ -96,26 +50,28 @@ function errorKind(status: number, body: unknown): AuthClientError {
   return new AuthClientError('server');
 }
 export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
-  let origin: URL;
-  try { origin = new URL(options?.origin); } catch { throw new TypeError('An explicit HTTPS application origin is required.'); }
-  if (origin.protocol !== 'https:' || origin.origin !== options.origin || origin.username || origin.password
-    || typeof options.fetch !== 'function' || typeof options.basePath !== 'string'
-    || (options.basePath !== '' && !/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]*$/.test(options.basePath))) throw new TypeError('An explicit same-origin HTTPS authentication client is required.');
-  const fetch = options.fetch, base = `${origin.origin}${options.basePath.replace(/\/$/, '')}`;
-  const timeoutMs = options.timeoutMs ?? 30_000;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) throw new TypeError('Invalid authentication timeout.');
+  if (typeof options?.fetch !== 'function') throw new TypeError('An explicit same-origin HTTPS authentication client is required.');
+  const base = resolveSameOriginBase(options.origin, options.basePath, {
+    httpsOnly: true,
+    originMessage: 'An explicit HTTPS application origin is required.',
+    clientMessage: 'An explicit same-origin HTTPS authentication client is required.',
+  });
+  const fetch = options.fetch;
+  const timeoutMs = boundedResourceOption(options.timeoutMs, 30_000, 120_000, 'Invalid authentication timeout.');
   async function request<T>(path: '/auth/login' | '/auth/session' | '/auth/logout' | '/auth/password', body: unknown, callerSignal: AbortSignal, validate: (value: unknown) => T): Promise<T> {
     if (callerSignal.aborted) throw new AuthClientError('aborted');
-    const controller = new AbortController(); let timedOut = false;
-    // A timer alone can be starved by synchronously resolved fetch/body microtasks.
-    const deadline = performance.now() + timeoutMs;
-    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
-    const signal = AbortSignal.any([callerSignal, controller.signal]);
-    const interrupted = () => new AuthClientError(timedOut && !callerSignal.aborted ? 'timeout' : 'aborted');
-    const checkpoint = () => {
-      if (!callerSignal.aborted && performance.now() >= deadline) { timedOut = true; controller.abort(); }
-      if (signal.aborted) throw interrupted();
-    };
+    const deadline = createDeadlineContext(callerSignal, timeoutMs, timedOut => new AuthClientError(timedOut ? 'timeout' : 'aborted'));
+    const { signal, checkpoint, interrupted } = deadline;
+    const readJson = (res: Response) =>
+      readBoundedResponseJson(res, {
+        signal,
+        limit: MAX_RESPONSE_BYTES,
+        maxChunks: MAX_RESPONSE_BYTES,
+        checkpoint,
+        interrupted,
+        invalidError: () => new AuthClientError('invalid-response'),
+        tooLargeError: () => new AuthClientError('invalid-response'),
+      });
     let response: Response | null = null;
     const url = `${base}${path}`;
     try {
@@ -124,15 +80,15 @@ export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
       if (path !== '/auth/session') init.body = JSON.stringify(body);
       checkpoint();
       const pending = Promise.resolve().then(() => { checkpoint(); return fetch(url, init); });
-      void pending.then(response => { if (signal.aborted) cancelBody(response); }, () => {});
-      response = await waitFor(pending, signal, interrupted);
+      void pending.then(res => { if (signal.aborted) cancelBody(res); }, () => {});
+      response = await waitForResponse(pending, signal, interrupted);
       checkpoint();
       if (response.redirected || response.type === 'opaqueredirect' || (response.url && response.url !== url)) {
         cancelBody(response); throw new AuthClientError('invalid-response');
       }
       if (!response.ok) {
         let data: unknown = null;
-        try { data = await json(response, signal, interrupted, checkpoint); } catch { checkpoint(); }
+        try { data = await readJson(response); } catch { checkpoint(); }
         checkpoint();
         throw errorKind(response.status, data);
       }
@@ -142,7 +98,7 @@ export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
         const result = validate(undefined); checkpoint(); return result;
       }
       if (response.status !== 200) { cancelBody(response); throw new AuthClientError('invalid-response'); }
-      const data = await json(response, signal, interrupted, checkpoint);
+      const data = await readJson(response);
       checkpoint();
       const result = validate(data);
       checkpoint(); return result;
@@ -150,7 +106,7 @@ export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
       try { checkpoint(); } catch (interruption: unknown) { if (response) cancelBody(response); throw interruption; }
       if (error instanceof AuthClientError) throw error;
       throw new AuthClientError('network');
-    } finally { clearTimeout(timer); }
+    } finally { deadline.cleanup(); }
   }
   return Object.freeze({
     async login(input, signal) {

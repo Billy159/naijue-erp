@@ -1,18 +1,15 @@
 import type { ActorContext } from "./ports.ts";
 import { DomainError } from "../../domain/src/errors.ts";
-import { entityId } from "../../domain/src/values.ts";
+import { assertSignalActive, checkedActor } from "./validation-primitives.ts";
 import type { InventoryCandidateQuery, InventoryQuery, InventoryQueryDependencies, InventoryReadIntent, InventoryReadScope } from "./inventory-query-contracts.ts";
 import { checkedCandidateSnapshot, checkedInventorySnapshot, checkedInventoryTotalSnapshot, checkedInventoryOutputFrames } from "./inventory-query-response.ts";
 import { checkedInventoryScope, parseInventoryCandidateQuery, parseInventoryQuery, parseInventoryOutputQuery } from "./inventory-query-validation.ts";
 
 export function checkedInventoryActor(actor: ActorContext): ActorContext {
-  try {
-    if (!actor || !Object.hasOwn(actor, "hallId")) throw new Error("Missing hall fact");
-    return Object.freeze({ accountId: entityId("account", actor.accountId), hallId: actor.hallId === null ? null : entityId("hall", actor.hallId) });
-  } catch { throw new Error("Invalid trusted inventory actor"); }
+  return checkedActor(actor, "Invalid trusted inventory actor");
 }
 function active(signal: AbortSignal): void {
-  if (signal.aborted) throw new DomainError("INVENTORY_READ_ABORTED", "Inventory read no longer active");
+  assertSignalActive(signal, "INVENTORY_READ_ABORTED", "Inventory read no longer active");
 }
 export function createInventoryQueryService(dependencies: InventoryQueryDependencies) {
   if (typeof dependencies?.authorization?.authorize !== "function" || typeof dependencies?.reader?.readInventory !== "function"

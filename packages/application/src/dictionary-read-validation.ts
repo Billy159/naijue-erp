@@ -1,17 +1,16 @@
 import { DomainError, requireDomain } from '../../domain/src/errors.ts';
 import { entityId } from '../../domain/src/values.ts';
 import type { ActorContext } from './ports.ts';
+import { assertSignalActive, checkedActor, plainRecord } from './validation-primitives.ts';
 import { dictionaryPageSizes, type DictionaryBarcodeScheme, type DictionaryKind, type DictionaryListQuery, type DictionaryPage, type DictionaryReadGrant, type DictionaryReadIntent, type DictionarySchemeQuery, type DictionarySeason, type DictionarySizeGroup } from './dictionary-read-ports.ts';
 
 export function invalidDictionaryQuery(): never { throw new DomainError('INVALID_DICTIONARY_QUERY', 'Invalid dictionary read parameters'); }
 function record(value: unknown, keys: readonly string[], reject: () => never): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype
-    || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) reject();
-  return value as Record<string, unknown>;
+  return plainRecord(value, keys, reject);
 }
 export function dictionaryId(value: unknown): string {
   if (typeof value !== 'string') return invalidDictionaryQuery();
-  try { return entityId('product', value); } catch { return invalidDictionaryQuery(); }
+  try { return entityId('barcodeScheme', value); } catch { return invalidDictionaryQuery(); }
 }
 export function parseDictionaryListQuery(value: unknown): DictionaryListQuery {
   const row = record(value, ['search', 'page', 'pageSize'], invalidDictionaryQuery);
@@ -31,10 +30,7 @@ export function checkedDictionaryIntent(intent: DictionaryReadIntent): Dictionar
   return invalidDictionaryQuery();
 }
 export function checkedDictionaryActor(actor: ActorContext): ActorContext {
-  try {
-    if (!actor || !Object.hasOwn(actor, 'hallId')) throw new Error();
-    return Object.freeze({ accountId: entityId('account', actor.accountId), hallId: actor.hallId === null ? null : entityId('hall', actor.hallId) });
-  } catch { throw new Error('Invalid trusted dictionary actor'); }
+  return checkedActor(actor, 'Invalid trusted dictionary actor');
 }
 export function checkedDictionaryGrant(value: DictionaryReadGrant, intent: DictionaryReadIntent): DictionaryReadGrant {
   try {
@@ -45,8 +41,7 @@ export function checkedDictionaryGrant(value: DictionaryReadGrant, intent: Dicti
   } catch (error) { if (error instanceof DomainError && error.code === 'FORBIDDEN') throw error; throw new Error('Invalid trusted dictionary grant'); }
 }
 export function activeDictionaryRead(signal: AbortSignal): void {
-  if (!(signal instanceof AbortSignal)) throw new TypeError('An explicit dictionary AbortSignal is required');
-  if (signal.aborted) throw new DomainError('DICTIONARY_READ_ABORTED', 'Dictionary read aborted');
+  assertSignalActive(signal, 'DICTIONARY_READ_ABORTED', 'Dictionary read aborted', true);
 }
 function invalidResponse(): never { throw new DomainError('INVALID_DICTIONARY_RESPONSE', 'Invalid dictionary read response'); }
 function text(value: unknown): string { if (typeof value !== 'string' || !value.trim()) return invalidResponse(); return value; }

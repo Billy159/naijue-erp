@@ -1,14 +1,11 @@
-import { entityId } from "../../domain/src/values.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
 import type { TransferActor } from "./transfer-ports.ts";
 import type { TransferQueryAuthorization, TransferQueryDependencies, TransferReadIntent, TransferScopedRead } from "./transfer-query-ports.ts";
 import { activeTransferRead, checkedTransferReadScope, parseTransferDetailQuery, parseTransferHistoryQuery, parseTransferListQuery, parseTransferWarehouseQuery } from "./transfer-query-validation.ts";
+import { checkedRoleActor } from "./validation-primitives.ts";
 
 function checkedActor(actor: TransferActor): TransferActor {
-  try {
-    if (!actor || !Object.hasOwn(actor, "hallId") || !["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(actor.role)) throw new Error("Missing actor fact");
-    return Object.freeze({ accountId: entityId("account", actor.accountId), hallId: actor.hallId === null ? null : entityId("hall", actor.hallId), role: actor.role });
-  } catch { throw new Error("Invalid trusted transfer actor"); }
+  return checkedRoleActor(actor, "Invalid trusted transfer actor");
 }
 export function createSourceConfirmedTransferQueryAuthorization(): TransferQueryAuthorization {
   return { async authorize(actor, _intent, signal) {

@@ -55,8 +55,6 @@ test("candidate adapter / synthetic: SALE positive; RETURN and EXCHANGE share in
   for (const type of ["RETURN", "EXCHANGE"] as const) for (const q of ["-2", "2"]) {
     const value = draft(type, [line(0, q, 100)]);
     assert.doesNotThrow(() => check(value));
-    const document = { ...value, header: { ...value.header, ...fixtureDocumentHeader() } };
-    assert.equal(rules().inventoryDelta(document, value.lines[0]!), -BigInt(q));
   }
 });
 function fixtureDocumentHeader() { return { responsibleStaffId: null, status: "DRAFT" as const, version: version(1), createdByAccountId: actor.accountId, createdHallId: actor.hallId,

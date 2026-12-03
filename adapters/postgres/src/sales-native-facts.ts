@@ -20,8 +20,8 @@ function amount(value: unknown) {
   if (value === null) return null; const result = moneyFromSql(value);
   requireDomain(result >= 0n, "INVALID_DATABASE_VALUE", "Native product price is negative"); return result;
 }
-const PRICE_FIELDS = ["purchase_price", "retail_price", "wholesale5_price", "wholesale6_price", "wholesale7_price", "wholesale8_price", "wholesale9_price", "wholesale10_price", "minimum_price"] as const;
-const PRICE_COLUMNS = PRICE_FIELDS.map(field => `${field}::text`).join(", ");
+import { CATALOGUE_PRICE_KEYS } from "../../../packages/application/src/catalogue-price-input.ts";
+const PRICE_COLUMNS = CATALOGUE_PRICE_KEYS.map(field => `${field}::text`).join(", ");
 function one(rows: readonly Record<string, unknown>[]): Record<string, unknown> {
   requireDomain(rows.length === 1, "SALES_REFERENCE_UNAVAILABLE", "Native sales reference is missing or ambiguous"); return rows[0]!;
 }
@@ -153,7 +153,7 @@ export class PostgresNativeSalesFacts {
     // original transaction. Schema version or nullable values alone are not proof.
     await this.verifier(Object.freeze({ productIds: Object.freeze([...productIds]), query: this.query })); this.checkScope(h.id);
     const productFacts = [...products].map(([productId, row]) => {
-      for (const field of PRICE_FIELDS) amount(row[field]);
+      for (const field of CATALOGUE_PRICE_KEYS) amount(row[field]);
       return Object.freeze({ id: productId, enabled: booleanValue(row.enabled), referencePrice: amount(row.retail_price), minimumPrice: amount(row.minimum_price) });
     });
     const rawCodes = unique(current.flatMap(line => line.snapshot.barcode === null ? [] : [stringValue(line.snapshot.barcode)]));

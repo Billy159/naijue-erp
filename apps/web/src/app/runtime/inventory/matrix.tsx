@@ -1,6 +1,6 @@
-import { ExpandCaret } from '../../../demo-controls/expand-caret.tsx';
+import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import { useLayoutEffect, useMemo, useRef, useState, Fragment, type CSSProperties, type RefObject, type ReactNode } from 'react';
-import type { InventoryPageRows, InventoryProduct, InventoryCellTarget, Selection, StockTotal, InventoryColorFit } from '../../../inventory/contracts.ts';
+import { defaultDisplaySettings, type InventoryDisplaySettings, type InventoryPageRows, type InventoryProduct, type InventoryCellTarget, type Selection, type StockTotal, type InventoryColorFit } from '../../../inventory/contracts.ts';
 import { projectInventoryColors, identifiedDisplaySources, type InventoryDisplayColor } from '../../../inventory/display-projection.ts';
 import { cellLabel, totalLabel } from '../../../inventory/model.ts';
 import { InventoryWindowModel, inventorySectionKey, inventorySectionScrollLeft, type InventoryLogicalCell, type InventoryWindowRow, type InventoryWindowLayout, type InventoryWindowViewport } from '../../../inventory/windowing/model.ts';
@@ -8,8 +8,8 @@ import { createInventoryRenderPlan, type InventoryColumnPart } from '../../../in
 import { inventoryMatrixDimensions } from '../../../inventory/matrix-geometry.ts';
 import { inventoryMeasurementKey } from './measurement-key.ts';
 import { observeInventoryFontGeometry } from './font-measurement.ts';
-export interface DisplaySettings {category:boolean;supplier:boolean;fit:boolean;sizeGroup:boolean;season:boolean;subtotal:boolean;total:boolean;sizeDescription:boolean}
-export const defaults:DisplaySettings={category:true,supplier:false,fit:false,sizeGroup:false,season:false,subtotal:false,total:true,sizeDescription:false};
+export type DisplaySettings = InventoryDisplaySettings;
+export const defaults: DisplaySettings = defaultDisplaySettings;
 interface Props {visible:boolean;data:InventoryPageRows;settings:DisplaySettings;viewport:RefObject<HTMLDivElement|null>;foldProducts:ReadonlySet<string>;foldColors:ReadonlySet<string>;toggleProduct:(id:string)=>void;toggleColor:(id:string)=>void;onCell:(targets:readonly InventoryCellTarget[])=>void;onProduct:(product:Selection)=>void}
 const spacer=<span className="mx-fold-spacer" aria-hidden="true"/>;
 const indent=(control:ReactNode,label:ReactNode)=><div className="mx-indent">{control}{label}</div>;

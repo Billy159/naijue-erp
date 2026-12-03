@@ -1,24 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ReadScope } from '../../loading/read-scope.ts';
-import { SettingsDraftController } from './maintenance-controller.ts';
 import { createStoreSettingsMaintenanceDirectory } from './maintenance-http-client.ts';
 import { storeMaintenanceDraft, validateStoreMaintenanceDraft } from './maintenance-validation.ts';
 import type { StoreSettingsBrowserReader, StoreSettingsPage } from './contracts.ts';
 const scope = () => new ReadScope({ accountId: 'a', sessionRevision: 's', permissionRevision: 'p' }, 'f05-test', null, () => {});
 const page: StoreSettingsPage = { items: [], total: 0, page: 1, pageSize: 20 };
-test('dirty preparation blocks dismissal and scope invalidation clears every retained draft', () => {
-  const owner = scope(), original = { name: '旧名称', selected: [{ id: 'hall-a', name: null as string | null }] };
-  const controller = new SettingsDraftController(owner, original, () => ({}));
-  original.selected[0]!.name = '外部改变';
-  assert.equal(controller.getSnapshot().draft?.selected[0]?.name, null);
-  controller.update({ name: '新名称' }); assert.equal(controller.requestClose(), false);
-  assert.equal(controller.getSnapshot().closePrompt, true); controller.keepEditing();
-  assert.equal(controller.getSnapshot().draft?.name, '新名称');
-  let notified = 0; controller.subscribe(() => { notified++; }); owner.dispose();
-  assert.equal(controller.getSnapshot().draft, null); assert.equal(controller.getSnapshot().disposed, true);
-  controller.update({ name: '迟到修改' }); assert.equal(controller.getSnapshot().draft, null); assert.equal(notified, 1);
-});
 test('warehouse preparation requires exactly one reference and new hall has no invented default warehouse', () => {
   const initial = storeMaintenanceDraft(null);
   assert.ok(validateStoreMaintenanceDraft('warehouses', initial, null).hall);

@@ -1,4 +1,4 @@
-import { TRANSFER_PREPARE_MAX_REQUEST_BYTES, TRANSFER_PREPARED_RESPONSE_MAX_BYTES, TRANSFER_PREPARE_MAX_LINES, TRANSFER_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/transfer-payload-budget.ts';
+import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from '../../../../packages/application/src/document-payload-budget.ts';
 import type { NativeTransferCreateProposal } from '../../../../packages/application/src/native-transfer-preparation.ts';
 import { businessDate, entityId, quantity } from '../../../../packages/domain/src/values.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
@@ -17,10 +17,10 @@ export function transferPreparationIntent(proposal: TransferProposal): NativeTra
 function checkedIntent(input: NativeTransferCreateProposal): NativeTransferCreateProposal {
   const value = structuredClone(input);
   if (!value || Object.keys(value).sort().join() !== ['businessDate','fromWarehouseId','lines','note','toWarehouseId', ...(Object.hasOwn(value, 'responsibleStaffId') ? ['responsibleStaffId'] : [])].sort().join()
-    || value.note !== null && (typeof value.note !== 'string' || value.note.length > TRANSFER_PREPARE_MAX_NOTE_LENGTH)) throw new TypeError('Invalid create proposal.');
+    || value.note !== null && (typeof value.note !== 'string' || value.note.length > DOCUMENT_PREPARE_MAX_NOTE_LENGTH)) throw new TypeError('Invalid create proposal.');
   if (Object.hasOwn(value, 'responsibleStaffId') && value.responsibleStaffId !== null) entityId('staff', value.responsibleStaffId!);
   businessDate(value.businessDate); entityId('warehouse', value.fromWarehouseId); entityId('warehouse', value.toWarehouseId);
-  if (value.fromWarehouseId === value.toWarehouseId || !Array.isArray(value.lines) || !value.lines.length || value.lines.length > TRANSFER_PREPARE_MAX_LINES) throw new TypeError('Invalid create proposal.');
+  if (value.fromWarehouseId === value.toWarehouseId || !Array.isArray(value.lines) || !value.lines.length || value.lines.length > DOCUMENT_PREPARE_MAX_LINES) throw new TypeError('Invalid create proposal.');
   const ids = new Set<string>();
   for (const row of value.lines) {
     if (!row || Object.keys(row).sort().join() !== 'quantity,skuId' || ids.has(row.skuId) || !/^[1-9]\d{0,18}$/.test(row.quantity) || quantity(row.quantity) <= 0n) throw new TypeError('Invalid create proposal.');
@@ -36,7 +36,7 @@ function checkedPreparation(value: unknown, intent: NativeTransferCreateProposal
   return draft;
 }
 export function createTransferPreparationHttpClient(options: HttpQueryOptions): TransferCreatePreparation {
-  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? TRANSFER_PREPARED_RESPONSE_MAX_BYTES, TRANSFER_PREPARED_RESPONSE_MAX_BYTES) }, TRANSFER_PREPARE_MAX_REQUEST_BYTES);
+  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES);
   return Object.freeze({ prepareCreate(input: NativeTransferCreateProposal, signal: AbortSignal) {
     const intent = checkedIntent(input);
     return http.post('/transfers/prepare-create', intent, signal, value => checkedPreparation(value, intent));

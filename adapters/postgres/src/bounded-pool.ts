@@ -64,11 +64,6 @@ export class PostgresResourceError extends Error {
 export class PostgresCommitNotDispatched extends Error {
   constructor() { super("PostgreSQL commit was refused before dispatch"); this.name = "PostgresCommitNotDispatched"; }
 }
-const knownTransportQueryErrors = new WeakSet<object>();
-const knownDriverTransportCodes = new Set(["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "EPIPE", "ENETDOWN", "ENETUNREACH", "EHOSTUNREACH"]);
-export function isKnownPostgresTransportQueryError(error: unknown): boolean {
-  return error !== null && typeof error === "object" && knownTransportQueryErrors.has(error);
-}
 export class PostgresQueryError extends Error {
   readonly code: string | undefined;
   readonly constraint: "customer_code_key" | "supplier_code_key" | undefined;
@@ -280,9 +275,6 @@ export class BoundedPostgresPool {
               rejectQuery = undefined; tainted = true;
               const safe = new PostgresQueryError(error);
               this.#observe("DB_QUERY", safe, { phase, elapsedMs:elapsed(start) });
-              const driverCode = error instanceof Error && Object.hasOwn(error, "code") ? (error as Error & { code?: unknown }).code : undefined;
-              if (typeof driverCode === "string" && knownDriverTransportCodes.has(driverCode))
-                knownTransportQueryErrors.add(safe);
               // A pg read timeout is NOT SQL cancellation. Non-SQLSTATE failures
               // (including that timeout and transport failures) retire the connection.
               if (!safe.code) try { lease.close(true); } catch { this.#backgroundFailures++; }

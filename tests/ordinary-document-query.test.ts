@@ -13,7 +13,7 @@ test('ordinary sales: strict totals parser freezes filter, no scope grant',()=>{
  });
 test('ordinary sales: absent reader fails after authorization; denial and abort prevent totals',async()=>{
   let policies=0,reads=0;let deny=false;
-  const reader={async readList(){throw Error();},async readDetail(){throw Error();},async readHistory(){throw Error();},async readReferences(){throw Error();},async readWarehouses(){throw Error();},async readSettlementStatistics(){throw Error();}};
+  const reader={async readList(){throw Error();},async readDetail(){throw Error();},async readHistory(){throw Error();},async readReferences(){throw Error();},async readWarehouses(){throw Error();}};
   const dependencies={reader,authorization:{async authorize(){policies++;if(deny)throw new DomainError('FORBIDDEN','denied');return {kind:'all' as const};}}};
   const service=createSalesQueryService(dependencies);
   const input={filter,expectedRevision:revision};const trusted={...actor,role:'ADMIN' as const};

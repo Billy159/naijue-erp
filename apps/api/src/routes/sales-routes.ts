@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { PgSalesPool as PgPool } from "../../../../adapters/postgres/src/sales-unit-of-work.ts";
+import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { PostgresCurrentFormReader } from "../../../../adapters/postgres/src/current-form-reader.ts";
 import { PostgresOrdinaryDocumentListReader, type NativeOrdinaryDocumentListOptions } from "../../../../adapters/postgres/src/ordinary-document-list-reader.ts";
 import { PostgresSalesQueryReader } from "../../../../adapters/postgres/src/sales-query-reader.ts";
@@ -52,7 +52,6 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
           readEditDetail: sales.readEditDetail.bind(sales),
           readReferences: sales.readReferences.bind(sales),
           readHistory: sales.readHistory.bind(sales),
-          readSettlementStatistics: sales.readSettlementStatistics.bind(sales),
         },
       },
     }));
@@ -85,7 +84,6 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
             await originalSalesRules.assertReferencesAndEconomics(...args);
             await nativeSalesRules.assertReferencesAndEconomics(...args);
           },
-          inventoryDelta: nativeSalesRules.inventoryDelta,
         },
       }
       : baseSales;

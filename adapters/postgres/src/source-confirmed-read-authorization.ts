@@ -1,4 +1,5 @@
-import type { Pool } from "pg";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQuery, type PgQueryResult } from "./pg-transactions.ts";
+import { acquireReadClient, awaitRead } from "../../../packages/application/src/read-resource.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { InventoryQueryAuthorization, InventoryReadScope } from "../../../packages/application/src/inventory-query-contracts.ts";
 import { checkedInventoryActor } from "../../../packages/application/src/inventory-query-service.ts";
@@ -7,18 +8,19 @@ import type { SalesQueryAuthorization } from "../../../packages/application/src/
 import { activeSalesRead } from "../../../packages/application/src/sales-query-validation.ts";
 import type { ProductQueryAuthorization } from "../../../packages/application/src/product-query-ports.ts";
 import { activeProductRead, parseProductImageQuery, parseProductQuery } from "../../../packages/application/src/product-query-validation.ts";
+import type { StoreSettingsReadAuthorization } from "../../../packages/application/src/store-settings-read-ports.ts";
+import type { ProductManagementQueryAuthorization } from "../../../packages/application/src/product-management-query-ports.ts";
+import type { CatalogueSettingsReadAuthorization } from "../../../packages/application/src/catalogue-settings-read-ports.ts";
+import type { DictionaryReadAuthorization } from "../../../packages/application/src/dictionary-read-ports.ts";
+import type { PartyReadAuthorization } from "../../../packages/application/src/party-read-service.ts";
+import type { ProductDetailsQueryAuthorization } from "../../../packages/application/src/product-details-query-ports.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 
-export interface PgReadAuthorizationResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
-export interface PgReadAuthorizationClient {
-  query(text: string, values?: unknown[]): Promise<PgReadAuthorizationResult>;
-  release(error?: Error | boolean): void;
-}
-export interface PgReadAuthorizationPool { connect(): Promise<PgReadAuthorizationClient> }
-type PgPoolCompatibility = Pool extends PgReadAuthorizationPool ? true : never;
-const pgPoolCompatibility: PgPoolCompatibility = true; void pgPoolCompatibility;
+export type PgReadAuthorizationResult = PgQueryResult;
+export type PgReadAuthorizationClient = PgClient;
+export type PgReadAuthorizationPool = PgPool;
 
 export interface SourceConfirmedPostgresReadAuthorization {
   readonly inventory: InventoryQueryAuthorization;
@@ -39,8 +41,8 @@ function nativeId<K extends "account" | "staff" | "hall" | "warehouse">(kind: K,
   try { return entityId(kind, value); } catch { return denied(); }
 }
 
-async function currentIdentity(query: Query, actor: ActorContext): Promise<CurrentIdentity> {
-  const rows = (await query(`/* read-authorization:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
+export async function readActiveAccountIdentity(query: PgQuery, actor: ActorContext, tag = "read-authorization:identity"): Promise<CurrentIdentity> {
+  const rows = (await query(`/* ${tag} */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
     s.role, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
     FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
     LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid LIMIT 2`, [actor.accountId])).rows;
@@ -58,7 +60,7 @@ async function currentIdentity(query: Query, actor: ActorContext): Promise<Curre
 
 export async function sourceConfirmedReadIdentityOn(client: Pick<PgReadAuthorizationClient, "query">, actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
   if (signal.aborted) denied();
-  const identity = await currentIdentity((sql, values) => client.query(sql, values), checkedInventoryActor(actor));
+  const identity = await readActiveAccountIdentity((sql, values) => client.query(sql, values), checkedInventoryActor(actor));
   if (signal.aborted || ("role" in actor && actor.role !== identity.role)) denied();
   return identity;
 }
@@ -78,24 +80,16 @@ async function allInventoryWarehouses(query: Query): Promise<InventoryReadScope>
 
 export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAuthorizationPool): SourceConfirmedPostgresReadAuthorization {
   if (typeof pool?.connect !== "function") throw new TypeError("Native read authorization requires an explicit trusted PostgreSQL pool");
-  async function snapshot<T>(actor: ActorContext, signal: AbortSignal, active: (signal: AbortSignal) => void,
+  function snapshot<T>(actor: ActorContext, signal: AbortSignal, active: (signal: AbortSignal) => void,
     work: (identity: CurrentIdentity, query: Query) => Promise<T>): Promise<T> {
-    active(signal); const client = await pool.connect();
-    let began = false; let committing = false; let committed = false; let discard: Error | undefined;
-    const query: Query = async (sql, values = []) => { active(signal); const result = await client.query(sql, values); active(signal); return result; };
-    try {
-      await query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); began = true;
-      const identity = await currentIdentity(query, actor);
-      const result = await work(identity, query); active(signal); committing = true;
-      await client.query("COMMIT"); committed = true; active(signal); return result;
-    } catch (error) {
-      if (!began || (committing && !committed)) discard = error instanceof Error ? error : new Error("Native read authorization failed");
-      if (began && !committed) try { await client.query("ROLLBACK"); } catch (rollbackError) {
-        discard = rollbackError instanceof Error ? rollbackError : new Error("Native read authorization rollback failed");
-        throw new AggregateError([error, rollbackError], "Native read authorization and rollback failed; connection discarded");
-      }
-      throw error;
-    } finally { client.release(discard); }
+    return runRepeatableReadSnapshot(pool, {
+      assertActive: () => active(signal),
+      label: "Native read authorization",
+      checkAfterQuery: true,
+    }, async query => {
+      const identity = await readActiveAccountIdentity(query, actor);
+      return work(identity, query);
+    });
   }
   return Object.freeze({
     inventory: Object.freeze<InventoryQueryAuthorization>({ async authorize(actor, intent, signal) {
@@ -108,7 +102,7 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
     } }),
     sales: Object.freeze<SalesQueryAuthorization>({ async authorize(actor, intent, signal) {
       const trusted = checkedInventoryActor(actor);
-      if (!["list", "detail", "history", "settlement-statistics"].includes(intent?.kind)) throw new TypeError("Unsupported sales read intent");
+      if (!["list", "detail", "history"].includes(intent?.kind)) throw new TypeError("Unsupported sales read intent");
       return snapshot(trusted, signal, activeSalesRead, async identity => {
         if (identity.role !== "SALESPERSON") return Object.freeze({ kind: "all" as const });
         if (identity.hallId === null) denied();
@@ -122,5 +116,85 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
       return snapshot(trusted, signal, activeProductRead, async identity => Object.freeze({ productId: target.productId,
         ...(intent.kind === "basics" && identity.role === "SALESPERSON" ? { hideSupplier: true as const, hideYear: true as const } : {}) }));
     } })
+  });
+}
+
+export interface SourceConfirmedApplicationReadAuthorization {
+  readonly settings: StoreSettingsReadAuthorization;
+  readonly productManagement: ProductManagementQueryAuthorization;
+  readonly catalogueSettings: CatalogueSettingsReadAuthorization;
+  readonly dictionary: DictionaryReadAuthorization;
+  readonly party: PartyReadAuthorization;
+  readonly productDetails: ProductDetailsQueryAuthorization;
+}
+
+export function createSourceConfirmedApplicationReadAuthorization(pool: PgReadAuthorizationPool): SourceConfirmedApplicationReadAuthorization {
+  if (typeof pool?.connect !== "function") throw new TypeError("Explicit shared native read pool required");
+  const allowed = (condition: unknown): void => requireDomain(condition, "FORBIDDEN", "Current native read authority unavailable");
+  async function current(actor: ActorContext, signal: AbortSignal): Promise<Role> {
+    allowed(!signal.aborted);
+    entityId("account", actor.accountId);
+    if (actor.hallId !== null) entityId("hall", actor.hallId);
+    const cancelled = () => new Error("Current read authority check cancelled");
+    const client = await acquireReadClient(pool, signal, cancelled);
+    let released = false;
+    const release = (error?: Error) => { if (!released) { released = true; client.release(error); } };
+    try {
+      allowed(!signal.aborted);
+      const identity = await readActiveAccountIdentity(
+        (sql, values) => awaitRead(client.query(sql, values), signal, cancelled, () => release(cancelled())),
+        actor,
+        "application-read:identity",
+      );
+      allowed(!signal.aborted);
+      if ("role" in actor) allowed(actor.role === identity.role);
+      return identity.role;
+    } finally { release(); }
+  }
+  return Object.freeze({
+    settings: Object.freeze<StoreSettingsReadAuthorization>({
+      async authorize(actor, intent, signal) {
+        allowed((intent.kind === "stores" || intent.kind === "warehouses") && (intent.operation === "list" || intent.operation === "detail"));
+        allowed(await current(actor, signal) !== "SALESPERSON");
+        return { kind: intent.kind, operation: intent.operation, scope: { kind: "ALL" }, references: "REFERENCES", targetId: intent.operation === "detail" ? intent.parameters.id : null };
+      },
+    }),
+    productManagement: Object.freeze<ProductManagementQueryAuthorization>({
+      async authorize(actor, intent, signal) {
+        allowed(intent.kind === "list" || intent.kind === "candidates");
+        const role = await current(actor, signal);
+        return { kind: "all", totalStock: "all-warehouses", ...(role === "SALESPERSON" ? { hideSupplier: true as const, hideYear: true as const } : {}) };
+      },
+    }),
+    catalogueSettings: Object.freeze<CatalogueSettingsReadAuthorization>({
+      async authorize(actor, intent, signal) {
+        allowed(intent.kind === "categories" ? intent.operation === "tree" : (intent.kind === "colors" || intent.kind === "fits") && intent.operation === "list");
+        await current(actor, signal);
+        return intent.kind === "categories" ? { kind: "categories", operation: "tree", productCounts: "ALL" } : { kind: intent.kind, operation: "list" };
+      },
+    }),
+    dictionary: Object.freeze<DictionaryReadAuthorization>({
+      async authorize(actor, intent, signal) {
+        allowed((intent.kind === "size-groups" || intent.kind === "seasons" || intent.kind === "barcode-schemes")
+          && (intent.operation === "list" || (intent.kind === "barcode-schemes" && intent.operation === "detail")));
+        await current(actor, signal);
+        return { kind: intent.kind, targetId: intent.operation === "detail" ? intent.parameters.schemeId : null };
+      },
+    }),
+    party: Object.freeze<PartyReadAuthorization>({
+      async authorize(actor, intent, signal) {
+        allowed((intent.kind === "CUSTOMER" || intent.kind === "SUPPLIER") && ["LIST", "DETAIL", "CANDIDATES"].includes(intent.operation));
+        const role = await current(actor, signal);
+        allowed(role !== "SALESPERSON" || (intent.kind === "CUSTOMER" && intent.operation === "CANDIDATES"));
+        return { kind: intent.kind, operation: intent.operation, targetId: intent.operation === "DETAIL" ? intent.id : null };
+      },
+    }),
+    productDetails: Object.freeze<ProductDetailsQueryAuthorization>({
+      async authorize(actor, intent, signal) {
+        allowed(["prices", "barcodes", "stock"].includes(intent.kind));
+        await current(actor, signal);
+        return { kind: intent.kind, productId: entityId("product", intent.parameters.productId) };
+      },
+    }),
   });
 }

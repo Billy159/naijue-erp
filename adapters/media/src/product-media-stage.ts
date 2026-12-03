@@ -1,13 +1,22 @@
 import { productImageSignatureMatches } from "./product-image-signature.ts";
+import { isContainedPath, readVerifiedPrivateFile } from "./private-file-read.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
-import { checkedProductActor, checkedProductGrant } from "../../../packages/application/src/product-query-validation.ts";
+import { checkedProductGrant } from "../../../packages/application/src/product-query-validation.ts";
+import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
-import type { ProductImageMime, ProductMediaRead } from "../../../packages/application/src/product-query-ports.ts";
+import type {
+  ProductImageMime,
+  ProductMediaRead,
+  ProductMediaStage,
+  ProductMediaUploadDto,
+  ProductMediaUploadInput,
+} from "../../../packages/application/src/product-query-ports.ts";
+export type { ProductMediaStage, ProductMediaUploadDto, ProductMediaUploadInput };
 import type { PrivateProductMediaBlob, PrivateProductMediaManifest, PrivateProductMediaManifestResolver } from "./controlled-product-media.ts";
 import { SharpProductImageCodec, PRODUCT_IMAGE_CODEC_PROFILE, PRODUCT_IMAGE_CODEC_LIMITS } from "./sharp-product-image-codec.ts";
 import type { ValidatedProductImage } from "./sharp-product-image-codec.ts";
@@ -21,12 +30,6 @@ export interface ProductMediaStageOptions {
   readonly root: string; readonly rootKey: string; readonly publicRoots: readonly string[];
   readonly codec: SharpProductImageCodec; readonly authorize: ProductMediaStageAuthorization; readonly now: () => Date;
 }
-export interface ProductMediaUploadInput {
-  readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadKey: string;
-  readonly declaredMime: string; readonly bytes: Uint8Array; readonly signal: AbortSignal;
-  readonly assertWriteAdmission?: () => Promise<void>;
-}
-export interface ProductMediaUploadDto { readonly uploadId: string; readonly mime: ProductImageMime; readonly byteSize: string; readonly expiresAt: string }
 export interface ProductMediaConsumeInput {
   readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadId: string; readonly signal: AbortSignal;
 }
@@ -53,7 +56,7 @@ const hash = (bytes: Buffer | string): string => createHash("sha256").update(byt
 const key = (value: unknown): string => { input(typeof value === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(value)); return value; };
 const scope = (value: unknown): string | null => { if (value === null) return null; input(typeof value === "string"); return entityId("product", value); };
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
-const contained = (root: string, target: string): boolean => { const rel = path.relative(root, target); return rel === "" || rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel); };
+const contained = isContainedPath;
 const stageKey = (actor: string, commandKey: string, uploadKey: string): string => hash(JSON.stringify([actor, commandKey, uploadKey]));
 const storedId = (value: unknown): void => { ready(typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value)); };
 
@@ -61,7 +64,7 @@ const storedId = (value: unknown): void => { ready(typeof value === "string" && 
  * A complete immutable per-upload directory is fsynced before its manifest is exclusively hard-linked
  * into the original-key index. Concurrent losers remain private orphans; only the one indexed upload
  * is consumable. A replay re-reads the winning files rather than trusting an in-memory result. */
-export class PrivateProductMediaStage {
+export class PrivateProductMediaStage implements ProductMediaStage {
   readonly profile = PRODUCT_MEDIA_STAGE_PROFILE;
   private readonly root: string; private readonly rootKey: string; private readonly publicRoots: readonly string[];
   private readonly codec: SharpProductImageCodec; private readonly authorize: ProductMediaStageAuthorization; private readonly now: () => Date;
@@ -107,15 +110,12 @@ export class PrivateProductMediaStage {
     active(signal); await this.privateDirectory(path.dirname(file)); const expected = await lstat(file);
     ready(expected.isFile() && !expected.isSymbolicLink() && (expected.mode & 0o777) === 0o600 && expected.size > 0 && expected.size <= maximum
       && (typeof process.getuid !== "function" || expected.uid === process.getuid()) && contained(this.root, await realpath(file)));
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const before = await handle.stat(); ready(before.isFile() && before.dev === expected.dev && before.ino === expected.ino && before.size === expected.size);
-      const buffer = Buffer.alloc(before.size + 1); let length = 0;
-      while (length < buffer.length) { active(signal); const part = await handle.read(buffer, length, buffer.length - length, length); if (!part.bytesRead) break; length += part.bytesRead; }
-      const after = await handle.stat(), current = await lstat(file);
-      ready(length === before.size && after.size === before.size && after.mtimeMs === before.mtimeMs && after.ino === current.ino && after.dev === current.dev
-        && !current.isSymbolicLink() && contained(this.root, await realpath(file))); active(signal); return buffer.subarray(0, length);
-    } finally { await handle.close(); }
+    const bytes = await readVerifiedPrivateFile({
+      file, root: this.root, expected, expectedSize: expected.size,
+      assertActive: () => active(signal), assertAvailable: ready
+    });
+    active(signal);
+    return bytes;
   }
   private record(bytes: Buffer): StoredStage {
     let parsed: unknown; try { parsed = JSON.parse(bytes.toString("utf8")); } catch { ready(false); }
@@ -149,7 +149,7 @@ export class PrivateProductMediaStage {
     return Object.freeze({ resolve: (read: ProductMediaRead) => this.resolveNativeManifests(read) });
   }
   private async resolveNativeManifests(read: ProductMediaRead): Promise<ReadonlyMap<string, PrivateProductMediaManifest>> {
-    active(read.signal); checkedProductActor(read.actor); const productId = entityId("product", read.productId); checkedProductGrant(read.grant, { productId });
+    active(read.signal); checkedActor(read.actor); const productId = entityId("product", read.productId); checkedProductGrant(read.grant, { productId });
     ready(Array.isArray(read.images) && read.images.length <= 1000 && new Set(read.images.map(i => i.id)).size === read.images.length);
     const references = new Map<string, string>();
     for (const image of read.images) {
@@ -220,7 +220,7 @@ export class PrivateProductMediaStage {
   }
   async stage(value: ProductMediaUploadInput): Promise<ProductMediaUploadDto> {
     const signal = value.signal, declaredMime = value.declaredMime;
-    const binding = { actor: checkedProductActor(value.actor), productId: scope(value.productId), commandKey: key(value.commandKey) }, uploadKey = key(value.uploadKey); active(signal);
+    const binding = { actor: checkedActor(value.actor), productId: scope(value.productId), commandKey: key(value.commandKey) }, uploadKey = key(value.uploadKey); active(signal);
     input(value.bytes instanceof Uint8Array && value.bytes.byteLength > 0);
     requireDomain(["image/png", "image/jpeg", "image/webp"].includes(declaredMime), "INVALID_MEDIA_TYPE", "Only supported binary image MIME is accepted");
     requireDomain(value.bytes.byteLength <= limits.inputBytesMax, "MEDIA_TOO_LARGE", "Original image exceeds storage limit");
@@ -258,7 +258,7 @@ export class PrivateProductMediaStage {
   }
   async consume(value: ProductMediaConsumeInput): Promise<PreparedProductMediaStage> {
     const signal = value.signal, uploadId = value.uploadId;
-    const binding = { actor: checkedProductActor(value.actor), productId: scope(value.productId), commandKey: key(value.commandKey) }; active(signal);
+    const binding = { actor: checkedActor(value.actor), productId: scope(value.productId), commandKey: key(value.commandKey) }; active(signal);
     input(typeof uploadId === "string"); entityId("product", uploadId); await this.allowed(binding, "CONSUME", signal);
     try {
       await this.layout(signal, false); const directory = path.join(this.root, "stages", uploadId);

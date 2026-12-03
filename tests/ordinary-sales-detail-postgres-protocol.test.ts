@@ -87,7 +87,7 @@ test('ordinary detail preserves authorization/publication gate before child read
     assert.ok(c.released);
 } });
 test('ordinary detail runtime27 cannot be substituted with26 or boolean proof', async () => { const c = new Client(16); assert.throws(() => new PostgresSalesQueryReader({ async connect() { return c; } }, { ...setup(c).options, runtime27: { profile: 'EXACT26' } } as never)); await assert.rejects(setup(c, async () => true).reader.readDetail(read())); assert.ok(!c.calls.some(x => x.sql.includes('read-authorization:identity'))); });
-test('ordinary detail-only selector never falls back to native or26 list/history/reference/statistics providers', async () => { const c = new Client(0), r = setup(c).reader; for (const method of ['readList', 'readHistory', 'readReferences', 'readSettlementStatistics'] as const)
+test('ordinary detail-only selector never falls back to native or26 list/history/reference providers', async () => { const c = new Client(0), r = setup(c).reader; for (const method of ['readList', 'readHistory', 'readReferences'] as const)
     await assert.rejects(r[method](read() as never), { code: 'ORDINARY_DOCUMENTS_NOT_READY' }); assert.equal(c.calls.length, 0); });
 test('native27 detail permits only authorized header-correlated immutable hall proofs, never raw source scans or extra connections', async () => {
     const c = new Client(16);

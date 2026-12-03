@@ -1,6 +1,6 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
-import { partyName, partyObject, partyRequestKey } from "./party-maintenance-validation.ts";
+import { checkedNonBlankName, checkedRequestKey, plainRecord } from "./validation-primitives.ts";
 
 export type PaymentMaintenanceKind = "PAYMENT_METHOD" | "PAYMENT_ACCOUNT";
 export type PaymentMaintenanceAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE";
@@ -17,7 +17,7 @@ export function paymentKind(value: unknown): PaymentMaintenanceKind {
   return value;
 }
 function invalid(): never { throw new DomainError("INVALID_PAYMENT_COMMAND", "Invalid payment maintenance input"); }
-function object(input: unknown, keys: readonly string[]): Record<string, unknown> { try { return partyObject(input, keys); } catch { return invalid(); } }
+function object(input: unknown, keys: readonly string[]): Record<string, unknown> { return plainRecord(input, keys, invalid, true); }
 export function paymentVersion(input: unknown): number {
   if (typeof input !== "number" || !Number.isInteger(input) || input < 1 || input > 2147483647) invalid();
   return input;
@@ -30,11 +30,11 @@ export function parsePaymentCommand(kindInput: PaymentMaintenanceKind, input: un
   if (!["CREATE", "EDIT", "DISABLE", "RESTORE"].includes(action as string)) invalid();
   const full = action === "CREATE" || action === "EDIT";
   const r = object(input, ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values"] : [])]);
-  const requestKey = partyRequestKey(r.requestKey);
+  const requestKey = checkedRequestKey(r.requestKey);
   if (!full) return { action: action as "DISABLE" | "RESTORE", requestKey, id: id(r.id), expectedVersion: paymentVersion(r.expectedVersion) };
   const v = object(r.values, kind === "PAYMENT_METHOD" ? ["name", "enabled"] : ["name", "enabled", "paymentMethodId", "hallIds"]);
   if (typeof v.enabled !== "boolean") invalid();
-  let values: PaymentValues | PaymentAccountValues = { name: partyName(v.name), enabled: v.enabled };
+  let values: PaymentValues | PaymentAccountValues = { name: checkedNonBlankName(v.name), enabled: v.enabled };
   if (kind === "PAYMENT_ACCOUNT") {
     if (!Array.isArray(v.hallIds)) invalid();
     requireDomain(v.hallIds.length <= 5000, "PAYMENT_RELATION_TOO_LARGE", "Hall relation exceeds technical bound");

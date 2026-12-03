@@ -134,18 +134,20 @@ test('default export omits subtotal/total; full print expands native rows and ho
     assert.doesNotMatch(plain, /class="mx-subtotal"|class="mx-total"/);
     assert.match(plain, /<h3 hidden>/);
 });
-test('first click opens deferred native output; cancel/retry keep executed filters and page drafts', async () => {
+test('first click opens deferred native output; cancel/retry keep executed filters and produce exact XLSX/print', async () => {
     const { build } = await import('esbuild');
     const { createRequire } = await import('node:module');
     const require = createRequire(import.meta.url);
     const { JSDOM } = require('jsdom');
-    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { mkdtemp, rm, symlink } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
     const { fileURLToPath, pathToFileURL } = await import('node:url');
-    const { join, dirname } = await import('node:path');
-    const here = dirname(fileURLToPath(import.meta.url)), temporary = await mkdtemp(join(here, 'tests/.output-consumer-'));
+    const { join, dirname, resolve } = await import('node:path');
+    const here = dirname(fileURLToPath(import.meta.url)), temporary = await mkdtemp(join(tmpdir(), 'naijue-output-consumer-'));
+    await symlink(resolve('node_modules'), join(temporary, 'node_modules'));
     const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://synthetic.test/' });
     const globals = new Map<string, PropertyDescriptor | undefined>();
-    for (const key of ['window', 'document', 'HTMLElement', 'HTMLDialogElement', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'IS_REACT_ACT_ENVIRONMENT']) {
+    for (const key of ['window', 'document', 'Element', 'HTMLElement', 'HTMLDialogElement', 'HTMLFormElement', 'HTMLButtonElement', 'HTMLInputElement', 'HTMLAnchorElement', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'FormData', 'IS_REACT_ACT_ENVIRONMENT']) {
         globals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
         Object.defineProperty(globalThis, key, { configurable: true, value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : (dom.window as unknown as Record<string, unknown>)[key] });
     }
@@ -163,7 +165,16 @@ test('first click opens deferred native output; cancel/retry keep executed filte
     } | undefined, act: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
     try {
         const output = join(temporary, 'entry.mjs');
-        await build({ stdin: { contents: "export {createElement,act,StrictMode} from 'react';export {createRoot} from 'react-dom/client';export {InventoryPageView} from './inventory-page.tsx';export {ReadContext} from '../loading/read-scope.ts';", resolveDir: here, sourcefile: 'output-consumer-entry.tsx' }, outfile: output, bundle: true, platform: 'browser', format: 'esm', external: ['react', 'react-dom', 'react-dom/*'], banner: { js: "import {createRequire} from 'node:module';const require=createRequire(import.meta.url);" }, jsx: 'automatic', loader: { '.css': 'empty' }, logLevel: 'warning' });
+        await build({
+            stdin: {
+                contents: "export {createElement,act,StrictMode} from 'react';export {createRoot} from 'react-dom/client';export {InventoryOutput} from '../app/runtime/inventory/output.tsx';export {createOriginalWorkbook} from '../app/runtime/common/original-workbook.ts';export {ReadContext} from '../loading/read-scope.ts';",
+                resolveDir: here,
+                sourcefile: 'output-consumer-entry.tsx',
+            },
+            outfile: output, bundle: true, platform: 'browser', format: 'esm', external: ['react', 'react-dom', 'react-dom/*'],
+            banner: { js: "import {createRequire} from 'node:module';const require=createRequire(import.meta.url);" },
+            jsx: 'automatic', loader: { '.css': 'empty' }, logLevel: 'warning',
+        });
         const entry = await import(pathToFileURL(output).href);
         act = entry.act;
         const host = dom.window.document.getElementById('root')!;
@@ -171,113 +182,125 @@ test('first click opens deferred native output; cancel/retry keep executed filte
         const ctx = new entry.ReadContext({ accountId: id(1), sessionRevision: '1', permissionRevision: '1' }), scope = ctx.createScope('output-consumer');
         const native = product(), allMatchesTotal = native.total, data = { readReference: 'UI_READ', exactTotalProducts: 1, warehouseLabels: ['仓库0', '仓库1'], allMatchesTotal, products: [native] };
         const selected = { id: native.id, label: `${native.code} ${native.name}` };
+        const appliedFilter = { ...filter, products: [selected] };
+        const settings = { category: true, supplier: false, fit: false, sizeGroup: false, season: false, subtotal: false, total: true, sizeDescription: false };
         const seen: unknown[] = [], signals: AbortSignal[] = [];
         let mode = 'pending', releaseSuccessfulRead!: () => void;
-        // Distinguish a started native read from a completed XLSX download.
         const successfulReadGate = new Promise<void>(resolve => { releaseSuccessfulRead = resolve; });
-        const capability = { onAccessFailure: () => assert.fail('Unexpected access failure'), reader: { readOutput: async (request: {
-                    parameters: unknown;
-                    signal: AbortSignal;
-                }) => {
-                    seen.push(request.parameters);
-                    signals.push(request.signal);
-                    if (mode === 'pending')
-                        return new Promise(() => { });
-                    if (mode === 'success') {
-                        await successfulReadGate;
-                        return data;
-                    }
-                    throw new Error('synthetic unavailable');
-                } } };
-        await act!(async () => {
-            root!.render(entry.createElement(entry.StrictMode, null, entry.createElement(entry.InventoryPageView, { scope, initialProduct: selected,
-                reader: { readInventory: async (request: {
-                        parameters: {
-                            page: number;
-                            pageSize: number;
-                        };
-                    }) => ({ ...data, page: request.parameters.page, pageSize: request.parameters.pageSize }), readCandidates: async () => ({ items: [], exactTotal: 0, page: 1 }) }, productReader: {}, output: capability })));
-        });
-        const click = async (text: string, within: ParentNode = host) => { const button = Array.from(within.querySelectorAll('button')).find(value => value.textContent === text); assert.ok(button); await act!(async () => { button.click(); }); };
+        const reader = {
+            readOutput: async () => data,
+            async *streamOutput(request: { parameters: unknown; signal: AbortSignal }) {
+                seen.push(request.parameters);
+                signals.push(request.signal);
+                if (mode === 'pending') { await new Promise(() => {}); return; }
+                if (mode !== 'success') throw new Error('synthetic unavailable');
+                await successfulReadGate;
+                const { products, ...summary } = data;
+                yield { kind: 'summary' as const, ...summary };
+                for (const item of products) yield { kind: 'product' as const, product: item };
+                yield { kind: 'complete' as const, ...summary };
+            },
+        };
+        let openKind: 'export' | 'print' | null = 'export';
+        const renderDialog = async () => {
+            await act!(async () => {
+                root!.render(openKind === null ? null : entry.createElement(entry.StrictMode, null, entry.createElement(entry.InventoryOutput, {
+                    scope, reader, filter: appliedFilter, settings, kind: openKind,
+                    createWorkbook: entry.createOriginalWorkbook,
+                    onAccessFailure: () => assert.fail('Unexpected access failure'),
+                    close: () => { openKind = null; },
+                })));
+            });
+        };
+        const click = async (text: string, within: ParentNode = dom.window.document) => {
+            const button = Array.from(within.querySelectorAll('button')).find(value => value.textContent === text);
+            assert.ok(button, `Expected button ${text}`);
+            await act!(async () => { button.click(); });
+        };
+        const submitExport = async (within: ParentNode = dom.window.document) => {
+            const btn = within.querySelector<HTMLButtonElement>('button.primary');
+            assert.ok(btn, 'Expected export submit button');
+            await act!(async () => { btn.click(); });
+        };
         const settle = async () => { await act!(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); };
+
+        await renderDialog();
         await settle();
-        assert.equal(seen.length, 0);
-        await click('重置');
-        assert.match(host.textContent!, /条件已修改/);
-        await click('导出');
-        await settle();
-        let dialog = host.querySelector('dialog.iw-export-dialog')!;
+        let dialog = dom.window.document.querySelector('dialog.iw-export-dialog')!;
         assert.ok(dialog.hasAttribute('open'));
         assert.match(dialog.textContent!, /默认库存明细/);
         assert.equal(seen.length, 0);
-        await click('导出', dialog);
-        assert.equal(seen.length, 1);
-        assert.deepEqual(JSON.parse(JSON.stringify(seen[0])), { ...filter, products: [selected] });
-        await click('取消', dialog);
-        assert.equal(signals[0]!.aborted, true);
-        assert.equal(host.querySelector('dialog'), null);
-        assert.match(host.textContent!, /条件已修改/);
-        mode = 'failed';
-        await click('导出');
+        await submitExport(dialog);
         await settle();
-        dialog = host.querySelector('dialog')!;
-        await click('导出', dialog);
+        assert.equal(seen.length, 1);
+        assert.deepEqual(JSON.parse(JSON.stringify(seen[0])), appliedFilter);
+        await click('取消', dialog);
+        await renderDialog();
+        assert.equal(signals[0]!.aborted, true);
+        assert.equal(dom.window.document.querySelector('dialog'), null);
+
+        mode = 'failed';
+        openKind = 'export';
+        await renderDialog();
+        await settle();
+        dialog = dom.window.document.querySelector('dialog.iw-export-dialog')!;
+        await submitExport(dialog);
         await settle();
         assert.match(dialog.textContent!, /导出失败/);
         assert.ok(dialog.querySelector('input[value="default"]:checked'));
-        await click('重新导出', dialog);
+        await submitExport(dialog);
         await settle();
         assert.equal(seen.length, 3);
-        assert.match(host.textContent!, /条件已修改/);
         await click('取消', dialog);
+        await renderDialog();
+
         mode = 'success';
-        await click('导出');
+        openKind = 'export';
+        await renderDialog();
         await settle();
-        dialog = host.querySelector('dialog')!;
-        await click('导出', dialog);
+        dialog = dom.window.document.querySelector('dialog.iw-export-dialog')!;
+        await submitExport(dialog);
+        await settle();
         assert.equal(seen.length, 4);
         assert.equal(downloads, 0);
         assert.equal(workbooks.length, 0, 'A held native read cannot publish an XLSX');
-        assert.equal((dialog.querySelector('button[type="submit"]') as HTMLButtonElement).disabled, true);
+        assert.equal((dialog.querySelector('button.primary') as HTMLButtonElement).disabled, true);
         releaseSuccessfulRead();
-        // The reader, lazy workbook import, cooperative rows/ZIP and final copy all
-        // complete asynchronously. One 20ms sleep is not their completion contract.
         let completionTimeout: ReturnType<typeof setTimeout> | undefined;
         try {
             await act!(async () => {
                 await Promise.race([downloadCompleted, new Promise<never>((_resolve, reject) => {
-                        completionTimeout = setTimeout(() => reject(new Error('Native inventory XLSX did not reach link.click: ' + JSON.stringify({
-                            seen: seen.length, downloads, workbooks: workbooks.length, aborted: signals.map(signal => signal.aborted),
-                            dialogOpen: dialog.hasAttribute('open'), dialogText: dialog.textContent,
-                            submitDisabled: (dialog.querySelector('button[type="submit"]') as HTMLButtonElement | null)?.disabled,
-                            visibleError: (dialog.querySelector('[role="alert"]') as HTMLElement | null)?.hidden === false,
-                        }))), 10000);
-                    })]);
+                    completionTimeout = setTimeout(() => reject(new Error('Native inventory XLSX did not reach link.click')), 10000);
+                })]);
             });
+        } finally {
+            if (completionTimeout !== undefined) clearTimeout(completionTimeout);
         }
-        finally {
-            if (completionTimeout !== undefined)
-                clearTimeout(completionTimeout);
-        }
+        await renderDialog();
         assert.equal(downloads, 1);
-        assert.equal(host.querySelector('dialog'), null);
+        assert.equal(dom.window.document.querySelector('dialog'), null);
         const workbook = new Uint8Array(await workbooks[0]!.arrayBuffer());
         assert.deepEqual([...workbook.subarray(0, 2)], [0x50, 0x4b]);
-        const xml = new TextDecoder().decode(workbook);
+        const JSZip = (await import('jszip')).default;
+        const zip = await JSZip.loadAsync(workbook);
+        const xml = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
         assert.match(xml, /0001<\/t>/);
         assert.match(xml, /-9007199254740993/);
         assert.doesNotMatch(xml, /商品合计/);
-        await click('打印');
+
+        openKind = 'print';
+        await renderDialog();
         await settle();
         assert.equal(seen.length, 5);
-        dialog = host.querySelector('dialog.iw-print-dialog')!;
+        dialog = dom.window.document.querySelector('dialog.iw-print-dialog')!;
         const frame = dialog.querySelector('iframe')!;
         assert.match(frame.srcdoc, /打印全部展开/);
         assert.doesNotMatch(frame.srcdoc, /<button|<th>操作/);
         await act!(async () => { frame.dispatchEvent(new dom.window.Event('load')); });
         assert.equal([...dialog.querySelectorAll('button')].find(button => button.textContent === '打印')!.disabled, false);
-        await click('关闭', dialog);
-        assert.match(host.textContent!, /条件已修改/);
+        await click('×', dialog);
+        await renderDialog();
+        assert.equal(dom.window.document.querySelector('dialog'), null);
         await act!(async () => { ctx.clear(); });
     }
     finally {

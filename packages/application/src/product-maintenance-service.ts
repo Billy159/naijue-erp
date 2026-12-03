@@ -1,17 +1,17 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
-import { checkedProductActor, parseProductQuery, activeProductRead } from "./product-query-validation.ts";
-import { partyName, partyRequestKey } from "./party-maintenance-validation.ts";
-import { parseProductMaintenanceCandidates, parseProductMaintenanceCommand, parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2, planProductImageWrites, productMaintenanceVersion, PRODUCT_MAINTENANCE_MAX_BARCODES, PRODUCT_MAINTENANCE_MAX_SKUS } from "./product-maintenance-validation.ts";
+import { parseProductQuery, activeProductRead } from "./product-query-validation.ts";
+import { canonicalValuesEqual, checkedActor, checkedNonBlankName, checkedRequestKey } from "./validation-primitives.ts";
+import { parseProductMaintenanceCandidates, parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2, planProductImageWrites, productMaintenanceVersion, PRODUCT_MAINTENANCE_MAX_BARCODES, PRODUCT_MAINTENANCE_MAX_SKUS } from "./product-maintenance-validation.ts";
 import type { ProductMaintenanceEvidence } from "./product-maintenance-ports.ts";
 export async function authorizeProductMaintenance(evidence: ProductMaintenanceEvidence, actor: ActorContext, action: ProductMaintenanceAction | "RECEIPT" | "DETAIL" | "CANDIDATES"): Promise<void> {
   requireDomain(typeof evidence?.assertAllowed === "function", "FORBIDDEN", "Current maintenance authority is unavailable");
-  await evidence.assertAllowed(checkedProductActor(actor), "PRODUCT", action);
+  await evidence.assertAllowed(checkedActor(actor), "PRODUCT", action);
 }
 import { requestHash } from "./request-hash.ts";
 import { BARCODE_SCHEMES, generateSkuBarcode } from "./barcode-generation.ts";
 import type { ActorContext } from "./ports.ts";
-import type { ProductAggregate, ProductAuditObject, ProductBarcodeRecord, ProductMaintenanceAction, ProductMaintenanceDependencies, ProductMaintenanceDetail, ProductMaintenanceDetailV2, ProductMaintenanceResult, ProductSkuRecord, ProductStoredRecord, ProductMaintenanceImagesDto } from "./product-maintenance-ports.ts";
+import type { ProductAggregate, ProductAuditObject, ProductBarcodeRecord, ProductMaintenanceAction, ProductMaintenanceDependencies, ProductMaintenanceDetailV2, ProductMaintenanceResult, ProductSkuRecord, ProductStoredRecord, ProductMaintenanceImagesDto } from "./product-maintenance-ports.ts";
 import type { DocumentProductSkuAppendInput, ProductSkuInput, ProductMaintenanceMediaCommandV2, ProductMaintenanceTransaction, ProductMaintenanceImageMetadata } from "./product-maintenance-ports.ts";
 
 async function generateNewSkuMainBarcodes(tx: ProductMaintenanceTransaction, product: ProductStoredRecord,
@@ -80,7 +80,7 @@ function productRootDelta(previous: ProductStoredRecord | undefined, next: Produ
 function barcodeFacts(b: ProductBarcodeRecord): ProductAuditObject { return { id: b.id, barcode: b.barcode, sku_id: b.skuId, barcode_kind: b.kind, scheme_id: b.schemeId, enabled: b.enabled }; }
 function imageFacts(i: ProductMaintenanceImageMetadata): ProductAuditObject { return { id: i.id, product_id: i.productId, file_ref: i.fileRef, mime: i.mime, byte_size: i.byteSize.toString(), display_order: i.displayOrder,
   created_at: i.createdAt, created_by_account_id: i.createdByAccountId, version: i.version, image_role: i.role, color_id: i.colorId }; }
-const different = (a: unknown, b: unknown) => requestHash(a) !== requestHash(b);
+const different = (a: unknown, b: unknown) => !canonicalValuesEqual(a, b);
 function result(value: { readonly operationId: string; readonly kind: string; readonly targetId: string; readonly version: number }): ProductMaintenanceResult {
   requireDomain(value.kind === "PRODUCT", "INVALID_DATABASE_VALUE", "Invalid product receipt kind");
   return { operationId: entityId("operation", value.operationId), kind: "PRODUCT", targetId: entityId("product", value.targetId), version: productMaintenanceVersion(value.version) };
@@ -88,14 +88,14 @@ function result(value: { readonly operationId: string; readonly kind: string; re
 export async function appendProductSkusInTransaction(tx: ProductMaintenanceTransaction, original: DocumentProductSkuAppendInput, options?: { readonly newBarcodeId: () => string; readonly assertSkuWriteReady: () => Promise<void>; readonly assertBarcodeWriteReady: () => Promise<void> }): Promise<{
   readonly result: ProductMaintenanceResult; readonly addedSkus: readonly ProductSkuRecord[];
 }> {
-  const input = structuredClone(original), actor = checkedProductActor(input.actor), productId = entityId("product", input.productId);
-  const expectedVersion = productMaintenanceVersion(input.expectedVersion), operationId = entityId("operation", input.operationId), requestKey = partyRequestKey(input.requestKey);
+  const input = structuredClone(original), actor = checkedActor(input.actor), productId = entityId("product", input.productId);
+  const expectedVersion = productMaintenanceVersion(input.expectedVersion), operationId = entityId("operation", input.operationId), requestKey = checkedRequestKey(input.requestKey);
   requireDomain(typeof input.completedAt === "string" && Number.isFinite(Date.parse(input.completedAt)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(input.completedAt), "INVALID_ACTION_TIME", "Trusted action time with timezone required");
   requireDomain(Array.isArray(input.skus) && input.skus.length > 0 && input.skus.length <= PRODUCT_MAINTENANCE_MAX_SKUS, "PRODUCT_SPEC_REQUIRED", "Only actual missing document specifications may be appended");
   const ids = new Set<string>(), codes = new Set<string>(), coordinates = new Set<string>();
   const skus = input.skus.map(row => {
     const id = entityId("sku", row.id); entityId("color", row.colorId); entityId("fit", row.fitId); entityId("size", row.sizeId);
-    const code = partyName(row.skuCode), key = coordinate(row);
+    const code = checkedNonBlankName(row.skuCode), key = coordinate(row);
     requireDomain(row.productId === productId && row.version === 1 && row.createdOperationId === operationId && row.enabled === true
       && code === `NJNEW-${id.replaceAll("-", "").toLowerCase()}`, "INVALID_PRODUCT_MAINTENANCE", "Exact new document SKU identity, code and creation operation required");
     requireDomain(!ids.has(id) && !codes.has(code) && !coordinates.has(key), "PRODUCT_SPEC_CONFLICT", "Repeated new SKU identity, code or coordinate");
@@ -170,7 +170,7 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
           && prepared.thumbnail.mime === "image/webp" && typeof prepared.thumbnail.byteSize === "bigint" && prepared.thumbnail.byteSize > 0n && prepared.thumbnail.byteSize <= 262144n
           && /^[a-f0-9]{64}$/.test(prepared.thumbnail.sha256) && prepared.thumbnail.derivedFromOriginalSha256 === prepared.original.sha256, "PRODUCT_MEDIA_NOT_READY", "Verified original/thumbnail stage facts required");
         expiries.push(expiry);
-        const id = previous?.id ?? entityId("product", dependencies.newImageId!());
+        const id = previous?.id ?? entityId("productImage", dependencies.newImageId!());
         requireDomain(previous !== undefined || id !== change.uploadId && !final.has(id) && !old.has(id), "VERSION_CONFLICT", "Native image identity must be allocated independently");
         content = { id, productId, fileRef: prepared.fileRef, mime: prepared.original.mime, byteSize: prepared.original.byteSize, displayOrder: change.displayOrder,
           version: (previous?.version ?? 0) + 1, role: change.role, colorId: change.colorId, createdAt: previous?.createdAt ?? timestamp, createdByAccountId: previous?.createdByAccountId ?? (previous ? null : actor.accountId) };
@@ -191,7 +191,7 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
     return { before, after, expiries, reinsertIds: plan.reinsertIds };
   }
   async function detailV2(actorInput: ActorContext, input: unknown): Promise<ProductMaintenanceDetailV2> {
-    const actor = checkedProductActor(actorInput), { productId } = parseProductQuery(input);
+    const actor = checkedActor(actorInput), { productId } = parseProductQuery(input);
     return dependencies.unitOfWork.transaction(async tx => {
       await authorizeProductMaintenance(tx.evidence, actor, "DETAIL");
       requireDomain(dependencies.unitOfWork.seasonContract === "product-season-array-v1", "PRODUCT_SEASON_NOT_READY", "Verified season array contract is unavailable");
@@ -202,29 +202,30 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
       requireDomain(references.categoryPath.length > 0 && references.categoryPath.at(-1)!.id === p.categoryId && references.sizeGroup.id === p.sizeGroupId
         && (references.supplier?.id ?? null) === p.supplierId && (references.season?.id ?? null) === p.seasonId
         && (references.defaultBarcodeScheme?.id ?? null) === p.defaultBarcodeSchemeId, "INVALID_DATABASE_VALUE", "Maintenance references differ from actual foreign keys");
-      const legacy: ProductMaintenanceDetail = { productId, version: p.version, deletedAt: p.deletedAt, references,
-        values: { productCode: p.productCode, name: p.name, categoryId: p.categoryId, supplierId: p.supplierId, seasonId: p.seasonId, sizeGroupId: p.sizeGroupId,
+      requireDomain(Object.hasOwn(p, "seasonIds") && (p.seasonIds === null || Array.isArray(p.seasonIds)), "INVALID_DATABASE_VALUE", "Season array column was not read");
+      const seasons = references.seasons;
+      requireDomain(Array.isArray(seasons) && seasons.length === (p.seasonIds?.length ?? 0)
+        && new Set(seasons.map(s => s.id)).size === seasons.length && seasons.every(s => p.seasonIds?.includes(s.id)), "INVALID_DATABASE_VALUE", "Season references differ from stored members");
+      const { season: _legacyReference, seasons: _seasons, ...rest } = references;
+      return {
+        productId, version: p.version, deletedAt: p.deletedAt,
+        values: { productCode: p.productCode, name: p.name, categoryId: p.categoryId, supplierId: p.supplierId, seasonIds: p.seasonIds!, sizeGroupId: p.sizeGroupId,
           year: p.year, systemItemCode: p.systemItemCode, thickness: p.thickness, collarPantsType: p.collarPantsType, defaultBarcodeSchemeId: p.defaultBarcodeSchemeId, enabled: p.enabled, prices: p.prices },
         skus: aggregate.skus.map(s => ({ id: s.id, expectedVersion: s.version, skuCode: s.skuCode, colorId: s.colorId, fitId: s.fitId, sizeId: s.sizeId, enabled: s.enabled })),
         barcodes: aggregate.barcodes.map(b => {
           const s = skus.get(b.skuId); requireDomain(s, "INVALID_DATABASE_VALUE", "Barcode has no actual SKU");
           return { id: b.id, barcode: b.barcode, colorId: s.colorId, fitId: s.fitId, sizeId: s.sizeId, kind: b.kind, schemeId: b.schemeId, enabled: b.enabled };
-        }) };
-      requireDomain(Object.hasOwn(p, "seasonIds") && (p.seasonIds === null || Array.isArray(p.seasonIds)), "INVALID_DATABASE_VALUE", "Season array column was not read");
-      const seasons = references.seasons;
-      requireDomain(Array.isArray(seasons) && seasons.length === (p.seasonIds?.length ?? 0)
-        && new Set(seasons.map(s => s.id)).size === seasons.length && seasons.every(s => p.seasonIds?.includes(s.id)), "INVALID_DATABASE_VALUE", "Season references differ from stored members");
-      const { seasonId: _legacySeason, ...values } = legacy.values;
-      const { season: _legacyReference, seasons: _seasons, ...rest } = references;
-      return { ...legacy, values: { ...values, seasonIds: p.seasonIds! }, references: { ...rest, seasons } };
+        }),
+        references: { ...rest, seasons },
+      };
     });
   }
-  async function execute(actorInput: ActorContext, input: unknown, contractVersion: 1 | 2, signal = new AbortController().signal): Promise<ProductMaintenanceResult> {
-    const actor = checkedProductActor(actorInput);
-    const mediaCommand = contractVersion === 2 && input && typeof input === "object" && Object.hasOwn(input, "imageChanges") ? parseProductMaintenanceMediaCommandV2(input) : null;
-    const command = mediaCommand ?? (contractVersion === 2 ? parseProductMaintenanceCommandV2(input) : parseProductMaintenanceCommand(input));
+  async function executeV2(actorInput: ActorContext, input: unknown, signal = new AbortController().signal): Promise<ProductMaintenanceResult> {
+    const actor = checkedActor(actorInput);
+    const mediaCommand = input && typeof input === "object" && Object.hasOwn(input, "imageChanges") ? parseProductMaintenanceMediaCommandV2(input) : null;
+    const command = mediaCommand ?? parseProductMaintenanceCommandV2(input);
     const full = command.action === "CREATE" || command.action === "EDIT";
-    const hash = requestHash({ kind: "PRODUCT", actorAccountId: actor.accountId, command, ...(contractVersion === 2 && full ? { contractVersion: 2 } : {}) });
+    const hash = requestHash({ kind: "PRODUCT", actorAccountId: actor.accountId, command, ...(full ? { contractVersion: 2 } : {}) });
     return dependencies.unitOfWork.transaction(async tx => {
       await authorizeProductMaintenance(tx.evidence, actor, command.action);
       const receipt = await tx.evidence.getReceipt(actor.accountId, command.requestKey, "PRODUCT");
@@ -232,8 +233,7 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
         requireDomain(receipt.requestHash === hash && receipt.action === command.action, "IDEMPOTENCY_CONFLICT", "Original product key has different content");
         await authorizeProductMaintenance(tx.evidence, actor, command.action); return result(receipt.result);
       }
-      requireDomain(contractVersion !== 2 || dependencies.unitOfWork.seasonContract === "product-season-array-v1", "PRODUCT_SEASON_NOT_READY", "Verified season array contract is unavailable");
-      requireDomain(contractVersion !== 1 || !full || dependencies.unitOfWork.seasonContract === undefined, "PRODUCT_EDIT_CONTRACT_UPGRADE_REQUIRED", "Use the multi-season editor contract");
+      requireDomain(dependencies.unitOfWork.seasonContract === "product-season-array-v1", "PRODUCT_SEASON_NOT_READY", "Verified season array contract is unavailable");
       if (command.action === "CREATE") {
         requireDomain(command.values.defaultBarcodeSchemeId !== null, "PRODUCT_SCHEME_REQUIRED", "新商品必须选择默认条码方案");
         const selection = "skuSelection" in command ? command.skuSelection : undefined;
@@ -286,13 +286,11 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
             "PRODUCT_SYSTEM_ITEM_CODE_REQUIRED", "修改系统货号时不能留空");
         }
         requireDomain(!previous || previous.product.productCode === command.values.productCode, "IMMUTABLE_PRODUCT_CODE", "Existing product code is read-only");
-        if ("seasonIds" in command.values) {
-          requireDomain(!previous || Object.hasOwn(previous.product, "seasonIds"), "INVALID_DATABASE_VALUE", "Actual season array is unavailable");
-          requireDomain(command.values.seasonIds !== null || previous?.product.seasonIds === null, "PRODUCT_SEASON_UNKNOWN_RESET", "Known seasons cannot be changed to unknown");
-          const seasonIds = previous?.product.seasonIds && command.values.seasonIds
-            && !different([...previous.product.seasonIds].sort(), command.values.seasonIds) ? previous.product.seasonIds : command.values.seasonIds;
-          nextProduct = { ...command.values, seasonIds, seasonId: previous?.product.seasonId ?? null, id, version: (previous?.product.version ?? 0) + 1, deletedAt: null };
-        } else nextProduct = { ...command.values, id, version: (previous?.product.version ?? 0) + 1, deletedAt: null };
+        requireDomain(!previous || Object.hasOwn(previous.product, "seasonIds"), "INVALID_DATABASE_VALUE", "Actual season array is unavailable");
+        requireDomain(command.values.seasonIds !== null || previous?.product.seasonIds === null, "PRODUCT_SEASON_UNKNOWN_RESET", "Known seasons cannot be changed to unknown");
+        const seasonIds = previous?.product.seasonIds && command.values.seasonIds
+          && !different([...previous.product.seasonIds].sort(), command.values.seasonIds) ? previous.product.seasonIds : command.values.seasonIds;
+        nextProduct = { ...command.values, seasonIds, seasonId: previous?.product.seasonId ?? null, id, version: (previous?.product.version ?? 0) + 1, deletedAt: null };
         const generated: { colorId: string; fitId: string; sizeId: string }[] = [];
         if ("skuSelection" in command && command.skuSelection !== undefined) {
           let selection = command.skuSelection;
@@ -372,7 +370,7 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
           }
         }
         const oldIds = new Set(previous?.skus.map(s => s.id) ?? []);
-        const refill = new Set(contractVersion === 2 && "generateBarcodeSkuIds" in command ? command.generateBarcodeSkuIds : []);
+        const refill = new Set("generateBarcodeSkuIds" in command ? command.generateBarcodeSkuIds : []);
         for (const requestedId of refill) {
           const requested = skus.get(requestedId);
           requireDomain(requested && oldIds.has(requestedId) && requested.enabled, "PRODUCT_BARCODE_SKU_NOT_AVAILABLE", "指定SKU不存在或已停用");
@@ -425,7 +423,7 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
   }
   return Object.freeze({
     async readImages(actorInput: ActorContext, input: unknown, signal: AbortSignal): Promise<ProductMaintenanceImagesDto> {
-      const actor = checkedProductActor(actorInput), parameters = parseProductQuery(input); activeProductRead(signal);
+      const actor = checkedActor(actorInput), parameters = parseProductQuery(input); activeProductRead(signal);
       const snapshot = await dependencies.unitOfWork.transaction(async tx => {
         await authorizeProductMaintenance(tx.evidence, actor, "DETAIL"); activeProductRead(signal);
         requireDomain(typeof tx.readImageSnapshot === "function", "PRODUCT_MEDIA_NOT_READY", "Actual image metadata reader unavailable");
@@ -469,16 +467,15 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
         createdByAccountId: image.createdByAccountId, thumbnailUrl: links.get(image.id) ?? null, thumbnailState: links.has(image.id) ? "READY" : "UNAVAILABLE" })) };
     },
     async candidates(actorInput: ActorContext, input: unknown) {
-      const actor = checkedProductActor(actorInput), query = parseProductMaintenanceCandidates(input);
+      const actor = checkedActor(actorInput), query = parseProductMaintenanceCandidates(input);
       return dependencies.unitOfWork.transaction(async tx => {
         await authorizeProductMaintenance(tx.evidence, actor, "CANDIDATES"); return tx.readCandidates(query);
       });
     },
     detailV2,
-    execute: (actor: ActorContext, input: unknown) => execute(actor, input, 1),
-    executeV2: (actor: ActorContext, input: unknown, signal?: AbortSignal) => execute(actor, input, 2, signal),
+    executeV2,
     async receipt(actorInput: ActorContext, requestKeyInput: string) {
-      const actor = checkedProductActor(actorInput), key = partyRequestKey(requestKeyInput);
+      const actor = checkedActor(actorInput), key = checkedRequestKey(requestKeyInput);
       return dependencies.unitOfWork.transaction(async tx => {
         await authorizeProductMaintenance(tx.evidence, actor, "RECEIPT"); const receipt = await tx.evidence.getReceipt(actor.accountId, key, "PRODUCT");
         requireDomain(receipt, "RECEIPT_NOT_FOUND", "Original receipt is unavailable");

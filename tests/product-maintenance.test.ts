@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { appendProductSkusInTransaction, createProductMaintenanceService } from "../packages/application/src/product-maintenance-service.ts";
-import type { ProductAggregate, ProductAuditObject, ProductBarcodeInput, ProductMaintenanceDependencies, ProductMaintenanceEvidence, ProductMaintenanceTransaction, ProductSkuRecord, ProductSkuInput, ProductWriteValues } from "../packages/application/src/product-maintenance-ports.ts";
+import type { ProductAggregate, ProductAuditObject, ProductBarcodeInput, ProductMaintenanceDependencies, ProductMaintenanceEvidence, ProductMaintenanceTransaction, ProductSkuRecord, ProductSkuInput, ProductWriteValuesV2 } from "../packages/application/src/product-maintenance-ports.ts";
 import { CATALOGUE_PRICE_KEYS } from "../packages/application/src/catalogue-price-input.ts";
 import { requireDomain } from "../packages/domain/src/errors.ts";
 import { actor, sid } from "./support/synthetic-fixtures.ts";
@@ -58,15 +58,15 @@ test("W15 richer images distinguish real empty, unavailable snapshot, failure, f
         await assert.rejects(imageService({ ...snapshot, images }).service.readImages(actor, input, signal));
     await assert.rejects(imageService(snapshot).service.readImages(actor, { ...input, role: "ADMIN" }, signal), { code: "INVALID_PRODUCT_QUERY" });
 });
-function values(): ProductWriteValues {
-    return { productCode: "ORIGINAL_00001", name: "SYNTHETIC PRODUCT", categoryId: gid(801), supplierId: gid(802), seasonId: gid(803), sizeGroupId: gid(804),
+function values(): ProductWriteValuesV2 & { readonly seasonIds: readonly string[] } {
+    return { productCode: "ORIGINAL_00001", name: "SYNTHETIC PRODUCT", categoryId: gid(801), supplierId: gid(802), seasonIds: [gid(803)], sizeGroupId: gid(804),
         year: 2026, systemItemCode: "0000123", thickness: null, collarPantsType: null, defaultBarcodeSchemeId: BARCODE_SCHEMES.y2026, enabled: true,
-        prices: Object.fromEntries(CATALOGUE_PRICE_KEYS.map(key => [key, key === "retail_price" ? "0.00" : null])) as ProductWriteValues["prices"] };
+        prices: Object.fromEntries(CATALOGUE_PRICE_KEYS.map(key => [key, key === "retail_price" ? "0.00" : null])) as ProductWriteValuesV2["prices"] };
 }
 function sku(colorId = gid(806)): ProductSkuInput { return { id: null, expectedVersion: null, skuCode: `SKU-${colorId}`, colorId, fitId: gid(807), sizeId: gid(808), enabled: true }; }
 function barcode(item: ProductSkuInput, raw = "000012345 "): ProductBarcodeInput { return { id: null, barcode: raw, colorId: item.colorId, fitId: item.fitId, sizeId: item.sizeId, kind: "MAIN", schemeId: gid(805), enabled: true }; }
 function command(key = "create") { const s = sku(); return { action: "CREATE" as const, requestKey: key, values: values(), skus: [s], barcodes: [barcode(s)] }; }
-function fixture(prepareMode: "ready" | "missing" | "fail" = "ready", seasonMode = false, groupSizes?: readonly string[] | null, barcodeMode: "ready" | "invalid" | "nullsize" | "sample2026" | "missing" | "nullfit" = "ready", historical?: {
+function fixture(prepareMode: "ready" | "missing" | "fail" = "ready", seasonMode = true, groupSizes?: readonly string[] | null, barcodeMode: "ready" | "invalid" | "nullsize" | "sample2026" | "missing" | "nullfit" = "ready", historical?: {
     productSegment: string;
     colorCode: string;
     sizeCode: string;
@@ -150,13 +150,13 @@ function fixture(prepareMode: "ready" | "missing" | "fail" = "ready", seasonMode
 test("prepared product: root and SKU/barcode writes require prepared exact evidence; missing/failing capability writes nothing", async () => {
     for (const mode of ["missing", "fail"] as const) {
         const f = fixture(mode);
-        await assert.rejects(f.service.execute(actor, command()), mode === "missing" ? { code: "MAINTENANCE_PREPARE_NOT_READY" } : /SYNTHETIC PREPARE FAILURE/);
+        await assert.rejects(f.service.executeV2(actor, command()), mode === "missing" ? { code: "MAINTENANCE_PREPARE_NOT_READY" } : /SYNTHETIC PREPARE FAILURE/);
         assert.equal(f.writes(), 0);
         assert.equal(f.state(), undefined);
         assert.equal(f.receipts.size, 0);
     }
-    const f = fixture(), c = command(), saved = await f.service.execute(actor, c);
-    assert.deepEqual(await f.service.execute(actor, c), saved);
+    const f = fixture(), c = command(), saved = await f.service.executeV2(actor, c);
+    assert.deepEqual(await f.service.executeV2(actor, c), saved);
     assert.equal(f.audit.length, 1);
     assert.equal(f.writes(), 3);
 });
@@ -164,7 +164,7 @@ test("product write: exact nine-price/actual SKU/raw barcode save, creation proo
     const f = fixture(), c = command(), other = sku(gid(809));
     c.skus.push(other);
     c.barcodes.push(barcode(other, "00009999"));
-    const saved = await f.service.execute(actor, c), state = f.state()!;
+    const saved = await f.service.executeV2(actor, c), state = f.state()!;
     assert.equal(saved.version, 1);
     assert.equal(state.skus.length, 2);
     assert.equal(state.barcodes.length, 2);
@@ -175,15 +175,15 @@ test("product write: exact nine-price/actual SKU/raw barcode save, creation proo
     const afterSkus = f.audit[0]!.after.skus as readonly ProductAuditObject[];
     assert.ok(afterSkus.every(s => s.product_id === saved.targetId && s.created_operation_id === saved.operationId));
     const writes = f.writes();
-    assert.deepEqual(await f.service.execute(actor, c), saved);
+    assert.deepEqual(await f.service.executeV2(actor, c), saved);
     assert.equal(f.writes(), writes);
     assert.equal(f.receipts.size, 1);
     assert.deepEqual((await f.service.receipt(actor, c.requestKey)).result, saved);
 });
 test("product write: root edit/sparse audit and default-scheme changes never rewrite existing barcode provenance", async () => {
-    const f = fixture(), saved = await f.service.execute(actor, command()), prior = f.state()!;
+    const f = fixture(), saved = await f.service.executeV2(actor, command()), prior = f.state()!;
     const nextValues = { ...values(), name: "EDITED", defaultBarcodeSchemeId: gid(811), prices: { ...values().prices, retail_price: null } };
-    const edited = await f.service.execute(actor, { action: "EDIT", requestKey: "edit", id: saved.targetId, expectedVersion: 1,
+    const edited = await f.service.executeV2(actor, { action: "EDIT", requestKey: "edit", id: saved.targetId, expectedVersion: 1,
         values: nextValues, skus: [], barcodes: [] });
     assert.equal(edited.version, 2);
     assert.equal(f.state()!.product.prices.retail_price, null);
@@ -193,16 +193,16 @@ test("product write: root edit/sparse audit and default-scheme changes never rew
     assert.equal(f.audit[1]!.after.retail_price, null);
     assert.equal(f.audit[1]!.after.default_barcode_scheme_id, gid(811));
     assert.ok(!Object.hasOwn(f.audit[1]!.after, "barcodes"));
-    await assert.rejects(f.service.execute(actor, { action: "EDIT", requestKey: "no-change", id: saved.targetId, expectedVersion: 2,
+    await assert.rejects(f.service.executeV2(actor, { action: "EDIT", requestKey: "no-change", id: saved.targetId, expectedVersion: 2,
         values: nextValues, skus: [], barcodes: [] }), { code: "NO_PRODUCT_CHANGE" });
 });
 test("compatible old code: exact retained SKU append preserves main and disabled bindings; original key replay and failed receipt are atomic", async () => {
-    const f = fixture(), created = await f.service.execute(actor, command()), baseline = f.state()!;
+    const f = fixture(), created = await f.service.executeV2(actor, command()), baseline = f.state()!;
     const spec = baseline.skus[0]!;
     const old: ProductBarcodeInput = { id: null, barcode: "0000-compatible raw ", colorId: spec.colorId, fitId: spec.fitId, sizeId: spec.sizeId,
         kind: "CONFIRMED_OLD", schemeId: null, enabled: false };
     const edit = { action: "EDIT" as const, requestKey: "append-compatible-old", id: created.targetId, expectedVersion: 1, values: values(), skus: [], barcodes: [old] };
-    const result = await f.service.execute(actor, edit), next = f.state()!;
+    const result = await f.service.executeV2(actor, edit), next = f.state()!;
     assert.equal(next.barcodes.length, baseline.barcodes.length + 1);
     assert.deepEqual(next.barcodes[0], baseline.barcodes[0]);
     const added = next.barcodes.find(b => b.barcode === old.barcode)!;
@@ -213,13 +213,13 @@ test("compatible old code: exact retained SKU append preserves main and disabled
     assert.deepEqual(next.skus, baseline.skus);
     assert.equal(next.product.version, 2);
     const n = f.writes();
-    assert.deepEqual(await f.service.execute(actor, edit), result);
+    assert.deepEqual(await f.service.executeV2(actor, edit), result);
     assert.equal(f.writes(), n);
-    await assert.rejects(f.service.execute(actor, { ...edit, requestKey: "wrong-compatible-coordinate", expectedVersion: 2,
+    await assert.rejects(f.service.executeV2(actor, { ...edit, requestKey: "wrong-compatible-coordinate", expectedVersion: 2,
         barcodes: [{ ...old, barcode: "another-old", sizeId: gid(9999) }] }), { code: "PRODUCT_SPEC_NOT_FOUND" });
     assert.deepEqual(f.state(), next);
     f.fault(true);
-    await assert.rejects(f.service.execute(actor, { ...edit, requestKey: "compatible-failed-completion", expectedVersion: 2,
+    await assert.rejects(f.service.executeV2(actor, { ...edit, requestKey: "compatible-failed-completion", expectedVersion: 2,
         barcodes: [{ ...old, barcode: "failed-old" }] }), /SYNTHETIC RECEIPT FAULT/);
     assert.deepEqual(f.state(), next);
     assert.equal(f.receipts.has("compatible-failed-completion"), false);
@@ -231,43 +231,42 @@ test("product write: invalid explicit price/identity inputs fail before persiste
         { ...command(), skus: [sku(), sku()] }, { ...command(), values: { ...values(), prices: { ...values().prices, retail_price: "0.001" } } }
     ]) {
         const f = fixture();
-        await assert.rejects(f.service.execute(actor, c));
+        await assert.rejects(f.service.executeV2(actor, c));
         assert.equal(f.state(), undefined);
         assert.equal(f.receipts.size, 0);
     }
 });
 test("product write: CAS, original-code/coordinate/binding conflicts and current denial preserve native facts", async () => {
-    const f = fixture(), c = command(), saved = await f.service.execute(actor, c), prior = f.state()!;
+    const f = fixture(), c = command(), saved = await f.service.executeV2(actor, c), prior = f.state()!;
     const base = { action: "EDIT", requestKey: "edit", id: saved.targetId, expectedVersion: 1, values: values(), skus: [], barcodes: [] };
-    await assert.rejects(f.service.execute(actor, { ...base, expectedVersion: 2 }), { code: "VERSION_CONFLICT" });
-    await assert.rejects(f.service.execute(actor, { ...base, values: { ...values(), productCode: "CHANGED" } }), { code: "IMMUTABLE_PRODUCT_CODE" });
-    await assert.rejects(f.service.execute(actor, { ...base, skus: [{ ...sku(), id: prior.skus[0]!.id, expectedVersion: 1, sizeId: gid(999) }] }), { code: "IMMUTABLE_SKU_IDENTITY" });
-    await assert.rejects(f.service.execute(actor, { ...base, barcodes: [{ ...barcode(sku(), "CHANGED"), id: prior.barcodes[0]!.id }] }), { code: "IMMUTABLE_BARCODE_IDENTITY" });
-    await assert.rejects(f.service.execute(actor, { ...c, values: { ...values(), name: "DIFFERENT" } }), { code: "IDEMPOTENCY_CONFLICT" });
+    await assert.rejects(f.service.executeV2(actor, { ...base, expectedVersion: 2 }), { code: "VERSION_CONFLICT" });
+    await assert.rejects(f.service.executeV2(actor, { ...base, values: { ...values(), productCode: "CHANGED" } }), { code: "IMMUTABLE_PRODUCT_CODE" });
+    await assert.rejects(f.service.executeV2(actor, { ...base, skus: [{ ...sku(), id: prior.skus[0]!.id, expectedVersion: 1, sizeId: gid(999) }] }), { code: "IMMUTABLE_SKU_IDENTITY" });
+    await assert.rejects(f.service.executeV2(actor, { ...base, barcodes: [{ ...barcode(sku(), "CHANGED"), id: prior.barcodes[0]!.id }] }), { code: "IMMUTABLE_BARCODE_IDENTITY" });
+    await assert.rejects(f.service.executeV2(actor, { ...c, values: { ...values(), name: "DIFFERENT" } }), { code: "IDEMPOTENCY_CONFLICT" });
     assert.deepEqual(f.state(), prior);
     f.revoke();
-    await assert.rejects(f.service.execute(actor, c), { code: "FORBIDDEN" });
+    await assert.rejects(f.service.executeV2(actor, c), { code: "FORBIDDEN" });
     await assert.rejects(f.service.receipt(actor, c.requestKey), { code: "FORBIDDEN" });
 });
 test("product write: reference/receipt faults roll back root plus all children; unknown stock cannot authorize delete", async () => {
     const f = fixture();
     f.fault(true);
-    await assert.rejects(f.service.execute(actor, command()));
+    await assert.rejects(f.service.executeV2(actor, command()));
     assert.equal(f.state(), undefined);
     assert.equal(f.receipts.size, 0);
     f.fault(false);
-    const saved = await f.service.execute(actor, command()), prior = f.state()!;
+    const saved = await f.service.executeV2(actor, command()), prior = f.state()!;
     f.unknownStock();
-    await assert.rejects(f.service.execute(actor, { action: "DELETE", requestKey: "delete", id: saved.targetId, expectedVersion: 1 }), { code: "PRODUCT_DELETE_NOT_READY" });
+    await assert.rejects(f.service.executeV2(actor, { action: "DELETE", requestKey: "delete", id: saved.targetId, expectedVersion: 1 }), { code: "PRODUCT_DELETE_NOT_READY" });
     assert.deepEqual(f.state(), prior);
     const g = fixture();
     g.badReferences();
-    await assert.rejects(g.service.execute(actor, command()), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
+    await assert.rejects(g.service.executeV2(actor, command()), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
     assert.equal(g.writes(), 0);
 });
 function commandV2(key = "v2", seasons: readonly string[] | null = [gid(850), gid(803)]) {
-    const { seasonId: _scalar, ...data } = values();
-    return { ...command(key), values: { ...data, seasonIds: seasons } };
+    return { ...command(key), values: { ...values(), seasonIds: seasons } };
 }
 const scheme2026 = "0e70e45e-1a51-4d44-afe8-0002cf3fb7ef";
 test("2026 confirmed synthetic sample flows through service into one bound SKU", async () => {
@@ -472,7 +471,7 @@ function appendInput(): DocumentProductSkuAppendInput {
 function appendFixture(mode: "ready" | "missing" | "fail" = "ready") {
     const f = fixture(mode, true), input = appendInput();
     const imported = { id: gid(41001), productId: input.productId, skuCode: "SOURCE-0000123 ", colorId: gid(806), fitId: gid(807), sizeId: gid(808), enabled: false, version: 3, createdOperationId: null };
-    const prior: ProductAggregate = { product: { ...values(), id: input.productId, seasonIds: null, version: 7, deletedAt: null }, skus: [imported],
+    const prior: ProductAggregate = { product: { ...values(), seasonId: gid(803), id: input.productId, seasonIds: null, version: 7, deletedAt: null }, skus: [imported],
         barcodes: [{ id: gid(41002), barcode: "00001 retained ", skuId: imported.id, kind: "CONFIRMED_OLD", schemeId: null, enabled: false }] };
     f.seed(prior);
     return { ...f, input, prior, append: (value = input) => f.dependencies.unitOfWork.transaction(tx => appendProductSkusInTransaction(tx, value)) };
@@ -536,7 +535,7 @@ test("all-size seam: existing V2 EDIT appends an absent size, preserves imported
     const f = fixture("ready", true), productId = gid(40000), oldSku = { id: gid(40001), productId, skuCode: "SOURCE-KEEP-0001", colorId: gid(806), fitId: gid(807), sizeId: gid(808), enabled: true, version: 3, createdOperationId: null };
     const oldBarcode = { id: gid(40002), barcode: "000001 SOURCE", skuId: oldSku.id, kind: "MAIN" as const, schemeId: gid(805), enabled: true };
     // Explicit synthetic pre-existing imported aggregate; no runtime mutation of a creation identity.
-    f.seed({ product: { ...values(), id: productId, seasonIds: [], version: 7, deletedAt: null }, skus: [oldSku], barcodes: [oldBarcode] });
+    f.seed({ product: { ...values(), seasonId: gid(803), id: productId, seasonIds: [], version: 7, deletedAt: null }, skus: [oldSku], barcodes: [oldBarcode] });
     const c = commandV2("unused", []), added = { ...sku(), skuCode: "SYNTHETIC-NEW-SIZE-170", sizeId: gid(810) };
     const edit = { action: "EDIT", requestKey: "all-size-append", id: productId, expectedVersion: 7, values: c.values, skus: [added], barcodes: [] };
     const saved = await f.service.executeV2(actor, edit), state = f.state()!;
@@ -761,14 +760,13 @@ test("season v2: canonical multi-set uses one root CAS, prepared audit and origi
     assert.equal(clear.version, 2);
     assert.deepEqual(f.audit[1]!.before!.season_ids, [gid(803), gid(850)]);
     assert.deepEqual(f.audit[1]!.after.season_ids, []);
-    await f.service.execute(actor, { action: "DISABLE", requestKey: "disable-old", id: saved.targetId, expectedVersion: 2 });
+    await f.service.executeV2(actor, { action: "DISABLE", requestKey: "disable-old", id: saved.targetId, expectedVersion: 2 });
     assert.deepEqual(f.state()!.product.seasonIds, []);
     assert.equal(f.state()!.product.seasonId, null);
 });
 test("season v2: unknown remains NULL, actual legacy scalar remains immutable, editor members match and explicit clear records NULL to []", async () => {
-    const f = fixture(), original = await f.service.execute(actor, command()), state = f.state()!;
-    f.activate();
-    f.seed({ ...state, product: { ...state.product, seasonIds: null } });
+    const f = fixture(), original = await f.service.executeV2(actor, command()), state = f.state()!;
+    f.seed({ ...state, product: { ...state.product, seasonId: gid(803), seasonIds: null } });
     const c = commandV2("unused", null), edit = { action: "EDIT", requestKey: "keep-unknown", id: original.targetId, expectedVersion: 1, values: { ...c.values, name: "RENAMED" }, skus: [], barcodes: [] };
     await f.service.executeV2(actor, edit);
     assert.equal(f.state()!.product.seasonIds, null);
@@ -784,16 +782,11 @@ test("season v2: unknown remains NULL, actual legacy scalar remains immutable, e
     assert.deepEqual(f.audit[2]!.after.season_ids, []);
     assert.equal(f.state()!.product.seasonId, gid(803));
 });
-test("season v2: unavailable and malformed inputs fail without writes; activation rejects scalar editor but recovers committed original key", async () => {
-    const f = fixture();
+test("season v2: unavailable and malformed inputs fail without writes", async () => {
+    const f = fixture("ready", false);
     await assert.rejects(f.service.executeV2(actor, commandV2()), { code: "PRODUCT_SEASON_NOT_READY" });
     assert.equal(f.writes(), 0);
-    const original = command(), saved = await f.service.execute(actor, original), old = f.state()!;
     f.activate();
-    f.seed({ ...old, product: { ...old.product, seasonIds: [gid(803)] } });
-    assert.deepEqual(await f.service.execute(actor, original), saved);
-    await assert.rejects(f.service.execute(actor, { ...original, requestKey: "new-old" }), { code: "PRODUCT_EDIT_CONTRACT_UPGRADE_REQUIRED" });
-    await assert.rejects(f.service.executeV2(actor, commandV2(original.requestKey)), { code: "IDEMPOTENCY_CONFLICT" });
     const count = f.writes();
     for (const seasons of [undefined, null, [gid(803), gid(803)], [null], [[gid(803)]], ["bad"], new Array(1)]) {
         await assert.rejects(f.service.executeV2(actor, { ...commandV2(), values: { ...commandV2().values, seasonIds: seasons } }), { code: "INVALID_PRODUCT_MAINTENANCE" });
@@ -825,15 +818,15 @@ test("season v2: stored set order is preserved when unchanged; no reorder-only v
 test('A01 every new product completion admits capacity before any prepared write; original key recovery stays first', async () => {
     const f = fixture(), c = command();
     f.fullCapacity();
-    await assert.rejects(f.service.execute(actor, c), { code: 'PRODUCT_EVIDENCE_CAPACITY_EXCEEDED' });
+    await assert.rejects(f.service.executeV2(actor, c), { code: 'PRODUCT_EVIDENCE_CAPACITY_EXCEEDED' });
     assert.equal(f.writes(), 0);
     assert.equal(f.audit.length, 0);
     assert.equal(f.receipts.size, 0);
     const g = fixture();
-    const saved = await g.service.execute(actor, c);
+    const saved = await g.service.executeV2(actor, c);
     g.fullCapacity();
-    assert.deepEqual(await g.service.execute(actor, c), saved);
-    await assert.rejects(g.service.execute(actor, { action: 'EDIT', id: saved.targetId, expectedVersion: 1, requestKey: 'A01newkey', values: { ...values(), name: 'Changed' }, skus: [], barcodes: [] }), { code: 'PRODUCT_EVIDENCE_CAPACITY_EXCEEDED' });
+    assert.deepEqual(await g.service.executeV2(actor, c), saved);
+    await assert.rejects(g.service.executeV2(actor, { action: 'EDIT', id: saved.targetId, expectedVersion: 1, requestKey: 'A01newkey', values: { ...values(), name: 'Changed' }, skus: [], barcodes: [] }), { code: 'PRODUCT_EVIDENCE_CAPACITY_EXCEEDED' });
     assert.equal(g.audit.length, 1);
 });
 test("new manual barcode bindings are scannable without restricting retained historical strings", () => {
@@ -1015,7 +1008,6 @@ test("explicit existing-SKU main barcode rejects mixing, stale/invalid identity,
     ] as const;
     for (const [command, code] of cases)
         await assert.rejects(f.service.executeV2(actor, command), { code });
-    await assert.rejects(f.service.execute(actor, input), { code: "INVALID_PRODUCT_MAINTENANCE" });
     f.seed({ ...before, product: { ...before.product, defaultBarcodeSchemeId: null } });
     await assert.rejects(f.service.executeV2(actor, input), { code: "PRODUCT_SCHEME_REQUIRED" });
     f.seed({ ...before, skus: [{ ...before.skus[0]!, enabled: false }] });
