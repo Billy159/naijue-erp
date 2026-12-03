@@ -1,5 +1,5 @@
 import type { DocumentCategorySummary, DocumentProductSummary, SalesQueryFilter, SalesSummary, SalesSummaryQuantities } from './sales-query-ports.ts';
-import type { TransferSummary } from './transfer-query-ports.ts';
+import type { TransferQueryFilter, TransferSummary } from './transfer-query-ports.ts';
 export interface OrdinaryDocumentIdentity {
   readonly dataset: 'LIVE'; readonly batchId: null; readonly documentId: string; readonly effectiveVersion: number;
   readonly productSummary: DocumentProductSummary; readonly categorySummary: DocumentCategorySummary;
@@ -12,11 +12,14 @@ export interface OrdinaryDocumentPage<T> {
 }
 export interface OrdinarySalesTotalsQuery { readonly filter: SalesQueryFilter; readonly expectedRevision: string }
 export interface OrdinarySalesTotals extends SalesSummaryQuantities { readonly grossAmount: bigint; readonly orderDiscount: bigint; readonly netDue: bigint }
+export interface OrdinaryTransferTotalsQuery { readonly filter: TransferQueryFilter; readonly expectedRevision: string }
+export interface OrdinaryTransferTotals { readonly totalQuantity: bigint }
 export interface OrdinaryDocumentTotals<T> {
   readonly profile: 'ORDINARY_DOCUMENT_TOTALS_V1'; readonly readRevision: string; readonly exactTotal: bigint; readonly totals: T;
 }
 
 import { invalidSalesQuery, parseSalesListQuery } from './sales-query-validation.ts';
+import { invalidTransferQuery, parseTransferListQuery } from './transfer-query-validation.ts';
 function envelope(value: unknown, invalid: () => never): { filter: unknown; expectedRevision: string } {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) invalid();
   const row = value as Record<string, unknown>;
@@ -27,4 +30,8 @@ function envelope(value: unknown, invalid: () => never): { filter: unknown; expe
 export function parseOrdinarySalesTotalsQuery(value: unknown): OrdinarySalesTotalsQuery {
   const row = envelope(value, invalidSalesQuery);
   return Object.freeze({ filter: parseSalesListQuery({ filter: row.filter, page: 1, pageSize: 20 }).filter, expectedRevision: row.expectedRevision });
+}
+export function parseOrdinaryTransferTotalsQuery(value: unknown): OrdinaryTransferTotalsQuery {
+  const row = envelope(value, invalidTransferQuery);
+  return Object.freeze({ filter: parseTransferListQuery({ filter: row.filter, page: 1, pageSize: 20 }).filter, expectedRevision: row.expectedRevision });
 }

@@ -4,6 +4,7 @@ import { salesHallLabel } from '../../../sales/historical-hall.ts';
 import {documentDateOrderMessage} from './date-order-message.ts';
 import { CategoryTags } from './category-tags.tsx';
 import {Pagination} from '../common/ui/pagination.tsx';
+import { renderSalesTotalsSummary, useDocumentListTotals } from './document-list-totals.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { documentRowKey, type NormalSalesRow } from './normal-list-reader.ts';
 import type { ReplicaSalesSession } from './sales-session.ts';
@@ -44,6 +45,18 @@ export function SalesList(p:{session:ReplicaSalesSession;view:SalesListViewState
  const run=(reset=false)=>{try{const chosen=reset?emptySalesFilter():draft,parameters=salesParameters(chosen,size);if(reset)setDraft(chosen);setError('');p.view.scrollTop=0;p.view.scrollLeft=0;execute(parameters,chosen);}catch{setError(documentDateOrderMessage(draft.startDate,draft.endDate)??'请检查查询条件和日期。');}};
  const facts=pageFacts(data?.page??1,size,data?.exactTotal??null),page=data?.page??1;
  const goto=(n:number)=>{if(success&&n>=1&&BigInt(n)<=facts.pages){p.view.scrollTop=0;execute({...success.parameters,page:n},p.view.applied);}};
+ const totals=useDocumentListTotals({
+  scope:p.session.scope,
+  busy,
+  filter:success?.parameters.filter??null,
+  exactTotal:data?.exactTotal??null,
+  readRevision:data&&'readRevision'in data?data.readRevision:null,
+  listSequence:success?.sequence??null,
+  zeroTotals:{quantity:'0',incomingQuantity:'0',outgoingQuantity:'0',grossAmount:'0',orderDiscount:'0',netDue:'0'},
+  readTotals:p.session.list.readTotals,
+  onAccessFailure:p.onAccessFailure,
+  onConflictRetry:()=>{if(!busy&&success)execute({...success.parameters},p.view.applied);},
+ });
  const changed=JSON.stringify(draft)!==JSON.stringify(applied),moreCount=Number(!!draft.number)+Number(!!draft.customer.length)+Number(!!draft.warehouse.length);
  const ref=(key:'hall'|'salesperson'|'customer'|'warehouse',label:string)=><SalesReferenceFilter resetKey={state.request?.sequence??0} scope={p.session.scope} reader={p.references} kind={key} label={label} selected={draft[key]} change={value=>set(key,value)} onAccessFailure={p.onAccessFailure}/>;
  return <section className="tc-workbench tc-list" data-document-list="sales"><div className="tc-head"><h1>销货单列表</h1>{p.canCreate&&<button type="button" className="btn primary" onClick={p.create}>新增销货单</button>}</div>
@@ -57,5 +70,5 @@ export function SalesList(p:{session:ReplicaSalesSession;view:SalesListViewState
  {more&&<div className="tc-filter-row tc-filter-secondary" id="sale-extra-filters"><label className="tc-number-field"><span>单号</span><input name="q" aria-label="销货单号" autoComplete="off" value={draft.number} placeholder="输入单号模糊搜索" onChange={e=>set('number',e.target.value)}/></label><label><span>客户</span>{ref('customer','客户')}</label><label><span>出库仓</span>{ref('warehouse','仓库')}</label></div>}</form>
  <p className="ui-query-note" role="status" data-pending={changed}>{busy?'正在读取销货单…':changed?'条件已修改，点击“查询”更新结果。':'修改条件后点击“查询”；“重置”恢复全部结果。'}</p>
  <div id="sale-list-scroll" className="tc-list-scroll" aria-busy={busy} ref={table} onScroll={e=>{p.view.scrollTop=e.currentTarget.scrollTop;p.view.scrollLeft=e.currentTarget.scrollLeft;}}>{(state.phase==='error'||error)&&<div className="tc-empty" role="alert">{error||'销货单读取失败'} {!error&&<button className="btn" onClick={()=>{if(state.request){setError('');execute(state.request.parameters,p.view.requested?.sequence===state.request.sequence?p.view.requested.draft:p.view.applied);}}}>重试</button>}</div>}{data?<><table><thead><tr>{['日期','销货单号','状态','业务类型','营业厅','营业员','商品信息','数量','金额','最后更新','操作'].map(x=><th key={x} className={x==='操作'?'ui-action-cell':x==='数量'||x==='金额'?'tc-num':undefined}>{x}</th>)}</tr></thead><tbody>{data?.items.map(row=><tr key={documentRowKey(row)}><td>{row.businessDate??'—'}</td><td><button className="btn tc-link" onClick={()=>p.open(row)}>{row.number}</button></td><td><span data-document-status={row.status==='APPROVED'?'effective':row.status==='VOID'?'void':'pending'} className="tc-state-tag">{salesStatusLabels[row.status]}</span></td><td>{row.businessType==='SALE'?'销售':isCurrentPureReturnListRow(row)?'退货':'退货/换货'}</td><td title={salesHallLabel(row.hallName,row.hallId,row.historicalHallEvidence,row.dataset==='HISTORY',row.historicalHallDiffersFromCurrent)}>{salesHallLabel(row.hallName,row.hallId,row.historicalHallEvidence,row.dataset==='HISTORY',row.historicalHallDiffersFromCurrent)}</td><td title={row.salespersonName??''}>{row.salespersonName??''}</td><td>{'currentCategoryNames' in row&&row.currentCategoryNames!==undefined?<span className="tc-product-tags">{row.currentCategoryNames.length?row.currentCategoryNames.map(name=><span className="tc-product-tag" key={name}>{name}</span>):'—'}</span>:<CategoryTags summary={row.categorySummary}/>}</td><td className="tc-num">{row.businessType==='SALE'?(row.quantity??'—'):isCurrentPureReturnListRow(row)?`退${row.incomingQuantity??'—'}`:`退${row.incomingQuantity??'—'} · 换${row.outgoingQuantity??'—'}`}</td><td className="tc-num">{row.netDue===null?'—':salesMoney(row.netDue)}</td><td>{row.updatedAt?updatedMinute(row.updatedAt):row.dataset==='HISTORY'?(row.updatedLocalAt??'—'):'—'}</td><td className="ui-action-cell"><button className="btn tc-link" onClick={()=>p.open(row)}>查看</button></td></tr>)}</tbody></table>{!data?.items.length&&<div className="tc-empty">没有符合条件的销货单</div>}</>:!busy&&!state.error&&!error&&<div className="tc-empty">列表资料尚未读取</div>}</div>
- <footer className="tc-foot tc-list-pagination">{data?<Pagination documentNavigation unit="张" pageSizes={[20,50,100,200]} selectLabel="每页销货单数量" className="tc-document-pagination" page={page} size={size} total={BigInt(data.exactTotal)} busy={busy} change={goto} sizeChange={value=>{const next=value as SalesQueryPageSize;if(success)execute({...success.parameters,page:1,pageSize:next},p.view.applied);}}/>:<span>分页资料尚未读取</span>}</footer></section>;
+ <footer className="tc-foot tc-list-pagination">{data?<Pagination documentNavigation unit="张" pageSizes={[20,50,100,200]} selectLabel="每页销货单数量" className="tc-document-pagination" page={page} size={size} total={BigInt(data.exactTotal)} busy={busy} summary={renderSalesTotalsSummary(totals.state,totals.retry,busy)} change={goto} sizeChange={value=>{const next=value as SalesQueryPageSize;if(success)execute({...success.parameters,page:1,pageSize:next},p.view.applied);}}/>:<span>分页资料尚未读取</span>}</footer></section>;
 }

@@ -29,7 +29,7 @@ export function createReplicaTransferSession(runtime:ReplicaSession,options:{doc
  const stopCommands=workspace.subscribe(()=>{const write=workspace.getSnapshot().write;if(ordinary&&write.phase==='committed'&&write.result&&write.result.operationId!==committedOperation){committedOperation=write.result.operationId;needsListRefresh=true;list.cancel();}});
  const proposal=new TransferProposalSession(scope,current,runtime.onAccessFailure),create=new TransferNewDocumentSession({scope,proposal,workspace,preparation:createTransferPreparationHttpClient(runtime.http),onAccessFailure:runtime.onAccessFailure});
  const selection:{row:NormalTransferRow|null}={row:null};
- return Object.freeze({ordinary,get needsListRefresh(){return needsListRefresh;},scope,reader,readViewedDetail,references,current,list,categoryDetails,workspace,proposal,create,selection,newTransferResponsibleStaff,currentEmployee:{id:principal.staffId,name:principal.staffName??null},
+ return Object.freeze({ordinary,get needsListRefresh(){return needsListRefresh;},scope,reader,readViewedDetail,references,current,list,readTotals:listReader.readTransferTotals,categoryDetails,workspace,proposal,create,selection,newTransferResponsibleStaff,currentEmployee:{id:principal.staffId,name:principal.staffName??null},
   dispose(){stopList();stopCommands();scope.dispose();list.dispose();categoryDetails.dispose();workspace.dispose();proposal.dispose();create.dispose();selection.row=null;}
  });
 }

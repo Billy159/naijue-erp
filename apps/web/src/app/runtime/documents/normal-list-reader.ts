@@ -19,6 +19,7 @@ const identityFields=['dataset','batchId','documentId','effectiveVersion','produ
 const salesFields=['id','number','businessType','businessDate','hallId','salespersonId','customerId','warehouseId','status','version','grossAmount','orderDiscount','netDue','responsibleStaffId','hallName','warehouseName','customerName','salespersonName','responsibleName','createdByName','quantity','incomingQuantity','outgoingQuantity','updatedAt'];
 const transferFields=['id','number','businessDate','fromWarehouseId','toWarehouseId','status','version','createdByAccountId','createdAt','updatedAt','responsibleStaffId','fromWarehouseName','toWarehouseName','fromHallName','toHallName','createdByName','approvedByName','responsibleName','totalQuantity'];
 const salesTotals=['quantity','incomingQuantity','outgoingQuantity','grossAmount','orderDiscount','netDue'];
+const transferTotals=['totalQuantity'];
 function invalid():never{throw new TypeError('Invalid exact26 normal document list.');}
 function record(value:unknown,fields:readonly string[]):Record<string,unknown>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.getPrototypeOf(value)!==Object.prototype)invalid();const row=value as Record<string,unknown>;if(Object.keys(row).length!==fields.length||fields.some(key=>!Object.hasOwn(row,key)))invalid();return row;}
 function text(value:unknown):asserts value is string{if(typeof value!=='string')invalid();}
@@ -65,11 +66,12 @@ function transferCategoryReader(http: ReturnType<typeof createHttpJsonQuery>, cu
  };
 }
 
-import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query.ts';
-import { parseOrdinarySalesTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query.ts';
+import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery, OrdinaryTransferTotals, OrdinaryTransferTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query.ts';
+import { parseOrdinarySalesTotalsQuery, parseOrdinaryTransferTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query.ts';
 export type OrdinarySalesPage=Wire<OrdinaryDocumentPage<OrdinarySalesSummary>>;
 export type OrdinaryTransferPage=Wire<OrdinaryDocumentPage<OrdinaryTransferSummary>>;
 export type OrdinarySalesTotalsPage=Wire<OrdinaryDocumentTotals<OrdinarySalesTotals>>;
+export type OrdinaryTransferTotalsPage=Wire<OrdinaryDocumentTotals<OrdinaryTransferTotals>>;
 function readRevision(value:unknown):asserts value is string {if(typeof value!=='string'||!/^[a-f0-9]{64}$/.test(value))invalid();}
 function ordinaryPage(value:unknown,p:{page:number;pageSize:number}) {
  const row=record(value,['profile','page','pageSize','exactTotal','readRevision','items']);
@@ -98,6 +100,7 @@ export function ordinaryTransferResponse(value:unknown,p:Readonly<TransferListQu
 }
 function ordinaryTotals(value:unknown,expectedRevision:string,fields:readonly string[]){readRevision(expectedRevision);const row=record(value,['profile','readRevision','exactTotal','totals']);if(row.profile!=='ORDINARY_DOCUMENT_TOTALS_V1'||row.readRevision!==expectedRevision)invalid();exact(row.exactTotal,true);const totals=record(row.totals,fields);return totals;}
 export function ordinarySalesTotalsResponse(value:unknown,expectedRevision:string):OrdinarySalesTotalsPage {const totals=ordinaryTotals(value,expectedRevision,salesTotals);salesQuantities(totals);for(const field of ['grossAmount','orderDiscount','netDue'])exact(totals[field]);return value as OrdinarySalesTotalsPage;}
+export function ordinaryTransferTotalsResponse(value:unknown,expectedRevision:string):OrdinaryTransferTotalsPage {const totals=ordinaryTotals(value,expectedRevision,transferTotals);exact(totals.totalQuantity,true);return value as OrdinaryTransferTotalsPage;}
 export function createOrdinaryListReader(options:HttpQueryOptions){
  const http=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-document-list','ordinary-v1');headers.set('x-naijue-document-summary','category-v2');headers.set('x-naijue-sales-return-display','pure-return-v1');headers.set('x-naijue-sales-list-categories','current-v1');return options.fetch(input,{...init,headers});}});
  return Object.freeze({
@@ -105,5 +108,6 @@ export function createOrdinaryListReader(options:HttpQueryOptions){
  readSales(read:QueryRead<SalesListQuery>){const p=parseSalesListQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/sales/query',p,read.signal,value=>ordinarySalesResponse(value,p));},
  readTransfers(read:QueryRead<TransferListQuery>){const p=parseTransferListQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/transfers/query',p,read.signal,value=>ordinaryTransferResponse(value,p));},
  readSalesTotals(read:QueryRead<OrdinarySalesTotalsQuery>){const p=parseOrdinarySalesTotalsQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/sales/totals/query',p,read.signal,value=>ordinarySalesTotalsResponse(value,p.expectedRevision));},
+ readTransferTotals(read:QueryRead<OrdinaryTransferTotalsQuery>){const p=parseOrdinaryTransferTotalsQuery({...read.parameters,filter:{...read.parameters.filter}});return http.post('/transfers/totals/query',p,read.signal,value=>ordinaryTransferTotalsResponse(value,p.expectedRevision));},
  });
 }

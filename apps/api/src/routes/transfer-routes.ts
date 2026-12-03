@@ -42,6 +42,7 @@ export function registerTransferRoutes(app: FastifyInstance, input: TransferRout
         authorization,
         reader: {
           readList: lists.readTransferList.bind(lists),
+          readTotals: lists.readTransferTotals.bind(lists),
           readDetail: transfers.readDetail.bind(transfers),
           readHistory: transfers.readHistory.bind(transfers),
           readWarehouses: transfers.readWarehouses.bind(transfers),
