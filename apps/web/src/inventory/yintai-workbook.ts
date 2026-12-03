@@ -23,93 +23,52 @@ export function* yintaiProductRows(product: InventoryProduct, details: Metadata)
 }
 
 function inlineProductMetadata(product: InventoryProduct): Metadata | null {
-  if (product.systemCode === undefined || product.retailPrice === undefined) return null;
-  if (!product.colorFits.every(group => group.skus !== undefined && group.skus.every(entry => entry.mainBarcode !== undefined))) return null;
+  if (product.systemCode === undefined || product.retailPrice === undefined || !product.colorFits.every(g => g.skus?.every(s => s.mainBarcode !== undefined))) return null;
   const barcodes = new Map<string, string>();
-  for (const group of product.colorFits) {
-    for (const entry of group.skus ?? []) {
-      if (entry.mainBarcode) barcodes.set(entry.skuId, entry.mainBarcode);
-    }
-  }
+  for (const g of product.colorFits) for (const s of g.skus ?? []) if (s.mainBarcode) barcodes.set(s.skuId, s.mainBarcode);
   return { systemCode: product.systemCode, retailPrice: product.retailPrice, barcodes };
 }
-
-async function readFallbackProductMetadata(
-  product: InventoryProduct,
-  read: Parameters<InventoryOutputReader['readOutput']>[0],
-  productReader: ProductFullPageReadOnlyReader,
-): Promise<Metadata> {
+async function readFallbackProductMetadata(product: InventoryProduct, read: Parameters<InventoryOutputReader['readOutput']>[0], productReader: ProductFullPageReadOnlyReader): Promise<Metadata> {
   if (!productReader.base || !productReader.barcodes) throw new Error('银泰模板资料读取不可用。');
   read.signal.throwIfAborted();
-  const entity = { ...read, entityId: product.id };
-  const basics = await productReader.base.read({ ...entity, parameters: { productId: product.id } });
+  const entity = { ...read, entityId: product.id }, basics = await productReader.base.read({ ...entity, parameters: { productId: product.id } });
   if (!basics || basics.productId !== product.id || basics.code !== product.code || basics.name !== product.name) throw new Error('商品资料已变化，请重新查询。');
   const barcodes = new Map<string,string>(), seen = new Set<string>();
-  let total = 0, version: number | undefined;
-  for (let page=1;;page++) {
+  for (let page=1, total=0, version:number|undefined;;page++) {
     read.signal.throwIfAborted();
     const result = await productReader.barcodes.read({ ...entity, parameters: { productId: entityId("product",product.id), view: 'SKU', page, pageSize: 100 } });
-    if (!result || !('kind' in result) || result.kind !== 'SKU_PAGE' || result.productId !== product.id || result.page !== page
-      || (version !== undefined && (result.version !== version || result.totalSkus !== total))) throw new Error('条码资料已变化，请重试。');
+    if (!result || !('kind' in result) || result.kind !== 'SKU_PAGE' || result.productId !== product.id || result.page !== page || (version !== undefined && (result.version !== version || result.totalSkus !== total))) throw new Error('条码资料已变化，请重试。');
     version=result.version;total=result.totalSkus;
-    for (const sku of result.items) {
-      if (seen.has(sku.skuId)) throw new Error('条码资料重复，请重试。');
-      seen.add(sku.skuId);
-      if(sku.main?.enabled && sku.main.kind==='MAIN')barcodes.set(sku.skuId,sku.main.barcode);
-    }
+    for (const sku of result.items) { if (seen.has(sku.skuId)) throw new Error('条码资料重复，请重试。'); seen.add(sku.skuId); if(sku.main?.enabled && sku.main.kind==='MAIN')barcodes.set(sku.skuId,sku.main.barcode); }
     if (seen.size === total) break;
     if (!result.items.length || seen.size > total) throw new Error('条码资料不完整，请重试。');
   }
   for (const group of product.colorFits) {
     for (const entry of group.skus ?? []) if (!seen.has(entry.skuId)) throw new Error('库存与条码规格不一致，请重新查询。');
-    for (const row of group.rows) {
-      for (const cell of Object.values(row.cells)) if (!seen.has(cell.skuId)) {
-        throw new Error('库存与条码规格不一致，请重新查询。');
-      }
-    }
+    for (const row of group.rows) for (const cell of Object.values(row.cells)) if (!seen.has(cell.skuId)) throw new Error('库存与条码规格不一致，请重新查询。');
   }
   return { systemCode: basics.systemCode, retailPrice: basics.retailPrice, barcodes };
 }
-
-export async function* yintaiInventoryWorkbookRows(
-  inventory: InventoryOutputReader, read: Parameters<InventoryOutputReader['readOutput']>[0], productReader: ProductFullPageReadOnlyReader,
-): AsyncGenerator<readonly string[]> {
+export async function* yintaiInventoryWorkbookRows(inventory: InventoryOutputReader, read: Parameters<InventoryOutputReader['readOutput']>[0], productReader: ProductFullPageReadOnlyReader): AsyncGenerator<readonly string[]> {
   const budget = new InventoryOutputBudget();
   const emitProduct = async function* (product: InventoryProduct) {
     const inline = inlineProductMetadata(product);
-    if (inline) {
-      for (const row of yintaiProductRows(product, inline)) { read.signal.throwIfAborted(); budget.reserveRow(row); yield row; }
-      return;
-    }
-    const probe = yintaiProductRows(product, { systemCode: null, retailPrice: null, barcodes: new Map() });
-    if (probe.next().done) return;
-    const details = await readFallbackProductMetadata(product, read, productReader);
-    for (const row of yintaiProductRows(product, details)) { read.signal.throwIfAborted(); budget.reserveRow(row); yield row; }
+    const details = inline ?? (yintaiProductRows(product, { systemCode: null, retailPrice: null, barcodes: new Map() }).next().done ? null : await readFallbackProductMetadata(product, read, productReader));
+    if (details) for (const row of yintaiProductRows(product, details)) { read.signal.throwIfAborted(); budget.reserveRow(row); yield row; }
   };
   if (inventory.streamOutput) {
     let sawSummary = false, sawComplete = false;
     for await (const chunk of inventory.streamOutput(read)) {
       read.signal.throwIfAborted();
-      if (chunk.kind === 'summary') {
-        sawSummary = true;
-        budget.reserveRow(yintaiInventoryHeader);
-        yield yintaiInventoryHeader;
-      } else if (chunk.kind === 'product') {
-        if (!sawSummary) throw new Error('银泰导出流顺序无效。');
-        yield* emitProduct(chunk.product);
-      } else if (chunk.kind === 'complete') {
-        sawComplete = true;
-      }
+      if (chunk.kind === 'summary') { sawSummary = true; budget.reserveRow(yintaiInventoryHeader); yield yintaiInventoryHeader; }
+      else if (chunk.kind === 'product') { if (!sawSummary) throw new Error('银泰导出流顺序无效。'); yield* emitProduct(chunk.product); }
+      else if (chunk.kind === 'complete') sawComplete = true;
     }
     if (!sawSummary || !sawComplete) throw new Error('银泰库存数据未完整读取，请重试。');
     return;
   }
   if (!productReader.base || !productReader.barcodes) throw new Error('银泰模板资料读取不可用。');
   const data = await inventory.readOutput(read);
-  budget.reserveRow(yintaiInventoryHeader);
-  yield yintaiInventoryHeader;
-  for (const product of data.products) {
-    read.signal.throwIfAborted();
-    yield* emitProduct(product);
-  }
+  budget.reserveRow(yintaiInventoryHeader); yield yintaiInventoryHeader;
+  for (const product of data.products) { read.signal.throwIfAborted(); yield* emitProduct(product); }
 }

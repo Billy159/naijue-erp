@@ -27,6 +27,7 @@ test('Yintai template omits zero-stock rows, keeps leading barcode zero, FIT ide
 });
 
 test('Yintai streaming export consumes inline metadata in one stream without per-product base/barcode fetches', async () => {
+ const barcode512 = 'B'.repeat(512);
  const p = {
   id: '00000000-0000-4000-8000-000000000001', code: 'MS1', name: '衬衫', categoryLabel: '男装', supplierLabel: '', seasonLabel: '',
   systemCode: 'SYS-1', retailPrice: '299.00', sizeGroup: { id: 'g', label: '上衣' },
@@ -35,7 +36,7 @@ test('Yintai streaming export consumes inline metadata in one stream without per
    color: { id: 'c', label: '黑色' }, fit: { id: 'f', label: 'A版' },
    rows: [{ warehouse: { id: 'w', label: '总仓' }, cells: { s: { state: 'known', skuId: 'sku-s', quantity: '4' }, t: { state: 'known', skuId: 'sku-t', quantity: '0' } }, total: total('4') }],
    sizeTotals: { s: total('4'), t: total('0') }, total: total('4'),
-   skus: [{ sizeId: 's', skuId: 'sku-s', mainBarcode: '0000123' }, { sizeId: 't', skuId: 'sku-t', mainBarcode: null }],
+   skus: [{ sizeId: 's', skuId: 'sku-s', mainBarcode: barcode512 }, { sizeId: 't', skuId: 'sku-t', mainBarcode: null }],
   }],
   sizeTotals: { s: total('4'), t: total('0') }, total: total('4'),
  } as unknown as InventoryProduct;
@@ -53,7 +54,7 @@ test('Yintai streaming export consumes inline metadata in one stream without per
   barcodes: { read: async () => { throw new Error('Must not fetch product barcodes'); } },
  })) rows.push(r);
  assert.equal(rows.length, 2);
- assert.deepEqual(rows[1], ['0000123', 'MS1', '衬衫', 'SYS-1', '男装', '299.00', '黑色', '170', '4', '']);
+ assert.deepEqual(rows[1], [barcode512, 'MS1', '衬衫', 'SYS-1', '男装', '299.00', '黑色', '170', '4', '']);
 });
 
 test('Yintai XLSX keeps text identity and omits unproven quantities', async ()=>{

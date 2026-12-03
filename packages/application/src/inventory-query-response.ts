@@ -102,26 +102,20 @@ function product(value: unknown, scope: InventoryReadScope, query: InventoryQuer
       return Object.freeze({ warehouse, cells: Object.freeze(cells), total });
     });
     const prevColorWarehouses = colorWarehouseOrder.get(color.id);
-    if (prevColorWarehouses) {
-      if (prevColorWarehouses.length !== rowWarehouseIds.length || prevColorWarehouses.some((wid, idx) => wid !== rowWarehouseIds[idx])) reject();
-    } else {
-      colorWarehouseOrder.set(color.id, rowWarehouseIds);
-    }
+    if (prevColorWarehouses) { if (prevColorWarehouses.length !== rowWarehouseIds.length || prevColorWarehouses.some((wid, idx) => wid !== rowWarehouseIds[idx])) reject(); }
+    else colorWarehouseOrder.set(color.id, rowWarehouseIds);
     let skus: readonly { readonly sizeId: string; readonly skuId: string; readonly mainBarcode?: string | null }[] | undefined;
     if (Object.hasOwn(group, "skus")) {
       const seenSkuSizes = new Set<string>();
       skus = Object.freeze(list(group.skus, sizes.length).map(entry => {
         const pair = record(entry, ["sizeId", "skuId"], ["mainBarcode"], reject);
-        const sizeId = idValue("size", pair.sizeId, reject);
-        const skuId = idValue("sku", pair.skuId, reject);
-        const mainBarcode = Object.hasOwn(pair, "mainBarcode") ? (pair.mainBarcode === null ? null : textValue(pair.mainBarcode, reject, false, 200)) : undefined;
-        if (!sizeIdSet.has(sizeId) || seenSkuSizes.has(sizeId)) reject();
-        seenSkuSizes.add(sizeId);
+        const sizeId = idValue("size", pair.sizeId, reject), skuId = idValue("sku", pair.skuId, reject);
+        const mainBarcode = Object.hasOwn(pair, "mainBarcode") ? (pair.mainBarcode === null ? null : textValue(pair.mainBarcode, reject)) : undefined;
+        if (!sizeIdSet.has(sizeId) || seenSkuSizes.has(sizeId)) reject(); seenSkuSizes.add(sizeId);
         const coordinate = `${variant}:${sizeId}`;
         if (coordinates.has(sizeId) && coordinates.get(sizeId) !== skuId) reject();
         const previous = budget.skuCoordinates.get(skuId);
-        if (previous !== undefined && previous !== coordinate) reject();
-        budget.skuCoordinates.set(skuId, coordinate);
+        if (previous !== undefined && previous !== coordinate) reject(); budget.skuCoordinates.set(skuId, coordinate);
         return Object.freeze({ sizeId, skuId, ...(mainBarcode !== undefined ? { mainBarcode } : {}) });
       }));
     }
@@ -138,10 +132,8 @@ function product(value: unknown, scope: InventoryReadScope, query: InventoryQuer
   const total = checkedTotal(stockTotal(row.total), productSum, productUnknown);
   return Object.freeze({ id, code: textValue(row.code, reject), name: textValue(row.name, reject),
     categoryLabel: textValue(row.categoryLabel, reject, true), supplierLabel: scope.hideSupplier ? "" : textValue(row.supplierLabel, reject, true),
-    seasonLabel: textValue(row.seasonLabel, reject, true),
-    ...(systemCode !== undefined ? { systemCode } : {}), ...(retailPrice !== undefined ? { retailPrice } : {}),
-    sizeGroup: selection("sizeGroup", row.sizeGroup), sizes,
-    colorFits: Object.freeze(colorFits), sizeTotals, total });
+    seasonLabel: textValue(row.seasonLabel, reject, true), ...(systemCode !== undefined ? { systemCode } : {}), ...(retailPrice !== undefined ? { retailPrice } : {}),
+    sizeGroup: selection("sizeGroup", row.sizeGroup), sizes, colorFits: Object.freeze(colorFits), sizeTotals, total });
 }
 function envelope(value: unknown): { row: Record<string, unknown>; readReference: string; readiness: "ready" } {
   const row = record(value, ["readReference", "readiness", "data"], [], reject);

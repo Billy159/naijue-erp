@@ -27,6 +27,18 @@ test("inventory full output application: one current authorization and full nati
   assert.equal(last.kind, "complete"); if (last.kind === "complete") { assert.equal(last.emittedProducts, 203); assert.equal(last.allMatchesTotal.knownQuantity, "-406"); }
   const product = frames.find(f => f.kind === "product")!; assert.equal(product.kind, "product"); if (product.kind === "product") assert.deepEqual(Object.values(product.product.colorFits[0]!.rows[0]!.cells).map(c => c.state), ["known", "known", "known", "known"]);
   for (const frame of frames) { const wire = encodeInventoryOutputFrame(frame); assert.ok(wire.endsWith("\n")); assert.deepEqual(JSON.parse(wire), frame); assert.ok(Buffer.byteLength(wire) - 1 <= INVENTORY_OUTPUT_FRAME_MAX_BYTES[frame.kind]); }
+  const firstFrame = frames.find(f => f.kind === "product")!;
+  if (firstFrame.kind === "product") {
+    const with512 = structuredClone(firstFrame.product);
+    const firstRow = with512.colorFits[0]!.rows[0]!;
+    (with512 as { systemCode?: string | null; retailPrice?: string | null }).systemCode = "SYS-512";
+    (with512 as { retailPrice?: string | null }).retailPrice = "299.00";
+    (with512.colorFits as unknown as Record<number, unknown>)[0] = { ...with512.colorFits[0]!, skus: with512.sizes.map((size, i) => ({ sizeId: size.id, skuId: (firstRow.cells[size.id] as { skuId: string }).skuId, mainBarcode: i === 0 ? "9".repeat(512) : null })) };
+    const summary512 = { ...(frames[0] as Extract<InventoryOutputFrame, { kind: "summary" }>), exactTotalProducts: 1, allMatchesTotal: with512.total };
+    const checkedFrames = await outputFrames(service({ ...reader, async *readInventoryOutput() { yield summary512; yield { kind: "product", product: with512 }; yield { kind: "complete", readReference: summary512.readReference, exactTotalProducts: 1, emittedProducts: 1, allMatchesTotal: with512.total }; } }).readOutput(inventoryActor, { filter: inventoryParameters().filter }, signal()));
+    const checkedProduct = checkedFrames.find(f => f.kind === "product");
+    assert.equal(checkedProduct?.kind === "product" && checkedProduct.product.colorFits[0]?.skus?.[0]?.mainBarcode?.length, 512);
+  }
 });
 
 test("inventory full output application: incomplete, corrupt, cross-scope, reordered and inconsistent streams never release completion", async () => {

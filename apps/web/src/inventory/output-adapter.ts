@@ -167,19 +167,15 @@ const printTotalCell = (t: StockTotal) => t.completeness === 'complete' ? (t.kno
 const outputCell = (c: StockCell | InventoryDisplayCell) => c.state === 'known' ? (c.quantity === '0' ? '' : c.quantity) : 'knownQuantity' in c ? outputTotal({knownQuantity:c.knownQuantity,unknownCells:c.unknownCells,completeness:'incomplete'}) : '未知';
 
 function workbookSectionHeader(product: InventoryProduct, settings: InventoryDisplaySettings): readonly (readonly string[])[] {
-  return [[product.sizeGroup.label],
-    ['货号', '商品名称', ...(settings.fit ? ['版型'] : []), '颜色', '仓库', ...product.sizes.map(size => size.label)]];
+  return [[product.sizeGroup.label], ['货号', '商品名称', ...(settings.fit ? ['版型'] : []), '颜色', '仓库', ...product.sizes.map(size => size.label)]];
 }
 function reportRowVisible(row: ReturnType<typeof colors>[number]['rows'][number]): boolean {
-  return 'sources' in row
-    ? row.sources.some(({row: source}) => inventorySourceRowVisible(source))
-    : inventorySourceRowVisible(row);
+  return 'sources' in row ? row.sources.some(({row: source}) => inventorySourceRowVisible(source)) : inventorySourceRowVisible(row);
 }
 function* workbookProductRows(product: InventoryProduct, settings: InventoryDisplaySettings): Generator<readonly string[]> {
   for (const group of colors(product, settings)) for (const row of group.rows) {
     if (!reportRowVisible(row)) continue;
-    yield [product.code, product.name, ...(settings.fit ? [group.fit?.label ?? ''] : []), group.color.label, row.warehouse.label,
-      ...product.sizes.map(size => outputCell(row.cells[size.id]!))];
+    yield [product.code, product.name, ...(settings.fit ? [group.fit?.label ?? ''] : []), group.color.label, row.warehouse.label, ...product.sizes.map(size => outputCell(row.cells[size.id]!))];
   }
 }
 
