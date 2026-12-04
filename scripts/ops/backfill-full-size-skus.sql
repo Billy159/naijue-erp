@@ -1,4 +1,5 @@
 -- Idempotent backfill: re-enable baseline v1 mis-disabled SKUs + fill missing member sizes (incl. 无尺码).
+\set ON_ERROR_STOP on
 BEGIN;
 DO $$
 DECLARE
@@ -52,18 +53,15 @@ BEGIN
     VALUES (v_op_id, v_actor_id, v_req_key, v_req_hash, 'EDIT', 'PRODUCT', p.id, 'COMMITTED', jsonb_build_object('kind', 'PRODUCT', 'operationId', v_op_id, 'targetId', p.id, 'version', p.version + 1), v_ts, v_ts);
     v_products_updated := v_products_updated + 1; v_skus_reenabled := v_skus_reenabled + v_reenabled_cnt; v_skus_inserted := v_skus_inserted + v_new_cnt;
   END LOOP;
-  SELECT count(*) INTO STRICT v_disabled_after FROM naijue_erp.sku s JOIN naijue_erp.product pr ON pr.id = s.product_id AND pr.deleted_at IS NULL JOIN naijue_erp.product_category pc ON pc.id = pr.category_id AND pc.deleted_at IS NULL JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL JOIN naijue_erp.fit f ON f.id = s.fit_id AND f.deleted_at IS NULL
-  WHERE NOT s.enabled AND s.created_operation_id IS NULL AND s.version = 1 AND EXISTS (SELECT 1 FROM naijue_erp.import_record r JOIN naijue_erp.import_batch b ON b.id = r.import_batch_id WHERE b.status = 'IMPORTED' AND b.inventory_mode = 'CUTOFF_STOCK_BASELINE' AND r.status = 'IMPORTED' AND r.target_type = 'SKU' AND r.target_id = s.id);
-  IF v_disabled_after <> 0 THEN RAISE EXCEPTION 'Target baseline disabled SKUs remain: %', v_disabled_after; END IF;
-  SELECT count(*) INTO STRICT v_missing_after FROM naijue_erp.product pr JOIN naijue_erp.product_category pc ON pc.id = pr.category_id AND pc.deleted_at IS NULL JOIN (SELECT DISTINCT s.product_id, s.color_id, s.fit_id FROM naijue_erp.sku s JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL JOIN naijue_erp.fit f ON f.id = s.fit_id AND f.deleted_at IS NULL) cf ON cf.product_id = pr.id JOIN naijue_erp.size_group_member m ON m.size_group_id = pr.size_group_id WHERE pr.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM naijue_erp.sku s2 WHERE s2.product_id = pr.id AND s2.color_id = cf.color_id AND s2.fit_id = cf.fit_id AND s2.size_id = m.size_id);
-  IF v_missing_after <> 0 THEN RAISE EXCEPTION 'Missing member size SKUs remain: %', v_missing_after; END IF;
-  SELECT coalesce(sum(quantity), 0) INTO STRICT v_bal_after FROM naijue_erp.inventory_balance;
-  SELECT count(*) INTO STRICT v_bc_after FROM naijue_erp.sku_barcode;
+  SELECT count(*) INTO STRICT v_disabled_after FROM naijue_erp.sku s JOIN naijue_erp.product pr ON pr.id = s.product_id AND pr.deleted_at IS NULL JOIN naijue_erp.product_category pc ON pc.id = pr.category_id AND pc.deleted_at IS NULL JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL JOIN naijue_erp.fit f ON f.id = s.fit_id AND f.deleted_at IS NULL WHERE NOT s.enabled AND s.created_operation_id IS NULL AND s.version = 1 AND EXISTS (SELECT 1 FROM naijue_erp.import_record r JOIN naijue_erp.import_batch b ON b.id = r.import_batch_id WHERE b.status = 'IMPORTED' AND b.inventory_mode = 'CUTOFF_STOCK_BASELINE' AND r.status = 'IMPORTED' AND r.target_type = 'SKU' AND r.target_id = s.id); IF v_disabled_after <> 0 THEN RAISE EXCEPTION 'Target baseline disabled SKUs remain: %', v_disabled_after; END IF;
+  SELECT count(*) INTO STRICT v_missing_after FROM naijue_erp.product pr JOIN naijue_erp.product_category pc ON pc.id = pr.category_id AND pc.deleted_at IS NULL JOIN (SELECT DISTINCT s.product_id, s.color_id, s.fit_id FROM naijue_erp.sku s JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL JOIN naijue_erp.fit f ON f.id = s.fit_id AND f.deleted_at IS NULL) cf ON cf.product_id = pr.id JOIN naijue_erp.size_group_member m ON m.size_group_id = pr.size_group_id WHERE pr.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM naijue_erp.sku s2 WHERE s2.product_id = pr.id AND s2.color_id = cf.color_id AND s2.fit_id = cf.fit_id AND s2.size_id = m.size_id); IF v_missing_after <> 0 THEN RAISE EXCEPTION 'Missing member size SKUs remain: %', v_missing_after; END IF;
+  SELECT coalesce(sum(quantity), 0) INTO STRICT v_bal_after FROM naijue_erp.inventory_balance; SELECT count(*) INTO STRICT v_bc_after FROM naijue_erp.sku_barcode;
   IF v_sample_sku IS NOT NULL THEN
     IF NOT naijue_erp.native_creation_operation_valid('SKU', v_sample_sku, v_sample_op) THEN RAISE EXCEPTION 'Sample SKU % failed provenance', v_sample_sku; END IF;
     SELECT id INTO STRICT v_sample_wh FROM naijue_erp.warehouse ORDER BY id LIMIT 1; v_proof_state := naijue_erp.standard_inventory_key_proof(v_sample_wh, v_sample_sku)->>'state';
     IF v_proof_state <> 'EXPLICIT_ZERO' THEN RAISE EXCEPTION 'Sample SKU % proof state is %', v_sample_sku, v_proof_state; END IF;
   END IF;
-  RAISE NOTICE 'BACKFILL_OK products_updated=% skus_reenabled=% skus_inserted=% total_balance=% total_barcodes=%', v_products_updated, v_skus_reenabled, v_skus_inserted, v_bal_after, v_bc_after;
+  RAISE NOTICE 'BACKFILL_PREPARED products_updated=% skus_reenabled=% skus_inserted=% total_balance=% total_barcodes=%', v_products_updated, v_skus_reenabled, v_skus_inserted, v_bal_after, v_bc_after;
 END $$;
 COMMIT;
+\echo BACKFILL_OK
