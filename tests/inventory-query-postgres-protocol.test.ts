@@ -558,19 +558,21 @@ test("inventory assembly CPU397: exact mixed-sign row, variant, product and size
     assert.equal(stages(incompleteSkuPool).at(-1), "COMMIT");
 });
 
-test("inventory output PG: raw main barcodes with tabs and raw system codes stream cleanly without label() rejection", async () => {
+test("inventory output PG: raw main barcodes with tabs and raw/oversized system codes stream cleanly without rejection", async () => {
     const pool = new ScriptedPool();
+    pool.count = 2;
     pool.transform = (stage, rows) => {
-        if (stage === "output-products") return rows.map(r => ({ ...r, system_item_code: "SYS\t01", retail_price: "199.00" }));
+        if (stage === "output-products") return rows.map((r, i) => ({ ...r, system_item_code: i === 0 ? "SYS\t01" : "S".repeat(1001), retail_price: "199.00" }));
         if (stage === "main-barcodes") return [{ sku_id: skuId(0, 0), barcode: "RAW\tBARCODE-001" }];
         return rows;
     };
     const frames = [];
     for await (const frame of new PostgresInventoryQueryReader(pool).readInventoryOutput(read(pool))) frames.push(frame);
-    const product = frames.find(f => f.kind === "product")!;
-    assert.equal(product.kind, "product");
-    assert.equal(product.product.systemCode, "SYS\t01");
-    assert.equal(product.product.colorFits[0]!.skus![0]!.mainBarcode, "RAW\tBARCODE-001");
+    const products = frames.filter(f => f.kind === "product");
+    assert.equal(products.length, 2);
+    assert.equal(products[0]!.product.systemCode, "SYS\t01");
+    assert.equal(products[0]!.product.colorFits[0]!.skus![0]!.mainBarcode, "RAW\tBARCODE-001");
+    assert.equal(Object.hasOwn(products[1]!.product, "systemCode"), false);
 });
 // Protocol-only retained category regression; does not issue a production capability.
 const retainedCategoryProof = (pool: ScriptedPool) => ({ profile: "catalogue-retained-delete-v22" as const,

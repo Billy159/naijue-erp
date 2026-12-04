@@ -2,7 +2,7 @@
 BEGIN;
 DO $$
 DECLARE
-  v_actor_id uuid; v_bal_after bigint; v_bc_after bigint; v_disabled_after bigint; v_missing_after bigint;
+  v_actor_id uuid; v_bal_after numeric; v_bc_after bigint; v_disabled_after bigint; v_missing_after bigint;
   v_products_updated bigint := 0; v_skus_reenabled bigint := 0; v_skus_inserted bigint := 0;
   v_sample_sku uuid; v_sample_op uuid; v_sample_wh uuid; v_proof_state text;
   v_pid uuid; p record; v_op_id uuid; v_ts timestamptz; v_req_key text; v_req_hash text;

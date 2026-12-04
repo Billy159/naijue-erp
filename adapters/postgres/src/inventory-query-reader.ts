@@ -47,7 +47,7 @@ function label(value: unknown): string {
   integrity(text.trim().length > 0 && text.length <= INVENTORY_TEXT_MAX_CHARS && !/[\u0000-\u001f\u007f]/.test(text), "Invalid native inventory label");
   return text;
 }
-function rawMetaText(value: unknown, max: number, allowEmpty: boolean): string { const t = stringValue(value); integrity((allowEmpty || t.length > 0) && t.length <= max && !t.includes("\u0000"), "Invalid native inventory metadata"); return t; }
+function inlineMeta(value: unknown, max: number, allowEmpty: boolean): string | undefined { const t = stringValue(value); return (allowEmpty || t.length > 0) && t.length <= max && !t.includes("\u0000") ? t : undefined; }
 function aggregate(value: unknown): bigint {
   const text = stringValue(value);
   integrity(/^(?:0|[1-9]\d*|-[1-9]\d*)$/.test(text) && text.length <= INVENTORY_TOTAL_MAX_CHARS, "Invalid exact inventory aggregate");
@@ -179,7 +179,7 @@ async function verifyCandidateMembership(query: Query, values: unknown[], kind: 
 
 interface ProductFacts { readonly row: Row; readonly id: string; readonly groupId: string; readonly sizes: InventorySelection[]; readonly sizeIds: Set<string>; readonly skus: SkuFacts[] }
 interface SkuFacts { readonly id: string; readonly color: InventorySelection; readonly fit: InventorySelection; readonly sizeId: string }
-function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], skuRows: readonly Row[], balanceRows: readonly Row[], scope: InventoryReadScope, _runtime27 = false, mainBarcodes?: ReadonlyMap<string, string>, includeOutputMeta = false): InventoryQueryProduct[] {
+function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], skuRows: readonly Row[], balanceRows: readonly Row[], scope: InventoryReadScope, _runtime27 = false, mainBarcodes?: ReadonlyMap<string, string | undefined>, includeOutputMeta = false): InventoryQueryProduct[] {
   const products = new Map<string, ProductFacts>();
   for (const row of productRows) {
     const productId = id("product", row.id); integrity(!products.has(productId), "Repeated native product identity");
@@ -266,14 +266,15 @@ function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], sku
       }));
       productSum += variantSum;
       const skus = product.sizes.flatMap(size => {
-        const skuId = variant.skus.get(size.id);
-        return skuId ? [{ sizeId: size.id, skuId, ...(includeOutputMeta ? { mainBarcode: mainBarcodes?.get(skuId) ?? null } : {}) }] : [];
+        const skuId = variant.skus.get(size.id); const mb = skuId && mainBarcodes?.has(skuId) ? mainBarcodes.get(skuId) : null;
+        return skuId ? [{ sizeId: size.id, skuId, ...(includeOutputMeta && mb !== undefined ? { mainBarcode: mb } : {}) }] : [];
       });
       return { color: variant.color, fit: variant.fit, rows, sizeTotals, total: total(variantSum, 0), skus };
     });
+    const sc = !includeOutputMeta ? undefined : product.row.system_item_code == null ? null : inlineMeta(product.row.system_item_code, INVENTORY_TEXT_MAX_CHARS, true);
     return { id: product.id, code: label(product.row.product_code), name: label(product.row.name), categoryLabel: label(product.row.category_name),
       supplierLabel: product.row.supplier_name === null ? "" : label(product.row.supplier_name), seasonLabel: product.row.season_name === null ? "" : label(product.row.season_name),
-      ...(includeOutputMeta ? { systemCode: product.row.system_item_code == null ? null : rawMetaText(product.row.system_item_code, INVENTORY_TEXT_MAX_CHARS, true), retailPrice: product.row.retail_price == null ? null : stringValue(product.row.retail_price) } : {}),
+      ...(includeOutputMeta ? { ...(sc !== undefined ? { systemCode: sc } : {}), retailPrice: product.row.retail_price == null ? null : stringValue(product.row.retail_price) } : {}),
       sizeGroup: { id: product.groupId, label: label(product.row.size_group_name) }, sizes: product.sizes, colorFits,
       sizeTotals: Object.fromEntries(product.sizes.map((size, index) => [size.id, total(productSizeSums[index]!, 0)])), total: total(productSum, 0) };
   });
@@ -322,7 +323,7 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
   observeCoverage?: (progress: InventoryPageCoverage) => void, _useMaintainedPage = false, _batchProof = false, includeOutputMeta = false): Promise<{ matrices: InventoryQueryProduct[]; skuIds: string[]; maintained: boolean }> {
   bounded(products, input.pageSize); const pageIds = products.map(row => id("product", row.id));
   let sizes: Row[] = []; let skus: Row[] = []; let balances: Row[] = []; let skuIds: string[] = []; const maintained = false;
-  const mainBarcodes = new Map<string, string>();
+  const mainBarcodes = new Map<string, string | undefined>();
   if (pageIds.length) {
     sizes = (await query(`/* inventory:sizes */ SELECT p.id AS product_id, p.size_group_id, m.size_id, s.name AS size_name, m.display_order
       FROM naijue_erp.product p JOIN naijue_erp.size_group_member m ON m.size_group_id = p.size_group_id
@@ -338,7 +339,7 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
     bounded(skus, INVENTORY_READ_MAX_PAGE_SKUS); skuIds = skus.map(row => id("sku", row.id));
     if (includeOutputMeta && skuIds.length) {
       for (const row of (await query(`/* inventory:main-barcodes */ SELECT b.sku_id, b.barcode FROM naijue_erp.sku_barcode b WHERE b.sku_id = ANY($1::uuid[]) AND b.enabled = true AND b.barcode_kind = 'MAIN' ORDER BY b.sku_id`, [skuIds])).rows) {
-        const skuId = id("sku", row.sku_id); integrity(!mainBarcodes.has(skuId), "Duplicate enabled main barcode for one SKU"); mainBarcodes.set(skuId, rawMetaText(row.barcode, INVENTORY_BARCODE_MAX_CHARS, false));
+        const skuId = id("sku", row.sku_id); integrity(!mainBarcodes.has(skuId), "Duplicate enabled main barcode for one SKU"); mainBarcodes.set(skuId, inlineMeta(row.barcode, INVENTORY_BARCODE_MAX_CHARS, false));
       }
     }
     balances = (await query(`/* inventory:balances */
