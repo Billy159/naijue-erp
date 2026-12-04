@@ -30,6 +30,11 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
   const salesHtml = createDocumentPrintHtml(salesDoc);
   assert.match(salesHtml, /@page\{size:241mm 140mm;margin:0\}/);
   assert.match(salesHtml, /<h1>奈爵服饰 · 销货单<\/h1>/);
+  assert.match(salesHtml, /h1\{[^}]*font-size:14pt;font-weight:700/);
+  assert.match(salesHtml, /\.meta\{[^}]*font-size:9pt/);
+  for (const selector of ['pager', 'amount-box', 'address', 'void-banner', 'transfer-extra']) {
+    assert.match(salesHtml, new RegExp(`\\.${selector}\\{[^}]*font-size:8\\.5pt`));
+  }
   assert.match(salesHtml, /负责人：<\/strong>陈敏/);
   assert.match(salesHtml, /抹零优惠：/);
   assert.match(salesHtml, /杭州市上城区九堡科兴街多立方公寓16幢8号/);
@@ -49,18 +54,18 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
   assert.match(fallback, /\.paper\{padding:11\.5mm 44mm 5\.5mm 17mm\}/);
   assert.doesNotMatch(fallback, /制单人|审核人|打印人|签收人|旧审核签名/);
   for (const [doc, hideSalesPrice, labels, widths] of [
-    [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5, 20, 21, 17, ...Array(8).fill(9.75), 9, 14.5, 15.5]],
-    [salesDoc, true, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5.5, 22, 24.5, 18, ...Array(8).fill(12.25), 12]],
-    [transferDoc, false, ['单据日期', '单据编号', '备注', '调出仓库', '调入仓库', '负责人'], [5.5, 22, 24.5, 18, ...Array(8).fill(12.25), 12]],
+    [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [4.5, 17.5, 20, 15.5, ...Array(10).fill(8.6), 8.5, 13.5, 14.5]],
+    [salesDoc, true, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5, 19.5, 24, 17.5, ...Array(10).fill(10.3), 11]],
+    [transferDoc, false, ['单据日期', '单据编号', '备注', '调出仓库', '调入仓库', '负责人'], [5, 19.5, 24, 17.5, ...Array(10).fill(10.3), 11]],
   ] as const) {
     const config = { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice }, slip = doc.slipPrint!;
     const html = createDocumentPrintHtml(doc, config);
     assert.match(html, /\.sheet\{position:relative;width:241mm;height:140mm/);
     assert.match(html, /\.inner\{position:absolute;left:17mm;width:180mm;top:0;bottom:0;padding:11\.5mm 0 5\.5mm/);
-    assert.match(html, /--body-font:9pt;--row-h:4\.6mm/);
+    assert.match(html, /--body-font:9pt;--row-h:4\.5mm/);
     assert.match(html, /th,td\{[^}]*height:var\(--row-h\);vertical-align:middle/);
     assert.match(html, /\.center\{text-align:center/);
-    assert.match(html, /<td colspan="12" class="right num-cell">/);
+    assert.match(html, /<td colspan="14" class="right num-cell">/);
     const goodsBody = /<table class="main">.*?<tbody>(.*?)<\/tbody>/s.exec(html)![1]!;
     const goodsRows = [...goodsBody.matchAll(/<tr>(.*?)<\/tr>/gs)];
     assert.ok(goodsRows.length > 0);
@@ -72,7 +77,7 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
     const meta = /<div class="meta">(.*?)<div class="body">/.exec(html)![1]!;
     assert.deepEqual([...meta.matchAll(/<strong>(.*?)：<\/strong>/g)].map(match => match[1]), labels);
     assert.deepEqual([...html.matchAll(/<col style="width:([\d.]+)mm">/g)].map(match => Number(match[1])), widths);
-    assert.equal(widths.reduce((total, width) => total + width, 0), SLIP_PRINTABLE_WIDTH_MM);
+    assert.ok(Math.abs(widths.reduce((total, width) => total + width, 0) - SLIP_PRINTABLE_WIDTH_MM) < 1e-9);
     const req = buildLocalPrintBridgeRequest(slip, paginateSlipDocument(slip, config), config, 'EPSON');
     assert.deepEqual(req.pages[0]!.meta.map(([key]) => key), labels);
     assert.equal(req.pages[0]!.meta.find(([key]) => key === '负责人')?.[1], doc.kind === 'sales' ? '陈敏' : '林清↵远');
@@ -91,17 +96,17 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
   assert.doesNotMatch(createDocumentPrintHtml(salesDoc, { showAddress: false }), /杭州市上城区/);
   const zeroLine = { ...transfer.document.lines[1]!, quantity: '0' };
   const sparse = transferDocumentOutput({ ...transfer, document: { ...transfer.document, lines: [transfer.document.lines[0]!, zeroLine] } });
-  assert.deepEqual(sparse.slipPrint!.rows[0]!.sizes, ['165/S', ...Array(7).fill('')]);
+  assert.deepEqual(sparse.slipPrint!.rows[0]!.sizes, ['165/S', ...Array(9).fill('')]);
   const allZero = transferDocumentOutput({ ...transfer, document: { ...transfer.document, lines: [zeroLine] } });
-  assert.deepEqual(allZero.slipPrint!.rows[0]!.sizes, ['165/S', '170/M', '175/L', '180/XL', ...Array(4).fill('')]);
-  assert.deepEqual(allZero.slipPrint!.rows[0]!.quantities, Array(8).fill(''));
+  assert.deepEqual(allZero.slipPrint!.rows[0]!.sizes, ['165/S', '170/M', '175/L', '180/XL', ...Array(6).fill('')]);
+  assert.deepEqual(allZero.slipPrint!.rows[0]!.quantities, Array(10).fill(''));
   for (const doc of [
     salesDocumentOutput({ ...sales, document: { ...sales.document, lines: [] } }),
     transferDocumentOutput({ ...transfer, document: { ...transfer.document, lines: [] } }),
   ]) {
-    assert.equal(doc.slipPrint!.slotCount, 8);
+    assert.equal(doc.slipPrint!.slotCount, 10);
     assert.equal(doc.slipPrint!.responsibleName, '—');
-    assert.deepEqual(paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG)[0]!.headerSizes, Array(8).fill(''));
+    assert.deepEqual(paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG)[0]!.headerSizes, Array(10).fill(''));
   }
 });
 
@@ -130,7 +135,7 @@ test('hideSalesPrice hides unit price, amount, discount and settlements WITHOUT 
   assert.equal(resolveSlipTitle(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true }), '奈爵服饰 · 销货单');
 });
 
-test('multi-size-group pagination counts group switch rows and repeats header and subtotal per page', () => {
+test('mixed size families share a header and pagination repeats it with each subtotal', () => {
   const source = salesFixture();
   const baseLine = source.document.lines[0]!;
   const lines = [
@@ -158,10 +163,11 @@ test('multi-size-group pagination counts group switch rows and repeats header an
     document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '152000', orderDiscount: '0', netDue: '152000' }, lines },
   });
   const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 5 });
-  // 4 tops rows + switching to pants needs 3 slots (two-line sub-header + row) > 5, so pants cleanly start on page 2
+  assert.ok(pages.every(page => page.headerSizes[0] === '175/L' && page.headerSizes[1] === '32'));
+  assert.ok(pages.every(page => page.entries.every(entry => entry.kind === 'row')));
   assert.equal(pages.length, 2);
-  assert.equal(pages[0]!.pageQuantity, '8');
-  assert.equal(pages[1]!.pageQuantity, '6');
+  assert.equal(pages[0]!.pageQuantity, '11');
+  assert.equal(pages[1]!.pageQuantity, '3');
 
   const html = createDocumentPrintHtml(doc, { salesRowsPerPage: 5 });
   assert.match(html, /第 1 \/ 2 页/);
@@ -307,11 +313,11 @@ test('voided documents carry explicit VOID banner on HTML and bridge payload, an
   assert.match(createDocumentPrintHtml(voidTransfer), /【已作废】本单已作废，不计入有效调拨/);
 });
 
-test('multi-chunk (>8 sizes) sales row attributes exact amount per chunk without emitting zero-qty ghost rows, and numeric cells wrap instead of truncating', () => {
+test('multi-chunk (>10 sizes) sales row attributes exact amount per chunk without emitting zero-qty ghost rows, and numeric cells wrap instead of truncating', () => {
   const source = salesFixture();
   const baseLine = source.document.lines[0]!;
-  // 9 distinct numeric sizes so sizes split across 2 chunks (8 + 1); product B only has the 9th size
-  const sizes = ['28', '29', '30', '31', '32', '33', '34', '35', '36'];
+  // 11 numeric sizes split into 10 + 1. The second product only has the last size.
+  const sizes = ['28', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38'];
   const lines = [
     ...sizes.map((sizeName, idx) => ({
       ...baseLine,
@@ -329,30 +335,35 @@ test('multi-chunk (>8 sizes) sales row attributes exact amount per chunk without
       dealPrice: '15000',
       lineAmount: '30000',
       isGift: false,
-      snapshot: { ...baseLine.snapshot, productCode: 'KZ-36', productName: '大码西裤', colorName: '蓝', sizeName: '36' },
+      snapshot: { ...baseLine.snapshot, productCode: 'KZ-38', productName: '大码西裤', colorName: '蓝', sizeName: '38' },
     },
   ];
   const doc = salesDocumentOutput({
     ...source,
-    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '120000', orderDiscount: '0', netDue: '120000' }, lines },
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '140000', orderDiscount: '0', netDue: '140000' }, lines },
   });
   const rows = doc.slipPrint!.rows;
-  // KZ-ALL produces 2 chunks (800.00 + 100.00), KZ-36 only appears in chunk 2 (300.00, no 0-qty ghost row in chunk 1)
+  // KZ-ALL produces 2 chunks (1,000.00 + 100.00), KZ-38 only appears in chunk 2 (300.00, no 0-qty ghost row in chunk 1)
   assert.equal(rows.length, 3);
   assert.deepEqual(rows.map(r => [r.productCode, r.rowQuantity, r.rowAmount]), [
-    ['KZ-ALL', '8', '800.00'],
+    ['KZ-ALL', '10', '1,000.00'],
     ['KZ-ALL', '1', '100.00'],
-    ['KZ-36', '2', '300.00'],
+    ['KZ-38', '2', '300.00'],
   ]);
+  const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0]!.pageQuantity, '13');
+  assert.equal(pages[0]!.pageAmountText, '1,400.00');
+  assert.deepEqual(pages[0]!.entries.filter(entry => entry.kind === 'group').map(entry => entry.sizes[0]), ['38']);
   const transferHtml = createDocumentPrintHtml(transferDocumentOutput(transferFixture()));
   assert.match(transferHtml, /vertical-align:middle;white-space:normal;overflow-wrap:anywhere/);
 });
 
-test('8-size-column priced sales slip wraps long size headers without truncation and reserves extra header height', () => {
+test('10-size-column priced sales slip wraps long size headers without truncation and reserves extra header height', () => {
   const source = salesFixture();
   const baseLine = source.document.lines[0]!;
-  const eightSizes = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '200/5XL', '205/6XL'];
-  const lines = eightSizes.map((sizeName, idx) => ({
+  const regularSizes = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL'];
+  const lines = regularSizes.map((sizeName, idx) => ({
     ...baseLine,
     id: `00000000-0000-0000-0000-0000000020${String(idx).padStart(2, '0')}` as typeof baseLine.id,
     skuId: `00000000-0000-0000-0000-0000000030${String(idx).padStart(2, '0')}` as typeof baseLine.skuId,
@@ -360,27 +371,28 @@ test('8-size-column priced sales slip wraps long size headers without truncation
     dealPrice: '20000',
     lineAmount: '20000',
     isGift: false,
-    snapshot: { ...baseLine.snapshot, productCode: 'DY-8', productName: '八码大衣', colorName: '黑', sizeName },
+    snapshot: { ...baseLine.snapshot, productCode: 'DY-10', productName: '全码大衣', colorName: '黑', sizeName },
   }));
   const doc = salesDocumentOutput({
     ...source,
-    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '160000', orderDiscount: '0', netDue: '160000' }, lines: [
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '200000', orderDiscount: '0', netDue: '200000' }, lines: [
       ...lines,
       { ...lines[0]!, quantity: '0', lineAmount: '0', snapshot: { ...lines[0]!.snapshot, sizeName: '160/XS' } },
       { ...lines[0]!, snapshot: { ...lines[0]!.snapshot, sizeName: '无尺码' } },
     ] },
   });
   const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: false, offsetYMm: 3.5 });
-  assert.equal(doc.slipPrint!.slotCount, 8);
-  assert.equal(doc.slipPrint!.rows.length, 2);
+  assert.equal(doc.slipPrint!.slotCount, 10);
+  assert.equal(doc.slipPrint!.rows.length, 1);
+  assert.equal(doc.slipPrint!.rows[0]!.rowQuantity, '10');
   assert.doesNotMatch(html, /160\/XS/);
-  for (const label of ['185/\n2XL', '190/\n3XL', '200/\n5XL', '205/\n6XL']) {
+  for (const label of ['165/S', '185/\n2XL', '190/\n3XL', '195/\n4XL', '200/\n5XL', '205/\n6XL', '无尺码']) {
     assert.ok(html.includes(`<th class="size-head">${label}</th>`));
   }
-  assert.match(html, /class="center size-head">无尺\n码<\/td>/);
-  assert.match(html, /<td colspan="4" class="left">尺码组切换：/);
-  assert.match(html, /\.main th,\.sub-head td\{height:6\.8mm\}/);
-  assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:pre-line;[^}]*font-size:8\.5pt/);
+  assert.doesNotMatch(html, /尺码组切换/);
+  assert.match(html, /\.main th,\.sub-head td\{height:6\.6mm\}/);
+  assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:pre-line;[^}]*font-size:var\(--size-font\)/);
+  assert.match(html, /--size-font:7\.5pt/);
 
   const macScript = buildLocalPrintHelperScript('macos').content;
   assert.doesNotMatch(macScript, /\bswiftc\b|\bpython3\b|\bpkill\b/);
@@ -398,7 +410,8 @@ test('8-size-column priced sales slip wraps long size headers without truncation
     const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 });
     const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 }, 'EPSON_LQ');
     assert.ok(req.pages[0]!.columns.includes('185/\n2XL') && req.pages[0]!.columns.includes('205/\n6XL'));
-    assert.ok(req.pages[0]!.rows.some(row => row.kind === 'group' && row.cells.includes('无尺\n码')));
+    assert.equal(req.pages[0]!.columns[13], '无尺码');
+    assert.ok(req.pages[0]!.rows.every(row => row.kind !== 'group'));
     let dir: string | null = null;
     try {
       dir = mkdtempSync(join(tmpdir(), 'naijue-mac-helper-'));
@@ -544,7 +557,7 @@ test('oversized 240-char historical size snapshot compacts table header tag and 
   });
   const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
   assert.ok(pages.every(p => p.headerSizes.every(h => h.length <= 12)), 'every size column header stays compact <= 12 chars');
-  assert.equal(new Set(pages[0]!.headerSizes).size, 8, 'compact tag avoids colliding with literal size 码#1');
+  assert.equal(new Set(pages[0]!.headerSizes.filter(Boolean)).size, 8, 'compact tag avoids colliding with literal size 码#1');
   assert.ok(pages[0]!.headerSizes.includes('码#1') && pages[0]!.headerSizes.includes('码#2'));
   const combinedColor = pages.flatMap(p => p.entries).filter(e => e.kind === 'row').map(e => e.row.colorLabel).join('');
   assert.ok(combinedColor.includes(`[码#2:${hugeSize}]`), 'full 240-char historical size name is preserved across row slices');
@@ -573,8 +586,8 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
       ...source.document,
       header: { ...source.document.header, businessType: 'SALE', grossAmount: '20000', orderDiscount: '0', netDue: '20000' },
       lines: [
-        { ...baseLine, id: '00000000-0000-0000-0000-000000009001' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009101' as typeof baseLine.skuId, quantity: '1', dealPrice: '20000', lineAmount: '20000', isGift: false },
-        { ...baseLine, id: '00000000-0000-0000-0000-000000009002' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009102' as typeof baseLine.skuId, quantity: '1', dealPrice: '0', lineAmount: '0', isGift: true },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009001' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009101' as typeof baseLine.skuId, quantity: '1', dealPrice: '20000', lineAmount: '20000', isGift: false, snapshot: { ...baseLine.snapshot, productName: '茄克', sizeName: '170/M' } },
+        { ...baseLine, id: '00000000-0000-0000-0000-000000009002' as typeof baseLine.id, skuId: '00000000-0000-0000-0000-000000009102' as typeof baseLine.skuId, quantity: '1', dealPrice: '0', lineAmount: '0', isGift: true, snapshot: { ...baseLine.snapshot, productName: '袜子', sizeName: '无尺码' } },
       ],
     },
   });
@@ -583,6 +596,9 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   const unpricedHtml = createDocumentPrintHtml(paidGiftDoc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true });
   assert.match(unpricedHtml, /数量（不含赠品）：1/);
   const pages = paginateSlipDocument(paidGiftDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.deepEqual(pages[0]!.headerSizes, ['170/M', '无尺码', ...Array(8).fill('')]);
+  assert.deepEqual(pages[0]!.entries.map(entry => entry.kind === 'row' && entry.row.productName), ['茄克', '袜子（赠品）']);
+  assert.doesNotMatch(html + unpricedHtml, /尺码组切换/);
   const req = buildLocalPrintBridgeRequest(paidGiftDoc.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
   assert.ok(JSON.stringify(req.pages).includes('数量（不含赠品）：1'));
 
@@ -624,7 +640,7 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: false, printers: bridge.printers }), '');
 });
 
-test('11-row transfer keeps the ninth active size and its group switch on page one', () => {
+test('11 transfer lines merge into ten rows on one page', () => {
   const source = transferFixture();
   const baseLine = source.document.lines[0]!, baseSku = source.catalog.skus[0]!, group = source.catalog.sizeGroups[0]!;
   const members = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL'].map((name, idx) => ({
@@ -650,12 +666,58 @@ test('11-row transfer keeps the ninth active size and its group switch on page o
   const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
   assert.equal(pages.length, 1);
   assert.deepEqual(pages[0]!.entries.map(entry => entry.kind === 'group' ? entry.sizes[0] : entry.seq), [
-    '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '205/\n6XL', '11',
+    '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
   ]);
   assert.equal(pages[0]!.pageQuantity, '11');
+  assert.ok(pages[0]!.headerSizes.includes('205/\n6XL'));
+  assert.equal(doc.slipPrint!.rows[9]!.rowQuantity, '2');
 });
 
-test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top margin and single-stroke grids', async () => {
+test('transfer unifies ten sizes across sections and restores section headers above ten sizes', () => {
+  const source = transferFixture(), baseLine = source.document.lines[0]!, baseSku = source.catalog.skus[0]!, group = source.catalog.sizeGroups[0]!;
+  const members = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码', '均码'].map((name, index) => ({
+    sizeId: uuid(60 + index) as typeof baseSku.sizeId, code: name, name, displayOrder: index,
+  }));
+  const otherGroup = { ...group, sizeGroupId: uuid(99) as typeof group.sizeGroupId, name: '其他尺码', members: members.slice(9) };
+  const topGroup = { ...group, name: '男装上衣尺码', members: members.slice(0, 9) };
+  const skus = members.map((member, index) => {
+    const joined = [4, 5, 7, 8].includes(index);
+    return { ...baseSku, sizeId: member.sizeId, skuId: uuid(100 + index) as typeof baseSku.skuId,
+      sizeGroupId: index < 9 ? topGroup.sizeGroupId : otherGroup.sizeGroupId,
+      productId: uuid(joined ? 220 : 200 + index) as typeof baseSku.productId,
+      productCode: joined ? '026MS5133001' : `NJ${index}`, colorName: joined ? '藏红色' : '上青色', fitName: 'A版' };
+  });
+  const lines = skus.map((sku, index) => ({ ...baseLine, id: uuid(300 + index) as typeof baseLine.id, skuId: sku.skuId, lineNo: index + 1, quantity: index === 8 ? '2' : '1' }));
+  const output = (count: number, oneGroup = false) => transferDocumentOutput({ ...source,
+    catalog: { skus: oneGroup ? skus.map(sku => ({ ...sku, sizeGroupId: topGroup.sizeGroupId })) : skus,
+      sizeGroups: oneGroup ? [{ ...topGroup, members }] : [otherGroup, topGroup] },
+    document: { ...source.document, lines: lines.slice(0, count) },
+  });
+  for (const oneGroup of [false, true]) {
+    const doc = output(10, oneGroup), slip = doc.slipPrint!, pages = paginateSlipDocument(slip, DEFAULT_SLIP_PRINT_CONFIG);
+    const joined = slip.rows.filter(row => row.productCode === '026MS5133001' && row.colorLabel === '藏红色/A版');
+    assert.equal(joined.length, 1);
+    assert.equal(joined[0]!.rowQuantity, '5');
+    assert.deepEqual(joined[0]!.quantities, ['', '', '', '', '1', '1', '', '1', '2', '']);
+    assert.ok(slip.rows.every(row => row.groupKey === joined[0]!.groupKey && row.sizes === joined[0]!.sizes));
+    assert.equal(pages.length, 1);
+    assert.equal(pages[0]!.pageQuantity, '11');
+    assert.deepEqual(pages[0]!.headerSizes, ['165/S', '170/M', '175/L', '180/\nXL', '185/\n2XL', '190/\n3XL', '195/\n4XL', '200/\n5XL', '205/\n6XL', '无尺码']);
+    assert.ok(pages[0]!.entries.every(entry => entry.kind === 'row'));
+    assert.doesNotMatch(createDocumentPrintHtml(doc), /尺码组切换/);
+    const request = buildLocalPrintBridgeRequest(slip, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
+    assert.deepEqual(request.pages[0]!.columns.slice(4, 14), pages[0]!.headerSizes);
+    assert.ok(request.pages[0]!.rows.every(row => row.kind !== 'group'));
+  }
+  for (const oneGroup of [false, true]) {
+    const slip = output(11, oneGroup).slipPrint!, pages = paginateSlipDocument(slip, DEFAULT_SLIP_PRINT_CONFIG);
+    assert.equal(pages.length, 1);
+    assert.equal(pages[0]!.pageQuantity, '12');
+    assert.equal(pages[0]!.entries.filter(entry => entry.kind === 'group').length, 1);
+  }
+});
+
+test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top margin and single-stroke grids', async () => {
   const tSource = transferFixture();
   const baseLine = tSource.document.lines[0]!, baseSku = tSource.catalog.skus[0]!;
   const skus = Array.from({ length: 20 }, (_, idx) => ({
@@ -685,8 +747,8 @@ test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top 
   assert.equal(tReq.paperWidthMm, 241);
   assert.equal(tReq.paperHeightMm, 140);
   assert.equal(tReq.pages[0]!.bodyFontPt, 8.5);
-  assert.deepEqual(tReq.pages[0]!.columns.slice(4, 12), ['185/\n2XL', ...Array(7).fill('')]);
-  assert.match(createDocumentPrintHtml(tDoc, { offsetYMm: 3.5 }), /transform:translate\(0\.0mm,3\.5mm\);--body-font:8\.5pt;--row-h:4\.2mm/);
+  assert.deepEqual(tReq.pages[0]!.columns.slice(4, 14), ['185/\n2XL', ...Array(9).fill('')]);
+  assert.match(createDocumentPrintHtml(tDoc, { offsetYMm: 3.5 }), /transform:translate\(0\.0mm,3\.5mm\);--body-font:8\.5pt;--row-h:4mm/);
 
   const voidTransferDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus }, document: { ...tSource.document, header: { ...tSource.document.header, status: 'VOID' }, lines: twentyLines } });
   const voidPages = paginateSlipDocument(voidTransferDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
@@ -717,8 +779,17 @@ test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top 
   assert.match(winPs1, /\$ox=\(17\.0\+\[double\]\$job\.offsetXMm\)\*\$mmToUnit/);
   assert.ok(winPs1.includes('$oy=[math]::Max(($hmy+2.0*$mmToUnit),((11.5+[double]$job.offsetYMm)*$mmToUnit))'));
   assert.ok(winPs1.includes('$maxY=(134.5+[double]$job.offsetYMm)*$mmToUnit'));
-  assert.ok(winPs1.includes('$headH=6.8*$mmToUnit'));
-  assert.ok(winPs1.includes('$baseRowH=$(if([float]$p.bodyFontPt -le 8.5){4.2}else{4.6})*$mmToUnit'));
+  assert.ok(winPs1.includes('$headH=6.6*$mmToUnit'));
+  assert.match(winPs1, /\$fTitle=.*?'SimSun',14,.*?::Bold.*?\$fMeta=.*?'SimSun',9,/);
+  assert.match(winPs1, /\$fSmall=.*?'SimSun',8\.5,/);
+  assert.match(winPs1, /\$fSizeHead=.*?if\(\$priced\)\{7\.5\}else\{8\}/);
+  assert.match(winPs1, /\$p\.title,\$fTitle,\$brush,\[System\.Drawing\.RectangleF\]::new\(\$ox,\$oy,\$w,24\)/);
+  assert.match(winPs1, /\$p\.pageLabel,\$fSmall,\$brush,\[System\.Drawing\.RectangleF\]::new\(\$ox,\$oy\+4,\$w,14\),\$sfR\); \$y=\$oy\+24/);
+  assert.ok(winPs1.includes('$y+$row*14,$w/3,14'));
+  assert.ok(winPs1.includes('$y+=30;'));
+  assert.match(winPs1, /\$p\.transferSummary\[1\],\$fSmall,.*?\$y\+4,\$w\*0\.3,14\)/);
+  assert.match(winPs1, /\$p\.address,\$fSmall,.*?\$maxY-14,\$w,14\)/);
+  assert.ok(winPs1.includes('$baseRowH=$(if([float]$p.bodyFontPt -le 8.5){4.0}else{4.5})*$mmToUnit'));
   assert.match(winPs1, /\[System\.Drawing\.Pen\]::new\(\[System\.Drawing\.Color\]::Black,\s*0\.5\)/);
   assert.match(winPs1, /\$w=180\.0\*\$mmToUnit/);
   for (const [variable, alignment] of [['$sfLW', 'Near'], ['$sfCW', 'Center'], ['$sfRW', 'Far']]) {
@@ -726,13 +797,13 @@ test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top 
   }
   assert.match(winPs1, /\$cols\[\$cols\.Count-1\] -eq '金额'/);
   assert.match(winPs1, /DrawString\(\$sv\[\$c\],.*?\$srH\),\$sfCW\)/);
-  assert.deepEqual(winPs1.match(/\.DrawRectangle\([^)]*\)/g), ['.DrawRectangle($pen,$ox,$y,$w,12)']);
+  assert.deepEqual(winPs1.match(/\.DrawRectangle\([^)]*\)/g), ['.DrawRectangle($pen,$ox,$y,$w,14)']);
   assert.ok(winPs1.includes('$g.DrawLine($pen,$ox,$y,$ox+$w,$y)'));
   assert.ok(winPs1.includes('$g.DrawLine($pen,$ox,$sy,$ox+$sw,$sy)'));
   for (const [y, width, height] of [['$y', '$w', '$headH'], ['$y', '$w', '$rowH'], ['$sy', '$sw', '$baseRowH'], ['$sy', '$sw', '$srH']]) {
     assert.ok(winPs1.includes(`$g.DrawLine($pen,$ox,${y}+${height},$ox+${width},${y}+${height})`));
   }
-  assert.match(winPs1, /version=6;paperSize='241x140mm'/);
+  assert.match(winPs1, /version=7;paperSize='241x140mm'/);
   assert.doesNotMatch(winPs1, /\$p\.footer|制单人|审核人|打印人|签收人/);
 
   const origFetch = globalThis.fetch;
@@ -740,7 +811,7 @@ test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top 
     for (const [version, paperSize, current] of [
       [undefined, undefined, false], [1, '241x140mm', false], [2, '241x93mm', false],
       [2, '241x140mm', false], [3, '241x140mm', false], [4, '241x140mm', false],
-      [5, '241x140mm', false], [6, '241x93mm', false], [6, '241x140mm', true], [7, '241x140mm', true],
+      [5, '241x140mm', false], [6, '241x93mm', false], [6, '241x140mm', false], [7, '241x93mm', false], [7, '241x140mm', true], [8, '241x140mm', true],
     ] as const) {
       const printers = [{ name: 'EPSON', isDefault: true }];
       globalThis.fetch = async () => Response.json({ ok: true, service: 'naijue-print-helper', version, paperSize, platform: 'win32', printers });
@@ -756,12 +827,18 @@ test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top 
   const plSource = Buffer.from(perlMatch![1]!, 'base64').toString('utf8');
   const jxa = Buffer.from(jxaMatch![1]!, 'base64').toString('utf8');
   assert.match(plSource, /media=Custom\.241x140mm/);
-  assert.match(plSource, /version => 6, paperSize => '241x140mm'/);
+  assert.match(plSource, /version => 7, paperSize => '241x140mm'/);
   assert.match(jxa, /ox = \(17\.0 \+ offsetX\) \* ptPerMm/);
   assert.match(jxa, /oy = \(11\.5 \+ offsetY\) \* ptPerMm/);
   assert.match(jxa, /maxY = \(134\.5 \+ offsetY\) \* ptPerMm/);
-  assert.match(jxa, /headH = 6\.8 \* ptPerMm/);
-  assert.match(jxa, /baseRowH = \(bodyFont <= 8\.5 \? 4\.2 : 4\.6\) \* ptPerMm/);
+  assert.match(jxa, /headH = 6\.6 \* ptPerMm/);
+  assert.match(jxa, /drawTxt\(p\.title \|\| "", ox, oy, w, 18, 14, true,.*?y = oy \+ 19/);
+  assert.match(jxa, /y \+ row \* 11, w \/ 3, 11, 9,/);
+  assert.match(jxa, /y \+= 23;/);
+  assert.match(jxa, /sizeFont = priced \? 7\.5 : 8/);
+  assert.match(jxa, /p\.transferSummary\[1\].*?11, 8\.5, true/);
+  assert.match(jxa, /p\.address.*?maxY - 11, w, 11, 8\.5/);
+  assert.match(jxa, /baseRowH = \(bodyFont <= 8\.5 \? 4\.0 : 4\.5\) \* ptPerMm/);
   assert.match(jxa, /w = 180\.0 \* ptPerMm/);
   assert.match(jxa, /cols\[cols\.length - 1\] === "金额"/);
   assert.match(jxa, /drawTxt\(sv\[sfi\],.*?bodyFont, false, "center", true\)/);
@@ -800,16 +877,19 @@ test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top 
               return count;
             }
             return JSON.stringify({ pages: Number(doc.pageCount), width: b.size.width, height: b.size.height,
-              headerTop: ink(254, 74, 274, 83), headerBottom: ink(254, 86, 274, 94),
-              lastRow: ink(535, 342, 554, 351), summary: ink(425, 368, 557, 377),
-              topMargin: ink(0, 0, b.size.width, 30), bottomMargin: ink(0, 377, b.size.width, b.size.height),
+              titleTop: ink(245, 45, 361, 51), titleBottom: ink(245, 53, 361, 60),
+              headerTop: ink(241, 85, 260, 93), headerBottom: ink(241, 94, 260, 101),
+              lastRow: ink(538, 330, 547, 338), summary: ink(465, 344, 558, 354),
+              topMargin: ink(0, 0, b.size.width, 40), bottomMargin: ink(0, 355, b.size.width, b.size.height),
               leftMargin: ink(0, 0, 47, b.size.height), rightMargin: ink(560, 0, b.size.width, b.size.height) });
           }
         `, '--', pdfPath], { encoding: 'utf8' }).trim();
         const parsed = JSON.parse(pageInk) as Record<string, number>;
         assert.equal(parsed.pages, 1);
         assert.ok(Math.abs(parsed.width! - 683.15) < 0.01 && Math.abs(parsed.height! - 396.85) < 0.01, pageInk);
-        assert.ok(parsed.headerTop! > 0 && parsed.headerBottom! > 0 && parsed.lastRow! > 0 && parsed.summary! > 0, pageInk);
+        for (const region of ['titleTop', 'titleBottom', 'headerTop', 'headerBottom', 'lastRow', 'summary']) {
+          assert.ok(parsed[region]! > 0, `${region}: ${pageInk}`);
+        }
         assert.deepEqual([parsed.topMargin, parsed.leftMargin, parsed.rightMargin, parsed.bottomMargin], [0, 0, 0, 0], pageInk);
       } finally { rmSync(dir, { recursive: true, force: true }); }
     }
@@ -836,12 +916,17 @@ test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top 
   assert.equal(salesCapPages[0]!.entries.filter(e => e.kind === 'row').length, 15);
 
   const css = readFileSync(new URL('./document-output.css', import.meta.url), 'utf8');
+  assert.match(css, /\.slip-title\{[^}]*font-size:18px;font-weight:700/);
+  assert.match(css, /\.slip-meta\{[^}]*font-size:11\.5px/);
+  for (const selector of ['pager', 'amount-box', 'address', 'void-banner', 'transfer-extra']) {
+    assert.match(css, new RegExp(`\\.slip-${selector}\\{[^}]*font-size:11px`));
+  }
   assert.match(css, /\.slip-sheet\{[^}]*aspect-ratio:241 \/ 140/);
   assert.match(css, /\.slip-sprocket\.left\{left:0;width:calc\(100% \* 17 \/ 241\)/);
   assert.match(css, /\.slip-sprocket\.right\{right:0;width:calc\(100% \* 44 \/ 241\)/);
   assert.match(css, /\.slip-printable\{position:absolute;left:calc\(100% \* 17 \/ 241\);width:calc\(100% \* 180 \/ 241\);top:0;bottom:0;padding:43px 0 21px/);
   assert.match(css, /\.slip-table td\{[^}]*vertical-align:middle;[^}]*height:var\(--slip-row-h\)/);
-  assert.match(css, /\.slip-sub-group td\{height:25\.7px\}/);
+  assert.match(css, /\.slip-sub-group td\{height:25px\}/);
   assert.match(css, /td\.slip-num\{text-align:center;[^}]*word-break:break-all/);
   assert.match(css, /td\.slip-subtotal-label\{text-align:right/);
   assert.match(css, /\.slip-sub-group td:first-child\{text-align:left/);
@@ -851,9 +936,9 @@ test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top 
   assert.match(tsx, /length: 11/);
   assert.match(tsx, /241×140mm/);
   assert.match(tsx, /左禁打区 17mm.*右安全留白 44mm/);
-  assert.match(tsx, /'--slip-row-h': compact \? '15\.8px' : '17\.4px'/);
-  assert.match(tsx, /需要 v6/);
-  assert.match(tsx, /v6 打印小助手/);
+  assert.match(tsx, /'--slip-row-h': compact \? '15\.1px' : '17px'/);
+  assert.match(tsx, /需要 v7/);
+  assert.match(tsx, /v7 打印小助手/);
   assert.doesNotMatch(tsx, /制单人|审核人|打印人|签收人/);
   assert.match(tsx, /isTransfer \? '4\. 单据抬头' : '4\. 单据抬头与底部地址'/);
   assert.match(tsx, /\{!isTransfer && <label className="slip-check-card">/);
