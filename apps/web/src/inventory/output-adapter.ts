@@ -77,10 +77,9 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
       }
       if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/x-ndjson' || !response.body) { void response.body?.cancel().catch(() => {}); return invalid(); }
       reader = response.body.getReader();
-      let summary: Omit<InventoryOutputData, 'products'> | null = null, complete = false, sum = 0n, unknownCells = 0;
-      let emittedProducts=0;const ids = new Set<string>(), skus = new Set<string>();
-      release=()=>{ids.clear();skus.clear();};
-      let warehouseIds: readonly string[] | null = null;
+      let summary: Omit<InventoryOutputData, 'products'> | null = null, complete = false, sum = 0n, unknownCells = 0, emittedProducts = 0;
+      const ids = new Set<string>(), skus = new Set<string>(), labelCounts = new Map<string, number>(), warehouseLabelById = new Map<string, string>(), warehouseIdByLabel = new Map<string, string>();
+      release = () => { ids.clear(); skus.clear(); labelCounts.clear(); warehouseLabelById.clear(); warehouseIdByLabel.clear(); };
       const consume = (parts: readonly Uint8Array[], bytes: number):InventoryOutputChunk|undefined => {
         active(); if (complete || !bytes) return invalid();
         const joined = new Uint8Array(bytes); let offset = 0;
@@ -94,7 +93,9 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
           if (kind !== 'summary' || typeof row.readReference !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(row.readReference) || !Array.isArray(row.warehouseLabels) || row.warehouseLabels.some(label => typeof label !== 'string' || !label.trim())) return invalid();
           const exactTotalProducts = count(row.exactTotalProducts);
           if (filter.products.length && exactTotalProducts > filter.products.length) return invalid();
-          summary = { readReference: row.readReference, exactTotalProducts, warehouseLabels: row.warehouseLabels as string[], allMatchesTotal: total(row.allMatchesTotal) }; return {kind:'summary',...summary};
+          summary = { readReference: row.readReference, exactTotalProducts, warehouseLabels: row.warehouseLabels as string[], allMatchesTotal: total(row.allMatchesTotal) };
+          for (const lbl of summary.warehouseLabels) labelCounts.set(lbl, (labelCounts.get(lbl) ?? 0) + 1);
+          return {kind:'summary',...summary};
         }
         if (kind === 'product') {
           const row = record(value, ['kind', 'product']);
@@ -102,11 +103,11 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
           try { product = inventoryProductResponse(row.product, filter, summary.warehouseLabels); } catch { return invalid(); }
           if (ids.has(product.id) || emittedProducts >= summary.exactTotalProducts) return invalid();
           const productSkus = new Set<string>();
-          for (const group of product.colorFits) {
-            const groupWarehouses = group.rows.map(row => row.warehouse.id);
-            if (!warehouseIds) warehouseIds = groupWarehouses;
-            if (groupWarehouses.some((id, index) => warehouseIds![index] !== id)) return invalid();
-            for (const row of group.rows) for (const cell of Object.values(row.cells)) if (cell.skuId !== null) productSkus.add(cell.skuId);
+          for (const group of product.colorFits) for (const row of group.rows) {
+            const prevLabel = warehouseLabelById.get(row.warehouse.id); if (prevLabel !== undefined && prevLabel !== row.warehouse.label) return invalid();
+            warehouseLabelById.set(row.warehouse.id, row.warehouse.label);
+            if (labelCounts.get(row.warehouse.label) === 1) { const prevId = warehouseIdByLabel.get(row.warehouse.label); if (prevId !== undefined && prevId !== row.warehouse.id) return invalid(); warehouseIdByLabel.set(row.warehouse.label, row.warehouse.id); }
+            for (const cell of Object.values(row.cells)) if (cell.skuId !== null) productSkus.add(cell.skuId);
           }
           for (const sku of productSkus) { if (skus.has(sku)) return invalid(); skus.add(sku); }
           ids.add(product.id); emittedProducts++; sum += BigInt(product.total.knownQuantity); unknownCells += product.total.unknownCells; if (!Number.isSafeInteger(unknownCells)) return invalid(); return {kind:'product',product};
