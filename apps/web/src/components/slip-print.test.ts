@@ -9,6 +9,7 @@ import { detail as transferFixture } from '../transfers/tests/fixtures.ts';
 import { salesDocumentOutput, transferDocumentOutput } from './document-output-contracts.ts';
 import {
   DEFAULT_SLIP_PRINT_CONFIG,
+  SLIP_PRINTABLE_WIDTH_MM,
   clampSlipConfig,
   createDocumentPrintHtml,
   paginateSlipDocument,
@@ -16,7 +17,8 @@ import {
 } from './slip-print.ts';
 import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript, probeLocalPrintBridge, resolveLocalPrinterName } from './local-print-bridge.ts';
 
-test('sales and transfer share 241×140mm paper, a 190mm print area and the approved metadata order', () => {
+test('sales and transfer share 241×140mm paper, a 180mm print area and centered table data', () => {
+  assert.equal(SLIP_PRINTABLE_WIDTH_MM, 180);
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.viewMode, 'print-only');
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesTitle, '奈爵服饰 · 销货单');
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferTitle, '奈爵服饰 · 调拨单');
@@ -44,25 +46,46 @@ test('sales and transfer share 241×140mm paper, a 190mm print area and the appr
   const { slipPrint: _slip, ...legacyOutput } = transferDoc;
   const fallback = createDocumentPrintHtml(legacyOutput);
   assert.match(fallback, /@page\{size:241mm 140mm;margin:0\}/);
+  assert.match(fallback, /\.paper\{padding:4\.5mm 44mm 4\.5mm 17mm\}/);
   assert.doesNotMatch(fallback, /制单人|审核人|打印人|签收人|旧审核签名/);
   for (const [doc, hideSalesPrice, labels, widths] of [
-    [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5.5, 21.5, 22, 18.5, ...Array(8).fill(10.25), 9, 15, 16.5]],
-    [salesDoc, true, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [6, 23.5, 25.5, 19.5, ...Array(8).fill(13), 11.5]],
-    [transferDoc, false, ['单据日期', '单据编号', '备注', '调出仓库', '调入仓库', '负责人'], [6, 23.5, 25.5, 19.5, ...Array(8).fill(13), 11.5]],
+    [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5, 20, 21, 17, ...Array(8).fill(9.75), 9, 14.5, 15.5]],
+    [salesDoc, true, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5.5, 22, 24.5, 18, ...Array(8).fill(12.25), 12]],
+    [transferDoc, false, ['单据日期', '单据编号', '备注', '调出仓库', '调入仓库', '负责人'], [5.5, 22, 24.5, 18, ...Array(8).fill(12.25), 12]],
   ] as const) {
     const config = { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice }, slip = doc.slipPrint!;
     const html = createDocumentPrintHtml(doc, config);
     assert.match(html, /\.sheet\{position:relative;width:241mm;height:140mm/);
-    assert.match(html, /\.inner\{position:absolute;left:25\.5mm;right:25\.5mm;top:0;bottom:0;padding:4\.5mm 0 4\.5mm/);
+    assert.match(html, /\.inner\{position:absolute;left:17mm;width:180mm;top:0;bottom:0;padding:4\.5mm 0 4\.5mm/);
+    assert.match(html, /th,td\{[^}]*vertical-align:middle/);
+    assert.match(html, /\.center\{text-align:center/);
+    assert.match(html, /<td colspan="12" class="right num-cell">/);
+    const goodsBody = /<table class="main">.*?<tbody>(.*?)<\/tbody>/s.exec(html)![1]!;
+    const goodsRows = [...goodsBody.matchAll(/<tr>(.*?)<\/tr>/gs)];
+    assert.ok(goodsRows.length > 0);
+    for (const [, row] of goodsRows) {
+      const classes = [...row!.matchAll(/<td class="([^"]+)">/g)].map(match => match[1]);
+      assert.equal(classes.length, widths.length);
+      assert.ok(classes.every(value => value?.startsWith('center ')));
+    }
     const meta = /<div class="meta">(.*?)<div class="body">/.exec(html)![1]!;
     assert.deepEqual([...meta.matchAll(/<strong>(.*?)：<\/strong>/g)].map(match => match[1]), labels);
     assert.deepEqual([...html.matchAll(/<col style="width:([\d.]+)mm">/g)].map(match => Number(match[1])), widths);
-    assert.equal(widths.reduce((total, width) => total + width, 0), 190);
+    assert.equal(widths.reduce((total, width) => total + width, 0), SLIP_PRINTABLE_WIDTH_MM);
     const req = buildLocalPrintBridgeRequest(slip, paginateSlipDocument(slip, config), config, 'EPSON');
     assert.deepEqual(req.pages[0]!.meta.map(([key]) => key), labels);
     assert.equal(req.pages[0]!.meta.find(([key]) => key === '负责人')?.[1], doc.kind === 'sales' ? '陈敏' : '林清↵远');
-    assert.deepEqual(req.pages[0]!.widthsRatio, widths.map(width => width / 190));
+    assert.deepEqual(req.pages[0]!.widthsRatio, widths.map(width => width / SLIP_PRINTABLE_WIDTH_MM));
+    for (const page of req.pages.filter(page => page.isGoodsPage)) {
+      assert.deepEqual(page.alignments, page.columns.map(() => 'center'));
+    }
     assert.doesNotMatch(html + JSON.stringify(req), /制单人|审核人|打印人|签收人|旧审核签名|makerName|auditorName|printerUserName|"footer":/);
+  }
+  const settlementBody = /<table class="settle[^"]*">.*?<tbody>(.*?)<\/tbody>/s.exec(salesHtml)![1]!;
+  const settlementRows = [...settlementBody.matchAll(/<tr>(.*?)<\/tr>/gs)];
+  assert.ok(settlementRows.length > 0);
+  for (const [, row] of settlementRows) {
+    assert.deepEqual([...row!.matchAll(/<td class="([^"]+)">/g)].map(match => match[1]), Array(4).fill('center num-cell'));
   }
   assert.doesNotMatch(createDocumentPrintHtml(salesDoc, { showAddress: false }), /杭州市上城区/);
   const zeroLine = { ...transfer.document.lines[1]!, quantity: '0' };
@@ -353,7 +376,8 @@ test('8-size-column priced sales slip wraps long size headers without truncation
   for (const label of ['185/\n2XL', '190/\n3XL', '200/\n5XL', '205/\n6XL']) {
     assert.ok(html.includes(`<th class="size-head">${label}</th>`));
   }
-  assert.match(html, /class="center size-head">无尺码<\/td>/);
+  assert.match(html, /class="center size-head">无尺\n码<\/td>/);
+  assert.match(html, /<td colspan="4" class="left">尺码组切换：/);
   assert.match(html, /height:7\.4mm/);
   assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:pre-line;[^}]*font-size:8\.5pt/);
 
@@ -373,7 +397,7 @@ test('8-size-column priced sales slip wraps long size headers without truncation
     const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 });
     const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 }, 'EPSON_LQ');
     assert.ok(req.pages[0]!.columns.includes('185/\n2XL') && req.pages[0]!.columns.includes('205/\n6XL'));
-    assert.ok(req.pages[0]!.rows.some(row => row.kind === 'group' && row.cells.includes('无尺码')));
+    assert.ok(req.pages[0]!.rows.some(row => row.kind === 'group' && row.cells.includes('无尺\n码')));
     let dir: string | null = null;
     try {
       dir = mkdtempSync(join(tmpdir(), 'naijue-mac-helper-'));
@@ -535,8 +559,8 @@ test('oversized 240-char historical size snapshot compacts table header tag and 
   });
   const mlPages = paginateSlipDocument(mlDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
   const mlReq = buildLocalPrintBridgeRequest(mlDoc.slipPrint!, mlPages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
-  assert.doesNotMatch(JSON.stringify(mlReq.pages), /\\n|\\r/, 'embedded newlines collapse to spaces for native renderers');
-  assert.ok(mlPages.flatMap(p => p.settlements).map(s => s.accountName).join('').includes('户39'));
+  const printedAccounts = mlReq.pages.flatMap(page => page.settlements).map(settlement => settlement.account).join('');
+  assert.equal(printedAccounts, multilineAcct.replaceAll('\n', '↵'), 'account text keeps all characters with inline newline markers');
 });
 
 test('sales slip preserves non-gift quantity summary for mixed gift orders and marks unknown gift intent as 未记录', () => {
@@ -599,7 +623,7 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: false, printers: bridge.printers }), '');
 });
 
-test('20-row transfer fits on one 241x140mm sheet with summary intact, and helpers require v3 paper support', async () => {
+test('20-row transfer fits on one 241x140mm sheet and v4 helpers share the print geometry', async () => {
   const tSource = transferFixture();
   const baseLine = tSource.document.lines[0]!, baseSku = tSource.catalog.skus[0]!;
   const skus = Array.from({ length: 20 }, (_, idx) => ({
@@ -645,17 +669,22 @@ test('20-row transfer fits on one 241x140mm sheet with summary intact, and helpe
   const winPs1B64 = buildLocalPrintHelperScript('windows').content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
   const winPs1 = Buffer.from(winPs1B64, 'base64').toString('utf8');
   assert.match(winPs1, /Naijue241x140.*949,551/);
-  assert.match(winPs1, /TranslateTransform\(-\[float\]\$e\.PageSettings\.HardMarginX, -\[float\]\$e\.PageSettings\.HardMarginY\)[\s\S]*\$ox=\(25\.5/);
-  assert.match(winPs1, /\$w=190\.0\*\$mmToUnit/);
-  assert.match(winPs1, /LineAlignment='Center'/);
-  assert.match(winPs1, /version=3;paperSize='241x140mm'/);
+  assert.match(winPs1, /TranslateTransform\(-\[float\]\$e\.PageSettings\.HardMarginX, -\[float\]\$e\.PageSettings\.HardMarginY\)/);
+  assert.match(winPs1, /\$ox=\(17\.0\+\[double\]\$job\.offsetXMm\)\*\$mmToUnit/);
+  assert.match(winPs1, /\$w=180\.0\*\$mmToUnit/);
+  for (const [variable, alignment] of [['$sfLW', 'Near'], ['$sfCW', 'Center'], ['$sfRW', 'Far']]) {
+    assert.ok(winPs1.includes(variable + '=[System.Drawing.StringFormat]::new([System.Drawing.StringFormat]::GenericTypographic); ' + variable + ".Alignment='" + alignment + "'; " + variable + ".LineAlignment='Center'"));
+  }
+  assert.match(winPs1, /\$cols\[\$cols\.Count-1\] -eq '金额'/);
+  assert.match(winPs1, /DrawString\(\$sv\[\$c\],.*?\$srH\),\$sfCW\)/);
+  assert.match(winPs1, /version=4;paperSize='241x140mm'/);
   assert.doesNotMatch(winPs1, /\$p\.footer|制单人|审核人|打印人|签收人/);
 
   const origFetch = globalThis.fetch;
   try {
     for (const [version, paperSize, current] of [
       [undefined, undefined, false], [1, '241x140mm', false], [2, '241x93mm', false],
-      [2, '241x140mm', false], [3, '241x93mm', false], [3, '241x140mm', true], [4, '241x140mm', true],
+      [2, '241x140mm', false], [3, '241x140mm', false], [4, '241x93mm', false], [4, '241x140mm', true], [5, '241x140mm', true],
     ] as const) {
       const printers = [{ name: 'EPSON', isDefault: true }];
       globalThis.fetch = async () => Response.json({ ok: true, service: 'naijue-print-helper', version, paperSize, platform: 'win32', printers });
@@ -666,15 +695,18 @@ test('20-row transfer fits on one 241x140mm sheet with summary intact, and helpe
     globalThis.fetch = origFetch;
   }
 
+  const macScript = buildLocalPrintHelperScript('macos').content;
+  const [perlMatch, jxaMatch] = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)];
+  const plSource = Buffer.from(perlMatch![1]!, 'base64').toString('utf8');
+  const jxa = Buffer.from(jxaMatch![1]!, 'base64').toString('utf8');
+  assert.match(plSource, /media=Custom\.241x140mm/);
+  assert.match(plSource, /version => 4, paperSize => '241x140mm'/);
+  assert.match(jxa, /ox = \(17\.0 \+ offsetX\) \* ptPerMm/);
+  assert.match(jxa, /w = 180\.0 \* ptPerMm/);
+  assert.match(jxa, /cols\[cols\.length - 1\] === "金额"/);
+  assert.match(jxa, /drawTxt\(sv\[sfi\],.*?bodyFont, false, "center", true\)/);
+  assert.doesNotMatch(jxa, /p\.footer|制单人|审核人|打印人|签收人/);
   if (process.platform === 'darwin') {
-    const macScript = buildLocalPrintHelperScript('macos').content;
-    const jxaMatch = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)][1]!;
-    const plSource = Buffer.from([...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)][0]![1]!, 'base64').toString('utf8');
-    assert.match(plSource, /media=Custom\.241x140mm/);
-    assert.match(plSource, /version => 3, paperSize => '241x140mm'/);
-    const jxa = Buffer.from(jxaMatch[1]!, 'base64').toString('utf8');
-    assert.match(jxa, /w = 190\.0 \* ptPerMm/);
-    assert.doesNotMatch(jxa, /p\.footer|制单人|审核人|打印人|签收人/);
     let dir: string | null = null;
     try { dir = mkdtempSync(join(tmpdir(), 'naijue-20r-')); } catch (err) {
       const code = (err as NodeJS.ErrnoException | null)?.code;
@@ -700,9 +732,9 @@ test('20-row transfer fits on one 241x140mm sheet with summary intact, and helpe
               return count;
             }
             return JSON.stringify({ pages: Number(doc.pageCount), width: b.size.width, height: b.size.height,
-              headerTop: ink(287, 75, 307, 82), headerBottom: ink(287, 83, 307, 93),
-              lastRow: ink(580, 320, 605, 341), summary: ink(470, 348, 611, 377),
-              leftMargin: ink(0, 0, 70, 390), rightMargin: ink(614, 0, 682, 390), bottomMargin: ink(70, 394, 614, 396) });
+              headerTop: ink(254, 75, 274, 82), headerBottom: ink(254, 83, 274, 93),
+              lastRow: ink(535, 320, 554, 341), summary: ink(425, 348, 557, 377),
+              leftMargin: ink(0, 0, 47, 390), rightMargin: ink(560, 0, 682, 390), bottomMargin: ink(47, 394, 560, 396) });
           }
         `, '--', pdfPath], { encoding: 'utf8' }).trim();
         const parsed = JSON.parse(bottomInk) as Record<string, number>;
@@ -736,11 +768,20 @@ test('20-row transfer fits on one 241x140mm sheet with summary intact, and helpe
 
   const css = readFileSync(new URL('./document-output.css', import.meta.url), 'utf8');
   assert.match(css, /\.slip-sheet\{[^}]*aspect-ratio:241 \/ 140/);
+  assert.match(css, /\.slip-sprocket\.left\{left:0;width:calc\(100% \* 17 \/ 241\)/);
+  assert.match(css, /\.slip-sprocket\.right\{right:0;width:calc\(100% \* 44 \/ 241\)/);
+  assert.match(css, /\.slip-printable\{position:absolute;left:calc\(100% \* 17 \/ 241\);width:calc\(100% \* 180 \/ 241\)/);
+  assert.match(css, /\.slip-table td\{[^}]*vertical-align:middle/);
+  assert.match(css, /td\.slip-num\{text-align:center;[^}]*word-break:break-all/);
+  assert.match(css, /td\.slip-subtotal-label\{text-align:right/);
+  assert.match(css, /\.slip-sub-group td:first-child\{text-align:left/);
   assert.match(css, /\.slip-sheet\.is-realistic \.slip-table th\{[^}]*background:/);
 
   const tsx = readFileSync(new URL('./document-output.tsx', import.meta.url), 'utf8');
   assert.match(tsx, /length: 11/);
   assert.match(tsx, /241×140mm/);
+  assert.match(tsx, /左禁打区 17mm.*右安全留白 44mm/);
+  assert.match(tsx, /需要 v4/);
   assert.doesNotMatch(tsx, /制单人|审核人|打印人|签收人/);
   assert.match(tsx, /isTransfer \? '4\. 单据抬头' : '4\. 单据抬头与底部地址'/);
   assert.match(tsx, /\{!isTransfer && <label className="slip-check-card">/);
