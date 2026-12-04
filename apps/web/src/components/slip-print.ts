@@ -74,11 +74,13 @@ function compareSizes(a: string, b: string): number {
   const ra = ALPHA_RANK[a.trim().toUpperCase()] ?? 99, rb = ALPHA_RANK[b.trim().toUpperCase()] ?? 99;
   return ra !== rb ? ra - rb : a.localeCompare(b, 'zh-CN');
 }
-function padStrings(items: readonly string[], slotCount: number, trailing = '', trailingIndex = -1): readonly string[] {
-  const slots = items.slice(0, slotCount);
-  if (trailingIndex >= 0) trailing = slots.splice(trailingIndex, 1)[0]!;
-  if (slots.length < slotCount) slots.push(...Array<string>(slotCount - slots.length - 1).fill(''), trailing);
-  return slots;
+function buildSizeBand(sizes: readonly string[], slotCount: number, headerOf: (size: string) => string) {
+  const noSizeIndices = sizes.flatMap((size, index) => size.trim() === '无尺码' ? [index] : []), indices = sizes.map((_, index) => index);
+  const pinned = noSizeIndices.length === 1 ? indices.splice(noSizeIndices[0]!, 1)[0] : undefined;
+  const slots = Array.from({ length: slotCount }, (_, slot) => slot === slotCount - 1 && pinned !== undefined ? pinned : indices[slot]);
+  const project = (cells: readonly string[], placeholder = '') =>
+    slots.map((index, slot) => index !== undefined ? cells[index]! : slot === slotCount - 1 ? placeholder : '');
+  return { sizes: project(sizes.map(headerOf), noSizeIndices.length === 0 ? '无尺码' : ''), quantities: project };
 }
 const FIXED_SIZE_SLOTS = 11;
 export const SLIP_PRINTABLE_WIDTH_MM = 180;
@@ -177,22 +179,21 @@ export function buildSalesSlipPrint(data: SalesDetailDto): SlipPrintDocument {
     entry.sizeQty.set(size, (entry.sizeQty.get(size) ?? 0n) + qty);
     entry.sizeAmount.set(size, (entry.sizeAmount.get(size) ?? 0n) + amount);
   }
-  const familyLabels = { all: '', tops: '上装尺码', numeric: '裤装尺码', other: '其他尺码' };
-  const rows: SlipMatrixRow[] = [];
-  const sizeCompactor = makeSizeHeaderCompactor(all), noSizeIndex = unified ? all.findIndex(size => size.trim() === '无尺码') : -1;
-  const sharedHeader = unified ? padStrings(all.map(sizeCompactor.headerOf), slotCount, '无尺码', noSizeIndex) : null;
+  const familyLabels = { all: '', tops: '上装尺码', numeric: '裤装尺码', other: '其他尺码' }, rows: SlipMatrixRow[] = [];
+  const sizeCompactor = makeSizeHeaderCompactor(all), sharedBand = unified ? buildSizeBand(all, slotCount, sizeCompactor.headerOf) : null;
   for (const entry of grouped.values()) {
     const allSizes = orderedSizes[entry.family], isMultiChunk = allSizes.length > slotCount;
     for (let start = 0; start < allSizes.length; start += slotCount) {
       const slice = allSizes.slice(start, start + slotCount);
       const activeMask = slice.map(size => (entry.sizeQty.get(size) ?? 0n) !== 0n || (entry.sizeAmount.get(size) ?? 0n) !== 0n);
       if (isMultiChunk && !activeMask.some(Boolean)) continue;
+      const band = sharedBand ?? buildSizeBand(slice, slotCount, sizeCompactor.headerOf);
       const chunkQty = slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n);
       const chunkAmt = slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n);
       rows.push({
-        groupKey: `${entry.family}:${start}`, groupLabel: familyLabels[entry.family], sizes: sharedHeader ?? padStrings(slice.map(sizeCompactor.headerOf), slotCount),
+        groupKey: `${entry.family}:${start}`, groupLabel: familyLabels[entry.family], sizes: band.sizes,
         productName: entry.productName, productCode: entry.productCode, colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, activeMask),
-        quantities: padStrings(slice.map(size => { const v = entry.sizeQty.get(size); return v ? v.toString() : ''; }), slotCount, '', noSizeIndex),
+        quantities: band.quantities(slice.map(size => { const v = entry.sizeQty.get(size); return v ? v.toString() : ''; })),
         rowQuantity: chunkQty.toString(), unitPrice: entry.unitPrice, rowAmount: formatMinorMoney(chunkAmt.toString()), rowAmountMinor: chunkAmt,
       });
     }
@@ -226,19 +227,18 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
   unifiedMembers.sort((a, b) => Number(classifySize(a.name) === 'other') - Number(classifySize(b.name) === 'other'));
   const names = unifiedMembers.map(member => member.name);
   const slotCount = FIXED_SIZE_SLOTS, { headerOf, notesFor } = makeSizeHeaderCompactor(names);
-  const sharedHeader = unifiedMembers.length <= slotCount && new Set(names).size === unifiedMembers.length ? padStrings(names.map(headerOf), slotCount, '无尺码', names.findIndex(name => name.trim() === '无尺码')) : null;
+  const sharedBand = unifiedMembers.length <= slotCount && new Set(names).size === unifiedMembers.length ? buildSizeBand(names, slotCount, headerOf) : null;
   for (const { group, rows: matrixRows } of matrices) {
-    const columns = sharedHeader ? unifiedMembers : group.members;
+    const columns = sharedBand ? unifiedMembers : group.members;
     for (let start = 0; start < columns.length; start += slotCount) {
       const slice = columns.slice(start, start + slotCount), rawSizeLabels = slice.map(member => member.name);
-      const fitsOneHeader = columns.length <= slotCount, noSizeIndex = fitsOneHeader ? rawSizeLabels.findIndex(name => name.trim() === '无尺码') : -1;
-      const sizes = sharedHeader ?? padStrings(rawSizeLabels.map(headerOf), slotCount, fitsOneHeader ? '无尺码' : '', noSizeIndex);
+      const band = sharedBand ?? buildSizeBand(rawSizeLabels, slotCount, headerOf);
       for (const row of matrixRows) {
         const counts = slice.map(member => row.quantities.get(row.skus.get(member.sizeId)?.skuId ?? '') ?? 0n);
         const colorLabel = `${cleanInline(row.current.colorName)}/${cleanInline(fitLabelOf(row.current.fitName))}${notesFor(rawSizeLabels, counts.map(Boolean))}`;
         rows.push({
-          groupKey: sharedHeader ? 'all' : `${group.sizeGroupId}:${start}`, groupLabel: cleanInline(group.name), sizes,
-          productName: cleanInline(row.current.productName), productCode: cleanInline(row.current.productCode), colorLabel, quantities: padStrings(counts.map(qty => qty ? qty.toString() : ''), slotCount, '', noSizeIndex),
+          groupKey: sharedBand ? 'all' : `${group.sizeGroupId}:${start}`, groupLabel: cleanInline(group.name), sizes: band.sizes,
+          productName: cleanInline(row.current.productName), productCode: cleanInline(row.current.productCode), colorLabel, quantities: band.quantities(counts.map(qty => qty ? qty.toString() : '')),
           rowQuantity: counts.reduce((sum, qty) => sum + qty, 0n).toString(), unitPrice: null, rowAmount: null, rowAmountMinor: null,
         });
       }
@@ -303,7 +303,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
   interface RawPage { isGoodsPage: boolean; isLastGoodsPage: boolean; headerSizes: readonly string[]; entries: SlipPageEntry[]; qty: bigint; amountMinor: bigint; visualUsed: number; settlements: SlipPageSettlementItem[]; }
   const pages: RawPage[] = [];
   if (slip.rows.length === 0) {
-    pages.push({ isGoodsPage: true, isLastGoodsPage: true, headerSizes: padStrings([], slip.slotCount, '无尺码'), entries: [], qty: 0n, amountMinor: 0n, visualUsed: 1, settlements: [] });
+    pages.push({ isGoodsPage: true, isLastGoodsPage: true, headerSizes: Array.from({ length: slip.slotCount }, (_, slot) => slot === slip.slotCount - 1 ? '无尺码' : ''), entries: [], qty: 0n, amountMinor: 0n, visualUsed: 1, settlements: [] });
   } else {
     let current: RawPage | null = null, currentGroupKey = '';
     const emptyQuantities = Array.from({ length: slip.slotCount }, () => ''), sliceBudget = Math.max(7, Math.min(18, maxLines));

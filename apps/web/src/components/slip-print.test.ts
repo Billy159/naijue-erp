@@ -356,9 +356,32 @@ test('multi-chunk (>11 sizes) sales row attributes exact amount per chunk withou
   assert.equal(pages.length, 1);
   assert.equal(pages[0]!.pageQuantity, '14');
   assert.equal(pages[0]!.pageAmountText, '1,500.00');
+  assert.deepEqual(pages[0]!.headerSizes, sizes.slice(0, 11));
+  assert.deepEqual(rows[1]!.sizes, ['39', ...Array(9).fill(''), '无尺码']);
+  assert.deepEqual(rows[1]!.quantities, ['1', ...Array(10).fill('')]);
   assert.deepEqual(pages[0]!.entries.filter(entry => entry.kind === 'group').map(entry => entry.sizes[0]), ['39']);
   const transferHtml = createDocumentPrintHtml(transferDocumentOutput(transferFixture()));
   assert.match(transferHtml, /vertical-align:middle;white-space:normal;overflow-wrap:anywhere/);
+});
+
+test('sales pins the other size band’s 无尺码 and quantity to slot eleven', () => {
+  const source = salesFixture(), baseLine = source.document.lines[0]!;
+  const numeric = Array.from({ length: 11 }, (_, index) => String(28 + index));
+  const lines = [...numeric, '无尺码'].map((sizeName, index) => ({
+    ...baseLine, id: uuid(100 + index) as typeof baseLine.id, skuId: uuid(200 + index) as typeof baseLine.skuId,
+    quantity: sizeName === '无尺码' ? '7' : '1', dealPrice: '10000',
+    lineAmount: sizeName === '无尺码' ? '70000' : '10000', isGift: false,
+    snapshot: { ...baseLine.snapshot, sizeName },
+  }));
+  const slip = salesDocumentOutput({ ...source, document: { ...source.document, lines } }).slipPrint!;
+  const [page] = paginateSlipDocument(slip, DEFAULT_SLIP_PRINT_CONFIG);
+  const blank = Array(10).fill('');
+  assert.deepEqual(page!.headerSizes, numeric);
+  assert.deepEqual(slip.rows[0]!.quantities, Array(11).fill('1'));
+  assert.deepEqual(page!.entries.filter(entry => entry.kind === 'group').map(entry => [entry.label, entry.sizes]), [
+    ['其他尺码', [...blank, '无尺码']],
+  ]);
+  assert.deepEqual(slip.rows[1]!.quantities, [...blank, '7']);
 });
 
 test('11-size-column priced sales slip wraps long size headers without truncation and reserves extra header height', () => {
@@ -746,6 +769,31 @@ test('transfer unifies eleven sizes across sections and restores section headers
     document: { ...source.document, lines: lines.slice(0, 1) },
   }).slipPrint!;
   assert.deepEqual(wide.rows.map(row => [row.sizes[0], row.rowQuantity]), [['160/XS', '1'], ['均码', '0']]);
+  assert.deepEqual(wide.rows[1]!.sizes, ['均码', ...Array(9).fill(''), '无尺码']);
+});
+
+test('transfer pins the second size chunk’s 无尺码 and quantity to slot eleven', () => {
+  const source = transferFixture(), baseLine = source.document.lines[0]!, baseSku = source.catalog.skus[0]!;
+  const regular = ['155/XXS', ...topSizeNames.slice(0, -1)];
+  const members = [...regular, '无尺码'].map((name, index) => ({
+    sizeId: uuid(60 + index) as typeof baseSku.sizeId, code: name, name, displayOrder: index,
+  }));
+  const skus = [members[10]!, members[11]!].map((member, index) => ({
+    ...baseSku, sizeId: member.sizeId, skuId: uuid(100 + index) as typeof baseSku.skuId,
+  }));
+  const lines = skus.map((sku, index) => ({
+    ...baseLine, id: uuid(200 + index) as typeof baseLine.id, lineNo: index + 1, skuId: sku.skuId, quantity: index === 0 ? '2' : '7',
+  }));
+  const slip = transferDocumentOutput({ ...source,
+    catalog: { skus, sizeGroups: [{ ...source.catalog.sizeGroups[0]!, members }] },
+    document: { ...source.document, lines },
+  }).slipPrint!;
+  const [page] = paginateSlipDocument(slip, DEFAULT_SLIP_PRINT_CONFIG);
+  const blank = Array(10).fill('');
+  assert.deepEqual(page!.headerSizes.map(size => size.replace('\n', '')), regular);
+  assert.deepEqual(slip.rows[0]!.quantities, [...blank, '2']);
+  assert.deepEqual(page!.entries.filter(entry => entry.kind === 'group').map(entry => entry.sizes), [[...blank, '无尺码']]);
+  assert.deepEqual(slip.rows[1]!.quantities, [...blank, '7']);
 });
 
 test('transfer prints distinct size IDs with the same name in separate cells', () => {
@@ -758,6 +806,12 @@ test('transfer prints distinct size IDs with the same name in separate cells', (
   assert.equal(sameGroup.rows.length, 1);
   assert.deepEqual(sameGroup.rows[0]!.quantities, ['3', '7', ...Array(9).fill('')]);
   assert.equal(sameGroup.rows[0]!.rowQuantity, '10');
+
+  const duplicateNoSize = transferDocumentOutput({ ...source, document: { ...source.document, lines },
+    catalog: { ...source.catalog, sizeGroups: [{ ...group, members: [first, second].map(member => ({ ...member, name: '无尺码' })) }] },
+  }).slipPrint!;
+  assert.deepEqual(duplicateNoSize.rows[0]!.sizes, ['无尺码', '无尺码', ...Array(9).fill('')]);
+  assert.deepEqual(duplicateNoSize.rows[0]!.quantities, ['3', '7', ...Array(9).fill('')]);
 
   const otherGroup = { ...group, sizeGroupId: uuid(99) as typeof group.sizeGroupId, name: '另一尺码组', members: [second] };
   const firstSku = source.catalog.skus[0]!, secondSku = source.catalog.skus[1]!;
