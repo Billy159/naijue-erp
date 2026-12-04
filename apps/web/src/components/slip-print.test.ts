@@ -16,27 +16,69 @@ import {
 } from './slip-print.ts';
 import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript, probeLocalPrintBridge, resolveLocalPrinterName } from './local-print-bridge.ts';
 
-test('sales and transfer print HTML use 241mm x 93mm wide-edge paper and default Naijue titles', () => {
+test('sales and transfer share 241×140mm paper, a 190mm print area and the approved metadata order', () => {
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.viewMode, 'print-only');
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesTitle, '奈爵服饰 · 销货单');
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferTitle, '奈爵服饰 · 调拨单');
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferRowsPerPage, 20);
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesRowsPerPage, 12);
 
-  const salesDoc = salesDocumentOutput(salesFixture(), { operatorName: '陈敏' });
+  const sales = salesFixture();
+  const salesDoc = salesDocumentOutput({ ...sales, referenceNames: { ...sales.referenceNames, salespersonName: '  陈敏  ', responsibleName: '另一引用' } });
   const salesHtml = createDocumentPrintHtml(salesDoc);
-  assert.match(salesHtml, /@page\{size:241mm 93mm;margin:0\}/);
+  assert.match(salesHtml, /@page\{size:241mm 140mm;margin:0\}/);
   assert.match(salesHtml, /<h1>奈爵服饰 · 销货单<\/h1>/);
-  assert.match(salesHtml, /打印人：<\/strong>陈敏/);
+  assert.match(salesHtml, /负责人：<\/strong>陈敏/);
+  assert.match(salesHtml, /抹零优惠：/);
   assert.match(salesHtml, /杭州市上城区九堡科兴街多立方公寓16幢8号/);
 
-  const transferDoc = transferDocumentOutput(transferFixture());
+  const transfer = transferFixture();
+  const transferDoc = transferDocumentOutput({ ...transfer, references: { ...transfer.references, responsibleName: '  林清\n远  ', approvedByName: '旧审核签名' } });
   assert.equal(transferDoc.title, '奈爵服饰 · 调拨单');
   assert.ok(!transferDoc.printSections!.some(sec => sec.rows.some(row => row.includes('—'))));
   const transferHtml = createDocumentPrintHtml(transferDoc);
-  assert.match(transferHtml, /@page\{size:241mm 93mm;margin:0\}/);
+  assert.match(transferHtml, /@page\{size:241mm 140mm;margin:0\}/);
   assert.match(transferHtml, /<h1>奈爵服饰 · 调拨单<\/h1>/);
   assert.match(transferHtml, /9007199254740995/); // exact BigInt sum preserved
+  assert.match(transferHtml, /负责人：<\/strong>林清↵远/);
+  const { slipPrint: _slip, ...legacyOutput } = transferDoc;
+  const fallback = createDocumentPrintHtml(legacyOutput);
+  assert.match(fallback, /@page\{size:241mm 140mm;margin:0\}/);
+  assert.doesNotMatch(fallback, /制单人|审核人|打印人|签收人|旧审核签名/);
+  for (const [doc, hideSalesPrice, labels, widths] of [
+    [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5.5, 21.5, 22, 18.5, ...Array(8).fill(10.25), 9, 15, 16.5]],
+    [salesDoc, true, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [6, 23.5, 25.5, 19.5, ...Array(8).fill(13), 11.5]],
+    [transferDoc, false, ['单据日期', '单据编号', '备注', '调出仓库', '调入仓库', '负责人'], [6, 23.5, 25.5, 19.5, ...Array(8).fill(13), 11.5]],
+  ] as const) {
+    const config = { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice }, slip = doc.slipPrint!;
+    const html = createDocumentPrintHtml(doc, config);
+    assert.match(html, /\.sheet\{position:relative;width:241mm;height:140mm/);
+    assert.match(html, /\.inner\{position:absolute;left:25\.5mm;right:25\.5mm;top:0;bottom:0;padding:4\.5mm 0 4\.5mm/);
+    const meta = /<div class="meta">(.*?)<div class="body">/.exec(html)![1]!;
+    assert.deepEqual([...meta.matchAll(/<strong>(.*?)：<\/strong>/g)].map(match => match[1]), labels);
+    assert.deepEqual([...html.matchAll(/<col style="width:([\d.]+)mm">/g)].map(match => Number(match[1])), widths);
+    assert.equal(widths.reduce((total, width) => total + width, 0), 190);
+    const req = buildLocalPrintBridgeRequest(slip, paginateSlipDocument(slip, config), config, 'EPSON');
+    assert.deepEqual(req.pages[0]!.meta.map(([key]) => key), labels);
+    assert.equal(req.pages[0]!.meta.find(([key]) => key === '负责人')?.[1], doc.kind === 'sales' ? '陈敏' : '林清↵远');
+    assert.deepEqual(req.pages[0]!.widthsRatio, widths.map(width => width / 190));
+    assert.doesNotMatch(html + JSON.stringify(req), /制单人|审核人|打印人|签收人|旧审核签名|makerName|auditorName|printerUserName|"footer":/);
+  }
+  assert.doesNotMatch(createDocumentPrintHtml(salesDoc, { showAddress: false }), /杭州市上城区/);
+  const zeroLine = { ...transfer.document.lines[1]!, quantity: '0' };
+  const sparse = transferDocumentOutput({ ...transfer, document: { ...transfer.document, lines: [transfer.document.lines[0]!, zeroLine] } });
+  assert.deepEqual(sparse.slipPrint!.rows[0]!.sizes, ['165/S', ...Array(7).fill('')]);
+  const allZero = transferDocumentOutput({ ...transfer, document: { ...transfer.document, lines: [zeroLine] } });
+  assert.deepEqual(allZero.slipPrint!.rows[0]!.sizes, ['165/S', '170/M', '175/L', '180/XL', ...Array(4).fill('')]);
+  assert.deepEqual(allZero.slipPrint!.rows[0]!.quantities, Array(8).fill(''));
+  for (const doc of [
+    salesDocumentOutput({ ...sales, document: { ...sales.document, lines: [] } }),
+    transferDocumentOutput({ ...transfer, document: { ...transfer.document, lines: [] } }),
+  ]) {
+    assert.equal(doc.slipPrint!.slotCount, 8);
+    assert.equal(doc.slipPrint!.responsibleName, '—');
+    assert.deepEqual(paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG)[0]!.headerSizes, Array(8).fill(''));
+  }
 });
 
 test('hideSalesPrice hides unit price, amount, discount and settlements WITHOUT renaming document title', () => {
@@ -53,18 +95,18 @@ test('hideSalesPrice hides unit price, amount, discount and settlements WITHOUT 
       ],
     },
   };
-  const doc = salesDocumentOutput(multiLineSales, { operatorName: '李仓库' });
+  const doc = salesDocumentOutput(multiLineSales);
   // Same style+color with different dealPrice splits into 2 rows
   assert.equal(doc.slipPrint?.rows.length, 2);
 
   const hiddenHtml = createDocumentPrintHtml(doc, { hideSalesPrice: true });
   assert.match(hiddenHtml, /<h1>奈爵服饰 · 销货单<\/h1>/);
   assert.doesNotMatch(hiddenHtml, /无价|发货联|仓库拣货装箱|单据类型/);
-  assert.doesNotMatch(hiddenHtml, /<th>单价<\/th>|<th>金额<\/th>|收款金额|抹零：/);
+  assert.doesNotMatch(hiddenHtml, /<th>单价<\/th>|<th>金额<\/th>|收款金额|抹零优惠/);
   assert.equal(resolveSlipTitle(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true }), '奈爵服饰 · 销货单');
 });
 
-test('multi-size-group pagination counts group switch rows and repeats header, subtotal and signatures per page', () => {
+test('multi-size-group pagination counts group switch rows and repeats header and subtotal per page', () => {
   const source = salesFixture();
   const baseLine = source.document.lines[0]!;
   const lines = [
@@ -92,7 +134,7 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
     document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '152000', orderDiscount: '0', netDue: '152000' }, lines },
   });
   const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 5 });
-  // 4 tops rows + switching to pants needs 2 slots (sub-header + row) > 5, so pants cleanly start on page 2
+  // 4 tops rows + switching to pants needs 3 slots (two-line sub-header + row) > 5, so pants cleanly start on page 2
   assert.equal(pages.length, 2);
   assert.equal(pages[0]!.pageQuantity, '8');
   assert.equal(pages[1]!.pageQuantity, '6');
@@ -100,7 +142,9 @@ test('multi-size-group pagination counts group switch rows and repeats header, s
   const html = createDocumentPrintHtml(doc, { salesRowsPerPage: 5 });
   assert.match(html, /第 1 \/ 2 页/);
   assert.match(html, /第 2 \/ 2 页/);
-  assert.equal((html.match(/签收人：/g) ?? []).length, 2);
+  assert.equal((html.match(/<div class="meta">/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /签收人/);
+  assert.match(html, /本页小计/);
 
   const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON LQ-630K');
   assert.equal(req.pages.length, 2);
@@ -277,13 +321,13 @@ test('multi-chunk (>8 sizes) sales row attributes exact amount per chunk without
     ['KZ-36', '2', '300.00'],
   ]);
   const transferHtml = createDocumentPrintHtml(transferDocumentOutput(transferFixture()));
-  assert.match(transferHtml, /td\.num-cell\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere/);
+  assert.match(transferHtml, /vertical-align:middle;white-space:normal;overflow-wrap:anywhere/);
 });
 
 test('8-size-column priced sales slip wraps long size headers without truncation and reserves extra header height', () => {
   const source = salesFixture();
   const baseLine = source.document.lines[0]!;
-  const eightSizes = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL'];
+  const eightSizes = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '200/5XL', '205/6XL'];
   const lines = eightSizes.map((sizeName, idx) => ({
     ...baseLine,
     id: `00000000-0000-0000-0000-0000000020${String(idx).padStart(2, '0')}` as typeof baseLine.id,
@@ -296,13 +340,22 @@ test('8-size-column priced sales slip wraps long size headers without truncation
   }));
   const doc = salesDocumentOutput({
     ...source,
-    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '160000', orderDiscount: '0', netDue: '160000' }, lines },
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '160000', orderDiscount: '0', netDue: '160000' }, lines: [
+      ...lines,
+      { ...lines[0]!, quantity: '0', lineAmount: '0', snapshot: { ...lines[0]!.snapshot, sizeName: '160/XS' } },
+      { ...lines[0]!, snapshot: { ...lines[0]!.snapshot, sizeName: '无尺码' } },
+    ] },
   });
   const html = createDocumentPrintHtml(doc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: false, offsetYMm: 3.5 });
-  assert.match(html, /<th class="size-head">190\/3XL<\/th>/);
-  assert.match(html, /<th class="size-head">195\/4XL<\/th>/);
-  assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere/);
-  assert.match(html, /\.inner\{position:absolute;left:12\.5mm;right:12\.5mm;top:0;bottom:0;padding:3\.5mm 3\.5mm 3\.5mm/);
+  assert.equal(doc.slipPrint!.slotCount, 8);
+  assert.equal(doc.slipPrint!.rows.length, 2);
+  assert.doesNotMatch(html, /160\/XS/);
+  for (const label of ['185/\n2XL', '190/\n3XL', '200/\n5XL', '205/\n6XL']) {
+    assert.ok(html.includes(`<th class="size-head">${label}</th>`));
+  }
+  assert.match(html, /class="center size-head">无尺码<\/td>/);
+  assert.match(html, /height:7\.4mm/);
+  assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:pre-line;[^}]*font-size:8\.5pt/);
 
   const macScript = buildLocalPrintHelperScript('macos').content;
   assert.doesNotMatch(macScript, /\bswiftc\b|\bpython3\b|\bpkill\b/);
@@ -319,6 +372,8 @@ test('8-size-column priced sales slip wraps long size headers without truncation
     const jxaSource = Buffer.from(matches[1]![1]!, 'base64');
     const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 });
     const req = buildLocalPrintBridgeRequest(doc.slipPrint!, pages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 }, 'EPSON_LQ');
+    assert.ok(req.pages[0]!.columns.includes('185/\n2XL') && req.pages[0]!.columns.includes('205/\n6XL'));
+    assert.ok(req.pages[0]!.rows.some(row => row.kind === 'group' && row.cells.includes('无尺码')));
     let dir: string | null = null;
     try {
       dir = mkdtempSync(join(tmpdir(), 'naijue-mac-helper-'));
@@ -343,7 +398,7 @@ test('8-size-column priced sales slip wraps long size headers without truncation
           ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
           function run(argv) {
             var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
-            var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(1024, 395), $.kPDFDisplayBoxMediaBox);
+            var thumb = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(1024, 595), $.kPDFDisplayBoxMediaBox);
             var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
             var whitePx = 0, inkPx = 0;
             for (var y = 12; y < 380; y += 2) {
@@ -533,7 +588,8 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   assert.equal(nonEmptyHeaders.length, 3);
   assert.equal(new Set(nonEmptyHeaders).size, 3, 'all 3 visually similar saved sizes get distinct column headers');
   const nlReq = buildLocalPrintBridgeRequest(nlCollisionDoc.slipPrint!, nlPages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
-  assert.doesNotMatch(JSON.stringify(nlReq.pages), /(?<!\\)\\n|\\r/);
+  assert.deepEqual(nlReq.pages[0]!.columns.slice(4, 7).map(label => label.replace(/\n/g, '')), ['码#1', '定制 加长', '码#2']);
+  assert.doesNotMatch(nlReq.pages[0]!.rows[0]!.cells.join(''), /[\r\n]/);
 
   const bridge = { connected: true, printers: [{ name: 'Adobe PDF', isDefault: false }, { name: 'EPSON LQ-630K', isDefault: true }] };
   assert.equal(resolveLocalPrinterName('', bridge), 'EPSON LQ-630K');
@@ -543,7 +599,7 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: false, printers: bridge.printers }), '');
 });
 
-test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner height, outdated helper is rejected, and Mac PDF renders footer cleanly', async () => {
+test('20-row transfer fits on one 241x140mm sheet with summary intact, and helpers require v3 paper support', async () => {
   const tSource = transferFixture();
   const baseLine = tSource.document.lines[0]!, baseSku = tSource.catalog.skus[0]!;
   const skus = Array.from({ length: 20 }, (_, idx) => ({
@@ -562,13 +618,19 @@ test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner heigh
     skuId: sku.skuId,
     quantity: '2',
   }));
-  const tDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus }, document: { ...tSource.document, lines: twentyLines } });
+  const sizeGroups = tSource.catalog.sizeGroups.map(group => ({ ...group, members: [
+    { ...group.members[0]!, name: '185/2XL' }, ...group.members.slice(1),
+  ] }));
+  const tDoc = transferDocumentOutput({ ...tSource, catalog: { skus, sizeGroups }, document: { ...tSource.document, lines: twentyLines } });
   const tPages = paginateSlipDocument(tDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
   assert.equal(tPages.length, 1);
   assert.equal(tPages[0]!.entries.filter(e => e.kind === 'row').length, 20);
   const tReq = buildLocalPrintBridgeRequest(tDoc.slipPrint!, tPages, { ...DEFAULT_SLIP_PRINT_CONFIG, offsetYMm: 3.5 }, 'EPSON_LQ');
   assert.equal(tReq.paperWidthMm, 241);
-  assert.equal(tReq.paperHeightMm, 93);
+  assert.equal(tReq.paperHeightMm, 140);
+  assert.equal(tReq.pages[0]!.bodyFontPt, 8.5);
+  assert.deepEqual(tReq.pages[0]!.columns.slice(4, 12), ['185/\n2XL', ...Array(7).fill('')]);
+  assert.match(createDocumentPrintHtml(tDoc), /--body-font:8\.5pt/);
 
   const voidTransferDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus }, document: { ...tSource.document, header: { ...tSource.document.header, status: 'VOID' }, lines: twentyLines } });
   const voidPages = paginateSlipDocument(voidTransferDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
@@ -582,20 +644,24 @@ test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner heigh
 
   const winPs1B64 = buildLocalPrintHelperScript('windows').content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
   const winPs1 = Buffer.from(winPs1B64, 'base64').toString('utf8');
-  assert.match(winPs1, /Naijue241x93.*949,366/);
-  assert.match(winPs1, /paperSize='241x93mm'/);
+  assert.match(winPs1, /Naijue241x140.*949,551/);
+  assert.match(winPs1, /TranslateTransform\(-\[float\]\$e\.PageSettings\.HardMarginX, -\[float\]\$e\.PageSettings\.HardMarginY\)[\s\S]*\$ox=\(25\.5/);
+  assert.match(winPs1, /\$w=190\.0\*\$mmToUnit/);
+  assert.match(winPs1, /LineAlignment='Center'/);
+  assert.match(winPs1, /version=3;paperSize='241x140mm'/);
+  assert.doesNotMatch(winPs1, /\$p\.footer|制单人|审核人|打印人|签收人/);
 
   const origFetch = globalThis.fetch;
   try {
-    globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true, service: 'naijue-print-helper', platform: 'win32', printers: [{ name: 'EPSON', isDefault: true }] }), { status: 200 })) as typeof fetch;
-    const oldStatus = await probeLocalPrintBridge();
-    assert.equal(oldStatus.connected, false);
-    assert.equal(oldStatus.outdated, true);
-
-    globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true, service: 'naijue-print-helper', version: 2, paperSize: '241x93mm', platform: 'win32', printers: [{ name: 'EPSON', isDefault: true }] }), { status: 200 })) as typeof fetch;
-    const newStatus = await probeLocalPrintBridge();
-    assert.equal(newStatus.connected, true);
-    assert.equal(newStatus.outdated, undefined);
+    for (const [version, paperSize, current] of [
+      [undefined, undefined, false], [1, '241x140mm', false], [2, '241x93mm', false],
+      [2, '241x140mm', false], [3, '241x93mm', false], [3, '241x140mm', true], [4, '241x140mm', true],
+    ] as const) {
+      const printers = [{ name: 'EPSON', isDefault: true }];
+      globalThis.fetch = async () => Response.json({ ok: true, service: 'naijue-print-helper', version, paperSize, platform: 'win32', printers });
+      const status = await probeLocalPrintBridge();
+      assert.deepEqual(status, { connected: current, ...(current ? {} : { outdated: true }), platform: 'win32', printers: current ? printers : [] });
+    }
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -604,8 +670,11 @@ test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner heigh
     const macScript = buildLocalPrintHelperScript('macos').content;
     const jxaMatch = [...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)][1]!;
     const plSource = Buffer.from([...macScript.matchAll(/printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d/g)][0]![1]!, 'base64').toString('utf8');
-    assert.match(plSource, /media=Custom\.241x93mm/);
-    assert.match(plSource, /paperSize => '241x93mm'/);
+    assert.match(plSource, /media=Custom\.241x140mm/);
+    assert.match(plSource, /version => 3, paperSize => '241x140mm'/);
+    const jxa = Buffer.from(jxaMatch[1]!, 'base64').toString('utf8');
+    assert.match(jxa, /w = 190\.0 \* ptPerMm/);
+    assert.doesNotMatch(jxa, /p\.footer|制单人|审核人|打印人|签收人/);
     let dir: string | null = null;
     try { dir = mkdtempSync(join(tmpdir(), 'naijue-20r-')); } catch (err) {
       const code = (err as NodeJS.ErrnoException | null)?.code;
@@ -614,7 +683,7 @@ test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner heigh
     if (dir) {
       try {
         const jxaPath = join(dir, 'render.js'), jsonPath = join(dir, 'job.json'), pdfPath = join(dir, 'out.pdf');
-        writeFileSync(jxaPath, Buffer.from(jxaMatch[1]!, 'base64'));
+        writeFileSync(jxaPath, jxa);
         writeFileSync(jsonPath, JSON.stringify(tReq));
         execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', jxaPath, jsonPath, pdfPath], { stdio: 'pipe' });
         const bottomInk = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
@@ -625,16 +694,22 @@ test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner heigh
             var pw = Math.round(b.size.width * 3), ph = Math.round(b.size.height * 3);
             var thumb = page.thumbnailOfSizeForBox($.NSMakeSize(pw, ph), $.kPDFDisplayBoxMediaBox);
             var rep = $.NSBitmapImageRep.imageRepWithData(thumb.TIFFRepresentation);
-            var totalInk = 0, summaryInk = 0, inkBottom = 0;
-            for (var y = Math.round(226*3); y < Math.round(234*3); y += 2) for (var x = Math.round(380*3); x < Math.round(580*3); x += 2) if (rep.colorAtXY(x, y).redComponent < 0.5) totalInk++;
-            for (var y2 = Math.round(236*3); y2 < Math.round(244*3); y2 += 2) for (var x2 = Math.round(55*3); x2 < Math.round(580*3); x2 += 2) if (rep.colorAtXY(x2, y2).redComponent < 0.5) summaryInk++;
-            for (var y3 = Math.round(254*3); y3 < Math.round(263*3); y3 += 2) for (var x3 = Math.round(45*3); x3 < Math.round(250*3); x3 += 2) if (rep.colorAtXY(x3, y3).redComponent < 0.5) inkBottom++;
-            return JSON.stringify({ pages: Number(doc.pageCount), totalInk: totalInk, summaryInk: summaryInk, inkBottom: inkBottom });
+            function ink(x1, y1, x2, y2) {
+              var count = 0;
+              for (var y = Math.round(y1*3); y < Math.round(y2*3); y += 2) for (var x = Math.round(x1*3); x < Math.round(x2*3); x += 2) if (rep.colorAtXY(x, y).redComponent < 0.5) count++;
+              return count;
+            }
+            return JSON.stringify({ pages: Number(doc.pageCount), width: b.size.width, height: b.size.height,
+              headerTop: ink(287, 75, 307, 82), headerBottom: ink(287, 83, 307, 93),
+              lastRow: ink(580, 320, 605, 341), summary: ink(470, 348, 611, 377),
+              leftMargin: ink(0, 0, 70, 390), rightMargin: ink(614, 0, 682, 390), bottomMargin: ink(70, 394, 614, 396) });
           }
         `, '--', pdfPath], { encoding: 'utf8' }).trim();
-        const parsed = JSON.parse(bottomInk) as { pages: number; totalInk: number; summaryInk: number; inkBottom: number };
+        const parsed = JSON.parse(bottomInk) as Record<string, number>;
         assert.equal(parsed.pages, 1);
-        assert.ok(parsed.totalInk > 20 && parsed.summaryInk > 20 && parsed.inkBottom > 20, `expected 20-row total/summary/footer ink within 93mm page, got ${bottomInk}`);
+        assert.ok(Math.abs(parsed.width! - 683.15) < 0.01 && Math.abs(parsed.height! - 396.85) < 0.01, bottomInk);
+        assert.ok(parsed.headerTop! > 5 && parsed.headerBottom! > 5 && parsed.lastRow! > 20 && parsed.summary! > 20, bottomInk);
+        assert.deepEqual([parsed.leftMargin, parsed.rightMargin, parsed.bottomMargin], [0, 0, 0], bottomInk);
       } finally { rmSync(dir, { recursive: true, force: true }); }
     }
   }
@@ -656,14 +731,17 @@ test('20-row transfer slip fits on one 241x93mm page, VOID reserves banner heigh
   }));
   const twentySalesDoc = salesDocumentOutput({ ...sSource, document: { ...sSource.document, header: { ...sSource.document.header, businessType: 'SALE', grossAmount: '200000', orderDiscount: '0', netDue: '200000' }, settlements: [], lines: twentySales } });
   const salesCapPages = paginateSlipDocument(twentySalesDoc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 20 });
-  assert.equal(salesCapPages.length, 2, 'priced sales slip caps at 15 rows per page so amount summary never collides with address/footer');
+  assert.equal(salesCapPages.length, 2, 'priced sales slip caps at 15 rows per page so amount summary has space above the address');
   assert.equal(salesCapPages[0]!.entries.filter(e => e.kind === 'row').length, 15);
 
   const css = readFileSync(new URL('./document-output.css', import.meta.url), 'utf8');
-  assert.match(css, /\.slip-sheet\{[^}]*height:351px/);
+  assert.match(css, /\.slip-sheet\{[^}]*aspect-ratio:241 \/ 140/);
   assert.match(css, /\.slip-sheet\.is-realistic \.slip-table th\{[^}]*background:/);
 
   const tsx = readFileSync(new URL('./document-output.tsx', import.meta.url), 'utf8');
+  assert.match(tsx, /length: 11/);
+  assert.match(tsx, /241×140mm/);
+  assert.doesNotMatch(tsx, /制单人|审核人|打印人|签收人/);
   assert.match(tsx, /isTransfer \? '4\. 单据抬头' : '4\. 单据抬头与底部地址'/);
   assert.match(tsx, /\{!isTransfer && <label className="slip-check-card">/);
 });

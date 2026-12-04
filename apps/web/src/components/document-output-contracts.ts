@@ -31,7 +31,7 @@ const lineColumns = ['原行编号', 'SKU 编号', '款号', '商品名称', '�
 function printColumns(section: DocumentOutputSection, indices: readonly number[]): DocumentOutputSection {
   return { title: section.title, columns: indices.map(index => section.columns[index]!), rows: section.rows.map(row => indices.map(index => row[index]!)) };
 }
-export function salesDocumentOutput(data: SalesDetailDto, options?: { readonly operatorName?: string | null }): DocumentOutput {
+export function salesDocumentOutput(data: SalesDetailDto): DocumentOutput {
   const { header: h, lines, settlements } = data.document;
   const pureReturn = isCurrentPureReturn(data);
   const names = new Map(data.settlementNames.map(row => [row.settlementId, row]));
@@ -63,7 +63,7 @@ export function salesDocumentOutput(data: SalesDetailDto, options?: { readonly o
         [row[2],row[3]].map(value=>value??'未记录').join(' / ')+(row[14]==='是'?'（赠品）':''),
         [row[4],row[5],row[6]].map(value=>value??'未记录').join(' / '),
         printSigned(row[7]),row[11]??null,printSigned(row[12])])}),
-    slipPrint: buildSalesSlipPrint(data, options?.operatorName),
+    slipPrint: buildSalesSlipPrint(data),
     notes: ['商品与收退款名称为原保存记录；营业厅、客户、营业员和仓库名称为当前资料。', '金额单位：元；未记录的事实标为“未记录”。', ...(h.status === 'VOID' ? ['本单已作废，不计入有效销售。'] : [])],
   };
 }

@@ -1,5 +1,5 @@
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
-import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, slipVoidNotice } from './slip-print.ts';
+import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, SLIP_PRINTABLE_WIDTH_MM, slipBodyFontPt, slipColumnWidths, slipMetadata, slipVoidNotice } from './slip-print.ts';
 
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
 export interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
@@ -11,7 +11,7 @@ export interface LocalPrintBridgePagePayload {
   readonly rows: readonly { readonly kind: 'group' | 'row' | 'total'; readonly cells: readonly string[] }[];
   readonly settlements: readonly { readonly seq: string; readonly method: string; readonly account: string; readonly amount: string }[];
   readonly amountSummary: readonly string[]; readonly transferSummary: readonly [string, string] | null;
-  readonly address: string; readonly footer: readonly string[];
+  readonly address: string; readonly bodyFontPt: number;
 }
 export interface LocalPrintBridgeRequest {
   readonly printerName: string; readonly jobTitle: string; readonly paperWidthMm: number; readonly paperHeightMm: number;
@@ -27,9 +27,9 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
   try {
     const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/health`, { method: 'GET', mode: 'cors', headers: { 'X-Naijue-Print': '1' }, signal: combined });
     if (!response.ok) return { connected: false, printers: [] };
-    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; platform?: string; printers?: unknown };
+    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; printers?: unknown };
     if (!data?.ok || data.service !== 'naijue-print-helper' || !Array.isArray(data.printers)) return { connected: false, printers: [] };
-    if (data.paperSize !== '241x93mm') return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
+    if (!(data.paperSize === '241x140mm' && Number(data.version ?? 0) >= 3)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
     const printers: LocalPrinterInfo[] = [];
     for (const item of data.printers) {
       if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
@@ -42,9 +42,8 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
 }
 export function buildLocalPrintBridgeRequest(slip: SlipPrintDocument, pages: readonly SlipRenderedPage[], config: SlipPrintConfig, printerName: string): LocalPrintBridgeRequest {
   const cfg = clampSlipConfig(config), title = resolveSlipTitle(slip, cfg), voidNotice = slipVoidNotice(slip) ?? '', showPrice = slip.kind === 'sales' && !cfg.hideSalesPrice;
-  const sizeW = (209 - (showPrice ? 124 : 103)) / slip.slotCount;
-  const widths = [7.5, showPrice ? 30 : 41, showPrice ? 19.5 : 22.5, showPrice ? 18 : 20, ...Array.from({ length: slip.slotCount }, () => sizeW), 12, ...(showPrice ? [16.5, 20.5] : [])];
-  const sumW = widths.reduce((a, b) => a + b, 0), widthsRatio = widths.map(w => Number((w / sumW).toFixed(4)));
+  const widthsRatio = slipColumnWidths(showPrice).map(width => width / SLIP_PRINTABLE_WIDTH_MM);
+  const meta = slipMetadata(slip);
   const alignments: readonly ('left' | 'center' | 'right')[] = ['center', 'left', 'center', 'center', ...Array.from({ length: slip.slotCount }, () => 'center' as const), 'center', ...(showPrice ? ['right' as const, 'right' as const] : [])];
   const payloadPages: LocalPrintBridgePagePayload[] = pages.map(page => {
     const columns = page.isGoodsPage ? ['序', '存货名称', '款号', '颜色/版型', ...page.headerSizes, '数量', ...(showPrice ? ['单价', '金额'] : [])] : [];
@@ -58,19 +57,16 @@ export function buildLocalPrintBridgeRequest(slip: SlipPrintDocument, pages: rea
       }
       rows.push({ kind: 'total', cells: [...Array.from({ length: 3 + slip.slotCount }, () => ''), formatSlipSubtotalLabel(slip, page, showPrice), page.pageQuantity, ...(showPrice ? ['', page.pageAmountText ?? ''] : [])] });
     }
-    const meta: [string, string][] = slip.kind === 'sales' && slip.sales
-      ? [['单据日期', slip.businessDate], ['单据编号', slip.number], ['仓库', slip.sales.warehouseName], ['客户', slip.sales.customerName], ...(showPrice ? [['抹零', slip.sales.orderDiscountText] as [string, string]] : []), ['备注', slip.note || '—']]
-      : [['单据日期', slip.businessDate], ['单据编号', slip.number], ['备注', slip.note || '—'], ['调出仓库', slip.transfer?.fromWarehouseName ?? '未记录'], ['调入仓库', slip.transfer?.toWarehouseName ?? '未记录']];
     return {
       title, voidNotice, pageLabel: `第 ${page.pageIndex + 1} / ${page.totalPages} 页`, isGoodsPage: page.isGoodsPage, meta, columns, alignments, widthsRatio, rows,
       settlements: page.settlements.map(s => ({ seq: String(s.seq), method: s.methodName, account: s.accountName, amount: s.amountText })),
       amountSummary: page.isLastPage && showPrice && slip.sales ? [`整单商品金额：${slip.sales.grossAmountText}`, `抹零优惠：${slip.sales.orderDiscountText}  应结金额：${slip.sales.netDueText}`] : [],
       transferSummary: page.isLastPage && slip.kind === 'transfer' && slip.transfer ? [slip.transfer.summaryText ? `商品汇总：${slip.transfer.summaryText}` : '', `整单调拨总数：${slip.totalQuantity} 件`] : null,
       address: slip.kind === 'sales' && cfg.showAddress ? cfg.addressText.trim() : '',
-      footer: slip.kind === 'sales' && slip.sales ? [`制单人：${slip.makerName}`, `打印人：${slip.sales.printerUserName}`, '签收人：________________'] : [`制单人：${slip.makerName}`, `审核人：${slip.transfer?.auditorName ?? '—'}`, '签收人：________________'],
+      bodyFontPt: slipBodyFontPt(slip, page),
     };
   });
-  return { printerName, jobTitle: `${slip.number}-${title}`, paperWidthMm: 241, paperHeightMm: 93, offsetXMm: cfg.offsetXMm, offsetYMm: cfg.offsetYMm, pages: payloadPages };
+  return { printerName, jobTitle: `${slip.number}-${title}`, paperWidthMm: 241, paperHeightMm: 140, offsetXMm: cfg.offsetXMm, offsetYMm: cfg.offsetYMm, pages: payloadPages };
 }
 export async function sendToLocalPrintBridge(payload: LocalPrintBridgeRequest, signal?: AbortSignal): Promise<void> {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15_000), combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
@@ -106,58 +102,58 @@ function Read-HttpRequest($stream){
 }
 function Print-SlipJob($job){
   $doc=[System.Drawing.Printing.PrintDocument]::new(); if($job.printerName){$doc.PrinterSettings.PrinterName=[string]$job.printerName}; $doc.DocumentName=[string]$job.jobTitle
-  $doc.DefaultPageSettings.PaperSize=[System.Drawing.Printing.PaperSize]::new('Naijue241x93',949,366); $doc.DefaultPageSettings.Margins=[System.Drawing.Printing.Margins]::new(0,0,0,0)
+  $doc.DefaultPageSettings.PaperSize=[System.Drawing.Printing.PaperSize]::new('Naijue241x140',949,551); $doc.DefaultPageSettings.Margins=[System.Drawing.Printing.Margins]::new(0,0,0,0)
   $pages=@($job.pages); $script:idx=0; $mmToUnit=100.0/25.4
   $doc.add_PrintPage({
     param($s,$e); $p=$pages[$script:idx]; $g=$e.Graphics; $g.PageUnit=[System.Drawing.GraphicsUnit]::Display
-    $ox=(16.0+[double]$job.offsetXMm)*$mmToUnit; $oy=(3.5+[double]$job.offsetYMm)*$mmToUnit; $w=209.0*$mmToUnit; $h=86.0*$mmToUnit
+    $g.TranslateTransform(-[float]$e.PageSettings.HardMarginX, -[float]$e.PageSettings.HardMarginY)
+    $ox=(25.5+[double]$job.offsetXMm)*$mmToUnit; $oy=(4.5+[double]$job.offsetYMm)*$mmToUnit; $w=190.0*$mmToUnit; $maxY=(135.5+[double]$job.offsetYMm)*$mmToUnit
     $pen=[System.Drawing.Pen]::new([System.Drawing.Color]::Black,0.7); $brush=[System.Drawing.Brushes]::Black
     $fTitle=[System.Drawing.Font]::new('SimSun',10.5,[System.Drawing.FontStyle]::Bold); $fMeta=[System.Drawing.Font]::new('SimSun',7,[System.Drawing.FontStyle]::Regular)
-    $fHead=[System.Drawing.Font]::new('SimSun',6.0,[System.Drawing.FontStyle]::Bold); $fSizeHead=[System.Drawing.Font]::new('SimSun',5.6,[System.Drawing.FontStyle]::Bold)
-    $fCell=[System.Drawing.Font]::new('SimSun',6.0,[System.Drawing.FontStyle]::Regular)
-    function Measure-WrapH($txt,$font,$cw,$minH){$sz=$g.MeasureString($txt,$font,[int]$cw);$one=$g.MeasureString($txt,$font,10000);if($sz.Height -le ($one.Height*1.25)){return $minH};return [math]::Ceiling($sz.Height+2)}
+    $fHead=[System.Drawing.Font]::new('SimSun',[float]$p.bodyFontPt,[System.Drawing.FontStyle]::Bold); $fSizeHead=[System.Drawing.Font]::new('SimSun',8.5,[System.Drawing.FontStyle]::Bold)
+    $fCell=[System.Drawing.Font]::new('SimSun',[float]$p.bodyFontPt,[System.Drawing.FontStyle]::Regular)
+    function Measure-WrapH($txt,$font,$cw,$minH){if(!$txt){return $minH};$sz=$g.MeasureString($txt,$font,[System.Drawing.SizeF]::new($cw,10000),$sfLW);return [math]::Max($minH,($sz.Height+1))}
     $sfC=[System.Drawing.StringFormat]::new(); $sfC.Alignment='Center'; $sfC.LineAlignment='Center'; $sfC.Trimming='EllipsisCharacter'; $sfC.FormatFlags='NoWrap'
     $sfL=[System.Drawing.StringFormat]::new(); $sfL.Alignment='Near'; $sfL.LineAlignment='Center'; $sfL.Trimming='EllipsisCharacter'; $sfL.FormatFlags='NoWrap'
     $sfR=[System.Drawing.StringFormat]::new(); $sfR.Alignment='Far'; $sfR.LineAlignment='Center'; $sfR.Trimming='EllipsisCharacter'; $sfR.FormatFlags='NoWrap'
-    $sfLW=[System.Drawing.StringFormat]::new(); $sfLW.Alignment='Near'; $sfLW.LineAlignment='Center'
-    $sfCW=[System.Drawing.StringFormat]::new(); $sfCW.Alignment='Center'; $sfCW.LineAlignment='Center'
-    $sfRW=[System.Drawing.StringFormat]::new(); $sfRW.Alignment='Far'; $sfRW.LineAlignment='Center'
+    $sfLW=[System.Drawing.StringFormat]::GenericTypographic; $sfLW.Alignment='Near'; $sfLW.LineAlignment='Center'
+    $sfCW=[System.Drawing.StringFormat]::GenericTypographic; $sfCW.Alignment='Center'; $sfCW.LineAlignment='Center'
+    $sfRW=[System.Drawing.StringFormat]::GenericTypographic; $sfRW.Alignment='Far'; $sfRW.LineAlignment='Center'
     $g.DrawString([string]$p.title,$fTitle,$brush,[System.Drawing.RectangleF]::new($ox,$oy,$w,15),$sfC); $g.DrawString([string]$p.pageLabel,$fMeta,$brush,[System.Drawing.RectangleF]::new($ox,$oy+1,$w,12),$sfR); $y=$oy+15
     if([string]$p.voidNotice){$g.DrawRectangle($pen,$ox,$y,$w,12); $g.DrawString([string]$p.voidNotice,$fHead,$brush,[System.Drawing.RectangleF]::new($ox,$y,$w,12),$sfC); $y+=13}
-    $meta=@($p.meta); for($m=0;$m -lt $meta.Count;$m++){$col=$m%3; $row=[math]::Floor($m/3); $mx=$ox+$col*($w/3); $mw=if($meta.Count -eq 5 -and $m -eq 4){2*$w/3}else{$w/3}; $g.DrawString(($meta[$m][0]+'：'+$meta[$m][1]),$fMeta,$brush,[System.Drawing.RectangleF]::new($mx,$y+$row*10,$mw,10),$sfL)}
-    $y+=21; $ratios=@($p.widthsRatio); $cols=@($p.columns); $baseRowH=10
+    $meta=@($p.meta); for($m=0;$m -lt $meta.Count;$m++){$col=$m%3; $row=[math]::Floor($m/3); $mx=$ox+$col*($w/3); $g.DrawString(($meta[$m][0]+'：'+$meta[$m][1]),$fMeta,$brush,[System.Drawing.RectangleF]::new($mx,$y+$row*10,$w/3,10),$sfL)}
+    $y+=21; $ratios=@($p.widthsRatio); $cols=@($p.columns); $baseRowH=4.6*$mmToUnit
     if($cols.Count -gt 0){
-      $sizeEnd=if($p.alignments[$cols.Count-1] -eq 'right'){[math]::Max(4,$cols.Count-3)}else{[math]::Max(4,$cols.Count-1)}; $headH=11
-      for($c=4;$c -lt $cols.Count;$c++){$txt=[string]$cols[$c]; $hf=if($c -lt $sizeEnd){$fSizeHead}else{$fHead}; if($txt.Length -gt 3){$headH=[math]::Max($headH,(Measure-WrapH $txt $hf ([math]::Max(10.0,($w*[double]$ratios[$c])-2)) $headH))}}
-      $cx=$ox; for($c=0;$c -lt $cols.Count;$c++){$cw=$w*[double]$ratios[$c]; $g.DrawRectangle($pen,$cx,$y,$cw,$headH); $hf=if($c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$fHead}; $hsf=if($c -ge 4){$sfCW}else{$sfC}; $g.DrawString([string]$cols[$c],$hf,$brush,[System.Drawing.RectangleF]::new($cx+1,$y,$cw-2,$headH),$hsf); $cx+=$cw}
+      $sizeEnd=if($p.alignments[$cols.Count-1] -eq 'right'){[math]::Max(4,$cols.Count-3)}else{[math]::Max(4,$cols.Count-1)}; $headH=7.4*$mmToUnit
+      for($c=4;$c -lt $cols.Count;$c++){$txt=[string]$cols[$c]; $hf=if($c -lt $sizeEnd){$fSizeHead}else{$fHead}; if($txt.Length -gt 3){$headH=[math]::Max($headH,(Measure-WrapH $txt $hf (($w*[double]$ratios[$c])-1.5) $headH))}}
+      $cx=$ox; for($c=0;$c -lt $cols.Count;$c++){$cw=$w*[double]$ratios[$c]; $g.DrawRectangle($pen,$cx,$y,$cw,$headH); $hf=if($c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$fHead}; $g.DrawString([string]$cols[$c],$hf,$brush,[System.Drawing.RectangleF]::new($cx+0.75,$y,$cw-1.5,$headH),$sfCW); $cx+=$cw}
       $y+=$headH
       foreach($r in @($p.rows)){
-        $cells=@($r.cells); $font=if($r.kind -eq 'row'){$fCell}else{$fHead}; $rowH=$baseRowH; $isTot=($r.kind -eq 'total'); $isGrp=($r.kind -eq 'group'); $spanCols=if($isTot){$sizeEnd}elseif($isGrp){[math]::Min(4,$cols.Count)}else{0}
-        for($c=1;$c -lt $cols.Count;$c++){if(($isTot -or $isGrp) -and $c -lt $spanCols){continue}; $txt=[string]$cells[$c]; $cf=if($isGrp -and $c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$font}; if($txt.Length -gt 3){$rowH=[math]::Max($rowH,(Measure-WrapH $txt $cf ([math]::Max(10.0,($w*[double]$ratios[$c])-2)) $rowH))}}
+        $cells=@($r.cells); $font=if($r.kind -eq 'row'){$fCell}else{$fHead}; $rowH=if($r.kind -eq 'group'){$headH}else{$baseRowH}; $isTot=($r.kind -eq 'total'); $isGrp=($r.kind -eq 'group'); $spanCols=if($isTot){$sizeEnd}elseif($isGrp){[math]::Min(4,$cols.Count)}else{0}
+        for($c=1;$c -lt $cols.Count;$c++){if(($isTot -or $isGrp) -and $c -lt $spanCols){continue}; $txt=[string]$cells[$c]; $cf=if($isGrp -and $c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$font}; if($txt){$rowH=[math]::Max($rowH,(Measure-WrapH $txt $cf (($w*[double]$ratios[$c])-1.5) $rowH))}}
         $cx=$ox
         if(($isTot -or $isGrp) -and $spanCols -gt 0){
           $spanW=0.0; for($c=0;$c -lt $spanCols;$c++){$spanW+=$w*[double]$ratios[$c]}; $spanTxt=if($isGrp){[string]$cells[1]}else{[string]$cells[$spanCols-1]}
           if($spanTxt.Length -gt 6){$rowH=[math]::Max($rowH,(Measure-WrapH $spanTxt $font ([math]::Max(10.0,$spanW-4)) $rowH))}
           $g.DrawRectangle($pen,$cx,$y,$spanW,$rowH); $spanSf=if($isGrp){$sfLW}else{$sfRW}; $g.DrawString($spanTxt,$font,$brush,[System.Drawing.RectangleF]::new($cx+2,$y,$spanW-4,$rowH),$spanSf); $cx+=$spanW
         }
-        for($c=$spanCols;$c -lt $cols.Count;$c++){$cw=$w*[double]$ratios[$c]; $g.DrawRectangle($pen,$cx,$y,$cw,$rowH); $al=$p.alignments[$c]; $cf=if($isGrp -and $c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$font}; $sf=if($al -eq 'left'){$sfLW}elseif($al -eq 'right'){$sfRW}else{$sfCW}; $g.DrawString([string]$cells[$c],$cf,$brush,[System.Drawing.RectangleF]::new($cx+1,$y,$cw-2,$rowH),$sf); $cx+=$cw}
+        for($c=$spanCols;$c -lt $cols.Count;$c++){$cw=$w*[double]$ratios[$c]; $g.DrawRectangle($pen,$cx,$y,$cw,$rowH); $al=$p.alignments[$c]; $cf=if($isGrp -and $c -ge 4 -and $c -lt $sizeEnd){$fSizeHead}else{$font}; $sf=if($al -eq 'left'){$sfLW}elseif($al -eq 'right'){$sfRW}else{$sfCW}; $g.DrawString([string]$cells[$c],$cf,$brush,[System.Drawing.RectangleF]::new($cx+0.75,$y,$cw-1.5,$rowH),$sf); $cx+=$cw}
         $y+=$rowH
       }
     }
     if(@($p.settlements).Count -gt 0){
       $sy=$y+4; if($cols.Count -eq 0){$g.DrawString('收退款明细（续页）',$fHead,$brush,[System.Drawing.RectangleF]::new($ox,$sy,$w,12),$sfL); $sy+=13}
       $sw=$w*0.58; $scw=@(($sw*0.10),($sw*0.24),($sw*0.40),($sw*0.26)); $sh=@('序号','结算方式','账号名称','收款金额')
-      $cx=$ox; for($c=0;$c -lt 4;$c++){$g.DrawRectangle($pen,$cx,$sy,$scw[$c],12); $g.DrawString($sh[$c],$fHead,$brush,[System.Drawing.RectangleF]::new($cx,$sy,$scw[$c],12),$sfC); $cx+=$scw[$c]}; $sy+=12
+      $cx=$ox; for($c=0;$c -lt 4;$c++){$g.DrawRectangle($pen,$cx,$sy,$scw[$c],$baseRowH); $g.DrawString($sh[$c],$fHead,$brush,[System.Drawing.RectangleF]::new($cx,$sy,$scw[$c],$baseRowH),$sfC); $cx+=$scw[$c]}; $sy+=$baseRowH
       foreach($st in @($p.settlements)){
-        $sv=@([string]$st.seq,[string]$st.method,[string]$st.account,[string]$st.amount); $srH=12
+        $sv=@([string]$st.seq,[string]$st.method,[string]$st.account,[string]$st.amount); $srH=$baseRowH
         for($c=1;$c -lt 4;$c++){if($sv[$c].Length -gt 4){$srH=[math]::Max($srH,(Measure-WrapH $sv[$c] $fCell ([math]::Max(10.0,$scw[$c]-4)) $srH))}}
         $cx=$ox; for($c=0;$c -lt 4;$c++){$g.DrawRectangle($pen,$cx,$sy,$scw[$c],$srH); $sf=if($c -eq 2){$sfLW}elseif($c -eq 3){$sfRW}else{$sfCW}; $g.DrawString($sv[$c],$fCell,$brush,[System.Drawing.RectangleF]::new($cx+2,$sy,$scw[$c]-4,$srH),$sf); $cx+=$scw[$c]}; $sy+=$srH
       }
     }
     $ay=$y+5; foreach($line in @($p.amountSummary)){$aw=$w*0.40; $ah=Measure-WrapH ([string]$line) $fMeta ([math]::Max(20.0,$aw)) 12; $g.DrawString([string]$line,$fMeta,$brush,[System.Drawing.RectangleF]::new($ox+$w*0.60,$ay,$aw,$ah),$sfRW); $ay+=$ah}
     if($p.transferSummary){$g.DrawString([string]$p.transferSummary[0],$fMeta,$brush,[System.Drawing.RectangleF]::new($ox,$y+4,$w*0.7,12),$sfL); $g.DrawString([string]$p.transferSummary[1],$fHead,$brush,[System.Drawing.RectangleF]::new($ox+$w*0.7,$y+4,$w*0.3,12),$sfR)}
-    $fy=$oy+$h-12; if($p.address){$g.DrawString([string]$p.address,$fMeta,$brush,[System.Drawing.RectangleF]::new($ox,$fy-12,$w,11),$sfL)}
-    $ft=@($p.footer); for($i=0;$i -lt $ft.Count;$i++){$g.DrawString([string]$ft[$i],$fMeta,$brush,[System.Drawing.RectangleF]::new($ox+$i*($w/3),$fy,$w/3,12),$sfL)}
+    if($p.address){$g.DrawString([string]$p.address,$fMeta,$brush,[System.Drawing.RectangleF]::new($ox,$maxY-12,$w,12),$sfL)}
     $script:idx++; $e.HasMorePages=($script:idx -lt $pages.Count)
   })
   $doc.Print(); $doc.Dispose()
@@ -167,7 +163,7 @@ while($true){
   try{
     $client.ReceiveTimeout=10000; $client.SendTimeout=10000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
     if($req.method -eq 'OPTIONS'){Write-Http $stream 204 'No Content' $origin $null; continue}
-    if($req.method -eq 'GET' -and $req.path -eq '/health'){$def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=2;paperSize='241x93mm';platform='win32';pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){$def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=3;paperSize='241x140mm';platform='win32';pid=$PID;printers=$list}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1'){Write-Http $stream 403 'Forbidden' $origin @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1'){Write-Http $stream 403 'Forbidden' $origin @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     Write-Http $stream 404 'Not Found' $origin @{ok=$false;error='NOT_FOUND'}
@@ -205,7 +201,7 @@ while (!$stopping) {
     local $SIG{ALRM} = sub { die 'Request timeout' }; alarm(15); my $req = read_req($client); alarm(0); return unless $req;
     $origin = $req->{headers}{origin} || '*';
     if ($req->{method} eq 'OPTIONS') { write_http($client, 204, 'No Content', $origin, undef); return; }
-    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 2, paperSize => '241x93mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
+    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 3, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/shutdown') { if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); $stopping = 1; return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
       if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
@@ -213,7 +209,7 @@ while (!$stopping) {
       binmode($jfh); print $jfh $req->{body}; close $jfh; my $pdf_path = "$json_path.pdf";
       eval {
         my $rc = system('/usr/bin/osascript', '-l', 'JavaScript', $JXA, $json_path, $pdf_path); die "render_pdf failed ($rc)" if $rc != 0;
-        my @cmd = ('/usr/bin/lp', '-o', 'media=Custom.241x93mm', '-o', 'fit-to-page=false');
+        my @cmd = ('/usr/bin/lp', '-o', 'media=Custom.241x140mm', '-o', 'fit-to-page=false');
         push @cmd, ('-d', encode_utf8("$job->{printerName}")) if defined $job->{printerName} && length "$job->{printerName}";
         push @cmd, $pdf_path; my $lprc = system(@cmd); die "lp failed ($lprc)" if $lprc != 0;
       };
@@ -231,7 +227,7 @@ function run(argv) {
   var args = Array.isArray(argv) && argv[0] === "--" ? argv.slice(1) : (argv || []); if (args.length < 2) throw new Error("Usage: render_pdf.js <job.json> <out.pdf>");
   var raw = $.NSString.stringWithContentsOfFileEncodingError(args[0], $.NSUTF8StringEncoding, null); if (!raw || raw.isNil()) throw new Error("Cannot read job json");
   var job = JSON.parse(ObjC.unwrap(raw)), pages = Array.isArray(job.pages) ? job.pages : [], offsetX = Number(job.offsetXMm || 0), offsetY = Number(job.offsetYMm || 0), ptPerMm = 72.0 / 25.4;
-  var pageW = 241.0 * ptPerMm, pageH = 93.0 * ptPerMm, scale = 3, pw = Math.round(pageW * scale), ph = Math.round(pageH * scale);
+  var pageW = 683.15, pageH = 396.85, scale = 3, pw = Math.round(pageW * scale), ph = Math.round(pageH * scale);
   function cocoaRect(x, y, rw, rh) { return $.NSMakeRect(x, pageH - y - rh, Math.max(0, rw), Math.max(0, rh)); }
   function makeAttrs(size, bold, align, wrap) {
     var style = $.NSMutableParagraphStyle.alloc.init; style.setAlignment(align === "left" ? $.NSTextAlignmentLeft : (align === "right" ? $.NSTextAlignmentRight : $.NSTextAlignmentCenter));
@@ -242,38 +238,40 @@ function run(argv) {
   function measureH(text, width, size, bold, minH) {
     var s = String(text || ""); if (!s) return minH || 0;
     var a = makeAttrs(size, bold, "left", true), opts = $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading, ns = $.NSString.stringWithString(s);
-    var box = ns.boundingRectWithSizeOptionsAttributes($.NSMakeSize(Math.max(8, width), 300), opts, a), one = ns.boundingRectWithSizeOptionsAttributes($.NSMakeSize(10000, 300), opts, a);
-    return box.size.height <= one.size.height + 0.5 ? (minH || Math.ceil(one.size.height)) : Math.ceil(box.size.height) + 1.5;
+    var box = ns.boundingRectWithSizeOptionsAttributes($.NSMakeSize(width, pageH), opts, a);
+    return Math.max(minH, Math.ceil(box.size.height) + 0.8);
   }
   function strokeBox(x, y, rw, rh) { $.NSColor.blackColor.setStroke; var bp = $.NSBezierPath.bezierPathWithRect(cocoaRect(x, y, rw, rh)); bp.setLineWidth(0.5); bp.stroke; }
   function drawTxt(text, x, y, rw, rh, size, bold, align, wrap) {
     var s = String(text || ""); if (!s) return;
     var attrs = makeAttrs(size, bold, align, !!wrap), ns = $.NSString.stringWithString(s), opts = wrap ? ($.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading) : $.NSStringDrawingUsesFontLeading;
     var box = ns.boundingRectWithSizeOptionsAttributes($.NSMakeSize(Math.max(4, rw), wrap ? Math.max(rh, 300) : rh + 6), opts, attrs), th = Math.min(rh, Math.ceil(box.size.height)), ty = y + Math.max(0, (rh - th) / 2);
-    ns.drawInRectWithAttributes(cocoaRect(x, ty, Math.max(2, rw), Math.max(th, rh - (ty - y))), attrs);
+    var rect = cocoaRect(x, ty, rw, th);
+    if (wrap) ns.drawWithRectOptionsAttributesContext(rect, opts, attrs, $.NSStringDrawingContext.alloc.init);
+    else ns.drawInRectWithAttributes(rect, attrs);
   }
   var doc = $.PDFDocument.alloc.init;
   for (var pi = 0; pi < pages.length; pi++) {
     var p = pages[pi] || {}, rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, pw, ph, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0);
     rep.setSize($.NSMakeSize(pageW, pageH)); var gctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
     $.NSGraphicsContext.saveGraphicsState; $.NSGraphicsContext.setCurrentContext(gctx); $.NSColor.whiteColor.setFill; $.NSBezierPath.fillRect($.NSMakeRect(0, 0, pageW, pageH));
-    var ox = (16.0 + offsetX) * ptPerMm, oy = (3.5 + offsetY) * ptPerMm, w = 209.0 * ptPerMm, h = 86.0 * ptPerMm;
+    var ox = (25.5 + offsetX) * ptPerMm, oy = (4.5 + offsetY) * ptPerMm, w = 190.0 * ptPerMm, maxY = (135.5 + offsetY) * ptPerMm;
     drawTxt(p.title || "", ox, oy, w, 12, 10, true, "center", false); drawTxt(p.pageLabel || "", ox, oy + 1, w, 9.5, 6.5, false, "right", false); var y = oy + 12.5;
     if (p.voidNotice) { strokeBox(ox, y, w, 10); drawTxt(p.voidNotice, ox + 2, y + 0.2, w - 4, 9.6, 6.8, true, "center", false); y += 11; }
     var meta = Array.isArray(p.meta) ? p.meta : [];
-    for (var mi = 0; mi < meta.length; mi++) { var pair = meta[mi]; if (!pair || pair.length < 2) continue; var col = mi % 3, row = Math.floor(mi / 3), mw = (meta.length === 5 && mi === 4) ? (2 * w / 3) : (w / 3); drawTxt(String(pair[0]) + "：" + String(pair[1]), ox + col * (w / 3), y + row * 8.2, mw, 8.2, 6.8, false, "left", false); }
-    y += 17; var cols = Array.isArray(p.columns) ? p.columns : [], ratios = Array.isArray(p.widthsRatio) ? p.widthsRatio : [], aligns = Array.isArray(p.alignments) ? p.alignments : [], baseRowH = 8.4;
+    for (var mi = 0; mi < meta.length; mi++) { var pair = meta[mi]; if (!pair || pair.length < 2) continue; var col = mi % 3, row = Math.floor(mi / 3); drawTxt(String(pair[0]) + "：" + String(pair[1]), ox + col * (w / 3), y + row * 8.2, w / 3, 8.2, 6.8, false, "left", false); }
+    y += 17; var cols = Array.isArray(p.columns) ? p.columns : [], ratios = Array.isArray(p.widthsRatio) ? p.widthsRatio : [], aligns = Array.isArray(p.alignments) ? p.alignments : [], baseRowH = 4.6 * ptPerMm, bodyFont = p.bodyFontPt, sizeFont = 8.5;
     if (cols.length > 0) {
-      var sizeEnd = aligns[cols.length - 1] === "right" ? Math.max(4, cols.length - 3) : Math.max(4, cols.length - 1), headH = 9.0;
-      for (var ci = 4; ci < cols.length; ci++) { var htxt = String(cols[ci] || ""); if (htxt.length > 3) headH = Math.max(headH, measureH(htxt, w * Number(ratios[ci] || 0) - 2, ci < sizeEnd ? 5.4 : 5.6, true, headH)); }
-      var cx = ox; for (var ci2 = 0; ci2 < cols.length; ci2++) { var cw2 = w * Number(ratios[ci2] || 0); strokeBox(cx, y, cw2, headH); drawTxt(cols[ci2], cx + 1, y + 0.1, cw2 - 2, headH - 0.2, (ci2 >= 4 && ci2 < sizeEnd) ? 5.4 : 5.6, true, "center", ci2 >= 4); cx += cw2; }
+      var sizeEnd = aligns[cols.length - 1] === "right" ? Math.max(4, cols.length - 3) : Math.max(4, cols.length - 1), headH = 7.4 * ptPerMm;
+      for (var ci = 4; ci < cols.length; ci++) { var htxt = String(cols[ci] || ""); if (htxt.length > 3) headH = Math.max(headH, measureH(htxt, w * Number(ratios[ci] || 0) - 2, ci < sizeEnd ? sizeFont : bodyFont, true, headH)); }
+      var cx = ox; for (var ci2 = 0; ci2 < cols.length; ci2++) { var cw2 = w * Number(ratios[ci2] || 0); strokeBox(cx, y, cw2, headH); drawTxt(cols[ci2], cx + 1, y + 0.1, cw2 - 2, headH - 0.2, (ci2 >= 4 && ci2 < sizeEnd) ? sizeFont : bodyFont, true, "center", true); cx += cw2; }
       y += headH; var rows = Array.isArray(p.rows) ? p.rows : [];
       for (var ri = 0; ri < rows.length; ri++) {
-        var r = rows[ri] || {}, kind = String(r.kind || "row"), cells = Array.isArray(r.cells) ? r.cells : [], isTot = kind === "total", isGrp = kind === "group", spanCols = isTot ? sizeEnd : (isGrp ? Math.min(4, cols.length) : 0), rowH = baseRowH;
-        for (var ci3 = Math.max(1, spanCols); ci3 < cols.length; ci3++) { var ctxt = String(cells[ci3] || ""); if (ctxt.length > 3) rowH = Math.max(rowH, measureH(ctxt, w * Number(ratios[ci3] || 0) - 2, (isGrp && ci3 >= 4 && ci3 < sizeEnd) ? 5.4 : 5.6, kind !== "row", rowH)); }
+        var r = rows[ri] || {}, kind = String(r.kind || "row"), cells = Array.isArray(r.cells) ? r.cells : [], isTot = kind === "total", isGrp = kind === "group", spanCols = isTot ? sizeEnd : (isGrp ? Math.min(4, cols.length) : 0), rowH = isGrp ? headH : baseRowH;
+        for (var ci3 = Math.max(1, spanCols); ci3 < cols.length; ci3++) { var ctxt = String(cells[ci3] || ""); if (ctxt) rowH = Math.max(rowH, measureH(ctxt, w * Number(ratios[ci3] || 0) - 2, (isGrp && ci3 >= 4 && ci3 < sizeEnd) ? sizeFont : bodyFont, kind !== "row", rowH)); }
         cx = ox;
-        if ((isTot || isGrp) && spanCols > 0) { var spanW = 0; for (var si = 0; si < spanCols; si++) spanW += w * Number(ratios[si] || 0); var spanLbl = isGrp ? String(cells[1] || "") : String(cells[spanCols - 1] || ""); if (spanLbl.length > 6) rowH = Math.max(rowH, measureH(spanLbl, spanW - 4, 5.6, true, rowH)); strokeBox(cx, y, spanW, rowH); drawTxt(spanLbl, cx + 2, y + 0.1, spanW - 4, rowH - 0.2, 5.6, true, isGrp ? "left" : "right", true); cx += spanW; }
-        for (var ci4 = spanCols; ci4 < cols.length; ci4++) { var cw4 = w * Number(ratios[ci4] || 0); strokeBox(cx, y, cw4, rowH); var al = aligns[ci4] === "left" ? "left" : (aligns[ci4] === "right" ? "right" : "center"); drawTxt(cells[ci4] || "", cx + 1, y + 0.1, cw4 - 2, rowH - 0.2, (isGrp && ci4 >= 4 && ci4 < sizeEnd) ? 5.4 : 5.6, kind !== "row", al, true); cx += cw4; }
+        if ((isTot || isGrp) && spanCols > 0) { var spanW = 0; for (var si = 0; si < spanCols; si++) spanW += w * Number(ratios[si] || 0); var spanLbl = isGrp ? String(cells[1] || "") : String(cells[spanCols - 1] || ""); if (spanLbl.length > 6) rowH = Math.max(rowH, measureH(spanLbl, spanW - 4, bodyFont, true, rowH)); strokeBox(cx, y, spanW, rowH); drawTxt(spanLbl, cx + 2, y + 0.1, spanW - 4, rowH - 0.2, bodyFont, true, isGrp ? "left" : "right", true); cx += spanW; }
+        for (var ci4 = spanCols; ci4 < cols.length; ci4++) { var cw4 = w * Number(ratios[ci4] || 0); strokeBox(cx, y, cw4, rowH); var al = aligns[ci4] === "left" ? "left" : (aligns[ci4] === "right" ? "right" : "center"); drawTxt(cells[ci4] || "", cx + 1, y + 0.1, cw4 - 2, rowH - 0.2, (isGrp && ci4 >= 4 && ci4 < sizeEnd) ? sizeFont : bodyFont, kind !== "row", al, true); cx += cw4; }
         y += rowH;
       }
     }
@@ -281,18 +279,17 @@ function run(argv) {
     if (settles.length > 0) {
       var sy = y + 2.5; if (cols.length === 0) { drawTxt("收退款明细（续页）", ox, sy, w, 9.0, 6.5, true, "left", false); sy += 10; }
       var sw = w * 0.58, scw = [sw * 0.10, sw * 0.24, sw * 0.40, sw * 0.26], sh = ["序号", "结算方式", "账号名称", "收款金额"], scx = ox;
-      for (var shi = 0; shi < 4; shi++) { strokeBox(scx, sy, scw[shi], 9.0); drawTxt(sh[shi], scx + 1, sy + 0.1, scw[shi] - 2, 8.8, 5.6, true, "center", false); scx += scw[shi]; } sy += 9.0;
+      for (var shi = 0; shi < 4; shi++) { strokeBox(scx, sy, scw[shi], baseRowH); drawTxt(sh[shi], scx + 1, sy + 0.1, scw[shi] - 2, baseRowH, bodyFont, true, "center", false); scx += scw[shi]; } sy += baseRowH;
       for (var sti = 0; sti < settles.length; sti++) {
-        var st = settles[sti] || {}, sv = [String(st.seq || ""), String(st.method || ""), String(st.account || ""), String(st.amount || "")], srH = 9.0;
-        for (var smi = 1; smi < 4; smi++) if (sv[smi].length > 4) srH = Math.max(srH, measureH(sv[smi], scw[smi] - 4, 5.6, false, srH));
-        scx = ox; for (var sfi = 0; sfi < 4; sfi++) { strokeBox(scx, sy, scw[sfi], srH); drawTxt(sv[sfi], scx + 2, sy + 0.1, scw[sfi] - 4, srH - 0.2, 5.6, false, sfi === 2 ? "left" : (sfi === 3 ? "right" : "center"), true); scx += scw[sfi]; } sy += srH;
+        var st = settles[sti] || {}, sv = [String(st.seq || ""), String(st.method || ""), String(st.account || ""), String(st.amount || "")], srH = baseRowH;
+        for (var smi = 1; smi < 4; smi++) if (sv[smi].length > 4) srH = Math.max(srH, measureH(sv[smi], scw[smi] - 4, bodyFont, false, srH));
+        scx = ox; for (var sfi = 0; sfi < 4; sfi++) { strokeBox(scx, sy, scw[sfi], srH); drawTxt(sv[sfi], scx + 2, sy + 0.1, scw[sfi] - 4, srH - 0.2, bodyFont, false, sfi === 2 ? "left" : (sfi === 3 ? "right" : "center"), true); scx += scw[sfi]; } sy += srH;
       }
     }
     var ay = y + 2.5, amts = Array.isArray(p.amountSummary) ? p.amountSummary : [];
     for (var ai = 0; ai < amts.length; ai++) { var aw = w * 0.40, ah = measureH(amts[ai], aw, 6.5, false, 9.0); drawTxt(amts[ai], ox + w * 0.60, ay, aw, ah, 6.5, false, "right", true); ay += ah; }
     if (Array.isArray(p.transferSummary) && p.transferSummary.length >= 2) { drawTxt(p.transferSummary[0], ox, y + 1.5, w * 0.7, 9.0, 6.5, false, "left", false); drawTxt(p.transferSummary[1], ox + w * 0.7, y + 1.5, w * 0.3, 9.0, 6.5, true, "right", false); }
-    var fy = oy + h - 9.0; if (p.address) drawTxt(p.address, ox, fy - 9.0, w, 8.8, 6.5, false, "left", false);
-    var foot = Array.isArray(p.footer) ? p.footer : []; for (var fi = 0; fi < foot.length; fi++) drawTxt(foot[fi], ox + fi * (w / 3), fy, w / 3, 8.8, 6.5, false, "left", false);
+    if (p.address) drawTxt(p.address, ox, maxY - 9.0, w, 9.0, 6.5, false, "left", false);
     $.NSGraphicsContext.restoreGraphicsState; var img = $.NSImage.alloc.initWithSize($.NSMakeSize(pageW, pageH)); img.addRepresentation(rep);
     var pdfPage = $.PDFPage.alloc.initWithImage(img); pdfPage.setBoundsForBox($.NSMakeRect(0, 0, pageW, pageH), $.kPDFDisplayBoxMediaBox); doc.insertPageAtIndex(pdfPage, pi);
   }
