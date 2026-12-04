@@ -692,6 +692,14 @@ test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print
   assert.equal(voidPages.length, 2, 'VOID transfer reserves banner budget and overflows rows 19-20 to page 2');
   assert.equal(voidPages[0]!.entries.filter(e => e.kind === 'row').length, 18);
 
+  const cjkCodeSkus = skus.map(sku => ({ ...sku, productCode: '春季男士修身夹克' }));
+  const cjkCodeDoc = transferDocumentOutput({ ...tSource, catalog: { skus: cjkCodeSkus, sizeGroups }, document: { ...tSource.document, lines: twentyLines } });
+  const cjkCodePages = paginateSlipDocument(cjkCodeDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.deepEqual(cjkCodePages.map(page => page.entries.length), [10, 10], 'Eight CJK characters in a product code use two visual lines per row');
+  const cjkCodeJob = buildLocalPrintBridgeRequest(cjkCodeDoc.slipPrint!, cjkCodePages, DEFAULT_SLIP_PRINT_CONFIG, '');
+  assert.equal(cjkCodeJob.pages[0]!.transferSummary, null);
+  assert.equal(cjkCodeJob.pages[1]!.transferSummary?.[1], '整单调拨总数：40 件');
+
   const wideSkus = skus.map((sku, idx) => ({ ...sku, productName: 'W'.repeat(32), productCode: `W${idx}` }));
   const wideTransferDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus: wideSkus }, document: { ...tSource.document, lines: twentyLines } });
   const widePages = paginateSlipDocument(wideTransferDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
