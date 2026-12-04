@@ -282,7 +282,7 @@ function formatSizeHeader(label: string, showPrice: boolean): string {
   }
   return splitTextByUnits(label, capacity).join('\n');
 }
-const cellCapacity = (widthMm: number) => Math.floor((widthMm - 0.8) / 1.6);
+const cellCapacity = (widthMm: number) => Math.max(4, Math.floor((widthMm - 0.6) / 1.45));
 function estimateRowVisualLines(row: SlipMatrixRow, capacities: readonly number[]): number {
   const cells = ['', row.productName, row.productCode, row.colorLabel, ...row.quantities, row.rowQuantity, row.unitPrice ?? '', row.rowAmount ?? ''];
   return Math.max(...capacities.map((capacity, i) => splitTextByUnits(cells[i] ?? '', capacity).length));

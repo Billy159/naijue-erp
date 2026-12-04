@@ -17,7 +17,6 @@ export interface LocalPrintBridgeRequest {
   readonly printerName: string; readonly jobTitle: string; readonly paperWidthMm: number; readonly paperHeightMm: number;
   readonly offsetXMm: number; readonly offsetYMm: number; readonly pages: readonly LocalPrintBridgePagePayload[];
 }
-
 export function resolveLocalPrinterName(configuredName: string, bridge: LocalPrintBridgeStatus): string {
   if (!bridge.connected || bridge.printers.length === 0) return '';
   return configuredName && bridge.printers.some(p => p.name === configuredName) ? configuredName : (bridge.printers.find(p => p.isDefault) ?? bridge.printers[0]!).name;
@@ -29,7 +28,7 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
     if (!response.ok) return { connected: false, printers: [] };
     const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; printers?: unknown };
     if (!data?.ok || data.service !== 'naijue-print-helper' || !Array.isArray(data.printers)) return { connected: false, printers: [] };
-    if (!(data.paperSize === '241x140mm' && Number(data.version ?? 0) >= 4)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
+    if (!(data.paperSize === '241x140mm' && Number(data.version ?? 0) >= 5)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
     const printers: LocalPrinterInfo[] = [];
     for (const item of data.printers) {
       if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
@@ -102,11 +101,13 @@ function Read-HttpRequest($stream){
 }
 function Print-SlipJob($job){
   $doc=[System.Drawing.Printing.PrintDocument]::new(); if($job.printerName){$doc.PrinterSettings.PrinterName=[string]$job.printerName}; $doc.DocumentName=[string]$job.jobTitle
-  $doc.DefaultPageSettings.PaperSize=[System.Drawing.Printing.PaperSize]::new('Naijue241x140',949,551); $doc.DefaultPageSettings.Margins=[System.Drawing.Printing.Margins]::new(0,0,0,0)
+  $ps=[System.Drawing.Printing.PaperSize]::new('Naijue241x140',949,551); $mg=[System.Drawing.Printing.Margins]::new(0,0,0,0)
+  $doc.DefaultPageSettings.PaperSize=$ps; $doc.DefaultPageSettings.Margins=$mg; $doc.DefaultPageSettings.Landscape=$false
+  $doc.add_QueryPageSettings({ param($s,$e); $e.PageSettings.PaperSize=$ps; $e.PageSettings.Margins=$mg; $e.PageSettings.Landscape=$false })
   $pages=@($job.pages); $script:idx=0; $mmToUnit=100.0/25.4
   $doc.add_PrintPage({
-    param($s,$e); $p=$pages[$script:idx]; $g=$e.Graphics; $g.PageUnit=[System.Drawing.GraphicsUnit]::Display
-    $g.TranslateTransform(-[float]$e.PageSettings.HardMarginX, -[float]$e.PageSettings.HardMarginY)
+    param($s,$e); $p=$pages[$script:idx]; $g=$e.Graphics; $g.ResetTransform(); $g.PageUnit=[System.Drawing.GraphicsUnit]::Display
+    $hmx=[math]::Min(100.0,[math]::Max(0.0,[double]$e.PageSettings.HardMarginX)); $hmy=[math]::Min(100.0,[math]::Max(0.0,[double]$e.PageSettings.HardMarginY)); $g.TranslateTransform(-$hmx,-$hmy)
     $ox=(17.0+[double]$job.offsetXMm)*$mmToUnit; $oy=(4.5+[double]$job.offsetYMm)*$mmToUnit; $w=180.0*$mmToUnit; $maxY=(135.5+[double]$job.offsetYMm)*$mmToUnit
     $pen=[System.Drawing.Pen]::new([System.Drawing.Color]::Black,0.7); $brush=[System.Drawing.Brushes]::Black
     $fTitle=[System.Drawing.Font]::new('SimSun',10.5,[System.Drawing.FontStyle]::Bold); $fMeta=[System.Drawing.Font]::new('SimSun',7,[System.Drawing.FontStyle]::Regular)
@@ -163,7 +164,7 @@ while($true){
   try{
     $client.ReceiveTimeout=10000; $client.SendTimeout=10000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
     if($req.method -eq 'OPTIONS'){Write-Http $stream 204 'No Content' $origin $null; continue}
-    if($req.method -eq 'GET' -and $req.path -eq '/health'){$def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=4;paperSize='241x140mm';platform='win32';pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){$def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=5;paperSize='241x140mm';platform='win32';pid=$PID;printers=$list}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1'){Write-Http $stream 403 'Forbidden' $origin @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1'){Write-Http $stream 403 'Forbidden' $origin @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     Write-Http $stream 404 'Not Found' $origin @{ok=$false;error='NOT_FOUND'}
@@ -201,7 +202,7 @@ while (!$stopping) {
     local $SIG{ALRM} = sub { die 'Request timeout' }; alarm(15); my $req = read_req($client); alarm(0); return unless $req;
     $origin = $req->{headers}{origin} || '*';
     if ($req->{method} eq 'OPTIONS') { write_http($client, 204, 'No Content', $origin, undef); return; }
-    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 4, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
+    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 5, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/shutdown') { if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); $stopping = 1; return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
       if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
@@ -302,7 +303,6 @@ function toBase64Utf8(text: string): string {
   for (const b of bytes) binary += String.fromCharCode(b);
   return btoa(binary);
 }
-
 export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { readonly filename: string; readonly content: string } {
   if (platform === 'windows') {
     const b64 = toBase64Utf8('\uFEFF' + WINDOWS_PS1);

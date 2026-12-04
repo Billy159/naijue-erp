@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { detail as salesFixture } from '../sales/tests/fixtures.ts';
-import { detail as transferFixture } from '../transfers/tests/fixtures.ts';
+import { detail as transferFixture, uuid } from '../transfers/tests/fixtures.ts';
 import { salesDocumentOutput, transferDocumentOutput } from './document-output-contracts.ts';
 import {
   DEFAULT_SLIP_PRINT_CONFIG,
@@ -623,17 +623,48 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   assert.equal(resolveLocalPrinterName('EPSON LQ-630K', { connected: false, printers: bridge.printers }), '');
 });
 
-test('20-row transfer fits on one 241x140mm sheet and v4 helpers share the print geometry', async () => {
+test('11-row transfer keeps the ninth active size and its group switch on page one', () => {
+  const source = transferFixture();
+  const baseLine = source.document.lines[0]!, baseSku = source.catalog.skus[0]!, group = source.catalog.sizeGroups[0]!;
+  const members = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL'].map((name, idx) => ({
+    sizeId: uuid(60 + idx) as typeof baseSku.sizeId, code: name, name, displayOrder: idx,
+  }));
+  const skus = Array.from({ length: 11 }, (_, idx) => {
+    const productIndex = Math.min(idx, 9);
+    return {
+      ...baseSku,
+      skuId: uuid(100 + idx) as typeof baseSku.skuId,
+      productId: uuid(200 + productIndex) as typeof baseSku.productId,
+      productCode: productIndex === 9 ? 'MS6323863-黑红' : `305MS535308${productIndex + 1}`,
+      productName: '休闲夹克',
+      colorName: '上青色',
+      fitName: 'A版',
+      sizeId: members[idx === 10 ? 8 : idx % 8]!.sizeId,
+    };
+  });
+  const lines = skus.map((sku, idx) => ({
+    ...baseLine, id: uuid(300 + idx) as typeof baseLine.id, lineNo: idx + 1, skuId: sku.skuId, quantity: '1',
+  }));
+  const doc = transferDocumentOutput({ ...source, catalog: { skus, sizeGroups: [{ ...group, members }] }, document: { ...source.document, lines } });
+  const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.equal(pages.length, 1);
+  assert.deepEqual(pages[0]!.entries.map(entry => entry.kind === 'group' ? entry.sizes[0] : entry.seq), [
+    '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '205/\n6XL', '11',
+  ]);
+  assert.equal(pages[0]!.pageQuantity, '11');
+});
+
+test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print geometry', async () => {
   const tSource = transferFixture();
   const baseLine = tSource.document.lines[0]!, baseSku = tSource.catalog.skus[0]!;
   const skus = Array.from({ length: 20 }, (_, idx) => ({
     ...baseSku,
     skuId: `00000000-0000-0000-0000-0000000200${String(idx).padStart(2, '0')}` as typeof baseSku.skuId,
     productId: `00000000-0000-0000-0000-0000000300${String(idx).padStart(2, '0')}` as typeof baseSku.productId,
-    productCode: `DB-${String(idx + 1).padStart(2, '0')}`,
+    productCode: `305MS5353${String(idx + 81).padStart(3, '0')}`,
     productName: `调拨款${idx + 1}`,
-    colorName: '藏青',
-    fitName: '常规',
+    colorName: '上青色',
+    fitName: 'A版',
   }));
   const twentyLines = skus.map((sku, idx) => ({
     ...baseLine,
@@ -669,7 +700,11 @@ test('20-row transfer fits on one 241x140mm sheet and v4 helpers share the print
   const winPs1B64 = buildLocalPrintHelperScript('windows').content.split(/\r?\n::NAIJUE_B64_START::\r?\n/)[1]!.replace(/\s+/g, '');
   const winPs1 = Buffer.from(winPs1B64, 'base64').toString('utf8');
   assert.match(winPs1, /Naijue241x140.*949,551/);
-  assert.match(winPs1, /TranslateTransform\(-\[float\]\$e\.PageSettings\.HardMarginX, -\[float\]\$e\.PageSettings\.HardMarginY\)/);
+  assert.match(winPs1, /\$doc\.DefaultPageSettings\.PaperSize=\$ps; \$doc\.DefaultPageSettings\.Margins=\$mg; \$doc\.DefaultPageSettings\.Landscape=\$false/);
+  assert.match(winPs1, /add_QueryPageSettings\(\{ param\(\$s,\$e\); \$e\.PageSettings\.PaperSize=\$ps; \$e\.PageSettings\.Margins=\$mg; \$e\.PageSettings\.Landscape=\$false \}\)/);
+  assert.match(winPs1, /add_PrintPage\(\{[\s\S]*?\$g\.ResetTransform\(\); \$g\.PageUnit=\[System\.Drawing\.GraphicsUnit\]::Display[\s\S]*?\$g\.TranslateTransform\(-\$hmx,-\$hmy\)/);
+  assert.match(winPs1, /\$hmx=\[math\]::Min\(100\.0,\[math\]::Max\(0\.0,\[double\]\$e\.PageSettings\.HardMarginX\)\)/);
+  assert.match(winPs1, /\$hmy=\[math\]::Min\(100\.0,\[math\]::Max\(0\.0,\[double\]\$e\.PageSettings\.HardMarginY\)\)/);
   assert.match(winPs1, /\$ox=\(17\.0\+\[double\]\$job\.offsetXMm\)\*\$mmToUnit/);
   assert.match(winPs1, /\$w=180\.0\*\$mmToUnit/);
   for (const [variable, alignment] of [['$sfLW', 'Near'], ['$sfCW', 'Center'], ['$sfRW', 'Far']]) {
@@ -677,14 +712,15 @@ test('20-row transfer fits on one 241x140mm sheet and v4 helpers share the print
   }
   assert.match(winPs1, /\$cols\[\$cols\.Count-1\] -eq '金额'/);
   assert.match(winPs1, /DrawString\(\$sv\[\$c\],.*?\$srH\),\$sfCW\)/);
-  assert.match(winPs1, /version=4;paperSize='241x140mm'/);
+  assert.match(winPs1, /version=5;paperSize='241x140mm'/);
   assert.doesNotMatch(winPs1, /\$p\.footer|制单人|审核人|打印人|签收人/);
 
   const origFetch = globalThis.fetch;
   try {
     for (const [version, paperSize, current] of [
       [undefined, undefined, false], [1, '241x140mm', false], [2, '241x93mm', false],
-      [2, '241x140mm', false], [3, '241x140mm', false], [4, '241x93mm', false], [4, '241x140mm', true], [5, '241x140mm', true],
+      [2, '241x140mm', false], [3, '241x140mm', false], [4, '241x140mm', false],
+      [5, '241x93mm', false], [5, '241x140mm', true], [6, '241x140mm', true],
     ] as const) {
       const printers = [{ name: 'EPSON', isDefault: true }];
       globalThis.fetch = async () => Response.json({ ok: true, service: 'naijue-print-helper', version, paperSize, platform: 'win32', printers });
@@ -700,7 +736,7 @@ test('20-row transfer fits on one 241x140mm sheet and v4 helpers share the print
   const plSource = Buffer.from(perlMatch![1]!, 'base64').toString('utf8');
   const jxa = Buffer.from(jxaMatch![1]!, 'base64').toString('utf8');
   assert.match(plSource, /media=Custom\.241x140mm/);
-  assert.match(plSource, /version => 4, paperSize => '241x140mm'/);
+  assert.match(plSource, /version => 5, paperSize => '241x140mm'/);
   assert.match(jxa, /ox = \(17\.0 \+ offsetX\) \* ptPerMm/);
   assert.match(jxa, /w = 180\.0 \* ptPerMm/);
   assert.match(jxa, /cols\[cols\.length - 1\] === "金额"/);
@@ -781,7 +817,8 @@ test('20-row transfer fits on one 241x140mm sheet and v4 helpers share the print
   assert.match(tsx, /length: 11/);
   assert.match(tsx, /241×140mm/);
   assert.match(tsx, /左禁打区 17mm.*右安全留白 44mm/);
-  assert.match(tsx, /需要 v4/);
+  assert.match(tsx, /需要 v5/);
+  assert.match(tsx, /v5 打印小助手/);
   assert.doesNotMatch(tsx, /制单人|审核人|打印人|签收人/);
   assert.match(tsx, /isTransfer \? '4\. 单据抬头' : '4\. 单据抬头与底部地址'/);
   assert.match(tsx, /\{!isTransfer && <label className="slip-check-card">/);
