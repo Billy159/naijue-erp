@@ -5,7 +5,7 @@ export type InventoryPageSize = 100 | 200 | 500;
 export type InventoryCandidateKind = "product" | "category" | "warehouse" | "supplier" | "fit" | "season";
 export interface InventorySelection { readonly id: string; readonly label: string }
 export type InventoryStockCell =
-  | { readonly state: "known"; readonly skuId: string; readonly quantity: string }
+  | { readonly state: "known"; readonly skuId: string | null; readonly quantity: string }
   | { readonly state: "unknown"; readonly skuId: string };
 export interface InventoryStockTotal {
   readonly knownQuantity: string;
@@ -57,7 +57,7 @@ export type InventoryOutputFrame = InventoryOutputSummary
 export const INVENTORY_MATRIX_CHUNK_MAX_UNITS = 1_000_000;
 export const INVENTORY_PRODUCT_MAX_SIZES = 1000;
 export const INVENTORY_PRODUCT_MAX_VARIANTS = 10000;
-export const INVENTORY_TEXT_MAX_CHARS = 1000;
+export const INVENTORY_TEXT_MAX_CHARS = 1000, INVENTORY_BARCODE_MAX_CHARS = 4096;
 export const INVENTORY_TOTAL_MAX_CHARS = 100;
 export const INVENTORY_SCOPE_MAX_ITEMS = 1000;
 const outputWorstText = String.fromCharCode(0xd800).repeat(INVENTORY_TEXT_MAX_CHARS);
@@ -67,7 +67,7 @@ const outputJsonBytes = (value: unknown): number => JSON.stringify(value).length
 const outputSelectionBytes = outputJsonBytes({ id: outputWorstId, label: outputWorstText });
 const outputTotalEntryBytes = outputJsonBytes(outputWorstId) + 1 + outputJsonBytes(outputWorstTotal) + 1;
 const outputCellEntryBytes = outputJsonBytes(outputWorstId) + 1 + outputJsonBytes({ state: "known", skuId: outputWorstId, quantity: "9".repeat(INVENTORY_TOTAL_MAX_CHARS) }) + 1;
-const outputSkuEntryBytes = outputJsonBytes({ sizeId: outputWorstId, skuId: outputWorstId, mainBarcode: outputWorstText }) + 1;
+const outputSkuEntryBytes = outputJsonBytes({ sizeId: outputWorstId, skuId: outputWorstId, mainBarcode: "b".repeat(INVENTORY_BARCODE_MAX_CHARS) }) + 1;
 const outputProductFixedBytes = outputJsonBytes({ id: outputWorstId, code: outputWorstText, name: outputWorstText, categoryLabel: outputWorstText, supplierLabel: outputWorstText, seasonLabel: outputWorstText,
   systemCode: outputWorstText, retailPrice: "9".repeat(64),
   sizeGroup: { id: outputWorstId, label: outputWorstText }, sizes: [], colorFits: [], sizeTotals: {}, total: outputWorstTotal });

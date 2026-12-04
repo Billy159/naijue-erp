@@ -13,8 +13,7 @@ export function* yintaiProductRows(product: InventoryProduct, details: Metadata)
       for (const row of group.rows) {
         const cell = row.cells[size.id];
         if (!cell) continue;
-        if (skuId && skuId !== cell.skuId) throw new Error('库存规格身份不一致。');
-        skuId = cell.skuId;
+        if (cell.skuId !== null) { if (skuId && skuId !== cell.skuId) throw new Error('库存规格身份不一致。'); skuId = cell.skuId; }
         if (cell.state === 'unknown') unknown = true; else sum += BigInt(cell.quantity);
       }
       if (skuId && (unknown || sum !== 0n)) yield [details.barcodes.get(skuId) ?? '',product.code,product.name,details.systemCode ?? '',product.categoryLabel,details.retailPrice ?? '',group.color.label,size.label,unknown?'未知':sum.toString(),''];
@@ -23,7 +22,11 @@ export function* yintaiProductRows(product: InventoryProduct, details: Metadata)
 }
 
 function inlineProductMetadata(product: InventoryProduct): Metadata | null {
-  if (product.systemCode === undefined || product.retailPrice === undefined || !product.colorFits.every(g => g.skus?.length === product.sizes.length && g.skus.every(s => s.mainBarcode !== undefined))) return null;
+  if (product.systemCode === undefined || product.retailPrice === undefined || !product.colorFits.every(g => {
+    if (!g.skus?.every(s => s.mainBarcode !== undefined)) return false;
+    const ids = new Set(g.skus.map(s => s.skuId));
+    return g.rows.every(r => Object.values(r.cells).every(c => c.skuId === null || ids.has(c.skuId)));
+  })) return null;
   const barcodes = new Map<string, string>();
   for (const g of product.colorFits) for (const s of g.skus ?? []) if (s.mainBarcode) barcodes.set(s.skuId, s.mainBarcode);
   return { systemCode: product.systemCode, retailPrice: product.retailPrice, barcodes };
@@ -45,7 +48,7 @@ async function readFallbackProductMetadata(product: InventoryProduct, read: Para
   }
   for (const group of product.colorFits) {
     for (const entry of group.skus ?? []) if (!seen.has(entry.skuId)) throw new Error('库存与条码规格不一致，请重新查询。');
-    for (const row of group.rows) for (const cell of Object.values(row.cells)) if (!seen.has(cell.skuId)) throw new Error('库存与条码规格不一致，请重新查询。');
+    for (const row of group.rows) for (const cell of Object.values(row.cells)) if (cell.skuId !== null && !seen.has(cell.skuId)) throw new Error('库存与条码规格不一致，请重新查询。');
   }
   return { systemCode: basics.systemCode, retailPrice: basics.retailPrice, barcodes };
 }

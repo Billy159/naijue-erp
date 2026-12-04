@@ -39,7 +39,7 @@ export interface CandidatePage {
   readonly page: number;
 }
 export type StockCell =
-  | { readonly state: 'known'; readonly skuId: string; readonly quantity: string }
+  | { readonly state: 'known'; readonly skuId: string | null; readonly quantity: string }
   | { readonly state: 'unknown'; readonly skuId: string };
 export interface StockTotal {
   readonly knownQuantity: string;

@@ -414,3 +414,21 @@ test("inventory validation CPU397 R2: every aggregate level and incomplete total
     }
   }
 });
+
+test("inventory validation: missing historical SKU cell accepts skuId null with quantity 0 only", async () => {
+  const zeroSize = inventoryId("size", 13);
+  const ok = service({ ...syntheticInventoryReader(), async readInventory(read) {
+    const snapshot = structuredClone(syntheticInventorySnapshot(read));
+    (snapshot.data.products[0]!.colorFits[0]!.rows[0]!.cells as Record<string, unknown>)[zeroSize] = { state: "known", skuId: null, quantity: "0" };
+    return snapshot;
+  } });
+  const res = await ok.readInventory(inventoryActor, inventoryParameters(), signal());
+  assert.deepEqual(res.data.products[0]!.colorFits[0]!.rows[0]!.cells[zeroSize], { state: "known", skuId: null, quantity: "0" });
+
+  const bad = service({ ...syntheticInventoryReader(), async readInventory(read) {
+    const snapshot = structuredClone(syntheticInventorySnapshot(read));
+    (snapshot.data.products[0]!.colorFits[0]!.rows[0]!.cells as Record<string, unknown>)[zeroSize] = { state: "known", skuId: null, quantity: "1" };
+    return snapshot;
+  } });
+  await assert.rejects(bad.readInventory(inventoryActor, inventoryParameters(), signal()), hasCode("INVALID_INVENTORY_RESPONSE"));
+});

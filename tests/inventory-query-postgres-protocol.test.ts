@@ -552,8 +552,25 @@ test("inventory assembly CPU397: exact mixed-sign row, variant, product and size
 
     const incompleteSkuPool = new ScriptedPool();
     incompleteSkuPool.transform = (stage, rows) => stage === "skus" ? rows.slice(0, 3) : rows;
-    await assert.rejects(new PostgresInventoryQueryReader(incompleteSkuPool).readInventory(read(incompleteSkuPool)), code("INVENTORY_INTEGRITY_FAILED"));
-    assert.equal(stages(incompleteSkuPool).at(-1), "ROLLBACK");
+    const incompleteSnap = await new PostgresInventoryQueryReader(incompleteSkuPool).readInventory(read(incompleteSkuPool));
+    assert.deepEqual(incompleteSnap.data.products[0]!.colorFits[0]!.rows[0]!.cells[sizes[3]!.id], { state: "known", skuId: null, quantity: "0" });
+    assert.equal(incompleteSnap.data.products[0]!.colorFits[0]!.skus!.length, 3);
+    assert.equal(stages(incompleteSkuPool).at(-1), "COMMIT");
+});
+
+test("inventory output PG: raw main barcodes with tabs and raw system codes stream cleanly without label() rejection", async () => {
+    const pool = new ScriptedPool();
+    pool.transform = (stage, rows) => {
+        if (stage === "output-products") return rows.map(r => ({ ...r, system_item_code: "SYS\t01", retail_price: "199.00" }));
+        if (stage === "main-barcodes") return [{ sku_id: skuId(0, 0), barcode: "RAW\tBARCODE-001" }];
+        return rows;
+    };
+    const frames = [];
+    for await (const frame of new PostgresInventoryQueryReader(pool).readInventoryOutput(read(pool))) frames.push(frame);
+    const product = frames.find(f => f.kind === "product")!;
+    assert.equal(product.kind, "product");
+    assert.equal(product.product.systemCode, "SYS\t01");
+    assert.equal(product.product.colorFits[0]!.skus![0]!.mainBarcode, "RAW\tBARCODE-001");
 });
 // Protocol-only retained category regression; does not issue a production capability.
 const retainedCategoryProof = (pool: ScriptedPool) => ({ profile: "catalogue-retained-delete-v22" as const,

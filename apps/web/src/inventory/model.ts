@@ -82,11 +82,10 @@ export function assertInventoryViewPage(data: import('./contracts.ts').Inventory
         for (const size of product.sizes) {
           const cell = row.cells[size.id];
           if (!cell || !['known', 'unknown'].includes(cell.state) || Object.keys(cell).sort().join(',') !== (cell.state === 'known' ? 'quantity,skuId,state' : 'skuId,state')) throw new TypeError('库存格缺少明确状态，不能当作零库存。');
-          nonempty(cell.skuId);
-          const coordinate = JSON.stringify([group.color.id, group.fit.id, size.id]);
-          const previous = skuCoordinates.get(cell.skuId);
-          if (previous !== undefined && previous !== coordinate) throw new TypeError('同一 SKU 不能合并不同颜色、版型或尺码。');
-          skuCoordinates.set(cell.skuId, coordinate);
+          if (cell.skuId === null) { if (cell.state !== 'known' || cell.quantity !== '0') throw new TypeError('库存格缺少明确状态，不能当作零库存。'); } else {
+            nonempty(cell.skuId); const coordinate = JSON.stringify([group.color.id, group.fit.id, size.id]); const previous = skuCoordinates.get(cell.skuId);
+            if (previous !== undefined && previous !== coordinate) throw new TypeError('同一 SKU 不能合并不同颜色、版型或尺码。'); skuCoordinates.set(cell.skuId, coordinate);
+          }
           if (cell.state === 'known') assertQuantity(cell.quantity);
         }
         sameTotal(row.total, totalOf(product.sizes.map(size => row.cells[size.id]!)));

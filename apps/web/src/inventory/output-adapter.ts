@@ -106,7 +106,7 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
             const groupWarehouses = group.rows.map(row => row.warehouse.id);
             if (!warehouseIds) warehouseIds = groupWarehouses;
             if (groupWarehouses.some((id, index) => warehouseIds![index] !== id)) return invalid();
-            for (const row of group.rows) for (const cell of Object.values(row.cells)) productSkus.add(cell.skuId);
+            for (const row of group.rows) for (const cell of Object.values(row.cells)) if (cell.skuId !== null) productSkus.add(cell.skuId);
           }
           for (const sku of productSkus) { if (skus.has(sku)) return invalid(); skus.add(sku); }
           ids.add(product.id); emittedProducts++; sum += BigInt(product.total.knownQuantity); unknownCells += product.total.unknownCells; if (!Number.isSafeInteger(unknownCells)) return invalid(); return {kind:'product',product};

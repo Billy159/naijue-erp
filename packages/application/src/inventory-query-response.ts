@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryCandidate, InventoryQueryColorFit, InventoryQueryPage, InventoryPageRows, InventoryFilterTotal, InventoryQueryProduct, InventoryQueryRow, InventoryReadScope, InventoryReadSnapshot, InventorySelection, InventoryStockCell, InventoryStockTotal, InventoryOutputFrame, InventoryOutputSummary } from "./inventory-query-contracts.ts";
 import { equalTotal, exactInteger, idValue, numberValue, record, rejectInventoryResponse as reject, stockTotal, sumTotals, textValue } from "./inventory-query-validation.ts";
 import type { EntityKind } from "../../domain/src/values.ts";
-import { INVENTORY_MATRIX_CHUNK_MAX_UNITS, INVENTORY_PRODUCT_MAX_SIZES, INVENTORY_PRODUCT_MAX_VARIANTS } from "./inventory-query-contracts.ts";
+import { INVENTORY_BARCODE_MAX_CHARS, INVENTORY_MATRIX_CHUNK_MAX_UNITS, INVENTORY_PRODUCT_MAX_SIZES, INVENTORY_PRODUCT_MAX_VARIANTS, INVENTORY_TEXT_MAX_CHARS } from "./inventory-query-contracts.ts";
 
 function list(value: unknown, max: number): unknown[] { if (!Array.isArray(value) || value.length > max) reject(); return value; }
 function selection(kind: EntityKind, value: unknown): InventorySelection {
@@ -34,6 +34,7 @@ function cell(value: unknown): InventoryStockCell {
   if (state === "known") {
     const row = record(value, ["state", "skuId", "quantity"], [], reject);
     exactInteger(row.quantity, true);
+    if (row.skuId === null) { if (row.quantity !== "0") reject(); return Object.freeze({ state, skuId: null, quantity: "0" }); }
     return Object.freeze({ state, skuId: idValue("sku", row.skuId, reject), quantity: row.quantity as string });
   }
   if (state === "unknown") {
@@ -49,7 +50,7 @@ function spend(budget: MatrixBudget, units: number): void {
 }
 function product(value: unknown, scope: InventoryReadScope, query: InventoryQuery, budget: MatrixBudget): InventoryQueryProduct {
   const row = record(value, ["id", "code", "name", "categoryLabel", "supplierLabel", "seasonLabel", "sizeGroup", "sizes", "colorFits", "sizeTotals", "total"], ["systemCode", "retailPrice"], reject);
-  const systemCode = Object.hasOwn(row, "systemCode") ? (row.systemCode === null ? null : textValue(row.systemCode, reject, true)) : undefined;
+  const systemCode = Object.hasOwn(row, "systemCode") ? (row.systemCode === null ? null : typeof row.systemCode === "string" && row.systemCode.length <= INVENTORY_TEXT_MAX_CHARS && !row.systemCode.includes("\u0000") ? row.systemCode : reject()) : undefined;
   const retailPrice = Object.hasOwn(row, "retailPrice") ? (row.retailPrice === null ? null : textValue(row.retailPrice, reject, false, 64)) : undefined;
   spend(budget, 1);
   const id = idValue("product", row.id, reject);
@@ -87,13 +88,15 @@ function product(value: unknown, scope: InventoryReadScope, query: InventoryQuer
       const cells: Record<string, InventoryStockCell> = {}; let rowSum = 0n, rowUnknown = 0;
       for (let sizeIndex = 0; sizeIndex < sizes.length; sizeIndex++) {
         const size = sizes[sizeIndex]!;
-        const value = cell(rawCells[size.id]); const identity = value.skuId;
+        const value = cell(rawCells[size.id]); const identity = value.skuId ?? "absent";
         const coordinate = `${variant}:${size.id}`;
         if (coordinates.has(size.id) && coordinates.get(size.id) !== identity) reject();
         coordinates.set(size.id, identity);
-        const previous = budget.skuCoordinates.get(value.skuId);
-        if (previous !== undefined && previous !== coordinate) reject();
-        budget.skuCoordinates.set(value.skuId, coordinate);
+        if (value.skuId !== null) {
+          const previous = budget.skuCoordinates.get(value.skuId);
+          if (previous !== undefined && previous !== coordinate) reject();
+          budget.skuCoordinates.set(value.skuId, coordinate);
+        }
         if (value.state === "unknown") { rowUnknown++; variantSizeUnknown[sizeIndex] = variantSizeUnknown[sizeIndex]! + 1; }
         else { const exact = BigInt(value.quantity); rowSum += exact; variantSizeSums[sizeIndex] = variantSizeSums[sizeIndex]! + exact; }
         cells[size.id] = value;
@@ -110,7 +113,7 @@ function product(value: unknown, scope: InventoryReadScope, query: InventoryQuer
       skus = Object.freeze(list(group.skus, sizes.length).map(entry => {
         const pair = record(entry, ["sizeId", "skuId"], ["mainBarcode"], reject);
         const sizeId = idValue("size", pair.sizeId, reject), skuId = idValue("sku", pair.skuId, reject);
-        const mainBarcode = Object.hasOwn(pair, "mainBarcode") ? (pair.mainBarcode === null ? null : textValue(pair.mainBarcode, reject)) : undefined;
+        const mainBarcode = Object.hasOwn(pair, "mainBarcode") ? (pair.mainBarcode === null ? null : typeof pair.mainBarcode === "string" && pair.mainBarcode.length > 0 && pair.mainBarcode.length <= INVENTORY_BARCODE_MAX_CHARS && !pair.mainBarcode.includes("\u0000") ? pair.mainBarcode : reject()) : undefined;
         if (!sizeIdSet.has(sizeId) || seenSkuSizes.has(sizeId)) reject(); seenSkuSizes.add(sizeId);
         const coordinate = `${variant}:${sizeId}`;
         if (coordinates.has(sizeId) && coordinates.get(sizeId) !== skuId) reject();
