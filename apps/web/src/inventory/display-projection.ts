@@ -11,8 +11,7 @@ export interface InventoryDisplaySource {
 }
 export type InventoryDisplayCell =
   | { readonly state: 'known'; readonly quantity: string; readonly sources: readonly InventoryDisplaySource[] }
-  | { readonly state: 'unknown'; readonly knownQuantity: string; readonly unknownCells: number; readonly sources: readonly InventoryDisplaySource[] }
-  | { readonly state: 'not-applicable'; readonly sources: readonly InventoryDisplaySource[] };
+  | { readonly state: 'unknown'; readonly knownQuantity: string; readonly unknownCells: number; readonly sources: readonly InventoryDisplaySource[] };
 export interface InventoryDisplayRow {
   readonly warehouse: Selection;
   readonly cells: Readonly<Record<string, InventoryDisplayCell>>;
@@ -28,8 +27,8 @@ export interface InventoryDisplayColor {
   readonly sources: readonly InventoryColorFit[];
 }
 export type InventoryKnownDisplaySource = InventoryDisplaySource & { readonly cell: Extract<StockCell, { state: 'known' }> };
-export type InventoryIdentifiedDisplaySource = InventoryDisplaySource & { readonly cell: Extract<StockCell, { state: 'known' | 'unknown' }> };
-export function identifiedDisplaySources(cell: InventoryDisplayCell): readonly InventoryIdentifiedDisplaySource[] { return cell.sources.filter((source): source is InventoryIdentifiedDisplaySource => source.cell.state !== 'not-applicable'); }
+export type InventoryIdentifiedDisplaySource = InventoryDisplaySource & { readonly cell: StockCell & { readonly skuId: string } };
+export function identifiedDisplaySources(cell: InventoryDisplayCell): readonly InventoryIdentifiedDisplaySource[] { return cell.sources.filter((s): s is InventoryIdentifiedDisplaySource => s.cell.skuId !== null); }
 export function knownDisplaySources(cell: InventoryDisplayCell): readonly InventoryKnownDisplaySource[] {
   return cell.sources.filter((source): source is InventoryKnownDisplaySource => source.cell.state === 'known');
 }
@@ -53,11 +52,10 @@ export function projectInventoryColors(product: InventoryProduct): readonly Inve
         const size = sizes.get(id); if (!size) return undefined;
         const cells = parts.map(({ row }) => row.cells[id]!);
         const total = totalOf(cells);
-        for (const cell of cells) if (cell.state !== 'not-applicable' && !cell.skuId?.trim()) throw new TypeError('库存来源 SKU 身份缺失。');
+        for (const cell of cells) if (cell.skuId !== null && !cell.skuId?.trim()) throw new TypeError('库存来源 SKU 身份缺失。');
         const sources = () => parts.map(({ group, row }): InventoryDisplaySource => ({ productId: product.id, color: group.color, fit: group.fit, warehouse: row.warehouse, size, cell: row.cells[id]! }));
-        return total.unknownCells ? { state: 'unknown', knownQuantity: total.knownQuantity, unknownCells: total.unknownCells, get sources() { return sources(); } } : cells.some(cell => cell.state === 'known')
-          ? { state: 'known', quantity: total.knownQuantity, get sources() { return sources(); } }
-          : { state: 'not-applicable', get sources() { return sources(); } };
+        return total.unknownCells ? { state: 'unknown', knownQuantity: total.knownQuantity, unknownCells: total.unknownCells, get sources() { return sources(); } }
+          : { state: 'known', quantity: total.knownQuantity, get sources() { return sources(); } };
       };
       const cells: Record<string, InventoryDisplayCell> = {};
       for (const id of sizes.keys()) {

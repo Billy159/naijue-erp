@@ -113,9 +113,8 @@ function sizeTotals(value: unknown, sizeIds: readonly string[]): void {
 }
 function cell(value: unknown): void {
   const row = record(value, ['state'], ['skuId', 'quantity']);
-  if (row.state === 'known') { record(value, ['state', 'skuId', 'quantity']); text(row.skuId); integerText(row.quantity); quantity(row.quantity); }
+  if (row.state === 'known') { record(value, ['state', 'skuId', 'quantity']); if (row.skuId === null) { if (row.quantity !== '0') reject(); } else { text(row.skuId); } integerText(row.quantity); quantity(row.quantity); }
   else if (row.state === 'unknown') { record(value, ['state', 'skuId']); text(row.skuId); }
-  else if (row.state === 'not-applicable') record(value, ['state']);
   else reject();
 }
 export function inventoryResponse(value: unknown, parameters: Readonly<InventoryParameters>): InventoryPage {
@@ -144,9 +143,11 @@ export function inventoryViewResponse(value: unknown, parameters: Readonly<Inven
   return data;
 }
 export function inventoryProductResponse(value: unknown, filter: InventoryFilter, warehouseLabels: readonly string[]): InventoryProduct {
-  const product = record(value, ['id', 'code', 'name', 'categoryLabel', 'supplierLabel', 'seasonLabel', 'sizeGroup', 'sizes', 'colorFits', 'sizeTotals', 'total']);
+  const product = record(value, ['id', 'code', 'name', 'categoryLabel', 'supplierLabel', 'seasonLabel', 'sizeGroup', 'sizes', 'colorFits', 'sizeTotals', 'total'], ['systemCode', 'retailPrice']);
   [product.id, product.code, product.name].forEach(text);
   [product.categoryLabel, product.supplierLabel, product.seasonLabel].forEach(string);
+  if (Object.hasOwn(product, 'systemCode') && product.systemCode !== null && (typeof product.systemCode !== 'string' || product.systemCode.includes('\u0000'))) reject();
+  if (Object.hasOwn(product, 'retailPrice') && product.retailPrice !== null) text(product.retailPrice);
   selection(product.sizeGroup); total(product.total);
   const sizes = array(product.sizes);
   sizes.forEach(selection);
@@ -162,8 +163,9 @@ export function inventoryProductResponse(value: unknown, filter: InventoryFilter
     }
     if (Object.hasOwn(group, 'skus')) {
       for (const entry of array(group.skus)) {
-        const pair = record(entry, ['sizeId', 'skuId']);
+        const pair = record(entry, ['sizeId', 'skuId'], ['mainBarcode']);
         text(pair.sizeId); text(pair.skuId);
+        if (Object.hasOwn(pair, 'mainBarcode') && pair.mainBarcode !== null && (typeof pair.mainBarcode !== 'string' || !pair.mainBarcode.length || pair.mainBarcode.includes('\u0000'))) reject();
       }
     }
   }
@@ -213,14 +215,11 @@ function inventoryCoordinates(data: InventoryPageView, parameters: Readonly<Inve
         rowWarehouseIds.push(row.warehouse.id);
         for (const size of product.sizes) {
           const cell = row.cells[size.id]!;
-          const sku = cell.state === 'not-applicable' ? null : cell.skuId;
+          const sku = cell.skuId;
           if (coordinateSkus.has(size.id) && coordinateSkus.get(size.id) !== sku) reject();
           coordinateSkus.set(size.id, sku);
-          if (sku !== null) {
-            const coordinate = JSON.stringify([product.id, group.color.id, group.fit.id, size.id]);
-            if (skuCoordinates.has(sku) && skuCoordinates.get(sku) !== coordinate) reject();
-            skuCoordinates.set(sku, coordinate);
-          }
+          const coordinate = JSON.stringify([product.id, group.color.id, group.fit.id, size.id]);
+          if (sku !== null) { if (skuCoordinates.has(sku) && skuCoordinates.get(sku) !== coordinate) reject(); skuCoordinates.set(sku, coordinate); }
         }
       }
       const prevColorWh = colorWarehouses.get(group.color.id);

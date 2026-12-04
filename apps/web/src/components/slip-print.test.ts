@@ -32,6 +32,7 @@ test('sales and transfer print HTML use 241mm x 93mm wide-edge paper and default
 
   const transferDoc = transferDocumentOutput(transferFixture());
   assert.equal(transferDoc.title, '奈爵服饰 · 调拨单');
+  assert.ok(!transferDoc.printSections!.some(sec => sec.rows.some(row => row.includes('—'))));
   const transferHtml = createDocumentPrintHtml(transferDoc);
   assert.match(transferHtml, /@page\{size:241mm 93mm;margin:0\}/);
   assert.match(transferHtml, /<h1>奈爵服饰 · 调拨单<\/h1>/);

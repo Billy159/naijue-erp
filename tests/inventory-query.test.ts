@@ -25,8 +25,20 @@ test("inventory full output application: one current authorization and full nati
   const frames = await outputFrames(s.readOutput(inventoryActor, { filter: { ...inventoryParameters().filter, warehouses: [{ id: inventoryScope.warehouses[0]!.id, label: "SPOOFED" }] } }, signal()));
   assert.equal(authorized, 1); assert.equal(outputs, 1); assert.equal(frames.length, 205); assert.equal(frames[0]!.kind, "summary"); const last = frames.at(-1)!;
   assert.equal(last.kind, "complete"); if (last.kind === "complete") { assert.equal(last.emittedProducts, 203); assert.equal(last.allMatchesTotal.knownQuantity, "-406"); }
-  const product = frames.find(f => f.kind === "product")!; assert.equal(product.kind, "product"); if (product.kind === "product") assert.deepEqual(Object.values(product.product.colorFits[0]!.rows[0]!.cells).map(c => c.state), ["known", "known", "known", "not-applicable"]);
+  const product = frames.find(f => f.kind === "product")!; assert.equal(product.kind, "product"); if (product.kind === "product") assert.deepEqual(Object.values(product.product.colorFits[0]!.rows[0]!.cells).map(c => c.state), ["known", "known", "known", "known"]);
   for (const frame of frames) { const wire = encodeInventoryOutputFrame(frame); assert.ok(wire.endsWith("\n")); assert.deepEqual(JSON.parse(wire), frame); assert.ok(Buffer.byteLength(wire) - 1 <= INVENTORY_OUTPUT_FRAME_MAX_BYTES[frame.kind]); }
+  const firstFrame = frames.find(f => f.kind === "product")!;
+  if (firstFrame.kind === "product") {
+    const with512 = structuredClone(firstFrame.product);
+    const firstRow = with512.colorFits[0]!.rows[0]!;
+    (with512 as { systemCode?: string | null; retailPrice?: string | null }).systemCode = "SYS-512";
+    (with512 as { retailPrice?: string | null }).retailPrice = "299.00";
+    (with512.colorFits as unknown as Record<number, unknown>)[0] = { ...with512.colorFits[0]!, skus: with512.sizes.map((size, i) => ({ sizeId: size.id, skuId: (firstRow.cells[size.id] as { skuId: string }).skuId, mainBarcode: i === 0 ? "9".repeat(512) : null })) };
+    const summary512 = { ...(frames[0] as Extract<InventoryOutputFrame, { kind: "summary" }>), exactTotalProducts: 1, allMatchesTotal: with512.total };
+    const checkedFrames = await outputFrames(service({ ...reader, async *readInventoryOutput() { yield summary512; yield { kind: "product", product: with512 }; yield { kind: "complete", readReference: summary512.readReference, exactTotalProducts: 1, emittedProducts: 1, allMatchesTotal: with512.total }; } }).readOutput(inventoryActor, { filter: inventoryParameters().filter }, signal()));
+    const checkedProduct = checkedFrames.find(f => f.kind === "product");
+    assert.equal(checkedProduct?.kind === "product" && checkedProduct.product.colorFits[0]?.skus?.[0]?.mainBarcode?.length, 512);
+  }
 });
 
 test("inventory full output application: incomplete, corrupt, cross-scope, reordered and inconsistent streams never release completion", async () => {
@@ -55,8 +67,8 @@ test("SYNTHETIC inventory application: explicit providers only; authorized snaps
   assert.throws(() => createInventoryQueryService({} as InventoryQueryDependencies), /explicit trusted/);
   const result = await service().readInventory(inventoryActor, inventoryParameters(), signal());
   const product = result.data.products[0]!; const cells = Object.values(product.colorFits[0]!.rows[0]!.cells);
-  assert.deepEqual(cells.map(cell => cell.state), ["known", "known", "known", "not-applicable"]);
-  assert.deepEqual(cells.slice(0, 3).map(cell => cell.state === "known" && cell.quantity), ["-2", "0", "0"]);
+  assert.deepEqual(cells.map(cell => cell.state), ["known", "known", "known", "known"]);
+  assert.deepEqual(cells.map(cell => cell.state === "known" && cell.quantity), ["-2", "0", "0", "0"]);
   assert.equal(product.sizes[1]!.label, "165/S"); assert.equal(product.colorFits[0]!.fit.label, "Y版（修身）");
   assert.deepEqual(result.data.allMatchesTotal, { knownQuantity: "-2", unknownCells: 0, completeness: "complete" });
   assert.equal(result.readiness, "ready"); assert.equal(result.readReference, result.data.readReference);
@@ -145,7 +157,7 @@ const malformed: readonly [string, (snapshot: any) => void][] = [
   ["truncated page", s => { s.data.exactTotalProducts = 2; }], ["response extra", s => { s.data.internalCredential = "private"; }],
   ["forged warehouse", s => { s.data.products[0].colorFits[0].rows[0].warehouse.id = inventoryId("warehouse", 999); }],
   ["forged warehouse label", s => { s.data.warehouseLabels = ["forged"]; }],
-  ["invented n/a sku", s => { s.data.products[0].colorFits[0].rows[0].cells[inventoryId("size", 13)].skuId = inventoryId("sku", 10); }]
+  ["not-applicable cell", s => { s.data.products[0].colorFits[0].rows[0].cells[inventoryId("size", 13)] = { state: "not-applicable" }; }]
 ];
 for (const [name, mutate] of malformed) test(`SYNTHETIC inventory application: malformed ${name} fails, never a zero-success`, async () => {
   const s = service({ async readInventory(read) { const snapshot = structuredClone(syntheticInventorySnapshot(read)); mutate(snapshot); return snapshot; }, async readCandidates(read) { return syntheticCandidateSnapshot(read); } });
@@ -401,4 +413,22 @@ test("inventory validation CPU397 R2: every aggregate level and incomplete total
       await assert.rejects(s.readInventory(inventoryActor, inventoryParameters(), signal()), hasCode("INVALID_INVENTORY_RESPONSE"), `${target}:${mutation}`);
     }
   }
+});
+
+test("inventory validation: missing historical SKU cell accepts skuId null with quantity 0 only", async () => {
+  const zeroSize = inventoryId("size", 13);
+  const ok = service({ ...syntheticInventoryReader(), async readInventory(read) {
+    const snapshot = structuredClone(syntheticInventorySnapshot(read));
+    (snapshot.data.products[0]!.colorFits[0]!.rows[0]!.cells as Record<string, unknown>)[zeroSize] = { state: "known", skuId: null, quantity: "0" };
+    return snapshot;
+  } });
+  const res = await ok.readInventory(inventoryActor, inventoryParameters(), signal());
+  assert.deepEqual(res.data.products[0]!.colorFits[0]!.rows[0]!.cells[zeroSize], { state: "known", skuId: null, quantity: "0" });
+
+  const bad = service({ ...syntheticInventoryReader(), async readInventory(read) {
+    const snapshot = structuredClone(syntheticInventorySnapshot(read));
+    (snapshot.data.products[0]!.colorFits[0]!.rows[0]!.cells as Record<string, unknown>)[zeroSize] = { state: "known", skuId: null, quantity: "1" };
+    return snapshot;
+  } });
+  await assert.rejects(bad.readInventory(inventoryActor, inventoryParameters(), signal()), hasCode("INVALID_INVENTORY_RESPONSE"));
 });

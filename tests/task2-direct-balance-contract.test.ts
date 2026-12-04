@@ -17,7 +17,10 @@ const fitA = { id: inventoryId("fit", 2007), label: "A版" };
 const fitB = { id: inventoryId("fit", 2008), label: "B版" };
 const skuAS = inventoryId("sku", 2009);
 const skuAM = inventoryId("sku", 2010);
-const skuBS = inventoryId("sku", 2011);
+const skuAL = inventoryId("sku", 2011);
+const skuBS = inventoryId("sku", 2012);
+const skuBM = inventoryId("sku", 2013);
+const skuBL = inventoryId("sku", 2014);
 
 const twoWarehouseScope = {
   ...inventoryScope,
@@ -30,7 +33,7 @@ const twoWarehouseScope = {
 function makeCompactSnapshot() {
   const wh0 = twoWarehouseScope.warehouses[0]!;
   // wh1 is all-zero across all fits -> omitted from rows!
-  // wh0 has A: S=+2, M=0, L=not-applicable; B: S=-2, M=not-applicable, L=not-applicable (cross-fit offsetting 0 warehouse!)
+  // wh0 has A: S=+2, M=0, L=0; B: S=-2, M=0, L=0 (cross-fit offsetting 0 warehouse!)
   const pageData = {
     page: 1 as const,
     pageSize: 100 as const,
@@ -56,7 +59,7 @@ function makeCompactSnapshot() {
             cells: {
               [sizeS.id]: { state: "known" as const, skuId: skuAS, quantity: "2" },
               [sizeM.id]: { state: "known" as const, skuId: skuAM, quantity: "0" },
-              [sizeL.id]: { state: "not-applicable" as const },
+              [sizeL.id]: { state: "known" as const, skuId: skuAL, quantity: "0" },
             },
             total: { knownQuantity: "2", completeness: "complete" as const, unknownCells: 0 },
           }],
@@ -66,7 +69,7 @@ function makeCompactSnapshot() {
             [sizeL.id]: { knownQuantity: "0", completeness: "complete" as const, unknownCells: 0 },
           },
           total: { knownQuantity: "2", completeness: "complete" as const, unknownCells: 0 },
-          skus: [{ sizeId: sizeS.id, skuId: skuAS }, { sizeId: sizeM.id, skuId: skuAM }],
+          skus: [{ sizeId: sizeS.id, skuId: skuAS }, { sizeId: sizeM.id, skuId: skuAM }, { sizeId: sizeL.id, skuId: skuAL }],
         },
         {
           color: colorBlue,
@@ -75,8 +78,8 @@ function makeCompactSnapshot() {
             warehouse: { id: wh0.id, label: wh0.label },
             cells: {
               [sizeS.id]: { state: "known" as const, skuId: skuBS, quantity: "-2" },
-              [sizeM.id]: { state: "not-applicable" as const },
-              [sizeL.id]: { state: "not-applicable" as const },
+              [sizeM.id]: { state: "known" as const, skuId: skuBM, quantity: "0" },
+              [sizeL.id]: { state: "known" as const, skuId: skuBL, quantity: "0" },
             },
             total: { knownQuantity: "-2", completeness: "complete" as const, unknownCells: 0 },
           }],
@@ -86,7 +89,7 @@ function makeCompactSnapshot() {
             [sizeL.id]: { knownQuantity: "0", completeness: "complete" as const, unknownCells: 0 },
           },
           total: { knownQuantity: "-2", completeness: "complete" as const, unknownCells: 0 },
-          skus: [{ sizeId: sizeS.id, skuId: skuBS }],
+          skus: [{ sizeId: sizeS.id, skuId: skuBS }, { sizeId: sizeM.id, skuId: skuBM }, { sizeId: sizeL.id, skuId: skuBL }],
         },
       ],
       sizeTotals: {
@@ -115,22 +118,22 @@ test("Task 2 GREEN: compact non-zero warehouse rows preserve negatives, cross-fi
     page: 1,
     pageSize: 100,
   });
-  // Merged color view preserves cross-fit offsetting 0 warehouse, same-warehouse 0, and not-applicable '-'
+  // Merged color view preserves cross-fit offsetting 0 warehouse and all member size 0 cells
   const projected = projectInventoryColors(webPage.products[0]!);
   assert.equal(projected.length, 1);
   assert.equal(projected[0]!.rows.length, 1);
   assert.deepEqual(projected[0]!.rows[0]!.cells[sizeS.id]!.state, "known");
   assert.equal((projected[0]!.rows[0]!.cells[sizeS.id] as { quantity: string }).quantity, "0");
   assert.equal((projected[0]!.rows[0]!.cells[sizeM.id] as { quantity: string }).quantity, "0");
-  assert.equal(projected[0]!.rows[0]!.cells[sizeL.id]!.state, "not-applicable");
+  assert.equal(projected[0]!.rows[0]!.cells[sizeL.id]!.state, "known");
+  assert.equal((projected[0]!.rows[0]!.cells[sizeL.id] as { quantity: string }).quantity, "0");
 
-  // Yintai export keeps every actual SKU including zero-stock SKU
+  // Yintai export omits zero-stock SKUs and keeps non-zero SKUs
   const barcodes = new Map([[skuAS, "565395661001"], [skuAM, "565395661002"], [skuBS, "565395661003"]]);
   const exported = [...yintaiProductRows(webPage.products[0]!, { systemCode: "SYS-1", retailPrice: "1999", barcodes })];
-  assert.equal(exported.length, 3);
+  assert.equal(exported.length, 2);
   assert.deepEqual(exported.map(r => [r[0], r[7], r[8]]), [
     ["565395661001", "165/S", "2"],
-    ["565395661002", "170/M", "0"],
     ["565395661003", "165/S", "-2"],
   ]);
 });

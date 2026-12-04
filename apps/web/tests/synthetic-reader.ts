@@ -27,9 +27,10 @@ function completeSyntheticSource(index: number, color: Selection, fit: Selection
   const colorIndex = colors.findIndex(value => value.id === color.id);
   const fitIndex = fits.findIndex(value => value.id === fit.id);
   const warehouseIndex = warehouses.findIndex(value => value.id === warehouse.id);
-  const skuBySize = new Map(sizes.slice(0, 7).map(size => [size.id, `test-sku-${index}-${color.id}-${fit.id}-${size.id}`]));
+  const skuBySize = new Map(sizes.map(size => [size.id, `test-sku-${index}-${color.id}-${fit.id}-${size.id}`]));
   const balances = new Map<string, string>();
-  for (const [sizeIndex, size] of sizes.slice(0, 7).entries()) {
+  for (const [sizeIndex, size] of sizes.entries()) {
+    if (sizeIndex >= 7) continue;
     if (index === 1 && colorIndex === 0 && fitIndex === 0 && warehouseIndex === 0 && sizeIndex === 3) continue;
     balances.set(skuBySize.get(size.id)!, String(index === 1 && colorIndex === 0 && fitIndex === 0 && warehouseIndex === 0 && sizeIndex === 1 ? -2 : (index + sizeIndex + colorIndex + fitIndex + warehouseIndex) % 7));
   }
@@ -46,9 +47,8 @@ export function makeSyntheticInventoryProduct(index: number, filter: InventoryFi
         const source = completeSyntheticSource(index, color, fit, warehouse);
         const cells: Record<string, StockCell> = {};
         for (const size of sizes) {
-          const skuId = source.skuBySize.get(size.id);
-          cells[size.id] = skuId === undefined ? { state: 'not-applicable' }
-            : { state: 'known', skuId, quantity: source.balances.get(skuId) ?? '0' };
+          const skuId = source.skuBySize.get(size.id)!;
+          cells[size.id] = { state: 'known', skuId, quantity: source.balances.get(skuId) ?? '0' };
         }
         return { warehouse, cells, total: totalOf(Object.values(cells)) };
       });

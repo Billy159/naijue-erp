@@ -12,7 +12,7 @@ export function totalOf(cells: readonly StockCell[]): StockTotal {
   for (const cell of cells) {
     if (cell?.state === 'known') { assertQuantity(cell.quantity); known += BigInt(cell.quantity); }
     else if (cell?.state === 'unknown') { if (Object.keys(cell).sort().join(',') !== 'skuId,state') throw new TypeError('库存数据未完整核实，不能按零发布。'); if (!cell.skuId?.trim()) throw new TypeError('库存来源 SKU 身份缺失。'); unknownCells++; }
-    else if (cell?.state !== 'not-applicable') throw new TypeError('库存数据未完整核实，不能按零发布。');
+    else throw new TypeError('库存数据未完整核实，不能按零发布。');
   }
   return { knownQuantity: String(known), completeness: unknownCells ? 'incomplete' : 'complete', unknownCells };
 }
@@ -20,9 +20,8 @@ export function formatQuantity(value: string): string {
   assertQuantity(value);
   return value.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
-export function cellLabel(cell: { readonly state: 'known'; readonly quantity: string } | { readonly state: 'not-applicable' } | { readonly state: 'unknown'; readonly skuId: string } | { readonly state: 'unknown'; readonly knownQuantity: string; readonly unknownCells: number }): string {
+export function cellLabel(cell: { readonly state: 'known'; readonly quantity: string } | { readonly state: 'unknown'; readonly skuId: string } | { readonly state: 'unknown'; readonly knownQuantity: string; readonly unknownCells: number }): string {
   if (cell.state === 'known') return formatQuantity(cell.quantity);
-  if (cell.state === 'not-applicable') return '—';
   return 'knownQuantity' in cell ? totalLabel({ knownQuantity: cell.knownQuantity, unknownCells: cell.unknownCells, completeness: 'incomplete' }) : '未知';
 }
 export function totalLabel(total: StockTotal): string {
@@ -82,13 +81,10 @@ export function assertInventoryViewPage(data: import('./contracts.ts').Inventory
         if (Object.keys(row.cells).length !== product.sizes.length) throw new TypeError('库存格数量与已核实尺码列不一致。');
         for (const size of product.sizes) {
           const cell = row.cells[size.id];
-          if (!cell || !['known', 'unknown', 'not-applicable'].includes(cell.state) || Object.keys(cell).sort().join(',') !== (cell.state === 'known' ? 'quantity,skuId,state' : cell.state === 'unknown' ? 'skuId,state' : 'state')) throw new TypeError('库存格缺少明确状态，不能当作零库存。');
-          if (cell.state !== 'not-applicable') {
-            nonempty(cell.skuId);
-            const coordinate = JSON.stringify([group.color.id, group.fit.id, size.id]);
-            const previous = skuCoordinates.get(cell.skuId);
-            if (previous !== undefined && previous !== coordinate) throw new TypeError('同一 SKU 不能合并不同颜色、版型或尺码。');
-            skuCoordinates.set(cell.skuId, coordinate);
+          if (!cell || !['known', 'unknown'].includes(cell.state) || Object.keys(cell).sort().join(',') !== (cell.state === 'known' ? 'quantity,skuId,state' : 'skuId,state')) throw new TypeError('库存格缺少明确状态，不能当作零库存。');
+          if (cell.skuId === null) { if (cell.state !== 'known' || cell.quantity !== '0') throw new TypeError('库存格缺少明确状态，不能当作零库存。'); } else {
+            nonempty(cell.skuId); const coordinate = JSON.stringify([group.color.id, group.fit.id, size.id]); const previous = skuCoordinates.get(cell.skuId);
+            if (previous !== undefined && previous !== coordinate) throw new TypeError('同一 SKU 不能合并不同颜色、版型或尺码。'); skuCoordinates.set(cell.skuId, coordinate);
           }
           if (cell.state === 'known') assertQuantity(cell.quantity);
         }

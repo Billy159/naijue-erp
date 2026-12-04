@@ -44,7 +44,7 @@ test('synthetic provider reads target tabs independently and never reads origina
   if (result.status === 'success') {
     assert.ok(result.data!.skus.some(sku => sku.fitId === 'test-fit-Y'));
     assert.ok(result.data!.skus.some(sku => sku.fitId === 'test-fit-A'));
-    assert.equal(result.data!.skus.length, 28);
+    assert.equal(result.data!.skus.length, 44);
     assert.equal(result.data!.sizes[1]!.label, '165/S');
   }
   assert.deepEqual(events, ['base', 'specs']); context.clear();

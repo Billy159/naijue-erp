@@ -504,7 +504,7 @@ test('replica async row seam produces the original XLSX with exact text identiti
 test('PF01 rejects row accumulation before EOF, closes producer and publishes no partial workbook rows', async () => {
     const settings = { category: true, supplier: false, fit: false, sizeGroup: false, season: false, subtotal: true, total: true, sizeDescription: true };
     let closed = false, published = 0;
-    const data = product(1, 10001, 1, '1'), summary = { readReference: 'budget', exactTotalProducts: 1, warehouseLabels: ['合成仓'], allMatchesTotal: data.total };
+    const data = product(1, 50001, 1, '1'), summary = { readReference: 'budget', exactTotalProducts: 1, warehouseLabels: ['合成仓'], allMatchesTotal: data.total };
     const source = { readOutput: async () => { throw Error('not used'); }, async *streamOutput() { try {
             yield { kind: 'summary' as const, ...summary };
             yield { kind: 'product' as const, product: data };
@@ -518,4 +518,30 @@ test('PF01 rejects row accumulation before EOF, closes producer and publishes no
     } }, /缩小筛选范围/);
     assert.equal(published, 0);
     assert.equal(closed, true);
+});
+test('default export and print leave zero cells, zero subtotals and zero totals blank', () => {
+    const p = product(1, 2, 2, '0');
+    // Set warehouse 0 size 0 = 3 and warehouse 1 size 0 = -3 so size-0 subtotal/total and warehouse cells include 0
+    const cells0 = p.colorFits[0]!.rows[0]!.cells as Record<string, { state: 'known'; skuId: string; quantity: string }>;
+    const cells1 = p.colorFits[0]!.rows[1]!.cells as Record<string, { state: 'known'; skuId: string; quantity: string }>;
+    cells0[id(300000)] = { state: 'known', skuId: id(1000001), quantity: '3' };
+    cells1[id(300000)] = { state: 'known', skuId: id(1000001), quantity: '-3' };
+    (p.colorFits[0]!.rows[0] as { total: StockTotal }).total = total('3');
+    (p.colorFits[0]!.rows[1] as { total: StockTotal }).total = total('-3');
+    (p.colorFits[0]!.sizeTotals as Record<string, StockTotal>)[id(300000)] = total('0');
+    (p.colorFits[0] as { total: StockTotal }).total = total('0');
+    (p.sizeTotals as Record<string, StockTotal>)[id(300000)] = total('0');
+    (p as { total: StockTotal }).total = total('0');
+    const data: InventoryOutputData = { readReference: 'ZERO-BLANK', exactTotalProducts: 1, warehouseLabels: ['仓库0', '仓库1'], allMatchesTotal: total('0'), products: [p] };
+    const settings = { category: true, supplier: false, fit: true, sizeGroup: false, season: false, subtotal: true, total: true, sizeDescription: false };
+    const rows = inventoryWorkbookRows(data, filter, settings);
+    assert.deepEqual(rows.slice(4), [
+        ['0001', '商品😀<script>', 'A版', '蓝', '仓库0', '3', ''],
+        ['0001', '商品😀<script>', 'A版', '蓝', '仓库1', '-3', ''],
+    ]);
+    const html = createInventoryPrintHtml(data, filter, settings);
+    assert.doesNotMatch(html, /<td>0<\/td>|<td class="mx-zero">0<\/td>|<td class="mx-total-cell">0<\/td>|—/);
+    assert.match(html, /<td class="mx-zero"><\/td>/);
+    assert.match(html, /<tr class="mx-subtotal">[\s\S]*<td><\/td><td><\/td><td class="mx-total-cell"><\/td><\/tr>/);
+    assert.match(html, /<tr class="mx-total">[\s\S]*<td><\/td><td><\/td><td class="mx-total-cell"><\/td><\/tr>/);
 });

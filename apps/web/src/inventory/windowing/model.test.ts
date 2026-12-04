@@ -126,20 +126,20 @@ test('sticky header metadata includes external offset and push-off by the next s
   assert.ok(next.sections.some(section => section.section.index === next.stickyHeader!.section.index));
 });
 
-test('logical focus skips nonexistent SKU coordinates, preserves warehouse/size identities and stays in a section', () => {
+test('logical focus traverses all warehouse/size coordinates including zero, preserves identities and stays in a section', () => {
   const data = syntheticPage(2, 1, 3, 6);
   const cells = data.products[0]!.colorFits[0]!.rows[0]!.cells as Record<string, StockCell>;
-  cells['size-1'] = { state: 'not-applicable' };
+  cells['size-1'] = { state: 'known', skuId: 'sku-zero-1', quantity: '0' };
   const secondRow = data.products[0]!.colorFits[0]!.rows[1]!.cells as Record<string, StockCell>;
-  secondRow['size-0'] = { state: 'not-applicable' };
+  secondRow['size-0'] = { state: 'known', skuId: 'sku-zero-0', quantity: '0' };
   const model = new InventoryWindowModel(data, testLayout());
-  assert.equal(model.moveFocus(testAddress(), 'right')!.sizeId, 'size-2');
-  assert.equal(model.moveFocus(testAddress(), 'down')!.warehouseId, 'warehouse-2');
-  assert.equal(model.moveFocus(testAddress(), 'right', 2)!.sizeId, 'size-3');
+  assert.equal(model.moveFocus(testAddress(), 'right')!.sizeId, 'size-1');
+  assert.equal(model.moveFocus(testAddress(), 'down')!.warehouseId, 'warehouse-1');
+  assert.equal(model.moveFocus(testAddress(), 'right', 2)!.sizeId, 'size-2');
   assert.equal(model.moveFocus(testAddress({ sizeId: 'size-3' }), 'row-start')!.sizeId, 'size-0');
   assert.equal(model.moveFocus(testAddress(), 'row-end')!.sizeId, 'size-5');
   assert.deepEqual(model.moveFocus(testAddress(), 'left'), testAddress());
-  assert.equal(model.cellTarget(testAddress({ sizeId: 'size-1' })), null);
+  assert.equal(model.cellTarget(testAddress({ sizeId: 'size-1' }))!.skuId, 'sku-zero-1');
   assert.equal(model.resolveCell(testAddress({ productId: 'absent' })), null);
   assert.equal(model.resolveCell(testAddress({ warehouseId: 'absent' })), null);
   assert.throws(() => model.moveFocus(testAddress(), 'right', 0), /steps/);

@@ -39,9 +39,8 @@ export interface CandidatePage {
   readonly page: number;
 }
 export type StockCell =
-  | { readonly state: 'known'; readonly skuId: string; readonly quantity: string }
-  | { readonly state: 'unknown'; readonly skuId: string }
-  | { readonly state: 'not-applicable' };
+  | { readonly state: 'known'; readonly skuId: string | null; readonly quantity: string }
+  | { readonly state: 'unknown'; readonly skuId: string };
 export interface StockTotal {
   readonly knownQuantity: string;
   readonly completeness: 'complete' | 'incomplete';
@@ -59,7 +58,7 @@ export interface InventoryColorFit {
   readonly rows: readonly InventoryRow[];
   readonly sizeTotals: Readonly<Record<string, StockTotal>>;
   readonly total: StockTotal;
-  readonly skus?: readonly { readonly sizeId: string; readonly skuId: string }[];
+  readonly skus?: readonly { readonly sizeId: string; readonly skuId: string; readonly mainBarcode?: string | null }[];
 }
 export interface InventoryProduct {
   readonly id: string;
@@ -68,6 +67,8 @@ export interface InventoryProduct {
   readonly categoryLabel: string;
   readonly supplierLabel: string;
   readonly seasonLabel: string;
+  readonly systemCode?: string | null;
+  readonly retailPrice?: string | null;
   readonly sizeGroup: Selection;
   readonly sizes: readonly InventorySize[];
   readonly colorFits: readonly InventoryColorFit[];
