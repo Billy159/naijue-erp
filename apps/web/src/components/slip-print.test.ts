@@ -717,6 +717,29 @@ test('transfer unifies ten sizes across sections and restores section headers ab
   }
 });
 
+test('transfer prints distinct size IDs with the same name in separate cells', () => {
+  const source = transferFixture(), group = source.catalog.sizeGroups[0]!;
+  const first = group.members[0]!, second = { ...group.members[1]!, name: first.name };
+  const lines = source.document.lines.map((line, index) => ({ ...line, quantity: index === 0 ? '3' : '7' }));
+  const sameGroup = transferDocumentOutput({ ...source, document: { ...source.document, lines },
+    catalog: { ...source.catalog, sizeGroups: [{ ...group, members: [first, second] }] },
+  }).slipPrint!;
+  assert.equal(sameGroup.rows.length, 1);
+  assert.deepEqual(sameGroup.rows[0]!.quantities, ['3', '7', ...Array(8).fill('')]);
+  assert.equal(sameGroup.rows[0]!.rowQuantity, '10');
+
+  const otherGroup = { ...group, sizeGroupId: uuid(99) as typeof group.sizeGroupId, name: '另一尺码组', members: [second] };
+  const firstSku = source.catalog.skus[0]!, secondSku = source.catalog.skus[1]!;
+  const acrossGroups = transferDocumentOutput({ ...source, document: { ...source.document, lines }, catalog: {
+    skus: [firstSku, { ...secondSku, productId: uuid(98) as typeof secondSku.productId, sizeGroupId: otherGroup.sizeGroupId }],
+    sizeGroups: [{ ...group, members: [first] }, otherGroup],
+  } }).slipPrint!;
+  const pages = paginateSlipDocument(acrossGroups, DEFAULT_SLIP_PRINT_CONFIG);
+  assert.equal(pages.length, 1);
+  assert.deepEqual(pages[0]!.entries.map(entry => entry.kind === 'group' ? entry.label : entry.row.quantities.filter(Boolean)), [['3'], '另一尺码组', ['7']]);
+  assert.equal(pages[0]!.pageQuantity, '10');
+});
+
 test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top margin and single-stroke grids', async () => {
   const tSource = transferFixture();
   const baseLine = tSource.document.lines[0]!, baseSku = tSource.catalog.skus[0]!;

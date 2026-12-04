@@ -222,19 +222,19 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
     const members = section.group.members.filter(member => active.has(member.sizeId));
     return { ...section, members: members.length ? members : section.group.members, hasActiveSizes: members.length > 0 };
   });
-  const allSizes = [...new Set(sections.flatMap(section => section.members.map(member => member.name)))];
-  allSizes.sort((a, b) => Number(classifySize(a) === 'other') - Number(classifySize(b) === 'other'));
-  const slotCount = FIXED_SIZE_SLOTS, { headerOf, notesFor } = makeSizeHeaderCompactor(allSizes);
-  const sharedHeader = allSizes.length <= slotCount ? padStrings(allSizes.map(headerOf), slotCount) : null;
+  const unifiedMembers = [...new Map(sections.flatMap(section => section.members.map(member => [member.sizeId, member] as const))).values()];
+  unifiedMembers.sort((a, b) => Number(classifySize(a.name) === 'other') - Number(classifySize(b.name) === 'other'));
+  const names = unifiedMembers.map(member => member.name);
+  const slotCount = FIXED_SIZE_SLOTS, { headerOf, notesFor } = makeSizeHeaderCompactor(names);
+  const sharedHeader = unifiedMembers.length <= slotCount && new Set(names).size === unifiedMembers.length ? padStrings(names.map(headerOf), slotCount) : null;
   for (const { group, rows: matrixRows, members, hasActiveSizes } of sections) {
-    const names = sharedHeader ? allSizes : members.map(member => member.name);
-    const ids = sharedHeader ? names.map(name => members.filter(member => member.name === name).map(member => member.sizeId)) : members.map(member => [member.sizeId]);
-    for (let start = 0; start < names.length; start += slotCount) {
-      const slice = ids.slice(start, start + slotCount), rawSizeLabels = names.slice(start, start + slotCount);
+    const columns = sharedHeader ? unifiedMembers : members;
+    for (let start = 0; start < columns.length; start += slotCount) {
+      const slice = columns.slice(start, start + slotCount), rawSizeLabels = slice.map(member => member.name);
       const sizes = sharedHeader ?? padStrings(rawSizeLabels.map(headerOf), slotCount);
       for (const row of matrixRows) {
-        const counts = slice.map(column => column.reduce((sum, id) => sum + (row.quantities.get(row.skus.get(id)?.skuId ?? '') ?? 0n), 0n));
-        if (hasActiveSizes && names.length > slotCount && !counts.some(Boolean)) continue;
+        const counts = slice.map(member => row.quantities.get(row.skus.get(member.sizeId)?.skuId ?? '') ?? 0n);
+        if (hasActiveSizes && columns.length > slotCount && !counts.some(Boolean)) continue;
         const colorLabel = `${cleanInline(row.current.colorName)}/${cleanInline(fitLabelOf(row.current.fitName))}${notesFor(rawSizeLabels, counts.map(Boolean))}`;
         rows.push({
           groupKey: sharedHeader ? 'all' : `${group.sizeGroupId}:${start}`, groupLabel: cleanInline(group.name), sizes,
