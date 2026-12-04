@@ -46,7 +46,7 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
   const { slipPrint: _slip, ...legacyOutput } = transferDoc;
   const fallback = createDocumentPrintHtml(legacyOutput);
   assert.match(fallback, /@page\{size:241mm 140mm;margin:0\}/);
-  assert.match(fallback, /\.paper\{padding:4\.5mm 44mm 4\.5mm 17mm\}/);
+  assert.match(fallback, /\.paper\{padding:11\.5mm 44mm 5\.5mm 17mm\}/);
   assert.doesNotMatch(fallback, /制单人|审核人|打印人|签收人|旧审核签名/);
   for (const [doc, hideSalesPrice, labels, widths] of [
     [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5, 20, 21, 17, ...Array(8).fill(9.75), 9, 14.5, 15.5]],
@@ -56,8 +56,9 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
     const config = { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice }, slip = doc.slipPrint!;
     const html = createDocumentPrintHtml(doc, config);
     assert.match(html, /\.sheet\{position:relative;width:241mm;height:140mm/);
-    assert.match(html, /\.inner\{position:absolute;left:17mm;width:180mm;top:0;bottom:0;padding:4\.5mm 0 4\.5mm/);
-    assert.match(html, /th,td\{[^}]*vertical-align:middle/);
+    assert.match(html, /\.inner\{position:absolute;left:17mm;width:180mm;top:0;bottom:0;padding:11\.5mm 0 5\.5mm/);
+    assert.match(html, /--body-font:9pt;--row-h:4\.6mm/);
+    assert.match(html, /th,td\{[^}]*height:var\(--row-h\);vertical-align:middle/);
     assert.match(html, /\.center\{text-align:center/);
     assert.match(html, /<td colspan="12" class="right num-cell">/);
     const goodsBody = /<table class="main">.*?<tbody>(.*?)<\/tbody>/s.exec(html)![1]!;
@@ -378,7 +379,7 @@ test('8-size-column priced sales slip wraps long size headers without truncation
   }
   assert.match(html, /class="center size-head">无尺\n码<\/td>/);
   assert.match(html, /<td colspan="4" class="left">尺码组切换：/);
-  assert.match(html, /height:7\.4mm/);
+  assert.match(html, /\.main th,\.sub-head td\{height:6\.8mm\}/);
   assert.match(html, /th\.size-head,\.sub-head td\.size-head\{white-space:pre-line;[^}]*font-size:8\.5pt/);
 
   const macScript = buildLocalPrintHelperScript('macos').content;
@@ -654,7 +655,7 @@ test('11-row transfer keeps the ninth active size and its group switch on page o
   assert.equal(pages[0]!.pageQuantity, '11');
 });
 
-test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print geometry', async () => {
+test('20-row transfer fits on one 241x140mm sheet and v6 helpers use a safe top margin and single-stroke grids', async () => {
   const tSource = transferFixture();
   const baseLine = tSource.document.lines[0]!, baseSku = tSource.catalog.skus[0]!;
   const skus = Array.from({ length: 20 }, (_, idx) => ({
@@ -685,7 +686,7 @@ test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print
   assert.equal(tReq.paperHeightMm, 140);
   assert.equal(tReq.pages[0]!.bodyFontPt, 8.5);
   assert.deepEqual(tReq.pages[0]!.columns.slice(4, 12), ['185/\n2XL', ...Array(7).fill('')]);
-  assert.match(createDocumentPrintHtml(tDoc), /--body-font:8\.5pt/);
+  assert.match(createDocumentPrintHtml(tDoc, { offsetYMm: 3.5 }), /transform:translate\(0\.0mm,3\.5mm\);--body-font:8\.5pt;--row-h:4\.2mm/);
 
   const voidTransferDoc = transferDocumentOutput({ ...tSource, catalog: { ...tSource.catalog, skus }, document: { ...tSource.document, header: { ...tSource.document.header, status: 'VOID' }, lines: twentyLines } });
   const voidPages = paginateSlipDocument(voidTransferDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
@@ -712,15 +713,26 @@ test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print
   assert.match(winPs1, /add_QueryPageSettings\(\{ param\(\$s,\$e\); \$e\.PageSettings\.PaperSize=\$ps; \$e\.PageSettings\.Margins=\$mg; \$e\.PageSettings\.Landscape=\$false \}\)/);
   assert.match(winPs1, /add_PrintPage\(\{[\s\S]*?\$g\.ResetTransform\(\); \$g\.PageUnit=\[System\.Drawing\.GraphicsUnit\]::Display[\s\S]*?\$g\.TranslateTransform\(-\$hmx,-\$hmy\)/);
   assert.match(winPs1, /\$hmx=\[math\]::Min\(100\.0,\[math\]::Max\(0\.0,\[double\]\$e\.PageSettings\.HardMarginX\)\)/);
-  assert.match(winPs1, /\$hmy=\[math\]::Min\(100\.0,\[math\]::Max\(0\.0,\[double\]\$e\.PageSettings\.HardMarginY\)\)/);
+  assert.match(winPs1, /\$hmy=\[math\]::Max\(0\.0,\[double\]\$e\.PageSettings\.HardMarginY\)/);
   assert.match(winPs1, /\$ox=\(17\.0\+\[double\]\$job\.offsetXMm\)\*\$mmToUnit/);
+  assert.ok(winPs1.includes('$oy=[math]::Max(($hmy+2.0*$mmToUnit),((11.5+[double]$job.offsetYMm)*$mmToUnit))'));
+  assert.ok(winPs1.includes('$maxY=(134.5+[double]$job.offsetYMm)*$mmToUnit'));
+  assert.ok(winPs1.includes('$headH=6.8*$mmToUnit'));
+  assert.ok(winPs1.includes('$baseRowH=$(if([float]$p.bodyFontPt -le 8.5){4.2}else{4.6})*$mmToUnit'));
+  assert.match(winPs1, /\[System\.Drawing\.Pen\]::new\(\[System\.Drawing\.Color\]::Black,\s*0\.5\)/);
   assert.match(winPs1, /\$w=180\.0\*\$mmToUnit/);
   for (const [variable, alignment] of [['$sfLW', 'Near'], ['$sfCW', 'Center'], ['$sfRW', 'Far']]) {
     assert.ok(winPs1.includes(variable + '=[System.Drawing.StringFormat]::new([System.Drawing.StringFormat]::GenericTypographic); ' + variable + ".Alignment='" + alignment + "'; " + variable + ".LineAlignment='Center'"));
   }
   assert.match(winPs1, /\$cols\[\$cols\.Count-1\] -eq '金额'/);
   assert.match(winPs1, /DrawString\(\$sv\[\$c\],.*?\$srH\),\$sfCW\)/);
-  assert.match(winPs1, /version=5;paperSize='241x140mm'/);
+  assert.deepEqual(winPs1.match(/\.DrawRectangle\([^)]*\)/g), ['.DrawRectangle($pen,$ox,$y,$w,12)']);
+  assert.ok(winPs1.includes('$g.DrawLine($pen,$ox,$y,$ox+$w,$y)'));
+  assert.ok(winPs1.includes('$g.DrawLine($pen,$ox,$sy,$ox+$sw,$sy)'));
+  for (const [y, width, height] of [['$y', '$w', '$headH'], ['$y', '$w', '$rowH'], ['$sy', '$sw', '$baseRowH'], ['$sy', '$sw', '$srH']]) {
+    assert.ok(winPs1.includes(`$g.DrawLine($pen,$ox,${y}+${height},$ox+${width},${y}+${height})`));
+  }
+  assert.match(winPs1, /version=6;paperSize='241x140mm'/);
   assert.doesNotMatch(winPs1, /\$p\.footer|制单人|审核人|打印人|签收人/);
 
   const origFetch = globalThis.fetch;
@@ -728,7 +740,7 @@ test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print
     for (const [version, paperSize, current] of [
       [undefined, undefined, false], [1, '241x140mm', false], [2, '241x93mm', false],
       [2, '241x140mm', false], [3, '241x140mm', false], [4, '241x140mm', false],
-      [5, '241x93mm', false], [5, '241x140mm', true], [6, '241x140mm', true],
+      [5, '241x140mm', false], [6, '241x93mm', false], [6, '241x140mm', true], [7, '241x140mm', true],
     ] as const) {
       const printers = [{ name: 'EPSON', isDefault: true }];
       globalThis.fetch = async () => Response.json({ ok: true, service: 'naijue-print-helper', version, paperSize, platform: 'win32', printers });
@@ -744,11 +756,23 @@ test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print
   const plSource = Buffer.from(perlMatch![1]!, 'base64').toString('utf8');
   const jxa = Buffer.from(jxaMatch![1]!, 'base64').toString('utf8');
   assert.match(plSource, /media=Custom\.241x140mm/);
-  assert.match(plSource, /version => 5, paperSize => '241x140mm'/);
+  assert.match(plSource, /version => 6, paperSize => '241x140mm'/);
   assert.match(jxa, /ox = \(17\.0 \+ offsetX\) \* ptPerMm/);
+  assert.match(jxa, /oy = \(11\.5 \+ offsetY\) \* ptPerMm/);
+  assert.match(jxa, /maxY = \(134\.5 \+ offsetY\) \* ptPerMm/);
+  assert.match(jxa, /headH = 6\.8 \* ptPerMm/);
+  assert.match(jxa, /baseRowH = \(bodyFont <= 8\.5 \? 4\.2 : 4\.6\) \* ptPerMm/);
   assert.match(jxa, /w = 180\.0 \* ptPerMm/);
   assert.match(jxa, /cols\[cols\.length - 1\] === "金额"/);
   assert.match(jxa, /drawTxt\(sv\[sfi\],.*?bodyFont, false, "center", true\)/);
+  assert.equal(jxa.match(/\.bezierPathWithRect\(/g)?.length, 1, 'only the standalone void box uses a rectangle');
+  assert.match(jxa, /NSBezierPath\.setDefaultLineWidth\(0\.5\)/);
+  assert.match(jxa, /function drawLine\(x1, y1, x2, y2\)/);
+  assert.ok(jxa.includes('drawLine(ox, y, ox + w, y)'));
+  assert.ok(jxa.includes('drawLine(ox, sy, ox + sw, sy)'));
+  for (const [y, width, height] of [['y', 'w', 'headH'], ['y', 'w', 'rowH'], ['sy', 'sw', 'baseRowH'], ['sy', 'sw', 'srH']]) {
+    assert.ok(jxa.includes(`drawLine(ox, ${y} + ${height}, ox + ${width}, ${y} + ${height})`));
+  }
   assert.doesNotMatch(jxa, /p\.footer|制单人|审核人|打印人|签收人/);
   if (process.platform === 'darwin') {
     let dir: string | null = null;
@@ -762,7 +786,7 @@ test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print
         writeFileSync(jxaPath, jxa);
         writeFileSync(jsonPath, JSON.stringify(tReq));
         execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', jxaPath, jsonPath, pdfPath], { stdio: 'pipe' });
-        const bottomInk = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
+        const pageInk = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
           ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
           function run(argv) {
             var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
@@ -776,16 +800,17 @@ test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print
               return count;
             }
             return JSON.stringify({ pages: Number(doc.pageCount), width: b.size.width, height: b.size.height,
-              headerTop: ink(254, 75, 274, 82), headerBottom: ink(254, 83, 274, 93),
-              lastRow: ink(535, 320, 554, 341), summary: ink(425, 348, 557, 377),
-              leftMargin: ink(0, 0, 47, 390), rightMargin: ink(560, 0, 682, 390), bottomMargin: ink(47, 394, 560, 396) });
+              headerTop: ink(254, 74, 274, 83), headerBottom: ink(254, 86, 274, 94),
+              lastRow: ink(535, 342, 554, 351), summary: ink(425, 368, 557, 377),
+              topMargin: ink(0, 0, b.size.width, 30), bottomMargin: ink(0, 377, b.size.width, b.size.height),
+              leftMargin: ink(0, 0, 47, b.size.height), rightMargin: ink(560, 0, b.size.width, b.size.height) });
           }
         `, '--', pdfPath], { encoding: 'utf8' }).trim();
-        const parsed = JSON.parse(bottomInk) as Record<string, number>;
+        const parsed = JSON.parse(pageInk) as Record<string, number>;
         assert.equal(parsed.pages, 1);
-        assert.ok(Math.abs(parsed.width! - 683.15) < 0.01 && Math.abs(parsed.height! - 396.85) < 0.01, bottomInk);
-        assert.ok(parsed.headerTop! > 5 && parsed.headerBottom! > 5 && parsed.lastRow! > 20 && parsed.summary! > 20, bottomInk);
-        assert.deepEqual([parsed.leftMargin, parsed.rightMargin, parsed.bottomMargin], [0, 0, 0], bottomInk);
+        assert.ok(Math.abs(parsed.width! - 683.15) < 0.01 && Math.abs(parsed.height! - 396.85) < 0.01, pageInk);
+        assert.ok(parsed.headerTop! > 0 && parsed.headerBottom! > 0 && parsed.lastRow! > 0 && parsed.summary! > 0, pageInk);
+        assert.deepEqual([parsed.topMargin, parsed.leftMargin, parsed.rightMargin, parsed.bottomMargin], [0, 0, 0, 0], pageInk);
       } finally { rmSync(dir, { recursive: true, force: true }); }
     }
   }
@@ -814,8 +839,9 @@ test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print
   assert.match(css, /\.slip-sheet\{[^}]*aspect-ratio:241 \/ 140/);
   assert.match(css, /\.slip-sprocket\.left\{left:0;width:calc\(100% \* 17 \/ 241\)/);
   assert.match(css, /\.slip-sprocket\.right\{right:0;width:calc\(100% \* 44 \/ 241\)/);
-  assert.match(css, /\.slip-printable\{position:absolute;left:calc\(100% \* 17 \/ 241\);width:calc\(100% \* 180 \/ 241\)/);
-  assert.match(css, /\.slip-table td\{[^}]*vertical-align:middle/);
+  assert.match(css, /\.slip-printable\{position:absolute;left:calc\(100% \* 17 \/ 241\);width:calc\(100% \* 180 \/ 241\);top:0;bottom:0;padding:43px 0 21px/);
+  assert.match(css, /\.slip-table td\{[^}]*vertical-align:middle;[^}]*height:var\(--slip-row-h\)/);
+  assert.match(css, /\.slip-sub-group td\{height:25\.7px\}/);
   assert.match(css, /td\.slip-num\{text-align:center;[^}]*word-break:break-all/);
   assert.match(css, /td\.slip-subtotal-label\{text-align:right/);
   assert.match(css, /\.slip-sub-group td:first-child\{text-align:left/);
@@ -825,8 +851,9 @@ test('20-row transfer fits on one 241x140mm sheet and v5 helpers share the print
   assert.match(tsx, /length: 11/);
   assert.match(tsx, /241×140mm/);
   assert.match(tsx, /左禁打区 17mm.*右安全留白 44mm/);
-  assert.match(tsx, /需要 v5/);
-  assert.match(tsx, /v5 打印小助手/);
+  assert.match(tsx, /'--slip-row-h': compact \? '15\.8px' : '17\.4px'/);
+  assert.match(tsx, /需要 v6/);
+  assert.match(tsx, /v6 打印小助手/);
   assert.doesNotMatch(tsx, /制单人|审核人|打印人|签收人/);
   assert.match(tsx, /isTransfer \? '4\. 单据抬头' : '4\. 单据抬头与底部地址'/);
   assert.match(tsx, /\{!isTransfer && <label className="slip-check-card">/);
