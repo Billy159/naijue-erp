@@ -89,6 +89,19 @@ test('cross-product native SKU and warehouse scope consistency remain enforced',
     for (const second of [duplicateSku, wrongWarehouse])
         await assert.rejects(reader(async () => response(frames([first, second]))).readOutput(read()), malformed);
 });
+test('multi-color and cross-product sparse active warehouse subsets stream cleanly', async () => {
+    const base1 = product(1, 2, 2, '1'), base2 = product(2, 2, 2, '1');
+    const c1Rows = [base1.colorFits[0]!.rows[0]!], c2Rows = [{ ...base1.colorFits[0]!.rows[1]!, cells: Object.fromEntries(base1.sizes.map((s, n) => [s.id, { state: 'known' as const, skuId: id(1009000 + n), quantity: '2' }])), total: total('4') }];
+    const c1Totals = Object.fromEntries(base1.sizes.map(s => [s.id, total('1')])), c2Totals = Object.fromEntries(base1.sizes.map(s => [s.id, total('2')])), p1Totals = Object.fromEntries(base1.sizes.map(s => [s.id, total('3')]));
+    const p1: InventoryProduct = { ...base1, colorFits: [
+        { ...base1.colorFits[0]!, rows: c1Rows, sizeTotals: c1Totals, total: total('2') },
+        { color: { id: id(500001), label: '红' }, fit: base1.colorFits[0]!.fit, rows: c2Rows, sizeTotals: c2Totals, total: total('4') }
+    ], sizeTotals: p1Totals, total: total('6') };
+    const p2: InventoryProduct = { ...base2, colorFits: [{ ...base2.colorFits[0]!, rows: [base2.colorFits[0]!.rows[1]!], sizeTotals: Object.fromEntries(base2.sizes.map(s => [s.id, total('1')])), total: total('2') }], sizeTotals: Object.fromEntries(base2.sizes.map(s => [s.id, total('1')])), total: total('2') };
+    const out = await reader(async () => response([{ kind: 'summary', readReference: 'SPARSE', exactTotalProducts: 2, warehouseLabels: ['仓库0', '仓库1'], allMatchesTotal: total('8') }, { kind: 'product', product: p1 }, { kind: 'product', product: p2 }, { kind: 'complete', readReference: 'SPARSE', exactTotalProducts: 2, emittedProducts: 2, allMatchesTotal: total('8') }])).readOutput(read());
+    assert.equal(out.products.length, 2);
+    assert.equal(out.allMatchesTotal.knownQuantity, '8');
+});
 test('cancellation detaches a stalled read and late permission failure; current denial remains distinct', async () => {
     let release!: (value: Response) => void;
     const abort = new AbortController();
