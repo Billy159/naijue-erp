@@ -28,6 +28,7 @@ export interface BoundedPostgresClient {
   query(text: string, values?: unknown[]): Promise<BoundedPostgresResult>;
   getTransactionStatus?(): string | null;
   release(error?: Error | boolean): void;
+  readonly connectionIdentity?: object;
 }
 export interface PostgresDriverClient extends BoundedPostgresClient {
   on(event: "error", listener: (error: Error) => void): unknown;
@@ -154,6 +155,7 @@ export class BoundedPostgresPool {
   #checkDisposed: (() => void) | undefined;
 
   readonly #observer: PostgresObserver | undefined;
+  readonly #rawIdentities = new WeakMap<PostgresDriverClient, object>();
   #observe(stage: "POOL_ACQUIRE" | "DB_QUERY", error?: unknown, sample?: PostgresDiagnosticSample): void { try { this.#observer?.(stage, error, sample); } catch { /* Diagnostics cannot affect resource semantics. */ } }
   constructor(config: BoundedPostgresConfig, createDriver: PostgresPoolDriverFactory = options => new Pool(options), observer?: PostgresObserver) {
     this.#observer = observer;
@@ -231,6 +233,8 @@ export class BoundedPostgresPool {
   }
 
   #lease(raw: PostgresDriverClient): Lease & { readonly client: BoundedPostgresClient } {
+    let identity = this.#rawIdentities.get(raw);
+    if (!identity) { identity = Object.freeze({}); this.#rawIdentities.set(raw, identity); }
     let closed = false; let tainted = false;
     let releaseFailure: PostgresResourceError | undefined;
     let rejectQuery: ((error: Error) => void) | undefined;
@@ -247,7 +251,9 @@ export class BoundedPostgresPool {
         closed = true;
         const inFlight = rejectQuery !== undefined;
         rejectQuery?.(new PostgresResourceError("PG_CLIENT_CLOSED")); rejectQuery = undefined;
-        try { raw.release(Boolean(error) || tainted || inFlight ? true : undefined); }
+        const discard = Boolean(error) || tainted || inFlight;
+        if (discard) this.#rawIdentities.delete(raw);
+        try { raw.release(discard ? true : undefined); }
         catch {
           // Remember the failed cleanup for later callers without retrying raw release.
           releaseFailure = new PostgresResourceError("PG_RELEASE_FAILED");
@@ -289,6 +295,7 @@ export class BoundedPostgresPool {
           const status = source.getTransactionStatus(); return status === 'I' || status === 'T' || status === 'E' ? status : null;
         },
         release: (error?: Error | boolean) => lease.close(error),
+        connectionIdentity: identity,
       },
     };
     this.#leases.add(lease); raw.on("error", onError); return lease;

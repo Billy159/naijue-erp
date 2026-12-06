@@ -144,10 +144,10 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
   return raw.query(sql);
  };
  const wrapped:PgSalesPool=Object.freeze({async connect(){
-  const raw=await pool.connect(),state={raw,active:true,busy:false,failed:false,roleSet:false,transaction:'none' as 'none'|'readonly'|'other'};
+  const raw=await pool.connect(),connKey=(raw as {readonly connectionIdentity?:object}).connectionIdentity??raw,state={raw,active:true,busy:false,failed:false,roleSet:false,transaction:'none' as 'none'|'readonly'|'other'};
   try {
    requireDomain(status(raw)==='I','NATIVE_RUNTIME27_NOT_READY','Idle physical connection required');
-   if(!initializedRaw.has(raw)){
+   if(!initializedRaw.has(connKey)){
     const switched=await queryOperational(raw,'SET ROLE erp_unified27_runtime_2393dbc6db9581c2');
     requireDomain((switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact runtime role required');
     const pathSet=await queryOperational(raw,'SET search_path TO pg_catalog'); requireDomain((pathSet as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Fixed search path required');
@@ -155,9 +155,9 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
     requireDomain(status(raw)==='I'&&result.rows.length===1&&x?.database===fixed.database&&x.role===RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port
       &&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false
       &&x.can_create===false&&x.version_ok===true&&x.gate_ok===true&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Authorized runtime target and RLS required');
-    initializedRaw.add(raw);
+    initializedRaw.add(connKey);
    }
-  } catch(error) { initializedRaw.delete(raw); raw.release(true); throw error; }
+  } catch(error) { initializedRaw.delete(connKey); raw.release(true); throw error; }
   const lease:PgSalesClient={
    async query(sql,values){
     if(state.active&&state.busy)state.failed=true;
@@ -184,7 +184,7 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
     if(!state.active)return;
     state.active=false;
     const destroy=Boolean(error)||state.failed||state.busy||status(raw)!=='I';
-    if(destroy){initializedRaw.delete(raw);raw.release(true);}
+    if(destroy){initializedRaw.delete(connKey);raw.release(true);}
     else{raw.release();}
    }
   };

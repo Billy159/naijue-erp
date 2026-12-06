@@ -92,6 +92,43 @@ test('healthy release returns initialized connection to pool and reuses it witho
     c4.release();
     assert.equal(setupQueries, 6);
 });
+test('BoundedPostgresPool exposes stable connectionIdentity so runtime27 skips connect setup across leases', async () => {
+    let setupQueries = 0;
+    const driverClient = Object.assign(new EventEmitter(), {
+        readyForQuery: true,
+        getTransactionStatus() { return 'I'; },
+        async query(sql: string) {
+            if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.includes('runtime27-command:identity')) {
+                setupQueries++;
+                if (sql.startsWith('SET')) return { rows: [], rowCount: 0, command: 'SET' };
+                return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true }], rowCount: 1, command: 'SELECT' };
+            }
+            return { rows: [], rowCount: 0, command: 'SELECT' };
+        },
+        release() {},
+    });
+    const driver = Object.assign(new EventEmitter(), {
+        async connect() { return driverClient; },
+        async end() {},
+    });
+    const bounded = new BoundedPostgresPool({
+        target: { host: '127.0.0.1', port: 5432, database: 'synthetic_test', user: 'runtime', password: 'x', ssl: false },
+        max: 2, maxPendingAcquisitions: 2, connectionTimeoutMillis: 1000, acquisitionTimeoutMillis: 1000,
+        queryTimeoutMillis: 2000, statementTimeoutMillis: 1000, lockTimeoutMillis: 500,
+        idleInTransactionTimeoutMillis: 1000, idlePoolTimeoutMillis: 1000, disposeGraceMillis: 0, disposeTimeoutMillis: 500,
+    }, () => driver);
+    try {
+        const issuer = createRuntime27CommandIssuer(bounded, { database: 'synthetic_test', user: 'runtime', port: 5432 });
+        const l1 = await issuer.pool.connect();
+        l1.release();
+        assert.equal(setupQueries, 3);
+        const l2 = await issuer.pool.connect();
+        l2.release();
+        assert.equal(setupQueries, 3);
+    } finally {
+        await bounded.dispose();
+    }
+});
 test('runtime27 command authority is unavailable before BEGIN or after transaction ends', async () => {
     const raw = { async query(sql: string) { if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.startsWith('SET LOCAL ROLE'))
             return { rows: [], rowCount: 0, command: 'SET' }; if (sql.startsWith('BEGIN'))

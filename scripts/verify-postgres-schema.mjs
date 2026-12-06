@@ -73,6 +73,7 @@ try {
     runtimeUrl.username = 'erp35_runtime_20261110_r3';
     runtimeUrl.password = 'ci_runtime_pass';
     const serverPort = Number((await targetPool.query('SELECT inet_server_port() AS port')).rows[0].port);
+    let setupSqlCount = 0;
     const ownedPool = new BoundedPostgresPool({
       target: {
         host: runtimeUrl.hostname,
@@ -93,6 +94,27 @@ try {
       idlePoolTimeoutMillis: 10000,
       disposeGraceMillis: 500,
       disposeTimeoutMillis: 3000,
+    }, options => {
+      const realPool = new pg.Pool(options);
+      const wrapped = new WeakMap();
+      return {
+        on: (ev, fn) => realPool.on(ev, fn),
+        end: () => realPool.end(),
+        async connect() {
+          const client = await realPool.connect();
+          if (!wrapped.has(client)) {
+            const origQuery = client.query.bind(client);
+            client.query = (sql, values) => {
+              if (typeof sql === 'string' && (sql.startsWith('SET ROLE') || sql.startsWith('SET search_path') || sql.includes('runtime27-command:identity'))) {
+                setupSqlCount++;
+              }
+              return origQuery(sql, values);
+            };
+            wrapped.set(client, true);
+          }
+          return client;
+        },
+      };
     });
     try {
       const issuer = createRuntime27CommandIssuer(ownedPool, {
@@ -100,8 +122,9 @@ try {
         user: 'erp35_runtime_20261110_r3',
         port: serverPort,
       });
-      // Lease 1: initializes role/search_path/identity, runs BEGIN + assertReady + ROLLBACK, returns to pool
+      // Lease 1: initializes role/search_path/identity (3 setup SQLs), runs BEGIN + assertReady (+1 identity SQL) + ROLLBACK, returns to pool
       const c1 = await issuer.pool.connect();
+      assert.equal(setupSqlCount, 3, `Expected 3 setup queries on first connect, got ${setupSqlCount}`);
       let pid1;
       try {
         await c1.query('BEGIN ISOLATION LEVEL READ COMMITTED');
@@ -111,8 +134,10 @@ try {
       } finally {
         c1.release();
       }
-      // Lease 2: reuses exact same physical backend PID without re-running connect setup SQL
+      const countBeforeLease2 = setupSqlCount;
+      // Lease 2: reuses exact same physical backend PID AND runs 0 connect setup SQLs
       const c2 = await issuer.pool.connect();
+      assert.equal(setupSqlCount, countBeforeLease2, 'Expected 0 repeated connect setup queries on pooled reuse');
       try {
         const row2 = (await c2.query('SELECT pg_backend_pid() AS pid, current_user::text AS role')).rows[0];
         assert.equal(row2.pid, pid1, 'Expected healthy release to reuse physical backend connection');
