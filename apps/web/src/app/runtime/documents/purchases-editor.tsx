@@ -227,7 +227,8 @@ export function PurchasesEditor(p: {
   scanStatusRef.current = scanStatus;
   const scanQueueRef = useRef<Array<{ readonly code: string; readonly delta: bigint }>>([]);
   const [scanQueuedCount, setScanQueuedCount] = useState(0);
-  const scanRetryNextRef = useRef(false);
+  const scanFailedDeltaRef = useRef<bigint>(1n);
+  const scanRetryNextRef = useRef<bigint | null>(null);
   const scanDrainingRef = useRef(false);
   const [scanMsg, setScanMsg] = useState('');
   const [scanFailedCode, setScanFailedCode] = useState('');
@@ -351,8 +352,9 @@ export function PurchasesEditor(p: {
   };
 
   // Sequential barcode scan queue with immediate input clear and error lock (preserving remaining queued scans)
-  const lockScanError = (code: string, message: string) => {
+  const lockScanError = (code: string, delta: bigint, message: string) => {
     setScanFailedCode(code);
+    scanFailedDeltaRef.current = delta;
     setScanMsg(message);
     setScanStatus('error');
     scanStatusRef.current = 'error';
@@ -381,7 +383,7 @@ export function PurchasesEditor(p: {
         try {
           const res = await p.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code }, p.scope.signal);
           if (res.state !== 'FOUND' || !res.sku) {
-            lockScanError(code, res.state === 'UNAVAILABLE' ? '该条码对应的商品规格已停用，请核对吊牌。' : '未找到对应商品条码，请检查吊牌或商品条码档案。');
+            lockScanError(code, delta, res.state === 'UNAVAILABLE' ? '该条码对应的商品规格已停用，请核对吊牌。' : '未找到对应商品条码，请检查吊牌或商品条码档案。');
             return;
           }
           const sku = res.sku;
@@ -404,12 +406,12 @@ export function PurchasesEditor(p: {
             const rawExisting = target.cells[sku.sizeId]?.quantity ?? '';
             const oldVal = normalizeCellQty(rawExisting, businessType);
             if (oldVal === null) {
-              lockScanError(code, '当前规格已有非法或超限数量，请先核对主表明细后再扫码。');
+              lockScanError(code, delta, '当前规格已有非法或超限数量，请先核对主表明细后再扫码。');
               return;
             }
             const nextVal = oldVal + delta;
             if (nextVal < -MAX_REVERSIBLE_QTY || nextVal > MAX_REVERSIBLE_QTY) {
-              lockScanError(code, '扫码后数量超出系统上限，请拆单录入。');
+              lockScanError(code, delta, '扫码后数量超出系统上限，请拆单录入。');
               return;
             }
             afterQty = nextVal.toString();
@@ -432,7 +434,7 @@ export function PurchasesEditor(p: {
           setScanLog(oldLog => [{ key: `${Date.now()}-${Math.random()}-${sku.id}`, code: sku.productCode, name: sku.productName, spec: `${sku.colorName}/${sku.fitName}/${sku.sizeName}`, delta: Number(delta), after: afterQty }, ...oldLog].slice(0, 60));
         } catch (err) {
           if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { scanQueueRef.current.length = 0; p.denied(err); return; }
-          lockScanError(code, '条码核对失败，已暂停扫码，请重试。');
+          lockScanError(code, delta, '条码核对失败，已暂停扫码，请重试。');
           return;
         }
       }
@@ -453,9 +455,10 @@ export function PurchasesEditor(p: {
     if (!code) return;
     if (scanInputRef.current) scanInputRef.current.value = '';
     setScanRaw('');
-    const delta = (businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n;
-    if (scanRetryNextRef.current) {
-      scanRetryNextRef.current = false;
+    const retryDelta = scanRetryNextRef.current;
+    const delta = retryDelta !== null ? (businessType === 'RETURN' ? -1n : retryDelta) : ((businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n);
+    if (retryDelta !== null) {
+      scanRetryNextRef.current = null;
       scanQueueRef.current.unshift({ code, delta });
     } else {
       scanQueueRef.current.push({ code, delta });
@@ -579,6 +582,7 @@ export function PurchasesEditor(p: {
       if (check.error || !check.lines) { setError(check.error ?? '请检查表单输入。'); return; }
       let target = savedDocRef.current;
       let reuseSaveKey: string | null = null;
+      let recoveredUneditedSave = false;
       // Recover any uncertain prior SAVE via server receipt before deciding whether to SAVE again
       if (pendingSaveKeyRef.current !== null) {
         const prevKey = pendingSaveKeyRef.current;
@@ -589,7 +593,7 @@ export function PurchasesEditor(p: {
           savedDocRef.current = target;
           setSavedDoc(target);
           pendingApproveRef.current = null;
-          if (!editedDuringPendingSaveRef.current) markClean();
+          if (!editedDuringPendingSaveRef.current) { markClean(); recoveredUneditedSave = true; }
           else editedDuringPendingSaveRef.current = false;
         } else if (!editedDuringPendingSaveRef.current) {
           // Receipt not found yet (possible slow in-flight POST): keep the same requestKey
@@ -599,7 +603,7 @@ export function PurchasesEditor(p: {
           editedDuringPendingSaveRef.current = false;
         }
       }
-      if (!andApprove || !target || dirtyRef.current) {
+      if ((!andApprove && !recoveredUneditedSave) || !target || dirtyRef.current) {
         const runSave = async (purchaseId: string, expectedVersion: number | null, requestKey: string) => {
           pendingSaveKeyRef.current = requestKey;
           editedDuringPendingSaveRef.current = false;
@@ -1000,8 +1004,8 @@ export function PurchasesEditor(p: {
                 <p className="tsd-feedback-reason">{scanMsg}</p>
                 {scanQueuedCount > 0 && <p className="tsd-feedback-reason">队列中还有 {scanQueuedCount} 条已扫条码待继续处理。</p>}
                 <div className="tsd-feedback-actions">
-                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { scanRetryNextRef.current = true; setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
-                  <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = false; setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(''); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
+                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { scanRetryNextRef.current = scanFailedDeltaRef.current; setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
+                  <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = null; setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(''); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
                 </div>
               </>
             ) : scanStatus === 'success' ? (

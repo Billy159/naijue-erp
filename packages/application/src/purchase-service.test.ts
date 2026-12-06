@@ -303,4 +303,24 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
     (err: { code?: string }) => err.code === "QUANTITY_OVERFLOW",
   );
   assert.equal(env.docs.size, 3);
+  // Mixed -1 / +1 purchase approved at int64 max balance must unapprove cleanly by reversing ledger effects in reverse order
+  env.balances.set(`${env.warehouseId}:${env.skuB}`, {
+    warehouseId: env.warehouseId, skuId: env.skuB,
+    quantity: quantity("9223372036854775807"), version: version(1), lastOperationId: ID("operation", 1), updatedAt: "2026-12-07T01:00:00.000Z",
+  });
+  const boundaryDraft = await env.service.execute({
+    actor: env.admin, requestKey: "boundary-save", action: "SAVE", expectedVersion: null,
+    proposal: {
+      purchaseId: null, businessDate: "2026-12-07", businessType: "PURCHASE",
+      supplierId: env.supplierId, warehouseId: env.warehouseId, note: null,
+      lines: [
+        { skuId: env.skuB, quantity: "-1", unitPrice: "10.00" },
+        { skuId: env.skuB, quantity: "1", unitPrice: "10.00" },
+      ],
+    },
+  });
+  await env.service.execute({ actor: env.admin, requestKey: "boundary-approve", action: "APPROVE", purchaseId: boundaryDraft.purchaseId, expectedVersion: version(1) });
+  assert.equal(env.balances.get(`${env.warehouseId}:${env.skuB}`)?.quantity, 9223372036854775807n);
+  await env.service.execute({ actor: env.admin, requestKey: "boundary-unapprove", action: "UNAPPROVE", purchaseId: boundaryDraft.purchaseId, expectedVersion: version(2) });
+  assert.equal(env.balances.get(`${env.warehouseId}:${env.skuB}`)?.quantity, 9223372036854775807n);
 });

@@ -408,7 +408,8 @@ export function planDocumentInventoryTransition(submitted: DocumentInventoryTran
       requireDomain(evidence.entries.every(row => row.operationId !== operationId), "MISSING_POSTING_PROVENANCE", "A new reversal cannot reuse a prior operation identity; committed retries replay their receipt");
       originals = assertCurrentOriginals(before, active, expected);
     }
-    effects = expected.map(effect => ({ ...effect, quantityDelta: checkedQuantity(-effect.quantityDelta) }));
+    const ordered = before.kind === "PURCHASE" ? [...expected].reverse() : expected;
+    effects = ordered.map(effect => ({ ...effect, quantityDelta: checkedQuantity(-effect.quantityDelta) }));
   }
   const originalBySource = new Map(originals.map(row => [sourceKey(row.source), row]));
   const ledgerIntents = effects.map(effect => {

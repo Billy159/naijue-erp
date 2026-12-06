@@ -79,4 +79,32 @@ test("purchase HTTP enforces 401 unauthenticated, 403 SALESPERSON across all rea
       assert.equal((await okApp.inject({ method: "POST", url: "/purchases/detail/query", payload: { purchaseId } })).statusCode, 404);
     } finally { await okApp.close(); }
   }
+
+  // INVALID_RESPONSIBLE_STAFF must map to 422 (never 500 INTERNAL_ERROR)
+  const errApp = Fastify({ logger: false });
+  await errApp.register(createPurchaseHttpPlugin({
+    authenticate: async () => admin,
+    dependencies: {
+      unitOfWork: { async transaction() { throw new DomainError("INVALID_RESPONSIBLE_STAFF", "已指定负责人的单据不能清空负责人"); } },
+      now: () => "2026-12-07T02:00:00.000Z",
+      newId: <K extends Parameters<typeof entityId>[0]>(kind: K) => entityId(kind, "00000000-0000-4000-8000-000000000500"),
+    },
+  }));
+  await errApp.ready();
+  try {
+    const res = await errApp.inject({
+      method: "POST", url: "/purchases/commands",
+      payload: {
+        action: "SAVE", requestKey: "clear-resp-http", expectedVersion: 1,
+        proposal: {
+          purchaseId, businessDate: "2026-12-07", businessType: "PURCHASE",
+          supplierId: "00000000-0000-4000-8000-000000000201", warehouseId: "00000000-0000-4000-8000-000000000301",
+          responsibleStaffId: null, note: null,
+          lines: [{ skuId: "00000000-0000-4000-8000-000000000701", quantity: "1", unitPrice: "10.00" }],
+        },
+      },
+    });
+    assert.equal(res.statusCode, 422);
+    assert.equal(JSON.parse(res.body).error.code, "INVALID_RESPONSIBLE_STAFF");
+  } finally { await errApp.close(); }
 });

@@ -268,7 +268,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
     const params = read.parameters;
     return this.snapshot(read, async query => {
       const values: unknown[] = [];
-      const clauses = ["w.enabled = true"];
+      const clauses = ["w.enabled = true", "wh.enabled = true"];
       if (params.search) {
         values.push(params.search);
         const s = `$${values.length}`;
