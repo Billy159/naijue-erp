@@ -77,6 +77,7 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
           import React, { useState } from 'react';
           import { FilterMultiSelect } from './apps/web/src/app/runtime/common/ui/filter-multi-select.tsx';
           import { ProductFilter } from './apps/web/src/app/runtime/products/filters.tsx';
+          import { CandidateSelect } from './apps/web/src/app/runtime/inventory/candidates.tsx';
           import { ReadContext } from './apps/web/src/loading/read-scope.ts';
           import { SourceMulti } from './apps/web/src/app/runtime/documents/source-controls.tsx';
           import { SourceControl } from './apps/web/src/app/runtime/common/ui/source-control.tsx';
@@ -234,6 +235,43 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
                   onCategoryMeta={onMeta}
                   change={setSelected}
                   denied={() => {}}
+                />
+              </div>
+            );
+          }
+
+          export function InventoryBudgetDeselectHarness({ onSelectionChange, onNotify }) {
+            const initial = Array.from({ length: 100 }, (_, i) => ({
+              id: '00000000-0000-4000-8000-' + String(i + 101).padStart(12, '0'),
+              label: i === 99 ? '银泰二页仓' : '已选仓' + (i + 1),
+            }));
+            const [selected, setSelected] = useState(initial);
+            const [scope] = useState(() =>
+              new ReadContext({ accountId: '00000000-0000-4000-8000-000000000099', sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' }).createScope('inv-budget-test')
+            );
+            const page1 = Array.from({ length: 20 }, (_, i) => ({
+              id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+              label: '银泰首屏仓' + (i + 1),
+            }));
+            const page2 = [initial[99]];
+            const reader = {
+              readCandidates: async ({ parameters }) => {
+                const rows = parameters.page === 1 ? page1 : page2;
+                return { page: parameters.page, exactTotal: 21, items: rows };
+              },
+            };
+            return (
+              <div id="inv-budget-host">
+                <CandidateSelect
+                  kind="warehouse"
+                  value={selected}
+                  categoryIds={[]}
+                  scope={scope}
+                  reader={reader}
+                  productReader={{}}
+                  notify={onNotify}
+                  onChange={(next) => { setSelected(next); onSelectionChange(next); }}
+                  onAccessFailure={() => {}}
                 />
               </div>
             );
@@ -520,6 +558,38 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     });
     const xikuMeta = metaRows.find(r => r.label === '西裤');
     assert.deepEqual(xikuMeta, { id: '00000000-0000-4000-8000-000000000021', label: '西裤', parentLabel: '西服' });
+
+    // Regression: when already at 100-item selection cap and matched item is ONLY on page 2,
+    // "取消这 21 项" is still offered and shrinks selection to 99 without throwing SelectionBudgetError
+    let budgetSelection: { id: string; label: string }[] | null = null;
+    const budgetNotices: string[] = [];
+    await actFn!(async () => {
+      root!.render(
+        mod.createElement(mod.InventoryBudgetDeselectHarness, {
+          onSelectionChange: (next: typeof budgetSelection) => { budgetSelection = next; },
+          onNotify: (msg: string) => { budgetNotices.push(msg); },
+        }),
+      );
+    });
+    const budgetShadow = hostEl.querySelector('#inv-budget-host > div')!.shadowRoot!;
+    await actFn!(async () => {
+      budgetShadow.querySelector<HTMLButtonElement>('.fms-trigger-btn')!.click();
+    });
+    const budgetPopup = budgetShadow.querySelector<HTMLDivElement>('.fms-popup')!;
+    const budgetSearch = budgetPopup.querySelector<HTMLInputElement>('.fms-search-input')!;
+    await actFn!(async () => {
+      nativeSetter.call(budgetSearch, '银泰');
+      budgetSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 220));
+    });
+    const budgetBtns = Array.from(budgetPopup.querySelectorAll<HTMLButtonElement>('.fms-link-btn'));
+    assert.deepEqual(budgetBtns.map(b => b.textContent?.trim()), ['全选这 21 项', '取消这 21 项']);
+    await actFn!(async () => {
+      budgetBtns[1]!.click();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    assert.deepEqual(budgetNotices, [], 'Deselect must not trigger SelectionBudgetError');
+    assert.equal(budgetSelection!.length, 99, 'Page-2 matched warehouse should be removed cleanly');
   } finally {
     if (root && actFn) {
       await actFn(async () => {

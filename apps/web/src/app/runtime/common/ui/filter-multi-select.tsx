@@ -10,7 +10,7 @@ export interface FilterMultiSelectProps {
  readonly searchMaxLength?:number; readonly loading?:boolean; readonly disabled?:boolean; readonly maxSelections?:number; readonly resetEpoch?:number;
  readonly emptyMessage?:string; readonly status?:ReactNode; readonly footer?:ReactNode;
  readonly onOpenChange?:(open:boolean)=>void; readonly onSearchChange:(value:string)=>void; readonly onLoadMore?:()=>void;
- readonly onLoadAllMatches?:(search:string,signal:AbortSignal)=>Promise<readonly FilterChoice[]>;
+ readonly onLoadAllMatches?:(search:string,signal:AbortSignal,mode:'select'|'deselect')=>Promise<readonly FilterChoice[]>;
  readonly onChange:(next:readonly Selection[]|null)=>void; readonly onError?:(message:string)=>void; readonly onUnhandledError?:(error:unknown)=>void;
 }
 type PopupBox={readonly left:number;readonly width:number;readonly top?:number;readonly bottom?:number};
@@ -57,7 +57,7 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
  const matchesComplete=!trimmed?true:hasResolved||p.totalCount===null||p.items.length>=p.totalCount||!p.onLoadAllMatches;
  const matchActionCount=trimmed?(matchesComplete?activeMatches.length:(p.totalCount??activeMatches.length)):0;
  const allMatchesSelected=trimmed&&matchesComplete&&areAllMatchedSelected(selectedOrNull,activeMatches);
- const anyLoadedSelected=!!trimmed&&loadedMatches.some(i=>selectedIds.has(i.id));
+ const canBatchDeselect=!!trimmed&&p.selected.length>0;
  const commitRestoreAll=()=>{cancelBatch();p.onChange(null);};
  const commitToggleItem=(item:FilterChoice)=>{if(item.disabled)return;cancelBatch();try{p.onChange(toggleFilterItem(selectedOrNull,item,maxSelections));}catch(e){if(e instanceof SelectionBudgetError)p.onError?.(e.message);else p.onUnhandledError?.(e);}};
  const commitBatchMatches=async(mode:'select'|'deselect')=>{
@@ -66,7 +66,7 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
   if(matchesComplete||!p.onLoadAllMatches){try{p.onChange(apply(selectedOrNull,activeMatches));}catch(e){if(e instanceof SelectionBudgetError)p.onError?.(e.message);else p.onUnhandledError?.(e);}return;}
   cancelBatch();const gen=++batchGenRef.current,controller=new AbortController();batchAbortRef.current=controller;setBatchBusy(mode);
   try{
-   const full=await p.onLoadAllMatches(trimmed,controller.signal);
+   const full=await p.onLoadAllMatches(trimmed,controller.signal,mode);
    if(controller.signal.aborted||batchGenRef.current!==gen)return;
    const enabled=full.filter(i=>!i.disabled),cur=latest.current.selected.length>0?latest.current.selected:null;
    setResolvedMatches({search:trimmed,items:enabled});
@@ -93,7 +93,7 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
    </div>
    <div className="fms-toolbar">
     {!trimmed?(p.selected.length===0?<><span>{p.totalCount!==null?`共 ${p.totalCount} ${countUnit}`:p.loading?'正在读取…':'请选择'}</span><span>当前：全部</span></>:<><span>{`已选 ${p.selected.length} 项`}</span><button type="button" className="fms-link-btn" onMouseDown={e=>e.preventDefault()} onClick={commitRestoreAll}>恢复全部</button></>)
-     :<><span>{p.totalCount!==null?`匹配 ${p.totalCount} 项`:p.loading?'正在搜索…':'搜索结果'}</span>{matchActionCount>0&&<span className="fms-toolbar-actions">{batchBusy?<button type="button" className="fms-link-btn" disabled>{batchBusy==='deselect'?'正在取消…':'正在选中…'}</button>:matchesComplete?<button type="button" className="fms-link-btn" disabled={p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitBatchMatches(allMatchesSelected?'deselect':'select')}>{allMatchesSelected?`取消这 ${matchActionCount} 项`:`全选这 ${matchActionCount} 项`}</button>:<><button type="button" className="fms-link-btn" disabled={p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitBatchMatches('select')}>{`全选这 ${matchActionCount} 项`}</button>{anyLoadedSelected&&<button type="button" className="fms-link-btn" disabled={p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitBatchMatches('deselect')}>{`取消这 ${matchActionCount} 项`}</button>}</>}</span>}</>}
+     :<><span>{p.totalCount!==null?`匹配 ${p.totalCount} 项`:p.loading?'正在搜索…':'搜索结果'}</span>{matchActionCount>0&&<span className="fms-toolbar-actions">{batchBusy?<button type="button" className="fms-link-btn" disabled>{batchBusy==='deselect'?'正在取消…':'正在选中…'}</button>:matchesComplete?<button type="button" className="fms-link-btn" disabled={p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitBatchMatches(allMatchesSelected?'deselect':'select')}>{allMatchesSelected?`取消这 ${matchActionCount} 项`:`全选这 ${matchActionCount} 项`}</button>:<><button type="button" className="fms-link-btn" disabled={p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitBatchMatches('select')}>{`全选这 ${matchActionCount} 项`}</button>{canBatchDeselect&&<button type="button" className="fms-link-btn" disabled={p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitBatchMatches('deselect')}>{`取消这 ${matchActionCount} 项`}</button>}</>}</span>}</>}
    </div>
    <div className="fms-list" role="listbox" aria-multiselectable="true" onScroll={e=>{if(!p.onLoadMore)return;const el=e.currentTarget;if(el.clientHeight>0&&el.scrollHeight-el.scrollTop-el.clientHeight<48)p.onLoadMore();}}>
     {!trimmed&&<><button type="button" role="option" aria-selected={p.selected.length===0} className={p.selected.length===0?'fms-row fms-row-selected':'fms-row'} onClick={commitRestoreAll}><CheckboxGlyph checked={p.selected.length===0}/><span className="fms-row-label">{p.allLabel}</span></button><div className="fms-divider"/></>}
