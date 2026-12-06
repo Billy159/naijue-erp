@@ -194,9 +194,8 @@ export function isHistoricalReceiveAmountCorrection(previous:SalesDocument,next:
     ||original.amount===previous.header.netDue||row.amount<0n||row.amount!==previous.header.netDue
     ||!sameSalesSettlement(original,{...row,amount:original.amount}))return false;
   const fields=['id','number','businessType','businessDate','hallId','customerId','salespersonId','warehouseId',
-    'grossAmount','orderDiscount','netDue','note'] as const;
-  if(!fields.every(key=>previous.header[key]===next.header[key])
-    ||(next.header.responsibleStaffId!==undefined&&next.header.responsibleStaffId!==previous.header.responsibleStaffId))return false;
+    'grossAmount','orderDiscount','netDue'] as const;
+  if(!fields.every(key=>previous.header[key]===next.header[key]))return false;
   const lines=previous.lines.filter(line=>line.isCurrent);
   const current=next.lines.filter(line=>line.isCurrent);
   return lines.length===current.length&&lines.every((line,index)=>sameSalesLine(line,current[index]!));
@@ -205,30 +204,37 @@ export function isHistoricalReceiveAmountCorrection(previous:SalesDocument,next:
 function checkedReceiveCorrectionOrigin(locked:SalesDocument,draft:SalesDraft,history:SalesRetainedApprovalHistory):SalesDocument|undefined {
   const origin=history.migrationOrigin;
   if(!origin||origin.header.status!=='APPROVED'||origin.header.version!==1||locked.header.status!=='DRAFT'
-    ||!isHistoricalReceiveAmountCorrection(origin,draft))return undefined;
-  const [reversal,save]=history.events;
-  if(history.events.length!==locked.header.version-1||reversal?.audit.action!=='UNAPPROVE'
-    ||(locked.header.version===3&&save?.audit.action!=='SAVE'))return undefined;
+    ||locked.header.version<2||!isHistoricalReceiveAmountCorrection(origin,draft))return undefined;
+  if(history.events.length!==locked.header.version-1||history.events[0]?.audit.action!=='UNAPPROVE')return undefined;
+  for(let i=1;i<history.events.length;i++){
+    const ev=history.events[i]!, after=ev.audit.after;
+    if(ev.audit.action!=='SAVE'||!record(after)||!record(after.header)||!Array.isArray(after.lines)||after.lines.length!==0||!Array.isArray(after.settlements))return undefined;
+    if(Object.keys(after.header).some(k=>!saveKeys.has(k)))return undefined;
+    if(after.settlements.length>1)return undefined;
+    if(after.settlements.length===1){
+      const s=after.settlements[0];
+      if(!record(s)||s.id!==origin.settlements[0]?.id)return undefined;
+    }
+  }
   rewindSalesHistory(locked,history);
   return origin;
 }
 
 export async function provesHistoricalReceiveAmountSave(locked:SalesDocument,draft:SalesDraft,tx:SalesTransaction):Promise<boolean> {
-  if(locked.header.version!==2||!isHistoricalReceiveAmountCorrection(locked,draft)||!tx.getRetainedSalesApprovalHistory)return false;
+  if(locked.header.version<2||!isHistoricalReceiveAmountCorrection(locked,draft)||!tx.getRetainedSalesApprovalHistory)return false;
   const history=await tx.getRetainedSalesApprovalHistory(locked.header.id,locked.header.version,true);
   return checkedReceiveCorrectionOrigin(locked,draft,history)!==undefined;
 }
 
 export async function certifyHistoricalReceiveAmountApproval(document:SalesDocument,history:SalesRetainedApprovalHistory,
   tx:SalesTransaction):Promise<RetainedSalesApproval|undefined> {
-  const [reversal,save]=history.events;
-  const change=save?.audit.after, row=document.settlements[0];
-  if(document.header.version!==3||document.header.businessType!=='SALE'||document.settlements.length!==1
+  const row=document.settlements[0];
+  if(document.header.version<3||document.header.businessType!=='SALE'||document.settlements.length!==1
     ||!row||row.direction!=='RECEIVE'||row.paymentMethodId===null||row.amount!==document.header.netDue
-    ||history.events.length!==2||reversal?.audit.action!=='UNAPPROVE'
-    ||save?.audit.action!=='SAVE'||!record(change)||!Array.isArray(change.settlements)||change.settlements.length!==1
-    ||!Array.isArray(change.lines)||change.lines.length!==0
+    ||history.events.length<2||history.events[0]?.audit.action!=='UNAPPROVE'
     ||!tx.getRetainedSalesApprovalHistory)return undefined;
+  const hasSettlementSave=history.events.slice(1).some(ev=>ev.audit.action==='SAVE'&&record(ev.audit.after)&&Array.isArray(ev.audit.after.settlements)&&ev.audit.after.settlements.length===1&&Array.isArray(ev.audit.after.lines)&&ev.audit.after.lines.length===0);
+  if(!hasSettlementSave)return undefined;
   const sealed=await tx.getRetainedSalesApprovalHistory(document.header.id,document.header.version,true);
   const origin=checkedReceiveCorrectionOrigin(document,document,sealed);
   return origin&&issueRetainedApproval(document,structuredClone(origin),tx,sealed);

@@ -66,6 +66,7 @@ export interface TransferTransaction extends InventoryPostingTransaction, Runtim
   getReceipt(actorId: EntityId<"account">, requestKey: string): Promise<TransferReceiptRow | undefined>;
   insertReceipt(row: TransferReceiptRow): Promise<void>;
   getWarehouseFact(id: EntityId<"warehouse">): Promise<TransferWarehouseFact | undefined>;
+  getWarehouseSkuQuantities?(warehouseId: EntityId<"warehouse">, skuIds: readonly EntityId<"sku">[]): Promise<ReadonlyMap<EntityId<"sku">, bigint>>;
   getSkuFact(id: EntityId<"sku">): Promise<TransferSkuFact | undefined>;
   lockBalances(keys: readonly { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }[]): Promise<void>;
   getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<InventoryBalanceRow | undefined>;

@@ -143,7 +143,11 @@ export function createSalesService(dependencies: SalesDependencies): {
           else if (tx.assertRuntimeDocumentNumber) await tx.assertRuntimeDocumentNumber({ kind: "SALES", documentId: salesId,
             actorAccountId: command.actor.accountId, number: command.draft.header.number });
           next = {
-            header: { ...command.draft.header, responsibleStaffId: previous?.header.responsibleStaffId ?? null, status: "DRAFT", version: previous ? nextVersion(previous.header.version) : version(1),
+            header: { ...command.draft.header,
+              responsibleStaffId: Object.hasOwn(command.draft.header, "responsibleStaffId")
+                ? (command.draft.header.responsibleStaffId === null ? null : entityId("staff", command.draft.header.responsibleStaffId as string))
+                : (previous?.header.responsibleStaffId ?? null),
+              status: "DRAFT", version: previous ? nextVersion(previous.header.version) : version(1),
               createdByAccountId: previous ? previous.header.createdByAccountId : command.actor.accountId,
               createdByStaffId: previous ? previous.header.createdByStaffId ?? null : actionStaffId, approvedByStaffId: null,
               createdHallId: previous ? previous.header.createdHallId : command.actor.hallId,
@@ -155,7 +159,7 @@ export function createSalesService(dependencies: SalesDependencies): {
           const nextDocumentVersion = nextVersion(previous.header.version);
           if (command.action === "APPROVE") {
             requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "Only a draft can be approved");
-            const history = (needsRetainedSalesApproval(previous) || stored?.stockBasis === 'CUTOFF_HISTORY') && tx.getRetainedSalesApprovalHistory
+            const history = (previous.header.version > 1 || needsRetainedSalesApproval(previous) || stored?.stockBasis === 'CUTOFF_HISTORY') && tx.getRetainedSalesApprovalHistory
               ? await tx.getRetainedSalesApprovalHistory(salesId, previous.header.version) : undefined;
             const retained = history ? certifyRetainedSalesApproval(previous, history, tx)
               ?? (stored?.stockBasis==='CUTOFF_HISTORY' ? await certifyHistoricalReceiveAmountApproval(previous,history,tx) : undefined) : undefined;

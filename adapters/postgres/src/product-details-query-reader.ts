@@ -7,6 +7,7 @@ import type { CataloguePriceKey } from "../../../packages/application/src/catalo
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { booleanValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
+import type { PgPool } from "./pg-transactions.ts";
 import { runRepeatableReadSnapshot } from "./pg-transactions.ts";
 import type { PgProductQueryClient, PgProductQueryPool, PgProductQueryResult } from "./product-query-reader.ts";
 import { catalogueRetainedDeleteEnabled, type CatalogueRetainedDeleteCapability } from "./product-query-reader.ts";
@@ -28,6 +29,23 @@ function price(value: unknown): string | null {
   if (value === null) return null;
   requireDomain(typeof value === "string" && /^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(value), "INVALID_DATABASE_VALUE", "Invalid exact stored price"); return value;
 }
+export async function isProductImageFileRefRetained(
+  pool: PgPool,
+  runtime27: OrdinaryDocumentRuntime27Capability,
+  fileRef: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  return runRepeatableReadSnapshot(pool, {
+    assertActive: () => activeProductRead(signal),
+    label: "Product media retention check",
+    checkAfterCommit: false,
+    beforeWork: client => runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"),
+  }, async query => {
+    const rows = (await query("SELECT EXISTS(SELECT 1 FROM naijue_erp.product_image WHERE file_ref = $1) AS retained", [fileRef])).rows;
+    return rows[0]?.retained !== false;
+  });
+}
+
 export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshotReader {
   private readonly pool: PgProductQueryPool;
   private readonly retainedDelete: boolean;
@@ -52,7 +70,8 @@ export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshot
         FROM naijue_erp.product p WHERE p.id = $1::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [read.parameters.productId])).rows;
       const target = product(rows, read.parameters.productId); if (target === null) return null;
       const prices = {} as Record<CataloguePriceKey, string | null>;
-      for (const key of CATALOGUE_PRICE_KEYS) prices[key] = price(rows[0]![key]);
+      const hideConfidential = read.grant.hideConfidentialPrices === true;
+      for (const key of CATALOGUE_PRICE_KEYS) prices[key] = hideConfidential && key !== "retail_price" ? null : price(rows[0]![key]);
       return { ...target, prices: Object.freeze(prices) };
     });
   }

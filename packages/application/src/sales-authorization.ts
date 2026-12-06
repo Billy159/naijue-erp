@@ -19,9 +19,12 @@ export function assertSalesActionAllowed(actor: ActorContext, action: SalesActio
   requireDomain(identity.hallId !== null && document.header.hallId === identity.hallId,
     "FORBIDDEN", "Salesperson actions require their current hall");
   requireDomain(action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove sales");
-  if (action === "APPROVE") requireDomain("createdByAccountId" in document.header
-    && document.header.createdByAccountId === actor.accountId,
-  "FORBIDDEN", "Salespeople can approve only a stored document created by their own account");
+  if ("status" in document.header) {
+    requireDomain(document.header.createdByAccountId === actor.accountId,
+      "FORBIDDEN", "Salespeople can only operate on stored documents created by their own account");
+  } else {
+    requireDomain(action === "SAVE", "FORBIDDEN", "Salespeople can approve or void only a stored document created by their own account");
+  }
 }
 
 export function createSalesActionAuthorization(): SalesAuthorization {

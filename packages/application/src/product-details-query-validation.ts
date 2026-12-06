@@ -94,7 +94,10 @@ export function checkedProductDetailsScope<P extends ProductDetailsScopedRead>(r
   const parameters = parse(read.parameters), intended = parse(read.intent.parameters);
   requireDomain(JSON.stringify(parameters) === JSON.stringify(intended), "FORBIDDEN", "Intent and product parameters differ");
   const grant = read.grant;
-  requireDomain(grant && Object.keys(grant).length === 2 && Object.hasOwn(grant, "kind") && Object.hasOwn(grant, "productId")
+  const grantKeys = grant ? Object.keys(grant) : [];
+  const validGrantShape = grantKeys.length === 2
+    || (kind === "prices" && grantKeys.length === 3 && Object.hasOwn(grant, "hideConfidentialPrices") && grant.hideConfidentialPrices === true);
+  requireDomain(grant && validGrantShape && Object.hasOwn(grant, "kind") && Object.hasOwn(grant, "productId")
     && grant.kind === kind && grant.productId === parameters.productId, "FORBIDDEN", "Exact per-tab product grant required");
   return read;
 }

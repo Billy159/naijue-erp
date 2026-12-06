@@ -83,12 +83,12 @@ function decodeEntry(row: Row, publishedBatchId: string): InventoryLedgerEntry {
     businessDate: row.business_date as InventoryLedgerEntry["businessDate"], postedAt: stringValue(row.posted_at) };
 }
 /** Inert injected driver seam. No pool construction, listener, migrations or database connection on construction. */
-function displayEntry(row: Row, balanceTransition: InventoryLedgerBalanceTransition): NonNullable<InventoryLedgerEntry["display"]> {
+function displayEntry(row: Row, balanceTransition: InventoryLedgerBalanceTransition, maskCrossHall = false): NonNullable<InventoryLedgerEntry["display"]> {
   return {
     date: stringValue(row.display_date), businessType: stringValue(row.display_business_type) as NonNullable<InventoryLedgerEntry["display"]>["businessType"],
-    sourceNumber: row.display_source_number === null ? null : stringValue(row.display_source_number),
-    operator: { accountId: row.display_operator_account_id === null ? null : id("account", row.display_operator_account_id),
-      name: row.display_operator_name === null ? null : stringValue(row.display_operator_name), labelBasis: "CURRENT_REFERENCE" },
+    sourceNumber: maskCrossHall || row.display_source_number === null ? null : stringValue(row.display_source_number),
+    operator: { accountId: maskCrossHall || row.display_operator_account_id === null ? null : id("account", row.display_operator_account_id),
+      name: maskCrossHall || row.display_operator_name === null ? null : stringValue(row.display_operator_name), labelBasis: "CURRENT_REFERENCE" },
     balanceTransition, navigation: "NOT_CHECKED"
   };
 }
@@ -111,6 +111,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
     checkedInventoryActor(read.actor); const parameters = parseInventoryLedgerQuery(read.parameters); const supplied = checkedInventoryScope(read.scope);
     const warehouse = supplied.warehouses.find(item => item.id === parameters.warehouseId);
     requireDomain(warehouse, "FORBIDDEN", "Requested warehouse is outside authorized inventory scope");
+    const maskCrossHall = supplied.hideSupplier === true && warehouse.hallId !== read.actor.hallId;
     const scope = checkedInventoryScope({ hallIds: [warehouse.hallId], warehouses: [warehouse] });
     return this.snapshot(read.signal, async (query, client) => {
       if (this.runtime27) { await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"); activeInventoryLedgerRead(read.signal); }
@@ -160,9 +161,13 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
       let rows: Row[], filteredTotal: string | undefined;
       if (parameters.page !== undefined) {
         const f = parameters.filter!;
-        // A reversal is a distinct business action. For other entries, keep the original source classification.
-        const displayDate = `CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN to_char(l.business_date,'YYYY-MM-DD')
-            ELSE to_char(l.posted_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') END`;
+        if (maskCrossHall && f.source !== "") {
+          rows = [];
+          filteredTotal = "0";
+        } else {
+        // A reversal is a distinct business action. For other entries, align with document business_date.
+        const displayDate = `CASE WHEN l.event_kind='UNAPPROVE' THEN to_char(l.posted_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')
+            ELSE to_char(l.business_date,'YYYY-MM-DD') END`;
         const displayBusinessType = `CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN 'BASELINE'
             WHEN l.event_kind='UNAPPROVE' THEN 'UNAPPROVE'
             WHEN (tl.id IS NOT NULL ${this.runtime27 ? '' : 'OR htl.id IS NOT NULL'}) AND l.endpoint='TO' THEN 'TRANSFER_IN'
@@ -219,6 +224,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
           ORDER BY posted_at DESC, id DESC LIMIT $8 OFFSET $9::bigint`, pageValues)).rows;
         }
         integrity(typeof total === "string" && /^(0|[1-9]\d{0,127})$/.test(total), "Exact filtered inventory ledger total is unavailable"); filteredTotal = total;
+        }
 
       } else {
         rows = (await query(`/* inventory-ledger:entries */ SELECT ${columns} ${source}
@@ -238,7 +244,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
         const balanceTransition = decodeInventoryLedgerBalancePair(row.quantity_before, row.quantity_after,
           { eventKind: entry.eventKind, sourceKind: entry.source.kind, quantityDelta: entry.quantityDelta },
           () => { throw new DomainError("INVENTORY_INTEGRITY_FAILED", "Invalid recorded native inventory balance pair"); });
-        return { ...entry, ...(parameters.page !== undefined ? { display: displayEntry(row, balanceTransition) } : {}) };
+        return { ...entry, ...(parameters.page !== undefined ? { display: displayEntry(row, balanceTransition, maskCrossHall) } : {}) };
       });
       const all = checkedInventoryLedgerSnapshot({ readReference: randomUUID(), readiness: "ready", data: {
         pageSize: parameters.page !== undefined ? parameters.pageSize : parameters.pageSize + 1, labelBasis: "CURRENT_REFERENCE", warehouse: { id: w.id, hallId: w.hall_id, label: w.name },

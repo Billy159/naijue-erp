@@ -43,7 +43,7 @@ export interface NativeSalesExistingProposal extends Omit<NativeSalesCreatePropo
 }
 export interface NativeSalesExistingPrepared { readonly expectedVersion: number; readonly draft: SalesDraft }
 export interface NativeSalesSaveProposal extends Omit<NativeSalesCreateProposal,'lines'|'settlements'|'hallId'> {
-  readonly hallId: string | null; readonly salesId:string|null;
+  readonly hallId: string | null; readonly salesId:string|null; readonly responsibleStaffId?: string | null;
   readonly lines:readonly (DocumentSkuSelection & Omit<NativeSalesExistingProposal['lines'][number],'skuId'>)[];
   readonly settlements:NativeSalesExistingProposal['settlements'];
 }
@@ -233,10 +233,14 @@ export function parseNativeSalesExistingProposal(input: unknown): NativeSalesExi
 }
 
 export function parseNativeSalesSaveProposal(input:unknown):NativeSalesSaveProposal {
-  const p=existingData(input,['salesId','businessType','businessDate','note','hallId','customerId','salespersonId','warehouseId','orderDiscount','lines','settlements']);
+  const extraKeys = input !== null && typeof input === 'object' && Object.hasOwn(input, 'responsibleStaffId') ? ['responsibleStaffId'] : [];
+  const p=existingData(input,['salesId','businessType','businessDate','note','hallId','customerId','salespersonId','warehouseId','orderDiscount','lines','settlements',...extraKeys]);
   requireDomain(p.businessType==='SALE'||p.businessType==='RETURN'||p.businessType==='EXCHANGE','INVALID_HTTP_INPUT','Explicit sales type required');
   requireDomain(p.salesId===null||typeof p.salesId==='string','INVALID_HTTP_INPUT','Actual target or explicit new target required');
   requireDomain(p.note===null||typeof p.note==='string'&&p.note.length<=DOCUMENT_PREPARE_MAX_NOTE_LENGTH,'INVALID_HTTP_INPUT','Bounded note required');
+  const responsibleField = extraKeys.length > 0
+    ? { responsibleStaffId: p.responsibleStaffId === null ? null : entityId('staff', (requireDomain(typeof p.responsibleStaffId === 'string', 'INVALID_HTTP_INPUT', 'Actual responsible staff or null required'), p.responsibleStaffId)) }
+    : {};
   const lines=existingArray(p.lines,1,DOCUMENT_PREPARE_MAX_LINES).map(value=>{
     requireDomain(value!==null&&typeof value==='object','INVALID_HTTP_INPUT','Actual line required');
     const which=Object.hasOwn(value,'skuId')?'skuId':'spec';
@@ -259,7 +263,7 @@ export function parseNativeSalesSaveProposal(input:unknown):NativeSalesSavePropo
   });
   const proposal:NativeSalesSaveProposal={salesId:p.salesId===null?null:entityId('sales',p.salesId as string),businessType:p.businessType,businessDate:businessDate(p.businessDate as string),
     note:p.note as string|null,hallId:p.hallId===null&&p.salesId!==null?null:entityId('hall',p.hallId as string),customerId:entityId('customer',p.customerId as string),salespersonId:p.salespersonId===null?null:entityId('staff',p.salespersonId as string),
-    warehouseId:entityId('warehouse',p.warehouseId as string),orderDiscount:(money(p.orderDiscount),p.orderDiscount as string),lines,settlements};
+    warehouseId:entityId('warehouse',p.warehouseId as string),orderDiscount:(money(p.orderDiscount),p.orderDiscount as string),...responsibleField,lines,settlements};
   requireDomain(proposal.salesId!==null||lines.every(l=>l.existingLineId===null)&&settlements.every(s=>s.existingSettlementId===null),'INVALID_HTTP_INPUT','New document cannot adopt old rows');
   requireDomain(proposal.businessType==='SALE'||money(proposal.orderDiscount)===0n,'INDEPENDENT_RETURN_DISCOUNT','Independent return/exchange whole discount must be zero');
   requireDomain(documentJsonByteLength(proposal)<=DOCUMENT_PREPARE_MAX_REQUEST_BYTES,'SALES_PAYLOAD_TOO_LARGE','Bounded proposal required');return proposal;
@@ -274,14 +278,17 @@ function retainedHistoricalProposal(proposal:NativeSalesSaveProposal|NativeSales
  const previous=stored?.document;
  if(stored?.stockBasis!=='CUTOFF_HISTORY'||!previous||previous.header.businessType!=='SALE')return undefined;
  const signed=previous.lines.some(l=>l.isCurrent&&l.quantity<0n);
- const firstReversal=previous.header.status==='DRAFT'&&previous.header.version===2;
+ const firstReversal=previous.header.status==='DRAFT'&&previous.header.version>=2;
  if(!signed&&!firstReversal)return undefined;
  const old=previous.lines.filter(l=>l.isCurrent);
  if(proposal.lines.length!==old.length||proposal.settlements.length!==previous.settlements.length)return undefined;
  if(!proposal.lines.every((r,i)=>{const l=old[i]!;return r.existingLineId===l.id&&skuIds[i]===l.skuId&&quantity(r.quantity)===l.quantity&&r.dealPrice!==null&&money(r.dealPrice)===l.dealPrice&&r.pricingRule===l.pricingRule&&r.discountTenths===l.discountTenths&&r.isGift===l.isGift&&r.zeroConfirmed===l.zeroConfirmed;}))return undefined;
  if(!proposal.settlements.every((r,i)=>{const l=previous.settlements[i]!;return r.existingSettlementId===l.id&&r.paymentAccountId===l.paymentAccountId&&r.paymentMethodId===l.paymentMethodId&&r.direction===l.direction;}))return undefined;
  const settlements=previous.settlements.map((row,index)=>({...row,amount:money(proposal.settlements[index]!.amount)}));
- const draft:SalesDraft={header:{id:previous.header.id,number:previous.header.number,grossAmount:previous.header.grossAmount,netDue:previous.header.netDue,businessType:proposal.businessType,businessDate:businessDate(proposal.businessDate),note:proposal.note,hallId:proposal.hallId===null?null:entityId('hall',proposal.hallId),customerId:entityId('customer',proposal.customerId),salespersonId:proposal.salespersonId===null?null:entityId('staff',proposal.salespersonId),warehouseId:entityId('warehouse',proposal.warehouseId),orderDiscount:money(proposal.orderDiscount)},lines:structuredClone(old),settlements};
+ const responsible = Object.hasOwn(proposal, 'responsibleStaffId')
+   ? { responsibleStaffId: (proposal as NativeSalesSaveProposal).responsibleStaffId === null ? null : entityId('staff', (proposal as NativeSalesSaveProposal).responsibleStaffId as string) }
+   : {};
+ const draft:SalesDraft={header:{id:previous.header.id,number:previous.header.number,grossAmount:previous.header.grossAmount,netDue:previous.header.netDue,businessType:proposal.businessType,businessDate:businessDate(proposal.businessDate),note:proposal.note,hallId:proposal.hallId===null?null:entityId('hall',proposal.hallId),customerId:entityId('customer',proposal.customerId),salespersonId:proposal.salespersonId===null?null:entityId('staff',proposal.salespersonId),warehouseId:entityId('warehouse',proposal.warehouseId),orderDiscount:money(proposal.orderDiscount),...responsible},lines:structuredClone(old),settlements};
  return (signed&&preservesHistoricalSignedSale(previous,draft,stored.stockBasis))
    ||(firstReversal&&isHistoricalReceiveAmountCorrection(previous,draft))?draft:undefined;
 }
@@ -300,9 +307,12 @@ export async function prepareNativeSalesOnTransaction(dependencies:SalesDependen
   assertActiveSalesWrite(proposal.businessType, proposal.lines, previous, isHistoricalSignedSale(previous, stored?.stockBasis, tx));
   const preserved=retainedHistoricalProposal(proposal,stored,skuIds);
   if(preserved){requireDomain(documentPreparedDraftFitsSaveBudget(preserved),'SALES_PAYLOAD_TOO_LARGE','Retained draft exceeds SAVE budget');await assertPreparedDraft(dependencies, previous, preserved, tx, stored?.stockBasis);return preserved;}
+  const responsible = Object.hasOwn(proposal, 'responsibleStaffId')
+    ? { responsibleStaffId: proposal.responsibleStaffId === null ? null : entityId('staff', proposal.responsibleStaffId as string) }
+    : {};
   const header={id:entityId('sales',documentId),number:previous?.header.number??sourceConfirmedCreateDocumentNumber('SALE',entityId('sales',documentId)),
     businessType:proposal.businessType,businessDate:businessDate(proposal.businessDate),hallId:proposal.hallId===null?null:entityId('hall',proposal.hallId),customerId:entityId('customer',proposal.customerId),
-    salespersonId:proposal.salespersonId===null?null:entityId('staff',proposal.salespersonId),warehouseId:entityId('warehouse',proposal.warehouseId),note:proposal.note,orderDiscount:money(proposal.orderDiscount),grossAmount:zero,netDue:zero};
+    salespersonId:proposal.salespersonId===null?null:entityId('staff',proposal.salespersonId),warehouseId:entityId('warehouse',proposal.warehouseId),note:proposal.note,orderDiscount:money(proposal.orderDiscount),grossAmount:zero,netDue:zero,...responsible};
   const used=new Set<string>([documentId,...(previous?.lines.map(l=>l.id)??[]),...(previous?.settlements.map(s=>s.id)??[])]),pointers=new Set<string>(),fresh=new Set<string>();
   const nextId=<K extends 'salesLine'|'settlement'>(kind:K):EntityId<K>=>{const id=entityId(kind,dependencies.newId(kind));requireDomain(!used.has(id),'INVALID_ID','Distinct generated row identity required');used.add(id);return id;};
   const lines:SalesLineRow[]=proposal.lines.map((row,i)=>{

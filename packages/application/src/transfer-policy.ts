@@ -1,5 +1,6 @@
 import { requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
+import type { EntityId } from "../../domain/src/values.ts";
 import type { TransferAuthorization, TransferDocument, TransferReferences, TransferWarehouseFact } from "./transfer-ports.ts";
 
 function validIdentityId(kind: "account" | "staff" | "hall", value: unknown): boolean {
@@ -23,24 +24,49 @@ export function createSourceConfirmedTransferAuthorization(): TransferAuthorizat
     requireDomain(mode === "RECEIPT" || action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove transfers");
     requireDomain(identity.hallId !== null, "FORBIDDEN", "Salesperson requires an authoritative hall");
     const creator = previous?.header ?? ("createdRole" in document.header ? (document as TransferDocument).header : undefined);
-    const createdHere = creator ? creator.createdRole === "SALESPERSON" && creator.createdHallId === identity.hallId
-      && typeof creator.createdByAccountId === "string" : true;
-    requireDomain(createdHere || warehouses.some(row => row?.hallId === identity.hallId), "FORBIDDEN", "Transfer is outside current hall visibility");
+    const touchesHall = warehouses.some(row => row?.hallId === identity.hallId);
+    if (mode === "RECEIPT") {
+      const createdHere = creator ? creator.createdRole === "SALESPERSON" && creator.createdHallId === identity.hallId
+        && creator.createdByAccountId === actor.accountId : false;
+      requireDomain(createdHere || touchesHall, "FORBIDDEN", "Transfer is outside current hall visibility");
+      return;
+    }
+    requireDomain(touchesHall, "FORBIDDEN", "Transfer must involve salesperson's current hall");
+    if (creator) {
+      requireDomain(creator.createdRole === "SALESPERSON" && creator.createdHallId === identity.hallId
+        && creator.createdByAccountId === actor.accountId,
+      "FORBIDDEN", "Salespeople can only operate on their own hall transfers");
+    }
   } };
 }
 export function createSourceConfirmedTransferReferences(): TransferReferences {
   return { async assertValid(tx, _actor, action, previous, proposed) {
     const header = proposed.header;
     requireDomain(header.fromWarehouseId !== header.toWarehouseId, "SAME_WAREHOUSE", "Transfer warehouses must differ");
-    for (const [index, warehouseId] of [header.fromWarehouseId, header.toWarehouseId].entries()) {
-      const fact = await tx.getWarehouseFact(warehouseId);
-      requireDomain(fact, "WAREHOUSE_UNAVAILABLE", "Warehouse does not exist");
-      if (action === "SAVE" || action === "APPROVE") {
-        requireDomain(fact.enabled || (index === 0 && fact.hasNonzeroInventory), "WAREHOUSE_UNAVAILABLE", "Disabled warehouses may only transfer out existing nonzero inventory");
+    const fromFact = await tx.getWarehouseFact(header.fromWarehouseId);
+    const toFact = await tx.getWarehouseFact(header.toWarehouseId);
+    requireDomain(fromFact && toFact, "WAREHOUSE_UNAVAILABLE", "Warehouse does not exist");
+    if (action === "SAVE" || action === "APPROVE") {
+      const fromActive = fromFact.enabled && fromFact.hallEnabled;
+      const toActive = toFact.enabled && toFact.hallEnabled;
+      requireDomain(toActive, "WAREHOUSE_UNAVAILABLE", "Target warehouse and hall must be enabled");
+      if (!fromActive) {
+        requireDomain(fromFact.hasNonzeroInventory, "WAREHOUSE_UNAVAILABLE", "Disabled warehouses may only transfer out existing nonzero inventory");
+        if (typeof tx.getWarehouseSkuQuantities === "function") {
+          const requestedBySku = new Map<EntityId<"sku">, bigint>();
+          for (const line of proposed.lines.filter(line => line.isCurrent)) {
+            requestedBySku.set(line.skuId, (requestedBySku.get(line.skuId) ?? 0n) + line.quantity);
+          }
+          const balances = await tx.getWarehouseSkuQuantities(header.fromWarehouseId, [...requestedBySku.keys()]);
+          for (const [skuId, requested] of requestedBySku) {
+            const available = balances.get(skuId) ?? 0n;
+            requireDomain(available > 0n && requested <= available, "WAREHOUSE_UNAVAILABLE", "停用仓库仅允许调出当前正库存规格，且调出数量不能超过现有库存");
+          }
+        }
       }
     }
     const remaining = new Map<string, bigint>();
-    if (action === "SAVE" && previous && previous.header.fromWarehouseId === header.fromWarehouseId
+    if ((action === "SAVE" || action === "APPROVE") && previous && previous.header.fromWarehouseId === header.fromWarehouseId
       && previous.header.toWarehouseId === header.toWarehouseId) {
       for (const line of previous.lines.filter(line => line.isCurrent)) remaining.set(line.skuId, (remaining.get(line.skuId) ?? 0n) + line.quantity);
     }
@@ -49,7 +75,7 @@ export function createSourceConfirmedTransferReferences(): TransferReferences {
       requireDomain(sku, "SKU_UNAVAILABLE", "Formal SKU is missing");
       if (sku.enabled || (action !== "SAVE" && action !== "APPROVE")) continue;
       const allowance = remaining.get(line.skuId) ?? 0n;
-      requireDomain(action === "SAVE" && line.quantity > 0n && line.quantity <= allowance, "SKU_UNAVAILABLE", "Disabled SKU cannot introduce or increase usage or move endpoints");
+      requireDomain((action === "SAVE" || action === "APPROVE") && line.quantity > 0n && line.quantity <= allowance, "SKU_UNAVAILABLE", "Disabled SKU cannot introduce or increase usage or move endpoints");
       remaining.set(line.skuId, allowance - line.quantity);
     }
   } };

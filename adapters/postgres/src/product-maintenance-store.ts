@@ -512,9 +512,24 @@ class ProductTransaction implements ProductMaintenanceTransaction {
     if (this.privateOrdinaryDelete) {
       this.ordinaryDeleteRootHash = undefined;
       requireDomain(this.active && !this.ordinaryDeleteSnapshotChanged && previous.product.id === this.loadedId && this.loadedAggregateHash === requestHash(previous), "TRANSACTION_SCOPE", "Original locked aggregate required");
-      // No SKU implies there is no SKU-keyed inventory or document reference.
-      // Existing SKU balances may be unknown, so do not infer safety from absence.
-      requireDomain(previous.skus.length === 0, "PRODUCT_DELETE_NOT_READY", "Existing SKU stock and reference completeness cannot be inferred");
+      if (previous.skus.length > 0) {
+        // Cutoff-imported SKUs (createdOperationId === null) may have unknown historical stock;
+        // runtime-created SKUs can be safely deleted when they have zero documents, ledger rows, and nonzero balances.
+        requireDomain(previous.skus.every(s => s.createdOperationId !== null), "PRODUCT_DELETE_NOT_READY", "Existing SKU stock and reference completeness cannot be inferred");
+        const rows = (await this.query(`SELECT
+          EXISTS(SELECT 1 FROM naijue_erp.sku s WHERE s.product_id=$1::uuid AND (
+            s.created_operation_id IS NULL
+            OR EXISTS(SELECT 1 FROM naijue_erp.import_record ir WHERE ir.target_type='SKU' AND ir.target_id=s.id)
+          )) AS cutoff_sku,
+          EXISTS(SELECT 1 FROM naijue_erp.sku s WHERE s.product_id=$1::uuid AND (
+            EXISTS(SELECT 1 FROM naijue_erp.sales_line l WHERE l.sku_id=s.id)
+            OR EXISTS(SELECT 1 FROM naijue_erp.transfer_line l WHERE l.sku_id=s.id)
+            OR EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger il WHERE il.sku_id=s.id)
+            OR EXISTS(SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.sku_id=s.id AND b.quantity<>0)
+          )) AS referenced`, [previous.product.id])).rows;
+        requireDomain(rows.length === 1 && rows[0]!.cutoff_sku === false, "PRODUCT_DELETE_NOT_READY", "Existing SKU stock and reference completeness cannot be inferred");
+        requireDomain(rows[0]!.referenced === false, "PRODUCT_IN_USE", "Product has retained business references");
+      }
       this.ordinaryDeleteRootHash = requestHash(previous.product);
       return;
     }

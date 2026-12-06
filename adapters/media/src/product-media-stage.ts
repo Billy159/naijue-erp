@@ -2,7 +2,7 @@ import { productImageSignatureMatches } from "./product-image-signature.ts";
 import { isContainedPath, readVerifiedPrivateFile } from "./private-file-read.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdir, open, realpath } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, rm, unlink } from "node:fs/promises";
 import path from "node:path";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
@@ -29,6 +29,7 @@ export interface ProductMediaStageAuthorization {
 export interface ProductMediaStageOptions {
   readonly root: string; readonly rootKey: string; readonly publicRoots: readonly string[];
   readonly codec: SharpProductImageCodec; readonly authorize: ProductMediaStageAuthorization; readonly now: () => Date;
+  readonly isRetainedUpload?: (uploadId: string, signal: AbortSignal) => Promise<boolean>;
 }
 export interface ProductMediaConsumeInput {
   readonly actor: ActorContext; readonly productId: string | null; readonly commandKey: string; readonly uploadId: string; readonly signal: AbortSignal;
@@ -68,15 +69,19 @@ export class PrivateProductMediaStage implements ProductMediaStage {
   readonly profile = PRODUCT_MEDIA_STAGE_PROFILE;
   private readonly root: string; private readonly rootKey: string; private readonly publicRoots: readonly string[];
   private readonly codec: SharpProductImageCodec; private readonly authorize: ProductMediaStageAuthorization; private readonly now: () => Date;
+  private readonly isRetainedUpload: ((uploadId: string, signal: AbortSignal) => Promise<boolean>) | undefined;
+  private lastPruneAt = 0; private pruning = false;
   constructor(options: ProductMediaStageOptions) {
     if (!options || typeof options.root !== "string" || !path.isAbsolute(options.root) || path.resolve(options.root) !== options.root
       || typeof options.rootKey !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(options.rootKey)
       || !Array.isArray(options.publicRoots) || !options.publicRoots.length || options.publicRoots.some(p => typeof p !== "string" || !path.isAbsolute(p))
       || !(options.codec instanceof SharpProductImageCodec) || options.codec.profile !== PRODUCT_IMAGE_CODEC_PROFILE
-      || typeof options.authorize !== "function" || typeof options.now !== "function") throw TypeError("Explicit private root, real codec, clock and actual scope authorization required");
+      || typeof options.authorize !== "function" || typeof options.now !== "function"
+      || (options.isRetainedUpload !== undefined && typeof options.isRetainedUpload !== "function")) throw TypeError("Explicit private root, real codec, clock and actual scope authorization required");
     this.root = options.root; this.rootKey = options.rootKey; this.publicRoots = Object.freeze(options.publicRoots.map(p => path.resolve(p)));
     if (this.publicRoots.some(p => contained(p, this.root) || contained(this.root, p))) throw TypeError("Private staging must be separate from public trees");
     this.codec = options.codec; this.authorize = options.authorize; this.now = options.now;
+    this.isRetainedUpload = options.isRetainedUpload;
   }
   private instant(): Date { const now = this.now(); ready(now instanceof Date && Number.isFinite(now.getTime())); return new Date(now.getTime()); }
   private async allowed(binding: Binding, purpose: "UPLOAD" | "CONSUME", signal: AbortSignal): Promise<void> {
@@ -253,8 +258,56 @@ export class PrivateProductMediaStage implements ProductMediaStage {
         const winner = await this.published(index, signal); ready(winner); return await replay(winner);
       }
       await this.syncDirectory(this.root);
-      return await this.durableResult(await this.verified(record, manifest, signal), signal);
+      const output = await this.durableResult(await this.verified(record, manifest, signal), signal);
+      this.scheduleOpportunisticPrune();
+      return output;
     } catch (error) { if (error instanceof DomainError) throw error; throw new DomainError("PRODUCT_MEDIA_NOT_READY", "Private media stage could not be verified"); }
+  }
+  private scheduleOpportunisticPrune(): void {
+    if (!this.isRetainedUpload || this.pruning) return;
+    const nowMs = this.instant().getTime();
+    if (nowMs - this.lastPruneAt < 600_000) return;
+    this.lastPruneAt = nowMs;
+    this.pruning = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    timer.unref?.();
+    void this.pruneExpiredStages(8, controller.signal)
+      .catch(() => undefined)
+      .finally(() => { clearTimeout(timer); this.pruning = false; });
+  }
+  /** Safely reclaim expired unattached stage directories only after confirming no DB product_image references them. */
+  async pruneExpiredStages(limit = 8, signal: AbortSignal = new AbortController().signal): Promise<number> {
+    if (!this.isRetainedUpload || !Number.isSafeInteger(limit) || limit <= 0) return 0;
+    active(signal);
+    await this.layout(signal, false);
+    const stagesDir = path.join(this.root, "stages");
+    const entries = await readdir(stagesDir);
+    const cutoffMs = this.instant().getTime() - 3_600_000;
+    let removed = 0;
+    for (const entry of entries) {
+      if (removed >= limit || signal.aborted) break;
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(entry)) continue;
+      const dir = path.join(stagesDir, entry);
+      if (!contained(stagesDir, dir)) continue;
+      try {
+        const bytes = await this.boundedFile(path.join(dir, "manifest.json"), 16384, signal);
+        const rec = this.record(bytes);
+        if (rec.uploadId !== entry || Date.parse(rec.expiresAt) > cutoffMs) continue;
+        if (await this.isRetainedUpload(entry, signal)) continue;
+        const idx = stageKey(rec.actorAccountId, rec.commandKey, rec.uploadKey);
+        const keyFile = path.join(this.root, "keys", `${idx}.json`);
+        const indexed = await this.published(idx, signal);
+        if (indexed && indexed.record.uploadId === entry && contained(path.join(this.root, "keys"), keyFile)) {
+          await unlink(keyFile).catch(err => { if (!isMissing(err)) throw err; });
+        }
+        await rm(dir, { recursive: true, force: true });
+        removed++;
+      } catch {
+        continue;
+      }
+    }
+    return removed;
   }
   async consume(value: ProductMediaConsumeInput): Promise<PreparedProductMediaStage> {
     const signal = value.signal, uploadId = value.uploadId;

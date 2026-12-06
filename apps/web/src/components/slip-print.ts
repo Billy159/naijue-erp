@@ -332,7 +332,7 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
     if (pages.length > 0) pages[pages.length - 1]!.isLastGoodsPage = true;
   }
   if (allSettlements.length > 0) {
-    const lastGoods = pages[pages.length - 1]!, inlineBudget = Math.min(2, Math.max(0, Math.floor((14 - lastGoods.visualUsed) / 1.5)));
+    const lastGoods = pages[pages.length - 1]!, inlineBudget = Math.min(2, Math.max(0, Math.floor((15 - lastGoods.visualUsed) / 1.5)));
     let inlineUsed = 0, offset = 0;
     while (offset < allSettlements.length && lastGoods.settlements.length < 2) {
       const item = allSettlements[offset]!, lines = estimateSettlementVisualLines(item);

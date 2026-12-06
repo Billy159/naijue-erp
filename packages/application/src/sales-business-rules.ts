@@ -103,11 +103,12 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
       requireDomain(line.quantity !== 0n && (document.header.businessType !== "SALE" || line.quantity > 0n || lines.some(row => row.quantity > 0n) || historicalSigned),
         "INVALID_SALES_QUANTITY", "SALE needs a positive row; mixed and independent return/exchange rows are nonzero signed quantities");
       const sku = facts.sku(line.skuId);
-      requireDomain(sku && sku.id === line.skuId && sku.enabled === true && typeof sku.productId === "string", "SKU_UNAVAILABLE", "An existing enabled SKU and product association are required");
+      const unchangedApprovedSku = retained && previous?.lines.some(old => old.isCurrent && old.skuId === line.skuId) === true;
+      requireDomain(sku && sku.id === line.skuId && (sku.enabled === true || unchangedApprovedSku) && typeof sku.productId === "string", "SKU_UNAVAILABLE", "An existing enabled SKU and product association are required");
       let product = products.get(sku.productId);
       if (!product) {
         product = facts.productPricing(sku.productId);
-        requireDomain(product && product.id === sku.productId && product.enabled === true
+        requireDomain(product && product.id === sku.productId && (product.enabled === true || unchangedApprovedSku)
           && validPrice(product.referencePrice) && validPrice(product.minimumPrice),
         "PRODUCT_PRICING_UNAVAILABLE", "Trusted product price facts are unavailable or incomplete; missing is not zero");
         products.set(sku.productId, product);
@@ -140,9 +141,9 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
       else assertEconomics(draft, false, false, previous, true);
     },
     assertReferencesAndEconomics(document, tx, retained, stockBasis) {
-      if (retained) retainedSalesApprovalSnapshot(retained, document, tx);
+      const priorApproved = retained ? retainedSalesApprovalSnapshot(retained, document, tx) : undefined;
       const historicalSigned=isHistoricalSignedSale(document,stockBasis,tx);
-      assertEconomics(document, retained !== undefined || historicalSigned, historicalSigned);
+      assertEconomics(document, retained !== undefined || historicalSigned, historicalSigned, priorApproved);
     }
   };
 }
