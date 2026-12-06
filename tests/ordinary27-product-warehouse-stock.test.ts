@@ -61,6 +61,11 @@ test('certified fast paths preserve zero, negative and unknown; missing certific
             assert.equal(overview!.counts.returnedWarehouses, amount === '0' ? 0 : 1);
             assert.equal(overview!.coverage, 'AUTHORIZED_SUBSET');
             for (const [i, sql] of f.calls.entries()) {
+                if (sql.includes('ordinary-stock:coverage')) {
+                    assert.ok(sql.includes('ready' in certificate ? 'FROM naijue_erp.sku s LEFT JOIN naijue_erp.inventory_maintained_key_v1 k ON k.warehouse_id=w.id AND k.sku_id=s.id' : 'FROM naijue_erp.sku s LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=s.id'));
+                    assert.ok(sql.includes('NOT coalesce('));
+                    continue;
+                }
                 if (!sql.includes('ordinary-stock:page') && !sql.includes('ordinary-stock:overview'))
                     continue;
                 assert.equal(sql.includes('standard_inventory_key_proof'), !('ready' in certificate));
