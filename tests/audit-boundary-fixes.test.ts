@@ -20,6 +20,7 @@ import { SharpProductImageCodec } from '../adapters/media/src/sharp-product-imag
 import { buildLocalPrintHelperScript } from '../apps/web/src/components/local-print-bridge.ts';
 import { paginateSlipDocument, DEFAULT_SLIP_PRINT_CONFIG, type SlipPrintDocument } from '../apps/web/src/components/slip-print.ts';
 import { yintaiProductRows } from '../apps/web/src/inventory/yintai-workbook.ts';
+import { checkedLedgerPage } from '../apps/web/src/inventory/ledger-http-reader.ts';
 import type { InventoryProduct } from '../apps/web/src/inventory/contracts.ts';
 import { SalesProposalSession } from '../apps/web/src/current-form/sales-proposal.ts';
 import { ReadScope } from '../apps/web/src/loading/read-scope.ts';
@@ -130,6 +131,7 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
           if (sql.includes('integrity_guards_present')) return { rows: [{ integrity_guards_present: true }], rowCount: 1 };
           if (sql.includes('inventory-ledger:filtered-count')) return { rows: [{ total: '1' }], rowCount: 1 };
           if (sql.includes('inventory-ledger:numbered-entries')) return { rows: [ledgerRow], rowCount: 1 };
+          if (sql.includes('inventory-ledger:entries')) return { rows: [ledgerRow], rowCount: 1 };
           return { rows: [], rowCount: 0 };
         },
         release() {},
@@ -151,6 +153,18 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
   assert.equal(crossHallPage.data.entries[0]!.display?.sourceNumber, null);
   assert.equal(crossHallPage.data.entries[0]!.display?.operator.accountId, null);
   assert.equal(crossHallPage.data.entries[0]!.display?.operator.name, null);
+  assert.deepEqual(crossHallPage.data.entries[0]!.source, { kind: 'SALES', salesId: null, salesLineId: null, endpoint: 'SALES_WAREHOUSE' });
+  // Web client validator accepts redacted cross-hall numbered page
+  checkedLedgerPage(JSON.parse(JSON.stringify(crossHallPage.data)), { warehouseId: otherWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: '' } });
+  // Cursor pagination also redacts cross-hall source document & line IDs
+  const cursorPage = await ledgerService.readLedger(
+    { accountId: salesActor.accountId, hallId: sids.hall },
+    { warehouseId: otherWh, skuId, pageSize: 20, after: null },
+    new AbortController().signal,
+  );
+  assert.equal(cursorPage.data.entries.length, 1);
+  assert.deepEqual(cursorPage.data.entries[0]!.source, { kind: 'SALES', salesId: null, salesLineId: null, endpoint: 'SALES_WAREHOUSE' });
+  checkedLedgerPage(JSON.parse(JSON.stringify(cursorPage.data)), { warehouseId: otherWh, skuId, pageSize: 20, after: null });
   // Source brute-force search on cross-hall warehouse returns 0 entries through service -> reader
   const bruteForce = await ledgerService.readLedger(
     { accountId: salesActor.accountId, hallId: sids.hall },
@@ -350,19 +364,27 @@ test('Item 9a & 9b: transfer blocks inbound to disabled hall and blocks draining
   assert.equal(f.balance(tids.fromWarehouse), 0n);
 });
 
-test('Item 10: local print bridge v8 enforces strict Origin allowlist and Perl script compiles cleanly', () => {
-  const winBat = buildLocalPrintHelperScript('windows').content;
+test('Item 10: local print bridge v8 enforces strict Origin allowlist, embeds custom HTTPS publicOrigin, and Perl script compiles cleanly', () => {
+  const customOrigin = 'https://erp.custom-domain.example:8443';
+  const winBat = buildLocalPrintHelperScript('windows', customOrigin).content;
   const winPs1 = Buffer.from(winBat.split('\r\n::NAIJUE_B64_START::\r\n')[1]!.replace(/\r?\n/g, ''), 'base64').toString('utf8');
   assert.match(winPs1, /Test-AllowedOrigin/);
   assert.match(winPs1, /https:\/\/1n5635n614\.goho\.co/);
   assert.match(winPs1, /https:\/\/100\.91\.40\.86:18443/);
+  assert.match(winPs1, /https:\/\/erp\.custom-domain\.example:8443/);
+  assert.match(winPs1, /allowed-origins\.txt/);
   assert.doesNotMatch(winPs1, /Access-Control-Allow-Origin:\s*\*/);
+  // Untrusted http:// non-loopback origin is ignored
+  const winHttpPs1 = Buffer.from(buildLocalPrintHelperScript('windows', 'http://evil.example').content.split('\r\n::NAIJUE_B64_START::\r\n')[1]!.replace(/\r?\n/g, ''), 'base64').toString('utf8');
+  assert.doesNotMatch(winHttpPs1, /evil\.example/);
 
-  const macSh = buildLocalPrintHelperScript('macos').content;
+  const macSh = buildLocalPrintHelperScript('macos', customOrigin).content;
   const perlB64 = /printf '%s' '([^']+)' \| \/usr\/bin\/base64 -d > "\$DIR\/server\.pl"/.exec(macSh)?.[1];
   assert.ok(perlB64);
   const plSource = Buffer.from(perlB64, 'base64').toString('utf8');
   assert.match(plSource, /sub allowed_origin/);
+  assert.match(plSource, /https:\/\/erp\.custom-domain\.example:8443/);
+  assert.match(plSource, /allowed-origins\.txt/);
   assert.doesNotMatch(plSource, /Access-Control-Allow-Origin:\s*\*/);
   // Real perl syntax check
   const dir = mkdtempSync(path.join(tmpdir(), 'naijue-perl-check-'));

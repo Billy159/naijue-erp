@@ -82,6 +82,16 @@ function decodeEntry(row: Row, publishedBatchId: string): InventoryLedgerEntry {
     ...(row.baseline_anchor_operation_id != null ? { baselineAnchorOperationId: id("operation", row.baseline_anchor_operation_id) } : {}),
     businessDate: row.business_date as InventoryLedgerEntry["businessDate"], postedAt: stringValue(row.posted_at) };
 }
+function maskLedgerSource(source: InventoryLedgerSource): InventoryLedgerSource {
+  if (source.kind === "SALES") return { kind: "SALES", salesId: null, salesLineId: null, endpoint: source.endpoint };
+  if (source.kind === "TRANSFER") return { kind: "TRANSFER", transferId: null, transferLineId: null, endpoint: source.endpoint };
+  if (source.kind === "HISTORY_REVISION") {
+    return source.documentKind === "SALES"
+      ? { kind: "HISTORY_REVISION", documentKind: "SALES", revisionId: null, salesId: null, salesLineId: null, endpoint: source.endpoint }
+      : { kind: "HISTORY_REVISION", documentKind: "TRANSFER", revisionId: null, transferId: null, transferLineId: null, endpoint: source.endpoint };
+  }
+  return source;
+}
 /** Inert injected driver seam. No pool construction, listener, migrations or database connection on construction. */
 function displayEntry(row: Row, balanceTransition: InventoryLedgerBalanceTransition, maskCrossHall = false): NonNullable<InventoryLedgerEntry["display"]> {
   return {
@@ -244,7 +254,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
         const balanceTransition = decodeInventoryLedgerBalancePair(row.quantity_before, row.quantity_after,
           { eventKind: entry.eventKind, sourceKind: entry.source.kind, quantityDelta: entry.quantityDelta },
           () => { throw new DomainError("INVENTORY_INTEGRITY_FAILED", "Invalid recorded native inventory balance pair"); });
-        return { ...entry, ...(parameters.page !== undefined ? { display: displayEntry(row, balanceTransition, maskCrossHall) } : {}) };
+        return { ...entry, ...(maskCrossHall ? { source: maskLedgerSource(entry.source) } : {}), ...(parameters.page !== undefined ? { display: displayEntry(row, balanceTransition, maskCrossHall) } : {}) };
       });
       const all = checkedInventoryLedgerSnapshot({ readReference: randomUUID(), readiness: "ready", data: {
         pageSize: parameters.page !== undefined ? parameters.pageSize : parameters.pageSize + 1, labelBasis: "CURRENT_REFERENCE", warehouse: { id: w.id, hallId: w.hall_id, label: w.name },
