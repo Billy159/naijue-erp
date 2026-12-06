@@ -271,6 +271,7 @@ def build_migration_sql(
         "-- Auto-generated idempotent T+ Historical Finance Migration SQL",
         "BEGIN;",
         "SET LOCAL search_path = pg_catalog, naijue_erp;",
+        "CREATE TEMP TABLE _tplus_inserted_docs (doc_id uuid PRIMARY KEY) ON COMMIT DROP;",
     ]
     stats: dict[str, int] = defaultdict(int)
 
@@ -564,6 +565,7 @@ def build_migration_sql(
             return
         did = det_uuid("finance_doc", doc_key)
         lines.append(
+            f"WITH ins AS ("
             f"INSERT INTO naijue_erp.finance_document ("
             f"id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction, "
             f"scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount, "
@@ -575,7 +577,8 @@ def build_migration_sql(
             f"{sql_str(from_account_id) + '::uuid' if from_account_id else 'NULL'}, {sql_str(to_account_id) + '::uuid' if to_account_id else 'NULL'}, "
             f"{total_amount}, {discount_amount}, {sql_str(note)}, 'TPLUS_HISTORY', {sql_str(source_number)}, "
             f"{sql_str(source_creator)}, 'T+历史审核', 1"
-            f") ON CONFLICT (number) DO NOTHING;"
+            f") ON CONFLICT (number) DO NOTHING RETURNING id"
+            f") INSERT INTO _tplus_inserted_docs (doc_id) SELECT id FROM ins;"
         )
         if doc_lines:
             for idx, (cat_id, amt, purpose) in enumerate(doc_lines, start=1):
@@ -589,15 +592,18 @@ def build_migration_sql(
                         f"INSERT INTO naijue_erp.finance_document_line (id, document_id, line_no, category_id, amount, purpose) "
                         f"SELECT {sql_str(lid)}::uuid, d.id, {idx}, fc.id, {amt}, {sql_str(purpose)} "
                         f"FROM naijue_erp.finance_document d "
+                        f"JOIN _tplus_inserted_docs ins ON ins.doc_id = d.id "
                         f"JOIN naijue_erp.finance_category fc ON fc.kind = {sql_str(ckind)} AND fc.code = {sql_str(ccode)} "
-                        f"WHERE d.number = {sql_str(number)} AND d.version = 1 "
+                        f"WHERE d.number = {sql_str(number)} "
                         f"ON CONFLICT (document_id, line_no) DO NOTHING;"
                     )
                 else:
                     lines.append(
                         f"INSERT INTO naijue_erp.finance_document_line (id, document_id, line_no, category_id, amount, purpose) "
                         f"SELECT {sql_str(lid)}::uuid, d.id, {idx}, {sql_str(cat_id)}::uuid, {amt}, {sql_str(purpose)} "
-                        f"FROM naijue_erp.finance_document d WHERE d.number = {sql_str(number)} AND d.version = 1 "
+                        f"FROM naijue_erp.finance_document d "
+                        f"JOIN _tplus_inserted_docs ins ON ins.doc_id = d.id "
+                        f"WHERE d.number = {sql_str(number)} "
                         f"ON CONFLICT (document_id, line_no) DO NOTHING;"
                     )
         if settlements:
@@ -608,8 +614,10 @@ def build_migration_sql(
                 lines.append(
                     f"INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount) "
                     f"SELECT {sql_str(sid)}::uuid, d.id, {idx}, pa.id, pa.payment_method_id, {amt} "
-                    f"FROM naijue_erp.finance_document d JOIN naijue_erp.payment_account pa ON pa.id = {sql_str(acc_id)}::uuid "
-                    f"WHERE d.number = {sql_str(number)} AND d.version = 1 "
+                    f"FROM naijue_erp.finance_document d "
+                    f"JOIN _tplus_inserted_docs ins ON ins.doc_id = d.id "
+                    f"JOIN naijue_erp.payment_account pa ON pa.id = {sql_str(acc_id)}::uuid "
+                    f"WHERE d.number = {sql_str(number)} "
                     f"ON CONFLICT (document_id, line_no) DO NOTHING;"
                 )
         stats[f"doc_{doc_kind}"] += 1
@@ -929,6 +937,7 @@ def build_migration_sql(
                 reverse=True,
             )
             mixed_transfers: list[tuple[str, str, Decimal]] = []
+            leftover_counter: list[tuple[str, Decimal]] = []
             for c_item in counter_list:
                 c_acc = str(c_item[0])
                 c_rem = Decimal(c_item[1])
@@ -945,6 +954,8 @@ def build_migration_sql(
                     # expect_inflow: p_acc had +orig, c_acc had -take -> p_acc gets (orig - take) + transfer(c_acc -> p_acc, take)
                     # expect_outflow: p_acc had -orig, c_acc had +take -> p_acc pays (orig - take) + transfer(p_acc -> c_acc, take)
                     mixed_transfers.append((c_acc, p_acc, take) if expect_inflow else (p_acc, c_acc, take))
+                if c_rem > ZERO:
+                    leftover_counter.append((c_acc, c_rem))
             signed_settlements: list[tuple[str, Decimal]] = [
                 (str(aid), Decimal(rem)) for aid, rem in prim_list if Decimal(rem) > ZERO
             ]
@@ -962,6 +973,36 @@ def build_migration_sql(
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                 )
+            if leftover_counter:
+                left_total = sum((a for _, a in leftover_counter), ZERO)
+                if expect_inflow and default_exp_cat:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SR_EXOUT:{num}",
+                        number=f"T-{num}-EX",
+                        doc_kind="EXPENSE",
+                        business_date=str(info["date"]),
+                        scope_kind="HQ",
+                        hall_id=None,
+                        total_amount=left_total,
+                        note=f"[原T+收入单混合结算超额退款] {num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        doc_lines=[(default_exp_cat, left_total, f"收入单 {num} 超额退款")],
+                        settlements=leftover_counter,
+                    )
+                elif (not expect_inflow) and default_inc_cat:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SR_EXIN:{num}",
+                        number=f"T-{num}-IN",
+                        doc_kind="OTHER_INCOME",
+                        business_date=str(info["date"]),
+                        total_amount=left_total,
+                        note=f"[原T+收入单混合结算超额收款] {num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        doc_lines=[(default_inc_cat, left_total, f"收入单 {num} 超额收款")],
+                        settlements=leftover_counter,
+                    )
 
             if is_loan:
                 pkind, pid = (
@@ -1037,6 +1078,22 @@ def build_migration_sql(
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     doc_lines=doc_inc_lines,
+                    settlements=signed_settlements,
+                )
+            elif net_total < ZERO and signed_settlements and default_exp_cat:
+                # Non-loan negative income refund (红字收入退款): record actual outflow so fund balance never overstates
+                emit_finance_doc(
+                    doc_key=f"TPLUS_SR_REFUND:{num}",
+                    number=f"T-{num}",
+                    doc_kind="EXPENSE",
+                    business_date=str(info["date"]),
+                    scope_kind="HQ",
+                    hall_id=None,
+                    total_amount=abs_amt,
+                    note=f"[原T+红字收入退款] {info['note'] or info['iname']}",
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    doc_lines=[(default_exp_cat, abs_amt, f"红字收入退款 · {info['iname']}")],
                     settlements=signed_settlements,
                 )
 

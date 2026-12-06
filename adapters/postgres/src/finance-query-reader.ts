@@ -970,7 +970,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const matrixRows = (await query(
         `SELECT
            COALESCE(d.scope_kind, 'HQ') AS scope_kind,
-           d.hall_id,
+           CASE WHEN COALESCE(d.scope_kind, 'HQ') = 'HQ' THEN NULL ELSE d.hall_id END AS hall_id,
            CASE WHEN COALESCE(d.scope_kind, 'HQ') = 'HQ' THEN '公司总部 / 公共费用' ELSE COALESCE(h.name, '未知营业厅') END AS unit_name,
            COALESCE(SUM(fl.amount) FILTER (WHERE d.doc_kind = 'EXPENSE' AND fc.stat_group = 'STAFF_PAYROLL'), 0)::text AS staff_payroll,
            COALESCE(SUM(fl.amount) FILTER (WHERE d.doc_kind = 'EXPENSE' AND fc.stat_group = 'MALL_RENT_COMM'), 0)::text AS mall_rent_comm,
@@ -982,14 +982,14 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
          FROM naijue_erp.finance_document d
          JOIN naijue_erp.finance_document_line fl ON fl.document_id = d.id
          JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id
-         LEFT JOIN naijue_erp.hall h ON h.id = d.hall_id
+         LEFT JOIN naijue_erp.hall h ON h.id = CASE WHEN COALESCE(d.scope_kind, 'HQ') = 'HQ' THEN NULL ELSE d.hall_id END
          WHERE d.status = 'APPROVED'
            AND d.doc_kind IN ('EXPENSE', 'OTHER_INCOME')
            AND ($1::date IS NULL OR d.business_date >= $1::date)
            AND ($2::date IS NULL OR d.business_date <= $2::date)
            AND ($3::text = 'ALL' OR COALESCE(d.scope_kind, 'HQ') = $3)
-           AND ($4::uuid IS NULL OR d.hall_id = $4::uuid)
-         GROUP BY COALESCE(d.scope_kind, 'HQ'), d.hall_id, h.name
+           AND ($4::uuid IS NULL OR (COALESCE(d.scope_kind, 'HQ') = 'HALL' AND d.hall_id = $4::uuid))
+         GROUP BY COALESCE(d.scope_kind, 'HQ'), CASE WHEN COALESCE(d.scope_kind, 'HQ') = 'HQ' THEN NULL ELSE d.hall_id END, h.name
          ORDER BY CASE WHEN COALESCE(d.scope_kind, 'HQ') = 'HQ' THEN 0 ELSE 1 END, SUM(fl.amount) DESC, h.name COLLATE "C"`,
         [q.dateFrom, q.dateTo, q.scopeKind, q.hallId],
       )).rows;
@@ -1031,7 +1031,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
            AND ($1::date IS NULL OR d.business_date >= $1::date)
            AND ($2::date IS NULL OR d.business_date <= $2::date)
            AND ($3::text = 'ALL' OR COALESCE(d.scope_kind, 'HQ') = $3)
-           AND ($4::uuid IS NULL OR d.hall_id = $4::uuid)`,
+           AND ($4::uuid IS NULL OR (COALESCE(d.scope_kind, 'HQ') = 'HALL' AND d.hall_id = $4::uuid))`,
         [q.dateFrom, q.dateTo, q.scopeKind, q.hallId, q.drillStatGroup],
       )).rows[0]!;
       const drilldownTotal = Number(drillTotalRow.total);
@@ -1057,7 +1057,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
            AND ($1::date IS NULL OR d.business_date >= $1::date)
            AND ($2::date IS NULL OR d.business_date <= $2::date)
            AND ($3::text = 'ALL' OR COALESCE(d.scope_kind, 'HQ') = $3)
-           AND ($4::uuid IS NULL OR d.hall_id = $4::uuid)
+           AND ($4::uuid IS NULL OR (COALESCE(d.scope_kind, 'HQ') = 'HALL' AND d.hall_id = $4::uuid))
          ORDER BY d.business_date DESC, d.number DESC, fl.line_no ASC
          LIMIT 500`,
         [q.dateFrom, q.dateTo, q.scopeKind, q.hallId, q.drillStatGroup],

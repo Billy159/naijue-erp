@@ -317,18 +317,23 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
     const totalNum = isLineDoc ? sumDraftAmounts(d.lines) : (docKind === 'PAYMENT' || docKind === 'RECEIPT' ? sumDraftAmounts(d.settlements) : Number(d.totalAmount));
     const totalStr = Number.isFinite(totalNum) && totalNum > 0 ? totalNum.toFixed(2) : '0.00';
 
-    // For NATIVE EXPENSE/OTHER_INCOME with single settlement row left blank, auto-sync settlement amount to line total.
-    // For TPLUS_HISTORY docs, preserve unpaid ([]) or partial cash settlements verbatim so unapprove->edit never fabricates cash flow.
+    // For NATIVE EXPENSE/OTHER_INCOME with a single untouched blank settlement row, auto-sync to line total.
+    // Never overwrite explicit zero/negative inputs so validation catches them instead of fabricating cash flow.
+    // For TPLUS_HISTORY docs, preserve unpaid ([]) or partial cash settlements verbatim.
     const settlements = isSettleDoc
       ? d.settlements
-          .filter(s => d.originKind === 'NATIVE' || (Boolean(s.paymentAccountId) && Number(s.amount || 0) > 0))
-          .map(s => ({
-            paymentAccountId: s.paymentAccountId,
-            paymentMethodId: refs?.accounts.find(a => a.id === s.paymentAccountId)?.paymentMethodId ?? null,
-            amount: isLineDoc && d.originKind === 'NATIVE' && d.settlements.length === 1 && (!s.amount || Number(s.amount) <= 0)
+          .filter(s => d.originKind === 'NATIVE' || (Boolean(s.paymentAccountId) && s.amount.trim() !== ''))
+          .map(s => {
+            const rawAmt = s.amount.trim();
+            const amount = isLineDoc && d.originKind === 'NATIVE' && d.settlements.length === 1 && rawAmt === ''
               ? totalStr
-              : Number(s.amount || 0).toFixed(2),
-          }))
+              : rawAmt;
+            return {
+              paymentAccountId: s.paymentAccountId,
+              paymentMethodId: refs?.accounts.find(a => a.id === s.paymentAccountId)?.paymentMethodId ?? null,
+              amount,
+            };
+          })
       : [];
 
     return {

@@ -191,6 +191,7 @@ export function parseFinanceDocumentValues(
     }
   } else if (docKind === "OTHER_INCOME") {
     requireDomain(partyKind === null && partyId === null && adjustDirection === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "其他收入单不需要往来单位或转账账户");
+    requireDomain(scopeKind === null && hallId === null, "INVALID_FINANCE_INPUT", "其他收入单统一归口公司总部，不指定营业厅");
     requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "其他收入单不设置折让金额");
     requireDomain(lines.length >= 1, "INVALID_FINANCE_INPUT", "请至少添加一行收入项目");
     requireDomain(lineSum === totalMinor, "INVALID_FINANCE_INPUT", "收入明细合计必须等于单据总金额");
