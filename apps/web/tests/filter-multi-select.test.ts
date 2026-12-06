@@ -76,6 +76,8 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
         contents: `
           import React, { useState } from 'react';
           import { FilterMultiSelect } from './apps/web/src/app/runtime/common/ui/filter-multi-select.tsx';
+          import { ProductFilter } from './apps/web/src/app/runtime/products/filters.tsx';
+          import { ReadContext } from './apps/web/src/loading/read-scope.ts';
           import { SourceMulti } from './apps/web/src/app/runtime/documents/source-controls.tsx';
           import { SourceControl } from './apps/web/src/app/runtime/common/ui/source-control.tsx';
           import { filterCss } from './apps/web/src/app/runtime/inventory/source-control-css.ts';
@@ -190,6 +192,48 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
                   open={() => {}}
                   close={() => {}}
                   search={(q) => setItems(q === '新仓' ? [{ id: 'new1', label: '新仓库X' }] : [])}
+                />
+              </div>
+            );
+          }
+
+          export function ProductCategoryMetaHarness({ onMeta }) {
+            const [selected, setSelected] = useState(null);
+            const [scope] = useState(() =>
+              new ReadContext({ accountId: '00000000-0000-4000-8000-000000000099', sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' }).createScope('cat-meta-test')
+            );
+            const page1 = Array.from({ length: 20 }, (_, i) => ({
+              id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+              label: '西装分类' + (i + 1),
+              parentId: null,
+              depth: 0,
+            }));
+            const page2 = [
+              {
+                id: '00000000-0000-4000-8000-000000000021',
+                label: '西裤',
+                parentId: '00000000-0000-4000-8000-000000000001',
+                parentLabel: '西服',
+                depth: 1,
+              },
+            ];
+            const reader = {
+              readCandidates: async ({ parameters }) => {
+                const rows = parameters.page === 1 ? page1 : page2;
+                return { page: parameters.page, exactTotal: 21, items: rows };
+              },
+            };
+            return (
+              <div id="prod-cat-host">
+                <ProductFilter
+                  kind="category"
+                  value={selected}
+                  scope={scope}
+                  reader={reader}
+                  productReader={{}}
+                  onCategoryMeta={onMeta}
+                  change={setSelected}
+                  denied={() => {}}
                 />
               </div>
             );
@@ -404,6 +448,30 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     });
     assert.equal(remotePopup.querySelectorAll('button[role="option"]').length, 0, 'Stale rows must not be clickable during debounce');
     assert.equal(remotePopup.querySelector('.fms-link-btn'), null, 'Batch select-all must not appear for stale results during debounce');
+
+    // Regression: ProductFilter category paginated select-all syncs parentLabel metadata for page 2+ rows
+    const metaRows: { id: string; label: string; parentLabel?: string }[] = [];
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.ProductCategoryMetaHarness, { onMeta: (rows: typeof metaRows) => metaRows.push(...rows) }));
+    });
+    const prodCatShadow = hostEl.querySelector('#prod-cat-host > div')!.shadowRoot!;
+    await actFn!(async () => {
+      prodCatShadow.querySelector<HTMLButtonElement>('.fms-trigger-btn')!.click();
+    });
+    const prodCatPopup = prodCatShadow.querySelector<HTMLDivElement>('.fms-popup')!;
+    const prodCatSearch = prodCatPopup.querySelector<HTMLInputElement>('.fms-search-input')!;
+    await actFn!(async () => {
+      nativeSetter.call(prodCatSearch, '西');
+      prodCatSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 220));
+    });
+    assert.match(prodCatPopup.querySelector('.fms-toolbar')!.textContent ?? '', /匹配 21 项.*全选这 21 项/);
+    await actFn!(async () => {
+      prodCatPopup.querySelector<HTMLButtonElement>('.fms-link-btn')!.click();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    const xikuMeta = metaRows.find(r => r.label === '西裤');
+    assert.deepEqual(xikuMeta, { id: '00000000-0000-4000-8000-000000000021', label: '西裤', parentLabel: '西服' });
   } finally {
     if (root && actFn) {
       await actFn(async () => {
