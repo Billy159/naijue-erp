@@ -67,24 +67,33 @@ function playScanBeep() {
   } catch { /* optional */ }
 }
 
-function rowKeyOf(productId: string, colorId: string, fitId: string, unitPrice: string) {
-  return `${productId}|${colorId}|${fitId}|${unitPrice}`;
+let nextRowSeq = 1;
+function freshRowKey() {
+  return `purchase-row-${nextRowSeq++}`;
+}
+function isDefiniteNonCommit(err: unknown): boolean {
+  return err instanceof HttpQueryError && ['invalid-request', 'forbidden', 'unauthenticated', 'not-found', 'conflict', 'too-large'].includes(err.kind);
 }
 
 export function buildInitialPurchaseRows(detail: PurchaseDetailDto): MatrixRow[] {
   const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(detail.catalog.skus.map(s => [s.skuId, s]));
-  const map = new Map<string, MatrixRow>();
+  const rows: MatrixRow[] = [];
+  const rowMeta = new Map<string, { readonly sign: 'IN' | 'OUT' }>();
   for (const ln of detail.document.lines) {
     const cat = skuMap.get(ln.skuId);
     if (!cat) continue;
     const priceDec = formatPurchaseDecimal(ln.unitPrice);
-    const key = rowKeyOf(cat.productId, cat.colorId, cat.fitId, priceDec);
-    let row = map.get(key);
+    const sign: 'IN' | 'OUT' = BigInt(ln.quantity) < 0n ? 'OUT' : 'IN';
+    let row = rows.find(r =>
+      r.productId === cat.productId && r.colorId === cat.colorId && r.fitId === cat.fitId
+      && r.unitPrice === priceDec && rowMeta.get(r.key)?.sign === sign && !Object.hasOwn(r.cells, cat.sizeId),
+    );
     if (!row) {
       const skuBySize: Record<string, string> = {};
       for (const s of detail.catalog.skus) {
         if (s.productId === cat.productId && s.colorId === cat.colorId && s.fitId === cat.fitId) skuBySize[s.sizeId] = s.skuId;
       }
+      const key = freshRowKey();
       row = {
         key, productId: cat.productId, productCode: ln.snapshot.productCode ?? cat.productCode,
         productName: ln.snapshot.productName ?? cat.productName, sizeGroupId: cat.sizeGroupId,
@@ -92,13 +101,12 @@ export function buildInitialPurchaseRows(detail: PurchaseDetailDto): MatrixRow[]
         fitId: cat.fitId, fitName: ln.snapshot.fitName ?? cat.fitName,
         unitPrice: priceDec, cells: {}, skuBySize,
       };
-      map.set(key, row);
+      rowMeta.set(key, { sign });
+      rows.push(row);
     }
-    const existing = row.cells[cat.sizeId];
-    const nextQty = existing ? (BigInt(existing.quantity) + BigInt(ln.quantity)).toString() : ln.quantity;
-    row.cells[cat.sizeId] = { skuId: ln.skuId, lineId: ln.id, quantity: nextQty };
+    row.cells[cat.sizeId] = { skuId: ln.skuId, lineId: ln.id, quantity: ln.quantity };
   }
-  return [...map.values()];
+  return rows;
 }
 
 function normalizeCellQty(raw: string, businessType: PurchaseBusinessType): bigint | null {
@@ -147,6 +155,9 @@ export function PurchasesEditor(p: {
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const pendingSaveKeyRef = useRef<string | null>(null);
+  const pendingApproveRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
+  const pendingVoidRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmVoid, setConfirmVoid] = useState(false);
@@ -253,7 +264,9 @@ export function PurchasesEditor(p: {
         addColorFitRow(prod, skus, colors[0]![0], colors[0]![1], fits[0]![0], fits[0]![1], defaultPrice);
         setProdQuery(''); setPendingProd(null);
       } else {
-        setPendingProd({ product: prod, skus, defaultPrice, colorId: colors[0]?.[0] ?? '', fitId: fits[0]?.[0] ?? '' });
+        const firstColorId = colors[0]?.[0] ?? '';
+        const firstFitId = skus.find(s => s.colorId === firstColorId)?.fitId ?? '';
+        setPendingProd({ product: prod, skus, defaultPrice, colorId: firstColorId, fitId: firstFitId });
       }
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -262,12 +275,11 @@ export function PurchasesEditor(p: {
   };
 
   const addColorFitRow = (prod: CurrentFormProduct, skus: readonly CurrentFormSku[], colorId: string, colorName: string, fitId: string, fitName: string, unitPrice: string) => {
-    const key = rowKeyOf(prod.id, colorId, fitId, unitPrice);
     const skuBySize: Record<string, string> = {};
     for (const s of skus) if (s.colorId === colorId && s.fitId === fitId) skuBySize[s.sizeId] = s.id;
     setRows(prev => {
       if (prev.some(r => r.productId === prod.id && r.colorId === colorId && r.fitId === fitId && r.unitPrice === unitPrice)) return prev;
-      return [...prev, { key, productId: prod.id, productCode: prod.code, productName: prod.name, sizeGroupId: prod.sizeGroupId ?? skus[0]?.sizeGroupId ?? 'other', colorId, colorName, fitId, fitName, unitPrice, cells: {}, skuBySize }];
+      return [...prev, { key: freshRowKey(), productId: prod.id, productCode: prod.code, productName: prod.name, sizeGroupId: prod.sizeGroupId ?? skus[0]?.sizeGroupId ?? 'other', colorId, colorName, fitId, fitName, unitPrice, cells: {}, skuBySize }];
     });
     setDirty(true);
   };
@@ -306,7 +318,6 @@ export function PurchasesEditor(p: {
       const sku = res.sku;
       const defaultPrice = await applyProductDefaults(sku.productId);
       const delta = (businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n;
-      const rKey = rowKeyOf(sku.productId, sku.colorId, sku.fitId, defaultPrice);
       let afterQty = delta.toString();
       setRows(prev => {
         let idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice);
@@ -324,7 +335,7 @@ export function PurchasesEditor(p: {
           return copy;
         }
         return [...prev, {
-          key: prev.some(r => r.key === rKey) ? `${rKey}|${Date.now()}` : rKey,
+          key: freshRowKey(),
           productId: sku.productId, productCode: sku.productCode, productName: sku.productName,
           sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName,
           unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id },
@@ -414,27 +425,41 @@ export function PurchasesEditor(p: {
     try {
       let target = savedDocRef.current;
       if (!andApprove || !target || dirtyRef.current) {
-        const saveRes = await p.client.save(p.newRequestKey(), {
-          purchaseId: target?.id ?? null,
-          expectedVersion: target?.version ?? null,
-          businessDate: date,
-          businessType,
-          supplierId: supplier!.id,
-          warehouseId: warehouse!.id,
-          responsibleStaffId: responsible?.id ?? null,
-          note: note.trim() || null,
-          lines: check.lines,
-        }, p.scope.signal);
-        target = { id: saveRes.purchaseId, version: saveRes.version };
-        savedDocRef.current = target;
-        setSavedDoc(target);
-        setDirty(false);
-        dirtyRef.current = false;
+        const saveKey = pendingSaveKeyRef.current ?? p.newRequestKey();
+        pendingSaveKeyRef.current = saveKey;
+        try {
+          const saveRes = await p.client.save(saveKey, {
+            purchaseId: target?.id ?? null,
+            expectedVersion: target?.version ?? null,
+            businessDate: date,
+            businessType,
+            supplierId: supplier!.id,
+            warehouseId: warehouse!.id,
+            responsibleStaffId: responsible?.id ?? null,
+            note: note.trim() || null,
+            lines: check.lines,
+          }, p.scope.signal);
+          pendingSaveKeyRef.current = null;
+          pendingApproveRef.current = null;
+          target = { id: saveRes.purchaseId, version: saveRes.version };
+          savedDocRef.current = target;
+          setSavedDoc(target);
+          setDirty(false);
+          dirtyRef.current = false;
+        } catch (saveErr) {
+          if (isDefiniteNonCommit(saveErr)) pendingSaveKeyRef.current = null;
+          throw saveErr;
+        }
       }
       if (andApprove) {
+        const targetKey = `${target.id}:${target.version}`;
+        const approveKey = pendingApproveRef.current?.targetKey === targetKey ? pendingApproveRef.current.requestKey : p.newRequestKey();
+        pendingApproveRef.current = { requestKey: approveKey, targetKey };
         try {
-          await p.client.transition('APPROVE', p.newRequestKey(), target.id, target.version, p.scope.signal);
+          await p.client.transition('APPROVE', approveKey, target.id, target.version, p.scope.signal);
+          pendingApproveRef.current = null;
         } catch (approveErr) {
+          if (isDefiniteNonCommit(approveErr)) pendingApproveRef.current = null;
           if (approveErr instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(approveErr.kind)) { p.denied(approveErr); return; }
           const approveLabel = businessType === 'RETURN' ? '审核退货' : '审核入库';
           const reason = approveErr instanceof Error ? approveErr.message : '审核未完成';
@@ -454,12 +479,17 @@ export function PurchasesEditor(p: {
     const target = savedDocRef.current;
     if (!target) return;
     setBusy(true); setError('');
+    const targetKey = `${target.id}:${target.version}`;
+    const voidKey = pendingVoidRef.current?.targetKey === targetKey ? pendingVoidRef.current.requestKey : p.newRequestKey();
+    pendingVoidRef.current = { requestKey: voidKey, targetKey };
     try {
-      await p.client.transition('VOID', p.newRequestKey(), target.id, target.version, p.scope.signal);
+      await p.client.transition('VOID', voidKey, target.id, target.version, p.scope.signal);
+      pendingVoidRef.current = null;
       setDirty(false); setConfirmVoid(false);
       p.notify('进货单已作废。');
       p.onVoided();
     } catch (err) {
+      if (isDefiniteNonCommit(err)) pendingVoidRef.current = null;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setError(err instanceof Error ? err.message : '作废失败，请重试。');
     } finally { setBusy(false); }
@@ -583,21 +613,26 @@ export function PurchasesEditor(p: {
             {pendingProd && (() => {
               const colors = [...new Map(pendingProd.skus.map(s => [s.colorId, s.colorName])).entries()];
               const fits = [...new Map(pendingProd.skus.filter(s => !pendingProd.colorId || s.colorId === pendingProd.colorId).map(s => [s.fitId, s.fitName])).entries()];
+              const validPair = Boolean(pendingProd.colorId && pendingProd.fitId && pendingProd.skus.some(s => s.colorId === pendingProd.colorId && s.fitId === pendingProd.fitId));
               return (
                 <>
-                  <select aria-label="选择颜色" className="purchase-native-select" style={{ width: 110 }} value={pendingProd.colorId} onChange={e => setPendingProd({ ...pendingProd, colorId: e.target.value })}>
+                  <select aria-label="选择颜色" className="purchase-native-select" style={{ width: 110 }} value={pendingProd.colorId} onChange={e => {
+                    const nextColorId = e.target.value;
+                    const colorSkus = pendingProd.skus.filter(s => s.colorId === nextColorId);
+                    const nextFitId = colorSkus.some(s => s.fitId === pendingProd.fitId) ? pendingProd.fitId : (colorSkus[0]?.fitId ?? '');
+                    setPendingProd({ ...pendingProd, colorId: nextColorId, fitId: nextFitId });
+                  }}>
                     {colors.map(([cid, cname]) => <option key={cid} value={cid}>{cname}</option>)}
                   </select>
                   <select aria-label="选择版型" className="purchase-native-select" style={{ width: 110 }} value={pendingProd.fitId} onChange={e => setPendingProd({ ...pendingProd, fitId: e.target.value })}>
                     {fits.map(([fid, fname]) => <option key={fid} value={fid}>{fname}</option>)}
                   </select>
-                  <button type="button" className="btn primary" onClick={() => {
+                  <button type="button" className="btn primary" disabled={!validPair} onClick={() => {
+                    if (!validPair) return;
                     const cname = colors.find(([cid]) => cid === pendingProd.colorId)?.[1] ?? '';
                     const fname = fits.find(([fid]) => fid === pendingProd.fitId)?.[1] ?? '';
-                    if (pendingProd.colorId && pendingProd.fitId) {
-                      addColorFitRow(pendingProd.product, pendingProd.skus, pendingProd.colorId, cname, pendingProd.fitId, fname, pendingProd.defaultPrice);
-                      setPendingProd(null); setProdQuery('');
-                    }
+                    addColorFitRow(pendingProd.product, pendingProd.skus, pendingProd.colorId, cname, pendingProd.fitId, fname, pendingProd.defaultPrice);
+                    setPendingProd(null); setProdQuery('');
                   }}>加入明细</button>
                   <button type="button" className="btn" onClick={() => { setPendingProd(null); setProdQuery(''); }}>取消</button>
                 </>

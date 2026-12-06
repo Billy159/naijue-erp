@@ -63,6 +63,7 @@ export function PurchasesDetail(p: {
   const [confirmUnapprove, setConfirmUnapprove] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [scanAnchor, setScanAnchor] = useState<HTMLButtonElement | null>(null);
+  const pendingUnapproveRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
 
   const sections = useMemo(() => {
     const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(p.detail.catalog.skus.map(s => [s.skuId, s]));
@@ -105,12 +106,19 @@ export function PurchasesDetail(p: {
 
   const doUnapprove = async () => {
     setBusy(true); setError('');
+    const targetKey = `${header.id}:${header.version}`;
+    const unapproveKey = pendingUnapproveRef.current?.targetKey === targetKey ? pendingUnapproveRef.current.requestKey : p.newRequestKey();
+    pendingUnapproveRef.current = { requestKey: unapproveKey, targetKey };
     try {
-      await p.client.transition('UNAPPROVE', p.newRequestKey(), header.id, header.version, p.scope.signal);
+      await p.client.transition('UNAPPROVE', unapproveKey, header.id, header.version, p.scope.signal);
+      pendingUnapproveRef.current = null;
       setConfirmUnapprove(false);
       p.notify('进货单已弃审，库存已回滚，现可直接修改。');
       p.onUnapproved(header.id);
     } catch (err) {
+      if (err instanceof HttpQueryError && ['invalid-request', 'forbidden', 'unauthenticated', 'not-found', 'conflict', 'too-large'].includes(err.kind)) {
+        pendingUnapproveRef.current = null;
+      }
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setError(err instanceof Error ? err.message : '弃审失败，请刷新后重试。');
     } finally { setBusy(false); }

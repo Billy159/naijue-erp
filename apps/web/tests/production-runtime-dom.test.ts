@@ -741,9 +741,24 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.equal(rows.length, 2, 'Different per-size unit prices must not merge into one row');
     assert.deepEqual(rows.map(r => r.unitPrice).sort(), ['100.00', '120.00']);
 
-    // 2. SAVE succeeds (v1 -> v2) then APPROVE fails once -> retrying 审核入库 calls APPROVE directly with v2 (no duplicate SAVE, no VERSION_CONFLICT)
-    const saveCalls: Array<{ purchaseId: string | null; expectedVersion: number | null }> = [];
-    const approveCalls: Array<{ id: string; version: number }> = [];
+    // 1b. Mixed positive (+5) and negative (-3) lines for the SAME SKU at the SAME price stay two separate rows with distinct lineIds
+    const mixedSameSku = mod.buildInitialPurchaseRows({
+      ...detail,
+      document: {
+        ...detail.document,
+        lines: [
+          { id: '00000000-0000-4000-8000-000000000611', purchaseId: '00000000-0000-4000-8000-000000000101', lineNo: 1, skuId: '00000000-0000-4000-8000-000000000701', quantity: '5', unitPrice: '10000', lineAmount: '50000', isCurrent: true, snapshot: { productCode: 'P1', productName: '外套', colorName: '黑', fitName: '标准', sizeName: 'M', barcode: null } },
+          { id: '00000000-0000-4000-8000-000000000612', purchaseId: '00000000-0000-4000-8000-000000000101', lineNo: 2, skuId: '00000000-0000-4000-8000-000000000701', quantity: '-3', unitPrice: '10000', lineAmount: '-30000', isCurrent: true, snapshot: { productCode: 'P1', productName: '外套', colorName: '黑', fitName: '标准', sizeName: 'M', barcode: null } },
+        ],
+      },
+    });
+    assert.equal(mixedSameSku.length, 2, 'Same-SKU +5 and -3 lines must stay separate rows without collapsing to +2');
+    assert.deepEqual(mixedSameSku.map(r => r.cells['00000000-0000-4000-8000-000000000961']?.quantity).sort(), ['-3', '5']);
+
+    // 2. Lost SAVE response reuses exact requestKey; lost APPROVE response reuses exact requestKey (idempotent replay, no duplicate draft / VERSION_CONFLICT)
+    const saveCalls: Array<{ requestKey: string; purchaseId: string | null; expectedVersion: number | null }> = [];
+    const approveCalls: Array<{ requestKey: string; id: string; version: number }> = [];
+    let failFirstSave = true;
     let failFirstApprove = true;
     const context = new ReadContext({ accountId: '00000000-0000-4000-8000-000000000501', sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' });
     const scope = context.createScope('purchase-editor-retry');
@@ -757,13 +772,14 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
           async readWarehouses() { return { page: 1, pageSize: 50, exactTotal: '1', items: [{ id: '00000000-0000-4000-8000-000000000301', name: '多立方总仓', hallId: '00000000-0000-4000-8000-000000000399', hallName: '总仓', enabled: true, hallEnabled: true, hasNonzeroInventory: true }] }; },
           async readSuppliers() { return { items: [{ id: '00000000-0000-4000-8000-000000000201', code: 'S1', name: '华美', enabled: true }], total: 1 }; },
           async readProductDefaults() { throw new Error('network timeout'); },
-          async save(_rk: string, input: { purchaseId: string | null; expectedVersion: number | null }) {
-            saveCalls.push({ purchaseId: input.purchaseId, expectedVersion: input.expectedVersion });
+          async save(rk: string, input: { purchaseId: string | null; expectedVersion: number | null }) {
+            saveCalls.push({ requestKey: rk, purchaseId: input.purchaseId, expectedVersion: input.expectedVersion });
+            if (failFirstSave) { failFirstSave = false; throw new Error('lost save response'); }
             return { operationId: 'op-1', purchaseId: input.purchaseId ?? '00000000-0000-4000-8000-000000000101', version: (input.expectedVersion ?? 0) + 1, status: 'DRAFT', ledgerEntryIds: [] };
           },
-          async transition(_act: string, _rk: string, id: string, ver: number) {
-            approveCalls.push({ id, version: ver });
-            if (failFirstApprove) { failFirstApprove = false; throw new Error('temporary approve error'); }
+          async transition(_act: string, rk: string, id: string, ver: number) {
+            approveCalls.push({ requestKey: rk, id, version: ver });
+            if (failFirstApprove) { failFirstApprove = false; throw new Error('lost approve response'); }
             return { operationId: 'op-2', purchaseId: id, version: ver + 1, status: 'APPROVED', ledgerEntryIds: ['l-1'] };
           },
         },
@@ -824,19 +840,25 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     const approveBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '审核入库') as HTMLButtonElement;
+    // First click: SAVE transport fails (uncertain) -> retry MUST reuse exact same SAVE requestKey!
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
     assert.equal(saveCalls.length, 1);
-    assert.deepEqual(saveCalls[0], { purchaseId: '00000000-0000-4000-8000-000000000101', expectedVersion: 1 });
-    assert.deepEqual(approveCalls, [{ id: '00000000-0000-4000-8000-000000000101', version: 2 }]);
+    assert.equal(approveCalls.length, 0);
+
+    // Second click: SAVE replays same requestKey and succeeds (v1->v2), then APPROVE transport fails (uncertain)
+    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(saveCalls.length, 2);
+    assert.equal(saveCalls[1]!.requestKey, saveCalls[0]!.requestKey, 'Retrying after uncertain SAVE must reuse exact requestKey');
+    assert.equal(approveCalls.length, 1);
+    assert.equal(approveCalls[0]!.version, 2);
     assert.match(dom.window.document.body.textContent ?? '', /草稿已保存，但审核失败/);
 
-    // Second click retries APPROVE directly on v2 without calling SAVE again
+    // Third click: retries APPROVE directly on v2 reusing exact APPROVE requestKey (no re-SAVE, no VERSION_CONFLICT)
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
-    assert.equal(saveCalls.length, 1, 'Retrying approve must not re-save or duplicate draft');
-    assert.deepEqual(approveCalls, [
-      { id: '00000000-0000-4000-8000-000000000101', version: 2 },
-      { id: '00000000-0000-4000-8000-000000000101', version: 2 },
-    ]);
+    assert.equal(saveCalls.length, 2, 'Retrying approve must not re-save or duplicate draft');
+    assert.equal(approveCalls.length, 2);
+    assert.equal(approveCalls[1]!.requestKey, approveCalls[0]!.requestKey, 'Retrying after uncertain APPROVE must reuse exact requestKey');
+    assert.equal(approveCalls[1]!.version, 2);
     assert.deepEqual(savedEvent, { id: '00000000-0000-4000-8000-000000000101', approved: true });
     context.clear();
   } finally {
