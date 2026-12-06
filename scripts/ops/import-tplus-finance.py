@@ -720,23 +720,18 @@ def build_migration_sql(
 
             settlements = be_cash_by_num.get(num, [])
             pcode = str(info["party_code"])
-            bdate_dt = dt.date.fromisoformat(str(info["date"]))
+            bdate_str = str(info["date"])
             if not settlements and pcode.startswith("AC-05"):
-                # Exact 1:1 pairing: match a single unused AC-05 payment with identical total within 45 days
+                # Exact same-day 1:1 pairing only so cash outflow never shifts across dates/months.
+                # Cross-date mall payments remain on their actual payment date and offset the AP created below.
                 candidates = mall_fk_pool_by_party.get(pcode, [])
-                best_idx = -1
-                best_gap = 999999
-                for ci, (fk_num, fk_date, fk_tot, _fset) in enumerate(candidates):
+                for fk_num, fk_date, fk_tot, fset in candidates:
                     if fk_num in paired_mall_fk_skip or fk_tot != total:
                         continue
-                    gap = abs((dt.date.fromisoformat(fk_date) - bdate_dt).days)
-                    if gap <= 45 and gap < best_gap:
-                        best_gap = gap
-                        best_idx = ci
-                if best_idx >= 0:
-                    fk_num, _fk_date, _fk_tot, fset = candidates[best_idx]
-                    paired_mall_fk_skip.add(fk_num)
-                    settlements = list(fset)
+                    if fk_date == bdate_str:
+                        paired_mall_fk_skip.add(fk_num)
+                        settlements = list(fset)
+                        break
             # Never fabricate or overwrite cash settlements on partially paid or unpaid expenses
             settle_sum = sum((a for _, a in settlements), ZERO)
 

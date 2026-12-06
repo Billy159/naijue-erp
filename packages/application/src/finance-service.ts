@@ -121,7 +121,10 @@ function parsePage(r: Record<string, unknown>): { page: number; pageSize: 20 | 5
   return { page, pageSize };
 }
 
-export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraftValues {
+export function parseFinanceDocumentValues(
+  input: unknown,
+  options?: { readonly allowHistoricalPartialSettlement?: boolean },
+): FinanceDocumentDraftValues {
   const r = asObj(input, "单据内容");
   const docKind = checkEnum<FinanceDocKind>(r.docKind, FINANCE_DOC_KINDS, "单据类型");
   const businessDateVal = reqDate(r.businessDate);
@@ -179,14 +182,24 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     requireDomain(scopeKind === "HALL" ? hallId !== null : hallId === null, "INVALID_FINANCE_INPUT", scopeKind === "HALL" ? "请选择归属营业厅" : "公司总部公共费用不能再指定营业厅");
     requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "费用支出单不设置折让金额");
     requireDomain(lines.length >= 1, "INVALID_FINANCE_INPUT", "请至少添加一行费用项目");
-    requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请选择付款资金账户");
-    requireDomain(lineSum === totalMinor && settleSum === totalMinor, "INVALID_FINANCE_INPUT", "费用明细合计、付款账户合计必须等于单据总金额");
+    requireDomain(lineSum === totalMinor, "INVALID_FINANCE_INPUT", "费用明细合计必须等于单据总金额");
+    if (options?.allowHistoricalPartialSettlement) {
+      requireDomain(settleSum <= totalMinor, "INVALID_FINANCE_INPUT", "历史费用单实付账户合计不能超过单据总金额");
+    } else {
+      requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请选择付款资金账户");
+      requireDomain(settleSum === totalMinor, "INVALID_FINANCE_INPUT", "费用明细合计、付款账户合计必须等于单据总金额");
+    }
   } else if (docKind === "OTHER_INCOME") {
     requireDomain(partyKind === null && partyId === null && adjustDirection === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "其他收入单不需要往来单位或转账账户");
     requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "其他收入单不设置折让金额");
     requireDomain(lines.length >= 1, "INVALID_FINANCE_INPUT", "请至少添加一行收入项目");
-    requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请选择收款资金账户");
-    requireDomain(lineSum === totalMinor && settleSum === totalMinor, "INVALID_FINANCE_INPUT", "收入明细合计、收款账户合计必须等于单据总金额");
+    requireDomain(lineSum === totalMinor, "INVALID_FINANCE_INPUT", "收入明细合计必须等于单据总金额");
+    if (options?.allowHistoricalPartialSettlement) {
+      requireDomain(settleSum <= totalMinor, "INVALID_FINANCE_INPUT", "历史收入单实收账户合计不能超过单据总金额");
+    } else {
+      requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请选择收款资金账户");
+      requireDomain(settleSum === totalMinor, "INVALID_FINANCE_INPUT", "收入明细合计、收款账户合计必须等于单据总金额");
+    }
   } else if (docKind === "ACCOUNT_TRANSFER") {
     requireDomain(partyKind === null && partyId === null && adjustDirection === null, "INVALID_FINANCE_INPUT", "账户转账单不涉及往来单位");
     requireDomain(fromAccountId !== null && toAccountId !== null, "INVALID_FINANCE_INPUT", "请选择转出账户和转入账户");
@@ -219,7 +232,13 @@ export function parseFinanceDocumentCommand(input: unknown): FinanceDocumentComm
   if (action === "SAVE_DRAFT" || action === "SAVE_AND_APPROVE") {
     const id = optUuid(r.id, "单据ID");
     const expectedVersion = id === null ? null : reqVersion(r.expectedVersion);
-    return { action, requestKey, id, expectedVersion, values: parseFinanceDocumentValues(r.values) };
+    return {
+      action,
+      requestKey,
+      id,
+      expectedVersion,
+      values: parseFinanceDocumentValues(r.values, { allowHistoricalPartialSettlement: id !== null }),
+    };
   }
   return { action, requestKey, id: reqUuid(r.id, "单据ID"), expectedVersion: reqVersion(r.expectedVersion) };
 }

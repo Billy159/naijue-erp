@@ -225,6 +225,19 @@ export class PostgresFinanceStore implements FinanceStore {
           requireDomain(existing.doc_kind === v.docKind, "INVALID_FINANCE_INPUT", "不能更改已有单据的单据类型");
           requireDomain(existing.status === "DRAFT", "FINANCE_STATUS_CONFLICT", "仅草稿状态的单据可修改，已审核单据请先弃审");
           requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "单据已被其他人修改，请刷新后再试");
+          if (v.docKind === "EXPENSE" || v.docKind === "OTHER_INCOME") {
+            const totalMinor = parsePositiveMoney(v.totalAmount);
+            const settleMinor = v.settlements.reduce((acc, s) => acc + parsePositiveMoney(s.amount), 0n);
+            if (existing.origin_kind === "TPLUS_HISTORY") {
+              requireDomain(settleMinor <= totalMinor, "INVALID_FINANCE_INPUT", "历史单据实结账户合计不能超过单据总金额");
+            } else {
+              requireDomain(
+                v.settlements.length >= 1 && settleMinor === totalMinor,
+                "INVALID_FINANCE_INPUT",
+                v.docKind === "EXPENSE" ? "费用明细合计、付款账户合计必须等于单据总金额" : "收入明细合计、收款账户合计必须等于单据总金额",
+              );
+            }
+          }
           oldVersion = Number(existing.version);
           newVersion = oldVersion + 1;
           docNumber = String(existing.number);
@@ -491,6 +504,13 @@ export class PostgresFinanceStore implements FinanceStore {
       const nextName = command.action === "EDIT" ? command.name : String(existing.name);
       const nextGroup = command.action === "EDIT" ? command.statGroup : String(existing.stat_group);
       const nextEnabled = command.action === "EDIT" ? command.enabled : command.action === "RESTORE";
+      if (command.action === "EDIT") {
+        if (existing.kind === "EXPENSE") {
+          requireDomain(nextGroup !== "INCOME_OTHER", "INVALID_FINANCE_INPUT", "费用支出项目不能归入其他收入统计分组");
+        } else {
+          requireDomain(nextGroup === "INCOME_OTHER", "INVALID_FINANCE_INPUT", "其他收入项目只能归入其他收入统计分组");
+        }
+      }
 
       await query(
         `UPDATE naijue_erp.finance_category SET name = $2, stat_group = $3, enabled = $4, version = $5

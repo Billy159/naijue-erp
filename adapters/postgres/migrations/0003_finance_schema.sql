@@ -34,9 +34,28 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_category (
   is_leaf boolean NOT NULL DEFAULT true,
   enabled boolean NOT NULL DEFAULT true,
   version integer NOT NULL CHECK (version > 0),
-  UNIQUE (kind, code)
+  UNIQUE (kind, code),
+  CONSTRAINT finance_category_kind_stat_group_chk CHECK (
+    (kind = 'INCOME' AND stat_group = 'INCOME_OTHER')
+    OR (kind = 'EXPENSE' AND stat_group <> 'INCOME_OTHER')
+  )
 );
 ALTER TABLE naijue_erp.finance_category OWNER TO erp35_owner_20261110_r3;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'finance_category_kind_stat_group_chk'
+      AND conrelid = 'naijue_erp.finance_category'::regclass
+  ) THEN
+    ALTER TABLE naijue_erp.finance_category
+      ADD CONSTRAINT finance_category_kind_stat_group_chk CHECK (
+        (kind = 'INCOME' AND stat_group = 'INCOME_OTHER')
+        OR (kind = 'EXPENSE' AND stat_group <> 'INCOME_OTHER')
+      );
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_document (
   id uuid PRIMARY KEY,

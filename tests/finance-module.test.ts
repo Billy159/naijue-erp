@@ -4,6 +4,7 @@ import {
   isoDate,
   toMinor,
 } from "../adapters/postgres/src/finance-query-reader.ts";
+import { PostgresFinanceStore } from "../adapters/postgres/src/finance-store.ts";
 import {
   classifyFundAccountGroup,
   formatFinanceDocumentNumber,
@@ -227,4 +228,164 @@ test("finance query helpers: isoDate preserves local calendar dates and toMinor 
   assert.equal(formatMinorMoney(toMinor(huge)), huge);
   assert.equal(toMinor("-99999999999999999.99"), -9999999999999999999n);
   assert.equal(toMinor(null), 0n);
+});
+
+test("finance validation: allows partial or unpaid settlements when editing existing TPLUS_HISTORY expense while rejecting them on new NATIVE expense", () => {
+  // New NATIVE expense (id: null) MUST still require full cash settlement
+  assert.throws(() => parseFinanceDocumentCommand({
+    action: "SAVE_AND_APPROVE",
+    requestKey: "rk-native-unpaid",
+    id: null,
+    expectedVersion: null,
+    values: {
+      docKind: "EXPENSE",
+      businessDate: "2026-12-07",
+      scopeKind: "HQ",
+      hallId: null,
+      totalAmount: "100.00",
+      lines: [{ categoryId: ID_CAT, amount: "100.00", purpose: "办公费" }],
+      settlements: [],
+    },
+  }), /请选择付款资金账户/);
+
+  assert.throws(() => parseFinanceDocumentCommand({
+    action: "SAVE_AND_APPROVE",
+    requestKey: "rk-native-partial",
+    id: null,
+    expectedVersion: null,
+    values: {
+      docKind: "EXPENSE",
+      businessDate: "2026-12-07",
+      scopeKind: "HQ",
+      hallId: null,
+      totalAmount: "100.00",
+      lines: [{ categoryId: ID_CAT, amount: "100.00", purpose: "办公费" }],
+      settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "60.00" }],
+    },
+  }), /必须等于单据总金额/);
+
+  // Editing an existing unapproved TPLUS_HISTORY expense (id != null) allows partial or zero cash settlement
+  const partialEdit = parseFinanceDocumentCommand({
+    action: "SAVE_AND_APPROVE",
+    requestKey: "rk-hist-partial",
+    id: ID_DOC,
+    expectedVersion: 2,
+    values: {
+      docKind: "EXPENSE",
+      businessDate: "2024-08-01",
+      scopeKind: "HQ",
+      hallId: null,
+      totalAmount: "100.00",
+      note: "修改备注不改动实付",
+      lines: [{ categoryId: ID_CAT, amount: "100.00", purpose: "办公费" }],
+      settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "60.00" }],
+    },
+  });
+  assert.equal(partialEdit.action, "SAVE_AND_APPROVE");
+  assert.equal(partialEdit.values.settlements.length, 1);
+  assert.equal(partialEdit.values.settlements[0]!.amount, "60.00");
+
+  const unpaidEdit = parseFinanceDocumentCommand({
+    action: "SAVE_DRAFT",
+    requestKey: "rk-hist-unpaid",
+    id: ID_DOC,
+    expectedVersion: 2,
+    values: {
+      docKind: "EXPENSE",
+      businessDate: "2024-08-01",
+      scopeKind: "HQ",
+      hallId: null,
+      totalAmount: "100.00",
+      lines: [{ categoryId: ID_CAT, amount: "100.00", purpose: "未付历史费用" }],
+      settlements: [],
+    },
+  });
+  assert.equal(unpaidEdit.action, "SAVE_DRAFT");
+  assert.equal(unpaidEdit.values.settlements.length, 0);
+
+  // Overpaying historical expense above total must still be rejected
+  assert.throws(() => parseFinanceDocumentCommand({
+    action: "SAVE_AND_APPROVE",
+    requestKey: "rk-hist-overpay",
+    id: ID_DOC,
+    expectedVersion: 2,
+    values: {
+      docKind: "EXPENSE",
+      businessDate: "2024-08-01",
+      scopeKind: "HQ",
+      hallId: null,
+      totalAmount: "100.00",
+      lines: [{ categoryId: ID_CAT, amount: "100.00", purpose: "办公费" }],
+      settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "120.00" }],
+    },
+  }), /不能超过单据总金额/);
+});
+
+test("finance store: enforces finance_category kind vs stat_group invariant on EDIT", async () => {
+  const actor = { accountId: "00000000-0000-4000-8000-000000000001" as never, hallId: null };
+  const makeStore = (existingKind: "EXPENSE" | "INCOME") => new PostgresFinanceStore({
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("finance:identity")) {
+            return {
+              rows: [{
+                account_id: actor.accountId,
+                staff_id: "00000000-0000-4000-8000-000000000002",
+                login_enabled: true,
+                staff_name: "测试财务",
+                role: "FINANCE",
+                employment_status: "在职",
+                hall_id: null,
+                hall_enabled: null,
+              }],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.finance_category WHERE id = $1::uuid FOR UPDATE")) {
+            return {
+              rows: [{
+                id: ID_CAT,
+                kind: existingKind,
+                code: existingKind === "EXPENSE" ? "01" : "001",
+                name: existingKind === "EXPENSE" ? "工资" : "返利",
+                stat_group: existingKind === "EXPENSE" ? "STAFF_PAYROLL" : "INCOME_OTHER",
+                enabled: true,
+                version: 1,
+              }],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as never);
+
+  // Reject moving an EXPENSE category into INCOME_OTHER
+  await assert.rejects(
+    () => makeStore("EXPENSE").executeCategoryCommand(actor, {
+      action: "EDIT",
+      requestKey: "rk-cat-exp-bad",
+      id: ID_CAT,
+      expectedVersion: 1,
+      name: "工资",
+      statGroup: "INCOME_OTHER",
+      enabled: true,
+    }, "2026-12-07T08:00:00.000Z"),
+    /费用支出项目不能归入其他收入统计分组/,
+  );
+
+  // Reject moving an INCOME category into an expense stat group
+  await assert.rejects(
+    () => makeStore("INCOME").executeCategoryCommand(actor, {
+      action: "EDIT",
+      requestKey: "rk-cat-inc-bad",
+      id: ID_CAT,
+      expectedVersion: 1,
+      name: "返利",
+      statGroup: "STAFF_PAYROLL",
+      enabled: true,
+    }, "2026-12-07T08:00:00.000Z"),
+    /其他收入项目只能归入其他收入统计分组/,
+  );
 });

@@ -12128,7 +12128,8 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_category (
   id uuid PRIMARY KEY, kind text NOT NULL CHECK (kind IN ('EXPENSE', 'INCOME')), code text NOT NULL, name text NOT NULL,
   parent_id uuid REFERENCES naijue_erp.finance_category(id),
   stat_group text NOT NULL CHECK (stat_group IN ('STAFF_PAYROLL', 'MALL_RENT_COMM', 'MALL_UTILITY_MISC', 'LOGISTICS_WAREHOUSE', 'TRAVEL_OFFICE_TAX', 'INCOME_OTHER')),
-  is_leaf boolean NOT NULL DEFAULT true, enabled boolean NOT NULL DEFAULT true, version integer NOT NULL CHECK (version > 0), UNIQUE (kind, code)
+  is_leaf boolean NOT NULL DEFAULT true, enabled boolean NOT NULL DEFAULT true, version integer NOT NULL CHECK (version > 0), UNIQUE (kind, code),
+  CONSTRAINT finance_category_kind_stat_group_chk CHECK ((kind = 'INCOME' AND stat_group = 'INCOME_OTHER') OR (kind = 'EXPENSE' AND stat_group <> 'INCOME_OTHER'))
 );
 ALTER TABLE naijue_erp.finance_category OWNER TO erp35_owner_20261110_r3;
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_document (

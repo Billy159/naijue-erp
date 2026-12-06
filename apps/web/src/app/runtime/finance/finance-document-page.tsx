@@ -317,13 +317,18 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
     const totalNum = isLineDoc ? sumDraftAmounts(d.lines) : (docKind === 'PAYMENT' || docKind === 'RECEIPT' ? sumDraftAmounts(d.settlements) : Number(d.totalAmount));
     const totalStr = Number.isFinite(totalNum) && totalNum > 0 ? totalNum.toFixed(2) : '0.00';
 
-    // For EXPENSE/OTHER_INCOME with single settlement row left blank, auto-sync settlement amount to line total
+    // For NATIVE EXPENSE/OTHER_INCOME with single settlement row left blank, auto-sync settlement amount to line total.
+    // For TPLUS_HISTORY docs, preserve unpaid ([]) or partial cash settlements verbatim so unapprove->edit never fabricates cash flow.
     const settlements = isSettleDoc
-      ? d.settlements.map((s, idx) => ({
-          paymentAccountId: s.paymentAccountId,
-          paymentMethodId: refs?.accounts.find(a => a.id === s.paymentAccountId)?.paymentMethodId ?? null,
-          amount: isLineDoc && d.settlements.length === 1 && (!s.amount || Number(s.amount) <= 0) ? totalStr : Number(s.amount || 0).toFixed(2),
-        }))
+      ? d.settlements
+          .filter(s => d.originKind === 'NATIVE' || (Boolean(s.paymentAccountId) && Number(s.amount || 0) > 0))
+          .map(s => ({
+            paymentAccountId: s.paymentAccountId,
+            paymentMethodId: refs?.accounts.find(a => a.id === s.paymentAccountId)?.paymentMethodId ?? null,
+            amount: isLineDoc && d.originKind === 'NATIVE' && d.settlements.length === 1 && (!s.amount || Number(s.amount) <= 0)
+              ? totalStr
+              : Number(s.amount || 0).toFixed(2),
+          }))
       : [];
 
     return {
@@ -666,7 +671,13 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
                         <tr><th>资金账户 *</th><th style={{ width: 180 }}>本次结算金额 (元) *</th>{editable && <th style={{ width: 64 }}>操作</th>}</tr>
                       </thead>
                       <tbody>
-                        {draft.settlements.map((s, idx) => (
+                        {draft.settlements.length === 0 ? (
+                          <tr>
+                            <td colSpan={editable ? 3 : 2} className="fin-empty">
+                              该历史单据原无现结账户流水（未付差额已记入往来挂账单）
+                            </td>
+                          </tr>
+                        ) : draft.settlements.map((s, idx) => (
                           <tr key={idx}>
                             <td>
                               <select className="fin-select" style={{ width: '100%' }} value={s.paymentAccountId} disabled={!editable} onChange={e => setDraft(v => { if (!v) return null; const settlements = [...v.settlements]; settlements[idx] = { ...settlements[idx]!, paymentAccountId: e.target.value }; return { ...v, settlements }; })}>
@@ -684,14 +695,16 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
                                 step="0.01"
                                 min="0.01"
                                 disabled={!editable}
-                                value={(docKind === 'EXPENSE' || docKind === 'OTHER_INCOME') && draft.settlements.length === 1 && !s.amount ? (computedTotal > 0 ? computedTotal.toFixed(2) : '') : s.amount}
+                                value={draft.originKind === 'NATIVE' && (docKind === 'EXPENSE' || docKind === 'OTHER_INCOME') && draft.settlements.length === 1 && !s.amount ? (computedTotal > 0 ? computedTotal.toFixed(2) : '') : s.amount}
                                 placeholder={computedTotal > 0 ? computedTotal.toFixed(2) : '0.00'}
                                 onChange={e => setDraft(v => { if (!v) return null; const settlements = [...v.settlements]; settlements[idx] = { ...settlements[idx]!, amount: e.target.value }; return { ...v, settlements }; })}
                               />
                             </td>
                             {editable && (
                               <td>
-                                {draft.settlements.length > 1 && <button type="button" className="fin-link-btn danger" onClick={() => setDraft(v => v ? { ...v, settlements: v.settlements.filter((_, i) => i !== idx) } : null)}>删除</button>}
+                                {(draft.settlements.length > 1 || (draft.originKind === 'TPLUS_HISTORY' && (docKind === 'EXPENSE' || docKind === 'OTHER_INCOME'))) && (
+                                  <button type="button" className="fin-link-btn danger" onClick={() => setDraft(v => v ? { ...v, settlements: v.settlements.filter((_, i) => i !== idx) } : null)}>删除</button>
+                                )}
                               </td>
                             )}
                           </tr>

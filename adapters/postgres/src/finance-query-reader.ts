@@ -99,7 +99,11 @@ const PARTY_MOVEMENTS_CTE = `
     WHERE b.status = 'APPROVED' AND (b.payable_amount - b.cash_paid_amount) <> 0
 
     UNION ALL
-    -- Sales unpaid delta (approved sales_header minus approved sales_settlement)
+    -- Sales unpaid delta (approved sales_header minus approved sales_settlement).
+    -- Note on CUTOFF_HISTORY: in T+ exports, POS retail orders (26,443 bills) carry sales_settlement rows,
+    -- whereas wholesale credit sales / 挂账销货单 (1,483 bills, ¥1,306,519.80, e.g. AC-04-0010) legitimately
+    -- have empty sales_settlement and are offset by imported T+ 收款单 (RECEIPT). Therefore empty settlement
+    -- on approved sales_header MUST contribute net_due to customer AR.
     SELECT 'CUSTOMER'::text AS party_kind, h.customer_id AS party_id, h.business_date, 'SALES'::text AS source_kind,
       h.id AS document_id, h.number, 'ERP'::text AS origin_kind,
       CASE h.business_type WHEN 'RETURN' THEN '销售退货未退差额' WHEN 'EXCHANGE' THEN '换货未结差额' ELSE '销售未结差额' END AS summary,
@@ -647,21 +651,18 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
              pm.party_id,
              COALESCE(SUM(pm.net_delta) FILTER (
                WHERE ($2::date IS NULL OR pm.business_date <= $2::date)
-                 AND (
-                   (pm.source_kind = 'OPENING' AND ($1::date IS NULL OR pm.business_date <= $1::date))
-                   OR (pm.source_kind <> 'OPENING' AND $1::date IS NOT NULL AND pm.business_date < $1::date)
-                 )
+                 AND (pm.source_kind = 'OPENING' OR ($1::date IS NOT NULL AND pm.business_date < $1::date))
              ), 0) AS opening_bal,
              COALESCE(SUM(pm.net_delta) FILTER (
-               WHERE ($1::date IS NULL OR (CASE WHEN pm.source_kind = 'OPENING' THEN pm.business_date > $1::date ELSE pm.business_date >= $1::date END))
+               WHERE pm.source_kind <> 'OPENING'
+                 AND ($1::date IS NULL OR pm.business_date >= $1::date)
                  AND ($2::date IS NULL OR pm.business_date <= $2::date)
-                 AND (pm.source_kind <> 'OPENING' OR $1::date IS NOT NULL)
                  AND pm.net_delta > 0
              ), 0) AS period_pos,
              COALESCE(SUM(-pm.net_delta) FILTER (
-               WHERE ($1::date IS NULL OR (CASE WHEN pm.source_kind = 'OPENING' THEN pm.business_date > $1::date ELSE pm.business_date >= $1::date END))
+               WHERE pm.source_kind <> 'OPENING'
+                 AND ($1::date IS NULL OR pm.business_date >= $1::date)
                  AND ($2::date IS NULL OR pm.business_date <= $2::date)
-                 AND (pm.source_kind <> 'OPENING' OR $1::date IS NOT NULL)
                  AND pm.net_delta < 0
              ), 0) AS period_neg,
              COALESCE(SUM(pm.net_delta) FILTER (
@@ -754,7 +755,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const date = isoDate(r.business_date);
         if (q.dateTo && date > q.dateTo) continue;
         const isOpening = r.source_kind === "OPENING";
-        if ((isOpening && (!q.dateFrom || date <= q.dateFrom)) || (!isOpening && q.dateFrom && date < q.dateFrom)) {
+        if (isOpening || (q.dateFrom && date < q.dateFrom)) {
           opening += delta;
           running += delta;
           continue;
@@ -795,20 +796,17 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
              fm.account_id,
              COALESCE(SUM(fm.delta) FILTER (
                WHERE ($2::date IS NULL OR fm.business_date <= $2::date)
-                 AND (
-                   (fm.source_kind = 'OPENING' AND ($1::date IS NULL OR fm.business_date <= $1::date))
-                   OR (fm.source_kind <> 'OPENING' AND $1::date IS NOT NULL AND fm.business_date < $1::date)
-                 )
+                 AND (fm.source_kind = 'OPENING' OR ($1::date IS NOT NULL AND fm.business_date < $1::date))
              ), 0) AS opening_bal,
              COALESCE(SUM(fm.inflow) FILTER (
-               WHERE ($1::date IS NULL OR (CASE WHEN fm.source_kind = 'OPENING' THEN fm.business_date > $1::date ELSE fm.business_date >= $1::date END))
+               WHERE fm.source_kind <> 'OPENING'
+                 AND ($1::date IS NULL OR fm.business_date >= $1::date)
                  AND ($2::date IS NULL OR fm.business_date <= $2::date)
-                 AND (fm.source_kind <> 'OPENING' OR $1::date IS NOT NULL)
              ), 0) AS period_in,
              COALESCE(SUM(fm.outflow) FILTER (
-               WHERE ($1::date IS NULL OR (CASE WHEN fm.source_kind = 'OPENING' THEN fm.business_date > $1::date ELSE fm.business_date >= $1::date END))
+               WHERE fm.source_kind <> 'OPENING'
+                 AND ($1::date IS NULL OR fm.business_date >= $1::date)
                  AND ($2::date IS NULL OR fm.business_date <= $2::date)
-                 AND (fm.source_kind <> 'OPENING' OR $1::date IS NOT NULL)
              ), 0) AS period_out,
              COALESCE(SUM(fm.delta) FILTER (
                WHERE ($2::date IS NULL OR fm.business_date <= $2::date)
@@ -907,7 +905,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const date = isoDate(r.business_date);
         if (q.dateTo && date > q.dateTo) continue;
         const isOpening = r.source_kind === "OPENING";
-        if ((isOpening && (!q.dateFrom || date <= q.dateFrom)) || (!isOpening && q.dateFrom && date < q.dateFrom)) {
+        if (isOpening || (q.dateFrom && date < q.dateFrom)) {
           opening += delta;
           running += delta;
           continue;
