@@ -65,10 +65,12 @@ test('Yintai XLSX keeps text identity and omits unproven quantities', async ()=>
  ]} as unknown as InventoryProduct;
  const fields={systemCode:'0008',retailPrice:null,barcodes:new Map([['123','0000123'],['234','0000234'],['345','0000345']])};
  const bytes=await createOriginalWorkbook([yintaiInventoryHeader,...yintaiProductRows(p,fields)],'银泰库存');
- const zip=await JSZip.loadAsync(bytes), sheet=await zip.file('xl/worksheets/sheet1.xml').async('string');
- assert.match(sheet, /r="A2"[^>]*t="inlineStr"[^>]*><is><t[^>]*>0000123</);
- assert.match(sheet, /r="I2"[^>]*><is><t[^>]*>未知</);
- assert.match(sheet, /r="I3"[^>]*><is><t[^>]*>-5</);
- assert.match(sheet, /r="F2"[^>]*><is><t[^>]*><\/t>/);
- assert.match(sheet, /r="A4"[^>]*><is><t[^>]*>0000345</);
+ const zip=await JSZip.loadAsync(bytes), sheet=await zip.file('xl/worksheets/sheet1.xml').async('string'), sst=await zip.file('xl/sharedStrings.xml').async('string');
+ const strings=[...sst.matchAll(/<si><t[^>]*>([\s\S]*?)<\/t><\/si>/g)].map(m=>m[1]!);
+ const cellValue=(ref:string)=>{const m=sheet.match(new RegExp(`r="${ref}"[^>]*t="s"><v>(\\d+)</v>`));return m?strings[Number(m[1])]:'';};
+ assert.equal(cellValue('A2'), '0000123');
+ assert.equal(cellValue('I2'), '未知');
+ assert.equal(cellValue('I3'), '-5');
+ assert.equal(cellValue('F2'), '');
+ assert.equal(cellValue('A4'), '0000345');
 });

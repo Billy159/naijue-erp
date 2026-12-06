@@ -137,6 +137,7 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
    THEN naijue_erp.standard_business_ready() END AS locked_catalogue_visible FROM identity`;
  const fixed=Object.freeze({...target});
  const status=(client:PgSalesClient):string|null=>{const f=(client as PgSalesClient & {getTransactionStatus?:()=>string|null}).getTransactionStatus;return typeof f==='function'?f.call(client):null;};
+ const initializedRaw=new WeakSet<object>();
  const leases=new WeakMap<object,{raw:PgSalesClient;active:boolean;busy:boolean;failed:boolean;roleSet:boolean;transaction:'none'|'readonly'|'other'}>();
  const queryOperational=async(raw:PgSalesClient,sql:string,assertLease?:()=>void)=>{
   assertLease?.();
@@ -146,14 +147,17 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
   const raw=await pool.connect(),state={raw,active:true,busy:false,failed:false,roleSet:false,transaction:'none' as 'none'|'readonly'|'other'};
   try {
    requireDomain(status(raw)==='I','NATIVE_RUNTIME27_NOT_READY','Idle physical connection required');
-   const switched=await queryOperational(raw,'SET ROLE erp_unified27_runtime_2393dbc6db9581c2');
-   requireDomain((switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact runtime role required');
-   const pathSet=await queryOperational(raw,'SET search_path TO pg_catalog'); requireDomain((pathSet as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Fixed search path required');
-   const result=await queryOperational(raw,identitySql),x=result.rows[0];
-   requireDomain(status(raw)==='I'&&result.rows.length===1&&x?.database===fixed.database&&x.role===RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port
-     &&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false
-     &&x.can_create===false&&x.version_ok===true&&x.gate_ok===true&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Authorized runtime target and RLS required');
-  } catch(error) { raw.release(true); throw error; }
+   if(!initializedRaw.has(raw)){
+    const switched=await queryOperational(raw,'SET ROLE erp_unified27_runtime_2393dbc6db9581c2');
+    requireDomain((switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact runtime role required');
+    const pathSet=await queryOperational(raw,'SET search_path TO pg_catalog'); requireDomain((pathSet as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Fixed search path required');
+    const result=await queryOperational(raw,identitySql),x=result.rows[0];
+    requireDomain(status(raw)==='I'&&result.rows.length===1&&x?.database===fixed.database&&x.role===RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port
+      &&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false
+      &&x.can_create===false&&x.version_ok===true&&x.gate_ok===true&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Authorized runtime target and RLS required');
+    initializedRaw.add(raw);
+   }
+  } catch(error) { initializedRaw.delete(raw); raw.release(true); throw error; }
   const lease:PgSalesClient={
    async query(sql,values){
     if(state.active&&state.busy)state.failed=true;
@@ -176,7 +180,13 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
      throw error;
     }finally{state.busy=false;}
    },
-   release(){if(!state.active)return;state.active=false;raw.release(true);}
+   release(error?: Error | boolean){
+    if(!state.active)return;
+    state.active=false;
+    const destroy=Boolean(error)||state.failed||state.busy||status(raw)!=='I';
+    if(destroy){initializedRaw.delete(raw);raw.release(true);}
+    else{raw.release();}
+   }
   };
   leases.set(lease,state);return lease;
  }});
@@ -184,7 +194,8 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
   const state=leases.get(client);if(state?.active&&state.busy)state.failed=true;requireDomain(state&&state.active&&!state.busy&&!state.failed&&state.transaction==='other'&&status(state.raw)==='T'&&['DOCUMENT_COMMAND','CATALOGUE_READ','INVENTORY_ADMISSION'].includes(purpose),'NATIVE_RUNTIME27_NOT_READY','Original authorized lease required');
   const assertLease=()=>requireDomain(state.active&&!state.failed&&status(state.raw)==='T','NATIVE_RUNTIME27_NOT_READY','Original active transaction required before dispatch');
   state.busy=true;try{
-   if(!state.roleSet){const switched=await queryOperational(state.raw,'SET LOCAL ROLE erp_unified27_runtime_2393dbc6db9581c2',assertLease);requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&(switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact active runtime role required');state.roleSet=true;}const r=await queryOperational(state.raw,purpose==='CATALOGUE_READ' && observeLockedCatalogueVisibility ? lockedCatalogueSql : identitySql,assertLease);const x=r.rows[0];
+   if(!state.roleSet){const switched=await queryOperational(state.raw,'SET LOCAL ROLE erp_unified27_runtime_2393dbc6db9581c2',assertLease);requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&(switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact active runtime role required');state.roleSet=true;}
+   const r=await queryOperational(state.raw,purpose==='CATALOGUE_READ' && observeLockedCatalogueVisibility ? lockedCatalogueSql : identitySql,assertLease);const x=r.rows[0];
    requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&r.rows.length===1&&x?.database===fixed.database&&x.role===RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port
     &&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false&&x.can_create===false&&x.version_ok===true&&x.gate_ok===true
     &&x.read_only==='off'&&x.isolation==='read committed'&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Runtime target, role and transaction settings required');
@@ -197,7 +208,8 @@ export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly d
   const state=leases.get(client);if(state?.active&&state.busy)state.failed=true;requireDomain(state&&state.active&&!state.busy&&!state.failed&&state.transaction==='readonly'&&status(state.raw)==='T'&&purpose==='ORDINARY_DOCUMENT_READ','NATIVE_RUNTIME27_NOT_READY','Original authorized read lease required');
   const assertLease=()=>requireDomain(state.active&&!state.failed&&status(state.raw)==='T','NATIVE_RUNTIME27_NOT_READY','Original active transaction required before dispatch');
   state.busy=true;try{
-   if(!state.roleSet){const switched=await queryOperational(state.raw,'SET LOCAL ROLE erp_unified27_runtime_2393dbc6db9581c2',assertLease);requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&(switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact active runtime role required');state.roleSet=true;}const result=await queryOperational(state.raw,identitySql,assertLease);const x=result.rows[0];
+   if(!state.roleSet){const switched=await queryOperational(state.raw,'SET LOCAL ROLE erp_unified27_runtime_2393dbc6db9581c2',assertLease);requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&(switched as {command?:unknown}).command==='SET','NATIVE_RUNTIME27_NOT_READY','Exact active runtime role required');state.roleSet=true;}
+   const result=await queryOperational(state.raw,identitySql,assertLease);const x=result.rows[0];
    requireDomain(state.active&&!state.failed&&status(state.raw)==='T'&&result.rows.length===1&&x?.database===fixed.database&&x.role===RUNTIME_ROLE&&x.session_user===fixed.user&&x.server_port===fixed.port&&x.row_security==='on'&&x.search_path==='pg_catalog'&&x.replication_role==='origin'&&x.superuser===false&&x.bypass===false&&x.session_superuser===false&&x.session_bypass===false&&x.runtime_inherit===false&&x.runtime_membership===false&&x.can_create===false&&x.version_ok===true&&x.gate_ok===true&&x.read_only==='on'&&x.isolation==='repeatable read'&&x.policies_ok===true,'NATIVE_RUNTIME27_NOT_READY','Runtime target, role and read-only snapshot required');
   }catch(error){state.failed=true;throw error;}finally{state.busy=false;}
  }});

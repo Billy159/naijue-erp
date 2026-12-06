@@ -158,7 +158,7 @@ test('exact35 full maintenance composes application with owned bounded pool and 
       throw Error('Unexpected ' + sql);
     }
     release(error?: unknown) {
-      assert.equal(error, true);
+      assert.ok(error === undefined || error === true);
       releases++;
     }
   }

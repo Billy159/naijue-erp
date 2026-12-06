@@ -100,7 +100,7 @@ export async function createPostgresRuntime35ApplicationApi(
             await client.query("ROLLBACK");
           }
         } finally {
-          client.release(true);
+          client.release(began ? true : undefined);
         }
       }
     };

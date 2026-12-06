@@ -44,9 +44,9 @@
     "sessionTtlSeconds": 43200,
     "policy": "source-confirmed-v1",
     "passwordWork": {
-      "maxConcurrent": 2,
-      "maxAnonymous": 1,
-      "retryAfterSeconds": 2
+      "maxConcurrent": 8,
+      "maxAnonymous": 8,
+      "retryAfterSeconds": 1
     },
     "loginAdmission": {
       "global": {
