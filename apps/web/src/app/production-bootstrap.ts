@@ -13,7 +13,16 @@ export async function startReplicaProductionHost() {
  configureReplicaStyleAssetBase(configuration.assets.basePath);
  const sharedArco=document.head.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href$="/source-styles/arco.css"]');
  if(!sharedArco)throw new Error('Shared interface stylesheet unavailable.');
- const waitSharedArco=(signal:AbortSignal):Promise<void>=>sharedArco.sheet?Promise.resolve():new Promise((resolve,reject)=>{const done=(fn:()=>void)=>{sharedArco.removeEventListener('load',onLoad);sharedArco.removeEventListener('error',onError);signal.removeEventListener('abort',onAbort);fn();};const onLoad=()=>done(()=>sharedArco.sheet?resolve():reject(new Error('Shared interface stylesheet unavailable.')));const onError=()=>done(()=>reject(new Error('Shared interface stylesheet unavailable.')));const onAbort=()=>done(()=>reject(new DOMException('Style preparation cancelled','AbortError')));if(signal.aborted){onAbort();return;}sharedArco.addEventListener('load',onLoad,{once:true});sharedArco.addEventListener('error',onError,{once:true});signal.addEventListener('abort',onAbort,{once:true});if(sharedArco.sheet)onLoad();});
+ const waitSharedArco=(signal:AbortSignal):Promise<void>=>sharedArco.sheet?Promise.resolve():new Promise((resolve,reject)=>{
+  if(signal.aborted){reject(new DOMException('Style preparation cancelled','AbortError'));return;}
+  const next=document.createElement('link');next.rel='stylesheet';next.href=sharedArco.href;
+  const done=(fn:()=>void)=>{next.onload=null;next.onerror=null;signal.removeEventListener('abort',onAbort);fn();};
+  const onAbort=()=>done(()=>{next.remove();reject(new DOMException('Style preparation cancelled','AbortError'));});
+  next.onload=()=>done(()=>next.sheet?resolve():reject(new Error('Shared interface stylesheet unavailable.')));
+  next.onerror=()=>done(()=>{next.remove();reject(new Error('Shared interface stylesheet unavailable.'));});
+  signal.addEventListener('abort',onAbort,{once:true});
+  sharedArco.replaceWith(next);
+ });
  const startup=new AbortController();let owner:ReturnType<typeof mountNormalReplica>|undefined,disposed=false;
  const required=(selector:string)=>{const node=document.querySelector<HTMLElement>(selector);if(!node)throw new Error('Missing copied host '+selector);return node;};
  const ledger=document.getElementById('gold-drawer');if(!(ledger instanceof HTMLDialogElement))throw new Error('Missing native ledger host.');
