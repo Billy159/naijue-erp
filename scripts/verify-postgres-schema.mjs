@@ -14,7 +14,10 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATIONS_DIR = path.join(ROOT, 'adapters/postgres/migrations');
 const ADMIN_URL = process.env.NAIJUE_TEST_PG_URL ?? 'postgresql://postgres:postgres@127.0.0.1:5432/postgres';
-const DB_NAME = `naijue_ci_verify_${process.pid}_${Date.now()}`;
+const SUFFIX = `${process.pid}_${Date.now()}`;
+const DB_NAME = `naijue_ci_verify_${SUFFIX}`;
+const TEMP_RUNTIME_ROLE = `naijue_ci_rt_${SUFFIX}`;
+const TEMP_RUNTIME_PASS = `ci_rt_${SUFFIX}`;
 
 const adminUrl = new URL(ADMIN_URL);
 const targetUrl = new URL(ADMIN_URL);
@@ -22,12 +25,12 @@ targetUrl.pathname = `/${DB_NAME}`;
 
 const adminPool = new pg.Pool({ connectionString: adminUrl.toString(), max: 2 });
 try {
-  // Ensure required schema roles exist on clean PostgreSQL 17 instance
+  // Create only missing schema roles (never alter existing cluster roles' passwords or limits)
   for (const [role, opts] of [
     ['erp35_admin_20261110_r3', 'LOGIN SUPERUSER'],
     ['erp35_owner_20261110_r3', 'LOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS'],
     ['erp35_controller_20261110_r3', 'LOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS'],
-    ['erp35_runtime_20261110_r3', "LOGIN PASSWORD 'ci_runtime_pass' NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS CONNECTION LIMIT 32"],
+    ['erp35_runtime_20261110_r3', 'LOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS CONNECTION LIMIT 32'],
     ['erp35_t15_business_export_20261130', 'LOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS'],
     ['erp_unified27_importer_2393dbc6db9581c2', 'NOLOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS'],
     ['erp_unified27_initializer_2393dbc6db9581c2', 'NOLOGIN NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS'],
@@ -36,8 +39,8 @@ try {
     const exists = await adminPool.query('SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1', [role]);
     if (exists.rowCount === 0) await adminPool.query(`CREATE ROLE ${role} ${opts}`);
   }
-  await adminPool.query("ALTER ROLE erp35_runtime_20261110_r3 WITH PASSWORD 'ci_runtime_pass' CONNECTION LIMIT 32");
-  await adminPool.query('GRANT erp_unified27_runtime_2393dbc6db9581c2 TO erp35_runtime_20261110_r3');
+  await adminPool.query(`CREATE ROLE ${TEMP_RUNTIME_ROLE} LOGIN PASSWORD '${TEMP_RUNTIME_PASS}' NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB NOBYPASSRLS CONNECTION LIMIT 32`);
+  await adminPool.query(`GRANT erp_unified27_runtime_2393dbc6db9581c2 TO ${TEMP_RUNTIME_ROLE}`);
   await adminPool.query(`CREATE DATABASE ${DB_NAME} OWNER erp35_owner_20261110_r3`);
 
   const files = fs.readdirSync(MIGRATIONS_DIR).filter(f => f.endsWith('.sql')).sort();
@@ -68,10 +71,8 @@ try {
     assert.ok(counts.size_groups >= 2, `Expected >= 2 builtin size groups, got ${counts.size_groups}`);
     assert.ok(counts.seasons >= 4, `Expected >= 4 builtin seasons, got ${counts.seasons}`);
 
-    // Verify runtime login role + BoundedPostgresPool + createRuntime27CommandIssuer reuse + startup readiness check
+    // Verify isolated ephemeral runtime login role + BoundedPostgresPool + createRuntime27CommandIssuer reuse + startup readiness check
     const runtimeUrl = new URL(targetUrl.toString());
-    runtimeUrl.username = 'erp35_runtime_20261110_r3';
-    runtimeUrl.password = 'ci_runtime_pass';
     const serverPort = Number((await targetPool.query('SELECT inet_server_port() AS port')).rows[0].port);
     let setupSqlCount = 0;
     const ownedPool = new BoundedPostgresPool({
@@ -79,8 +80,8 @@ try {
         host: runtimeUrl.hostname,
         port: Number(runtimeUrl.port || 5432),
         database: DB_NAME,
-        user: 'erp35_runtime_20261110_r3',
-        password: 'ci_runtime_pass',
+        user: TEMP_RUNTIME_ROLE,
+        password: TEMP_RUNTIME_PASS,
         ssl: false,
       },
       max: 4,
@@ -119,7 +120,7 @@ try {
     try {
       const issuer = createRuntime27CommandIssuer(ownedPool, {
         database: DB_NAME,
-        user: 'erp35_runtime_20261110_r3',
+        user: TEMP_RUNTIME_ROLE,
         port: serverPort,
       });
       // Lease 1: initializes role/search_path/identity (3 setup SQLs), runs BEGIN + assertReady (+1 identity SQL) + ROLLBACK, returns to pool
@@ -156,5 +157,6 @@ try {
 } finally {
   await adminPool.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, [DB_NAME]).catch(() => {});
   await adminPool.query(`DROP DATABASE IF EXISTS ${DB_NAME}`).catch(() => {});
+  await adminPool.query(`DROP ROLE IF EXISTS ${TEMP_RUNTIME_ROLE}`).catch(() => {});
   await adminPool.end();
 }

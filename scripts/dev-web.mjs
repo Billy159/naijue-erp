@@ -14,6 +14,7 @@ const API_ORIGIN = new URL(process.env.DEV_API_ORIGIN ?? 'https://100.91.40.86:1
 const DIST_ROOT = path.join(ROOT, 'dist');
 const CERT_KEY = path.join(DIST_ROOT, '.dev-web.key');
 const CERT_CRT = path.join(DIST_ROOT, '.dev-web.crt');
+const MAX_RETAINED_BUILDS = 5;
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -37,7 +38,9 @@ function ensureSelfSignedCert() {
   return { key: fs.readFileSync(CERT_KEY), cert: fs.readFileSync(CERT_CRT) };
 }
 
-let activeDir = '';
+/** @type {Map<string, string>} */
+const buildDirs = new Map();
+let activeBuildKey = '';
 let buildSeq = 0;
 let rebuilding = false;
 let pendingRebuild = false;
@@ -49,18 +52,24 @@ async function rebuild() {
   }
   rebuilding = true;
   try {
-    const nextDir = path.join(DIST_ROOT, `dev-web-${Date.now()}-${++buildSeq}`);
+    const seq = ++buildSeq;
+    const buildKey = `dev-${seq}`;
+    const nextDir = path.join(DIST_ROOT, `dev-web-${Date.now()}-${seq}`);
     const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/public-host.json'), 'utf8'));
-    cfg.assets = { basePath: '/assets/dev/' };
+    cfg.assets = { basePath: `/assets/${buildKey}/` };
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
     const t0 = Date.now();
     await buildProductionHost({ configuration: cfg, outdir: nextDir, sourceCheckpoint: head });
-    const prevDir = activeDir;
-    activeDir = nextDir;
-    if (prevDir && prevDir !== nextDir) {
-      void fsp.rm(prevDir, { recursive: true, force: true }).catch(() => {});
+    buildDirs.set(buildKey, nextDir);
+    activeBuildKey = buildKey;
+    while (buildDirs.size > MAX_RETAINED_BUILDS) {
+      const oldestKey = buildDirs.keys().next().value;
+      if (!oldestKey || oldestKey === activeBuildKey) break;
+      const oldestDir = buildDirs.get(oldestKey);
+      buildDirs.delete(oldestKey);
+      if (oldestDir) void fsp.rm(oldestDir, { recursive: true, force: true }).catch(() => {});
     }
-    console.log(`[dev-web] built in ${Date.now() - t0}ms`);
+    console.log(`[dev-web] built ${buildKey} in ${Date.now() - t0}ms`);
   } finally {
     rebuilding = false;
     if (pendingRebuild) {
@@ -109,9 +118,16 @@ const server = https.createServer(tls, async (req, res) => {
     req.pipe(proxy);
     return;
   }
-  const serveRoot = activeDir;
-  const rel = clean === '/' ? 'index.html' : clean.startsWith('/assets/dev/') ? clean.slice('/assets/dev/'.length) : clean.slice(1);
-  const full = path.resolve(serveRoot, rel);
+  let serveRoot = buildDirs.get(activeBuildKey) ?? '';
+  let rel = 'index.html';
+  const assetMatch = /^\/assets\/(dev-\d+)\/(.+)$/.exec(clean);
+  if (assetMatch) {
+    serveRoot = buildDirs.get(assetMatch[1]) ?? '';
+    rel = assetMatch[2];
+  } else if (clean !== '/') {
+    rel = clean.slice(1);
+  }
+  const full = serveRoot ? path.resolve(serveRoot, rel) : '';
   if (!serveRoot || (!full.startsWith(serveRoot + path.sep) && full !== serveRoot)) {
     res.writeHead(404);
     res.end('Not found');
