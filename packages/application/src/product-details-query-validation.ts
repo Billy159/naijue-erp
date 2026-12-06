@@ -157,7 +157,7 @@ export function checkedProductStockOverviewResult(value: unknown, parameters: Pr
     && typeof r.readReference === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(r.readReference));
   const authorizedWarehouses = overviewCount(c.authorizedWarehouses, 1000), nonZeroWarehouses = overviewCount(c.nonZeroWarehouses, 1000),
     zeroWarehouses = overviewCount(c.zeroWarehouses, 1000), unknownWarehouses = overviewCount(c.unknownWarehouses, 1000), returnedWarehouses = overviewCount(c.returnedWarehouses, 1000);
-  overviewData(authorizedWarehouses > 0 && authorizedWarehouses === nonZeroWarehouses + zeroWarehouses + unknownWarehouses
+  overviewData(authorizedWarehouses === nonZeroWarehouses + zeroWarehouses + unknownWarehouses
     && returnedWarehouses === (parameters.warehouseMode === "ALL" ? authorizedWarehouses : nonZeroWarehouses + unknownWarehouses)
     && Array.isArray(r.items) && r.items.length === returnedWarehouses);
   let knownSum = 0n, actualZero = 0, actualNonZero = 0, actualUnknown = 0, unknownKeys = 0; const ids = new Set<string>();

@@ -58,10 +58,10 @@ function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, 
   if (parameters.kind === 'warehouse' && recommendation === 'AVAILABLE' && !Object.hasOwn(row, 'isRecommended')) invalid();
   return Object.freeze({ ...(Object.hasOwn(row, 'isRecommended') ? { isRecommended: boolean(row.isRecommended) } : {}), id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName });
 }
-function warehouse(value: unknown, parameters: CurrentTransferWarehouseQuery): CurrentTransferWarehouse {
+function warehouse(value: unknown, _parameters: CurrentTransferWarehouseQuery): CurrentTransferWarehouse {
   const row = object(value, ['id', 'name', 'hallId', 'hallName', 'enabled', 'hallEnabled', 'hasNonzeroInventory']);
   const enabled = boolean(row.enabled), hasNonzeroInventory = boolean(row.hasNonzeroInventory);
-  if (parameters.direction === 'TO' ? !enabled : !enabled && !hasNonzeroInventory) invalid();
+  if (!enabled) invalid();
   return Object.freeze({ id: id('warehouse', row.id), name: text(row.name), hallId: id('hall', row.hallId), hallName: text(row.hallName),
     enabled, hallEnabled: boolean(row.hallEnabled), hasNonzeroInventory });
 }

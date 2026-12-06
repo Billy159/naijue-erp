@@ -48,7 +48,7 @@ function spend(budget: MatrixBudget, units: number): void {
   budget.units += units;
   if (budget.units > INVENTORY_MATRIX_CHUNK_MAX_UNITS) reject(); // Never truncate a matrix.
 }
-function product(value: unknown, scope: InventoryReadScope, query: InventoryQuery, budget: MatrixBudget): InventoryQueryProduct {
+function product(value: unknown, scope: InventoryReadScope, query: InventoryQuery, budget: MatrixBudget, activeLabels?: readonly string[]): InventoryQueryProduct {
   const row = record(value, ["id", "code", "name", "categoryLabel", "supplierLabel", "seasonLabel", "sizeGroup", "sizes", "colorFits", "sizeTotals", "total"], ["systemCode", "retailPrice"], reject);
   const systemCode = Object.hasOwn(row, "systemCode") ? (row.systemCode === null ? null : typeof row.systemCode === "string" && row.systemCode.length <= INVENTORY_TEXT_MAX_CHARS && !row.systemCode.includes("\u0000") ? row.systemCode : reject()) : undefined;
   const retailPrice = Object.hasOwn(row, "retailPrice") ? (row.retailPrice === null ? null : textValue(row.retailPrice, reject, false, 64)) : undefined;
@@ -74,14 +74,14 @@ function product(value: unknown, scope: InventoryReadScope, query: InventoryQuer
     // Same coordinate must match the identical actual SKU across every warehouse.
     const coordinates = new Map<string, string>();
     const variantSizeSums = sizeIds.map(() => 0n), variantSizeUnknown = sizeIds.map(() => 0); let variantSum = 0n, variantUnknown = 0;
-    let lastWarehouseIndex = -1;
+    let lastWarehouseIndex = -1, lastLabelIndex = -1;
     const rowWarehouseIds: string[] = [];
     const rows = warehouses.map((item): InventoryQueryRow => {
       const row = record(item, ["warehouse", "cells", "total"], [], reject);
       const warehouse = selection("warehouse", row.warehouse);
       const authorized = scopeWarehouseIndex.get(warehouse.id);
       if (!authorized || authorized.index <= lastWarehouseIndex || warehouse.label !== authorized.label) reject();
-      lastWarehouseIndex = authorized.index;
+      lastWarehouseIndex = authorized.index; if (activeLabels) { let n = lastLabelIndex + 1; while (n < activeLabels.length && activeLabels[n] !== warehouse.label) n++; if (n >= activeLabels.length) reject(); lastLabelIndex = n; }
       rowWarehouseIds.push(warehouse.id);
       const rawCells = sizeRecord(row.cells, sizeIds, sizeIdSet);
       spend(budget, 1 + sizes.length);
@@ -147,6 +147,7 @@ function envelope(value: unknown): { row: Record<string, unknown>; readReference
   return { row, readReference, readiness: "ready" };
 }
 function pageLength(total: number, page: number, size: number): number { return Math.min(size, Math.max(0, total - (page - 1) * size)); }
+function orderedScopeLabels(labels: readonly string[], scope: InventoryReadScope): void { let i = 0; for (const l of labels) { while (i < scope.warehouses.length && scope.warehouses[i]!.label !== l) i++; if (i >= scope.warehouses.length) reject(); i++; } }
 export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, scope: InventoryReadScope): InventoryReadSnapshot<InventoryQueryPage>;
 export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, scope: InventoryReadScope, rowsOnly: true): InventoryReadSnapshot<InventoryPageRows>;
 export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, scope: InventoryReadScope, rowsOnly = false): InventoryReadSnapshot<InventoryPageRows> {
@@ -155,16 +156,15 @@ export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, 
   if (row.page !== query.page || row.pageSize !== query.pageSize || row.readReference !== readReference) reject();
   const exactTotalProducts = numberValue(row.exactTotalProducts, 0, reject);
   if (query.filter.productIds.length && exactTotalProducts > query.filter.productIds.length) reject();
+  const warehouseLabels = list(row.warehouseLabels, scope.warehouses.length).map(label => textValue(label, reject)); orderedScopeLabels(warehouseLabels, scope);
   const budget: MatrixBudget = { units: 0, skuCoordinates: new Map() };
-  const products = list(row.products, query.pageSize).map(value => product(value, scope, query, budget));
+  const products = list(row.products, query.pageSize).map(value => product(value, scope, query, budget, warehouseLabels));
   if (products.length !== pageLength(exactTotalProducts, query.page, query.pageSize) || new Set(products.map(row => row.id)).size !== products.length) reject();
   for (let i = 1; i < products.length; i++) {
     const previous = products[i - 1]!; const current = products[i]!;
     const codeOrder = Buffer.compare(Buffer.from(previous.code), Buffer.from(current.code));
     if (codeOrder > 0 || (codeOrder === 0 && previous.id >= current.id)) reject();
   }
-  const warehouseLabels = list(row.warehouseLabels, scope.warehouses.length).map(label => textValue(label, reject));
-  if (warehouseLabels.length !== scope.warehouses.length || warehouseLabels.some((label, index) => label !== scope.warehouses[index]!.label)) reject();
   const page = { page: query.page, pageSize: query.pageSize, exactTotalProducts, products: Object.freeze(products),
     warehouseLabels: Object.freeze(warehouseLabels), readReference };
   if (rowsOnly && !Object.hasOwn(row, "allMatchesTotal")) return Object.freeze({ readReference, readiness, data: Object.freeze(page) });
@@ -189,14 +189,13 @@ export async function* checkedInventoryOutputFrames(values: AsyncIterable<unknow
       const row = record(value, ["kind", "readReference", "exactTotalProducts", "warehouseLabels", "allMatchesTotal"], [], reject);
       const reference = textValue(row.readReference, reject, false, 200); if (kind !== "summary" || !/^[A-Za-z0-9._:-]{1,200}$/.test(reference)) reject();
       const exactTotalProducts = numberValue(row.exactTotalProducts, 0, reject); if (query.filter.productIds.length && exactTotalProducts > query.filter.productIds.length) reject();
-      const labels = list(row.warehouseLabels, scope.warehouses.length).map(v => textValue(v, reject));
-      if (labels.length !== scope.warehouses.length || labels.some((v, i) => v !== scope.warehouses[i]!.label)) reject();
+      const labels = list(row.warehouseLabels, scope.warehouses.length).map(v => textValue(v, reject)); orderedScopeLabels(labels, scope);
       summary = Object.freeze({ kind: "summary", readReference: reference, exactTotalProducts, warehouseLabels: Object.freeze(labels), allMatchesTotal: stockTotal(row.allMatchesTotal) });
       yield summary; continue;
     }
     if (kind === "product") {
       const row = record(value, ["kind", "product"], [], reject); if (count % 100 === 0) budget.units = 0;
-      const current = product(row.product, scope, query, budget);
+      const current = product(row.product, scope, query, budget, summary.warehouseLabels);
       if (ids.has(current.id) || ++count > summary.exactTotalProducts) reject(); ids.add(current.id);
       const orderKey = Buffer.from(current.code);
       if (previous) { const order = Buffer.compare(previous.code, orderKey); if (order > 0 || order === 0 && previous.id >= current.id) reject(); }

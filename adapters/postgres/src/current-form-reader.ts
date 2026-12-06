@@ -283,13 +283,12 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     return this.snapshot(actor, { kind: "transfer-warehouses", parameters }, signal, async (query, _identity, grant) => {
       const values: unknown[] = [parameters.search]; const scope = hallPredicate("w.hall_id", grant, values);
       const nonzero = "EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.warehouse_id = w.id AND b.quantity <> 0)";
-      const eligible = parameters.direction === "FROM" ? `(w.enabled OR ${nonzero})` : "w.enabled";
       return this.page(query, parameters, "FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id",
-        `${scope} AND ${eligible} AND (strpos(lower(w.name), lower($1::text)) > 0 OR strpos(lower(h.name), lower($1::text)) > 0)`,
+        `${scope} AND w.enabled AND (strpos(lower(w.name), lower($1::text)) > 0 OR strpos(lower(h.name), lower($1::text)) > 0)`,
         `w.id, w.name, w.hall_id, h.name AS hall_name, w.enabled, h.enabled AS hall_enabled, ${nonzero} AS has_nonzero_inventory`,
         `w.name COLLATE "C", w.id`, values, row => {
           const enabled = booleanValue(row.enabled), hasNonzeroInventory = booleanValue(row.has_nonzero_inventory);
-          requireDomain(enabled || (parameters.direction === "FROM" && hasNonzeroInventory), "INVALID_DATABASE_VALUE", "Ineligible native transfer warehouse");
+          requireDomain(enabled, "INVALID_DATABASE_VALUE", "Ineligible native transfer warehouse");
           const hallId = id("hall", row.hall_id);
           requireDomain(grant.kind === "all" || grant.hallIds.includes(hallId), "INVALID_DATABASE_VALUE", "Native transfer warehouse exceeds explicit form grant");
           return Object.freeze({ id: id("warehouse", row.id), name: text(row.name), hallId, hallName: text(row.hall_name),

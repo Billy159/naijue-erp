@@ -144,10 +144,12 @@ test("W14 unknown keys stay visible and poison whole total; empty NON_ZERO requi
   assert.deepEqual(checkedProductStockOverviewResult(unknown, overviewQuery), unknown);
   const empty: ProductStockOverviewResult = { ...overview(), counts: { authorizedWarehouses: 3, nonZeroWarehouses: 0, zeroWarehouses: 3, unknownWarehouses: 0, returnedWarehouses: 0 }, total: { state: "KNOWN", quantity: "0", unknownSkuWarehouseKeys: 0 }, items: [] };
   assert.deepEqual(checkedProductStockOverviewResult(empty, overviewQuery), empty);
+  const zeroScope: ProductStockOverviewResult = { ...empty, counts: { ...empty.counts, authorizedWarehouses: 0, zeroWarehouses: 0 } };
+  assert.deepEqual(checkedProductStockOverviewResult(zeroScope, overviewQuery), zeroScope);
   for (const value of [{ ...unknown, total: { state: "KNOWN", quantity: "-2", unknownSkuWarehouseKeys: 3 } },
     { ...unknown, items: [unknown.items[0]!, { ...unknown.items[1]!, quantity: "0" }] },
     { ...unknown, total: { ...unknown.total, unknownSkuWarehouseKeys: 2 } },
-    { ...empty, warehouseMode: "ALL" }, { ...empty, counts: { ...empty.counts, authorizedWarehouses: 0, zeroWarehouses: 0 } }])
+    { ...empty, warehouseMode: "ALL" }, { ...empty, counts: { ...empty.counts, authorizedWarehouses: 0, zeroWarehouses: 1 } }])
     assert.throws(() => checkedProductStockOverviewResult(value, overviewQuery), { code: "INVALID_PRODUCT_STOCK_OVERVIEW_DATA" });
 });
 test("W14 invalid aggregate identities/counts/precision and over-bound reads fail whole result", () => {

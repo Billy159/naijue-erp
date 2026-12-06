@@ -133,8 +133,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
         if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`h.hall_id=${p.parameter(identity.hallId)}::uuid`); }
       }
-      const candidates = `EXISTS (SELECT 1 FROM naijue_erp.sales_header h WHERE ${p.where()} AND h.${column} = r.id)`;
-      const source = `FROM naijue_erp.${table} r WHERE ${candidates} AND ${searched}`;
+      const source = `FROM naijue_erp.${table} r WHERE ${parameters.kind === "warehouse" ? "r.enabled = true AND " : ""}EXISTS (SELECT 1 FROM naijue_erp.sales_header h WHERE ${p.where()} AND h.${column} = r.id) AND ${searched}`;
       const exactTotal = count(rowOf(await query(`SELECT COUNT(*)::text AS exact_total ${source}`, [...p.values])).exact_total);
       const paging = p.page(parameters.page, parameters.pageSize);
       const rows = (await query(`SELECT r.id, r.name AS label ${source} ORDER BY r.name COLLATE "C", r.id ${paging}`, p.values)).rows;

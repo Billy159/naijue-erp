@@ -24,7 +24,7 @@ test("PostgresInventoryQueryReader with runtime27 enables season_ids array and r
             return { rows: [{ id: sid("operation", 1), ready: true }], rowCount: 1 };
           }
           if (sql.includes("inventory:warehouses")) {
-            return { rows: [{ id: ids.warehouse, hall_id: ids.hall, name: "WH-1", published: true }], rowCount: 1 };
+            return { rows: [{ id: ids.warehouse, hall_id: ids.hall, name: "WH-1", enabled: true, published: true }], rowCount: 1 };
           }
           if (sql.includes("inventory:products")) {
             return { rows: [{ exact_total: "0", known_quantity: "0", page_rows: [] }], rowCount: 1 };

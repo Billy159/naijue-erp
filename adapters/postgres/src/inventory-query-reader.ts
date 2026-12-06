@@ -103,23 +103,25 @@ async function publishedBatch(query: Query, runtime27 = false): Promise<string> 
   integrity(booleanValue(one(await query(GUARD_CAPABILITY)).integrity_guards_present), "Native sparse inventory guards are unavailable");
   return batchId;
 }
-async function verifyWarehouses(query: Query, scope: InventoryReadScope, batchId: string, runtime27 = false): Promise<void> {
-  const rows = (await query(`/* inventory:warehouses */ SELECT w.id, w.hall_id, w.name,
+async function verifyWarehouses(query: Query, scope: InventoryReadScope, batchId: string, runtime27 = false): Promise<InventoryReadScope> {
+  const rows = (await query(`/* inventory:warehouses */ SELECT w.id, w.hall_id, w.name, w.enabled,
     ${runtime27 ? '$3::uuid IS NOT NULL' : `EXISTS (SELECT 1 FROM naijue_erp.import_record r WHERE r.import_batch_id = $3::uuid AND r.status = 'IMPORTED'
       AND r.target_type = 'WAREHOUSE' AND r.target_id = w.id)`} AS published
     FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id
     WHERE w.id = ANY($1::uuid[]) AND w.hall_id = ANY($2::uuid[]) ORDER BY w.id LIMIT 1001`,
   [scope.warehouses.map(row => row.id), scope.hallIds, batchId])).rows;
   integrity(rows.length === scope.warehouses.length, "Authorized warehouse/hall facts are stale or unavailable");
-  const seen = new Set<string>();
+  const seen = new Set<string>(), enabled = new Set<string>();
   const authorizedById = new Map<string, InventoryReadScope["warehouses"][number]>(scope.warehouses.map(warehouse => [warehouse.id, warehouse] as const));
   for (const row of rows) {
     const warehouseId = id("warehouse", row.id); const nativeHallId = id("hall", row.hall_id);
     const authorized = authorizedById.get(warehouseId);
     integrity(authorized && !seen.has(warehouseId) && authorized.hallId === nativeHallId && authorized.label === label(row.name), "Authorized warehouse identity or display facts differ from native data");
     requireDomain(booleanValue(row.published), "INVENTORY_NOT_READY", "Authorized warehouse is outside the completely published scope");
-    seen.add(warehouseId);
+    if (booleanValue(row.enabled)) enabled.add(warehouseId); seen.add(warehouseId);
   }
+  const warehouses = Object.freeze(scope.warehouses.filter(w => enabled.has(w.id)));
+  return Object.freeze({ hallIds: Object.freeze([...new Set(warehouses.map(w => w.hallId))]), warehouses, ...(scope.hideSupplier ? { hideSupplier: true as const } : {}) });
 }
 
 /** Fixed positions keep every warehouse/hall/filter/batch value parameterized across all set queries.
@@ -412,8 +414,8 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     checkedInventoryActor(read.actor); const input = { ...checkedParameters(read.parameters), page: 1, pageSize: 100 as const }, scope = inventoryScope(read.scope, input), seasonArray = this.seasonArray;
     let completion: Extract<InventoryOutputFrame, { kind: "complete" }> | undefined; const runtime27 = !!this.runtime27;
     yield* this.streamSnapshot<InventoryOutputFrame>(read.signal, async function* (query) {
-      const batchId = await publishedBatch(query, runtime27); await verifyWarehouses(query, scope, batchId, runtime27);
-      const values = parameters(scope, input.filter, batchId);
+      const batchId = await publishedBatch(query, runtime27), activeScope = await verifyWarehouses(query, scope, batchId, runtime27);
+      const values = parameters(activeScope, input.filter, batchId);
       const summary = one(await query(`/* inventory:output-summary */ ${catalog(seasonArray)}${visibleStockProducts}
         SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
           (SELECT coalesce(sum(b.quantity), 0)::text FROM filtered_skus s
@@ -421,7 +423,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
            JOIN authorized_warehouses w ON w.id = b.warehouse_id) AS known_quantity`, values));
       const exactTotal = count(summary.exact_total);
       const status = { exactTotal, allMatchesTotal: total(aggregate(summary.known_quantity), 0) }, readReference = `inventory:${randomUUID()}`;
-      const warehouseLabels = scope.warehouses.map(w => w.label);
+      const warehouseLabels = activeScope.warehouses.map(w => w.label);
       yield { kind: "summary", readReference, exactTotalProducts: status.exactTotal, warehouseLabels, allMatchesTotal: status.allMatchesTotal };
       let countProducts = 0, sum = 0n, unknown = 0, lastCode: Buffer | null = null, lastId: string | null = null;
       const pageSource = `${catalog(seasonArray)}${visibleStockProducts} ${productSelection(seasonArray, true)}
@@ -434,9 +436,9 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         const products = (await (cursor
           ? query("/* inventory:output-products */ FETCH FORWARD 100 FROM inventory_output_products")
           : query(`/* inventory:output-products */ ${pageSource} LIMIT $9`, [...values, 100]))).rows;
-        const pageInput = { ...input, page: countProducts / 100 + 1 }, { matrices } = await productMatrices(query, products, input, scope, batchId, runtime27, undefined, false, false, true);
+        const pageInput = { ...input, page: countProducts / 100 + 1 }, { matrices } = await productMatrices(query, products, input, activeScope, batchId, runtime27, undefined, false, false, true);
         const page = checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: pageInput.page, pageSize: 100, exactTotalProducts: status.exactTotal,
-          products: matrices, warehouseLabels, allMatchesTotal: status.allMatchesTotal, readReference } }, pageInput, scope).data;
+          products: matrices, warehouseLabels, allMatchesTotal: status.allMatchesTotal, readReference } }, pageInput, activeScope).data;
         for (const product of page.products) {
           const code = Buffer.from(product.code);
           if (lastCode !== null) { const order = Buffer.compare(lastCode, code); integrity(order < 0 || order === 0 && lastId! < product.id, "Inventory output product order did not advance"); }
@@ -466,8 +468,8 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     });
     observe?.(false);
     return this.snapshot(read.signal, async query => {
-      const batchId = await publishedBatch(query, !!this.runtime27); await verifyWarehouses(query, scope, batchId, !!this.runtime27);
-      const values = parameters(scope, input.filter, batchId);
+      const batchId = await publishedBatch(query, !!this.runtime27), activeScope = await verifyWarehouses(query, scope, batchId, !!this.runtime27);
+      const values = parameters(activeScope, input.filter, batchId);
       const pageParameters = [...values, input.pageSize, String((input.page - 1) * input.pageSize)];
       const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray)}${visibleStockProducts},
         page_products AS (
@@ -484,19 +486,18 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
       const allMatchesTotal = total(aggregate(page.known_quantity), 0);
       integrity(Array.isArray(page.page_rows), "Invalid visible inventory page");
       const products = page.page_rows as Row[];
-      const { matrices } = await productMatrices(query, products, input, scope, batchId, !!this.runtime27, observe, false, false);
+      const { matrices } = await productMatrices(query, products, input, activeScope, batchId, !!this.runtime27, observe, false, false);
       const readReference = `inventory:${randomUUID()}`;
       return checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: input.page, pageSize: input.pageSize, exactTotalProducts,
-        products: matrices, warehouseLabels: scope.warehouses.map(row => row.label), allMatchesTotal, readReference } }, input, scope);
+        products: matrices, warehouseLabels: activeScope.warehouses.map(row => row.label), allMatchesTotal, readReference } }, input, activeScope);
     });
   }
   async readTotal(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryFilterTotal>> {
     checkedInventoryActor(read.actor); const input = checkedParameters(read.parameters); const scope = inventoryScope(read.scope, input);
     return this.snapshot(read.signal, async query => {
       const native = !!this.runtime27;
-      const batchId = await publishedBatch(query, native);
-      await verifyWarehouses(query, scope, batchId, native);
-      const values = parameters(scope, input.filter, batchId);
+      const batchId = await publishedBatch(query, native), activeScope = await verifyWarehouses(query, scope, batchId, native);
+      const values = parameters(activeScope, input.filter, batchId);
       const readReference = `inventory-total:${randomUUID()}`;
       const row = one(await query(`/* inventory:total */ ${catalog(this.seasonArray)}
         SELECT coalesce(sum(b.quantity), 0)::text AS known_quantity
@@ -511,10 +512,10 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     checkedInventoryActor(read.actor); const input = parseInventoryCandidateQuery(read.parameters); const scope = checkedInventoryScope(read.scope);
     if (input.kind === "warehouse") requireDomain(input.selectedIds.every(id => scope.warehouses.some(warehouse => warehouse.id === id)), "FORBIDDEN", "Selected warehouse is outside authorized inventory scope");
     return this.snapshot(read.signal, async query => {
-      const batchId = await publishedBatch(query, !!this.runtime27); await verifyWarehouses(query, scope, batchId, !!this.runtime27);
+      const batchId = await publishedBatch(query, !!this.runtime27), activeScope = await verifyWarehouses(query, scope, batchId, !!this.runtime27);
       const filter: InventoryQuery["filter"] = { productIds: [], categoryIds: input.kind === "category" || input.kind === "warehouse" ? [] : input.categoryIds,
         warehouseIds: [], supplierIds: [], fitIds: [], seasonIds: [] };
-      const values = parameters(scope, filter, batchId);
+      const values = parameters(activeScope, filter, batchId);
       const source = candidateSource(input.kind, this.seasonArray, this.retainedDelete); values.push(input.search);
       const pageValues = [...values, 20, String((input.page - 1) * 20)];
       let exactTotal: number, rows: Row[];
@@ -546,7 +547,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         ...(input.kind === "product" ? { code: label(row.code), name: label(row.name) } : {}),
         ...(input.kind === "category" ? { parentId: row.parent_id === null ? null : id("category", row.parent_id) } : {}) }));
       await verifyCandidateMembership(query, values.slice(0, 8), input.kind, items.map(item => item.id), this.seasonArray, !!this.runtime27);
-      return checkedCandidateSnapshot({ readReference: `inventory:${randomUUID()}`, readiness: "ready", data: { items, exactTotal, page: input.page } }, input, scope);
+      return checkedCandidateSnapshot({ readReference: `inventory:${randomUUID()}`, readiness: "ready", data: { items, exactTotal, page: input.page } }, input, activeScope);
     });
   }
 }
@@ -554,7 +555,7 @@ interface CandidateSource { readonly columns: string; readonly from: string; rea
 function candidateSource(kind: InventoryCandidateQuery["kind"], seasonArray: boolean, retainedDelete: boolean): CandidateSource {
   switch (kind) {
     case "warehouse": return { columns: "r.id, r.name AS label, NOT r.enabled AS disabled, NULL::text AS parent_label", from: "FROM naijue_erp.warehouse r JOIN authorized_warehouses w ON w.id = r.id",
-      where: "strpos(r.name, $9::text) > 0", order: "array_position($1::uuid[], r.id), r.id" };
+      where: "r.enabled = true AND strpos(r.name, $9::text) > 0", order: "array_position($1::uuid[], r.id), r.id" };
     case "product": return { columns: "r.id, r.product_code || ' ' || r.name AS label, r.product_code AS code, r.name, NOT r.enabled AS disabled, NULL::text AS parent_label", from: "FROM naijue_erp.product r JOIN matched_products p ON p.id = r.id",
       where: "(strpos(r.product_code, $9::text) > 0 OR strpos(r.name, $9::text) > 0 OR strpos(r.system_item_code, $9::text) > 0)", order: 'r.product_code COLLATE "C", r.id' };
     case "category": return { columns: `r.id, r.name AS label, r.parent_id, NULL::boolean AS disabled, parent.name AS parent_label, CASE WHEN r.parent_id IS NULL THEN 0 ELSE 1 END AS depth, (r.parent_id IS NULL OR (parent.id IS NOT NULL AND parent.parent_id IS NULL${retainedDelete ? " AND parent.deleted_at IS NULL" : ""})) AS category_valid`, from: "FROM naijue_erp.product_category r LEFT JOIN naijue_erp.product_category parent ON parent.id = r.parent_id",

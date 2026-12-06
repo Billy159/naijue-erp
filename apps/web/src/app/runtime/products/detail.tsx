@@ -74,7 +74,7 @@ function Stock(p:ProductDetailOptions&{mode:ProductStockOverviewQuery['warehouse
  <button type="button" className="btn ghost" onClick={()=>p.onOpenInventory(p.product)}>查看详细库存</button>
  </div></div><table className="pc-stock-overview" aria-busy={snapshot.phase==='loading'}><thead><tr><th>仓库</th><th className="num">现存量</th></tr></thead><tbody>
  {items.map(row=><tr key={row.warehouseId}><td>{row.warehouseName}</td><td className="num">{row.state==='KNOWN'?formatQuantity(row.quantity!):'未知'}</td></tr>)}
- </tbody></table>{!items.length&&<div className="empty">{data.counts.unknownWarehouses?'存在未知库存，尚不能确认全仓为 0':'各仓库当前库存为 0'}</div>}</>}
+ </tbody></table>{!items.length&&<div className="empty">{data.counts.unknownWarehouses?'存在未知库存，尚不能确认全仓为 0':!data.counts.authorizedWarehouses?'当前暂无可查看仓库':data.coverage==='ALL_BUSINESS_WAREHOUSES'?'各仓库当前库存为 0':'当前可查看仓库库存为 0'}</div>}</>}
  {snapshot.phase==='success'&&!data&&<div className="empty">商品库存资料未取得</div>}</>;
 }
 function DetailPager(p:{page:number;size:20|50|100;total:number;disabled:boolean;change:(page:number,size:20|50|100)=>void}){return <div className="pc-pagination"><div className="ui-single-host"><SingleChoice pagination label="每页条数" value={String(p.size)} items={[20,50,100].map(value=>({value:String(value),label:value+'条/页'}))} change={value=>p.change(1,Number(value) as 20|50|100)}/></div><span>共 {p.total} 条 · 第 {p.page} / {Math.max(1,Math.ceil(p.total/p.size))} 页</span><button className="btn ghost" disabled={p.disabled||p.page<=1} onClick={()=>p.change(p.page-1,p.size)}>上一页</button><button className="btn ghost" disabled={p.disabled||p.page*p.size>=p.total} onClick={()=>p.change(p.page+1,p.size)}>下一页</button></div>;}
