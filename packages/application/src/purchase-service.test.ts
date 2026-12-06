@@ -257,5 +257,50 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
     }),
     (err: { code?: string }) => err.code === "INVALID_PURCHASE_QUANTITY",
   );
-  assert.equal(env.docs.size, 1);
+  // Clearing an already-assigned responsibleStaffId to null must be rejected cleanly at domain boundary (not DB 23514)
+  await assert.rejects(
+    () => env.service.execute({
+      actor: env.admin, requestKey: "clear-resp-bad", action: "SAVE", expectedVersion: version(1),
+      proposal: {
+        purchaseId: pinnedId, businessDate: "2026-12-07", businessType: "PURCHASE",
+        supplierId: env.supplierId, warehouseId: env.warehouseId, responsibleStaffId: null, note: null,
+        lines: [{ skuId: env.skuA, quantity: "2", unitPrice: "50.00" }],
+      },
+    }),
+    (err: { code?: string }) => err.code === "INVALID_RESPONSIBLE_STAFF",
+  );
+  // Order-independent net amount check: +6e15 + 6e15 - 6e15 = +6e15 must succeed regardless of line order
+  const largeNet = await env.service.execute({
+    actor: env.admin, requestKey: "order-indep-net", action: "SAVE", expectedVersion: null,
+    proposal: {
+      purchaseId: null, businessDate: "2026-12-07", businessType: "PURCHASE",
+      supplierId: env.supplierId, warehouseId: env.warehouseId, note: null,
+      lines: [
+        { skuId: env.skuA, quantity: "1", unitPrice: "6000000000000000.00" },
+        { skuId: env.skuB, quantity: "1", unitPrice: "6000000000000000.00" },
+        { skuId: env.skuA, quantity: "-1", unitPrice: "6000000000000000.00" },
+      ],
+    },
+  });
+  assert.equal(env.docs.get(largeNet.purchaseId)?.document.header.totalAmount, 600000000000000000n);
+  // Two return lines aggregating to -9223372036854775808 cannot be reversed on UNAPPROVE -> APPROVE must reject
+  const irrevDraft = await env.service.execute({
+    actor: env.admin, requestKey: "irrev-save", action: "SAVE", expectedVersion: null,
+    proposal: {
+      purchaseId: null, businessDate: "2026-12-07", businessType: "RETURN",
+      supplierId: env.supplierId, warehouseId: env.warehouseId, note: null,
+      lines: [
+        { skuId: env.skuA, quantity: "-9223372036854775807", unitPrice: "0.00" },
+        { skuId: env.skuA, quantity: "-1", unitPrice: "0.00" },
+      ],
+    },
+  });
+  await assert.rejects(
+    () => env.service.execute({
+      actor: env.admin, requestKey: "irrev-approve", action: "APPROVE",
+      purchaseId: irrevDraft.purchaseId, expectedVersion: version(1),
+    }),
+    (err: { code?: string }) => err.code === "QUANTITY_OVERFLOW",
+  );
+  assert.equal(env.docs.size, 3);
 });

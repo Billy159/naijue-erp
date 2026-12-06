@@ -3,7 +3,7 @@ import { planDocumentInventoryTransition } from "../../domain/src/document-inven
 import type { DocumentInventoryPriorEvidence } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentStatus, PurchaseBusinessType, PurchaseLineRow } from "../../domain/src/documents.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
-import { addMoney, businessDate, decimalToMinor, entityId, minorAmount, multiplyMoney, nextVersion, quantity, version } from "../../domain/src/values.ts";
+import { businessDate, decimalToMinor, entityId, minorAmount, multiplyMoney, nextVersion, quantity, version } from "../../domain/src/values.ts";
 import type { BusinessDate, EntityId, MinorAmount } from "../../domain/src/values.ts";
 import { parseDocumentSkuSelection } from "./document-specification.ts";
 import { DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from "./document-payload-budget.ts";
@@ -154,7 +154,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
             await tx.assertRuntimeDocumentNumber({ kind: "PURCHASE", documentId: purchaseId, actorAccountId: submitted.actor.accountId, number });
           }
 
-          let totalAmount: MinorAmount = minorAmount("0");
+          let totalMinor = 0n;
           const usedLineIds = new Set<string>();
           const currentLines: PurchaseLineRow[] = proposal.lines.map((line, index) => {
             const skuId = resolvedSkuIds[index]!;
@@ -162,8 +162,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
             const unitPrice = decimalToMinor(line.unitPrice, MONEY_POLICY);
             const lineAmount = multiplyMoney(unitPrice, qty);
             requireDomain(lineAmount >= -MAX_ABS_MINOR && lineAmount <= MAX_ABS_MINOR, "MONEY_OVERFLOW", "明细金额超出范围");
-            totalAmount = addMoney(totalAmount, lineAmount);
-            requireDomain(totalAmount >= -MAX_ABS_MINOR && totalAmount <= MAX_ABS_MINOR, "MONEY_OVERFLOW", "单据总金额超出范围");
+            totalMinor += lineAmount;
             const existingLineId = line.lineId ? entityId("purchaseLine", line.lineId) : undefined;
             const candidateId = existingLineId && priorCurrentById.has(existingLineId) && !usedLineIds.has(existingLineId)
               ? existingLineId : newId("purchaseLine");
@@ -172,10 +171,13 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
             requireDomain(snapshot !== undefined, "SKU_UNAVAILABLE", "商品规格快照缺失");
             return { id: candidateId, purchaseId, lineNo: index + 1, skuId, quantity: qty, unitPrice, lineAmount, snapshot, isCurrent: true };
           });
+          requireDomain(totalMinor >= -MAX_ABS_MINOR && totalMinor <= MAX_ABS_MINOR, "MONEY_OVERFLOW", "单据总金额超出范围");
+          const totalAmount = minorAmount(totalMinor.toString());
           const retiredLines = (previous?.lines ?? []).filter(l => !usedLineIds.has(l.id)).map(l => ({ ...l, isCurrent: false }));
           const responsibleStaffId = proposal.responsibleStaffId !== undefined
             ? (proposal.responsibleStaffId === null ? null : entityId("staff", proposal.responsibleStaffId))
             : (previous ? previous.header.responsibleStaffId : identity.staffId);
+          requireDomain(!(previous && previous.header.responsibleStaffId !== null && responsibleStaffId === null), "INVALID_RESPONSIBLE_STAFF", "已指定负责人的单据不能清空负责人");
           next = {
             header: {
               id: purchaseId, number, businessType: proposal.businessType, businessDate: businessDate(proposal.businessDate),

@@ -186,7 +186,7 @@ export function documentInventoryEffects(input: DocumentInventorySnapshot, stock
         source: { kind: "TRANSFER", transferId: snapshot.header.id, transferLineId, endpoint: "TO" } });
     }
   }
-  aggregate(effects);
+  for (const agg of aggregate(effects)) checkedQuantity(-agg.quantityDelta);
   return effects.sort((a, b) => compare(sourceKey(a.source), sourceKey(b.source)));
 }
 function aggregate(rows: readonly DocumentInventoryDelta[]): readonly DocumentInventoryDelta[] {

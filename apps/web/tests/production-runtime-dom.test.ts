@@ -811,7 +811,8 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
           async readSizeGroups() { return { items: [], total: 0, page: 1, pageSize: 100 }; },
           async readProducts() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
           async readProductSkus() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
-          async readBarcode() {
+          async readBarcode(input: { barcode: string }) {
+            if (input.barcode === 'BC-UNKNOWN') return { state: 'NOT_FOUND', barcode: 'BC-UNKNOWN' };
             return {
               state: 'FOUND', barcode: 'BC-FAIL-PRICE', binding: { id: 'b-1', kind: 'MAIN' },
               sku: {
@@ -859,9 +860,9 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     defaultsShouldThrow = false;
     const ignoreBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
     await actFn!(async () => { ignoreBtn.click(); await new Promise(r => setTimeout(r, 15)); });
-    // 3b. Rapid back-to-back scans while first lookup is in flight enqueue cleanly without dropping or concatenating
+    // 3b. Failed barcode lookup preserves a queued valid scan behind it and processes it on 忽略并继续
     await actFn!(async () => {
-      setter.call(scanInput, 'BC-OK');
+      setter.call(scanInput, 'BC-UNKNOWN');
       scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     await actFn!(async () => {
@@ -869,10 +870,23 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       setter.call(scanInput, 'BC-OK');
       scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
       scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      await new Promise(r => setTimeout(r, 40));
+      await new Promise(r => setTimeout(r, 35));
+    });
+    assert.equal(scanInput.disabled, true, 'Unknown barcode must lock scan input');
+    assert.match(dom.window.document.body.textContent ?? '', /队列中还有 1 条已扫条码/, 'Queued valid scan behind failed barcode must be retained');
+    const resumeAfterFailBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
+    await actFn!(async () => { resumeAfterFailBtn.click(); await new Promise(r => setTimeout(r, 35)); });
+    // Now scan one more rapid BC-OK so the accumulated quantity reaches 2
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-OK');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 35));
     });
     const inRowInputs = Array.from(dom.window.document.querySelectorAll('.mx-table tbody tr'))[rowsBeforeScan]!.querySelectorAll<HTMLInputElement>('input.purchase-qty-input');
-    assert.ok(Array.from(inRowInputs).some(el => el.value === '2'), 'Two rapid back-to-back scans must both accumulate to 2 without dropping');
+    assert.ok(Array.from(inRowInputs).some(el => el.value === '2'), 'Queued scan after failed lookup plus second scan must both accumulate to 2 without dropping');
     // 3c. Large 14-digit int64 quantity increments cleanly during scan instead of tripping 12-digit cap
     const targetQtyInput = Array.from(inRowInputs).find(el => el.value === '2')!;
     await actFn!(async () => {
@@ -939,10 +953,20 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.equal(approveCalls[0]!.version, 3);
     assert.match(dom.window.document.body.textContent ?? '', /草稿已保存，但审核失败/);
 
-    // Final click: checks APPROVE receipt, sees committed v4 approval, clears dirty synchronously BEFORE onSaved
-    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    // Edit remarks AFTER lost APPROVE response and click 保存草稿 -> receipt shows already APPROVED, so editor warns that new edit was NOT saved instead of silently navigating away!
+    const saveDraftBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '保存草稿') as HTMLButtonElement;
+    await actFn!(async () => {
+      setter.call(noteInput, '审核后误改的备注');
+      noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => { saveDraftBtn().click(); await new Promise(r => setTimeout(r, 25)); });
     assert.equal(receiptCalls.length, 2);
     assert.equal(approveCalls.length, 1, 'Committed approval recovered via receipt must not resend APPROVE');
+    assert.equal(savedEvent, null, 'Recovering committed approval when user made new local edits must NOT silently navigate away');
+    assert.match(dom.window.document.body.textContent ?? '', /原进货单此前已完成审核，您刚才修改的内容未被保存/);
+    const viewApprovedBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '查看已审核单据') as HTMLButtonElement;
+    assert.ok(viewApprovedBtn, 'Operator must get an explicit button to view the approved document after acknowledging the warning');
+    await actFn!(async () => { viewApprovedBtn.click(); });
     assert.equal(dirtyStateAtOnSaved, false, 'onDirtyChange(false) must fire synchronously BEFORE onSaved');
     assert.equal(latestUnresolved, false);
     assert.deepEqual(savedEvent, { id: '00000000-0000-4000-8000-000000000101', approved: true });

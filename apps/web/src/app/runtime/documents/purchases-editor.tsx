@@ -200,6 +200,7 @@ export function PurchasesEditor(p: {
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const [error, setError] = useState('');
+  const [committedTerminal, setCommittedTerminal] = useState<{ readonly id: string; readonly status: 'APPROVED' | 'VOID' } | null>(null);
   const [confirmVoid, setConfirmVoid] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
 
@@ -225,6 +226,8 @@ export function PurchasesEditor(p: {
   const scanStatusRef = useRef(scanStatus);
   scanStatusRef.current = scanStatus;
   const scanQueueRef = useRef<Array<{ readonly code: string; readonly delta: bigint }>>([]);
+  const [scanQueuedCount, setScanQueuedCount] = useState(0);
+  const scanRetryNextRef = useRef(false);
   const scanDrainingRef = useRef(false);
   const [scanMsg, setScanMsg] = useState('');
   const [scanFailedCode, setScanFailedCode] = useState('');
@@ -347,13 +350,13 @@ export function PurchasesEditor(p: {
     markDirty();
   };
 
-  // Sequential barcode scan queue with immediate input clear and error lock
+  // Sequential barcode scan queue with immediate input clear and error lock (preserving remaining queued scans)
   const lockScanError = (code: string, message: string) => {
-    scanQueueRef.current.length = 0;
     setScanFailedCode(code);
     setScanMsg(message);
     setScanStatus('error');
     scanStatusRef.current = 'error';
+    setScanQueuedCount(scanQueueRef.current.length);
     playScanBeep();
     requestAnimationFrame(() => scanRetryRef.current?.focus({ preventScroll: true }));
   };
@@ -368,11 +371,13 @@ export function PurchasesEditor(p: {
     setScanMsg('');
     try {
       while (scanQueueRef.current.length > 0) {
-        if (busyRef.current || isScanLocked() || !p.scope.active) {
+        if (!p.scope.active) {
           scanQueueRef.current.length = 0;
           break;
         }
+        if (busyRef.current || isScanLocked()) break;
         const { code, delta } = scanQueueRef.current.shift()!;
+        setScanQueuedCount(scanQueueRef.current.length);
         try {
           const res = await p.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code }, p.scope.signal);
           if (res.state !== 'FOUND' || !res.sku) {
@@ -438,6 +443,7 @@ export function PurchasesEditor(p: {
       }
     } finally {
       scanDrainingRef.current = false;
+      setScanQueuedCount(scanQueueRef.current.length);
     }
   };
 
@@ -448,7 +454,13 @@ export function PurchasesEditor(p: {
     if (scanInputRef.current) scanInputRef.current.value = '';
     setScanRaw('');
     const delta = (businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n;
-    scanQueueRef.current.push({ code, delta });
+    if (scanRetryNextRef.current) {
+      scanRetryNextRef.current = false;
+      scanQueueRef.current.unshift({ code, delta });
+    } else {
+      scanQueueRef.current.push({ code, delta });
+    }
+    setScanQueuedCount(scanQueueRef.current.length);
     if (!scanDrainingRef.current) void drainScanQueue();
   };
 
@@ -514,18 +526,43 @@ export function PurchasesEditor(p: {
     return { lines };
   };
 
+  const handleTerminalRecovered = (id: string, status: 'APPROVED' | 'VOID') => {
+    pendingApproveRef.current = null;
+    pendingVoidRef.current = null;
+    pendingSaveKeyRef.current = null;
+    syncUnresolved(false);
+    if (!dirtyRef.current) {
+      markClean();
+      setConfirmVoid(false);
+      if (status === 'APPROVED') {
+        p.notify(businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。');
+        p.onSaved(id, true);
+      } else {
+        p.notify('进货单已作废。');
+        p.onVoided();
+      }
+      return;
+    }
+    setConfirmVoid(false);
+    setCommittedTerminal({ id, status });
+    setError(status === 'APPROVED'
+      ? '原进货单此前已完成审核，您刚才修改的内容未被保存；请先查看已审核单据并弃审后再修改。'
+      : '原进货单此前已作废，您刚才修改的内容未被保存。');
+  };
+
   const submitSave = async (andApprove: boolean) => {
-    if (busyRef.current || scanStatusRef.current === 'loading') return;
+    if (busyRef.current || scanStatusRef.current === 'loading' || committedTerminal !== null) return;
+    if (scanQueueRef.current.length > 0) {
+      setError('扫码队列中尚有未处理的条码，请先在扫码抽屉中处理或继续。');
+      return;
+    }
     setBusy(true); busyRef.current = true; setError(''); syncUnresolved(true);
     try {
       // Check any uncertain prior APPROVE / VOID receipt FIRST before validating or re-saving edits
       if (pendingApproveRef.current !== null) {
         const rec = await p.client.readReceipt(pendingApproveRef.current.requestKey, p.scope.signal);
         if (rec !== null) {
-          pendingApproveRef.current = null; pendingVoidRef.current = null; pendingSaveKeyRef.current = null;
-          markClean(); syncUnresolved(false);
-          p.notify(businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。');
-          p.onSaved(rec.purchaseId, true);
+          handleTerminalRecovered(rec.purchaseId, 'APPROVED');
           return;
         }
         if (dirtyRef.current || !andApprove) pendingApproveRef.current = null;
@@ -533,10 +570,7 @@ export function PurchasesEditor(p: {
       if (pendingVoidRef.current !== null) {
         const rec = await p.client.readReceipt(pendingVoidRef.current.requestKey, p.scope.signal);
         if (rec !== null) {
-          pendingVoidRef.current = null; pendingApproveRef.current = null; pendingSaveKeyRef.current = null;
-          markClean(); setConfirmVoid(false); syncUnresolved(false);
-          p.notify('进货单已作废。');
-          p.onVoided();
+          handleTerminalRecovered(rec.purchaseId, 'VOID');
           return;
         }
         pendingVoidRef.current = null;
@@ -597,17 +631,11 @@ export function PurchasesEditor(p: {
             let existing: PurchaseDetailDto | null = null;
             try { existing = await p.client.readDetail(lookupId, p.scope.signal); } catch { existing = null; }
             if (existing?.document.header.status === 'APPROVED') {
-              pendingSaveKeyRef.current = null; pendingApproveRef.current = null; pendingVoidRef.current = null;
-              markClean(); syncUnresolved(false);
-              p.notify('此进货单已完成审核。');
-              p.onSaved(existing.document.header.id, true);
+              handleTerminalRecovered(existing.document.header.id, 'APPROVED');
               return;
             }
             if (existing?.document.header.status === 'VOID') {
-              pendingSaveKeyRef.current = null; pendingApproveRef.current = null; pendingVoidRef.current = null;
-              markClean(); syncUnresolved(false);
-              p.notify('此进货单已作废。');
-              p.onVoided();
+              handleTerminalRecovered(existing.document.header.id, 'VOID');
               return;
             }
             if (target === null && existing?.document.header.status === 'DRAFT') {
@@ -669,19 +697,24 @@ export function PurchasesEditor(p: {
 
   const doVoid = async () => {
     const target = savedDocRef.current;
-    if (!target || busyRef.current || scanStatusRef.current === 'loading') return;
+    if (!target || busyRef.current || scanStatusRef.current === 'loading' || scanQueueRef.current.length > 0 || committedTerminal !== null) return;
     setBusy(true); busyRef.current = true; setError(''); syncUnresolved(true);
     const targetKey = `${target.id}:${target.version}`;
     try {
+      if (pendingApproveRef.current !== null) {
+        const rec = await p.client.readReceipt(pendingApproveRef.current.requestKey, p.scope.signal);
+        if (rec !== null) {
+          handleTerminalRecovered(rec.purchaseId, 'APPROVED');
+          return;
+        }
+        pendingApproveRef.current = null;
+      }
       let voidKey: string;
       if (pendingVoidRef.current?.targetKey === targetKey) {
         const prevVoidKey = pendingVoidRef.current.requestKey;
         const recovered = await p.client.readReceipt(prevVoidKey, p.scope.signal);
         if (recovered !== null) {
-          pendingVoidRef.current = null;
-          markClean(); setConfirmVoid(false); syncUnresolved(false);
-          p.notify('进货单已作废。');
-          p.onVoided();
+          handleTerminalRecovered(recovered.purchaseId, 'VOID');
           return;
         }
         voidKey = prevVoidKey;
@@ -695,6 +728,14 @@ export function PurchasesEditor(p: {
       p.notify('进货单已作废。');
       p.onVoided();
     } catch (err) {
+      if (err instanceof HttpQueryError && err.kind === 'conflict') {
+        let existing: PurchaseDetailDto | null = null;
+        try { existing = await p.client.readDetail(target.id, p.scope.signal); } catch { existing = null; }
+        if (existing?.document.header.status === 'APPROVED' || existing?.document.header.status === 'VOID') {
+          handleTerminalRecovered(existing.document.header.id, existing.document.header.status);
+          return;
+        }
+      }
       if (isDefiniteNonCommit(err)) pendingVoidRef.current = null;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setError(err instanceof Error ? err.message : '作废失败，请重试。');
@@ -722,9 +763,9 @@ export function PurchasesEditor(p: {
         <div className="actions">
           {savedDoc && <button type="button" className="btn" onClick={() => setHistoryOpen(true)}>操作记录</button>}
           {savedOutput && !dirty && initH && savedDoc?.version === initH.version && <DocumentOutputActions sourceKey={`purchase:${initH.id}:${initH.version}`} getDocument={() => savedOutput} />}
-          {savedDoc && <button type="button" className="btn danger" disabled={busy || scanStatus === 'loading'} onClick={() => setConfirmVoid(true)}>作废</button>}
-          <button type="button" className="btn" disabled={busy || scanStatus === 'loading'} onClick={() => void submitSave(false)}>保存草稿</button>
-          <button type="button" className="btn primary" disabled={busy || scanStatus === 'loading'} onClick={() => void submitSave(true)}>{businessType === 'RETURN' ? '审核退货' : '审核入库'}</button>
+          {savedDoc && <button type="button" className="btn danger" disabled={busy || scanStatus === 'loading' || scanQueuedCount > 0 || committedTerminal !== null} onClick={() => setConfirmVoid(true)}>作废</button>}
+          <button type="button" className="btn" disabled={busy || scanStatus === 'loading' || scanQueuedCount > 0 || committedTerminal !== null} onClick={() => void submitSave(false)}>保存草稿</button>
+          <button type="button" className="btn primary" disabled={busy || scanStatus === 'loading' || scanQueuedCount > 0 || committedTerminal !== null} onClick={() => void submitSave(true)}>{businessType === 'RETURN' ? '审核退货' : '审核入库'}</button>
         </div>
       </div>
 
@@ -780,7 +821,17 @@ export function PurchasesEditor(p: {
       </div>
 
       <label className="tc-note-row"><span>备注</span><input aria-label="备注" placeholder="输入本单备注（可选）" disabled={busy} value={note} onChange={e => { setNote(e.target.value); markDirty(); }} /></label>
-      {error && <div id="tc-error" role="alert">{error}</div>}
+      {error && (
+        <div id="tc-error" role="alert">
+          <span>{error}</span>
+          {committedTerminal?.status === 'APPROVED' && (
+            <button type="button" className="btn" style={{ marginLeft: 10 }} onClick={() => { markClean(); p.onSaved(committedTerminal.id, true); }}>查看已审核单据</button>
+          )}
+          {committedTerminal?.status === 'VOID' && (
+            <button type="button" className="btn" style={{ marginLeft: 10 }} onClick={() => { markClean(); p.onVoided(); }}>返回进货单列表</button>
+          )}
+        </div>
+      )}
 
       <div className="tc-layout mx-transfer-layout">
         <div className="tc-main">
@@ -947,9 +998,10 @@ export function PurchasesEditor(p: {
               <>
                 <div className="tsd-feedback-top"><strong>扫码失败 · 已暂停</strong><span className="tsd-feedback-code">{scanFailedCode}</span></div>
                 <p className="tsd-feedback-reason">{scanMsg}</p>
+                {scanQueuedCount > 0 && <p className="tsd-feedback-reason">队列中还有 {scanQueuedCount} 条已扫条码待继续处理。</p>}
                 <div className="tsd-feedback-actions">
-                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
-                  <button type="button" className="btn" onClick={() => { setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(''); requestAnimationFrame(() => scanInputRef.current?.focus()); }}>忽略并继续</button>
+                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { scanRetryNextRef.current = true; setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
+                  <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = false; setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(''); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
                 </div>
               </>
             ) : scanStatus === 'success' ? (
