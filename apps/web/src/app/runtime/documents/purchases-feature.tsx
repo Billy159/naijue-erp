@@ -23,6 +23,7 @@ function PurchaseDocumentLoader(p: {
   newRequestKey: () => string;
   navigate: Navigate;
   onDirtyChange: (dirty: boolean) => void;
+  onUnresolvedWriteChange: (unresolved: boolean) => void;
   notify: (msg: string) => void;
   denied: (error: HttpQueryError) => void;
 }) {
@@ -55,7 +56,7 @@ function PurchaseDocumentLoader(p: {
         back={() => void p.navigate('purchase')}
         onSaved={(id, approved) => { if (approved) void p.navigate('purchase/view/' + encodeURIComponent(id)); else setReloadTick(t => t + 1); }}
         onVoided={() => void p.navigate('purchase')}
-        onDirtyChange={p.onDirtyChange} notify={p.notify} denied={p.denied}
+        onDirtyChange={p.onDirtyChange} onUnresolvedWriteChange={p.onUnresolvedWriteChange} notify={p.notify} denied={p.denied}
       />
     );
   }
@@ -73,6 +74,7 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
   const { session } = options;
   let listView: PurchaseListViewState | null = null;
   let dirtyFlag = false;
+  let unresolvedWriteFlag = false;
 
   async function mount(host: HTMLElement, route: string, scope: ReadScope): Promise<MountedReplicaPage> {
     const principal = session.auth.getSnapshot().principal;
@@ -89,7 +91,9 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
     const notify = (msg: string) => options.notify?.(msg);
     const denied = session.onAccessFailure;
     dirtyFlag = false;
+    unresolvedWriteFlag = false;
     const onDirtyChange = (d: boolean) => { dirtyFlag = d; };
+    const onUnresolvedWriteChange = (u: boolean) => { unresolvedWriteFlag = u; };
 
     const container = document.createElement('div');
     host.replaceChildren(container);
@@ -113,7 +117,7 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
           back={() => void navigate('purchase')}
           onSaved={(id, approved) => { listView!.reload = true; void navigate((approved ? 'purchase/view/' : 'purchase/edit/') + encodeURIComponent(id)); }}
           onVoided={() => void navigate('purchase')}
-          onDirtyChange={onDirtyChange} notify={notify} denied={denied}
+          onDirtyChange={onDirtyChange} onUnresolvedWriteChange={onUnresolvedWriteChange} notify={notify} denied={denied}
         />,
       );
     } else if (route.startsWith('purchase/view/') || route.startsWith('purchase/edit/')) {
@@ -123,7 +127,7 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
           id={id} scope={scope} client={client} currentForm={currentForm} productReader={productReader}
           responsibleStaff={responsibleStaff} currentEmployee={currentEmployee}
           newRequestKey={options.newRequestKey} navigate={navigate}
-          onDirtyChange={onDirtyChange} notify={notify} denied={denied}
+          onDirtyChange={onDirtyChange} onUnresolvedWriteChange={onUnresolvedWriteChange} notify={notify} denied={denied}
         />,
       );
     } else {
@@ -132,17 +136,17 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
     }
 
     return {
-      dispose() { dirtyFlag = false; root.unmount(); container.remove(); },
-      canLeave() { return !dirtyFlag; },
-      canDiscard() { return true; },
-      discard() { dirtyFlag = false; return true; },
+      dispose() { dirtyFlag = false; unresolvedWriteFlag = false; root.unmount(); container.remove(); },
+      canLeave() { return !dirtyFlag && !unresolvedWriteFlag; },
+      canDiscard() { return !unresolvedWriteFlag; },
+      discard() { if (unresolvedWriteFlag) return false; dirtyFlag = false; return true; },
     };
   }
 
   return {
     prepare: () => Promise.resolve(),
     mount,
-    hasUnresolvedWrite: () => false,
-    dispose() { listView = null; dirtyFlag = false; },
+    hasUnresolvedWrite: () => unresolvedWriteFlag,
+    dispose() { listView = null; dirtyFlag = false; unresolvedWriteFlag = false; },
   };
 }

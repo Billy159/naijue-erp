@@ -755,11 +755,16 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.equal(mixedSameSku.length, 2, 'Same-SKU +5 and -3 lines must stay separate rows without collapsing to +2');
     assert.deepEqual(mixedSameSku.map(r => r.cells['00000000-0000-4000-8000-000000000961']?.quantity).sort(), ['-3', '5']);
 
-    // 2. Lost SAVE response reuses exact requestKey; lost APPROVE response reuses exact requestKey (idempotent replay, no duplicate draft / VERSION_CONFLICT)
+    // 2. Uncertain SAVE + edit -> retry queries readReceipt, adopts committed draft id/version, and updates THAT draft (no duplicate, sync onDirtyChange(false) before onSaved)
     const saveCalls: Array<{ requestKey: string; purchaseId: string | null; expectedVersion: number | null }> = [];
     const approveCalls: Array<{ requestKey: string; id: string; version: number }> = [];
+    const receiptCalls: string[] = [];
+    const committedReceipts = new Map<string, { operationId: string; purchaseId: string; version: number; status: 'DRAFT' | 'APPROVED'; ledgerEntryIds: string[] }>();
     let failFirstSave = true;
     let failFirstApprove = true;
+    let defaultsShouldThrow = true;
+    let dirtyStateAtOnSaved: boolean | null = null;
+    let latestDirty = false;
     const context = new ReadContext({ accountId: '00000000-0000-4000-8000-000000000501', sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' });
     const scope = context.createScope('purchase-editor-retry');
     const host = dom.window.document.getElementById('root') as HTMLElement;
@@ -771,16 +776,27 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
         client: {
           async readWarehouses() { return { page: 1, pageSize: 50, exactTotal: '1', items: [{ id: '00000000-0000-4000-8000-000000000301', name: '多立方总仓', hallId: '00000000-0000-4000-8000-000000000399', hallName: '总仓', enabled: true, hallEnabled: true, hasNonzeroInventory: true }] }; },
           async readSuppliers() { return { items: [{ id: '00000000-0000-4000-8000-000000000201', code: 'S1', name: '华美', enabled: true }], total: 1 }; },
-          async readProductDefaults() { throw new Error('network timeout'); },
+          async readProductDefaults() {
+            if (defaultsShouldThrow) throw new Error('network timeout');
+            return { items: [{ productId: '00000000-0000-4000-8000-000000000899', purchasePrice: '99.00', supplierId: null, supplierName: null, supplierEnabled: false }] };
+          },
+          async readReceipt(rk: string) {
+            receiptCalls.push(rk);
+            return committedReceipts.get(rk) ?? null;
+          },
           async save(rk: string, input: { purchaseId: string | null; expectedVersion: number | null }) {
             saveCalls.push({ requestKey: rk, purchaseId: input.purchaseId, expectedVersion: input.expectedVersion });
+            const res = { operationId: `op-s-${saveCalls.length}`, purchaseId: input.purchaseId ?? '00000000-0000-4000-8000-000000000101', version: (input.expectedVersion ?? 0) + 1, status: 'DRAFT' as const, ledgerEntryIds: [] };
+            committedReceipts.set(rk, res);
             if (failFirstSave) { failFirstSave = false; throw new Error('lost save response'); }
-            return { operationId: 'op-1', purchaseId: input.purchaseId ?? '00000000-0000-4000-8000-000000000101', version: (input.expectedVersion ?? 0) + 1, status: 'DRAFT', ledgerEntryIds: [] };
+            return res;
           },
           async transition(_act: string, rk: string, id: string, ver: number) {
             approveCalls.push({ requestKey: rk, id, version: ver });
+            const res = { operationId: `op-a-${approveCalls.length}`, purchaseId: id, version: ver + 1, status: 'APPROVED' as const, ledgerEntryIds: ['l-1'] };
+            committedReceipts.set(rk, res);
             if (failFirstApprove) { failFirstApprove = false; throw new Error('lost approve response'); }
-            return { operationId: 'op-2', purchaseId: id, version: ver + 1, status: 'APPROVED', ledgerEntryIds: ['l-1'] };
+            return res;
           },
         },
         currentForm: {
@@ -807,15 +823,15 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
         initialDetail: detail,
         newRequestKey: () => `rk-${Math.random()}`,
         back: () => {},
-        onSaved: (id: string, approved: boolean) => { savedEvent = { id, approved }; },
+        onSaved: (id: string, approved: boolean) => { dirtyStateAtOnSaved = latestDirty; savedEvent = { id, approved }; },
         onVoided: () => {},
-        onDirtyChange: () => {},
+        onDirtyChange: (d: boolean) => { latestDirty = d; },
         notify: () => {},
         denied: () => {},
       }));
     });
     const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
-    // 3. When readProductDefaults throws during barcode scan, scanner locks and never adds a 0.00 row
+    // 3. Default-price failure locks scan input; once defaults succeed, scanning +1 IN then -1 OUT creates TWO distinct rows (never cancels)
     const rowsBeforeScan = dom.window.document.querySelectorAll('.mx-table tbody tr').length;
     const openScanBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '扫码录入') as HTMLButtonElement;
     await actFn!(async () => { openScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
@@ -830,35 +846,61 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     });
     assert.equal(scanInput.disabled, true, 'Default-price failure during scan must lock scan input instead of silently inserting 0.00');
     assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr').length, rowsBeforeScan, 'Default-price failure must not insert a new row');
+    // Resume scanner and verify +1 IN and -1 OUT stay separate rows
+    defaultsShouldThrow = false;
+    const ignoreBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
+    await actFn!(async () => { ignoreBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-OK');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 25));
+    });
+    const outModeBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '扫码退回 (-1)') as HTMLButtonElement;
+    await actFn!(async () => { outModeBtn.click(); await new Promise(r => setTimeout(r, 10)); });
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-OK');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 25));
+    });
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr').length, rowsBeforeScan + 2, 'Scanning +1 IN then -1 OUT on same barcode must keep two distinct rows');
     const closeScanBtn = dom.window.document.querySelector('button[aria-label="关闭扫码抽屉"]') as HTMLButtonElement;
     await actFn!(async () => { closeScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
 
-    // Edit note so dirty=true -> first click saves v1->v2 then approve fails
+    // Edit note -> first click commits SAVE (v1->v2) on server but loses response -> edit note again -> retry recovers v2 via readReceipt and saves v2->v3, then loses APPROVE response
     const noteInput = dom.window.document.querySelector('input[aria-label="备注"]') as HTMLInputElement;
     await actFn!(async () => {
-      setter.call(noteInput, '改备注');
+      setter.call(noteInput, '改备注1');
       noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     const approveBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '审核入库') as HTMLButtonElement;
-    // First click: SAVE transport fails (uncertain) -> retry MUST reuse exact same SAVE requestKey!
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
     assert.equal(saveCalls.length, 1);
     assert.equal(approveCalls.length, 0);
 
-    // Second click: SAVE replays same requestKey and succeeds (v1->v2), then APPROVE transport fails (uncertain)
+    // Edit remarks while SAVE outcome was uncertain -> retry checks readReceipt, adopts v2, then saves v2->v3 on SAME purchaseId!
+    await actFn!(async () => {
+      setter.call(noteInput, '改备注2');
+      noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(receiptCalls.length, 1, 'Retry after uncertain SAVE must check server receipt first');
     assert.equal(saveCalls.length, 2);
-    assert.equal(saveCalls[1]!.requestKey, saveCalls[0]!.requestKey, 'Retrying after uncertain SAVE must reuse exact requestKey');
+    assert.equal(saveCalls[1]!.expectedVersion, 2, 'After recovering committed v2 receipt, edited retry must update v2 -> v3');
     assert.equal(approveCalls.length, 1);
-    assert.equal(approveCalls[0]!.version, 2);
+    assert.equal(approveCalls[0]!.version, 3);
     assert.match(dom.window.document.body.textContent ?? '', /草稿已保存，但审核失败/);
 
-    // Third click: retries APPROVE directly on v2 reusing exact APPROVE requestKey (no re-SAVE, no VERSION_CONFLICT)
+    // Third click: checks APPROVE receipt, sees committed v4 approval, clears dirty synchronously BEFORE onSaved
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
-    assert.equal(saveCalls.length, 2, 'Retrying approve must not re-save or duplicate draft');
-    assert.equal(approveCalls.length, 2);
-    assert.equal(approveCalls[1]!.requestKey, approveCalls[0]!.requestKey, 'Retrying after uncertain APPROVE must reuse exact requestKey');
-    assert.equal(approveCalls[1]!.version, 2);
+    assert.equal(receiptCalls.length, 2);
+    assert.equal(approveCalls.length, 1, 'Committed approval recovered via receipt must not resend APPROVE');
+    assert.equal(dirtyStateAtOnSaved, false, 'onDirtyChange(false) must fire synchronously BEFORE onSaved');
     assert.deepEqual(savedEvent, { id: '00000000-0000-4000-8000-000000000101', approved: true });
     context.clear();
   } finally {

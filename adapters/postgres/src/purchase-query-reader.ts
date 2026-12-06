@@ -7,7 +7,7 @@ import { activePurchaseRead } from "../../../packages/application/src/purchase-s
 import type { TransferCatalogSizeGroup, TransferCatalogSku, TransferWarehousePage, TransferWarehouseQuery } from "../../../packages/application/src/transfer-query-ports.ts";
 import type { PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
+import { businessDate, decimalToMinor, entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import { booleanValue, integerValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
@@ -175,7 +175,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
     return this.snapshot(read, async query => {
       const row = (await query(`WITH matched AS (SELECT h.id, h.total_amount ${RELATIONS} WHERE ${p.where()})
         SELECT COUNT(DISTINCT m.id)::text AS doc_count,
-          COALESCE((SELECT SUM(m2.total_amount) FROM matched m2), 0)::numeric(18,2)::text AS total_amount,
+          COALESCE((SELECT SUM(m2.total_amount::numeric) FROM matched m2), 0)::text AS total_amount,
           COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity ELSE 0 END), 0)::text AS in_qty,
           COALESCE(SUM(CASE WHEN l.quantity < 0 THEN -l.quantity ELSE 0 END), 0)::text AS ret_qty,
           COALESCE(SUM(l.quantity), 0)::text AS net_qty
@@ -183,7 +183,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
       return {
         documentCount: bigintVal(row.doc_count), incomingQuantity: bigintVal(row.in_qty),
         returnQuantity: bigintVal(row.ret_qty), netQuantity: bigintVal(row.net_qty),
-        totalAmount: moneyFromSql(row.total_amount),
+        totalAmount: decimalToMinor(stringValue(row.total_amount), { scale: 2 }),
       };
     });
   }

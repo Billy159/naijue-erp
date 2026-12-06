@@ -1,4 +1,5 @@
-import { createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-query.ts';
+import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
+import { cancelBody, resolveSameOriginBase } from '../transport/http-stream.ts';
 import { createPartyHttpClient } from '../parties/http-client.ts';
 import type { PartyPageSize } from '../parties/contracts.ts';
 import type {
@@ -21,6 +22,10 @@ export function createPurchaseHttpClient(options: HttpQueryOptions) {
   const http = createHttpJsonQuery(options);
   const commandHttp = createHttpJsonQuery(options, 512 * 1024);
   const parties = createPartyHttpClient(options);
+  const base = resolveSameOriginBase(options.origin, options.basePath, {
+    originMessage: 'An explicit HTTP application origin is required.',
+    clientMessage: 'An explicit same-origin HTTP application origin and basePath are required.',
+  });
   return Object.freeze({
     readList(filter: PurchaseFilterDraft, page: number, pageSize: number, signal: AbortSignal): Promise<PurchaseListPageDto> {
       return http.post('/purchases/query', { filter: serializeFilter(filter), page, pageSize }, signal, v => v as PurchaseListPageDto);
@@ -58,6 +63,19 @@ export function createPurchaseHttpClient(options: HttpQueryOptions) {
     },
     transition(action: 'APPROVE' | 'UNAPPROVE' | 'VOID', requestKey: string, purchaseId: string, expectedVersion: number, signal: AbortSignal): Promise<PurchaseCommandResultDto> {
       return commandHttp.post('/purchases/commands', { action, requestKey, purchaseId, expectedVersion }, signal, v => v as PurchaseCommandResultDto);
+    },
+    async readReceipt(requestKey: string, signal: AbortSignal): Promise<PurchaseCommandResultDto | null> {
+      const response = await options.fetch(`${base}/purchases/receipts/${encodeURIComponent(requestKey)}`, {
+        method: 'GET', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
+        redirect: 'error', headers: { Accept: 'application/json' }, signal,
+      });
+      if (response.status === 404) { await cancelBody(response); return null; }
+      if (response.status === 401) { await cancelBody(response); throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401); }
+      if (response.status === 403) { await cancelBody(response); throw new HttpQueryError('forbidden', 'FORBIDDEN', 403); }
+      if (response.status !== 200) { await cancelBody(response); throw new HttpQueryError('unavailable', 'RECEIPT_UNAVAILABLE', response.status); }
+      const payload = await response.json() as { readonly result?: PurchaseCommandResultDto };
+      if (!payload?.result?.purchaseId) throw new HttpQueryError('malformed-response', 'INVALID_RECEIPT', 200);
+      return payload.result;
     },
   });
 }

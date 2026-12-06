@@ -74,6 +74,19 @@ function freshRowKey() {
 function isDefiniteNonCommit(err: unknown): boolean {
   return err instanceof HttpQueryError && ['invalid-request', 'forbidden', 'unauthenticated', 'not-found', 'conflict', 'too-large'].includes(err.kind);
 }
+function rowScanSign(row: MatrixRow, bt: PurchaseBusinessType): 'IN' | 'OUT' | 'EMPTY' | 'MIXED' {
+  if (bt === 'RETURN') return 'OUT';
+  let hasPos = false, hasNeg = false;
+  for (const cell of Object.values(row.cells)) {
+    const q = normalizeCellQty(cell.quantity, bt);
+    if (q !== null && q > 0n) hasPos = true;
+    if (q !== null && q < 0n) hasNeg = true;
+  }
+  if (hasPos && hasNeg) return 'MIXED';
+  if (hasPos) return 'IN';
+  if (hasNeg) return 'OUT';
+  return 'EMPTY';
+}
 
 export function buildInitialPurchaseRows(detail: PurchaseDetailDto): MatrixRow[] {
   const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(detail.catalog.skus.map(s => [s.skuId, s]));
@@ -130,6 +143,7 @@ export function PurchasesEditor(p: {
   onSaved: (id: string, approved: boolean) => void;
   onVoided: () => void;
   onDirtyChange: (dirty: boolean) => void;
+  onUnresolvedWriteChange?: (unresolved: boolean) => void;
   notify: (msg: string) => void;
   denied: (error: HttpQueryError) => void;
 }) {
@@ -156,8 +170,24 @@ export function PurchasesEditor(p: {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const pendingSaveKeyRef = useRef<string | null>(null);
+  const editedDuringPendingSaveRef = useRef(false);
   const pendingApproveRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
   const pendingVoidRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
+  const syncUnresolved = (inFlight: boolean) => {
+    p.onUnresolvedWriteChange?.(inFlight || pendingSaveKeyRef.current !== null || pendingApproveRef.current !== null || pendingVoidRef.current !== null);
+  };
+  const markDirty = () => {
+    setDirty(true);
+    dirtyRef.current = true;
+    if (pendingSaveKeyRef.current !== null) editedDuringPendingSaveRef.current = true;
+    p.onDirtyChange(true);
+  };
+  const markClean = () => {
+    setDirty(false);
+    dirtyRef.current = false;
+    editedDuringPendingSaveRef.current = false;
+    p.onDirtyChange(false);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmVoid, setConfirmVoid] = useState(false);
@@ -281,22 +311,22 @@ export function PurchasesEditor(p: {
       if (prev.some(r => r.productId === prod.id && r.colorId === colorId && r.fitId === fitId && r.unitPrice === unitPrice)) return prev;
       return [...prev, { key: freshRowKey(), productId: prod.id, productCode: prod.code, productName: prod.name, sizeGroupId: prod.sizeGroupId ?? skus[0]?.sizeGroupId ?? 'other', colorId, colorName, fitId, fitName, unitPrice, cells: {}, skuBySize }];
     });
-    setDirty(true);
+    markDirty();
   };
 
   const updateCell = (rowKey: string, sizeId: string, value: string) => {
     setRows(prev => prev.map(r => r.key !== rowKey ? r : {
       ...r, cells: { ...r.cells, [sizeId]: { ...(r.cells[sizeId] ?? {}), ...(r.skuBySize[sizeId] ? { skuId: r.skuBySize[sizeId] } : {}), quantity: value } },
     }));
-    setDirty(true);
+    markDirty();
   };
   const updatePrice = (rowKey: string, value: string) => {
     setRows(prev => prev.map(r => r.key === rowKey ? { ...r, unitPrice: value } : r));
-    setDirty(true);
+    markDirty();
   };
   const removeRow = (rowKey: string) => {
     setRows(prev => prev.filter(r => r.key !== rowKey));
-    setDirty(true);
+    markDirty();
   };
 
   // Barcode scan handler with error lock
@@ -318,11 +348,16 @@ export function PurchasesEditor(p: {
       const sku = res.sku;
       const defaultPrice = await applyProductDefaults(sku.productId);
       const delta = (businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n;
+      const wantedSign: 'IN' | 'OUT' = delta < 0n ? 'OUT' : 'IN';
       let afterQty = delta.toString();
       setRows(prev => {
-        let idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice);
+        const compatible = (r: MatrixRow) => {
+          const sign = rowScanSign(r, businessType);
+          return sign === wantedSign || sign === 'EMPTY';
+        };
+        let idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice && compatible(r));
         if (idx < 0) {
-          const sameSpec = prev.map((r, i) => (r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId ? i : -1)).filter(i => i >= 0);
+          const sameSpec = prev.map((r, i) => (r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && compatible(r) ? i : -1)).filter(i => i >= 0);
           if (sameSpec.length === 1) idx = sameSpec[0]!;
         }
         if (idx >= 0) {
@@ -342,7 +377,7 @@ export function PurchasesEditor(p: {
           cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } },
         }];
       });
-      setDirty(true);
+      markDirty();
       setScanStatus('success');
       setScanMsg(`${sku.productCode} ${sku.productName} · ${sku.colorName}/${sku.fitName}/${sku.sizeName}（当前 ${afterQty} 件）`);
       setScanLog(prev => [{ key: `${Date.now()}-${sku.id}`, code: sku.productCode, name: sku.productName, spec: `${sku.colorName}/${sku.fitName}/${sku.sizeName}`, delta: Number(delta), after: afterQty }, ...prev].slice(0, 60));
@@ -421,12 +456,28 @@ export function PurchasesEditor(p: {
   const submitSave = async (andApprove: boolean) => {
     const check = collectLines();
     if (check.error || !check.lines) { setError(check.error ?? '请检查表单输入。'); return; }
-    setBusy(true); setError('');
+    setBusy(true); setError(''); syncUnresolved(true);
     try {
       let target = savedDocRef.current;
+      // Recover any uncertain prior SAVE via server receipt before deciding whether to SAVE again
+      if (pendingSaveKeyRef.current !== null) {
+        const recovered = await p.client.readReceipt(pendingSaveKeyRef.current, p.scope.signal);
+        pendingSaveKeyRef.current = null;
+        if (recovered !== null) {
+          target = { id: recovered.purchaseId, version: recovered.version };
+          savedDocRef.current = target;
+          setSavedDoc(target);
+          pendingApproveRef.current = null;
+          if (!editedDuringPendingSaveRef.current) markClean();
+          else editedDuringPendingSaveRef.current = false;
+        } else {
+          editedDuringPendingSaveRef.current = false;
+        }
+      }
       if (!andApprove || !target || dirtyRef.current) {
-        const saveKey = pendingSaveKeyRef.current ?? p.newRequestKey();
+        const saveKey = p.newRequestKey();
         pendingSaveKeyRef.current = saveKey;
+        editedDuringPendingSaveRef.current = false;
         try {
           const saveRes = await p.client.save(saveKey, {
             purchaseId: target?.id ?? null,
@@ -444,16 +495,25 @@ export function PurchasesEditor(p: {
           target = { id: saveRes.purchaseId, version: saveRes.version };
           savedDocRef.current = target;
           setSavedDoc(target);
-          setDirty(false);
-          dirtyRef.current = false;
+          markClean();
         } catch (saveErr) {
-          if (isDefiniteNonCommit(saveErr)) pendingSaveKeyRef.current = null;
+          if (isDefiniteNonCommit(saveErr)) { pendingSaveKeyRef.current = null; editedDuringPendingSaveRef.current = false; }
           throw saveErr;
         }
       }
       if (andApprove) {
         const targetKey = `${target.id}:${target.version}`;
-        const approveKey = pendingApproveRef.current?.targetKey === targetKey ? pendingApproveRef.current.requestKey : p.newRequestKey();
+        if (pendingApproveRef.current?.targetKey === targetKey) {
+          const recoveredApprove = await p.client.readReceipt(pendingApproveRef.current.requestKey, p.scope.signal);
+          pendingApproveRef.current = null;
+          if (recoveredApprove !== null) {
+            markClean(); syncUnresolved(false);
+            p.notify(businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。');
+            p.onSaved(target.id, true);
+            return;
+          }
+        }
+        const approveKey = p.newRequestKey();
         pendingApproveRef.current = { requestKey: approveKey, targetKey };
         try {
           await p.client.transition('APPROVE', approveKey, target.id, target.version, p.scope.signal);
@@ -467,32 +527,43 @@ export function PurchasesEditor(p: {
           return;
         }
       }
+      markClean(); syncUnresolved(false);
       p.notify(andApprove ? (businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。') : '进货单草稿已保存。');
       p.onSaved(target.id, andApprove);
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setError(err instanceof Error ? err.message : '提交失败，请检查后重试。');
-    } finally { setBusy(false); }
+    } finally { setBusy(false); syncUnresolved(false); }
   };
 
   const doVoid = async () => {
     const target = savedDocRef.current;
     if (!target) return;
-    setBusy(true); setError('');
+    setBusy(true); setError(''); syncUnresolved(true);
     const targetKey = `${target.id}:${target.version}`;
-    const voidKey = pendingVoidRef.current?.targetKey === targetKey ? pendingVoidRef.current.requestKey : p.newRequestKey();
-    pendingVoidRef.current = { requestKey: voidKey, targetKey };
     try {
+      if (pendingVoidRef.current?.targetKey === targetKey) {
+        const recovered = await p.client.readReceipt(pendingVoidRef.current.requestKey, p.scope.signal);
+        pendingVoidRef.current = null;
+        if (recovered !== null) {
+          markClean(); setConfirmVoid(false); syncUnresolved(false);
+          p.notify('进货单已作废。');
+          p.onVoided();
+          return;
+        }
+      }
+      const voidKey = p.newRequestKey();
+      pendingVoidRef.current = { requestKey: voidKey, targetKey };
       await p.client.transition('VOID', voidKey, target.id, target.version, p.scope.signal);
       pendingVoidRef.current = null;
-      setDirty(false); setConfirmVoid(false);
+      markClean(); setConfirmVoid(false); syncUnresolved(false);
       p.notify('进货单已作废。');
       p.onVoided();
     } catch (err) {
       if (isDefiniteNonCommit(err)) pendingVoidRef.current = null;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setError(err instanceof Error ? err.message : '作废失败，请重试。');
-    } finally { setBusy(false); }
+    } finally { setBusy(false); syncUnresolved(false); }
   };
 
   const sections = useMemo(() => {
@@ -526,11 +597,11 @@ export function PurchasesEditor(p: {
         <div className="purchase-doc-grid">
           <label className="tc-gold-field">
             <span className="tc-required-label">单据日期<span className="ui-required"> *</span></span>
-            <span className="tc-arco-date-host"><SourceDate required label="单据日期" value={date} disabled={busy} change={v => { setDate(v ?? currentBusinessDate()); setDirty(true); }} /></span>
+            <span className="tc-arco-date-host"><SourceDate required label="单据日期" value={date} disabled={busy} change={v => { setDate(v ?? currentBusinessDate()); markDirty(); }} /></span>
           </label>
           <label className="tc-gold-field">
             <span className="tc-required-label">业务类型<span className="ui-required"> *</span></span>
-            <select aria-label="业务类型" className="purchase-native-select" value={businessType} disabled={busy} onChange={e => { setBusinessType(e.target.value as PurchaseBusinessType); setDirty(true); }}>
+            <select aria-label="业务类型" className="purchase-native-select" value={businessType} disabled={busy} onChange={e => { setBusinessType(e.target.value as PurchaseBusinessType); markDirty(); }}>
               <option value="PURCHASE">{purchaseBusinessTypeLabels.PURCHASE}</option>
               <option value="RETURN">{purchaseBusinessTypeLabels.RETURN}</option>
             </select>
@@ -541,7 +612,7 @@ export function PurchasesEditor(p: {
               <FlatSelect className="ui-flat-select" aria-label="供应商" placeholder="搜索并选择供应商" value={supplier?.id} disabled={busy} showSearch filterOption={false}
                 getPopupContainer={() => portal}
                 onSearch={q => void p.client.readSuppliers(q, 1, 50, p.scope.signal).then(res => setSuppliers(res.items), () => {})}
-                onChange={val => { const found = suppliers.find(s => s.id === val); if (found) { setSupplier({ id: found.id, name: found.name }); setDirty(true); } }}
+                onChange={val => { const found = suppliers.find(s => s.id === val); if (found) { setSupplier({ id: found.id, name: found.name }); markDirty(); } }}
                 renderFormat={() => <span className="ui-single-tag">{supplier?.name ?? ''}</span>}>
                 {(supplier && !suppliers.some(s => s.id === supplier.id) ? [{ id: supplier.id, name: supplier.name, code: '' }, ...suppliers] : suppliers)
                   .map(s => <Select.Option key={s.id} value={s.id}>{s.name}{s.code ? ` (${s.code})` : ''}</Select.Option>)}
@@ -554,7 +625,7 @@ export function PurchasesEditor(p: {
               <FlatSelect className="ui-flat-select" aria-label="仓库" placeholder="选择仓库" value={warehouse?.id} disabled={busy} showSearch filterOption={false}
                 getPopupContainer={() => portal}
                 onSearch={q => void p.client.readWarehouses(q, 1, 50, p.scope.signal).then(res => setWarehouses(res.items), () => {})}
-                onChange={val => { const found = warehouses.find(w => w.id === val); if (found) { setWarehouse({ id: found.id, name: found.name }); setDirty(true); } }}
+                onChange={val => { const found = warehouses.find(w => w.id === val); if (found) { setWarehouse({ id: found.id, name: found.name }); markDirty(); } }}
                 renderFormat={() => <span className="ui-single-tag">{warehouse?.name ?? ''}</span>}>
                 {(warehouse && !warehouses.some(w => w.id === warehouse.id) ? [{ id: warehouse.id, name: warehouse.name }, ...warehouses] : warehouses)
                   .map(w => <Select.Option key={w.id} value={w.id}>{w.name}</Select.Option>)}
@@ -565,7 +636,7 @@ export function PurchasesEditor(p: {
           <label className="tc-gold-field tc-gold-meta">
             <span>负责人</span>
             <ResponsibleSelect scope={p.scope} capability={p.responsibleStaff} selected={responsible} disabled={busy} denied={p.denied}
-              change={val => { setResponsible(val); setDirty(true); }} />
+              change={val => { setResponsible(val); markDirty(); }} />
           </label>
           <div className="tc-gold-entry-actions">
             <button type="button" className="btn primary" disabled={busy} onClick={e => { setScanAnchor(e.currentTarget); setScanOpen(true); }}>扫码录入</button>
@@ -573,7 +644,7 @@ export function PurchasesEditor(p: {
         </div>
       </div>
 
-      <label className="tc-note-row"><span>备注</span><input aria-label="备注" placeholder="输入本单备注（可选）" disabled={busy} value={note} onChange={e => { setNote(e.target.value); setDirty(true); }} /></label>
+      <label className="tc-note-row"><span>备注</span><input aria-label="备注" placeholder="输入本单备注（可选）" disabled={busy} value={note} onChange={e => { setNote(e.target.value); markDirty(); }} /></label>
       {error && <div id="tc-error" role="alert">{error}</div>}
 
       <div className="tc-layout mx-transfer-layout">
