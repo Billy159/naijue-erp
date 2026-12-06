@@ -736,7 +736,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
           { skuId: '00000000-0000-4000-8000-000000000701', productId: '00000000-0000-4000-8000-000000000801', productCode: 'P1', productName: '外套', colorId: '00000000-0000-4000-8000-000000000901', colorName: '黑', fitId: '00000000-0000-4000-8000-000000000951', fitName: '标准', sizeId: '00000000-0000-4000-8000-000000000961', sizeGroupId: '00000000-0000-4000-8000-000000000971' },
           { skuId: '00000000-0000-4000-8000-000000000702', productId: '00000000-0000-4000-8000-000000000801', productCode: 'P1', productName: '外套', colorId: '00000000-0000-4000-8000-000000000901', colorName: '黑', fitId: '00000000-0000-4000-8000-000000000951', fitName: '标准', sizeId: '00000000-0000-4000-8000-000000000962', sizeGroupId: '00000000-0000-4000-8000-000000000971' },
         ],
-        sizeGroups: [{ sizeGroupId: '00000000-0000-4000-8000-000000000971', code: 'G1', name: '上衣', members: [{ sizeId: '00000000-0000-4000-8000-000000000961', code: 'M', name: 'M', displayOrder: 1 }, { sizeId: '00000000-0000-4000-8000-000000000962', code: 'L', name: 'L', displayOrder: 2 }] }],
+        sizeGroups: [{ sizeGroupId: '00000000-0000-4000-8000-000000000971', code: 'G1', name: '上衣', members: [{ sizeId: '00000000-0000-4000-8000-000000000961', code: 'M', name: 'M', displayOrder: 1 }, { sizeId: '00000000-0000-4000-8000-000000000962', code: 'L', name: 'L', displayOrder: 2 }, { sizeId: '00000000-0000-4000-8000-000000000969', code: 'XL', name: 'XL', displayOrder: 3 }] }],
       },
     };
     const rows = mod.buildInitialPurchaseRows(detail);
@@ -859,6 +859,26 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     defaultsShouldThrow = false;
     const ignoreBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
     await actFn!(async () => { ignoreBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+    // 3b. Rapid back-to-back scans while first lookup is in flight enqueue cleanly without dropping or concatenating
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-OK');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      setter.call(scanInput, 'BC-OK');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 40));
+    });
+    const inRowInputs = Array.from(dom.window.document.querySelectorAll('.mx-table tbody tr'))[rowsBeforeScan]!.querySelectorAll<HTMLInputElement>('input.purchase-qty-input');
+    assert.ok(Array.from(inRowInputs).some(el => el.value === '2'), 'Two rapid back-to-back scans must both accumulate to 2 without dropping');
+    // 3c. Large 14-digit int64 quantity increments cleanly during scan instead of tripping 12-digit cap
+    const targetQtyInput = Array.from(inRowInputs).find(el => el.value === '2')!;
+    await actFn!(async () => {
+      setter.call(targetQtyInput, '10000000000000');
+      targetQtyInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
     await actFn!(async () => {
       setter.call(scanInput, 'BC-OK');
       scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
@@ -866,6 +886,12 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     await actFn!(async () => {
       scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       await new Promise(r => setTimeout(r, 25));
+    });
+    assert.equal(targetQtyInput.value, '10000000000001', 'Scanning over a 14-digit int64 quantity must increment cleanly');
+    // Restore to small quantity so later save stays within normal bounds
+    await actFn!(async () => {
+      setter.call(targetQtyInput, '2');
+      targetQtyInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     const outModeBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '扫码退回 (-1)') as HTMLButtonElement;
     await actFn!(async () => { outModeBtn.click(); await new Promise(r => setTimeout(r, 10)); });

@@ -103,4 +103,17 @@ test("purchase slip print renders title, supplier/warehouse metadata, hidePurcha
 
   const voidHtml = createDocumentPrintHtml(purchaseDocumentOutput(samplePurchase("VOID")));
   assert.match(voidHtml, /【已作废】本单已作废，不计入有效进货/);
+
+  // Ordinary PURCHASE with only negative return lines prints 退货共 3 件, never 进货共 0 件
+  const negOnlyBase = samplePurchase("APPROVED");
+  const negOnly = purchaseDocumentOutput({
+    ...negOnlyBase,
+    document: {
+      ...negOnlyBase.document,
+      header: { ...negOnlyBase.document.header, businessType: "PURCHASE", totalAmount: "-24000" },
+      lines: [{ ...negOnlyBase.document.lines[1]!, quantity: "-3", lineAmount: "-24000" }],
+    },
+  });
+  assert.equal(negOnly.slipPrint?.purchase?.qtySummaryText, "退货共 3 件");
+  assert.match(createDocumentPrintHtml(negOnly), /退货共 3 件/);
 });

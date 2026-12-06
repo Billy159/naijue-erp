@@ -316,7 +316,7 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
       });
     }
   }
-  const qtySummaryText = inQty > 0n && retQty > 0n ? `进货 ${inQty} 件 · 退货 ${retQty} 件 · 净入库 ${totalQuantity} 件` : h.businessType === 'RETURN' ? `退货共 ${retQty} 件` : `进货共 ${inQty} 件`;
+  const qtySummaryText = inQty > 0n && retQty > 0n ? `进货 ${inQty} 件 · 退货 ${retQty} 件 · 净入库 ${totalQuantity} 件` : retQty > 0n ? `退货共 ${retQty} 件` : `进货共 ${inQty} 件`;
   return {
     kind: 'purchase', status: h.status, number: h.number, businessDate: h.businessDate, slotCount, rows, totalQuantity: totalQuantity.toString(),
     note: cleanInline(h.note?.trim() ?? ''), responsibleName: cleanInline(data.references.responsibleName?.trim() || '—'),

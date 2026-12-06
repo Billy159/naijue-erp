@@ -124,11 +124,14 @@ export function buildInitialPurchaseRows(detail: PurchaseDetailDto): MatrixRow[]
   return rows;
 }
 
+const MAX_REVERSIBLE_QTY = 9_223_372_036_854_775_807n;
+
 function normalizeCellQty(raw: string, businessType: PurchaseBusinessType): bigint | null {
   const s = raw.trim();
-  if (s === '' || s === '0') return 0n;
-  if (!/^-?[1-9]\d{0,12}$/.test(s)) return null;
+  if (s === '' || s === '0' || s === '-0') return 0n;
+  if (!/^-?[1-9]\d{0,18}$/.test(s)) return null;
   const n = BigInt(s);
+  if (n < -MAX_REVERSIBLE_QTY || n > MAX_REVERSIBLE_QTY) return null;
   return businessType === 'RETURN' ? (n > 0n ? -n : n) : n;
 }
 
@@ -165,6 +168,8 @@ export function PurchasesEditor(p: {
   );
   const [note, setNote] = useState(initH?.note ?? '');
   const [rows, setRows] = useState<MatrixRow[]>(() => (p.initialDetail ? buildInitialPurchaseRows(p.initialDetail) : []));
+  const rowsRef = useRef<MatrixRow[]>(rows);
+  rowsRef.current = rows;
   const [savedDoc, setSavedDoc] = useState<{ id: string; version: number } | null>(() => (initH ? { id: initH.id, version: initH.version } : null));
   const savedDocRef = useRef<{ id: string; version: number } | null>(savedDoc);
   savedDocRef.current = savedDoc;
@@ -219,6 +224,8 @@ export function PurchasesEditor(p: {
   const [scanStatus, setScanStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const scanStatusRef = useRef(scanStatus);
   scanStatusRef.current = scanStatus;
+  const scanQueueRef = useRef<Array<{ readonly code: string; readonly delta: bigint }>>([]);
+  const scanDrainingRef = useRef(false);
   const [scanMsg, setScanMsg] = useState('');
   const [scanFailedCode, setScanFailedCode] = useState('');
   const [scanLog, setScanLog] = useState<{ key: string; code: string; name: string; spec: string; delta: number; after: string }[]>([]);
@@ -242,7 +249,11 @@ export function PurchasesEditor(p: {
     void p.client.readSuppliers('', 1, 50, signal).then(res => { if (!signal.aborted) setSuppliers(res.items); }, () => {});
     void p.currentForm.readSizeGroups({ search: '', page: 1, pageSize: 100 }, signal).then(res => {
       if (signal.aborted) return;
-      setSizeGroups(new Map(res.items.map(g => [g.id, g])));
+      setSizeGroups(prev => {
+        const next = new Map(prev);
+        for (const g of res.items) next.set(g.id, g);
+        return next;
+      });
     }, () => {});
   }, [p.scope]);
 
@@ -336,67 +347,109 @@ export function PurchasesEditor(p: {
     markDirty();
   };
 
-  // Barcode scan handler with error lock
-  const handleScan = async () => {
-    if (busyRef.current || scanStatusRef.current === 'error' || scanStatusRef.current === 'loading') return;
-    const code = scanRaw.trim();
-    if (!code) return;
-    setScanRaw(''); setScanStatus('loading'); scanStatusRef.current = 'loading'; setScanMsg('');
+  // Sequential barcode scan queue with immediate input clear and error lock
+  const lockScanError = (code: string, message: string) => {
+    scanQueueRef.current.length = 0;
+    setScanFailedCode(code);
+    setScanMsg(message);
+    setScanStatus('error');
+    scanStatusRef.current = 'error';
+    playScanBeep();
+    requestAnimationFrame(() => scanRetryRef.current?.focus({ preventScroll: true }));
+  };
+
+  const isScanLocked = () => scanStatusRef.current === 'error';
+
+  const drainScanQueue = async () => {
+    if (scanDrainingRef.current) return;
+    scanDrainingRef.current = true;
+    setScanStatus('loading');
+    scanStatusRef.current = 'loading';
+    setScanMsg('');
     try {
-      const res = await p.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code }, p.scope.signal);
-      if (res.state !== 'FOUND' || !res.sku) {
-        setScanFailedCode(code);
-        setScanMsg(res.state === 'UNAVAILABLE' ? '该条码对应的商品规格已停用，请核对吊牌。' : '未找到对应商品条码，请检查吊牌或商品条码档案。');
-        setScanStatus('error');
-        playScanBeep();
-        requestAnimationFrame(() => scanRetryRef.current?.focus({ preventScroll: true }));
-        return;
+      while (scanQueueRef.current.length > 0) {
+        if (busyRef.current || isScanLocked() || !p.scope.active) {
+          scanQueueRef.current.length = 0;
+          break;
+        }
+        const { code, delta } = scanQueueRef.current.shift()!;
+        try {
+          const res = await p.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code }, p.scope.signal);
+          if (res.state !== 'FOUND' || !res.sku) {
+            lockScanError(code, res.state === 'UNAVAILABLE' ? '该条码对应的商品规格已停用，请核对吊牌。' : '未找到对应商品条码，请检查吊牌或商品条码档案。');
+            return;
+          }
+          const sku = res.sku;
+          const defaultPrice = await applyProductDefaults(sku.productId);
+          const wantedSign: 'IN' | 'OUT' = delta < 0n ? 'OUT' : 'IN';
+          const prev = rowsRef.current;
+          const compatible = (r: MatrixRow) => {
+            const sign = rowScanSign(r, businessType);
+            return sign === wantedSign || sign === 'EMPTY';
+          };
+          let idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice && compatible(r));
+          if (idx < 0) {
+            const sameSpec = prev.map((r, i) => (r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && compatible(r) ? i : -1)).filter(i => i >= 0);
+            if (sameSpec.length === 1) idx = sameSpec[0]!;
+          }
+          let afterQty = delta.toString();
+          let nextRows: MatrixRow[];
+          if (idx >= 0) {
+            const target = prev[idx]!;
+            const rawExisting = target.cells[sku.sizeId]?.quantity ?? '';
+            const oldVal = normalizeCellQty(rawExisting, businessType);
+            if (oldVal === null) {
+              lockScanError(code, '当前规格已有非法或超限数量，请先核对主表明细后再扫码。');
+              return;
+            }
+            const nextVal = oldVal + delta;
+            if (nextVal < -MAX_REVERSIBLE_QTY || nextVal > MAX_REVERSIBLE_QTY) {
+              lockScanError(code, '扫码后数量超出系统上限，请拆单录入。');
+              return;
+            }
+            afterQty = nextVal.toString();
+            const nextCells = { ...target.cells, [sku.sizeId]: { ...(target.cells[sku.sizeId] ?? {}), skuId: sku.id, quantity: nextVal === 0n ? '' : nextVal.toString() } };
+            nextRows = [...prev];
+            nextRows[idx] = { ...target, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: nextCells };
+          } else {
+            nextRows = [...prev, {
+              key: freshRowKey(),
+              productId: sku.productId, productCode: sku.productCode, productName: sku.productName,
+              sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName,
+              unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id },
+              cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } },
+            }];
+          }
+          rowsRef.current = nextRows;
+          setRows(nextRows);
+          markDirty();
+          setScanMsg(`${sku.productCode} ${sku.productName} · ${sku.colorName}/${sku.fitName}/${sku.sizeName}（当前 ${afterQty} 件）`);
+          setScanLog(oldLog => [{ key: `${Date.now()}-${Math.random()}-${sku.id}`, code: sku.productCode, name: sku.productName, spec: `${sku.colorName}/${sku.fitName}/${sku.sizeName}`, delta: Number(delta), after: afterQty }, ...oldLog].slice(0, 60));
+        } catch (err) {
+          if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { scanQueueRef.current.length = 0; p.denied(err); return; }
+          lockScanError(code, '条码核对失败，已暂停扫码，请重试。');
+          return;
+        }
       }
-      const sku = res.sku;
-      const defaultPrice = await applyProductDefaults(sku.productId);
-      const delta = (businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n;
-      const wantedSign: 'IN' | 'OUT' = delta < 0n ? 'OUT' : 'IN';
-      let afterQty = delta.toString();
-      setRows(prev => {
-        const compatible = (r: MatrixRow) => {
-          const sign = rowScanSign(r, businessType);
-          return sign === wantedSign || sign === 'EMPTY';
-        };
-        let idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice && compatible(r));
-        if (idx < 0) {
-          const sameSpec = prev.map((r, i) => (r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && compatible(r) ? i : -1)).filter(i => i >= 0);
-          if (sameSpec.length === 1) idx = sameSpec[0]!;
-        }
-        if (idx >= 0) {
-          const target = prev[idx]!;
-          const oldVal = normalizeCellQty(target.cells[sku.sizeId]?.quantity ?? '0', businessType) ?? 0n;
-          const nextVal = oldVal + delta;
-          afterQty = nextVal.toString();
-          const nextCells = { ...target.cells, [sku.sizeId]: { ...(target.cells[sku.sizeId] ?? {}), skuId: sku.id, quantity: nextVal === 0n ? '' : nextVal.toString() } };
-          const copy = [...prev]; copy[idx] = { ...target, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: nextCells };
-          return copy;
-        }
-        return [...prev, {
-          key: freshRowKey(),
-          productId: sku.productId, productCode: sku.productCode, productName: sku.productName,
-          sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName,
-          unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id },
-          cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } },
-        }];
-      });
-      markDirty();
-      setScanStatus('success');
-      setScanMsg(`${sku.productCode} ${sku.productName} · ${sku.colorName}/${sku.fitName}/${sku.sizeName}（当前 ${afterQty} 件）`);
-      setScanLog(prev => [{ key: `${Date.now()}-${sku.id}`, code: sku.productCode, name: sku.productName, spec: `${sku.colorName}/${sku.fitName}/${sku.sizeName}`, delta: Number(delta), after: afterQty }, ...prev].slice(0, 60));
-      requestAnimationFrame(() => scanInputRef.current?.focus({ preventScroll: true }));
-    } catch (err) {
-      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { p.denied(err); return; }
-      setScanFailedCode(code);
-      setScanMsg('条码核对失败，已暂停扫码，请重试。');
-      setScanStatus('error');
-      playScanBeep();
-      requestAnimationFrame(() => scanRetryRef.current?.focus({ preventScroll: true }));
+      if (!isScanLocked()) {
+        setScanStatus('success');
+        scanStatusRef.current = 'success';
+        requestAnimationFrame(() => scanInputRef.current?.focus({ preventScroll: true }));
+      }
+    } finally {
+      scanDrainingRef.current = false;
     }
+  };
+
+  const enqueueScan = (rawValue?: string) => {
+    if (busyRef.current || isScanLocked()) return;
+    const code = (rawValue ?? scanInputRef.current?.value ?? scanRaw).trim();
+    if (!code) return;
+    if (scanInputRef.current) scanInputRef.current.value = '';
+    setScanRaw('');
+    const delta = (businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n;
+    scanQueueRef.current.push({ code, delta });
+    if (!scanDrainingRef.current) void drainScanQueue();
   };
 
   useLayoutEffect(() => {
@@ -463,10 +516,33 @@ export function PurchasesEditor(p: {
 
   const submitSave = async (andApprove: boolean) => {
     if (busyRef.current || scanStatusRef.current === 'loading') return;
-    const check = collectLines();
-    if (check.error || !check.lines) { setError(check.error ?? '请检查表单输入。'); return; }
     setBusy(true); busyRef.current = true; setError(''); syncUnresolved(true);
     try {
+      // Check any uncertain prior APPROVE / VOID receipt FIRST before validating or re-saving edits
+      if (pendingApproveRef.current !== null) {
+        const rec = await p.client.readReceipt(pendingApproveRef.current.requestKey, p.scope.signal);
+        if (rec !== null) {
+          pendingApproveRef.current = null; pendingVoidRef.current = null; pendingSaveKeyRef.current = null;
+          markClean(); syncUnresolved(false);
+          p.notify(businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。');
+          p.onSaved(rec.purchaseId, true);
+          return;
+        }
+        if (dirtyRef.current || !andApprove) pendingApproveRef.current = null;
+      }
+      if (pendingVoidRef.current !== null) {
+        const rec = await p.client.readReceipt(pendingVoidRef.current.requestKey, p.scope.signal);
+        if (rec !== null) {
+          pendingVoidRef.current = null; pendingApproveRef.current = null; pendingSaveKeyRef.current = null;
+          markClean(); setConfirmVoid(false); syncUnresolved(false);
+          p.notify('进货单已作废。');
+          p.onVoided();
+          return;
+        }
+        pendingVoidRef.current = null;
+      }
+      const check = collectLines();
+      if (check.error || !check.lines) { setError(check.error ?? '请检查表单输入。'); return; }
       let target = savedDocRef.current;
       let reuseSaveKey: string | null = null;
       // Recover any uncertain prior SAVE via server receipt before deciding whether to SAVE again
@@ -516,11 +592,25 @@ export function PurchasesEditor(p: {
         try {
           target = await runSave(target?.id ?? pinnedNewIdRef.current, target?.version ?? null, saveKey);
         } catch (saveErr) {
-          if (target === null && saveErr instanceof HttpQueryError && saveErr.kind === 'conflict') {
-            // A delayed initial POST for pinnedNewIdRef may have committed before this retry; check detail and adopt if DRAFT
+          if (saveErr instanceof HttpQueryError && saveErr.kind === 'conflict') {
+            const lookupId = target?.id ?? pinnedNewIdRef.current;
             let existing: PurchaseDetailDto | null = null;
-            try { existing = await p.client.readDetail(pinnedNewIdRef.current, p.scope.signal); } catch { existing = null; }
-            if (existing?.document.header.status === 'DRAFT') {
+            try { existing = await p.client.readDetail(lookupId, p.scope.signal); } catch { existing = null; }
+            if (existing?.document.header.status === 'APPROVED') {
+              pendingSaveKeyRef.current = null; pendingApproveRef.current = null; pendingVoidRef.current = null;
+              markClean(); syncUnresolved(false);
+              p.notify('此进货单已完成审核。');
+              p.onSaved(existing.document.header.id, true);
+              return;
+            }
+            if (existing?.document.header.status === 'VOID') {
+              pendingSaveKeyRef.current = null; pendingApproveRef.current = null; pendingVoidRef.current = null;
+              markClean(); syncUnresolved(false);
+              p.notify('此进货单已作废。');
+              p.onVoided();
+              return;
+            }
+            if (target === null && existing?.document.header.status === 'DRAFT') {
               const adopted = { id: existing.document.header.id, version: existing.document.header.version };
               savedDocRef.current = adopted;
               setSavedDoc(adopted);
@@ -858,8 +948,8 @@ export function PurchasesEditor(p: {
                 <div className="tsd-feedback-top"><strong>扫码失败 · 已暂停</strong><span className="tsd-feedback-code">{scanFailedCode}</span></div>
                 <p className="tsd-feedback-reason">{scanMsg}</p>
                 <div className="tsd-feedback-actions">
-                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { setScanStatus('idle'); setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
-                  <button type="button" className="btn" onClick={() => { setScanStatus('idle'); setScanRaw(''); requestAnimationFrame(() => scanInputRef.current?.focus()); }}>忽略并继续</button>
+                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
+                  <button type="button" className="btn" onClick={() => { setScanStatus('idle'); scanStatusRef.current = 'idle'; setScanRaw(''); requestAnimationFrame(() => scanInputRef.current?.focus()); }}>忽略并继续</button>
                 </div>
               </>
             ) : scanStatus === 'success' ? (
@@ -874,7 +964,7 @@ export function PurchasesEditor(p: {
               placeholder={scanStatus === 'error' ? '扫码已暂停，请先处理失败结果' : '扫描条码，回车自动录入'}
               value={scanRaw} disabled={busy || scanStatus === 'error'}
               onChange={e => setScanRaw(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void handleScan(); } }} />
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); enqueueScan(e.currentTarget.value); } }} />
           </div>
           <div className="tsd-list-title"><h3>本次扫码记录</h3><span>{scanLog.length} 次</span></div>
           <div className="tsd-list">
