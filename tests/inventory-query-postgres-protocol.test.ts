@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { PostgresInventoryQueryReader, INVENTORY_READ_MAX_PAGE_SKUS, INVENTORY_READ_MAX_PAGE_SIZES, INVENTORY_READ_MAX_PAGE_BALANCES } from "../adapters/postgres/src/inventory-query-reader.ts";
 import type { PgInventoryQueryClient, PgInventoryQueryPool, PgInventoryQueryResult } from "../adapters/postgres/src/inventory-query-reader.ts";
 import { parseInventoryCandidateQuery, parseInventoryQuery } from "../packages/application/src/inventory-query-validation.ts";
+import { createInventoryQueryService } from "../packages/application/src/inventory-query-service.ts";
 import { DomainError } from "../packages/domain/src/errors.ts";
 import { inventoryActor, inventoryId, inventoryParameters, inventoryScope, candidateParameters } from "./support/synthetic-inventory-query.ts";
 import type { InventoryCandidateQuery, InventoryQuery, InventoryReadScope, InventoryScopedRead } from "../packages/application/src/inventory-query-contracts.ts";
@@ -73,7 +74,7 @@ class ScriptedPool implements PgInventoryQueryPool, PgInventoryQueryClient {
                 rows = [{ integrity_guards_present: this.guards }];
                 break;
             case "warehouses":
-                rows = this.scope.warehouses.filter(w => (values[0] as string[]).includes(w.id)).map(w => ({ id: w.id, hall_id: w.hallId, name: w.label, published: !this.newWarehouses.has(w.id) }));
+                rows = this.scope.warehouses.filter(w => (values[0] as string[]).includes(w.id)).map(w => ({ id: w.id, hall_id: w.hallId, name: w.label, enabled: true, published: !this.newWarehouses.has(w.id) }));
                 break;
             case "admission-witness":
                 rows = this.witnessSku === null ? [] : [{ id: this.witnessSku }];
@@ -594,4 +595,35 @@ test("retained category candidates filter deleted rows in count/page and validat
     const pool = new ScriptedPool();
     for (const proof of [true, { profile: 'wrong', assertVerified() { } }, { profile: 'catalogue-retained-delete-v22', async assertVerified() { } }, { profile: 'catalogue-retained-delete-v22', assertVerified() { return true; } }, retainedCategoryProof(new ScriptedPool())])
         assert.throws(() => new PostgresInventoryQueryReader(pool, null, proof as never));
+});
+test("inventory PG: all disabled warehouses return empty inventory/output/candidates without 403; mixed scope excludes disabled warehouses", async () => {
+    const disabledPool = new ScriptedPool();
+    disabledPool.count = 0;
+    disabledPool.transform = (stage, rows) => stage === "warehouses" ? rows.map(r => ({ ...r, enabled: false }))
+        : stage === "candidate-count" ? [{ exact_total: "0" }] : stage === "candidates" ? [] : rows;
+    const service = createInventoryQueryService({ authorization: { async authorize() { return inventoryScope; } }, reader: new PostgresInventoryQueryReader(disabledPool) });
+    const page = await service.readInventory(inventoryActor, inventoryParameters(), new AbortController().signal);
+    assert.equal(page.data.exactTotalProducts, 0);
+    assert.deepEqual(page.data.products, []);
+    assert.deepEqual(page.data.warehouseLabels, []);
+    assert.deepEqual(page.data.allMatchesTotal, { knownQuantity: "0", completeness: "complete", unknownCells: 0 });
+    assert.deepEqual(disabledPool.calls.find(c => c.sql.includes("inventory:products"))!.values[0], []);
+    const frames = [];
+    for await (const frame of service.readOutput(inventoryActor, { filter: inventoryParameters().filter }, new AbortController().signal)) frames.push(frame);
+    assert.equal(frames.length, 2);
+    assert.deepEqual(frames[0]!.kind === "summary" ? frames[0]!.warehouseLabels : null, []);
+    for (const kind of ["warehouse", "product"] as const) {
+        const c = await service.readCandidates(inventoryActor, { ...candidateParameters(), kind }, new AbortController().signal);
+        assert.equal(c.data.exactTotal, 0);
+        assert.deepEqual(c.data.items, []);
+    }
+    const disabledId = inventoryId("warehouse", 4);
+    const mixedScope: InventoryReadScope = { hallIds: inventoryScope.hallIds, warehouses: [...inventoryScope.warehouses, { id: disabledId, hallId: inventoryScope.hallIds[0]!, label: "SYNTHETIC DISABLED" }] };
+    const mixedPool = new ScriptedPool();
+    mixedPool.scope = mixedScope;
+    mixedPool.transform = (stage, rows) => stage === "warehouses" ? rows.map(r => ({ ...r, enabled: r.id !== disabledId })) : rows;
+    const mixedService = createInventoryQueryService({ authorization: { async authorize() { return mixedScope; } }, reader: new PostgresInventoryQueryReader(mixedPool) });
+    const mixedPage = await mixedService.readInventory(inventoryActor, inventoryParameters(), new AbortController().signal);
+    assert.deepEqual(mixedPage.data.warehouseLabels, [inventoryScope.warehouses[0]!.label]);
+    assert.deepEqual(mixedPool.calls.find(c => c.sql.includes("inventory:products"))!.values[0], [inventoryScope.warehouses[0]!.id]);
 });

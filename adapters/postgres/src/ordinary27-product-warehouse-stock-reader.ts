@@ -28,12 +28,12 @@ export class Ordinary27ProductWarehouseStockReader implements ProductWarehouseSt
    await query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');began=true;await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');active();
    const products=(await query('/* ordinary-stock:product */ SELECT id FROM naijue_erp.product WHERE id=$1::uuid LIMIT 2',[productId])).rows;must(products.length<=1);
    if(products.length===0){await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');committing=true;await query('COMMIT');committed=true;return null;}must(products[0]!.id===productId);
-   const warehouses=(await query('/* ordinary-stock:warehouses */ SELECT w.id,w.hall_id,w.name FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id=w.hall_id WHERE w.id=ANY($1::uuid[]) AND w.hall_id=ANY($2::uuid[]) ORDER BY array_position($1::uuid[],w.id)',[scope.warehouses.map(w=>w.id),scope.hallIds])).rows;
-   must(warehouses.length===scope.warehouses.length);warehouses.forEach((w,i)=>{const e=scope.warehouses[i]!;must(w.id===e.id&&w.hall_id===e.hallId&&w.name===e.label)});
+   const warehouses=(await query('/* ordinary-stock:warehouses */ SELECT w.id,w.hall_id,w.name,w.enabled FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id=w.hall_id WHERE w.id=ANY($1::uuid[]) AND w.hall_id=ANY($2::uuid[]) ORDER BY array_position($1::uuid[],w.id)',[scope.warehouses.map(w=>w.id),scope.hallIds])).rows;
+   must(warehouses.length===scope.warehouses.length);warehouses.forEach((w,i)=>{const e=scope.warehouses[i]!;must(w.id===e.id&&w.hall_id===e.hallId&&w.name===e.label&&typeof w.enabled==='boolean')});const activeWarehouses=scope.warehouses.filter((_,i)=>warehouses[i]!.enabled===true),activeHalls=[...new Set(activeWarehouses.map(w=>w.hallId))];
    const counts=(await query(`/* ordinary-stock:count */ SELECT count(*)::text total,coalesce(bool_and(EXISTS(SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id=p.size_group_id AND m.size_id=s.size_id)),true) valid_sizes FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id WHERE s.product_id=$1::uuid`,[productId])).rows;
-   must(counts.length===1&&counts[0]!.valid_sizes===true);const count=uint(counts[0]!.total);must(count*BigInt(warehouses.length)<=1000000n,'INVENTORY_READ_TOO_LARGE');
-   const maintained=warehouses.length>0 && count>0n && await maintainedInventoryAvailable(query);
-   const result=await work(query,scope.warehouses,scope.hallIds,count,maintained);active();await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');active();committing=true;await query('COMMIT');committed=true;return result;
+   must(counts.length===1&&counts[0]!.valid_sizes===true);const count=uint(counts[0]!.total);must(count*BigInt(activeWarehouses.length)<=1000000n,'INVENTORY_READ_TOO_LARGE');
+   const maintained=activeWarehouses.length>0 && count>0n && await maintainedInventoryAvailable(query);
+   const result=await work(query,activeWarehouses,activeHalls,count,maintained);active();await this.runtime.assertReady(client,'ORDINARY_DOCUMENT_READ');active();committing=true;await query('COMMIT');committed=true;return result;
   }catch(error){if(!committed&&(!began||committing))discard=error instanceof Error?error:Error('Stock outcome unknown');if(began&&!committing)try{await client.query('ROLLBACK')}catch(e){discard=e instanceof Error?e:Error('Rollback failed');throw new AggregateError([error,e],'Stock read and rollback failed')}throw error;}finally{client.release(discard)}
  }
  async readStock(read:ProductDetailsScopedRead<ProductDetailsPageQuery>){

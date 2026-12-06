@@ -52,8 +52,8 @@ const warehouseRows = () => [
   { id: ids.warehouse, hall_id: ids.hall, name: "原始完整甲仓名", native_hall_id: ids.hall }
 ];
 const warehouses = (rows: Record<string, unknown>[] = warehouseRows()): Step => ({ sql: /\/\* read-authorization:warehouses \*\//, rows, inspect(values, sql) {
-  assert.deepEqual(values, [1001]); assert.match(sql, /WHERE w\.enabled\s+ORDER BY w\.name COLLATE "C", w\.id LIMIT \$1$/);
-  assert.ok(!/import|publication|inventory_balance|inventory_ledger|product|sku/i.test(sql));
+  assert.deepEqual(values, [1001]); assert.match(sql, /ORDER BY w.name COLLATE "C", w.id LIMIT \$1$/);
+  assert.ok(!/\bWHERE\b|\benabled\b|import|publication|inventory_balance|inventory_ledger|product|sku/i.test(sql));
 } });
 const inventoryIntent: InventoryReadIntent = { kind: "inventory", parameters: { page: 1, pageSize: 100,
   filter: { productIds: [], categoryIds: [], warehouseIds: [], supplierIds: [], fitIds: [], seasonIds: [] } } };
