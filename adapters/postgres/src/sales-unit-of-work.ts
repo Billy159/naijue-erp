@@ -311,7 +311,7 @@ class PostgresSalesTransaction implements SalesTransaction {
     const stockBasis = choice(row.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"]);
     this.sales = { id: salesId, version: header.version, stockBasis,
       ...(stockBasis === "CUTOFF_HISTORY" ? { historicalReferences: { hallId: header.hallId, warehouseId: header.warehouseId } } : {}),
-      ...(stockBasis === "CUTOFF_HISTORY" && header.status === "DRAFT" && header.version === 2 ? { firstHistoricalDraft: { ...header } } : {}),
+      ...(stockBasis === "CUTOFF_HISTORY" && header.status === "DRAFT" && header.version >= 2 ? { firstHistoricalDraft: { ...header } } : {}),
       creation: { createdByAccountId: header.createdByAccountId, ...(header.createdByStaffId === undefined ? {} : { createdByStaffId: header.createdByStaffId }), createdHallId: header.createdHallId, createdAt: header.createdAt } };
     const lines = (await this.query(LINE_SELECT, [salesId])).rows.map(decodeLine);
     const settlements = (await this.query(SETTLEMENT_SELECT, [salesId])).rows.map(decodeSettlement);

@@ -19,7 +19,7 @@ import { PrivateProductMediaStage } from '../adapters/media/src/product-media-st
 import { SharpProductImageCodec } from '../adapters/media/src/sharp-product-image-codec.ts';
 import { buildLocalPrintHelperScript } from '../apps/web/src/components/local-print-bridge.ts';
 import { paginateSlipDocument, DEFAULT_SLIP_PRINT_CONFIG, type SlipPrintDocument } from '../apps/web/src/components/slip-print.ts';
-import { yintaiProductRows } from '../apps/web/src/inventory/yintai-workbook.ts';
+import { yintaiProductRows, yintaiInventoryWorkbookRows } from '../apps/web/src/inventory/yintai-workbook.ts';
 import { checkedLedgerPage } from '../apps/web/src/inventory/ledger-http-reader.ts';
 import type { InventoryProduct } from '../apps/web/src/inventory/contracts.ts';
 import { SalesProposalSession } from '../apps/web/src/current-form/sales-proposal.ts';
@@ -444,7 +444,7 @@ test('Item 11a & 11b: SalesProposalSession auto-syncs saved single-payment draft
   scope.dispose();
 });
 
-test('Item 12b-ii & 12b-iii: Yintai aggregates empty-barcode multi-fit rows and 12-row sales slip + 2 settlements fit on 1 page', () => {
+test('Item 12b-ii & 12b-iii: Yintai aggregates empty-barcode multi-fit rows and 12-row sales slip + 2 settlements fit on 1 page', async () => {
   const product = {
     code: 'MF1', name: '牛仔裤', categoryLabel: '裤装',
     sizes: [{ id: 's', label: '170' }],
@@ -456,6 +456,32 @@ test('Item 12b-ii & 12b-iii: Yintai aggregates empty-barcode multi-fit rows and 
   const merged = [...yintaiProductRows(product, { systemCode: 'SYS', retailPrice: '399.00', barcodes: new Map() })];
   assert.equal(merged.length, 1);
   assert.equal(merged[0]![8], '7');
+
+  // Offsetting +5 / -5 across different fits must NOT skip fallback barcode lookup when inline metadata is absent
+  const prodId = ssid('product', 990);
+  const skuFitA = ssid('sku', 991), skuFitB = ssid('sku', 992);
+  const offsettingProduct = {
+    id: prodId, code: 'MF-OFF', name: '正负相抵款', categoryLabel: '裤装',
+    sizes: [{ id: 's', label: '170' }],
+    colorFits: [
+      { color: { label: '黑色' }, rows: [{ warehouse: { id: 'w1', label: '总仓' }, cells: { s: { state: 'known', quantity: '5', skuId: skuFitA } }, total: { knownQuantity: '5', unknownCells: 0, completeness: 'complete' } }] },
+      { color: { label: '黑色' }, rows: [{ warehouse: { id: 'w1', label: '总仓' }, cells: { s: { state: 'known', quantity: '-5', skuId: skuFitB } }, total: { knownQuantity: '-5', unknownCells: 0, completeness: 'complete' } }] },
+    ],
+  } as unknown as InventoryProduct;
+  const fallbackRows: (readonly string[])[] = [];
+  for await (const row of yintaiInventoryWorkbookRows(
+    { readOutput: async () => ({ products: [offsettingProduct] } as never) },
+    { parameters: {} as never, signal: new AbortController().signal, identity: { accountId: salesActor.accountId, sessionRevision: '1', permissionRevision: '1' }, routeInstanceId: 'r', entityId: null },
+    {
+      base: { read: async () => ({ productId: prodId, code: 'MF-OFF', name: '正负相抵款', systemCode: 'SYS-OFF', retailPrice: '299.00' } as never) },
+      barcodes: { read: async () => ({ kind: 'SKU_PAGE', productId: prodId, page: 1, version: 1, totalSkus: 2, items: [
+        { skuId: skuFitA, main: { enabled: true, kind: 'MAIN', barcode: 'BC-FIT-A' } },
+        { skuId: skuFitB, main: { enabled: true, kind: 'MAIN', barcode: 'BC-FIT-B' } },
+      ] } as never) },
+    },
+  )) fallbackRows.push(row);
+  assert.equal(fallbackRows.length, 3);
+  assert.deepEqual(fallbackRows.slice(1).map(r => [r[0], r[8]]), [['BC-FIT-A', '5'], ['BC-FIT-B', '-5']]);
 
   const slip: SlipPrintDocument = {
     kind: 'sales', number: 'SA-12-ROWS', status: 'APPROVED',

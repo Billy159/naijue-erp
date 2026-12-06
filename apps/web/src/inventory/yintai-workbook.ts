@@ -68,11 +68,27 @@ async function readFallbackProductMetadata(product: InventoryProduct, read: Para
   }
   return { systemCode: basics.systemCode, retailPrice: basics.retailPrice, barcodes };
 }
+function hasExportableYintaiSku(product: InventoryProduct): boolean {
+  for (const group of product.colorFits) {
+    const skuBySize = new Map(group.skus?.map(entry => [entry.sizeId, entry.skuId]) ?? []);
+    for (const size of product.sizes) {
+      let skuId: string | undefined = skuBySize.get(size.id), sum = 0n, unknown = false;
+      for (const row of group.rows) {
+        const cell = row.cells[size.id];
+        if (!cell) continue;
+        if (cell.skuId !== null) { if (skuId && skuId !== cell.skuId) throw new Error('库存规格身份不一致。'); skuId = cell.skuId; }
+        if (cell.state === 'unknown') unknown = true; else sum += BigInt(cell.quantity);
+      }
+      if (skuId && (unknown || sum !== 0n)) return true;
+    }
+  }
+  return false;
+}
 export async function* yintaiInventoryWorkbookRows(inventory: InventoryOutputReader, read: Parameters<InventoryOutputReader['readOutput']>[0], productReader: ProductFullPageReadOnlyReader): AsyncGenerator<readonly string[]> {
   const budget = new InventoryOutputBudget();
   const emitProduct = async function* (product: InventoryProduct) {
     const inline = inlineProductMetadata(product);
-    const details = inline ?? (yintaiProductRows(product, { systemCode: null, retailPrice: null, barcodes: new Map() }).next().done ? null : await readFallbackProductMetadata(product, read, productReader));
+    const details = inline ?? (!hasExportableYintaiSku(product) ? null : await readFallbackProductMetadata(product, read, productReader));
     if (details) for (const row of yintaiProductRows(product, details)) { read.signal.throwIfAborted(); budget.reserveRow(row); yield row; }
   };
   if (inventory.streamOutput) {
