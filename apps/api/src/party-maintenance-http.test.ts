@@ -80,7 +80,10 @@ test("SYNTHETIC party HTTP: authentication/maintenance authorization and current
   const f = await setup(t); f.auth(null);
   for (const url of ["/customers", "/customers/candidates", "/customers/receipts/create", "/suppliers"]) { const res = await f.app.inject(url); assert.equal(res.statusCode, 401); assert.equal(res.headers["cache-control"], "no-store"); }
   assert.equal((await f.post(create)).statusCode, 401); assert.equal(f.receipts().length, 0);
-  f.auth({ ...partyActor, role: "WAREHOUSE" }); assert.equal((await f.post(create)).statusCode, 200);
+    f.auth({ ...partyActor, role: "WAREHOUSE" }); assert.equal((await f.post(create)).statusCode, 200);
+  f.auth({ ...partyActor, role: "FINANCE" });
+  assert.equal((await f.post({ ...create, requestKey: "finance-customer" }, "customers")).statusCode, 200);
+  assert.equal((await f.post({ ...create, requestKey: "finance-supplier" }, "suppliers")).statusCode, 200);
   f.auth({ ...partyActor, role: "SALESPERSON" });
   assert.equal((await f.post(create)).statusCode, 403);
   assert.equal((await f.app.inject("/customers?search=&enabled=ALL&page=1&pageSize=20")).statusCode, 403);

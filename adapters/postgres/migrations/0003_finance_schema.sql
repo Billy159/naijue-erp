@@ -223,7 +223,14 @@ BEGIN
     next_def := replace(
       fn_def,
       '(actor.role=''WAREHOUSE'' AND NEW.object_type NOT IN (''STAFF'',''ACCOUNT''))',
-      '(actor.role=''WAREHOUSE'' AND NEW.object_type NOT IN (''STAFF'',''ACCOUNT'')) OR (actor.role=''FINANCE'' AND NEW.object_type IN (''PAYMENT_METHOD'',''PAYMENT_ACCOUNT''))'
+      '(actor.role=''WAREHOUSE'' AND NEW.object_type NOT IN (''STAFF'',''ACCOUNT'')) OR (actor.role=''FINANCE'' AND NEW.object_type IN (''PAYMENT_METHOD'',''PAYMENT_ACCOUNT'',''CUSTOMER'',''SUPPLIER''))'
+    );
+    EXECUTE next_def;
+  ELSIF fn_def IS NOT NULL AND position('''CUSTOMER''' IN fn_def) = 0 THEN
+    next_def := regexp_replace(
+      fn_def,
+      '\(actor\.role=''FINANCE'' AND NEW\.object_type IN \(''PAYMENT_METHOD'',\s*''PAYMENT_ACCOUNT''\)\)',
+      '(actor.role=''FINANCE'' AND NEW.object_type IN (''PAYMENT_METHOD'',''PAYMENT_ACCOUNT'',''CUSTOMER'',''SUPPLIER''))'
     );
     EXECUTE next_def;
   END IF;

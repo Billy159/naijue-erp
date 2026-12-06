@@ -1844,7 +1844,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'Actual current maintenance actor required' USING ERRCODE='42501'; END IF;
   IF actor.login_enabled IS NOT TRUE OR actor.employment_status IS DISTINCT FROM '在职'
     OR NOT (actor.role='ADMIN' OR (actor.role='WAREHOUSE' AND NEW.object_type NOT IN ('STAFF','ACCOUNT'))
-      OR (actor.role='FINANCE' AND NEW.object_type IN ('PAYMENT_METHOD','PAYMENT_ACCOUNT'))
+      OR (actor.role='FINANCE' AND NEW.object_type IN ('PAYMENT_METHOD','PAYMENT_ACCOUNT','CUSTOMER','SUPPLIER'))
       OR (actor.role='SALESPERSON' AND actor.hall_id IS NOT NULL AND NEW.object_type='PRODUCT' AND NEW.action='EDIT'
         AND NEW.old_version IS NOT NULL AND NEW.new_version=NEW.old_version+1
         AND NEW.before_values=(jsonb_build_object('version',NEW.old_version,'skus','[]'::jsonb) || CASE WHEN NEW.after_values ? 'barcodes' THEN jsonb_build_object('barcodes','[]'::jsonb) ELSE '{}'::jsonb END)

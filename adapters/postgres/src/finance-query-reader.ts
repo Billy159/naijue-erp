@@ -1,8 +1,8 @@
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { decimalToMinor } from "../../../packages/domain/src/values.ts";
 import {
   classifyFundAccountGroup,
   formatMinorMoney,
-  parseSignedMoney,
   type FinanceAdjustDirection,
   type FinanceCategoryKind,
   type FinanceDocKind,
@@ -46,15 +46,20 @@ import type {
 import { runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
 import { assertFinanceActor } from "./finance-store.ts";
 
-function toMinor(value: unknown): bigint {
+export function toMinor(value: unknown): bigint {
   if (value === null || value === undefined) return 0n;
   const s = String(value).trim();
   if (!s || s === "0") return 0n;
-  return parseSignedMoney(s);
+  return decimalToMinor(s, { scale: 2 });
 }
 
-function isoDate(value: unknown): string {
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
+export function isoDate(value: unknown): string {
+  if (value instanceof Date) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, "0");
+    const d = String(value.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
   return String(value).slice(0, 10);
 }
 
@@ -388,7 +393,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const limitP = `$${params.length + 1}`;
       const offsetP = `$${params.length + 2}`;
       const listRows = (await query(
-        `SELECT d.id, d.number, d.doc_kind, d.business_date, d.status, d.origin_kind, d.source_number,
+        `SELECT d.id, d.number, d.doc_kind, to_char(d.business_date, 'YYYY-MM-DD') AS business_date, d.status, d.origin_kind, d.source_number,
                 d.party_kind, d.party_id, COALESCE(sup.name, cust.name, op.name) AS party_name,
                 d.adjust_direction, d.scope_kind, d.hall_id, h.name AS hall_name,
                 CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN COALESCE(fa.name, '') || ' → ' || COALESCE(ta.name, '')
@@ -455,6 +460,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
     return this.snapshot(actor, signal, async query => {
       const rows = (await query(
         `SELECT d.*,
+                to_char(d.business_date, 'YYYY-MM-DD') AS business_date_str,
                 COALESCE(sup.name, cust.name, op.name) AS party_name,
                 h.name AS hall_name, fa.name AS from_account_name, ta.name AS to_account_name,
                 COALESCE(cs.name, d.source_creator_name) AS creator_name,
@@ -508,7 +514,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         id: String(r.id),
         number: String(r.number),
         docKind: r.doc_kind as FinanceDocKind,
-        businessDate: isoDate(r.business_date),
+        businessDate: isoDate(r.business_date_str ?? r.business_date),
         status: r.status as FinanceDocStatus,
         originKind: r.origin_kind as FinanceOriginKind,
         sourceNumber: r.source_number ? String(r.source_number) : null,
@@ -670,7 +676,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                 COALESCE(a.period_pos, 0)::text AS period_pos,
                 COALESCE(a.period_neg, 0)::text AS period_neg,
                 COALESCE(a.closing_bal, 0)::text AS closing_bal,
-                a.last_date
+                to_char(a.last_date, 'YYYY-MM-DD') AS last_date
          FROM all_parties p
          LEFT JOIN agg a ON a.party_kind = p.party_kind AND a.party_id = p.party_id
          WHERE ($3::text = 'ALL' OR p.party_kind = $3)
@@ -731,7 +737,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       const rows = (await query(
         `WITH ${PARTY_MOVEMENTS_CTE}
-         SELECT business_date, source_kind, document_id, number, origin_kind, summary,
+         SELECT to_char(business_date, 'YYYY-MM-DD') AS business_date, source_kind, document_id, number, origin_kind, summary,
                 amount::text AS amount, discount_amount::text AS discount_amount, net_delta::text AS net_delta, sort_rank
          FROM party_movements
          WHERE party_kind = $1 AND party_id = $2::uuid
@@ -884,7 +890,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       const rows = (await query(
         `WITH ${FUND_MOVEMENTS_CTE}
-         SELECT business_date, source_kind, document_id, number, origin_kind, summary,
+         SELECT to_char(business_date, 'YYYY-MM-DD') AS business_date, source_kind, document_id, number, origin_kind, summary,
                 inflow::text AS inflow, outflow::text AS outflow, delta::text AS delta, sort_rank
          FROM fund_movements
          WHERE account_id = $1::uuid
@@ -1001,7 +1007,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const drilldownTotal = Number(drillTotalRow.total);
 
       const drillRows = (await query(
-        `SELECT d.id AS document_id, d.number, d.doc_kind, d.business_date, d.origin_kind,
+        `SELECT d.id AS document_id, d.number, d.doc_kind, to_char(d.business_date, 'YYYY-MM-DD') AS business_date, d.origin_kind,
                 CASE WHEN COALESCE(d.scope_kind, 'HQ') = 'HQ' THEN '公司总部 / 公共费用' ELSE COALESCE(h.name, '未知营业厅') END AS unit_name,
                 fc.code AS category_code, fc.name AS category_name, fc.stat_group,
                 fl.amount::text AS amount, fl.purpose,

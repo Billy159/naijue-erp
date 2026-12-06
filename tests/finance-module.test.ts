@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  isoDate,
+  toMinor,
+} from "../adapters/postgres/src/finance-query-reader.ts";
+import {
   classifyFundAccountGroup,
   formatFinanceDocumentNumber,
   formatMinorMoney,
@@ -209,4 +213,18 @@ test("finance service: supports TPLUS_HISTORY unapprove, edit, and re-approve li
   assert.equal(reapproved.status, "APPROVED");
   assert.equal(reapproved.version, 3);
   assert.equal(liveBalance(), "-3500.00");
+});
+
+test("finance query helpers: isoDate preserves local calendar dates and toMinor handles unbounded SQL SUM aggregates", () => {
+  // Local midnight Date (how pg-types decodes PG DATE OID 1082) must never shift back 1 day in UTC+ timezones
+  assert.equal(isoDate(new Date(2026, 11, 7)), "2026-12-07");
+  assert.equal(isoDate(new Date(2024, 0, 1)), "2024-01-01");
+  assert.equal(isoDate("2026-12-07"), "2026-12-07");
+
+  // Multi-trillion SQL SUM(...) aggregates must not throw single-document MONEY_OVERFLOW
+  const huge = "12345678901234567.89";
+  assert.equal(toMinor(huge), 1234567890123456789n);
+  assert.equal(formatMinorMoney(toMinor(huge)), huge);
+  assert.equal(toMinor("-99999999999999999.99"), -9999999999999999999n);
+  assert.equal(toMinor(null), 0n);
 });

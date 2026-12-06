@@ -224,6 +224,10 @@ def build_migration_sql(
     cust_by_name = db_lookup.get("customer_name", {})
     hall_by_name = db_lookup.get("hall_name", {})
     acc_by_name = db_lookup.get("account_name", {})
+    existing_cat_by_key = db_lookup.get("finance_category", {})
+    existing_other_by_code = db_lookup.get("other_party_code", {})
+    existing_other_by_name = db_lookup.get("other_party_name", {})
+    existing_other_code_by_id = {v: k for k, v in existing_other_by_code.items()}
 
     # Helper: fuzzy/prefix match account name
     acc_by_code: dict[str, str] = {}
@@ -273,6 +277,7 @@ def build_migration_sql(
     inc_cat_rows = rows_as_dicts(next(iter(read_zip_member_xlsx(z1, "收入.xlsx").values())), "收入编码")
 
     cat_id_by_key: dict[tuple[str, str], str] = {}
+    cat_key_by_id: dict[str, tuple[str, str]] = {}
     parent_codes_used: set[tuple[str, str]] = set()
     for r in exp_cat_rows:
         if r.get("上级费用编码"):
@@ -287,8 +292,9 @@ def build_migration_sql(
         name = r.get("费用名称", "").strip()
         if not code or not name:
             continue
-        cid = det_uuid("finance_category", f"EXPENSE:{code}")
+        cid = existing_cat_by_key.get(f"EXPENSE:{code}") or det_uuid("finance_category", f"EXPENSE:{code}")
         cat_id_by_key[("EXPENSE", code)] = cid
+        cat_key_by_id[cid] = ("EXPENSE", code)
         group = classify_expense_stat_group(code, name, r.get("上级费用", ""))
         enabled = r.get("停用", "0") != "1"
         is_leaf = ("EXPENSE", code) not in parent_codes_used
@@ -304,8 +310,11 @@ def build_migration_sql(
         pcode = r.get("上级费用编码", "").strip()
         if code and pcode and ("EXPENSE", pcode) in cat_id_by_key:
             lines.append(
-                f"UPDATE naijue_erp.finance_category SET parent_id = {sql_str(cat_id_by_key[('EXPENSE', pcode)])}::uuid "
-                f"WHERE id = {sql_str(cat_id_by_key[('EXPENSE', code)])}::uuid AND version = 1;"
+                f"UPDATE naijue_erp.finance_category c "
+                f"SET parent_id = p.id "
+                f"FROM naijue_erp.finance_category p "
+                f"WHERE c.kind = 'EXPENSE' AND c.code = {sql_str(code)} AND c.version = 1 "
+                f"AND p.kind = 'EXPENSE' AND p.code = {sql_str(pcode)};"
             )
 
     for r in inc_cat_rows:
@@ -313,8 +322,9 @@ def build_migration_sql(
         name = r.get("收入名称", "").strip()
         if not code or not name:
             continue
-        cid = det_uuid("finance_category", f"INCOME:{code}")
+        cid = existing_cat_by_key.get(f"INCOME:{code}") or det_uuid("finance_category", f"INCOME:{code}")
         cat_id_by_key[("INCOME", code)] = cid
+        cat_key_by_id[cid] = ("INCOME", code)
         enabled = r.get("停用", "0") != "1"
         lines.append(
             f"INSERT INTO naijue_erp.finance_category (id, kind, code, name, parent_id, stat_group, is_leaf, enabled, version) "
@@ -331,21 +341,34 @@ def build_migration_sql(
     tplus_parties = rows_as_dicts(next(iter(read_zip_member_xlsx(z1, "往来单位.xlsx").values())), "往来单位编码")
     other_party_by_code: dict[str, str] = {}
     other_party_by_name: dict[str, str] = {}
+    other_party_code_by_id: dict[str, str] = {}
     other_party_sql_emitted: set[str] = set()
 
     def ensure_other_party(code: str, name: str, group_name: str = "") -> str:
-        name_hash = hashlib.sha256((name or "").encode("utf-8")).hexdigest()[:8].upper()
-        clean_code = (code or f"WL-{name_hash}").strip()
-        clean_name = (name or clean_code).strip()
-        if clean_code in other_party_by_code:
-            return other_party_by_code[clean_code]
-        if clean_name in other_party_by_name:
-            return other_party_by_name[clean_name]
-        pid = det_uuid("other_party", clean_code)
+        raw_code = (code or "").strip()
+        clean_name = (name or raw_code).strip()
+        if raw_code:
+            # Explicit code always keys strictly by code (never merge distinct codes that share a name)
+            clean_code = raw_code
+            if clean_code in other_party_by_code:
+                return other_party_by_code[clean_code]
+        else:
+            if clean_name in other_party_by_name:
+                return other_party_by_name[clean_name]
+            existing_pid = existing_other_by_name.get(clean_name)
+            if existing_pid and existing_pid in existing_other_code_by_id:
+                clean_code = existing_other_code_by_id[existing_pid]
+            else:
+                name_hash = hashlib.sha256(clean_name.encode("utf-8")).hexdigest()[:8].upper()
+                clean_code = f"WL-{name_hash}"
+            if clean_code in other_party_by_code:
+                return other_party_by_code[clean_code]
+        pid = existing_other_by_code.get(clean_code) or det_uuid("other_party", clean_code)
         other_party_by_code[clean_code] = pid
-        other_party_by_name[clean_name] = pid
-        if pid not in other_party_sql_emitted:
-            other_party_sql_emitted.add(pid)
+        other_party_code_by_id[pid] = clean_code
+        other_party_by_name.setdefault(clean_name, pid)
+        if clean_code not in other_party_sql_emitted:
+            other_party_sql_emitted.add(clean_code)
             cat = classify_other_party_category(clean_code, clean_name, group_name)
             lines.append(
                 f"INSERT INTO naijue_erp.other_party (id, code, name, category, enabled, version) "
@@ -354,6 +377,13 @@ def build_migration_sql(
             )
             stats["other_parties"] += 1
         return pid
+
+    def sql_party_id_expr(pkind: str | None, pid: str | None) -> str:
+        if not pid:
+            return "NULL"
+        if pkind == "OTHER_PARTY" and pid in other_party_code_by_id:
+            return f"(SELECT id FROM naijue_erp.other_party WHERE code = {sql_str(other_party_code_by_id[pid])})"
+        return f"{sql_str(pid)}::uuid"
 
     # Pre-seed other_party for AC-09 (个人/内部), AC-11 (押金), 银行借贷, and any non-supplier/non-customer parties
     party_group_by_code: dict[str, str] = {}
@@ -392,7 +422,7 @@ def build_migration_sql(
                 return ("SUPPLIER", sup_by_code[c])
             if n in sup_by_name:
                 return ("SUPPLIER", sup_by_name[n])
-        pid = ensure_other_party(c or f"WL-{n[:16]}", n or c, party_group_by_code.get(c, ""))
+        pid = ensure_other_party(c, n or c, party_group_by_code.get(c, ""))
         return ("OTHER_PARTY", pid)
 
     # 3. Opening Fund Balances (导出数据3.zip -> 现金银行期初余额.xlsx)
@@ -437,7 +467,7 @@ def build_migration_sql(
             continue
         lines.append(
             f"INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note) "
-            f"VALUES ({sql_str(pkind)}, {sql_str(pid)}::uuid, {sql_str(odate)}::date, {net_val}, 'T+ 往来期初余额') "
+            f"VALUES ({sql_str(pkind)}, {sql_party_id_expr(pkind, pid)}, {sql_str(odate)}::date, {net_val}, 'T+ 往来期初余额') "
             f"ON CONFLICT (party_kind, party_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, net_receivable = EXCLUDED.net_receivable;"
         )
         stats["opening_parties"] += 1
@@ -488,10 +518,10 @@ def build_migration_sql(
                 continue
             payable = Decimal(info["payable"])  # type: ignore[arg-type]
             cash_rows = ps_cash_by_num.get(num, [])
-            # Keep 1st settlement account on bridge row; preserve 2nd+ accounts as separate PAYMENT docs so every account and AP net conserve exactly
+            # Keep 1st settlement account on bridge row; preserve 2nd+ accounts (both positive payments & negative return refunds) as separate docs so every account and AP net conserve exactly
             cash_paid, cash_acc = (cash_rows[0] if cash_rows else (ZERO, None))
             for extra_idx, (extra_amt, extra_acc) in enumerate(cash_rows[1:], start=2):
-                if extra_amt > ZERO:
+                if extra_amt != ZERO:
                     ps_extra_payments.append((f"{num}#CASH{extra_idx}", str(info["date"]), sup_id, extra_acc, extra_amt))
             if payable == ZERO and cash_paid == ZERO:
                 continue
@@ -538,7 +568,7 @@ def build_migration_sql(
             f"note, origin_kind, source_number, source_creator_name, source_approver_name, version"
             f") VALUES ("
             f"{sql_str(did)}::uuid, {sql_str(number)}, {sql_str(doc_kind)}, {sql_str(business_date)}::date, 'APPROVED', "
-            f"{sql_str(party_kind)}, {sql_str(party_id) + '::uuid' if party_id else 'NULL'}, {sql_str(adjust_direction)}, "
+            f"{sql_str(party_kind)}, {sql_party_id_expr(party_kind, party_id)}, {sql_str(adjust_direction)}, "
             f"{sql_str(scope_kind)}, {sql_str(hall_id) + '::uuid' if hall_id else 'NULL'}, "
             f"{sql_str(from_account_id) + '::uuid' if from_account_id else 'NULL'}, {sql_str(to_account_id) + '::uuid' if to_account_id else 'NULL'}, "
             f"{total_amount}, {discount_amount}, {sql_str(note)}, 'TPLUS_HISTORY', {sql_str(source_number)}, "
@@ -550,12 +580,24 @@ def build_migration_sql(
                 if amt <= ZERO:
                     continue
                 lid = det_uuid("finance_doc_line", f"{doc_key}:{idx}")
-                lines.append(
-                    f"INSERT INTO naijue_erp.finance_document_line (id, document_id, line_no, category_id, amount, purpose) "
-                    f"SELECT {sql_str(lid)}::uuid, d.id, {idx}, {sql_str(cat_id)}::uuid, {amt}, {sql_str(purpose)} "
-                    f"FROM naijue_erp.finance_document d WHERE d.id = {sql_str(did)}::uuid AND d.version = 1 "
-                    f"ON CONFLICT (document_id, line_no) DO NOTHING;"
-                )
+                cat_key = cat_key_by_id.get(cat_id)
+                if cat_key:
+                    ckind, ccode = cat_key
+                    lines.append(
+                        f"INSERT INTO naijue_erp.finance_document_line (id, document_id, line_no, category_id, amount, purpose) "
+                        f"SELECT {sql_str(lid)}::uuid, d.id, {idx}, fc.id, {amt}, {sql_str(purpose)} "
+                        f"FROM naijue_erp.finance_document d "
+                        f"JOIN naijue_erp.finance_category fc ON fc.kind = {sql_str(ckind)} AND fc.code = {sql_str(ccode)} "
+                        f"WHERE d.number = {sql_str(number)} AND d.version = 1 "
+                        f"ON CONFLICT (document_id, line_no) DO NOTHING;"
+                    )
+                else:
+                    lines.append(
+                        f"INSERT INTO naijue_erp.finance_document_line (id, document_id, line_no, category_id, amount, purpose) "
+                        f"SELECT {sql_str(lid)}::uuid, d.id, {idx}, {sql_str(cat_id)}::uuid, {amt}, {sql_str(purpose)} "
+                        f"FROM naijue_erp.finance_document d WHERE d.number = {sql_str(number)} AND d.version = 1 "
+                        f"ON CONFLICT (document_id, line_no) DO NOTHING;"
+                    )
         if settlements:
             for idx, (acc_id, amt) in enumerate(settlements, start=1):
                 if amt <= ZERO:
@@ -565,24 +607,26 @@ def build_migration_sql(
                     f"INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount) "
                     f"SELECT {sql_str(sid)}::uuid, d.id, {idx}, pa.id, pa.payment_method_id, {amt} "
                     f"FROM naijue_erp.finance_document d JOIN naijue_erp.payment_account pa ON pa.id = {sql_str(acc_id)}::uuid "
-                    f"WHERE d.id = {sql_str(did)}::uuid AND d.version = 1 "
+                    f"WHERE d.number = {sql_str(number)} AND d.version = 1 "
                     f"ON CONFLICT (document_id, line_no) DO NOTHING;"
                 )
         stats[f"doc_{doc_kind}"] += 1
 
-    # Emit any multi-account extra purchase cash settlements after emit_finance_doc is defined
+    # Emit any multi-account extra purchase cash settlements (both payments and return refunds)
     for cash_key, pdate, sup_id, acc_id, amt in (ps_extra_payments if os.path.exists(purchase_xlsx) else []):
+        is_refund = amt < ZERO
+        abs_amt = abs(amt)
         emit_finance_doc(
             doc_key=f"TPLUS_PS_CASH:{cash_key}",
             number=f"T-{cash_key}",
-            doc_kind="PAYMENT",
+            doc_kind="RECEIPT" if is_refund else "PAYMENT",
             business_date=pdate,
             party_kind="SUPPLIER",
             party_id=sup_id,
-            total_amount=amt,
-            note="T+ 进货单多账户现结补充付款",
+            total_amount=abs_amt,
+            note="T+ 采购退货多账户现结补充退款" if is_refund else "T+ 进货单多账户现结补充付款",
             source_number=cash_key.split("#")[0],
-            settlements=[(acc_id, amt)],
+            settlements=[(acc_id, abs_amt)],
         )
 
     # 6. Pre-read 付款单 so we can 1:1 pair AC-05 mall-deduction payments with unpaid AC-05 费用单
@@ -693,11 +737,8 @@ def build_migration_sql(
                     fk_num, _fk_date, _fk_tot, fset = candidates[best_idx]
                     paired_mall_fk_skip.add(fk_num)
                     settlements = list(fset)
-            # Never fabricate cash settlements for genuinely unpaid expenses (settlements stays [] so fund balances are untouched)
-            if settlements:
-                settle_sum = sum((a for _, a in settlements), ZERO)
-                if settle_sum != total and len(settlements) == 1:
-                    settlements = [(settlements[0][0], total)]
+            # Never fabricate or overwrite cash settlements on partially paid or unpaid expenses
+            settle_sum = sum((a for _, a in settlements), ZERO)
 
             emit_finance_doc(
                 doc_key=f"TPLUS_BE:{num}",
@@ -713,6 +754,24 @@ def build_migration_sql(
                 doc_lines=pos_lines,
                 settlements=settlements,
             )
+            # If the expense has an unpaid remainder tied to a counterparty, record AP via PARTY_ADJUST
+            unpaid = total - settle_sum
+            pname = str(info["party_name"])
+            if unpaid > ZERO and (pcode or pname):
+                pkind, pid = resolve_party(pcode, pname, "SUPPLIER")
+                emit_finance_doc(
+                    doc_key=f"TPLUS_BE_AP:{num}",
+                    number=f"T-{num}-AP",
+                    doc_kind="PARTY_ADJUST",
+                    business_date=str(info["date"]),
+                    party_kind=pkind,
+                    party_id=pid,
+                    adjust_direction="PAYABLE_UP",
+                    total_amount=unpaid,
+                    note=f"[原T+费用单未付挂账] {info['note'] or num}",
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                )
 
     # 8. Payments (单据/付款单.xlsx) — skip collapsed AC-05 mall-deduction pairs
     for num, info in fk_grouped.items():
@@ -982,7 +1041,8 @@ def main() -> int:
             "UNION ALL SELECT 'customer_code', code, id::text FROM naijue_erp.customer "
             "UNION ALL SELECT 'customer_name', name, id::text FROM naijue_erp.customer "
             "UNION ALL SELECT 'hall_name', name, id::text FROM naijue_erp.hall "
-            "UNION ALL SELECT 'account_name', name, id::text FROM naijue_erp.payment_account;\n"
+            "UNION ALL SELECT 'account_name', name, id::text FROM naijue_erp.payment_account "
+            "UNION ALL SELECT 'has_finance_tables', '1', (to_regclass('naijue_erp.finance_category') IS NOT NULL AND to_regclass('naijue_erp.other_party') IS NOT NULL)::text;\n"
         )
         proc = subprocess.run(
             ["sh", "-c", args.psql_cmd],
@@ -996,6 +1056,26 @@ def main() -> int:
             parts = line.split("\t")
             if len(parts) == 3:
                 db_lookup[parts[0]][parts[1].strip()] = parts[2].strip()
+        if db_lookup.get("has_finance_tables", {}).get("1") in ("t", "true"):
+            fin_lookup_sql = (
+                "\\pset format unaligned\n"
+                "\\pset tuples_only on\n"
+                "\\pset fieldsep '\\t'\n"
+                "SELECT 'finance_category', kind || ':' || code, id::text FROM naijue_erp.finance_category "
+                "UNION ALL SELECT 'other_party_code', code, id::text FROM naijue_erp.other_party "
+                "UNION ALL SELECT 'other_party_name', name, id::text FROM naijue_erp.other_party;\n"
+            )
+            fin_proc = subprocess.run(
+                ["sh", "-c", args.psql_cmd],
+                input=fin_lookup_sql,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            for line in fin_proc.stdout.splitlines():
+                parts = line.split("\t")
+                if len(parts) == 3:
+                    db_lookup[parts[0]][parts[1].strip()] = parts[2].strip()
 
     sql_text, stats = build_migration_sql(
         args.archive_dir,
