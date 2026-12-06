@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Selection } from '../../../../inventory/contracts.ts';
-import { SelectionBudgetError, areAllMatchedSelected, orderPinnedFilterItems, sanitizeFilterSearch, toggleAllMatchedItems, toggleFilterItem, type FilterChoice } from '../../../../inventory/filter-selection.ts';
+import { SelectionBudgetError, areAllMatchedSelected, deselectAllMatchedItems, orderPinnedFilterItems, sanitizeFilterSearch, selectAllMatchedItems, toggleFilterItem, type FilterChoice } from '../../../../inventory/filter-selection.ts';
 export interface FilterTreeNode { readonly key:string; readonly value:string; readonly title:string; readonly disabled?:boolean; readonly children?:readonly FilterTreeNode[]; }
 export interface FilterMultiSelectProps {
  readonly portal:HTMLElement; readonly host:HTMLElement; readonly label:string; readonly ariaLabel?:string; readonly allLabel:string;
@@ -29,11 +29,11 @@ function highlightMatch(text:string,term:string):ReactNode{
 }
 const CheckboxGlyph=({checked}:{checked:boolean})=><span className={checked?'fms-box fms-box-checked':'fms-box'} aria-hidden="true">{checked&&<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.2 6.2L4.9 8.9 9.8 3.3"/></svg>}</span>;
 export function FilterMultiSelect(p:FilterMultiSelectProps){
- const [open,setOpen]=useState(false),[box,setBox]=useState<PopupBox>(()=>computePopupBox(p.host)),[pinnedIds,setPinnedIds]=useState<ReadonlySet<string>>(()=>new Set()),[expanded,setExpanded]=useState<ReadonlySet<string>>(()=>new Set()),[batchBusy,setBatchBusy]=useState(false),[resolvedMatches,setResolvedMatches]=useState<{search:string;items:readonly FilterChoice[]}|null>(null);
+ const [open,setOpen]=useState(false),[box,setBox]=useState<PopupBox>(()=>computePopupBox(p.host)),[pinnedIds,setPinnedIds]=useState<ReadonlySet<string>>(()=>new Set()),[expanded,setExpanded]=useState<ReadonlySet<string>>(()=>new Set()),[batchBusy,setBatchBusy]=useState<'select'|'deselect'|null>(null),[resolvedMatches,setResolvedMatches]=useState<{search:string;items:readonly FilterChoice[]}|null>(null);
  const triggerBtnRef=useRef<HTMLButtonElement|null>(null),searchRef=useRef<HTMLInputElement|null>(null),popupRef=useRef<HTMLDivElement|null>(null),batchAbortRef=useRef<AbortController|null>(null),batchGenRef=useRef(0),focusFrameRef=useRef<number|null>(null),prevTrimmedRef=useRef(''),latest=useRef(p);latest.current=p;
  const trimmed=p.search.trim(),maxSelections=p.maxSelections??Infinity,searchMaxLength=p.searchMaxLength??200,countUnit=p.countUnit??'项',summaryUnit=p.summaryUnit??'项';
  const selectedIds=useMemo(()=>new Set(p.selected.map(i=>i.id)),[p.selected]),selectedOrNull:readonly Selection[]|null=p.selected.length>0?p.selected:null;
- const cancelBatch=()=>{batchGenRef.current++;batchAbortRef.current?.abort();batchAbortRef.current=null;setBatchBusy(false);};
+ const cancelBatch=()=>{batchGenRef.current++;batchAbortRef.current?.abort();batchAbortRef.current=null;setBatchBusy(null);};
  const closePopup=(restoreFocus=false)=>{cancelBatch();if(focusFrameRef.current!==null){cancelAnimationFrame(focusFrameRef.current);focusFrameRef.current=null;}setOpen(false);if(latest.current.search!=='')latest.current.onSearchChange('');latest.current.onOpenChange?.(false);if(restoreFocus)triggerBtnRef.current?.focus({preventScroll:true});};
  const openPopup=()=>{if(p.disabled)return;cancelBatch();setPinnedIds(new Set(p.selected.map(i=>i.id)));if(p.treeNodes?.length){const next=new Set<string>();for(const r of p.treeNodes)if(r.children?.some(c=>selectedIds.has(c.value)))next.add(r.key);setExpanded(next);}setBox(computePopupBox(p.host));setOpen(true);p.onOpenChange?.(true);focusFrameRef.current=requestAnimationFrame(()=>{focusFrameRef.current=null;searchRef.current?.focus({preventScroll:true});});};
  useEffect(()=>{if(open&&prevTrimmedRef.current!==''&&trimmed==='')setPinnedIds(new Set(latest.current.selected.map(i=>i.id)));prevTrimmedRef.current=trimmed;},[open,trimmed]);
@@ -57,20 +57,22 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
  const matchesComplete=!trimmed?true:hasResolved||p.totalCount===null||p.items.length>=p.totalCount||!p.onLoadAllMatches;
  const matchActionCount=trimmed?(matchesComplete?activeMatches.length:(p.totalCount??activeMatches.length)):0;
  const allMatchesSelected=trimmed&&matchesComplete&&areAllMatchedSelected(selectedOrNull,activeMatches);
+ const anyLoadedSelected=!!trimmed&&loadedMatches.some(i=>selectedIds.has(i.id));
  const commitRestoreAll=()=>{cancelBatch();p.onChange(null);};
  const commitToggleItem=(item:FilterChoice)=>{if(item.disabled)return;cancelBatch();try{p.onChange(toggleFilterItem(selectedOrNull,item,maxSelections));}catch(e){if(e instanceof SelectionBudgetError)p.onError?.(e.message);else p.onUnhandledError?.(e);}};
- const commitToggleAllMatches=async()=>{
-  if(!trimmed||batchBusy||matchActionCount<=0)return;
-  if(matchesComplete||!p.onLoadAllMatches){try{p.onChange(toggleAllMatchedItems(selectedOrNull,activeMatches,maxSelections));}catch(e){if(e instanceof SelectionBudgetError)p.onError?.(e.message);else p.onUnhandledError?.(e);}return;}
-  cancelBatch();const gen=++batchGenRef.current,controller=new AbortController();batchAbortRef.current=controller;setBatchBusy(true);
+ const commitBatchMatches=async(mode:'select'|'deselect')=>{
+  if(!trimmed||batchBusy!==null||matchActionCount<=0)return;
+  const apply=(cur:readonly Selection[]|null,list:readonly FilterChoice[])=>mode==='deselect'?deselectAllMatchedItems(cur,list):selectAllMatchedItems(cur,list,maxSelections);
+  if(matchesComplete||!p.onLoadAllMatches){try{p.onChange(apply(selectedOrNull,activeMatches));}catch(e){if(e instanceof SelectionBudgetError)p.onError?.(e.message);else p.onUnhandledError?.(e);}return;}
+  cancelBatch();const gen=++batchGenRef.current,controller=new AbortController();batchAbortRef.current=controller;setBatchBusy(mode);
   try{
    const full=await p.onLoadAllMatches(trimmed,controller.signal);
    if(controller.signal.aborted||batchGenRef.current!==gen)return;
    const enabled=full.filter(i=>!i.disabled),cur=latest.current.selected.length>0?latest.current.selected:null;
    setResolvedMatches({search:trimmed,items:enabled});
-   latest.current.onChange(toggleAllMatchedItems(cur,enabled,maxSelections));
+   latest.current.onChange(apply(cur,enabled));
   }catch(e){if(controller.signal.aborted||batchGenRef.current!==gen)return;if(e instanceof SelectionBudgetError)latest.current.onError?.(e.message);else if(latest.current.onUnhandledError)latest.current.onUnhandledError(e);else latest.current.onError?.('读取匹配项失败，当前选择已保留，请重试。');}
-  finally{if(batchAbortRef.current===controller){batchAbortRef.current=null;setBatchBusy(false);}}
+  finally{if(batchAbortRef.current===controller){batchAbortRef.current=null;setBatchBusy(null);}}
  };
  const first=p.selected[0],hasRows=p.treeNodes?p.treeNodes.length>0:orderedFlat.length>0;
  const triggerClass=['fms-trigger',p.selected.length>0?'fms-trigger-active':'',open?'fms-trigger-open':'',p.disabled?'fms-trigger-disabled':''].filter(Boolean).join(' ');
@@ -91,7 +93,7 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
    </div>
    <div className="fms-toolbar">
     {!trimmed?(p.selected.length===0?<><span>{p.totalCount!==null?`共 ${p.totalCount} ${countUnit}`:p.loading?'正在读取…':'请选择'}</span><span>当前：全部</span></>:<><span>{`已选 ${p.selected.length} 项`}</span><button type="button" className="fms-link-btn" onMouseDown={e=>e.preventDefault()} onClick={commitRestoreAll}>恢复全部</button></>)
-     :<><span>{p.totalCount!==null?`匹配 ${p.totalCount} 项`:p.loading?'正在搜索…':'搜索结果'}</span>{matchActionCount>0&&<button type="button" className="fms-link-btn" disabled={batchBusy||p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitToggleAllMatches()}>{batchBusy?'正在选中…':allMatchesSelected?`取消这 ${matchActionCount} 项`:`全选这 ${matchActionCount} 项`}</button>}</>}
+     :<><span>{p.totalCount!==null?`匹配 ${p.totalCount} 项`:p.loading?'正在搜索…':'搜索结果'}</span>{matchActionCount>0&&<span className="fms-toolbar-actions">{batchBusy?<button type="button" className="fms-link-btn" disabled>{batchBusy==='deselect'?'正在取消…':'正在选中…'}</button>:matchesComplete?<button type="button" className="fms-link-btn" disabled={p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitBatchMatches(allMatchesSelected?'deselect':'select')}>{allMatchesSelected?`取消这 ${matchActionCount} 项`:`全选这 ${matchActionCount} 项`}</button>:<><button type="button" className="fms-link-btn" disabled={p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitBatchMatches('select')}>{`全选这 ${matchActionCount} 项`}</button>{anyLoadedSelected&&<button type="button" className="fms-link-btn" disabled={p.loading===true} onMouseDown={e=>e.preventDefault()} onClick={()=>void commitBatchMatches('deselect')}>{`取消这 ${matchActionCount} 项`}</button>}</>}</span>}</>}
    </div>
    <div className="fms-list" role="listbox" aria-multiselectable="true" onScroll={e=>{if(!p.onLoadMore)return;const el=e.currentTarget;if(el.clientHeight>0&&el.scrollHeight-el.scrollTop-el.clientHeight<48)p.onLoadMore();}}>
     {!trimmed&&<><button type="button" role="option" aria-selected={p.selected.length===0} className={p.selected.length===0?'fms-row fms-row-selected':'fms-row'} onClick={commitRestoreAll}><CheckboxGlyph checked={p.selected.length===0}/><span className="fms-row-label">{p.allLabel}</span></button><div className="fms-divider"/></>}

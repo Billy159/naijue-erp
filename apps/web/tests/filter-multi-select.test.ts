@@ -377,6 +377,54 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     });
     assert.equal(popup(), null);
 
+    // Regression: reopen paginated search when all 4 are already selected:
+    // "全选这 4 项" strictly merges (never clears), and "取消这 4 项" is immediately available for 1-click deselect
+    await actFn!(async () => {
+      triggerBtn().click();
+    });
+    const reopenSearch = popup()!.querySelector<HTMLInputElement>('.fms-search-input')!;
+    await actFn!(async () => {
+      nativeSetter.call(reopenSearch, '银泰');
+      reopenSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    const reopenBtns = Array.from(popup()!.querySelectorAll<HTMLButtonElement>('.fms-link-btn'));
+    assert.deepEqual(reopenBtns.map(b => b.textContent?.trim()), ['全选这 4 项', '取消这 4 项']);
+    // Clicking "全选这 4 项" must NOT clear the 4 selected warehouses, and resolves toolbar to single "取消这 4 项"
+    await actFn!(async () => {
+      reopenBtns[0]!.click();
+      await Promise.resolve();
+    });
+    assert.equal(triggerBtn().textContent?.trim(), '世贸银泰ST仓库 等 4 仓');
+    assert.deepEqual(Array.from(popup()!.querySelectorAll<HTMLButtonElement>('.fms-link-btn')).map(b => b.textContent?.trim()), ['取消这 4 项']);
+    // Close & reopen again, then verify 1-click "取消这 4 项" clears all 4 immediately
+    await actFn!(async () => {
+      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await actFn!(async () => {
+      triggerBtn().click();
+    });
+    const reopenSearch2 = popup()!.querySelector<HTMLInputElement>('.fms-search-input')!;
+    await actFn!(async () => {
+      nativeSetter.call(reopenSearch2, '银泰');
+      reopenSearch2.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    const reopenBtns2 = Array.from(popup()!.querySelectorAll<HTMLButtonElement>('.fms-link-btn'));
+    assert.equal(reopenBtns2[1]!.textContent?.trim(), '取消这 4 项');
+    await actFn!(async () => {
+      reopenBtns2[1]!.click();
+      await Promise.resolve();
+    });
+    assert.equal(triggerBtn().textContent?.trim(), '全部仓库');
+    // Re-select all 4 and close so outer clear-X test below still exercises Restore-All path 3
+    await actFn!(async () => {
+      popup()!.querySelector<HTMLButtonElement>('.fms-link-btn')!.click();
+    });
+    assert.equal(triggerBtn().textContent?.trim(), '世贸银泰ST仓库 等 4 仓');
+    await actFn!(async () => {
+      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    assert.equal(popup(), null);
+
     // Restore-All path 3: click outer trigger clear X while popup is closed
     await actFn!(async () => {
       clearBtn()!.click();

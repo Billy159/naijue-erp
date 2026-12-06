@@ -3,8 +3,10 @@ import test from 'node:test';
 import {
   SelectionBudgetError,
   areAllMatchedSelected,
+  deselectAllMatchedItems,
   orderPinnedFilterItems,
   sanitizeFilterSearch,
+  selectAllMatchedItems,
   toggleAllMatchedItems,
   toggleFilterItem,
 } from './filter-selection.ts';
@@ -72,6 +74,14 @@ test('orderPinnedFilterItems floats snapshotted pinned selections to top includi
     stableOrder.map(x => x.id),
     ['w-2', 'w-4', 'w-1', 'w-3'],
   );
+});
+
+test('selectAllMatchedItems strictly adds without clearing existing matches, and deselectAllMatchedItems strictly removes', () => {
+  const matched = [W2, W4, W_DISABLED];
+  const alreadyAll = selectAllMatchedItems([W1, W2, W4], matched, 10);
+  assert.deepEqual(alreadyAll, [W1, W2, W4]);
+  assert.deepEqual(deselectAllMatchedItems([W1, W2, W4], matched), [W1]);
+  assert.equal(deselectAllMatchedItems([W2, W4], matched), null);
 });
 
 test('sanitizeFilterSearch strips control chars and truncates to maxLength', () => {

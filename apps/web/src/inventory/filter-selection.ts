@@ -17,14 +17,24 @@ export function areAllMatchedSelected(current:readonly Selection[]|null,matched:
  const selectedIds=new Set(current.map(item=>item.id));
  return enabled.every(item=>selectedIds.has(item.id));
 }
+export function selectAllMatchedItems(current:readonly Selection[]|null,matched:readonly FilterChoice[],maxSelections=Infinity):readonly Selection[]|null{
+ const enabled=matched.filter(item=>!item.disabled);
+ if(enabled.length===0)return current;
+ const list=current??[],merged=new Map<string,Selection>(list.map(entry=>[entry.id,entry]));
+ for(const item of enabled)if(!merged.has(item.id))merged.set(item.id,{id:item.id,label:item.label});
+ const next=[...merged.values()];assertSelectionBudget(next,maxSelections);return next.length>0?next:null;
+}
+export function deselectAllMatchedItems(current:readonly Selection[]|null,matched:readonly FilterChoice[]):readonly Selection[]|null{
+ if(!current||current.length===0)return null;
+ const ids=new Set(matched.filter(item=>!item.disabled).map(item=>item.id));
+ if(ids.size===0)return current;
+ const next=current.filter(item=>!ids.has(item.id));
+ return next.length>0?next:null;
+}
 export function toggleAllMatchedItems(current:readonly Selection[]|null,matched:readonly FilterChoice[],maxSelections=Infinity):readonly Selection[]|null{
  const enabled=matched.filter(item=>!item.disabled);
  if(enabled.length===0)return current;
- const list=current??[],selectedIds=new Set(list.map(item=>item.id));
- if(enabled.every(item=>selectedIds.has(item.id))){const ids=new Set(enabled.map(item=>item.id));const next=list.filter(item=>!ids.has(item.id));return next.length>0?next:null;}
- const merged=new Map<string,Selection>(list.map(entry=>[entry.id,entry]));
- for(const item of enabled)if(!merged.has(item.id))merged.set(item.id,{id:item.id,label:item.label});
- const next=[...merged.values()];assertSelectionBudget(next,maxSelections);return next.length>0?next:null;
+ return areAllMatchedSelected(current,enabled)?deselectAllMatchedItems(current,enabled):selectAllMatchedItems(current,enabled,maxSelections);
 }
 export function orderPinnedFilterItems<T extends FilterChoice>(items:readonly T[],selected:readonly Selection[],pinnedIds:ReadonlySet<string>):readonly (T|Selection)[]{
  const byId=new Map<string,T|Selection>(items.map(item=>[item.id,item]));
