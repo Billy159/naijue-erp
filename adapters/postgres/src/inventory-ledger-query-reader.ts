@@ -65,13 +65,16 @@ function decodeEntry(row: Row, publishedBatchId: string): InventoryLedgerEntry {
       source = { kind: "HISTORY_REVISION", documentKind: "TRANSFER", revisionId, transferId: id("transfer", row.history_transfer_id), transferLineId: id("transferLine", row.source_history_transfer_line_id), endpoint: row.endpoint as "FROM" | "TO" };
     }
   } else if (row.source_sales_line_id !== null) {
-    integrity(row.source_transfer_line_id === null && row.source_import_batch_id === null && row.source_transfer_id === null, "Native ledger source is not a closed sales variant");
+    integrity(row.source_transfer_line_id === null && (row.source_purchase_line_id ?? null) === null && row.source_import_batch_id === null && row.source_transfer_id === null && (row.source_purchase_id ?? null) === null, "Native ledger source is not a closed sales variant");
     source = { kind: "SALES", salesId: id("sales", row.source_sales_id), salesLineId: id("salesLine", row.source_sales_line_id), endpoint: row.endpoint as "SALES_WAREHOUSE" };
   } else if (row.source_transfer_line_id !== null) {
-    integrity(row.source_import_batch_id === null && row.source_sales_id === null, "Native ledger source is not a closed transfer variant");
+    integrity((row.source_purchase_line_id ?? null) === null && row.source_import_batch_id === null && row.source_sales_id === null && (row.source_purchase_id ?? null) === null, "Native ledger source is not a closed transfer variant");
     source = { kind: "TRANSFER", transferId: id("transfer", row.source_transfer_id), transferLineId: id("transferLine", row.source_transfer_line_id), endpoint: row.endpoint as "FROM" | "TO" };
+  } else if (row.source_purchase_line_id != null) {
+    integrity(row.source_import_batch_id === null && row.source_sales_id === null && row.source_transfer_id === null, "Native ledger source is not a closed purchase variant");
+    source = { kind: "PURCHASE", purchaseId: id("purchase", row.source_purchase_id), purchaseLineId: id("purchaseLine", row.source_purchase_line_id), endpoint: row.endpoint as "PURCHASE_WAREHOUSE" };
   } else {
-    integrity(row.source_sales_id === null && row.source_transfer_id === null && row.source_import_batch_id === publishedBatchId, "Baseline source is not the published native cutoff");
+    integrity(row.source_sales_id === null && row.source_transfer_id === null && (row.source_purchase_id ?? null) === null && row.source_import_batch_id === publishedBatchId, "Baseline source is not the published native cutoff");
     source = { kind: "CUTOFF_BASELINE", importBatchId: publishedBatchId, endpoint: row.endpoint as "IMPORT_BASELINE" };
   }
   if (row.event_kind !== "HISTORY_REVISION") integrity(row.source_history_revision_id === null && row.source_history_sales_line_id === null && row.source_history_transfer_line_id === null, "Nonrevision ledger has historical provenance");
@@ -138,7 +141,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
       } else batchId = await publishedKey(query, parameters.warehouseId, parameters.skuId);
       const columns = `l.id, l.operation_id, l.event_kind, l.warehouse_id, l.sku_id,
         l.quantity_delta::text AS quantity_delta, l.quantity_before::text AS quantity_before, l.quantity_after::text AS quantity_after, l.source_sales_line_id, sl.sales_id AS source_sales_id,
-        l.source_transfer_line_id, tl.transfer_id AS source_transfer_id, l.source_import_batch_id, l.endpoint,
+        l.source_transfer_line_id, tl.transfer_id AS source_transfer_id, l.source_purchase_line_id, pl.purchase_id AS source_purchase_id, l.source_import_batch_id, l.endpoint,
         l.source_history_revision_id, l.source_history_sales_line_id, l.source_history_transfer_line_id,
         ${this.runtime27 ? `NULL::uuid AS history_revision_id, NULL::text AS history_document_kind, NULL::uuid AS history_revision_operation_id,
         NULL::integer AS history_revision_version, NULL::uuid AS history_revision_sales_id, NULL::uuid AS history_revision_transfer_id,
@@ -151,6 +154,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
       const source = `FROM naijue_erp.inventory_ledger l JOIN naijue_erp.warehouse w ON w.id = l.warehouse_id
         LEFT JOIN naijue_erp.sales_line sl ON sl.id = l.source_sales_line_id
         LEFT JOIN naijue_erp.transfer_line tl ON tl.id = l.source_transfer_line_id
+        LEFT JOIN naijue_erp.purchase_line pl ON pl.id = l.source_purchase_line_id
         ${this.runtime27 ? "" : `LEFT JOIN naijue_erp.history_revision hr ON hr.id = l.source_history_revision_id
         LEFT JOIN naijue_erp.history_sales_line hsl ON hsl.id = l.source_history_sales_line_id
         LEFT JOIN naijue_erp.history_sales_header hsh ON hsh.id = hsl.header_id
@@ -165,13 +169,16 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
             ELSE to_char(l.posted_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') END`;
         const displayBusinessType = `CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN 'BASELINE'
             WHEN l.event_kind='UNAPPROVE' THEN 'UNAPPROVE'
+            WHEN pl.id IS NOT NULL AND l.quantity_delta > 0 THEN 'PURCHASE_IN'
+            WHEN pl.id IS NOT NULL AND l.quantity_delta < 0 THEN 'PURCHASE_RETURN'
             WHEN (tl.id IS NOT NULL ${this.runtime27 ? '' : 'OR htl.id IS NOT NULL'}) AND l.endpoint='TO' THEN 'TRANSFER_IN'
             WHEN (tl.id IS NOT NULL ${this.runtime27 ? '' : 'OR htl.id IS NOT NULL'}) AND l.endpoint='FROM' THEN 'TRANSFER_OUT'
             WHEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'} IN ('SALE','RETURN','EXCHANGE') THEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'}
             ELSE 'UNKNOWN' END`;
-        const displaySourceNumber = this.runtime27 ? 'coalesce(sh.number,th.number)' : "CASE WHEN l.event_kind='HISTORY_REVISION' THEN coalesce(hsh.number,hth.number) ELSE coalesce(sh.number,th.number) END";
+        const displaySourceNumber = this.runtime27 ? 'coalesce(sh.number,th.number,ph.number)' : "CASE WHEN l.event_kind='HISTORY_REVISION' THEN coalesce(hsh.number,hth.number) ELSE coalesce(sh.number,th.number,ph.number) END";
         const headers = `LEFT JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id
-          LEFT JOIN naijue_erp.transfer_header th ON th.id=tl.transfer_id`;
+          LEFT JOIN naijue_erp.transfer_header th ON th.id=tl.transfer_id
+          LEFT JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id`;
         const display = `SELECT ${columns}, ${displayDate} AS display_date, ${displayBusinessType} AS display_business_type,
           ${displaySourceNumber} AS display_source_number,
           receipt.actor_account_id AS display_operator_account_id, operator_staff.name AS display_operator_name

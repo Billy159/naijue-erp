@@ -5,7 +5,7 @@ import type { DocumentInventoryAnchor } from "../../domain/src/document-inventor
 import type { EntityId } from "../../domain/src/values.ts";
 
 export interface InventoryPostingTransaction {
-  getDocumentInventoryAnchor?(kind: "SALES" | "TRANSFER", documentId: EntityId<"sales"> | EntityId<"transfer">): Promise<DocumentInventoryAnchor | undefined>;
+  getDocumentInventoryAnchor?(kind: "SALES" | "TRANSFER" | "PURCHASE", documentId: EntityId<"sales"> | EntityId<"transfer"> | EntityId<"purchase">): Promise<DocumentInventoryAnchor | undefined>;
   getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<InventoryBalanceRow | undefined>;
   assertAbsentBalanceIsPublishedZero?(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<void>;
   appendLedger(row: InventoryLedgerRow): Promise<void>;

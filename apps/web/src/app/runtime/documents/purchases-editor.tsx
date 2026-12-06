@@ -1,0 +1,721 @@
+import { createPortal } from 'react-dom';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import Select from '@arco-design/web-react/es/Select';
+import type { SelectProps } from '@arco-design/web-react';
+import type { ComponentType } from 'react';
+import type { CurrentFormProduct, CurrentFormSku } from '../../../../../../packages/application/src/current-form-ports.ts';
+import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
+import type { TransferWarehouseReference } from '../../../../../../packages/application/src/transfer-query-ports.ts';
+import { entityId, version as domainVersion } from '../../../../../../packages/domain/src/values.ts';
+import type { DocumentResponsibleStaffCapability } from '../../../application/contracts.ts';
+import { DocumentOutputActions } from '../../../components/document-output.tsx';
+import { purchaseDocumentOutput } from '../../../components/document-output-contracts.ts';
+import { currentBusinessDate } from '../../../current-form/business-date.ts';
+import type { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
+import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
+import type { ReadScope } from '../../../loading/read-scope.ts';
+import {
+  formatPurchaseDecimal, formatPurchaseMoney, parsePriceToMinor, purchaseBusinessTypeLabels,
+  type PurchaseBusinessType, type PurchaseDetailDto, type PurchaseSaveLineInput, type PurchaseSupplierCandidateDto,
+} from '../../../purchases/contracts.ts';
+import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
+import { transferCount } from '../../../transfers/format.ts';
+import { ConfirmDialog } from '../common/confirm-dialog.tsx';
+import { singleCss } from '../common/ui/control-css.ts';
+import { SourceControl } from '../common/ui/source-control.tsx';
+import { ProductCandidatePreview } from '../products/preview.tsx';
+import { DocumentDetailFooter } from './document-detail-footer.tsx';
+import { DocumentHistoryDialog } from './document-history-dialog.tsx';
+import { FinderMatch } from './product-finder-presentation.tsx';
+import { ProposalTrigger } from './proposal-picker.tsx';
+import { ResponsibleSelect } from './responsible-select.tsx';
+import { SourceDate } from './source-controls.tsx';
+
+const FlatSelect = Select as unknown as ComponentType<Omit<SelectProps, 'value'> & { readonly value: SelectProps['value'] }>;
+type CurrentFormReader = ReturnType<typeof createCurrentFormHttpReader>;
+
+interface MatrixCell {
+  skuId?: string;
+  lineId?: string;
+  quantity: string;
+}
+interface MatrixRow {
+  readonly key: string;
+  readonly productId: string;
+  readonly productCode: string;
+  readonly productName: string;
+  readonly sizeGroupId: string;
+  readonly colorId: string;
+  readonly colorName: string;
+  readonly fitId: string;
+  readonly fitName: string;
+  unitPrice: string;
+  readonly cells: Record<string, MatrixCell>; // keyed by sizeId
+  readonly skuBySize: Record<string, string>; // sizeId -> skuId
+}
+
+function playScanBeep() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx(), osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = 'sine'; osc.frequency.value = 320; gain.gain.value = 0.06;
+    osc.connect(gain); gain.connect(ctx.destination); osc.start();
+    osc.stop(ctx.currentTime + 0.14);
+    osc.onended = () => { void ctx.close().catch(() => {}); };
+  } catch { /* optional */ }
+}
+
+function rowKeyOf(productId: string, colorId: string, fitId: string) {
+  return `${productId}|${colorId}|${fitId}`;
+}
+
+function buildInitialRows(detail: PurchaseDetailDto): MatrixRow[] {
+  const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(detail.catalog.skus.map(s => [s.skuId, s]));
+  const map = new Map<string, MatrixRow>();
+  for (const ln of detail.document.lines) {
+    const cat = skuMap.get(ln.skuId);
+    if (!cat) continue;
+    const key = rowKeyOf(cat.productId, cat.colorId, cat.fitId);
+    let row = map.get(key);
+    if (!row) {
+      const skuBySize: Record<string, string> = {};
+      for (const s of detail.catalog.skus) {
+        if (s.productId === cat.productId && s.colorId === cat.colorId && s.fitId === cat.fitId) skuBySize[s.sizeId] = s.skuId;
+      }
+      row = {
+        key, productId: cat.productId, productCode: ln.snapshot.productCode ?? cat.productCode,
+        productName: ln.snapshot.productName ?? cat.productName, sizeGroupId: cat.sizeGroupId,
+        colorId: cat.colorId, colorName: ln.snapshot.colorName ?? cat.colorName,
+        fitId: cat.fitId, fitName: ln.snapshot.fitName ?? cat.fitName,
+        unitPrice: formatPurchaseDecimal(ln.unitPrice), cells: {}, skuBySize,
+      };
+      map.set(key, row);
+    }
+    const existing = row.cells[cat.sizeId];
+    const nextQty = existing ? (BigInt(existing.quantity) + BigInt(ln.quantity)).toString() : ln.quantity;
+    row.cells[cat.sizeId] = { skuId: ln.skuId, lineId: ln.id, quantity: nextQty };
+  }
+  return [...map.values()];
+}
+
+function normalizeCellQty(raw: string, businessType: PurchaseBusinessType): bigint | null {
+  const s = raw.trim();
+  if (s === '' || s === '0') return 0n;
+  if (!/^-?[1-9]\d{0,12}$/.test(s)) return null;
+  const n = BigInt(s);
+  return businessType === 'RETURN' ? (n > 0n ? -n : n) : n;
+}
+
+export function PurchasesEditor(p: {
+  scope: ReadScope;
+  client: PurchaseHttpClient;
+  currentForm: CurrentFormReader;
+  productReader: ProductReadOnlyReader;
+  responsibleStaff: DocumentResponsibleStaffCapability;
+  currentEmployee: { readonly id: string; readonly name: string | null };
+  initialDetail: PurchaseDetailDto | null;
+  newRequestKey: () => string;
+  back: () => void;
+  onSaved: (id: string, approved: boolean) => void;
+  onVoided: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+  notify: (msg: string) => void;
+  denied: (error: HttpQueryError) => void;
+}) {
+  const initH = p.initialDetail?.document.header ?? null;
+  const [date, setDate] = useState(initH?.businessDate ?? currentBusinessDate());
+  const [businessType, setBusinessType] = useState<PurchaseBusinessType>(initH?.businessType ?? 'PURCHASE');
+  const [supplier, setSupplier] = useState<{ id: string; name: string } | null>(
+    initH && p.initialDetail ? { id: initH.supplierId, name: p.initialDetail.references.supplierName } : null,
+  );
+  const [warehouse, setWarehouse] = useState<{ id: string; name: string } | null>(
+    initH && p.initialDetail ? { id: initH.warehouseId, name: p.initialDetail.references.warehouseName } : null,
+  );
+  const [responsible, setResponsible] = useState<{ id: string; name: string } | null>(
+    initH && p.initialDetail
+      ? (initH.responsibleStaffId && p.initialDetail.references.responsibleName ? { id: initH.responsibleStaffId, name: p.initialDetail.references.responsibleName } : null)
+      : (p.currentEmployee.name ? { id: p.currentEmployee.id, name: p.currentEmployee.name } : null),
+  );
+  const [note, setNote] = useState(initH?.note ?? '');
+  const [rows, setRows] = useState<MatrixRow[]>(() => (p.initialDetail ? buildInitialRows(p.initialDetail) : []));
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmVoid, setConfirmVoid] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  const [suppliers, setSuppliers] = useState<readonly PurchaseSupplierCandidateDto[]>([]);
+  const [warehouses, setWarehouses] = useState<readonly TransferWarehouseReference[]>([]);
+  const [sizeGroups, setSizeGroups] = useState<Map<string, DictionarySizeGroup>>(new Map());
+
+  // Product picker state
+  const [prodQuery, setProdQuery] = useState('');
+  const [prodOpen, setProdOpen] = useState(false);
+  const [prodItems, setProdItems] = useState<readonly CurrentFormProduct[]>([]);
+  const [prodLoading, setProdLoading] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [pendingProd, setPendingProd] = useState<{ product: CurrentFormProduct; skus: readonly CurrentFormSku[]; defaultPrice: string; colorId: string; fitId: string } | null>(null);
+  const prodInputRef = useRef<HTMLInputElement>(null);
+
+  // Scanner drawer state
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanAnchor, setScanAnchor] = useState<HTMLButtonElement | null>(null);
+  const [scanMode, setScanMode] = useState<'IN' | 'OUT'>(businessType === 'RETURN' ? 'OUT' : 'IN');
+  const [scanRaw, setScanRaw] = useState('');
+  const [scanStatus, setScanStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [scanMsg, setScanMsg] = useState('');
+  const [scanFailedCode, setScanFailedCode] = useState('');
+  const [scanLog, setScanLog] = useState<{ key: string; code: string; name: string; spec: string; delta: number; after: string }[]>([]);
+  const scanInputRef = useRef<HTMLInputElement>(null);
+  const scanRetryRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => { p.onDirtyChange(dirty); }, [dirty, p.onDirtyChange]);
+  useEffect(() => { if (businessType === 'RETURN') setScanMode('OUT'); }, [businessType]);
+
+  // Initial load: warehouses (auto-default 多立方总仓), suppliers, size groups
+  useEffect(() => {
+    const signal = p.scope.signal;
+    void p.client.readWarehouses('', 1, 50, signal).then(res => {
+      if (signal.aborted) return;
+      setWarehouses(res.items);
+      if (!initH && !warehouse && res.items.length > 0) {
+        const preferred = res.items.find(w => w.name === '多立方总仓') ?? res.items[0]!;
+        setWarehouse({ id: preferred.id, name: preferred.name });
+      }
+    }, err => { if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err); });
+    void p.client.readSuppliers('', 1, 50, signal).then(res => { if (!signal.aborted) setSuppliers(res.items); }, () => {});
+    void p.currentForm.readSizeGroups({ search: '', page: 1, pageSize: 100 }, signal).then(res => {
+      if (signal.aborted) return;
+      setSizeGroups(new Map(res.items.map(g => [g.id, g])));
+    }, () => {});
+  }, [p.scope]);
+
+  // Keep size groups populated if detail has groups
+  useEffect(() => {
+    if (!p.initialDetail) return;
+    setSizeGroups(prev => {
+      const next = new Map(prev);
+      for (const g of p.initialDetail!.catalog.sizeGroups) {
+        if (!next.has(g.sizeGroupId)) {
+          next.set(g.sizeGroupId, { id: g.sizeGroupId, name: g.name, sizes: g.members.map(m => ({ id: m.sizeId, name: m.name, displayOrder: m.displayOrder })) });
+        }
+      }
+      return next;
+    });
+  }, [p.initialDetail]);
+
+  const searchProducts = (q: string) => {
+    setProdLoading(true);
+    void p.currentForm.readProducts({ context: { kind: 'TRANSFER' }, search: q, page: 1, pageSize: 20 }, p.scope.signal)
+      .then(res => { setProdItems(res.items); setPreviewId(res.items[0]?.id ?? null); }, () => {})
+      .finally(() => setProdLoading(false));
+  };
+
+  const applyProductDefaults = async (productId: string): Promise<string> => {
+    try {
+      const res = await p.client.readProductDefaults([productId], p.scope.signal);
+      const item = res.items[0];
+      if (item?.supplierId && item.supplierName && item.supplierEnabled && !supplier) {
+        setSupplier({ id: item.supplierId, name: item.supplierName });
+      }
+      return item?.purchasePrice ?? '0.00';
+    } catch { return '0.00'; }
+  };
+
+  const loadAllProductSkus = async (productId: CurrentFormProduct['id']): Promise<CurrentFormSku[]> => {
+    const first = await p.currentForm.readProductSkus({ context: { kind: 'TRANSFER' }, productId, page: 1, pageSize: 20 }, p.scope.signal);
+    const items = [...first.items];
+    const total = Number(first.exactTotal);
+    for (let pg = 2; items.length < total && pg <= 20; pg++) {
+      const next = await p.currentForm.readProductSkus({ context: { kind: 'TRANSFER' }, productId, page: pg, pageSize: 20 }, p.scope.signal);
+      if (!next.items.length) break;
+      items.push(...next.items);
+    }
+    return items;
+  };
+
+  const selectProduct = async (prod: CurrentFormProduct) => {
+    setProdOpen(false); setProdQuery(`${prod.code} ${prod.name}`); setError('');
+    try {
+      const [skus, defaultPrice] = await Promise.all([
+        loadAllProductSkus(prod.id),
+        applyProductDefaults(prod.id),
+      ]);
+      const colors = [...new Map(skus.map(s => [s.colorId, s.colorName])).entries()];
+      const fits = [...new Map(skus.map(s => [s.fitId, s.fitName])).entries()];
+      if (colors.length === 1 && fits.length === 1) {
+        addColorFitRow(prod, skus, colors[0]![0], colors[0]![1], fits[0]![0], fits[0]![1], defaultPrice);
+        setProdQuery(''); setPendingProd(null);
+      } else {
+        setPendingProd({ product: prod, skus, defaultPrice, colorId: colors[0]?.[0] ?? '', fitId: fits[0]?.[0] ?? '' });
+      }
+    } catch (err) {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      else setError('商品规格读取失败，请重试。');
+    }
+  };
+
+  const addColorFitRow = (prod: CurrentFormProduct, skus: readonly CurrentFormSku[], colorId: string, colorName: string, fitId: string, fitName: string, unitPrice: string) => {
+    const key = rowKeyOf(prod.id, colorId, fitId);
+    const skuBySize: Record<string, string> = {};
+    for (const s of skus) if (s.colorId === colorId && s.fitId === fitId) skuBySize[s.sizeId] = s.id;
+    setRows(prev => {
+      if (prev.some(r => r.key === key)) return prev;
+      return [...prev, { key, productId: prod.id, productCode: prod.code, productName: prod.name, sizeGroupId: prod.sizeGroupId ?? skus[0]?.sizeGroupId ?? 'other', colorId, colorName, fitId, fitName, unitPrice, cells: {}, skuBySize }];
+    });
+    setDirty(true);
+  };
+
+  const updateCell = (rowKey: string, sizeId: string, value: string) => {
+    setRows(prev => prev.map(r => r.key !== rowKey ? r : {
+      ...r, cells: { ...r.cells, [sizeId]: { ...(r.cells[sizeId] ?? {}), ...(r.skuBySize[sizeId] ? { skuId: r.skuBySize[sizeId] } : {}), quantity: value } },
+    }));
+    setDirty(true);
+  };
+  const updatePrice = (rowKey: string, value: string) => {
+    setRows(prev => prev.map(r => r.key === rowKey ? { ...r, unitPrice: value } : r));
+    setDirty(true);
+  };
+  const removeRow = (rowKey: string) => {
+    setRows(prev => prev.filter(r => r.key !== rowKey));
+    setDirty(true);
+  };
+
+  // Barcode scan handler with error lock
+  const handleScan = async () => {
+    if (busy || scanStatus === 'error' || scanStatus === 'loading') return;
+    const code = scanRaw.trim();
+    if (!code) return;
+    setScanRaw(''); setScanStatus('loading'); setScanMsg('');
+    try {
+      const res = await p.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code }, p.scope.signal);
+      if (res.state !== 'FOUND' || !res.sku) {
+        setScanFailedCode(code);
+        setScanMsg(res.state === 'UNAVAILABLE' ? '该条码对应的商品规格已停用，请核对吊牌。' : '未找到对应商品条码，请检查吊牌或商品条码档案。');
+        setScanStatus('error');
+        playScanBeep();
+        requestAnimationFrame(() => scanRetryRef.current?.focus({ preventScroll: true }));
+        return;
+      }
+      const sku = res.sku;
+      const defaultPrice = await applyProductDefaults(sku.productId);
+      const delta = (businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n;
+      const rKey = rowKeyOf(sku.productId, sku.colorId, sku.fitId);
+      let afterQty = delta.toString();
+      setRows(prev => {
+        const idx = prev.findIndex(r => r.key === rKey);
+        if (idx >= 0) {
+          const target = prev[idx]!;
+          const oldVal = normalizeCellQty(target.cells[sku.sizeId]?.quantity ?? '0', businessType) ?? 0n;
+          const nextVal = oldVal + delta;
+          afterQty = nextVal.toString();
+          const nextCells = { ...target.cells, [sku.sizeId]: { ...(target.cells[sku.sizeId] ?? {}), skuId: sku.id, quantity: nextVal === 0n ? '' : nextVal.toString() } };
+          const copy = [...prev]; copy[idx] = { ...target, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: nextCells };
+          return copy;
+        }
+        return [...prev, {
+          key: rKey, productId: sku.productId, productCode: sku.productCode, productName: sku.productName,
+          sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName,
+          unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id },
+          cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } },
+        }];
+      });
+      setDirty(true);
+      setScanStatus('success');
+      setScanMsg(`${sku.productCode} ${sku.productName} · ${sku.colorName}/${sku.fitName}/${sku.sizeName}（当前 ${afterQty} 件）`);
+      setScanLog(prev => [{ key: `${Date.now()}-${sku.id}`, code: sku.productCode, name: sku.productName, spec: `${sku.colorName}/${sku.fitName}/${sku.sizeName}`, delta: Number(delta), after: afterQty }, ...prev].slice(0, 60));
+      requestAnimationFrame(() => scanInputRef.current?.focus({ preventScroll: true }));
+    } catch (err) {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { p.denied(err); return; }
+      setScanFailedCode(code);
+      setScanMsg('条码核对失败，已暂停扫码，请重试。');
+      setScanStatus('error');
+      playScanBeep();
+      requestAnimationFrame(() => scanRetryRef.current?.focus({ preventScroll: true }));
+    }
+  };
+
+  useLayoutEffect(() => {
+    if (!scanOpen) return;
+    document.body.classList.add('transfer-scan-open');
+    scanInputRef.current?.focus({ preventScroll: true });
+    return () => {
+      document.body.classList.remove('transfer-scan-open');
+      if (scanAnchor?.isConnected) scanAnchor.focus({ preventScroll: true });
+    };
+  }, [scanOpen, scanAnchor]);
+
+  // Compute totals & build payload
+  const summary = useMemo(() => {
+    let inQty = 0n, retQty = 0n, netAmount = 0n;
+    const products = new Set<string>();
+    const rowStats = new Map<string, { qty: bigint; amount: bigint; priceValid: boolean }>();
+    for (const r of rows) {
+      const priceMinor = parsePriceToMinor(r.unitPrice);
+      let rowQty = 0n;
+      for (const cell of Object.values(r.cells)) {
+        const q = normalizeCellQty(cell.quantity, businessType);
+        if (q !== null && q !== 0n) {
+          rowQty += q;
+          if (q > 0n) inQty += q; else retQty -= q;
+          products.add(r.productId);
+        }
+      }
+      const amt = priceMinor !== null ? rowQty * priceMinor : 0n;
+      netAmount += amt;
+      rowStats.set(r.key, { qty: rowQty, amount: amt, priceValid: priceMinor !== null });
+    }
+    return { styles: products.size, inQty, retQty, netQty: inQty - retQty, netAmount, rowStats };
+  }, [rows, businessType]);
+
+  const collectLines = (): { lines?: PurchaseSaveLineInput[]; error?: string } => {
+    if (!date) return { error: '请选择单据日期。' };
+    if (!supplier) return { error: '请选择供应商。' };
+    if (!warehouse) return { error: '请选择仓库。' };
+    const lines: PurchaseSaveLineInput[] = [];
+    for (const r of rows) {
+      const priceMinor = parsePriceToMinor(r.unitPrice);
+      if (priceMinor === null) return { error: `「${r.productCode} ${r.colorName}」进货单价格式不正确（需为非负数，最多两位小数）。` };
+      const unitPrice = formatPurchaseDecimal(priceMinor.toString());
+      for (const [sizeId, cell] of Object.entries(r.cells)) {
+        const raw = cell.quantity.trim();
+        if (raw === '' || raw === '0') continue;
+        const q = normalizeCellQty(raw, businessType);
+        if (q === null) return { error: `「${r.productCode} ${r.colorName}」数量必须为整数。` };
+        if (q === 0n) continue;
+        const skuId = cell.skuId ?? r.skuBySize[sizeId];
+        lines.push({
+          ...(cell.lineId ? { lineId: cell.lineId } : {}),
+          ...(skuId ? { skuId } : { spec: { productId: r.productId, colorId: r.colorId, fitId: r.fitId, sizeId } }),
+          quantity: q.toString(),
+          unitPrice,
+        });
+      }
+    }
+    if (!lines.length) return { error: '请至少录入一条数量不为 0 的商品明细。' };
+    return { lines };
+  };
+
+  const submitSave = async (andApprove: boolean) => {
+    const check = collectLines();
+    if (check.error || !check.lines) { setError(check.error ?? '请检查表单输入。'); return; }
+    setBusy(true); setError('');
+    try {
+      const saveRes = await p.client.save(p.newRequestKey(), {
+        purchaseId: initH?.id ?? null,
+        expectedVersion: initH?.version ?? null,
+        businessDate: date,
+        businessType,
+        supplierId: supplier!.id,
+        warehouseId: warehouse!.id,
+        responsibleStaffId: responsible?.id ?? null,
+        note: note.trim() || null,
+        lines: check.lines,
+      }, p.scope.signal);
+      let approved = false;
+      if (andApprove) {
+        await p.client.transition('APPROVE', p.newRequestKey(), saveRes.purchaseId, saveRes.version, p.scope.signal);
+        approved = true;
+      }
+      setDirty(false);
+      p.notify(approved ? (businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。') : '进货单草稿已保存。');
+      p.onSaved(saveRes.purchaseId, approved);
+    } catch (err) {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      else setError(err instanceof Error ? err.message : '提交失败，请检查后重试。');
+    } finally { setBusy(false); }
+  };
+
+  const doVoid = async () => {
+    if (!initH) return;
+    setBusy(true); setError('');
+    try {
+      await p.client.transition('VOID', p.newRequestKey(), initH.id, initH.version, p.scope.signal);
+      setDirty(false); setConfirmVoid(false);
+      p.notify('进货单已作废。');
+      p.onVoided();
+    } catch (err) {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      else setError(err instanceof Error ? err.message : '作废失败，请重试。');
+    } finally { setBusy(false); }
+  };
+
+  const sections = useMemo(() => {
+    const groupIds = [...new Set(rows.map(r => r.sizeGroupId))];
+    return groupIds.map(gid => {
+      const group = sizeGroups.get(gid);
+      const sizes = group?.sizes ?? [];
+      return { id: gid, name: group?.name ?? '尺码', sizes, rows: rows.filter(r => r.sizeGroupId === gid) };
+    });
+  }, [rows, sizeGroups]);
+
+  const savedOutput = useMemo(() => (p.initialDetail ? purchaseDocumentOutput(p.initialDetail) : null), [p.initialDetail]);
+
+  return (
+    <section className="tc-workbench tc-editor transfer-editor transfer-proposal-editor purchase-editor">
+      <div className="tc-head">
+        <button type="button" className="btn" onClick={p.back}>返回列表</button>
+        <h1>{initH ? '编辑进货单' : '新建进货单'}</h1>
+        <span className="tc-status" data-document-status="pending">未审核</span>
+        <span id="tc-save-state">{dirty ? '· 有未保存修改' : initH ? '· 已保存' : '· 未保存'}</span>
+        <div className="actions">
+          {initH && <button type="button" className="btn" onClick={() => setHistoryOpen(true)}>操作记录</button>}
+          {savedOutput && !dirty && <DocumentOutputActions sourceKey={`purchase:${initH!.id}:${initH!.version}`} getDocument={() => savedOutput} />}
+          {initH && <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmVoid(true)}>作废</button>}
+          <button type="button" className="btn" disabled={busy} onClick={() => void submitSave(false)}>保存草稿</button>
+          <button type="button" className="btn primary" disabled={busy} onClick={() => void submitSave(true)}>{businessType === 'RETURN' ? '审核退货' : '审核入库'}</button>
+        </div>
+      </div>
+
+      <div className="tc-doc-header">
+        <div className="purchase-doc-grid">
+          <label className="tc-gold-field">
+            <span className="tc-required-label">单据日期<span className="ui-required"> *</span></span>
+            <span className="tc-arco-date-host"><SourceDate required label="单据日期" value={date} disabled={busy} change={v => { setDate(v ?? currentBusinessDate()); setDirty(true); }} /></span>
+          </label>
+          <label className="tc-gold-field">
+            <span className="tc-required-label">业务类型<span className="ui-required"> *</span></span>
+            <select aria-label="业务类型" className="purchase-native-select" value={businessType} disabled={busy} onChange={e => { setBusinessType(e.target.value as PurchaseBusinessType); setDirty(true); }}>
+              <option value="PURCHASE">{purchaseBusinessTypeLabels.PURCHASE}</option>
+              <option value="RETURN">{purchaseBusinessTypeLabels.RETURN}</option>
+            </select>
+          </label>
+          <label className="tc-gold-field">
+            <span className="tc-required-label">供应商<span className="ui-required"> *</span></span>
+            <SourceControl css={singleCss}>{(portal) => (
+              <FlatSelect className="ui-flat-select" aria-label="供应商" placeholder="搜索并选择供应商" value={supplier?.id} disabled={busy} showSearch filterOption={false}
+                getPopupContainer={() => portal}
+                onSearch={q => void p.client.readSuppliers(q, 1, 50, p.scope.signal).then(res => setSuppliers(res.items), () => {})}
+                onChange={val => { const found = suppliers.find(s => s.id === val); if (found) { setSupplier({ id: found.id, name: found.name }); setDirty(true); } }}
+                renderFormat={() => <span className="ui-single-tag">{supplier?.name ?? ''}</span>}>
+                {(supplier && !suppliers.some(s => s.id === supplier.id) ? [{ id: supplier.id, name: supplier.name, code: '' }, ...suppliers] : suppliers)
+                  .map(s => <Select.Option key={s.id} value={s.id}>{s.name}{s.code ? ` (${s.code})` : ''}</Select.Option>)}
+              </FlatSelect>
+            )}</SourceControl>
+          </label>
+          <label className="tc-gold-field">
+            <span className="tc-required-label">仓库<span className="ui-required"> *</span></span>
+            <SourceControl css={singleCss}>{(portal) => (
+              <FlatSelect className="ui-flat-select" aria-label="仓库" placeholder="选择仓库" value={warehouse?.id} disabled={busy} showSearch filterOption={false}
+                getPopupContainer={() => portal}
+                onSearch={q => void p.client.readWarehouses(q, 1, 50, p.scope.signal).then(res => setWarehouses(res.items), () => {})}
+                onChange={val => { const found = warehouses.find(w => w.id === val); if (found) { setWarehouse({ id: found.id, name: found.name }); setDirty(true); } }}
+                renderFormat={() => <span className="ui-single-tag">{warehouse?.name ?? ''}</span>}>
+                {(warehouse && !warehouses.some(w => w.id === warehouse.id) ? [{ id: warehouse.id, name: warehouse.name }, ...warehouses] : warehouses)
+                  .map(w => <Select.Option key={w.id} value={w.id}>{w.name}</Select.Option>)}
+              </FlatSelect>
+            )}</SourceControl>
+          </label>
+          <label className="tc-gold-field tc-gold-meta"><span>单号</span><strong className="tc-doc-number-value">{initH?.number ?? '保存后生成'}</strong></label>
+          <label className="tc-gold-field tc-gold-meta">
+            <span>负责人</span>
+            <ResponsibleSelect scope={p.scope} capability={p.responsibleStaff} selected={responsible} disabled={busy} denied={p.denied}
+              change={val => { setResponsible(val); setDirty(true); }} />
+          </label>
+          <div className="tc-gold-entry-actions">
+            <button type="button" className="btn primary" disabled={busy} onClick={e => { setScanAnchor(e.currentTarget); setScanOpen(true); }}>扫码录入</button>
+          </div>
+        </div>
+      </div>
+
+      <label className="tc-note-row"><span>备注</span><input aria-label="备注" placeholder="输入本单备注（可选）" disabled={busy} value={note} onChange={e => { setNote(e.target.value); setDirty(true); }} /></label>
+      {error && <div id="tc-error" role="alert">{error}</div>}
+
+      <div className="tc-layout mx-transfer-layout">
+        <div className="tc-main">
+          <div className="tc-section-head">
+            <strong>进货明细</strong>
+            <span className="hint">{businessType === 'RETURN' ? '采购退货：直接录入退货件数（自动按红字退货扣减库存与应付）' : '普通采购：支持同单正数入库与负数退回混录，自动轧差应付净额'}</span>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+            <ProposalTrigger width={Math.min(680, window.innerWidth - 24)} visible={prodOpen} close={() => setProdOpen(false)} popup={() => (
+              <div className="product-finder pf-inventory-style" style={{ position: 'relative', width: '100%' }} role="dialog" aria-label="商品候选">
+                {prodLoading && !prodItems.length ? <p role="status">正在查找…</p> : (
+                  <div className="pf-layout">
+                    <div className="pf-results">
+                      <div className="pf-list" role="listbox">
+                        {prodItems.map(item => (
+                          <button type="button" key={item.id} role="option" aria-selected={previewId === item.id}
+                            onMouseDown={e => e.preventDefault()} onMouseEnter={() => setPreviewId(item.id)} onClick={() => void selectProduct(item)}>
+                            <strong><FinderMatch text={item.code} search={prodQuery} /></strong><span>{item.name}</span>
+                          </button>
+                        ))}
+                        {!prodItems.length && <p>没有匹配商品</p>}
+                      </div>
+                    </div>
+                    {previewId && <aside className="pf-preview"><ProductCandidatePreview key={previewId} productId={previewId} reader={p.productReader} scope={p.scope} portal={document.body} onAccessFailure={p.denied} /></aside>}
+                  </div>
+                )}
+              </div>
+            )}>
+              <input ref={prodInputRef} className="tc-matrix-product-input" style={{ width: 280 }} aria-label="添加商品" placeholder="输入款号或商品名称添加明细…"
+                value={prodQuery} disabled={busy}
+                onFocus={() => { setProdOpen(true); searchProducts(prodQuery); }}
+                onChange={e => { setProdQuery(e.target.value); setProdOpen(true); searchProducts(e.target.value); }} />
+            </ProposalTrigger>
+
+            {pendingProd && (() => {
+              const colors = [...new Map(pendingProd.skus.map(s => [s.colorId, s.colorName])).entries()];
+              const fits = [...new Map(pendingProd.skus.filter(s => !pendingProd.colorId || s.colorId === pendingProd.colorId).map(s => [s.fitId, s.fitName])).entries()];
+              return (
+                <>
+                  <select aria-label="选择颜色" className="purchase-native-select" style={{ width: 110 }} value={pendingProd.colorId} onChange={e => setPendingProd({ ...pendingProd, colorId: e.target.value })}>
+                    {colors.map(([cid, cname]) => <option key={cid} value={cid}>{cname}</option>)}
+                  </select>
+                  <select aria-label="选择版型" className="purchase-native-select" style={{ width: 110 }} value={pendingProd.fitId} onChange={e => setPendingProd({ ...pendingProd, fitId: e.target.value })}>
+                    {fits.map(([fid, fname]) => <option key={fid} value={fid}>{fname}</option>)}
+                  </select>
+                  <button type="button" className="btn primary" onClick={() => {
+                    const cname = colors.find(([cid]) => cid === pendingProd.colorId)?.[1] ?? '';
+                    const fname = fits.find(([fid]) => fid === pendingProd.fitId)?.[1] ?? '';
+                    if (pendingProd.colorId && pendingProd.fitId) {
+                      addColorFitRow(pendingProd.product, pendingProd.skus, pendingProd.colorId, cname, pendingProd.fitId, fname, pendingProd.defaultPrice);
+                      setPendingProd(null); setProdQuery('');
+                    }
+                  }}>加入明细</button>
+                  <button type="button" className="btn" onClick={() => { setPendingProd(null); setProdQuery(''); }}>取消</button>
+                </>
+              );
+            })()}
+          </div>
+
+          <div id="tc-lines" className="mx-results" tabIndex={0} aria-label="进货数量矩阵">
+            {sections.map(sec => (
+              <section key={sec.id} className="mx-section" style={{ '--mx-table-width': `${752 + sec.sizes.length * 56}px` } as React.CSSProperties}>
+                <table className="mx-table">
+                  <colgroup>
+                    <col style={{ width: 246 }} /><col style={{ width: 68 }} /><col style={{ width: 64 }} />
+                    {sec.sizes.map(s => <col key={s.id} style={{ width: 56 }} />)}
+                    <col style={{ width: 54 }} /><col style={{ width: 92 }} /><col style={{ width: 100 }} /><col style={{ width: 82 }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th className="mx-product">款号／商品名称</th><th className="mx-color">颜色</th><th className="mx-fit-col">版型</th>
+                      {sec.sizes.map(s => <th key={s.id}>{s.name}</th>)}
+                      <th className="purchase-col-subtotal">小计</th><th className="purchase-col-price">进货单价</th><th className="purchase-col-amount">金额</th><th className="purchase-col-action">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sec.rows.map(row => {
+                      const stat = summary.rowStats.get(row.key) ?? { qty: 0n, amount: 0n, priceValid: true };
+                      return (
+                        <tr key={row.key}>
+                          <td className="mx-product"><span className="mx-product-line"><strong>{row.productCode}</strong><span>{row.productName}</span></span></td>
+                          <td className="mx-color">{row.colorName}</td>
+                          <td className="mx-fit-col">{row.fitName}</td>
+                          {sec.sizes.map(s => {
+                            const raw = row.cells[s.id]?.quantity ?? '';
+                            const parsed = normalizeCellQty(raw, businessType);
+                            const isNeg = parsed !== null && parsed < 0n;
+                            return (
+                              <td key={s.id}>
+                                <input className={'tc-qty purchase-qty-input' + (isNeg ? ' is-neg' : '') + (parsed === null ? ' invalid' : '')}
+                                  inputMode="text" aria-label={`${row.productCode} ${row.colorName} ${s.name} 数量`}
+                                  disabled={busy} value={raw} onChange={e => updateCell(row.key, s.id, e.target.value)} />
+                              </td>
+                            );
+                          })}
+                          <td className={'purchase-col-subtotal' + (stat.qty < 0n ? ' purchase-neg' : '')}>{stat.qty.toString()}</td>
+                          <td className="purchase-col-price">
+                            <input className={'purchase-price-input' + (stat.priceValid ? '' : ' invalid')} aria-label={`${row.productCode} ${row.colorName} 进货单价`}
+                              disabled={busy} value={row.unitPrice} onChange={e => updatePrice(row.key, e.target.value)} />
+                          </td>
+                          <td className={'purchase-col-amount' + (stat.amount < 0n ? ' purchase-neg' : '')}>¥{formatPurchaseMoney(stat.amount.toString())}</td>
+                          <td className="purchase-col-action"><button type="button" className="btn" disabled={busy} onClick={() => removeRow(row.key)}>删除</button></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </section>
+            ))}
+            {!rows.length && <div className="tc-empty">请在上方搜索选择商品，或点击右上角「扫码录入」添加进货明细。</div>}
+          </div>
+
+          <DocumentDetailFooter id="tc-totals">
+            <div className="purchase-footer-summary">
+              <div className="purchase-footer-metrics">
+                <span>共 <strong>{summary.styles}</strong> 款</span>
+                <span>进货 <strong>{transferCount(summary.inQty.toString())}</strong> 件</span>
+                {summary.retQty > 0n && <span>退货 <strong className="purchase-neg">{transferCount(summary.retQty.toString())}</strong> 件</span>}
+                <span>净入库 <strong>{summary.netQty < 0n ? '-' + transferCount((-summary.netQty).toString()) : transferCount(summary.netQty.toString())}</strong> 件</span>
+              </div>
+              <span className={'purchase-footer-net' + (summary.netAmount < 0n ? ' is-neg' : '')}>应付净额：¥{formatPurchaseMoney(summary.netAmount.toString())}</span>
+            </div>
+          </DocumentDetailFooter>
+        </div>
+      </div>
+
+      {confirmVoid && (
+        <ConfirmDialog variant="transfer" tone="danger" title="确认作废这张进货单？" onCancel={() => setConfirmVoid(false)} onConfirm={() => void doVoid()} confirmDisabled={busy}>
+          <p>作废后单据将永久标记为已作废且不可恢复，不影响当前库存。</p>
+        </ConfirmDialog>
+      )}
+      {historyOpen && initH && (
+        <DocumentHistoryDialog
+          scope={p.scope} variant="transfer" title="进货单操作记录"
+          readPage={async read => {
+            const page = await p.client.readHistory(initH.id, read.parameters, 20, read.signal);
+            return {
+              page: page.page, exactTotal: page.exactTotal,
+              items: page.items.map(it => ({
+                id: entityId('audit', it.id), operationId: entityId('operation', it.operationId),
+                actorAccountId: entityId('account', it.actorAccountId), action: it.action, occurredAt: it.occurredAt,
+                oldVersion: it.oldVersion === null ? null : domainVersion(it.oldVersion), newVersion: domainVersion(it.newVersion),
+              })),
+            };
+          }}
+          close={() => setHistoryOpen(false)} denied={p.denied}
+        />
+      )}
+      {scanOpen && createPortal(
+        <aside id="transfer-scan-drawer" role="dialog" aria-modal="false" aria-label="进货扫码录入" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setScanOpen(false); } }}>
+          <header className="tsd-header"><h2>扫码录入</h2><span className="tsd-doc">{initH?.number ?? '新建进货单（未保存）'}</span><button type="button" className="tsd-close" aria-label="关闭扫码抽屉" onClick={() => setScanOpen(false)}>×</button></header>
+          <div className="purchase-scan-mode" role="group" aria-label="扫码方向">
+            <button type="button" className={scanMode === 'IN' ? 'is-active is-in' : ''} disabled={businessType === 'RETURN'} onClick={() => setScanMode('IN')}>扫码入库 (+1)</button>
+            <button type="button" className={scanMode === 'OUT' ? 'is-active is-out' : ''} onClick={() => setScanMode('OUT')}>扫码退回 (-1)</button>
+          </div>
+          <section className="tsd-feedback" data-state={scanStatus} role={scanStatus === 'error' ? 'alert' : 'status'} aria-live={scanStatus === 'error' ? 'assertive' : 'polite'}>
+            {scanStatus === 'error' ? (
+              <>
+                <div className="tsd-feedback-top"><strong>扫码失败 · 已暂停</strong><span className="tsd-feedback-code">{scanFailedCode}</span></div>
+                <p className="tsd-feedback-reason">{scanMsg}</p>
+                <div className="tsd-feedback-actions">
+                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { setScanStatus('idle'); setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
+                  <button type="button" className="btn" onClick={() => { setScanStatus('idle'); setScanRaw(''); requestAnimationFrame(() => scanInputRef.current?.focus()); }}>忽略并继续</button>
+                </div>
+              </>
+            ) : scanStatus === 'success' ? (
+              <><div className="tsd-feedback-top"><strong>✓ 扫码成功</strong></div><p className="tsd-feedback-product">{scanMsg}</p></>
+            ) : (
+              <><div className="tsd-feedback-top"><strong>{scanStatus === 'loading' ? '正在核对条码…' : '待扫码'}</strong></div><p>扫描商品条码并回车，自动累加数量并带出默认进货价</p></>
+            )}
+          </section>
+          <div className="tsd-scan-control">
+            <label htmlFor="purchase-scan-input">条码</label>
+            <input id="purchase-scan-input" ref={scanInputRef} type="text" autoComplete="off" spellCheck={false}
+              placeholder={scanStatus === 'error' ? '扫码已暂停，请先处理失败结果' : '扫描条码，回车自动录入'}
+              value={scanRaw} disabled={busy || scanStatus === 'error'}
+              onChange={e => setScanRaw(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void handleScan(); } }} />
+          </div>
+          <div className="tsd-list-title"><h3>本次扫码记录</h3><span>{scanLog.length} 次</span></div>
+          <div className="tsd-list">
+            {scanLog.map(item => (
+              <div className="tsd-row" key={item.key}>
+                <span className="tsd-product"><strong>{item.code}</strong><span>{item.name}</span></span>
+                <span className="tsd-short">{item.spec}</span>
+                <span className={item.delta < 0 ? 'purchase-neg' : undefined}>{item.delta > 0 ? '+1' : '-1'} → {item.after}</span>
+              </div>
+            ))}
+            {!scanLog.length && <div className="tsd-empty">暂无扫码记录，扫描条码后将自动汇总到主表。</div>}
+          </div>
+        </aside>,
+        document.body,
+      )}
+    </section>
+  );
+}

@@ -19,6 +19,7 @@ export function ledgerDisplayEntry(n = 0): InventoryLedgerEntry {
 export function ledgerEntry(n = 0, kind: Exclude<InventoryLedgerSource["kind"], "HISTORY_REVISION"> = "SALES"): InventoryLedgerEntry {
   const source: InventoryLedgerSource = kind === "SALES" ? { kind, salesId: inventoryId("sales", 500), salesLineId: inventoryId("salesLine", 510 + n), endpoint: "SALES_WAREHOUSE" }
     : kind === "TRANSFER" ? { kind, transferId: inventoryId("transfer", 520), transferLineId: inventoryId("transferLine", 530 + n), endpoint: "TO" }
+    : kind === "PURCHASE" ? { kind, purchaseId: inventoryId("purchase", 540), purchaseLineId: inventoryId("purchaseLine", 550 + n), endpoint: "PURCHASE_WAREHOUSE" }
     : { kind, importBatchId: ledgerBatchId, endpoint: "IMPORT_BASELINE" };
   return { id: inventoryId("ledger", 10000 - n), operationId: inventoryId("operation", 600 + n), eventKind: kind === "CUTOFF_BASELINE" ? "CUTOFF_BASELINE" : "APPROVE",
     quantityDelta: n === 0 ? "-9223372036854775808" : "2", source, sourceDocumentVersion: kind === "CUTOFF_BASELINE" ? null : 3, reversesEntryId: null,

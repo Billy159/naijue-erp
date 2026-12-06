@@ -1,0 +1,348 @@
+import type { DocumentSpecificationResolution } from "../../../packages/application/src/document-specification.ts";
+import type {
+  PurchaseAuditRow, PurchaseCurrentIdentity, PurchaseDocument, PurchaseReceiptRow, PurchaseResult,
+  PurchaseSkuFact, PurchaseSupplierFact, PurchaseTransaction, PurchaseUnitOfWork, PurchaseWarehouseFact, StoredPurchase,
+} from "../../../packages/application/src/purchase-ports.ts";
+import { requestHash } from "../../../packages/application/src/request-hash.ts";
+import type { RuntimeDocumentNumberInput } from "../../../packages/application/src/runtime-document-number.ts";
+import type { PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
+import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
+import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
+import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
+import {
+  auditJson, booleanValue, integerValue, jsonObject, moneyFromSql, moneyToSql, nullableString, quantityFromSql,
+  stringValue, versionFromSql, versionToSql,
+} from "./codec.ts";
+import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
+import { resolveNativeDocumentSpecifications } from "./native-document-specification.ts";
+import { createStandardTransferSnapshotReader, loadNativeTransferSnapshots } from "./native-transfer-snapshots.ts";
+import { assertRuntimeDocumentNumber, reserveRuntimeDocumentNumber } from "./runtime-document-number.ts";
+import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from "./runtime27-command-capability.ts";
+import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
+import { createStandardCatalogue27TransactionProof } from "./standard-catalogue-completeness27.ts";
+
+const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
+const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
+const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+function choice<T extends string>(value: unknown, choices: readonly T[]): T {
+  requireDomain(typeof value === "string" && choices.includes(value as T), "INVALID_DATABASE_VALUE", "Unexpected persisted enum");
+  return value as T;
+}
+
+function decodeHeader(row: Record<string, unknown>): PurchaseHeaderRow {
+  return {
+    id: id("purchase", row.id), number: stringValue(row.number),
+    businessType: choice(row.business_type, ["PURCHASE", "RETURN"] as const),
+    businessDate: businessDate(stringValue(row.business_date)),
+    supplierId: id("supplier", row.supplier_id), warehouseId: id("warehouse", row.warehouse_id),
+    status: choice(row.status, ["DRAFT", "APPROVED", "VOID"] as const),
+    version: versionFromSql(row.version), totalAmount: moneyFromSql(row.total_amount),
+    responsibleStaffId: nullableId("staff", row.responsible_staff_id), note: nullableString(row.note),
+    createdByAccountId: nullableId("account", row.created_by_account_id),
+    createdByStaffId: nullableId("staff", row.created_by_staff_id),
+    approvedByStaffId: nullableId("staff", row.approved_by_staff_id),
+    createdHallId: nullableId("hall", row.created_hall_id),
+    createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at),
+    approvedByAccountId: nullableId("account", row.approved_by_account_id), approvedAt: nullableString(row.approved_at),
+  };
+}
+function decodeLine(row: Record<string, unknown>): PurchaseLineRow {
+  return {
+    id: id("purchaseLine", row.id), purchaseId: id("purchase", row.purchase_id), lineNo: integerValue(row.line_no),
+    skuId: id("sku", row.sku_id), quantity: quantityFromSql(row.quantity),
+    unitPrice: moneyFromSql(row.unit_price), lineAmount: moneyFromSql(row.line_amount),
+    isCurrent: booleanValue(row.is_current),
+    snapshot: {
+      productCode: nullableString(row.product_code_snapshot), productName: nullableString(row.product_name_snapshot),
+      colorName: nullableString(row.color_name_snapshot), fitName: nullableString(row.fit_name_snapshot),
+      sizeName: nullableString(row.size_name_snapshot), barcode: nullableString(row.barcode_snapshot),
+    },
+  };
+}
+function decodeResult(value: unknown): PurchaseResult {
+  const row = jsonObject(value);
+  requireDomain(Array.isArray(row.ledgerEntryIds), "INVALID_DATABASE_VALUE", "Receipt ledger identities must be an array");
+  return {
+    operationId: id("operation", row.operationId), purchaseId: id("purchase", row.purchaseId),
+    version: versionFromSql(row.version), status: choice(row.status, ["DRAFT", "APPROVED", "VOID"] as const),
+    ledgerEntryIds: row.ledgerEntryIds.map(v => id("ledger", v)),
+  };
+}
+
+export class PostgresPurchaseUnitOfWork implements PurchaseUnitOfWork {
+  private readonly pool: PgSalesPool;
+  private readonly runtime27: Runtime27CommandCapability | undefined;
+  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability }) {
+    this.pool = pool;
+    if (options !== undefined) this.runtime27 = checkedRuntime27CommandCapability(options.runtime27);
+  }
+  async transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    let tx: PostgresPurchaseTransaction | undefined;
+    let began = false; let commitAttempted = false; let discard: Error | undefined;
+    try {
+      tx = new PostgresPurchaseTransaction(client, this.pool, this.runtime27);
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
+      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
+      const value = await work(tx);
+      tx.assertPostingComplete();
+      tx.close();
+      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
+      commitAttempted = true; await client.query("COMMIT"); return value;
+    } catch (error) {
+      tx?.close();
+      if (!began || commitAttempted) discard = error instanceof Error ? error : new Error("PostgreSQL transaction failed");
+      if (began && !commitAttempted) {
+        try { await client.query("ROLLBACK"); }
+        catch (rollbackError) {
+          discard = rollbackError instanceof Error ? rollbackError : new Error("PostgreSQL rollback failed");
+          throw new AggregateError([error, rollbackError], "PostgreSQL transaction and rollback failed; connection discarded");
+        }
+      }
+      throw error;
+    } finally { client.release(discard); }
+  }
+}
+
+class PostgresPurchaseTransaction implements PurchaseTransaction {
+  private active = true;
+  private loaded: {
+    readonly id: EntityId<"purchase">; readonly version: Version | null; readonly stockBasis: StoredPurchase["stockBasis"];
+    readonly creation?: Pick<PurchaseHeaderRow, "createdByAccountId" | "createdByStaffId" | "createdHallId" | "createdAt">;
+  } | undefined;
+  private receiptKey: string | undefined;
+  private receiptActor: EntityId<"account"> | undefined;
+  private identityLoaded = false;
+  private identity: PurchaseCurrentIdentity | undefined;
+  private balancesLocked = false;
+  private readonly balances: PostgresPostingBalances;
+  private readonly previousLines = new Map<EntityId<"purchaseLine">, PurchaseLineRow>();
+  private readonly client: PgSalesClient;
+  private readonly pool: PgSalesPool;
+  private readonly runtime27: Runtime27CommandCapability | undefined;
+  private readonly standardCatalogue: ReturnType<typeof createStandardCatalogue27TransactionProof> | undefined;
+  private standardSnapshots: ReturnType<typeof createStandardTransferSnapshotReader> | undefined;
+
+  constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: Runtime27CommandCapability) {
+    this.client = client; this.pool = pool; this.runtime27 = runtime27;
+    this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed")) : undefined;
+    this.balances = runtime27
+      ? PostgresPostingBalances.forRuntime27(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed"))
+      : new PostgresPostingBalances((sql, values) => this.query(sql, values));
+  }
+  assertPostingComplete(): void {
+    requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed");
+    this.balances.assertLiveComplete();
+  }
+  close(): void { this.active = false; }
+  private query(sql: string, values: unknown[] = []): Promise<PgSalesResult> {
+    requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction handle closed");
+    return this.client.query(sql, values);
+  }
+  private assertNumberScope(input: RuntimeDocumentNumberInput): void {
+    requireDomain(this.active && input.kind === "PURCHASE" && input.actorAccountId === this.receiptActor
+      && this.loaded?.id === input.documentId && this.loaded.version === null,
+    "TRANSACTION_SCOPE", "Number allocation requires the original actor and new purchase target");
+  }
+  async reserveRuntimeDocumentNumber(input: RuntimeDocumentNumberInput): Promise<string> {
+    this.assertNumberScope(input);
+    const number = await reserveRuntimeDocumentNumber((sql, values) => this.query(sql, values), input);
+    this.assertNumberScope(input); return number;
+  }
+  async assertRuntimeDocumentNumber(input: RuntimeDocumentNumberInput & { readonly number: string }): Promise<void> {
+    this.assertNumberScope(input);
+    await assertRuntimeDocumentNumber((sql, values) => this.query(sql, values), input);
+    this.assertNumberScope(input);
+  }
+  async resolveDocumentSkus(input: DocumentSpecificationResolution): Promise<readonly EntityId<"sku">[]> {
+    const bound = () => requireDomain(this.active && input.scope.kind === "PURCHASE" && input.scope.actor.accountId === this.receiptActor
+      && input.scope.documentId === this.loaded?.id, "TRANSACTION_SCOPE", "Specification resolution requires bound purchase SAVE");
+    bound(); await this.getCurrentPurchaseIdentity(input.scope.actor.accountId);
+    if (input.selections.every(s => typeof s.skuId === "string" && s.spec === undefined)) {
+      const ids = input.selections.map(s => entityId("sku", s.skuId!));
+      if (this.standardCatalogue) await this.standardCatalogue.assertExistingSkus(ids);
+      bound(); return ids;
+    }
+    requireDomain(this.runtime27 && this.standardCatalogue, "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Runtime27 catalogue authority required");
+    this.standardSnapshots = undefined;
+    return resolveNativeDocumentSpecifications({ pool: this.pool, client: this.client, runtime: this.runtime27, catalogue: this.standardCatalogue, assertBound: bound }, input);
+  }
+  async getCurrentPurchaseSnapshots(skuIds: readonly EntityId<"sku">[]) {
+    requireDomain(this.loaded !== undefined, "TRANSACTION_SCOPE", "Load purchase before snapshots");
+    if (this.standardCatalogue) {
+      await this.standardCatalogue.assertExistingSkus(skuIds);
+      this.standardSnapshots ??= createStandardTransferSnapshotReader((sql, values) => this.query(sql, values));
+      return this.standardSnapshots(skuIds);
+    }
+    return loadNativeTransferSnapshots((sql, values) => this.query(sql, values), skuIds);
+  }
+  async getCurrentPurchaseIdentity(accountId: EntityId<"account">): Promise<PurchaseCurrentIdentity | undefined> {
+    requireDomain(this.active && this.receiptActor === accountId && this.loaded !== undefined, "TRANSACTION_SCOPE", "Bind actor and target first");
+    if (this.identityLoaded) return this.identity;
+    const rows = (await this.query(`/* purchase-authorization:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
+      s.role, s.employment_status, s.hall_id FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
+      WHERE a.id = $1::uuid FOR SHARE OF a, s`, [accountId])).rows;
+    requireDomain(rows.length <= 1, "FORBIDDEN", "Ambiguous identity");
+    const row = rows[0];
+    if (!row) { this.identityLoaded = true; return undefined; }
+    const hallId = nullableId("hall", row.hall_id);
+    const halls = hallId === null ? [] : (await this.query("SELECT id, enabled FROM naijue_erp.hall WHERE id = $1::uuid FOR SHARE", [hallId])).rows;
+    const hallEnabled = hallId === null ? null : halls.length === 1 && booleanValue(halls[0]!.enabled);
+    this.identity = Object.freeze({
+      accountId: id("account", row.account_id), staffId: id("staff", row.staff_id),
+      loginEnabled: booleanValue(row.login_enabled), role: stringValue(row.role),
+      employmentStatus: stringValue(row.employment_status), hallId, hallEnabled,
+    });
+    this.identityLoaded = true;
+    return this.identity;
+  }
+  async getReceipt(actor: EntityId<"account">, requestKey: string): Promise<PurchaseReceiptRow | undefined> {
+    const identity = JSON.stringify([actor, requestKey]);
+    requireDomain(this.receiptKey === undefined || this.receiptKey === identity, "TRANSACTION_SCOPE", "One command key per transaction");
+    this.receiptKey = identity; this.receiptActor = actor;
+    await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:receipt:${identity}`]);
+    const row = (await this.query(`SELECT id, actor_account_id, request_key, request_hash, action, target_type, target_id, status, result_data,
+      ${stamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actor, requestKey])).rows[0];
+    if (!row) return undefined;
+    requireDomain(row.target_type === "PURCHASE", "IDEMPOTENCY_CONFLICT", "The original actor/key belongs to another document kind");
+    return {
+      id: id("operation", row.id), actorAccountId: id("account", row.actor_account_id), requestKey: stringValue(row.request_key),
+      requestHash: stringValue(row.request_hash), action: choice(row.action, ["SAVE", "APPROVE", "UNAPPROVE", "VOID"] as const),
+      targetPurchaseId: id("purchase", row.target_id), status: choice(row.status, ["COMMITTED"] as const),
+      result: decodeResult(row.result_data), completedAt: stringValue(row.completed_at),
+    };
+  }
+  async getPurchase(purchaseId: EntityId<"purchase">): Promise<StoredPurchase | undefined> {
+    requireDomain(this.loaded === undefined, "TRANSACTION_SCOPE", "Load one purchase per command");
+    await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:purchase:${purchaseId}`]);
+    const row = (await this.query(`SELECT id, number, business_type, to_char(business_date, 'YYYY-MM-DD') AS business_date,
+      supplier_id, warehouse_id, status, version, total_amount::text, note, responsible_staff_id,
+      created_by_account_id, created_by_staff_id, created_hall_id, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at,
+      approved_by_account_id, approved_by_staff_id, ${stamp("approved_at")} AS approved_at, stock_basis
+      FROM naijue_erp.purchase_header WHERE id = $1 FOR UPDATE`, [purchaseId])).rows[0];
+    if (!row) { this.loaded = { id: purchaseId, version: null, stockBasis: "RUNTIME_LEDGER" }; return undefined; }
+    const header = decodeHeader(row);
+    const stockBasis = choice(row.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"] as const);
+    this.loaded = { id: purchaseId, version: header.version, stockBasis, creation: { createdByAccountId: header.createdByAccountId, ...(header.createdByStaffId === undefined ? {} : { createdByStaffId: header.createdByStaffId }), createdHallId: header.createdHallId, createdAt: header.createdAt } };
+    const lines = (await this.query(`SELECT id, purchase_id, line_no, sku_id, quantity::text, unit_price::text, line_amount::text,
+      product_code_snapshot, product_name_snapshot, color_name_snapshot, fit_name_snapshot, size_name_snapshot, barcode_snapshot, is_current
+      FROM naijue_erp.purchase_line WHERE purchase_id = $1 ORDER BY line_no, id`, [purchaseId])).rows.map(decodeLine);
+    for (const ln of lines) this.previousLines.set(ln.id, structuredClone(ln));
+    return { document: { header, lines }, stockBasis };
+  }
+  async getWarehouseFact(warehouseId: EntityId<"warehouse">): Promise<PurchaseWarehouseFact | undefined> {
+    const row = (await this.query(`SELECT w.id, w.enabled, h.enabled AS hall_enabled FROM naijue_erp.warehouse w
+      JOIN naijue_erp.hall h ON h.id = w.hall_id WHERE w.id = $1::uuid FOR SHARE OF w, h`, [warehouseId])).rows[0];
+    return row ? { id: id("warehouse", row.id), enabled: booleanValue(row.enabled), hallEnabled: booleanValue(row.hall_enabled) } : undefined;
+  }
+  async getSupplierFact(supplierId: EntityId<"supplier">): Promise<PurchaseSupplierFact | undefined> {
+    const row = (await this.query("SELECT id, enabled FROM naijue_erp.supplier WHERE id = $1::uuid FOR SHARE", [supplierId])).rows[0];
+    return row ? { id: id("supplier", row.id), enabled: booleanValue(row.enabled) } : undefined;
+  }
+  async getSkuFact(skuId: EntityId<"sku">): Promise<PurchaseSkuFact | undefined> {
+    const row = (await this.query(`SELECT s.id, (s.enabled AND p.enabled AND p.deleted_at IS NULL AND c.enabled AND c.deleted_at IS NULL
+      AND f.enabled AND f.deleted_at IS NULL AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = s.size_id)) AS enabled
+      FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id JOIN naijue_erp.color c ON c.id = s.color_id
+      JOIN naijue_erp.fit f ON f.id = s.fit_id WHERE s.id = $1::uuid FOR SHARE OF s, p, c, f`, [skuId])).rows[0];
+    return row ? { id: id("sku", row.id), enabled: booleanValue(row.enabled) } : undefined;
+  }
+  async lockBalances(keys: readonly { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }[]): Promise<void> {
+    requireDomain(this.loaded && !this.balancesLocked && keys.length > 0, "TRANSACTION_SCOPE", "Lock complete posting set once");
+    this.balancesLocked = true; await this.balances.lock(keys);
+  }
+  async getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<InventoryBalanceRow | undefined> {
+    requireDomain(this.active && this.balancesLocked, "TRANSACTION_SCOPE", "Lock balances before read");
+    return this.balances.get(warehouseId, skuId);
+  }
+  async assertAbsentBalanceIsPublishedZero(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<void> {
+    requireDomain(this.active && this.loaded && this.balancesLocked, "TRANSACTION_SCOPE", "Lock balances first");
+    await this.balances.assertZero(warehouseId, skuId);
+  }
+  async putBalance(row: InventoryBalanceRow): Promise<void> { await this.balances.put(row); }
+  async listPurchaseLedger(purchaseId: EntityId<"purchase">): Promise<readonly InventoryLedgerRow[]> {
+    requireDomain(this.loaded?.id === purchaseId, "TRANSACTION_SCOPE", "Ledger must match loaded purchase");
+    return (await this.query(`SELECT l.id, l.operation_id, l.event_kind, l.warehouse_id, l.sku_id, l.quantity_delta::text,
+      pl.purchase_id, l.source_purchase_line_id, l.source_document_version, l.reverses_entry_id,
+      l.baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${stamp("l.posted_at")} AS posted_at
+      FROM naijue_erp.inventory_ledger l JOIN naijue_erp.purchase_line pl ON pl.id = l.source_purchase_line_id
+      WHERE pl.purchase_id = $1 ORDER BY l.source_document_version, l.id`, [purchaseId])).rows.map(row => ({
+      id: id("ledger", row.id), operationId: id("operation", row.operation_id),
+      eventKind: choice(row.event_kind, ["APPROVE", "UNAPPROVE"] as const),
+      warehouseId: id("warehouse", row.warehouse_id), skuId: id("sku", row.sku_id),
+      quantityDelta: quantityFromSql(row.quantity_delta),
+      source: { kind: "PURCHASE", purchaseId: id("purchase", row.purchase_id), purchaseLineId: id("purchaseLine", row.source_purchase_line_id), endpoint: "PURCHASE_WAREHOUSE" },
+      sourceDocumentVersion: versionFromSql(row.source_document_version),
+      reversesEntryId: nullableId("ledger", row.reverses_entry_id),
+      ...(row.baseline_anchor_operation_id ? { baselineAnchorOperationId: id("operation", row.baseline_anchor_operation_id) } : {}),
+      businessDate: businessDate(stringValue(row.business_date)), postedAt: stringValue(row.posted_at),
+    }));
+  }
+  async appendLedger(input: InventoryLedgerRow): Promise<void> {
+    const row: InventoryLedgerRow = structuredClone(input);
+    requireDomain(row.source.kind === "PURCHASE" && row.source.purchaseId === this.loaded?.id, "TRANSACTION_SCOPE", "Only loaded purchase may post");
+    const transition = this.balances.prepareLiveAppend(row);
+    const written = await this.query(`INSERT INTO naijue_erp.inventory_ledger (id, operation_id, event_kind, warehouse_id, sku_id, quantity_delta,
+      source_purchase_line_id, endpoint, source_document_version, reverses_entry_id, business_date, posted_at, quantity_before, quantity_after${row.baselineAnchorOperationId == null ? "" : ", baseline_anchor_operation_id"})
+      VALUES ($1,$2,$3,$4,$5,$6,$7,'PURCHASE_WAREHOUSE',$8,$9,$10,$11,$12::bigint,$13::bigint${row.baselineAnchorOperationId == null ? "" : ",$14::uuid"})`,
+    [row.id, row.operationId, row.eventKind, row.warehouseId, row.skuId, row.quantityDelta.toString(), row.source.purchaseLineId,
+      versionToSql(row.sourceDocumentVersion), row.reversesEntryId, row.businessDate, row.postedAt,
+      transition.quantityBefore.toString(), transition.quantityAfter.toString(), ...(row.baselineAnchorOperationId == null ? [] : [row.baselineAnchorOperationId])]);
+    requireDomain(written.rowCount === 1, "INVENTORY_INTEGRITY_FAILED", "Purchase inventory effect was not appended");
+    this.balances.didAppendLive(transition);
+  }
+  async putRuntimePurchase(document: PurchaseDocument): Promise<void> {
+    const h = document.header; const loaded = this.loaded;
+    requireDomain(loaded?.id === h.id, "TRANSACTION_SCOPE", "Purchase must be read before write");
+    requireDomain(h.version === (loaded.version === null ? 1 : loaded.version + 1), "VERSION_CONFLICT", "Purchase version mismatch");
+    if (h.responsibleStaffId !== null) {
+      const responsible = await this.query("SELECT id FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [h.responsibleStaffId]);
+      requireDomain(responsible.rows.length === 1, "RESPONSIBLE_STAFF_UNAVAILABLE", "负责人不存在");
+    }
+    const cols = "id, number, business_type, business_date, supplier_id, warehouse_id, status, version, total_amount, note, created_by_account_id, created_hall_id, created_at, updated_at, approved_by_account_id, approved_at, responsible_staff_id";
+    const vals: unknown[] = [h.id, h.number, h.businessType, h.businessDate, h.supplierId, h.warehouseId, h.status, versionToSql(h.version),
+      moneyToSql(h.totalAmount), h.note, h.createdByAccountId, h.createdHallId, h.createdAt, h.updatedAt, h.approvedByAccountId, h.approvedAt, h.responsibleStaffId];
+    const written = loaded.version === null
+      ? await this.query(`INSERT INTO naijue_erp.purchase_header (${cols}, stock_basis) VALUES (${vals.map((_, i) => `$${i + 1}`).join(",")}, 'RUNTIME_LEDGER') ON CONFLICT (id) DO NOTHING`, vals)
+      : await this.query(`UPDATE naijue_erp.purchase_header SET ${cols.split(", ").slice(1).map((c, i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1 AND version = $18 AND stock_basis = '${loaded.stockBasis}'`, [...vals, versionToSql(loaded.version)]);
+    requireDomain(written.rowCount === 1, "VERSION_CONFLICT", "Purchase compare-and-swap failed");
+
+    const changed = document.lines.filter(l => {
+      requireDomain(l.purchaseId === h.id, "FOREIGN_LINE_ID", "Line owner mismatch");
+      const prev = this.previousLines.get(l.id);
+      return prev === undefined || requestHash(prev) !== requestHash(l);
+    });
+    const freedIds = changed.filter(l => this.previousLines.get(l.id)?.isCurrent).map(l => l.id);
+    if (freedIds.length > 0) {
+      await this.query("UPDATE naijue_erp.purchase_line SET is_current = false WHERE purchase_id = $1 AND id = ANY($2::uuid[]) AND is_current", [h.id, freedIds]);
+    }
+    for (const l of changed) {
+      const s = l.snapshot;
+      const row = await this.query(`INSERT INTO naijue_erp.purchase_line (id,purchase_id,line_no,sku_id,quantity,unit_price,line_amount,
+        product_code_snapshot,product_name_snapshot,color_name_snapshot,fit_name_snapshot,size_name_snapshot,barcode_snapshot,is_current)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+        ON CONFLICT (id) DO UPDATE SET line_no=EXCLUDED.line_no, sku_id=EXCLUDED.sku_id, quantity=EXCLUDED.quantity,
+          unit_price=EXCLUDED.unit_price, line_amount=EXCLUDED.line_amount,
+          product_code_snapshot=EXCLUDED.product_code_snapshot, product_name_snapshot=EXCLUDED.product_name_snapshot,
+          color_name_snapshot=EXCLUDED.color_name_snapshot, fit_name_snapshot=EXCLUDED.fit_name_snapshot,
+          size_name_snapshot=EXCLUDED.size_name_snapshot, barcode_snapshot=EXCLUDED.barcode_snapshot, is_current=EXCLUDED.is_current
+        WHERE purchase_line.purchase_id = EXCLUDED.purchase_id`,
+      [l.id, l.purchaseId, l.lineNo, l.skuId, l.quantity.toString(), moneyToSql(l.unitPrice), moneyToSql(l.lineAmount),
+        s.productCode, s.productName, s.colorName, s.fitName, s.sizeName, s.barcode, l.isCurrent]);
+      requireDomain(row.rowCount === 1, "FOREIGN_LINE_ID", "Purchase line belongs to another document");
+    }
+  }
+  async appendAudit(row: PurchaseAuditRow): Promise<void> {
+    requireDomain(row.purchaseId === this.loaded?.id, "TRANSACTION_SCOPE", "Audit target mismatch");
+    await this.query(`INSERT INTO naijue_erp.audit_change (id,operation_id,actor_account_id,object_type,object_id,action,occurred_at,old_version,new_version,before_values,after_values)
+      VALUES ($1,$2,$3,'PURCHASE',$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb)`,
+    [row.id, row.operationId, row.actorAccountId, row.purchaseId, row.action, row.occurredAt,
+      row.before?.header.version ?? null, versionToSql(row.after.header.version), row.before === null ? null : auditJson(row.before), auditJson(row.after)]);
+  }
+  async insertReceipt(row: PurchaseReceiptRow): Promise<void> {
+    requireDomain(this.receiptKey === JSON.stringify([row.actorAccountId, row.requestKey]) && row.targetPurchaseId === this.loaded?.id, "TRANSACTION_SCOPE", "Receipt target mismatch");
+    await this.query(`INSERT INTO naijue_erp.operation_receipt (id,actor_account_id,request_key,request_hash,action,target_type,target_id,status,result_data,completed_at)
+      VALUES ($1,$2,$3,$4,$5,'PURCHASE',$6,$7,$8::jsonb,$9)`,
+    [row.id, row.actorAccountId, row.requestKey, row.requestHash, row.action, row.targetPurchaseId, row.status, JSON.stringify(row.result), row.completedAt]);
+  }
+}

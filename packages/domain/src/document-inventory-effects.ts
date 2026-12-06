@@ -1,4 +1,4 @@
-import type { DocumentStatus, SalesHeaderRow, SalesLineRow, TransferHeaderRow, TransferLineRow } from "./documents.ts";
+import type { DocumentStatus, PurchaseHeaderRow, PurchaseLineRow, SalesHeaderRow, SalesLineRow, TransferHeaderRow, TransferLineRow } from "./documents.ts";
 import { requireDomain } from "./errors.ts";
 import type { InventoryLedgerRow, InventorySource } from "./inventory.ts";
 import { businessDate, checkedQuantity, entityId, nextVersion, version } from "./values.ts";
@@ -12,6 +12,10 @@ export type DocumentInventorySnapshot = {
   readonly kind: "TRANSFER";
   readonly header: Pick<TransferHeaderRow, "id" | "businessDate" | "fromWarehouseId" | "toWarehouseId" | "status" | "version">;
   readonly lines: readonly Pick<TransferLineRow, "id" | "transferId" | "lineNo" | "skuId" | "quantity" | "isCurrent">[];
+} | {
+  readonly kind: "PURCHASE";
+  readonly header: Pick<PurchaseHeaderRow, "id" | "businessType" | "businessDate" | "warehouseId" | "status" | "version">;
+  readonly lines: readonly Pick<PurchaseLineRow, "id" | "purchaseId" | "lineNo" | "skuId" | "quantity" | "isCurrent">[];
 };
 export interface DocumentInventoryEffect {
   readonly warehouseId: EntityId<"warehouse">;
@@ -41,7 +45,7 @@ export interface DocumentInventoryMigrationReceipt {
   readonly action: "MIGRATE_DOCUMENT";
   readonly status: "COMMITTED";
   readonly targetKind: DocumentInventorySnapshot["kind"];
-  readonly targetId: EntityId<"sales"> | EntityId<"transfer">;
+  readonly targetId: EntityId<"sales"> | EntityId<"transfer"> | EntityId<"purchase">;
   readonly targetVersion: Version;
   readonly actorAccountId: EntityId<"account">;
   readonly completedAt: string;
@@ -107,7 +111,9 @@ const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 const keyOf = (row: { readonly warehouseId: string; readonly skuId: string }): string => JSON.stringify([row.warehouseId, row.skuId]);
 const sourceKey = (source: InventorySource): string => source.kind === "SALES"
   ? JSON.stringify([source.kind, source.salesId, source.salesLineId, source.endpoint])
-  : JSON.stringify([source.kind, source.transferId, source.transferLineId, source.endpoint]);
+  : source.kind === "TRANSFER"
+    ? JSON.stringify([source.kind, source.transferId, source.transferLineId, source.endpoint])
+    : JSON.stringify([source.kind, source.purchaseId, source.purchaseLineId, source.endpoint]);
 const effectKey = (effect: DocumentInventoryEffect): string => JSON.stringify([sourceKey(effect.source), effect.warehouseId, effect.skuId, effect.quantityDelta.toString()]);
 function actualTime(value: string): boolean {
   return typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
@@ -117,13 +123,16 @@ function uuid(value: string): boolean {
 }
 function digest(value: string): boolean { return typeof value === "string" && /^[0-9a-f]{64}$/.test(value); }
 function validateHeader(snapshot: DocumentInventorySnapshot): void {
-  requireDomain(snapshot.kind === "SALES" || snapshot.kind === "TRANSFER", "INVALID_DOCUMENT_KIND", "Expected ordinary sales or transfer");
-  entityId(snapshot.kind === "SALES" ? "sales" : "transfer", snapshot.header.id);
+  requireDomain(snapshot.kind === "SALES" || snapshot.kind === "TRANSFER" || snapshot.kind === "PURCHASE", "INVALID_DOCUMENT_KIND", "Expected ordinary sales, transfer or purchase");
+  entityId(snapshot.kind === "SALES" ? "sales" : snapshot.kind === "TRANSFER" ? "transfer" : "purchase", snapshot.header.id);
   version(snapshot.header.version); businessDate(snapshot.header.businessDate);
   requireDomain(["DRAFT", "APPROVED", "VOID"].includes(snapshot.header.status), "INVALID_STATE", "Unsupported ordinary status");
   if (snapshot.kind === "SALES") {
     entityId("warehouse", snapshot.header.warehouseId);
     requireDomain(["SALE", "RETURN", "EXCHANGE"].includes(snapshot.header.businessType), "INVALID_BUSINESS_TYPE", "Unsupported sales business type");
+  } else if (snapshot.kind === "PURCHASE") {
+    entityId("warehouse", snapshot.header.warehouseId);
+    requireDomain(["PURCHASE", "RETURN"].includes(snapshot.header.businessType), "INVALID_BUSINESS_TYPE", "Unsupported purchase business type");
   } else {
     entityId("warehouse", snapshot.header.fromWarehouseId); entityId("warehouse", snapshot.header.toWarehouseId);
     requireDomain(snapshot.header.fromWarehouseId !== snapshot.header.toWarehouseId, "SAME_WAREHOUSE", "Transfer endpoints must differ");
@@ -133,12 +142,12 @@ function validateHeader(snapshot: DocumentInventorySnapshot): void {
 export function canonicalDocumentInventorySnapshot(input: DocumentInventorySnapshot): string {
   const snapshot = structuredClone(input);
   validateHeader(snapshot);
-  const header = snapshot.kind === "SALES"
+  const header = snapshot.kind === "SALES" || snapshot.kind === "PURCHASE"
     ? [snapshot.kind, snapshot.header.id, snapshot.header.businessType, snapshot.header.businessDate, snapshot.header.warehouseId, snapshot.header.status, snapshot.header.version]
     : [snapshot.kind, snapshot.header.id, snapshot.header.businessDate, snapshot.header.fromWarehouseId, snapshot.header.toWarehouseId, snapshot.header.status, snapshot.header.version];
   const lines = snapshot.lines.filter(line => line.isCurrent).map(line => {
     checkedQuantity(line.quantity);
-    return [line.id, "salesId" in line ? line.salesId : line.transferId, line.lineNo, line.skuId, line.quantity.toString()];
+    return [line.id, "salesId" in line ? line.salesId : "transferId" in line ? line.transferId : line.purchaseId, line.lineNo, line.skuId, line.quantity.toString()];
   }).sort((a, b) => compare(JSON.stringify(a), JSON.stringify(b)));
   return JSON.stringify([header, lines]);
 }
@@ -153,16 +162,21 @@ export function documentInventoryEffects(input: DocumentInventorySnapshot, stock
   const effects: DocumentInventoryEffect[] = [];
   for (const line of current) {
     const owned = snapshot.kind === "SALES" ? "salesId" in line && line.salesId === snapshot.header.id
-      : "transferId" in line && line.transferId === snapshot.header.id;
-    const code = snapshot.kind === "SALES" ? "INVALID_LINE" : "INVALID_TRANSFER_LINE";
+      : snapshot.kind === "TRANSFER" ? "transferId" in line && line.transferId === snapshot.header.id
+      : "purchaseId" in line && line.purchaseId === snapshot.header.id;
+    const code = snapshot.kind === "TRANSFER" ? "INVALID_TRANSFER_LINE" : "INVALID_LINE";
     requireDomain(owned && Number.isSafeInteger(line.lineNo) && line.lineNo > 0 && !ids.has(line.id) && !positions.has(line.lineNo),
       code, "Expected unique owned current line identities and positions");
-    entityId(snapshot.kind === "SALES" ? "salesLine" : "transferLine", line.id); entityId("sku", line.skuId);
+    entityId(snapshot.kind === "SALES" ? "salesLine" : snapshot.kind === "TRANSFER" ? "transferLine" : "purchaseLine", line.id); entityId("sku", line.skuId);
     ids.add(line.id); positions.add(line.lineNo); const q = checkedQuantity(line.quantity);
     if (snapshot.kind === "SALES") {
       requireDomain(q !== 0n && (snapshot.header.businessType !== "SALE" || q > 0n || current.some(row => row.quantity > 0n) || stockBasis === "CUTOFF_HISTORY"), "INVALID_SALES_QUANTITY", "SALE needs a positive row; mixed SALE and independent RETURN/EXCHANGE keep nonzero signed quantities");
       effects.push({ warehouseId: snapshot.header.warehouseId, skuId: line.skuId, quantityDelta: checkedQuantity(-q),
         source: { kind: "SALES", salesId: snapshot.header.id, salesLineId: entityId("salesLine", line.id), endpoint: "SALES_WAREHOUSE" } });
+    } else if (snapshot.kind === "PURCHASE") {
+      requireDomain(q !== 0n && (snapshot.header.businessType !== "RETURN" || q < 0n), "INVALID_PURCHASE_QUANTITY", "Purchase lines require nonzero signed quantities; RETURN lines must be negative");
+      effects.push({ warehouseId: snapshot.header.warehouseId, skuId: line.skuId, quantityDelta: q,
+        source: { kind: "PURCHASE", purchaseId: snapshot.header.id, purchaseLineId: entityId("purchaseLine", line.id), endpoint: "PURCHASE_WAREHOUSE" } });
     } else {
       requireDomain(q > 0n, "INVALID_TRANSFER_LINE", "Ordinary transfer quantity must be positive, never abs-converted");
       const transferLineId = entityId("transferLine", line.id);
@@ -270,7 +284,9 @@ function validateRuntimeHistory(snapshot: DocumentInventorySnapshot, entries: re
       && uuid(row.warehouseId) && uuid(row.skuId) && actualTime(row.postedAt));
     provenance(row.source.kind === snapshot.kind && (row.source.kind === "SALES"
       ? row.source.salesId === snapshot.header.id && uuid(row.source.salesLineId) && row.source.endpoint === "SALES_WAREHOUSE"
-      : row.source.transferId === snapshot.header.id && uuid(row.source.transferLineId) && ["FROM", "TO"].includes(row.source.endpoint)));
+      : row.source.kind === "TRANSFER"
+        ? row.source.transferId === snapshot.header.id && uuid(row.source.transferLineId) && ["FROM", "TO"].includes(row.source.endpoint)
+        : row.source.purchaseId === snapshot.header.id && uuid(row.source.purchaseLineId) && row.source.endpoint === "PURCHASE_WAREHOUSE"));
     provenance(typeof row.businessDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.businessDate)
       && Number.isFinite(Date.parse(row.businessDate + "T00:00:00Z"))
       && new Date(row.businessDate + "T00:00:00Z").toISOString().slice(0, 10) === row.businessDate);

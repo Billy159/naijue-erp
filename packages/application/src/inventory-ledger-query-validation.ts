@@ -70,6 +70,10 @@ function source(value: unknown): InventoryLedgerSource {
     const row = record(value, ["kind", "transferId", "transferLineId", "endpoint"], reject); if (row.endpoint !== "FROM" && row.endpoint !== "TO") reject();
     return Object.freeze({ kind, transferId: id("transfer", row.transferId, reject), transferLineId: id("transferLine", row.transferLineId, reject), endpoint: row.endpoint });
   }
+  if (kind === "PURCHASE") {
+    const row = record(value, ["kind", "purchaseId", "purchaseLineId", "endpoint"], reject); if (row.endpoint !== "PURCHASE_WAREHOUSE") reject();
+    return Object.freeze({ kind, purchaseId: id("purchase", row.purchaseId, reject), purchaseLineId: id("purchaseLine", row.purchaseLineId, reject), endpoint: "PURCHASE_WAREHOUSE" });
+  }
   if (kind === "HISTORY_REVISION") {
     if ((value as { documentKind?: unknown }).documentKind === "SALES") {
       const row = record(value, ["kind", "documentKind", "revisionId", "salesId", "salesLineId", "endpoint"], reject); if (row.endpoint !== "SALES_WAREHOUSE") reject();

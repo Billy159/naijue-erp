@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { InventoryBalanceRow, InventoryLedgerRow } from "../../domain/src/inventory.ts";
+import { entityId, quantity, version } from "../../domain/src/values.ts";
+import type { EntityId, EntityKind } from "../../domain/src/values.ts";
+import type {
+  PurchaseActor, PurchaseAuditRow, PurchaseDocument, PurchaseReceiptRow,
+  PurchaseTransaction, PurchaseUnitOfWork, StoredPurchase,
+} from "./purchase-ports.ts";
+import { createPurchaseService } from "./purchase-service.ts";
+
+const ID = <K extends EntityKind>(kind: K, n: number): EntityId<K> =>
+  entityId(kind, `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`);
+
+function createMemoryPurchaseUow() {
+  const docs = new Map<string, StoredPurchase>();
+  const receipts = new Map<string, PurchaseReceiptRow>();
+  const balances = new Map<string, InventoryBalanceRow>();
+  const ledger: InventoryLedgerRow[] = [];
+  const audits: PurchaseAuditRow[] = [];
+  const numbers = new Map<string, string>();
+  let seq = 1;
+
+  const accountAdmin = ID("account", 1);
+  const accountWarehouse = ID("account", 2);
+  const accountSales = ID("account", 3);
+  const staffAdmin = ID("staff", 1);
+  const staffWarehouse = ID("staff", 2);
+  const staffSales = ID("staff", 3);
+  const hallId = ID("hall", 10);
+  const supplierId = ID("supplier", 20);
+  const warehouseId = ID("warehouse", 30);
+  const skuA = ID("sku", 40);
+  const skuB = ID("sku", 41);
+
+  balances.set(`${warehouseId}|${skuA}`, {
+    warehouseId, skuId: skuA, quantity: quantity("5"), version: version(1),
+    lastOperationId: null, updatedAt: "2026-12-01T00:00:00.000Z",
+  });
+  balances.set(`${warehouseId}|${skuB}`, {
+    warehouseId, skuId: skuB, quantity: quantity("10"), version: version(1),
+    lastOperationId: null, updatedAt: "2026-12-01T00:00:00.000Z",
+  });
+
+  const identities = new Map([
+    [accountAdmin, { accountId: accountAdmin, staffId: staffAdmin, loginEnabled: true, role: "ADMIN", employmentStatus: "在职", hallId: null, hallEnabled: null }],
+    [accountWarehouse, { accountId: accountWarehouse, staffId: staffWarehouse, loginEnabled: true, role: "WAREHOUSE", employmentStatus: "在职", hallId: null, hallEnabled: null }],
+    [accountSales, { accountId: accountSales, staffId: staffSales, loginEnabled: true, role: "SALESPERSON", employmentStatus: "在职", hallId, hallEnabled: true }],
+  ]);
+
+  const uow: PurchaseUnitOfWork = {
+    async transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>): Promise<T> {
+      const tx: PurchaseTransaction = {
+        async reserveRuntimeDocumentNumber(input) {
+          const existing = numbers.get(input.documentId);
+          if (existing) return existing;
+          const allocated = `V2-JH-${String(seq++).padStart(12, "0")}`;
+          numbers.set(input.documentId, allocated);
+          return allocated;
+        },
+        async assertRuntimeDocumentNumber(input) {
+          assert.equal(numbers.get(input.documentId), input.number);
+        },
+        async resolveDocumentSkus(input) {
+          return input.selections.map(s => entityId("sku", s.skuId!));
+        },
+        async getCurrentPurchaseIdentity(accountId) { return identities.get(accountId); },
+        async getCurrentPurchaseSnapshots(skuIds) {
+          return new Map(skuIds.map(id => [id, {
+            productCode: id === skuA ? "NJ-001" : "NJ-002",
+            productName: id === skuA ? "羊毛大衣" : "针织毛衣",
+            colorName: "黑色", fitName: "标准版", sizeName: "L", barcode: null,
+          }]));
+        },
+        async getPurchase(id) {
+          const found = docs.get(id);
+          return found ? structuredClone(found) : undefined;
+        },
+        async putRuntimePurchase(document: PurchaseDocument) {
+          docs.set(document.header.id, { document: structuredClone(document), stockBasis: "RUNTIME_LEDGER" });
+        },
+        async getReceipt(actorId, requestKey) {
+          return receipts.get(`${actorId}|${requestKey}`);
+        },
+        async insertReceipt(row) {
+          receipts.set(`${row.actorAccountId}|${row.requestKey}`, structuredClone(row));
+        },
+        async getWarehouseFact(id) {
+          return id === warehouseId ? { id, enabled: true, hallEnabled: true } : undefined;
+        },
+        async getSupplierFact(id) {
+          return id === supplierId ? { id, enabled: true } : undefined;
+        },
+        async getSkuFact(id) {
+          return id === skuA || id === skuB ? { id, enabled: true } : undefined;
+        },
+        async lockBalances() {},
+        async getBalance(wId, sId) {
+          const found = balances.get(`${wId}|${sId}`);
+          return found ? structuredClone(found) : undefined;
+        },
+        async putBalance(row) {
+          balances.set(`${row.warehouseId}|${row.skuId}`, structuredClone(row));
+        },
+        async listPurchaseLedger(id) {
+          return ledger.filter(l => l.source.kind === "PURCHASE" && l.source.purchaseId === id);
+        },
+        async appendLedger(row) {
+          ledger.push(structuredClone(row));
+        },
+        async appendAudit(row) {
+          audits.push(structuredClone(row));
+        },
+      };
+      return work(tx);
+    },
+  };
+
+  let idCounter = 1000;
+  const service = createPurchaseService({
+    unitOfWork: uow,
+    now: () => "2026-12-07T02:00:00.000Z",
+    newId: <K extends EntityKind>(kind: K) => ID(kind, idCounter++),
+  });
+
+  const admin: PurchaseActor = { accountId: accountAdmin, hallId: null, role: "ADMIN" };
+  const warehouse: PurchaseActor = { accountId: accountWarehouse, hallId: null, role: "WAREHOUSE" };
+  const salesperson: PurchaseActor = { accountId: accountSales, hallId, role: "SALESPERSON" };
+  return { service, admin, warehouse, salesperson, supplierId, warehouseId, skuA, skuB, docs, balances, ledger, audits };
+}
+
+test("purchase service: mixed in/out netting, approve/unapprove exact stock reversal, idempotent replay, and void", async () => {
+  const env = createMemoryPurchaseUow();
+
+  // Save draft with mixed in (+10 @ 100.00 = +1000.00) and out (-2 @ 80.00 = -160.00) => net 840.00 (84000 minor)
+  const saveCmd = {
+    actor: env.warehouse,
+    requestKey: "save-1",
+    action: "SAVE" as const,
+    expectedVersion: null,
+    proposal: {
+      purchaseId: null,
+      businessDate: "2026-12-07",
+      businessType: "PURCHASE" as const,
+      supplierId: env.supplierId,
+      warehouseId: env.warehouseId,
+      note: "首批冬季入库含次品退回",
+      lines: [
+        { skuId: env.skuA, quantity: "10", unitPrice: "100.00" },
+        { skuId: env.skuB, quantity: "-2", unitPrice: "80.00" },
+      ],
+    },
+  };
+  const saved = await env.service.execute(saveCmd);
+  assert.equal(saved.status, "DRAFT");
+  assert.equal(saved.version, 1);
+
+  // Idempotent replay returns exact same result
+  const replayed = await env.service.execute(saveCmd);
+  assert.deepEqual(replayed, saved);
+
+  const stored = env.docs.get(saved.purchaseId)!;
+  assert.match(stored.document.header.number, /^V2-JH-\d{12}$/);
+  assert.equal(stored.document.header.totalAmount, 84000n);
+
+  // Approve posts +10 to skuA (5 -> 15) and -2 to skuB (10 -> 8)
+  const approved = await env.service.execute({
+    actor: env.admin, requestKey: "approve-1", action: "APPROVE",
+    purchaseId: saved.purchaseId, expectedVersion: version(1),
+  });
+  assert.equal(approved.status, "APPROVED");
+  assert.equal(approved.version, 2);
+  assert.equal(approved.ledgerEntryIds.length, 2);
+  assert.equal(env.balances.get(`${env.warehouseId}|${env.skuA}`)!.quantity, 15n);
+  assert.equal(env.balances.get(`${env.warehouseId}|${env.skuB}`)!.quantity, 8n);
+
+  // Unapprove reverses exactly back to original stock (15 -> 5, 8 -> 10) and reopens DRAFT
+  const unapproved = await env.service.execute({
+    actor: env.warehouse, requestKey: "unapprove-1", action: "UNAPPROVE",
+    purchaseId: saved.purchaseId, expectedVersion: version(2),
+  });
+  assert.equal(unapproved.status, "DRAFT");
+  assert.equal(unapproved.version, 3);
+  assert.equal(env.balances.get(`${env.warehouseId}|${env.skuA}`)!.quantity, 5n);
+  assert.equal(env.balances.get(`${env.warehouseId}|${env.skuB}`)!.quantity, 10n);
+
+  // Void from DRAFT succeeds and does not touch inventory
+  const voided = await env.service.execute({
+    actor: env.admin, requestKey: "void-1", action: "VOID",
+    purchaseId: saved.purchaseId, expectedVersion: version(3),
+  });
+  assert.equal(voided.status, "VOID");
+  assert.equal(voided.version, 4);
+  assert.equal(voided.ledgerEntryIds.length, 0);
+});
+
+test("purchase service: RETURN forbids positive quantities and SALESPERSON is forbidden", async () => {
+  const env = createMemoryPurchaseUow();
+  await assert.rejects(
+    () => env.service.execute({
+      actor: env.admin, requestKey: "ret-bad", action: "SAVE", expectedVersion: null,
+      proposal: {
+        purchaseId: null, businessDate: "2026-12-07", businessType: "RETURN",
+        supplierId: env.supplierId, warehouseId: env.warehouseId, note: null,
+        lines: [{ skuId: env.skuA, quantity: "3", unitPrice: "50.00" }],
+      },
+    }),
+    (err: { code?: string }) => err.code === "INVALID_PURCHASE_QUANTITY",
+  );
+
+  await assert.rejects(
+    () => env.service.execute({
+      actor: env.salesperson, requestKey: "sales-denied", action: "SAVE", expectedVersion: null,
+      proposal: {
+        purchaseId: null, businessDate: "2026-12-07", businessType: "PURCHASE",
+        supplierId: env.supplierId, warehouseId: env.warehouseId, note: null,
+        lines: [{ skuId: env.skuA, quantity: "1", unitPrice: "50.00" }],
+      },
+    }),
+    (err: { code?: string }) => err.code === "FORBIDDEN",
+  );
+});

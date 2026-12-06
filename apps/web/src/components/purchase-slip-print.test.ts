@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { PurchaseDetailDto } from "../purchases/contracts.ts";
+import { purchaseDocumentOutput } from "./document-output-contracts.ts";
+import { createDocumentPrintHtml } from "./slip-print.ts";
+
+function samplePurchase(status: "DRAFT" | "APPROVED" | "VOID" = "APPROVED"): PurchaseDetailDto {
+  return {
+    stockBasis: "RUNTIME_LEDGER",
+    document: {
+      header: {
+        id: "00000000-0000-4000-8000-000000000101",
+        number: "V2-JH-000000000001",
+        businessType: "PURCHASE",
+        businessDate: "2026-12-07",
+        supplierId: "00000000-0000-4000-8000-000000000201",
+        warehouseId: "00000000-0000-4000-8000-000000000301",
+        status,
+        version: 2,
+        totalAmount: "84000",
+        note: "含次品退回",
+        responsibleStaffId: "00000000-0000-4000-8000-000000000401",
+        createdByAccountId: "00000000-0000-4000-8000-000000000501",
+        approvedByAccountId: status === "APPROVED" ? "00000000-0000-4000-8000-000000000501" : null,
+        createdAt: "2026-12-07T01:00:00.000Z",
+        updatedAt: "2026-12-07T02:00:00.000Z",
+        approvedAt: status === "APPROVED" ? "2026-12-07T02:00:00.000Z" : null,
+      },
+      lines: [
+        {
+          id: "00000000-0000-4000-8000-000000000601",
+          purchaseId: "00000000-0000-4000-8000-000000000101",
+          lineNo: 1,
+          skuId: "00000000-0000-4000-8000-000000000701",
+          quantity: "10",
+          unitPrice: "10000",
+          lineAmount: "100000",
+          isCurrent: true,
+          snapshot: { productCode: "NJ-2601", productName: "冬季羊毛大衣", colorName: "黑色", fitName: "标准版", sizeName: "M", barcode: null },
+        },
+        {
+          id: "00000000-0000-4000-8000-000000000602",
+          purchaseId: "00000000-0000-4000-8000-000000000101",
+          lineNo: 2,
+          skuId: "00000000-0000-4000-8000-000000000702",
+          quantity: "-2",
+          unitPrice: "8000",
+          lineAmount: "-16000",
+          isCurrent: true,
+          snapshot: { productCode: "NJ-2601", productName: "冬季羊毛大衣", colorName: "黑色", fitName: "标准版", sizeName: "L", barcode: null },
+        },
+      ],
+    },
+    references: {
+      supplierCode: "GYS-001",
+      supplierName: "杭州华美制衣厂",
+      warehouseName: "多立方总仓",
+      hallName: "总仓",
+      responsibleName: "张三",
+      createdByName: "张三",
+      approvedByName: "张三",
+    },
+    catalog: {
+      skus: [
+        { skuId: "00000000-0000-4000-8000-000000000701" as never, productId: "00000000-0000-4000-8000-000000000801" as never, productCode: "NJ-2601", productName: "冬季羊毛大衣", colorId: "00000000-0000-4000-8000-000000000901" as never, colorName: "黑色", fitId: "00000000-0000-4000-8000-000000000951" as never, fitName: "标准版", sizeId: "00000000-0000-4000-8000-000000000961" as never, sizeGroupId: "00000000-0000-4000-8000-000000000971" as never },
+        { skuId: "00000000-0000-4000-8000-000000000702" as never, productId: "00000000-0000-4000-8000-000000000801" as never, productCode: "NJ-2601", productName: "冬季羊毛大衣", colorId: "00000000-0000-4000-8000-000000000901" as never, colorName: "黑色", fitId: "00000000-0000-4000-8000-000000000951" as never, fitName: "标准版", sizeId: "00000000-0000-4000-8000-000000000962" as never, sizeGroupId: "00000000-0000-4000-8000-000000000971" as never },
+      ],
+      sizeGroups: [
+        {
+          sizeGroupId: "00000000-0000-4000-8000-000000000971" as never,
+          code: "SG-TOP",
+          name: "上衣码",
+          members: [
+            { sizeId: "00000000-0000-4000-8000-000000000961" as never, code: "M", name: "M", displayOrder: 1 },
+            { sizeId: "00000000-0000-4000-8000-000000000962" as never, code: "L", name: "L", displayOrder: 2 },
+            { sizeId: "00000000-0000-4000-8000-000000000963" as never, code: "XL", name: "XL", displayOrder: 3 },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+test("purchase slip print renders title, supplier/warehouse metadata, hidePurchasePrice toggle, void banner, and export filename", () => {
+  const out = purchaseDocumentOutput(samplePurchase("APPROVED"));
+  assert.equal(out.kind, "purchase");
+  assert.equal(out.title, "奈爵服饰 · 进货单");
+  assert.equal(out.number, "V2-JH-000000000001");
+  assert.equal(out.slipPrint?.purchase?.supplierName, "杭州华美制衣厂");
+  assert.equal(out.slipPrint?.purchase?.warehouseName, "多立方总仓");
+  assert.equal(out.slipPrint?.purchase?.totalAmountText, "840.00");
+
+  const withPriceHtml = createDocumentPrintHtml(out, { hidePurchasePrice: false });
+  assert.match(withPriceHtml, /奈爵服饰 · 进货单/);
+  assert.match(withPriceHtml, /杭州华美制衣厂/);
+  assert.match(withPriceHtml, /多立方总仓/);
+  assert.match(withPriceHtml, /840\.00/);
+
+  const hiddenPriceHtml = createDocumentPrintHtml(out, { hidePurchasePrice: true });
+  assert.match(hiddenPriceHtml, /奈爵服饰 · 进货单/);
+  assert.doesNotMatch(hiddenPriceHtml, /840\.00/);
+  assert.doesNotMatch(hiddenPriceHtml, /1,000\.00/);
+
+  const voidHtml = createDocumentPrintHtml(purchaseDocumentOutput(samplePurchase("VOID")));
+  assert.match(voidHtml, /【已作废】本单已作废，不计入有效进货/);
+});
