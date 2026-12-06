@@ -144,14 +144,15 @@ const catalog = (seasonArray: boolean) => `WITH published_scope AS (
 )`;
 // Direct balance visibility: include every matched product that has at least one
 // non-zero balance (positive, negative, or cross-fit offsetting) in authorized warehouses.
-const visibleStockProducts = `, visible_products AS MATERIALIZED (
-  SELECT p.id FROM matched_products p
-  WHERE EXISTS (
-    SELECT 1 FROM filtered_skus s
-    JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
-    JOIN authorized_warehouses w ON w.id = b.warehouse_id
-    WHERE s.product_id = p.id AND b.quantity <> 0
-  )
+const visibleStockProducts = `, active_balances AS MATERIALIZED (
+  SELECT s.product_id, b.quantity
+  FROM naijue_erp.inventory_balance b
+  JOIN authorized_warehouses w ON w.id = b.warehouse_id
+  JOIN naijue_erp.sku s ON s.id = b.sku_id
+  JOIN matched_products p ON p.id = s.product_id
+  WHERE b.quantity <> 0 AND (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))
+), visible_products AS MATERIALIZED (
+  SELECT DISTINCT product_id AS id FROM active_balances
 )`;
 function parameters(scope: InventoryReadScope, filter: InventoryQuery["filter"], batchId: string): unknown[] {
   return [scope.warehouses.map(row => row.id), scope.hallIds, filter.productIds, filter.categoryIds, filter.supplierIds, filter.fitIds, filter.seasonIds, batchId];
@@ -181,105 +182,95 @@ async function verifyCandidateMembership(query: Query, values: unknown[], kind: 
 
 interface ProductFacts { readonly row: Row; readonly id: string; readonly groupId: string; readonly sizes: InventorySelection[]; readonly sizeIds: Set<string>; readonly skus: SkuFacts[] }
 interface SkuFacts { readonly id: string; readonly color: InventorySelection; readonly fit: InventorySelection; readonly sizeId: string }
-function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], skuRows: readonly Row[], balanceRows: readonly Row[], scope: InventoryReadScope, _runtime27 = false, mainBarcodes?: ReadonlyMap<string, string | undefined>, includeOutputMeta = false): InventoryQueryProduct[] {
-  const products = new Map<string, ProductFacts>();
+interface PageProductsOptions { readonly sizesByGroup?: ReadonlyMap<string, { readonly sizes: InventorySelection[]; readonly sizeIds: Set<string> }>; }
+const ABSENT_STOCK_CELL: InventoryStockCell = Object.freeze({ state: "known", skuId: null, quantity: "0" });
+const ZERO_STOCK_TOTAL: InventoryStockTotal = Object.freeze({ knownQuantity: "0", completeness: "complete", unknownCells: 0 });
+function cachedSelection(cache: Map<string, InventorySelection>, kind: EntityKind, rawId: unknown, rawName: unknown): InventorySelection {
+  if (typeof rawId === "string" && typeof rawName === "string") { const c = cache.get(rawId); if (c !== undefined && c.label === rawName) return c; }
+  const entry = { id: id(kind, rawId), label: label(rawName) }; if (!cache.has(entry.id)) cache.set(entry.id, entry); return entry;
+}
+function compareUtf8(a: string, b: string): number {
+  if (a === b) return 0;
+  for (let i = 0; i < a.length; i++) if (a.charCodeAt(i) >= 0x80) return Buffer.compare(Buffer.from(a), Buffer.from(b));
+  for (let i = 0; i < b.length; i++) if (b.charCodeAt(i) >= 0x80) return Buffer.compare(Buffer.from(a), Buffer.from(b));
+  return a < b ? -1 : 1;
+}
+function pageProducts(productRows: readonly Row[], sizeRows: readonly Row[], skuRows: readonly Row[], balanceRows: readonly Row[], scope: InventoryReadScope, _runtime27 = false, mainBarcodes?: ReadonlyMap<string, string | undefined>, includeOutputMeta = false, options?: PageProductsOptions): InventoryQueryProduct[] {
+  const products = new Map<string, ProductFacts>(), sizesByGroup = options?.sizesByGroup;
   for (const row of productRows) {
     const productId = id("product", row.id); integrity(!products.has(productId), "Repeated native product identity");
-    products.set(productId, { row, id: productId, groupId: id("sizeGroup", row.size_group_id), sizes: [], sizeIds: new Set(), skus: [] });
+    const groupId = id("sizeGroup", row.size_group_id), groupSizes = sizesByGroup?.get(groupId);
+    products.set(productId, { row, id: productId, groupId, sizes: groupSizes ? groupSizes.sizes : [], sizeIds: groupSizes ? groupSizes.sizeIds : new Set(), skus: [] });
   }
-  for (const row of sizeRows) {
-    const product = products.get(id("product", row.product_id)); const sizeId = id("size", row.size_id);
-    integrity(product && product.groupId === id("sizeGroup", row.size_group_id) && !product.sizeIds.has(sizeId), "Invalid page size-group membership");
-    integerValue(row.display_order); product.sizeIds.add(sizeId); product.sizes.push({ id: sizeId, label: label(row.size_name) });
+  const sizeCache = new Map<string, InventorySelection>();
+  if (!sizesByGroup) for (const row of sizeRows) {
+    const product = products.get(id("product", row.product_id)), sizeSel = cachedSelection(sizeCache, "size", row.size_id, row.size_name);
+    integrity(product && product.groupId === id("sizeGroup", row.size_group_id) && !product.sizeIds.has(sizeSel.id), "Invalid page size-group membership");
+    integerValue(row.display_order); product.sizeIds.add(sizeSel.id); product.sizes.push(sizeSel);
   }
-  const skuIds = new Set<string>(); const coordinates = new Set<string>();
+  const colorCache = new Map<string, InventorySelection>(), fitCache = new Map<string, InventorySelection>(), skuIds = new Set<string>(), coordinates = new Set<string>();
   for (const row of skuRows) {
-    const product = products.get(id("product", row.product_id)); const skuId = id("sku", row.id); const sizeId = id("size", row.size_id);
-    const color = { id: id("color", row.color_id), label: label(row.color_name) }; const fit = { id: id("fit", row.fit_id), label: label(row.fit_name) };
-    const coordinate = JSON.stringify([product?.id, color.id, fit.id, sizeId]);
+    const product = typeof row.product_id === "string" ? products.get(row.product_id) : products.get(id("product", row.product_id)), skuId = id("sku", row.id);
+    const sizeId = typeof row.size_id === "string" && product?.sizeIds.has(row.size_id) ? row.size_id : id("size", row.size_id);
+    const color = cachedSelection(colorCache, "color", row.color_id, row.color_name), fit = cachedSelection(fitCache, "fit", row.fit_id, row.fit_name);
+    const coordinate = `${product?.id ?? ""}:${color.id}:${fit.id}:${sizeId}`;
     integrity(product && product.sizeIds.has(sizeId) && !skuIds.has(skuId) && !coordinates.has(coordinate), "Native SKU identity or coordinate is inconsistent");
     skuIds.add(skuId); coordinates.add(coordinate); product.skus.push({ id: skuId, color, fit, sizeId });
   }
-  // Keep the exact value until the output cell needs its canonical decimal text.
-  const balances = new Map<string, Map<string, bigint>>(scope.warehouses.map(warehouse => [warehouse.id, new Map<string, bigint>()] as const));
-  const nonZeroBySku = new Map<string, Set<string>>();
+  const warehouseIds = new Set<string>(scope.warehouses.map(warehouse => warehouse.id)), balancesBySku = new Map<string, Map<string, bigint>>(), nonZeroBySku = new Map<string, Set<string>>();
   for (const row of balanceRows) {
-    const warehouseId = id("warehouse", row.warehouse_id); const skuId = id("sku", row.sku_id); const warehouseBalances = balances.get(warehouseId);
-    pageIntegrity(warehouseBalances && skuIds.has(skuId) && !warehouseBalances.has(skuId), "KEY_IDENTITY", "Page balance is outside its requested formal key");
+    const warehouseId = typeof row.warehouse_id === "string" && warehouseIds.has(row.warehouse_id) ? row.warehouse_id : id("warehouse", row.warehouse_id);
+    const skuId = typeof row.sku_id === "string" && skuIds.has(row.sku_id) ? row.sku_id : id("sku", row.sku_id);
+    let byWarehouse = balancesBySku.get(skuId);
+    pageIntegrity(warehouseIds.has(warehouseId) && skuIds.has(skuId) && !(byWarehouse && byWarehouse.has(warehouseId)), "KEY_IDENTITY", "Page balance is outside its requested formal key");
     try {
-      versionFromSql(row.version); id("operation", row.last_operation_id);
-      const qty = quantityFromSql(row.quantity);
-      warehouseBalances.set(skuId, qty);
-      if (qty !== 0n) {
-        let whSet = nonZeroBySku.get(skuId);
-        if (!whSet) { whSet = new Set(); nonZeroBySku.set(skuId, whSet); }
-        whSet.add(warehouseId);
-      }
-    } catch (error) {
-      if (!(error instanceof DomainError)) throw error;
-      throw new InventoryPageCheckError("STORED_BALANCE_VALUE", error.code, error.message);
-    }
+      versionFromSql(row.version); id("operation", row.last_operation_id); const qty = quantityFromSql(row.quantity);
+      if (!byWarehouse) { byWarehouse = new Map(); balancesBySku.set(skuId, byWarehouse); }
+      byWarehouse.set(warehouseId, qty);
+      if (qty !== 0n) { let whSet = nonZeroBySku.get(skuId); if (!whSet) { whSet = new Set(); nonZeroBySku.set(skuId, whSet); } whSet.add(warehouseId); }
+    } catch (error) { if (!(error instanceof DomainError)) throw error; throw new InventoryPageCheckError("STORED_BALANCE_VALUE", error.code, error.message); }
   }
+  const warehouseSelections = scope.warehouses.map(w => ({ id: w.id, label: w.label })), result: InventoryQueryProduct[] = [];
   let units = 0;
-  return [...products.values()].map(product => {
-    integrity(product.sizes.length > 0, "Native product size columns are unavailable"); bounded(product.sizes, INVENTORY_PRODUCT_MAX_SIZES);
-    const variants = new Map<string, { color: InventorySelection; fit: InventorySelection; skus: Map<string, string> }>();
-    const activeWarehousesByColor = new Map<string, Set<string>>();
+  for (const product of products.values()) {
+    const sizeCount = product.sizes.length;
+    integrity(sizeCount > 0, "Native product size columns are unavailable"); bounded(product.sizes, INVENTORY_PRODUCT_MAX_SIZES);
+    const variants = new Map<string, { color: InventorySelection; fit: InventorySelection; skus: Map<string, string> }>(), activeWarehousesByColor = new Map<string, Set<string>>();
     for (const sku of product.skus) {
-      const key = `${sku.color.id}:${sku.fit.id}`; const previous = variants.get(key);
-      if (previous) {
-        integrity(previous.color.label === sku.color.label && previous.fit.label === sku.fit.label, "Native specification labels are inconsistent");
-        previous.skus.set(sku.sizeId, sku.id);
-      } else variants.set(key, { color: sku.color, fit: sku.fit, skus: new Map([[sku.sizeId, sku.id]]) });
+      const key = `${sku.color.id}:${sku.fit.id}`, previous = variants.get(key);
+      if (previous) { integrity(previous.color.label === sku.color.label && previous.fit.label === sku.fit.label, "Native specification labels are inconsistent"); previous.skus.set(sku.sizeId, sku.id); }
+      else variants.set(key, { color: sku.color, fit: sku.fit, skus: new Map([[sku.sizeId, sku.id]]) });
       const nonZeroWarehouses = nonZeroBySku.get(sku.id);
-      if (nonZeroWarehouses) {
-        let colorSet = activeWarehousesByColor.get(sku.color.id);
-        if (!colorSet) { colorSet = new Set(); activeWarehousesByColor.set(sku.color.id, colorSet); }
-        for (const wid of nonZeroWarehouses) colorSet.add(wid);
-      }
+      if (nonZeroWarehouses) { let colorSet = activeWarehousesByColor.get(sku.color.id); if (!colorSet) { colorSet = new Set(); activeWarehousesByColor.set(sku.color.id, colorSet); } for (const wid of nonZeroWarehouses) colorSet.add(wid); }
     }
-    bounded([...variants.keys()], INVENTORY_PRODUCT_MAX_VARIANTS);
-    bounded({ length: units + variants.size * (1 + product.sizes.length) }, INVENTORY_READ_MAX_MATRIX_UNITS);
-    const productSizeSums = product.sizes.map(() => 0n); let productSum = 0n;
-    const colorFits: InventoryQueryColorFit[] = [...variants.values()].map(variant => {
-      const activeSet = activeWarehousesByColor.get(variant.color.id);
-      const activeWarehouses = activeSet ? scope.warehouses.filter(w => activeSet.has(w.id)) : [];
-      units += 1 + product.sizes.length + activeWarehouses.length * (1 + product.sizes.length);
-      bounded({ length: units }, INVENTORY_READ_MAX_MATRIX_UNITS);
-      const variantSizeSums = product.sizes.map(() => 0n); let variantSum = 0n;
+    bounded({ length: variants.size }, INVENTORY_PRODUCT_MAX_VARIANTS); bounded({ length: units + variants.size * (1 + sizeCount) }, INVENTORY_READ_MAX_MATRIX_UNITS);
+    const productSizeSums = new Array<bigint>(sizeCount).fill(0n), colorFits: InventoryQueryColorFit[] = []; let productSum = 0n;
+    for (const variant of variants.values()) {
+      const activeSet = activeWarehousesByColor.get(variant.color.id), activeWarehouses = activeSet ? warehouseSelections.filter(w => activeSet.has(w.id)) : [];
+      units += 1 + sizeCount + activeWarehouses.length * (1 + sizeCount); bounded({ length: units }, INVENTORY_READ_MAX_MATRIX_UNITS);
+      const variantSizeSums = new Array<bigint>(sizeCount).fill(0n), variantSkuIds = new Array<string | undefined>(sizeCount), variantSkuBalances = new Array<Map<string, bigint> | undefined>(sizeCount); let variantSum = 0n;
+      for (let i = 0; i < sizeCount; i++) { const sid = variant.skus.get(product.sizes[i]!.id); variantSkuIds[i] = sid; variantSkuBalances[i] = sid !== undefined ? balancesBySku.get(sid) : undefined; }
       const rows = activeWarehouses.map(warehouse => {
-        const warehouseBalances = balances.get(warehouse.id)!;
         const cells: Record<string, InventoryStockCell> = {}; let sum = 0n;
-        for (let sizeIndex = 0; sizeIndex < product.sizes.length; sizeIndex++) {
-          const size = product.sizes[sizeIndex]!; const skuId = variant.skus.get(size.id);
-          if (skuId === undefined) cells[size.id] = { state: "known", skuId: null, quantity: "0" };
-          else {
-            const exact = warehouseBalances.get(skuId) ?? 0n;
-            cells[size.id] = { state: "known", skuId, quantity: exact === 0n ? "0" : exact.toString() };
-            sum += exact; variantSizeSums[sizeIndex] = variantSizeSums[sizeIndex]! + exact;
-          }
+        for (let sizeIndex = 0; sizeIndex < sizeCount; sizeIndex++) {
+          const sizeId = product.sizes[sizeIndex]!.id, skuId = variantSkuIds[sizeIndex];
+          if (skuId === undefined) cells[sizeId] = ABSENT_STOCK_CELL;
+          else { const exact = variantSkuBalances[sizeIndex]?.get(warehouse.id) ?? 0n; cells[sizeId] = { state: "known", skuId, quantity: exact === 0n ? "0" : exact.toString() }; if (exact !== 0n) { sum += exact; variantSizeSums[sizeIndex] = variantSizeSums[sizeIndex]! + exact; } }
         }
-        variantSum += sum;
-        return { warehouse: { id: warehouse.id, label: warehouse.label }, cells, total: total(sum, 0) };
+        variantSum += sum; return { warehouse, cells, total: sum === 0n ? ZERO_STOCK_TOTAL : total(sum, 0) };
       });
-      const sizeTotals = Object.fromEntries(product.sizes.map((size, index) => {
-        const sum = variantSizeSums[index]!; productSizeSums[index] = productSizeSums[index]! + sum;
-        return [size.id, total(sum, 0)];
-      }));
-      productSum += variantSum;
-      const skus = product.sizes.flatMap(size => {
-        const skuId = variant.skus.get(size.id); const mb = skuId && mainBarcodes?.has(skuId) ? mainBarcodes.get(skuId) : null;
-        return skuId ? [{ sizeId: size.id, skuId, ...(includeOutputMeta && mb !== undefined ? { mainBarcode: mb } : {}) }] : [];
-      });
-      return { color: variant.color, fit: variant.fit, rows, sizeTotals, total: total(variantSum, 0), skus };
-    });
+      const sizeTotals: Record<string, InventoryStockTotal> = {};
+      for (let index = 0; index < sizeCount; index++) { const sum = variantSizeSums[index]!; productSizeSums[index] = productSizeSums[index]! + sum; sizeTotals[product.sizes[index]!.id] = sum === 0n ? ZERO_STOCK_TOTAL : total(sum, 0); }
+      productSum += variantSum; const skus: { sizeId: string; skuId: string; mainBarcode?: string | null }[] = [];
+      for (let i = 0; i < sizeCount; i++) { const skuId = variantSkuIds[i]; if (!skuId) continue; const mb = mainBarcodes?.has(skuId) ? mainBarcodes.get(skuId) : null; skus.push({ sizeId: product.sizes[i]!.id, skuId, ...(includeOutputMeta && mb !== undefined ? { mainBarcode: mb } : {}) }); }
+      colorFits.push({ color: variant.color, fit: variant.fit, rows, sizeTotals, total: variantSum === 0n ? ZERO_STOCK_TOTAL : total(variantSum, 0), skus });
+    }
+    const productSizeTotals: Record<string, InventoryStockTotal> = {};
+    for (let index = 0; index < sizeCount; index++) { const sum = productSizeSums[index]!; productSizeTotals[product.sizes[index]!.id] = sum === 0n ? ZERO_STOCK_TOTAL : total(sum, 0); }
     const sc = !includeOutputMeta ? undefined : product.row.system_item_code == null ? null : inlineMeta(product.row.system_item_code, INVENTORY_TEXT_MAX_CHARS, true);
-    return { id: product.id, code: label(product.row.product_code), name: label(product.row.name), categoryLabel: label(product.row.category_name),
-      supplierLabel: product.row.supplier_name === null ? "" : label(product.row.supplier_name), seasonLabel: product.row.season_name === null ? "" : label(product.row.season_name),
-      ...(includeOutputMeta ? { ...(sc !== undefined ? { systemCode: sc } : {}), retailPrice: product.row.retail_price == null ? null : stringValue(product.row.retail_price) } : {}),
-      sizeGroup: { id: product.groupId, label: label(product.row.size_group_name) }, sizes: product.sizes, colorFits,
-      sizeTotals: Object.fromEntries(product.sizes.map((size, index) => [size.id, total(productSizeSums[index]!, 0)])), total: total(productSum, 0) };
-  });
+    result.push({ id: product.id, code: label(product.row.product_code), name: label(product.row.name), categoryLabel: label(product.row.category_name), supplierLabel: scope.hideSupplier || product.row.supplier_name === null ? "" : label(product.row.supplier_name), seasonLabel: product.row.season_name === null ? "" : label(product.row.season_name), ...(includeOutputMeta ? { ...(sc !== undefined ? { systemCode: sc } : {}), retailPrice: product.row.retail_price == null ? null : stringValue(product.row.retail_price) } : {}), sizeGroup: { id: product.groupId, label: label(product.row.size_group_name) }, sizes: product.sizes, colorFits, sizeTotals: productSizeTotals, total: productSum === 0n ? ZERO_STOCK_TOTAL : total(productSum, 0) });
+  }
+  return result;
 }
 
 const productSelection = (seasonArray: boolean, includeOutputMeta = false) => `SELECT p.id, p.product_code, p.name, p.size_group_id, g.name AS size_group_name, c.name AS category_name,
@@ -416,16 +407,54 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     yield* this.streamSnapshot<InventoryOutputFrame>(read.signal, async function* (query) {
       const batchId = await publishedBatch(query, runtime27), activeScope = await verifyWarehouses(query, scope, batchId, runtime27);
       const values = parameters(activeScope, input.filter, batchId);
+      const readReference = `inventory:${randomUUID()}`;
+      const warehouseLabels = activeScope.warehouses.map(w => w.label);
+      if (runtime27) {
+        const productRows = (await query(`/* inventory:output-products-all */ ${catalog(seasonArray)}${visibleStockProducts}, product_totals AS (SELECT product_id, sum(quantity)::text AS product_qty FROM active_balances GROUP BY product_id)
+          SELECT p.id, p.product_code, p.name, p.size_group_id, g.name AS size_group_name, c.name AS category_name, su.name AS supplier_name, se.name AS season_name, p.system_item_code, p.retail_price::text AS retail_price, pt.product_qty
+          FROM product_totals pt JOIN naijue_erp.product p ON p.id = pt.product_id JOIN naijue_erp.product_category c ON c.id = p.category_id JOIN naijue_erp.size_group g ON g.id = p.size_group_id LEFT JOIN naijue_erp.supplier su ON su.id = p.supplier_id ${productSeasonLabelJoin(seasonArray)}
+          ORDER BY p.product_code COLLATE "C", p.id`, values)).rows;
+        const exactTotal = productRows.length, productIds: string[] = new Array(exactTotal), sizeGroupIdSet = new Set<string>(); let knownQuantity = 0n;
+        for (let i = 0; i < exactTotal; i++) { const r = productRows[i]!; productIds[i] = id("product", r.id); sizeGroupIdSet.add(id("sizeGroup", r.size_group_id)); knownQuantity += aggregate(r.product_qty); }
+        const allMatchesTotal = total(knownQuantity, 0);
+        yield { kind: "summary", readReference, exactTotalProducts: exactTotal, warehouseLabels, allMatchesTotal };
+        if (exactTotal === 0) { completion = { kind: "complete", readReference, exactTotalProducts: 0, emittedProducts: 0, allMatchesTotal }; return; }
+        const sizeGroupRows = (await query(`/* inventory:output-size-groups */ SELECT m.size_group_id, m.size_id, s.name AS size_name, m.display_order FROM naijue_erp.size_group_member m JOIN naijue_erp.size s ON s.id = m.size_id WHERE m.size_group_id = ANY($1::uuid[]) ORDER BY m.size_group_id, m.display_order, s.id`, [[...sizeGroupIdSet]])).rows;
+        const sizesByGroup = new Map<string, { sizes: InventorySelection[]; sizeIds: Set<string> }>(), sizeCache = new Map<string, InventorySelection>();
+        for (const row of sizeGroupRows) {
+          const groupId = id("sizeGroup", row.size_group_id), sizeSel = cachedSelection(sizeCache, "size", row.size_id, row.size_name); integerValue(row.display_order);
+          let entry = sizesByGroup.get(groupId); if (!entry) { entry = { sizes: [], sizeIds: new Set() }; sizesByGroup.set(groupId, entry); }
+          integrity(!entry.sizeIds.has(sizeSel.id), "Invalid size-group membership"); entry.sizeIds.add(sizeSel.id); entry.sizes.push(sizeSel);
+        }
+        const activeWhIds = activeScope.warehouses.map(w => w.id);
+        let countProducts = 0, sum = 0n, unknown = 0, lastCode: string | null = null, lastId: string | null = null;
+        for (let offset = 0; offset < exactTotal; offset += 100) {
+          const batchRows = productRows.slice(offset, offset + 100), batchIds = productIds.slice(offset, offset + 100);
+          const skuRows = (await query(`/* inventory:output-skus */ SELECT s.id, s.product_id, s.color_id, s.fit_id, s.size_id, c.name AS color_name, f.name AS fit_name, sb.barcode AS main_barcode
+            FROM naijue_erp.sku s JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id JOIN naijue_erp.product p ON p.id = s.product_id
+            LEFT JOIN naijue_erp.size_group_member m ON m.size_group_id = p.size_group_id AND m.size_id = s.size_id LEFT JOIN naijue_erp.sku_barcode sb ON sb.sku_id = s.id AND sb.enabled = true AND sb.barcode_kind = 'MAIN'
+            WHERE s.product_id = ANY($1::uuid[]) AND (cardinality($2::uuid[]) = 0 OR s.fit_id = ANY($2::uuid[])) ORDER BY p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id LIMIT $3`, [batchIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;
+          bounded(skuRows, INVENTORY_READ_MAX_PAGE_SKUS);
+          const mainBarcodes = new Map<string, string | undefined>(), skuIds: string[] = new Array(skuRows.length);
+          for (let i = 0; i < skuRows.length; i++) { const row = skuRows[i]!, skuId = id("sku", row.id); skuIds[i] = skuId; if (row.main_barcode != null) { integrity(!mainBarcodes.has(skuId), "Duplicate enabled main barcode for one SKU"); mainBarcodes.set(skuId, inlineMeta(row.main_barcode, INVENTORY_BARCODE_MAX_CHARS, false)); } }
+          const balanceRows = skuIds.length === 0 ? [] : (await query(`/* inventory:output-balances */ SELECT b.warehouse_id, b.sku_id, b.quantity::text, b.version, b.last_operation_id FROM naijue_erp.inventory_balance b WHERE b.warehouse_id = ANY($1::uuid[]) AND b.sku_id = ANY($2::uuid[]) AND b.quantity <> 0 LIMIT $3`, [activeWhIds, skuIds, INVENTORY_READ_MAX_PAGE_BALANCES + 1])).rows;
+          bounded(balanceRows, INVENTORY_READ_MAX_PAGE_BALANCES);
+          const matrices = pageProducts(batchRows, [], skuRows, balanceRows, activeScope, true, mainBarcodes, true, { sizesByGroup });
+          for (const product of matrices) {
+            if (lastCode !== null) { const order = compareUtf8(lastCode, product.code); integrity(order < 0 || order === 0 && lastId! < product.id, "Inventory output product order did not advance"); }
+            lastCode = product.code; lastId = product.id; countProducts++; sum += BigInt(product.total.knownQuantity); unknown += product.total.unknownCells; yield { kind: "product", product };
+          }
+        }
+        integrity(countProducts === exactTotal && sum === knownQuantity && unknown === 0, "Complete inventory output differs from full-filter summary");
+        completion = { kind: "complete", readReference, exactTotalProducts: countProducts, emittedProducts: countProducts, allMatchesTotal }; return;
+      }
       const summary = one(await query(`/* inventory:output-summary */ ${catalog(seasonArray)}${visibleStockProducts}
         SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
-          (SELECT coalesce(sum(b.quantity), 0)::text FROM filtered_skus s
-           JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
-           JOIN authorized_warehouses w ON w.id = b.warehouse_id) AS known_quantity`, values));
+          (SELECT coalesce(sum(quantity), 0)::text FROM active_balances) AS known_quantity`, values));
       const exactTotal = count(summary.exact_total);
-      const status = { exactTotal, allMatchesTotal: total(aggregate(summary.known_quantity), 0) }, readReference = `inventory:${randomUUID()}`;
-      const warehouseLabels = activeScope.warehouses.map(w => w.label);
+      const status = { exactTotal, allMatchesTotal: total(aggregate(summary.known_quantity), 0) };
       yield { kind: "summary", readReference, exactTotalProducts: status.exactTotal, warehouseLabels, allMatchesTotal: status.allMatchesTotal };
-      let countProducts = 0, sum = 0n, unknown = 0, lastCode: Buffer | null = null, lastId: string | null = null;
+      let countProducts = 0, sum = 0n, unknown = 0, lastCode: string | null = null, lastId: string | null = null;
       const pageSource = `${catalog(seasonArray)}${visibleStockProducts} ${productSelection(seasonArray, true)}
         JOIN visible_products visible ON visible.id=p.id ORDER BY p.product_code COLLATE "C",p.id`;
       const cursor = status.exactTotal > 100;
@@ -440,9 +469,8 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         const page = checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: pageInput.page, pageSize: 100, exactTotalProducts: status.exactTotal,
           products: matrices, warehouseLabels, allMatchesTotal: status.allMatchesTotal, readReference } }, pageInput, activeScope).data;
         for (const product of page.products) {
-          const code = Buffer.from(product.code);
-          if (lastCode !== null) { const order = Buffer.compare(lastCode, code); integrity(order < 0 || order === 0 && lastId! < product.id, "Inventory output product order did not advance"); }
-          lastCode = code; lastId = product.id; countProducts++; sum += BigInt(product.total.knownQuantity); unknown += product.total.unknownCells;
+          if (lastCode !== null) { const order = compareUtf8(lastCode, product.code); integrity(order < 0 || order === 0 && lastId! < product.id, "Inventory output product order did not advance"); }
+          lastCode = product.code; lastId = product.id; countProducts++; sum += BigInt(product.total.knownQuantity); unknown += product.total.unknownCells;
           yield { kind: "product", product };
         }
       }
@@ -477,9 +505,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
           ORDER BY p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint
         )
         SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
-          (SELECT coalesce(sum(b.quantity), 0)::text FROM filtered_skus s
-           JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
-           JOIN authorized_warehouses w ON w.id = b.warehouse_id) AS known_quantity,
+          (SELECT coalesce(sum(quantity), 0)::text FROM active_balances) AS known_quantity,
           coalesce(jsonb_agg(page_products ORDER BY product_code COLLATE "C", id),'[]'::jsonb) AS page_rows
         FROM page_products`, pageParameters));
       const exactTotalProducts = count(page.exact_total);
@@ -501,9 +527,11 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
       const readReference = `inventory-total:${randomUUID()}`;
       const row = one(await query(`/* inventory:total */ ${catalog(this.seasonArray)}
         SELECT coalesce(sum(b.quantity), 0)::text AS known_quantity
-        FROM filtered_skus s
-        JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
-        JOIN authorized_warehouses w ON w.id = b.warehouse_id`, values));
+        FROM naijue_erp.inventory_balance b
+        JOIN authorized_warehouses w ON w.id = b.warehouse_id
+        JOIN naijue_erp.sku s ON s.id = b.sku_id
+        JOIN matched_products p ON p.id = s.product_id
+        WHERE b.quantity <> 0 AND (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))`, values));
       const allMatchesTotal = total(aggregate(row.known_quantity), 0);
       return checkedInventoryTotalSnapshot({ readReference, readiness: "ready", data: { allMatchesTotal } });
     });
