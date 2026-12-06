@@ -36,7 +36,7 @@
  --ca-critical:#B23D42;--ca-critical-soft:#FFF0F0;
  --ca-info:var(--ca-primary-ink);--ca-info-soft:var(--ca-primary-soft);
  --ca-neutral-tag-bg:var(--ca-surface-muted);--ca-neutral-tag-ink:var(--ca-ink-2);
- --ca-font-sans:Arial,'PingFang SC','Microsoft YaHei',sans-serif;
+ --ca-font-sans:'Plus Jakarta Sans',Arial,'PingFang SC','Microsoft YaHei',sans-serif;
  --ca-font-mono:'SFMono-Regular',Consolas,monospace;
  --ca-space-1:4px;--ca-space-2:8px;--ca-space-3:12px;--ca-space-4:16px;--ca-space-5:20px;--ca-space-6:24px;
  --ca-radius-control:4px;--ca-radius-card:6px;

@@ -1,13 +1,13 @@
 export const singleCss = `
-:host{display:block;width:100%;min-width:0;font:13px Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink);--arcoblue-6:var(--ca-primary-rgb);--primary-6:var(--ca-primary-rgb);--color-text-1:var(--ca-ink);--color-text-2:var(--ca-ink-2)}
+:host{display:block;width:100%;min-width:0;font:13px "Plus Jakarta Sans",Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink);--arcoblue-6:var(--ca-primary-rgb);--primary-6:var(--ca-primary-rgb);--color-text-1:var(--ca-ink);--color-text-2:var(--ca-ink-2)}
 #root{width:100%;min-width:0}#portal{position:fixed;inset:0;z-index:2000;pointer-events:none}#portal>*{pointer-events:auto}
-.arco-select{display:block;width:100%;font-size:13px}.arco-select .arco-select-view{box-sizing:border-box;height:32px;min-height:32px;max-height:32px;border:1px solid transparent;border-radius:var(--ca-radius-control);background:var(--ca-surface-muted);box-shadow:none}
+.arco-select{display:block;width:100%;font-size:13px}.arco-select .arco-select-view{box-sizing:border-box;height:var(--erp-select-height,32px);min-height:var(--erp-select-height,32px);max-height:var(--erp-select-height,32px);border:1px solid var(--erp-select-border,transparent);border-radius:var(--erp-select-radius,var(--ca-radius-control));background:var(--erp-select-bg,var(--ca-surface-muted));box-shadow:none}
 .arco-select-size-default.arco-select-single .arco-select-view{padding-inline:3px}
 .arco-select-size-default.arco-select-single.ui-page-size-select .arco-select-view{padding-inline:11px 9px}
-.arco-select:hover .arco-select-view{border-color:var(--ca-control-hover-border);background:var(--ca-surface-muted)}
-.arco-select.arco-select-focused .arco-select-view{border-color:var(--ca-control-focus-border);background:var(--ca-surface-muted);box-shadow:none}
+.arco-select:hover .arco-select-view{border-color:var(--erp-select-hover-border,var(--ca-control-hover-border));background:var(--erp-select-bg,var(--ca-surface-muted))}
+.arco-select.arco-select-focused .arco-select-view{border-color:var(--ca-control-focus-border);background:var(--erp-select-bg,var(--ca-surface-muted));box-shadow:var(--erp-select-focus-ring,none)}
 .arco-select-view .arco-select-view-value{display:flex;align-items:center;min-width:0;overflow:hidden}
-.ui-single-tag{box-sizing:border-box;display:inline-flex;align-items:center;max-width:100%;height:23px;padding:1px 7px;overflow:hidden;border-radius:3px;background:#fff;color:var(--ca-ink);text-overflow:ellipsis;white-space:nowrap;font:400 13px Arial,"PingFang SC",sans-serif}
+.ui-single-tag{box-sizing:border-box;display:inline-flex;align-items:center;max-width:100%;height:23px;padding:1px 7px;overflow:hidden;border-radius:3px;background:#fff;color:var(--ca-ink);text-overflow:ellipsis;white-space:nowrap;font:400 13px "Plus Jakarta Sans",Arial,"PingFang SC",sans-serif}
 .ui-single-tag:empty{display:none}
 .ui-page-size-select .ui-single-tag{padding-left:7px;background:transparent}
 .arco-select-multiple:not(.arco-select-disabled) .arco-select-view .arco-input-tag-tag{height:23px;line-height:23px;border:0;border-radius:3px;background:var(--ca-surface,#fff);color:var(--ca-ink)}
@@ -25,7 +25,7 @@ export const singleCss = `
 `;
 
 export const emptyCss = `
-      :host{display:flex;align-items:center;justify-content:center;width:100%;height:100%;font:13px Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink)}
+      :host{display:flex;align-items:center;justify-content:center;width:100%;height:100%;font:13px "Plus Jakarta Sans",Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ca-ink)}
       .arco-empty{padding:0}
       .arco-empty .arco-empty-wrapper{color:var(--ca-ink-3)}
       .arco-empty .arco-empty-image{font-size:56px;line-height:1;margin-bottom:12px}
