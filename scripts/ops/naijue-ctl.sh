@@ -7,6 +7,9 @@ export PATH="${NODE_BIN}:$PATH"
 
 SSH_HOST="${NAIJUE_SSH_HOST:-naijue@100.91.40.86}"
 SSH_KEY="${NAIJUE_SSH_KEY:-${ROOT}/config/private/release.key}"
+PROD_URL="${NAIJUE_PROD_URL:-https://1n5635n614.goho.co}"
+TEST_URL="${NAIJUE_TEST_URL:-https://100.91.40.86:18443}"
+TEST_CA_CERT="${NAIJUE_TEST_CA_CERT:-${ROOT}/config/naijue-test-ca.crt}"
 SSH_OPTS=(-o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -i "$SSH_KEY")
 
 remote() {
@@ -73,6 +76,10 @@ Usage: $(basename "$0") <command> [args]
   rollback <test|prod>           Rollback target env to its previous release
   sync-test                      Online clone Formal DB + media -> Test (0 Prod downtime)
   status                         Show live status of Formal Prod and Test
+
+Environments:
+  Formal Prod: ${PROD_URL}
+  Test:        ${TEST_URL} (CA: ${TEST_CA_CERT})
 EOF
     exit 1
     ;;

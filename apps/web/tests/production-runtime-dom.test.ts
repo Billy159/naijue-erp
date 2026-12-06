@@ -556,3 +556,83 @@ test('TransferScanner locks input immediately on failed scan and resumes only af
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('TransferReadBody read-only view hides required asterisks and keeps 查看扫码记录 drawer accessible', async () => {
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require('jsdom') as {
+    JSDOM: new (html: string, opts: { url: string; pretendToBeVisual: boolean }) => {
+      window: Record<string, unknown> & {
+        document: Document;
+        KeyboardEvent: typeof KeyboardEvent;
+        close: () => void;
+      };
+    };
+  };
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: 'https://erp.example.test/',
+    pretendToBeVisual: true,
+  });
+  const restoreGlobals = installDomGlobals(dom.window);
+  const temp = await mkdtemp(path.join(tmpdir(), 'naijue-prod-transfer-ro-'));
+  await symlink(path.join(REPO_ROOT, 'node_modules'), path.join(temp, 'node_modules'));
+  let root: { render(node: unknown): void; unmount(): void } | undefined;
+  let actFn: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
+  try {
+    const outfile = path.join(temp, 'transfer-ro-entry.mjs');
+    await build({
+      stdin: {
+        contents: `
+          export { createElement, act } from 'react';
+          export { createRoot } from 'react-dom/client';
+          export { TransferReadBody } from './apps/web/src/app/runtime/documents/transfers-view.tsx';
+          export { detail as transferDetailFixture } from './apps/web/src/transfers/commands/fixtures.test-support.ts';
+        `,
+        resolveDir: REPO_ROOT,
+        sourcefile: 'prod-transfer-ro-entry.tsx',
+      },
+      outfile,
+      bundle: true,
+      platform: 'browser',
+      format: 'esm',
+      jsx: 'automatic',
+      external: ['react', 'react-dom', 'react-dom/*'],
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+      loader: { '.css': 'text' },
+      logLevel: 'warning',
+    });
+    const mod = await import(pathToFileURL(outfile).href);
+    actFn = mod.act;
+    const host = dom.window.document.getElementById('root')!;
+    root = mod.createRoot(host);
+
+    for (const status of ['APPROVED', 'VOID'] as const) {
+      await actFn!(async () => {
+        root!.render(mod.createElement(mod.TransferReadBody, {
+          data: mod.transferDetailFixture(status),
+          actions: null,
+        }));
+      });
+
+      assert.equal(dom.window.document.querySelectorAll('.ui-required').length, 0, `${status} read-only transfer view must hide .ui-required asterisks`);
+      const scanBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '查看扫码记录') as HTMLButtonElement | undefined;
+      assert.ok(scanBtn, `${status} read-only transfer view must keep 查看扫码记录 button`);
+
+      await actFn!(async () => {
+        scanBtn!.click();
+      });
+      const dialog = dom.window.document.querySelector('aside[role="dialog"][aria-label="查看扫码记录"]') as HTMLElement | null;
+      assert.ok(dialog, `${status} clicking 查看扫码记录 must open read-only scan dialog`);
+
+      await actFn!(async () => {
+        dialog!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      assert.equal(dom.window.document.querySelector('aside[role="dialog"][aria-label="查看扫码记录"]'), null, `${status} Escape must close scan dialog`);
+      assert.equal(dom.window.document.activeElement, scanBtn, `${status} closing scan dialog must restore focus to anchor button`);
+    }
+  } finally {
+    if (root && actFn) await actFn(async () => { root!.unmount(); });
+    dom.window.close();
+    restoreGlobals();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
