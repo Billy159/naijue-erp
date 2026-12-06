@@ -6,6 +6,7 @@ import ts from "typescript";
 import { parseProductionRuntime35Configuration } from "../apps/api/src/production-provider-composition.ts";
 import { DIAGNOSTIC_READ_ROUTES, DIAGNOSTIC_ROUTES } from "../apps/api/src/request-diagnostics.ts";
 import { finalStyleSources } from "../apps/web/src/app/style-manifest.ts";
+import { inventoryOutputLimits } from "../apps/web/src/inventory/output-budget.ts";
 
 const REPO_ROOT = process.cwd();
 const SOURCE_ROOTS = ["apps", "packages", "adapters"] as const;
@@ -408,9 +409,9 @@ test("architecture gate: request-diagnostics route registry stays synced with HT
   assert.deepEqual(missing, [], `API route(s) missing from apps/api/src/request-diagnostics.ts:\n${missing.join("\n")}`);
 });
 
-test("architecture gate: canonical UI role and hall terminology in apps/web/src", () => {
+test("architecture gate: canonical UI role, hall, and supplier terminology in apps/web/src", () => {
   const violations: string[] = [];
-  const forbiddenTerms = /(?:业务员|销售员|导购|店员|仓管|库管|展厅)/;
+  const forbiddenTerms = /(?:业务员|销售员|导购|店员|仓管|库管|展厅|供货商|厂商)/;
   const webTsFiles = collectFiles(
     path.join(REPO_ROOT, "apps/web/src"),
     (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
@@ -420,11 +421,11 @@ test("architecture gate: canonical UI role and hall terminology in apps/web/src"
     for (let i = 0; i < lines.length; i++) {
       const match = forbiddenTerms.exec(lines[i]!);
       if (match) {
-        violations.push(`${path.relative(REPO_ROOT, file)}:${i + 1}: found "${match[0]}" — use canonical system terms (营业员, 仓库人员, 管理员, 营业厅)`);
+        violations.push(`${path.relative(REPO_ROOT, file)}:${i + 1}: found "${match[0]}" — use canonical system terms (营业员, 仓库人员, 管理员, 营业厅, 供应商)`);
       }
     }
   }
-  assert.deepEqual(violations, [], `Found non-canonical UI role/hall terminology:\n${violations.join("\n")}`);
+  assert.deepEqual(violations, [], `Found non-canonical UI terminology:\n${violations.join("\n")}`);
 });
 
 test("architecture gate: no internal technical jargon in apps/web/src UI copy", () => {
@@ -444,4 +445,195 @@ test("architecture gate: no internal technical jargon in apps/web/src UI copy", 
     }
   }
   assert.deepEqual(violations, [], `Found internal technical jargon in UI copy:\n${violations.join("\n")}`);
+});
+
+test("architecture gate: package.json typecheck covers every non-build tsconfig.json", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const typecheckCmd = pkg.scripts.typecheck ?? "";
+  const tsconfigs = collectFiles(REPO_ROOT, (_rel, name) => name === "tsconfig.json")
+    .map(file => path.relative(REPO_ROOT, file).replace(/\\/g, "/"))
+    .sort();
+  const missing = tsconfigs.filter(rel => !typecheckCmd.includes(rel));
+  assert.deepEqual(missing, [], `package.json scripts.typecheck must cover all tsconfig.json files (missing: ${missing.join(", ")})`);
+});
+
+test("architecture gate: list/ledger filter forms never auto-query on Enter submit and require explicit 查询 button", () => {
+  const violations: string[] = [];
+  const runtimeFiles = collectFiles(
+    path.join(REPO_ROOT, "apps/web/src/app/runtime"),
+    (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
+  );
+  const filterFormPattern = /(?:filter|iw-query)/i;
+  for (const file of runtimeFiles) {
+    const source = fs.readFileSync(file, "utf8");
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    const attrText = (attrs: ts.JsxAttributes, name: string): string | null => {
+      for (const prop of attrs.properties) {
+        if (ts.isJsxAttribute(prop) && prop.name.getText(sf) === name && prop.initializer) {
+          return prop.initializer.getText(sf);
+        }
+      }
+      return null;
+    };
+    const visit = (node: ts.Node, inFilterForm: boolean): void => {
+      let nextInFilterForm = inFilterForm;
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText(sf) === "form") {
+        const idText = attrText(node.openingElement.attributes, "id") ?? "";
+        const classText = attrText(node.openingElement.attributes, "className") ?? "";
+        if (filterFormPattern.test(idText) || filterFormPattern.test(classText)) {
+          nextInFilterForm = true;
+          const onSubmit = attrText(node.openingElement.attributes, "onSubmit") ?? "";
+          if (/\b(?:run|read|query|apply|search)\s*\(/.test(onSubmit)) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+            violations.push(`${rel}:${line}: filter <form> onSubmit must only preventDefault() so Enter does not auto-requery`);
+          }
+        }
+      }
+      if (nextInFilterForm && ts.isJsxElement(node) && node.openingElement.tagName.getText(sf) === "button") {
+        const bodyText = node.children.map(c => c.getText(sf)).join("").trim();
+        if (bodyText.includes("查询")) {
+          const typeAttr = attrText(node.openingElement.attributes, "type") ?? "";
+          const onClickAttr = attrText(node.openingElement.attributes, "onClick") ?? "";
+          if (!/["']button["']/.test(typeAttr) || !onClickAttr) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+            violations.push(`${rel}:${line}: 查询 <button> inside filter <form> must declare type="button" and explicit onClick`);
+          }
+        }
+      }
+      if (nextInFilterForm && (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node))) {
+        const tag = node.tagName.getText(sf);
+        if (tag === "Input" || tag === "input") {
+          const onPressEnter = attrText(node.attributes, "onPressEnter");
+          if (onPressEnter) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+            violations.push(`${rel}:${line}: filter input must not bind onPressEnter auto-query`);
+          }
+        }
+      }
+      ts.forEachChild(node, child => visit(child, nextInFilterForm));
+    };
+    visit(sf, false);
+  }
+  assert.deepEqual(violations, [], `Found filter auto-query violations:\n${violations.join("\n")}`);
+});
+
+test("architecture gate: destructive ConfirmDialog and SettingsDialog actions require danger tone and consequence copy", () => {
+  const violations: string[] = [];
+  const runtimeFiles = collectFiles(
+    path.join(REPO_ROOT, "apps/web/src/app/runtime"),
+    (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
+  );
+  const destructivePattern = /(?:作废|删|放弃|离职|停用|VOID|delete|discard)/;
+  for (const file of runtimeFiles) {
+    const source = fs.readFileSync(file, "utf8");
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    const attrText = (attrs: ts.JsxAttributes, name: string): string | null => {
+      for (const prop of attrs.properties) {
+        if (ts.isJsxAttribute(prop) && prop.name.getText(sf) === name && prop.initializer) {
+          return prop.initializer.getText(sf);
+        }
+      }
+      return null;
+    };
+    const visit = (node: ts.Node): void => {
+      if (ts.isJsxElement(node)) {
+        const tag = node.openingElement.tagName.getText(sf);
+        if (tag === "ConfirmDialog") {
+          const title = attrText(node.openingElement.attributes, "title") ?? "";
+          const confirmLabel = attrText(node.openingElement.attributes, "confirmLabel") ?? "";
+          if (destructivePattern.test(title) || destructivePattern.test(confirmLabel)) {
+            const tone = attrText(node.openingElement.attributes, "tone") ?? "";
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+            if (!tone.includes("danger")) {
+              violations.push(`${rel}:${line}: destructive ConfirmDialog must set tone="danger" (or danger branch)`);
+            }
+            const hasChildren = node.children.some(child => child.getText(sf).trim().length > 0);
+            if (!hasChildren) {
+              violations.push(`${rel}:${line}: destructive ConfirmDialog must explain consequences in children`);
+            }
+          }
+        } else if (tag === "SettingsDialog") {
+          const title = attrText(node.openingElement.attributes, "title") ?? "";
+          const okText = attrText(node.openingElement.attributes, "okText") ?? "";
+          if (/(?:DISABLE|LEAVE|停用|离职|关闭登录权限)/.test(title) || /(?:DISABLE|LEAVE|确认停用|确认离职|确认关闭)/.test(okText)) {
+            const okButtonProps = attrText(node.openingElement.attributes, "okButtonProps") ?? "";
+            if (!okButtonProps.includes("danger")) {
+              const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+              violations.push(`${rel}:${line}: destructive SettingsDialog (DISABLE/LEAVE) must set danger status in okButtonProps`);
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  assert.deepEqual(violations, [], `Found destructive confirmation UX violations:\n${violations.join("\n")}`);
+});
+
+test("architecture gate: zero retired API route literals in non-test apps/api and apps/web source", () => {
+  const retired = ["/sales/settlement-statistics/query", "/products/commands"];
+  const violations: string[] = [];
+  for (const root of ["apps/api/src", "apps/web/src"]) {
+    const files = collectFiles(path.join(REPO_ROOT, root), (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name));
+    for (const file of files) {
+      const source = fs.readFileSync(file, "utf8");
+      const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+      const visit = (node: ts.Node): void => {
+        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+          if (retired.includes(node.text)) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+            violations.push(`${rel}:${line}: retired route "${node.text}" must not be referenced (use /products/v2/commands)`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+  }
+  assert.deepEqual(violations, [], `Found retired API endpoint reference(s):\n${violations.join("\n")}`);
+});
+
+test("architecture gate: read-only transfer scan drawer keeps pure read-only copy without edit hints or required asterisks", () => {
+  const rel = "apps/web/src/app/runtime/documents/transfer-scan-readonly.tsx";
+  const source = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+  assert.doesNotMatch(source, /如需修改|请先弃审/, `${rel}: read-only drawer must not include edit hints`);
+  assert.doesNotMatch(source, /ui-required/, `${rel}: read-only drawer must not include required-field asterisks`);
+});
+
+test("architecture gate: inventory output limits, zero not-applicable literals, and canonical print titles", () => {
+  assert.equal(inventoryOutputLimits.rows, 50_000, "inventoryOutputLimits.rows must stay at 50,000");
+
+  const webTsFiles = collectFiles(
+    path.join(REPO_ROOT, "apps/web/src"),
+    (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
+  );
+  const notApplicableHits: string[] = [];
+  for (const file of webTsFiles) {
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i]!.includes("not-applicable")) {
+        notApplicableHits.push(`${path.relative(REPO_ROOT, file)}:${i + 1}`);
+      }
+    }
+  }
+  assert.deepEqual(notApplicableHits, [], `Found retired not-applicable UI logic:\n${notApplicableHits.join("\n")}`);
+
+  const contractsSrc = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/components/document-output-contracts.ts"), "utf8");
+  assert.ok(contractsSrc.includes("title: '奈爵服饰 · 销货单'"), "salesDocumentOutput title must be '奈爵服饰 · 销货单'");
+  assert.ok(contractsSrc.includes("title: '奈爵服饰 · 调拨单'"), "transferDocumentOutput title must be '奈爵服饰 · 调拨单'");
+});
+
+test("architecture gate: SALESPERSON role is forbidden from UNAPPROVE in backend policies and UI detail actions", () => {
+  const salesAuth = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-authorization.ts"), "utf8");
+  assert.ok(salesAuth.includes('action !== "UNAPPROVE"'), "sales-authorization.ts must block SALESPERSON UNAPPROVE");
+  const transferPolicy = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/transfer-policy.ts"), "utf8");
+  assert.ok(transferPolicy.includes('action !== "UNAPPROVE"'), "transfer-policy.ts must block SALESPERSON UNAPPROVE");
+  const salesDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/sales-detail-page.tsx"), "utf8");
+  assert.match(salesDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*&&\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "sales-detail-page.tsx must hide 弃审 from SALESPERSON");
+  const transferDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/transfers-detail-page.tsx"), "utf8");
+  assert.match(transferDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*\?\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "transfers-detail-page.tsx must hide 弃审 from SALESPERSON");
 });
