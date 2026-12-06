@@ -76,6 +76,7 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
         contents: `
           import React, { useState } from 'react';
           import { FilterMultiSelect } from './apps/web/src/app/runtime/common/ui/filter-multi-select.tsx';
+          import { SourceMulti } from './apps/web/src/app/runtime/documents/source-controls.tsx';
           import { SourceControl } from './apps/web/src/app/runtime/common/ui/source-control.tsx';
           import { filterCss } from './apps/web/src/app/runtime/inventory/source-control-css.ts';
           export { createElement, act } from 'react';
@@ -126,15 +127,26 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
           export function CategoryHarness() {
             const [selected, setSelected] = useState(null);
             const [search, setSearch] = useState('');
+            const trimmed = search.trim();
+            // Simulate backend search returning only child "西裤", while treeNodes injects verified parent "西服" for hierarchy.
+            const matchedItems = trimmed === '西裤'
+              ? [{ id: 'c2', label: '西裤' }]
+              : [
+                  { id: 'p1', label: '西服' },
+                  { id: 'c1', label: '单西' },
+                  { id: 'c2', label: '西裤' },
+                ];
             const treeNodes = [
               {
                 key: 'p1',
                 value: 'p1',
                 title: '西服',
-                children: [
-                  { key: 'c1', value: 'c1', title: '单西' },
-                  { key: 'c2', value: 'c2', title: '西裤' },
-                ],
+                children: trimmed === '西裤'
+                  ? [{ key: 'c2', value: 'c2', title: '西裤' }]
+                  : [
+                      { key: 'c1', value: 'c1', title: '单西' },
+                      { key: 'c2', value: 'c2', title: '西裤' },
+                    ],
               },
             ];
             return (
@@ -147,19 +159,38 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
                       label="商品分类"
                       allLabel="全部分类"
                       selected={selected ?? []}
-                      items={[
-                        { id: 'p1', label: '西服' },
-                        { id: 'c1', label: '单西' },
-                        { id: 'c2', label: '西裤' },
-                      ]}
+                      items={matchedItems}
                       treeNodes={treeNodes}
-                      totalCount={3}
+                      totalCount={matchedItems.length}
                       search={search}
                       onSearchChange={setSearch}
                       onChange={setSelected}
                     />
                   )}
                 </SourceControl>
+              </div>
+            );
+          }
+
+          export function RemoteDebounceHarness() {
+            const [selected, setSelected] = useState([]);
+            const [items, setItems] = useState([
+              { id: 'old1', label: '旧结果仓库A' },
+              { id: 'old2', label: '旧结果仓库B' },
+            ]);
+            return (
+              <div id="remote-host">
+                <SourceMulti
+                  label="仓库"
+                  allLabel="全部仓库"
+                  selected={selected}
+                  items={items}
+                  totalCount={items.length}
+                  change={setSelected}
+                  open={() => {}}
+                  close={() => {}}
+                  search={(q) => setItems(q === '新仓' ? [{ id: 'new1', label: '新仓库X' }] : [])}
+                />
               </div>
             );
           }
@@ -327,6 +358,38 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
       children[1]!.click();
     });
     assert.equal(catTrigger.textContent?.trim(), '西裤');
+
+    // Regression: searching "西裤" and clicking "全选这 1 项" must NOT include hierarchy-only parent "西服"
+    await actFn!(async () => {
+      catShadow.querySelector<HTMLButtonElement>('.fms-trigger-clear')!.click();
+    });
+    const catSearch = catPopup.querySelector<HTMLInputElement>('.fms-search-input')!;
+    await actFn!(async () => {
+      nativeSetter.call(catSearch, '西裤');
+      catSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    assert.match(catPopup.querySelector('.fms-toolbar')!.textContent ?? '', /匹配 1 项.*全选这 1 项/);
+    await actFn!(async () => {
+      catPopup.querySelector<HTMLButtonElement>('.fms-link-btn')!.click();
+    });
+    assert.equal(catTrigger.textContent?.trim(), '西裤', 'Must select only matched child 西裤, not parent 西服');
+
+    // Regression: remote SourceMulti hides stale items & batch-select during 180ms debounce window
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.RemoteDebounceHarness));
+    });
+    const remoteShadow = hostEl.querySelector('#remote-host > div')!.shadowRoot!;
+    await actFn!(async () => {
+      remoteShadow.querySelector<HTMLButtonElement>('.fms-trigger-btn')!.click();
+    });
+    const remotePopup = remoteShadow.querySelector<HTMLDivElement>('.fms-popup')!;
+    const remoteSearch = remotePopup.querySelector<HTMLInputElement>('.fms-search-input')!;
+    await actFn!(async () => {
+      nativeSetter.call(remoteSearch, '新仓');
+      remoteSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    assert.equal(remotePopup.querySelectorAll('button[role="option"]').length, 0, 'Stale rows must not be clickable during debounce');
+    assert.equal(remotePopup.querySelector('.fms-link-btn'), null, 'Batch select-all must not appear for stale results during debounce');
   } finally {
     if (root && actFn) {
       await actFn(async () => {

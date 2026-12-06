@@ -28,9 +28,6 @@ function highlightMatch(text:string,term:string):ReactNode{
  if(start<text.length)parts.push(text.slice(start));return parts;
 }
 const CheckboxGlyph=({checked}:{checked:boolean})=><span className={checked?'fms-box fms-box-checked':'fms-box'} aria-hidden="true">{checked&&<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.2 6.2L4.9 8.9 9.8 3.3"/></svg>}</span>;
-function flattenEnabledTree(nodes:readonly FilterTreeNode[]):readonly FilterChoice[]{
- const out:FilterChoice[]=[];const walk=(list:readonly FilterTreeNode[])=>{for(const n of list){if(!n.disabled)out.push({id:n.value,label:n.title});if(n.children?.length)walk(n.children);}};walk(nodes);return out;
-}
 export function FilterMultiSelect(p:FilterMultiSelectProps){
  const [open,setOpen]=useState(false),[box,setBox]=useState<PopupBox>(()=>computePopupBox(p.host)),[pinnedIds,setPinnedIds]=useState<ReadonlySet<string>>(()=>new Set()),[expanded,setExpanded]=useState<ReadonlySet<string>>(()=>new Set()),[batchBusy,setBatchBusy]=useState(false);
  const triggerBtnRef=useRef<HTMLButtonElement|null>(null),searchRef=useRef<HTMLInputElement|null>(null),popupRef=useRef<HTMLDivElement|null>(null),batchAbortRef=useRef<AbortController|null>(null),batchGenRef=useRef(0),focusFrameRef=useRef<number|null>(null),prevTrimmedRef=useRef(''),latest=useRef(p);latest.current=p;
@@ -54,7 +51,7 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
   return()=>{document.removeEventListener('pointerdown',onPointer,true);document.removeEventListener('keydown',onKey,true);window.removeEventListener('resize',sync);window.removeEventListener('scroll',onScroll,true);};
  },[open,p.host]);
  const orderedFlat=useMemo(()=>p.treeNodes?[]:trimmed?p.items:orderPinnedFilterItems(p.items,p.selected,pinnedIds),[p.treeNodes,trimmed,p.items,p.selected,pinnedIds]);
- const loadedMatches=useMemo<readonly FilterChoice[]>(()=>!trimmed?[]:p.treeNodes?flattenEnabledTree(p.treeNodes):p.items.filter(i=>!i.disabled),[trimmed,p.treeNodes,p.items]);
+ const loadedMatches=useMemo<readonly FilterChoice[]>(()=>!trimmed?[]:p.items.filter(i=>!i.disabled),[trimmed,p.items]);
  const matchActionCount=trimmed?(p.totalCount??loadedMatches.length):0;
  const matchesComplete=!trimmed?true:p.totalCount===null||p.items.length>=p.totalCount||!p.onLoadAllMatches;
  const allMatchesSelected=trimmed&&matchesComplete&&areAllMatchedSelected(selectedOrNull,loadedMatches);
