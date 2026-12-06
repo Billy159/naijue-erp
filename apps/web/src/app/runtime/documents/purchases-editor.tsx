@@ -67,17 +67,18 @@ function playScanBeep() {
   } catch { /* optional */ }
 }
 
-function rowKeyOf(productId: string, colorId: string, fitId: string) {
-  return `${productId}|${colorId}|${fitId}`;
+function rowKeyOf(productId: string, colorId: string, fitId: string, unitPrice: string) {
+  return `${productId}|${colorId}|${fitId}|${unitPrice}`;
 }
 
-function buildInitialRows(detail: PurchaseDetailDto): MatrixRow[] {
+export function buildInitialPurchaseRows(detail: PurchaseDetailDto): MatrixRow[] {
   const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(detail.catalog.skus.map(s => [s.skuId, s]));
   const map = new Map<string, MatrixRow>();
   for (const ln of detail.document.lines) {
     const cat = skuMap.get(ln.skuId);
     if (!cat) continue;
-    const key = rowKeyOf(cat.productId, cat.colorId, cat.fitId);
+    const priceDec = formatPurchaseDecimal(ln.unitPrice);
+    const key = rowKeyOf(cat.productId, cat.colorId, cat.fitId, priceDec);
     let row = map.get(key);
     if (!row) {
       const skuBySize: Record<string, string> = {};
@@ -89,7 +90,7 @@ function buildInitialRows(detail: PurchaseDetailDto): MatrixRow[] {
         productName: ln.snapshot.productName ?? cat.productName, sizeGroupId: cat.sizeGroupId,
         colorId: cat.colorId, colorName: ln.snapshot.colorName ?? cat.colorName,
         fitId: cat.fitId, fitName: ln.snapshot.fitName ?? cat.fitName,
-        unitPrice: formatPurchaseDecimal(ln.unitPrice), cells: {}, skuBySize,
+        unitPrice: priceDec, cells: {}, skuBySize,
       };
       map.set(key, row);
     }
@@ -139,8 +140,13 @@ export function PurchasesEditor(p: {
       : (p.currentEmployee.name ? { id: p.currentEmployee.id, name: p.currentEmployee.name } : null),
   );
   const [note, setNote] = useState(initH?.note ?? '');
-  const [rows, setRows] = useState<MatrixRow[]>(() => (p.initialDetail ? buildInitialRows(p.initialDetail) : []));
+  const [rows, setRows] = useState<MatrixRow[]>(() => (p.initialDetail ? buildInitialPurchaseRows(p.initialDetail) : []));
+  const [savedDoc, setSavedDoc] = useState<{ id: string; version: number } | null>(() => (initH ? { id: initH.id, version: initH.version } : null));
+  const savedDocRef = useRef<{ id: string; version: number } | null>(savedDoc);
+  savedDocRef.current = savedDoc;
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmVoid, setConfirmVoid] = useState(false);
@@ -214,14 +220,12 @@ export function PurchasesEditor(p: {
   };
 
   const applyProductDefaults = async (productId: string): Promise<string> => {
-    try {
-      const res = await p.client.readProductDefaults([productId], p.scope.signal);
-      const item = res.items[0];
-      if (item?.supplierId && item.supplierName && item.supplierEnabled && !supplier) {
-        setSupplier({ id: item.supplierId, name: item.supplierName });
-      }
-      return item?.purchasePrice ?? '0.00';
-    } catch { return '0.00'; }
+    const res = await p.client.readProductDefaults([productId], p.scope.signal);
+    const item = res.items[0];
+    if (item?.supplierId && item.supplierName && item.supplierEnabled) {
+      setSupplier(prev => prev ?? { id: item.supplierId!, name: item.supplierName! });
+    }
+    return item?.purchasePrice ?? '';
   };
 
   const loadAllProductSkus = async (productId: CurrentFormProduct['id']): Promise<CurrentFormSku[]> => {
@@ -253,16 +257,16 @@ export function PurchasesEditor(p: {
       }
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else setError('商品规格读取失败，请重试。');
+      else setError('商品规格或默认进价读取失败，请重试。');
     }
   };
 
   const addColorFitRow = (prod: CurrentFormProduct, skus: readonly CurrentFormSku[], colorId: string, colorName: string, fitId: string, fitName: string, unitPrice: string) => {
-    const key = rowKeyOf(prod.id, colorId, fitId);
+    const key = rowKeyOf(prod.id, colorId, fitId, unitPrice);
     const skuBySize: Record<string, string> = {};
     for (const s of skus) if (s.colorId === colorId && s.fitId === fitId) skuBySize[s.sizeId] = s.id;
     setRows(prev => {
-      if (prev.some(r => r.key === key)) return prev;
+      if (prev.some(r => r.productId === prod.id && r.colorId === colorId && r.fitId === fitId && r.unitPrice === unitPrice)) return prev;
       return [...prev, { key, productId: prod.id, productCode: prod.code, productName: prod.name, sizeGroupId: prod.sizeGroupId ?? skus[0]?.sizeGroupId ?? 'other', colorId, colorName, fitId, fitName, unitPrice, cells: {}, skuBySize }];
     });
     setDirty(true);
@@ -302,10 +306,14 @@ export function PurchasesEditor(p: {
       const sku = res.sku;
       const defaultPrice = await applyProductDefaults(sku.productId);
       const delta = (businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n;
-      const rKey = rowKeyOf(sku.productId, sku.colorId, sku.fitId);
+      const rKey = rowKeyOf(sku.productId, sku.colorId, sku.fitId, defaultPrice);
       let afterQty = delta.toString();
       setRows(prev => {
-        const idx = prev.findIndex(r => r.key === rKey);
+        let idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice);
+        if (idx < 0) {
+          const sameSpec = prev.map((r, i) => (r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId ? i : -1)).filter(i => i >= 0);
+          if (sameSpec.length === 1) idx = sameSpec[0]!;
+        }
         if (idx >= 0) {
           const target = prev[idx]!;
           const oldVal = normalizeCellQty(target.cells[sku.sizeId]?.quantity ?? '0', businessType) ?? 0n;
@@ -316,7 +324,8 @@ export function PurchasesEditor(p: {
           return copy;
         }
         return [...prev, {
-          key: rKey, productId: sku.productId, productCode: sku.productCode, productName: sku.productName,
+          key: prev.some(r => r.key === rKey) ? `${rKey}|${Date.now()}` : rKey,
+          productId: sku.productId, productCode: sku.productCode, productName: sku.productName,
           sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName,
           unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id },
           cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } },
@@ -403,25 +412,38 @@ export function PurchasesEditor(p: {
     if (check.error || !check.lines) { setError(check.error ?? '请检查表单输入。'); return; }
     setBusy(true); setError('');
     try {
-      const saveRes = await p.client.save(p.newRequestKey(), {
-        purchaseId: initH?.id ?? null,
-        expectedVersion: initH?.version ?? null,
-        businessDate: date,
-        businessType,
-        supplierId: supplier!.id,
-        warehouseId: warehouse!.id,
-        responsibleStaffId: responsible?.id ?? null,
-        note: note.trim() || null,
-        lines: check.lines,
-      }, p.scope.signal);
-      let approved = false;
-      if (andApprove) {
-        await p.client.transition('APPROVE', p.newRequestKey(), saveRes.purchaseId, saveRes.version, p.scope.signal);
-        approved = true;
+      let target = savedDocRef.current;
+      if (!andApprove || !target || dirtyRef.current) {
+        const saveRes = await p.client.save(p.newRequestKey(), {
+          purchaseId: target?.id ?? null,
+          expectedVersion: target?.version ?? null,
+          businessDate: date,
+          businessType,
+          supplierId: supplier!.id,
+          warehouseId: warehouse!.id,
+          responsibleStaffId: responsible?.id ?? null,
+          note: note.trim() || null,
+          lines: check.lines,
+        }, p.scope.signal);
+        target = { id: saveRes.purchaseId, version: saveRes.version };
+        savedDocRef.current = target;
+        setSavedDoc(target);
+        setDirty(false);
+        dirtyRef.current = false;
       }
-      setDirty(false);
-      p.notify(approved ? (businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。') : '进货单草稿已保存。');
-      p.onSaved(saveRes.purchaseId, approved);
+      if (andApprove) {
+        try {
+          await p.client.transition('APPROVE', p.newRequestKey(), target.id, target.version, p.scope.signal);
+        } catch (approveErr) {
+          if (approveErr instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(approveErr.kind)) { p.denied(approveErr); return; }
+          const approveLabel = businessType === 'RETURN' ? '审核退货' : '审核入库';
+          const reason = approveErr instanceof Error ? approveErr.message : '审核未完成';
+          setError(`草稿已保存，但审核失败：${reason}。可直接再次点击「${approveLabel}」重试，不会重复建单。`);
+          return;
+        }
+      }
+      p.notify(andApprove ? (businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。') : '进货单草稿已保存。');
+      p.onSaved(target.id, andApprove);
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setError(err instanceof Error ? err.message : '提交失败，请检查后重试。');
@@ -429,10 +451,11 @@ export function PurchasesEditor(p: {
   };
 
   const doVoid = async () => {
-    if (!initH) return;
+    const target = savedDocRef.current;
+    if (!target) return;
     setBusy(true); setError('');
     try {
-      await p.client.transition('VOID', p.newRequestKey(), initH.id, initH.version, p.scope.signal);
+      await p.client.transition('VOID', p.newRequestKey(), target.id, target.version, p.scope.signal);
       setDirty(false); setConfirmVoid(false);
       p.notify('进货单已作废。');
       p.onVoided();
@@ -457,13 +480,13 @@ export function PurchasesEditor(p: {
     <section className="tc-workbench tc-editor transfer-editor transfer-proposal-editor purchase-editor">
       <div className="tc-head">
         <button type="button" className="btn" onClick={p.back}>返回列表</button>
-        <h1>{initH ? '编辑进货单' : '新建进货单'}</h1>
+        <h1>{savedDoc ? '编辑进货单' : '新建进货单'}</h1>
         <span className="tc-status" data-document-status="pending">未审核</span>
-        <span id="tc-save-state">{dirty ? '· 有未保存修改' : initH ? '· 已保存' : '· 未保存'}</span>
+        <span id="tc-save-state">{dirty ? '· 有未保存修改' : savedDoc ? '· 已保存' : '· 未保存'}</span>
         <div className="actions">
-          {initH && <button type="button" className="btn" onClick={() => setHistoryOpen(true)}>操作记录</button>}
-          {savedOutput && !dirty && <DocumentOutputActions sourceKey={`purchase:${initH!.id}:${initH!.version}`} getDocument={() => savedOutput} />}
-          {initH && <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmVoid(true)}>作废</button>}
+          {savedDoc && <button type="button" className="btn" onClick={() => setHistoryOpen(true)}>操作记录</button>}
+          {savedOutput && !dirty && initH && savedDoc?.version === initH.version && <DocumentOutputActions sourceKey={`purchase:${initH.id}:${initH.version}`} getDocument={() => savedOutput} />}
+          {savedDoc && <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmVoid(true)}>作废</button>}
           <button type="button" className="btn" disabled={busy} onClick={() => void submitSave(false)}>保存草稿</button>
           <button type="button" className="btn primary" disabled={busy} onClick={() => void submitSave(true)}>{businessType === 'RETURN' ? '审核退货' : '审核入库'}</button>
         </div>
@@ -654,11 +677,11 @@ export function PurchasesEditor(p: {
           <p>作废后单据将永久标记为已作废且不可恢复，不影响当前库存。</p>
         </ConfirmDialog>
       )}
-      {historyOpen && initH && (
+      {historyOpen && savedDoc && (
         <DocumentHistoryDialog
           scope={p.scope} variant="transfer" title="进货单操作记录"
           readPage={async read => {
-            const page = await p.client.readHistory(initH.id, read.parameters, 20, read.signal);
+            const page = await p.client.readHistory(savedDoc.id, read.parameters, 20, read.signal);
             return {
               page: page.page, exactTotal: page.exactTotal,
               items: page.items.map(it => ({

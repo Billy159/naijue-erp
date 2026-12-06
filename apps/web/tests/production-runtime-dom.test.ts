@@ -646,3 +646,203 @@ test('runtime shell places 进货单 right below 调拨单 and blocks SALESPERSO
   const ledgerSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/inventory/ledger.tsx'), 'utf8');
   assert.match(ledgerSrc, /p\.scope\.identity\.role==='SALESPERSON'&&entry\.source\.kind==='PURCHASE'/);
 });
+
+test('PurchasesEditor preserves distinct per-size unit prices, propagates default-price failure, and retries approve without duplicate draft', async () => {
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require('jsdom') as {
+    JSDOM: new (html: string, options?: { url?: string; pretendToBeVisual?: boolean }) => {
+      window: Record<string, unknown> & {
+        document: Document;
+        HTMLDialogElement: { prototype: { showModal: () => void; close: () => void } };
+        HTMLElement: { prototype: { getBoundingClientRect: () => DOMRect; scrollTo: () => void } };
+        HTMLInputElement: { prototype: HTMLInputElement };
+        Event: typeof Event;
+        KeyboardEvent: typeof KeyboardEvent;
+        close: () => void;
+      };
+    };
+  };
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://erp.example.test/', pretendToBeVisual: true });
+  dom.window.HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  dom.window.HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+  dom.window.HTMLElement.prototype.scrollTo = () => {};
+  const restoreGlobals = installDomGlobals(dom.window);
+  const temp = await mkdtemp(path.join(tmpdir(), 'naijue-purchase-editor-dom-'));
+  await symlink(path.join(REPO_ROOT, 'node_modules'), path.join(temp, 'node_modules'));
+  let root: { render(node: unknown): void; unmount(): void } | undefined;
+  let actFn: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
+  try {
+    const outfile = path.join(temp, 'purchase-editor-entry.mjs');
+    await build({
+      stdin: {
+        contents: `
+          export { createElement, act } from 'react';
+          export { createRoot } from 'react-dom/client';
+          export { PurchasesEditor, buildInitialPurchaseRows } from './apps/web/src/app/runtime/documents/purchases-editor.tsx';
+        `,
+        resolveDir: REPO_ROOT,
+        sourcefile: 'purchase-editor-entry.tsx',
+      },
+      outfile,
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      jsx: 'automatic',
+      external: ['react', 'react-dom', 'react-dom/*'],
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+      plugins: [{
+        name: 'stub-shadow-controls',
+        setup(b) {
+          b.onLoad({ filter: /ui\/source-control\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceControl = () => null; export const SourceEmpty = () => null;' }));
+          b.onLoad({ filter: /documents\/source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate = () => null; export const SourceMulti = () => null;' }));
+          b.onLoad({ filter: /documents\/responsible-select\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const ResponsibleSelect = () => null;' }));
+        },
+      }],
+      loader: { '.css': 'text' },
+      logLevel: 'warning',
+    });
+    const mod = await import(pathToFileURL(outfile).href) as {
+      createElement: (type: unknown, props: Record<string, unknown>) => unknown;
+      act: (work: () => Promise<void> | void) => Promise<void>;
+      createRoot: (host: HTMLElement) => { render(node: unknown): void; unmount(): void };
+      PurchasesEditor: unknown;
+      buildInitialPurchaseRows: (detail: unknown) => Array<{ unitPrice: string; cells: Record<string, { quantity: string }> }>;
+    };
+    actFn = mod.act;
+
+    // 1. Distinct per-size prices on same product+color+fit stay separate rows (100 + 120 = 220, never collapsed to 200)
+    const detail = {
+      stockBasis: 'RUNTIME_LEDGER',
+      document: {
+        header: {
+          id: '00000000-0000-4000-8000-000000000101', number: 'V2-JH-000000000001',
+          businessType: 'PURCHASE', businessDate: '2026-12-07',
+          supplierId: '00000000-0000-4000-8000-000000000201', warehouseId: '00000000-0000-4000-8000-000000000301',
+          status: 'DRAFT', version: 1, totalAmount: '22000', note: null,
+          responsibleStaffId: '00000000-0000-4000-8000-000000000401',
+          createdByAccountId: '00000000-0000-4000-8000-000000000501', approvedByAccountId: null,
+          createdAt: '2026-12-07T01:00:00.000Z', updatedAt: '2026-12-07T01:00:00.000Z', approvedAt: null,
+        },
+        lines: [
+          { id: '00000000-0000-4000-8000-000000000601', purchaseId: '00000000-0000-4000-8000-000000000101', lineNo: 1, skuId: '00000000-0000-4000-8000-000000000701', quantity: '1', unitPrice: '10000', lineAmount: '10000', isCurrent: true, snapshot: { productCode: 'P1', productName: '外套', colorName: '黑', fitName: '标准', sizeName: 'M', barcode: null } },
+          { id: '00000000-0000-4000-8000-000000000602', purchaseId: '00000000-0000-4000-8000-000000000101', lineNo: 2, skuId: '00000000-0000-4000-8000-000000000702', quantity: '1', unitPrice: '12000', lineAmount: '12000', isCurrent: true, snapshot: { productCode: 'P1', productName: '外套', colorName: '黑', fitName: '标准', sizeName: 'L', barcode: null } },
+        ],
+      },
+      references: { supplierCode: 'S1', supplierName: '华美', warehouseName: '多立方总仓', hallName: '总仓', responsibleName: '张三', createdByName: '张三', approvedByName: null },
+      catalog: {
+        skus: [
+          { skuId: '00000000-0000-4000-8000-000000000701', productId: '00000000-0000-4000-8000-000000000801', productCode: 'P1', productName: '外套', colorId: '00000000-0000-4000-8000-000000000901', colorName: '黑', fitId: '00000000-0000-4000-8000-000000000951', fitName: '标准', sizeId: '00000000-0000-4000-8000-000000000961', sizeGroupId: '00000000-0000-4000-8000-000000000971' },
+          { skuId: '00000000-0000-4000-8000-000000000702', productId: '00000000-0000-4000-8000-000000000801', productCode: 'P1', productName: '外套', colorId: '00000000-0000-4000-8000-000000000901', colorName: '黑', fitId: '00000000-0000-4000-8000-000000000951', fitName: '标准', sizeId: '00000000-0000-4000-8000-000000000962', sizeGroupId: '00000000-0000-4000-8000-000000000971' },
+        ],
+        sizeGroups: [{ sizeGroupId: '00000000-0000-4000-8000-000000000971', code: 'G1', name: '上衣', members: [{ sizeId: '00000000-0000-4000-8000-000000000961', code: 'M', name: 'M', displayOrder: 1 }, { sizeId: '00000000-0000-4000-8000-000000000962', code: 'L', name: 'L', displayOrder: 2 }] }],
+      },
+    };
+    const rows = mod.buildInitialPurchaseRows(detail);
+    assert.equal(rows.length, 2, 'Different per-size unit prices must not merge into one row');
+    assert.deepEqual(rows.map(r => r.unitPrice).sort(), ['100.00', '120.00']);
+
+    // 2. SAVE succeeds (v1 -> v2) then APPROVE fails once -> retrying 审核入库 calls APPROVE directly with v2 (no duplicate SAVE, no VERSION_CONFLICT)
+    const saveCalls: Array<{ purchaseId: string | null; expectedVersion: number | null }> = [];
+    const approveCalls: Array<{ id: string; version: number }> = [];
+    let failFirstApprove = true;
+    const context = new ReadContext({ accountId: '00000000-0000-4000-8000-000000000501', sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' });
+    const scope = context.createScope('purchase-editor-retry');
+    const host = dom.window.document.getElementById('root') as HTMLElement;
+    root = mod.createRoot(host);
+    let savedEvent: { id: string; approved: boolean } | null = null;
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.PurchasesEditor, {
+        scope,
+        client: {
+          async readWarehouses() { return { page: 1, pageSize: 50, exactTotal: '1', items: [{ id: '00000000-0000-4000-8000-000000000301', name: '多立方总仓', hallId: '00000000-0000-4000-8000-000000000399', hallName: '总仓', enabled: true, hallEnabled: true, hasNonzeroInventory: true }] }; },
+          async readSuppliers() { return { items: [{ id: '00000000-0000-4000-8000-000000000201', code: 'S1', name: '华美', enabled: true }], total: 1 }; },
+          async readProductDefaults() { throw new Error('network timeout'); },
+          async save(_rk: string, input: { purchaseId: string | null; expectedVersion: number | null }) {
+            saveCalls.push({ purchaseId: input.purchaseId, expectedVersion: input.expectedVersion });
+            return { operationId: 'op-1', purchaseId: input.purchaseId ?? '00000000-0000-4000-8000-000000000101', version: (input.expectedVersion ?? 0) + 1, status: 'DRAFT', ledgerEntryIds: [] };
+          },
+          async transition(_act: string, _rk: string, id: string, ver: number) {
+            approveCalls.push({ id, version: ver });
+            if (failFirstApprove) { failFirstApprove = false; throw new Error('temporary approve error'); }
+            return { operationId: 'op-2', purchaseId: id, version: ver + 1, status: 'APPROVED', ledgerEntryIds: ['l-1'] };
+          },
+        },
+        currentForm: {
+          async readSizeGroups() { return { items: [], total: 0, page: 1, pageSize: 100 }; },
+          async readProducts() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
+          async readProductSkus() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
+          async readBarcode() {
+            return {
+              state: 'FOUND', barcode: 'BC-FAIL-PRICE', binding: { id: 'b-1', kind: 'MAIN' },
+              sku: {
+                id: '00000000-0000-4000-8000-000000000799', skuCode: 'S-99',
+                productId: '00000000-0000-4000-8000-000000000899', productCode: 'P9', productName: '大衣',
+                colorId: '00000000-0000-4000-8000-000000000909', colorName: '黑',
+                fitId: '00000000-0000-4000-8000-000000000959', fitName: '标准',
+                sizeId: '00000000-0000-4000-8000-000000000969', sizeName: 'XL',
+                sizeGroupId: '00000000-0000-4000-8000-000000000971', barcodeAvailability: 'UNAVAILABLE',
+              },
+            };
+          },
+        },
+        productReader: {},
+        responsibleStaff: { async readCandidates() { return { items: [], exactTotal: 0, page: 1 }; } },
+        currentEmployee: { id: '00000000-0000-4000-8000-000000000401', name: '张三' },
+        initialDetail: detail,
+        newRequestKey: () => `rk-${Math.random()}`,
+        back: () => {},
+        onSaved: (id: string, approved: boolean) => { savedEvent = { id, approved }; },
+        onVoided: () => {},
+        onDirtyChange: () => {},
+        notify: () => {},
+        denied: () => {},
+      }));
+    });
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
+    // 3. When readProductDefaults throws during barcode scan, scanner locks and never adds a 0.00 row
+    const rowsBeforeScan = dom.window.document.querySelectorAll('.mx-table tbody tr').length;
+    const openScanBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '扫码录入') as HTMLButtonElement;
+    await actFn!(async () => { openScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+    const scanInput = dom.window.document.getElementById('purchase-scan-input') as HTMLInputElement;
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-FAIL-PRICE');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 25));
+    });
+    assert.equal(scanInput.disabled, true, 'Default-price failure during scan must lock scan input instead of silently inserting 0.00');
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr').length, rowsBeforeScan, 'Default-price failure must not insert a new row');
+    const closeScanBtn = dom.window.document.querySelector('button[aria-label="关闭扫码抽屉"]') as HTMLButtonElement;
+    await actFn!(async () => { closeScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+
+    // Edit note so dirty=true -> first click saves v1->v2 then approve fails
+    const noteInput = dom.window.document.querySelector('input[aria-label="备注"]') as HTMLInputElement;
+    await actFn!(async () => {
+      setter.call(noteInput, '改备注');
+      noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    const approveBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '审核入库') as HTMLButtonElement;
+    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(saveCalls.length, 1);
+    assert.deepEqual(saveCalls[0], { purchaseId: '00000000-0000-4000-8000-000000000101', expectedVersion: 1 });
+    assert.deepEqual(approveCalls, [{ id: '00000000-0000-4000-8000-000000000101', version: 2 }]);
+    assert.match(dom.window.document.body.textContent ?? '', /草稿已保存，但审核失败/);
+
+    // Second click retries APPROVE directly on v2 without calling SAVE again
+    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(saveCalls.length, 1, 'Retrying approve must not re-save or duplicate draft');
+    assert.deepEqual(approveCalls, [
+      { id: '00000000-0000-4000-8000-000000000101', version: 2 },
+      { id: '00000000-0000-4000-8000-000000000101', version: 2 },
+    ]);
+    assert.deepEqual(savedEvent, { id: '00000000-0000-4000-8000-000000000101', approved: true });
+    context.clear();
+  } finally {
+    if (root && actFn) await actFn(async () => { root!.unmount(); });
+    dom.window.close();
+    restoreGlobals();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
