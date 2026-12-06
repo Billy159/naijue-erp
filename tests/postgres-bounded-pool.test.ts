@@ -111,11 +111,11 @@ test("bounded pg: ambient PG values cannot supply missing credentials or overrid
     assert.equal(parameters.host, config().target.host); assert.equal(parameters.port, config().target.port);
     assert.equal(parameters.user, config().target.user); assert.equal(parameters.database, config().target.database);
     assert.equal(parameters.password, config().target.password); assert.equal(parameters.ssl, false);
-    assert.equal(parameters.options, "-c statement_timeout=100 -c lock_timeout=30 -c idle_in_transaction_session_timeout=300");
+    assert.equal(parameters.options, "-c statement_timeout=100 -c lock_timeout=30 -c idle_in_transaction_session_timeout=300 -c jit=off");
     assert.equal(parameters.replication, "false"); assert.equal(parameters.application_name, "naijue-erp");
     assert.equal(parameters.client_encoding, "UTF8"); assert.equal(parameters.sslnegotiation, "postgres");
     const startup = (raw as unknown as { getStartupConf(): Record<string, unknown> }).getStartupConf();
-    assert.equal(startup.statement_timeout, "100"); assert.equal(startup.lock_timeout, "30"); assert.equal(startup.idle_in_transaction_session_timeout, "300");
+    assert.equal(startup.statement_timeout, "100"); assert.equal(startup.lock_timeout, "30"); assert.equal(startup.idle_in_transaction_session_timeout, "300"); assert.equal(startup.options, "-c statement_timeout=100 -c lock_timeout=30 -c idle_in_transaction_session_timeout=300 -c jit=off");
     await pool.dispose();
   } finally {
     for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }

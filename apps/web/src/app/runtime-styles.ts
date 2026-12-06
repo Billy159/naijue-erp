@@ -15,7 +15,7 @@ function ensure(name:string):Promise<void>{
  loaded.set(name,{node,ready});slots.get(name)!.after(node);return ready;
 }
 function activate(names:readonly string[]):void{
- const wanted=new Set(names);for(const [name,value]of loaded){if(wanted.has(name))value.node.media='all';else{value.node.remove();loaded.delete(name);}}
+ const wanted=new Set(names);for(const [name,value]of loaded)value.node.media=wanted.has(name)?'all':'not all';
 }
 function check(signal:AbortSignal):void{if(signal.aborted)throw new DOMException('Style preparation cancelled','AbortError');}
 export async function prepareReplicaCommonStyles(signal:AbortSignal):Promise<void>{check(signal);await Promise.all(common.map(ensure));check(signal);activate(common);}

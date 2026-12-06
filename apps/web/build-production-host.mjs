@@ -109,7 +109,12 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
             loader: 'js',
           };
         });
-        builder.onLoad({ filter: /.*/, namespace: 'replica-inline-style' }, async args => ({ contents: await input(args.path), loader: 'text' }));
+        builder.onLoad({ filter: /.*/, namespace: 'replica-inline-style' }, async args => {
+          await input(args.path);
+          const inlineCss = await build({ absWorkingDir: root, entryPoints: [args.path], bundle: true, minify: true, write: false, metafile: true, alias: { '@arco-design/web-react': path.join(root, 'node_modules/@arco-design/web-react') }, loader: { '.svg': 'dataurl', '.png': 'dataurl', '.jpg': 'dataurl', '.woff2': 'dataurl' } });
+          for (const dep of Object.keys(inlineCss.metafile.inputs)) await input(path.resolve(root, dep));
+          return { contents: inlineCss.outputFiles[0].text, loader: 'text' };
+        });
         builder.onLoad({ filter: /.*/, namespace: 'replica-drawer-retry' }, async args => ({ contents: await input(args.path), loader: 'tsx', resolveDir: path.dirname(args.path) }));
         builder.onLoad({ filter: /.*/, namespace: 'file' }, async args => { await input(args.path); return undefined; });
       },

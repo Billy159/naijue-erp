@@ -60,7 +60,7 @@ export interface TransferProposalSnapshot {
 }
 const empty = (): TransferProposal => ({ businessDate: currentBusinessDate(), note: '', from: null, to: null, lines: [] });
 function freeze<T>(value: T): T {
-  if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); } return value;
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.values(value).forEach(freeze); Object.freeze(value); } return value;
 }
 const candidateReadFailure = '候选读取失败，未改变草稿。可明确重试。';
 

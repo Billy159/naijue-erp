@@ -12,7 +12,8 @@ export async function startReplicaProductionHost() {
  if(location.protocol!=='https:'||location.origin!==configuration.http.origin)throw new TypeError('Production requires its configured same-origin HTTPS.');
  configureReplicaStyleAssetBase(configuration.assets.basePath);
  const sharedArco=document.head.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href$="/source-styles/arco.css"]');
- if(!sharedArco?.sheet)throw new Error('Shared interface stylesheet unavailable.');
+ if(!sharedArco)throw new Error('Shared interface stylesheet unavailable.');
+ const waitSharedArco=(signal:AbortSignal):Promise<void>=>sharedArco.sheet?Promise.resolve():new Promise((resolve,reject)=>{const done=(fn:()=>void)=>{sharedArco.removeEventListener('load',onLoad);sharedArco.removeEventListener('error',onError);signal.removeEventListener('abort',onAbort);fn();};const onLoad=()=>done(()=>sharedArco.sheet?resolve():reject(new Error('Shared interface stylesheet unavailable.')));const onError=()=>done(()=>reject(new Error('Shared interface stylesheet unavailable.')));const onAbort=()=>done(()=>reject(new DOMException('Style preparation cancelled','AbortError')));if(signal.aborted){onAbort();return;}sharedArco.addEventListener('load',onLoad,{once:true});sharedArco.addEventListener('error',onError,{once:true});signal.addEventListener('abort',onAbort,{once:true});if(sharedArco.sheet)onLoad();});
  const startup=new AbortController();let owner:ReturnType<typeof mountNormalReplica>|undefined,disposed=false;
  const required=(selector:string)=>{const node=document.querySelector<HTMLElement>(selector);if(!node)throw new Error('Missing copied host '+selector);return node;};
  const ledger=document.getElementById('gold-drawer');if(!(ledger instanceof HTMLDialogElement))throw new Error('Missing native ledger host.');
@@ -20,7 +21,7 @@ export async function startReplicaProductionHost() {
  const hide=()=>{startup.abort();owner?.dispose();owner=undefined;};
  const show=(event:PageTransitionEvent)=>{if(!disposed&&event.persisted&&!owner)owner=mount();};
  window.addEventListener('pagehide',hide);window.addEventListener('pageshow',show);
- try {await prepareReplicaCommonStyles(startup.signal);if(!startup.signal.aborted){owner=mount();document.documentElement.removeAttribute('data-replica-starting');document.getElementById('replica-startup')?.remove();document.getElementById('replica-startup-style')?.remove();}}
+ try {await Promise.all([waitSharedArco(startup.signal),prepareReplicaCommonStyles(startup.signal)]);if(!startup.signal.aborted){owner=mount();document.documentElement.removeAttribute('data-replica-starting');document.getElementById('replica-startup')?.remove();document.getElementById('replica-startup-style')?.remove();}}
  catch(error){window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',show);throw error;}
  return {dispose(){if(disposed)return;disposed=true;window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',show);hide();}};
 }
