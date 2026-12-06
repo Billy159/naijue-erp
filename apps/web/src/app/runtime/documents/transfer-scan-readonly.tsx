@@ -14,7 +14,7 @@ export function TransferScanReadOnly({ detail, anchor, close }: {
   }, [anchor]);
 
   const { header, lines } = detail.document;
-  const hint = header.status === 'APPROVED' ? '已审核，仅查看录入记录（如需修改请先弃审）' : '此单已作废，仅查看录入记录';
+  const hint = header.status === 'APPROVED' ? '已审核，仅查看录入记录' : '此单已作废，仅查看录入记录';
   const columns = ['款号／商品名称', '颜色', '版型', '尺码', '数量'];
   return createPortal(<aside id="transfer-scan-drawer" role="dialog" aria-label="查看扫码记录" data-read-only=""
     onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) {

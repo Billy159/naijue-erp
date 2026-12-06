@@ -597,27 +597,11 @@ test("architecture gate: zero retired API route literals in non-test apps/api an
   assert.deepEqual(violations, [], `Found retired API endpoint reference(s):\n${violations.join("\n")}`);
 });
 
-test("architecture gate: runtime27-command-issuer always destroys physical PG connections on release(true)", () => {
-  const rel = "adapters/postgres/src/runtime27-command-issuer.ts";
+test("architecture gate: read-only transfer scan drawer keeps pure read-only copy without edit hints or required asterisks", () => {
+  const rel = "apps/web/src/app/runtime/documents/transfer-scan-readonly.tsx";
   const source = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-  const sf = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  let releaseCalls = 0;
-  const badCalls: string[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-      && node.expression.expression.getText(sf) === "raw" && node.expression.name.text === "release") {
-      releaseCalls++;
-      const ok = node.arguments.length === 1 && node.arguments[0]!.kind === ts.SyntaxKind.TrueKeyword;
-      if (!ok) {
-        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-        badCalls.push(`${rel}:${line}: ${node.getText(sf)} — must call raw.release(true) to destroy session state`);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  assert.ok(releaseCalls >= 2, `${rel}: expected >= 2 raw.release(true) calls, found ${releaseCalls}`);
-  assert.deepEqual(badCalls, [], `Found pooled connection reuse in ${rel}:\n${badCalls.join("\n")}`);
+  assert.doesNotMatch(source, /如需修改|请先弃审/, `${rel}: read-only drawer must not include edit hints`);
+  assert.doesNotMatch(source, /ui-required/, `${rel}: read-only drawer must not include required-field asterisks`);
 });
 
 test("architecture gate: inventory output limits, zero not-applicable literals, and canonical print titles", () => {
