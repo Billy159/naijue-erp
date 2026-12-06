@@ -9,6 +9,6 @@ import { InventoryPage, type InventoryPageProps } from './page.tsx';
 export type { InventoryProductContext, InventoryQuerySnapshot } from './page.tsx';
 export type InventoryMountOptions=Omit<InventoryPageProps,'reader'|'outputReader'|'ledgerReader'|'productReader'|'yintaiReader'>&{http:HttpQueryOptions};
 export function mountInventoryPage(host:HTMLElement,options:InventoryMountOptions):()=>void{
- const {http,...props}=options;const root=createRoot(host);root.render(<InventoryPage {...props} reader={createInventoryHttpReader(http)} productReader={createProductHttpReader(http)} yintaiReader={createProductFullPageHttpReader(http,["barcodes"])} outputReader={createInventoryOutputReader(http)} ledgerReader={createInventoryLedgerHttpReader(http)}/>);let disposed=false;
+ const {http,...props}=options;const root=createRoot(host);root.render(<InventoryPage {...props} reader={createInventoryHttpReader(http)} productReader={createProductHttpReader(http)} yintaiReader={createProductFullPageHttpReader(http,["barcodes"])} outputReader={createInventoryOutputReader({...http,timeoutMs:http.timeoutMs??120_000})} ledgerReader={createInventoryLedgerHttpReader(http)}/>);let disposed=false;
  return()=>{if(disposed)return;disposed=true;root.unmount();};
 }
