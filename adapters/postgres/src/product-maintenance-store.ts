@@ -4,6 +4,7 @@ import { COMPLETE_SCOPE_DECISION } from "./codec.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
+import { BARCODE_SCHEMES } from "../../../packages/application/src/barcode-generation.ts";
 import { CATALOGUE_PRICE_KEYS } from "../../../packages/application/src/catalogue-price-input.ts";
 import type { CataloguePriceKey } from "../../../packages/application/src/catalogue-price-input.ts";
 import type { ProductAggregate, ProductBarcodeRecord, ProductDetailReferences, ProductMaintenanceCandidate, ProductMaintenanceCandidatePage, ProductMaintenanceCandidateQuery, ProductMaintenanceEvidence, ProductMaintenanceTransaction, ProductMaintenanceUnitOfWork, ProductSkuRecord, ProductStoredRecord } from "../../../packages/application/src/product-maintenance-ports.ts";
@@ -342,7 +343,7 @@ class ProductTransaction implements ProductMaintenanceTransaction {
       seasons: simple("season", "true", "m.code"), "size-groups": simple("size_group", "true", "m.code"),
       colors: simple("color", "m.enabled AND m.deleted_at IS NULL", "m.code", "NULL::text", "m.version"),
       fits: simple("fit", "m.enabled AND m.deleted_at IS NULL", "m.code", "NULL::text", "m.version"),
-      "barcode-schemes": simple("barcode_scheme", "true"),
+      "barcode-schemes": simple("barcode_scheme", `(m.status = 'CURRENT' OR m.id = '${BARCODE_SCHEMES.y2023}'::uuid)`),
       years: { ...distinct("year"), from: `(SELECT year::text AS value FROM (
         SELECT generate_series(2015,EXTRACT(YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::integer + 1) AS year
         UNION SELECT year FROM naijue_erp.product WHERE deleted_at IS NULL AND year IS NOT NULL) years) m` },

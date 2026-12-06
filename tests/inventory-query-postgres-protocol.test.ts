@@ -379,6 +379,8 @@ test("SYNTHETIC PG protocol: candidate kinds select closed native relations, sta
         assert.ok(candidatesSql.includes("LIMIT $10 OFFSET $11::bigint"));
         if (kind === "warehouse")
             assert.ok(candidatesSql.includes("r.enabled = true AND strpos(r.name, $9::text) > 0"));
+        if (kind === "product" || kind === "supplier" || kind === "fit")
+            assert.ok(candidatesSql.includes("r.enabled = true AND "));
     }
 });
 test("SYNTHETIC PG protocol: returned invalid/unready candidate is rejected, never silently removed from an exact page", async () => {
@@ -461,7 +463,7 @@ test("SYNTHETIC product search SQL contract: native system-item-code shares boun
             const response = await super.query(sql, values);
             if (!/\/\* inventory:(candidate-count|candidates) \*\//.test(sql))
                 return response;
-            assert.match(sql, /WHERE \(strpos\(r.product_code, \$9::text\) > 0 OR strpos\(r.name, \$9::text\) > 0 OR strpos\(r.system_item_code, \$9::text\) > 0\)/);
+            assert.match(sql, /WHERE r\.enabled = true AND \(strpos\(r.product_code, \$9::text\) > 0 OR strpos\(r.name, \$9::text\) > 0 OR strpos\(r.system_item_code, \$9::text\) > 0\)/);
             assert.ok(!/\bI?LIKE\b|coalesce\(r.system_item_code|r.id::text/.test(sql));
             const search = values[8] as string;
             const matches = rows.filter(row => row.code.includes(search) || row.name.includes(search)

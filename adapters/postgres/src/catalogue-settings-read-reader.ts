@@ -51,7 +51,8 @@ export class PostgresCatalogueSettingsReadReader implements CatalogueSettingsRea
     return this.snapshot(read.signal, async (query, client) => {
       const scopeIds = this.coreRead === null ? null : await this.coreRead.assertReady(client, read);
       const table = kind === 'colors' ? 'color' : 'fit'; // Fixed internal identifiers only.
-      const predicate = `${this.retainedDelete ? "deleted_at IS NULL AND " : ""}strpos(lower(name || ' ' || code), lower($1::text)) > 0${scopeIds === null ? '' : ' AND id=ANY($2::uuid[])'}`;
+      const statusFilter = parameters.status === 'normal' ? 'enabled = true AND ' : parameters.status === 'disabled' ? 'enabled = false AND ' : '';
+      const predicate = `${this.retainedDelete ? "deleted_at IS NULL AND " : ""}${statusFilter}strpos(lower(name || ' ' || code), lower($1::text)) > 0${scopeIds === null ? '' : ' AND id=ANY($2::uuid[])'}`;
       const values: unknown[] = [parameters.search, ...(scopeIds === null ? [] : [scopeIds])];
       const n = total((await query(`SELECT count(*)::text AS total FROM naijue_erp.${table} WHERE ${predicate}`, values)).rows);
       const rows = (await query(`SELECT id, code, name, enabled, version FROM naijue_erp.${table} WHERE ${predicate} ORDER BY code COLLATE "C", id LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
