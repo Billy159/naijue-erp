@@ -657,11 +657,11 @@ def build_migration_sql(
         if acc_id and amt > ZERO:
             fk_grouped[num]["settlements"].append((acc_id, amt))  # type: ignore[union-attr]
 
-    # Index AC-05 payments for exact 1:1 pairing (by party code + exact amount + closest date)
+    # Index AC-05 payments with zero discount for exact same-day 1:1 pairing
     mall_fk_pool_by_party: dict[str, list[tuple[str, str, Decimal, list[tuple[str, Decimal]]]]] = defaultdict(list)
     for fk_num, fk_info in fk_grouped.items():
         scode = str(fk_info["sup_code"])
-        if scode.startswith("AC-05"):
+        if scode.startswith("AC-05") and Decimal(fk_info["discount"]) == ZERO:  # type: ignore[arg-type]
             fset = fk_info["settlements"]  # type: ignore[assignment]
             ftot = sum((a for _, a in fset), ZERO)
             if ftot > ZERO:
@@ -909,12 +909,59 @@ def build_migration_sql(
                 continue
             is_loan = any(ic == "004" or "贷款" in iname or "借款" in str(info["note"] or "") for ic, iname, _ in raw_lines)
             cash_entries = sr_cash_by_num.get(num, [])
-            # Preserve all multi-account cash settlements verbatim (never collapse to 1st account or fabricate cash if unpaid)
+            # Preserve exact per-account cash movement even when an income bill has mixed +/- settlements:
+            # net by account first, then represent any opposite-sign offset as an explicit ACCOUNT_TRANSFER
+            # between disjoint accounts so every account balance and the net cash sum conserve to the penny.
             abs_amt = abs(net_total)
-            signed_settlements = [(aid, abs(a)) for aid, a in cash_entries if (a > ZERO) == (net_total > ZERO)]
-            if not signed_settlements and cash_entries:
-                signed_settlements = [(aid, abs(a)) for aid, a in cash_entries if a != ZERO]
+            acc_net: dict[str, Decimal] = {}
+            for aid, a in cash_entries:
+                acc_net[aid] = acc_net.get(aid, ZERO) + a
+            expect_inflow = net_total > ZERO
+            sign = Decimal("1") if expect_inflow else Decimal("-1")
+            prim_list = sorted(
+                [[aid, val * sign] for aid, val in acc_net.items() if val * sign > ZERO],
+                key=lambda x: x[1],
+                reverse=True,
+            )
+            counter_list = sorted(
+                [[aid, -(val * sign)] for aid, val in acc_net.items() if val * sign < ZERO],
+                key=lambda x: x[1],
+                reverse=True,
+            )
+            mixed_transfers: list[tuple[str, str, Decimal]] = []
+            for c_item in counter_list:
+                c_acc = str(c_item[0])
+                c_rem = Decimal(c_item[1])
+                for p_item in prim_list:
+                    if c_rem <= ZERO:
+                        break
+                    p_rem = Decimal(p_item[1])
+                    if p_rem <= ZERO:
+                        continue
+                    take = min(p_rem, c_rem)
+                    p_item[1] = p_rem - take
+                    c_rem = c_rem - take
+                    p_acc = str(p_item[0])
+                    # expect_inflow: p_acc had +orig, c_acc had -take -> p_acc gets (orig - take) + transfer(c_acc -> p_acc, take)
+                    # expect_outflow: p_acc had -orig, c_acc had +take -> p_acc pays (orig - take) + transfer(p_acc -> c_acc, take)
+                    mixed_transfers.append((c_acc, p_acc, take) if expect_inflow else (p_acc, c_acc, take))
+            signed_settlements: list[tuple[str, Decimal]] = [
+                (str(aid), Decimal(rem)) for aid, rem in prim_list if Decimal(rem) > ZERO
+            ]
             settle_sum = sum((a for _, a in signed_settlements), ZERO)
+            for t_idx, (from_acc, to_acc, t_amt) in enumerate(mixed_transfers, start=1):
+                emit_finance_doc(
+                    doc_key=f"TPLUS_SR_XFER:{num}:{t_idx}",
+                    number=f"T-{num}-ZZ{t_idx}",
+                    doc_kind="ACCOUNT_TRANSFER",
+                    business_date=str(info["date"]),
+                    from_account_id=from_acc,
+                    to_account_id=to_acc,
+                    total_amount=t_amt,
+                    note=f"[原T+收入单混合结算调账] {num}",
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                )
 
             if is_loan:
                 pkind, pid = (

@@ -162,6 +162,17 @@ async function validateDocumentReferences(query: PgQuery, values: FinanceDocumen
   }
 }
 
+async function assertNotPairedHistoricalExpenseAp(query: PgQuery, existing: Record<string, unknown>): Promise<void> {
+  if (existing.origin_kind === "TPLUS_HISTORY" && existing.doc_kind === "PARTY_ADJUST" && String(existing.number).endsWith("-AP")) {
+    const parentNumber = String(existing.number).slice(0, -3);
+    const parentRows = (await query(
+      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'EXPENSE'`,
+      [parentNumber],
+    )).rows;
+    requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该挂账单由历史费用单 ${parentNumber} 自动联动生成，请直接操作原费用单`);
+  }
+}
+
 async function syncPairedHistoricalExpenseAp(
   query: PgQuery,
   input: {
@@ -302,13 +313,35 @@ export class PostgresFinanceStore implements FinanceStore {
           requireDomain(existing.doc_kind === v.docKind, "INVALID_FINANCE_INPUT", "不能更改已有单据的单据类型");
           requireDomain(existing.status === "DRAFT", "FINANCE_STATUS_CONFLICT", "仅草稿状态的单据可修改，已审核单据请先弃审");
           requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "单据已被其他人修改，请刷新后再试");
+          await assertNotPairedHistoricalExpenseAp(query, existing);
           if (v.docKind === "EXPENSE" || v.docKind === "OTHER_INCOME") {
             const totalMinor = parsePositiveMoney(v.totalAmount);
             const settleMinor = v.settlements.reduce((acc, s) => acc + parsePositiveMoney(s.amount), 0n);
             if (existing.origin_kind === "TPLUS_HISTORY") {
               requireDomain(settleMinor <= totalMinor, "INVALID_FINANCE_INPUT", "历史单据实结账户合计不能超过单据总金额");
               if (v.docKind === "EXPENSE") {
-                historicalExpenseUnpaidMinor = totalMinor - settleMinor;
+                const pairedApRows = (await query(
+                  `SELECT id FROM naijue_erp.finance_document
+                   WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST'`,
+                  [`${String(existing.number)}-AP`],
+                )).rows;
+                if (pairedApRows.length === 1) {
+                  historicalExpenseUnpaidMinor = totalMinor - settleMinor;
+                } else {
+                  const prevSettleRow = (await query(
+                    `SELECT COALESCE(SUM(amount), 0)::text AS settled FROM naijue_erp.finance_document_settlement WHERE document_id = $1::uuid`,
+                    [docId],
+                  )).rows[0]!;
+                  const prevTotalMinor = parsePositiveMoney(String(existing.total_amount));
+                  const prevSettleMinor = parseNonNegativeMoney(String(prevSettleRow.settled));
+                  if (prevSettleMinor >= prevTotalMinor) {
+                    requireDomain(
+                      v.settlements.length >= 1 && settleMinor === totalMinor,
+                      "INVALID_FINANCE_INPUT",
+                      "原已全额现结的历史费用单修改后实付合计必须等于费用总额",
+                    );
+                  }
+                }
               }
             } else {
               requireDomain(
@@ -415,6 +448,7 @@ export class PostgresFinanceStore implements FinanceStore {
       const existing = existingRows[0]!;
       const oldVersion = Number(existing.version);
       requireDomain(oldVersion === command.expectedVersion, "VERSION_CONFLICT", "单据版本已变更，请刷新后再试");
+      await assertNotPairedHistoricalExpenseAp(query, existing);
 
       let nextStatus: FinanceDocStatus;
       if (command.action === "APPROVE") {
