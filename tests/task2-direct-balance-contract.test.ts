@@ -128,12 +128,13 @@ test("Task 2 GREEN: compact non-zero warehouse rows preserve negatives, cross-fi
   assert.equal(projected[0]!.rows[0]!.cells[sizeL.id]!.state, "known");
   assert.equal((projected[0]!.rows[0]!.cells[sizeL.id] as { quantity: string }).quantity, "0");
 
-  // Yintai export omits zero and negative stock SKUs and keeps positive SKUs
+  // Yintai export omits zero-stock SKUs and keeps non-zero SKUs
   const barcodes = new Map([[skuAS, "565395661001"], [skuAM, "565395661002"], [skuBS, "565395661003"]]);
   const exported = [...yintaiProductRows(webPage.products[0]!, { systemCode: "SYS-1", retailPrice: "1999", barcodes })];
-  assert.equal(exported.length, 1);
+  assert.equal(exported.length, 2);
   assert.deepEqual(exported.map(r => [r[0], r[7], r[8]]), [
     ["565395661001", "165/S", "2"],
+    ["565395661003", "165/S", "-2"],
   ]);
 });
 

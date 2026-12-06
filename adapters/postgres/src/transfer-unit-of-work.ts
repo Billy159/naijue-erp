@@ -244,7 +244,7 @@ class PostgresTransferTransaction implements TransferTransaction {
     requireDomain(this.active && this.loaded, "TRANSACTION_SCOPE", "Load the transfer before warehouse inventory lookup");
     const unique = [...new Set(skuIds)];
     if (unique.length === 0) return new Map();
-    const rows = (await this.query(`SELECT sku_id, quantity::text AS quantity FROM naijue_erp.inventory_balance WHERE warehouse_id = $1::uuid AND sku_id = ANY($2::uuid[]) FOR SHARE`, [warehouseId, unique])).rows;
+    const rows = (await this.query(`SELECT sku_id, quantity::text AS quantity FROM naijue_erp.inventory_balance WHERE warehouse_id = $1::uuid AND sku_id = ANY($2::uuid[])`, [warehouseId, unique])).rows;
     return new Map(rows.map(row => [id("sku", row.sku_id), quantityFromSql(row.quantity)]));
   }
   async getSkuFact(skuId: EntityId<"sku">): Promise<TransferSkuFact | undefined> {

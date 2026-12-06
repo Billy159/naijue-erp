@@ -112,7 +112,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
     const warehouse = supplied.warehouses.find(item => item.id === parameters.warehouseId);
     requireDomain(warehouse, "FORBIDDEN", "Requested warehouse is outside authorized inventory scope");
     const maskCrossHall = supplied.hideSupplier === true && warehouse.hallId !== read.actor.hallId;
-    const scope = checkedInventoryScope({ hallIds: [warehouse.hallId], warehouses: [warehouse] });
+    const scope = checkedInventoryScope({ hallIds: [warehouse.hallId], warehouses: [warehouse], ...(supplied.hideSupplier === true ? { hideSupplier: true as const } : {}) });
     return this.snapshot(read.signal, async (query, client) => {
       if (this.runtime27) { await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"); activeInventoryLedgerRead(read.signal); }
       const warehouses = await query(`/* inventory-ledger:warehouse */ SELECT w.id, w.hall_id, w.name FROM naijue_erp.warehouse w

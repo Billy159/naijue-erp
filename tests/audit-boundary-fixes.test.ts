@@ -13,6 +13,8 @@ import { createNativeTransactionSalesBusinessRules } from '../packages/applicati
 import { parseNativeSalesSaveProposal } from '../packages/application/src/native-sales-preparation.ts';
 import { PostgresProductDetailsQueryReader } from '../adapters/postgres/src/product-details-query-reader.ts';
 import { PostgresInventoryLedgerQueryReader } from '../adapters/postgres/src/inventory-ledger-query-reader.ts';
+import { PostgresTransferUnitOfWork } from '../adapters/postgres/src/transfer-unit-of-work.ts';
+import { createInventoryLedgerQueryService } from '../packages/application/src/inventory-ledger-query-service.ts';
 import { PrivateProductMediaStage } from '../adapters/media/src/product-media-stage.ts';
 import { SharpProductImageCodec } from '../adapters/media/src/sharp-product-image-codec.ts';
 import { buildLocalPrintHelperScript } from '../apps/web/src/components/local-print-bridge.ts';
@@ -135,23 +137,25 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
   };
   const ledgerReader = new PostgresInventoryLedgerQueryReader(ledgerPool);
   const scope = { hallIds: [otherHall], warehouses: [{ id: otherWh, hallId: otherHall, label: 'B厅仓' }], hideSupplier: true as const };
-  const crossHallPage = await ledgerReader.readLedger({
-    actor: { accountId: salesActor.accountId, hallId: sids.hall },
-    scope,
-    parameters: { warehouseId: otherWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: '' } },
-    signal: new AbortController().signal,
+  const ledgerService = createInventoryLedgerQueryService({
+    authorization: { async authorize() { return scope; } },
+    reader: ledgerReader,
   });
+  const crossHallPage = await ledgerService.readLedger(
+    { accountId: salesActor.accountId, hallId: sids.hall },
+    { warehouseId: otherWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: '' } },
+    new AbortController().signal,
+  );
   assert.equal(crossHallPage.data.entries.length, 1);
   assert.equal(crossHallPage.data.entries[0]!.display?.sourceNumber, null);
   assert.equal(crossHallPage.data.entries[0]!.display?.operator.accountId, null);
   assert.equal(crossHallPage.data.entries[0]!.display?.operator.name, null);
-  // Source brute-force search on cross-hall warehouse returns 0 entries
-  const bruteForce = await ledgerReader.readLedger({
-    actor: { accountId: salesActor.accountId, hallId: sids.hall },
-    scope,
-    parameters: { warehouseId: otherWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: 'SECRET' } },
-    signal: new AbortController().signal,
-  });
+  // Source brute-force search on cross-hall warehouse returns 0 entries through service -> reader
+  const bruteForce = await ledgerService.readLedger(
+    { accountId: salesActor.accountId, hallId: sids.hall },
+    { warehouseId: otherWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: 'SECRET' } },
+    new AbortController().signal,
+  );
   assert.equal(bruteForce.data.filteredTotal, '0');
   assert.equal(bruteForce.data.entries.length, 0);
 });
@@ -264,6 +268,49 @@ test('Item 9a & 9b: transfer blocks inbound to disabled hall and blocks draining
   await assert.rejects(refs.assertValid(tx, transferAdmin, 'SAVE', undefined, makeDraft(disabledFromWh, activeWh, skuA, '6')), { code: 'WAREHOUSE_UNAVAILABLE' });
   // Valid drain <= 5n succeeds
   await refs.assertValid(tx, transferAdmin, 'SAVE', undefined, makeDraft(disabledFromWh, activeWh, skuA, '5'));
+
+  // 9b deadlock fix: PostgresTransferUnitOfWork.getWarehouseSkuQuantities must NOT use FOR SHARE
+  const capturedSql: string[] = [];
+  const pgUow = new PostgresTransferUnitOfWork({
+    async connect() {
+      return {
+        async query(sql: string) {
+          capturedSql.push(sql);
+          if (/inventory_balance/.test(sql)) return { rows: [{ sku_id: skuA, quantity: '5' }], rowCount: 1 };
+          return { rows: [], rowCount: 0 };
+        },
+        release() {},
+      };
+    },
+  });
+  await pgUow.transaction(async pgTx => {
+    await pgTx.getTransfer(tids.transfer);
+    const qtyMap = await pgTx.getWarehouseSkuQuantities!(disabledFromWh, [skuA]);
+    assert.equal(qtyMap.get(skuA), 5n);
+  });
+  const balanceLookupSql = capturedSql.find(sql => sql.includes('FROM naijue_erp.inventory_balance'));
+  assert.ok(balanceLookupSql);
+  assert.doesNotMatch(balanceLookupSql, /FOR SHARE|FOR UPDATE/i);
+
+  // 9b post-lock race fix: two drafts draining the same disabled warehouse (balance=5) cannot over-drain
+  const f = transferFixture();
+  f.store.seedWarehouse({ id: tids.fromWarehouse, hallId: tids.hall, enabled: false, hallEnabled: true, hasNonzeroInventory: true });
+  f.store.seedBalance({ warehouseId: tids.fromWarehouse, skuId: tids.sku, quantity: quantity('5'), version: version(1), lastOperationId: null, updatedAt: '2026-10-20T00:00:00Z' });
+  const draft1 = transferDraft(['5']);
+  const t2Id = tsid('transfer', 950);
+  const draft2 = {
+    header: { ...draft1.header, id: t2Id, number: 'TR-RACE-2' },
+    lines: [{ ...draft1.lines[0]!, id: tsid('transferLine', 951), transferId: t2Id, quantity: quantity('1') }],
+  };
+  await f.service.execute({ action: 'SAVE', actor: transferAdmin, requestKey: 'race-s1', expectedVersion: null, draft: draft1 });
+  await f.service.execute({ action: 'SAVE', actor: transferAdmin, requestKey: 'race-s2', expectedVersion: null, draft: draft2 });
+  await f.service.execute({ action: 'APPROVE', actor: transferAdmin, requestKey: 'race-a1', expectedVersion: version(1), transferId: tids.transfer });
+  assert.equal(f.balance(tids.fromWarehouse), 0n);
+  await assert.rejects(
+    f.service.execute({ action: 'APPROVE', actor: transferAdmin, requestKey: 'race-a2', expectedVersion: version(1), transferId: t2Id }),
+    { code: 'WAREHOUSE_UNAVAILABLE' },
+  );
+  assert.equal(f.balance(tids.fromWarehouse), 0n);
 });
 
 test('Item 10: local print bridge v8 enforces strict Origin allowlist and Perl script compiles cleanly', () => {

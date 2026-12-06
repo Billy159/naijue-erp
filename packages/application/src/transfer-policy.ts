@@ -78,5 +78,20 @@ export function createSourceConfirmedTransferReferences(): TransferReferences {
       requireDomain((action === "SAVE" || action === "APPROVE") && line.quantity > 0n && line.quantity <= allowance, "SKU_UNAVAILABLE", "Disabled SKU cannot introduce or increase usage or move endpoints");
       remaining.set(line.skuId, allowance - line.quantity);
     }
+  },
+  async assertLockedBalances(tx, action, proposed) {
+    if (action !== "APPROVE") return;
+    const fromFact = await tx.getWarehouseFact(proposed.header.fromWarehouseId);
+    requireDomain(fromFact, "WAREHOUSE_UNAVAILABLE", "Warehouse does not exist");
+    if (fromFact.enabled && fromFact.hallEnabled) return;
+    const requestedBySku = new Map<EntityId<"sku">, bigint>();
+    for (const line of proposed.lines.filter(line => line.isCurrent)) {
+      requestedBySku.set(line.skuId, (requestedBySku.get(line.skuId) ?? 0n) + line.quantity);
+    }
+    for (const [skuId, requested] of requestedBySku) {
+      const locked = await tx.getBalance(proposed.header.fromWarehouseId, skuId);
+      const available = locked?.quantity ?? 0n;
+      requireDomain(available > 0n && requested <= available, "WAREHOUSE_UNAVAILABLE", "停用仓库仅允许调出当前正库存规格，且调出数量不能超过现有库存");
+    }
   } };
 }

@@ -144,6 +144,7 @@ export function createTransferService(dependencies: TransferDependencies): {
       if (effects.length > 0) {
         await tx.lockBalances(posting.touchedKeys);
         await assertPostingCoverage(tx, effects);
+        if (command.action === "APPROVE") await references.assertLockedBalances?.(tx, command.action, next);
         for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
       }
       await tx.putRuntimeTransfer(next);

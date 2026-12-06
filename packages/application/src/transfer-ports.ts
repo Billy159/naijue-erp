@@ -81,6 +81,7 @@ export interface TransferAuthorization {
 }
 export interface TransferReferences {
   assertValid(tx: TransferTransaction, actor: TransferActor, action: TransferAction, previous: TransferDocument | undefined, proposed: TransferDocument | TransferDraft): Promise<void>;
+  assertLockedBalances?(tx: TransferTransaction, action: TransferAction, proposed: TransferDocument): Promise<void>;
 }
 export interface TransferDependencies {
   readonly unitOfWork: TransferUnitOfWork; readonly authorization: TransferAuthorization; readonly references: TransferReferences;

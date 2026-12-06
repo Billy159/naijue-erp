@@ -31,7 +31,7 @@ export function* yintaiProductRows(product: InventoryProduct, details: Metadata)
     }
   }
   for (const item of buckets.values()) {
-    if (item.unknown || item.sum > 0n) {
+    if (item.unknown || item.sum !== 0n) {
       yield [item.barcode, product.code, product.name, details.systemCode ?? '', product.categoryLabel, details.retailPrice ?? '', item.color, item.size, item.unknown ? '未知' : item.sum.toString(), ''];
     }
   }

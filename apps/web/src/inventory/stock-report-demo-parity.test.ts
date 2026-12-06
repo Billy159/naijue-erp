@@ -17,7 +17,7 @@ test('Yintai template omits zero-stock rows, keeps leading barcode zero, FIT ide
  ]} as unknown as InventoryProduct;
  const fields={systemCode:'0008',retailPrice:'299.00',barcodes:new Map([['123','0000123'],['234','0000234'],['345','0000345']])};
  assert.deepEqual(yintaiInventoryHeader,['默认条形码','款号','商品名称','系统货号','存货分类','零售价(主)','颜色','尺码','现存量(主)','主计量']);
- assert.deepEqual([...yintaiProductRows(p,fields)].map(r=>[r[0],r[3],r[8]]),[['0000123','0008','5'],['0000345','0008','2']]);
+ assert.deepEqual([...yintaiProductRows(p,fields)].map(r=>[r[0],r[3],r[8]]),[['0000123','0008','5'],['0000234','0008','-5'],['0000345','0008','2']]);
  const netZero={code:'MS2',name:'零库存',categoryLabel:'男装',sizes:[{id:'s',label:'170'},{id:'t',label:'175'}],colorFits:[
   {color:{label:'黑色'},rows:[row('杭州',{s:{state:'known',quantity:'3',skuId:'123'},t:{state:'known',quantity:'0',skuId:'234'}},'3'),row('金华',{s:{state:'known',quantity:'-3',skuId:'123'},t:{state:'known',quantity:'0',skuId:'234'}},'-3')]},
  ]} as unknown as InventoryProduct;
@@ -70,7 +70,7 @@ test('Yintai XLSX keeps text identity and omits unproven quantities', async ()=>
  const cellValue=(ref:string)=>{const m=sheet.match(new RegExp(`r="${ref}"[^>]*t="s"><v>(\\d+)</v>`));return m?strings[Number(m[1])]:'';};
  assert.equal(cellValue('A2'), '0000123');
  assert.equal(cellValue('I2'), '未知');
+ assert.equal(cellValue('I3'), '-5');
  assert.equal(cellValue('F2'), '');
- assert.equal(cellValue('A3'), '0000345');
- assert.equal(cellValue('I3'), '2');
+ assert.equal(cellValue('A4'), '0000345');
 });
