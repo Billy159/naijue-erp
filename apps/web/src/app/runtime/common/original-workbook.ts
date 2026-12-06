@@ -24,6 +24,12 @@ async function buildZipNative(entries:readonly {readonly name:string;readonly da
  for(const e of enc){v.setUint32(p,0x02014b50,true);v.setUint16(p+4,20,true);v.setUint16(p+6,20,true);v.setUint16(p+8,0x0800,true);v.setUint16(p+10,8,true);v.setUint16(p+14,0x0021,true);v.setUint32(p+16,e.crc,true);v.setUint32(p+20,e.c.byteLength,true);v.setUint32(p+24,e.u,true);v.setUint16(p+28,e.n.byteLength,true);v.setUint32(p+42,e.off,true);p+=46;out.set(e.n,p);p+=e.n.byteLength;}
  v.setUint32(p,0x06054b50,true);v.setUint16(p+8,enc.length,true);v.setUint16(p+10,enc.length,true);v.setUint32(p+12,central,true);v.setUint32(p+16,local,true);return out;
 }
+const deflateRawSupport=new WeakMap<Function,boolean>();
+function supportsDeflateRaw():boolean{
+ const CS=globalThis.CompressionStream;if(typeof CS!=='function')return false;
+ const cached=deflateRawSupport.get(CS);if(cached!==undefined)return cached;
+ try{new CS('deflate-raw');deflateRawSupport.set(CS,true);return true;}catch{deflateRawSupport.set(CS,false);return false;}
+}
 export async function createOriginalWorkbook(rows:WorkbookRows,title:string,signal?:AbortSignal):Promise<Uint8Array<ArrayBuffer>> {
 checkpoint(signal);const budget=new InventoryOutputBudget(),head='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const staticEntries=[
@@ -55,7 +61,7 @@ const sstOpen=head+`<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/
 budget.reserveXml(sheetOpen+sheetClose+sstOpen+sstClose);
 const sstXml=sstOpen+sharedXml.join('')+sstClose;sharedXml.length=0;sharedIndex.clear();
 const sheetXml=sheetOpen+sheetChunks.join('')+sheetClose;sheetChunks=[];
-if(typeof CompressionStream==='function')return buildZipNative([...staticEntries,{name:'xl/sharedStrings.xml',data:sstXml},{name:'xl/worksheets/sheet1.xml',data:sheetXml}],budget,signal);
+if(supportsDeflateRaw())return buildZipNative([...staticEntries,{name:'xl/sharedStrings.xml',data:sstXml},{name:'xl/worksheets/sheet1.xml',data:sheetXml}],budget,signal);
 const z=new JSZip();for(const e of staticEntries)z.file(e.name,e.data);z.file('xl/sharedStrings.xml',sstXml);z.file('xl/worksheets/sheet1.xml',sheetXml);
 return new Promise((resolve,reject)=>{
  const stream=z.generateInternalStream({type:'uint8array',compression:'DEFLATE'});let chunks:Uint8Array[]=[],size=0,settled=false;
