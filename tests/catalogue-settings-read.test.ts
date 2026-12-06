@@ -39,10 +39,11 @@ test('category directory grant never implicitly grants product counts; exact NON
 });
 test('strict queries reject forged authority, write fields, unsafe paging/search and malformed actor before authorization', async () => {
   const f = fixture();
-  for (const input of [{ ...query, actor }, { ...query, enabled: true }, { ...query, grant: 'ALL' }, { ...query, page: 0 }, { ...query, page: Number.MAX_SAFE_INTEGER }, { ...query, pageSize: 30 }, { ...query, search: '\u007f' }, { ...query, search: 'x'.repeat(201) }, null, {}, []]) await assert.rejects(() => f.service.readColors(actor, input, signal()), { code: 'CATALOGUE_SETTINGS_INVALID_QUERY' });
+  for (const input of [{ ...query, actor }, { ...query, enabled: true }, { ...query, status: 'INVALID' }, { ...query, status: true }, { ...query, grant: 'ALL' }, { ...query, page: 0 }, { ...query, page: Number.MAX_SAFE_INTEGER }, { ...query, pageSize: 30 }, { ...query, search: '\u007f' }, { ...query, search: 'x'.repeat(201) }, null, {}, []]) await assert.rejects(() => f.service.readColors(actor, input, signal()), { code: 'CATALOGUE_SETTINGS_INVALID_QUERY' });
   for (const input of [{ search: '' }, { productCounts: 'ALL' }, { role: 'ADMIN' }, null, []]) await assert.rejects(() => f.service.readCategories(actor, input, signal()), { code: 'CATALOGUE_SETTINGS_INVALID_QUERY' });
   await assert.rejects(() => f.service.readFits({ accountId: 'not-uuid', hallId: null } as never, query, signal()), /Invalid trusted catalogue settings actor/); assert.equal(f.intents.length, 0);
   assert.equal(parseCatalogueSettingsListQuery({ ...query, search: '100%_\\原值' }).search, '100%_\\原值');
+  for (const status of ['normal', 'disabled', 'all'] as const) assert.equal(parseCatalogueSettingsListQuery({ ...query, status }).status, status);
 });
 test('DTOs preserve exact native code/name/state/version, empty text and unrestricted signed category depth/order', () => {
   assert.deepEqual(validateCatalogueSettingsEntry({ ...entry, code: '', name: '' }), { ...entry, code: '', name: '' });

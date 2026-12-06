@@ -63,6 +63,15 @@ test('color and fit count/page are parameterized, literal-substring and bounded 
         assert.equal(result.items[0]!.enabled, false);
         assert.equal(result.items[0]!.version, 3);
         c.done();
+        for (const [status, expectedSql] of [['normal', 'enabled = true AND '], ['disabled', 'enabled = false AND ']] as const) {
+            const filtered = new Client([begin(), { ...count(1), inspect(_values, sql) { assert.ok(sql.includes(expectedSql)); } },
+                { sql: /^SELECT id, code, name, enabled, version FROM naijue_erp\./, rows: [{ ...nativeEntry, enabled: status === 'normal' }], inspect(_values, sql) { assert.ok(sql.includes(expectedSql)); } }, commit()]);
+            const r = read(kind);
+            const paged = await (kind === 'colors' ? reader(filtered).readColors({ ...r, intent: { kind, operation: 'list', parameters: { ...parameters, status } } })
+                : reader(filtered).readFits({ ...r, intent: { kind, operation: 'list', parameters: { ...parameters, status } } }));
+            assert.equal(paged.items.length, 1);
+            filtered.done();
+        }
     }
 });
 test('category NONE capability reads complete bounded native tree but never queries products or invents code/count/depth', async () => {

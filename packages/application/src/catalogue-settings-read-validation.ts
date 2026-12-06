@@ -2,7 +2,7 @@ import { DomainError } from '../../domain/src/errors.ts';
 import { entityId } from '../../domain/src/values.ts';
 import type { ActorContext } from './ports.ts';
 import { assertSignalActive, checkedActor, plainRecord } from './validation-primitives.ts';
-import { CATALOGUE_SETTINGS_MAX_CATEGORIES, catalogueSettingsPageSizes, type CatalogueSettingsCategory, type CatalogueSettingsEntry, type CatalogueSettingsListQuery, type CatalogueSettingsPage, type CatalogueSettingsReadGrant, type CatalogueSettingsReadIntent, type CatalogueSettingsTree, type CatalogueSettingsTreeQuery } from './catalogue-settings-read-ports.ts';
+import { CATALOGUE_SETTINGS_MAX_CATEGORIES, catalogueSettingsPageSizes, type CatalogueSettingsCategory, type CatalogueSettingsEntry, type CatalogueSettingsListQuery, type CatalogueSettingsPage, type CatalogueSettingsReadGrant, type CatalogueSettingsReadIntent, type CatalogueSettingsStatus, type CatalogueSettingsTree, type CatalogueSettingsTreeQuery } from './catalogue-settings-read-ports.ts';
 
 export function invalidCatalogueSettingsQuery(): never { throw new DomainError('CATALOGUE_SETTINGS_INVALID_QUERY', 'Invalid catalogue settings read parameters'); }
 function record(value: unknown, keys: readonly string[], reject: () => never): Record<string, unknown> {
@@ -13,11 +13,13 @@ export function catalogueSettingsId(value: unknown): string {
   try { return entityId('product', value); } catch { return invalidCatalogueSettingsQuery(); }
 }
 export function parseCatalogueSettingsListQuery(value: unknown): CatalogueSettingsListQuery {
-  const row = record(value, ['search', 'page', 'pageSize'], invalidCatalogueSettingsQuery);
+  const hasStatus = Boolean(value && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, 'status'));
+  const row = record(value, hasStatus ? ['search', 'page', 'pageSize', 'status'] : ['search', 'page', 'pageSize'], invalidCatalogueSettingsQuery);
   if (typeof row.search !== 'string' || row.search.length > 200 || /[\u0000-\u001f\u007f]/u.test(row.search)
     || !Number.isSafeInteger(row.page) || (row.page as number) < 1 || !catalogueSettingsPageSizes.includes(row.pageSize as never)
     || !Number.isSafeInteger(((row.page as number) - 1) * (row.pageSize as number))) invalidCatalogueSettingsQuery();
-  return Object.freeze({ search: row.search, page: row.page as number, pageSize: row.pageSize as CatalogueSettingsListQuery['pageSize'] });
+  if (hasStatus && row.status !== 'normal' && row.status !== 'disabled' && row.status !== 'all') invalidCatalogueSettingsQuery();
+  return Object.freeze({ search: row.search, page: row.page as number, pageSize: row.pageSize as CatalogueSettingsListQuery['pageSize'], ...(hasStatus ? { status: row.status as CatalogueSettingsStatus } : {}) });
 }
 export function parseCatalogueSettingsByIdQuery(value: unknown): import('./catalogue-settings-read-ports.ts').CatalogueSettingsByIdQuery {
   const row = record(value, ['kind', 'id'], invalidCatalogueSettingsQuery);

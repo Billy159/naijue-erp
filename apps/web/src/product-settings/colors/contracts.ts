@@ -3,7 +3,7 @@ import type { ReadScope } from '../../loading/read-scope.ts';
 import type { CatalogueMaintenanceAction, CatalogueMaintenanceClient, CatalogueMaintenanceCommand } from '../catalogue-maintenance-http-client.ts';
 import type { CatalogueSettingsByIdQuery, CatalogueSettingsByIdResult, CatalogueSettingsEntry, CatalogueSettingsListQuery, CatalogueSettingsPage, CatalogueSettingsTree, CatalogueSettingsTreeQuery } from '../../../../../packages/application/src/catalogue-settings-read-ports.ts';
 
-export type { CatalogueSettingsCategory, CatalogueSettingsEntry, CatalogueSettingsListQuery, CatalogueSettingsPage, CatalogueSettingsTree, CatalogueSettingsTreeQuery } from '../../../../../packages/application/src/catalogue-settings-read-ports.ts';
+export type { CatalogueSettingsCategory, CatalogueSettingsEntry, CatalogueSettingsListQuery, CatalogueSettingsPage, CatalogueSettingsStatus, CatalogueSettingsTree, CatalogueSettingsTreeQuery } from '../../../../../packages/application/src/catalogue-settings-read-ports.ts';
 export interface CatalogueSettingsExactReader {
   readById(read: QueryRead<CatalogueSettingsByIdQuery>): Promise<CatalogueSettingsByIdResult>;
 }

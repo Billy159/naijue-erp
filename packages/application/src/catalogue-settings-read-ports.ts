@@ -4,7 +4,8 @@ export const catalogueSettingsPageSizes = [20, 50, 100] as const;
 export const CATALOGUE_SETTINGS_MAX_CATEGORIES = 5000;
 export type CatalogueSettingsPageSize = typeof catalogueSettingsPageSizes[number];
 export type CatalogueSettingsKind = 'categories' | 'colors' | 'fits';
-export interface CatalogueSettingsListQuery { readonly search: string; readonly page: number; readonly pageSize: CatalogueSettingsPageSize }
+export type CatalogueSettingsStatus = 'normal' | 'disabled' | 'all';
+export interface CatalogueSettingsListQuery { readonly search: string; readonly page: number; readonly pageSize: CatalogueSettingsPageSize; readonly status?: CatalogueSettingsStatus }
 export interface CatalogueSettingsByIdQuery { readonly kind: 'colors' | 'fits'; readonly id: string }
 export interface CatalogueSettingsByIdResult { readonly item: CatalogueSettingsEntry | null }
 export type CatalogueSettingsTreeQuery = Readonly<Record<string, never>>;

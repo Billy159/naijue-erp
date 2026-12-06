@@ -4,13 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createRoot } from 'react-dom/client';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import type { QueryRead } from '../../../loading/latest-query.ts';
-import type { CatalogueSettingsEntry, CatalogueSettingsPage } from '../../../product-settings/colors/contracts.ts';
+import type { CatalogueSettingsEntry, CatalogueSettingsPage, CatalogueSettingsStatus } from '../../../product-settings/colors/contracts.ts';
 import type { DictionaryPage, DictionarySeason, DictionarySizeGroup, ProductSettingTab } from '../../../product-settings/size-groups/contracts.ts';
 import type { CatalogueMaintenanceCommand, CatalogueMaintenanceResult } from '../../../product-settings/catalogue-maintenance-http-client.ts';
 import type { CataloguePageOptions } from './entry.tsx';
 import { EntryEditor, Head, MaintenanceNotice, Pager, ReadNotice, maintenanceUnavailable, tabs, useRead } from './source-controls.tsx';
 
-type Query = { search: string; page: number; pageSize: 20 | 50 | 100 };
+type Query = { search: string; page: number; pageSize: 20 | 50 | 100; status?: CatalogueSettingsStatus };
 type Page = CatalogueSettingsPage<CatalogueSettingsEntry> | DictionaryPage<DictionarySeason> | DictionaryPage<DictionarySizeGroup>;
 const initial: Query = { search: '', page: 1, pageSize: 20 };
 function Settings({ options }: { options: CataloguePageOptions }) {
@@ -33,16 +33,17 @@ function Settings({ options }: { options: CataloguePageOptions }) {
   </section></div>;
 }
 function Dictionary({ options, tab, guard, pageSize, rememberSize, panel }: { panel: RuntimeTabs['panel']; pageSize:Query['pageSize']; rememberSize:(size:Query['pageSize'])=>void; options: CataloguePageOptions; tab: ProductSettingTab; guard: (value: (() => boolean) | null, locked?: boolean) => void }) {
-  const execute = useMemo(() => (read: QueryRead<Query>): Promise<Page> => tab === 'colors' ? options.catalogue.readColors(read) : tab === 'fits' ? options.catalogue.readFits(read) : tab === 'groups' ? options.dictionaries.readSizeGroups(read) : options.dictionaries.readSeasons(read), [tab, options]);
-  const { query, snapshot } = useRead(options, execute, {...initial,pageSize});
-  const [search, setSearch] = useState(''), [editing, setEditing] = useState<{ entry: CatalogueSettingsEntry | null; resumeCommand?: CatalogueMaintenanceCommand } | null>(null);
+  const kind = tab === 'colors' ? 'COLOR' : tab === 'fits' ? 'FIT' : null;
+  const execute = useMemo(() => (read: QueryRead<Query>): Promise<Page> => tab === 'colors' ? options.catalogue.readColors(read) : tab === 'fits' ? options.catalogue.readFits(read) : tab === 'groups' ? options.dictionaries.readSizeGroups({ ...read, parameters: { search: read.parameters.search, page: read.parameters.page, pageSize: read.parameters.pageSize } }) : options.dictionaries.readSeasons({ ...read, parameters: { search: read.parameters.search, page: read.parameters.page, pageSize: read.parameters.pageSize } }), [tab, options]);
+  const initialQuery = useMemo<Query>(() => kind ? { ...initial, pageSize, status: 'normal' } : { ...initial, pageSize }, [kind, pageSize]);
+  const { query, snapshot } = useRead(options, execute, initialQuery);
+  const [search, setSearch] = useState(''), [status, setStatus] = useState<CatalogueSettingsStatus>('normal'), [editing, setEditing] = useState<{ entry: CatalogueSettingsEntry | null; resumeCommand?: CatalogueMaintenanceCommand } | null>(null);
   const [notice, setNotice] = useState('');
   const changedOperations = useRef(new Set<string>());
   const readback = useRef<{ sequence: number; controller: AbortController | null }>({ sequence: 0, controller: null });
   useEffect(() => () => { readback.current.sequence++; readback.current.controller?.abort(); }, []);
-  const parameters = snapshot.request?.parameters ?? initial, data = snapshot.success?.data;
+  const parameters = snapshot.request?.parameters ?? initialQuery, data = snapshot.success?.data;
   const fresh = snapshot.phase === 'success';
-  const kind = tab === 'colors' ? 'COLOR' : tab === 'fits' ? 'FIT' : null;
   const capability = kind ? options.maintenance?.[kind] : undefined;
   const owner = kind ? options.commandOwners?.[kind] : undefined;
   const commandState = useSyncExternalStore(owner?.subscribe ?? (() => () => {}), owner?.getSnapshot ?? (() => null), owner?.getSnapshot ?? (() => null));
@@ -96,10 +97,10 @@ function Dictionary({ options, tab, guard, pageSize, rememberSize, panel }: { pa
   const canCreate = !!capability?.allowedActions.includes('CREATE');
   const canEditRow = !!capability?.allowedActions.some(action => action === 'EDIT' || action === 'DELETE');
   return <div className="pc-editor-body pc-settings-body" {...panel}>
-    <div className="pc-section-line"><input id="pc-dict-search" type="search" placeholder={`搜索${label}名称${kind ? '或编码' : ''}`} value={search} onChange={event => { const value = event.target.value; setSearch(value); read({ search: value, page: 1, pageSize: parameters.pageSize }); }} />{kind && canCreate && <button className="btn primary" disabled={!fresh} onClick={() => { if (fresh) setEditing({ entry: null }); }}>新增{label}</button>}</div>
+    <div className="pc-section-line"><div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 auto', minWidth: 0 }}><input id="pc-dict-search" type="search" placeholder={`搜索${label}名称${kind ? '或编码' : ''}`} value={search} onChange={event => { const value = event.target.value; setSearch(value); read({ search: value, page: 1, pageSize: parameters.pageSize, ...(kind ? { status } : {}) }); }} />{kind && <select id="pc-dict-status" aria-label="状态" value={status} style={{ height: 32, minWidth: 92 }} onChange={event => { const next = event.target.value; if (next === 'normal' || next === 'disabled' || next === 'all') { setStatus(next); read({ search, page: 1, pageSize: parameters.pageSize, status: next }); } }}><option value="normal">正常</option><option value="disabled">已停用</option><option value="all">全部</option></select>}</div>{kind && canCreate && <button className="btn primary" disabled={!fresh} onClick={() => { if (fresh) setEditing({ entry: null }); }}>新增{label}</button>}</div>
     <table data-has-operations={kind && canEditRow ? '' : undefined}><thead><tr>{(tab === 'groups' ? ['尺码组', '包含尺码'] : tab === 'seasons' ? ['季节'] : canEditRow ? ['名称', '编码', '状态', '操作'] : ['名称', '编码', '状态']).map(text => <th key={text} className={kind && text === '操作' ? 'ui-action-cell' : undefined}>{text}</th>)}</tr></thead><tbody>{data?.items.map(item => <tr key={item.id}><td>{item.name}</td>{'sizes' in item ? <td>{item.sizes.map(size => size.name).join('、')}</td> : 'code' in item ? <><td>{item.code}</td><td>{'enabled' in item ? (item.enabled ? '正常' : '已停用') : '正常'}</td>{canEditRow && <td className="ui-action-cell"><button className="btn ghost" disabled={!fresh} onClick={() => { if (fresh) setEditing({ entry: item }); }}>编辑</button></td>}</> : null}</tr>)}</tbody></table>
     {fresh && data?.total === 0 && <div className="empty">没有匹配的数据</div>}
-    {data && <Pager options={options} disabled={!fresh} page={data.page} pageSize={data.pageSize} total={data.total} change={(page, pageSize) => read({ search: parameters.search, page, pageSize })} />}
+    {data && <Pager options={options} disabled={!fresh} page={data.page} pageSize={data.pageSize} total={data.total} change={(page, pageSize) => read({ search: parameters.search, page, pageSize, ...(kind ? { status: parameters.status ?? status } : {}) })} />}
     <ReadNotice phase={snapshot.phase} error={snapshot.error} retry={() => read({ ...parameters })} cancel={() => query.cancel()} /><div role="status" className="hint spaced">{notice}</div>
     {editing && capability && <EntryEditor options={options} capability={capability} entry={editing.entry} {...(editing.resumeCommand ? { resumeCommand: editing.resumeCommand } : {})} guard={guard} close={() => setEditing(null)} saved={saved} />}
   </div>;
