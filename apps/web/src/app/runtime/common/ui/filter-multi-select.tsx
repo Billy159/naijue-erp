@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Selection } from '../../../../inventory/contracts.ts';
-import { SelectionBudgetError, areAllMatchedSelected, assertSelectionBudget, orderPinnedFilterItems, sanitizeFilterSearch, toggleAllMatchedItems, toggleFilterItem, type FilterChoice } from '../../../../inventory/filter-selection.ts';
+import { SelectionBudgetError, areAllMatchedSelected, orderPinnedFilterItems, sanitizeFilterSearch, toggleAllMatchedItems, toggleFilterItem, type FilterChoice } from '../../../../inventory/filter-selection.ts';
 export interface FilterTreeNode { readonly key:string; readonly value:string; readonly title:string; readonly disabled?:boolean; readonly children?:readonly FilterTreeNode[]; }
 export interface FilterMultiSelectProps {
  readonly portal:HTMLElement; readonly host:HTMLElement; readonly label:string; readonly ariaLabel?:string; readonly allLabel:string;
@@ -66,11 +66,9 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
   try{
    const full=await p.onLoadAllMatches(trimmed,controller.signal);
    if(controller.signal.aborted||batchGenRef.current!==gen)return;
-   const enabled=full.filter(i=>!i.disabled),merged=new Map<string,Selection>(latest.current.selected.map(x=>[x.id,x]));
-   for(const item of enabled)if(!merged.has(item.id))merged.set(item.id,{id:item.id,label:item.label});
-   const next=[...merged.values()];assertSelectionBudget(next,maxSelections);
+   const enabled=full.filter(i=>!i.disabled),cur=latest.current.selected.length>0?latest.current.selected:null;
    setResolvedMatches({search:trimmed,items:enabled});
-   latest.current.onChange(next.length>0?next:null);
+   latest.current.onChange(toggleAllMatchedItems(cur,enabled,maxSelections));
   }catch(e){if(controller.signal.aborted||batchGenRef.current!==gen)return;if(e instanceof SelectionBudgetError)latest.current.onError?.(e.message);else if(latest.current.onUnhandledError)latest.current.onUnhandledError(e);else latest.current.onError?.('读取匹配项失败，当前选择已保留，请重试。');}
   finally{if(batchAbortRef.current===controller){batchAbortRef.current=null;setBatchBusy(false);}}
  };
