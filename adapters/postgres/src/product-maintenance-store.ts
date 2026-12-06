@@ -513,16 +513,19 @@ class ProductTransaction implements ProductMaintenanceTransaction {
       this.ordinaryDeleteRootHash = undefined;
       requireDomain(this.active && !this.ordinaryDeleteSnapshotChanged && previous.product.id === this.loadedId && this.loadedAggregateHash === requestHash(previous), "TRANSACTION_SCOPE", "Original locked aggregate required");
       if (previous.skus.length > 0) {
-        // Cutoff-imported SKUs (createdOperationId === null) may have unknown historical stock;
-        // runtime-created SKUs can be safely deleted when they have zero documents, ledger rows, and nonzero balances.
+        // Cutoff-imported SKUs (createdOperationId === null) may have unknown historical stock,
+        // and sku_barcode bindings are permanently retained by keep_barcode_binding_identity.
+        // Runtime-created SKUs without barcode bindings can be safely deleted when they have zero documents, ledger rows, and nonzero balances.
         requireDomain(previous.skus.every(s => s.createdOperationId !== null), "PRODUCT_DELETE_NOT_READY", "Existing SKU stock and reference completeness cannot be inferred");
+        requireDomain(previous.barcodes.length === 0, "PRODUCT_IN_USE", "Product has retained barcode bindings");
         const rows = (await this.query(`SELECT
           EXISTS(SELECT 1 FROM naijue_erp.sku s WHERE s.product_id=$1::uuid AND (
             s.created_operation_id IS NULL
             OR EXISTS(SELECT 1 FROM naijue_erp.import_record ir WHERE ir.target_type='SKU' AND ir.target_id=s.id)
           )) AS cutoff_sku,
           EXISTS(SELECT 1 FROM naijue_erp.sku s WHERE s.product_id=$1::uuid AND (
-            EXISTS(SELECT 1 FROM naijue_erp.sales_line l WHERE l.sku_id=s.id)
+            EXISTS(SELECT 1 FROM naijue_erp.sku_barcode sb WHERE sb.sku_id=s.id)
+            OR EXISTS(SELECT 1 FROM naijue_erp.sales_line l WHERE l.sku_id=s.id)
             OR EXISTS(SELECT 1 FROM naijue_erp.transfer_line l WHERE l.sku_id=s.id)
             OR EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger il WHERE il.sku_id=s.id)
             OR EXISTS(SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.sku_id=s.id AND b.quantity<>0)
