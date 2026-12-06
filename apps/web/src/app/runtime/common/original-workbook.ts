@@ -10,10 +10,13 @@ const yieldTask=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
 const CRC32=new Uint32Array(256);for(let i=0;i<256;i++){let c=i;for(let k=0;k<8;k++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);CRC32[i]=c>>>0;}
 function crc32(b:Uint8Array):number{let c=0xffffffff;for(let i=0;i<b.length;i++)c=CRC32[(c^b[i]!)&0xff]!^(c>>>8);return (c^0xffffffff)>>>0;}
 async function deflateRaw(input:Uint8Array,budget:InventoryOutputBudget,signal?:AbortSignal):Promise<Uint8Array>{
- checkpoint(signal);const cs=new CompressionStream('deflate-raw'),w=cs.writable.getWriter(),r=cs.readable.getReader(),chunks:Uint8Array[]=[];let total=0;
- const wp=(async()=>{try{await w.write(input as Uint8Array<ArrayBuffer>);await w.close();}catch(e){if(!signal?.aborted)throw e;}})();
- try{for(;;){checkpoint(signal);const {done,value}=await r.read();if(done)break;checkpoint(signal);budget.reserveZip(value.byteLength);chunks.push(value);total+=value.byteLength;}await wp;}
- catch(e){try{await r.cancel();}catch{}try{await w.abort();}catch{}throw e;}
+ checkpoint(signal);const cs=new CompressionStream('deflate-raw'),w=cs.writable.getWriter(),r=cs.readable.getReader(),chunks:Uint8Array[]=[];let total=0,writeErr:unknown;
+ const onAbort=()=>{void r.cancel().catch(()=>{});void w.abort().catch(()=>{});};
+ signal?.addEventListener('abort',onAbort,{once:true});
+ const wp=(async()=>{try{await w.write(input as Uint8Array<ArrayBuffer>);await w.close();}catch(e){writeErr=e;}})();
+ try{for(;;){checkpoint(signal);const {done,value}=await r.read();if(done)break;checkpoint(signal);budget.reserveZip(value.byteLength);chunks.push(value);total+=value.byteLength;}await wp;checkpoint(signal);if(writeErr!==undefined)throw writeErr;}
+ catch(e){try{await r.cancel();}catch{}try{await w.abort();}catch{}await wp;checkpoint(signal);throw e;}
+ finally{signal?.removeEventListener('abort',onAbort);}
  if(chunks.length===1)return chunks[0]!;const out=new Uint8Array(total);let off=0;for(let i=0;i<chunks.length;i++){out.set(chunks[i]!,off);off+=chunks[i]!.byteLength;}return out;
 }
 async function buildZipNative(entries:readonly {readonly name:string;readonly data:string}[],budget:InventoryOutputBudget,signal?:AbortSignal):Promise<Uint8Array<ArrayBuffer>>{
@@ -28,7 +31,7 @@ const deflateRawSupport=new WeakMap<Function,boolean>();
 function supportsDeflateRaw():boolean{
  const CS=globalThis.CompressionStream;if(typeof CS!=='function')return false;
  const cached=deflateRawSupport.get(CS);if(cached!==undefined)return cached;
- try{new CS('deflate-raw');deflateRawSupport.set(CS,true);return true;}catch{deflateRawSupport.set(CS,false);return false;}
+ try{const probe=new CS('deflate-raw');void probe.readable.cancel().catch(()=>{});deflateRawSupport.set(CS,true);return true;}catch{deflateRawSupport.set(CS,false);return false;}
 }
 export async function createOriginalWorkbook(rows:WorkbookRows,title:string,signal?:AbortSignal):Promise<Uint8Array<ArrayBuffer>> {
 checkpoint(signal);const budget=new InventoryOutputBudget(),head='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
