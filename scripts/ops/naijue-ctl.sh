@@ -79,6 +79,7 @@ case "$cmd" in
   switch)
     env_name="${1:?Usage: naijue-ctl.sh switch <test|prod> <buildId>}"
     build_id="${2:?Usage: naijue-ctl.sh switch <test|prod> <buildId>}"
+    apply_db_migrations "$env_name"
     remote "switch ${env_name} ${build_id}"
     ;;
   rollback)

@@ -245,9 +245,11 @@ def build_migration_sql(
         m = re.match(r"^(\d{4,6})", s)
         if m and m.group(1) in acc_by_code:
             return acc_by_code[m.group(1)]
-        for aname, aid in acc_by_name.items():
-            if s in aname or aname in s:
-                return aid
+        matches = [aid for aname, aid in acc_by_name.items() if s in aname or aname in s]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            stats["ambiguous_accounts"] += 1
         return None
 
     def find_hall_id(dept_code: str, dept_name: str) -> str | None:
@@ -707,13 +709,33 @@ def build_migration_sql(
             if cat_id:
                 be_grouped[num]["raw_lines"].append((cat_id, amt, purpose))  # type: ignore[union-attr]
 
-        for num, info in be_grouped.items():
-            # Net lines by category so negative adjustment rows inside the same T+ bill collapse cleanly
+        def net_positive_category_lines(raw_items: list[tuple[str, Decimal, str | None]]) -> list[tuple[str, Decimal, str | None]]:
+            # Net by category first, then offset any remaining negative-category adjustment against
+            # positive categories so total_amount and unpaid AP conserve exact bill net (never inflated).
             by_cat: dict[str, tuple[Decimal, str | None]] = {}
-            for cid, amt, purp in info["raw_lines"]:  # type: ignore[union-attr]
+            for cid, amt, purp in raw_items:
                 prev_a, prev_p = by_cat.get(cid, (ZERO, None))
                 by_cat[cid] = (prev_a + amt, prev_p or purp)
-            pos_lines = [(cid, amt, purp) for cid, (amt, purp) in by_cat.items() if amt > ZERO]
+            neg_rem = sum((-amt for _, (amt, _) in by_cat.items() if amt < ZERO), ZERO)
+            pos = sorted(
+                [(cid, amt, purp) for cid, (amt, purp) in by_cat.items() if amt > ZERO],
+                key=lambda x: x[1],
+                reverse=True,
+            )
+            if neg_rem <= ZERO:
+                return pos
+            adjusted: list[tuple[str, Decimal, str | None]] = []
+            for cid, amt, purp in pos:
+                if neg_rem > ZERO:
+                    take = min(amt, neg_rem)
+                    amt = amt - take
+                    neg_rem = neg_rem - take
+                if amt > ZERO:
+                    adjusted.append((cid, amt, purp))
+            return adjusted
+
+        for num, info in be_grouped.items():
+            pos_lines = net_positive_category_lines(info["raw_lines"])  # type: ignore[arg-type]
             total = sum((amt for _, amt, _ in pos_lines), ZERO)
             if total <= ZERO:
                 continue
@@ -931,19 +953,43 @@ def build_migration_sql(
                         settlements=signed_settlements,
                     )
             elif net_total > ZERO:
-                cat_id = cat_id_by_key.get(("INCOME", str(info["icode"]))) or default_inc_cat
-                if not cat_id:
+                raw_inc_lines: list[tuple[str, Decimal, str | None]] = []
+                for ic, iname, lamt in raw_lines:
+                    cid = cat_id_by_key.get(("INCOME", ic)) or default_inc_cat
+                    if cid and lamt != ZERO:
+                        raw_inc_lines.append((cid, lamt, info["note"] if isinstance(info["note"], str) else iname))
+                # Net by income category and offset any negative adjustment rows while preserving multi-category lines
+                inc_by_cat: dict[str, tuple[Decimal, str | None]] = {}
+                for cid, lamt, purp in raw_inc_lines:
+                    prev_a, prev_p = inc_by_cat.get(cid, (ZERO, None))
+                    inc_by_cat[cid] = (prev_a + lamt, prev_p or purp)
+                inc_neg = sum((-amt for _, (amt, _) in inc_by_cat.items() if amt < ZERO), ZERO)
+                inc_pos = sorted(
+                    [(cid, amt, purp) for cid, (amt, purp) in inc_by_cat.items() if amt > ZERO],
+                    key=lambda x: x[1],
+                    reverse=True,
+                )
+                doc_inc_lines: list[tuple[str, Decimal, str | None]] = []
+                for cid, amt, purp in inc_pos:
+                    if inc_neg > ZERO:
+                        take = min(amt, inc_neg)
+                        amt = amt - take
+                        inc_neg = inc_neg - take
+                    if amt > ZERO:
+                        doc_inc_lines.append((cid, amt, purp))
+                inc_total = sum((amt for _, amt, _ in doc_inc_lines), ZERO)
+                if inc_total <= ZERO:
                     continue
                 emit_finance_doc(
                     doc_key=f"TPLUS_SR:{num}",
                     number=f"T-{num}",
                     doc_kind="OTHER_INCOME",
                     business_date=str(info["date"]),
-                    total_amount=net_total,
+                    total_amount=inc_total,
                     note=info["note"] if isinstance(info["note"], str) else None,
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                    doc_lines=[(cat_id, net_total, info["note"] if isinstance(info["note"], str) else str(info["iname"]))],
+                    doc_lines=doc_inc_lines,
                     settlements=signed_settlements,
                 )
 

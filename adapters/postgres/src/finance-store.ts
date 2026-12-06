@@ -162,6 +162,82 @@ async function validateDocumentReferences(query: PgQuery, values: FinanceDocumen
   }
 }
 
+async function syncPairedHistoricalExpenseAp(
+  query: PgQuery,
+  input: {
+    readonly expenseNumber: string;
+    readonly nextStatus: FinanceDocStatus;
+    readonly businessDate?: string;
+    readonly unpaidMinor?: bigint;
+    readonly identity: FinanceActorIdentity;
+    readonly now: string;
+  },
+): Promise<void> {
+  const pairedRows = (await query(
+    `SELECT id, status, version FROM naijue_erp.finance_document
+     WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST'
+     FOR UPDATE`,
+    [`${input.expenseNumber}-AP`],
+  )).rows;
+  if (pairedRows.length !== 1) return;
+  const paired = pairedRows[0]!;
+  const pVersion = Number(paired.version);
+
+  if (input.unpaidMinor !== undefined) {
+    const targetStatus: FinanceDocStatus = input.unpaidMinor > 0n ? input.nextStatus : "VOID";
+    await query(
+      `UPDATE naijue_erp.finance_document SET
+        business_date = COALESCE($2::date, business_date),
+        total_amount = CASE WHEN $3::numeric > 0 THEN $3::numeric ELSE total_amount END,
+        status = $4,
+        approved_by_account_id = $5::uuid,
+        approved_by_staff_id = $6::uuid,
+        approved_at = $7::timestamptz,
+        updated_at = $8::timestamptz,
+        version = $9
+       WHERE id = $1::uuid AND version = $10`,
+      [
+        String(paired.id),
+        input.businessDate ?? null,
+        formatMinorMoney(input.unpaidMinor),
+        targetStatus,
+        targetStatus === "APPROVED" ? input.identity.accountId : null,
+        targetStatus === "APPROVED" ? input.identity.staffId : null,
+        targetStatus === "APPROVED" ? input.now : null,
+        input.now,
+        pVersion + 1,
+        pVersion,
+      ],
+    );
+    return;
+  }
+
+  if (input.nextStatus === "DRAFT" && paired.status !== "APPROVED") return;
+  if (input.nextStatus === "VOID" && paired.status === "VOID") return;
+  if (input.nextStatus === "APPROVED" && paired.status !== "DRAFT") return;
+
+  await query(
+    `UPDATE naijue_erp.finance_document SET
+      status = $2,
+      approved_by_account_id = $3::uuid,
+      approved_by_staff_id = $4::uuid,
+      approved_at = $5::timestamptz,
+      updated_at = $6::timestamptz,
+      version = $7
+     WHERE id = $1::uuid AND version = $8`,
+    [
+      String(paired.id),
+      input.nextStatus,
+      input.nextStatus === "APPROVED" ? input.identity.accountId : null,
+      input.nextStatus === "APPROVED" ? input.identity.staffId : null,
+      input.nextStatus === "APPROVED" ? input.now : null,
+      input.now,
+      pVersion + 1,
+      pVersion,
+    ],
+  );
+}
+
 export class PostgresFinanceStore implements FinanceStore {
   private readonly pool: PgPool;
   constructor(pool: PgPool) {
@@ -189,6 +265,7 @@ export class PostgresFinanceStore implements FinanceStore {
         let oldVersion: number | null = null;
         let newVersion = 1;
         let beforeValues: unknown = null;
+        let historicalExpenseUnpaidMinor: bigint | null = null;
 
         if (command.id === null) {
           docId = randomUUID();
@@ -230,6 +307,9 @@ export class PostgresFinanceStore implements FinanceStore {
             const settleMinor = v.settlements.reduce((acc, s) => acc + parsePositiveMoney(s.amount), 0n);
             if (existing.origin_kind === "TPLUS_HISTORY") {
               requireDomain(settleMinor <= totalMinor, "INVALID_FINANCE_INPUT", "历史单据实结账户合计不能超过单据总金额");
+              if (v.docKind === "EXPENSE") {
+                historicalExpenseUnpaidMinor = totalMinor - settleMinor;
+              }
             } else {
               requireDomain(
                 v.settlements.length >= 1 && settleMinor === totalMinor,
@@ -286,6 +366,17 @@ export class PostgresFinanceStore implements FinanceStore {
              VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6::numeric)`,
             [randomUUID(), docId, i + 1, s.paymentAccountId, methodId, s.amount],
           );
+        }
+
+        if (historicalExpenseUnpaidMinor !== null) {
+          await syncPairedHistoricalExpenseAp(query, {
+            expenseNumber: docNumber,
+            nextStatus,
+            businessDate: v.businessDate,
+            unpaidMinor: historicalExpenseUnpaidMinor,
+            identity,
+            now,
+          });
         }
 
         const result: FinanceDocumentCommandResult = {
@@ -359,6 +450,15 @@ export class PostgresFinanceStore implements FinanceStore {
           oldVersion,
         ],
       );
+
+      if (existing.origin_kind === "TPLUS_HISTORY" && existing.doc_kind === "EXPENSE") {
+        await syncPairedHistoricalExpenseAp(query, {
+          expenseNumber: String(existing.number),
+          nextStatus,
+          identity,
+          now,
+        });
+      }
 
       const result: FinanceDocumentCommandResult = {
         operationId,

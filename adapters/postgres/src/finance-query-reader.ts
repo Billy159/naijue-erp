@@ -645,31 +645,42 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
            UNION ALL
            SELECT 'CUSTOMER'::text AS party_kind, id AS party_id, code, name, NULL::text AS category FROM naijue_erp.customer
          ),
+         pm_bucketed AS (
+           SELECT
+             pm.party_kind,
+             pm.party_id,
+             pm.business_date,
+             pm.source_kind,
+             pm.net_delta,
+             CASE
+               WHEN $1::date IS NOT NULL THEN (
+                 (pm.source_kind = 'OPENING' AND pm.business_date <= $1::date)
+                 OR (pm.source_kind <> 'OPENING' AND pm.business_date < $1::date)
+               )
+               ELSE (
+                 pm.source_kind = 'OPENING'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM party_movements prev
+                   WHERE prev.party_kind = pm.party_kind
+                     AND prev.party_id = pm.party_id
+                     AND prev.source_kind <> 'OPENING'
+                     AND prev.business_date < pm.business_date
+                 )
+               )
+             END AS is_opening_bucket
+           FROM party_movements pm
+           WHERE ($2::date IS NULL OR pm.business_date <= $2::date)
+         ),
          agg AS (
            SELECT
              pm.party_kind,
              pm.party_id,
-             COALESCE(SUM(pm.net_delta) FILTER (
-               WHERE ($2::date IS NULL OR pm.business_date <= $2::date)
-                 AND (pm.source_kind = 'OPENING' OR ($1::date IS NOT NULL AND pm.business_date < $1::date))
-             ), 0) AS opening_bal,
-             COALESCE(SUM(pm.net_delta) FILTER (
-               WHERE pm.source_kind <> 'OPENING'
-                 AND ($1::date IS NULL OR pm.business_date >= $1::date)
-                 AND ($2::date IS NULL OR pm.business_date <= $2::date)
-                 AND pm.net_delta > 0
-             ), 0) AS period_pos,
-             COALESCE(SUM(-pm.net_delta) FILTER (
-               WHERE pm.source_kind <> 'OPENING'
-                 AND ($1::date IS NULL OR pm.business_date >= $1::date)
-                 AND ($2::date IS NULL OR pm.business_date <= $2::date)
-                 AND pm.net_delta < 0
-             ), 0) AS period_neg,
-             COALESCE(SUM(pm.net_delta) FILTER (
-               WHERE ($2::date IS NULL OR pm.business_date <= $2::date)
-             ), 0) AS closing_bal,
-             MAX(pm.business_date) FILTER (WHERE pm.source_kind <> 'OPENING' AND ($2::date IS NULL OR pm.business_date <= $2::date)) AS last_date
-           FROM party_movements pm
+             COALESCE(SUM(pm.net_delta) FILTER (WHERE pm.is_opening_bucket), 0) AS opening_bal,
+             COALESCE(SUM(pm.net_delta) FILTER (WHERE NOT pm.is_opening_bucket AND pm.net_delta > 0), 0) AS period_pos,
+             COALESCE(SUM(-pm.net_delta) FILTER (WHERE NOT pm.is_opening_bucket AND pm.net_delta < 0), 0) AS period_neg,
+             COALESCE(SUM(pm.net_delta), 0) AS closing_bal,
+             MAX(pm.business_date) FILTER (WHERE pm.source_kind <> 'OPENING') AS last_date
+           FROM pm_bucketed pm
            GROUP BY pm.party_kind, pm.party_id
          )
          SELECT p.party_kind, p.party_id, p.code, p.name, p.category,
@@ -742,7 +753,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                 amount::text AS amount, discount_amount::text AS discount_amount, net_delta::text AS net_delta, sort_rank
          FROM party_movements
          WHERE party_kind = $1 AND party_id = $2::uuid
-         ORDER BY sort_rank = 0 DESC, business_date ASC, sort_rank ASC, number ASC`,
+         ORDER BY business_date ASC, sort_rank ASC, number ASC`,
         [q.partyKind, q.partyId],
       )).rows;
 
@@ -755,7 +766,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const date = isoDate(r.business_date);
         if (q.dateTo && date > q.dateTo) continue;
         const isOpening = r.source_kind === "OPENING";
-        if (isOpening || (q.dateFrom && date < q.dateFrom)) {
+        const inOpening = q.dateFrom !== null
+          ? (isOpening ? date <= q.dateFrom : date < q.dateFrom)
+          : (isOpening && entries.length === 0);
+        if (inOpening) {
           opening += delta;
           running += delta;
           continue;
@@ -791,27 +805,40 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
     return this.snapshot(actor, signal, async query => {
       const rows = (await query(
         `WITH ${FUND_MOVEMENTS_CTE},
+         fm_bucketed AS (
+           SELECT
+             fm.account_id,
+             fm.business_date,
+             fm.source_kind,
+             fm.inflow,
+             fm.outflow,
+             fm.delta,
+             CASE
+               WHEN $1::date IS NOT NULL THEN (
+                 (fm.source_kind = 'OPENING' AND fm.business_date <= $1::date)
+                 OR (fm.source_kind <> 'OPENING' AND fm.business_date < $1::date)
+               )
+               ELSE (
+                 fm.source_kind = 'OPENING'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM fund_movements prev
+                   WHERE prev.account_id = fm.account_id
+                     AND prev.source_kind <> 'OPENING'
+                     AND prev.business_date < fm.business_date
+                 )
+               )
+             END AS is_opening_bucket
+           FROM fund_movements fm
+           WHERE ($2::date IS NULL OR fm.business_date <= $2::date)
+         ),
          agg AS (
            SELECT
              fm.account_id,
-             COALESCE(SUM(fm.delta) FILTER (
-               WHERE ($2::date IS NULL OR fm.business_date <= $2::date)
-                 AND (fm.source_kind = 'OPENING' OR ($1::date IS NOT NULL AND fm.business_date < $1::date))
-             ), 0) AS opening_bal,
-             COALESCE(SUM(fm.inflow) FILTER (
-               WHERE fm.source_kind <> 'OPENING'
-                 AND ($1::date IS NULL OR fm.business_date >= $1::date)
-                 AND ($2::date IS NULL OR fm.business_date <= $2::date)
-             ), 0) AS period_in,
-             COALESCE(SUM(fm.outflow) FILTER (
-               WHERE fm.source_kind <> 'OPENING'
-                 AND ($1::date IS NULL OR fm.business_date >= $1::date)
-                 AND ($2::date IS NULL OR fm.business_date <= $2::date)
-             ), 0) AS period_out,
-             COALESCE(SUM(fm.delta) FILTER (
-               WHERE ($2::date IS NULL OR fm.business_date <= $2::date)
-             ), 0) AS closing_bal
-           FROM fund_movements fm
+             COALESCE(SUM(fm.delta) FILTER (WHERE fm.is_opening_bucket), 0) AS opening_bal,
+             COALESCE(SUM(fm.inflow) FILTER (WHERE NOT fm.is_opening_bucket), 0) AS period_in,
+             COALESCE(SUM(fm.outflow) FILTER (WHERE NOT fm.is_opening_bucket), 0) AS period_out,
+             COALESCE(SUM(fm.delta), 0) AS closing_bal
+           FROM fm_bucketed fm
            GROUP BY fm.account_id
          )
          SELECT pa.id, pa.name, pa.enabled, pm.name AS method_name,
@@ -892,7 +919,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                 inflow::text AS inflow, outflow::text AS outflow, delta::text AS delta, sort_rank
          FROM fund_movements
          WHERE account_id = $1::uuid
-         ORDER BY sort_rank = 0 DESC, business_date ASC, sort_rank ASC, number ASC`,
+         ORDER BY business_date ASC, sort_rank ASC, number ASC`,
         [q.accountId],
       )).rows;
 
@@ -905,7 +932,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const date = isoDate(r.business_date);
         if (q.dateTo && date > q.dateTo) continue;
         const isOpening = r.source_kind === "OPENING";
-        if (isOpening || (q.dateFrom && date < q.dateFrom)) {
+        const inOpening = q.dateFrom !== null
+          ? (isOpening ? date <= q.dateFrom : date < q.dateFrom)
+          : (isOpening && entries.length === 0);
+        if (inOpening) {
           opening += delta;
           running += delta;
           continue;
