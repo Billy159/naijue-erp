@@ -1,12 +1,11 @@
 import { copyProductCode } from '../../../components/copy-product-code.ts';
-import { renderTreeFilterTag } from '../common/ui/tree-filter-tag.tsx';
-import {SourceControl} from '../common/ui/source-control.tsx';
+import { FilterMultiSelect } from '../common/ui/filter-multi-select.tsx';
+import { SourceControl } from '../common/ui/source-control.tsx';
 import { INVENTORY_MAX_SELECTIONS } from '../../../../../../packages/application/src/inventory-query-validation.ts';
-import { BoundedReadPool,runBoundedReads } from '../../../loading/bounded-read-pool.ts';
+import { BoundedReadPool, runBoundedReads } from '../../../loading/bounded-read-pool.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Select from '@arco-design/web-react/es/Select';
 import type { SelectHandle } from '@arco-design/web-react/es/Select/interface';
-import TreeSelect from '@arco-design/web-react/es/TreeSelect';
 import Tag from '@arco-design/web-react/es/Tag';
 import { IconSearch } from '@arco-design/web-react/icon';
 import { LatestQuery } from '../../../loading/latest-query.ts';
@@ -17,14 +16,11 @@ import type { ProductReadOnlyReader } from '../../../inventory/product-contracts
 import { ProductCandidatePreview } from '../products/preview.tsx';
 import { categoryFilterRoots, useVerifiedCategoryParents } from './category-parent-verification.ts';
 import { productCss, categoryCss, filterCss } from './source-control-css.ts';
-
-import { ALL_FILTER_VALUE as ALL,checkedFilterValues,resolveFilterSelection,assertSelectionBudget,pasteCodes,SelectionBudgetError } from './filter-selection.ts';
+import { ALL_FILTER_VALUE as ALL, assertSelectionBudget, pasteCodes, SelectionBudgetError } from './filter-selection.ts';
 const labels: Record<CandidateKind,string> = { product:'商品',category:'商品分类',warehouse:'仓库',supplier:'供应商',fit:'版型',season:'季节' };
 type CandidateGeometry={left:number;width:number;viewport:number;filterRight:number};
 function measureCandidateGeometry(host:HTMLElement):CandidateGeometry {
- const rect=host.getBoundingClientRect();
- const category=document.getElementById('inventory-arco-category')?.getBoundingClientRect();
- const warehouse=document.getElementById('inventory-arco-warehouses')?.getBoundingClientRect();
+ const rect=host.getBoundingClientRect(),category=document.getElementById('inventory-arco-category')?.getBoundingClientRect(),warehouse=document.getElementById('inventory-arco-warehouses')?.getBoundingClientRect();
  const sameRow=!!category&&!!warehouse&&Math.abs(category.top-rect.top)<3&&Math.abs(warehouse.top-rect.top)<3;
  return {left:rect.left,width:rect.width,viewport:window.innerWidth,filterRight:sameRow?warehouse.right:0};
 }
@@ -36,31 +32,22 @@ export function CandidateSelect(p:CandidateSelectProps){return <SourceControl cs
 function CandidateContent(p:CandidateSelectProps&{portal:HTMLElement;host:HTMLElement}){
  const [query]=useState(()=>new LatestQuery<CandidateParameters,CandidatePage>({scope:p.scope,execute:r=>p.reader.readCandidates(r)}));
  const state=useSyncExternalStore(query.subscribe,query.getSnapshot,query.getSnapshot);
- const [open,setOpen]=useState(false),[input,setInput]=useState(''),[items,setItems]=useState<readonly Candidate[]>([]);
- const [geometry,setGeometry]=useState<CandidateGeometry>(()=>measureCandidateGeometry(p.host));
- const [loaded,setLoaded]=useState<{signature:string;page:number;total:number}|null>(null);
- const [previewId,setPreviewId]=useState('');
+ const [open,setOpen]=useState(false),[input,setInput]=useState(''),[items,setItems]=useState<readonly Candidate[]>([]),[geometry,setGeometry]=useState<CandidateGeometry>(()=>measureCandidateGeometry(p.host)),[loaded,setLoaded]=useState<{signature:string;page:number;total:number}|null>(null),[previewId,setPreviewId]=useState('');
  const refs=useRef(p);refs.current=p;
- const selectionSignature=JSON.stringify((p.value??[]).map(x=>x.id));
- const signature=JSON.stringify([input.trim(),p.categoryIds]);
- const signatureRef=useRef(signature);signatureRef.current=signature;
+ const selectionSignature=JSON.stringify((p.value??[]).map(x=>x.id)),signature=JSON.stringify([input.trim(),p.categoryIds]),signatureRef=useRef(signature);signatureRef.current=signature;
  const historyKey='inventory-search:'+p.scope.identity.accountId;const [history,setHistory]=useState<string[]>(()=>{try{const rows=JSON.parse(localStorage.getItem(historyKey)??'[]');return Array.isArray(rows)?rows.filter((x):x is string=>typeof x==='string').slice(0,15):[];}catch{return [];}});const paste=useRef<AbortController|null>(null);
  const saveHistory=(rows:string[])=>{setHistory(rows);try{localStorage.setItem(historyKey,JSON.stringify(rows));}catch{}};const notify=(message:string)=>{if(p.scope.active)p.notify?.(message);};
- const selectRef=useRef<Pick<SelectHandle,'focus'|'activeOptionValue'>|null>(null),previewFrame=useRef<number|null>(null),selectionRequest=useRef<AbortController|null>(null);
- const [pool]=useState(()=>new BoundedReadPool());const pasteGeneration=useRef(0);
+ const selectRef=useRef<Pick<SelectHandle,'focus'|'activeOptionValue'>|null>(null),previewFrame=useRef<number|null>(null),[pool]=useState(()=>new BoundedReadPool()),pasteGeneration=useRef(0);
  const invalidatePaste=()=>{pasteGeneration.current++;paste.current?.abort();paste.current=null;};
  const pasteIntent=JSON.stringify([p.value,p.categoryIds,p.intentRevision]);
- useLayoutEffect(()=>{invalidatePaste();selectionRequest.current?.abort();return()=>{invalidatePaste();selectionRequest.current?.abort();};},[pasteIntent,p.scope]);
- const [selecting,setSelecting]=useState(false);
- useEffect(()=>()=>selectionRequest.current?.abort(),[p.value,signature]);
+ useLayoutEffect(()=>{invalidatePaste();return()=>invalidatePaste();},[pasteIntent,p.scope]);
  useLayoutEffect(()=>{const measure=()=>{const next=measureCandidateGeometry(p.host);setGeometry(current=>current.left===next.left&&current.width===next.width&&current.viewport===next.viewport&&current.filterRight===next.filterRight?current:next);};const ro=new ResizeObserver(measure);ro.observe(p.host);window.addEventListener('resize',measure);measure();return()=>{ro.disconnect();window.removeEventListener('resize',measure);};},[p.host]);
  const run=(page:number)=>query.run({kind:p.kind,search:input.trim(),page,pageSize:20,selectedIds:(refs.current.value??[]).map(x=>x.id),categoryIds:[...p.categoryIds]});
  useEffect(()=>{if(!open||p.kind==='product'&&!input.trim())return;setItems([]);setLoaded(null);const timer=setTimeout(()=>{void run(1);},input.trim()?180:0);return()=>{clearTimeout(timer);query.cancel();};},[open,signature]);
- const mounted=useRef(false);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(previewFrame.current!==null)cancelAnimationFrame(previewFrame.current);query.cancel();paste.current?.abort();selectionRequest.current?.abort();queueMicrotask(()=>{if(!mounted.current)query.dispose();});};},[query]);
+ const mounted=useRef(false);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(previewFrame.current!==null)cancelAnimationFrame(previewFrame.current);query.cancel();paste.current?.abort();queueMicrotask(()=>{if(!mounted.current)query.dispose();});};},[query]);
  useEffect(()=>{if(state.phase==='success'&&state.success){const {parameters,data}=state.success;const own=JSON.stringify([parameters.search,parameters.categoryIds]);if(own!==signatureRef.current)return;setItems(previous=>parameters.page===1?data.items:[...new Map([...previous,...data.items].map(item=>[item.id,item])).values()]);setLoaded({signature:own,page:data.page,total:data.exactTotal});}if(state.phase==='error'&&state.error instanceof HttpQueryError&&(state.error.kind==='forbidden'||state.error.kind==='unauthenticated')){refs.current.onAccessFailure(state.error);p.scope.dispose();}},[state]);
  const verifiedParents=useVerifiedCategoryParents({scope:p.scope,items,active:open&&p.kind==='category'&&loaded?.signature===signature,intent:signature,denied:p.onAccessFailure,lookup:(parent,page,signal)=>p.reader.readCandidates({parameters:{kind:'category',search:parent.label,page,pageSize:20,selectedIds:[],categoryIds:[...p.categoryIds]},signal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:null})});
- const allLabel=p.kind==='category'?'全部分类':'全部'+labels[p.kind];
- const selected=p.value??[];
+ const allLabel=p.kind==='category'?'全部分类':'全部'+labels[p.kind],selected=p.value??[];
  const names=useMemo(()=>new Map([[ALL,allLabel],...items.map(x=>[x.id,x.label] as const),...verifiedParents.map(x=>[x.id,x.label] as const),...selected.map(x=>[x.id,x.label] as const)]),[items,verifiedParents,p.value,p.kind]);
  const tagLimit=useMemo(()=>{const canvas=document.createElement('canvas').getContext('2d');if(!canvas)return 1;canvas.font='13px Arial';const values=selected.slice(0,3).map(x=>Math.min(canvas.measureText(x.label).width+37,geometry.width-50));for(let n=Math.min(3,selected.length);n>1;n--)if(values.slice(0,n).reduce((a,b)=>a+b,0)+(n-1)*4+(selected.length>n?92:42)<=geometry.width)return n;return 1;},[selectionSignature,geometry.width]);
  const busy=state.phase==='loading';
@@ -70,11 +57,8 @@ function CandidateContent(p:CandidateSelectProps&{portal:HTMLElement;host:HTMLEl
  const resolveCodes=async(codes:readonly string[])=>{invalidatePaste();const generation=pasteGeneration.current,own=new AbortController();paste.current=own;const signal=AbortSignal.any([own.signal,p.scope.signal]);const intent=pasteIntent,selectedBefore=[...(p.value??[])];const categories=[...p.categoryIds];let requests=0;const active=()=>!signal.aborted&&p.scope.active&&paste.current===own&&pasteGeneration.current===generation;try{const results=await runBoundedReads(codes,signal,async(code,_index,operationSignal)=>{for(let page=1;;page++){if(!active())throw new DOMException('已取消','AbortError');const data=await pool.read(operationSignal,()=>{if(!active())throw new DOMException('已取消','AbortError');if(++requests>400)throw new Error('一次粘贴的款号太多，请分批粘贴，当前选择已保留。');return p.reader.readCandidates({parameters:{kind:'product',search:code,page,pageSize:20,selectedIds:[],categoryIds:categories},signal:operationSignal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:null});});if(!active())throw new DOMException('已取消','AbortError');const exact=data.items.filter(x=>x.code?.toLocaleLowerCase()===code.toLocaleLowerCase());if(exact.length===1)return exact[0]!;if(page*20>=data.exactTotal)return null;}});if(!active()||intent!==JSON.stringify([refs.current.value,refs.current.categoryIds,refs.current.intentRevision]))return;const found=results.filter((x):x is NonNullable<typeof x>=>!!x),next=[...new Map([...selectedBefore,...found.map(x=>({id:x.id,label:x.code!}))].map(x=>[x.id,x])).values()];assertSelectionBudget(next,INVENTORY_MAX_SELECTIONS);p.onChange(next);saveHistory([...new Set([...found.map(x=>x.code!).reverse(),...history])].slice(0,15));setInput('');if(found.length<codes.length)notify(`${codes.length-found.length} 个款号未匹配，已跳过`);}catch(e){if(!active())return;if(e instanceof HttpQueryError&&(e.kind==='forbidden'||e.kind==='unauthenticated')){p.onAccessFailure(e);p.scope.dispose();}else notify(e instanceof Error&&!(e instanceof HttpQueryError)?e.message:'商品读取失败，请重试；当前选择已保留。');}finally{if(paste.current===own)paste.current=null;}};
  const status=<>{state.phase==='error'?<div className="inv-filter-empty" role="alert">读取失败 <button type="button" className="btn ghost" onClick={()=>void run(loaded?loaded.page+1:1)}>重试</button></div>:busy?<div className="inv-filter-empty" role="status">正在读取…</div>:null}</>;
  if(p.kind==='product'){
-  const preview=items.find(x=>x.id===previewId)??items[0];
-  const availableWidth=Math.max(0,geometry.viewport-geometry.left-12);
-  const alignedWidth=geometry.filterRight?geometry.filterRight-geometry.left:0;
-  const popupWidth=Math.min(!input.trim()||!items.length?geometry.width:Math.max(geometry.width+308,alignedWidth),availableWidth);
-  const listWidth=Math.min(geometry.width,Math.max(250,popupWidth-308));
+  const preview=items.find(x=>x.id===previewId)??items[0],availableWidth=Math.max(0,geometry.viewport-geometry.left-12),alignedWidth=geometry.filterRight?geometry.filterRight-geometry.left:0;
+  const popupWidth=Math.min(!input.trim()||!items.length?geometry.width:Math.max(geometry.width+308,alignedWidth),availableWidth),listWidth=Math.min(geometry.width,Math.max(250,popupWidth-308));
   return <Select ref={selectRef as never} id="iw-arco-select" className={selected.length?'inv-has-tags':''} aria-label="商品搜索，多选" mode="multiple" showSearch value={selected.map(x=>x.id)} inputValue={input} filterOption={false} size="default" arrowIcon={<IconSearch/>}
    renderTag={({value,closable,onClose})=><Tag className="inv-tag" closable={closable} onClose={onClose}><button type="button" className="inv-tag-copy" title={'点击复制款号 '+(names.get(String(value))??value)} onMouseDown={e=>e.preventDefault()} onClick={e=>{e.stopPropagation();const item=items.find(x=>x.id===value);void copyProductCode(item?.code??names.get(String(value))??String(value),notify); }}>{items.find(x=>x.id===value)?.code??names.get(String(value))??String(value)}</button></Tag>}
    maxTagCount={{count:tagLimit,render:n=><span className="inv-count">+{n} 更多</span>,showPopover:false}} placeholder="商品款号 / 名称 / 系统货号" notFoundContent={<div className="inv-no-result">{busy?'正在读取…':state.phase==='error'?'读取失败':'没有匹配商品，可继续输入'}</div>} getPopupContainer={()=>p.portal} triggerProps={{position:'bl',autoAlignPopupWidth:false,popupStyle:{width:popupWidth}}}
@@ -84,24 +68,7 @@ function CandidateContent(p:CandidateSelectProps&{portal:HTMLElement;host:HTMLEl
     {!input.trim()?(history.length?history.map((code,index)=><Select.Option key={code} value={'__recent__'+index}><span className="inv-recent"><span title={code}>{code}</span><button type="button" aria-label={'删除最近搜索 '+code} onMouseDown={e=>{e.preventDefault();e.stopPropagation();}} onClick={e=>{e.stopPropagation();saveHistory(history.filter(x=>x!==code));}}>×</button></span></Select.Option>):<Select.Option value="__recent_empty__" disabled>暂无最近搜索</Select.Option>):items.map(item=><Select.Option key={item.id} value={item.id} disabled={!!item.disabled} onMouseEnter={()=>setPreviewId(item.id)}><span className="inv-option-row"><span className="inv-option-code">{item.code}</span><span className="inv-option-name">{item.name}</span></span></Select.Option>)}
    </Select>;
  }
- const roots=categoryFilterRoots(items,verifiedParents,p.kind==='category');
- const completeCandidates=loaded?.signature===signature&&!input.trim()&&items.length===loaded.total;
- const checked=checkedFilterValues(p.value,items,completeCandidates,p.kind==='category'),allSelected=checked.includes(ALL);
- // Commit async selection before clearing its search; optionChecked is an
- // automatic reset from that same click, not a new user search intent.
- const choose=async(next:unknown,extra:Parameters<typeof resolveFilterSelection>[3])=>{
-  invalidatePaste();
-  selectionRequest.current?.abort();const own=new AbortController();selectionRequest.current=own;const signal=AbortSignal.any([own.signal,p.scope.signal]);setSelecting(true);
-  try{
-   const result=await resolveFilterSelection(p.value,verifiedParents.length?[...items,...verifiedParents]:items,next,extra,async()=>{
-    const result:Candidate[]=[];for(let page=1;;page++){if(signal.aborted)throw new DOMException('已取消','AbortError');const data=await p.reader.readCandidates({parameters:{kind:p.kind,search:'',page,pageSize:20,selectedIds:[],categoryIds:[...p.categoryIds]},signal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:null});result.push(...data.items);if(new Set(result.filter(item=>!('disabled'in item&&item.disabled)).map(item=>item.id)).size>INVENTORY_MAX_SELECTIONS+1)throw new SelectionBudgetError(INVENTORY_MAX_SELECTIONS);if(page*20>=data.exactTotal)return result;}
-   },completeCandidates,INVENTORY_MAX_SELECTIONS,p.kind==='category');
-   if(!signal.aborted&&selectionRequest.current===own){p.onChange(result);setInput('');}
-  }catch(e){if(signal.aborted)return;if(e instanceof HttpQueryError&&(e.kind==='forbidden'||e.kind==='unauthenticated')){p.onAccessFailure(e);p.scope.dispose();}else notify(e instanceof Error&&!(e instanceof HttpQueryError)?e.message:'读取完整候选失败，当前选择已保留，请重试。');}
-  finally{if(selectionRequest.current===own){selectionRequest.current=null;setSelecting(false);}}
- };
- return <TreeSelect renderTag={renderTreeFilterTag} ref={selectRef as never} loading={selecting} allowClear className={allSelected?'inv-all-selected':p.kind==='category'?'inventory-category-tree':''} aria-label={labels[p.kind]+'，多选'} style={{width:'100%'}} treeData={[{key:ALL,value:ALL,title:allLabel},...roots]} treeCheckable multiple treeCheckStrictly treeCheckedStrategy={TreeSelect.SHOW_ALL} showSearch={{retainInputValueWhileSelect:false}} onSearch={()=>{ /* Remote results already filtered; bypass Arco cached local hitKeys. */ }} inputValue={input} onInputValueChange={(value,reason)=>{if(reason!=='optionChecked'){invalidatePaste();setInput(value);}}} value={checked} placeholder={'搜索'+labels[p.kind]} notFoundContent={<div className="inv-filter-empty">没有匹配的{labels[p.kind]}</div>}
-  maxTagCount={{count:allSelected?1:tagLimit,render:n=>allSelected?null:<span className="inv-filter-count">+{n} 更多</span>,showPopover:false}} renderFormat={(_,id)=>names.get(typeof id==='string'?id:id.value)??String(id)} getPopupContainer={()=>p.portal} triggerProps={{position:'bl',autoAlignPopupWidth:false,popupStyle:{width:Math.min(Math.max(geometry.width,300),innerWidth-p.host.getBoundingClientRect().left-12)}}}
-  onVisibleChange={visible=>{setOpen(visible);if(!visible){if(previewFrame.current!==null)cancelAnimationFrame(previewFrame.current);previewFrame.current=null;invalidatePaste();query.cancel();}}} onChange={(next,extra)=>void choose(next,extra)}
-  dropdownRender={menu=><div onScrollCapture={scroll}><div className="inv-filter-tools">{loaded?'匹配 '+loaded.total+' 项':'请选择'} · {allSelected?'全部':`已选 ${selected.length} 项`}</div>{menu}{input.trim()&&state.phase==='success'&&loaded?.signature===signature&&loaded.total===0&&<div className="inv-filter-empty">{p.kind==='category'?'暂无数据':<>没有匹配的{labels[p.kind]}</>}</div>}{status}</div>}/>;
+ const roots=p.kind==='category'?categoryFilterRoots(items,verifiedParents,true):undefined,totalCount=loaded?.signature===signature?loaded.total:null;
+ const loadAllMatches=async(term:string,abortSignal:AbortSignal)=>{const signal=AbortSignal.any([abortSignal,p.scope.signal]),collected:Candidate[]=[],merged=new Set((refs.current.value??[]).map(x=>x.id));for(let page=1;;page++){if(signal.aborted)throw new DOMException('已取消','AbortError');const data=await p.reader.readCandidates({parameters:{kind:p.kind,search:term,page,pageSize:20,selectedIds:[],categoryIds:[...refs.current.categoryIds]},signal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:null});collected.push(...data.items);for(const row of data.items)if(!row.disabled)merged.add(row.id);if(merged.size>INVENTORY_MAX_SELECTIONS)throw new SelectionBudgetError(INVENTORY_MAX_SELECTIONS);if(page*20>=data.exactTotal||data.items.length===0)return collected;}};
+ return <FilterMultiSelect portal={p.portal} host={p.host} label={labels[p.kind]} allLabel={allLabel} searchPlaceholder={p.kind==='warehouse'?'搜索仓库名称…':`搜索${labels[p.kind]}…`} countUnit={p.kind==='warehouse'?'个仓库':'项'} summaryUnit={p.kind==='warehouse'?'仓':'项'} selected={selected} items={items} {...(roots?{treeNodes:roots}:{})} totalCount={totalCount} search={input} loading={busy} maxSelections={INVENTORY_MAX_SELECTIONS} {...(p.intentRevision!==undefined?{resetEpoch:p.intentRevision}:{})} emptyMessage={input.trim()&&state.phase==='success'&&loaded?.signature===signature&&loaded.total===0?`没有匹配的${labels[p.kind]}`:''} status={status} onOpenChange={visible=>{setOpen(visible);if(!visible){invalidatePaste();query.cancel();}}} onSearchChange={value=>{invalidatePaste();setInput(value);}} onLoadMore={more} onLoadAllMatches={loadAllMatches} onChange={next=>p.onChange(next?.length?next:null)} onError={notify} onUnhandledError={error=>{if(error instanceof HttpQueryError&&(error.kind==='forbidden'||error.kind==='unauthenticated')){p.onAccessFailure(error);p.scope.dispose();}else notify('读取匹配项失败，当前选择已保留，请重试。');}}/>;
 }
