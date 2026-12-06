@@ -229,6 +229,7 @@ export class SalesProposalSession {
         const netDue = this.#computeNetDue(draft, emptyEntries(), null);
         if (netDue === null) return false;
         const row = draft.settlements[0]!;
+        if (!row.method) return false;
         return ((row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount)) === netDue;
       } catch { return false; }
     })();

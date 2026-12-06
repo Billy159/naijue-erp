@@ -20,7 +20,8 @@ export function* yintaiProductRows(product: InventoryProduct, details: Metadata)
       }
       if (!skuId) continue;
       const barcode = details.barcodes.get(skuId) ?? '';
-      const key = barcode === '' ? `empty:${group.color.label}\0${size.label}` : `sku:${skuId}`;
+      const colorKey = group.color.id ?? group.color.label;
+      const key = barcode === '' ? `empty:${colorKey}\0${size.id}` : `sku:${skuId}`;
       const existing = buckets.get(key);
       if (existing) {
         existing.sum += sum;

@@ -442,6 +442,24 @@ test('Item 11a & 11b: SalesProposalSession auto-syncs saved single-payment draft
   assert.ok(prop2, `saveProposal failed: ${JSON.stringify(session.getSnapshot().errors)}`);
   assert.equal(prop2.responsibleStaffId, null);
   scope.dispose();
+
+  // Unknown-method historical saved settlement must stay manual so line/discount edits do not corrupt it
+  const histScope = new ReadScope({ accountId: salesActor.accountId, sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' }, 'route-2', null, () => {});
+  const histSession = new SalesProposalSession(histScope, {
+    async readSalesReferences() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
+    async readProducts() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
+    async readProductSkus() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
+    async readSizeGroups() { return { items: [], total: 0, page: 1, pageSize: 20 as const }; },
+  });
+  assert.equal(histSession.initializeFromSaved({
+    businessType: 'SALE', businessDate: businessDate('2026-12-07'), note: '', orderDiscount: '0.00',
+    hall, customer, warehouse, salesperson,
+    lines: [{ key: 'l1', product, sku, quantity: '2', dealPrice: '500.00', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }],
+    settlements: [{ key: 's-hist', method: null, account, direction: 'RECEIVE', amount: '1000.00' }],
+  }), true);
+  histSession.setHeader({ orderDiscount: '100.00' });
+  assert.equal(histSession.getSnapshot().draft.settlements[0]!.amount, '1000.00');
+  histScope.dispose();
 });
 
 test('Item 12b-ii & 12b-iii: Yintai aggregates empty-barcode multi-fit rows and 12-row sales slip + 2 settlements fit on 1 page', async () => {
@@ -456,6 +474,19 @@ test('Item 12b-ii & 12b-iii: Yintai aggregates empty-barcode multi-fit rows and 
   const merged = [...yintaiProductRows(product, { systemCode: 'SYS', retailPrice: '399.00', barcodes: new Map() })];
   assert.equal(merged.length, 1);
   assert.equal(merged[0]![8], '7');
+
+  // Empty-barcode rows with distinct color IDs sharing the same display name must NOT merge or cancel out
+  const distinctColorSameName = {
+    code: 'MF-DUP-COL', name: '同名异色款', categoryLabel: '裤装',
+    sizes: [{ id: 'sz-170', label: '170' }],
+    colorFits: [
+      { color: { id: 'col-1', label: '黑色' }, rows: [{ warehouse: { id: 'w1', label: '总仓' }, cells: { 'sz-170': { state: 'known', quantity: '5', skuId: 'sku-c1' } }, total: { knownQuantity: '5', unknownCells: 0, completeness: 'complete' } }] },
+      { color: { id: 'col-2', label: '黑色' }, rows: [{ warehouse: { id: 'w1', label: '总仓' }, cells: { 'sz-170': { state: 'known', quantity: '-5', skuId: 'sku-c2' } }, total: { knownQuantity: '-5', unknownCells: 0, completeness: 'complete' } }] },
+    ],
+  } as unknown as InventoryProduct;
+  const distinctColorRows = [...yintaiProductRows(distinctColorSameName, { systemCode: 'SYS', retailPrice: '199.00', barcodes: new Map() })];
+  assert.equal(distinctColorRows.length, 2);
+  assert.deepEqual(distinctColorRows.map(r => r[8]), ['5', '-5']);
 
   // Offsetting +5 / -5 across different fits must NOT skip fallback barcode lookup when inline metadata is absent
   const prodId = ssid('product', 990);
