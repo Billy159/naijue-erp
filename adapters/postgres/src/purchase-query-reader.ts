@@ -131,9 +131,9 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
       const aggMap = new Map<string, { inQty: bigint; retQty: bigint; netQty: bigint; summary: string | null }>();
       if (pageIds.length > 0) {
         const aggs = (await query(`SELECT page.id AS purchase_id,
-          COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity ELSE 0 END), 0)::text AS in_qty,
-          COALESCE(SUM(CASE WHEN l.quantity < 0 THEN -l.quantity ELSE 0 END), 0)::text AS ret_qty,
-          COALESCE(SUM(l.quantity), 0)::text AS net_qty,
+          COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity::numeric ELSE 0 END), 0)::text AS in_qty,
+          COALESCE(SUM(CASE WHEN l.quantity < 0 THEN -(l.quantity::numeric) ELSE 0 END), 0)::text AS ret_qty,
+          COALESCE(SUM(l.quantity::numeric), 0)::text AS net_qty,
           (SELECT string_agg(prod, '、' ORDER BY first_no) FROM (
             SELECT coalesce(l2.product_code_snapshot, '') || CASE WHEN l2.product_name_snapshot IS NOT NULL THEN ' ' || l2.product_name_snapshot ELSE '' END AS prod,
               MIN(l2.line_no) AS first_no
@@ -176,9 +176,9 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
       const row = (await query(`WITH matched AS (SELECT h.id, h.total_amount ${RELATIONS} WHERE ${p.where()})
         SELECT COUNT(DISTINCT m.id)::text AS doc_count,
           COALESCE((SELECT SUM(m2.total_amount::numeric) FROM matched m2), 0)::text AS total_amount,
-          COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity ELSE 0 END), 0)::text AS in_qty,
-          COALESCE(SUM(CASE WHEN l.quantity < 0 THEN -l.quantity ELSE 0 END), 0)::text AS ret_qty,
-          COALESCE(SUM(l.quantity), 0)::text AS net_qty
+          COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity::numeric ELSE 0 END), 0)::text AS in_qty,
+          COALESCE(SUM(CASE WHEN l.quantity < 0 THEN -(l.quantity::numeric) ELSE 0 END), 0)::text AS ret_qty,
+          COALESCE(SUM(l.quantity::numeric), 0)::text AS net_qty
         FROM matched m LEFT JOIN naijue_erp.purchase_line l ON l.purchase_id = m.id AND l.is_current`, p.values)).rows[0]!;
       return {
         documentCount: bigintVal(row.doc_count), incomingQuantity: bigintVal(row.in_qty),

@@ -679,6 +679,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
           export { createElement, act } from 'react';
           export { createRoot } from 'react-dom/client';
           export { PurchasesEditor, buildInitialPurchaseRows } from './apps/web/src/app/runtime/documents/purchases-editor.tsx';
+          export { HttpQueryError } from './apps/web/src/transport/http-query.ts';
         `,
         resolveDir: REPO_ROOT,
         sourcefile: 'purchase-editor-entry.tsx',
@@ -707,6 +708,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       createRoot: (host: HTMLElement) => { render(node: unknown): void; unmount(): void };
       PurchasesEditor: unknown;
       buildInitialPurchaseRows: (detail: unknown) => Array<{ unitPrice: string; cells: Record<string, { quantity: string }> }>;
+      HttpQueryError: new (kind: string, code: string, status?: number | null) => Error;
     };
     actFn = mod.act;
 
@@ -765,6 +767,8 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     let defaultsShouldThrow = true;
     let dirtyStateAtOnSaved: boolean | null = null;
     let latestDirty = false;
+    let latestUnresolved = false;
+    let rejectWith422Once = true;
     const context = new ReadContext({ accountId: '00000000-0000-4000-8000-000000000501', sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' });
     const scope = context.createScope('purchase-editor-retry');
     const host = dom.window.document.getElementById('root') as HTMLElement;
@@ -786,6 +790,10 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
           },
           async save(rk: string, input: { purchaseId: string | null; expectedVersion: number | null }) {
             saveCalls.push({ requestKey: rk, purchaseId: input.purchaseId, expectedVersion: input.expectedVersion });
+            if (rejectWith422Once) {
+              rejectWith422Once = false;
+              throw new mod.HttpQueryError('http', 'EMPTY_DOCUMENT', 422);
+            }
             const res = { operationId: `op-s-${saveCalls.length}`, purchaseId: input.purchaseId ?? '00000000-0000-4000-8000-000000000101', version: (input.expectedVersion ?? 0) + 1, status: 'DRAFT' as const, ledgerEntryIds: [] };
             committedReceipts.set(rk, res);
             if (failFirstSave) { failFirstSave = false; throw new Error('lost save response'); }
@@ -826,6 +834,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
         onSaved: (id: string, approved: boolean) => { dirtyStateAtOnSaved = latestDirty; savedEvent = { id, approved }; },
         onVoided: () => {},
         onDirtyChange: (d: boolean) => { latestDirty = d; },
+        onUnresolvedWriteChange: (u: boolean) => { latestUnresolved = u; },
         notify: () => {},
         denied: () => {},
       }));
@@ -879,9 +888,17 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     const approveBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '审核入库') as HTMLButtonElement;
+    // 422 validation rejection must clear unresolved write immediately so user is never trapped
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(latestUnresolved, false, 'HTTP 422 rejection must clear unresolved write flag');
     assert.equal(saveCalls.length, 1);
+    assert.ok(saveCalls[0]!.purchaseId, 'SAVE must always pin a non-null purchaseId');
+
+    // Next click: commits SAVE (v1->v2) on server but loses response -> unresolved stays true
+    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(saveCalls.length, 2);
     assert.equal(approveCalls.length, 0);
+    assert.equal(latestUnresolved, true, 'Uncertain transport error must keep unresolved write guarded');
 
     // Edit remarks while SAVE outcome was uncertain -> retry checks readReceipt, adopts v2, then saves v2->v3 on SAME purchaseId!
     await actFn!(async () => {
@@ -890,17 +907,18 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     });
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
     assert.equal(receiptCalls.length, 1, 'Retry after uncertain SAVE must check server receipt first');
-    assert.equal(saveCalls.length, 2);
-    assert.equal(saveCalls[1]!.expectedVersion, 2, 'After recovering committed v2 receipt, edited retry must update v2 -> v3');
+    assert.equal(saveCalls.length, 3);
+    assert.equal(saveCalls[2]!.expectedVersion, 2, 'After recovering committed v2 receipt, edited retry must update v2 -> v3');
     assert.equal(approveCalls.length, 1);
     assert.equal(approveCalls[0]!.version, 3);
     assert.match(dom.window.document.body.textContent ?? '', /草稿已保存，但审核失败/);
 
-    // Third click: checks APPROVE receipt, sees committed v4 approval, clears dirty synchronously BEFORE onSaved
+    // Final click: checks APPROVE receipt, sees committed v4 approval, clears dirty synchronously BEFORE onSaved
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
     assert.equal(receiptCalls.length, 2);
     assert.equal(approveCalls.length, 1, 'Committed approval recovered via receipt must not resend APPROVE');
     assert.equal(dirtyStateAtOnSaved, false, 'onDirtyChange(false) must fire synchronously BEFORE onSaved');
+    assert.equal(latestUnresolved, false);
     assert.deepEqual(savedEvent, { id: '00000000-0000-4000-8000-000000000101', approved: true });
     context.clear();
   } finally {

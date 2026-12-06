@@ -72,7 +72,9 @@ function freshRowKey() {
   return `purchase-row-${nextRowSeq++}`;
 }
 function isDefiniteNonCommit(err: unknown): boolean {
-  return err instanceof HttpQueryError && ['invalid-request', 'forbidden', 'unauthenticated', 'not-found', 'conflict', 'too-large'].includes(err.kind);
+  if (!(err instanceof HttpQueryError)) return false;
+  if (['invalid-request', 'forbidden', 'unauthenticated', 'not-found', 'conflict', 'too-large'].includes(err.kind)) return true;
+  return err.status !== null && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
 }
 function rowScanSign(row: MatrixRow, bt: PurchaseBusinessType): 'IN' | 'OUT' | 'EMPTY' | 'MIXED' {
   if (bt === 'RETURN') return 'OUT';
@@ -166,6 +168,7 @@ export function PurchasesEditor(p: {
   const [savedDoc, setSavedDoc] = useState<{ id: string; version: number } | null>(() => (initH ? { id: initH.id, version: initH.version } : null));
   const savedDocRef = useRef<{ id: string; version: number } | null>(savedDoc);
   savedDocRef.current = savedDoc;
+  const pinnedNewIdRef = useRef<string>(initH?.id ?? globalThis.crypto.randomUUID());
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -450,6 +453,7 @@ export function PurchasesEditor(p: {
       }
     }
     if (!lines.length) return { error: '请至少录入一条数量不为 0 的商品明细。' };
+    if (lines.length > 200) return { error: '单张进货单最多支持 200 条非零规格明细，请拆单录入。' };
     return { lines };
   };
 
@@ -459,36 +463,41 @@ export function PurchasesEditor(p: {
     setBusy(true); setError(''); syncUnresolved(true);
     try {
       let target = savedDocRef.current;
+      let reuseSaveKey: string | null = null;
       // Recover any uncertain prior SAVE via server receipt before deciding whether to SAVE again
       if (pendingSaveKeyRef.current !== null) {
-        const recovered = await p.client.readReceipt(pendingSaveKeyRef.current, p.scope.signal);
-        pendingSaveKeyRef.current = null;
+        const prevKey = pendingSaveKeyRef.current;
+        const recovered = await p.client.readReceipt(prevKey, p.scope.signal);
         if (recovered !== null) {
+          pendingSaveKeyRef.current = null;
           target = { id: recovered.purchaseId, version: recovered.version };
           savedDocRef.current = target;
           setSavedDoc(target);
           pendingApproveRef.current = null;
           if (!editedDuringPendingSaveRef.current) markClean();
           else editedDuringPendingSaveRef.current = false;
+        } else if (!editedDuringPendingSaveRef.current) {
+          // Receipt not found yet (possible slow in-flight POST): keep the same requestKey
+          reuseSaveKey = prevKey;
         } else {
+          pendingSaveKeyRef.current = null;
           editedDuringPendingSaveRef.current = false;
         }
       }
       if (!andApprove || !target || dirtyRef.current) {
-        const saveKey = p.newRequestKey();
-        pendingSaveKeyRef.current = saveKey;
-        editedDuringPendingSaveRef.current = false;
-        try {
-          const saveRes = await p.client.save(saveKey, {
-            purchaseId: target?.id ?? null,
-            expectedVersion: target?.version ?? null,
+        const runSave = async (purchaseId: string, expectedVersion: number | null, requestKey: string) => {
+          pendingSaveKeyRef.current = requestKey;
+          editedDuringPendingSaveRef.current = false;
+          const saveRes = await p.client.save(requestKey, {
+            purchaseId,
+            expectedVersion,
             businessDate: date,
             businessType,
             supplierId: supplier!.id,
             warehouseId: warehouse!.id,
             responsibleStaffId: responsible?.id ?? null,
             note: note.trim() || null,
-            lines: check.lines,
+            lines: check.lines!,
           }, p.scope.signal);
           pendingSaveKeyRef.current = null;
           pendingApproveRef.current = null;
@@ -496,11 +505,32 @@ export function PurchasesEditor(p: {
           savedDocRef.current = target;
           setSavedDoc(target);
           markClean();
+          return target;
+        };
+        const saveKey = reuseSaveKey ?? p.newRequestKey();
+        try {
+          target = await runSave(target?.id ?? pinnedNewIdRef.current, target?.version ?? null, saveKey);
         } catch (saveErr) {
-          if (isDefiniteNonCommit(saveErr)) { pendingSaveKeyRef.current = null; editedDuringPendingSaveRef.current = false; }
-          throw saveErr;
+          if (target === null && saveErr instanceof HttpQueryError && saveErr.status === 409 && saveErr.code === 'VERSION_CONFLICT') {
+            // A delayed initial POST for pinnedNewIdRef just committed before this retry; adopt it and update v1 -> v2
+            const existing = await p.client.readDetail(pinnedNewIdRef.current, p.scope.signal);
+            if (existing.document.header.status === 'DRAFT') {
+              const adopted = { id: existing.document.header.id, version: existing.document.header.version };
+              savedDocRef.current = adopted;
+              setSavedDoc(adopted);
+              pendingSaveKeyRef.current = null;
+              target = await runSave(adopted.id, adopted.version, p.newRequestKey());
+            } else {
+              pendingSaveKeyRef.current = null;
+              throw saveErr;
+            }
+          } else {
+            if (isDefiniteNonCommit(saveErr)) { pendingSaveKeyRef.current = null; editedDuringPendingSaveRef.current = false; }
+            throw saveErr;
+          }
         }
       }
+      if (!target) throw new Error('进货单保存状态异常，请重试。');
       if (andApprove) {
         const targetKey = `${target.id}:${target.version}`;
         if (pendingApproveRef.current?.targetKey === targetKey) {

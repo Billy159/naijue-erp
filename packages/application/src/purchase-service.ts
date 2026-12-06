@@ -96,7 +96,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
       requireDomain(submitted.requestKey.length > 0, "INVALID_REQUEST_KEY", "缺少操作请求键");
       const parsedProposal = submitted.action === "SAVE" ? parsePurchaseSaveProposal(submitted.proposal) : null;
       if (submitted.action === "SAVE") {
-        requireDomain((parsedProposal!.purchaseId === null) === (submitted.expectedVersion === null), "INVALID_VERSION", "新建与编辑版本号不一致");
+        requireDomain(parsedProposal!.purchaseId !== null || submitted.expectedVersion === null, "INVALID_VERSION", "编辑已有单据必须提供单据编号");
       }
       const fingerprint = requestHash({ ...submitted, actor: { accountId: submitted.actor.accountId } });
       return unitOfWork.transaction(async tx => {

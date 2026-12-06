@@ -220,3 +220,31 @@ test("purchase service: RETURN forbids positive quantities and SALESPERSON is fo
     (err: { code?: string }) => err.code === "FORBIDDEN",
   );
 });
+
+test("purchase service: client-pinned purchaseId on create prevents duplicate drafts under concurrent request keys", async () => {
+  const env = createMemoryPurchaseUow();
+  const pinnedId = ID("purchase", 888);
+  const first = await env.service.execute({
+    actor: env.warehouse, requestKey: "pin-1", action: "SAVE", expectedVersion: null,
+    proposal: {
+      purchaseId: pinnedId, businessDate: "2026-12-07", businessType: "PURCHASE",
+      supplierId: env.supplierId, warehouseId: env.warehouseId, note: null,
+      lines: [{ skuId: env.skuA, quantity: "2", unitPrice: "50.00" }],
+    },
+  });
+  assert.equal(first.purchaseId, pinnedId);
+  assert.equal(first.version, 1);
+
+  await assert.rejects(
+    () => env.service.execute({
+      actor: env.warehouse, requestKey: "pin-2", action: "SAVE", expectedVersion: null,
+      proposal: {
+        purchaseId: pinnedId, businessDate: "2026-12-07", businessType: "PURCHASE",
+        supplierId: env.supplierId, warehouseId: env.warehouseId, note: "race",
+        lines: [{ skuId: env.skuA, quantity: "2", unitPrice: "50.00" }],
+      },
+    }),
+    (err: { code?: string }) => err.code === "VERSION_CONFLICT",
+  );
+  assert.equal(env.docs.size, 1);
+});

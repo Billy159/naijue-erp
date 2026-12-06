@@ -116,7 +116,7 @@ export function PurchasesDetail(p: {
       p.notify('进货单已弃审，库存已回滚，现可直接修改。');
       p.onUnapproved(header.id);
     } catch (err) {
-      if (err instanceof HttpQueryError && ['invalid-request', 'forbidden', 'unauthenticated', 'not-found', 'conflict', 'too-large'].includes(err.kind)) {
+      if (err instanceof HttpQueryError && (['invalid-request', 'forbidden', 'unauthenticated', 'not-found', 'conflict', 'too-large'].includes(err.kind) || (err.status !== null && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429))) {
         pendingUnapproveRef.current = null;
       }
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
