@@ -253,52 +253,51 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
   async readReferences(actor: ActorContext, signal: AbortSignal): Promise<FinanceReferencesResult> {
     return this.snapshot(actor, signal, async query => {
-      const [hallsRes, accountsRes, catsRes, recentRes, partiesRes] = await Promise.all([
-        query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY name COLLATE "C", id`),
-        query(`
-          WITH ${FUND_MOVEMENTS_CTE},
-          bal AS (SELECT account_id, SUM(delta) AS balance FROM fund_movements GROUP BY account_id)
-          SELECT pa.id, pa.name, pa.enabled, pa.payment_method_id, pm.name AS payment_method_name,
-                 COALESCE(bal.balance, 0)::text AS current_balance
-          FROM naijue_erp.payment_account pa
-          JOIN naijue_erp.payment_method pm ON pm.id = pa.payment_method_id
-          LEFT JOIN bal ON bal.account_id = pa.id
-          ORDER BY pa.name COLLATE "C", pa.id
-        `),
-        query(`
-          SELECT c.id, c.kind, c.code, c.name, c.parent_id, p.name AS parent_name, c.stat_group, c.is_leaf, c.enabled, c.version
-          FROM naijue_erp.finance_category c
-          LEFT JOIN naijue_erp.finance_category p ON p.id = c.parent_id
-          ORDER BY c.kind, c.code COLLATE "C", c.id
-        `),
-        query(`
-          SELECT fl.category_id, COUNT(*)::int AS cnt
-          FROM naijue_erp.finance_document_line fl
-          JOIN naijue_erp.finance_document d ON d.id = fl.document_id
-          JOIN naijue_erp.finance_category c ON c.id = fl.category_id
-          WHERE d.status = 'APPROVED' AND c.kind = 'EXPENSE' AND c.enabled = true
-          GROUP BY fl.category_id
-          ORDER BY cnt DESC, fl.category_id
-          LIMIT 12
-        `),
-        query(`
-          WITH ${PARTY_MOVEMENTS_CTE},
-          bal AS (SELECT party_kind, party_id, SUM(net_delta) AS net_receivable FROM party_movements GROUP BY party_kind, party_id),
-          all_parties AS (
-            SELECT 'SUPPLIER'::text AS kind, id, code, name, NULL::text AS category, enabled FROM naijue_erp.supplier
-            UNION ALL
-            SELECT 'OTHER_PARTY'::text AS kind, id, code, name, category, enabled FROM naijue_erp.other_party
-            UNION ALL
-            SELECT 'CUSTOMER'::text AS kind, c.id, c.code, c.name, NULL::text AS category, c.enabled
-            FROM naijue_erp.customer c
-            WHERE c.enabled = true OR EXISTS (SELECT 1 FROM bal WHERE bal.party_kind = 'CUSTOMER' AND bal.party_id = c.id AND bal.net_receivable <> 0)
-          )
-          SELECT p.kind, p.id, p.code, p.name, p.category, p.enabled, COALESCE(bal.net_receivable, 0)::text AS net_receivable
-          FROM all_parties p
-          LEFT JOIN bal ON bal.party_kind = p.kind AND bal.party_id = p.id
-          ORDER BY CASE p.kind WHEN 'SUPPLIER' THEN 1 WHEN 'OTHER_PARTY' THEN 2 ELSE 3 END, p.name COLLATE "C", p.id
-        `),
-      ]);
+      // Execute sequentially on the leased snapshot connection (runtime27 leased clients reject concurrent queries)
+      const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY name COLLATE "C", id`);
+      const accountsRes = await query(`
+        WITH ${FUND_MOVEMENTS_CTE},
+        bal AS (SELECT account_id, SUM(delta) AS balance FROM fund_movements GROUP BY account_id)
+        SELECT pa.id, pa.name, pa.enabled, pa.payment_method_id, pm.name AS payment_method_name,
+               COALESCE(bal.balance, 0)::text AS current_balance
+        FROM naijue_erp.payment_account pa
+        JOIN naijue_erp.payment_method pm ON pm.id = pa.payment_method_id
+        LEFT JOIN bal ON bal.account_id = pa.id
+        ORDER BY pa.name COLLATE "C", pa.id
+      `);
+      const catsRes = await query(`
+        SELECT c.id, c.kind, c.code, c.name, c.parent_id, p.name AS parent_name, c.stat_group, c.is_leaf, c.enabled, c.version
+        FROM naijue_erp.finance_category c
+        LEFT JOIN naijue_erp.finance_category p ON p.id = c.parent_id
+        ORDER BY c.kind, c.code COLLATE "C", c.id
+      `);
+      const recentRes = await query(`
+        SELECT fl.category_id, COUNT(*)::int AS cnt
+        FROM naijue_erp.finance_document_line fl
+        JOIN naijue_erp.finance_document d ON d.id = fl.document_id
+        JOIN naijue_erp.finance_category c ON c.id = fl.category_id
+        WHERE d.status = 'APPROVED' AND c.kind = 'EXPENSE' AND c.enabled = true
+        GROUP BY fl.category_id
+        ORDER BY cnt DESC, fl.category_id
+        LIMIT 12
+      `);
+      const partiesRes = await query(`
+        WITH ${PARTY_MOVEMENTS_CTE},
+        bal AS (SELECT party_kind, party_id, SUM(net_delta) AS net_receivable FROM party_movements GROUP BY party_kind, party_id),
+        all_parties AS (
+          SELECT 'SUPPLIER'::text AS kind, id, code, name, NULL::text AS category, enabled FROM naijue_erp.supplier
+          UNION ALL
+          SELECT 'OTHER_PARTY'::text AS kind, id, code, name, category, enabled FROM naijue_erp.other_party
+          UNION ALL
+          SELECT 'CUSTOMER'::text AS kind, c.id, c.code, c.name, NULL::text AS category, c.enabled
+          FROM naijue_erp.customer c
+          WHERE c.enabled = true OR EXISTS (SELECT 1 FROM bal WHERE bal.party_kind = 'CUSTOMER' AND bal.party_id = c.id AND bal.net_receivable <> 0)
+        )
+        SELECT p.kind, p.id, p.code, p.name, p.category, p.enabled, COALESCE(bal.net_receivable, 0)::text AS net_receivable
+        FROM all_parties p
+        LEFT JOIN bal ON bal.party_kind = p.kind AND bal.party_id = p.id
+        ORDER BY CASE p.kind WHEN 'SUPPLIER' THEN 1 WHEN 'OTHER_PARTY' THEN 2 ELSE 3 END, p.name COLLATE "C", p.id
+      `);
 
       return {
         halls: hallsRes.rows.map(r => ({ id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled) })),
@@ -484,24 +483,22 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       requireDomain(rows.length === 1, "FINANCE_NOT_FOUND", "单据不存在");
       const r = rows[0]!;
 
-      const [lineRows, settleRows] = await Promise.all([
-        query(
-          `SELECT fl.id, fl.line_no, fl.category_id, fc.code AS category_code, fc.name AS category_name, fc.stat_group, fl.amount::text AS amount, fl.purpose
-           FROM naijue_erp.finance_document_line fl
-           JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id
-           WHERE fl.document_id = $1::uuid ORDER BY fl.line_no`,
-          [id],
-        ),
-        query(
-          `SELECT fs.id, fs.line_no, fs.payment_account_id, pa.name AS payment_account_name,
-                  fs.payment_method_id, pm.name AS payment_method_name, fs.amount::text AS amount
-           FROM naijue_erp.finance_document_settlement fs
-           JOIN naijue_erp.payment_account pa ON pa.id = fs.payment_account_id
-           LEFT JOIN naijue_erp.payment_method pm ON pm.id = fs.payment_method_id
-           WHERE fs.document_id = $1::uuid ORDER BY fs.line_no`,
-          [id],
-        ),
-      ]);
+      const lineRows = await query(
+        `SELECT fl.id, fl.line_no, fl.category_id, fc.code AS category_code, fc.name AS category_name, fc.stat_group, fl.amount::text AS amount, fl.purpose
+         FROM naijue_erp.finance_document_line fl
+         JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id
+         WHERE fl.document_id = $1::uuid ORDER BY fl.line_no`,
+        [id],
+      );
+      const settleRows = await query(
+        `SELECT fs.id, fs.line_no, fs.payment_account_id, pa.name AS payment_account_name,
+                fs.payment_method_id, pm.name AS payment_method_name, fs.amount::text AS amount
+         FROM naijue_erp.finance_document_settlement fs
+         JOIN naijue_erp.payment_account pa ON pa.id = fs.payment_account_id
+         LEFT JOIN naijue_erp.payment_method pm ON pm.id = fs.payment_method_id
+         WHERE fs.document_id = $1::uuid ORDER BY fs.line_no`,
+        [id],
+      );
 
       let partyCurrentNetReceivable: string | null = null;
       if (r.party_kind && r.party_id) {

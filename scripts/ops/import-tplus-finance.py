@@ -401,8 +401,10 @@ def build_migration_sql(
             if code not in sup_by_code and code not in cust_by_code:
                 ensure_other_party(code, name, grp)
 
-    # Always ensure dedicated bank-loan other_party for negative/positive 贷款 收入单
+    # Always ensure dedicated treasury/other-party accounts for bank loans, CDs/deposits, and non-loan income refunds
     bank_loan_party_id = ensure_other_party("WL-LOAN-BANK", "银行贷款往来（T+历史）", "银行借贷")
+    cd_invest_party_id = ensure_other_party("WL-CD-INVEST", "大额存单及定期往来（T+历史）", "银行借贷")
+    income_refund_party_id = ensure_other_party("WL-INCOME-REFUND", "其他收入冲回往来（T+历史）", "押金及其他")
 
     def resolve_party(code: str, name: str, prefer: str = "SUPPLIER") -> tuple[str, str]:
         c = (code or "").strip()
@@ -913,18 +915,20 @@ def build_migration_sql(
         for num, info in sr_grouped.items():
             raw_lines: list[tuple[str, str, Decimal]] = info["lines"]  # type: ignore[assignment]
             net_total = sum((a for _, _, a in raw_lines), ZERO)
-            if net_total == ZERO:
-                continue
-            is_loan = any(ic == "004" or "贷款" in iname or "借款" in str(info["note"] or "") for ic, iname, _ in raw_lines)
+            note_text = str(info["note"] or "")
+            is_loan = any(ic == "004" or "贷款" in iname or "借款" in note_text for ic, iname, _ in raw_lines)
+            is_cd_deposit = bool(re.search(r"大额存单|定期|存单|理财", note_text)) or any(
+                re.search(r"大额存单|定期|存单|理财", iname) for _, iname, _ in raw_lines
+            )
             cash_entries = sr_cash_by_num.get(num, [])
-            # Preserve exact per-account cash movement even when an income bill has mixed +/- settlements:
+
+            # Preserve exact per-account cash movement BEFORE skipping zero-net bills:
             # net by account first, then represent any opposite-sign offset as an explicit ACCOUNT_TRANSFER
             # between disjoint accounts so every account balance and the net cash sum conserve to the penny.
-            abs_amt = abs(net_total)
             acc_net: dict[str, Decimal] = {}
             for aid, a in cash_entries:
                 acc_net[aid] = acc_net.get(aid, ZERO) + a
-            expect_inflow = net_total > ZERO
+            expect_inflow = net_total >= ZERO
             sign = Decimal("1") if expect_inflow else Decimal("-1")
             prim_list = sorted(
                 [[aid, val * sign] for aid, val in acc_net.items() if val * sign > ZERO],
@@ -969,28 +973,28 @@ def build_migration_sql(
                     from_account_id=from_acc,
                     to_account_id=to_acc,
                     total_amount=t_amt,
-                    note=f"[原T+收入单混合结算调账] {num}",
+                    note=f"[原T+收入单跨户结算调账] {num}",
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                 )
             if leftover_counter:
                 left_total = sum((a for _, a in leftover_counter), ZERO)
-                if expect_inflow and default_exp_cat:
+                if expect_inflow:
+                    # Excess outflow routed to PAYMENT (never EXPENSE so operating expenses are not inflated)
                     emit_finance_doc(
                         doc_key=f"TPLUS_SR_EXOUT:{num}",
                         number=f"T-{num}-EX",
-                        doc_kind="EXPENSE",
+                        doc_kind="PAYMENT",
                         business_date=str(info["date"]),
-                        scope_kind="HQ",
-                        hall_id=None,
+                        party_kind="OTHER_PARTY",
+                        party_id=income_refund_party_id,
                         total_amount=left_total,
                         note=f"[原T+收入单混合结算超额退款] {num}",
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                        doc_lines=[(default_exp_cat, left_total, f"收入单 {num} 超额退款")],
                         settlements=leftover_counter,
                     )
-                elif (not expect_inflow) and default_inc_cat:
+                elif default_inc_cat:
                     emit_finance_doc(
                         doc_key=f"TPLUS_SR_EXIN:{num}",
                         number=f"T-{num}-IN",
@@ -1004,14 +1008,36 @@ def build_migration_sql(
                         settlements=leftover_counter,
                     )
 
-            if is_loan:
+            if net_total == ZERO:
+                # Any cross-account cash transfers on a zero-net income bill were already emitted above.
+                if signed_settlements:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SR_ZERO_IN:{num}",
+                        number=f"T-{num}-ZIN",
+                        doc_kind="RECEIPT",
+                        business_date=str(info["date"]),
+                        party_kind="OTHER_PARTY",
+                        party_id=income_refund_party_id,
+                        total_amount=settle_sum,
+                        note=f"[原T+零净额收入单净收款] {num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        settlements=signed_settlements,
+                    )
+                continue
+
+            abs_amt = abs(net_total)
+
+            if is_loan or is_cd_deposit:
+                fallback_party = bank_loan_party_id if is_loan else cd_invest_party_id
+                label_prefix = "贷款" if is_loan else "存单/定期"
                 pkind, pid = (
                     resolve_party(str(info["pcode"]), str(info["pname"]), "OTHER_PARTY")
                     if (info["pcode"] or info["pname"])
-                    else ("OTHER_PARTY", bank_loan_party_id)
+                    else ("OTHER_PARTY", fallback_party)
                 )
                 if not signed_settlements:
-                    # Unpaid loan adjustment without cash movement -> PARTY_ADJUST (no fake fund movement)
+                    # Unpaid capital adjustment without cash movement -> PARTY_ADJUST (no fake fund movement)
                     emit_finance_doc(
                         doc_key=f"TPLUS_SR_LOAN:{num}",
                         number=f"T-{num}",
@@ -1021,7 +1047,7 @@ def build_migration_sql(
                         party_id=pid,
                         adjust_direction="PAYABLE_UP" if net_total > ZERO else "PAYABLE_DOWN",
                         total_amount=abs_amt,
-                        note=f"[原T+未现结贷款单] {info['note'] or info['iname']}",
+                        note=f"[原T+未现结{label_prefix}单] {info['note'] or info['iname']}",
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     )
@@ -1035,7 +1061,7 @@ def build_migration_sql(
                         party_kind=pkind,
                         party_id=pid,
                         total_amount=doc_total,
-                        note=f"[原T+贷款收入单] {info['note'] or info['iname']}",
+                        note=f"[原T+{label_prefix}收入单] {info['note'] or info['iname']}",
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         settlements=signed_settlements,
@@ -1080,20 +1106,24 @@ def build_migration_sql(
                     doc_lines=doc_inc_lines,
                     settlements=signed_settlements,
                 )
-            elif net_total < ZERO and signed_settlements and default_exp_cat:
-                # Non-loan negative income refund (红字收入退款): record actual outflow so fund balance never overstates
+            elif net_total < ZERO and signed_settlements:
+                # Non-loan negative income refund routed to PAYMENT (keeps fund balance exact without inflating EXPENSE)
+                pkind, pid = (
+                    resolve_party(str(info["pcode"]), str(info["pname"]), "OTHER_PARTY")
+                    if (info["pcode"] or info["pname"])
+                    else ("OTHER_PARTY", income_refund_party_id)
+                )
                 emit_finance_doc(
                     doc_key=f"TPLUS_SR_REFUND:{num}",
                     number=f"T-{num}",
-                    doc_kind="EXPENSE",
+                    doc_kind="PAYMENT",
                     business_date=str(info["date"]),
-                    scope_kind="HQ",
-                    hall_id=None,
-                    total_amount=abs_amt,
+                    party_kind=pkind,
+                    party_id=pid,
+                    total_amount=settle_sum if settle_sum > ZERO else abs_amt,
                     note=f"[原T+红字收入退款] {info['note'] or info['iname']}",
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                    doc_lines=[(default_exp_cat, abs_amt, f"红字收入退款 · {info['iname']}")],
                     settlements=signed_settlements,
                 )
 

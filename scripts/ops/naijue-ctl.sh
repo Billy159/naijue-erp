@@ -18,12 +18,22 @@ remote() {
 
 apply_db_migrations() {
   local env_name="$1"
-  local db_container="naijue-test-db"
-  local db_port="5433"
-  if [[ "$env_name" == "prod" ]]; then
-    db_container="naijue-prod-db"
-    db_port="5432"
-  fi
+  local db_container
+  local db_port
+  case "$env_name" in
+    test)
+      db_container="naijue-test-db"
+      db_port="5433"
+      ;;
+    prod)
+      db_container="naijue-prod-db"
+      db_port="5432"
+      ;;
+    *)
+      echo "Invalid target environment '${env_name}': expected 'test' or 'prod'." >&2
+      exit 2
+      ;;
+  esac
   local migration_file="$ROOT/adapters/postgres/migrations/0003_finance_schema.sql"
   if [[ ! -f "$migration_file" ]]; then
     echo "Missing migration file: ${migration_file}" >&2
