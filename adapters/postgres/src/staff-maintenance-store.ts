@@ -51,7 +51,7 @@ class StaffSqlTransaction implements StaffMaintenanceTransaction {
     const hallSelectionChanged = previous === undefined || previous.staff.hallId !== next.staff.hallId;
     const reinstating = previous !== undefined && previous.staff.employmentStatus !== "在职" && next.staff.employmentStatus === "在职";
     requireDomain(!(hallSelectionChanged || reinstating) || enabled(next.staff.hallId), "STAFF_REFERENCE_UNAVAILABLE", "New or reinstated hall must be enabled");
-    const supportedRole = next.staff.role === "ADMIN" || next.staff.role === "WAREHOUSE" || next.staff.role === "SALESPERSON" && next.staff.hallId !== null;
+    const supportedRole = next.staff.role === "ADMIN" || next.staff.role === "FINANCE" || next.staff.role === "WAREHOUSE" || next.staff.role === "SALESPERSON" && next.staff.hallId !== null;
     requireDomain(!next.account?.loginEnabled || next.staff.employmentStatus === "在职" && supportedRole && enabled(next.staff.hallId), "STAFF_REFERENCE_UNAVAILABLE", "Login requires active staff and an actual supported enabled scope");
     const wasAdmin = previous?.staff.role === "ADMIN" && previous.staff.employmentStatus === "在职" && previous.account?.loginEnabled === true && enabled(previous.staff.hallId);
     const remainsAdmin = next.staff.role === "ADMIN" && next.staff.employmentStatus === "在职" && next.account?.loginEnabled === true && enabled(next.staff.hallId);

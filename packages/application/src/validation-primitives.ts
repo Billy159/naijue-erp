@@ -26,7 +26,7 @@ export function checkedActor(actor: ActorContext, message = "Invalid trusted act
 }
 
 export interface RoleActorContext extends ActorContext {
-  readonly role: "ADMIN" | "WAREHOUSE" | "SALESPERSON";
+  readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
 }
 
 export function checkedRoleActor<T extends RoleActorContext>(
@@ -37,7 +37,7 @@ export function checkedRoleActor<T extends RoleActorContext>(
   if (!actor || typeof actor !== "object" || !["accountId", "hallId", "role"].every(key => Object.hasOwn(actor, key))) {
     throw new Error(message);
   }
-  if (!["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(actor.role)) {
+  if (!["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"].includes(actor.role)) {
     throw new Error(options.roleMessage ?? message);
   }
   try {

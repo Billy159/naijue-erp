@@ -1,0 +1,232 @@
+-- Finance module schema migration (idempotent, safe for live test/prod DBs)
+BEGIN;
+
+CREATE SEQUENCE IF NOT EXISTS naijue_erp.other_party_code_sequence
+  START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
+ALTER SEQUENCE naijue_erp.other_party_code_sequence OWNER TO erp35_owner_20261110_r3;
+
+CREATE SEQUENCE IF NOT EXISTS naijue_erp.finance_document_number_seq
+  START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
+ALTER SEQUENCE naijue_erp.finance_document_number_seq OWNER TO erp35_owner_20261110_r3;
+
+CREATE TABLE IF NOT EXISTS naijue_erp.other_party (
+  id uuid PRIMARY KEY,
+  code text NOT NULL UNIQUE,
+  name text NOT NULL,
+  category text NOT NULL DEFAULT '个人及内部' CHECK (category IN ('个人及内部', '银行借贷', '押金及其他')),
+  enabled boolean NOT NULL DEFAULT true,
+  version integer NOT NULL CHECK (version > 0),
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  updated_at timestamp with time zone NOT NULL DEFAULT now()
+);
+ALTER TABLE naijue_erp.other_party OWNER TO erp35_owner_20261110_r3;
+
+CREATE TABLE IF NOT EXISTS naijue_erp.finance_category (
+  id uuid PRIMARY KEY,
+  kind text NOT NULL CHECK (kind IN ('EXPENSE', 'INCOME')),
+  code text NOT NULL,
+  name text NOT NULL,
+  parent_id uuid REFERENCES naijue_erp.finance_category(id),
+  stat_group text NOT NULL CHECK (stat_group IN (
+    'STAFF_PAYROLL', 'MALL_RENT_COMM', 'MALL_UTILITY_MISC',
+    'LOGISTICS_WAREHOUSE', 'TRAVEL_OFFICE_TAX', 'INCOME_OTHER'
+  )),
+  is_leaf boolean NOT NULL DEFAULT true,
+  enabled boolean NOT NULL DEFAULT true,
+  version integer NOT NULL CHECK (version > 0),
+  UNIQUE (kind, code)
+);
+ALTER TABLE naijue_erp.finance_category OWNER TO erp35_owner_20261110_r3;
+
+CREATE TABLE IF NOT EXISTS naijue_erp.finance_document (
+  id uuid PRIMARY KEY,
+  number text NOT NULL UNIQUE,
+  doc_kind text NOT NULL CHECK (doc_kind IN (
+    'PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE', 'OTHER_INCOME', 'ACCOUNT_TRANSFER'
+  )),
+  business_date date NOT NULL,
+  status text NOT NULL CHECK (status IN ('DRAFT', 'APPROVED', 'VOID')),
+  party_kind text CHECK (party_kind IN ('SUPPLIER', 'CUSTOMER', 'OTHER_PARTY')),
+  party_id uuid,
+  adjust_direction text CHECK (adjust_direction IN (
+    'RECEIVABLE_UP', 'PAYABLE_UP', 'RECEIVABLE_DOWN', 'PAYABLE_DOWN'
+  )),
+  scope_kind text CHECK (scope_kind IN ('HALL', 'HQ')),
+  hall_id uuid REFERENCES naijue_erp.hall(id),
+  from_account_id uuid REFERENCES naijue_erp.payment_account(id),
+  to_account_id uuid REFERENCES naijue_erp.payment_account(id),
+  total_amount numeric(18,2) NOT NULL CHECK (total_amount > 0),
+  discount_amount numeric(18,2) NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
+  note text,
+  origin_kind text NOT NULL DEFAULT 'NATIVE' CHECK (origin_kind IN ('NATIVE', 'TPLUS_HISTORY')),
+  source_number text,
+  source_creator_name text,
+  source_approver_name text,
+  created_by_account_id uuid REFERENCES naijue_erp.user_account(id),
+  created_by_staff_id uuid REFERENCES naijue_erp.staff(id),
+  approved_by_account_id uuid REFERENCES naijue_erp.user_account(id),
+  approved_by_staff_id uuid REFERENCES naijue_erp.staff(id),
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  updated_at timestamp with time zone NOT NULL DEFAULT now(),
+  approved_at timestamp with time zone,
+  version integer NOT NULL CHECK (version > 0),
+  CONSTRAINT finance_document_party_check CHECK (
+    (doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST') AND party_kind IS NOT NULL AND party_id IS NOT NULL)
+    OR (doc_kind NOT IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST') AND party_kind IS NULL AND party_id IS NULL)
+  ),
+  CONSTRAINT finance_document_adjust_check CHECK (
+    (doc_kind = 'PARTY_ADJUST' AND adjust_direction IS NOT NULL)
+    OR (doc_kind <> 'PARTY_ADJUST' AND adjust_direction IS NULL)
+  ),
+  CONSTRAINT finance_document_transfer_check CHECK (
+    (doc_kind = 'ACCOUNT_TRANSFER' AND from_account_id IS NOT NULL AND to_account_id IS NOT NULL AND from_account_id <> to_account_id)
+    OR (doc_kind <> 'ACCOUNT_TRANSFER' AND from_account_id IS NULL AND to_account_id IS NULL)
+  ),
+  CONSTRAINT finance_document_expense_scope_check CHECK (
+    (doc_kind = 'EXPENSE' AND scope_kind IS NOT NULL AND ((scope_kind = 'HALL' AND hall_id IS NOT NULL) OR (scope_kind = 'HQ' AND hall_id IS NULL)))
+    OR (doc_kind <> 'EXPENSE')
+  )
+);
+ALTER TABLE naijue_erp.finance_document OWNER TO erp35_owner_20261110_r3;
+
+CREATE TABLE IF NOT EXISTS naijue_erp.finance_document_line (
+  id uuid PRIMARY KEY,
+  document_id uuid NOT NULL REFERENCES naijue_erp.finance_document(id) ON DELETE CASCADE,
+  line_no integer NOT NULL CHECK (line_no > 0),
+  category_id uuid NOT NULL REFERENCES naijue_erp.finance_category(id),
+  amount numeric(18,2) NOT NULL CHECK (amount > 0),
+  purpose text,
+  UNIQUE (document_id, line_no)
+);
+ALTER TABLE naijue_erp.finance_document_line OWNER TO erp35_owner_20261110_r3;
+
+CREATE TABLE IF NOT EXISTS naijue_erp.finance_document_settlement (
+  id uuid PRIMARY KEY,
+  document_id uuid NOT NULL REFERENCES naijue_erp.finance_document(id) ON DELETE CASCADE,
+  line_no integer NOT NULL CHECK (line_no > 0),
+  payment_account_id uuid NOT NULL REFERENCES naijue_erp.payment_account(id),
+  payment_method_id uuid REFERENCES naijue_erp.payment_method(id),
+  amount numeric(18,2) NOT NULL CHECK (amount > 0),
+  UNIQUE (document_id, line_no)
+);
+ALTER TABLE naijue_erp.finance_document_settlement OWNER TO erp35_owner_20261110_r3;
+
+CREATE TABLE IF NOT EXISTS naijue_erp.finance_opening_fund (
+  payment_account_id uuid PRIMARY KEY REFERENCES naijue_erp.payment_account(id),
+  opening_date date NOT NULL,
+  amount numeric(18,2) NOT NULL,
+  note text
+);
+ALTER TABLE naijue_erp.finance_opening_fund OWNER TO erp35_owner_20261110_r3;
+
+CREATE TABLE IF NOT EXISTS naijue_erp.finance_opening_party (
+  party_kind text NOT NULL CHECK (party_kind IN ('SUPPLIER', 'CUSTOMER', 'OTHER_PARTY')),
+  party_id uuid NOT NULL,
+  opening_date date NOT NULL,
+  net_receivable numeric(18,2) NOT NULL,
+  note text,
+  PRIMARY KEY (party_kind, party_id)
+);
+ALTER TABLE naijue_erp.finance_opening_party OWNER TO erp35_owner_20261110_r3;
+
+CREATE TABLE IF NOT EXISTS naijue_erp.finance_purchase_ap_bridge (
+  id uuid PRIMARY KEY,
+  number text NOT NULL UNIQUE,
+  business_date date NOT NULL,
+  business_type text NOT NULL CHECK (business_type IN ('PURCHASE', 'PURCHASE_RETURN')),
+  supplier_id uuid NOT NULL REFERENCES naijue_erp.supplier(id),
+  payable_amount numeric(18,2) NOT NULL,
+  cash_paid_amount numeric(18,2) NOT NULL DEFAULT 0,
+  payment_account_id uuid REFERENCES naijue_erp.payment_account(id),
+  warehouse_name text,
+  note text,
+  status text NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('APPROVED', 'VOID'))
+);
+ALTER TABLE naijue_erp.finance_purchase_ap_bridge OWNER TO erp35_owner_20261110_r3;
+
+CREATE TABLE IF NOT EXISTS naijue_erp.finance_operation (
+  id uuid PRIMARY KEY,
+  actor_account_id uuid NOT NULL REFERENCES naijue_erp.user_account(id),
+  request_key text NOT NULL,
+  request_hash text NOT NULL,
+  action text NOT NULL,
+  target_type text NOT NULL,
+  target_id uuid NOT NULL,
+  old_version integer,
+  new_version integer NOT NULL,
+  before_values jsonb,
+  after_values jsonb NOT NULL,
+  result_data jsonb NOT NULL,
+  occurred_at timestamp with time zone NOT NULL DEFAULT now(),
+  UNIQUE (actor_account_id, request_key)
+);
+ALTER TABLE naijue_erp.finance_operation OWNER TO erp35_owner_20261110_r3;
+
+CREATE INDEX IF NOT EXISTS other_party_name_idx ON naijue_erp.other_party (name COLLATE "C", id);
+CREATE INDEX IF NOT EXISTS finance_category_kind_code_idx ON naijue_erp.finance_category (kind, code COLLATE "C", id);
+CREATE INDEX IF NOT EXISTS finance_document_kind_date_idx ON naijue_erp.finance_document (doc_kind, business_date DESC, id);
+CREATE INDEX IF NOT EXISTS finance_document_party_approved_idx ON naijue_erp.finance_document (party_kind, party_id, business_date, id) WHERE status = 'APPROVED';
+CREATE INDEX IF NOT EXISTS finance_document_expense_approved_idx ON naijue_erp.finance_document (business_date, scope_kind, hall_id) WHERE doc_kind IN ('EXPENSE', 'OTHER_INCOME') AND status = 'APPROVED';
+CREATE INDEX IF NOT EXISTS finance_document_transfer_from_idx ON naijue_erp.finance_document (from_account_id, business_date, id) WHERE doc_kind = 'ACCOUNT_TRANSFER' AND status = 'APPROVED';
+CREATE INDEX IF NOT EXISTS finance_document_transfer_to_idx ON naijue_erp.finance_document (to_account_id, business_date, id) WHERE doc_kind = 'ACCOUNT_TRANSFER' AND status = 'APPROVED';
+CREATE INDEX IF NOT EXISTS finance_document_line_doc_idx ON naijue_erp.finance_document_line (document_id, line_no);
+CREATE INDEX IF NOT EXISTS finance_document_line_cat_idx ON naijue_erp.finance_document_line (category_id);
+CREATE INDEX IF NOT EXISTS finance_document_settlement_doc_idx ON naijue_erp.finance_document_settlement (document_id, line_no);
+CREATE INDEX IF NOT EXISTS finance_document_settlement_acc_idx ON naijue_erp.finance_document_settlement (payment_account_id);
+CREATE INDEX IF NOT EXISTS finance_purchase_ap_bridge_sup_idx ON naijue_erp.finance_purchase_ap_bridge (supplier_id, business_date, id) WHERE status = 'APPROVED';
+CREATE INDEX IF NOT EXISTS finance_purchase_ap_bridge_acc_idx ON naijue_erp.finance_purchase_ap_bridge (payment_account_id, business_date, id) WHERE status = 'APPROVED' AND cash_paid_amount <> 0;
+CREATE INDEX IF NOT EXISTS sales_settlement_account_sales_idx ON naijue_erp.sales_settlement (payment_account_id, sales_id);
+
+DO $$
+DECLARE tbl text;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY[
+    'other_party', 'finance_category', 'finance_document', 'finance_document_line',
+    'finance_document_settlement', 'finance_opening_fund', 'finance_opening_party',
+    'finance_purchase_ap_bridge', 'finance_operation'
+  ] LOOP
+    EXECUTE format('ALTER TABLE naijue_erp.%I ENABLE ROW LEVEL SECURITY', tbl);
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_policies
+      WHERE schemaname = 'naijue_erp' AND tablename = tbl AND policyname = 'standard_published_finance_runtime'
+    ) THEN
+      EXECUTE format(
+        'CREATE POLICY standard_published_finance_runtime ON naijue_erp.%I TO erp_unified27_runtime_2393dbc6db9581c2 USING ((SELECT naijue_erp.standard_business_ready())) WITH CHECK (naijue_erp.standard_business_ready())',
+        tbl
+      );
+    END IF;
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE naijue_erp.%I TO erp_unified27_runtime_2393dbc6db9581c2', tbl);
+  END LOOP;
+END $$;
+
+GRANT USAGE, SELECT, UPDATE ON SEQUENCE naijue_erp.other_party_code_sequence TO erp_unified27_runtime_2393dbc6db9581c2;
+GRANT USAGE, SELECT, UPDATE ON SEQUENCE naijue_erp.finance_document_number_seq TO erp_unified27_runtime_2393dbc6db9581c2;
+
+-- Enable FINANCE role in staff/account maintenance & payment maintenance DB triggers
+DO $$
+DECLARE fn_def text; next_def text;
+BEGIN
+  SELECT pg_catalog.pg_get_functiondef('naijue_erp.maintenance_check_staff_accounts(naijue_erp.audit_change,jsonb,jsonb,boolean)'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('''FINANCE''' IN fn_def) = 0 THEN
+    next_def := replace(fn_def, '''ADMIN'',''WAREHOUSE'',''SALESPERSON''', '''ADMIN'',''FINANCE'',''WAREHOUSE'',''SALESPERSON''');
+    EXECUTE next_def;
+  END IF;
+
+  SELECT pg_catalog.pg_get_functiondef('naijue_erp.validate_maintenance_root_commit()'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('''FINANCE''' IN fn_def) = 0 THEN
+    next_def := replace(fn_def, '''ADMIN'',''WAREHOUSE'',''SALESPERSON''', '''ADMIN'',''FINANCE'',''WAREHOUSE'',''SALESPERSON''');
+    EXECUTE next_def;
+  END IF;
+
+  SELECT pg_catalog.pg_get_functiondef('naijue_erp.guard_maintenance_audit_actor()'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('''FINANCE''' IN fn_def) = 0 THEN
+    next_def := replace(
+      fn_def,
+      '(actor.role=''WAREHOUSE'' AND NEW.object_type NOT IN (''STAFF'',''ACCOUNT''))',
+      '(actor.role=''WAREHOUSE'' AND NEW.object_type NOT IN (''STAFF'',''ACCOUNT'')) OR (actor.role=''FINANCE'' AND NEW.object_type IN (''PAYMENT_METHOD'',''PAYMENT_ACCOUNT''))'
+    );
+    EXECUTE next_def;
+  END IF;
+END $$;
+
+COMMIT;

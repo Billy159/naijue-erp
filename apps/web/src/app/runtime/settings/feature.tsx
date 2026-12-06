@@ -11,6 +11,7 @@ import { settingsAuditModulesFor } from '../../../../../../packages/application/
 import type {ReadyPageOptions,MountedReplicaPage,Navigate,PrepareRoute} from '../common/feature-contracts.ts';
 const roles = Object.freeze([
   { value: 'ADMIN', label: '管理员', requiresHall: false },
+  { value: 'FINANCE', label: '财务人员', requiresHall: false },
   { value: 'WAREHOUSE', label: '仓库人员', requiresHall: false },
   { value: 'SALESPERSON', label: '营业员', requiresHall: true },
 ]);
@@ -18,9 +19,10 @@ const roles = Object.freeze([
 export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=>boolean){
   const {session}=options;
   const access=(kind:'unauthenticated'|'forbidden')=>session.onAccessFailure({kind});
-  const enabled = (flag: boolean | undefined, admin = false) => () => {
+  const enabled = (flag: boolean | undefined, admin = false, allowFinance = false) => () => {
     const auth = session.auth.getSnapshot();
-    return flag === true && auth.phase === 'authenticated' && (auth.principal?.role === 'ADMIN' || !admin && auth.principal?.role === 'WAREHOUSE');
+    const r = auth.principal?.role;
+    return flag === true && auth.phase === 'authenticated' && (r === 'ADMIN' || (!admin && r === 'WAREHOUSE') || (allowFinance && r === 'FINANCE'));
   };
   let owner:ReadScope|null=null;
   let stores: StoreMaintenanceWorkspace | undefined, parties: PartyWorkspace | undefined;
@@ -35,7 +37,7 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
   };
   const audit = () => {
     const role = session.auth.getSnapshot().principal?.role;
-    const allowedModules = role === 'ADMIN' || role === 'WAREHOUSE' ? settingsAuditModulesFor(role, { ...blankAuditDraft, page: 1, pageSize: 20 }) : [];
+    const allowedModules = role === 'ADMIN' || role === 'WAREHOUSE' || role === 'FINANCE' ? settingsAuditModulesFor(role, { ...blankAuditDraft, page: 1, pageSize: 20 }) : [];
     return { reader: createSettingsAuditHttpReader(session.http), allowedModules, hasUnresolvedWrite: allUnresolved };
   };
   async function mount(host: HTMLElement, route: string, scope: ReadScope): Promise<MountedReplicaPage> {
@@ -61,7 +63,7 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
         if (!scope.active) { release(); return { dispose: () => {}, canLeave: () => true }; }
         parties ??= module.createPartyWorkspace({ scope: ownerScope(), client: module.createPartyHttpClient(http), newRequestKey: options.newRequestKey, onAccessFailure: error => access(error.kind === 'unauthenticated' ? 'unauthenticated' : 'forbidden') });
         const workspace = parties;
-        paint(<module.PartiesRuntime initialTab={route === 'suppliers' ? 'SUPPLIER' : 'CUSTOMER'} workspace={workspace} {...(config.parties.readOnly ? { readOnly: true as const } : {})} audit={{ ...audit(), onAccessFailure: access }} />);
+        paint(<module.PartiesRuntime initialTab={route === 'suppliers' ? 'SUPPLIER' : 'CUSTOMER'} workspace={workspace} {...(config.parties.readOnly ? { readOnly: true as const } : {})} audit={{ ...audit(), onAccessFailure: access }} otherParty={(principal.role === 'ADMIN' || principal.role === 'FINANCE') ? { http, newRequestKey: options.newRequestKey, onAccessFailure: access } : undefined} />);
         return { dispose: () => release(), canLeave: () => workspace.canLeave() && !module.hasPendingPartyReadback(workspace) };
       }
       if ((route === 'settings/staff' || route === 'settings/accounts') && config.staffSettings) {
@@ -79,9 +81,9 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
         const module = await import('./payments-entry.ts');
         const directoryModule = await import('../../../settings/stores/maintenance-http-client.ts');
         if (!scope.active) { release(); return { dispose: () => {}, canLeave: () => true }; }
-        payments ??= module.createPaymentSettingsWorkspace({ scope: ownerScope(), client: module.createPaymentSettingsCommandClient(http), newRequestKey: options.newRequestKey, writesEnabled: enabled(flags?.paymentSettings), onAccessFailure: access });
+        payments ??= module.createPaymentSettingsWorkspace({ scope: ownerScope(), client: module.createPaymentSettingsCommandClient(http), newRequestKey: options.newRequestKey, writesEnabled: enabled(flags?.paymentSettings, false, true), onAccessFailure: access });
         const workspace = payments;
-        paint(<module.PaymentsRuntime scope={scope} reader={module.createPaymentSettingsHttpReader(http)} directory={directoryModule.createOrganizationSettingsDirectory({ scope, http })} workspace={workspace} canPrepare={enabled(flags?.paymentSettings)()} initialTab={route === 'settings/fundAccounts' ? 'accounts' : 'methods'} audit={audit()} onAccessFailure={access} />);
+        paint(<module.PaymentsRuntime scope={scope} reader={module.createPaymentSettingsHttpReader(http)} directory={directoryModule.createOrganizationSettingsDirectory({ scope, http })} workspace={workspace} canPrepare={enabled(flags?.paymentSettings, false, true)()} initialTab={route === 'settings/fundAccounts' ? 'accounts' : 'methods'} audit={audit()} onAccessFailure={access} />);
         return { dispose: () => release(), canLeave: () => workspace.canLeave() && !module.hasPendingPaymentReadback(workspace) };
       }
       throw new Error('此页面尚未接入当前版本。');

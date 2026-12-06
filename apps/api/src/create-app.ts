@@ -15,6 +15,7 @@ import { registerProductRoutes } from "./routes/product-routes.ts";
 import { registerSalesRoutes } from "./routes/sales-routes.ts";
 import { registerTransferRoutes } from "./routes/transfer-routes.ts";
 import { registerSettingsRoutes } from "./routes/settings-routes.ts";
+import { registerFinanceRoutes } from "./routes/finance-routes.ts";
 import type {
   PostgresApplicationApi,
   PostgresApplicationApiOptions,
@@ -128,6 +129,7 @@ export async function createPostgresRuntime35ApplicationApi(
     registerInventoryRoutes(app, { pool, authenticate: auth.authenticate, authorization: policies.inventory, issuer, outputSpool: options.inventoryOutputSpool });
     registerSalesRoutes(app, { pool, auth, authorization: policies.sales, issuer, now: authConfig.now, currentForms: options.currentForms, documentCommands: options.documentCommands });
     registerTransferRoutes(app, { pool, auth, authorization: policies.transfers, issuer, now: authConfig.now, documentCommands: options.documentCommands });
+    registerFinanceRoutes(app, { pool, auth, now: authConfig.now });
 
     await app.ready();
     const readyApp = app;

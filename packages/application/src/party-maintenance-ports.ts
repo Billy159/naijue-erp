@@ -3,7 +3,7 @@ import type { ActorContext } from "./ports.ts";
 
 export type PartyKind = "CUSTOMER" | "SUPPLIER";
 export type PartyAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE";
-export type PartyRole = "ADMIN" | "WAREHOUSE" | "SALESPERSON";
+export type PartyRole = "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
 export interface PartyActor extends ActorContext { readonly role: PartyRole }
 export interface CustomerRecord { readonly id: EntityId<"customer">; readonly code: string; readonly name: string; readonly enabled: boolean; readonly version: Version; readonly createdAt: string | null; readonly updatedAt: string | null }
 export interface SupplierRecord { readonly id: EntityId<"supplier">; readonly code: string; readonly name: string; readonly enabled: boolean; readonly version: Version; readonly createdAt: string | null; readonly updatedAt: string | null }

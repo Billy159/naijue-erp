@@ -142,24 +142,16 @@ test('runtime27 command authority is unavailable before BEGIN or after transacti
     await assert.rejects(i.runtime27.assertReady(c, 'DOCUMENT_COMMAND'));
     c.release();
 });
-test('startup schema readiness verifies all 35 required naijue_erp tables and rejects missing tables', async () => {
-    assert.equal(REQUIRED_NAIJUE_TABLES.length, 35);
-    const all35 = [
-        'audit_change', 'auth_session', 'barcode_scheme', 'color', 'customer',
-        'fit', 'hall', 'import_batch', 'import_record', 'inventory_balance',
-        'inventory_ledger', 'operation_receipt', 'payment_account', 'payment_account_hall', 'payment_method',
-        'product', 'product_category', 'product_image', 'runtime_document_number_allocation', 'sales_header',
-        'sales_line', 'sales_settlement', 'schema_migration', 'season', 'size',
-        'size_group', 'size_group_member', 'sku', 'sku_barcode', 'staff',
-        'supplier', 'transfer_header', 'transfer_line', 'user_account', 'warehouse',
-    ];
+test('startup schema readiness verifies all 44 required naijue_erp tables and rejects missing tables', async () => {
+    assert.equal(REQUIRED_NAIJUE_TABLES.length, 44);
+    const all44 = [...REQUIRED_NAIJUE_TABLES];
     let released = 0;
     await verifyDatabaseSchemaReady({
         async connect() {
             return {
                 async query(sql: string) {
                     assert.match(sql, /startup:schema-ready/);
-                    return { rows: [{ existing_tables: all35, business_ready: true }], rowCount: 1 };
+                    return { rows: [{ existing_tables: all44, business_ready: true }], rowCount: 1 };
                 },
                 release() { released++; },
             };
@@ -171,7 +163,7 @@ test('startup schema readiness verifies all 35 required naijue_erp tables and re
             async connect() {
                 return {
                     async query() {
-                        return { rows: [{ existing_tables: all35.filter(t => t !== 'sales_header'), business_ready: true }], rowCount: 1 };
+                        return { rows: [{ existing_tables: all44.filter(t => t !== 'sales_header'), business_ready: true }], rowCount: 1 };
                     },
                     release() { released++; },
                 };

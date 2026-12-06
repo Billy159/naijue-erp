@@ -5,7 +5,7 @@ export interface OrganizationListQuery {
   readonly search: string; readonly status: "normal" | "disabled" | "all"; readonly hallId: string | null;
   readonly page: number; readonly pageSize: 20 | 50 | 100;
 }
-export type StaffRoleFilter = "" | "ADMIN" | "WAREHOUSE" | "SALESPERSON";
+export type StaffRoleFilter = "" | "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
 export type StaffLoginStatusFilter = "" | "open" | "closed";
 export interface StaffRoleListQuery extends OrganizationListQuery { readonly role: StaffRoleFilter }
 export interface StaffLoginStatusListQuery extends OrganizationListQuery { readonly role?: StaffRoleFilter; readonly loginStatus: StaffLoginStatusFilter }

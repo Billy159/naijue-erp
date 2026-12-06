@@ -9,6 +9,6 @@ export const finalStyleSources:Readonly<Record<string,string>>={
 export const finalStyleOrder=Object.keys(finalStyleSources);
 export const replicaCommonStyles:readonly string[]=['ui-tokens.css','final-base.css','styles.css'];
 export const replicaRouteStyles:Readonly<Record<string,string>>={inventory:'inventory-workbench.css',products:'product-current.css',catalogue:'product-current.css',settings:'basic-settings.css',sales:'sales-current.css',transfer:'transfer-current.css'};
-export function replicaStyleGroup(route:string):string{return route==='inventory'?'inventory':route.startsWith('products')?'products':route.startsWith('sales')?'sales':route.startsWith('transfer')?'transfer':route.startsWith('settings')||route==='customers'||route==='suppliers'?'settings':'catalogue';}
+export function replicaStyleGroup(route:string):string{return route==='inventory'?'inventory':route.startsWith('products')?'products':route.startsWith('sales')?'sales':route.startsWith('transfer')?'transfer':route.startsWith('finance')||route.startsWith('settings')||route==='customers'||route==='suppliers'?'settings':'catalogue';}
 
 export const replicaRouteArco:Readonly<Record<string,string>>={inventory:'arco-documents.css',sales:'arco-documents.css',transfer:'arco-documents.css',products:'arco-products.css',catalogue:'arco-catalogue.css',settings:'arco-settings.css'};

@@ -181,7 +181,7 @@ function pageRevision(context: RevisionContext, parameters: Parameters, page: Pa
 function actorCopy(actor: ActorContext): ActorContext {
   requireDomain(actor !== null && typeof actor === 'object' && Object.hasOwn(actor, 'hallId'), 'FORBIDDEN', 'Explicit current actor required');
   const base = { accountId: entityId('account', actor.accountId), hallId: actor.hallId === null ? null : entityId('hall', actor.hallId) };
-  return Object.freeze('role' in actor ? { ...base, role: choice(actor.role, ['ADMIN', 'WAREHOUSE', 'SALESPERSON']) } : base);
+  return Object.freeze('role' in actor ? { ...base, role: choice(actor.role, ['ADMIN', 'FINANCE', 'WAREHOUSE', 'SALESPERSON']) } : base);
 }
 function ownBag(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));

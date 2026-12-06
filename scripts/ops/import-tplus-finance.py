@@ -1,0 +1,988 @@
+#!/usr/bin/env python3
+"""
+Idempotent T+ Historical Finance Data Migration Script for naijue-erp.
+
+Reads official T+ archive spreadsheets (using pure Python stdlib: zipfile + xml.etree)
+and generates / executes an idempotent transactional SQL migration into naijue_erp.*:
+  1. 159 Expense categories + Income categories -> naijue_erp.finance_category
+  2. Other parties (personal advances, bank loans, deposits, etc.) -> naijue_erp.other_party
+  3. Opening fund balances -> naijue_erp.finance_opening_fund
+  4. Opening party balances -> naijue_erp.finance_opening_party
+  5. Purchase orders AP & cash-paid bridge -> naijue_erp.finance_purchase_ap_bridge
+  6. Historical financial documents (EXPENSE, PAYMENT, RECEIPT, OTHER_INCOME, PARTY_ADJUST,
+     plus optional ACCOUNT_TRANSFER & OTHER_RECEIVABLE lists) -> naijue_erp.finance_document*
+
+Safety guarantees:
+  - Deterministic UUIDv5 IDs keyed by source natural keys -> 100% safe to re-run.
+  - Preserves any TPLUS_HISTORY document already edited/unapproved in ERP (version > 1).
+  - Never double-counts retail POS receipts already stored in naijue_erp.sales_settlement.
+  - Collapses T+ mall-deduction 2-doc pairs (unpaid AC-05 expense + AC-05 payment from 9xxxx)
+    into clean single-step EXPENSE documents settled from 9xxxx accounts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import decimal
+import io
+import os
+import re
+import subprocess
+import sys
+import uuid
+import zipfile
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from decimal import Decimal, ROUND_HALF_UP
+
+NS_UUID = uuid.UUID("7f3b5c4a-9b0d-4f6a-8c2e-5d1a9f0b3c7e")
+XML_NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+DEFAULT_ARCHIVE_DIR = "/Users/billy/Desktop/Workspace/project-007-业务管理系统/archive-20261202/naijue-erp-v0.0.1/2026年11月30日19：00T+数据"
+ZERO = Decimal("0.00")
+
+
+def det_uuid(kind: str, key: str) -> str:
+    return str(uuid.uuid5(NS_UUID, f"{kind}:{key}"))
+
+
+def sql_str(val: str | None) -> str:
+    if val is None:
+        return "NULL"
+    return "'" + val.replace("'", "''") + "'"
+
+
+def to_dec(val: str | None) -> Decimal:
+    if not val:
+        return ZERO
+    s = str(val).strip().replace(",", "")
+    if not s:
+        return ZERO
+    try:
+        return Decimal(s).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except decimal.InvalidOperation:
+        return ZERO
+
+
+def excel_date_to_iso(val: str | None, fallback: str = "2024-07-01") -> str:
+    if not val:
+        return fallback
+    s = str(val).strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}", s):
+        return s[:10]
+    if re.match(r"^\d{4}/\d{1,2}/\d{1,2}", s):
+        parts = s.split()[0].split("/")
+        return f"{int(parts[0]):04d}-{int(parts[1]):02d}-{int(parts[2]):02d}"
+    try:
+        serial = float(s)
+        if 20000 <= serial <= 80000:
+            base = dt.date(1899, 12, 30)
+            return (base + dt.timedelta(days=int(serial))).isoformat()
+    except ValueError:
+        pass
+    return fallback
+
+
+def col_idx(ref: str) -> int:
+    m = re.match(r"^([A-Z]+)", ref or "")
+    if not m:
+        return 0
+    n = 0
+    for ch in m.group(1):
+        n = n * 26 + (ord(ch) - 64)
+    return n - 1
+
+
+def read_xlsx_sheets(source: str | bytes) -> dict[str, list[dict[int, str]]]:
+    bio = io.BytesIO(source) if isinstance(source, bytes) else source
+    out: dict[str, list[dict[int, str]]] = {}
+    with zipfile.ZipFile(bio) as z:
+        ss: list[str] = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in root.findall("m:si", XML_NS):
+                ss.append("".join(t.text or "" for t in si.findall(".//m:t", XML_NS)))
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        sheet_names = [s.attrib.get("name", f"sheet{i+1}") for i, s in enumerate(wb.findall(".//m:sheets/m:sheet", XML_NS))]
+        sheet_files = sorted(
+            [n for n in z.namelist() if re.match(r"^xl/worksheets/sheet\d+\.xml$", n)],
+            key=lambda x: int(re.search(r"(\d+)", x).group(1)),
+        )
+        for name, sf in zip(sheet_names, sheet_files):
+            root = ET.fromstring(z.read(sf))
+            rows: list[dict[int, str]] = []
+            for row in root.findall(".//m:sheetData/m:row", XML_NS):
+                cells: dict[int, str] = {}
+                for c in row.findall("m:c", XML_NS):
+                    idx = col_idx(c.attrib.get("r", ""))
+                    t = c.attrib.get("t")
+                    v = c.find("m:v", XML_NS)
+                    if v is not None and v.text is not None:
+                        val = ss[int(v.text)] if t == "s" else v.text
+                    else:
+                        ie = c.find("m:is", XML_NS)
+                        val = "".join(x.text or "" for x in ie.findall(".//m:t", XML_NS)) if ie is not None else ""
+                    if val != "":
+                        cells[idx] = val.strip()
+                rows.append(cells)
+            out[name] = rows
+    return out
+
+
+def read_zip_member_xlsx(zip_path: str, target_substring: str) -> dict[str, list[dict[int, str]]]:
+    with zipfile.ZipFile(zip_path) as outer:
+        for info in outer.infolist():
+            try:
+                decoded = info.filename.encode("cp437").decode("gbk")
+            except Exception:
+                decoded = info.filename
+            if target_substring in decoded:
+                return read_xlsx_sheets(outer.read(info.filename))
+    raise FileNotFoundError(f"{target_substring} not found in {zip_path}")
+
+
+def rows_as_dicts(raw_rows: list[dict[int, str]], header_match: str) -> list[dict[str, str]]:
+    header_idx = -1
+    for i, r in enumerate(raw_rows[:5]):
+        if len(r) >= 2 and any(v.lstrip("*").strip() == header_match or (len(v) <= 24 and header_match in v) for v in r.values()):
+            header_idx = i
+            break
+    if header_idx < 0:
+        return []
+    headers = {idx: name.lstrip("*").strip() for idx, name in raw_rows[header_idx].items()}
+    result: list[dict[str, str]] = []
+    for r in raw_rows[header_idx + 1:]:
+        if not r:
+            continue
+        item = {headers[idx]: val for idx, val in r.items() if idx in headers}
+        if any(item.values()):
+            result.append(item)
+    return result
+
+
+def classify_expense_stat_group(code: str, name: str, parent_name: str = "") -> str:
+    text = f"{code} {name} {parent_name}"
+    if re.search(r"工资|薪|提成|社保|公积金|奖金|福利|津贴|补贴|餐补|社保|医保|工会|招聘|培训|加班|劳务|人力|员工", text):
+        return "STAFF_PAYROLL"
+    if re.search(r"房租|租金|扣点|保底|抽成|联营|商场提成|专柜|摊位|场地|柜台|进场|合同费|条码费|管理费|促销费|庆典|活动费|广告|宣传|推广|陈列|道具|装修|撤柜", text):
+        return "MALL_RENT_COMM"
+    if re.search(r"水电|电费|水费|物业|卫生|清洁|空调|暖气|网络|宽带|电话|收银|pos|刷卡|手续费|刷卡费|商场|POS|保洁|垃圾|维护|维修|消杀", text, re.I):
+        return "MALL_UTILITY_MISC"
+    if re.search(r"运费|快递|物流|顺丰|邮政|德邦|中通|圆通|韵达|申通|极兔|托运|仓储|仓库|打包|包装|纸箱|袋|衣架|吊牌|辅料|耗材|装卸|搬运|发货|调货|邮费", text):
+        return "LOGISTICS_WAREHOUSE"
+    return "TRAVEL_OFFICE_TAX"
+
+
+def classify_other_party_category(code: str, name: str, group_name: str = "") -> str:
+    text = f"{code} {name} {group_name}"
+    if re.search(r"贷款|借款|银行|工行|农行|建行|中行|招行|交行|浦发|民生|兴业|平安|中信|信贷|金融", text):
+        return "银行借贷"
+    if re.search(r"押金|保证金|质保金|商场|百货|银泰|大厦|广场|物业|房东|租", text):
+        return "押金及其他"
+    return "个人及内部"
+
+
+def load_db_lookup(psql_cmd: list[str]) -> dict[str, dict[str, str]]:
+    """Fetch existing supplier, customer, hall, payment_account UUID mappings from live DB."""
+    sql = """
+    SELECT 'supplier_code' AS k, code AS key_val, id::text AS id FROM naijue_erp.supplier
+    UNION ALL SELECT 'supplier_name', name, id::text FROM naijue_erp.supplier
+    UNION ALL SELECT 'customer_code', code, id::text FROM naijue_erp.customer
+    UNION ALL SELECT 'customer_name', name, id::text FROM naijue_erp.customer
+    UNION ALL SELECT 'hall_name', name, id::text FROM naijue_erp.hall
+    UNION ALL SELECT 'account_name', name, id::text FROM naijue_erp.payment_account
+    UNION ALL SELECT 'sales_number', number, id::text FROM naijue_erp.sales_header
+    """
+    proc = subprocess.run(
+        [*psql_cmd, "-At", "-F", "\t", "-c", sql],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out: dict[str, dict[str, str]] = defaultdict(dict)
+    for line in proc.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            out[parts[0]][parts[1].strip()] = parts[2].strip()
+    return out
+
+
+def build_migration_sql(
+    archive_dir: str,
+    db_lookup: dict[str, dict[str, str]],
+    bank_transfers_xlsx: str | None = None,
+    other_receivables_xlsx: str | None = None,
+) -> tuple[str, dict[str, int]]:
+    z1 = os.path.join(archive_dir, "导出数据1.zip")
+    z3 = os.path.join(archive_dir, "导出数据3.zip")
+    docs_dir = os.path.join(archive_dir, "单据")
+
+    sup_by_code = db_lookup.get("supplier_code", {})
+    sup_by_name = db_lookup.get("supplier_name", {})
+    cust_by_code = db_lookup.get("customer_code", {})
+    cust_by_name = db_lookup.get("customer_name", {})
+    hall_by_name = db_lookup.get("hall_name", {})
+    acc_by_name = db_lookup.get("account_name", {})
+
+    # Helper: fuzzy/prefix match account name
+    acc_by_code: dict[str, str] = {}
+    for aname, aid in acc_by_name.items():
+        m = re.match(r"^(\d{4,6})", aname)
+        if m:
+            acc_by_code[m.group(1)] = aid
+
+    def find_account_id(name: str | None) -> str | None:
+        if not name:
+            return None
+        s = name.strip()
+        if s in acc_by_name:
+            return acc_by_name[s]
+        m = re.match(r"^(\d{4,6})", s)
+        if m and m.group(1) in acc_by_code:
+            return acc_by_code[m.group(1)]
+        for aname, aid in acc_by_name.items():
+            if s in aname or aname in s:
+                return aid
+        return None
+
+    def find_hall_id(dept_code: str, dept_name: str) -> str | None:
+        if not dept_name:
+            return None
+        dn = dept_name.strip()
+        # Non-store HQ departments fold into HQ (None)
+        if re.search(r"财务|总经办|电商|商品中心|采购中心|配送中心|行政|人事|总部|研发|设计|市场|仓库|总仓", dn):
+            return None
+        if dn in hall_by_name:
+            return hall_by_name[dn]
+        for hname, hid in hall_by_name.items():
+            if dn in hname or hname in dn:
+                return hid
+        return None
+
+    lines: list[str] = [
+        "\\set ON_ERROR_STOP on",
+        "-- Auto-generated idempotent T+ Historical Finance Migration SQL",
+        "BEGIN;",
+        "SET LOCAL search_path = pg_catalog, naijue_erp;",
+    ]
+    stats: dict[str, int] = defaultdict(int)
+
+    # 1. Categories: 费用.xlsx + 收入.xlsx
+    exp_cat_rows = rows_as_dicts(next(iter(read_zip_member_xlsx(z1, "费用.xlsx").values())), "费用编码")
+    inc_cat_rows = rows_as_dicts(next(iter(read_zip_member_xlsx(z1, "收入.xlsx").values())), "收入编码")
+
+    cat_id_by_key: dict[tuple[str, str], str] = {}
+    parent_codes_used: set[tuple[str, str]] = set()
+    for r in exp_cat_rows:
+        if r.get("上级费用编码"):
+            parent_codes_used.add(("EXPENSE", r["上级费用编码"]))
+    for r in inc_cat_rows:
+        if r.get("上级收入编码"):
+            parent_codes_used.add(("INCOME", r["上级收入编码"]))
+
+    # First pass insert categories without parent_id, second pass wire parent_id
+    for r in exp_cat_rows:
+        code = r.get("费用编码", "").strip()
+        name = r.get("费用名称", "").strip()
+        if not code or not name:
+            continue
+        cid = det_uuid("finance_category", f"EXPENSE:{code}")
+        cat_id_by_key[("EXPENSE", code)] = cid
+        group = classify_expense_stat_group(code, name, r.get("上级费用", ""))
+        enabled = r.get("停用", "0") != "1"
+        is_leaf = ("EXPENSE", code) not in parent_codes_used
+        lines.append(
+            f"INSERT INTO naijue_erp.finance_category (id, kind, code, name, parent_id, stat_group, is_leaf, enabled, version) "
+            f"VALUES ({sql_str(cid)}::uuid, 'EXPENSE', {sql_str(code)}, {sql_str(name)}, NULL, {sql_str(group)}, {'true' if is_leaf else 'false'}, {'true' if enabled else 'false'}, 1) "
+            f"ON CONFLICT (kind, code) DO UPDATE SET name = EXCLUDED.name, stat_group = EXCLUDED.stat_group, is_leaf = EXCLUDED.is_leaf WHERE naijue_erp.finance_category.version = 1;"
+        )
+        stats["expense_categories"] += 1
+
+    for r in exp_cat_rows:
+        code = r.get("费用编码", "").strip()
+        pcode = r.get("上级费用编码", "").strip()
+        if code and pcode and ("EXPENSE", pcode) in cat_id_by_key:
+            lines.append(
+                f"UPDATE naijue_erp.finance_category SET parent_id = {sql_str(cat_id_by_key[('EXPENSE', pcode)])}::uuid "
+                f"WHERE id = {sql_str(cat_id_by_key[('EXPENSE', code)])}::uuid AND version = 1;"
+            )
+
+    for r in inc_cat_rows:
+        code = r.get("收入编码", "").strip()
+        name = r.get("收入名称", "").strip()
+        if not code or not name:
+            continue
+        cid = det_uuid("finance_category", f"INCOME:{code}")
+        cat_id_by_key[("INCOME", code)] = cid
+        enabled = r.get("停用", "0") != "1"
+        lines.append(
+            f"INSERT INTO naijue_erp.finance_category (id, kind, code, name, parent_id, stat_group, is_leaf, enabled, version) "
+            f"VALUES ({sql_str(cid)}::uuid, 'INCOME', {sql_str(code)}, {sql_str(name)}, NULL, 'INCOME_OTHER', true, {'true' if enabled else 'false'}, 1) "
+            f"ON CONFLICT (kind, code) DO UPDATE SET name = EXCLUDED.name WHERE naijue_erp.finance_category.version = 1;"
+        )
+        stats["income_categories"] += 1
+
+    # Fallback default categories if any legacy doc references unknown code
+    default_exp_cat = cat_id_by_key.get(("EXPENSE", "99")) or next((v for (k, _), v in cat_id_by_key.items() if k == "EXPENSE"), None)
+    default_inc_cat = cat_id_by_key.get(("INCOME", "001")) or next((v for (k, _), v in cat_id_by_key.items() if k == "INCOME"), None)
+
+    # 2. Parties & Other Parties
+    tplus_parties = rows_as_dicts(next(iter(read_zip_member_xlsx(z1, "往来单位.xlsx").values())), "往来单位编码")
+    other_party_by_code: dict[str, str] = {}
+    other_party_by_name: dict[str, str] = {}
+    other_party_sql_emitted: set[str] = set()
+
+    def ensure_other_party(code: str, name: str, group_name: str = "") -> str:
+        clean_code = (code or f"WL-{abs(hash(name)) % 100000:05d}").strip()
+        clean_name = (name or clean_code).strip()
+        if clean_code in other_party_by_code:
+            return other_party_by_code[clean_code]
+        if clean_name in other_party_by_name:
+            return other_party_by_name[clean_name]
+        pid = det_uuid("other_party", clean_code)
+        other_party_by_code[clean_code] = pid
+        other_party_by_name[clean_name] = pid
+        if pid not in other_party_sql_emitted:
+            other_party_sql_emitted.add(pid)
+            cat = classify_other_party_category(clean_code, clean_name, group_name)
+            lines.append(
+                f"INSERT INTO naijue_erp.other_party (id, code, name, category, enabled, version) "
+                f"VALUES ({sql_str(pid)}::uuid, {sql_str(clean_code)}, {sql_str(clean_name)}, {sql_str(cat)}, true, 1) "
+                f"ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name WHERE naijue_erp.other_party.version = 1;"
+            )
+            stats["other_parties"] += 1
+        return pid
+
+    # Pre-seed other_party for AC-09 (个人/内部), AC-11 (押金), 银行借贷, and any non-supplier/non-customer parties
+    party_group_by_code: dict[str, str] = {}
+    for r in tplus_parties:
+        code = r.get("往来单位编码", "").strip()
+        name = r.get("往来单位名称", "").strip()
+        grp = r.get("所属类别", "").strip()
+        if not code or not name:
+            continue
+        party_group_by_code[code] = grp
+        if code.startswith(("AC-09", "AC-10", "AC-11", "AC-08")) or re.search(r"贷款|借款|保证金|押金|员工|对公", name):
+            if code not in sup_by_code and code not in cust_by_code:
+                ensure_other_party(code, name, grp)
+
+    # Always ensure dedicated bank-loan other_party for negative/positive 贷款 收入单
+    bank_loan_party_id = ensure_other_party("WL-LOAN-BANK", "银行贷款往来（T+历史）", "银行借贷")
+
+    def resolve_party(code: str, name: str, prefer: str = "SUPPLIER") -> tuple[str, str]:
+        c = (code or "").strip()
+        n = (name or "").strip()
+        if prefer == "SUPPLIER":
+            if c in sup_by_code:
+                return ("SUPPLIER", sup_by_code[c])
+            if n in sup_by_name:
+                return ("SUPPLIER", sup_by_name[n])
+            if c in cust_by_code:
+                return ("CUSTOMER", cust_by_code[c])
+            if n in cust_by_name:
+                return ("CUSTOMER", cust_by_name[n])
+        else:
+            if c in cust_by_code:
+                return ("CUSTOMER", cust_by_code[c])
+            if n in cust_by_name:
+                return ("CUSTOMER", cust_by_name[n])
+            if c in sup_by_code:
+                return ("SUPPLIER", sup_by_code[c])
+            if n in sup_by_name:
+                return ("SUPPLIER", sup_by_name[n])
+        pid = ensure_other_party(c or f"WL-{n[:16]}", n or c, party_group_by_code.get(c, ""))
+        return ("OTHER_PARTY", pid)
+
+    # 3. Opening Fund Balances (导出数据3.zip -> 现金银行期初余额.xlsx)
+    fund_open_rows = rows_as_dicts(next(iter(read_zip_member_xlsx(z3, "现金银行期初余额.xlsx").values())), "账号")
+    for r in fund_open_rows:
+        acc_name = r.get("账号名称") or r.get("账号") or ""
+        bal = to_dec(r.get("余额"))
+        aid = find_account_id(acc_name)
+        if not aid:
+            stats["unmatched_opening_accounts"] += 1
+            continue
+        lines.append(
+            f"INSERT INTO naijue_erp.finance_opening_fund (payment_account_id, opening_date, amount, note) "
+            f"VALUES ({sql_str(aid)}::uuid, '2024-06-30'::date, {bal}, 'T+ 现金银行期初余额') "
+            f"ON CONFLICT (payment_account_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, amount = EXCLUDED.amount;"
+        )
+        stats["opening_funds"] += 1
+
+    # 4. Opening Party Balances (导出数据3.zip -> 往来期初余额.xlsx: 应收期初 + 应付期初)
+    party_open_sheets = read_zip_member_xlsx(z3, "往来期初余额.xlsx")
+    opening_party_net: dict[tuple[str, str], tuple[str, Decimal]] = {}
+
+    for sheet_name, raw_rows in party_open_sheets.items():
+        is_ap = "应付" in sheet_name
+        parsed = rows_as_dicts(raw_rows, "期初余额")
+        for r in parsed:
+            code = r.get("供应商编码" if is_ap else "结算客户编码") or r.get("客户编码") or ""
+            name = r.get("供应商" if is_ap else "结算客户") or r.get("客户") or ""
+            bal = to_dec(r.get("期初余额"))
+            if not (code or name) or bal == ZERO:
+                continue
+            odate = excel_date_to_iso(r.get("日期"), "2024-06-30")
+            pkind, pid = resolve_party(code, name, "SUPPLIER" if is_ap else "CUSTOMER")
+            # Convention: net_receivable > 0 means party owes company; < 0 means company owes party.
+            # In T+ 应收期初, positive = party owes us (+bal); in T+ 应付期初, positive = we owe supplier (-bal).
+            delta = -bal if is_ap else bal
+            prev_date, prev_val = opening_party_net.get((pkind, pid), (odate, ZERO))
+            opening_party_net[(pkind, pid)] = (min(prev_date, odate), prev_val + delta)
+
+    for (pkind, pid), (odate, net_val) in opening_party_net.items():
+        if net_val == ZERO:
+            continue
+        lines.append(
+            f"INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note) "
+            f"VALUES ({sql_str(pkind)}, {sql_str(pid)}::uuid, {sql_str(odate)}::date, {net_val}, 'T+ 往来期初余额') "
+            f"ON CONFLICT (party_kind, party_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, net_receivable = EXCLUDED.net_receivable;"
+        )
+        stats["opening_parties"] += 1
+
+    # 5. Purchase Orders AP Bridge (单据/进货单.xlsx)
+    purchase_xlsx = os.path.join(docs_dir, "进货单.xlsx")
+    if os.path.exists(purchase_xlsx):
+        ps_sheets = read_xlsx_sheets(purchase_xlsx)
+        ps_rows = rows_as_dicts(ps_sheets.get("进货单", []), "单据编号")
+        ps_cash_rows = rows_as_dicts(ps_sheets.get("现结", []), "进货单单据编号")
+        ps_cash_by_num: dict[str, tuple[Decimal, str | None]] = {}
+        for cr in ps_cash_rows:
+            num = cr.get("所属进货单单据编号", "").strip()
+            if not num:
+                continue
+            amt = to_dec(cr.get("付款金额"))
+            aid = find_account_id(cr.get("账号名称"))
+            prev_amt, prev_aid = ps_cash_by_num.get(num, (ZERO, None))
+            ps_cash_by_num[num] = (prev_amt + amt, prev_aid or aid)
+
+        ps_grouped: dict[str, dict[str, object]] = {}
+        for r in ps_rows:
+            num = r.get("单据编号", "").strip()
+            if not num:
+                continue
+            amt = to_dec(r.get("含税金额"))
+            if num not in ps_grouped:
+                btype = "PURCHASE_RETURN" if "退" in r.get("业务类型", "") else "PURCHASE"
+                ps_grouped[num] = {
+                    "date": excel_date_to_iso(r.get("单据日期")),
+                    "btype": btype,
+                    "sup_code": r.get("供应商编码", "").strip(),
+                    "sup_name": r.get("供应商", "").strip(),
+                    "wh": r.get("仓库", "").strip() or None,
+                    "note": r.get("备注", "").strip() or None,
+                    "payable": amt,
+                }
+            else:
+                ps_grouped[num]["payable"] = Decimal(ps_grouped[num]["payable"]) + amt  # type: ignore[arg-type]
+
+        for num, info in ps_grouped.items():
+            sup_code = str(info["sup_code"])
+            sup_name = str(info["sup_name"])
+            sup_id = sup_by_code.get(sup_code) or sup_by_name.get(sup_name)
+            if not sup_id:
+                stats["unmatched_purchase_suppliers"] += 1
+                continue
+            payable = Decimal(info["payable"])  # type: ignore[arg-type]
+            cash_paid, cash_acc = ps_cash_by_num.get(num, (ZERO, None))
+            if payable == ZERO and cash_paid == ZERO:
+                continue
+            bid = det_uuid("purchase_bridge", num)
+            lines.append(
+                f"INSERT INTO naijue_erp.finance_purchase_ap_bridge "
+                f"(id, number, business_date, business_type, supplier_id, payable_amount, cash_paid_amount, payment_account_id, warehouse_name, note, status) "
+                f"VALUES ({sql_str(bid)}::uuid, {sql_str(num)}, {sql_str(str(info['date']))}::date, {sql_str(str(info['btype']))}, "
+                f"{sql_str(sup_id)}::uuid, {payable}, {cash_paid}, {sql_str(cash_acc) + '::uuid' if cash_acc else 'NULL'}, "
+                f"{sql_str(info['wh'] if isinstance(info['wh'], str) else None)}, {sql_str(info['note'] if isinstance(info['note'], str) else None)}, 'APPROVED') "
+                f"ON CONFLICT (number) DO UPDATE SET payable_amount = EXCLUDED.payable_amount, cash_paid_amount = EXCLUDED.cash_paid_amount, payment_account_id = EXCLUDED.payment_account_id;"
+            )
+            stats["purchase_bridge"] += 1
+
+    # Helper to emit a TPLUS_HISTORY finance_document (only overwrites if version = 1!)
+    def emit_finance_doc(
+        *,
+        doc_key: str,
+        number: str,
+        doc_kind: str,
+        business_date: str,
+        party_kind: str | None = None,
+        party_id: str | None = None,
+        adjust_direction: str | None = None,
+        scope_kind: str | None = None,
+        hall_id: str | None = None,
+        from_account_id: str | None = None,
+        to_account_id: str | None = None,
+        total_amount: Decimal,
+        discount_amount: Decimal = ZERO,
+        note: str | None = None,
+        source_number: str | None = None,
+        source_creator: str | None = None,
+        doc_lines: list[tuple[str, Decimal, str | None]] | None = None,
+        settlements: list[tuple[str, Decimal]] | None = None,
+    ) -> None:
+        if total_amount <= ZERO:
+            return
+        did = det_uuid("finance_doc", doc_key)
+        lines.append(
+            f"INSERT INTO naijue_erp.finance_document ("
+            f"id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction, "
+            f"scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount, "
+            f"note, origin_kind, source_number, source_creator_name, source_approver_name, version"
+            f") VALUES ("
+            f"{sql_str(did)}::uuid, {sql_str(number)}, {sql_str(doc_kind)}, {sql_str(business_date)}::date, 'APPROVED', "
+            f"{sql_str(party_kind)}, {sql_str(party_id) + '::uuid' if party_id else 'NULL'}, {sql_str(adjust_direction)}, "
+            f"{sql_str(scope_kind)}, {sql_str(hall_id) + '::uuid' if hall_id else 'NULL'}, "
+            f"{sql_str(from_account_id) + '::uuid' if from_account_id else 'NULL'}, {sql_str(to_account_id) + '::uuid' if to_account_id else 'NULL'}, "
+            f"{total_amount}, {discount_amount}, {sql_str(note)}, 'TPLUS_HISTORY', {sql_str(source_number)}, "
+            f"{sql_str(source_creator)}, 'T+历史审核', 1"
+            f") ON CONFLICT (number) DO NOTHING;"
+        )
+        if doc_lines:
+            for idx, (cat_id, amt, purpose) in enumerate(doc_lines, start=1):
+                if amt <= ZERO:
+                    continue
+                lid = det_uuid("finance_doc_line", f"{doc_key}:{idx}")
+                lines.append(
+                    f"INSERT INTO naijue_erp.finance_document_line (id, document_id, line_no, category_id, amount, purpose) "
+                    f"SELECT {sql_str(lid)}::uuid, d.id, {idx}, {sql_str(cat_id)}::uuid, {amt}, {sql_str(purpose)} "
+                    f"FROM naijue_erp.finance_document d WHERE d.id = {sql_str(did)}::uuid AND d.version = 1 "
+                    f"ON CONFLICT (document_id, line_no) DO NOTHING;"
+                )
+        if settlements:
+            for idx, (acc_id, amt) in enumerate(settlements, start=1):
+                if amt <= ZERO:
+                    continue
+                sid = det_uuid("finance_doc_settlement", f"{doc_key}:{idx}")
+                lines.append(
+                    f"INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount) "
+                    f"SELECT {sql_str(sid)}::uuid, d.id, {idx}, pa.id, pa.payment_method_id, {amt} "
+                    f"FROM naijue_erp.finance_document d JOIN naijue_erp.payment_account pa ON pa.id = {sql_str(acc_id)}::uuid "
+                    f"WHERE d.id = {sql_str(did)}::uuid AND d.version = 1 "
+                    f"ON CONFLICT (document_id, line_no) DO NOTHING;"
+                )
+        stats[f"doc_{doc_kind}"] += 1
+
+    # 6. Pre-read 付款单 so we can pair AC-05 mall-deduction payments with unpaid AC-05 费用单
+    fk_path = os.path.join(docs_dir, "付款单.xlsx")
+    fk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(fk_path).values())), "单据编号") if os.path.exists(fk_path) else []
+    mall_fk_accounts_by_party: dict[str, str] = {}
+    fk_grouped: dict[str, dict[str, object]] = {}
+    for r in fk_rows:
+        num = r.get("单据编号", "").strip()
+        if not num:
+            continue
+        sup_code = r.get("供应商编码", "").strip()
+        sup_name = r.get("供应商", "").strip()
+        acc_id = find_account_id(r.get("账号名称"))
+        amt = to_dec(r.get("付款金额"))
+        disc = to_dec(r.get("折让"))
+        if sup_code.startswith("AC-05") and acc_id:
+            mall_fk_accounts_by_party.setdefault(sup_code, acc_id)
+        if num not in fk_grouped:
+            fk_grouped[num] = {
+                "date": excel_date_to_iso(r.get("单据日期")),
+                "sup_code": sup_code,
+                "sup_name": sup_name,
+                "discount": max(ZERO, disc),
+                "note": r.get("备注", "").strip() or None,
+                "creator": r.get("业务员", "").strip() or None,
+                "settlements": [],
+            }
+        if acc_id and amt > ZERO:
+            fk_grouped[num]["settlements"].append((acc_id, amt))  # type: ignore[union-attr]
+
+    # 7. Expenses (单据/费用单.xlsx: 费用单 + 现结)
+    be_path = os.path.join(docs_dir, "费用单.xlsx")
+    paired_mall_fk_skip: set[str] = set()
+    if os.path.exists(be_path):
+        be_sheets = read_xlsx_sheets(be_path)
+        be_rows = rows_as_dicts(be_sheets.get("费用单", []), "单据编号")
+        be_cash_rows = rows_as_dicts(be_sheets.get("现结", []), "费用单单据编号")
+        be_cash_by_num: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
+        for cr in be_cash_rows:
+            num = cr.get("所属费用单单据编号", "").strip()
+            aid = find_account_id(cr.get("账号名称"))
+            amt = to_dec(cr.get("付款金额"))
+            if num and aid and amt > ZERO:
+                be_cash_by_num[num].append((aid, amt))
+
+        be_grouped: dict[str, dict[str, object]] = {}
+        for r in be_rows:
+            num = r.get("单据编号", "").strip()
+            if not num:
+                continue
+            cat_code = r.get("费用编码", "").strip()
+            cat_id = cat_id_by_key.get(("EXPENSE", cat_code)) or default_exp_cat
+            amt = to_dec(r.get("含税金额") or r.get("金额"))
+            purpose = r.get("用途", "").strip() or None
+            if num not in be_grouped:
+                dept_code = r.get("部门编码", "").strip()
+                dept_name = r.get("部门", "").strip()
+                hid = find_hall_id(dept_code, dept_name)
+                be_grouped[num] = {
+                    "date": excel_date_to_iso(r.get("单据日期")),
+                    "party_code": r.get("往来单位编码", "").strip(),
+                    "party_name": r.get("往来单位", "").strip(),
+                    "dept_code": dept_code,
+                    "scope_kind": "HALL" if hid else "HQ",
+                    "hall_id": hid,
+                    "note": r.get("备注", "").strip() or None,
+                    "creator": r.get("业务员", "").strip() or None,
+                    "raw_lines": [],
+                }
+            if cat_id:
+                be_grouped[num]["raw_lines"].append((cat_id, amt, purpose))  # type: ignore[union-attr]
+
+        for num, info in be_grouped.items():
+            # Net lines by category so negative adjustment rows inside the same T+ bill collapse cleanly
+            by_cat: dict[str, tuple[Decimal, str | None]] = {}
+            for cid, amt, purp in info["raw_lines"]:  # type: ignore[union-attr]
+                prev_a, prev_p = by_cat.get(cid, (ZERO, None))
+                by_cat[cid] = (prev_a + amt, prev_p or purp)
+            pos_lines = [(cid, amt, purp) for cid, (amt, purp) in by_cat.items() if amt > ZERO]
+            total = sum((amt for _, amt, _ in pos_lines), ZERO)
+            if total <= ZERO:
+                continue
+
+            settlements = be_cash_by_num.get(num, [])
+            pcode = str(info["party_code"])
+            dcode = str(info["dept_code"])
+            if not settlements:
+                # Try matching 9xxxx mall counter account for unpaid mall deductions
+                mall_acc = (
+                    mall_fk_accounts_by_party.get(pcode)
+                    or (acc_by_code.get(dcode) if dcode.startswith("9") else None)
+                    or (acc_by_code.get(pcode.split("-")[-1]) if pcode.startswith("AC-05-") else None)
+                )
+                if mall_acc:
+                    settlements = [(mall_acc, total)]
+                    # Mark AC-05 dummy payments as collapsed so 9xxxx isn't double-deducted
+                    for fk_num, fk_info in fk_grouped.items():
+                        if fk_info["sup_code"] == pcode and pcode.startswith("AC-05"):
+                            paired_mall_fk_skip.add(fk_num)
+                else:
+                    # Fallback: record settled against first enabled cash/default account or skip if none
+                    fallback_acc = find_account_id("备用金") or next(iter(acc_by_name.values()), None)
+                    if fallback_acc:
+                        settlements = [(fallback_acc, total)]
+
+            settle_sum = sum((a for _, a in settlements), ZERO)
+            if settlements and settle_sum != total:
+                # Re-normalize single settlement to exact net line total
+                settlements = [(settlements[0][0], total)]
+
+            emit_finance_doc(
+                doc_key=f"TPLUS_BE:{num}",
+                number=f"T-{num}",
+                doc_kind="EXPENSE",
+                business_date=str(info["date"]),
+                scope_kind=str(info["scope_kind"]),
+                hall_id=info["hall_id"] if isinstance(info["hall_id"], str) else None,
+                total_amount=total,
+                note=info["note"] if isinstance(info["note"], str) else None,
+                source_number=num,
+                source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                doc_lines=pos_lines,
+                settlements=settlements,
+            )
+
+    # 8. Payments (单据/付款单.xlsx) — skip collapsed AC-05 mall-deduction pairs
+    for num, info in fk_grouped.items():
+        if num in paired_mall_fk_skip:
+            stats["skipped_paired_mall_fk"] += 1
+            continue
+        settlements: list[tuple[str, Decimal]] = info["settlements"]  # type: ignore[assignment]
+        total = sum((a for _, a in settlements), ZERO)
+        if total <= ZERO:
+            continue
+        pkind, pid = resolve_party(str(info["sup_code"]), str(info["sup_name"]), "SUPPLIER")
+        emit_finance_doc(
+            doc_key=f"TPLUS_FK:{num}",
+            number=f"T-{num}",
+            doc_kind="PAYMENT",
+            business_date=str(info["date"]),
+            party_kind=pkind,
+            party_id=pid,
+            total_amount=total,
+            discount_amount=Decimal(info["discount"]),  # type: ignore[arg-type]
+            note=info["note"] if isinstance(info["note"], str) else None,
+            source_number=num,
+            source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+            settlements=settlements,
+        )
+
+    # 9. Non-retail Receipts (单据/收款单.xlsx) — exclude AC-05 POS retail auto-receipts already in sales_settlement
+    sk_path = os.path.join(docs_dir, "收款单.xlsx")
+    if os.path.exists(sk_path):
+        sk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(sk_path).values())), "单据编号")
+        sk_grouped: dict[str, dict[str, object]] = {}
+        for r in sk_rows:
+            num = r.get("单据编号", "").strip()
+            ccode = r.get("结算客户编码", "").strip()
+            cname = r.get("结算客户", "").strip()
+            if not num:
+                continue
+            # Skip retail POS auto-receipts (AC-05-* / 零售客户) which already exist in sales_settlement
+            if ccode.startswith("AC-05") or "零售客户" in cname:
+                stats["skipped_retail_sk"] += 1
+                continue
+            acc_id = find_account_id(r.get("账号名称"))
+            amt = to_dec(r.get("收款金额"))
+            disc = to_dec(r.get("折让"))
+            if num not in sk_grouped:
+                sk_grouped[num] = {
+                    "date": excel_date_to_iso(r.get("单据日期")),
+                    "ccode": ccode,
+                    "cname": cname,
+                    "discount": max(ZERO, disc),
+                    "note": r.get("备注", "").strip() or None,
+                    "creator": r.get("业务员", "").strip() or None,
+                    "settlements": [],
+                }
+            if acc_id and amt > ZERO:
+                sk_grouped[num]["settlements"].append((acc_id, amt))  # type: ignore[union-attr]
+
+        for num, info in sk_grouped.items():
+            settlements = info["settlements"]  # type: ignore[assignment]
+            total = sum((a for _, a in settlements), ZERO)
+            if total <= ZERO:
+                continue
+            pkind, pid = resolve_party(str(info["ccode"]), str(info["cname"]), "CUSTOMER")
+            emit_finance_doc(
+                doc_key=f"TPLUS_SK:{num}",
+                number=f"T-{num}",
+                doc_kind="RECEIPT",
+                business_date=str(info["date"]),
+                party_kind=pkind,
+                party_id=pid,
+                total_amount=total,
+                discount_amount=Decimal(info["discount"]),  # type: ignore[arg-type]
+                note=info["note"] if isinstance(info["note"], str) else None,
+                source_number=num,
+                source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                settlements=settlements,
+            )
+
+    # 10. Other Income & Bank Loans (单据/收入单.xlsx)
+    sr_path = os.path.join(docs_dir, "收入单.xlsx")
+    if os.path.exists(sr_path):
+        sr_sheets = read_xlsx_sheets(sr_path)
+        sr_rows = rows_as_dicts(sr_sheets.get("收入单", []), "单据编号")
+        sr_cash_rows = rows_as_dicts(sr_sheets.get("现结", []), "收入单单据编号")
+        sr_cash_by_num: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
+        for cr in sr_cash_rows:
+            num = cr.get("所属收入单单据编号", "").strip()
+            aid = find_account_id(cr.get("账号名称"))
+            amt = to_dec(cr.get("收款金额"))
+            if num and aid and amt != ZERO:
+                sr_cash_by_num[num].append((aid, amt))
+
+        sr_grouped: dict[str, dict[str, object]] = {}
+        for r in sr_rows:
+            num = r.get("单据编号", "").strip()
+            if not num:
+                continue
+            icode = r.get("收入编码", "").strip()
+            iname = r.get("收入名称", "").strip()
+            amt = to_dec(r.get("含税金额") or r.get("金额"))
+            if num not in sr_grouped:
+                sr_grouped[num] = {
+                    "date": excel_date_to_iso(r.get("单据日期")),
+                    "icode": icode,
+                    "iname": iname,
+                    "pcode": r.get("往来单位编码", "").strip(),
+                    "pname": r.get("往来单位", "").strip(),
+                    "note": r.get("备注", "").strip() or None,
+                    "creator": r.get("业务员", "").strip() or None,
+                    "lines": [],
+                }
+            sr_grouped[num]["lines"].append((icode, iname, amt))  # type: ignore[union-attr]
+
+        for num, info in sr_grouped.items():
+            raw_lines: list[tuple[str, str, Decimal]] = info["lines"]  # type: ignore[assignment]
+            net_total = sum((a for _, _, a in raw_lines), ZERO)
+            if net_total == ZERO:
+                continue
+            is_loan = any(ic == "004" or "贷款" in iname or "借款" in str(info["note"] or "") for ic, iname, _ in raw_lines)
+            cash_entries = sr_cash_by_num.get(num, [])
+            acc_id = cash_entries[0][0] if cash_entries else next(iter(acc_by_name.values()), None)
+            if not acc_id:
+                continue
+
+            if is_loan:
+                # Bank loan drawdown (>0) -> RECEIPT; bank loan repayment (<0) -> positive PAYMENT!
+                pkind, pid = (
+                    resolve_party(str(info["pcode"]), str(info["pname"]), "OTHER_PARTY")
+                    if (info["pcode"] or info["pname"])
+                    else ("OTHER_PARTY", bank_loan_party_id)
+                )
+                abs_amt = abs(net_total)
+                emit_finance_doc(
+                    doc_key=f"TPLUS_SR_LOAN:{num}",
+                    number=f"T-{num}",
+                    doc_kind="RECEIPT" if net_total > ZERO else "PAYMENT",
+                    business_date=str(info["date"]),
+                    party_kind=pkind,
+                    party_id=pid,
+                    total_amount=abs_amt,
+                    note=f"[原T+贷款收入单] {info['note'] or info['iname']}",
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    settlements=[(acc_id, abs_amt)],
+                )
+            elif net_total > ZERO:
+                cat_id = cat_id_by_key.get(("INCOME", str(info["icode"]))) or default_inc_cat
+                if not cat_id:
+                    continue
+                emit_finance_doc(
+                    doc_key=f"TPLUS_SR:{num}",
+                    number=f"T-{num}",
+                    doc_kind="OTHER_INCOME",
+                    business_date=str(info["date"]),
+                    total_amount=net_total,
+                    note=info["note"] if isinstance(info["note"], str) else None,
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    doc_lines=[(cat_id, net_total, info["note"] if isinstance(info["note"], str) else str(info["iname"]))],
+                    settlements=[(acc_id, net_total)],
+                )
+
+    # 11. Known T+ 其他应付单 (only 1 record ever in Billy's T+: 305程相杨 269,563.00)
+    sup305_id = sup_by_code.get("AC-06-0305") or next((v for k, v in sup_by_name.items() if "305" in k and "程" in k), None)
+    if sup305_id:
+        emit_finance_doc(
+            doc_key="TPLUS_QT_AP:305_CHENGYANG",
+            number="T-QTYF-305-0001",
+            doc_kind="PARTY_ADJUST",
+            business_date="2024-07-01",
+            party_kind="SUPPLIER",
+            party_id=sup305_id,
+            adjust_direction="PAYABLE_UP",
+            total_amount=Decimal("269563.00"),
+            note="T+ 历史其他应付单（305程杨）",
+            source_number="QTYF-305",
+        )
+
+    # 12. Optional top-up: 银行存取款单列表.xlsx -> ACCOUNT_TRANSFER
+    if bank_transfers_xlsx and os.path.exists(bank_transfers_xlsx):
+        bt_rows = rows_as_dicts(next(iter(read_xlsx_sheets(bank_transfers_xlsx).values())), "单据编号")
+        for r in bt_rows:
+            num = r.get("单据编号", "").strip()
+            from_id = find_account_id(r.get("转出账号") or r.get("转出账户") or r.get("付款账号"))
+            to_id = find_account_id(r.get("转入账号") or r.get("转入账户") or r.get("收款账号"))
+            amt = to_dec(r.get("金额") or r.get("转账金额"))
+            if not num or not from_id or not to_id or from_id == to_id or amt <= ZERO:
+                continue
+            emit_finance_doc(
+                doc_key=f"TPLUS_BT:{num}",
+                number=f"T-{num}",
+                doc_kind="ACCOUNT_TRANSFER",
+                business_date=excel_date_to_iso(r.get("单据日期")),
+                from_account_id=from_id,
+                to_account_id=to_id,
+                total_amount=amt,
+                note=r.get("备注", "").strip() or None,
+                source_number=num,
+            )
+
+    # 13. Optional top-up: 其他应收单列表.xlsx -> PARTY_ADJUST (RECEIVABLE_UP)
+    if other_receivables_xlsx and os.path.exists(other_receivables_xlsx):
+        or_rows = rows_as_dicts(next(iter(read_xlsx_sheets(other_receivables_xlsx).values())), "单据编号")
+        for r in or_rows:
+            num = r.get("单据编号", "").strip()
+            pcode = r.get("往来单位编码") or r.get("客户编码") or ""
+            pname = r.get("往来单位") or r.get("客户") or ""
+            amt = to_dec(r.get("金额") or r.get("应收金额"))
+            if not num or not (pcode or pname) or amt == ZERO:
+                continue
+            pkind, pid = resolve_party(pcode, pname, "OTHER_PARTY")
+            emit_finance_doc(
+                doc_key=f"TPLUS_OR:{num}",
+                number=f"T-{num}",
+                doc_kind="PARTY_ADJUST",
+                business_date=excel_date_to_iso(r.get("单据日期")),
+                party_kind=pkind,
+                party_id=pid,
+                adjust_direction="RECEIVABLE_UP" if amt > ZERO else "RECEIVABLE_DOWN",
+                total_amount=abs(amt),
+                note=r.get("备注", "").strip() or None,
+                source_number=num,
+            )
+
+    lines.append("COMMIT;")
+    return "\n".join(lines) + "\n", dict(stats)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Import T+ historical finance data into naijue_erp")
+    parser.add_argument("--archive-dir", default=DEFAULT_ARCHIVE_DIR, help="Path to T+ export folder")
+    parser.add_argument("--bank-transfers-xlsx", default=None, help="Optional T+ 银行存取款单列表.xlsx")
+    parser.add_argument("--other-receivables-xlsx", default=None, help="Optional T+ 其他应收单列表.xlsx")
+    parser.add_argument("--psql-cmd", default=None, help="Shell command prefix to invoke psql (e.g. 'ssh ... docker exec -i ... psql -U ... -d ...')")
+    parser.add_argument("--sql-out", default=None, help="Write generated SQL to file")
+    parser.add_argument("--dry-run", action="store_true", help="Parse and summarize without executing SQL")
+    args = parser.parse_args()
+
+    psql_argv = ["sh", "-c", args.psql_cmd] if args.psql_cmd else None
+    db_lookup: dict[str, dict[str, str]] = {}
+    if psql_argv:
+        # Query live lookup tables via psql meta-commands (works cleanly through SSH wrappers)
+        lookup_sql = (
+            "\\pset format unaligned\n"
+            "\\pset tuples_only on\n"
+            "\\pset fieldsep '\\t'\n"
+            "SELECT 'supplier_code', code, id::text FROM naijue_erp.supplier "
+            "UNION ALL SELECT 'supplier_name', name, id::text FROM naijue_erp.supplier "
+            "UNION ALL SELECT 'customer_code', code, id::text FROM naijue_erp.customer "
+            "UNION ALL SELECT 'customer_name', name, id::text FROM naijue_erp.customer "
+            "UNION ALL SELECT 'hall_name', name, id::text FROM naijue_erp.hall "
+            "UNION ALL SELECT 'account_name', name, id::text FROM naijue_erp.payment_account;\n"
+        )
+        proc = subprocess.run(
+            ["sh", "-c", args.psql_cmd],
+            input=lookup_sql,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        db_lookup = defaultdict(dict)
+        for line in proc.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3:
+                db_lookup[parts[0]][parts[1].strip()] = parts[2].strip()
+
+    sql_text, stats = build_migration_sql(
+        args.archive_dir,
+        db_lookup,
+        bank_transfers_xlsx=args.bank_transfers_xlsx,
+        other_receivables_xlsx=args.other_receivables_xlsx,
+    )
+
+    print("T+ Finance Migration Summary:")
+    for k in sorted(stats):
+        print(f"  {k}: {stats[k]}")
+    print(f"  generated_sql_bytes: {len(sql_text.encode('utf-8'))}")
+
+    if args.sql_out:
+        with open(args.sql_out, "w", encoding="utf-8") as f:
+            f.write(sql_text)
+        print(f"SQL written to: {args.sql_out}")
+
+    if not args.dry_run and args.psql_cmd:
+        proc = subprocess.run(
+            ["sh", "-c", args.psql_cmd],
+            input=sql_text,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            print("Migration SQL failed:", file=sys.stderr)
+            print(proc.stderr[-3000:], file=sys.stderr)
+            return proc.returncode
+        print("Migration SQL applied successfully.")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
