@@ -20,6 +20,7 @@ import { parseTransferWarehouseQuery } from "./transfer-query-validation.ts";
 import { canonicalValuesEqual } from "./validation-primitives.ts";
 
 const MAX_ABS_MINOR = 9_999_999_999_999_999_99n;
+const MAX_REVERSIBLE_QUANTITY = 9_223_372_036_854_775_807n;
 const MONEY_POLICY = { scale: 2, maxAbsMinor: MAX_ABS_MINOR } as const;
 
 export function assertPurchaseRole(actor: PurchaseActor): void {
@@ -65,7 +66,7 @@ export function parsePurchaseSaveProposal(input: unknown): PurchaseSaveProposal 
     const parsedSelection = parseDocumentSkuSelection(selectionInput);
     requireDomain(typeof line.quantity === "string" && typeof line.unitPrice === "string", "INVALID_LINE", "数量与进货单价格式不正确");
     const qty = quantity(line.quantity);
-    requireDomain(qty !== 0n, "INVALID_PURCHASE_QUANTITY", "商品数量不能为 0");
+    requireDomain(qty !== 0n && qty >= -MAX_REVERSIBLE_QUANTITY && qty <= MAX_REVERSIBLE_QUANTITY, "INVALID_PURCHASE_QUANTITY", "商品数量不能为 0 且须在有效范围内");
     if (businessType === "RETURN") requireDomain(qty < 0n, "INVALID_PURCHASE_QUANTITY", "采购退货明细数量必须为负数");
     const unitPrice = decimalToMinor(line.unitPrice, MONEY_POLICY);
     requireDomain(unitPrice >= 0n, "INVALID_MONEY", "进货单价不能为负数");

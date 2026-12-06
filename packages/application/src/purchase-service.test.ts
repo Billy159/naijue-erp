@@ -246,5 +246,16 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
     }),
     (err: { code?: string }) => err.code === "VERSION_CONFLICT",
   );
+  await assert.rejects(
+    () => env.service.execute({
+      actor: env.admin, requestKey: "int64-min-bad", action: "SAVE", expectedVersion: null,
+      proposal: {
+        purchaseId: null, businessDate: "2026-12-07", businessType: "RETURN",
+        supplierId: env.supplierId, warehouseId: env.warehouseId, note: null,
+        lines: [{ skuId: env.skuA, quantity: "-9223372036854775808", unitPrice: "0.00" }],
+      },
+    }),
+    (err: { code?: string }) => err.code === "INVALID_PURCHASE_QUANTITY",
+  );
   assert.equal(env.docs.size, 1);
 });

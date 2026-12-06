@@ -192,6 +192,8 @@ export function PurchasesEditor(p: {
     p.onDirtyChange(false);
   };
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   const [error, setError] = useState('');
   const [confirmVoid, setConfirmVoid] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -215,6 +217,8 @@ export function PurchasesEditor(p: {
   const [scanMode, setScanMode] = useState<'IN' | 'OUT'>(businessType === 'RETURN' ? 'OUT' : 'IN');
   const [scanRaw, setScanRaw] = useState('');
   const [scanStatus, setScanStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const scanStatusRef = useRef(scanStatus);
+  scanStatusRef.current = scanStatus;
   const [scanMsg, setScanMsg] = useState('');
   const [scanFailedCode, setScanFailedCode] = useState('');
   const [scanLog, setScanLog] = useState<{ key: string; code: string; name: string; spec: string; delta: number; after: string }[]>([]);
@@ -334,10 +338,10 @@ export function PurchasesEditor(p: {
 
   // Barcode scan handler with error lock
   const handleScan = async () => {
-    if (busy || scanStatus === 'error' || scanStatus === 'loading') return;
+    if (busyRef.current || scanStatusRef.current === 'error' || scanStatusRef.current === 'loading') return;
     const code = scanRaw.trim();
     if (!code) return;
-    setScanRaw(''); setScanStatus('loading'); setScanMsg('');
+    setScanRaw(''); setScanStatus('loading'); scanStatusRef.current = 'loading'; setScanMsg('');
     try {
       const res = await p.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code }, p.scope.signal);
       if (res.state !== 'FOUND' || !res.sku) {
@@ -458,9 +462,10 @@ export function PurchasesEditor(p: {
   };
 
   const submitSave = async (andApprove: boolean) => {
+    if (busyRef.current || scanStatusRef.current === 'loading') return;
     const check = collectLines();
     if (check.error || !check.lines) { setError(check.error ?? '请检查表单输入。'); return; }
-    setBusy(true); setError(''); syncUnresolved(true);
+    setBusy(true); busyRef.current = true; setError(''); syncUnresolved(true);
     try {
       let target = savedDocRef.current;
       let reuseSaveKey: string | null = null;
@@ -511,10 +516,11 @@ export function PurchasesEditor(p: {
         try {
           target = await runSave(target?.id ?? pinnedNewIdRef.current, target?.version ?? null, saveKey);
         } catch (saveErr) {
-          if (target === null && saveErr instanceof HttpQueryError && saveErr.status === 409 && saveErr.code === 'VERSION_CONFLICT') {
-            // A delayed initial POST for pinnedNewIdRef just committed before this retry; adopt it and update v1 -> v2
-            const existing = await p.client.readDetail(pinnedNewIdRef.current, p.scope.signal);
-            if (existing.document.header.status === 'DRAFT') {
+          if (target === null && saveErr instanceof HttpQueryError && saveErr.kind === 'conflict') {
+            // A delayed initial POST for pinnedNewIdRef may have committed before this retry; check detail and adopt if DRAFT
+            let existing: PurchaseDetailDto | null = null;
+            try { existing = await p.client.readDetail(pinnedNewIdRef.current, p.scope.signal); } catch { existing = null; }
+            if (existing?.document.header.status === 'DRAFT') {
               const adopted = { id: existing.document.header.id, version: existing.document.header.version };
               savedDocRef.current = adopted;
               setSavedDoc(adopted);
@@ -533,17 +539,22 @@ export function PurchasesEditor(p: {
       if (!target) throw new Error('进货单保存状态异常，请重试。');
       if (andApprove) {
         const targetKey = `${target.id}:${target.version}`;
+        let approveKey: string;
         if (pendingApproveRef.current?.targetKey === targetKey) {
-          const recoveredApprove = await p.client.readReceipt(pendingApproveRef.current.requestKey, p.scope.signal);
-          pendingApproveRef.current = null;
+          const prevApproveKey = pendingApproveRef.current.requestKey;
+          const recoveredApprove = await p.client.readReceipt(prevApproveKey, p.scope.signal);
           if (recoveredApprove !== null) {
+            pendingApproveRef.current = null;
             markClean(); syncUnresolved(false);
             p.notify(businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。');
             p.onSaved(target.id, true);
             return;
           }
+          // Receipt not found yet: reuse the exact same approveKey so a late in-flight APPROVE cannot race and trigger 409
+          approveKey = prevApproveKey;
+        } else {
+          approveKey = p.newRequestKey();
         }
-        const approveKey = p.newRequestKey();
         pendingApproveRef.current = { requestKey: approveKey, targetKey };
         try {
           await p.client.transition('APPROVE', approveKey, target.id, target.version, p.scope.signal);
@@ -563,26 +574,30 @@ export function PurchasesEditor(p: {
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setError(err instanceof Error ? err.message : '提交失败，请检查后重试。');
-    } finally { setBusy(false); syncUnresolved(false); }
+    } finally { setBusy(false); busyRef.current = false; syncUnresolved(false); }
   };
 
   const doVoid = async () => {
     const target = savedDocRef.current;
-    if (!target) return;
-    setBusy(true); setError(''); syncUnresolved(true);
+    if (!target || busyRef.current || scanStatusRef.current === 'loading') return;
+    setBusy(true); busyRef.current = true; setError(''); syncUnresolved(true);
     const targetKey = `${target.id}:${target.version}`;
     try {
+      let voidKey: string;
       if (pendingVoidRef.current?.targetKey === targetKey) {
-        const recovered = await p.client.readReceipt(pendingVoidRef.current.requestKey, p.scope.signal);
-        pendingVoidRef.current = null;
+        const prevVoidKey = pendingVoidRef.current.requestKey;
+        const recovered = await p.client.readReceipt(prevVoidKey, p.scope.signal);
         if (recovered !== null) {
+          pendingVoidRef.current = null;
           markClean(); setConfirmVoid(false); syncUnresolved(false);
           p.notify('进货单已作废。');
           p.onVoided();
           return;
         }
+        voidKey = prevVoidKey;
+      } else {
+        voidKey = p.newRequestKey();
       }
-      const voidKey = p.newRequestKey();
       pendingVoidRef.current = { requestKey: voidKey, targetKey };
       await p.client.transition('VOID', voidKey, target.id, target.version, p.scope.signal);
       pendingVoidRef.current = null;
@@ -593,7 +608,7 @@ export function PurchasesEditor(p: {
       if (isDefiniteNonCommit(err)) pendingVoidRef.current = null;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setError(err instanceof Error ? err.message : '作废失败，请重试。');
-    } finally { setBusy(false); syncUnresolved(false); }
+    } finally { setBusy(false); busyRef.current = false; syncUnresolved(false); }
   };
 
   const sections = useMemo(() => {
@@ -617,9 +632,9 @@ export function PurchasesEditor(p: {
         <div className="actions">
           {savedDoc && <button type="button" className="btn" onClick={() => setHistoryOpen(true)}>操作记录</button>}
           {savedOutput && !dirty && initH && savedDoc?.version === initH.version && <DocumentOutputActions sourceKey={`purchase:${initH.id}:${initH.version}`} getDocument={() => savedOutput} />}
-          {savedDoc && <button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmVoid(true)}>作废</button>}
-          <button type="button" className="btn" disabled={busy} onClick={() => void submitSave(false)}>保存草稿</button>
-          <button type="button" className="btn primary" disabled={busy} onClick={() => void submitSave(true)}>{businessType === 'RETURN' ? '审核退货' : '审核入库'}</button>
+          {savedDoc && <button type="button" className="btn danger" disabled={busy || scanStatus === 'loading'} onClick={() => setConfirmVoid(true)}>作废</button>}
+          <button type="button" className="btn" disabled={busy || scanStatus === 'loading'} onClick={() => void submitSave(false)}>保存草稿</button>
+          <button type="button" className="btn primary" disabled={busy || scanStatus === 'loading'} onClick={() => void submitSave(true)}>{businessType === 'RETURN' ? '审核退货' : '审核入库'}</button>
         </div>
       </div>
 
