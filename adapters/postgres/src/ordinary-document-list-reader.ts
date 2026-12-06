@@ -295,10 +295,10 @@ function firstPageAndCountSql(kind: Kind, p: Predicate, parameters: Parameters):
 }
 // Keep authority in the original matched-header predicates. Certification is
 // read in the same RR snapshot, never cached between calls or identities.
-async function maintainedSalesTotalsAvailable(query: Query): Promise<boolean> {
-  const prefix = 'sales';
+async function maintainedTotalsAvailable(query: Query, kind: Kind): Promise<boolean> {
+  const prefix = kind === 'sales' ? 'sales' : 'transfer';
   const projection = prefix + '_maintained_totals_v1';
-  const source = 'sales_line';
+  const source = kind === 'sales' ? 'sales_line' : 'transfer_line';
   const installed = one(await query(`/* ordinary-document:maintained-installed */
     SELECT coalesce(pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.document_maintained_totals_state_v1'),'SELECT')
       AND pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.${projection}'),'SELECT'),false) installed`));
@@ -326,13 +326,13 @@ function salesTotalsSql(p: Predicate, maintained: boolean): string {
   const values = ['quantity','incoming_quantity','outgoing_quantity'].map(column => `CASE WHEN q.unknown_gift THEN NULL ELSE q.${column}::text END AS ${column}`).join(',');
   return `/* ordinary-document:totals:sales */ WITH matched AS MATERIALIZED (SELECT h.id,h.gross_amount,h.order_discount,h.net_due FROM ${salesFrom} WHERE ${p.where()}),
     header_totals AS (SELECT count(*)::text AS exact_total${money} FROM matched h),
-    line_totals AS (SELECT ${metrics} FROM matched h JOIN naijue_erp.${maintained ? 'sales_maintained_totals_v1' : 'sales_line'} l ON ${maintained ? 'l.document_id=h.id' : 'l.sales_id=h.id AND l.is_current'})
+    line_totals AS (SELECT ${metrics} FROM matched h ${maintained ? 'LEFT JOIN naijue_erp.sales_maintained_totals_v1 l ON l.document_id=h.id' : 'JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current'})
     SELECT t.*,${values} FROM header_totals t CROSS JOIN line_totals q`;
 }
-function transferTotalsSql(p: Predicate): string {
+function transferTotalsSql(p: Predicate, maintained = false): string {
   return `/* ordinary-document:totals:transfers */ WITH matched AS MATERIALIZED (SELECT h.id FROM ${transferFrom} WHERE ${p.where()}),
     header_totals AS (SELECT count(*)::text AS exact_total FROM matched h),
-    line_totals AS (SELECT coalesce(sum(l.quantity::numeric),0)::text AS total_quantity FROM matched h JOIN naijue_erp.transfer_line l ON l.transfer_id=h.id AND l.is_current)
+    line_totals AS (SELECT coalesce(sum(${maintained ? 'l.total_quantity' : 'l.quantity::numeric'}),0)::text AS total_quantity FROM matched h ${maintained ? 'LEFT JOIN naijue_erp.transfer_maintained_totals_v1 l ON l.document_id=h.id' : 'JOIN naijue_erp.transfer_line l ON l.transfer_id=h.id AND l.is_current'})
     SELECT t.exact_total,q.total_quantity FROM header_totals t CROSS JOIN line_totals q`;
 }
 /** New ordinary-only adapter. No Pool ownership, listener, schema issuer, mutation, persistent cache,
@@ -409,9 +409,8 @@ export class PostgresOrdinaryDocumentListReader {
     const current = pageRevision(context, parameters, page);
     requireDomain(current.slice(0, -cacheSuffixWidth) === expectedRevision.slice(0, -cacheSuffixWidth),
       'DOCUMENT_READ_CHANGED', 'Ordinary page changed; refresh the page before reading totals');
-    const sql = kind === 'sales'
-      ? salesTotalsSql(p, this.#options.profile === 'source-confirmed-unified-native-v1' && await maintainedSalesTotalsAvailable(query))
-      : transferTotalsSql(p);
+    const maintained = this.#options.profile === 'source-confirmed-unified-native-v1' && await maintainedTotalsAvailable(query, kind);
+    const sql = kind === 'sales' ? salesTotalsSql(p, maintained) : transferTotalsSql(p, maintained);
     const row = one(await query(sql, p.values));
     requireDomain(exact(row.exact_total, true) === page.exactTotal, 'INVALID_DATABASE_VALUE', 'Ordinary totals do not match the authorized count');
     return row;

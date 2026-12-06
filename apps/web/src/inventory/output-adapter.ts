@@ -4,7 +4,7 @@ import { InventoryOutputBudget } from './output-budget.ts';
 import type { InventoryDisplaySettings, InventoryFilter, InventoryOutputData, InventoryOutputReader, InventoryOutputChunk, InventoryProduct, StockTotal, StockCell } from './contracts.ts';
 import { projectInventoryColors, type InventoryDisplayCell } from './display-projection.ts';
 import { assertQuantity } from './model.ts';
-import { inventoryProductResponse } from '../transport/response-validation.ts';
+import { createInventoryStreamValidationContext, inventoryProductResponse, type InventoryStreamValidationContext } from '../transport/response-validation.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
 import { INVENTORY_OUTPUT_FRAME_MAX_BYTES } from '../../../../packages/application/src/inventory-query-contracts.ts';
 import { parseInventoryOutputQuery } from '../../../../packages/application/src/inventory-query-validation.ts';
@@ -32,10 +32,11 @@ function wait<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 function outputCheckpoint(signal:AbortSignal){
-  let started=performance.now();
-  return async(force=false)=>{
+  let started=performance.now(),ticks=0;
+  return (force=false):Promise<void>|undefined=>{
     if(signal.aborted)throw new HttpQueryError('aborted','OUTPUT_ABORTED');
-    if(force||performance.now()-started>=8){await wait(new Promise<void>(resolve=>setTimeout(resolve,0)),signal);started=performance.now();if(signal.aborted)throw new HttpQueryError('aborted','OUTPUT_ABORTED');}
+    if(!force&&((++ticks&63)!==0||performance.now()-started<16))return undefined;
+    return wait(new Promise<void>(resolve=>setTimeout(resolve,0)),signal).then(()=>{started=performance.now();if(signal.aborted)throw new HttpQueryError('aborted','OUTPUT_ABORTED');});
   };
 }
 export function createInventoryOutputReader(options: HttpQueryOptions): InventoryOutputReader {
@@ -77,37 +78,44 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
       }
       if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/x-ndjson' || !response.body) { void response.body?.cancel().catch(() => {}); return invalid(); }
       reader = response.body.getReader();
-      let summary: Omit<InventoryOutputData, 'products'> | null = null, complete = false, sum = 0n, unknownCells = 0, emittedProducts = 0;
-      const ids = new Set<string>(), skus = new Set<string>(), labelCounts = new Map<string, number>(), warehouseLabelById = new Map<string, string>(), warehouseIdByLabel = new Map<string, string>();
-      release = () => { ids.clear(); skus.clear(); labelCounts.clear(); warehouseLabelById.clear(); warehouseIdByLabel.clear(); };
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      let summary: Omit<InventoryOutputData, 'products'> | null = null, validationCtx: InventoryStreamValidationContext | undefined, complete = false, sum = 0n, unknownCells = 0, emittedProducts = 0, yieldedFirstProduct = false;
+      const ids = new Set<string>(), skus = new Set<string>();
+      release = () => { ids.clear(); skus.clear(); validationCtx?.warehouseLabelById.clear(); validationCtx?.warehouseIdByLabel.clear(); };
       const consume = (parts: readonly Uint8Array[], bytes: number):InventoryOutputChunk|undefined => {
         active(); if (complete || !bytes) return invalid();
-        const joined = new Uint8Array(bytes); let offset = 0;
-        for (const part of parts) { joined.set(part, offset); offset += part.byteLength; }
+        let buffer: Uint8Array;
+        if (parts.length === 1) { buffer = parts[0]!; }
+        else { buffer = new Uint8Array(bytes); let offset = 0; for (let i = 0; i < parts.length; i++) { buffer.set(parts[i]!, offset); offset += parts[i]!.byteLength; } }
         let value: unknown;
-        try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(joined)); } catch { return invalid(); }
+        try { value = JSON.parse(decoder.decode(buffer)); } catch { return invalid(); }
         const kind = (value as { kind?: unknown } | null)?.kind;
-        if (!['summary', 'product', 'complete'].includes(kind as string) || bytes > INVENTORY_OUTPUT_FRAME_MAX_BYTES[kind as keyof typeof INVENTORY_OUTPUT_FRAME_MAX_BYTES]) return invalid();
+        if ((kind !== 'summary' && kind !== 'product' && kind !== 'complete') || bytes > INVENTORY_OUTPUT_FRAME_MAX_BYTES[kind]) return invalid();
         if (!summary) {
           const row = record(value, ['kind', 'readReference', 'exactTotalProducts', 'warehouseLabels', 'allMatchesTotal']);
           if (kind !== 'summary' || typeof row.readReference !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(row.readReference) || !Array.isArray(row.warehouseLabels) || row.warehouseLabels.some(label => typeof label !== 'string' || !label.trim())) return invalid();
           const exactTotalProducts = count(row.exactTotalProducts);
           if (filter.products.length && exactTotalProducts > filter.products.length) return invalid();
           summary = { readReference: row.readReference, exactTotalProducts, warehouseLabels: row.warehouseLabels as string[], allMatchesTotal: total(row.allMatchesTotal) };
-          for (const lbl of summary.warehouseLabels) labelCounts.set(lbl, (labelCounts.get(lbl) ?? 0) + 1);
+          validationCtx = createInventoryStreamValidationContext(filter, summary.warehouseLabels);
           return {kind:'summary',...summary};
         }
         if (kind === 'product') {
           const row = record(value, ['kind', 'product']);
           let product: InventoryProduct;
-          try { product = inventoryProductResponse(row.product, filter, summary.warehouseLabels); } catch { return invalid(); }
+          try { product = inventoryProductResponse(row.product, filter, summary.warehouseLabels, validationCtx); } catch { return invalid(); }
           if (ids.has(product.id) || emittedProducts >= summary.exactTotalProducts) return invalid();
           const productSkus = new Set<string>();
-          for (const group of product.colorFits) for (const row of group.rows) {
-            const prevLabel = warehouseLabelById.get(row.warehouse.id); if (prevLabel !== undefined && prevLabel !== row.warehouse.label) return invalid();
-            warehouseLabelById.set(row.warehouse.id, row.warehouse.label);
-            if (labelCounts.get(row.warehouse.label) === 1) { const prevId = warehouseIdByLabel.get(row.warehouse.label); if (prevId !== undefined && prevId !== row.warehouse.id) return invalid(); warehouseIdByLabel.set(row.warehouse.label, row.warehouse.id); }
-            for (const cell of Object.values(row.cells)) if (cell.skuId !== null) productSkus.add(cell.skuId);
+          const sizes = product.sizes;
+          for (let g = 0; g < product.colorFits.length; g++) {
+            const rows = product.colorFits[g]!.rows;
+            for (let r = 0; r < rows.length; r++) {
+              const cells = rows[r]!.cells;
+              for (let s = 0; s < sizes.length; s++) {
+                const skuId = cells[sizes[s]!.id]!.skuId;
+                if (skuId !== null) productSkus.add(skuId);
+              }
+            }
           }
           for (const sku of productSkus) { if (skus.has(sku)) return invalid(); skus.add(sku); }
           ids.add(product.id); emittedProducts++; sum += BigInt(product.total.knownQuantity); unknownCells += product.total.unknownCells; if (!Number.isSafeInteger(unknownCells)) return invalid(); return {kind:'product',product};
@@ -128,7 +136,8 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
           if (fragment.byteLength) parts.push(fragment);
           if (newline === -1) break;
           const chunk=consume(parts, bytes); parts = []; bytes = 0; start = newline + 1;if(chunk)yield chunk;
-          await checkpoint();active();
+          if(!yieldedFirstProduct && chunk?.kind==='product'){yieldedFirstProduct=true;await checkpoint(true);}else await checkpoint();
+          active();
         }
       }
       if(bytes){const chunk=consume(parts,bytes);if(chunk)yield chunk;}
@@ -145,8 +154,17 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
   }} satisfies InventoryOutputReader);
 }
 
-const escape = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
+const HTML_ESCAPE_RE = /[&<>"']/;
+const escape = (value: string) => HTML_ESCAPE_RE.test(value) ? value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!) : value;
 const filterNames = { products: '商品', categories: '商品分类', warehouses: '仓库', suppliers: '供应商', fits: '版型', seasons: '季节' };
+function sizeSectionKey(product: InventoryProduct): string {
+  let key = `${product.sizeGroup.id.length}:${product.sizeGroup.id}`;
+  for (let i = 0; i < product.sizes.length; i++) {
+    const s = product.sizes[i]!;
+    key += `|${s.id.length}:${s.id}:${s.label.length}:${s.label}`;
+  }
+  return key;
+}
 export function inventoryOutputScope(filter: InventoryFilter, data: Pick<InventoryOutputData,'warehouseLabels'>, showSupplier = true): string {
   return (Object.keys(filterNames) as (keyof InventoryFilter)[]).filter(key => showSupplier || key !== 'suppliers').map(key => {
     const labels = key === 'warehouses' ? data.warehouseLabels : filter[key].map(item => item.label);
@@ -156,7 +174,7 @@ export function inventoryOutputScope(filter: InventoryFilter, data: Pick<Invento
 function sections(data: InventoryOutputData): readonly (readonly InventoryProduct[])[] {
   const groups = new Map<string, InventoryProduct[]>();
   for (const product of data.products) {
-    const key = JSON.stringify([product.sizeGroup.id, product.sizes.map(size => [size.id, size.label])]);
+    const key = sizeSectionKey(product);
     const group = groups.get(key);
     if (group) group.push(product); else groups.set(key, [product]);
   }
@@ -200,23 +218,23 @@ export async function* inventoryWorkbookRowsAsync(data:InventoryOutputData,filte
  * product DTOs plus a second table. This is not a constant-memory ZIP pipeline. */
 export async function* inventoryWorkbookRowsStream(reader:InventoryOutputReader,read:Parameters<InventoryOutputReader['readOutput']>[0],settings:InventoryDisplaySettings):AsyncGenerator<readonly string[]>{
  if(!reader.streamOutput)throw new HttpQueryError('not-implemented','INVENTORY_OUTPUT_STREAM_NOT_CONFIGURED');
- const checkpoint=outputCheckpoint(read.signal),budget=new InventoryOutputBudget(),groups=new Map<string,string[]>();let summary:Omit<InventoryOutputData,'products'>|null=null,complete=false;
+ const checkpoint=outputCheckpoint(read.signal),budget=new InventoryOutputBudget(),groups=new Map<string,(readonly string[])[]>();let summary:Omit<InventoryOutputData,'products'>|null=null,complete=false;
  try{
   for await(const chunk of reader.streamOutput(read)){
    await checkpoint();
    if(chunk.kind==='summary'){const {kind:_,...data}=chunk;summary=data;continue;}
    if(chunk.kind==='complete'){complete=true;continue;}
    if(!summary)return invalid();
-   const product=chunk.product,key=JSON.stringify([product.sizeGroup.id,product.sizes.map(size=>[size.id,size.label])]);let group=groups.get(key);
+   const product=chunk.product,key=sizeSectionKey(product);let group=groups.get(key);
    if(!group){
     group=[];groups.set(key,group);
-    for(const row of workbookSectionHeader(product,settings)){budget.reserveRow(row);group.push(JSON.stringify(row));await checkpoint();}
+    for(const row of workbookSectionHeader(product,settings)){budget.reserveRow(row);group.push(row);await checkpoint();}
    }
-   for(const row of workbookProductRows(product,settings)){budget.reserveRow(row);group.push(JSON.stringify(row));await checkpoint();}
+   for(const row of workbookProductRows(product,settings)){budget.reserveRow(row);group.push(row);await checkpoint();}
   }
   if(!summary||!complete)return invalid();await checkpoint();
   const heading=['奈爵服饰 库存状况'],scopeRow=['查询范围',inventoryOutputScope(read.parameters,summary,canViewProductSupplier(read.identity))];budget.reserveRow(heading);budget.reserveRow(scopeRow);yield heading;yield scopeRow;
-  for(const [key,rows] of groups){for(let index=0;index<rows.length;index++){await checkpoint();const encoded=rows[index]!;rows[index]='';yield JSON.parse(encoded) as string[];}rows.length=0;groups.delete(key);}
+  for(const [key,rows] of groups){for(let index=0;index<rows.length;index++){await checkpoint();const row=rows[index]!;rows[index]=[];yield row;}rows.length=0;groups.delete(key);}
  }finally{for(const rows of groups.values())rows.length=0;groups.clear();}
 }
 
@@ -224,12 +242,13 @@ export async function* inventoryWorkbookRowsStream(reader:InventoryOutputReader,
  * The final preview document still occupies memory and is published after EOF. */
 export async function createInventoryPrintHtmlStream(reader:InventoryOutputReader,read:Parameters<InventoryOutputReader['readOutput']>[0],settings:InventoryDisplaySettings):Promise<string>{
  if(!reader.streamOutput)throw new HttpQueryError('not-implemented','INVENTORY_OUTPUT_STREAM_NOT_CONFIGURED');
- const budget=new InventoryOutputBudget(),checkpoint=outputCheckpoint(read.signal),groups=new Map<string,{head:string;parts:string[]}>();let summary:Omit<InventoryOutputData,'products'>|null=null,complete=false,detailRows=0;
+ const budget=new InventoryOutputBudget(),checkpoint=outputCheckpoint(read.signal),groups=new Map<string,{head:string;parts:string[]}>(),emptyRows=new Map<number,readonly string[]>();let summary:Omit<InventoryOutputData,'products'>|null=null,complete=false,detailRows=0;
  try{
   for await(const chunk of reader.streamOutput(read)){
    await checkpoint();if(chunk.kind==='summary'){const {kind:_,...data}=chunk;summary=data;continue;}if(chunk.kind==='complete'){complete=true;continue;}if(!summary)return invalid();
-   const product=chunk.product,key=JSON.stringify([product.sizeGroup.id,product.sizes.map(size=>[size.id,size.label])]);const fragments=printTables({...summary,products:[product]},settings);let first=fragments.next();if(first.done)return invalid();let group=groups.get(key);if(!group){budget.reserveXml(first.value);group={head:first.value,parts:[]};groups.set(key,group);}
-   let previous:string|null=null,next=fragments.next();while(!next.done){if(previous!==null){budget.reserveRow(Array.from({length:product.sizes.length+4},()=>''));budget.reserveXml(previous);group.parts.push(previous);}previous=next.value;await checkpoint();next=fragments.next();}detailRows+=next.value;
+   const product=chunk.product,key=sizeSectionKey(product);const fragments=printTables({...summary,products:[product]},settings);let first=fragments.next();if(first.done)return invalid();let group=groups.get(key);if(!group){budget.reserveXml(first.value);group={head:first.value,parts:[]};groups.set(key,group);}
+   const rowLen=product.sizes.length+4;let emptyRow=emptyRows.get(rowLen);if(!emptyRow){emptyRow=Array.from({length:rowLen},()=>'');emptyRows.set(rowLen,emptyRow);}
+   let previous:string|null=null,next=fragments.next();while(!next.done){if(previous!==null){budget.reserveRow(emptyRow);budget.reserveXml(previous);group.parts.push(previous);}previous=next.value;await checkpoint();next=fragments.next();}detailRows+=next.value;
    // The last yielded fragment closes the section; close once after all products.
   }
   if(!summary||!complete)return invalid();const parts:string[]=[];for(const [key,group] of groups){parts.push(group.head,group.parts.join(''),'</tbody></table></section>');group.parts.length=0;groups.delete(key);await checkpoint();}
