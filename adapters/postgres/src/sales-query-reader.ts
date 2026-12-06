@@ -121,10 +121,11 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
     requireDomain(this.ordinaryDetail === undefined || this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1', 'ORDINARY_DOCUMENTS_NOT_READY', 'Explicit ordinary provider required for this operation');
     const parameters = parseSalesFilterReferenceQuery(read.parameters); const p = new Predicate(checkedSalesReadScope(read.scope));
     // Closed internal table/column map. EXISTS yields one row per native master PK, irrespective of
-    // document count, and retains old disabled references without exposing unused catalog records.
+    // document count, and hides disabled/departed references from list filters while historical documents stay intact.
     const references = { hall: ["hall", "hall_id", "hall"], salesperson: ["staff", "salesperson_id", "staff"],
       customer: ["customer", "customer_id", "customer"], warehouse: ["warehouse", "warehouse_id", "warehouse"] } as const;
     const [table, column, kind] = references[parameters.kind];
+    const activeFilter = parameters.kind === "salesperson" ? "r.employment_status = '在职'" : "r.enabled = true";
     const search = p.parameter(parameters.search);
     const searched = parameters.kind === "customer" ? `(strpos(r.name, ${search}) > 0 OR strpos(r.code, ${search}) > 0)` : `strpos(r.name, ${search}) > 0`;
     return this.snapshot(read.signal, async (query,client) => {
@@ -133,7 +134,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
         if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`h.hall_id=${p.parameter(identity.hallId)}::uuid`); }
       }
-      const source = `FROM naijue_erp.${table} r WHERE ${parameters.kind === "warehouse" ? "r.enabled = true AND " : ""}EXISTS (SELECT 1 FROM naijue_erp.sales_header h WHERE ${p.where()} AND h.${column} = r.id) AND ${searched}`;
+      const source = `FROM naijue_erp.${table} r WHERE ${activeFilter} AND EXISTS (SELECT 1 FROM naijue_erp.sales_header h WHERE ${p.where()} AND h.${column} = r.id) AND ${searched}`;
       const exactTotal = count(rowOf(await query(`SELECT COUNT(*)::text AS exact_total ${source}`, [...p.values])).exact_total);
       const paging = p.page(parameters.page, parameters.pageSize);
       const rows = (await query(`SELECT r.id, r.name AS label ${source} ORDER BY r.name COLLATE "C", r.id ${paging}`, p.values)).rows;

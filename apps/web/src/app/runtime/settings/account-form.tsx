@@ -47,7 +47,7 @@ function Editor(props:Props&{editor:AccountSettingsController}){
 }
 function StaffPicker(props:Props&{selected:AccountStaffCandidate|null;disabled:boolean;onChange:(staff:AccountStaffCandidate)=>void}){
  const [binding,setBinding]=useState<{scope:Props['scope'];reader:Props['staffReader'];query:LatestQuery<CandidateScrollParameters,StaffSettingsPage>}|null>(null),[opened,setOpened]=useState(false);
- useEffect(()=>{if(!props.staffReader){setBinding(null);return;}const reader=props.staffReader,query=candidateQuery(props.scope,read=>reader.readList({...read,parameters:{...read.parameters,pageSize:20,role:'',hallId:null,employmentStatus:'all',loginStatus:''}}));setBinding({scope:props.scope,reader,query});return()=>query.dispose();},[props.scope,props.staffReader]);
+ useEffect(()=>{if(!props.staffReader){setBinding(null);return;}const reader=props.staffReader,query=candidateQuery(props.scope,read=>reader.readList({...read,parameters:{...read.parameters,pageSize:20,role:'',hallId:null,employmentStatus:'在职',loginStatus:''}}));setBinding({scope:props.scope,reader,query});return()=>query.dispose();},[props.scope,props.staffReader]);
  const query=binding?.scope===props.scope&&binding.reader===props.staffReader?binding.query:null;
  const {state,data,run,next,retry}=useCandidateScroll(query);
  const options=new Map<string,{value:string;label:string;disabled?:boolean}>();if(props.selected)options.set(props.selected.id,{value:props.selected.id,label:props.selected.name});for(const staff of data?.items??[])options.set(staff.id,{value:staff.id,label:staff.name,disabled:staff.account!==null});

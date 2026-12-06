@@ -14,7 +14,7 @@ export interface AccountCommandClient {
 export interface AccountStaffCandidate { readonly id: string; readonly name: string; readonly role: string; readonly employmentStatus: string; readonly hallId: string | null; readonly hasAccount: boolean }
 export interface AccountSettingsDraft { readonly staff: AccountStaffCandidate | null; readonly loginName: string; readonly loginEnabled: boolean }
 export type AccountSettingsQuery = import('../../../../packages/application/src/organization-maintenance-ports.ts').OrganizationListQuery;
-export const initialAccountSettingsQuery: AccountSettingsQuery = Object.freeze({ search: '', status: 'all', hallId: null, page: 1, pageSize: 20 });
+export const initialAccountSettingsQuery: AccountSettingsQuery = Object.freeze({ search: '', status: 'normal', hallId: null, page: 1, pageSize: 20 });
 export interface AccountSettingsProps {
   readonly scope: ReadScope; readonly reader?: AccountSettingsReader; readonly staffReader?: StaffSettingsReader;
   readonly roles: readonly StaffRoleOption[]; readonly canPrepare: boolean;

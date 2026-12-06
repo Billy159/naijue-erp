@@ -487,6 +487,17 @@ test("v11 borrowed product append PG: original leased context writes root/SKU on
     await assert.rejects(escaped.readCandidates({ kind: "years", search: "", page: 1, pageSize: 20 }), { code: "TRANSACTION_CLOSED" });
     assert.equal(f.calls.length, count);
 });
+test("product maintenance readCandidates barcode-schemes only exposes CURRENT and active 2023 schemes", async () => {
+    const sqls: string[] = [];
+    const driver: PgProductMaintenanceDriver = { async transaction(work) {
+            return work({ evidence: { async assertAllowed() { }, async getReceipt() { return undefined; }, async complete() { throw Error("UNEXPECTED"); } },
+                client: { async query(sql) { sqls.push(sql); return { rows: [{ total: "1", items: [{ id: "0e70e45e-1a51-4d44-afe8-0002cf3fb7ef", name: "2026年条码方案", code: null, parent_id: null, version: null }] }], rowCount: 1 }; } } });
+        } };
+    const uow = new PostgresProductMaintenanceUnitOfWork(driver, { capacity: () => async () => { }, deletionGuard: null });
+    const page = await uow.transaction(tx => tx.readCandidates({ kind: "barcode-schemes", search: "", page: 1, pageSize: 20 }));
+    assert.equal(page.total, 1);
+    assert.ok(sqls[0]!.includes("FROM naijue_erp.barcode_scheme m WHERE (m.status = 'CURRENT' OR m.id = '9c584ada-9d42-4159-9e51-208577657021'::uuid)"));
+});
 test("v11 borrowed product append PG: foreign/no-size outside actual product group and denied purpose cannot mutate", async () => {
     const f = setup({ retained: true, members: [id(8)] });
     await assert.rejects(f.driver.transaction(context => withProductMaintenanceTransaction(context, tx => appendProductSkusInTransaction(tx, borrowedAppendInput()), { seasonArray: true, assertPendingCapacity: async () => { } })), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });

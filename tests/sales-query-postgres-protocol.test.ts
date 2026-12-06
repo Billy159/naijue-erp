@@ -207,23 +207,25 @@ test("sales query pg protocol: abort while SQL is in flight requests rollback an
   await assert.rejects(() => reader(client).readList(read(parameters(), scope, controller.signal)), { code: "SALES_READ_ABORTED" }); client.done();
 });
 
-test("sales filter references pg protocol: warehouse kind requires enabled; other kinds query observed authorized references", async () => {
+test("sales filter references pg protocol: all kinds filter active masters (enabled or 在职) while observing authorized sales", async () => {
   for (const [kind, table, column, entityKind] of [["hall", "hall", "hall_id", "hall"], ["salesperson", "staff", "salesperson_id", "staff"],
     ["customer", "customer", "customer_id", "customer"], ["warehouse", "warehouse", "warehouse_id", "warehouse"]] as const) {
     const referenceId = sid(entityKind, 801); const search = "%_\\' OR TRUE"; let countValues: unknown[] = [];
-    const expectedWhere = kind === "warehouse" ? "WHERE r.enabled = true AND EXISTS (" : "WHERE EXISTS (";
+    const expectedWhere = kind === "salesperson" ? "WHERE r.employment_status = '在职' AND EXISTS (" : "WHERE r.enabled = true AND EXISTS (";
     const client = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "1" }], inspect(values, sql) {
       scoped(values, sql); countValues = [...values]; assert.deepEqual(values, [ids.hall, ids.warehouse, ids.account, search]);
       assert.ok(sql.includes(`FROM naijue_erp.${table} r ${expectedWhere}SELECT 1 FROM naijue_erp.sales_header h WHERE`));
       assert.ok(sql.includes(`AND h.${column} = r.id)`)); assert.match(sql, /strpos\(r.name, \$4\) > 0/);
       assert.equal(sql.includes("strpos(r.code, $4) > 0"), kind === "customer");
-      assert.equal(sql.includes("r.enabled = true"), kind === "warehouse");
-      assert.ok(!/employment_status|r.role|user_account|OR TRUE|LIMIT|OFFSET/.test(sql));
+      assert.equal(sql.includes("r.enabled = true"), kind !== "salesperson");
+      assert.equal(sql.includes("r.employment_status = '在职'"), kind === "salesperson");
+      assert.ok(!/r.role|user_account|OR TRUE|LIMIT|OFFSET/.test(sql));
     } }, { sql: /^SELECT r.id, r.name AS label/, rows: [{ id: referenceId, label: "SYNTHETIC full historical label" }], inspect(values, sql) {
       scoped(values, sql); assert.deepEqual(values.slice(0, -2), countValues); assert.deepEqual(values.slice(-2), [20, "0"]);
       assert.match(sql, /ORDER BY r.name COLLATE "C", r.id LIMIT \$5 OFFSET \$6::bigint$/);
-      assert.equal(sql.includes("r.enabled = true"), kind === "warehouse");
-      assert.ok(!/employment_status|product|sales_line|sales_settlement/.test(sql));
+      assert.equal(sql.includes("r.enabled = true"), kind !== "salesperson");
+      assert.equal(sql.includes("r.employment_status = '在职'"), kind === "salesperson");
+      assert.ok(!/product|sales_line|sales_settlement/.test(sql));
     } }, commit()]);
     const result = await reader(client).readReferences(read({ kind, search, page: 1, pageSize: 20 as const }));
     assert.deepEqual(result, { page: 1, exactTotal: 1n, items: [{ id: referenceId, label: "SYNTHETIC full historical label" }] });
