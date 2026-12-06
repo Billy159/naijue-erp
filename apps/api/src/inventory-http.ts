@@ -19,13 +19,11 @@ export interface InventoryHttpOptions {
 export interface InventoryOutputSpoolOptions {
   readonly directory: string; readonly maxBytes: number; readonly maxConcurrent: number; readonly maxDurationMs: number;
 }
-function* outputJsonParts(value: unknown): Generator<string> {
-  if (value === null || ["string", "number", "boolean"].includes(typeof value)) { yield JSON.stringify(value); return; }
-  if (Array.isArray(value)) { yield "["; for (let i = 0; i < value.length; i++) { if (i) yield ","; yield* outputJsonParts(value[i]); } yield "]"; return; }
-  if (typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    yield "{"; let first = true; for (const [key, item] of Object.entries(value as Record<string, unknown>)) { if (!first) yield ","; first = false; yield JSON.stringify(key); yield ":"; yield* outputJsonParts(item); } yield "}"; return;
+function serializeOutputFrame(frame: unknown): string {
+  if (!frame || typeof frame !== "object" || Array.isArray(frame) || Object.getPrototypeOf(frame) !== Object.prototype) {
+    throw new DomainError("INVENTORY_INTEGRITY_FAILED", "Inventory output contains an invalid frame value");
   }
-  throw new DomainError("INVENTORY_INTEGRITY_FAILED", "Inventory output contains an invalid frame value");
+  return JSON.stringify(frame) + "\n";
 }
 const statuses: Readonly<Record<string, number>> = {
   INVALID_INVENTORY_INPUT: 400, FORBIDDEN: 403, INVENTORY_NOT_READY: 503, INVENTORY_READ_ABORTED: 408, INVENTORY_READ_TOO_LARGE: 503,
@@ -40,7 +38,7 @@ export function createInventoryHttpPlugin(options: InventoryHttpOptions): Fastif
   const authenticate = options.authenticate, service = createInventoryQueryService(options.dependencies);
   const outputSpool = options.outputSpool === undefined ? undefined : Object.freeze({ ...options.outputSpool });
   if (outputSpool && (!isAbsolute(outputSpool.directory) || !Number.isSafeInteger(outputSpool.maxBytes) || outputSpool.maxBytes <= 0
-    || !Number.isSafeInteger(outputSpool.maxConcurrent) || outputSpool.maxConcurrent !== 1
+    || !Number.isSafeInteger(outputSpool.maxConcurrent) || outputSpool.maxConcurrent < 1 || outputSpool.maxConcurrent > 8
     || !Number.isSafeInteger(outputSpool.maxDurationMs) || outputSpool.maxDurationMs <= 0 || outputSpool.maxDurationMs > 2147483647))
     throw new TypeError("Inventory output requires explicit bounded private spool settings");
   let activeOutputs = 0;
@@ -100,12 +98,11 @@ export function createInventoryHttpPlugin(options: InventoryHttpOptions): Fastif
         const flush = async () => { active(); if (pending) { await target.writeFile(Buffer.from(pending)); pending = ""; pendingBytes = 0; } active(); };
         for await (const frame of service.readOutput(actor, request.body, state.controller.signal)) {
           active(); if (reference === undefined) { if (frame.kind !== "summary") throw Error("Inventory output summary is unavailable"); reference = frame.readReference; }
-          for (const part of (function* () { yield* outputJsonParts(frame); yield "\n"; })()) {
-            const length = Buffer.byteLength(part);
-            if (bytes + length > outputSpool.maxBytes) throw new DomainError("INVENTORY_READ_TOO_LARGE", "Complete inventory output exceeds its private resource bound");
-            if (pendingBytes + length > 65_536) await flush();
-            bytes += length; pending += part; pendingBytes += length;
-          }
+          const line = serializeOutputFrame(frame);
+          const length = Buffer.byteLength(line);
+          if (bytes + length > outputSpool.maxBytes) throw new DomainError("INVENTORY_READ_TOO_LARGE", "Complete inventory output exceeds its private resource bound");
+          if (pendingBytes + length > 65_536) await flush();
+          bytes += length; pending += line; pendingBytes += length;
           if (frame.kind === "complete") complete = true;
         }
         if (!reference || !complete) throw Error("Complete inventory output is unavailable");

@@ -297,9 +297,11 @@ test('first click opens deferred native output; cancel/retry keep executed filte
         const JSZip = (await import('jszip')).default;
         const zip = await JSZip.loadAsync(workbook);
         const xml = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
-        assert.match(xml, /0001<\/t>/);
-        assert.match(xml, /-9007199254740993/);
-        assert.doesNotMatch(xml, /商品合计/);
+        const sst = await zip.file('xl/sharedStrings.xml')!.async('string');
+        assert.match(xml, /t="s"/);
+        assert.match(sst, /0001<\/t>/);
+        assert.match(sst, /-9007199254740993/);
+        assert.doesNotMatch(sst, /商品合计/);
 
         openKind = 'print';
         await renderDialog();
@@ -506,13 +508,29 @@ test('replica async row seam produces the original XLSX with exact text identiti
     const settings = { category: true, supplier: false, fit: true, sizeGroup: false, season: false, subtotal: true, total: true, sizeDescription: true };
     const signal = new AbortController().signal;
     const bytes = await createOriginalWorkbook(inventoryWorkbookRowsStream(reader(async () => response(frames())), read(signal), settings), '库存状况', signal);
-    const zip = await JSZip.loadAsync(bytes), sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string'), workbook = await zip.file('xl/workbook.xml')!.async('string');
+    const zip = await JSZip.loadAsync(bytes), sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string'), workbook = await zip.file('xl/workbook.xml')!.async('string'), shared = await zip.file('xl/sharedStrings.xml')!.async('string');
     assert.match(workbook, /name="库存状况"/);
-    assert.match(sheet, /0001/);
-    assert.match(sheet, /-9007199254740993/);
-    assert.match(sheet, /t="inlineStr"/);
-    assert.doesNotMatch(sheet, /颜色小计|商品合计|<script>/);
+    assert.match(shared, /0001/);
+    assert.match(shared, /-9007199254740993/);
+    assert.match(sheet, /t="s"/);
+    assert.doesNotMatch(shared, /颜色小计|商品合计|<script>/);
     assert.equal((sheet.match(/<row r=/g) ?? []).length, 6);
+});
+test('createOriginalWorkbook handles 50,000 realistic 17-column rows without hitting XML budget crash', async () => {
+    const { createOriginalWorkbook } = await import('../app/runtime/common/original-workbook.ts');
+    const { createRequire } = await import('node:module');
+    const JSZip = createRequire(new URL('../app/runtime/common/original-workbook.ts', import.meta.url))('jszip');
+    const rows = Array.from({ length: 50_000 }, (_, i) => [
+        `00637YR${String(5500000 + (i % 2500))}`, '男士商务休闲羊毛混纺羽绒服外套', '冬季', '杰卫亚服饰有限公司',
+        '上衣/羽绒服', '黑色', 'A版（标准）', '杭州多立方总仓',
+        '', '2', '5', '8', '6', '3', '1', '', '25',
+    ]);
+    const bytes = await createOriginalWorkbook(rows, '库存状况');
+    assert.ok(bytes.byteLength > 1000 && bytes.byteLength < 32 * 1024 * 1024);
+    const zip = await JSZip.loadAsync(bytes);
+    const shared = await zip.file('xl/sharedStrings.xml')!.async('string');
+    assert.match(shared, /00637YR5500000/);
+    assert.match(shared, /杭州多立方总仓/);
 });
 test('PF01 rejects row accumulation before EOF, closes producer and publishes no partial workbook rows', async () => {
     const settings = { category: true, supplier: false, fit: false, sizeGroup: false, season: false, subtotal: true, total: true, sizeDescription: true };

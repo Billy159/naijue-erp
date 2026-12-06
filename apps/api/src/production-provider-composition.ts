@@ -129,7 +129,7 @@ export function parseProductionRuntimeConfiguration(input: unknown, privateStage
   }
   if (Object.hasOwn(c, "inventoryOutputSpool")) {
     const spool = bag(c.inventoryOutputSpool, ["directory", "maxBytes", "maxConcurrent", "maxDurationMs"]);
-    if (spool.directory !== "/private/inventory-exports" || spool.maxBytes !== 536870912 || spool.maxConcurrent !== 1 || spool.maxDurationMs !== 120000) {
+    if (spool.directory !== "/private/inventory-exports" || spool.maxBytes !== 536870912 || !integer(spool.maxConcurrent, 1, 8) || spool.maxDurationMs !== 120000) {
       throw new TypeError("Only the approved bounded private inventory output configuration is supported");
     }
   }

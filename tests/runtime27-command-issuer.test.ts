@@ -65,14 +65,69 @@ test('runtime27 ordinary reads require exact same leased target in repeatable-re
     await client.query('ROLLBACK');
     client.release();
 });
-test('explicit release(false) still destroys the role-switched lease', async () => {
-    let discarded: unknown;
-    const raw = { async query(sql: string) { if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE'))
-            return { rows: [], rowCount: 0, command: 'SET' }; return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true }], rowCount: 1, command: 'SELECT' }; }, release(e?: unknown) { discarded = e; } };
-    const i = createRuntime27CommandIssuer({ async connect() { return statusful(raw); } }, { database: 'synthetic_test', user: 'runtime', port: 5432 });
-    const c = await i.pool.connect();
-    c.release(false);
-    assert.equal(discarded, true);
+test('healthy release returns initialized connection to pool and reuses it without repeating setup SQL', async () => {
+    let releasedArgs: unknown[] = [];
+    let setupQueries = 0;
+    const raw = statusful({ async query(sql: string) {
+            if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.includes('runtime27-command:identity')) {
+                setupQueries++;
+                if (sql.startsWith('SET')) return { rows: [], rowCount: 0, command: 'SET' };
+                return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true }], rowCount: 1, command: 'SELECT' };
+            }
+            return { rows: [], rowCount: 0, command: 'SELECT' };
+        }, release(e?: unknown) { releasedArgs.push(e); } });
+    const i = createRuntime27CommandIssuer({ async connect() { return raw; } }, { database: 'synthetic_test', user: 'runtime', port: 5432 });
+    const c1 = await i.pool.connect();
+    c1.release(false);
+    assert.equal(setupQueries, 3);
+    assert.equal(releasedArgs[0], undefined);
+    const c2 = await i.pool.connect();
+    c2.release();
+    assert.equal(setupQueries, 3);
+    assert.equal(releasedArgs[1], undefined);
+    const c3 = await i.pool.connect();
+    c3.release(true);
+    assert.equal(releasedArgs[2], true);
+    const c4 = await i.pool.connect();
+    c4.release();
+    assert.equal(setupQueries, 6);
+});
+test('BoundedPostgresPool exposes stable connectionIdentity so runtime27 skips connect setup across leases', async () => {
+    let setupQueries = 0;
+    const driverClient = Object.assign(new EventEmitter(), {
+        readyForQuery: true,
+        getTransactionStatus() { return 'I'; },
+        async query(sql: string) {
+            if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.includes('runtime27-command:identity')) {
+                setupQueries++;
+                if (sql.startsWith('SET')) return { rows: [], rowCount: 0, command: 'SET' };
+                return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true }], rowCount: 1, command: 'SELECT' };
+            }
+            return { rows: [], rowCount: 0, command: 'SELECT' };
+        },
+        release() {},
+    });
+    const driver = Object.assign(new EventEmitter(), {
+        async connect() { return driverClient; },
+        async end() {},
+    });
+    const bounded = new BoundedPostgresPool({
+        target: { host: '127.0.0.1', port: 5432, database: 'synthetic_test', user: 'runtime', password: 'x', ssl: false },
+        max: 2, maxPendingAcquisitions: 2, connectionTimeoutMillis: 1000, acquisitionTimeoutMillis: 1000,
+        queryTimeoutMillis: 2000, statementTimeoutMillis: 1000, lockTimeoutMillis: 500,
+        idleInTransactionTimeoutMillis: 1000, idlePoolTimeoutMillis: 1000, disposeGraceMillis: 0, disposeTimeoutMillis: 500,
+    }, () => driver);
+    try {
+        const issuer = createRuntime27CommandIssuer(bounded, { database: 'synthetic_test', user: 'runtime', port: 5432 });
+        const l1 = await issuer.pool.connect();
+        l1.release();
+        assert.equal(setupQueries, 3);
+        const l2 = await issuer.pool.connect();
+        l2.release();
+        assert.equal(setupQueries, 3);
+    } finally {
+        await bounded.dispose();
+    }
 });
 test('runtime27 command authority is unavailable before BEGIN or after transaction ends', async () => {
     const raw = { async query(sql: string) { if (sql.startsWith('SET search_path') || sql.startsWith('SET ROLE') || sql.startsWith('SET LOCAL ROLE'))
@@ -131,7 +186,7 @@ import { PostgresMaintenanceCommandUnitOfWork } from '../adapters/postgres/src/m
 import type { MaintenancePgContext } from '../adapters/postgres/src/maintenance-command-unit-of-work.ts';
 function nativeMaintenanceFixture(observation: Record<string, unknown> = { guards: true, triggers: true, columns: true }) {
     const calls: string[] = [];
-    let connects = 0, discarded = 0;
+    let connects = 0, released = 0, discarded = 0;
     const pool = { async connect() {
             connects++;
             return statusful({ async query(sql: string) {
@@ -146,10 +201,10 @@ function nativeMaintenanceFixture(observation: Record<string, unknown> = { guard
                         return { rows: [observation], rowCount: 1, command: 'SELECT' };
                     assert.match(sql, /runtime27-command:identity/);
                     return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true, read_only: 'off', isolation: 'read committed' }], rowCount: 1, command: 'SELECT' };
-                }, release(discard?: unknown) { assert.equal(discard, true); discarded++; } });
+                }, release(discard?: unknown) { released++; if (discard === true) discarded++; } });
         } };
     const issuer = createRuntime27CommandIssuer(pool, { database: 'synthetic_test', user: 'runtime', port: 5432 }, 'WHOLE_V2');
-    return { issuer, calls, counts: () => ({ connects, discarded }), driver: new PostgresMaintenanceCommandUnitOfWork(issuer.pool),
+    return { issuer, calls, counts: () => ({ connects, released, discarded }), driver: new PostgresMaintenanceCommandUnitOfWork(issuer.pool),
         proof: createRuntime27MaintenanceCapabilities(issuer.pool, issuer.runtime27) };
 }
 test('fresh35 retained maintenance capabilities use original ordinary lease and reject borrowed or expired contexts', async () => {
@@ -166,7 +221,7 @@ test('fresh35 retained maintenance capabilities use original ordinary lease and 
         await assert.rejects(f.proof.productMediaWrite.assertPrepared(context, {} as never));
     });
     await assert.rejects(f.proof.productMediaWrite.assertReady(retained!));
-    assert.deepEqual(f.counts(), { connects: 1, discarded: 1 });
+    assert.deepEqual(f.counts(), { connects: 1, released: 1, discarded: 0 });
     assert.equal(f.calls.filter(s => s.includes('ordinary27-maintenance:retained-guards')).length, 2);
     assert.equal(f.calls.filter(s => s === 'COMMIT').length, 1);
     assert.ok(f.calls.every(s => !s.includes('import_source_row') && !s.includes('history_sales')));
@@ -177,5 +232,5 @@ for (const bad of [{ guards: false, triggers: true, columns: true }, { guards: t
         await assert.rejects(f.driver.transaction(context => f.proof.productMediaWrite.assertReady(context)));
         assert.ok(f.calls.includes('ROLLBACK'));
         assert.ok(!f.calls.includes('COMMIT'));
-        assert.deepEqual(f.counts(), { connects: 1, discarded: 1 });
+        assert.deepEqual(f.counts(), { connects: 1, released: 1, discarded: 0 });
     });

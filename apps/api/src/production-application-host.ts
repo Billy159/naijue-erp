@@ -72,7 +72,7 @@ async function captureBuild(root: string, entry: string): Promise<ReadonlyMap<st
       if (bytes.byteLength !== stat.size || total > 64 * 1024 * 1024) throw new TypeError("Build changed during capture");
       if (/\.(?:js|css)$/i.test(relative)) {
         const gz = await gzipAsset(bytes);
-        const br = await brotliAsset(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } });
+        const br = await brotliAsset(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } });
         result.set(relative, Object.freeze({ bytes, type,
           ...(gz.length < bytes.length ? { gzip: gz } : {}), ...(br.length < bytes.length ? { br } : {}) }));
       } else result.set(relative, Object.freeze({ bytes, type }));

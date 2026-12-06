@@ -19,6 +19,7 @@
     "typecheck:web": "tsc --noEmit -p apps/web/tsconfig.json && tsc --noEmit -p apps/web/src/app/tsconfig.json",
     "test:web:dom": "node --test apps/web/tests/production-runtime-dom.test.ts",
     "test:web:demo-restoration": "node --test apps/web/src/inventory/display-projection.test.ts apps/web/src/inventory/stock-report-demo-parity.test.ts apps/web/src/inventory/windowing/*.test.ts apps/web/tests/production-runtime-dom.test.ts",
+    "verify:postgres": "node scripts/verify-postgres-schema.mjs",
     "release:build": "node scripts/release/build-release.mjs"
   },
   "dependencies": {
