@@ -270,7 +270,12 @@ export class SalesProposalSession {
     }
     const remaining = netDue - otherSettled;
     if (remaining === 0n && autoRow.amount === '') return draft;
-    const direction: 'RECEIVE' | 'REFUND' = remaining < 0n ? 'REFUND' : 'RECEIVE';
+    if (draft.settlements.length > 1) {
+      const expectedDirection: 'RECEIVE' | 'REFUND' = netDue < 0n ? 'REFUND' : 'RECEIVE';
+      if (autoRow.direction !== expectedDirection) return draft;
+      if ((remaining < 0n && expectedDirection === 'RECEIVE') || (remaining > 0n && expectedDirection === 'REFUND')) return draft;
+    }
+    const direction: 'RECEIVE' | 'REFUND' = draft.settlements.length > 1 ? autoRow.direction : (remaining < 0n ? 'REFUND' : 'RECEIVE');
     const nextAmount = this.#formatMinor(remaining);
     if (autoRow.direction === direction && autoRow.amount === nextAmount) return draft;
     return { ...draft, settlements: draft.settlements.map(row => row.key === autoRow.key ? { ...row, direction, amount: nextAmount } : row) };

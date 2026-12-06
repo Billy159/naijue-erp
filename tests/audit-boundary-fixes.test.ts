@@ -430,6 +430,11 @@ test('Item 11a & 11b: SalesProposalSession auto-syncs saved single-payment draft
   session.updateSettlement(s2.key, { amount: '200.00' });
   assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '700.00');
   assert.equal(session.getSnapshot().draft.settlements[1]!.amount, '200.00');
+  // Split-payment overentry (> 900.00) must NOT flip row 1 from RECEIVE into a REFUND
+  session.updateSettlement(s2.key, { amount: '1000.00' });
+  assert.equal(session.getSnapshot().draft.settlements[0]!.direction, 'RECEIVE');
+  assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '700.00');
+  assert.equal(session.getSnapshot().draft.settlements[1]!.amount, '1000.00');
   // 7b: selectResponsibleStaff and clearResponsibleStaff serialize into saveProposal
   const respId = ssid('staff', 701);
   assert.equal(session.selectResponsibleStaff({ id: respId, name: '负责人A' }), true);
