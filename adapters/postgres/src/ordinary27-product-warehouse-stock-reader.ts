@@ -66,7 +66,7 @@ export class Ordinary27ProductWarehouseStockReader implements ProductWarehouseSt
   checkedProductStockOverviewScope(read);const p=parseProductStockOverviewQuery(read.parameters),id=entityId('product',p.productId);
   return this.read(read.actor,id,read.signal,async(query,warehouses,halls,count,maintained)=>{
    must(count>0n,'INVENTORY_NOT_READY');const ids=warehouses.map(w=>w.id);
-   const coverage=(await query('/* ordinary-stock:coverage */ SELECT NOT EXISTS(SELECT 1 FROM naijue_erp.warehouse w WHERE NOT(w.id=ANY($1::uuid[]) AND w.hall_id=ANY($2::uuid[]))) full_coverage',[ids,halls])).rows;must(coverage.length===1&&typeof coverage[0]!.full_coverage==='boolean');
+   const coverage=(await query('/* ordinary-stock:coverage */ SELECT NOT EXISTS(SELECT 1 FROM naijue_erp.warehouse w WHERE w.enabled AND NOT(w.id=ANY($1::uuid[]) AND w.hall_id=ANY($2::uuid[]))) full_coverage',[ids,halls])).rows;must(coverage.length===1&&typeof coverage[0]!.full_coverage==='boolean');
    const rows=(await query(maintained ? `/* ordinary-stock:overview */ WITH product_skus AS MATERIALIZED (
       SELECT id FROM naijue_erp.sku WHERE product_id=$1::uuid
     ), authorized_warehouses AS MATERIALIZED (

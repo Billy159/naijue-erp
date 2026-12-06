@@ -32,11 +32,11 @@ export function createSourceConfirmedTransferReferences(): TransferReferences {
   return { async assertValid(tx, _actor, action, previous, proposed) {
     const header = proposed.header;
     requireDomain(header.fromWarehouseId !== header.toWarehouseId, "SAME_WAREHOUSE", "Transfer warehouses must differ");
-    for (const [index, warehouseId] of [header.fromWarehouseId, header.toWarehouseId].entries()) {
+    for (const warehouseId of [header.fromWarehouseId, header.toWarehouseId]) {
       const fact = await tx.getWarehouseFact(warehouseId);
       requireDomain(fact, "WAREHOUSE_UNAVAILABLE", "Warehouse does not exist");
       if (action === "SAVE" || action === "APPROVE") {
-        requireDomain(fact.enabled || (index === 0 && fact.hasNonzeroInventory), "WAREHOUSE_UNAVAILABLE", "Disabled warehouses may only transfer out existing nonzero inventory");
+        requireDomain(fact.enabled, "WAREHOUSE_UNAVAILABLE", "Disabled warehouses cannot be used in transfers");
       }
     }
     const remaining = new Map<string, bigint>();

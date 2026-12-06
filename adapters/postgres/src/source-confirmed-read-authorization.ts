@@ -67,7 +67,7 @@ export async function sourceConfirmedReadIdentityOn(client: Pick<PgReadAuthoriza
 
 async function allInventoryWarehouses(query: Query): Promise<InventoryReadScope> {
   const rows = (await query(`/* read-authorization:warehouses */ SELECT w.id, w.hall_id, w.name, h.id AS native_hall_id
-    FROM naijue_erp.warehouse w LEFT JOIN naijue_erp.hall h ON h.id = w.hall_id
+    FROM naijue_erp.warehouse w LEFT JOIN naijue_erp.hall h ON h.id = w.hall_id WHERE w.enabled
     ORDER BY w.name COLLATE "C", w.id LIMIT $1`, [NATIVE_READ_MAX_AUTHORIZED_WAREHOUSES + 1])).rows;
   requireDomain(rows.length <= NATIVE_READ_MAX_AUTHORIZED_WAREHOUSES, "INVENTORY_READ_TOO_LARGE", "Authorized warehouse scope exceeds the technical read bound");
   const warehouses = rows.map(row => {

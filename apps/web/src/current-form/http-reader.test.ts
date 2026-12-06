@@ -67,12 +67,14 @@ test('CURRENT browser proposals: SKU page binds product and batch binds exact or
  for (const items of [[second, sku], [sku], [sku, sku], [sku, { ...second, barcodeAvailability: 'AVAILABLE' }]])
   await assert.rejects(() => setup(items).reader.readSkuBatch(batch, signal()), { kind: 'malformed-response' });
 });
-test('CURRENT browser proposals: transfer source may be disabled with stock, target must enabled', async () => {
- const warehouse = { id: uuid(11), name: '仓', hallId: hall, hallName: '厅', enabled: false, hallEnabled: false, hasNonzeroInventory: true };
+test('CURRENT browser proposals: transfer source and target must both be enabled', async () => {
+ const warehouse = { id: uuid(11), name: '仓', hallId: hall, hallName: '厅', enabled: true, hallEnabled: false, hasNonzeroInventory: true };
  const query = { direction: 'FROM' as const, search: '', page: 1, pageSize: 20 as const };
  assert.equal((await setup(page([warehouse])).reader.readTransferWarehouses(query, signal())).items.length, 1);
- await assert.rejects(() => setup(page([{ ...warehouse, hasNonzeroInventory: false }])).reader.readTransferWarehouses(query, signal()), { kind: 'malformed-response' });
- await assert.rejects(() => setup(page([warehouse])).reader.readTransferWarehouses({ ...query, direction: 'TO' }, signal()), { kind: 'malformed-response' });
+ assert.equal((await setup(page([warehouse])).reader.readTransferWarehouses({ ...query, direction: 'TO' }, signal())).items.length, 1);
+ for (const direction of ['FROM', 'TO'] as const)
+  for (const hasNonzeroInventory of [true, false])
+   await assert.rejects(() => setup(page([{ ...warehouse, enabled: false, hasNonzeroInventory }])).reader.readTransferWarehouses({ ...query, direction }, signal()), { kind: 'malformed-response' });
 });
 test('CURRENT browser proposals: HTTP conflicts stay safe and no retry occurs', async () => {
  const f = setup({ error: { code: 'SKU_UNAVAILABLE', message: 'PRIVATE DATA' } }, 409);

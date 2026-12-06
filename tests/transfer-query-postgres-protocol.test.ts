@@ -299,7 +299,7 @@ test("transfer pg query: canonical SKU and complete group bounds reject overflow
     }
 });
 const warehouseQuery = () => ({ search: "", selectedIds: [], page: 1, pageSize: 20 });
-const warehouse = () => ({ id: ids.fromWarehouse, name: "SYNTHETIC DISABLED WAREHOUSE", hall_id: ids.hall, hall_name: "SYNTHETIC DISABLED HALL", enabled: false, hall_enabled: false });
+const warehouse = () => ({ id: ids.fromWarehouse, name: "SYNTHETIC ENABLED WAREHOUSE", hall_id: ids.hall, hall_name: "SYNTHETIC DISABLED HALL", enabled: true, hall_enabled: false });
 test("transfer pg query: restricted filter references use identical whole-clause union before endpoint intersection", async () => {
     const granted: TransferReadScope = { kind: "restricted", clauses: [
             { fromHallId: ids.hall, fromWarehouseId: ids.fromWarehouse, createdByAccountId: ids.account },
@@ -312,26 +312,30 @@ test("transfer pg query: restricted filter references use identical whole-clause
                 assert.deepEqual(parameters, [ids.hall, ids.fromWarehouse, ids.account, ids.otherHall, ids.toWarehouse, ids.hall, "SALESPERSON", [ids.fromWarehouse]]);
                 assert.match(sql, /EXISTS \(SELECT 1 FROM naijue_erp.transfer_header h/);
                 assert.match(sql, /\(fw.hall_id = \$1::uuid AND h.from_warehouse_id = \$2::uuid AND h.created_by_account_id = \$3::uuid\) OR \(tw.hall_id = \$4::uuid AND h.to_warehouse_id = \$5::uuid AND h.created_hall_id = \$6::uuid AND h.created_role = \$7\)/);
-                assert.match(sql, /AND \(h.from_warehouse_id = w.id OR h.to_warehouse_id = w.id\)\) AND w.id = ANY\(\$8::uuid\[\]\)/);
-                assert.ok(!/creator.hall_id|creator.role|enabled =|inventory_balance|FOR UPDATE/.test(sql));
+                assert.match(sql, /AND \(h.from_warehouse_id = w.id OR h.to_warehouse_id = w.id\)\) AND w.enabled = true AND w.id = ANY\(\$8::uuid\[\]\)/);
+                assert.ok(!/creator.hall_id|creator.role|inventory_balance|FOR UPDATE/.test(sql));
                 relation = sql.slice(sql.indexOf("FROM naijue_erp.warehouse w"));
             } }, { sql: /^SELECT w.id/, rows: [warehouse()], inspect(parameters, sql) { assert.deepEqual(parameters.slice(0, -2), values); assert.ok(sql.includes(relation)); assert.deepEqual(parameters.slice(-2), [20, "0"]); } }, commit()]);
     const result = await reader(client).readWarehouses(read({ ...warehouseQuery(), selectedIds: [ids.fromWarehouse] }, granted));
-    assert.equal(result.items[0]!.enabled, false);
+    assert.equal(result.items[0]!.enabled, true);
     assert.equal(result.items[0]!.hallEnabled, false);
     assert.equal(result.exactTotal, 1n);
     client.done();
 });
-test("transfer pg query: all-scope references include unused/disabled native warehouses with literal bounded search", async () => {
+test("transfer pg query: all-scope references include only enabled native warehouses with literal bounded search", async () => {
     const search = "%_\\' OR TRUE";
     const client = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "9007199254740993" }], inspect(values, sql) {
                 assert.deepEqual(values, [search]);
-                assert.match(sql, /WHERE TRUE AND \(strpos\(w.name, \$1\) > 0 OR strpos\(wh.name, \$1\) > 0\)$/);
-                assert.ok(!/transfer_header|enabled =|OR TRUE/.test(sql));
+                assert.match(sql, /WHERE TRUE AND w.enabled = true AND \(strpos\(w.name, \$1\) > 0 OR strpos\(wh.name, \$1\) > 0\)$/);
+                assert.ok(!/transfer_header|OR TRUE/.test(sql));
             } }, { sql: /^SELECT w.id/, rows: [warehouse()], inspect(values, sql) { assert.deepEqual(values, [search, 20, "0"]); assert.match(sql, /ORDER BY w.name, w.id LIMIT \$2 OFFSET \$3::bigint/); } }, commit()]);
     const result = await reader(client).readWarehouses(read({ ...warehouseQuery(), search }, { kind: "all" }));
     assert.equal(result.exactTotal, 9007199254740993n);
     client.done();
+    const disabledClient = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "1" }] },
+        { sql: /^SELECT w.id/, rows: [{ ...warehouse(), enabled: false }] }, rollback()]);
+    await assert.rejects(() => reader(disabledClient).readWarehouses(read(warehouseQuery(), { kind: "all" })), { code: "INVALID_DATABASE_VALUE" });
+    disabledClient.done();
 });
 test("transfer pg query: selected warehouse IDs cannot create references outside authorized documents", async () => {
     const client = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "0" }], inspect(values, sql) {

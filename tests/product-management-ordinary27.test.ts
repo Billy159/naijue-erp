@@ -30,7 +30,9 @@ test('ordinary27 list uses verified read lease, native catalogue and complete ex
     assert.match(count.sql, /p\.deleted_at IS NULL/);
     assert.match(count.sql, /p\.season_ids/);
     assert.match(coverage.sql, /naijue_erp\.inventory_balance/);
-    assert.match(f.calls.find(x => x.sql.includes('product-management:stock */'))!.sql, /count\(\*\)/);
+    const stockSql = f.calls.find(x => x.sql.includes('product-management:stock */'))!.sql;
+    assert.match(stockSql, /FROM naijue_erp\.warehouse WHERE enabled/);
+    assert.match(stockSql, /ON w\.id=b\.warehouse_id AND w\.enabled/);
     assert.deepEqual(page.values.slice(-2), [100, 100]);
 });
 test('ordinary27 missing stock stays unknown, while catalog-only and candidates do not touch stock', async () => {

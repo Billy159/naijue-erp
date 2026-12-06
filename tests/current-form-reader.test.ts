@@ -375,20 +375,21 @@ test("current forms: selected-method accounts stay globally eligible; OR recomme
     readonly(client);
     client.done();
 });
-test("current forms: transfer FROM retains disabled nonzero warehouse, TO only enabled; hall enabled is a fact not a new filter", async () => {
+test("current forms: transfer FROM and TO both require enabled warehouse; hall enabled is a fact not a new filter", async () => {
     for (const direction of ["FROM", "TO"] as const) {
-        const enabled = direction === "TO";
         const client = new Client([begin(), identity(), total("1", (_values, sql) => {
                 assert.ok(!/h.enabled\s+AND|AND h.enabled|transfer_header/.test(sql));
-                if (direction === "FROM")
-                    assert.match(sql, /w.enabled OR EXISTS/);
-                else
-                    assert.ok(!/w.enabled OR/.test(sql));
-            }), page([{ id: sid("warehouse", 1005), name: "SYNTHETIC 完整仓名", hall_id: foreignHall, hall_name: "SYNTHETIC 停用厅", enabled, hall_enabled: false, has_nonzero_inventory: true }]), commit()]);
+                assert.match(sql, /AND w\.enabled AND/);
+                assert.ok(!/w\.enabled OR/.test(sql));
+            }), page([{ id: sid("warehouse", 1005), name: "SYNTHETIC 完整仓名", hall_id: foreignHall, hall_name: "SYNTHETIC 停用厅", enabled: true, hall_enabled: false, has_nonzero_inventory: true }]), commit()]);
         const result = await reader(client).readTransferWarehouses(actor, { ...search, direction }, signal());
         assert.equal(result.items[0]!.hallEnabled, false);
-        assert.equal(result.items[0]!.enabled, enabled);
+        assert.equal(result.items[0]!.enabled, true);
         client.done();
+        const disabledClient = new Client([begin(), identity(), total("1"),
+            page([{ id: sid("warehouse", 1005), name: "SYNTHETIC 停用仓名", hall_id: foreignHall, hall_name: "SYNTHETIC 停用厅", enabled: false, hall_enabled: false, has_nonzero_inventory: true }]), rollback()]);
+        await assert.rejects(() => reader(disabledClient).readTransferWarehouses(actor, { ...search, direction }, signal()), { code: "INVALID_DATABASE_VALUE" });
+        disabledClient.done();
     }
 });
 test("current forms: explicit transfer hall scope precedes count/page without using prior observed transfers", async () => {

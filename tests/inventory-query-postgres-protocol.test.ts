@@ -366,15 +366,18 @@ test("SYNTHETIC PG protocol: candidate kinds select closed native relations, sta
         const pool = new ScriptedPool();
         pool.transform = (stage, rows) => stage === "candidates" ? [{
                 id: kind === "warehouse" ? inventoryScope.warehouses[0]!.id : inventoryId(kind, 80),
-                label: kind === "warehouse" ? inventoryScope.warehouses[0]!.label : "Native candidate", disabled: kind === "season" || kind === "category" ? null : true,
+                label: kind === "warehouse" ? inventoryScope.warehouses[0]!.label : "Native candidate", disabled: kind === "season" || kind === "category" ? null : kind === "warehouse" ? false : true,
                 parent_label: kind === "category" ? "Native parent" : null, ...(kind === "category" ? { parent_id: inventoryId("category", 79), depth: 1, category_valid: true } : {}),
                 ...(kind === "product" ? { code: "NATIVE", name: "Native candidate" } : {})
             }] : rows;
         const result = await new PostgresInventoryQueryReader(pool).readCandidates(candidate(pool, { kind }));
-        assert.equal(result.data.items[0]!.disabled, kind === "season" || kind === "category" ? undefined : true);
+        assert.equal(result.data.items[0]!.disabled, kind === "season" || kind === "category" ? undefined : kind === "warehouse" ? false : true);
         assert.equal(result.data.items[0]!.parentLabel, kind === "category" ? "Native parent" : undefined);
         assert.equal(result.data.items[0]!.depth, kind === "category" ? 1 : undefined);
-        assert.ok(pool.calls.find(call => call.sql.includes("inventory:candidates"))!.sql.includes("LIMIT $10 OFFSET $11::bigint"));
+        const candidatesSql = pool.calls.find(call => call.sql.includes("inventory:candidates"))!.sql;
+        assert.ok(candidatesSql.includes("LIMIT $10 OFFSET $11::bigint"));
+        if (kind === "warehouse")
+            assert.ok(candidatesSql.includes("r.enabled = true AND strpos(r.name, $9::text) > 0"));
     }
 });
 test("SYNTHETIC PG protocol: returned invalid/unready candidate is rejected, never silently removed from an exact page", async () => {

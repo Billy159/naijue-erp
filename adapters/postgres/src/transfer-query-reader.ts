@@ -212,7 +212,7 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
     const parameters = parseTransferWarehouseQuery(read.parameters); const scope = checkedTransferReadScope(read.scope); const p = new Predicate(scope);
     // Broad warehouse-catalog visibility is explicit only for all scope. Restricted scopes use complete authorized document relations.
     const authorized = scope.kind === "all" ? "TRUE" : `EXISTS (SELECT 1 ${RELATIONS} WHERE (${p.where()}) AND (h.from_warehouse_id = w.id OR h.to_warehouse_id = w.id))`;
-    const restrictions = [authorized];
+    const restrictions = [authorized, "w.enabled = true"];
     if (parameters.search) { const search = p.parameter(parameters.search); restrictions.push(`(strpos(w.name, ${search}) > 0 OR strpos(wh.name, ${search}) > 0)`); }
     if (parameters.selectedIds.length) restrictions.push(`w.id = ANY(${p.parameter([...parameters.selectedIds])}::uuid[])`);
     return this.snapshot(read.signal, async (query,client) => {
@@ -231,8 +231,10 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
       const rows = (await query(`SELECT w.id, w.name, w.hall_id, wh.name AS hall_name, w.enabled, wh.enabled AS hall_enabled ${relation}
         ORDER BY w.name, w.id ${paging}`, p.values)).rows;
       requireDomain(rows.length <= parameters.pageSize && BigInt(rows.length) <= exactTotal, "INVALID_DATABASE_VALUE", "Warehouse reference page exceeds exact authorized relation");
-      const items = rows.map(row => ({ id: id("warehouse", row.id), name: stringValue(row.name), hallId: id("hall", row.hall_id), hallName: stringValue(row.hall_name),
-        enabled: booleanValue(row.enabled), hallEnabled: booleanValue(row.hall_enabled) }));
+      const items = rows.map(row => {
+        const enabled = booleanValue(row.enabled); requireDomain(enabled, "INVALID_DATABASE_VALUE", "Disabled warehouse reference returned");
+        return { id: id("warehouse", row.id), name: stringValue(row.name), hallId: id("hall", row.hall_id), hallName: stringValue(row.hall_name), enabled, hallEnabled: booleanValue(row.hall_enabled) };
+      });
       requireDomain(new Set(items.map(item => item.id)).size === items.length, "INVALID_DATABASE_VALUE", "Duplicate warehouse reference identity");
       return { page: parameters.page, pageSize: parameters.pageSize, exactTotal, items };
     });

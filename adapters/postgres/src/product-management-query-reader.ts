@@ -140,10 +140,10 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
         productFits.push(fit); fits.set(productId, productFits);
       }
       const stockSql = this.runtime27 ? `/* product-management:stock */ SELECT p.id,
-        CASE WHEN (SELECT count(*)::numeric FROM naijue_erp.warehouse) * count(DISTINCT s.id)::numeric = count(w.id)::numeric
+        CASE WHEN (SELECT count(*)::numeric FROM naijue_erp.warehouse WHERE enabled) * count(DISTINCT s.id)::numeric = count(w.id)::numeric
           THEN coalesce(sum(b.quantity) FILTER (WHERE w.id IS NOT NULL),0)::text ELSE NULL END AS quantity
         FROM naijue_erp.product p LEFT JOIN naijue_erp.sku s ON s.product_id=p.id
-        LEFT JOIN naijue_erp.inventory_balance b ON b.sku_id=s.id LEFT JOIN naijue_erp.warehouse w ON w.id=b.warehouse_id
+        LEFT JOIN naijue_erp.inventory_balance b ON b.sku_id=s.id LEFT JOIN naijue_erp.warehouse w ON w.id=b.warehouse_id AND w.enabled
         WHERE p.id=ANY($1::uuid[]) GROUP BY p.id ORDER BY p.id` : `/* product-management:stock */ SELECT p.id,
         coalesce(sum(b.quantity), 0)::text AS quantity FROM naijue_erp.product p LEFT JOIN naijue_erp.sku s ON s.product_id = p.id
         LEFT JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id WHERE p.id = ANY($1::uuid[]) GROUP BY p.id ORDER BY p.id`;
