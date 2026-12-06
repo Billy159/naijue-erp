@@ -305,11 +305,25 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     });
     assert.equal(searchInput.value, '银泰', 'Search input must retain query after ticking an item');
 
-    // Click "全选这 4 项" -> calls onLoadAllMatches and selects all 4 Yintai warehouses
+    // Click "全选这 4 项" -> calls onLoadAllMatches, selects all 4 Yintai warehouses, and immediately flips label to "取消这 4 项"
     const selectAllMatchesBtn = popup()!.querySelector<HTMLButtonElement>('.fms-link-btn')!;
     await actFn!(async () => {
       selectAllMatchesBtn.click();
       await Promise.resolve();
+    });
+    assert.equal(triggerBtn().textContent?.trim(), '世贸银泰ST仓库 等 4 仓');
+    assert.equal(popup()!.querySelector<HTMLButtonElement>('.fms-link-btn')!.textContent?.trim(), '取消这 4 项');
+
+    // Clicking "取消这 4 项" deselects all 4 back to All and flips label back to "全选这 4 项"
+    await actFn!(async () => {
+      popup()!.querySelector<HTMLButtonElement>('.fms-link-btn')!.click();
+    });
+    assert.equal(triggerBtn().textContent?.trim(), '全部仓库');
+    assert.equal(popup()!.querySelector<HTMLButtonElement>('.fms-link-btn')!.textContent?.trim(), '全选这 4 项');
+
+    // Re-select all 4 so we can verify Escape + outer clear button next
+    await actFn!(async () => {
+      popup()!.querySelector<HTMLButtonElement>('.fms-link-btn')!.click();
     });
     assert.equal(triggerBtn().textContent?.trim(), '世贸银泰ST仓库 等 4 仓');
 
