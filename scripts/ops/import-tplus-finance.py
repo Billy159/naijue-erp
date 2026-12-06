@@ -428,12 +428,14 @@ def build_migration_sql(
     def resolve_party(code: str, name: str, prefer: str = "SUPPLIER") -> tuple[str, str]:
         c = (code or "").strip()
         n = (name or "").strip()
-        # Exact code match across both tables ALWAYS takes precedence over name match
+        # Exact code match across ALL THREE party tables ALWAYS takes precedence over name match
         if prefer == "SUPPLIER":
             if c in sup_by_code:
                 return ("SUPPLIER", sup_by_code[c])
             if c in cust_by_code:
                 return ("CUSTOMER", cust_by_code[c])
+            if c and (c in other_party_by_code or c in existing_other_by_code):
+                return ("OTHER_PARTY", ensure_other_party(c, n or c, party_group_by_code.get(c, "")))
             if n in sup_by_name:
                 return ("SUPPLIER", sup_by_name[n])
             if n in cust_by_name:
@@ -443,6 +445,8 @@ def build_migration_sql(
                 return ("CUSTOMER", cust_by_code[c])
             if c in sup_by_code:
                 return ("SUPPLIER", sup_by_code[c])
+            if c and (c in other_party_by_code or c in existing_other_by_code):
+                return ("OTHER_PARTY", ensure_other_party(c, n or c, party_group_by_code.get(c, "")))
             if n in cust_by_name:
                 return ("CUSTOMER", cust_by_name[n])
             if n in sup_by_name:
@@ -504,14 +508,18 @@ def build_migration_sql(
         ps_rows = rows_as_dicts(ps_sheets.get("进货单", []), "单据编号")
         ps_cash_rows = rows_as_dicts(ps_sheets.get("现结", []), "进货单单据编号")
         ps_cash_by_num: dict[str, list[tuple[Decimal, str]]] = defaultdict(list)
+        ps_unmatched_cash: set[str] = set()
         for cr in ps_cash_rows:
             num = cr.get("所属进货单单据编号", "").strip()
             if not num:
                 continue
             amt = to_dec(cr.get("付款金额"))
             aid = find_account_id(cr.get("账号名称"))
-            if aid and amt != ZERO:
-                ps_cash_by_num[num].append((amt, aid))
+            if amt != ZERO:
+                if aid:
+                    ps_cash_by_num[num].append((amt, aid))
+                else:
+                    ps_unmatched_cash.add(num)
 
         ps_grouped: dict[str, dict[str, object]] = {}
         for r in ps_rows:
@@ -535,6 +543,9 @@ def build_migration_sql(
 
         ps_extra_payments: list[tuple[str, str, str, str, Decimal]] = []
         for num, info in ps_grouped.items():
+            if num in ps_unmatched_cash:
+                stats["skipped_unmatched_account_docs"] += 1
+                continue
             sup_code = str(info["sup_code"])
             sup_name = str(info["sup_name"])
             sup_id = sup_by_code.get(sup_code) or sup_by_name.get(sup_name)
@@ -587,7 +598,7 @@ def build_migration_sql(
             return
         did = det_uuid("finance_doc", doc_key)
         lines.append(
-            f"WITH ins AS ("
+            f"WITH synced AS ("
             f"INSERT INTO naijue_erp.finance_document ("
             f"id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction, "
             f"scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount, "
@@ -599,8 +610,23 @@ def build_migration_sql(
             f"{sql_str(from_account_id) + '::uuid' if from_account_id else 'NULL'}, {sql_str(to_account_id) + '::uuid' if to_account_id else 'NULL'}, "
             f"{total_amount}, {discount_amount}, {sql_str(note)}, 'TPLUS_HISTORY', {sql_str(source_number)}, "
             f"{sql_str(source_creator)}, 'T+历史审核', 1"
-            f") ON CONFLICT (number) DO NOTHING RETURNING id"
-            f") INSERT INTO _tplus_inserted_docs (doc_id) SELECT id FROM ins;"
+            f") ON CONFLICT (number) DO UPDATE SET "
+            f"doc_kind = EXCLUDED.doc_kind, business_date = EXCLUDED.business_date, "
+            f"party_kind = EXCLUDED.party_kind, party_id = EXCLUDED.party_id, adjust_direction = EXCLUDED.adjust_direction, "
+            f"scope_kind = EXCLUDED.scope_kind, hall_id = EXCLUDED.hall_id, "
+            f"from_account_id = EXCLUDED.from_account_id, to_account_id = EXCLUDED.to_account_id, "
+            f"total_amount = EXCLUDED.total_amount, discount_amount = EXCLUDED.discount_amount, note = EXCLUDED.note "
+            f"WHERE naijue_erp.finance_document.origin_kind = 'TPLUS_HISTORY' AND naijue_erp.finance_document.version = 1 "
+            f"RETURNING id"
+            f") INSERT INTO _tplus_inserted_docs (doc_id) SELECT id FROM synced ON CONFLICT (doc_id) DO NOTHING;"
+        )
+        lines.append(
+            f"DELETE FROM naijue_erp.finance_document_line l USING naijue_erp.finance_document d, _tplus_inserted_docs ins "
+            f"WHERE l.document_id = d.id AND ins.doc_id = d.id AND d.number = {sql_str(number)};"
+        )
+        lines.append(
+            f"DELETE FROM naijue_erp.finance_document_settlement s USING naijue_erp.finance_document d, _tplus_inserted_docs ins "
+            f"WHERE s.document_id = d.id AND ins.doc_id = d.id AND d.number = {sql_str(number)};"
         )
         if doc_lines:
             for idx, (cat_id, amt, purpose) in enumerate(doc_lines, start=1):
@@ -778,6 +804,12 @@ def build_migration_sql(
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                 )
+            else:
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                )
 
     # 7. Payments (单据/付款单.xlsx) — preserve every original payment verbatim; never import truncated partial docs if any account is unmatched
     fk_path = os.path.join(docs_dir, "付款单.xlsx")
@@ -900,12 +932,16 @@ def build_migration_sql(
         sr_rows = rows_as_dicts(sr_sheets.get("收入单", []), "单据编号")
         sr_cash_rows = rows_as_dicts(sr_sheets.get("现结", []), "收入单单据编号")
         sr_cash_by_num: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
+        sr_unmatched_cash: set[str] = set()
         for cr in sr_cash_rows:
             num = cr.get("所属收入单单据编号", "").strip()
             aid = find_account_id(cr.get("账号名称"))
             amt = to_dec(cr.get("收款金额"))
-            if num and aid and amt != ZERO:
-                sr_cash_by_num[num].append((aid, amt))
+            if num and amt != ZERO:
+                if aid:
+                    sr_cash_by_num[num].append((aid, amt))
+                else:
+                    sr_unmatched_cash.add(num)
 
         sr_grouped: dict[str, dict[str, object]] = {}
         for r in sr_rows:
@@ -929,6 +965,9 @@ def build_migration_sql(
             sr_grouped[num]["lines"].append((icode, iname, amt))  # type: ignore[union-attr]
 
         for num, info in sr_grouped.items():
+            if num in sr_unmatched_cash:
+                stats["skipped_unmatched_account_docs"] += 1
+                continue
             raw_lines: list[tuple[str, str, Decimal]] = info["lines"]  # type: ignore[assignment]
             net_total = sum((a for _, _, a in raw_lines), ZERO)
             note_text = str(info["note"] or "")
@@ -1021,18 +1060,29 @@ def build_migration_sql(
                             f"Unsupported excess cash outflow ({left_total}) on non-capital income document {num}: "
                             "positive-only finance schema cannot silently fabricate AR or expenses"
                         )
-                elif default_inc_cat:
+                elif is_loan or is_cd_deposit:
+                    fallback_party = bank_loan_party_id if is_loan else cd_invest_party_id
+                    pkind, pid = (
+                        resolve_party(str(info["pcode"]), str(info["pname"]), "OTHER_PARTY")
+                        if (info["pcode"] or info["pname"])
+                        else ("OTHER_PARTY", fallback_party)
+                    )
                     emit_finance_doc(
                         doc_key=f"TPLUS_SR_EXIN:{num}",
                         number=f"T-{num}-IN",
-                        doc_kind="OTHER_INCOME",
+                        doc_kind="RECEIPT",
                         business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
                         total_amount=left_total,
-                        note=f"[原T+收入单混合结算超额收款] {num}",
+                        note=f"[原T+资金收入单混合结算超额收款] {num}",
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                        doc_lines=[(default_inc_cat, left_total, f"收入单 {num} 超额收款")],
                         settlements=leftover_counter,
+                    )
+                else:
+                    raise ValueError(
+                        f"Unsupported excess cash inflow ({left_total}) on negative non-capital income document {num}"
                     )
 
             if net_total == ZERO:
