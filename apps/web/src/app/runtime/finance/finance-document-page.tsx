@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import {
   ADJUST_DIRECTION_META,
@@ -179,6 +179,8 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
   const [catKeyword, setCatKeyword] = useState('');
   const [partyKeyword, setPartyKeyword] = useState('');
   const [confirmAction, setConfirmAction] = useState<'UNAPPROVE' | 'VOID' | null>(null);
+  // Preserve stable requestKey across retries of identical payload so lost responses never create duplicate documents
+  const pendingRequestRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const handleError = (err: unknown, setter: (msg: string) => void) => {
     if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) {
@@ -346,18 +348,28 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
     if (!draft || saving) return;
     setSaving(true);
     setEditorError(null);
+    const values = buildPayloadValues(draft);
+    const fingerprint = JSON.stringify({ action, id: draft.id, expectedVersion: draft.version, values });
+    const requestKey = pendingRequestRef.current?.fingerprint === fingerprint
+      ? pendingRequestRef.current.key
+      : newRequestKey();
+    pendingRequestRef.current = { fingerprint, key: requestKey };
     try {
       const res = await client.executeDocumentCommand({
         action,
-        requestKey: newRequestKey(),
+        requestKey,
         id: draft.id,
         expectedVersion: draft.version,
-        values: buildPayloadValues(draft),
+        values,
       });
+      pendingRequestRef.current = null;
       notify?.(action === 'SAVE_AND_APPROVE' ? `${label} ${res.number} 已保存并审核，余额已实时更新。` : `${label} ${res.number} 草稿已保存。`);
       await Promise.all([loadRefs(), openDetail(res.documentId)]);
       onOpenDocument(docKind, res.documentId);
     } catch (err) {
+      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden')) {
+        pendingRequestRef.current = null;
+      }
       handleError(err, setEditorError);
     } finally {
       setSaving(false);

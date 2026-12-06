@@ -474,7 +474,7 @@ export function FinanceExpenseStatsPage({ client, createWorkbook, onAccessFailur
   const [report, setReport] = useState<ExpenseStatsReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [drill, setDrill] = useState<{ title: string; items: ExpenseStatsReport['drilldown'] } | null>(null);
+  const [drill, setDrill] = useState<{ title: string; items: ExpenseStatsReport['drilldown']; total: number; truncated: boolean } | null>(null);
   const [drillLoading, setDrillLoading] = useState(false);
 
   const load = async (q: typeof draft) => {
@@ -505,6 +505,8 @@ export function FinanceExpenseStatsPage({ client, createWorkbook, onAccessFailur
       setDrill({
         title: `${unitName}${statGroup ? ` · ${STAT_GROUP_LABELS[statGroup]}` : ' · 全部费用与收入明细'}`,
         items: data.drilldown,
+        total: data.drilldownTotal,
+        truncated: data.drilldownTruncated,
       });
     } catch (err) {
       if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) onAccessFailure(err.kind);
@@ -621,7 +623,13 @@ export function FinanceExpenseStatsPage({ client, createWorkbook, onAccessFailur
             <div className="fin-drawer-body">
               {drillLoading && <div>正在读取明细…</div>}
               {drill && (
-                <div className="fin-table-wrap">
+                <>
+                  {drill.truncated && (
+                    <div className="fin-banner warn" role="status">
+                      共匹配 {drill.total} 条记录，当前仅展示最新 {drill.items.length} 条；请缩小日期范围或点击单个费用大类核对全部明细。
+                    </div>
+                  )}
+                  <div className="fin-table-wrap">
                   <table className="fin-table">
                     <thead>
                       <tr><th>日期</th><th>单据编号</th><th>项目类别</th><th>资金账户</th><th>用途说明</th><th className="fin-num">金额</th></tr>
@@ -644,6 +652,7 @@ export function FinanceExpenseStatsPage({ client, createWorkbook, onAccessFailur
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </div>
           </div>

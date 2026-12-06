@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import decimal
+import hashlib
 import io
 import os
 import re
@@ -333,7 +334,8 @@ def build_migration_sql(
     other_party_sql_emitted: set[str] = set()
 
     def ensure_other_party(code: str, name: str, group_name: str = "") -> str:
-        clean_code = (code or f"WL-{abs(hash(name)) % 100000:05d}").strip()
+        name_hash = hashlib.sha256((name or "").encode("utf-8")).hexdigest()[:8].upper()
+        clean_code = (code or f"WL-{name_hash}").strip()
         clean_name = (name or clean_code).strip()
         if clean_code in other_party_by_code:
             return other_party_by_code[clean_code]
@@ -446,15 +448,15 @@ def build_migration_sql(
         ps_sheets = read_xlsx_sheets(purchase_xlsx)
         ps_rows = rows_as_dicts(ps_sheets.get("进货单", []), "单据编号")
         ps_cash_rows = rows_as_dicts(ps_sheets.get("现结", []), "进货单单据编号")
-        ps_cash_by_num: dict[str, tuple[Decimal, str | None]] = {}
+        ps_cash_by_num: dict[str, list[tuple[Decimal, str]]] = defaultdict(list)
         for cr in ps_cash_rows:
             num = cr.get("所属进货单单据编号", "").strip()
             if not num:
                 continue
             amt = to_dec(cr.get("付款金额"))
             aid = find_account_id(cr.get("账号名称"))
-            prev_amt, prev_aid = ps_cash_by_num.get(num, (ZERO, None))
-            ps_cash_by_num[num] = (prev_amt + amt, prev_aid or aid)
+            if aid and amt != ZERO:
+                ps_cash_by_num[num].append((amt, aid))
 
         ps_grouped: dict[str, dict[str, object]] = {}
         for r in ps_rows:
@@ -476,6 +478,7 @@ def build_migration_sql(
             else:
                 ps_grouped[num]["payable"] = Decimal(ps_grouped[num]["payable"]) + amt  # type: ignore[arg-type]
 
+        ps_extra_payments: list[tuple[str, str, str, str, Decimal]] = []
         for num, info in ps_grouped.items():
             sup_code = str(info["sup_code"])
             sup_name = str(info["sup_name"])
@@ -484,7 +487,12 @@ def build_migration_sql(
                 stats["unmatched_purchase_suppliers"] += 1
                 continue
             payable = Decimal(info["payable"])  # type: ignore[arg-type]
-            cash_paid, cash_acc = ps_cash_by_num.get(num, (ZERO, None))
+            cash_rows = ps_cash_by_num.get(num, [])
+            # Keep 1st settlement account on bridge row; preserve 2nd+ accounts as separate PAYMENT docs so every account and AP net conserve exactly
+            cash_paid, cash_acc = (cash_rows[0] if cash_rows else (ZERO, None))
+            for extra_idx, (extra_amt, extra_acc) in enumerate(cash_rows[1:], start=2):
+                if extra_amt > ZERO:
+                    ps_extra_payments.append((f"{num}#CASH{extra_idx}", str(info["date"]), sup_id, extra_acc, extra_amt))
             if payable == ZERO and cash_paid == ZERO:
                 continue
             bid = det_uuid("purchase_bridge", num)
@@ -562,10 +570,24 @@ def build_migration_sql(
                 )
         stats[f"doc_{doc_kind}"] += 1
 
-    # 6. Pre-read 付款单 so we can pair AC-05 mall-deduction payments with unpaid AC-05 费用单
+    # Emit any multi-account extra purchase cash settlements after emit_finance_doc is defined
+    for cash_key, pdate, sup_id, acc_id, amt in (ps_extra_payments if os.path.exists(purchase_xlsx) else []):
+        emit_finance_doc(
+            doc_key=f"TPLUS_PS_CASH:{cash_key}",
+            number=f"T-{cash_key}",
+            doc_kind="PAYMENT",
+            business_date=pdate,
+            party_kind="SUPPLIER",
+            party_id=sup_id,
+            total_amount=amt,
+            note="T+ 进货单多账户现结补充付款",
+            source_number=cash_key.split("#")[0],
+            settlements=[(acc_id, amt)],
+        )
+
+    # 6. Pre-read 付款单 so we can 1:1 pair AC-05 mall-deduction payments with unpaid AC-05 费用单
     fk_path = os.path.join(docs_dir, "付款单.xlsx")
     fk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(fk_path).values())), "单据编号") if os.path.exists(fk_path) else []
-    mall_fk_accounts_by_party: dict[str, str] = {}
     fk_grouped: dict[str, dict[str, object]] = {}
     for r in fk_rows:
         num = r.get("单据编号", "").strip()
@@ -576,8 +598,6 @@ def build_migration_sql(
         acc_id = find_account_id(r.get("账号名称"))
         amt = to_dec(r.get("付款金额"))
         disc = to_dec(r.get("折让"))
-        if sup_code.startswith("AC-05") and acc_id:
-            mall_fk_accounts_by_party.setdefault(sup_code, acc_id)
         if num not in fk_grouped:
             fk_grouped[num] = {
                 "date": excel_date_to_iso(r.get("单据日期")),
@@ -590,6 +610,16 @@ def build_migration_sql(
             }
         if acc_id and amt > ZERO:
             fk_grouped[num]["settlements"].append((acc_id, amt))  # type: ignore[union-attr]
+
+    # Index AC-05 payments for exact 1:1 pairing (by party code + exact amount + closest date)
+    mall_fk_pool_by_party: dict[str, list[tuple[str, str, Decimal, list[tuple[str, Decimal]]]]] = defaultdict(list)
+    for fk_num, fk_info in fk_grouped.items():
+        scode = str(fk_info["sup_code"])
+        if scode.startswith("AC-05"):
+            fset = fk_info["settlements"]  # type: ignore[assignment]
+            ftot = sum((a for _, a in fset), ZERO)
+            if ftot > ZERO:
+                mall_fk_pool_by_party[scode].append((fk_num, str(fk_info["date"]), ftot, fset))
 
     # 7. Expenses (单据/费用单.xlsx: 费用单 + 现结)
     be_path = os.path.join(docs_dir, "费用单.xlsx")
@@ -646,30 +676,28 @@ def build_migration_sql(
 
             settlements = be_cash_by_num.get(num, [])
             pcode = str(info["party_code"])
-            dcode = str(info["dept_code"])
-            if not settlements:
-                # Try matching 9xxxx mall counter account for unpaid mall deductions
-                mall_acc = (
-                    mall_fk_accounts_by_party.get(pcode)
-                    or (acc_by_code.get(dcode) if dcode.startswith("9") else None)
-                    or (acc_by_code.get(pcode.split("-")[-1]) if pcode.startswith("AC-05-") else None)
-                )
-                if mall_acc:
-                    settlements = [(mall_acc, total)]
-                    # Mark AC-05 dummy payments as collapsed so 9xxxx isn't double-deducted
-                    for fk_num, fk_info in fk_grouped.items():
-                        if fk_info["sup_code"] == pcode and pcode.startswith("AC-05"):
-                            paired_mall_fk_skip.add(fk_num)
-                else:
-                    # Fallback: record settled against first enabled cash/default account or skip if none
-                    fallback_acc = find_account_id("备用金") or next(iter(acc_by_name.values()), None)
-                    if fallback_acc:
-                        settlements = [(fallback_acc, total)]
-
-            settle_sum = sum((a for _, a in settlements), ZERO)
-            if settlements and settle_sum != total:
-                # Re-normalize single settlement to exact net line total
-                settlements = [(settlements[0][0], total)]
+            bdate_dt = dt.date.fromisoformat(str(info["date"]))
+            if not settlements and pcode.startswith("AC-05"):
+                # Exact 1:1 pairing: match a single unused AC-05 payment with identical total within 45 days
+                candidates = mall_fk_pool_by_party.get(pcode, [])
+                best_idx = -1
+                best_gap = 999999
+                for ci, (fk_num, fk_date, fk_tot, _fset) in enumerate(candidates):
+                    if fk_num in paired_mall_fk_skip or fk_tot != total:
+                        continue
+                    gap = abs((dt.date.fromisoformat(fk_date) - bdate_dt).days)
+                    if gap <= 45 and gap < best_gap:
+                        best_gap = gap
+                        best_idx = ci
+                if best_idx >= 0:
+                    fk_num, _fk_date, _fk_tot, fset = candidates[best_idx]
+                    paired_mall_fk_skip.add(fk_num)
+                    settlements = list(fset)
+            # Never fabricate cash settlements for genuinely unpaid expenses (settlements stays [] so fund balances are untouched)
+            if settlements:
+                settle_sum = sum((a for _, a in settlements), ZERO)
+                if settle_sum != total and len(settlements) == 1:
+                    settlements = [(settlements[0][0], total)]
 
             emit_finance_doc(
                 doc_key=f"TPLUS_BE:{num}",
@@ -805,31 +833,49 @@ def build_migration_sql(
                 continue
             is_loan = any(ic == "004" or "贷款" in iname or "借款" in str(info["note"] or "") for ic, iname, _ in raw_lines)
             cash_entries = sr_cash_by_num.get(num, [])
-            acc_id = cash_entries[0][0] if cash_entries else next(iter(acc_by_name.values()), None)
-            if not acc_id:
-                continue
+            # Preserve all multi-account cash settlements verbatim (never collapse to 1st account or fabricate cash if unpaid)
+            abs_amt = abs(net_total)
+            signed_settlements = [(aid, abs(a)) for aid, a in cash_entries if (a > ZERO) == (net_total > ZERO)]
+            if not signed_settlements and cash_entries:
+                signed_settlements = [(aid, abs(a)) for aid, a in cash_entries if a != ZERO]
+            settle_sum = sum((a for _, a in signed_settlements), ZERO)
 
             if is_loan:
-                # Bank loan drawdown (>0) -> RECEIPT; bank loan repayment (<0) -> positive PAYMENT!
                 pkind, pid = (
                     resolve_party(str(info["pcode"]), str(info["pname"]), "OTHER_PARTY")
                     if (info["pcode"] or info["pname"])
                     else ("OTHER_PARTY", bank_loan_party_id)
                 )
-                abs_amt = abs(net_total)
-                emit_finance_doc(
-                    doc_key=f"TPLUS_SR_LOAN:{num}",
-                    number=f"T-{num}",
-                    doc_kind="RECEIPT" if net_total > ZERO else "PAYMENT",
-                    business_date=str(info["date"]),
-                    party_kind=pkind,
-                    party_id=pid,
-                    total_amount=abs_amt,
-                    note=f"[原T+贷款收入单] {info['note'] or info['iname']}",
-                    source_number=num,
-                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                    settlements=[(acc_id, abs_amt)],
-                )
+                if not signed_settlements:
+                    # Unpaid loan adjustment without cash movement -> PARTY_ADJUST (no fake fund movement)
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SR_LOAN:{num}",
+                        number=f"T-{num}",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
+                        adjust_direction="PAYABLE_UP" if net_total > ZERO else "PAYABLE_DOWN",
+                        total_amount=abs_amt,
+                        note=f"[原T+未现结贷款单] {info['note'] or info['iname']}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    )
+                else:
+                    doc_total = settle_sum if settle_sum > ZERO else abs_amt
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SR_LOAN:{num}",
+                        number=f"T-{num}",
+                        doc_kind="RECEIPT" if net_total > ZERO else "PAYMENT",
+                        business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
+                        total_amount=doc_total,
+                        note=f"[原T+贷款收入单] {info['note'] or info['iname']}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        settlements=signed_settlements,
+                    )
             elif net_total > ZERO:
                 cat_id = cat_id_by_key.get(("INCOME", str(info["icode"]))) or default_inc_cat
                 if not cat_id:
@@ -844,7 +890,7 @@ def build_migration_sql(
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     doc_lines=[(cat_id, net_total, info["note"] if isinstance(info["note"], str) else str(info["iname"]))],
-                    settlements=[(acc_id, net_total)],
+                    settlements=signed_settlements,
                 )
 
     # 11. Known T+ 其他应付单 (only 1 record ever in Billy's T+: 305程相杨 269,563.00)

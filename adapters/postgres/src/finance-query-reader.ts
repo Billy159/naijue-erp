@@ -640,24 +640,26 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
              pm.party_kind,
              pm.party_id,
              COALESCE(SUM(pm.net_delta) FILTER (
-               WHERE pm.source_kind = 'OPENING'
-                  OR ($1::date IS NOT NULL AND pm.business_date < $1::date)
+               WHERE ($2::date IS NULL OR pm.business_date <= $2::date)
+                 AND (
+                   (pm.source_kind = 'OPENING' AND ($1::date IS NULL OR pm.business_date <= $1::date))
+                   OR (pm.source_kind <> 'OPENING' AND $1::date IS NOT NULL AND pm.business_date < $1::date)
+                 )
              ), 0) AS opening_bal,
              COALESCE(SUM(pm.net_delta) FILTER (
-               WHERE pm.source_kind <> 'OPENING'
-                 AND ($1::date IS NULL OR pm.business_date >= $1::date)
+               WHERE ($1::date IS NULL OR (CASE WHEN pm.source_kind = 'OPENING' THEN pm.business_date > $1::date ELSE pm.business_date >= $1::date END))
                  AND ($2::date IS NULL OR pm.business_date <= $2::date)
+                 AND (pm.source_kind <> 'OPENING' OR $1::date IS NOT NULL)
                  AND pm.net_delta > 0
              ), 0) AS period_pos,
              COALESCE(SUM(-pm.net_delta) FILTER (
-               WHERE pm.source_kind <> 'OPENING'
-                 AND ($1::date IS NULL OR pm.business_date >= $1::date)
+               WHERE ($1::date IS NULL OR (CASE WHEN pm.source_kind = 'OPENING' THEN pm.business_date > $1::date ELSE pm.business_date >= $1::date END))
                  AND ($2::date IS NULL OR pm.business_date <= $2::date)
+                 AND (pm.source_kind <> 'OPENING' OR $1::date IS NOT NULL)
                  AND pm.net_delta < 0
              ), 0) AS period_neg,
              COALESCE(SUM(pm.net_delta) FILTER (
-               WHERE pm.source_kind = 'OPENING'
-                  OR ($2::date IS NULL OR pm.business_date <= $2::date)
+               WHERE ($2::date IS NULL OR pm.business_date <= $2::date)
              ), 0) AS closing_bal,
              MAX(pm.business_date) FILTER (WHERE pm.source_kind <> 'OPENING' AND ($2::date IS NULL OR pm.business_date <= $2::date)) AS last_date
            FROM party_movements pm
@@ -744,13 +746,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       for (const r of rows) {
         const delta = toMinor(r.net_delta);
         const date = isoDate(r.business_date);
+        if (q.dateTo && date > q.dateTo) continue;
         const isOpening = r.source_kind === "OPENING";
-        if (isOpening || (q.dateFrom && date < q.dateFrom)) {
+        if ((isOpening && (!q.dateFrom || date <= q.dateFrom)) || (!isOpening && q.dateFrom && date < q.dateFrom)) {
           opening += delta;
           running += delta;
           continue;
         }
-        if (q.dateTo && date > q.dateTo) continue;
         running += delta;
         entries.push({
           businessDate: date,
@@ -786,20 +788,24 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
            SELECT
              fm.account_id,
              COALESCE(SUM(fm.delta) FILTER (
-               WHERE fm.source_kind = 'OPENING' OR ($1::date IS NOT NULL AND fm.business_date < $1::date)
+               WHERE ($2::date IS NULL OR fm.business_date <= $2::date)
+                 AND (
+                   (fm.source_kind = 'OPENING' AND ($1::date IS NULL OR fm.business_date <= $1::date))
+                   OR (fm.source_kind <> 'OPENING' AND $1::date IS NOT NULL AND fm.business_date < $1::date)
+                 )
              ), 0) AS opening_bal,
              COALESCE(SUM(fm.inflow) FILTER (
-               WHERE fm.source_kind <> 'OPENING'
-                 AND ($1::date IS NULL OR fm.business_date >= $1::date)
+               WHERE ($1::date IS NULL OR (CASE WHEN fm.source_kind = 'OPENING' THEN fm.business_date > $1::date ELSE fm.business_date >= $1::date END))
                  AND ($2::date IS NULL OR fm.business_date <= $2::date)
+                 AND (fm.source_kind <> 'OPENING' OR $1::date IS NOT NULL)
              ), 0) AS period_in,
              COALESCE(SUM(fm.outflow) FILTER (
-               WHERE fm.source_kind <> 'OPENING'
-                 AND ($1::date IS NULL OR fm.business_date >= $1::date)
+               WHERE ($1::date IS NULL OR (CASE WHEN fm.source_kind = 'OPENING' THEN fm.business_date > $1::date ELSE fm.business_date >= $1::date END))
                  AND ($2::date IS NULL OR fm.business_date <= $2::date)
+                 AND (fm.source_kind <> 'OPENING' OR $1::date IS NOT NULL)
              ), 0) AS period_out,
              COALESCE(SUM(fm.delta) FILTER (
-               WHERE fm.source_kind = 'OPENING' OR ($2::date IS NULL OR fm.business_date <= $2::date)
+               WHERE ($2::date IS NULL OR fm.business_date <= $2::date)
              ), 0) AS closing_bal
            FROM fund_movements fm
            GROUP BY fm.account_id
@@ -893,12 +899,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       for (const r of rows) {
         const delta = toMinor(r.delta);
         const date = isoDate(r.business_date);
-        if (r.source_kind === "OPENING" || (q.dateFrom && date < q.dateFrom)) {
+        if (q.dateTo && date > q.dateTo) continue;
+        const isOpening = r.source_kind === "OPENING";
+        if ((isOpening && (!q.dateFrom || date <= q.dateFrom)) || (!isOpening && q.dateFrom && date < q.dateFrom)) {
           opening += delta;
           running += delta;
           continue;
         }
-        if (q.dateTo && date > q.dateTo) continue;
         running += delta;
         entries.push({
           businessDate: date,
@@ -977,6 +984,22 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         };
       });
 
+      const drillTotalRow = (await query(
+        `SELECT COUNT(*)::int AS total
+         FROM naijue_erp.finance_document d
+         JOIN naijue_erp.finance_document_line fl ON fl.document_id = d.id
+         JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id
+         WHERE d.status = 'APPROVED'
+           AND d.doc_kind IN ('EXPENSE', 'OTHER_INCOME')
+           AND ($1::date IS NULL OR d.business_date >= $1::date)
+           AND ($2::date IS NULL OR d.business_date <= $2::date)
+           AND ($3::text = 'ALL' OR COALESCE(d.scope_kind, 'HQ') = $3)
+           AND ($4::uuid IS NULL OR d.hall_id = $4::uuid)
+           AND ($5::text IS NULL OR fc.stat_group = $5)`,
+        [q.dateFrom, q.dateTo, q.scopeKind, q.hallId, q.drillStatGroup],
+      )).rows[0]!;
+      const drilldownTotal = Number(drillTotalRow.total);
+
       const drillRows = (await query(
         `SELECT d.id AS document_id, d.number, d.doc_kind, d.business_date, d.origin_kind,
                 CASE WHEN COALESCE(d.scope_kind, 'HQ') = 'HQ' THEN '公司总部 / 公共费用' ELSE COALESCE(h.name, '未知营业厅') END AS unit_name,
@@ -1029,6 +1052,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           totalOtherIncome: formatMinorMoney(totInc),
         },
         drilldown,
+        drilldownTotal,
+        drilldownTruncated: drilldownTotal > drilldown.length,
       };
     });
   }

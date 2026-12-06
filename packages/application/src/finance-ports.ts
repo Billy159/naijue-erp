@@ -479,6 +479,8 @@ export interface ExpenseStatsReport {
     readonly totalOtherIncome: string;
   };
   readonly drilldown: readonly ExpenseStatsDrillItem[];
+  readonly drilldownTotal: number;
+  readonly drilldownTruncated: boolean;
 }
 
 export interface FinanceStore {

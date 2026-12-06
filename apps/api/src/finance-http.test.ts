@@ -46,7 +46,7 @@ test("finance HTTP: enforces 401 unauthenticated, 403 for WAREHOUSE/SALESPERSON,
     async queryFundAccountLedger() { throw new DomainError("FINANCE_NOT_FOUND", "not found"); },
     async queryExpenseStats(a) {
       assertAllowed(a);
-      return { rows: [], summary: { totalExpense: "0.00", staffPayroll: "0.00", mallRentComm: "0.00", mallUtilityMisc: "0.00", logisticsWarehouse: "0.00", travelOfficeTax: "0.00", totalOtherIncome: "0.00" }, drilldown: [] };
+      return { rows: [], summary: { totalExpense: "0.00", staffPayroll: "0.00", mallRentComm: "0.00", mallUtilityMisc: "0.00", logisticsWarehouse: "0.00", travelOfficeTax: "0.00", totalOtherIncome: "0.00" }, drilldown: [], drilldownTotal: 0, drilldownTruncated: false };
     },
   };
 
