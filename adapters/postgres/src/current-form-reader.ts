@@ -413,8 +413,9 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           const warehouseId = id("warehouse", w.id), hallId = id("hall", w.hall_id);
           if (!warehouseIds.includes(warehouseId) || seen.has(warehouseId) || w.native_hall_id !== hallId
             || grant.kind === "halls" && !grant.hallIds.includes(hallId)) denied(); seen.add(warehouseId);
-          const enabled = booleanValue(w.enabled);
-          if (context.kind === "SALES" ? hallId !== context.hallId || !enabled : !enabled) denied();
+          const enabled = booleanValue(w.enabled), nonzero = booleanValue(w.has_nonzero_inventory);
+          if (context.kind === "SALES" ? hallId !== context.hallId || !enabled
+            : warehouseId === context.fromWarehouseId ? !enabled && !nonzero : !enabled) denied();
         }
       }
       const rows = (await query(`/* current-form:barcode */ SELECT b.id binding_id,b.barcode,b.barcode_kind,b.enabled binding_enabled,

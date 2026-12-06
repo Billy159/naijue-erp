@@ -77,10 +77,10 @@ test("current identity and selected sales warehouse/hall must match before any b
   const p = protocol(); await assert.rejects(p.reader.readBarcode(actor, { ...input(), context: { ...salesContext, hallId: entityId("hall", id(12)) } }, signal()), { code: "FORBIDDEN" });
   assert.ok(!p.calls.some(c => c.sql.includes("current-form:barcode */")));
 });
-test("transfer scan permits source-confirmed cross-hall proposal only when both FROM and TO are enabled", async () => {
+test("transfer scan permits source-confirmed cross-hall proposal, FROM disabled only with actual stock and enabled TO", async () => {
   const query: CurrentFormBarcodeQuery = { ...input(), context: { kind: "TRANSFER", fromWarehouseId: entityId("warehouse", id(3)), toWarehouseId: entityId("warehouse", id(13)) } };
-  const valid = protocol(); assert.equal((await valid.reader.readBarcode(actor, query, signal())).state, "FOUND");
-  for (const options of [{ disabledFrom: true, nonzero: true }, { disabledFrom: true }, { disabledTo: true, nonzero: true }]) {
+  const valid = protocol({ disabledFrom: true, nonzero: true }); assert.equal((await valid.reader.readBarcode(actor, query, signal())).state, "FOUND");
+  for (const options of [{ disabledFrom: true }, { disabledTo: true, nonzero: true }]) {
     const p = protocol(options); await assert.rejects(p.reader.readBarcode(actor, query, signal()), { code: "FORBIDDEN" }); assert.ok(!p.calls.some(c => c.sql.includes("current-form:barcode */")));
   }
 });

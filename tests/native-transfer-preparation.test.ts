@@ -187,17 +187,16 @@ test("SYNTHETIC existing transfer new/replaced SKU gets distinct server ids and 
   await createTransferService(h.dependencies).execute({ actor, action: "SAVE", expectedVersion: version(p.expectedVersion), requestKey: "save-replaced", draft: p.draft });
   const old = h.document().lines.find(l => l.id === h.initial.lines[0]!.id)!; assert.equal(old.isCurrent, false); assert.deepEqual(old.snapshot, h.initial.lines[0]!.snapshot);
 });
-test("SYNTHETIC existing transfer rejects disabled outgoing or destination warehouses and preserves disabled SKU reduction without fresh MAIN", async () => {
+test("SYNTHETIC existing transfer preserves disabled outgoing nonzero exception and disabled SKU reduction without fresh MAIN", async () => {
   const h = await existingSetup(), input = h.input();
+  h.store.seedWarehouse({ ...h.store.snapshot().warehouses.get(ids.fromWarehouse)!, enabled: false, hasNonzeroInventory: true });
   h.store.seedSku({ id: ids.sku, enabled: false }); h.disable();
   const before = h.store.snapshot(), p = await h.existing.prepareExisting(actor, { ...input, lines: [{ ...input.lines[0]!, quantity: "1" }] });
   assert.equal(p.draft.lines[0]!.quantity, 1n); assert.deepEqual(h.store.snapshot(), before); assert.ok(!h.trace.includes("snapshots"));
   await assert.rejects(h.existing.prepareExisting(actor, { ...input, lines: [{ ...input.lines[0]!, quantity: "3" }] }), code("SKU_UNAVAILABLE"));
   const third = sid("warehouse", 999); h.store.seedWarehouse({ id: third, hallId: ids.hall, enabled: true, hallEnabled: true, hasNonzeroInventory: true });
   await assert.rejects(h.existing.prepareExisting(actor, { ...input, fromWarehouseId: third }), code("SKU_UNAVAILABLE"));
-  h.store.seedWarehouse({ ...h.store.snapshot().warehouses.get(ids.fromWarehouse)!, enabled: false, hasNonzeroInventory: true });
-  await assert.rejects(h.existing.prepareExisting(actor, input), code("WAREHOUSE_UNAVAILABLE"));
-  h.store.seedWarehouse({ ...h.store.snapshot().warehouses.get(ids.fromWarehouse)!, enabled: false, hasNonzeroInventory: false });
+  h.store.seedWarehouse({ ...h.store.snapshot().warehouses.get(ids.fromWarehouse)!, hasNonzeroInventory: false });
   await assert.rejects(h.existing.prepareExisting(actor, input), code("WAREHOUSE_UNAVAILABLE"));
   const destination = await existingSetup(); destination.store.seedWarehouse({ ...destination.store.snapshot().warehouses.get(ids.toWarehouse)!, enabled: false, hasNonzeroInventory: true });
   await assert.rejects(destination.existing.prepareExisting(actor, destination.input()), code("WAREHOUSE_UNAVAILABLE"));

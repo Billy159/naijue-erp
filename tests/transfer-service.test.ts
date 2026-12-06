@@ -106,16 +106,13 @@ test("SYNTHETIC transfer policy: SAVE checks old and proposed scope, preserving 
   await f.service.execute(save()); const proposed={...draft(),header:{...draft().header,toWarehouseId:sid("warehouse",888)}};
   await assert.rejects(f.service.execute(save(proposed,1,"edit")),{code:"FORBIDDEN"}); assert.equal(calls,3); assert.equal(f.document().header.toWarehouseId,ids.toWarehouse);
 });
-test("SYNTHETIC transfer references: unknown/disabled SKU and any disabled warehouse reject on SAVE/APPROVE; UNAPPROVE still succeeds",async()=>{
+test("SYNTHETIC transfer references: unknown/disabled SKU and disabled destination reject; disabled nonzero source exception remains",async()=>{
   const f=fixture(); f.store.seedSku({id:ids.sku,enabled:false}); await assert.rejects(f.service.execute(save()),{code:"SKU_UNAVAILABLE"});
   f.store.seedSku({id:ids.sku,enabled:true}); f.store.seedWarehouse({id:ids.toWarehouse,hallId:ids.hall,enabled:false,hallEnabled:true,hasNonzeroInventory:true});
   await assert.rejects(f.service.execute(save()),{code:"WAREHOUSE_UNAVAILABLE"}); f.store.seedWarehouse({id:ids.toWarehouse,hallId:ids.hall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
   f.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.hall,enabled:false,hallEnabled:true,hasNonzeroInventory:false}); await assert.rejects(f.service.execute(save()),{code:"WAREHOUSE_UNAVAILABLE"});
-  f.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.hall,enabled:false,hallEnabled:true,hasNonzeroInventory:true}); await assert.rejects(f.service.execute(save()),{code:"WAREHOUSE_UNAVAILABLE"});
-  f.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.hall,enabled:true,hallEnabled:true,hasNonzeroInventory:true}); await f.service.execute(save());
-  await f.service.execute(action("APPROVE",1));
-  f.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.hall,enabled:false,hallEnabled:true,hasNonzeroInventory:true});
-  f.store.seedSku({id:ids.sku,enabled:false}); await f.service.execute(action("UNAPPROVE",2)); assert.equal(f.balance(ids.fromWarehouse),0n);
+  f.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.hall,enabled:false,hallEnabled:true,hasNonzeroInventory:true}); await f.service.execute(save());
+  await f.service.execute(action("APPROVE",1)); f.store.seedSku({id:ids.sku,enabled:false}); await f.service.execute(action("UNAPPROVE",2)); assert.equal(f.balance(ids.fromWarehouse),0n);
 });
 test("SYNTHETIC transfer: unapproval rollback preserves complete original posting",async()=>{
   const f=fixture(); await f.service.execute(save()); await f.service.execute(action("APPROVE",1)); const before=f.store.snapshot(); f.store.failNextAt="balance:2";
