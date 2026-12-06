@@ -1,11 +1,11 @@
 import { SalesSettlementMismatchError } from '../../domain/src/sales-settlement-error.ts';
-import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
+import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot, type SalesRetainedApprovalHistory } from './sales-retained-approval.ts';
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate } from '../../domain/src/values.ts';
 import { applyInventoryEntry, assertPostingCoverage } from "./inventory-posting.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
-import { requireDomain } from "../../domain/src/errors.ts";
+import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
 import { addMoney, checkedQuantity, entityId, minorAmount, negateMoney, nextVersion, version } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
@@ -159,8 +159,16 @@ export function createSalesService(dependencies: SalesDependencies): {
           const nextDocumentVersion = nextVersion(previous.header.version);
           if (command.action === "APPROVE") {
             requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "Only a draft can be approved");
-            const history = (previous.header.version > 1 || needsRetainedSalesApproval(previous) || stored?.stockBasis === 'CUTOFF_HISTORY') && tx.getRetainedSalesApprovalHistory
-              ? await tx.getRetainedSalesApprovalHistory(salesId, previous.header.version) : undefined;
+            const mustHaveRetainedHistory = needsRetainedSalesApproval(previous) || stored?.stockBasis === 'CUTOFF_HISTORY';
+            let history: SalesRetainedApprovalHistory | undefined;
+            if ((mustHaveRetainedHistory || previous.header.version > 1) && tx.getRetainedSalesApprovalHistory) {
+              try {
+                history = await tx.getRetainedSalesApprovalHistory(salesId, previous.header.version);
+              } catch (error) {
+                if (mustHaveRetainedHistory || !(error instanceof DomainError) || error.code !== 'UNKNOWN_PRICING_FACTS') throw error;
+                history = undefined;
+              }
+            }
             const retained = history ? certifyRetainedSalesApproval(previous, history, tx)
               ?? (stored?.stockBasis==='CUTOFF_HISTORY' ? await certifyHistoricalReceiveAmountApproval(previous,history,tx) : undefined) : undefined;
             if(stored?.stockBasis==='CUTOFF_HISTORY' && needsRetainedSalesApproval(previous)) {

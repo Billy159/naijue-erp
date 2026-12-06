@@ -24,6 +24,7 @@ import type { InventoryProduct } from '../apps/web/src/inventory/contracts.ts';
 import { SalesProposalSession } from '../apps/web/src/current-form/sales-proposal.ts';
 import { ReadScope } from '../apps/web/src/loading/read-scope.ts';
 import { businessDate, entityId, minorAmount, quantity, version } from '../packages/domain/src/values.ts';
+import { DomainError } from '../packages/domain/src/errors.ts';
 import { actor as transferSp, warehouseActor as transferAdmin, draft as transferDraft, fixture as transferFixture, ids as tids, sid as tsid } from './support/synthetic-transfer.ts';
 import { actor as salesActor, fixture as salesFixture, ids as sids, sid as ssid, syntheticDraft as salesDraft, syntheticSalesIdentity } from './support/synthetic-fixtures.ts';
 import { planPublishedDocumentInventoryAnchor, canonicalDocumentInventorySnapshot } from '../packages/domain/src/document-inventory-effects.ts';
@@ -203,6 +204,42 @@ test('Item 5b: unapproved ordinary sale can re-approve when unchanged salesperso
   const reapproved = await service.execute({ action: 'APPROVE', actor: admin, requestKey: 'a2', expectedVersion: version(3), salesId: sids.sales });
   assert.equal(reapproved.status, 'APPROVED');
   assert.equal(reapproved.version, 4);
+
+  // Ordinary runtime draft edited >2000 times (history cap exceeded) still approves with valid current facts
+  const cappedFixture = salesFixture({ rules: createNativeTransactionSalesBusinessRules() });
+  cappedFixture.store.seedIdentity(syntheticSalesIdentity({ accountId: admin.accountId, role: 'ADMIN', hallId: null, hallEnabled: null }));
+  const validFacts: any = {
+    salesId: sids.sales,
+    hall: { id: sids.hall, enabled: true },
+    warehouse: { id: sids.warehouse, hallId: sids.hall, enabled: true },
+    customer: { id: sids.customer, enabled: true },
+    salesperson: { id: staffId, employmentStatus: '在职' },
+    paymentAccounts: [{ id: sids.payment, enabled: true, methodId, methodEnabled: true }],
+    skus: [{ id: sids.sku, productId, enabled: true, snapshot: { productCode: 'SYNTHETIC_PRODUCT', productName: 'SYNTHETIC ONLY', colorName: 'SYNTHETIC_COLOR', fitName: 'SYNTHETIC_FIT', sizeName: 'SYNTHETIC_SIZE_A' } }],
+    products: [{ id: productId, enabled: true, referencePrice: minorAmount('125'), minimumPrice: minorAmount('100') }],
+    barcodes: [{ raw: 'SYN-BARCODE', skuId: sids.sku, enabled: true }],
+    retainedLines: [],
+  };
+  const cappedService = createSalesService({
+    unitOfWork: {
+      transaction: work => cappedFixture.store.transaction(tx => work({
+        ...tx,
+        async getCurrentSalesReferenceFacts() { return validFacts; },
+        async getRetainedSalesApprovalHistory() {
+          throw new DomainError('UNKNOWN_PRICING_FACTS', 'Retained approval history exceeds the finite verification bound');
+        },
+      })),
+    },
+    rules: createNativeTransactionSalesBusinessRules(),
+    authorization: { async assertAllowed() {} },
+    now: () => '2026-11-20T10:00:00Z',
+    newId: (kind) => ssid(kind, Math.floor(Math.random() * 1_000_000) + 150_000),
+  });
+  await cappedService.execute({ action: 'SAVE', actor: admin, requestKey: 'cap-s1', expectedVersion: null, draft: draftWithSp });
+  await cappedService.execute({ action: 'SAVE', actor: admin, requestKey: 'cap-s2', expectedVersion: version(1), draft: draftWithSp });
+  const approvedOverCap = await cappedService.execute({ action: 'APPROVE', actor: admin, requestKey: 'cap-a1', expectedVersion: version(2), salesId: sids.sales });
+  assert.equal(approvedOverCap.status, 'APPROVED');
+  assert.equal(approvedOverCap.version, 3);
 });
 
 test('Item 8: PasswordWorkGate bounded queue handles bursts & aborts, and LoginAdmission allows configured concurrent account logins', async () => {
@@ -445,8 +482,21 @@ test('Item 12b-i: PrivateProductMediaStage.pruneExpiredStages deletes expired or
     clock = new Date('2026-12-03T02:00:00.000Z');
     const pruned = await stage.pruneExpiredStages(8);
     assert.equal(pruned, 1);
-    assert.equal(existsSync(path.join(root, 'stages', kept.uploadId, 'manifest.json')), true, 'committed product_image stage must never be deleted');
-    assert.equal(existsSync(path.join(root, 'stages', orphan.uploadId)), false, 'expired unreferenced orphan must be pruned');
+    assert.equal(await stage.pruneExpiredStages(8), 0, 'already-reclaimed stages must not be re-counted');
+    assert.equal(existsSync(path.join(root, 'stages', kept.uploadId, 'original.bin')), true, 'committed product_image original must never be deleted');
+    assert.equal(existsSync(path.join(root, 'stages', kept.uploadId, 'thumbnail.webp')), true, 'committed product_image thumbnail must never be deleted');
+    assert.equal(existsSync(path.join(root, 'stages', orphan.uploadId, 'original.bin')), false, 'expired unreferenced orphan original must be pruned');
+    assert.equal(existsSync(path.join(root, 'stages', orphan.uploadId, 'thumbnail.webp')), false, 'expired unreferenced orphan thumbnail must be pruned');
+    assert.equal(existsSync(path.join(root, 'stages', orphan.uploadId, 'manifest.json')), true, 'manifest tombstone must remain for key idempotency');
+    // Exact retry on pruned expired upload key returns UPLOAD_EXPIRED; different bytes returns IDEMPOTENCY_CONFLICT
+    await assert.rejects(
+      stage.stage({ actor, productId: null, commandKey: 'cmd-2', uploadKey: 'k2', declaredMime: 'image/png', bytes: png2, signal: new AbortController().signal }),
+      { code: 'UPLOAD_EXPIRED' },
+    );
+    await assert.rejects(
+      stage.stage({ actor, productId: null, commandKey: 'cmd-2', uploadKey: 'k2', declaredMime: 'image/png', bytes: png1, signal: new AbortController().signal }),
+      { code: 'IDEMPOTENCY_CONFLICT' },
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(pubRoot, { recursive: true, force: true });

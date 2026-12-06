@@ -2,7 +2,7 @@ import { productImageSignatureMatches } from "./product-image-signature.ts";
 import { isContainedPath, readVerifiedPrivateFile } from "./private-file-read.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdir, open, readdir, realpath, rm, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
@@ -276,7 +276,7 @@ export class PrivateProductMediaStage implements ProductMediaStage {
       .catch(() => undefined)
       .finally(() => { clearTimeout(timer); this.pruning = false; });
   }
-  /** Safely reclaim expired unattached stage directories only after confirming no DB product_image references them. */
+  /** Safely reclaim expired unattached stage binary blobs while preserving manifest/key tombstones for idempotency. */
   async pruneExpiredStages(limit = 8, signal: AbortSignal = new AbortController().signal): Promise<number> {
     if (!this.isRetainedUpload || !Number.isSafeInteger(limit) || limit <= 0) return 0;
     active(signal);
@@ -295,14 +295,18 @@ export class PrivateProductMediaStage implements ProductMediaStage {
         const rec = this.record(bytes);
         if (rec.uploadId !== entry || Date.parse(rec.expiresAt) > cutoffMs) continue;
         if (await this.isRetainedUpload(entry, signal)) continue;
-        const idx = stageKey(rec.actorAccountId, rec.commandKey, rec.uploadKey);
-        const keyFile = path.join(this.root, "keys", `${idx}.json`);
-        const indexed = await this.published(idx, signal);
-        if (indexed && indexed.record.uploadId === entry && contained(path.join(this.root, "keys"), keyFile)) {
-          await unlink(keyFile).catch(err => { if (!isMissing(err)) throw err; });
+        let reclaimedAny = false;
+        for (const blob of ["original.bin", "thumbnail.webp"] as const) {
+          const target = path.join(dir, blob);
+          if (!contained(dir, target)) continue;
+          try {
+            await unlink(target);
+            reclaimedAny = true;
+          } catch (err) {
+            if (!isMissing(err)) throw err;
+          }
         }
-        await rm(dir, { recursive: true, force: true });
-        removed++;
+        if (reclaimedAny) removed++;
       } catch {
         continue;
       }
