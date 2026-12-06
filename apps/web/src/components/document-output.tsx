@@ -237,7 +237,7 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, un
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); setPreview(null); setLoadedHtml(''); return; }
       const tag = (event.target as HTMLElement | null)?.tagName;
-      if (event.key === 'Enter' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && tag !== 'BUTTON' && tag !== 'SUMMARY') { event.preventDefault(); void executePrintRef.current(); }
+      if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && tag !== 'BUTTON' && tag !== 'SUMMARY') { event.preventDefault(); void executePrintRef.current(); }
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
   }, [visible]);

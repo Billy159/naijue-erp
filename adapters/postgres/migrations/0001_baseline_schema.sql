@@ -3289,6 +3289,7 @@ DECLARE a naijue_erp.audit_change%ROWTYPE; r naijue_erp.operation_receipt%ROWTYP
  actual_ids jsonb; claimed_ids jsonb; pointer jsonb; phase_name text; intent_count bigint;
 BEGIN
  -- STANDARD27_BRANCH_BEGIN
+ IF current_setting('role') NOT IN ('erp_unified27_initializer_2393dbc6db9581c2','erp_unified27_importer_2393dbc6db9581c2') THEN RETURN false; END IF;
  IF current_setting('role') IN ('erp_unified27_initializer_2393dbc6db9581c2','erp_unified27_importer_2393dbc6db9581c2')
     OR EXISTS(SELECT 1 FROM naijue_erp.audit_change WHERE object_type='IMPORT'
       AND after_values->>'profile'='STANDARD_IMPORT_SQL_V1' AND xmin::text::bigint=mod(pg_current_xact_id()::text::numeric,4294967296)::bigint) THEN
@@ -11454,6 +11455,10 @@ CREATE INDEX supplier_name_order ON naijue_erp.supplier USING btree (name COLLAT
 CREATE INDEX transfer_header_date_order ON naijue_erp.transfer_header USING btree (business_date DESC, id);
 CREATE INDEX transfer_header_from_scope ON naijue_erp.transfer_header USING btree (from_warehouse_id, business_date, id);
 CREATE INDEX transfer_header_to_scope ON naijue_erp.transfer_header USING btree (to_warehouse_id, business_date, id);
+CREATE INDEX sales_header_created_order ON naijue_erp.sales_header USING btree (created_at DESC NULLS LAST, id ASC);
+CREATE INDEX transfer_header_created_order ON naijue_erp.transfer_header USING btree (created_at DESC NULLS LAST, id ASC);
+CREATE INDEX audit_change_object_occurred_idx ON naijue_erp.audit_change USING btree (object_type, occurred_at DESC NULLS LAST, id DESC);
+CREATE INDEX inventory_ledger_key_posted_idx ON naijue_erp.inventory_ledger USING btree (warehouse_id, sku_id, posted_at DESC, id DESC);
 CREATE CONSTRAINT TRIGGER account_available_administrator AFTER INSERT OR UPDATE ON naijue_erp.user_account DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION naijue_erp.validate_available_administrator_commit();
 CREATE TRIGGER account_maintenance_event BEFORE INSERT OR UPDATE ON naijue_erp.user_account FOR EACH ROW EXECUTE FUNCTION naijue_erp.guard_maintenance_account_event();
 CREATE TRIGGER barcode_maintenance_write BEFORE INSERT OR DELETE OR UPDATE ON naijue_erp.sku_barcode FOR EACH ROW EXECUTE FUNCTION naijue_erp.guard_maintenance_child_write();
@@ -11871,31 +11876,11 @@ CREATE POLICY standard_published_runtime ON naijue_erp.inventory_balance TO erp_
 CREATE POLICY standard_published_runtime ON naijue_erp.inventory_ledger TO erp_unified27_runtime_2393dbc6db9581c2 USING (( SELECT naijue_erp.standard_business_ready() AS standard_business_ready)) WITH CHECK (naijue_erp.standard_business_ready());
 CREATE POLICY standard_published_runtime ON naijue_erp.operation_receipt TO erp_unified27_runtime_2393dbc6db9581c2 USING (( SELECT naijue_erp.standard_business_ready() AS standard_business_ready)) WITH CHECK (naijue_erp.standard_business_ready());
 CREATE POLICY standard_published_runtime ON naijue_erp.runtime_document_number_allocation TO erp_unified27_runtime_2393dbc6db9581c2 USING (( SELECT naijue_erp.standard_business_ready() AS standard_business_ready)) WITH CHECK (naijue_erp.standard_business_ready());
-CREATE POLICY standard_published_runtime ON naijue_erp.sales_header TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND ((import_batch_id IS NULL) OR (EXISTS ( SELECT 1
-   FROM naijue_erp.import_batch b
-  WHERE ((b.id = sales_header.import_batch_id) AND (b.status = 'IMPORTED'::text))))))) WITH CHECK ((naijue_erp.standard_business_ready() AND ((import_batch_id IS NULL) OR (EXISTS ( SELECT 1
-   FROM naijue_erp.import_batch b
-  WHERE ((b.id = sales_header.import_batch_id) AND (b.status = 'IMPORTED'::text)))))));
-CREATE POLICY standard_published_runtime ON naijue_erp.sales_line TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND (EXISTS ( SELECT 1
-   FROM naijue_erp.sales_header h
-  WHERE (h.id = sales_line.sales_id))))) WITH CHECK ((naijue_erp.standard_business_ready() AND (EXISTS ( SELECT 1
-   FROM naijue_erp.sales_header h
-  WHERE (h.id = sales_line.sales_id)))));
-CREATE POLICY standard_published_runtime ON naijue_erp.sales_settlement TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND (EXISTS ( SELECT 1
-   FROM naijue_erp.sales_header h
-  WHERE (h.id = sales_settlement.sales_id))))) WITH CHECK ((naijue_erp.standard_business_ready() AND (EXISTS ( SELECT 1
-   FROM naijue_erp.sales_header h
-  WHERE (h.id = sales_settlement.sales_id)))));
-CREATE POLICY standard_published_runtime ON naijue_erp.transfer_header TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND ((import_batch_id IS NULL) OR (EXISTS ( SELECT 1
-   FROM naijue_erp.import_batch b
-  WHERE ((b.id = transfer_header.import_batch_id) AND (b.status = 'IMPORTED'::text))))))) WITH CHECK ((naijue_erp.standard_business_ready() AND ((import_batch_id IS NULL) OR (EXISTS ( SELECT 1
-   FROM naijue_erp.import_batch b
-  WHERE ((b.id = transfer_header.import_batch_id) AND (b.status = 'IMPORTED'::text)))))));
-CREATE POLICY standard_published_runtime ON naijue_erp.transfer_line TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND (EXISTS ( SELECT 1
-   FROM naijue_erp.transfer_header h
-  WHERE (h.id = transfer_line.transfer_id))))) WITH CHECK ((naijue_erp.standard_business_ready() AND (EXISTS ( SELECT 1
-   FROM naijue_erp.transfer_header h
-  WHERE (h.id = transfer_line.transfer_id)))));
+CREATE POLICY standard_published_runtime ON naijue_erp.sales_header TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND ((import_batch_id IS NULL) OR (import_batch_id = ANY (ARRAY( SELECT b.id FROM naijue_erp.import_batch b WHERE (b.status = 'IMPORTED'::text))))))) WITH CHECK ((naijue_erp.standard_business_ready() AND ((import_batch_id IS NULL) OR (import_batch_id = ANY (ARRAY( SELECT b.id FROM naijue_erp.import_batch b WHERE (b.status = 'IMPORTED'::text)))))));
+CREATE POLICY standard_published_runtime ON naijue_erp.sales_line TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND (sales_id IN ( SELECT h.id FROM naijue_erp.sales_header h)))) WITH CHECK ((naijue_erp.standard_business_ready() AND (sales_id IN ( SELECT h.id FROM naijue_erp.sales_header h))));
+CREATE POLICY standard_published_runtime ON naijue_erp.sales_settlement TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND (sales_id IN ( SELECT h.id FROM naijue_erp.sales_header h)))) WITH CHECK ((naijue_erp.standard_business_ready() AND (sales_id IN ( SELECT h.id FROM naijue_erp.sales_header h))));
+CREATE POLICY standard_published_runtime ON naijue_erp.transfer_header TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND ((import_batch_id IS NULL) OR (import_batch_id = ANY (ARRAY( SELECT b.id FROM naijue_erp.import_batch b WHERE (b.status = 'IMPORTED'::text))))))) WITH CHECK ((naijue_erp.standard_business_ready() AND ((import_batch_id IS NULL) OR (import_batch_id = ANY (ARRAY( SELECT b.id FROM naijue_erp.import_batch b WHERE (b.status = 'IMPORTED'::text)))))));
+CREATE POLICY standard_published_runtime ON naijue_erp.transfer_line TO erp_unified27_runtime_2393dbc6db9581c2 USING ((( SELECT naijue_erp.standard_business_ready() AS standard_business_ready) AND (transfer_id IN ( SELECT h.id FROM naijue_erp.transfer_header h)))) WITH CHECK ((naijue_erp.standard_business_ready() AND (transfer_id IN ( SELECT h.id FROM naijue_erp.transfer_header h))));
 ALTER TABLE naijue_erp.supplier ENABLE ROW LEVEL SECURITY;
 ALTER TABLE naijue_erp.transfer_header ENABLE ROW LEVEL SECURITY;
 ALTER TABLE naijue_erp.transfer_line ENABLE ROW LEVEL SECURITY;

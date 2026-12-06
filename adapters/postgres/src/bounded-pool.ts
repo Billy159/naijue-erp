@@ -100,7 +100,7 @@ function driverConfig(config: BoundedPostgresConfig): BoundedPostgresDriverConfi
     idleTimeoutMillis: config.idlePoolTimeoutMillis, statement_timeout: config.statementTimeoutMillis,
     lock_timeout: config.lockTimeoutMillis, idle_in_transaction_session_timeout: config.idleInTransactionTimeoutMillis,
     query_timeout: config.queryTimeoutMillis, application_name: "naijue-erp", client_encoding: "UTF8", sslnegotiation: "postgres",
-    replication: "false", options: `-c statement_timeout=${config.statementTimeoutMillis} -c lock_timeout=${config.lockTimeoutMillis} -c idle_in_transaction_session_timeout=${config.idleInTransactionTimeoutMillis}`,
+    replication: "false", options: `-c statement_timeout=${config.statementTimeoutMillis} -c lock_timeout=${config.lockTimeoutMillis} -c idle_in_transaction_session_timeout=${config.idleInTransactionTimeoutMillis} -c jit=off`,
     allowExitOnIdle: true, keepAlive: true, pipeline: false };
 }
 

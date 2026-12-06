@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import Empty from '@arco-design/web-react/es/Empty';
-import arcoCss from '@arco-design/web-react/dist/css/arco.css?inline';
+import arcoCss from '../../../styles/arco-shadow.css?inline';
 import {candidateMenuCss,emptyCss} from './control-css.ts';
 
 const sourceArcoCss=arcoCss.replace(/\bbody\s*\{/g,':host {');

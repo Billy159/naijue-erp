@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import Empty from '@arco-design/web-react/es/Empty';
-import arcoCss from '@arco-design/web-react/dist/css/arco.css?inline';
+import arcoCss from '../../styles/arco-shadow.css?inline';
 import emptyCss from '@arco-design/web-react/es/Empty/style/index.css?inline';
 import { emptyCss as sharedEmptyCss } from './ui/control-css.ts';
 
