@@ -413,9 +413,14 @@ def build_migration_sql(
         else:
             if clean_name in ambiguous_other_party_names:
                 raise ValueError(f"Ambiguous other_party name without code: {clean_name!r}")
-            if clean_name in other_party_by_name:
-                return other_party_by_name[clean_name]
+            staged_pid = other_party_by_name.get(clean_name)
             existing_pid = existing_other_by_name.get(clean_name)
+            if staged_pid and existing_pid and staged_pid != existing_pid:
+                ambiguous_other_party_names.add(clean_name)
+                other_party_by_name.pop(clean_name, None)
+                raise ValueError(f"Ambiguous other_party name without code (matches both staged and existing records): {clean_name!r}")
+            if staged_pid:
+                return staged_pid
             if existing_pid and existing_pid in existing_other_code_by_id:
                 clean_code = existing_other_code_by_id[existing_pid]
             else:
@@ -427,7 +432,8 @@ def build_migration_sql(
         other_party_by_code[clean_code] = pid
         other_party_code_by_id[pid] = clean_code
         prev_named_pid = other_party_by_name.get(clean_name)
-        if prev_named_pid is not None and prev_named_pid != pid:
+        existing_named_pid = existing_other_by_name.get(clean_name)
+        if (prev_named_pid is not None and prev_named_pid != pid) or (existing_named_pid is not None and existing_named_pid != pid):
             ambiguous_other_party_names.add(clean_name)
             other_party_by_name.pop(clean_name, None)
         elif clean_name not in ambiguous_other_party_names:
@@ -634,26 +640,75 @@ def build_migration_sql(
             else:
                 ps_grouped[num]["payable"] = Decimal(ps_grouped[num]["payable"]) + amt  # type: ignore[arg-type]
 
-        ps_extra_payments: list[tuple[str, str, str, str, Decimal]] = []
+        ps_extra_payments: list[tuple[str, str, str, str, str, Decimal]] = []
+        ps_non_supplier_adjusts: list[tuple[str, str, str, str, Decimal, str | None]] = []
         for num, info in ps_grouped.items():
             if num in ps_unmatched_cash:
                 raise ValueError(f"Unmatched payment account on purchase document {num}; aborting to avoid stale bridge/ledger rows")
             sup_code = str(info["sup_code"])
             sup_name = str(info["sup_name"])
             sup_id = sup_by_code.get(sup_code) or sup_by_name.get(sup_name)
-            if not sup_id:
-                stats["unmatched_purchase_suppliers"] += 1
-                continue
             payable = Decimal(info["payable"])  # type: ignore[arg-type]
             cash_rows = ps_cash_by_num.get(num, [])
+            if not sup_id:
+                if not (sup_code or sup_name):
+                    raise ValueError(f"Missing supplier/counterparty on purchase document {num}")
+                # Counterparty is not in naijue_erp.supplier (e.g. non-supplier vendor or retail return):
+                # clear any stale bridge row and record payable + every cash leg via finance_document so zero yuan is lost.
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)};"
+                )
+                pkind, pid = resolve_party(sup_code, sup_name, "OTHER_PARTY")
+                if payable != ZERO:
+                    ps_non_supplier_adjusts.append((
+                        num,
+                        str(info["date"]),
+                        pkind,
+                        pid,
+                        payable,
+                        info["note"] if isinstance(info["note"], str) else None,
+                    ))
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}-PS')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                    )
+                current_extra_nums = []
+                for cash_idx, (c_amt, c_acc) in enumerate(cash_rows, start=1):
+                    if c_amt != ZERO:
+                        cash_key = f"{num}#CASH{cash_idx}"
+                        current_extra_nums.append(f"T-{cash_key}")
+                        ps_extra_payments.append((cash_key, str(info["date"]), pkind, pid, c_acc, c_amt))
+                if current_extra_nums:
+                    keep_arr = "ARRAY[" + ",".join(sql_str(n) for n in current_extra_nums) + "]::text[]"
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(num)} "
+                        f"AND number LIKE {sql_str(f'T-{num}#CASH%')} AND NOT (number = ANY({keep_arr}));"
+                    )
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(num)} "
+                        f"AND number LIKE {sql_str(f'T-{num}#CASH%')};"
+                    )
+                stats["non_supplier_purchase_docs"] += 1
+                continue
+            # Clear any stale non-supplier fallback doc if supplier was later added to naijue_erp.supplier
+            lines.append(
+                f"DELETE FROM naijue_erp.finance_document "
+                f"WHERE number = {sql_str(f'T-{num}-PS')} AND origin_kind = 'TPLUS_HISTORY' "
+                f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+            )
             # Keep 1st settlement account on bridge row; preserve 2nd+ accounts (both positive payments & negative return refunds) as separate docs so every account and AP net conserve exactly
             cash_paid, cash_acc = (cash_rows[0] if cash_rows else (ZERO, None))
-            current_extra_nums: list[str] = []
+            current_extra_nums = []
             for extra_idx, (extra_amt, extra_acc) in enumerate(cash_rows[1:], start=2):
                 if extra_amt != ZERO:
                     cash_key = f"{num}#CASH{extra_idx}"
                     current_extra_nums.append(f"T-{cash_key}")
-                    ps_extra_payments.append((cash_key, str(info["date"]), sup_id, extra_acc, extra_amt))
+                    ps_extra_payments.append((cash_key, str(info["date"]), "SUPPLIER", sup_id, extra_acc, extra_amt))
             # Remove any stale untouched version=1 extra purchase cash docs if a re-run reduced the split count
             if current_extra_nums:
                 keep_arr = "ARRAY[" + ",".join(sql_str(n) for n in current_extra_nums) + "]::text[]"
@@ -822,8 +877,21 @@ def build_migration_sql(
                 f"AND number NOT IN ({kept}){parent_guard};"
             )
 
-    # Emit any multi-account extra purchase cash settlements (both payments and return refunds)
-    for cash_key, pdate, sup_id, acc_id, amt in (ps_extra_payments if os.path.exists(purchase_xlsx) else []):
+    # Emit any non-supplier purchase adjustments and multi-account extra purchase cash settlements
+    for pnum, pdate, pkind, pid, payable_amt, pnote in (ps_non_supplier_adjusts if os.path.exists(purchase_xlsx) else []):
+        emit_finance_doc(
+            doc_key=f"TPLUS_PS_NS:{pnum}",
+            number=f"T-{pnum}-PS",
+            doc_kind="PARTY_ADJUST",
+            business_date=pdate,
+            party_kind=pkind,
+            party_id=pid,
+            adjust_direction="PAYABLE_UP" if payable_amt > ZERO else "PAYABLE_DOWN",
+            total_amount=abs(payable_amt),
+            note=f"[原T+非供应商进货单挂账] {pnote or pnum}",
+            source_number=pnum,
+        )
+    for cash_key, pdate, pkind, pid, acc_id, amt in (ps_extra_payments if os.path.exists(purchase_xlsx) else []):
         is_refund = amt < ZERO
         abs_amt = abs(amt)
         emit_finance_doc(
@@ -831,8 +899,8 @@ def build_migration_sql(
             number=f"T-{cash_key}",
             doc_kind="RECEIPT" if is_refund else "PAYMENT",
             business_date=pdate,
-            party_kind="SUPPLIER",
-            party_id=sup_id,
+            party_kind=pkind,
+            party_id=pid,
             total_amount=abs_amt,
             note="T+ 采购退货多账户现结补充退款" if is_refund else "T+ 进货单多账户现结补充付款",
             source_number=cash_key.split("#")[0],

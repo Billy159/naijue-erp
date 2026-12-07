@@ -321,7 +321,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
     if (docKind === 'PAYMENT') return base + amt + (Number.isFinite(disc) ? disc : 0) + companionPartyDelta;
     if (docKind === 'RECEIPT') return base - amt - (Number.isFinite(disc) ? disc : 0) + companionPartyDelta;
     if (docKind === 'PARTY_ADJUST') {
-      return (draft.adjustDirection === 'RECEIVABLE_UP' || draft.adjustDirection === 'PAYABLE_DOWN') ? base + amt : base - amt;
+      return ((draft.adjustDirection === 'RECEIVABLE_UP' || draft.adjustDirection === 'PAYABLE_DOWN') ? base + amt : base - amt) + companionPartyDelta;
     }
     return base;
   }, [selectedParty, draft, computedTotal, docKind, companionPartyDelta]);

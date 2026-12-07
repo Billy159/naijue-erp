@@ -512,20 +512,36 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       }
 
       let companionPartyDelta: string | null = null;
-      if (r.origin_kind === "TPLUS_HISTORY" && (r.doc_kind === "PAYMENT" || r.doc_kind === "RECEIPT")) {
-        const drRows = (await query(
-          `SELECT adjust_direction, total_amount::text AS total_amount
+      if (r.origin_kind === "TPLUS_HISTORY" && (r.doc_kind === "PAYMENT" || r.doc_kind === "RECEIPT" || r.doc_kind === "PARTY_ADJUST")) {
+        const compRows = (await query(
+          `SELECT number, doc_kind, adjust_direction, total_amount::text AS total_amount, discount_amount::text AS discount_amount
            FROM naijue_erp.finance_document
-           WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST' AND status <> 'VOID'`,
-          [`${String(r.number)}-DR`],
+           WHERE origin_kind = 'TPLUS_HISTORY' AND status <> 'VOID'
+             AND (
+               (number = $1 AND doc_kind = 'PARTY_ADJUST')
+               OR (number = $2 AND doc_kind = 'PAYMENT')
+               OR (number = $3 AND doc_kind = 'RECEIPT')
+             )`,
+          [`${String(r.number)}-DR`, `${String(r.number)}-EX`, `${String(r.number)}-IN`],
         )).rows;
-        if (drRows.length === 1) {
-          const dr = drRows[0]!;
-          const drMinor = toMinor(dr.total_amount);
-          const signed = (dr.adjust_direction === "RECEIVABLE_UP" || dr.adjust_direction === "PAYABLE_DOWN")
-            ? drMinor
-            : -drMinor;
-          companionPartyDelta = formatMinorMoney(signed);
+        if (compRows.length > 0) {
+          let totalDelta = 0n;
+          for (const c of compRows) {
+            const amtMinor = toMinor(c.total_amount);
+            const discMinor = toMinor(c.discount_amount);
+            if (c.doc_kind === "PARTY_ADJUST") {
+              totalDelta += (c.adjust_direction === "RECEIVABLE_UP" || c.adjust_direction === "PAYABLE_DOWN")
+                ? amtMinor
+                : -amtMinor;
+            } else if (c.doc_kind === "PAYMENT") {
+              totalDelta += amtMinor + discMinor;
+            } else if (c.doc_kind === "RECEIPT") {
+              totalDelta -= amtMinor + discMinor;
+            }
+          }
+          if (totalDelta !== 0n) {
+            companionPartyDelta = formatMinorMoney(totalDelta);
+          }
         }
       }
 
