@@ -208,6 +208,52 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
   assert.deepEqual(ownWhPage.data.entries[0]!.source, { kind: 'SALES', salesId: null, salesLineId: null, endpoint: 'SALES_WAREHOUSE' });
   assert.equal(ownWhPage.data.entries[0]!.display?.sourceNumber, null);
   assert.equal(ownWhPage.data.entries[0]!.display?.operator.name, null);
+
+  // Same-hall warehouse PURCHASE ledger entry for SALESPERSON masks purchaseId/purchaseLineId/operator while preserving plain-text number
+  const purchaseRow = {
+    ...ledgerRow,
+    warehouse_id: ownWh,
+    quantity_delta: '5', quantity_before: '10', quantity_after: '15',
+    source_sales_line_id: null, source_sales_id: null, source_sales_hall_id: null,
+    source_purchase_line_id: ssid('purchaseLine', 820), source_purchase_id: ssid('purchase', 821),
+    endpoint: 'PURCHASE_WAREHOUSE',
+    display_business_type: 'PURCHASE_IN',
+    display_source_number: 'V2-JH-000000000001',
+    display_operator_account_id: ssid('account', 822),
+    display_operator_name: '仓库主管',
+  };
+  const ownPurchasePool = {
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (/^BEGIN|^COMMIT|^ROLLBACK/.test(sql)) return { rows: [], rowCount: 0 };
+          if (sql.includes('inventory-ledger:warehouse')) return { rows: [{ id: ownWh, hall_id: sids.hall, name: 'A厅仓' }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:sku')) return { rows: [{ id: skuId, sku_code: 'SKU-1', product_id: productId, product_code: 'P1', product_name: '夹克', color_id: ssid('color', 1), color_name: '黑', fit_id: ssid('fit', 1), fit_code: 'A', fit_name: '修身', size_group_id: ssid('sizeGroup', 1), size_group_name: '标准', size_id: ssid('size', 1), size_code: 'S', size_name: 'S', size_member: true }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:publication')) return { rows: [{ id: batchId, completed: true, final_approval: true, warehouse_published: true, sku_published: true, checkpoint: { sequence: 1, cursor: 1, counts: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 }, expected: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 } } }], rowCount: 1 };
+          if (sql.includes('integrity_guards_present')) return { rows: [{ integrity_guards_present: true }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:filtered-count')) return { rows: [{ total: '1' }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:numbered-entries')) return { rows: [purchaseRow], rowCount: 1 };
+          if (sql.includes('inventory-ledger:entries')) return { rows: [purchaseRow], rowCount: 1 };
+          return { rows: [], rowCount: 0 };
+        },
+        release() {},
+      };
+    },
+  };
+  const ownPurchaseService = createInventoryLedgerQueryService({
+    authorization: { async authorize() { return { hallIds: [sids.hall], warehouses: [{ id: ownWh, hallId: sids.hall, label: 'A厅仓' }], hideSupplier: true as const }; } },
+    reader: new PostgresInventoryLedgerQueryReader(ownPurchasePool),
+  });
+  const ownPurchasePage = await ownPurchaseService.readLedger(
+    { accountId: salesActor.accountId, hallId: sids.hall },
+    { warehouseId: ownWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: '' } },
+    new AbortController().signal,
+  );
+  assert.deepEqual(ownPurchasePage.data.entries[0]!.source, { kind: 'PURCHASE', purchaseId: null, purchaseLineId: null, endpoint: 'PURCHASE_WAREHOUSE' });
+  assert.equal(ownPurchasePage.data.entries[0]!.display?.sourceNumber, 'V2-JH-000000000001');
+  assert.equal(ownPurchasePage.data.entries[0]!.display?.operator.accountId, null);
+  assert.equal(ownPurchasePage.data.entries[0]!.display?.operator.name, null);
+  checkedLedgerPage(JSON.parse(JSON.stringify(ownPurchasePage.data)), { warehouseId: ownWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: '' } });
 });
 
 test('Item 5b: unapproved ordinary sale can re-approve when unchanged salesperson resigned or customer/SKU disabled', async () => {

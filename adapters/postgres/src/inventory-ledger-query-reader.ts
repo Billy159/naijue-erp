@@ -97,12 +97,12 @@ function maskLedgerSource(source: InventoryLedgerSource): InventoryLedgerSource 
   return source;
 }
 /** Inert injected driver seam. No pool construction, listener, migrations or database connection on construction. */
-function displayEntry(row: Row, balanceTransition: InventoryLedgerBalanceTransition, maskCrossHall = false): NonNullable<InventoryLedgerEntry["display"]> {
+function displayEntry(row: Row, balanceTransition: InventoryLedgerBalanceTransition, maskSourceNumber = false, maskOperator = maskSourceNumber): NonNullable<InventoryLedgerEntry["display"]> {
   return {
     date: stringValue(row.display_date), businessType: stringValue(row.display_business_type) as NonNullable<InventoryLedgerEntry["display"]>["businessType"],
-    sourceNumber: maskCrossHall || row.display_source_number === null ? null : stringValue(row.display_source_number),
-    operator: { accountId: maskCrossHall || row.display_operator_account_id === null ? null : id("account", row.display_operator_account_id),
-      name: maskCrossHall || row.display_operator_name === null ? null : stringValue(row.display_operator_name), labelBasis: "CURRENT_REFERENCE" },
+    sourceNumber: maskSourceNumber || row.display_source_number === null ? null : stringValue(row.display_source_number),
+    operator: { accountId: maskOperator || row.display_operator_account_id === null ? null : id("account", row.display_operator_account_id),
+      name: maskOperator || row.display_operator_name === null ? null : stringValue(row.display_operator_name), labelBasis: "CURRENT_REFERENCE" },
     balanceTransition, navigation: "NOT_CHECKED"
   };
 }
@@ -273,7 +273,12 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
           || (entry.source.kind === "SALES" && (read.actor.hallId === null || row.source_sales_hall_id !== read.actor.hallId))
           || (entry.source.kind === "HISTORY_REVISION" && entry.source.documentKind === "SALES" && (read.actor.hallId === null || row.history_sales_hall_id !== read.actor.hallId))
         );
-        return { ...entry, ...(maskRow ? { source: maskLedgerSource(entry.source) } : {}), ...(parameters.page !== undefined ? { display: displayEntry(row, balanceTransition, maskRow) } : {}) };
+        const maskPurchaseIdentity = restrictSalespersonHall && entry.source.kind === "PURCHASE";
+        return {
+          ...entry,
+          ...(maskRow || maskPurchaseIdentity ? { source: maskLedgerSource(entry.source) } : {}),
+          ...(parameters.page !== undefined ? { display: displayEntry(row, balanceTransition, maskRow, maskRow || maskPurchaseIdentity) } : {}),
+        };
       });
       const all = checkedInventoryLedgerSnapshot({ readReference: randomUUID(), readiness: "ready", data: {
         pageSize: parameters.page !== undefined ? parameters.pageSize : parameters.pageSize + 1, labelBasis: "CURRENT_REFERENCE", warehouse: { id: w.id, hallId: w.hall_id, label: w.name },

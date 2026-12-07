@@ -136,7 +136,8 @@ function entry(value: unknown, numbered: boolean, allowMaskedSource: boolean): I
     if (operator.labelBasis !== "CURRENT_REFERENCE" || (operator.accountId === null && operator.name !== null)) reject();
     const transition = checkedInventoryLedgerBalanceTransition(d.balanceTransition,
       { eventKind, sourceKind: provenance.kind, quantityDelta: row.quantityDelta as string }, reject);
-    if (isSourceMasked(provenance) && d.sourceNumber !== null) reject();
+    if (isSourceMasked(provenance) && provenance.kind !== "PURCHASE" && d.sourceNumber !== null) reject();
+    if (isSourceMasked(provenance) && provenance.kind === "PURCHASE" && (operator.accountId !== null || operator.name !== null)) reject();
     display = Object.freeze({ date, businessType: d.businessType as NonNullable<InventoryLedgerEntry["display"]>["businessType"],
       sourceNumber: d.sourceNumber === null ? null : text(d.sourceNumber, reject), operator: Object.freeze({ accountId: operator.accountId === null ? null : id("account", operator.accountId, reject),
         name: operator.name === null ? null : text(operator.name, reject), labelBasis: "CURRENT_REFERENCE" as const }),
