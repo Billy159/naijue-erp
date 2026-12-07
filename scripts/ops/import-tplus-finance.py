@@ -1613,6 +1613,13 @@ class FinanceImporter:
                     if not acc_id:
                         raise ValueError(f"费用单 {num} 现结页存在无法识别的资金账户: {raw_acc!r} (付款金额={paid_amt})")
                     settlements.append((acc_id, paid_amt))
+                header_paid_raw = pick(head, "现结金额", "实付金额", "付款金额")
+                if header_paid_raw is not None:
+                    xj_paid_sum = sum((s[1] for s in settlements), Decimal("0.00"))
+                    if xj_paid_sum != to_dec(header_paid_raw):
+                        raise ValueError(
+                            f"费用单 {num} 主表现结金额 ({to_dec(header_paid_raw)}) 与现结页合计 ({xj_paid_sum}) 不一致，疑似现结页残缺，拒绝入账"
+                        )
             else:
                 raw_acc = pick(head, "账号名称", "账号", "结算账户", "付款账户")
                 acc_id = self.resolve_account(raw_acc)
@@ -1782,7 +1789,7 @@ class FinanceImporter:
                 )
             db_expense_nums = {
                 k.split(":", 1)[1]
-                for k in self.existing_by_source
+                for k in (*self.existing_by_source.keys(), *self.legacy_companions_by_base.keys())
                 if (k.startswith("FY:") or k.startswith("BE:")) and not k.endswith(":DISC")
             }
             missing_exp = sorted(db_expense_nums - self.imported_expense_nums)
@@ -1790,10 +1797,14 @@ class FinanceImporter:
                 raise ValueError(
                     f"费用单.xlsx 缺少库中已存在的 {len(missing_exp)} 笔历史费用单 (如 {missing_exp[:5]})，拒绝在残缺源表下导入普通付款以防镜像重复记账"
                 )
-            missing_po = sorted(self.db_po_cash_nums - self.imported_po_nums)
+            expected_po_nums = set(self.db_po_cash_nums) | set(self.legacy_po_cash_by_num.keys())
+            for bk in self.legacy_companions_by_base.keys():
+                if bk.startswith(("PS:", "PO:", "PO_CASH:", "CG:")):
+                    expected_po_nums.add(bk.split(":", 1)[1])
+            missing_po = sorted(expected_po_nums - self.imported_po_nums)
             if missing_po:
                 raise ValueError(
-                    f"进货单.xlsx 缺少库中已存在现结的 {len(missing_po)} 笔历史进货单 (如 {missing_po[:5]})，拒绝在残缺源表下导入普通付款以防镜像重复记账"
+                    f"进货单.xlsx 缺少库中已存在现结或旧版现结单的 {len(missing_po)} 笔历史进货单 (如 {missing_po[:5]})，拒绝在残缺源表下导入普通付款以防镜像重复记账"
                 )
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in pay_rows:
@@ -1982,6 +1993,25 @@ class FinanceImporter:
         deduped_nums: set[str] = set(
             match_max_bipartite([d["num"] for d in (*pass1_pay_docs, *pass2_pay_docs)], pay_adj).keys()
         )
+        for doc in pass1_pay_docs:
+            if doc["num"] in deduped_nums:
+                continue
+            ref_kind, ref_num = doc["explicit_refs"][0]
+            if ref_kind == "PO":
+                ref_cands = self.purchase_cash_docs_by_num.get(ref_num, [])
+            elif ref_kind == "FY":
+                ref_cands = self.expense_cash_docs_by_num.get(ref_num, [])
+            else:
+                ref_cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
+            if any(
+                cand["bdate"] == doc["bdate"]
+                and cand["party_kind"] == doc["party"][0]
+                and cand["party_id"] == doc["party"][1]
+                for cand in ref_cands
+            ):
+                raise ValueError(
+                    f"付款单 {doc['num']} 明确引用了当日同往来方已存在现结的源单 {ref_num}，但结算账户或金额与源单现结不一致，疑似源单现结页残缺或镜像冲突，拒绝入账以防重复付款"
+                )
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw = (
@@ -2228,6 +2258,18 @@ class FinanceImporter:
         deduped_nums: set[str] = set(
             match_max_bipartite([d["num"] for d in (*pass1_rcpt_docs, *pass2_rcpt_docs)], rcpt_adj).keys()
         )
+        for doc in pass1_rcpt_docs:
+            if doc["num"] in deduped_nums:
+                continue
+            _ref_kind, ref_num = doc["explicit_refs"][0]
+            if any(
+                cand["business_date"] == doc["bdate"]
+                and cand["customer_id"] == doc["party"][1]
+                for cand in self.sales_docs_by_number.get(ref_num, [])
+            ):
+                raise ValueError(
+                    f"收款单 {doc['num']} 明确引用了当日同客户已存在现结的销货单 {ref_num}，但结算账户或金额与销货现结不一致，疑似现结数据残缺或镜像冲突，拒绝入账以防重复收款"
+                )
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw, sk_note = (
@@ -2362,6 +2404,13 @@ class FinanceImporter:
                     if not acc_id:
                         raise ValueError(f"收入单 {num} 现结页存在无法识别的资金账户: {raw_acc!r} (收款金额={cash_amt})")
                     settlements.append((acc_id, cash_amt))
+                header_cash_raw = pick(head, "现结金额", "实收金额", "收款金额")
+                if header_cash_raw is not None:
+                    xj_cash_sum = sum((s[1] for s in settlements), Decimal("0.00"))
+                    if xj_cash_sum != to_dec(header_cash_raw):
+                        raise ValueError(
+                            f"收入单 {num} 主表现结金额 ({to_dec(header_cash_raw)}) 与现结页合计 ({xj_cash_sum}) 不一致，疑似现结页残缺，拒绝入账"
+                        )
             else:
                 raw_acc = pick(head, "账号名称", "账号", "结算账户", "收款账户")
                 acc_id = self.resolve_account(raw_acc)
@@ -2648,6 +2697,11 @@ class FinanceImporter:
                     raise ValueError(f"进货单 {num} 现结页存在多个不同资金账户，桥接表无法单账户入账，请核查原单")
                 if len({1 if a > 0 else -1 for _, a in po_cash_legs}) > 1:
                     raise ValueError(f"进货单 {num} 现结页同时存在正向付款与反向退款流水，桥接表无法单笔净额无损记录双向流水，请核查拆分")
+                header_po_cash = pick(head, "现结金额", "付款金额", "实付金额")
+                if header_po_cash is not None and cash_paid != to_dec(header_po_cash):
+                    raise ValueError(
+                        f"进货单 {num} 主表现结金额 ({to_dec(header_po_cash)}) 与现结页合计 ({cash_paid}) 不一致，疑似现结页残缺，拒绝入账"
+                    )
                 acc_id = next(iter(distinct_accs), None)
             else:
                 cash_paid = to_dec(pick(head, "现结金额", "付款金额", "实付金额"))
