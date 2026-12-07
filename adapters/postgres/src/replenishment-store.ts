@@ -101,7 +101,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         lines.push({ id: lid, lineNo: ln, skuId, productId: String(m.product_id), quantity: qty, productCode: String(m.product_code), productName: String(m.product_name), categoryName: catName, colorName: String(m.color_name), fitName, sizeName: String(m.size_name), sourceStock: m.source_stock === null || m.source_stock === undefined ? null : String(m.source_stock) });
       }
       await client.query("COMMIT");
-      created = { id: orderId, number, businessDate: bizDate, hallId: input.hallId, storeName, authorName, source: input.source, status: "PENDING", note, totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: "PENDING", printedAt: null, printCount: 0, canWithdraw: cfg.bufferMinutes > 0, trackings: [], createdAt: nowIso, sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId, lines };
+      created = { id: orderId, number, businessDate: bizDate, hallId: input.hallId, storeName, authorName, source: input.source, status: "PENDING", note, totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: "PENDING", printedAt: null, printCount: 0, canWithdraw: cfg.bufferMinutes > 0, trackings: [], createdAt: nowIso, updatedAt: nowIso, sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId, lines };
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       if (reqKey && (err as { code?: string } | null)?.code === "23505") dupKey = true;
@@ -138,7 +138,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const res = await this.query(`SELECT o.id,o.number,o.business_date::text AS business_date,o.hall_id,o.store_name_snapshot,o.author_name,o.source,o.status,o.note,o.print_ready_at,o.print_status,o.print_claimed_at,o.printed_at,o.print_count,o.trackings,o.created_at,o.updated_at,o.linked_transfer_id,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=o.hall_id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS target_warehouse_id FROM naijue_erp.replenishment_order o LEFT JOIN naijue_erp.hall h ON h.id=o.hall_id WHERE o.id=$1${includeWithdrawn ? "" : " AND o.status<>'WITHDRAWN'"}`, [orderId]);
     const r = res.rows[0]; if (!r || (restrictHallId && String(r.hall_id).toLowerCase() !== restrictHallId.trim().toLowerCase())) return null;
     const lr = await this.query(`SELECT l.id,l.line_no,l.sku_id,l.product_id,l.quantity,l.product_code_snapshot,l.product_name_snapshot,l.category_name_snapshot,l.color_name_snapshot,l.fit_name_snapshot,l.size_name_snapshot,CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid,l.sku_id)->>'state'='EXPLICIT_ZERO' THEN 0 ELSE NULL END AS source_stock FROM naijue_erp.replenishment_line l LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=l.sku_id AND ib.warehouse_id=$2 WHERE l.order_id=$1 ORDER BY l.line_no ASC`, [orderId, cfg.sourceWarehouseId]);
-    const trDraft = !restrictHallId ? (await this.query(`SELECT id,number FROM naijue_erp.transfer_header WHERE status='DRAFT' AND (id=$1::uuid OR note=$2 OR note LIKE $3) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [r.linked_transfer_id ? String(r.linked_transfer_id) : null, `由补货单 ${String(r.number)} 生成`, `由补货单 ${String(r.number)} 生成；%`])).rows[0] : undefined;
+    const trDraft = !restrictHallId ? (await this.query(`SELECT id,number FROM naijue_erp.transfer_header WHERE status='DRAFT' AND (id=$1::uuid OR id IN (SELECT target_id FROM naijue_erp.operation_receipt WHERE request_key LIKE $4 AND target_id IS NOT NULL) OR note=$2 OR note LIKE $3) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [r.linked_transfer_id ? String(r.linked_transfer_id) : null, `由补货单 ${String(r.number)} 生成`, `由补货单 ${String(r.number)} 生成；%`, `replenish-transfer-${String(r.id)}-%`])).rows[0] : undefined;
     const lines: ReplenishmentLineDto[] = lr.rows.map(l => ({ id: String(l.id), lineNo: Number(l.line_no), skuId: String(l.sku_id), productId: String(l.product_id), quantity: Number(l.quantity), productCode: String(l.product_code_snapshot), productName: String(l.product_name_snapshot), categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null, colorName: String(l.color_name_snapshot), fitName: l.fit_name_snapshot ? String(l.fit_name_snapshot) : null, sizeName: String(l.size_name_snapshot), sourceStock: l.source_stock === null || l.source_stock === undefined ? null : String(l.source_stock) }));
     const st = String(r.status) as ReplenishmentOrderDetailDto["status"], ps = String(r.print_status) as ReplenishmentOrderDetailDto["printStatus"], readyAt = toIso(r.print_ready_at), nowMs = new Date(this.now()).getTime();
     const printClaimed = ps === "PENDING" && Boolean(r.print_claimed_at) && toMs(r.print_claimed_at) > nowMs - 120_000;
@@ -159,7 +159,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     return { ...detail, status: "WITHDRAWN", canWithdraw: false };
   }
-  async shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED", expectedTrackingNos?: readonly string[], expectedUpdatedAt?: string): Promise<{ readonly updatedCount: number }> {
+  async shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED", expectedTrackingNos?: readonly string[], expectedUpdatedAtById?: Readonly<Record<string, string>>): Promise<{ readonly updatedCount: number }> {
     const ids = [...new Set(orderIds.map(s => s.trim()).filter(Boolean))];
     if (!ids.length || ids.length > 50) throw new ReplenishmentError("INVALID_INPUT", "请选择 1 至 50 张补货单");
     const client = await this.pool.connect();
@@ -169,8 +169,13 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       if (cr.rows.length !== ids.length) throw new ReplenishmentError("NOT_FOUND", "包含不存在或已撤回的补货单", 404);
       const wantStatus = ids.length > 1 ? "PENDING" : expectedStatus;
       if (wantStatus && cr.rows.some(r => String(r.status) !== wantStatus)) throw new ReplenishmentError("STATUS_CONFLICT", "补货单状态已被他人更新，请刷新列表后重试", 409);
-      if (wantStatus === "COMPLETED" && expectedUpdatedAt && toMs(cr.rows[0]?.updated_at) !== new Date(expectedUpdatedAt).getTime()) {
-        throw new ReplenishmentError("STATUS_CONFLICT", "补货单发货信息已被他人更新，请刷新后重试", 409);
+      if (expectedUpdatedAtById) {
+        for (const r of cr.rows) {
+          const expIso = expectedUpdatedAtById[String(r.id)];
+          if (expIso && toMs(r.updated_at) !== new Date(expIso).getTime()) {
+            throw new ReplenishmentError("STATUS_CONFLICT", "补货单状态或发货信息已被他人更新，请刷新后重试", 409);
+          }
+        }
       }
       if (wantStatus === "COMPLETED" && expectedTrackingNos !== undefined) {
         const curNos = parseTrackings(cr.rows[0]?.trackings).map(t => t.no);
@@ -241,7 +246,8 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       }
       const fromWarehouseId = fresh.sourceWarehouseId, toWarehouseId = fresh.targetWarehouseId;
       if (!fromWarehouseId || !toWarehouseId) throw new ReplenishmentError("INVALID_STORE", "缺少多立方总仓或营业厅默认仓库配置", 400);
-      const draftRow = (await this.query(`SELECT id,number,status,business_date::text AS business_date,from_warehouse_id,to_warehouse_id FROM naijue_erp.transfer_header WHERE status IN ('DRAFT','APPROVED') AND (id=$1::uuid OR note=$2 OR note LIKE $3) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [storedLinkedId ?? fresh.linkedTransferDraftId ?? null, `由补货单 ${fresh.number} 生成`, `由补货单 ${fresh.number} 生成；%`])).rows[0];
+      const savePrefix = `replenish-transfer-${orderId}-%`, saveKey = `replenish-transfer-${orderId}-${reqKey}`.slice(0, 120);
+      const draftRow = (await this.query(`SELECT id,number,status,business_date::text AS business_date,from_warehouse_id,to_warehouse_id FROM naijue_erp.transfer_header WHERE status IN ('DRAFT','APPROVED') AND (id=$1::uuid OR id IN (SELECT target_id FROM naijue_erp.operation_receipt WHERE request_key LIKE $4 AND target_id IS NOT NULL) OR note=$2 OR note LIKE $3) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [storedLinkedId ?? fresh.linkedTransferDraftId ?? null, `由补货单 ${fresh.number} 生成`, `由补货单 ${fresh.number} 生成；%`, savePrefix])).rows[0];
       if (draftRow) {
         if (String(draftRow.status) === "APPROVED") {
           throw new ReplenishmentError("TRANSFER_APPROVED", `本补货单已生成并审核调拨单（${String(draftRow.number)}），不可重复转调拨单；如需重做请先弃审并作废原调拨单`, 409);
@@ -256,7 +262,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         throw new ReplenishmentError("TRANSFER_EXISTS", `本补货单已有关联的未审核调拨草稿（${String(draftRow.number)}），请先在调拨单中修改或作废后再重新生成`, 409);
       }
       const note = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ""}`.slice(0, 200);
-      const res = await executeSave({ requestKey: reqKey, businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: normLines });
+      const res = await executeSave({ requestKey: saveKey, businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: normLines });
       const liveSt = (await this.query(`SELECT status FROM naijue_erp.transfer_header WHERE id=$1`, [res.transferId])).rows[0]?.status;
       if (String(liveSt ?? "") === "VOID") {
         throw new ReplenishmentError("TRANSFER_VOIDED", "原调拨单草稿已被作废，请重新点击生成", 409);
