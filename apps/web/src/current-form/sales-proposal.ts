@@ -1108,9 +1108,10 @@ export class SalesProposalSession {
       const retainHistoricalIdentity = this.#savedSignedSale && !!row.sourceLine;
       const { sourceLine: _oldSource, ...rest } = row;
       const base = retainHistoricalIdentity ? row : { ...rest, key: `local-line-${++this.#nextLine}` };
+      const nextProduct = retainHistoricalIdentity ? row.product : updated;
       const nextRow = row.isGift === true
-        ? { ...base, product: updated }
-        : { ...base, product: updated, dealPrice: updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? ''), pricingRule: 'UNIT_PRICE' as const, discount: '' };
+        ? { ...base, product: nextProduct }
+        : { ...base, product: nextProduct, dealPrice: updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? ''), pricingRule: 'UNIT_PRICE' as const, discount: '' };
       lineMap.set(row.key, nextRow);
       return nextRow;
     });
