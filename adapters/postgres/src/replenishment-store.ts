@@ -279,10 +279,11 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     const manualLeaseUntil = new Date(new Date(nowIso).getTime() + 13 * 60_000).toISOString();
     if (opts?.mode === "claim") {
+      const printerUnavailable = opts.expectedClaimedAt ? false : (await this.getConfig()).printerStatus !== "ONLINE";
       const res = opts.expectedClaimedAt
         ? await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claim_source='MANUAL:' || $4::text RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,substring(print_claim_source from 8) AS claim_token`, [orderId, nowIso, manualLeaseUntil, opts.expectedClaimedAt])
-        : await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,print_claim_source='MANUAL:' || $3::text,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds') RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,substring(print_claim_source from 8) AS claim_token`, [orderId, nowIso, manualLeaseUntil]);
-      if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或正在打印中，请稍候", 409);
+        : await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,print_claim_source='MANUAL:' || $3::text,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR (COALESCE(print_claim_source,'')<>'AGENT' AND print_claimed_at<=$2::timestamptz - interval '120 seconds') OR (print_claim_source='AGENT' AND $4::boolean=true AND print_claimed_at<=$2::timestamptz - interval '180 seconds')) RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,substring(print_claim_source from 8) AS claim_token`, [orderId, nowIso, manualLeaseUntil, printerUnavailable]);
+      if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或正由打印任务占用中，请待出纸回执或确认打印机离线后再试", 409);
       const f = res.rows[0]!;
       return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at), ...(f.claim_token ? { claimedAt: String(f.claim_token) } : {}) };
     }
