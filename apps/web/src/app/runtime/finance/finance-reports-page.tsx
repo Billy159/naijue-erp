@@ -440,6 +440,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [debtNote, setDebtNote] = useState('');
   const [debtBusy, setDebtBusy] = useState(false);
   const [uncertainDebt, setUncertainDebt] = useState(false);
+  const activeDebtSlotRef = useRef<string | null>(null);
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) {
@@ -538,7 +539,8 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (amtMinor <= 0n) { setError('欠款金额必须大于 0'); return; }
     const formattedAmt = `${amtMinor / 100n}.${String(amtMinor % 100n).padStart(2, '0')}`;
     const [pk, pid] = debtPartyKey.split(':');
-    const debtSlot = debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create:debt';
+    const debtSlot = `${debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create'}|${pk}:${pid}|${debtDirection}|${debtDate}|${formattedAmt}|${debtNote.trim()}`;
+    activeDebtSlotRef.current = debtSlot;
     const requestKey = getOrCreatePendingDebtKey(debtSlot, newRequestKey);
     setDebtBusy(true);
     setError(null);
@@ -566,6 +568,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
         },
       });
       clearPendingDebtKey(debtSlot);
+      activeDebtSlotRef.current = null;
       setUncertainDebt(false);
       notify(`已保存欠账单 ${res.number}`);
       setDebtModalOpen(false);
@@ -580,6 +583,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
         (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
       if (isClientReject) {
         clearPendingDebtKey(debtSlot);
+        activeDebtSlotRef.current = null;
         setUncertainDebt(false);
       } else {
         setUncertainDebt(true);
@@ -875,8 +879,10 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                     className="btn"
                     disabled={debtBusy}
                     onClick={() => {
-                      const slot = debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create:debt';
-                      clearPendingDebtKey(slot);
+                      if (activeDebtSlotRef.current) {
+                        clearPendingDebtKey(activeDebtSlotRef.current);
+                        activeDebtSlotRef.current = null;
+                      }
                       setUncertainDebt(false);
                       setError(null);
                       setDebtModalOpen(false);

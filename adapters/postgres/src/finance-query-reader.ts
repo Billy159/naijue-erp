@@ -119,7 +119,6 @@ const PARTY_MOVEMENTS_CTE = `
       FROM naijue_erp.purchase_header ph
       LEFT JOIN naijue_erp.finance_purchase_ap_bridge b
         ON b.number = ph.number AND b.status = 'APPROVED'
-       AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph2 WHERE ph2.number = b.number AND ph2.status <> 'APPROVED')
       WHERE ph.status = 'APPROVED'
     ) ph
     LEFT JOIN naijue_erp.warehouse w ON w.id = ph.warehouse_id
@@ -208,7 +207,10 @@ const FUND_MOVEMENTS_CTE = `
     FROM naijue_erp.finance_purchase_ap_bridge b
     LEFT JOIN naijue_erp.supplier sup ON sup.id = b.supplier_id
     WHERE b.status = 'APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount <> 0
-      AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.status <> 'APPROVED')
+      AND (
+        NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number)
+        OR EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.status = 'APPROVED')
+      )
 
     UNION ALL
     SELECT fs.payment_account_id AS account_id, d.business_date, d.doc_kind AS source_kind,

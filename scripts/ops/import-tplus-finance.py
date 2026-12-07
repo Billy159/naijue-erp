@@ -271,6 +271,27 @@ def find_file(root: Path, *patterns: str) -> Path | None:
     return None
 
 
+def match_max_bipartite(doc_ids: list[str], adj: dict[str, list[str]]) -> dict[str, str]:
+    """Deterministic, order-independent maximum-cardinality bipartite matching (Kuhn's algorithm)."""
+    match_to_doc: dict[str, str] = {}
+    for did in doc_ids:
+        visited: set[str] = set()
+
+        def _dfs(u: str) -> bool:
+            for v in adj.get(u, ()):
+                if v in visited:
+                    continue
+                visited.add(v)
+                prev = match_to_doc.get(v)
+                if prev is None or _dfs(prev):
+                    match_to_doc[v] = u
+                    return True
+            return False
+
+        _dfs(did)
+    return {doc_id: cand_id for cand_id, doc_id in match_to_doc.items()}
+
+
 class FinanceImporter:
     def __init__(self, conn: psycopg.Connection, data_dir: Path, opening_dir: Path | None, include_outlier: bool):
         self.conn = conn
@@ -285,8 +306,10 @@ class FinanceImporter:
         self.account_entries: list[tuple[str, str]] = []
         self.suppliers_by_code: dict[str, str] = {}
         self.suppliers_by_name: dict[str, list[str]] = defaultdict(list)
+        self.supplier_name_by_id: dict[str, str] = {}
         self.customers_by_code: dict[str, str] = {}
         self.customers_by_name: dict[str, list[str]] = defaultdict(list)
+        self.customer_name_by_id: dict[str, str] = {}
         self.categories: dict[tuple[str, str], str] = {}  # (kind, code or name) -> id
         self.existing_by_source: dict[str, tuple[str, str, int]] = {}
         self.legacy_qtyf305_meta: tuple[str, str, Decimal, str] | None = None
@@ -300,7 +323,7 @@ class FinanceImporter:
         self.purchase_cash_docs_by_num: dict[str, dict[str, Any]] = {}
         self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_totals: dict[str, Decimal] = {}
-        self.non_approved_po_nums: set[str] = set()
+        self.all_po_nums: set[str] = set()
 
     def load_db_context(self) -> None:
         with self.conn.cursor() as cur:
@@ -321,6 +344,7 @@ class FinanceImporter:
                 sid_s = str(sid)
                 self.suppliers_by_code[clean_str(code)] = sid_s
                 cname = clean_str(name)
+                self.supplier_name_by_id[sid_s] = cname
                 if cname and sid_s not in self.suppliers_by_name[cname]:
                     self.suppliers_by_name[cname].append(sid_s)
 
@@ -329,6 +353,7 @@ class FinanceImporter:
                 cid_s = str(cid)
                 self.customers_by_code[clean_str(code)] = cid_s
                 cname = clean_str(name)
+                self.customer_name_by_id[cid_s] = cname
                 if cname and cid_s not in self.customers_by_name[cname]:
                     self.customers_by_name[cname].append(cid_s)
 
@@ -415,10 +440,9 @@ class FinanceImporter:
             cur.execute("SELECT number, status, total_amount FROM naijue_erp.purchase_header")
             for num, st, tot in cur.fetchall():
                 num_s = clean_str(num)
+                self.all_po_nums.add(num_s)
                 if st == "APPROVED":
                     self.live_po_totals[num_s] = to_dec(tot)
-                else:
-                    self.non_approved_po_nums.add(num_s)
 
     def resolve_account(self, raw: Any) -> str | None:
         s = clean_str(raw)
@@ -464,11 +488,24 @@ class FinanceImporter:
         order = [("SUPPLIER", self.suppliers_by_code, self.suppliers_by_name), ("CUSTOMER", self.customers_by_code, self.customers_by_name)]
         if prefer == "CUSTOMER":
             order.reverse()
-        # Pass 1: exact code match across BOTH tables before any name fallback
+        # Pass 1: exact code match across BOTH tables; disambiguate overlapping code by exact name or fail closed
         if code:
-            for kind, by_code, _ in order:
-                if code in by_code:
-                    return (kind, by_code[code])
+            sup_id = self.suppliers_by_code.get(code)
+            cust_id = self.customers_by_code.get(code)
+            if sup_id and cust_id:
+                sup_name = self.supplier_name_by_id.get(sup_id, "")
+                cust_name = self.customer_name_by_id.get(cust_id, "")
+                if name and name == cust_name and name != sup_name:
+                    return ("CUSTOMER", cust_id)
+                if name and name == sup_name and name != cust_name:
+                    return ("SUPPLIER", sup_id)
+                raise ValueError(
+                    f"往来单位编码 {code!r} 同时存在于客户({cust_name!r})和供应商({sup_name!r})档案且无法按名称 {name!r} 唯一区分"
+                )
+            if sup_id:
+                return ("SUPPLIER", sup_id)
+            if cust_id:
+                return ("CUSTOMER", cust_id)
         # Pass 2: exact unambiguous name match (preferred kind first)
         if name:
             for kind, _, by_name in order:
@@ -1160,11 +1197,11 @@ class FinanceImporter:
             })
 
         # Two-pass order-independent dedup:
-        # Pass 1: explicit source references always match first.
-        # Pass 2: unreferenced T+ auto-generated mirror 普通付款 (requires T+ btype_code='35', matching 往来费用/进货单现结, exact note+dept, AND causal T+ 创建时间 fk_ts >= source_ts - 8s).
+        # Pass 1: explicit source references always match first (sorted by doc num for determinism).
+        # Pass 2: unreferenced T+ auto-generated mirror 普通付款 via deterministic maximum-cardinality bipartite matching.
         consumed_cash_doc_ids: set[str] = set()
         deduped_nums: set[str] = set()
-        for doc in parsed_docs:
+        for doc in sorted(parsed_docs, key=lambda d: d["num"]):
             if doc["btype"] == "普通付款" and doc["disc_raw"] == 0 and len(doc["explicit_refs"]) == 1:
                 sig = tuple(sorted(doc["settlements"]))
                 cand = self.expense_cash_docs_by_num.get(doc["explicit_refs"][0]) or self.purchase_cash_docs_by_num.get(doc["explicit_refs"][0])
@@ -1178,27 +1215,39 @@ class FinanceImporter:
                 ):
                     consumed_cash_doc_ids.add(cand["id"])
                     deduped_nums.add(doc["num"])
-        for doc in parsed_docs:
-            if doc["num"] in deduped_nums or doc["explicit_refs"]:
-                continue
-            if doc["btype"] == "普通付款" and doc["btype_code"] == "35" and doc["disc_raw"] == 0 and doc["created_ts"] is not None:
-                sig = tuple(sorted(doc["settlements"]))
-                sig_key = (doc["bdate"], doc["party"][0], doc["party"][1], sig)
-                eligible = []
-                for cand in (*self.expense_cash_docs_by_sig.get(sig_key, []), *self.purchase_cash_docs_by_sig.get(sig_key, [])):
-                    if cand["id"] in consumed_cash_doc_ids:
-                        continue
-                    if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
-                        continue
-                    if doc["fk_note"] != cand["note"]:
-                        continue
-                    if doc["fk_has_dept_col"] and cand["has_dept_col"] and doc["fk_dept"] != cand["dept"]:
-                        continue
-                    eligible.append(cand)
-                if eligible:
-                    best = min(eligible, key=lambda c: abs(doc["created_ts"] - c["created_ts"]))
-                    consumed_cash_doc_ids.add(best["id"])
-                    deduped_nums.add(doc["num"])
+        pass2_pay_docs = sorted(
+            [
+                doc for doc in parsed_docs
+                if doc["num"] not in deduped_nums
+                and not doc["explicit_refs"]
+                and doc["btype"] == "普通付款"
+                and doc["btype_code"] == "35"
+                and doc["disc_raw"] == 0
+                and doc["created_ts"] is not None
+            ],
+            key=lambda d: (d["created_ts"], d["num"]),
+        )
+        pay_adj: dict[str, list[str]] = {}
+        for doc in pass2_pay_docs:
+            sig = tuple(sorted(doc["settlements"]))
+            sig_key = (doc["bdate"], doc["party"][0], doc["party"][1], sig)
+            eligible = []
+            for cand in (*self.expense_cash_docs_by_sig.get(sig_key, []), *self.purchase_cash_docs_by_sig.get(sig_key, [])):
+                if cand["id"] in consumed_cash_doc_ids:
+                    continue
+                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
+                    continue
+                if doc["fk_note"] != cand["note"]:
+                    continue
+                if doc["fk_has_dept_col"] and cand["has_dept_col"] and doc["fk_dept"] != cand["dept"]:
+                    continue
+                eligible.append(cand)
+            if eligible:
+                eligible.sort(key=lambda c: (abs(doc["created_ts"] - c["created_ts"]), c["created_ts"], c["id"]))
+                pay_adj[doc["num"]] = [c["id"] for c in eligible]
+        for matched_num, matched_cid in match_max_bipartite([d["num"] for d in pass2_pay_docs], pay_adj).items():
+            consumed_cash_doc_ids.add(matched_cid)
+            deduped_nums.add(matched_num)
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw = (
@@ -1328,10 +1377,11 @@ class FinanceImporter:
                 "created_ts": sk_created_ts,
             })
 
-        # Two-pass order-independent dedup: explicit references ALWAYS match first
+        # Two-pass order-independent dedup: explicit references ALWAYS match first (sorted by doc num),
+        # then Pass 2 uses deterministic maximum-cardinality bipartite matching invariant to workbook row order.
         consumed_sales_ids: set[str] = set()
         deduped_nums: set[str] = set()
-        for doc in parsed_docs:
+        for doc in sorted(parsed_docs, key=lambda d: d["num"]):
             total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
             if total == 0:
                 continue
@@ -1347,29 +1397,42 @@ class FinanceImporter:
                 ):
                     consumed_sales_ids.add(cand["id"])
                     deduped_nums.add(doc["num"])
-        for doc in parsed_docs:
-            total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
-            if total == 0 or doc["num"] in deduped_nums or doc["explicit_refs"]:
-                continue
-            if doc["btype"] == "普通收款" and doc["btype_code"] == "33" and doc["created_ts"] is not None and doc["party"][0] == "CUSTOMER" and doc["disc_raw"] == 0:
-                sig = tuple(sorted(doc["settlements"]))
-                eligible = []
-                for cand in self.sales_docs_by_sig.get((doc["bdate"], doc["party"][1], sig), []):
-                    if cand["id"] in consumed_sales_ids:
-                        continue
-                    if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
-                        continue
-                    if doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"]:
-                        continue
-                    if doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"]:
-                        continue
-                    if doc["sk_note"] != cand["note"]:
-                        continue
-                    eligible.append(cand)
-                if eligible:
-                    best = min(eligible, key=lambda c: abs(doc["created_ts"] - c["created_ts"]))
-                    consumed_sales_ids.add(best["id"])
-                    deduped_nums.add(doc["num"])
+        pass2_rcpt_docs = sorted(
+            [
+                doc for doc in parsed_docs
+                if sum((s[1] for s in doc["settlements"]), Decimal("0.00")) != 0
+                and doc["num"] not in deduped_nums
+                and not doc["explicit_refs"]
+                and doc["btype"] == "普通收款"
+                and doc["btype_code"] == "33"
+                and doc["created_ts"] is not None
+                and doc["party"][0] == "CUSTOMER"
+                and doc["disc_raw"] == 0
+            ],
+            key=lambda d: (d["created_ts"], d["num"]),
+        )
+        rcpt_adj: dict[str, list[str]] = {}
+        for doc in pass2_rcpt_docs:
+            sig = tuple(sorted(doc["settlements"]))
+            eligible = []
+            for cand in self.sales_docs_by_sig.get((doc["bdate"], doc["party"][1], sig), []):
+                if cand["id"] in consumed_sales_ids:
+                    continue
+                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
+                    continue
+                if doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"]:
+                    continue
+                if doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"]:
+                    continue
+                if doc["sk_note"] != cand["note"]:
+                    continue
+                eligible.append(cand)
+            if eligible:
+                eligible.sort(key=lambda c: (abs(doc["created_ts"] - c["created_ts"]), c["created_ts"], c["id"]))
+                rcpt_adj[doc["num"]] = [c["id"] for c in eligible]
+        for matched_num, matched_sid in match_max_bipartite([d["num"] for d in pass2_rcpt_docs], rcpt_adj).items():
+            consumed_sales_ids.add(matched_sid)
+            deduped_nums.add(matched_num)
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw, sk_note = (
@@ -1515,6 +1578,7 @@ class FinanceImporter:
         # 1) 银行存取款单 -> ACCOUNT_TRANSFER (ZZ-)
         tr_file = find_file(self.data_dir, "*银行存取款*.xlsx")
         if tr_file:
+            seen_tr_nums: set[str] = set()
             for rec in read_sheet_rows(tr_file):
                 num = clean_str(pick(rec, "单据编号"))
                 if not num:
@@ -1522,6 +1586,9 @@ class FinanceImporter:
                     if row_amt != 0:
                         raise ValueError(f"银行存取款单存在缺少单据编号的非零行 (金额={row_amt})")
                     continue
+                if num in seen_tr_nums:
+                    raise ValueError(f"银行存取款单存在重复单据编号 {num}，拒绝覆盖或删单，请核查源文件")
+                seen_tr_nums.add(num)
                 src_key = f"YH:{num}"
                 bdate = parse_date(pick(rec, "单据日期"))
                 raw_from = pick(rec, "转出账号", "转出账户", "源账号")
@@ -1554,6 +1621,7 @@ class FinanceImporter:
         # 2) 其他应收单 -> PARTY_ADJUST (QZ-)
         ar_file = find_file(self.data_dir, "*其他应收*.xlsx")
         if ar_file:
+            seen_ar_nums: set[str] = set()
             for rec in read_sheet_rows(ar_file):
                 num = clean_str(pick(rec, "单据编号"))
                 if not num:
@@ -1561,6 +1629,9 @@ class FinanceImporter:
                     if row_amt != 0:
                         raise ValueError(f"其他应收单存在缺少单据编号的非零行 (金额={row_amt})")
                     continue
+                if num in seen_ar_nums:
+                    raise ValueError(f"其他应收单存在重复单据编号 {num}，拒绝覆盖或删单，请核查源文件")
+                seen_ar_nums.add(num)
                 src_key = f"QTYS:{num}"
                 bdate = parse_date(pick(rec, "单据日期"))
                 raw_code = pick(rec, "结算客户编码", "客户编码", "往来单位编码", "编码")
@@ -1590,6 +1661,7 @@ class FinanceImporter:
         # 3) 其他应付单 -> RECEIPT (SK-) if bank account present (e.g. 305程杨借入), else PARTY_ADJUST (QZ-)
         ap_file = find_file(self.data_dir, "*其他应付*.xlsx")
         if ap_file:
+            seen_ap_nums: set[str] = set()
             for rec in read_sheet_rows(ap_file):
                 num = clean_str(pick(rec, "单据编号"))
                 if not num:
@@ -1597,6 +1669,9 @@ class FinanceImporter:
                     if row_amt != 0:
                         raise ValueError(f"其他应付单存在缺少单据编号的非零行 (金额={row_amt})")
                     continue
+                if num in seen_ap_nums:
+                    raise ValueError(f"其他应付单存在重复单据编号 {num}，拒绝覆盖或删单，请核查源文件")
+                seen_ap_nums.add(num)
                 src_key = f"QTYF:{num}"
                 bdate = parse_date(pick(rec, "单据日期"))
                 raw_code = pick(rec, "供应商编码", "往来单位编码", "编码")
@@ -1762,7 +1837,7 @@ class FinanceImporter:
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, po_note,
                     ),
                 )
-            if cash_paid != 0 and acc_id and num not in self.non_approved_po_nums:
+            if cash_paid != 0 and acc_id and (num not in self.all_po_nums or num in self.live_po_totals):
                 po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
                 po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
                 entry = {
@@ -1794,7 +1869,7 @@ class FinanceImporter:
                     WITH fm AS (
                       SELECT payment_account_id AS aid, amount AS d FROM naijue_erp.finance_opening_fund
                       UNION ALL SELECT ss.payment_account_id, CASE WHEN ss.direction='REFUND' THEN -ss.amount ELSE ss.amount END FROM naijue_erp.sales_settlement ss JOIN naijue_erp.sales_header h ON h.id=ss.sales_id WHERE h.status='APPROVED' AND ss.amount>0
-                      UNION ALL SELECT b.payment_account_id, -b.cash_paid_amount FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount<>0 AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number AND ph.status<>'APPROVED')
+                      UNION ALL SELECT b.payment_account_id, -b.cash_paid_amount FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount<>0 AND (NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number) OR EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number AND ph.status='APPROVED'))
                       UNION ALL SELECT fs.payment_account_id, CASE WHEN d.doc_kind IN ('RECEIPT','OTHER_INCOME') THEN fs.amount ELSE -fs.amount END FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.finance_document d ON d.id=fs.document_id WHERE d.status='APPROVED' AND d.doc_kind IN ('PAYMENT','RECEIPT','EXPENSE','OTHER_INCOME')
                       UNION ALL SELECT from_account_id, -total_amount FROM naijue_erp.finance_document WHERE status='APPROVED' AND doc_kind='ACCOUNT_TRANSFER'
                       UNION ALL SELECT to_account_id, total_amount FROM naijue_erp.finance_document WHERE status='APPROVED' AND doc_kind='ACCOUNT_TRANSFER'
@@ -1838,7 +1913,7 @@ class FinanceImporter:
                     WITH pm AS (
                       SELECT party_kind, party_id, net_receivable AS d FROM naijue_erp.finance_opening_party
                       UNION ALL SELECT 'SUPPLIER', b.supplier_id, -(b.payable_amount - b.cash_paid_amount) FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number)
-                      UNION ALL SELECT 'SUPPLIER', ph.supplier_id, -(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) FROM (SELECT ph.*, b.cash_paid_amount AS bridge_cash, ROW_NUMBER() OVER (PARTITION BY ph.number ORDER BY CASE WHEN b.supplier_id = ph.supplier_id THEN 0 ELSE 1 END, ph.created_at ASC NULLS LAST, ph.id ASC) AS rn FROM naijue_erp.purchase_header ph LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number=ph.number AND b.status='APPROVED' AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph2 WHERE ph2.number=b.number AND ph2.status<>'APPROVED') WHERE ph.status='APPROVED') ph WHERE (ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) <> 0
+                      UNION ALL SELECT 'SUPPLIER', ph.supplier_id, -(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) FROM (SELECT ph.*, b.cash_paid_amount AS bridge_cash, ROW_NUMBER() OVER (PARTITION BY ph.number ORDER BY CASE WHEN b.supplier_id = ph.supplier_id THEN 0 ELSE 1 END, ph.created_at ASC NULLS LAST, ph.id ASC) AS rn FROM naijue_erp.purchase_header ph LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number=ph.number AND b.status='APPROVED' WHERE ph.status='APPROVED') ph WHERE (ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) <> 0
                       UNION ALL SELECT 'CUSTOMER', h.customer_id, (CASE WHEN h.business_type='RETURN' THEN -ABS(h.net_due) ELSE h.net_due END) - COALESCE((SELECT SUM(CASE WHEN ss.direction='REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id=h.id),0) FROM naijue_erp.sales_header h WHERE h.status='APPROVED'
                       UNION ALL SELECT d.party_kind, d.party_id, CASE d.doc_kind WHEN 'PAYMENT' THEN d.total_amount+d.discount_amount WHEN 'RECEIPT' THEN -(d.total_amount+d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP','PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id=d.id),0)) ELSE 0 END FROM naijue_erp.finance_document d WHERE d.status='APPROVED' AND d.party_id IS NOT NULL
                     )
