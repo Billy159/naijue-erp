@@ -234,7 +234,7 @@ export function PurchasesList(p: {
   const [error, setError] = useState('');
   const [pageData, setPageData] = useState<PurchaseListPageDto | null>(null);
   const [listSeq, setListSeq] = useState(0);
-  const [totalsState, setTotalsState] = useState<{ readonly phase: 'idle' | 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null }>({ phase: 'idle', data: null });
+  const [totalsState, setTotalsState] = useState<{ readonly seq: number; readonly phase: 'idle' | 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null }>({ seq: 0, phase: 'idle', data: null });
   const [totalsRetryTick, setTotalsRetryTick] = useState(0);
   const reqCtrl = useRef<AbortController | null>(null);
   const lastAttemptRef = useRef<{ filter: PurchaseFilterDraft; page: number; pageSize: 20 | 50 | 100 | 200 }>({
@@ -251,24 +251,18 @@ export function PurchasesList(p: {
   }, []);
 
   useEffect(() => {
-    if (listSeq === 0 || !pageData) return;
-    if (pageData.exactTotal === '0') {
-      setTotalsState({
-        phase: 'ready',
-        data: { documentCount: '0', incomingQuantity: '0', returnQuantity: '0', netQuantity: '0', totalAmount: '0' },
-      });
-      return;
-    }
+    if (listSeq === 0 || !pageData || pageData.exactTotal === '0') return;
+    const seq = listSeq;
     const tCtrl = new AbortController();
     const tSignal = AbortSignal.any([p.scope.signal, tCtrl.signal]);
-    setTotalsState({ phase: 'loading', data: null });
+    setTotalsState({ seq, phase: 'loading', data: null });
     void p.client.readTotals(applied, tSignal).then(totRes => {
       if (tSignal.aborted) return;
-      setTotalsState({ phase: 'ready', data: totRes });
+      setTotalsState({ seq, phase: 'ready', data: totRes });
     }, err => {
       if (tSignal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else setTotalsState({ phase: 'error', data: null });
+      else setTotalsState({ seq, phase: 'error', data: null });
     });
     return () => { tCtrl.abort(); };
   }, [applied, listSeq, totalsRetryTick, p.scope, p.client]);
@@ -317,13 +311,20 @@ export function PurchasesList(p: {
   };
 
   const totalCount = BigInt(pageData?.exactTotal ?? '0');
-  const summaryNode = totalsState.phase === 'error'
+  const activeTotals = listSeq === 0 || !pageData
+    ? { phase: 'idle' as const, data: null }
+    : pageData.exactTotal === '0'
+      ? { phase: 'ready' as const, data: { documentCount: '0', incomingQuantity: '0', returnQuantity: '0', netQuantity: '0', totalAmount: '0' } }
+      : totalsState.seq === listSeq
+        ? totalsState
+        : { phase: 'loading' as const, data: null };
+  const summaryNode = activeTotals.phase === 'error'
     ? <>合计暂不可用 <button type="button" className="btn tc-link" disabled={busy} onClick={() => setTotalsRetryTick(n => n + 1)}>重试</button></>
-    : totalsState.phase === 'ready' && totalsState.data
-      ? BigInt(totalsState.data.returnQuantity) > 0n
-        ? `合计：进货 ${formatExactCount(totalsState.data.incomingQuantity)} 件，退货 ${formatExactCount(totalsState.data.returnQuantity)} 件，净入库 ${formatExactCount(totalsState.data.netQuantity)} 件，金额 ${formatExactMoney(totalsState.data.totalAmount)}`
-        : `合计：数量 ${formatExactCount(totalsState.data.netQuantity)} 件，金额 ${formatExactMoney(totalsState.data.totalAmount)}`
-      : (busy || totalsState.phase === 'loading' ? '合计计算中…' : null);
+    : activeTotals.phase === 'ready' && activeTotals.data
+      ? BigInt(activeTotals.data.returnQuantity) > 0n
+        ? `合计：进货 ${formatExactCount(activeTotals.data.incomingQuantity)} 件，退货 ${formatExactCount(activeTotals.data.returnQuantity)} 件，净入库 ${formatExactCount(activeTotals.data.netQuantity)} 件，金额 ${formatExactMoney(activeTotals.data.totalAmount)}`
+        : `合计：数量 ${formatExactCount(activeTotals.data.netQuantity)} 件，金额 ${formatExactMoney(activeTotals.data.totalAmount)}`
+      : (busy || activeTotals.phase === 'loading' ? '合计计算中…' : null);
 
   return (
     <section className="tc-workbench tc-list" data-document-list="purchase">
