@@ -442,7 +442,7 @@ export class SalesProposalSession {
     const changed = this.#edit({ ...draft, lines: draft.lines.map(row => {
       if (row.key !== edit.key) return row;
       const { sourceSnapshot, sourceLine, sku: _oldSku, specification: _oldSpecification, ...retained } = row, original = this.#savedLines.get(row.key), restored = !!identity.sku && original?.skuId === identity.sku.id;
-      const { category: _currentCategory, ...currentProduct } = edit.product;
+      const { category: _currentCategory, customerPrice: _currentCustomerPrice, priceFallbackToRetail: _currentFallback, ...currentProduct } = edit.product;
       // A stored reference belongs to the original SKU. A size-only change has
       // no current price read; do not relabel the old reference as a new fact.
       const product = restored ? { ...currentProduct, retailPrice: original.product.retailPrice, ...(original.product.category ? { category: original.product.category } : {}) }
@@ -1046,6 +1046,7 @@ export class SalesProposalSession {
       const nextLineEdit = keepEditBase && keepMappedOriginal
         ? { ...keepEditBase, key: keepMappedOriginal.key, original: keepMappedOriginal }
         : keepEditBase;
+      this.closePicker();
       this.#lastCustomerTier = nextTier;
       this.#revision++;
       const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
@@ -1082,6 +1083,7 @@ export class SalesProposalSession {
     const nextLineEdit = recalcEditBase && recalcMappedOriginal
       ? { ...recalcEditBase, key: recalcMappedOriginal.key, original: recalcMappedOriginal }
       : recalcEditBase;
+    this.closePicker();
     this.#lastCustomerTier = nextTier;
     this.#revision++;
     const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
@@ -1166,7 +1168,7 @@ export class SalesProposalSession {
   }
   #settlementErrors(allowRetainedMethod: ReadonlySet<string> = new Set()): string[] {
     const settlements = this.#state.draft.settlements;
-    if (isNonRetailCustomer(this.#state.draft.customer) && (settlements.length === 0 || settlements.every(row => row.amount.trim() === ''))) {
+    if (!this.#state.draft.settlementFactsMissing && isNonRetailCustomer(this.#state.draft.customer) && (settlements.length === 0 || settlements.every(row => row.amount.trim() === ''))) {
       return ['请填写收款金额；若本单挂账请填 0。'];
     }
     return settlements.flatMap((row, index) => {
