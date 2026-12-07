@@ -20,9 +20,9 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     finally { client.release(); }
   }
   async getConfig(): Promise<InternalReplenishmentConfig> {
-    const res = await this.query(`SELECT c.public_token,c.print_token,c.source_warehouse_id,w.name AS source_warehouse_name,c.print_window_start,c.print_window_end,c.buffer_minutes,c.sf_sender_phone_last4,c.logistics_api_url,c.logistics_api_key,c.printer_name,c.printer_status,c.printer_error_message,c.printer_heartbeat_at FROM naijue_erp.replenishment_config c LEFT JOIN naijue_erp.warehouse w ON w.id=c.source_warehouse_id WHERE c.id=1`);
+    const res = await this.query(`SELECT c.public_token,c.print_token,w.id AS active_source_warehouse_id,w.name AS source_warehouse_name,c.print_window_start,c.print_window_end,c.buffer_minutes,c.sf_sender_phone_last4,c.logistics_api_url,c.logistics_api_key,c.printer_name,c.printer_status,c.printer_error_message,c.printer_heartbeat_at FROM naijue_erp.replenishment_config c LEFT JOIN naijue_erp.warehouse w ON w.id=c.source_warehouse_id AND w.enabled=true WHERE c.id=1`);
     const row = res.rows[0]; if (!row) throw new ReplenishmentError("CONFIG_NOT_READY", "补货表配置尚未初始化", 503);
-    let sourceWarehouseId = (row.source_warehouse_id as string | null) ?? null, sourceWarehouseName = (row.source_warehouse_name as string | null) ?? "";
+    let sourceWarehouseId = (row.active_source_warehouse_id as string | null) ?? null, sourceWarehouseName = (row.source_warehouse_name as string | null) ?? "";
     if (!sourceWarehouseId) { const wh = await this.query(`SELECT id,name FROM naijue_erp.warehouse WHERE enabled=true AND name LIKE '%多立方%' ORDER BY name ASC LIMIT 1`); if (wh.rows[0]) { sourceWarehouseId = String(wh.rows[0].id); sourceWarehouseName = String(wh.rows[0].name); } }
     const hb = row.printer_heartbeat_at ? toIso(row.printer_heartbeat_at) : null;
     const st = printerState(String(row.printer_status ?? "OFFLINE"), hb, new Date(this.now()).getTime());
