@@ -150,7 +150,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const params: unknown[] = [orderId, this.now()];
     const srcSql = requireSource ? ` AND source=$3` : "";
     if (requireSource) params.push(requireSource);
-    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET status='WITHDRAWN',print_claimed_at=NULL,updated_at=$2 WHERE id=$1 AND status='PENDING' AND print_status='PENDING' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds') AND print_ready_at>$2::timestamptz${srcSql} RETURNING id`, params);
+    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET status='WITHDRAWN',print_claimed_at=NULL,print_claim_source=NULL,updated_at=GREATEST($2::timestamptz,clock_timestamp()) WHERE id=$1 AND status='PENDING' AND print_status='PENDING' AND (print_claimed_at IS NULL OR print_claimed_at<=GREATEST($2::timestamptz,clock_timestamp()) - interval '120 seconds') AND print_ready_at>GREATEST($2::timestamptz,clock_timestamp())${srcSql} RETURNING id`, params);
     if (!res.rows.length) {
       const again = await this.getOrderDetail(orderId, restrictHallId, true);
       if (again && again.status === "WITHDRAWN" && (!requireSource || again.source === requireSource)) return again;

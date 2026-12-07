@@ -69,24 +69,39 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
     p.onWritingChange?.(true);
     try {
       const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
-      const existing = transferKeyRef.current ?? loadTransferReqKey(p.accountId, order.id);
-      let entry: PendingTransferDraftReq;
-      if (existing) {
-        if (existing.sig !== sig) {
-          transferKeyRef.current = existing;
-          setPendingTransfer(existing);
-          throw new Error('检测到另一标签页存在未收到回执的调拨草稿请求，已为您同步并锁定原提交数量，请核对后点击「重试原草稿请求」');
+      const runCritical = async (): Promise<PendingTransferDraftReq> => {
+        const existing = transferKeyRef.current ?? loadTransferReqKey(p.accountId, order.id);
+        if (existing) {
+          if (existing.sig !== sig) {
+            transferKeyRef.current = existing;
+            setPendingTransfer(existing);
+            throw new Error('检测到另一标签页存在未收到回执的调拨草稿请求，已为您同步并锁定原提交数量，请核对后点击「重试原草稿请求」');
+          }
+          return existing;
         }
-        entry = existing;
-      } else {
         const fresh = (await p.client.getDetail(order.id, p.scope.signal)).order;
         if (fresh.canWithdraw || (fresh.printStatus === 'PENDING' && new Date(fresh.printReadyAt).getTime() > Date.now())) throw new Error('该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单');
+        const raced = loadTransferReqKey(p.accountId, order.id);
+        if (raced) {
+          if (raced.sig !== sig) {
+            transferKeyRef.current = raced;
+            setPendingTransfer(raced);
+            throw new Error('检测到另一标签页存在未收到回执的调拨草稿请求，已为您同步并锁定原提交数量，请核对后点击「重试原草稿请求」');
+          }
+          return raced;
+        }
         const fromWarehouseId = fresh.sourceWarehouseId;
         const toWarehouseId = fresh.targetWarehouseId;
         if (!fromWarehouseId || !toWarehouseId) throw new Error('缺少多立方总仓或营业厅默认仓库配置');
         const note = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ''}`.slice(0, 200);
-        entry = { sig, key: p.newRequestKey(), businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: lines.map(l => ({ skuId: l.skuId, quantity: l.quantity })) };
-      }
+        const created: PendingTransferDraftReq = { sig, key: p.newRequestKey(), businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: lines.map(l => ({ skuId: l.skuId, quantity: l.quantity })) };
+        transferKeyRef.current = created;
+        setPendingTransfer(created);
+        saveTransferReqKey(p.accountId, order.id, created);
+        return created;
+      };
+      const locksApi = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: { request: <T>(name: string, cb: () => Promise<T>) => Promise<T> } }).locks : undefined;
+      const entry = locksApi ? await locksApi.request(`naijue-replenish-transfer-${p.accountId}-${order.id}`, runCritical) : await runCritical();
       transferKeyRef.current = entry;
       setPendingTransfer(entry);
       saveTransferReqKey(p.accountId, order.id, entry);
