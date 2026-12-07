@@ -101,7 +101,7 @@ function OtherPartyRuntime({ config, readOnly, tabs }: { readonly config: OtherP
       await load(applied);
     } catch (err) {
       if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) config.onAccessFailure(err.kind);
-      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
+      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated' || err.kind === 'not-found')) {
         pendingRequestRef.current = null;
       }
       setFormErr(err instanceof Error ? err.message : '保存失败');

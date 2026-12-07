@@ -397,7 +397,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
       await Promise.all([loadRefs(), openDetail(res.documentId)]);
       onOpenDocument(docKind, res.documentId);
     } catch (err) {
-      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
+      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated' || err.kind === 'not-found')) {
         pendingWriteKeys?.delete(fingerprint);
         pendingRequestRef.current = null;
         setUnresolvedAction(null);
@@ -437,7 +437,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
       notify?.(msg);
       await Promise.all([loadRefs(), openDetail(res.documentId)]);
     } catch (err) {
-      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
+      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated' || err.kind === 'not-found')) {
         pendingWriteKeys?.delete(fingerprint);
         setUnresolvedAction(null);
         updateUnresolvedWrite(false);

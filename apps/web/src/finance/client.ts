@@ -153,10 +153,12 @@ export function createFinanceHttpClient(http: HttpQueryOptions) {
     }
 
     let payload: unknown = null;
+    let jsonParseFailed = false;
     try {
       payload = await response.json();
     } catch {
       payload = null;
+      jsonParseFailed = true;
     }
 
     if (!response.ok) {
@@ -177,6 +179,9 @@ export function createFinanceHttpClient(http: HttpQueryOptions) {
       throw new FinanceHttpError(kind, code, message, response.status);
     }
 
+    if (jsonParseFailed || payload === null) {
+      throw new FinanceHttpError('network', 'MALFORMED_RESPONSE', '服务端响应中断或不完整，请重试确认操作结果', response.status);
+    }
     return payload as T;
   }
 

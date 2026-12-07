@@ -257,6 +257,7 @@ def build_migration_sql(
     existing_cat_by_key = db_lookup.get("finance_category", {})
     existing_other_by_code = db_lookup.get("other_party_code", {})
     existing_other_by_name = db_lookup.get("other_party_name", {})
+    ambiguous_other_party_names = set(db_lookup.get("ambiguous_other_party_name", {}).keys())
     existing_other_code_by_id = {v: k for k, v in existing_other_by_code.items()}
 
     # Helper: exact name match first, then unique numeric prefix (never silently pick one of multiple colliding names/prefixes)
@@ -410,6 +411,8 @@ def build_migration_sql(
             if clean_code in other_party_by_code:
                 return other_party_by_code[clean_code]
         else:
+            if clean_name in ambiguous_other_party_names:
+                raise ValueError(f"Ambiguous other_party name without code: {clean_name!r}")
             if clean_name in other_party_by_name:
                 return other_party_by_name[clean_name]
             existing_pid = existing_other_by_name.get(clean_name)
@@ -423,7 +426,12 @@ def build_migration_sql(
         pid = existing_other_by_code.get(clean_code) or det_uuid("other_party", clean_code)
         other_party_by_code[clean_code] = pid
         other_party_code_by_id[pid] = clean_code
-        other_party_by_name.setdefault(clean_name, pid)
+        prev_named_pid = other_party_by_name.get(clean_name)
+        if prev_named_pid is not None and prev_named_pid != pid:
+            ambiguous_other_party_names.add(clean_name)
+            other_party_by_name.pop(clean_name, None)
+        elif clean_name not in ambiguous_other_party_names:
+            other_party_by_name[clean_name] = pid
         if clean_code not in other_party_sql_emitted:
             other_party_sql_emitted.add(clean_code)
             cat = classify_other_party_category(clean_code, clean_name, group_name)
@@ -490,6 +498,7 @@ def build_migration_sql(
 
     # 3. Opening Fund Balances (导出数据3.zip -> 现金银行期初余额.xlsx)
     fund_open_rows = rows_as_dicts(next(iter(read_zip_member_xlsx(z3, "现金银行期初余额.xlsx").values())), "账号")
+    seen_opening_fund_accounts: dict[str, str] = {}
     for r in fund_open_rows:
         acc_name = r.get("账号名称") or r.get("账号") or ""
         bal = to_dec(r.get("余额"))
@@ -498,6 +507,12 @@ def build_migration_sql(
             if not acc_name.strip() and bal == ZERO:
                 continue
             raise ValueError(f"Unmatched payment account {acc_name!r} in opening fund balances (balance={bal})")
+        if aid in seen_opening_fund_accounts:
+            raise ValueError(
+                f"Duplicate opening fund rows map to the same payment_account {aid}: "
+                f"{seen_opening_fund_accounts[aid]!r} vs {acc_name!r}"
+            )
+        seen_opening_fund_accounts[aid] = acc_name
         lines.append(
             f"INSERT INTO naijue_erp.finance_opening_fund (payment_account_id, opening_date, amount, note) "
             f"VALUES ({sql_str(aid)}::uuid, '2024-06-30'::date, {bal}, 'T+ 现金银行期初余额') "
@@ -1952,10 +1967,22 @@ def main() -> int:
                 text=True,
                 check=True,
             )
+            ambiguous_other_names: set[str] = set()
             for line in fin_proc.stdout.splitlines():
                 parts = line.split("\t")
                 if len(parts) == 3:
-                    db_lookup[parts[0]][parts[1].strip()] = parts[2].strip()
+                    kind, key, val = parts[0], parts[1].strip(), parts[2].strip()
+                    if kind == "other_party_name":
+                        prev = db_lookup[kind].get(key)
+                        if prev is not None and prev != val:
+                            ambiguous_other_names.add(key)
+                        else:
+                            db_lookup[kind][key] = val
+                    else:
+                        db_lookup[kind][key] = val
+            for dup_other in ambiguous_other_names:
+                db_lookup["other_party_name"].pop(dup_other, None)
+                db_lookup["ambiguous_other_party_name"][dup_other] = "1"
 
     sql_text, stats = build_migration_sql(
         args.archive_dir,
