@@ -97,6 +97,9 @@ export function createNativeManualTransferReferences(): TransferReferences {
       const snapshot = snapshots.get(line.skuId);
       requireDomain(snapshot && sameSnapshot(snapshot, line.snapshot), "TRANSFER_SNAPSHOT_MISMATCH", "Prepared snapshot is stale or altered");
     }
+  },
+  async assertLockedBalances(tx, action, proposed) {
+    await source.assertLockedBalances?.(tx, action, proposed);
   } } satisfies TransferReferences);
 }
 
@@ -106,6 +109,9 @@ export const ordinaryTransferReferences = Object.freeze<TransferReferences>({
   async assertValid(tx, actor, action, previous, proposed) {
     if (action !== "SAVE") await baseTransferReferences.assertValid(tx, actor, action, previous, proposed);
     await manualTransferReferences.assertValid(tx, actor, action, previous, proposed);
+  },
+  async assertLockedBalances(tx, action, proposed) {
+    await baseTransferReferences.assertLockedBalances?.(tx, action, proposed);
   }
 });
 

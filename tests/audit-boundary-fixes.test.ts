@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createPasswordWorkGate, PasswordWorkRejected } from '../packages/authentication/src/password-work-gate.ts';
 import { createLoginAdmission } from '../apps/api/src/login-admission.ts';
 import { createSourceConfirmedTransferAuthorization, createSourceConfirmedTransferReferences } from '../packages/application/src/transfer-policy.ts';
+import { ordinaryTransferReferences } from '../packages/application/src/native-transfer-preparation.ts';
 import { createTransferService } from '../packages/application/src/transfer-service.ts';
 import { createSalesService } from '../packages/application/src/sales-service.ts';
 import { createNativeTransactionSalesBusinessRules } from '../packages/application/src/sales-native-facts.ts';
@@ -343,8 +344,15 @@ test('Item 9a & 9b: transfer blocks inbound to disabled hall and blocks draining
   assert.ok(balanceLookupSql);
   assert.doesNotMatch(balanceLookupSql, /FOR SHARE|FOR UPDATE/i);
 
-  // 9b post-lock race fix: two drafts draining the same disabled warehouse (balance=5) cannot over-drain
-  const f = transferFixture();
+  // 9b post-lock race fix through production ordinaryTransferReferences: two drafts draining the same disabled warehouse (balance=5) cannot over-drain
+  const f = transferFixture({ references: ordinaryTransferReferences });
+  const origTx = f.store.transaction.bind(f.store);
+  f.store.transaction = work => origTx(tx => work({
+    ...tx,
+    async getCurrentTransferSnapshots(skuIds) {
+      return new Map(skuIds.map(id => [id, transferDraft().lines[0]!.snapshot]));
+    },
+  }));
   f.store.seedWarehouse({ id: tids.fromWarehouse, hallId: tids.hall, enabled: false, hallEnabled: true, hasNonzeroInventory: true });
   f.store.seedBalance({ warehouseId: tids.fromWarehouse, skuId: tids.sku, quantity: quantity('5'), version: version(1), lastOperationId: null, updatedAt: '2026-10-20T00:00:00Z' });
   const draft1 = transferDraft(['5']);
