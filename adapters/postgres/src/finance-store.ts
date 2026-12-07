@@ -162,23 +162,35 @@ async function validateDocumentReferences(query: PgQuery, values: FinanceDocumen
   }
 }
 
-async function assertNotPairedHistoricalExpenseAp(query: PgQuery, existing: Record<string, unknown>): Promise<void> {
-  if (existing.origin_kind === "TPLUS_HISTORY" && existing.doc_kind === "PARTY_ADJUST" && String(existing.number).endsWith("-AP")) {
-    const parentNumber = String(existing.number).slice(0, -3);
-    const parentRows = (await query(
-      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('EXPENSE', 'OTHER_INCOME')`,
-      [parentNumber],
-    )).rows;
-    requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该挂账单由历史单据 ${parentNumber} 自动联动生成，请直接操作原单据`);
+async function assertNotPairedHistoricalCompanion(query: PgQuery, existing: Record<string, unknown>): Promise<void> {
+  if (existing.origin_kind === "TPLUS_HISTORY" && existing.doc_kind === "PARTY_ADJUST") {
+    const num = String(existing.number);
+    if (num.endsWith("-AP")) {
+      const parentNumber = num.slice(0, -3);
+      const parentRows = (await query(
+        `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('EXPENSE', 'OTHER_INCOME')`,
+        [parentNumber],
+      )).rows;
+      requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该挂账单由历史单据 ${parentNumber} 自动联动生成，请直接操作原单据`);
+    } else if (num.endsWith("-DR")) {
+      const parentNumber = num.slice(0, -3);
+      const parentRows = (await query(
+        `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT')`,
+        [parentNumber],
+      )).rows;
+      requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该折让调账单由历史收付款单 ${parentNumber} 自动联动生成，请直接操作原单据`);
+    }
   }
 }
 
-async function syncPairedHistoricalExpenseAp(
+async function syncPairedHistoricalCompanion(
   query: PgQuery,
   input: {
-    readonly expenseNumber: string;
+    readonly pairedNumber: string;
     readonly nextStatus: FinanceDocStatus;
     readonly businessDate?: string;
+    readonly partyKind?: string | null;
+    readonly partyId?: string | null;
     readonly unpaidMinor?: bigint;
     readonly identity: FinanceActorIdentity;
     readonly now: string;
@@ -188,7 +200,7 @@ async function syncPairedHistoricalExpenseAp(
     `SELECT id, status, version FROM naijue_erp.finance_document
      WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST'
      FOR UPDATE`,
-    [`${input.expenseNumber}-AP`],
+    [input.pairedNumber],
   )).rows;
   if (pairedRows.length !== 1) return;
   const paired = pairedRows[0]!;
@@ -223,21 +235,26 @@ async function syncPairedHistoricalExpenseAp(
     return;
   }
 
-  if (input.nextStatus === "DRAFT" && paired.status !== "APPROVED") return;
-  if (input.nextStatus === "VOID" && paired.status === "VOID") return;
-  if (input.nextStatus === "APPROVED" && paired.status !== "DRAFT") return;
+  if (paired.status === "VOID") return;
+  if (!input.businessDate && input.nextStatus === paired.status) return;
 
   await query(
     `UPDATE naijue_erp.finance_document SET
-      status = $2,
-      approved_by_account_id = $3::uuid,
-      approved_by_staff_id = $4::uuid,
-      approved_at = $5::timestamptz,
-      updated_at = $6::timestamptz,
-      version = $7
-     WHERE id = $1::uuid AND version = $8`,
+      business_date = COALESCE($2::date, business_date),
+      party_kind = COALESCE($3, party_kind),
+      party_id = COALESCE($4::uuid, party_id),
+      status = $5,
+      approved_by_account_id = $6::uuid,
+      approved_by_staff_id = $7::uuid,
+      approved_at = $8::timestamptz,
+      updated_at = $9::timestamptz,
+      version = $10
+     WHERE id = $1::uuid AND version = $11`,
     [
       String(paired.id),
+      input.businessDate ?? null,
+      input.partyKind ?? null,
+      input.partyId ?? null,
       input.nextStatus,
       input.nextStatus === "APPROVED" ? input.identity.accountId : null,
       input.nextStatus === "APPROVED" ? input.identity.staffId : null,
@@ -276,6 +293,7 @@ export class PostgresFinanceStore implements FinanceStore {
         let oldVersion: number | null = null;
         let newVersion = 1;
         let beforeValues: unknown = null;
+        let existingOriginKind: string | null = null;
         let historicalExpenseUnpaidMinor: bigint | null = null;
 
         if (command.id === null) {
@@ -313,7 +331,8 @@ export class PostgresFinanceStore implements FinanceStore {
           requireDomain(existing.doc_kind === v.docKind, "INVALID_FINANCE_INPUT", "不能更改已有单据的单据类型");
           requireDomain(existing.status === "DRAFT", "FINANCE_STATUS_CONFLICT", "仅草稿状态的单据可修改，已审核单据请先弃审");
           requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "单据已被其他人修改，请刷新后再试");
-          await assertNotPairedHistoricalExpenseAp(query, existing);
+          await assertNotPairedHistoricalCompanion(query, existing);
+          existingOriginKind = String(existing.origin_kind);
           if (v.docKind === "EXPENSE" || v.docKind === "OTHER_INCOME") {
             const totalMinor = parsePositiveMoney(v.totalAmount);
             const settleMinor = v.settlements.reduce((acc, s) => acc + parsePositiveMoney(s.amount), 0n);
@@ -402,11 +421,21 @@ export class PostgresFinanceStore implements FinanceStore {
         }
 
         if (historicalExpenseUnpaidMinor !== null) {
-          await syncPairedHistoricalExpenseAp(query, {
-            expenseNumber: docNumber,
+          await syncPairedHistoricalCompanion(query, {
+            pairedNumber: `${docNumber}-AP`,
             nextStatus,
             businessDate: v.businessDate,
             unpaidMinor: historicalExpenseUnpaidMinor,
+            identity,
+            now,
+          });
+        } else if (existingOriginKind === "TPLUS_HISTORY" && (v.docKind === "PAYMENT" || v.docKind === "RECEIPT")) {
+          await syncPairedHistoricalCompanion(query, {
+            pairedNumber: `${docNumber}-DR`,
+            nextStatus,
+            businessDate: v.businessDate,
+            partyKind: v.partyKind,
+            partyId: v.partyId,
             identity,
             now,
           });
@@ -448,7 +477,7 @@ export class PostgresFinanceStore implements FinanceStore {
       const existing = existingRows[0]!;
       const oldVersion = Number(existing.version);
       requireDomain(oldVersion === command.expectedVersion, "VERSION_CONFLICT", "单据版本已变更，请刷新后再试");
-      await assertNotPairedHistoricalExpenseAp(query, existing);
+      await assertNotPairedHistoricalCompanion(query, existing);
 
       let nextStatus: FinanceDocStatus;
       if (command.action === "APPROVE") {
@@ -486,8 +515,15 @@ export class PostgresFinanceStore implements FinanceStore {
       );
 
       if (existing.origin_kind === "TPLUS_HISTORY" && (existing.doc_kind === "EXPENSE" || existing.doc_kind === "OTHER_INCOME")) {
-        await syncPairedHistoricalExpenseAp(query, {
-          expenseNumber: String(existing.number),
+        await syncPairedHistoricalCompanion(query, {
+          pairedNumber: `${String(existing.number)}-AP`,
+          nextStatus,
+          identity,
+          now,
+        });
+      } else if (existing.origin_kind === "TPLUS_HISTORY" && (existing.doc_kind === "PAYMENT" || existing.doc_kind === "RECEIPT")) {
+        await syncPairedHistoricalCompanion(query, {
+          pairedNumber: `${String(existing.number)}-DR`,
           nextStatus,
           identity,
           now,

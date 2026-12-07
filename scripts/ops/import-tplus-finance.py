@@ -481,10 +481,49 @@ def build_migration_sql(
             code = r.get("供应商编码" if is_ap else "结算客户编码") or r.get("客户编码") or ""
             name = r.get("供应商" if is_ap else "结算客户") or r.get("客户") or ""
             bal = to_dec(r.get("期初余额"))
-            if not (code or name) or bal == ZERO:
+            if not (code or name):
                 continue
             odate = excel_date_to_iso(r.get("日期"), "2024-06-30")
-            pkind, pid = resolve_party(code, name, "SUPPLIER" if is_ap else "CUSTOMER")
+            if bal == ZERO:
+                # Preserve explicit zero rows for any existing party so reruns delete obsolete opening balances without fabricating empty other_party rows
+                c = code.strip()
+                n = name.strip()
+                existing_match: tuple[str, str] | None = None
+                if is_ap:
+                    if c in sup_by_code:
+                        existing_match = ("SUPPLIER", sup_by_code[c])
+                    elif c in cust_by_code:
+                        existing_match = ("CUSTOMER", cust_by_code[c])
+                    elif c in other_party_by_code:
+                        existing_match = ("OTHER_PARTY", other_party_by_code[c])
+                    elif c in existing_other_by_code:
+                        existing_match = ("OTHER_PARTY", existing_other_by_code[c])
+                    elif n in sup_by_name:
+                        existing_match = ("SUPPLIER", sup_by_name[n])
+                    elif n in cust_by_name:
+                        existing_match = ("CUSTOMER", cust_by_name[n])
+                    elif n in existing_other_by_name:
+                        existing_match = ("OTHER_PARTY", existing_other_by_name[n])
+                else:
+                    if c in cust_by_code:
+                        existing_match = ("CUSTOMER", cust_by_code[c])
+                    elif c in sup_by_code:
+                        existing_match = ("SUPPLIER", sup_by_code[c])
+                    elif c in other_party_by_code:
+                        existing_match = ("OTHER_PARTY", other_party_by_code[c])
+                    elif c in existing_other_by_code:
+                        existing_match = ("OTHER_PARTY", existing_other_by_code[c])
+                    elif n in cust_by_name:
+                        existing_match = ("CUSTOMER", cust_by_name[n])
+                    elif n in sup_by_name:
+                        existing_match = ("SUPPLIER", sup_by_name[n])
+                    elif n in existing_other_by_name:
+                        existing_match = ("OTHER_PARTY", existing_other_by_name[n])
+                if existing_match is None:
+                    continue
+                pkind, pid = existing_match
+            else:
+                pkind, pid = resolve_party(code, name, "SUPPLIER" if is_ap else "CUSTOMER")
             # Convention: net_receivable > 0 means party owes company; < 0 means company owes party.
             # In T+ 应收期初, positive = party owes us (+bal); in T+ 应付期初, positive = we owe supplier (-bal).
             delta = -bal if is_ap else bal
@@ -581,6 +620,9 @@ def build_migration_sql(
                     f"AND number LIKE {sql_str(f'T-{num}#CASH%')};"
                 )
             if payable == ZERO and cash_paid == ZERO:
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)};"
+                )
                 continue
             bid = det_uuid("purchase_bridge", num)
             lines.append(
@@ -853,6 +895,11 @@ def build_migration_sql(
                     raise ValueError(
                         f"Unsupported unmatched cash movement (outflow={rem_pos}, inflow={rem_neg}) "
                         f"on zero-net expense document {num}"
+                    )
+                for stale_sfx in ("", "-AP", "-RF"):
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1;"
                     )
                 continue
 
@@ -1507,6 +1554,7 @@ def build_migration_sql(
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                 )
             cleanup_stale_zz(num, len(mixed_transfers))
+            emitted_sr_companions: set[str] = set()
             if leftover_counter:
                 left_total = sum((a for _, a in leftover_counter), ZERO)
                 if expect_inflow:
@@ -1517,6 +1565,7 @@ def build_migration_sql(
                             if (info["pcode"] or info["pname"])
                             else ("OTHER_PARTY", fallback_party)
                         )
+                        emitted_sr_companions.add("-EX")
                         emit_finance_doc(
                             doc_key=f"TPLUS_SR_EXOUT:{num}",
                             number=f"T-{num}-EX",
@@ -1542,6 +1591,7 @@ def build_migration_sql(
                         if (info["pcode"] or info["pname"])
                         else ("OTHER_PARTY", fallback_party)
                     )
+                    emitted_sr_companions.add("-IN")
                     emit_finance_doc(
                         doc_key=f"TPLUS_SR_EXIN:{num}",
                         number=f"T-{num}-IN",
@@ -1570,6 +1620,7 @@ def build_migration_sql(
                             if (info["pcode"] or info["pname"])
                             else ("OTHER_PARTY", fallback_party)
                         )
+                        emitted_sr_companions.add("-ZIN")
                         emit_finance_doc(
                             doc_key=f"TPLUS_SR_ZERO_IN:{num}",
                             number=f"T-{num}-ZIN",
@@ -1587,7 +1638,20 @@ def build_migration_sql(
                         raise ValueError(
                             f"Unsupported non-zero net cash inflow ({settle_sum}) on zero-net non-capital income document {num}"
                         )
+                for stale_sfx in ("", "-EX", "-IN", "-ZIN"):
+                    if stale_sfx not in emitted_sr_companions:
+                        lines.append(
+                            f"DELETE FROM naijue_erp.finance_document "
+                            f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1;"
+                        )
                 continue
+
+            for stale_sfx in ("-EX", "-IN", "-ZIN"):
+                if stale_sfx not in emitted_sr_companions:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1;"
+                    )
 
             abs_amt = abs(net_total)
 
