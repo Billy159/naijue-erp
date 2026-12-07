@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { detail } from '../sales/tests/fixtures.ts';
+import { detail } from '../../../../tests/support/sales-fixtures.ts';
 import { salesDocumentOutput } from './document-output-contracts.ts';
 
 function fixture(businessType: 'SALE' | 'RETURN' | 'EXCHANGE') {
@@ -55,7 +55,7 @@ test('current pure return excludes exchange totals in print/export; history keep
 });
 
 test('ordinary list LIVE marker alone cannot relabel an imported return',async()=>{
-  const {isCurrentPureReturnListRow}=await import('../sales/sales-return-display.ts');
+  const {isCurrentPureReturnListRow}=await import('../sales/index.ts');
   const row={dataset:'LIVE',businessType:'RETURN',quantity:'-1',incomingQuantity:'1',outgoingQuantity:'0'};
   assert.equal(isCurrentPureReturnListRow(row),false);
   assert.equal(isCurrentPureReturnListRow({...row,currentPureReturn:true}),true);

@@ -1,4 +1,3 @@
-/* Arco 2.66.16 component dependencies in distribution order. */
 @import '@arco-design/web-react/es/style/index.css';
 @import '@arco-design/web-react/es/Avatar/style/index.css';
 @import '@arco-design/web-react/es/Button/style/index.css';
@@ -12,3 +11,10 @@
 @import '@arco-design/web-react/es/Tooltip/style/index.css';
 @import '@arco-design/web-react/es/Trigger/style/index.css';
 @import '@arco-design/web-react/es/Typography/style/index.css';
+@import '@arco-design/web-react/es/_class/OverflowEllipsis/style/index.css';
+@import '@arco-design/web-react/es/Checkbox/style/index.css';
+@import '@arco-design/web-react/es/Drawer/style/index.css';
+@import '@arco-design/web-react/es/Empty/style/index.css';
+@import '@arco-design/web-react/es/InputTag/style/index.css';
+@import '@arco-design/web-react/es/Select/style/index.css';
+@import '@arco-design/web-react/es/Tag/style/index.css';

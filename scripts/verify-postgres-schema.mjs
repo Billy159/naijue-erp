@@ -4,12 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { BoundedPostgresPool } from '../adapters/postgres/src/bounded-pool.ts';
+import { BoundedPostgresPool } from '../adapters/postgres/src/pg-core.ts';
 import {
   createRuntime27CommandIssuer,
   verifyDatabaseSchemaReady,
   REQUIRED_NAIJUE_TABLES,
-} from '../adapters/postgres/src/runtime27-command-issuer.ts';
+} from '../adapters/postgres/src/document-command-helpers.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATIONS_DIR = path.join(ROOT, 'adapters/postgres/migrations');

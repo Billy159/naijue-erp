@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { emptyInventoryFilter, type InventoryOutputData, type InventoryProduct, type StockTotal } from './contracts.ts';
-import { createInventoryOutputReader, createInventoryPrintHtml, inventoryWorkbookRows, createInventoryPrintHtmlAsync, inventoryWorkbookRowsAsync, inventoryWorkbookRowsStream, createInventoryPrintHtmlStream } from './output-adapter.ts';
-import { HttpQueryError } from '../transport/http-query.ts';
+import { emptyInventoryFilter, type InventoryOutputData, type InventoryProduct, type StockTotal } from './index.ts';
+import { createInventoryOutputReader, createInventoryPrintHtml, inventoryWorkbookRows, inventoryWorkbookRowsStream, createInventoryPrintHtmlStream } from './index.ts';
+import { HttpQueryError } from '../transport/index.ts';
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 const total = (value: string): StockTotal => ({ knownQuantity: value, completeness: 'complete', unknownCells: 0 });
 function product(index = 1, warehouses = 2, sizeCount = 2, quantity = '-9007199254740993'): InventoryProduct {
@@ -180,7 +180,7 @@ test('first click opens deferred native output; cancel/retry keep executed filte
         const output = join(temporary, 'entry.mjs');
         await build({
             stdin: {
-                contents: "export {createElement,act,StrictMode} from 'react';export {createRoot} from 'react-dom/client';export {InventoryOutput} from '../app/runtime/inventory/output.tsx';export {createOriginalWorkbook} from '../app/runtime/common/original-workbook.ts';export {ReadContext} from '../loading/read-scope.ts';",
+                contents: "export {createElement,act,StrictMode} from 'react';export {createRoot} from 'react-dom/client';export {InventoryOutput} from '../app/runtime/inventory/views.tsx';export {createOriginalWorkbook} from '../app/runtime/common/original-workbook.ts';export {ReadContext} from '../loading/index.ts';",
                 resolveDir: here,
                 sourcefile: 'output-consumer-entry.tsx',
             },
@@ -334,36 +334,7 @@ test('first click opens deferred native output; cancel/retry keep executed filte
         await rm(temporary, { recursive: true, force: true });
     }
 });
-test('F03 cooperative rows are lazy across products and cancellation releases the producer before later products', async () => {
-    let firstReads = 0, secondReads = 0;
-    const a = product(1), b = product(2), first = { ...a, get colorFits() { firstReads++; return a.colorFits; } }, second = { ...b, get colorFits() { secondReads++; return b.colorFits; } };
-    const data: InventoryOutputData = { readReference: 'NEW-ASYNC-ROWS', exactTotalProducts: 2, warehouseLabels: ['仓库0', '仓库1'], allMatchesTotal: total((BigInt(a.total.knownQuantity) + BigInt(b.total.knownQuantity)).toString()), products: [first, second] };
-    const abort = new AbortController(), settings = { category: true, supplier: false, fit: false, sizeGroup: false, season: false, subtotal: false, total: true, sizeDescription: false };
-    const iterator = inventoryWorkbookRowsAsync(data, filter, settings, abort.signal);
-    assert.equal(firstReads, 0);
-    assert.equal(secondReads, 0);
-    for (let i = 0; i < 4; i++)
-        await iterator.next();
-    assert.equal(firstReads, 0);
-    assert.equal(secondReads, 0);
-    const row = await iterator.next();
-    assert.equal(row.done, false);
-    assert.equal(row.value![0], '0001');
-    assert.ok(row.value!.includes('-9007199254740993'));
-    assert.ok(firstReads > 0);
-    assert.equal(secondReads, 0);
-    abort.abort();
-    await assert.rejects(iterator.next(), error => error instanceof HttpQueryError && error.kind === 'aborted');
-    assert.equal(secondReads, 0);
-});
-test('F03 cooperative print preserves native full-model output and abort never publishes partial HTML', async () => {
-    const products = [product(1), product(2)], data: InventoryOutputData = { readReference: 'NEW-ASYNC-PRINT', exactTotalProducts: 2, warehouseLabels: ['仓库0', '仓库1'], allMatchesTotal: total(products.reduce((sum, p) => sum + BigInt(p.total.knownQuantity), 0n).toString()), products };
-    const settings = { category: true, supplier: false, fit: true, sizeGroup: false, season: false, subtotal: true, total: true, sizeDescription: true };
-    assert.equal(await createInventoryPrintHtmlAsync(data, filter, settings, new AbortController().signal), createInventoryPrintHtml(data, filter, settings));
-    const abort = new AbortController(), pending = createInventoryPrintHtmlAsync(data, filter, settings, abort.signal);
-    abort.abort();
-    await assert.rejects(pending, error => error instanceof HttpQueryError && error.kind === 'aborted');
-});
+
 test('F03 cooperative buffered NDJSON work yields for active cancellation and still requires complete EOF', async () => {
     const products = Array.from({ length: 150 }, (_, i) => product(i + 1, 2, 4, '-1')), bytes = encode(frames(products));
     let canceled = false;
@@ -404,7 +375,6 @@ test('salesperson download and print scope omit the entire supplier condition, e
     const settings = { category: true, supplier: false, fit: false, sizeGroup: false, season: false, subtotal: false, total: true, sizeDescription: false };
     for (const suppliers of [[], [{ id: id(99), label: '合成供应商秘密' }]]) {
         const request = read(), parameters = { ...filter, suppliers, fits: [{ id: id(600000), label: 'A版' }] };
-        const data = await source.readOutput({ ...request, parameters });
         for (const role of ['SALESPERSON', 'ADMIN', 'WAREHOUSE']) {
             const scoped = { ...request, parameters, identity: { ...request.identity, role } };
             const visible = role !== 'SALESPERSON';
@@ -412,11 +382,7 @@ test('salesperson download and print scope omit the entire supplier condition, e
             for await (const row of inventoryWorkbookRowsStream(source, scoped, settings))
                 rows.push(row);
             const html = await createInventoryPrintHtmlStream(source, scoped, settings);
-            const asyncRows = [];
-            for await (const row of inventoryWorkbookRowsAsync(data, parameters, settings, request.signal, visible))
-                asyncRows.push(row);
-            const asyncPrint = await createInventoryPrintHtmlAsync(data, parameters, settings, request.signal, visible);
-            for (const output of [rows[1]!.join(' '), html, asyncRows[1]!.join(' '), asyncPrint]) {
+            for (const output of [rows[1]!.join(' '), html]) {
                 assert.equal(output.includes('供应商：'), visible);
                 assert.match(output, /版型：A版/);
                 if (visible)

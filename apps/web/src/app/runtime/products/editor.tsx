@@ -1,24 +1,252 @@
-import { unsavedChanges } from '../common/dialog-copy.ts';
-import { useRuntimeTabs } from '../common/tabs.tsx';
-import { productRequiredFeedback } from '../../../products/product-required-feedback.ts';
+import Select, { type SelectProps } from '@arco-design/web-react/es/Select';
+import Cascader from '@arco-design/web-react/es/Cascader';
+import { useLayoutEffect, useRef, useState, useEffect, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { ProductMaintenanceError, ProductEditorController, productRequiredFeedback, actualSpecSelection, hasUnresolvedSpecSelection, type ProductSkuInput, type ProductBarcodeInput, type ProductMaintenanceCandidateKind, type ProductMaintenanceCandidatePage, type ProductMaintenanceReader, type ProductEditorCapability, type ProductEditorImage, type ProductImageRole, type ProductMaintenanceDetail, type ProductMaintenanceDetailV2, type ProductWriteValuesV2, type ProductEditorDraft, type ProductEditorProps } from '../../../products/index.ts';
+import { SourceModal } from '../catalogue/pages.tsx';
+import { PRODUCT_MAINTENANCE_MAX_SKUS, type ProductImageChange } from '../../../../../../packages/application/src/product-maintenance-service.ts';
+import { Pagination } from '../common/ui.tsx';
+import { ReadNotice, useProductRead, StockReadNotice } from './shared.tsx';
+import type { CatalogueSettingsEntry } from '../../../../../../packages/application/src/settings-read-services.ts';
+import { ReadScope } from '../../../loading/index.ts';
+import { HttpQueryError, type HttpQueryOptions } from '../../../transport/index.ts';
+import { SourceControl } from '../common/ui.tsx';
+import { editorControlCss } from './shared.tsx';
+import { ProductPhotos } from './shared.tsx';
+import type { DictionarySizeGroup } from '../../../../../../packages/application/src/settings-read-services.ts';
+import { formatQuantity, type Selection } from '../../../inventory/index.ts';
+import type { ProductStockOverviewQuery, ProductStockOverviewResult } from '../../../../../../packages/application/src/product-read-services.ts';
+import { entityId } from '../../../../../../packages/domain/src/index.ts';
+import { unsavedChanges } from '../common/ui.tsx';
+import { useRuntimeTabs } from '../common/ui.tsx';
 import { ProductEditorPrices } from '../../../products/product-editor-prices.tsx';
-import { useEffect,useRef,useState,useSyncExternalStore } from 'react';
-import type { ProductMaintenanceDetail,ProductMaintenanceDetailV2,ProductWriteValuesV2,ProductEditorDraft,ProductBarcodeInput } from '../../../products/product-editor-contracts.ts';
-import { ProductEditorController,actualSpecSelection,hasUnresolvedSpecSelection } from '../../../products/product-editor-state.ts';
-import { HttpQueryError } from '../../../transport/http-query.ts';
-import { useProductRead,ReadNotice } from './read.tsx';
-import { productTabs,priceFields,SchemeConsumer } from './detail.tsx';
-import { ConfirmDialog } from '../common/confirm-dialog.tsx';
-import { useEditorMedia } from './editor-media.tsx';
-import { EditorSizeGroupSource, GroupMembers } from './editor-size-group.tsx';
-import { EditorBarcodes } from './editor-barcodes.tsx';
-import { DraftEditorBarcodes } from './editor-draft-barcodes.tsx';
-import { EditorStock } from './editor-stock.tsx';
-import { InlineCatalogueEntry } from './inline-catalogue.tsx';
-import { EditorChoice,SpecSelection } from './editor-fields.tsx';
-import { productThicknessOptions,productCollarOptions,productTrouserOptions,productShapeOptions } from './attribute-options.ts';
-import type { SourceProductEditorOptions } from './editor-entry.tsx';
-import { BARCODE_SCHEMES } from '../../../../../../packages/application/src/barcode-generation.ts';
+import { productTabs, priceFields, SchemeConsumer } from './detail.tsx';
+import { ConfirmDialog } from '../common/ui.tsx';
+import { InlineCatalogueEntry } from './shared.tsx';
+import { productThicknessOptions, productCollarOptions, productTrouserOptions, productShapeOptions } from './shared.tsx';
+import { BARCODE_SCHEMES } from '../../../../../../packages/application/src/shared-primitives.ts';
+import { createRoot } from 'react-dom/client';
+
+const same=(a:ProductBarcodeInput,b:ProductSkuInput)=>a.colorId===b.colorId&&a.fitId===b.fitId&&a.sizeId===b.sizeId;
+export interface DraftBarcodeAxes {readonly colorIds:readonly string[];readonly fitIds:readonly string[];readonly sizeIds:readonly string[]}
+export function EditorBarcodes(p:{active:boolean;canSupplement?:boolean;canAddMain?:boolean;addMain?:(skuId:string,barcode:string)=>void;skus:readonly ProductSkuInput[];barcodes:readonly ProductBarcodeInput[];draft:readonly ProductBarcodeInput[];names:ReadonlyMap<string,string>;change:(rows:ProductBarcodeInput[])=>void;generateSkuIds?:readonly string[];changeGenerateSkuIds?:(ids:string[])=>void;preview?:DraftBarcodeAxes}){
+ const [page,setPage]=useState(1),[size,setSize]=useState<20|50|100>(50),[selected,setSelected]=useState<ProductSkuInput|null>(null),[adding,setAdding]=useState(false),[addingMain,setAddingMain]=useState(false),[text,setText]=useState(''),[error,setError]=useState('');
+ const table=useRef<HTMLDivElement>(null),position=useRef({left:0,top:0});
+ useLayoutEffect(()=>{if(p.active&&table.current){table.current.scrollLeft=position.current.left;table.current.scrollTop=position.current.top;}},[p.active,page,size]);
+ if(!p.active)return null;
+ const all=[...p.barcodes,...p.draft],records=selected?all.filter(x=>same(x,selected)):[];
+ const axes=p.preview?{colors:[...new Set(p.preview.colorIds)],fits:[...new Set(p.preview.fitIds)],sizes:[...new Set(p.preview.sizeIds)]}:null;
+ const count=axes?axes.colors.length*axes.fits.length*axes.sizes.length:p.skus.length,tooLarge=count>PRODUCT_MAINTENANCE_MAX_SKUS;
+ const total=tooLarge?0:count,currentPage=Math.min(page,Math.max(1,Math.ceil(total/size)));
+ const previewRows=axes&&!tooLarge?Array.from({length:Math.min(size,Math.max(0,total-(currentPage-1)*size))},(_,offset)=>{const i=(currentPage-1)*size+offset;return {colorId:axes.colors[Math.floor(i/(axes.fits.length*axes.sizes.length))]!,fitId:axes.fits[Math.floor(i/axes.sizes.length)%axes.fits.length]!,sizeId:axes.sizes[i%axes.sizes.length]!};}):[];
+ const eligibleIds=p.changeGenerateSkuIds&&p.canSupplement?p.skus.filter(sku=>sku.id&&sku.enabled&&!all.some(x=>same(x,sku)&&x.kind==='MAIN')).map(sku=>sku.id!):[];
+ const selectedSet=new Set(p.generateSkuIds??[]),allEligibleChecked=eligibleIds.length>0&&eligibleIds.every(id=>selectedSet.has(id));
+ return <><div className="pc-section-line"><h3>当前规格条码</h3>{p.changeGenerateSkuIds&&eligibleIds.length>0&&<button type="button" className="btn ghost" onClick={()=>p.changeGenerateSkuIds?.(allEligibleChecked?[]:eligibleIds)}>{allEligibleChecked?'取消全选补码':`一键勾选缺码规格（${eligibleIds.length}）`}</button>}</div>{p.changeGenerateSkuIds&&<small className="hint">按商品配置的颜色、尺码组和版型生成规格；勾选补码只给无主码的已启用规格补生成，不覆盖已有主码。</small>}<div ref={table} onScroll={event=>{position.current={left:event.currentTarget.scrollLeft,top:event.currentTarget.scrollTop};}} className="pc-detail-table pc-barcode-table"><table><thead><tr>{['颜色','版型','尺码','当前主条码','历史 / 兼容条码',...(p.changeGenerateSkuIds?['补生成主码']:[]),'操作'].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{axes?previewRows.map(row=><tr data-draft-spec="true" key={JSON.stringify([row.colorId,row.fitId,row.sizeId])}><td>{p.names.get(row.colorId)??row.colorId}</td><td>{p.names.get(row.fitId)??row.fitId}</td><td>{p.names.get(row.sizeId)??row.sizeId}</td><td className="pc-barcode-code">未生成</td><td className="pc-barcode-code">—</td>{p.changeGenerateSkuIds&&<td/>}<td/></tr>):p.skus.slice((currentPage-1)*size,currentPage*size).map(sku=>{const bound=all.filter(x=>same(x,sku)),main=bound.find(x=>x.kind==='MAIN'),old=bound.filter(x=>x.kind==='CONFIRMED_OLD');return <tr key={sku.id??sku.skuCode}><td>{p.names.get(sku.colorId)??sku.colorId}</td><td>{p.names.get(sku.fitId)??sku.fitId}</td><td>{p.names.get(sku.sizeId)??sku.sizeId}</td><td className="pc-barcode-code">{main?.barcode??'未生成'}{main?.enabled===false?'（停用）':''}</td><td className="pc-barcode-code">{old[0]?.barcode??'—'}{old.length>1&&<button type="button" className="btn ghost" onClick={()=>{setSelected(sku);setAdding(false);setAddingMain(false);}}>+{old.length-1} 更多</button>}</td>{p.changeGenerateSkuIds&&<td><input type="checkbox" aria-label={`补生成主码 ${p.names.get(sku.colorId)??sku.colorId} ${p.names.get(sku.fitId)??sku.fitId} ${p.names.get(sku.sizeId)??sku.sizeId}`} disabled={!p.canSupplement||!sku.id||!sku.enabled||!!main} checked={!!sku.id&&(p.generateSkuIds??[]).includes(sku.id)} onChange={event=>{if(!sku.id)return;const ids=p.generateSkuIds??[];p.changeGenerateSkuIds?.(event.target.checked?[...ids,sku.id]:ids.filter(id=>id!==sku.id));}}/></td>}<td><button type="button" className="btn ghost" onClick={()=>{setSelected(sku);setAdding(false);setAddingMain(false);}}>查看</button><button type="button" className="btn ghost" disabled={p.canSupplement===false||!sku.id} title={p.canSupplement===false?'当前未提供商品保存能力':!sku.id?'请先保存后再补旧码':'补充旧码，不替换主条码'} onClick={()=>{setSelected(sku);setText('');setError('');setAddingMain(false);setAdding(true);}}>补充历史 / 兼容条码</button>{p.addMain&&<button type="button" className="btn ghost" disabled={!p.canAddMain||!sku.id||!sku.enabled||!!main} title={!p.canAddMain?'请先保存或放弃当前修改，并确认已有默认方案。':undefined} onClick={()=>{setSelected(sku);setText('');setError('');setAddingMain(true);setAdding(true);}}>指定主条码</button>}</td></tr>;})}</tbody></table>{tooLarge?<div className="empty" role="alert">所选组合超出商品规格上限，请减少颜色、版型或尺码；尚未生成条码。</div>:!total&&<div className="empty">{axes?'先选择颜色、版型和完整尺码组，即可预览待保存组合。':'新规格保存后可查看条码。'}</div>}</div>{total>0&&<Pagination className="pc-pagination" page={currentPage} size={size} total={total} unit="条" selectLabel="每页条数" pageSizes={[20,50,100]} change={next=>{position.current={left:0,top:0};setPage(next);}} sizeChange={next=>{if(next===20||next===50||next===100){position.current={left:0,top:0};setPage(1);setSize(next);}}}/>}
+ {selected&&<SourceModal title={adding?(addingMain?'指定主条码':'添加旧条码'):'查看全部条码'} close={()=>setSelected(null)} footer={<><button type="button" className="btn" onClick={()=>setSelected(null)}>{adding?'取消':'关闭'}</button>{adding&&<button type="button" className="btn primary" onClick={()=>{if(!selected.id||(addingMain?(!p.canAddMain||!selected.enabled||all.some(x=>same(x,selected)&&x.kind==='MAIN')):p.canSupplement===false))return;if(!text.trim()){setError('请填写条码。');return;}if(all.some(x=>x.barcode===text)){setError('此条码已在商品资料中，请核对原绑定。');return;}if(addingMain){p.addMain?.(selected.id,text);setSelected(null);return;}p.change([...p.draft,{id:null,barcode:text,colorId:selected.colorId,fitId:selected.fitId,sizeId:selected.sizeId,kind:'CONFIRMED_OLD',schemeId:null,enabled:true}]);setSelected(null);}}>确定</button>}</>}>
+ {adding?<div className="field"><p>{addingMain?'确认后提交主条码，商品现有资料与默认方案保持不变。':'回商品页保存后才会生效，原来的主条码不会变。'}</p><label>{addingMain?'主条码':'历史 / 兼容条码'}<input aria-label={addingMain?'主条码':'历史 / 兼容条码'} type="text" spellCheck={false} autoCapitalize="none" value={text} onChange={e=>{setText(e.target.value);setError('');}}/></label><div className="inline-error" role="alert">{error}</div></div>:<><table><thead><tr>{['条码','类型','操作'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{records.map(row=><tr key={row.id??row.barcode}><td>{row.barcode}{!row.enabled?'（停用）':''}</td><td>{row.kind==='MAIN'?'主条码':'已确认旧条码'}</td><td>{!row.id?<button type="button" className="btn ghost" onClick={()=>p.change(p.draft.filter(x=>x!==row))}>移除</button>:'—'}</td></tr>)}</tbody></table>{!records.length&&<div className="empty">当前规格暂无条码；补齐资料后可一键补码。</div>}</>}
+ </SourceModal>}</>;
+}
+export function DraftEditorBarcodes(p:{active:boolean;read:EditorSizeGroupRead;groupId:string;colorIds:readonly string[];fitIds:readonly string[];names:ReadonlyMap<string,string>}){
+ if(!p.active)return null;
+ const complete=!!p.groupId&&p.colorIds.length>0&&p.fitIds.length>0;
+ const {group,phase,retry,cancel}=p.read;
+ const names=new Map([...p.names,...(group?.sizes??[]).map(size=>[size.id,size.name] as const)]);
+ return <>{complete&&<ReadNotice phase={phase} retry={retry} cancel={cancel}/>}{complete&&phase==='success'&&!group&&<p role="alert">尚未取得所属尺码组资料，未推测规格组合。</p>}
+ <EditorBarcodes active canSupplement={false} skus={[]} barcodes={[]} draft={[]} names={names} change={()=>{}} preview={{colorIds:p.colorIds,fitIds:p.fitIds,sizeIds:complete?group?.sizes.map(size=>size.id)??[]:[]}}/>
+ </>;
+}
+interface Props {scope:ReadScope;reader:ProductMaintenanceReader;kind:ProductMaintenanceCandidateKind;denied:(e:HttpQueryError)=>void}
+const ClearableChoice=Select as unknown as ComponentType<Omit<SelectProps,'value'>&{value:SelectProps['value']|undefined}>;
+export function EditorChoice(p:Props&{label:string;value:string|string[]|null;labels:ReadonlyMap<string,string>;change:(ids:string[])=>void;multiple?:boolean;disabled?:boolean;onLabels?:(names:ReadonlyMap<string,string>)=>void;required?:boolean;localOptions?:readonly (readonly [string,string])[];optionLabels?:ReadonlyMap<string,string>;categoryPath?:readonly string[];categoryRows?:readonly {id:string;name:string;parentId:string|null}[];onCategorySelection?:(ids:string[],labels:string[])=>void}){
+ const [open,setOpen]=useState(false),[search,setSearch]=useState('');
+ const completeCategoryTree=p.kind==='categories'&&p.categoryRows!==undefined,localChoices=p.localOptions!==undefined;
+ const parameters={kind:p.kind,search,page:1,pageSize:20 as const};
+ const {query,snapshot}=useProductRead(p.scope,read=>p.reader.readCandidates(read),parameters,false,p.denied);
+ useEffect(()=>{if(!open||completeCategoryTree||localChoices)return;const timer=setTimeout(()=>void query.run(parameters),search?180:0);return()=>{clearTimeout(timer);query.cancel();};},[open,search,completeCategoryTree,localChoices]);
+ useEffect(()=>{if(snapshot.success)p.onLabels?.(new Map(snapshot.success.data.items.map(x=>[x.id,x.name])));},[snapshot.success]);
+ const data=snapshot.success?.parameters.search===search?snapshot.success.data:undefined;
+ const categoryRows=p.kind==='categories'?(p.categoryRows??data?.items??[]):[];
+ const ids=Array.isArray(p.value)?p.value:p.value?[p.value]:[];
+ const term=search.trim().toLocaleLowerCase();
+ const items=p.localOptions?new Map(p.localOptions.filter(([id,name])=>!term||id.toLocaleLowerCase().includes(term)||name.toLocaleLowerCase().includes(term))):new Map((data?.items??[]).map(x=>[x.id,x.name]));
+ const visible=(next:boolean)=>{setOpen(next);if(!next)setSearch('');};
+ const pending=open&&!completeCategoryTree&&!localChoices&&(snapshot.phase==='loading'||snapshot.request?.parameters.search!==search);
+ const failed=!completeCategoryTree&&!localChoices&&snapshot.phase==='error'&&snapshot.request?.parameters.search===search;
+ const retry=()=>void query.run(snapshot.request?.parameters??parameters);
+ const notice=pending?<div role="status" className="pc-option-notice">正在读取…</div>:failed
+  ?<div role="alert" className="pc-option-notice">选项读取失败<button type="button" className="pc-option-action" onClick={retry}>重试</button></div>
+  :<div className="pc-option-notice">{search||completeCategoryTree&&categoryRows.length?'没有匹配的'+p.label:'暂无'+p.label+'选项'}</div>;
+ const hasNext=!!data&&data.page*data.pageSize<data.total;
+ const footer=data&&data.items.length>0&&(pending||failed||hasNext)
+  ?<div className="pc-option-footer">
+   {(hasNext||failed)&&<button type="button" className="pc-option-action" aria-disabled={pending||undefined} onClick={()=>{
+    if(query.getSnapshot().phase==='loading')return;
+    if(failed)retry();else if(hasNext)void query.run({...parameters,page:data.page+1});
+   }}>{failed?'重试':'下一页'}</button>}
+   {pending?<span role="status" className="pc-option-notice">正在读取…</span>:failed?<span role="alert" className="pc-option-notice">选项读取失败</span>:null}
+  </div>:null;
+ type Node={value:string;label:string;disabled?:boolean;children?:Node[]};
+ const categoryNames=new Map(categoryRows.map(row=>[row.id,row.name]));
+ const categoryName=(id:string)=>categoryNames.get(id)??p.labels.get(id);
+ const nodes=new Map<string,Node>(categoryRows.map(row=>[row.id,{value:row.id,label:row.name}]));
+ const parents=new Map(categoryRows.map(row=>[row.id,row.parentId]));
+ for(const [index,id] of (p.categoryPath??[]).entries()){
+  if(!nodes.has(id))nodes.set(id,{value:id,label:categoryName(id)??'分类名称未提供'});
+  if(!parents.has(id))parents.set(id,p.categoryPath?.[index-1]??null);
+ }
+ const roots:Node[]=[];
+ for(const [id,node] of nodes){
+  const parentId=parents.get(id);
+  if(parentId){
+   let parent=nodes.get(parentId);
+   if(!parent){parent={value:parentId,label:categoryName(parentId)??'上级分类名称未提供',disabled:true,children:[]};nodes.set(parentId,parent);}
+   (parent.children??=[]).push(node);
+  }else roots.push(node);
+ }
+ const categoryValue:string[]=[];
+ if(p.kind==='categories'){
+  for(let id:string|null=ids[0]??null;id&&!categoryValue.includes(id);id=parents.get(id)??null)categoryValue.unshift(id);
+ }
+ const categoryCaption=!ids[0]?'':categoryName(ids[0])?categoryValue.map(categoryName).filter(Boolean).join(' / '):'分类名称未提供';
+
+ return <div id={'pc-detail-'+({'categories':'category','years':'year','seasons':'season','suppliers':'supplier','thicknesses':'thickness','collar-pants-types':'shape','size-groups':'group','barcode-schemes':'scheme'} as Record<string,string>)[p.kind]} className="pc-arco-host" onBlurCapture={event=>{
+  if(p.multiple||p.kind==='categories')return;
+  const next=event.relatedTarget;if(!(next instanceof Node))return;
+  const owner=event.currentTarget;let node:globalThis.Node|null=next;
+  while(node){if(owner.contains(node))return;const root:globalThis.Node=node.getRootNode();node=root instanceof ShadowRoot?root.host:null;}
+  visible(false);
+ }}><SourceControl css={editorControlCss}>{portal=>p.kind==='categories'
+  ?<Cascader aria-label={p.label} aria-required={p.required} options={roots} changeOnSelect expandTrigger="click" allowClear showSearch={{retainInputValueWhileSelect:false}} disabled={p.disabled??false} placeholder="选择商品分类" value={categoryValue} renderFormat={()=>categoryCaption?<span className="ui-single-tag">{categoryCaption}</span>:''}
+   getPopupContainer={()=>portal} dropdownMenuClassName="pc-category-options" triggerProps={{position:'bl',autoAlignPopupWidth:true,autoFitPosition:true,updateOnScroll:true,boundaryDistance:{bottom:12}}}
+   onVisibleChange={visible} {...(!completeCategoryTree?{onSearch:setSearch}:{})}
+   onChange={raw=>{const path=(Array.isArray(raw)?raw:[raw]).filter(value=>value!=null&&value!=='').map(String);if(p.onCategorySelection)p.onCategorySelection(path,path.map(id=>categoryName(id)??''));else p.change(path.length?[path.at(-1)!]:[]);}}
+   notFoundContent={notice} dropdownRender={menu=><>{menu}{footer}</>}
+  />
+  :<ClearableChoice aria-label={p.label} aria-required={p.required} disabled={p.disabled??false} {...(p.multiple?{mode:'multiple' as const}:{popupVisible:open})} showSearch allowClear filterOption={false} onFocus={event=>{
+  if(p.multiple)return;
+  const input=event.target;if(input instanceof HTMLInputElement){const view=input.closest<HTMLElement>('[role="combobox"]');if(view)view.tabIndex=-1;}
+ }}
+   value={p.multiple?ids:ids[0]} inputValue={search} onInputValueChange={setSearch} getPopupContainer={()=>portal} onVisibleChange={visible} placeholder={'选择'+p.label}
+   onChange={value=>p.change(Array.isArray(value)?value:value?[value]:[])} notFoundContent={notice}
+   renderFormat={(_option,value)=>{const id=String(value??'');const label=items.get(id)??p.optionLabels?.get(id)??p.labels.get(id)??id;return p.multiple||!label?label:<span className="ui-single-tag">{label}</span>;}}
+   dropdownRender={menu=><>{menu}{footer}</>} loading={pending}
+  >{[...items].map(([id,name])=><Select.Option key={id} value={id}>{name}</Select.Option>)}</ClearableChoice>}</SourceControl></div>;
+}
+export function SpecSelection(p:Props&{value:readonly string[];labels:ReadonlyMap<string,string>;close:()=>void;save:(ids:string[],labels:ReadonlyMap<string,string>)=>void;create?:(close:()=>void,saved:(item:CatalogueSettingsEntry)=>void)=>React.ReactNode;createUnavailableReason?:string}){
+ const [creating,setCreating]=useState(false),[search,setSearch]=useState(''),[selected,setSelected]=useState([...p.value]),[createNotice,setCreateNotice]=useState(''),[opened,setOpened]=useState(false);
+ const [known,setKnown]=useState<ReadonlyMap<string,string>>(()=>new Map(p.labels));
+ const [loaded,setLoaded]=useState<{search:string;data:ProductMaintenanceCandidatePage}|null>(null);
+ const term=search.trim(),parameters={kind:p.kind,search:term,page:1,pageSize:100 as const};
+ const {query,snapshot}=useProductRead(p.scope,read=>p.reader.readCandidates(read),parameters,false,p.denied);
+ useEffect(()=>{const timer=setTimeout(()=>void query.run(parameters),term?180:0);return()=>{clearTimeout(timer);query.cancel();};},[term]);
+ useEffect(()=>{
+  const result=snapshot.success;
+  if(!result||result.parameters.search!==term)return;
+  setLoaded(old=>({search:term,data:{...result.data,items:result.data.page>1&&old?.search===term
+    ?[...new Map([...old.data.items,...result.data.items].map(row=>[row.id,row])).values()]:result.data.items}}));
+ },[snapshot.success]);
+ const list=loaded?.search===term?loaded.data:null;
+ const items=list?.items??[],names=new Map([...p.labels,...known,...items.map(row=>[row.id,row.name] as const)]);
+ const request=snapshot.request?.parameters.search===term?snapshot.request.parameters:null;
+ const failed=!!request&&snapshot.phase==='error';
+ const pending=!failed&&(!list||!request||snapshot.phase==='loading');
+ const hasMore=!!list&&list.page*list.pageSize<list.total;
+ const label=p.kind==='colors'?'颜色':'版型';
+ const more=()=>{
+  const current=query.getSnapshot();
+  if(!list||!hasMore||pending||failed||current.phase==='loading'||current.success?.data.page!==list.page||current.success.parameters.search!==term)return;
+  void query.run({...parameters,page:list.page+1});
+ };
+ if(creating&&p.create)return p.create(()=>setCreating(false),item=>{
+  if(item.enabled){setSelected(old=>[...new Set([...old,item.id])]);setKnown(old=>new Map([...old,[item.id,item.name]]));setCreateNotice('');}
+  else setCreateNotice('已新增，但该'+label+'现已停用，未加入已选。');
+  setCreating(false);
+  void query.run(parameters);
+ });
+ return <SourceModal title={'选择'+label} close={p.close} footer={<><button type="button" className="btn ghost pc-create-left" disabled={!p.create} title={!p.create?(p.createUnavailableReason??'当前入口未提供新增'+label+'能力'):undefined} onClick={()=>{if(p.create)setCreating(true);}}>新增{label}</button><button type="button" className="btn" onClick={p.close}>取消</button><button type="button" className="btn primary" onClick={()=>p.save(selected,names)}>确定</button></>}>
+  <p className="hint pc-spec-picker-hint">选好后，记得回商品页保存。</p>
+  {createNotice&&<p role="status">{createNotice}</p>}
+  <Select className="pc-spec-picker" mode="multiple" showSearch aria-label={label+'，可多选'} placeholder={'搜索'+label+'名称或编码'} filterOption={false} inputValue={search} onInputValueChange={setSearch} value={selected} onVisibleChange={visible=>{if(visible)setOpened(true);}}
+   getPopupContainer={trigger=>trigger.closest<HTMLElement>('[role="dialog"]')??document.body} triggerProps={{position:'bl',autoAlignPopupWidth:true,autoFitPosition:true,updateOnScroll:true}}
+   onChange={(ids:string[])=>{setSelected(ids);setKnown(old=>new Map([...old,...ids.map(id=>[id,names.get(id)??id] as const)]));}}
+   renderFormat={(_,id)=>names.get(String(id))??String(id)}
+   onPopupScroll={(node:HTMLElement)=>{if(node.scrollHeight-node.scrollTop-node.clientHeight<=32)more();}}
+   notFoundContent={<span role="status">{pending?'正在读取…':failed?'读取失败':term?'没有匹配的'+label:'暂无'+label+'选项'}</span>}
+   dropdownMenuClassName="pc-spec-picker-options" dropdownRender={menu=><>{menu}{(hasMore||pending&&items.length>0)&&<span className="pc-spec-picker-count" role="status">{pending?'正在读取…':`已显示 ${items.length} / ${list?.total} 项，继续下滑`}</span>}</>}
+  >{items.map(row=><Select.Option key={row.id} value={row.id}>{row.name}</Select.Option>)}</Select>
+  {opened&&<div className="pc-spec-picker-space" aria-hidden="true"/>}
+  {failed&&<p className="inline-error" role="alert">{label}读取失败。<button type="button" className="btn ghost" onClick={()=>void query.run(request??parameters)}>重试</button></p>}
+ </SourceModal>;
+}
+type Upload={key:string;file:File;url:string;role:ProductImageRole|null;colorId:string|null;replace:ProductEditorImage|null;order:number;uploadId:string|null;error:string|null};
+type MetadataOverride={readonly id:string;readonly expectedVersion:number;readonly role:ProductImageRole|null;readonly colorId:string|null;readonly displayOrder:number};
+async function compressImageIfNeeded(file:File):Promise<File>{
+ if(file.size<=8*1024*1024||typeof createImageBitmap!=='function')return file;
+ try{
+  const bitmap=await createImageBitmap(file);
+  const maxEdge=2400,scale=Math.min(1,maxEdge/Math.max(bitmap.width,bitmap.height));
+  const width=Math.max(1,Math.round(bitmap.width*scale)),height=Math.max(1,Math.round(bitmap.height*scale));
+  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+  const ctx=canvas.getContext('2d');if(!ctx){bitmap.close();return file;}
+  ctx.drawImage(bitmap,0,0,width,height);bitmap.close();
+  for(const quality of [0.85,0.72]){
+   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));
+   if(blob&&blob.size<=8*1024*1024)return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});
+  }
+ }catch{ /* fall through to validation */ }
+ return file;
+}
+export function useEditorMedia(p:{scope:ReadScope;productId:string|null;version:number|null;capability:ProductEditorCapability;controller:ProductEditorController;active:boolean;locked:boolean;changed:()=>void;denied:(e:HttpQueryError)=>void}){
+ const [uploads,setUploads]=useState<Upload[]>([]),[removed,setRemoved]=useState<ProductEditorImage[]>([]),[promotedMainId,setPromotedMainId]=useState<string|null>(null),[error,setError]=useState('');const rows=useRef(uploads);rows.current=uploads;const urls=useRef(new Set<string>()),requests=useRef(new Map<string,AbortController>()),alive=useRef(false);
+ const parameters={productId:p.productId??''};const metadata=useProductRead(p.scope,p.capability.media?.readImages,parameters,p.active&&!!p.productId,p.denied);const native=metadata.snapshot.success?.data;
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;for(const r of requests.current.values())r.abort();queueMicrotask(()=>{if(!alive.current){for(const url of urls.current)URL.revokeObjectURL(url);urls.current.clear();}});};},[]);
+ const upload=async(row:Upload)=>{if(!p.capability.mediaUpload)return;const own=new AbortController();requests.current.get(row.key)?.abort();requests.current.set(row.key,own);const signal=AbortSignal.any([own.signal,p.scope.signal]);try{const prepared=await compressImageIfNeeded(row.file);if(signal.aborted||!alive.current)return;if(prepared.size>8*1024*1024){setUploads(old=>old.map(x=>x.key===row.key?{...x,error:'图片太大，自动压缩后仍超过 8 MB，请换一张再试。'}:x));return;}const result=await p.capability.mediaUpload({file:prepared,productId:p.productId,commandKey:p.controller.reserveRequestKey(),uploadKey:row.key,signal});if(!signal.aborted&&alive.current)setUploads(old=>old.map(x=>x.key===row.key?{...x,file:prepared,uploadId:result.uploadId,error:null}:x));}catch(e){if(signal.aborted||!alive.current)return;if((e instanceof HttpQueryError||e instanceof ProductMaintenanceError)&&(e.kind==='forbidden'||e.kind==='unauthenticated')){p.denied(e instanceof HttpQueryError?e:new HttpQueryError(e.kind,e.code));p.scope.dispose();}else setUploads(old=>old.map(x=>x.key===row.key?{...x,error:e instanceof Error?e.message:'图片准备失败'}:x));}finally{if(requests.current.get(row.key)===own)requests.current.delete(row.key);}};
+ const removeUpload=(key:string)=>{requests.current.get(key)?.abort();requests.current.delete(key);const row=rows.current.find(x=>x.key===key);if(row){URL.revokeObjectURL(row.url);urls.current.delete(row.url);}setUploads(old=>old.filter(x=>x.key!==key));};
+ const add=(files:File[],role:ProductImageRole|null,colorId:string|null,replaceId?:string)=>{if(p.locked)return;setError('');const oldUpload=replaceId?rows.current.find(x=>x.key===replaceId):null;const replacement=oldUpload?.replace??(replaceId?native?.images.find(x=>x.id===replaceId)??null:null);if(!role&&!replacement){setError('新增图片请选择分类。');return;}if(p.productId&&(!native||native.version!==p.version)){setError('请先重新读取当前商品的图片资料。');return;}let nextOrder=Math.max(-1,...(native?.images??[]).map(x=>x.displayOrder),...rows.current.map(x=>x.order))+1;const picked=role==='MAIN'?files.slice(0,1):files;for(const rawFile of picked){if(!['image/png','image/jpeg','image/webp'].includes(rawFile.type)){setError('支持 PNG、JPEG、WebP 格式图片。');continue;}if(oldUpload)removeUpload(oldUpload.key);const key=p.capability.newRequestKey(),url=URL.createObjectURL(rawFile);urls.current.add(url);const row:Upload={key,file:rawFile,url,role,colorId,replace:replacement,order:replacement?.displayOrder??nextOrder++,uploadId:null,error:null};if(role==='MAIN'&&!replacement)setPromotedMainId(null);setUploads(old=>[...(role==='MAIN'&&!replacement?old.map(x=>x.role==='MAIN'?{...x,role:'DETAIL' as const}:x):old),row]);p.changed();void upload(row);}};
+ const setMain=(id:string)=>{if(p.locked)return;const pendingUpload=rows.current.find(x=>x.key===id);if(pendingUpload){setPromotedMainId(null);setUploads(old=>old.map(x=>x.key===id?{...x,role:'MAIN',colorId:null}:x.role==='MAIN'?{...x,role:'DETAIL'}:x));p.changed();return;}const existing=native?.images.find(x=>x.id===id);if(!existing)return;setPromotedMainId(existing.role==='MAIN'&&existing.colorId===null?null:existing.id);setUploads(old=>old.map(x=>x.role==='MAIN'?{...x,role:'DETAIL'}:x));p.changed();};
+ const hasPendingMain=uploads.some(x=>x.role==='MAIN');
+ const activePromoted=promotedMainId&&!removed.some(r=>r.id===promotedMainId)&&!uploads.some(u=>u.replace?.id===promotedMainId)?native?.images.find(x=>x.id===promotedMainId)??null:null;
+ const metadataChanges:MetadataOverride[]=[];
+ for(const img of native?.images??[]){if(removed.some(r=>r.id===img.id)||uploads.some(u=>u.replace?.id===img.id))continue;if(activePromoted&&img.id===activePromoted.id){if(img.role!=='MAIN'||img.colorId!==null)metadataChanges.push({id:img.id,expectedVersion:img.version,role:'MAIN',colorId:null,displayOrder:img.displayOrder});}else if(img.role==='MAIN'&&(hasPendingMain||activePromoted)){metadataChanges.push({id:img.id,expectedVersion:img.version,role:'DETAIL',colorId:null,displayOrder:img.displayOrder});}}
+ const overrideMap=new Map(metadataChanges.map(x=>[x.id,x] as const));
+ const changes:ProductImageChange[]=[...removed.map(x=>({action:'REMOVE' as const,id:x.id,expectedVersion:x.version})),...metadataChanges.map(x=>({action:'EDIT_METADATA' as const,...x})),...uploads.filter(x=>x.uploadId).map(x=>x.replace?{action:'REPLACE' as const,id:x.replace.id,expectedVersion:x.replace.version,uploadId:x.uploadId!,role:x.role,colorId:x.colorId,displayOrder:x.order}:{action:'ADD' as const,uploadId:x.uploadId!,role:x.role!,colorId:x.colorId,displayOrder:x.order})];
+ const canEdit=!!p.capability.mediaUpload&&!p.locked&&(!p.productId||!!native&&native.version===p.version);
+ const images=[...(native?.images??[]).filter(x=>!removed.some(r=>r.id===x.id)&&!uploads.some(r=>r.replace?.id===x.id)).map((x,index)=>{const over=overrideMap.get(x.id);const effRole=over?over.role:x.role,effColor=over?over.colorId:x.colorId;return {id:x.id,label:`${effRole??'未分类图片'} ${index+1}`,thumbnailUrl:x.thumbnailState==='READY'?x.thumbnailUrl??'':'',role:effRole,colorId:effColor};}),...uploads.map(x=>({id:x.key,label:x.file.name,thumbnailUrl:x.url,role:x.role,colorId:x.colorId,uploading:!x.uploadId&&!x.error}))];
+ return {changes,isUploading:()=>requests.current.size>0,pending:uploads.some(x=>!x.uploadId),dirty:uploads.length>0||removed.length>0||metadataChanges.length>0,render:(colors:readonly {id:string;label:string}[])=> <>{p.productId&&<ReadNotice phase={metadata.snapshot.phase} retry={()=>void metadata.query.run(parameters)} cancel={()=>metadata.query.cancel()}/>} {native&&native.version!==p.version&&<p role="alert">图片与商品版本不一致，请重新读取图片资料后修改。<button type="button" className="btn ghost" disabled={p.locked} onClick={()=>void metadata.query.run(parameters)}>重新读取图片资料</button></p>}{error&&<p className="inline-error" role="alert">{error}</p>}{(!p.productId||native)&&<ProductPhotos images={images} colors={colors} scope={p.scope} denied={p.denied} {...(!canEdit?{unavailableEditReason:p.locked?'当前图片操作已锁定，暂不能添加图片。':!p.capability.mediaUpload?'当前入口未接通图片暂存能力，暂不能添加图片。':'尚未确认当前商品图片版本，暂不能添加图片。'}:{})} readOriginal={async(id,signal)=>{const local=uploads.find(x=>x.key===id);if(local)return local.url;if(!p.capability.media||!p.productId)throw new Error('原图读取尚未接入');return (await p.capability.media.readOriginal({parameters:{productId:p.productId,imageId:id},signal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:p.productId})).url;}} {...(canEdit?{edit:{add,setMain,remove:(id:string)=>{if(uploads.some(x=>x.key===id))removeUpload(id);else{const image=native?.images.find(x=>x.id===id);if(image)setRemoved(old=>[...old,image]);if(promotedMainId===id)setPromotedMainId(null);}p.changed();}}}:{})}/>} {uploads.filter(x=>!x.uploadId).map(x=><p key={x.key} role={x.error?'alert':'status'}>{x.file.name}：{x.error??'正在上传图片…'}{x.error&&<button type="button" className="btn ghost" disabled={p.locked} onClick={()=>{setUploads(old=>old.map(row=>row.key===x.key?{...row,error:null}:row));void upload(x);}}>重试上传</button>}<button type="button" className="btn ghost" disabled={p.locked} onClick={()=>removeUpload(x.key)}>移除</button></p>)}</>};
+}
+export interface EditorSizeGroupRead {
+ readonly group: DictionarySizeGroup | null;
+ readonly phase: string;
+ readonly retry: () => void;
+ readonly cancel: () => void;
+}
+
+export function EditorSizeGroupSource(p:{scope:ReadScope;reader:ProductEditorCapability['dictionaryReader'];id:string;name:string;active:boolean;denied:(e:HttpQueryError)=>void;children:(read:EditorSizeGroupRead)=>ReactNode}){
+ const [started,setStarted]=useState(p.active);
+ useEffect(()=>{if(p.active&&!started)setStarted(true);},[p.active,started]);
+ const parameters={groupId:p.id,search:p.name};
+ const {query,snapshot}=useProductRead(p.scope,async read=>{
+  for(let page=1;;page++){
+   read.signal.throwIfAborted();
+   const data=await p.reader.readSizeGroups({...read,parameters:{search:read.parameters.search,page,pageSize:100}});
+   read.signal.throwIfAborted();
+   const group=data.items.find(item=>item.id===read.parameters.groupId);
+   if(group)return group;
+   if(page*data.pageSize>=data.total)return null;
+  }
+ },parameters,!!p.id&&(p.active||started),p.denied);
+ return p.children({group:p.scope.active&&snapshot.phase==='success'&&snapshot.success?.parameters.groupId===p.id?snapshot.success.data:null,phase:snapshot.phase,
+  retry:()=>{if(p.id)void query.run(parameters);},cancel:()=>query.cancel()});
+}
+export function GroupMembers(p:{active:boolean;read:EditorSizeGroupRead;children:(members:ReactNode)=>ReactNode}){
+ if(!p.active)return null;
+ const {group,phase,retry,cancel}=p.read;
+ return p.children(<><ReadNotice phase={phase} retry={retry} cancel={cancel}/>{group&&<small className="hint">{group.sizes.map(x=>x.name).join(' / ')||'该组没有有效尺码'}</small>}{phase==='success'&&!group&&<small className="hint">所属尺码组资料未取得</small>}</>);
+}
+export function EditorStock(p:{active:boolean;scope:ReadScope;product:Selection;reader:ProductEditorCapability['stock'];denied:(e:HttpQueryError)=>void;open:((product:Selection)=>Promise<boolean>)|undefined}){
+ const [mode,setMode]=useState<'NON_ZERO'|'ALL'>('NON_ZERO');const parameters:ProductStockOverviewQuery={productId:entityId('product',p.product.id),warehouseMode:mode};const {query,snapshot}=useProductRead<ProductStockOverviewQuery,ProductStockOverviewResult|null>(p.scope,p.reader?.readOverview,parameters,p.active,p.denied,{revalidateOnActivation:true}),data=snapshot.success?.data;
+ if(!p.active)return null;
+ return <><StockReadNotice phase={snapshot.phase} hasPrevious={!!data} retry={()=>void query.run(parameters)} cancel={()=>query.cancel()}/>{data&&<><div className="pc-stock-head"><strong>{data.coverage==='ALL_BUSINESS_WAREHOUSES'?'总库存':'当前可查看库存'}：{data.total.state==='KNOWN'?formatQuantity(data.total.quantity!):'未知'}</strong><div><button type="button" className="btn ghost" onClick={()=>{const next=data.warehouseMode==='ALL'?'NON_ZERO':'ALL';setMode(next);void query.run({...parameters,warehouseMode:next});}}>{data.warehouseMode==='ALL'?'仅看有库存':'查看全部仓库'}</button>{p.open&&<button type="button" className="btn ghost" onClick={()=>void p.open!(p.product)}>查看详细库存</button>}</div></div><table className="pc-stock-overview" aria-busy={snapshot.phase==='loading'}><thead><tr><th>仓库</th><th className="num">现存量</th></tr></thead><tbody>{data.items.map(row=><tr key={row.warehouseId}><td>{row.warehouseName}</td><td className="num">{row.state==='KNOWN'?formatQuantity(row.quantity!):'未知'}</td></tr>)}</tbody></table>{!data.items.length&&<div className="empty">{data.counts.unknownWarehouses?'存在未知库存，尚不能确认全仓为 0':!data.counts.authorizedWarehouses?'当前暂无可查看仓库':data.coverage==='ALL_BUSINESS_WAREHOUSES'?'各仓库当前库存为 0':'当前可查看仓库库存为 0'}</div>}</>}{snapshot.phase==='success'&&!data&&<div className="empty">商品库存资料未取得</div>}</>;
+}
 const currentSchemeId=BARCODE_SCHEMES.y2026, priorSchemeId=BARCODE_SCHEMES.y2023;
 const suitCategories=new Set(['西服','西裤']);
 const thicknessChoices=productThicknessOptions.map(name=>[name,name] as const);
@@ -198,4 +426,13 @@ function ProductEditorSession(p:SourceProductEditorOptions&{initialBaseline:Prod
 
  {scheme&&<SchemeConsumer scope={scope} http={p.http} onAccessFailure={p.onAccessFailure} schemeId={scheme} close={()=>setScheme(null)}/>}
  </div>;
+}
+export interface SourceProductEditorOptions extends ProductEditorProps {readonly http:HttpQueryOptions;readonly onCanDiscardChange?:(guard:(()=>boolean)|null)=>void;readonly onUnresolvedWriteChange?:(guard:(()=>boolean)|null)=>void;readonly onRequestClose?:()=>void;readonly catalogueOptions?:import('../catalogue/pages.tsx').CataloguePageOptions}
+export function mountProductEditor(host:HTMLElement,options:SourceProductEditorOptions){
+ if(!options.parent.active)return()=>{};
+ const scope=new ReadScope(options.parent.identity,options.parent.routeInstanceId+':product-editor',options.productId,()=>{});
+ const abort=()=>scope.dispose();options.parent.signal.addEventListener('abort',abort,{once:true});
+
+ const root=createRoot(host);root.render(<ProductEditor {...options} parent={scope}/>);let disposed=false;
+ return()=>{if(disposed)return;disposed=true;options.parent.signal.removeEventListener('abort',abort);root.unmount();scope.dispose();};
 }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { InventoryWindowModel } from './model.ts';
-import { createInventoryRenderPlan, inventoryDOMScrollTop, inventoryModelViewport } from './render-plan.ts';
-import { syntheticPage, testAddress, testLayout, testViewport } from './fixtures.ts';
+import { InventoryWindowModel } from './index.ts';
+import { createInventoryRenderPlan, inventoryDOMScrollTop, inventoryModelViewport } from './index.ts';
+import { syntheticPage, testAddress, testLayout, testViewport } from '../../../../../tests/support/windowing-fixtures.ts';
 
 for (const count of [100, 200, 500]) test(`native-table plan is bounded for ${count} complete products`, () => {
   let reads = 0;

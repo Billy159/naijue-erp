@@ -1,9 +1,9 @@
-import { requireDomain } from "../../packages/domain/src/errors.ts";
-import type { SalesBusinessType, SalesDocument, SalesDraft, SalesLineRow } from "../../packages/domain/src/documents.ts";
-import type { SkuRow } from "../../packages/domain/src/catalog.ts";
-import { businessDate, entityId, minorAmount, multiplyMoney, negateQuantity, quantity, version } from "../../packages/domain/src/values.ts";
-import type { EntityKind, EntityId } from "../../packages/domain/src/values.ts";
-import type { ActorContext, SalesBusinessRules, SalesAuthorization, SalesCurrentIdentity } from "../../packages/application/src/ports.ts";
+import { requireDomain } from "../../packages/domain/src/index.ts";
+import type { SalesBusinessType, SalesDocument, SalesDraft, SalesLineRow } from "../../packages/domain/src/index.ts";
+import type { SkuRow } from "../../packages/domain/src/index.ts";
+import { businessDate, entityId, minorAmount, multiplyMoney, negateQuantity, quantity, version } from "../../packages/domain/src/index.ts";
+import type { EntityKind, EntityId } from "../../packages/domain/src/index.ts";
+import type { ActorContext, SalesBusinessRules, SalesAuthorization, SalesCurrentIdentity } from "../../packages/application/src/sales-service.ts";
 import { createSalesService } from "../../packages/application/src/sales-service.ts";
 import { balanceKey, SyntheticStore } from "./synthetic-store.ts";
 

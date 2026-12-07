@@ -3,13 +3,12 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import Fastify from "fastify";
 import type { IncomingMessage } from "node:http";
-import type { ActorContext } from "../../../packages/application/src/ports.ts";
-import type { InventoryLedgerQueryDependencies, TrustedInventoryLedgerSnapshotReader } from "../../../packages/application/src/inventory-ledger-query-contracts.ts";
-import { DomainError } from "../../../packages/domain/src/errors.ts";
+import type { ActorContext } from "../../../packages/application/src/sales-service.ts";
+import type { InventoryLedgerQueryDependencies, TrustedInventoryLedgerSnapshotReader } from "../../../packages/application/src/inventory-services.ts";
+import { DomainError } from "../../../packages/domain/src/index.ts";
 import { inventoryActor, inventoryId, inventoryScope, ledgerDisplayEntry, ledgerEntry, ledgerNumberedParameters, ledgerParameters, ledgerSnapshot } from "../../../tests/support/synthetic-inventory-ledger-query.ts";
 import { createSalesSessionAuthenticator } from "./authentication.ts";
-import { createInventoryLedgerQueryHttpPlugin } from "./inventory-ledger-query-http.ts";
-import type { InventoryLedgerQueryHttpOptions } from "./inventory-ledger-query-http.ts";
+import { createInventoryLedgerQueryHttpPlugin, type InventoryLedgerQueryHttpOptions } from "./inventory-http.ts";
 const URL = "/inventory/ledger/query";
 async function setup(t: TestContext, options: { authenticate?: InventoryLedgerQueryHttpOptions["authenticate"]; reader?: TrustedInventoryLedgerSnapshotReader; authorization?: InventoryLedgerQueryDependencies["authorization"] } = {}) {
   const app = Fastify({ logger: false }); t.after(() => app.close()); const calls = { authorize: 0, read: 0 };

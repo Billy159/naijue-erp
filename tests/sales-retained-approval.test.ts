@@ -1,11 +1,11 @@
 /** SYNTHETIC immutable-history proof; no database or source-specific authorization. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertHistoricalUnknownRowsUnchanged, certifyRetainedSalesApproval, retainedSalesApprovalSnapshot, SALES_RETAINED_APPROVAL_MAX_HISTORY } from '../packages/application/src/sales-retained-approval.ts';
-import type { SalesRetainedApprovalEvent } from '../packages/application/src/sales-retained-approval.ts';
-import { salesChangeEvidence } from '../packages/application/src/sales-change-evidence.ts';
-import type { SalesDocument } from '../packages/domain/src/documents.ts';
-import { version, quantity, minorAmount } from '../packages/domain/src/values.ts';
+import { assertHistoricalUnknownRowsUnchanged, certifyRetainedSalesApproval, retainedSalesApprovalSnapshot, SALES_RETAINED_APPROVAL_MAX_HISTORY } from '../packages/application/src/sales-domain-rules.ts';
+import type { SalesRetainedApprovalEvent } from '../packages/application/src/sales-domain-rules.ts';
+import { salesChangeEvidence } from '../packages/application/src/sales-domain-rules.ts';
+import type { SalesDocument } from '../packages/domain/src/index.ts';
+import { version, quantity, minorAmount } from '../packages/domain/src/index.ts';
 import { actor, ids, sid, syntheticDraft } from './support/synthetic-fixtures.ts';
 const time = '2026-11-02T10:00:00.000Z';
 const owner = {};
@@ -196,7 +196,7 @@ test('historical origin provenance rejects a truncated prefix even if first visi
 });
 test('verified migration origin permits legitimate version-four import without fabricated runtime prefix', async () => {
     const { approved, current, events } = fixture();
-    const { historicalSaleOriginProjection } = await import('../packages/application/src/sales-retained-approval.ts');
+    const { historicalSaleOriginProjection } = await import('../packages/application/src/sales-domain-rules.ts');
     const origin = { ...approved, lines: approved.lines.map(l => ({ ...l, quantity: quantity('-10') })) };
     const final = { ...current, lines: origin.lines };
     const history = { events, migrationOrigin: origin, assertCurrent() { } };

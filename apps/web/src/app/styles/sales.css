@@ -1,25 +1,4 @@
-/* Authoritative page composition; shared rules have one source. Bundled at build time. */
-@import "./shared/product-toolbar.css";
-@import "./pages/sales-1.css";
-@import "./shared/product-dialog.css";
-@import "./shared/inventory-controls.css";
-@import "./shared/transfer-workbench.css";
-@import "./shared/sales-workbench.css";
-@import "./shared/product-finder.css";
-@import "./shared/matrix.css";
-@import "./shared/entity-picker.css";
-@import "./shared/sales-returns.css";
-@import "./shared/settings-account.css";
-@import "./shared/inventory-query.css";
-@import "./shared/surface-controls.css";
-@import "./shared/sales-layout.css";
-@import "./shared/confirmations.css";
-@import "./shared/sales-controls.css";
-@import "./shared/sales-editor.css";
-@import "./shared/approved-header-navigation.css";
-
-/* Same readonly product drawer used by inventory; document sheet remains active. */
-@import "./shared/product-detail.css";
-@import "./shared/list-page-spacing.css";
-@import "./pages/sales-list-polish.css";
-@import "./pages/sales-document-polish.css";
+@import "./shared/shell-common.css";
+@import "./shared/route-common.css";
+#page [data-document-list="sales"]>.ui-query-note[data-pending="false"]{color:var(--ca-ink-2)}#page [data-document-list="sales"] .tc-list-scroll th{height:36px!important}#page [data-document-list="sales"] .tc-list-scroll td{height:40px!important}#page [data-document-list="sales"] .tc-list-scroll .tc-product-tags{gap:8px}#page [data-document-list="sales"] .tc-list-scroll span.tc-product-tag{padding:0;background:transparent}.main #page:has(>.sale-editor){padding-block-start:12px;padding-inline:var(--ui-page-space)}#page .sale-editor .sale-head.tc-head{min-height:32px}
+@media (min-width:1101px){#page .sale-editor .sale-payment-row{grid-template-columns:repeat(2,minmax(0,calc((100% - 16px) / 3))) minmax(0,1fr) 72px}}

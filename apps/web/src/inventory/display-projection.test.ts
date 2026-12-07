@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { makeSyntheticInventoryProduct } from '../../tests/synthetic-reader.ts';
-import { emptyInventoryFilter, type InventoryProduct, type InventoryOutputData, type StockCell } from './contracts.ts';
-import { knownDisplaySources, projectInventoryColors } from './display-projection.ts';
-import { totalOf } from './model.ts';
-import { inventoryWorkbookRows, createInventoryPrintHtml } from './output-adapter.ts';
+import { makeSyntheticInventoryProduct } from '../../../../tests/support/synthetic-reader.ts';
+import { emptyInventoryFilter, type InventoryProduct, type InventoryOutputData, type StockCell } from './index.ts';
+import { knownDisplaySources, projectInventoryColors } from './index.ts';
+import { totalOf } from './index.ts';
+import { inventoryWorkbookRows, createInventoryPrintHtml } from './index.ts';
 
 const product = () => makeSyntheticInventoryProduct(1, emptyInventoryFilter());
 

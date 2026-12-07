@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { CATALOGUE_PRICE_KEYS } from '../../../../packages/application/src/catalogue-price-input.ts';
-import type { ProductWriteValues } from './product-editor-contracts.ts';
+import { CATALOGUE_PRICE_KEYS } from '../../../../packages/application/src/shared-primitives.ts';
+import type { ProductWriteValues } from './index.ts';
 export interface ProductEditorPriceProps { readonly values:Pick<ProductWriteValues,'prices'>; readonly disabled:boolean; readonly change:(patch:Partial<Pick<ProductWriteValues,'prices'>>)=>void; readonly setError:(message:string)=>void }
 export const productPriceSourceLabels=['采购价','零售价','五级批发价（工厂店供货价）','六级批发价（贴牌价）','七级批发价（批发价）','八级批发价（代理商供货价）','九级批发价（工厂店零售价）','十级批发价（葛玉珠）','最低售价'] as const;
 export function ProductPriceSourceBody(props:{readonly value:(key:typeof CATALOGUE_PRICE_KEYS[number],label:string,index:number)=>ReactNode}){

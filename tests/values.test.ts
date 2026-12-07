@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addMoney, addQuantity, businessDate, decimalToMinor, minorAmount, multiplyMoney, negateQuantity, quantity, QUANTITY_MAX, QUANTITY_MIN, version } from "../packages/domain/src/values.ts";
-import { requestHash } from "../packages/application/src/request-hash.ts";
+import { addMoney, addQuantity, businessDate, decimalToMinor, minorAmount, multiplyMoney, negateQuantity, quantity, QUANTITY_MAX, QUANTITY_MIN, version } from "../packages/domain/src/index.ts";
+import { requestHash } from "../packages/application/src/shared-primitives.ts";
 
 test("SYNTHETIC: quantity signed bigint boundaries are exact, not JS-number limited", () => {
   assert.equal(quantity(QUANTITY_MAX.toString()), QUANTITY_MAX);

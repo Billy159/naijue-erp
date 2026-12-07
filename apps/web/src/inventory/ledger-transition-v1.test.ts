@@ -3,10 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {checkedLedgerPage,createInventoryLedgerHttpReader} from './ledger-http-reader.ts';
-import {HttpQueryError} from '../transport/http-query.ts';
-import type {QueryRead} from '../loading/latest-query.ts';
-import type {InventoryLedgerEntry,InventoryLedgerQuery} from '../../../../packages/application/src/inventory-ledger-query-contracts.ts';
+import {checkedLedgerPage,createInventoryLedgerHttpReader} from './index.ts';
+import {HttpQueryError} from '../transport/index.ts';
+import type {QueryRead} from '../loading/index.ts';
+import type {InventoryLedgerEntry,InventoryLedgerQuery} from '../../../../packages/application/src/inventory-services.ts';
 import {inventoryActor,inventoryId,ledgerDisplayEntry,ledgerNumberedParameters,ledgerParameters,ledgerRead,ledgerSnapshot} from '../../../../tests/support/synthetic-inventory-ledger-query.ts';
 const header='X-Naijue-Ledger-Transition',version='recorded-v1';
 function read(parameters=ledgerNumberedParameters(),signal=new AbortController().signal):QueryRead<InventoryLedgerQuery>{return {parameters,signal,identity:{accountId:inventoryActor.accountId,sessionRevision:'1',permissionRevision:'1'},routeInstanceId:'layer2',entityId:parameters.skuId};}
@@ -70,9 +70,9 @@ test('LIVE layer2 browser abort: cancellation while streaming a correctly echoed
   const pending=r.readLedger(read(undefined,controller.signal));await started;controller.abort();await assert.rejects(pending,error('aborted'));assert.equal(cancelled,1);
 });
 test('LIVE layer2 RED pure view: exact known strings/zero/negative and unchanged unknown labels, no current inventory reconstruction',async()=>{
-  const {ledgerBalanceTransitionView:view}=await import('./ledger-balance-transition-view.ts');
+  const {ledgerBalanceTransitionView:view}=await import('./index.ts');
   assert.deepEqual(view({state:'KNOWN',before:'9007199254740993',after:'9007199254740995',reason:'RECORDED_BALANCE_TRANSITION'}),{text:'9,007,199,254,740,993 → 9,007,199,254,740,995',title:'本条流水已保存的变化前后库存'});
   assert.equal(view({state:'KNOWN',before:'-2',after:'0',reason:'RECORDED_BALANCE_TRANSITION'}).text,'-2 → 0');
   assert.deepEqual(view({state:'UNKNOWN',before:null,after:null,reason:'NO_RECORDED_BALANCE_TRANSITION'}),{text:'未知 → 未知',title:'未保存本条流水的变化前后库存'});
-  const drawer=readFileSync(new URL('../app/runtime/inventory/ledger.tsx',import.meta.url),'utf8');assert.ok(drawer.includes('ledgerBalanceTransitionView(entry.display.balanceTransition)'));
+  const drawer=readFileSync(new URL('../app/runtime/inventory/views.tsx',import.meta.url),'utf8');assert.ok(drawer.includes('ledgerBalanceTransitionView(entry.display.balanceTransition)'));
 });

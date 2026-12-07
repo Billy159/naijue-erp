@@ -1,8 +1,8 @@
-import { entityId } from '../../../../../../packages/domain/src/values.ts';
-import type { ReadScope } from '../../../loading/read-scope.ts';
-import type { ProductEditorCapability, ProductMaintenanceCommand } from '../../../products/product-editor-contracts.ts';
-import { snapshotQueryParameters } from '../../../loading/query-parameters.ts';
-import type {ReadyPageOptions,MountedReplicaPage,Navigate,PrepareRoute} from '../common/feature-contracts.ts';
+import { entityId } from '../../../../../../packages/domain/src/index.ts';
+import type { ReadScope } from '../../../loading/index.ts';
+import type { ProductEditorCapability, ProductMaintenanceCommand } from '../../../products/index.ts';
+import { snapshotQueryParameters } from '../../../loading/index.ts';
+import type {ReadyPageOptions,MountedReplicaPage,Navigate,PrepareRoute} from '../common/core.ts';
 import type {createCatalogueFeature} from '../catalogue/feature.ts';
 import type {createInventoryFeature} from '../inventory/feature.ts';
 export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate,prepareRoute:PrepareRoute|undefined,catalogue:ReturnType<typeof createCatalogueFeature>,inventory:ReturnType<typeof createInventoryFeature>){
@@ -32,7 +32,7 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
       }
     }
     if (route === 'products' && config.products) {
-      const module = await import('./index.tsx');
+      const module = await import('./list-view.tsx');
       if (!scope.active) return { dispose: () => {}, canLeave: () => true };
       const canMaintainProducts = enabled(flags?.products)();
       const useReadOnlyDetail = config.productFullPage && (!canMaintainProducts || options.previewProductCreate);
@@ -41,9 +41,9 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
     if ((route === 'products/new' || route.startsWith('products/edit/')) && config.products) {
       if (!prepareRoute) throw new Error('商品编辑样式加载尚未接入。');
       const [module, clients, products, dictionaries, full, catalogueReaders, helpers] = await Promise.all([
-        import('./editor-entry.tsx'), import('../../../products/product-maintenance-http-client.ts'),
-        import('../../../transport/product-http-reader.ts'), import('../../../product-settings/size-groups/http-reader.ts'),
-        import('../../../products/product-page-http-reader.ts'), import('../../../product-settings/colors/http-reader.ts'), import('../common/source-helpers.tsx'),
+        import('./editor.tsx'), import('../../../products/index.ts'),
+        import('../../../transport/index.ts'), import('../../../product-settings/index.ts'),
+        import('../../../products/index.ts'), import('../../../product-settings/index.ts'), import('../common/ui.tsx'),
       ]);
       if (!scope.active) return { dispose: () => {}, canLeave: () => true };
       const owner = ownerScope(), productId = route === 'products/new' ? null : decodeURIComponent(route.slice('products/edit/'.length));
@@ -73,13 +73,13 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
         discard: () => { if (!canDiscard()) return false; guard = null; return true; } };
     }
     if (route.startsWith('products/view/') && config.products && config.productFullPage) {
-      const [module, readers] = await Promise.all([import('./detail-entry.tsx'), import('../../../products/product-page-http-reader.ts')]);
+      const [module, readers] = await Promise.all([import('./detail.tsx'), import('../../../products/index.ts')]);
       if (!scope.active) return { dispose: () => {}, canLeave: () => true };
       const id = decodeURIComponent(route.slice('products/view/'.length));
       const reader = readers.createProductFullPageHttpReader(http, ['prices', 'barcodes', 'stock'], config.productStockOverview ? { stockOverview: true } : {});
       let composed = reader;
       if (reader.barcodes && config.barcodeSchemes) {
-        const { createDictionaryHttpReader } = await import('../../../product-settings/size-groups/http-reader.ts');
+        const { createDictionaryHttpReader } = await import('../../../product-settings/index.ts');
         composed = { ...reader, barcodes: { ...reader.barcodes, schemeReader: { readBarcodeScheme: createDictionaryHttpReader(http).readBarcodeScheme } } };
       }
       if (!scope.active) return { dispose: () => {}, canLeave: () => true };
@@ -87,6 +87,6 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
     }
     throw new Error('此页面尚未接入当前版本。');
   }
-  const prepare=(route:string)=>route==='products'?import('./index.tsx'):route.startsWith('products/view/')?import('./detail-entry.tsx'):import('./editor-entry.tsx');
+  const prepare=(route:string)=>route==='products'?import('./list-view.tsx'):route.startsWith('products/view/')?import('./detail.tsx'):import('./editor.tsx');
   return {prepare,mount,hasUnresolvedWrite:()=>(owner?.active===true&&productRecovery.size>0)||activeUnresolvedWrite?.()===true,dispose(){activeUnresolvedWrite=null;owner?.dispose();owner=null;productRecovery.clear();}};
 }

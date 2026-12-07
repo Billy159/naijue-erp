@@ -1,17 +1,18 @@
-import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/document-payload-budget.ts";
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/shared-primitives.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import Fastify from "fastify";
-import type { ActorContext, SalesAuthorization, SalesBusinessRules, SalesDependencies, SalesUnitOfWork } from "../../../packages/application/src/ports.ts";
-import { createSalesActionAuthorization } from "../../../packages/application/src/sales-authorization.ts";
-import { createCandidateSalesBusinessRules } from "../../../packages/application/src/sales-business-rules.ts";
-import { minorAmount } from "../../../packages/domain/src/values.ts";
-import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import type { SalesBusinessType } from "../../../packages/domain/src/documents.ts";
+import type { ActorContext, SalesAuthorization, SalesBusinessRules, SalesDependencies, SalesUnitOfWork } from "../../../packages/application/src/sales-service.ts";
+import { createSalesActionAuthorization } from "../../../packages/application/src/sales-domain-rules.ts";
+import { createCandidateSalesBusinessRules } from "../../../packages/application/src/sales-domain-rules.ts";
+import { minorAmount } from "../../../packages/domain/src/index.ts";
+import { DomainError, requireDomain } from "../../../packages/domain/src/index.ts";
+import type { SalesBusinessType } from "../../../packages/domain/src/index.ts";
 import { actor, fixture, ids, sid, syntheticDraft, syntheticSalesIdentity, SYNTHETIC_RULES } from "../../../tests/support/synthetic-fixtures.ts";
-import { createSalesHttpPlugin, exactJson } from "./sales-http.ts";
-import type { SalesHttpOptions } from "./sales-http.ts";
+import { createSalesHttpPlugin, exactJson } from "./document-http.ts";
+import type { SalesHttpOptions } from "./document-http.ts";
+import { registerProductRoutes, registerSettingsRoutes, type PostgresApplicationApiOptions, type RegisteredAuthRoutes } from "./routes.ts";
 
 interface WireDraft { header: Record<string, unknown>; lines: Record<string, unknown>[]; settlements: Record<string, unknown>[] }
 function draft(businessType: SalesBusinessType = "SALE"): WireDraft { return JSON.parse(exactJson(syntheticDraft(businessType))) as WireDraft; }
@@ -407,4 +408,17 @@ test('new mixed SALE returns 422 with or without whole discount and leaves no do
  const withoutDiscount=await f.post(save(value,'mixed-discount'));
  assert.equal(withoutDiscount.statusCode,422);assert.equal(withoutDiscount.json().error.code,'INVALID_SALES_QUANTITY');
  assert.deepEqual(f.store.snapshot(),before);assert.equal(f.app.server.listening,false);
+});
+test('explicit read configs register productManagement, storeSettings, catalogueSettings, dictionary, and party routes without nativeReadExtensions', async t => {
+  const app = Fastify(); t.after(() => app.close());
+  const pool = { connect: async () => { throw new Error('unused'); } };
+  const auth = { authenticate: async () => null, authenticateTransfer: async () => null, authenticateParty: async () => null } as unknown as RegisteredAuthRoutes;
+  const deny = { authorize: async () => { throw new Error('unused'); } };
+  const options = { authentication: { now: () => '2026-12-07T00:00:00Z', trustedOrigin: 'https://erp.example.test', work: {} }, productMedia: null, productManagementRead: { authorization: deny }, storeSettingsRead: { authorization: deny }, catalogueSettingsRead: { authorization: deny }, dictionaryRead: { authorization: deny }, partyRead: { authorization: deny } } as unknown as PostgresApplicationApiOptions;
+  registerProductRoutes(app, { pool, options, auth, capacity: {} as never, issuer: null, maintenanceProof: null, policies: { inventory: deny as never, products: deny as never }, extensions: null });
+  registerSettingsRoutes(app, { pool, options, auth, issuer: null, maintenanceProof: null, extensions: null });
+  await app.ready();
+  for (const [method, url] of [['POST', '/product-management/query'], ['POST', '/product-management/candidates/query'], ['POST', '/store-settings-read/stores/query'], ['POST', '/catalogue-settings-read/categories/query'], ['POST', '/dictionary-read/size-groups/query'], ['GET', '/customers'], ['GET', '/suppliers/candidates']] as const) {
+    assert.equal((await app.inject({ method, url, ...(method === 'POST' ? { headers: { 'content-type': 'application/json' }, payload: '{}' } : {}) })).statusCode, 401, `${method} ${url} must be registered`);
+  }
 });

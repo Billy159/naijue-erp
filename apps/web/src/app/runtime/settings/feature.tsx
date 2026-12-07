@@ -1,14 +1,14 @@
 import { createRoot, type Root } from 'react-dom/client';
 import type { ReactNode } from 'react';
-import type { ReadScope } from '../../../loading/read-scope.ts';
-import type { StoreMaintenanceWorkspace } from '../../../settings/stores/maintenance-controller.ts';
-import type { PartyWorkspace } from '../../../parties/controller.ts';
-import type { StaffSettingsWorkspace } from '../../../staff-settings/controller.ts';
-import type { PaymentSettingsWorkspace } from '../../../payment-settings/controller.ts';
-import { createSettingsAuditHttpReader } from '../../../settings/audit/http-reader.ts';
-import { blankAuditDraft } from '../../../settings/audit/contracts.ts';
-import { settingsAuditModulesFor } from '../../../../../../packages/application/src/settings-audit-validation.ts';
-import type {ReadyPageOptions,MountedReplicaPage,Navigate,PrepareRoute} from '../common/feature-contracts.ts';
+import type { ReadScope } from '../../../loading/index.ts';
+import type { StoreMaintenanceWorkspace } from '../../../settings/stores/index.ts';
+import type { PartyWorkspace } from '../../../parties/index.ts';
+import type { StaffSettingsWorkspace } from '../../../staff-settings/index.ts';
+import type { PaymentSettingsWorkspace } from '../../../payment-settings/index.ts';
+import { createSettingsAuditHttpReader } from '../../../settings/audit/index.ts';
+import { blankAuditDraft } from '../../../settings/audit/index.ts';
+import { settingsAuditModulesFor } from '../../../../../../packages/application/src/settings-read-services.ts';
+import type {ReadyPageOptions,MountedReplicaPage,Navigate,PrepareRoute} from '../common/core.ts';
 const roles = Object.freeze([
   { value: 'ADMIN', label: '管理员', requiresHall: false },
   { value: 'WAREHOUSE', label: '仓库人员', requiresHall: false },
@@ -48,7 +48,7 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
     const paint = (view: ReactNode) => { if (scope.active) { root = createRoot(host); root.render(view); } };
     try {
       if ((route === 'settings/stores' || route === 'settings/warehouses') && config.storeSettings) {
-        const [module, customers] = await Promise.all([import('./index.ts'), import('../../../parties/http-client.ts')]);
+        const [module, customers] = await Promise.all([import('./pages.tsx'), import('../../../parties/index.ts')]);
         if (!scope.active) { release(); return { dispose: () => {}, canLeave: () => true }; }
         stores ??= module.createStoreMaintenanceWorkspace({ scope: ownerScope(), client: module.createStoreSettingsCommandClient(http), newRequestKey: options.newRequestKey, writesEnabled: enabled(flags?.storeSettings), onAccessFailure: access });
         const workspace = stores;
@@ -57,7 +57,7 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
         return { dispose: () => release(), canLeave: workspace.canLeave };
       }
       if ((route === 'settings/parties' || route === 'customers' || route === 'suppliers') && config.parties) {
-        const module = await import('./parties-entry.ts');
+        const module = await import('./pages.tsx');
         if (!scope.active) { release(); return { dispose: () => {}, canLeave: () => true }; }
         parties ??= module.createPartyWorkspace({ scope: ownerScope(), client: module.createPartyHttpClient(http), newRequestKey: options.newRequestKey, onAccessFailure: error => access(error.kind === 'unauthenticated' ? 'unauthenticated' : 'forbidden') });
         const workspace = parties;
@@ -66,27 +66,25 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
       }
       if ((route === 'settings/staff' || route === 'settings/accounts') && config.staffSettings) {
         if (principal.role !== 'ADMIN') throw new Error('当前账号无权打开此页面。');
-        const module = await import('./personnel-entry.ts');
-        const directoryModule = await import('../../../settings/stores/maintenance-http-client.ts');
+        const module = await import('./pages.tsx');
         if (!scope.active) { release(); return { dispose: () => {}, canLeave: () => true }; }
         const reader = module.createStaffSettingsHttpReader(http);
         staff ??= module.createStaffSettingsWorkspace({ scope: ownerScope(), roles, reader, client: module.createStaffSettingsCommandClient(http), newRequestKey: options.newRequestKey, writesEnabled: enabled(flags?.staffSettings, true), onAccessFailure: access, hasOtherUnresolvedWrite: () => !!(stores?.hasUnresolvedWrite() || payments?.hasUnresolvedWrite() || parties?.hasUnresolvedWrite()) });
         const workspace = staff;
-        paint(<module.StaffRuntime scope={scope} reader={reader} directory={directoryModule.createOrganizationSettingsDirectory({ scope, http })} roles={roles} canPrepare={enabled(flags?.staffSettings, true)()} workspace={workspace} audit={audit()} onAccessFailure={access} />);
+        paint(<module.StaffRuntime scope={scope} reader={reader} directory={module.createOrganizationSettingsDirectory({ scope, http })} roles={roles} canPrepare={enabled(flags?.staffSettings, true)()} workspace={workspace} audit={audit()} onAccessFailure={access} />);
         return { dispose: () => release(), canLeave: workspace.canLeave };
       }
       if ((route === 'settings/payments' || route === 'settings/fundAccounts') && config.paymentSettings) {
-        const module = await import('./payments-entry.ts');
-        const directoryModule = await import('../../../settings/stores/maintenance-http-client.ts');
+        const module = await import('./pages.tsx');
         if (!scope.active) { release(); return { dispose: () => {}, canLeave: () => true }; }
         payments ??= module.createPaymentSettingsWorkspace({ scope: ownerScope(), client: module.createPaymentSettingsCommandClient(http), newRequestKey: options.newRequestKey, writesEnabled: enabled(flags?.paymentSettings), onAccessFailure: access });
         const workspace = payments;
-        paint(<module.PaymentsRuntime scope={scope} reader={module.createPaymentSettingsHttpReader(http)} directory={directoryModule.createOrganizationSettingsDirectory({ scope, http })} workspace={workspace} canPrepare={enabled(flags?.paymentSettings)()} initialTab={route === 'settings/fundAccounts' ? 'accounts' : 'methods'} audit={audit()} onAccessFailure={access} />);
+        paint(<module.PaymentsRuntime scope={scope} reader={module.createPaymentSettingsHttpReader(http)} directory={module.createOrganizationSettingsDirectory({ scope, http })} workspace={workspace} canPrepare={enabled(flags?.paymentSettings)()} initialTab={route === 'settings/fundAccounts' ? 'accounts' : 'methods'} audit={audit()} onAccessFailure={access} />);
         return { dispose: () => release(), canLeave: () => workspace.canLeave() && !module.hasPendingPaymentReadback(workspace) };
       }
       throw new Error('此页面尚未接入当前版本。');
     } catch (error) { release(); throw error; }
   }
-  const prepare=(route:string)=>route==='settings/stores'||route==='settings/warehouses'?import('./index.ts'):route==='settings/parties'||route==='customers'||route==='suppliers'?import('./parties-entry.ts'):route==='settings/staff'||route==='settings/accounts'?import('./personnel-entry.ts'):import('./payments-entry.ts');
+  const prepare=()=>import('./pages.tsx');
   return {prepare,mount,hasUnresolvedWrite:unresolved,dispose(){owner?.dispose();owner=null;}};
 }

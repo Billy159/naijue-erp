@@ -6,7 +6,7 @@ import ts from "typescript";
 import { parseProductionRuntime35Configuration } from "../apps/api/src/production-provider-composition.ts";
 import { DIAGNOSTIC_READ_ROUTES, DIAGNOSTIC_ROUTES } from "../apps/api/src/request-diagnostics.ts";
 import { finalStyleSources } from "../apps/web/src/app/style-manifest.ts";
-import { inventoryOutputLimits } from "../apps/web/src/inventory/output-budget.ts";
+import { inventoryOutputLimits } from "../apps/web/src/inventory/index.ts";
 
 const REPO_ROOT = process.cwd();
 const SOURCE_ROOTS = ["apps", "packages", "adapters"] as const;
@@ -118,14 +118,14 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 65,000", () => {
+test("architecture gate: non-test code and SQL total line count stays <= 36,000", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
     totalLines += (content.match(/\n/g) ?? []).length;
   }
-  assert.ok(totalLines <= 65_000, `Non-test code+SQL line count ${totalLines} exceeds 65,000 limit across ${files.length} files.`);
+  assert.ok(totalLines <= 36_000, `Non-test code+SQL line count ${totalLines} exceeds 36,000 limit across ${files.length} files.`);
 });
 
 test("architecture gate: tests/ contains only TypeScript files", () => {
@@ -470,9 +470,7 @@ test("architecture gate: list/ledger filter forms never auto-query on Enter subm
     const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
     const attrText = (attrs: ts.JsxAttributes, name: string): string | null => {
       for (const prop of attrs.properties) {
-        if (ts.isJsxAttribute(prop) && prop.name.getText(sf) === name && prop.initializer) {
-          return prop.initializer.getText(sf);
-        }
+        if (ts.isJsxAttribute(prop) && prop.name.getText(sf) === name && prop.initializer) return prop.initializer.getText(sf);
       }
       return null;
     };
@@ -531,9 +529,7 @@ test("architecture gate: destructive ConfirmDialog and SettingsDialog actions re
     const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
     const attrText = (attrs: ts.JsxAttributes, name: string): string | null => {
       for (const prop of attrs.properties) {
-        if (ts.isJsxAttribute(prop) && prop.name.getText(sf) === name && prop.initializer) {
-          return prop.initializer.getText(sf);
-        }
+        if (ts.isJsxAttribute(prop) && prop.name.getText(sf) === name && prop.initializer) return prop.initializer.getText(sf);
       }
       return null;
     };
@@ -546,13 +542,8 @@ test("architecture gate: destructive ConfirmDialog and SettingsDialog actions re
           if (destructivePattern.test(title) || destructivePattern.test(confirmLabel)) {
             const tone = attrText(node.openingElement.attributes, "tone") ?? "";
             const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-            if (!tone.includes("danger")) {
-              violations.push(`${rel}:${line}: destructive ConfirmDialog must set tone="danger" (or danger branch)`);
-            }
-            const hasChildren = node.children.some(child => child.getText(sf).trim().length > 0);
-            if (!hasChildren) {
-              violations.push(`${rel}:${line}: destructive ConfirmDialog must explain consequences in children`);
-            }
+            if (!tone.includes("danger")) violations.push(`${rel}:${line}: destructive ConfirmDialog must set tone="danger" (or danger branch)`);
+            if (!node.children.some(child => child.getText(sf).trim().length > 0)) violations.push(`${rel}:${line}: destructive ConfirmDialog must explain consequences in children`);
           }
         } else if (tag === "SettingsDialog") {
           const title = attrText(node.openingElement.attributes, "title") ?? "";
@@ -598,15 +589,18 @@ test("architecture gate: zero retired API route literals in non-test apps/api an
 });
 
 test("architecture gate: read-only transfer scan drawer keeps pure read-only copy without edit hints or required asterisks", () => {
-  const rel = "apps/web/src/app/runtime/documents/transfer-scan-readonly.tsx";
+  const rel = "apps/web/src/app/runtime/documents/transfer-pages.tsx";
   const source = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-  assert.doesNotMatch(source, /如需修改|请先弃审/, `${rel}: read-only drawer must not include edit hints`);
-  assert.doesNotMatch(source, /ui-required/, `${rel}: read-only drawer must not include required-field asterisks`);
+  const start = source.indexOf("export function TransferScanReadOnly");
+  assert.ok(start >= 0, `${rel}: missing TransferScanReadOnly`);
+  const end = source.indexOf("\nexport ", start + 1);
+  const slice = end >= 0 ? source.slice(start, end) : source.slice(start);
+  assert.doesNotMatch(slice, /如需修改|请先弃审/, `${rel}: read-only drawer must not include edit hints`);
+  assert.doesNotMatch(slice, /ui-required/, `${rel}: read-only drawer must not include required-field asterisks`);
 });
 
 test("architecture gate: inventory output limits, zero not-applicable literals, and canonical print titles", () => {
   assert.equal(inventoryOutputLimits.rows, 50_000, "inventoryOutputLimits.rows must stay at 50,000");
-
   const webTsFiles = collectFiles(
     path.join(REPO_ROOT, "apps/web/src"),
     (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
@@ -615,25 +609,40 @@ test("architecture gate: inventory output limits, zero not-applicable literals, 
   for (const file of webTsFiles) {
     const lines = fs.readFileSync(file, "utf8").split("\n");
     for (let i = 0; i < lines.length; i++) {
-      if (lines[i]!.includes("not-applicable")) {
-        notApplicableHits.push(`${path.relative(REPO_ROOT, file)}:${i + 1}`);
-      }
+      if (lines[i]!.includes("not-applicable")) notApplicableHits.push(`${path.relative(REPO_ROOT, file)}:${i + 1}`);
     }
   }
   assert.deepEqual(notApplicableHits, [], `Found retired not-applicable UI logic:\n${notApplicableHits.join("\n")}`);
-
   const contractsSrc = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/components/document-output-contracts.ts"), "utf8");
   assert.ok(contractsSrc.includes("title: '奈爵服饰 · 销货单'"), "salesDocumentOutput title must be '奈爵服饰 · 销货单'");
   assert.ok(contractsSrc.includes("title: '奈爵服饰 · 调拨单'"), "transferDocumentOutput title must be '奈爵服饰 · 调拨单'");
 });
 
 test("architecture gate: SALESPERSON role is forbidden from UNAPPROVE in backend policies and UI detail actions", () => {
-  const salesAuth = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-authorization.ts"), "utf8");
-  assert.ok(salesAuth.includes('action !== "UNAPPROVE"'), "sales-authorization.ts must block SALESPERSON UNAPPROVE");
-  const transferPolicy = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/transfer-policy.ts"), "utf8");
-  assert.ok(transferPolicy.includes('action !== "UNAPPROVE"'), "transfer-policy.ts must block SALESPERSON UNAPPROVE");
-  const salesDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/sales-detail-page.tsx"), "utf8");
-  assert.match(salesDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*&&\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "sales-detail-page.tsx must hide 弃审 from SALESPERSON");
-  const transferDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/transfers-detail-page.tsx"), "utf8");
-  assert.match(transferDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*\?\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "transfers-detail-page.tsx must hide 弃审 from SALESPERSON");
+  const salesAuth = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-domain-rules.ts"), "utf8");
+  assert.ok(salesAuth.includes('action !== "UNAPPROVE"'), "sales-domain-rules.ts must block SALESPERSON UNAPPROVE");
+  const transferPolicy = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/transfer-service.ts"), "utf8");
+  assert.ok(transferPolicy.includes('action !== "UNAPPROVE"'), "transfer-service.ts must block SALESPERSON UNAPPROVE");
+  const salesDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/sales-pages.tsx"), "utf8");
+  assert.match(salesDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*&&\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "sales-pages.tsx must hide 弃审 from SALESPERSON");
+  const transferDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/transfer-pages.tsx"), "utf8");
+  assert.match(transferDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*\?\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "transfer-pages.tsx must hide 弃审 from SALESPERSON");
+});
+test("architecture gate: every scripts/**/*.mjs and build script relative import resolves and exports named symbols", async () => {
+  const scripts = [...collectFiles(path.join(REPO_ROOT, "scripts"), (_r, n) => n.endsWith(".mjs")), path.join(REPO_ROOT, "apps/web/build-production-host.mjs")];
+  for (const file of scripts) {
+    const sf = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    for (const stmt of sf.statements) {
+      if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || !stmt.moduleSpecifier.text.startsWith(".")) continue;
+      const target = path.resolve(path.dirname(file), stmt.moduleSpecifier.text.split("?")[0]!);
+      assert.ok(fs.existsSync(target), `${path.relative(REPO_ROOT, file)}: broken relative import "${stmt.moduleSpecifier.text}"`);
+      if (target.endsWith(".ts") && stmt.importClause?.namedBindings && ts.isNamedImports(stmt.importClause.namedBindings)) {
+        const mod = await import(target) as Record<string, unknown>;
+        for (const el of stmt.importClause.namedBindings.elements) {
+          const sym = el.propertyName?.text ?? el.name.text;
+          assert.ok(sym in mod, `${path.relative(REPO_ROOT, file)}: "${stmt.moduleSpecifier.text}" does not export "${sym}"`);
+        }
+      }
+    }
+  }
 });

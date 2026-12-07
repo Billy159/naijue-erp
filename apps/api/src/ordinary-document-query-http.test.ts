@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
-import { createSalesQueryHttpPlugin } from './sales-query-http.ts';
-import { createTransferQueryHttpPlugin } from './transfer-query-http.ts';
-import { registerSalesRoutes } from './routes/sales-routes.ts';
-import { registerTransferRoutes } from './routes/transfer-routes.ts';
-import type { RegisteredAuthRoutes } from './routes/auth-routes.ts';
-import type { Runtime27CommandIssuer } from '../../../adapters/postgres/src/runtime27-command-issuer.ts';
-import { DomainError } from '../../../packages/domain/src/errors.ts';
+import { createSalesQueryHttpPlugin, createTransferQueryHttpPlugin } from './document-http.ts';
+import { registerSalesRoutes, registerTransferRoutes, type RegisteredAuthRoutes } from './routes.ts';
+import type { Runtime27CommandIssuer } from '../../../adapters/postgres/src/document-command-helpers.ts';
+import { DomainError } from '../../../packages/domain/src/index.ts';
 import { actor, ids } from '../../../tests/support/synthetic-fixtures.ts';
 const revision = 'a'.repeat(64);
 const salesFilter = { startDate: null, endDate: null, statuses: [], businessTypes: [], hallIds: [], salespersonIds: [], customerIds: [], warehouseIds: [], number: null };
@@ -112,7 +109,7 @@ test('Exact35 registers ordinary sales and transfer queries and authenticates be
     }
 });
 test('pure-return list proof is opt-in; existing clients keep exact prior shape', async () => {
-    const { documentListWire } = await import('./document-list-wire.ts');
+    const { documentListWire } = await import('./http-plugin-helpers.ts');
     const envelope = { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: 1, pageSize: 20, exactTotal: 1n, readRevision: 'a'.repeat(64), items: [{ dataset: 'LIVE', batchId: null, currentPureReturn: true }] };
     const legacy = documentListWire(envelope, 'category-v2', 'ordinary-v1', 'ordinary-v1') as typeof envelope;
     const modern = documentListWire(envelope, 'category-v2', 'ordinary-v1', 'ordinary-v1', 'pure-return-v1') as typeof envelope;

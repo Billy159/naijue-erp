@@ -2,12 +2,11 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
-import { createCurrentFormHttpPlugin } from './current-form-http.ts';
-import type { CurrentFormHttpOptions } from './current-form-http.ts';
+import { createCurrentFormHttpPlugin, type CurrentFormHttpOptions } from './document-http.ts';
 import type { CurrentFormReader } from '../../../packages/application/src/current-form-ports.ts';
-import type { ActorContext } from '../../../packages/application/src/ports.ts';
-import { entityId } from '../../../packages/domain/src/values.ts';
-import { DomainError } from '../../../packages/domain/src/errors.ts';
+import type { ActorContext } from '../../../packages/application/src/sales-service.ts';
+import { entityId } from '../../../packages/domain/src/index.ts';
+import { DomainError } from '../../../packages/domain/src/index.ts';
 const id = '00000000-0000-4000-8000-000000000001';
 const actor: ActorContext = { accountId: entityId('account', id), hallId: null };
 const routes = [

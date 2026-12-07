@@ -4,32 +4,28 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createPasswordWorkGate, PasswordWorkRejected } from '../packages/authentication/src/password-work-gate.ts';
-import { createLoginAdmission } from '../apps/api/src/login-admission.ts';
-import { createSourceConfirmedTransferAuthorization, createSourceConfirmedTransferReferences } from '../packages/application/src/transfer-policy.ts';
-import { ordinaryTransferReferences } from '../packages/application/src/native-transfer-preparation.ts';
-import { createTransferService } from '../packages/application/src/transfer-service.ts';
+import { createPasswordWorkGate, PasswordWorkRejected } from '../packages/authentication/src/index.ts';
+import { createLoginAdmission } from '../apps/api/src/runtime-ops.ts';
+import { createSourceConfirmedTransferAuthorization, createSourceConfirmedTransferReferences, ordinaryTransferReferences, createTransferService } from '../packages/application/src/transfer-service.ts';
 import { createSalesService } from '../packages/application/src/sales-service.ts';
-import { createNativeTransactionSalesBusinessRules } from '../packages/application/src/sales-native-facts.ts';
+import { createNativeTransactionSalesBusinessRules } from '../packages/application/src/sales-domain-rules.ts';
 import { parseNativeSalesSaveProposal } from '../packages/application/src/native-sales-preparation.ts';
-import { PostgresProductDetailsQueryReader } from '../adapters/postgres/src/product-details-query-reader.ts';
-import { PostgresInventoryLedgerQueryReader } from '../adapters/postgres/src/inventory-ledger-query-reader.ts';
+import { PostgresProductDetailsQueryReader } from '../adapters/postgres/src/product-query-reader.ts';
+import { PostgresInventoryLedgerQueryReader } from '../adapters/postgres/src/inventory-query-reader.ts';
 import { PostgresTransferUnitOfWork } from '../adapters/postgres/src/transfer-unit-of-work.ts';
-import { createInventoryLedgerQueryService } from '../packages/application/src/inventory-ledger-query-service.ts';
-import { PrivateProductMediaStage } from '../adapters/media/src/product-media-stage.ts';
-import { SharpProductImageCodec } from '../adapters/media/src/sharp-product-image-codec.ts';
+import { createInventoryLedgerQueryService } from '../packages/application/src/inventory-services.ts';
+import { PrivateProductMediaStage, SharpProductImageCodec } from '../adapters/media/src/index.ts';
 import { buildLocalPrintHelperScript } from '../apps/web/src/components/local-print-bridge.ts';
 import { paginateSlipDocument, DEFAULT_SLIP_PRINT_CONFIG, type SlipPrintDocument } from '../apps/web/src/components/slip-print.ts';
-import { yintaiProductRows, yintaiInventoryWorkbookRows } from '../apps/web/src/inventory/yintai-workbook.ts';
-import { checkedLedgerPage } from '../apps/web/src/inventory/ledger-http-reader.ts';
-import type { InventoryProduct } from '../apps/web/src/inventory/contracts.ts';
+import { yintaiProductRows, yintaiInventoryWorkbookRows, checkedLedgerPage, type InventoryProduct } from '../apps/web/src/inventory/index.ts';
 import { SalesProposalSession } from '../apps/web/src/current-form/sales-proposal.ts';
-import { ReadScope } from '../apps/web/src/loading/read-scope.ts';
-import { businessDate, entityId, minorAmount, quantity, version } from '../packages/domain/src/values.ts';
-import { DomainError } from '../packages/domain/src/errors.ts';
+import { ReadScope } from '../apps/web/src/loading/index.ts';
+import { businessDate, entityId, minorAmount, quantity, version, DomainError } from '../packages/domain/src/index.ts';
+import { planPublishedDocumentInventoryAnchor, canonicalDocumentInventorySnapshot } from '../packages/domain/src/document-inventory-effects.ts';
+const testReadRuntime27 = { profile: 'EXACT27' as const, contract: 'UNIFIED_ORDINARY_RUNTIME27_V1' as const, async assertReady() {} };
+const testCmdRuntime27 = { profile: 'EXACT27' as const, contract: 'STANDARD_RUNTIME27_COMMAND_V1' as const, async assertReady() {} };
 import { actor as transferSp, warehouseActor as transferAdmin, draft as transferDraft, fixture as transferFixture, ids as tids, sid as tsid } from './support/synthetic-transfer.ts';
 import { actor as salesActor, fixture as salesFixture, ids as sids, sid as ssid, syntheticDraft as salesDraft, syntheticSalesIdentity } from './support/synthetic-fixtures.ts';
-import { planPublishedDocumentInventoryAnchor, canonicalDocumentInventorySnapshot } from '../packages/domain/src/document-inventory-effects.ts';
 import sharp from 'sharp';
 
 test('Item 1 & 2a: transfer blocks salesperson B->C creation and hijacking HQ/colleague drafts', async () => {
@@ -81,7 +77,7 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
       };
     },
   };
-  const reader = new PostgresProductDetailsQueryReader(pool);
+  const reader = new PostgresProductDetailsQueryReader(pool, testReadRuntime27);
   const masked = await reader.readPrices({
     actor: { accountId: salesActor.accountId, hallId: sids.hall },
     intent: { kind: 'prices', parameters: { productId } },
@@ -128,8 +124,9 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
           if (/^BEGIN|^COMMIT|^ROLLBACK/.test(sql)) return { rows: [], rowCount: 0 };
           if (sql.includes('inventory-ledger:warehouse')) return { rows: [{ id: otherWh, hall_id: otherHall, name: 'B厅仓' }], rowCount: 1 };
           if (sql.includes('inventory-ledger:sku')) return { rows: [{ id: skuId, sku_code: 'SKU-1', product_id: productId, product_code: 'P1', product_name: '夹克', color_id: ssid('color', 1), color_name: '黑', fit_id: ssid('fit', 1), fit_code: 'A', fit_name: '修身', size_group_id: ssid('sizeGroup', 1), size_group_name: '标准', size_id: ssid('size', 1), size_code: 'S', size_name: 'S', size_member: true }], rowCount: 1 };
-          if (sql.includes('inventory-ledger:publication')) return { rows: [{ id: batchId, completed: true, final_approval: true, warehouse_published: true, sku_published: true, checkpoint: { sequence: 1, cursor: 1, counts: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 }, expected: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 } } }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:publication')) return { rows: [{ id: batchId, ready: true, completed: true, final_approval: true, warehouse_published: true, sku_published: true, checkpoint: { sequence: 1, cursor: 1, counts: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 }, expected: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 } } }], rowCount: 1 };
           if (sql.includes('integrity_guards_present')) return { rows: [{ integrity_guards_present: true }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:numbered-with-count')) return { rows: [{ ...ledgerRow, total: '1' }], rowCount: 1 };
           if (sql.includes('inventory-ledger:filtered-count')) return { rows: [{ total: '1' }], rowCount: 1 };
           if (sql.includes('inventory-ledger:numbered-entries')) return { rows: [ledgerRow], rowCount: 1 };
           if (sql.includes('inventory-ledger:entries')) return { rows: [ledgerRow], rowCount: 1 };
@@ -139,7 +136,7 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
       };
     },
   };
-  const ledgerReader = new PostgresInventoryLedgerQueryReader(ledgerPool);
+  const ledgerReader = new PostgresInventoryLedgerQueryReader(ledgerPool, testReadRuntime27);
   const scope = { hallIds: [otherHall], warehouses: [{ id: otherWh, hallId: otherHall, label: 'B厅仓' }], hideSupplier: true as const };
   const ledgerService = createInventoryLedgerQueryService({
     authorization: { async authorize() { return scope; } },
@@ -185,8 +182,9 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
           if (/^BEGIN|^COMMIT|^ROLLBACK/.test(sql)) return { rows: [], rowCount: 0 };
           if (sql.includes('inventory-ledger:warehouse')) return { rows: [{ id: ownWh, hall_id: sids.hall, name: 'A厅仓' }], rowCount: 1 };
           if (sql.includes('inventory-ledger:sku')) return { rows: [{ id: skuId, sku_code: 'SKU-1', product_id: productId, product_code: 'P1', product_name: '夹克', color_id: ssid('color', 1), color_name: '黑', fit_id: ssid('fit', 1), fit_code: 'A', fit_name: '修身', size_group_id: ssid('sizeGroup', 1), size_group_name: '标准', size_id: ssid('size', 1), size_code: 'S', size_name: 'S', size_member: true }], rowCount: 1 };
-          if (sql.includes('inventory-ledger:publication')) return { rows: [{ id: batchId, completed: true, final_approval: true, warehouse_published: true, sku_published: true, checkpoint: { sequence: 1, cursor: 1, counts: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 }, expected: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 } } }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:publication')) return { rows: [{ id: batchId, ready: true, completed: true, final_approval: true, warehouse_published: true, sku_published: true, checkpoint: { sequence: 1, cursor: 1, counts: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 }, expected: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 } } }], rowCount: 1 };
           if (sql.includes('integrity_guards_present')) return { rows: [{ integrity_guards_present: true }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:numbered-with-count')) return { rows: [{ ...crossHallHistRow, total: '1' }], rowCount: 1 };
           if (sql.includes('inventory-ledger:filtered-count')) return { rows: [{ total: '1' }], rowCount: 1 };
           if (sql.includes('inventory-ledger:numbered-entries')) return { rows: [crossHallHistRow], rowCount: 1 };
           if (sql.includes('inventory-ledger:entries')) return { rows: [crossHallHistRow], rowCount: 1 };
@@ -198,7 +196,7 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
   };
   const ownWhService = createInventoryLedgerQueryService({
     authorization: { async authorize() { return { hallIds: [sids.hall], warehouses: [{ id: ownWh, hallId: sids.hall, label: 'A厅仓' }], hideSupplier: true as const }; } },
-    reader: new PostgresInventoryLedgerQueryReader(ownWhPool),
+    reader: new PostgresInventoryLedgerQueryReader(ownWhPool, testReadRuntime27),
   });
   const ownWhPage = await ownWhService.readLedger(
     { accountId: salesActor.accountId, hallId: sids.hall },
@@ -368,7 +366,7 @@ test('Item 9a & 9b: transfer blocks inbound to disabled hall and blocks draining
         release() {},
       };
     },
-  });
+  }, { runtime27: testCmdRuntime27 });
   await pgUow.transaction(async pgTx => {
     await pgTx.getTransfer(tids.transfer);
     const qtyMap = await pgTx.getWarehouseSkuQuantities!(disabledFromWh, [skuA]);

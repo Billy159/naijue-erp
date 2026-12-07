@@ -1,16 +1,16 @@
-import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/document-payload-budget.ts";
-import { requestHash } from "../../../packages/application/src/request-hash.ts";
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/shared-primitives.ts";
+import { requestHash } from "../../../packages/application/src/shared-primitives.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import Fastify from "fastify";
-import type { TransferActor, TransferAuthorization, TransferDependencies, TransferReferences, TransferRole, TransferUnitOfWork } from "../../../packages/application/src/transfer-ports.ts";
-import { DomainError } from "../../../packages/domain/src/errors.ts";
+import type { TransferActor, TransferAuthorization, TransferDependencies, TransferReferences, TransferRole, TransferUnitOfWork } from "../../../packages/application/src/transfer-service.ts";
+import { DomainError } from "../../../packages/domain/src/index.ts";
 import { sid } from "../../../tests/support/synthetic-fixtures.ts";
 import { actor, draft as syntheticDraft, fixture, ids, warehouseActor } from "../../../tests/support/synthetic-transfer.ts";
-import { exactJson } from "./sales-http.ts";
-import { createTransferHttpPlugin } from "./transfer-http.ts";
-import type { TransferHttpOptions } from "./transfer-http.ts";
+import { exactJson } from "./document-http.ts";
+import { createTransferHttpPlugin } from "./document-http.ts";
+import type { TransferHttpOptions } from "./document-http.ts";
 
 interface WireDraft { header: Record<string, unknown>; lines: Record<string, unknown>[] }
 function draft(): WireDraft { return JSON.parse(exactJson(syntheticDraft())) as WireDraft; }

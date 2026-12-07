@@ -1,9 +1,9 @@
 /** SYNTHETIC transaction tests only, not real PostgreSQL or production authorization acceptance. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { quantity, version } from "../packages/domain/src/values.ts";
+import { quantity, version } from "../packages/domain/src/index.ts";
 import { actor, draft, fixture, ids, sid, warehouseActor } from "./support/synthetic-transfer.ts";
-import type { TransferActor, TransferCommand, TransferDraft, TransferDocument } from "../packages/application/src/transfer-ports.ts";
+import type { TransferActor, TransferCommand, TransferDraft, TransferDocument } from "../packages/application/src/transfer-service.ts";
 const save = (value: TransferDraft = draft(), expectedVersion: number | null = null, requestKey = "save"): TransferCommand => ({ actor, action:"SAVE", requestKey, expectedVersion:expectedVersion===null?null:version(expectedVersion), draft:value });
 const action = (name:"APPROVE"|"UNAPPROVE"|"VOID", expectedVersion:number, requestKey:string=name, who:TransferActor=name==="UNAPPROVE"?warehouseActor:actor): TransferCommand => ({ actor:who,action:name,requestKey,expectedVersion:version(expectedVersion),transferId:ids.transfer });
 test("SYNTHETIC transfer: save is stock-neutral; approve posts both endpoints with exact quantities and trusted creator", async()=>{
@@ -182,7 +182,7 @@ test("v16 LIVE transfer responsible stays independent from creator and omission 
   await assert.rejects(f.service.execute(save(selected,4,'approved-refuse')),{code:'INVALID_STATE'});
 });
 
-import {parseTransferCommand as parseV16TransferCommand} from '../apps/api/src/transfer-input.ts';
+import {parseTransferCommand as parseV16TransferCommand} from '../apps/api/src/http-plugin-helpers.ts';
 
 test('v16 LIVE input: responsibility is an optional staff selection, never creator; explicit null clears and omission preserves',()=>{
  const body={action:'SAVE',requestKey:'v16-wire',expectedVersion:null,draft:JSON.parse(JSON.stringify(draft(),(_k,v)=>typeof v==='bigint'?v.toString():v))};
@@ -193,18 +193,6 @@ test('v16 LIVE input: responsibility is an optional staff selection, never creat
  if(clear.action!=='SAVE'||!('draft'in clear))throw Error('Expected original draft');assert.equal(clear.draft.header.responsibleStaffId,null);
  for(const bad of ['','NOT-A-STAFF-ID'])assert.throws(()=>parseV16TransferCommand({...body,draft:{...body.draft,header:{...body.draft.header,responsibleStaffId:bad}}},actor));
  assert.throws(()=>parseV16TransferCommand({...body,draft:{...body.draft,header:{...body.draft.header,createdByAccountId:employee}}},actor));
-});
-
-import {PostgresTransferQueryReader as V16TransferReader} from '../adapters/postgres/src/transfer-query-reader.ts';
-test('v16 LIVE read projection: unknown responsible stays null while creator and permission remain real',async()=>{
- for(const selected of [null,sid('staff',7001)]){
-  const calls:string[]=[];let releases=0;
-  const row={id:ids.transfer,number:'SYNTHETIC',business_date:'2026-10-20',from_warehouse_id:ids.fromWarehouse,to_warehouse_id:ids.toWarehouse,status:'DRAFT',version:1,created_by_account_id:actor.accountId,created_at:'2026-10-20T00:00:00Z',updated_at:'2026-10-20T00:00:00Z',responsible_staff_id:selected,responsible_name:selected===null?null:'RESPONSIBLE ONLY',created_by_name:'TRUE CREATOR',approved_by_name:null,from_warehouse_name:'FROM',to_warehouse_name:'TO',from_hall_name:'HALL1',to_hall_name:'HALL2'};
-  const reader=new V16TransferReader({async connect(){return{async query(sql:string){calls.push(sql);const rows=sql.startsWith('SELECT COUNT')?[{exact_total:'1'}]:sql.startsWith('SELECT page.id')?[{transfer_id:ids.transfer,total_quantity:'2'}]:sql.startsWith('SELECT h.id')?[row]:[];return{rows,rowCount:rows.length};},release(){releases++;}};}});
-  const page=await reader.readList({actor,scope:{kind:'restricted',clauses:[{createdHallId:actor.hallId!,createdRole:'SALESPERSON'}]},signal:new AbortController().signal,parameters:{filter:{startDate:null,endDate:null,statuses:[],fromWarehouseIds:[],toWarehouseIds:[],number:null},page:1,pageSize:20}});
-  assert.equal(page.items[0]!.responsibleStaffId,selected);assert.equal(page.items[0]!.responsibleName,selected===null?null:'RESPONSIBLE ONLY');assert.equal(page.items[0]!.createdByAccountId,actor.accountId);assert.equal(page.items[0]!.createdByName,'TRUE CREATOR');
-  assert.ok(calls.some(sql=>sql.includes('LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id')));assert.ok(calls.some(sql=>sql.includes('h.created_hall_id')));assert.equal(releases,1);
- }
 });
 
 test('transfer explicit NULL clear preserves creator stock and original-key/CAS audit boundaries',async()=>{

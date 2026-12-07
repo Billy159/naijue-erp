@@ -1,22 +1,21 @@
-import { useRuntimeTabs } from '../common/tabs.tsx';
-import { useEffect,useLayoutEffect,useRef,useState,useMemo } from 'react';
-import type { ProductFullPageReadOnlyReader,ProductReadOnlyPageTab } from '../../../products/product-page-contracts.ts';
-import type { ProductBarcodeQuery,ProductBarcodeQueryResult,ProductPriceDetails,ProductStockOverviewQuery,ProductStockOverviewResult } from '../../../../../../packages/application/src/product-details-query-ports.ts';
-import type { ProductBasics,ProductSpecifications,ProductImages } from '../../../inventory/product-contracts.ts';
-import type { Selection } from '../../../inventory/contracts.ts';
-import { canViewConfidentialProductPrices, canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
-import { ReadScope } from '../../../loading/read-scope.ts';
-import { HttpQueryError,type HttpQueryOptions } from '../../../transport/http-query.ts';
-import { entityId } from '../../../../../../packages/domain/src/values.ts';
-import { formatQuantity } from '../../../inventory/model.ts';
-import { SourceModal } from '../catalogue/source-controls.tsx';
-import { mountBarcodeSchemeDetail } from '../catalogue/entry.tsx';
-import {createDictionaryHttpReader} from '../../../product-settings/size-groups/http-reader.ts';
-import type {DictionaryBarcodeScheme} from '../../../../../../packages/application/src/dictionary-read-ports.ts';
-import { SingleChoice } from '../common/ui/pagination.tsx';
-import { useProductRead,ReadNotice,StockReadNotice } from './read.tsx';
+import { useRuntimeTabs } from '../common/ui.tsx';
+import { useEffect, useLayoutEffect, useRef, useState, useMemo, Component, type ReactNode } from 'react';
+import { canViewConfidentialProductPrices, canViewProductSupplier, canViewProductYear, type ProductFullPageReadOnlyReader, type ProductReadOnlyPageTab } from '../../../products/index.ts';
+import type { ProductBarcodeQuery, ProductBarcodeQueryResult, ProductPriceDetails, ProductStockOverviewQuery, ProductStockOverviewResult } from '../../../../../../packages/application/src/product-read-services.ts';
+import { formatQuantity, type ProductBasics, type ProductSpecifications, type ProductImages, type Selection } from '../../../inventory/index.ts';
+import { ReadScope } from '../../../loading/index.ts';
+import { HttpQueryError, type HttpQueryOptions } from '../../../transport/index.ts';
+import { entityId } from '../../../../../../packages/domain/src/index.ts';
+import { SourceModal } from '../catalogue/pages.tsx';
+import { mountBarcodeSchemeDetail } from '../catalogue/pages.tsx';
+import { createDictionaryHttpReader } from '../../../product-settings/index.ts';
+import type { DictionaryBarcodeScheme } from '../../../../../../packages/application/src/settings-read-services.ts';
+import { SingleChoice } from '../common/ui.tsx';
+import { useProductRead, ReadNotice, StockReadNotice } from './shared.tsx';
 import { copyProductCode } from '../../../components/copy-product-code.ts';
-import { ProductPhotos } from './photos.tsx';
+import { ProductPhotos } from './shared.tsx';
+import { createRoot } from 'react-dom/client';
+
 export const productTabs=[['base','基础资料'],['specs','规格'],['barcodes','条码'],['prices','价格'],['images','图片'],['stock','库存']] as const;
 export const priceFields=[['purchase_price','采购价'],['retail_price','零售价'],['wholesale5_price','五级批发价（工厂店供货价）'],['wholesale6_price','六级批发价（贴牌价）'],['wholesale7_price','七级批发价（批发价）'],['wholesale8_price','八级批发价（代理商供货价）'],['wholesale9_price','九级批发价（工厂店零售价）'],['wholesale10_price','十级批发价（葛玉珠）'],['minimum_price','最低售价']] as const;
 export interface ProductDetailOptions {scope:ReadScope;http:HttpQueryOptions;product:Selection;reader:ProductFullPageReadOnlyReader;onAccessFailure:(error:HttpQueryError)=>void;onOpenInventory:(product:Selection)=>void;close:()=>void}
@@ -120,4 +119,15 @@ export function SchemeConsumer(p:Pick<ProductDetailOptions,'scope'|'http'|'onAcc
  return <><div ref={host}/>{failed&&p.scope.active&&<SourceModal title="条码方案没打开" close={p.close} footer={<><button className="btn" onClick={p.close}>关闭</button><button className="btn primary" onClick={()=>setAttempt(n=>n+1)}>重试</button></>}>
   <p className="inline-error" role="alert">可以再试一次，关闭也不会丢掉当前修改。</p>
  </SourceModal>}</>;
+}
+class ProductDetailBoundary extends Component<{children:ReactNode;close:()=>void},{failed:boolean}> {
+ override state={failed:false};
+ static getDerivedStateFromError(){return {failed:true};}
+ override render(){return this.state.failed?<div className="iw-state" role="alert">商品页面暂时无法显示。 <button type="button" className="btn" onClick={this.props.close}>返回商品列表</button></div>:this.props.children;}
+}
+export async function mountProductDetail(host:HTMLElement,options:ProductDetailOptions){
+ if(!options.scope.active)return()=>{};
+ const root=createRoot(host);
+ root.render(<ProductDetailBoundary close={()=>{if(options.scope.active)options.close();}}><ProductDetail {...options}/></ProductDetailBoundary>);
+ let disposed=false;return()=>{if(disposed)return;disposed=true;root.unmount();};
 }

@@ -8,8 +8,8 @@ import type {
   DocumentInventorySnapshot, DocumentInventoryMigrationInput, DocumentInventoryLedgerEvidence,
   DocumentInventoryTransitionInput,
 } from "../packages/domain/src/document-inventory-effects.ts";
-import { businessDate, entityId, quantity, version, QUANTITY_MIN, QUANTITY_MAX } from "../packages/domain/src/values.ts";
-import type { EntityKind } from "../packages/domain/src/values.ts";
+import { businessDate, entityId, quantity, version, QUANTITY_MIN, QUANTITY_MAX } from "../packages/domain/src/index.ts";
+import type { EntityKind } from "../packages/domain/src/index.ts";
 
 // Every identity and fact in this file is synthetic. No PG, real source, actor, or inventory is read.
 const id = <K extends EntityKind>(kind: K, n: number) => entityId(kind, `70000000-0000-0000-0000-${n.toString().padStart(12, "0")}`);

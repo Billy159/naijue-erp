@@ -1,17 +1,3 @@
-/* Authoritative page composition; shared rules have one source. Bundled at build time. */
-@import "./shared/inventory-controls.css";
-@import "./shared/matrix.css";
-@import "./shared/entity-picker.css";
-@import "./shared/settings-account.css";
-@import "./shared/inventory-query.css";
-@import "./shared/surface-controls.css";
-@import "./shared/confirmations.css";
-@import "./shared/catalogue-layout.css";
-@import "./pages/inventory-1.css";
-@import "./shared/catalogue-search.css";
-@import "./pages/inventory-2.css";
-@import "./shared/catalogue-tables.css";
-@import "./pages/inventory-3.css";
-@import "./shared/inventory-ledger.css";
-@import "./shared/approved-header-navigation.css";
-@import "./pages/inventory-polish.css";
+@import "./shared/shell-common.css";
+@import "./shared/route-common.css";
+main[data-replica-modes~="inventory-workbench"] .iw-workbench>.iw-result-tools .iw-stats{color:var(--ca-ink-2);font-variant-numeric:tabular-nums}main[data-replica-modes~="inventory-workbench"] .iw-workbench>.iw-result-tools .iw-stats strong{color:var(--ca-ink)}main[data-replica-modes~="inventory-workbench"] .iw-workbench>.iw-result-tools .iw-result-actions{gap:4px}main[data-replica-modes~="inventory-workbench"] .iw-workbench>.iw-result-tools:is(.iw-scope-link,.iw-plain-action){height:28px;min-height:28px}

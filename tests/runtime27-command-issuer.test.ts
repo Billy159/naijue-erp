@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { BoundedPostgresPool } from '../adapters/postgres/src/bounded-pool.ts';
-import { entityId } from '../packages/domain/src/values.ts';
+import { BoundedPostgresPool } from '../adapters/postgres/src/pg-core.ts';
+import { entityId } from '../packages/domain/src/index.ts';
 import { PostgresAuthenticationStore } from '../adapters/postgres/src/auth-store.ts';
-import { createRuntime27CommandIssuer, REQUIRED_NAIJUE_TABLES, verifyDatabaseSchemaReady } from '../adapters/postgres/src/runtime27-command-issuer.ts';
+import { createRuntime27CommandIssuer, REQUIRED_NAIJUE_TABLES, verifyDatabaseSchemaReady } from '../adapters/postgres/src/document-command-helpers.ts';
 function statusful<T extends {
     query: (sql: string, ...args: any[]) => Promise<any>;
 }>(raw: T): T & {
@@ -181,7 +181,7 @@ test('startup schema readiness verifies all 35 required naijue_erp tables and re
     );
     assert.equal(released, 2);
 });
-import { createRuntime27MaintenanceCapabilities } from '../adapters/postgres/src/runtime27-command-issuer.ts';
+import { createRuntime27MaintenanceCapabilities } from '../adapters/postgres/src/document-command-helpers.ts';
 import { PostgresMaintenanceCommandUnitOfWork } from '../adapters/postgres/src/maintenance-command-unit-of-work.ts';
 import type { MaintenancePgContext } from '../adapters/postgres/src/maintenance-command-unit-of-work.ts';
 function nativeMaintenanceFixture(observation: Record<string, unknown> = { guards: true, triggers: true, columns: true }) {

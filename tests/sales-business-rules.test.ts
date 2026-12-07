@@ -1,12 +1,12 @@
 /** Synthetic facts/identities only. Candidate-source formulas, not Demo runtime or real PG evidence. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createCandidateSalesBusinessRules } from "../packages/application/src/sales-business-rules.ts";
-import type { ProductSalesPricingFacts, SalesRuleFactResolver } from "../packages/application/src/sales-business-rules.ts";
-import type { SalesBusinessType, SalesDraft, SalesLineRow } from "../packages/domain/src/documents.ts";
-import { requireDomain } from "../packages/domain/src/errors.ts";
-import { allocateSalesDiscount } from "../packages/domain/src/sales-money.ts";
-import { minorAmount, multiplyMoney, quantity, version } from "../packages/domain/src/values.ts";
+import { createCandidateSalesBusinessRules } from "../packages/application/src/sales-domain-rules.ts";
+import type { ProductSalesPricingFacts, SalesRuleFactResolver } from "../packages/application/src/sales-domain-rules.ts";
+import type { SalesBusinessType, SalesDraft, SalesLineRow } from "../packages/domain/src/index.ts";
+import { requireDomain } from "../packages/domain/src/index.ts";
+import { allocateSalesDiscount } from "../packages/domain/src/index.ts";
+import { minorAmount, multiplyMoney, quantity, version } from "../packages/domain/src/index.ts";
 import { actor, fixture, ids, sid, snapshot, syntheticDraft } from "./support/synthetic-fixtures.ts";
 const money = (value: number | string | bigint) => minorAmount(String(value));
 const productId = sid("product", 900);

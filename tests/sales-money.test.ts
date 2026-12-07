@@ -1,8 +1,8 @@
 /** Synthetic numbers exercising directly inspected candidate formulas, not frozen Demo/PG runtime evidence. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allocateSalesDiscount, discountUnitPrice } from "../packages/domain/src/sales-money.ts";
-import { minorAmount, multiplyMoney, quantity } from "../packages/domain/src/values.ts";
+import { allocateSalesDiscount, discountUnitPrice } from "../packages/domain/src/index.ts";
+import { minorAmount, multiplyMoney, quantity } from "../packages/domain/src/index.ts";
 const money = (value: number | string | bigint) => minorAmount(String(value));
 
 test("candidate formula / synthetic: half-up discounted unit price is calculated before integer quantity", () => {

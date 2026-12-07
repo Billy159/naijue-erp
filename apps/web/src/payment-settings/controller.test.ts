@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReadScope } from '../loading/read-scope.ts';
-import { PaymentSettingsController } from './controller.ts';
-import type { PaymentAccountRecord } from './contracts.ts';
+import { ReadScope } from '../loading/index.ts';
+import { PaymentSettingsController } from './index.ts';
+import type { PaymentAccountRecord } from './index.ts';
 const scope = () => new ReadScope({ accountId: 'a', sessionRevision: 's', permissionRevision: 'p' }, 'payment-test', null, () => { });
 test('account edits preserve every existing hall including unknown names and an empty list is never ALL', () => {
     const owner = scope(), halls = [{ id: 'h1', name: '一厅' }, { id: 'h2', name: null }];
@@ -28,8 +28,8 @@ test('new account needs a method and duplicate hall identities are rejected with
     assert.deepEqual(controller.validate(), {});
     owner.dispose();
 });
-import { createPaymentSettingsWorkspace } from './controller.ts';
-import { PaymentClientError, type PaymentCommand, type PaymentCommandClient, type PaymentCommandResult, type PaymentCommandReceipt } from './contracts.ts';
+import { createPaymentSettingsWorkspace } from './index.ts';
+import { PaymentClientError, type PaymentCommand, type PaymentCommandClient, type PaymentCommandResult, type PaymentCommandReceipt } from './index.ts';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const saved = (kind: 'methods' | 'accounts', command: PaymentCommand): PaymentCommandResult => ({ operationId: id(99), kind: kind === 'methods' ? 'PAYMENT_METHOD' : 'PAYMENT_ACCOUNT', targetId: command.action === 'CREATE' ? id(90) : command.id, version: command.action === 'CREATE' ? 1 : command.expectedVersion + 1 });
 function fixture() {

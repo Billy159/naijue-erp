@@ -4,13 +4,12 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
-import { entityId, version } from "../../../packages/domain/src/values.ts";
-import { createSourceConfirmedPostgresReadAuthorization } from "../../../adapters/postgres/src/source-confirmed-read-authorization.ts";
+import { entityId, version } from "../../../packages/domain/src/index.ts";
+import { createSourceConfirmedPostgresReadAuthorization } from "../../../adapters/postgres/src/settings-readers.ts";
 import { createSourceConfirmedApplicationReadAuthorization } from "./create-app.ts";
 import { createInventoryHttpPlugin } from "./inventory-http.ts";
-import { createProductQueryHttpPlugin } from "./product-query-http.ts";
-import { createProductManagementQueryHttpPlugin } from "./product-management-query-http.ts";
-import { createPartyReadHttpPlugin } from "./party-read-http.ts";
+import { createProductManagementQueryHttpPlugin, createProductQueryHttpPlugin } from "./product-http.ts";
+import { createPartyReadHttpPlugin } from "./settings-http.ts";
 import { candidateParameters, inventoryActor, inventoryId, inventoryParameters, inventoryScope,
   syntheticCandidateSnapshot, syntheticInventoryOutput, syntheticInventorySnapshot } from "../../../tests/support/synthetic-inventory-query.ts";
 

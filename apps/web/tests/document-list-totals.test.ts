@@ -6,8 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { ReadContext } from '../src/loading/read-scope.ts';
-import { ordinaryTransferTotalsResponse } from '../src/app/runtime/documents/normal-list-reader.ts';
+import { ReadContext } from '../src/loading/index.ts';
 
 const REPO_ROOT = process.cwd();
 
@@ -31,24 +30,6 @@ function installDomGlobals(domWindow: Record<string, unknown>) {
   };
 }
 
-test('ordinaryTransferTotalsResponse validates exact envelope and unsigned totalQuantity', () => {
-  const rev = 'a'.repeat(64);
-  const valid = ordinaryTransferTotalsResponse({
-    profile: 'ORDINARY_DOCUMENT_TOTALS_V1',
-    readRevision: rev,
-    exactTotal: '15527',
-    totals: { totalQuantity: '186420' },
-  }, rev);
-  assert.equal(valid.totals.totalQuantity, '186420');
-  for (const bad of [
-    { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: 'b'.repeat(64), exactTotal: '1', totals: { totalQuantity: '1' } },
-    { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: rev, exactTotal: '1', totals: { totalQuantity: '-1' } },
-    { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: rev, exactTotal: '1', totals: { totalQuantity: '1', extra: '0' } },
-  ]) {
-    assert.throws(() => ordinaryTransferTotalsResponse(bad, rev));
-  }
-});
-
 test('global Pagination omits current-range copy and renders right-aligned plain-text summary for sales and transfers', async () => {
   const require = createRequire(import.meta.url);
   const { JSDOM } = require('jsdom') as { JSDOM: new (html: string, opts: { url: string }) => { window: Record<string, unknown> & { document: Document; close: () => void } } };
@@ -63,15 +44,16 @@ test('global Pagination omits current-range copy and renders right-aligned plain
         contents: `
           export { createElement, act } from 'react';
           export { createRoot } from 'react-dom/client';
-          export { HttpQueryError } from './apps/web/src/transport/http-query.ts';
-          export { Pagination } from './apps/web/src/app/runtime/common/ui/pagination.tsx';
+          export { HttpQueryError } from './apps/web/src/transport/index.ts';
+          export { Pagination } from './apps/web/src/app/runtime/common/ui.tsx';
           export {
+            ordinaryTransferTotalsResponse,
             formatExactCount,
             formatExactMoney,
             renderSalesTotalsSummary,
             renderTransferTotalsSummary,
             useDocumentListTotals,
-          } from './apps/web/src/app/runtime/documents/document-list-totals.tsx';
+          } from './apps/web/src/app/runtime/documents/shared.tsx';
         `,
         resolveDir: REPO_ROOT,
         sourcefile: 'totals-entry.tsx',
@@ -83,20 +65,18 @@ test('global Pagination omits current-range copy and renders right-aligned plain
       jsx: 'automatic',
       external: ['react', 'react-dom', 'react-dom/*'],
       banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
-      plugins: [{
-        name: 'stub-select',
-        setup(b) {
-          b.onLoad({ filter: /ui\/source-control\.tsx$/ }, () => ({
-            loader: 'tsx',
-            contents: 'export const SourceControl = () => null;',
-          }));
-        },
-      }],
       loader: { '.css': 'empty' },
       logLevel: 'warning',
     });
 
     const mod = await import(pathToFileURL(outfile).href);
+    const rev = 'a'.repeat(64);
+    assert.equal(mod.ordinaryTransferTotalsResponse({ profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: rev, exactTotal: '15527', totals: { totalQuantity: '186420' } }, rev).totals.totalQuantity, '186420');
+    for (const bad of [
+      { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: 'b'.repeat(64), exactTotal: '1', totals: { totalQuantity: '1' } },
+      { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: rev, exactTotal: '1', totals: { totalQuantity: '-1' } },
+      { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: rev, exactTotal: '1', totals: { totalQuantity: '1', extra: '0' } },
+    ]) assert.throws(() => mod.ordinaryTransferTotalsResponse(bad, rev));
     assert.equal(mod.formatExactCount('0'), '0');
     assert.equal(mod.formatExactCount('54820'), '54,820');
     assert.equal(mod.formatExactCount('-1200'), '-1,200');

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertSalesActionAllowed, createSalesActionAuthorization } from "../packages/application/src/sales-authorization.ts";
-import type { ActorContext, SalesAction, SalesCurrentIdentity } from "../packages/application/src/ports.ts";
-import type { SalesDocument } from "../packages/domain/src/documents.ts";
-import { version } from "../packages/domain/src/values.ts";
+import { assertSalesActionAllowed, createSalesActionAuthorization } from "../packages/application/src/sales-domain-rules.ts";
+import type { ActorContext, SalesAction, SalesCurrentIdentity } from "../packages/application/src/sales-service.ts";
+import type { SalesDocument } from "../packages/domain/src/index.ts";
+import { version } from "../packages/domain/src/index.ts";
 import { actor, fixture, ids, sid, syntheticDraft, syntheticSalesIdentity } from "./support/synthetic-fixtures.ts";
 import { SyntheticStore } from "./support/synthetic-store.ts";
 

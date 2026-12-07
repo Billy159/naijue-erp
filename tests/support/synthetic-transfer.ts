@@ -1,14 +1,14 @@
 import { SharedSyntheticInventory } from './synthetic-store.ts';
 import type { SharedSyntheticInventoryTables } from './synthetic-store.ts';
 /** SYNTHETIC ONLY: no SQL engine, locks, real accounts, dictionaries, or storage durability evidence. */
-import { requireDomain } from "../../packages/domain/src/errors.ts";
-import { businessDate, quantity, version } from "../../packages/domain/src/values.ts";
-import type { EntityId } from "../../packages/domain/src/values.ts";
-import type { InventoryBalanceRow, InventoryLedgerRow } from "../../packages/domain/src/inventory.ts";
-import type { StoredTransfer, TransferActor, TransferAuditRow, TransferDependencies, TransferDocument, TransferDraft, TransferReceiptRow, TransferSkuFact, TransferTransaction, TransferUnitOfWork, TransferWarehouseFact } from "../../packages/application/src/transfer-ports.ts";
+import { requireDomain } from "../../packages/domain/src/index.ts";
+import { businessDate, quantity, version } from "../../packages/domain/src/index.ts";
+import type { EntityId } from "../../packages/domain/src/index.ts";
+import type { InventoryBalanceRow, InventoryLedgerRow } from "../../packages/domain/src/index.ts";
+import type { StoredTransfer, TransferActor, TransferAuditRow, TransferDependencies, TransferDocument, TransferDraft, TransferReceiptRow, TransferSkuFact, TransferTransaction, TransferUnitOfWork, TransferWarehouseFact } from "../../packages/application/src/transfer-service.ts";
 import { createTransferService } from "../../packages/application/src/transfer-service.ts";
-import { createSourceConfirmedTransferAuthorization, createSourceConfirmedTransferReferences } from "../../packages/application/src/transfer-policy.ts";
-import type { TransferCurrentIdentity } from "../../packages/application/src/transfer-ports.ts";
+import { createSourceConfirmedTransferAuthorization, createSourceConfirmedTransferReferences } from "../../packages/application/src/transfer-service.ts";
+import type { TransferCurrentIdentity } from "../../packages/application/src/transfer-service.ts";
 import { sid, snapshot } from "./synthetic-fixtures.ts";
 export { sid };
 export const ids = { transfer: sid("transfer", 200), fromWarehouse: sid("warehouse", 201), toWarehouse: sid("warehouse", 202),
