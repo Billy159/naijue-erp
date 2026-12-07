@@ -152,31 +152,3 @@
   color: var(--ca-ink);
   font-variant-numeric: tabular-nums;
 }
-
-/* Scanner drawer IN/OUT direction toggle */
-.purchase-scan-mode {
-  display: inline-flex;
-  border: 1px solid var(--ca-line);
-  border-radius: var(--ca-radius-control);
-  overflow: hidden;
-  margin-bottom: 10px;
-  width: 100%;
-}
-.purchase-scan-mode button {
-  flex: 1;
-  padding: 6px 10px;
-  border: 0;
-  background: var(--ca-surface-subtle);
-  color: var(--ca-ink-2);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.purchase-scan-mode button.is-active.is-in {
-  background: var(--ca-primary-fill);
-  color: #fff;
-}
-.purchase-scan-mode button.is-active.is-out {
-  background: var(--ca-danger, #cf1322);
-  color: #fff;
-}

@@ -33,9 +33,9 @@
 #transfer-scan-drawer .tsd-feedback-actions .btn{height:28px;min-height:28px;padding:0 10px;font-size:13px}
 #transfer-scan-drawer .tsd-scan-control{padding:14px 20px 15px;border-bottom:1px solid var(--ca-line)}
 #transfer-scan-drawer .tsd-scan-control label{display:block;margin-bottom:6px;font-size:13px;font-weight:500;color:var(--ca-ink-2)}
-#transfer-scan-drawer #transfer-scan-input{box-sizing:border-box;width:100%;height:36px;padding:6px 11px;border:1px solid var(--ca-line-strong);border-radius:4px;background:var(--ca-surface);color:var(--ca-ink);font:14px var(--ca-font-sans)}
-#transfer-scan-drawer #transfer-scan-input:focus{border-color:var(--ca-primary);outline:none;box-shadow:var(--ca-focus-ring)}
-#transfer-scan-drawer #transfer-scan-input:disabled{background:var(--ca-surface-muted);color:var(--ca-disabled-ink)}
+#transfer-scan-drawer .tsd-scan-control input{box-sizing:border-box;width:100%;height:36px;padding:6px 11px;border:1px solid var(--ca-line-strong);border-radius:4px;background:var(--ca-surface);color:var(--ca-ink);font:14px var(--ca-font-sans)}
+#transfer-scan-drawer .tsd-scan-control input:focus{border-color:var(--ca-primary);outline:none;box-shadow:var(--ca-focus-ring)}
+#transfer-scan-drawer .tsd-scan-control input:disabled{background:var(--ca-surface-muted);color:var(--ca-disabled-ink)}
 #transfer-scan-drawer #tsd-scan-hint{margin:6px 0 0;color:var(--ca-ink-3);font-size:12px}
 #transfer-scan-drawer .tsd-list-title{display:flex;flex:none;align-items:baseline;gap:12px;min-height:40px;padding:9px 20px 7px;background:var(--ca-surface)}
 #transfer-scan-drawer .tsd-list-title h3{margin:0;font-size:15px;line-height:22px;font-weight:600;color:var(--ca-ink)}

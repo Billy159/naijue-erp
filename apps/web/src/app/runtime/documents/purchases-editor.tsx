@@ -325,7 +325,6 @@ export function PurchasesEditor(p: {
   // Scanner drawer state
   const [scanOpen, setScanOpen] = useState(false);
   const [scanAnchor, setScanAnchor] = useState<HTMLButtonElement | null>(null);
-  const [scanMode, setScanMode] = useState<'IN' | 'OUT'>(businessType === 'RETURN' ? 'OUT' : 'IN');
   const [scanRaw, setScanRaw] = useState('');
   const [scanStatus, setScanStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const scanStatusRef = useRef(scanStatus);
@@ -356,7 +355,6 @@ export function PurchasesEditor(p: {
   const scanRetryRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => { p.onDirtyChange(dirty); }, [dirty, p.onDirtyChange]);
-  useEffect(() => { if (businessType === 'RETURN') setScanMode('OUT'); }, [businessType]);
 
   const loadSuppliers = (q = '') => {
     setSupplierPhase('loading');
@@ -870,7 +868,7 @@ export function PurchasesEditor(p: {
     setScanRaw('');
     const currentType = businessTypeRef.current;
     const retryDelta = scanRetryNextRef.current;
-    const delta = retryDelta !== null ? (currentType === 'RETURN' ? -1n : retryDelta) : ((currentType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n);
+    const delta = currentType === 'RETURN' ? -1n : 1n;
     if (retryDelta !== null) {
       scanRetryNextRef.current = null;
       setScanRetryPending(false);
@@ -2100,10 +2098,6 @@ export function PurchasesEditor(p: {
       {scanOpen && createPortal(
         <aside id="transfer-scan-drawer" role="dialog" aria-modal="false" aria-label="进货扫码录入" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setScanOpen(false); } }}>
           <header className="tsd-header"><h2>扫码录入</h2><span className="tsd-doc">{initH?.number ?? '新增进货单（未保存）'}</span><button type="button" className="tsd-close" aria-label="关闭扫码抽屉" onClick={() => setScanOpen(false)}>×</button></header>
-          <div className="purchase-scan-mode" role="group" aria-label="扫码方向">
-            <button type="button" className={scanMode === 'IN' ? 'is-active is-in' : ''} disabled={businessType === 'RETURN'} onClick={() => setScanMode('IN')}>扫码入库 (+1)</button>
-            <button type="button" className={scanMode === 'OUT' ? 'is-active is-out' : ''} onClick={() => setScanMode('OUT')}>扫码退回 (-1)</button>
-          </div>
           <section className="tsd-feedback" data-state={scanStatus} role={scanStatus === 'error' ? 'alert' : 'status'} aria-live={scanStatus === 'error' ? 'assertive' : 'polite'}>
             <div className="tsd-feedback-main">
               {scanStatus === 'error' ? (
@@ -2127,7 +2121,7 @@ export function PurchasesEditor(p: {
               ) : scanStatus === 'success' ? (
                 <><div className="tsd-feedback-top"><strong>✓ 扫码成功</strong></div><p className="tsd-feedback-product">{scanMsg}</p></>
               ) : (
-                <><div className="tsd-feedback-top"><strong>{scanStatus === 'loading' ? '正在核对条码…' : '待扫码'}</strong></div><p>扫描商品条码并回车，自动累加数量并带出默认进货价</p></>
+                <><div className="tsd-feedback-top"><strong>{scanStatus === 'loading' ? '正在核对条码…' : '待扫码'}</strong></div><p>{businessType === 'RETURN' ? '扫描商品条码并回车，按退货（-1）连续录入' : '扫描商品条码并回车，自动累加数量并带出默认进货价'}</p></>
               )}
             </div>
             <div className="tsd-feedback-total" data-scan-total-qty data-qty-scale={summary.netQty.toString().length >= 8 ? 'sm' : summary.netQty.toString().length >= 5 ? 'md' : undefined} aria-label={`当前总数量 ${summary.netQty.toString()}`}>
