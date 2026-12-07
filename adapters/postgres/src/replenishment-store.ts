@@ -194,7 +194,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at), ...(f.print_claimed_at ? { claimedAt: toIso(f.print_claimed_at) } : {}) };
     }
     if (opts?.idempotent) {
-      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=CASE WHEN print_status='PENDING' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz) THEN NULL ELSE print_claimed_at END,printed_at=COALESCE(printed_at,$2),agent_acked_at=COALESCE(agent_acked_at,$2),print_count=CASE WHEN agent_acked_at IS NULL THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, nowIso]);
+      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=CASE WHEN print_claimed_at IS NOT NULL AND print_claimed_at<=$2::timestamptz - interval '120 seconds' THEN NULL ELSE print_claimed_at END,printed_at=COALESCE(printed_at,$2),agent_acked_at=COALESCE(agent_acked_at,$2),print_count=CASE WHEN agent_acked_at IS NULL THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, nowIso]);
       if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或不存在", 409);
       const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at) };
     }
