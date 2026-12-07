@@ -887,7 +887,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       await new Promise(r => setTimeout(r, 25));
     });
     const pendingInputs = Array.from(dom.window.document.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]'));
-    assert.equal(pendingInputs.length, 2, 'Selected product with unique color/fit should render inline draft size inputs');
+    assert.equal(pendingInputs.length, 3, 'Selected product should render inline draft inputs for all sizes in its size group including not-yet-generated XL');
     await actFn!(async () => {
       setter.call(pendingInputs[0]!, '2');
       pendingInputs[0]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));

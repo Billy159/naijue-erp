@@ -676,7 +676,7 @@ export function PurchasesEditor(p: {
         const rowInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-purchase-row][data-purchase-size]') ?? [])
           .filter(input => input.dataset.purchaseRow === committedKey);
         const preferred = rowInputs.find(input => input.dataset.purchaseSize === focusSizeId);
-        const target = preferred && (existingIdx < 0 || preferred.value.trim() === '')
+        const target = preferred && preferred.value.trim() === ''
           ? preferred
           : rowInputs.find(input => input.value.trim() === '');
         if (target) {
@@ -1626,7 +1626,7 @@ export function PurchasesEditor(p: {
           return <td key={size.id ?? 'empty-' + i} />;
         }
         const matches = pendingProd.skus.filter(s => s.colorId === pendingProd.colorId && s.fitId === pendingProd.fitId && s.sizeId === size.id);
-        if (matches.length !== 1) return <td key={size.id} />;
+        if (matches.length > 1 || (matches.length === 0 && !pendingGroup)) return <td key={size.id} />;
         const raw = pendingProd.quantities[size.id] ?? '';
         const parsed = normalizeCellQty(raw, businessType);
         const isNeg = parsed !== null && parsed < 0n;
