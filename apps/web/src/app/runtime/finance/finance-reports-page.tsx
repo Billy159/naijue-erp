@@ -532,8 +532,11 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const submitDebt = async () => {
     if (debtBusy) return;
     if (!debtPartyKey.includes(':')) { setError('请选择往来单位'); return; }
-    const amt = Number(debtAmount.trim());
-    if (!Number.isFinite(amt) || amt <= 0) { setError('欠款金额必须大于 0'); return; }
+    const m = /^(-)?(\d+)(?:\.(\d{1,2}))?$/.exec(debtAmount.trim());
+    if (!m) { setError('欠款金额格式无效（最多保留两位小数）'); return; }
+    const amtMinor = (m[1] ? -1n : 1n) * (BigInt(m[2]!) * 100n + BigInt((m[3] ?? '').padEnd(2, '0')));
+    if (amtMinor <= 0n) { setError('欠款金额必须大于 0'); return; }
+    const formattedAmt = `${amtMinor / 100n}.${String(amtMinor % 100n).padStart(2, '0')}`;
     const [pk, pid] = debtPartyKey.split(':');
     const debtSlot = debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create:debt';
     const requestKey = getOrCreatePendingDebtKey(debtSlot, newRequestKey);
@@ -555,7 +558,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           hallId: null,
           fromAccountId: null,
           toAccountId: null,
-          totalAmount: amt.toFixed(2),
+          totalAmount: formattedAmt,
           discountAmount: '0.00',
           note: debtNote.trim() || null,
           lines: [],

@@ -101,6 +101,7 @@ const PARTY_MOVEMENTS_CTE = `
       (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM naijue_erp.finance_purchase_ap_bridge b
     WHERE b.status = 'APPROVED' AND (b.payable_amount - b.cash_paid_amount) <> 0
+      AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number)
 
     UNION ALL
     SELECT 'SUPPLIER'::text AS party_kind, ph.supplier_id AS party_id, ph.business_date, 'PURCHASE'::text AS source_kind,
@@ -108,11 +109,11 @@ const PARTY_MOVEMENTS_CTE = `
       CASE ph.business_type WHEN 'RETURN' THEN '采购退货' ELSE '采购进货' END
         || COALESCE(' · ' || w.name, '') AS summary,
       ABS(ph.total_amount)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
-      (-ph.total_amount)::numeric(18,2) AS net_delta, 1 AS sort_rank
+      (-(ph.total_amount - COALESCE(b.cash_paid_amount, 0)))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM naijue_erp.purchase_header ph
     LEFT JOIN naijue_erp.warehouse w ON w.id = ph.warehouse_id
-    WHERE ph.status = 'APPROVED' AND ph.total_amount <> 0
-      AND NOT EXISTS (SELECT 1 FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.number = ph.number)
+    LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number = ph.number AND b.status = 'APPROVED'
+    WHERE ph.status = 'APPROVED' AND (ph.total_amount - COALESCE(b.cash_paid_amount, 0)) <> 0
 
     UNION ALL
     SELECT 'CUSTOMER'::text AS party_kind, h.customer_id AS party_id, h.business_date, 'SALES'::text AS source_kind,
@@ -197,6 +198,7 @@ const FUND_MOVEMENTS_CTE = `
     FROM naijue_erp.finance_purchase_ap_bridge b
     LEFT JOIN naijue_erp.supplier sup ON sup.id = b.supplier_id
     WHERE b.status = 'APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount <> 0
+      AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.status <> 'APPROVED')
 
     UNION ALL
     SELECT fs.payment_account_id AS account_id, d.business_date, d.doc_kind AS source_kind,

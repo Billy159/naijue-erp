@@ -349,9 +349,9 @@ class FinanceImporter:
                         po_num = m_ps.group(1)
                         if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
                             self.legacy_po_cash_by_num[po_num].append((did_s, num_s, ver_i))
-                m_cash = re.match(r"^T-(.+)-(?:CASH\d*|PS)(?:-ZZ\d*)?$", num_s)
+                m_cash = re.match(r"^T-(.+?)(?:-|#)CASH\d*(?:-ZZ\d*)?$|^T-(.+?)-PS(?:-ZZ\d*)?$", num_s)
                 if m_cash and dkind in ("PAYMENT", "RECEIPT", "PARTY_ADJUST", "ACCOUNT_TRANSFER"):
-                    po_num = m_cash.group(1)
+                    po_num = m_cash.group(1) or m_cash.group(2)
                     if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
                         self.legacy_po_cash_by_num[po_num].append((did_s, num_s, ver_i))
 
@@ -842,8 +842,12 @@ class FinanceImporter:
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in read_sheet_rows(fpath):
             num = clean_str(pick(rec, "单据编号"))
-            if num:
-                grouped[num].append(rec)
+            if not num:
+                row_amt = to_dec(pick(rec, "含税金额", "金额", "费用金额", "现结金额", "实付金额", "付款金额"))
+                if row_amt != 0:
+                    raise ValueError(f"费用单.xlsx 存在缺少单据编号的非零行 (金额={row_amt})")
+                continue
+            grouped[num].append(rec)
         for num, rows in grouped.items():
             src_key = f"FY:{num}"
             head = rows[0]
@@ -1010,8 +1014,13 @@ class FinanceImporter:
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in read_sheet_rows(fpath):
             num = clean_str(pick(rec, "单据编号"))
-            if num:
-                grouped[num].append(rec)
+            if not num:
+                row_amt = to_dec(pick(rec, "付款金额", "实付金额", "金额"))
+                row_disc = to_dec(pick(rec, "折让", "折让金额", "抹零金额"))
+                if row_amt != 0 or row_disc != 0:
+                    raise ValueError(f"付款单.xlsx 存在缺少单据编号的非零行 (金额={row_amt}, 折让={row_disc})")
+                continue
+            grouped[num].append(rec)
 
         parsed_docs: list[dict[str, Any]] = []
         for num, rows in grouped.items():
@@ -1172,8 +1181,13 @@ class FinanceImporter:
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in read_sheet_rows(fpath):
             num = clean_str(pick(rec, "单据编号"))
-            if num:
-                grouped[num].append(rec)
+            if not num:
+                row_amt = to_dec(pick(rec, "收款金额", "实收金额", "金额"))
+                row_disc = to_dec(pick(rec, "折让", "折让金额", "抹零金额"))
+                if row_amt != 0 or row_disc != 0:
+                    raise ValueError(f"收款单.xlsx 存在缺少单据编号的非零行 (金额={row_amt}, 折让={row_disc})")
+                continue
+            grouped[num].append(rec)
 
         parsed_docs: list[dict[str, Any]] = []
         for num, rows in grouped.items():
@@ -1229,11 +1243,14 @@ class FinanceImporter:
             header_ref = clean_str(pick(head, "来源单号", "销货单号", "关联单号", "核销单号"))
             if header_ref and header_ref not in explicit_refs:
                 explicit_refs.append(header_ref)
+            sk_btype_code = clean_str(pick(head, "业务类型编码"))
+            sk_created_ts = parse_excel_ts(pick(head, "创建时间"))
             parsed_docs.append({
                 "num": num,
                 "src_key": src_key,
                 "head": head,
                 "btype": btype,
+                "btype_code": sk_btype_code,
                 "bdate": bdate,
                 "party": party,
                 "settlements": settlements,
@@ -1242,6 +1259,7 @@ class FinanceImporter:
                 "has_dept_col": has_dept_col,
                 "sk_hall_id": sk_hall_id,
                 "explicit_refs": explicit_refs,
+                "created_ts": sk_created_ts,
             })
 
         # Two-pass order-independent dedup: explicit references ALWAYS match first
@@ -1267,7 +1285,7 @@ class FinanceImporter:
             total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
             if total == 0 or doc["num"] in deduped_nums or doc["explicit_refs"]:
                 continue
-            if doc["btype"] == "普通收款" and doc["party"][0] == "CUSTOMER" and doc["disc_raw"] == 0:
+            if doc["btype"] == "普通收款" and doc["btype_code"] == "33" and doc["created_ts"] is not None and doc["party"][0] == "CUSTOMER" and doc["disc_raw"] == 0:
                 sig = tuple(sorted(doc["settlements"]))
                 for cand in self.sales_docs_by_sig.get((doc["bdate"], doc["party"][1], sig), []):
                     if cand["id"] in consumed_sales_ids:
@@ -1325,8 +1343,12 @@ class FinanceImporter:
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in read_sheet_rows(fpath):
             num = clean_str(pick(rec, "单据编号"))
-            if num:
-                grouped[num].append(rec)
+            if not num:
+                row_amt = to_dec(pick(rec, "含税金额", "金额", "收入金额", "现结金额", "实收金额", "收款金额"))
+                if row_amt != 0:
+                    raise ValueError(f"收入单.xlsx 存在缺少单据编号的非零行 (金额={row_amt})")
+                continue
+            grouped[num].append(rec)
         for num, rows in grouped.items():
             src_key = f"SR:{num}"
             head = rows[0]
@@ -1425,6 +1447,9 @@ class FinanceImporter:
             for rec in read_sheet_rows(tr_file):
                 num = clean_str(pick(rec, "单据编号"))
                 if not num:
+                    row_amt = to_dec(pick(rec, "金额", "转账金额"))
+                    if row_amt != 0:
+                        raise ValueError(f"银行存取款单存在缺少单据编号的非零行 (金额={row_amt})")
                     continue
                 src_key = f"YH:{num}"
                 bdate = parse_date(pick(rec, "单据日期"))
@@ -1461,6 +1486,9 @@ class FinanceImporter:
             for rec in read_sheet_rows(ar_file):
                 num = clean_str(pick(rec, "单据编号"))
                 if not num:
+                    row_amt = to_dec(pick(rec, "金额", "应收金额", "总金额"))
+                    if row_amt != 0:
+                        raise ValueError(f"其他应收单存在缺少单据编号的非零行 (金额={row_amt})")
                     continue
                 src_key = f"QTYS:{num}"
                 bdate = parse_date(pick(rec, "单据日期"))
@@ -1494,6 +1522,9 @@ class FinanceImporter:
             for rec in read_sheet_rows(ap_file):
                 num = clean_str(pick(rec, "单据编号"))
                 if not num:
+                    row_amt = to_dec(pick(rec, "金额", "应付金额", "总金额"))
+                    if row_amt != 0:
+                        raise ValueError(f"其他应付单存在缺少单据编号的非零行 (金额={row_amt})")
                     continue
                 src_key = f"QTYF:{num}"
                 bdate = parse_date(pick(rec, "单据日期"))
@@ -1558,6 +1589,9 @@ class FinanceImporter:
             elif last_num and (clean_str(pick(rec, "存货名称", "存货编码")) or pick(rec, "含税金额", "金额", "价税合计") not in (None, "")):
                 num = last_num
             if not num:
+                row_amt = to_dec(pick(rec, "含税金额", "金额", "价税合计", "含税总金额", "现结金额", "付款金额", "实付金额"))
+                if row_amt != 0:
+                    raise ValueError(f"进货单.xlsx 存在缺少单据编号的非零行 (金额={row_amt})")
                 continue
             grouped[num].append(rec)
         for num, rows in grouped.items():
@@ -1682,7 +1716,7 @@ class FinanceImporter:
                     WITH fm AS (
                       SELECT payment_account_id AS aid, amount AS d FROM naijue_erp.finance_opening_fund
                       UNION ALL SELECT ss.payment_account_id, CASE WHEN ss.direction='REFUND' THEN -ss.amount ELSE ss.amount END FROM naijue_erp.sales_settlement ss JOIN naijue_erp.sales_header h ON h.id=ss.sales_id WHERE h.status='APPROVED' AND ss.amount>0
-                      UNION ALL SELECT payment_account_id, -cash_paid_amount FROM naijue_erp.finance_purchase_ap_bridge WHERE status='APPROVED' AND payment_account_id IS NOT NULL AND cash_paid_amount<>0
+                      UNION ALL SELECT b.payment_account_id, -b.cash_paid_amount FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount<>0 AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number AND ph.status<>'APPROVED')
                       UNION ALL SELECT fs.payment_account_id, CASE WHEN d.doc_kind IN ('RECEIPT','OTHER_INCOME') THEN fs.amount ELSE -fs.amount END FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.finance_document d ON d.id=fs.document_id WHERE d.status='APPROVED' AND d.doc_kind IN ('PAYMENT','RECEIPT','EXPENSE','OTHER_INCOME')
                       UNION ALL SELECT from_account_id, -total_amount FROM naijue_erp.finance_document WHERE status='APPROVED' AND doc_kind='ACCOUNT_TRANSFER'
                       UNION ALL SELECT to_account_id, total_amount FROM naijue_erp.finance_document WHERE status='APPROVED' AND doc_kind='ACCOUNT_TRANSFER'
@@ -1725,8 +1759,8 @@ class FinanceImporter:
                 cur.execute("""
                     WITH pm AS (
                       SELECT party_kind, party_id, net_receivable AS d FROM naijue_erp.finance_opening_party
-                      UNION ALL SELECT 'SUPPLIER', supplier_id, -(payable_amount - cash_paid_amount) FROM naijue_erp.finance_purchase_ap_bridge WHERE status='APPROVED'
-                      UNION ALL SELECT 'SUPPLIER', supplier_id, -total_amount FROM naijue_erp.purchase_header ph WHERE ph.status='APPROVED' AND NOT EXISTS (SELECT 1 FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.number=ph.number)
+                      UNION ALL SELECT 'SUPPLIER', b.supplier_id, -(b.payable_amount - b.cash_paid_amount) FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number)
+                      UNION ALL SELECT 'SUPPLIER', ph.supplier_id, -(ph.total_amount - COALESCE(b.cash_paid_amount, 0)) FROM naijue_erp.purchase_header ph LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number=ph.number AND b.status='APPROVED' WHERE ph.status='APPROVED' AND (ph.total_amount - COALESCE(b.cash_paid_amount, 0)) <> 0
                       UNION ALL SELECT 'CUSTOMER', h.customer_id, (CASE WHEN h.business_type='RETURN' THEN -ABS(h.net_due) ELSE h.net_due END) - COALESCE((SELECT SUM(CASE WHEN ss.direction='REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id=h.id),0) FROM naijue_erp.sales_header h WHERE h.status='APPROVED'
                       UNION ALL SELECT d.party_kind, d.party_id, CASE d.doc_kind WHEN 'PAYMENT' THEN d.total_amount+d.discount_amount WHEN 'RECEIPT' THEN -(d.total_amount+d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP','PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id=d.id),0)) ELSE 0 END FROM naijue_erp.finance_document d WHERE d.status='APPROVED' AND d.party_id IS NOT NULL
                     )

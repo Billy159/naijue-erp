@@ -57,6 +57,25 @@ function nextKey(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+const EXACT_MONEY_RE = /^(-)?(\d+)(?:\.(\d{1,2}))?$/;
+
+function parseExactMoneyMinor(raw: string): bigint | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const m = EXACT_MONEY_RE.exec(s);
+  if (!m) return null;
+  const sign = m[1] ? -1n : 1n;
+  const whole = BigInt(m[2]!);
+  const frac = (m[3] ?? '').padEnd(2, '0');
+  return sign * (whole * 100n + BigInt(frac));
+}
+
+function formatMinorDecimal(minor: bigint): string {
+  const neg = minor < 0n;
+  const abs = neg ? -minor : minor;
+  return `${neg ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
+}
+
 function sumNums(items: readonly { readonly amount: string }[]): number {
   let total = 0;
   for (const item of items) {
@@ -184,6 +203,8 @@ export function FinanceBookkeepingPage(props: {
   const [trEditing, setTrEditing] = useState<{ id: string; version: number; number: string } | null>(null);
   const [uncertainTransfer, setUncertainTransfer] = useState(false);
   const trFromRef = useRef<HTMLSelectElement | null>(null);
+  const openReqSeqRef = useRef(0);
+  const writeLockRef = useRef(false);
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) {
@@ -279,6 +300,7 @@ export function FinanceBookkeepingPage(props: {
   }, [editor, loadList]);
 
   const switchTab = (nextTab: BookkeepingTab) => {
+    ++openReqSeqRef.current;
     setTab(nextTab);
     setSubFilter('ALL');
     setPage(1);
@@ -288,10 +310,12 @@ export function FinanceBookkeepingPage(props: {
   };
 
   const openDocument = async (item: FinanceDocumentListItem) => {
-    if (saving || uncertainTransfer) return;
+    if (saving || uncertainTransfer || writeLockRef.current) return;
+    const reqSeq = ++openReqSeqRef.current;
     setError(null);
     try {
       const detail = await client.getDocumentDetail(item.id);
+      if (reqSeq !== openReqSeqRef.current || writeLockRef.current) return;
       if (detail.docKind === 'ACCOUNT_TRANSFER') {
         setTrEditing({ id: detail.id, version: detail.version, number: detail.number });
         setTrDate(detail.businessDate);
@@ -304,6 +328,7 @@ export function FinanceBookkeepingPage(props: {
         setEditor(detailToEditor(detail));
       }
     } catch (err) {
+      if (reqSeq !== openReqSeqRef.current || writeLockRef.current) return;
       handleErr(err);
     }
   };
@@ -329,6 +354,7 @@ export function FinanceBookkeepingPage(props: {
     setError(null);
 
     const isLineDoc = editor.docKind === 'EXPENSE' || editor.docKind === 'OTHER_INCOME';
+    const parsedLines: Array<{ categoryId: string; minor: bigint; purpose: string | null }> = [];
     if (isLineDoc) {
       for (let i = 0; i < editor.lines.length; i++) {
         const l = editor.lines[i]!;
@@ -336,12 +362,19 @@ export function FinanceBookkeepingPage(props: {
         const hasCat = l.categoryId.length > 0;
         if (!hasAmt && !hasCat && !l.purpose.trim() && editor.lines.length > 1) continue;
         if (!hasCat) { setError(`第 ${i + 1} 行明细尚未选择项目`); return; }
-        if (!hasAmt || !Number.isFinite(Number(l.amount.trim())) || Math.abs(Number(l.amount.trim())) < 0.005) {
+        const minor = parseExactMoneyMinor(l.amount);
+        if (minor === null) {
+          setError(`第 ${i + 1} 行明细金额格式无效（最多保留两位小数）`);
+          return;
+        }
+        if (minor === 0n) {
           setError(`第 ${i + 1} 行明细请填写非零金额`);
           return;
         }
+        parsedLines.push({ categoryId: l.categoryId, minor, purpose: l.purpose.trim() || null });
       }
     }
+    const parsedSettlements: Array<{ paymentAccountId: string; minor: bigint }> = [];
     if (!editor.unpaidCredit) {
       for (let i = 0; i < editor.settlements.length; i++) {
         const s = editor.settlements[i]!;
@@ -349,17 +382,21 @@ export function FinanceBookkeepingPage(props: {
         const hasAcc = s.paymentAccountId.length > 0;
         if (!hasAmt && !hasAcc && editor.settlements.length > 1) continue;
         if (!hasAcc) { setError(`第 ${i + 1} 行资金账户尚未选择`); return; }
-        if (!hasAmt || !Number.isFinite(Number(s.amount.trim())) || Math.abs(Number(s.amount.trim())) < 0.005) {
+        const minor = parseExactMoneyMinor(s.amount);
+        if (minor === null) {
+          setError(`第 ${i + 1} 行资金账户金额格式无效（最多保留两位小数）`);
+          return;
+        }
+        if (minor === 0n) {
           setError(`第 ${i + 1} 行资金账户请填写非零金额`);
           return;
         }
+        parsedSettlements.push({ paymentAccountId: s.paymentAccountId, minor });
       }
     }
-    const validLines = editor.lines.filter(l => l.categoryId && l.amount.trim());
-    const validSettlements = editor.unpaidCredit ? [] : editor.settlements.filter(s => s.paymentAccountId && s.amount.trim());
 
-    let totalNum = isLineDoc ? sumNums(validLines) : sumNums(validSettlements);
-    if (!Number.isFinite(totalNum) || Math.abs(totalNum) < 0.005) {
+    const totalMinor = (isLineDoc ? parsedLines : parsedSettlements).reduce((acc, item) => acc + item.minor, 0n);
+    if (totalMinor === 0n) {
       setError('请填写非零金额');
       return;
     }
@@ -385,9 +422,15 @@ export function FinanceBookkeepingPage(props: {
       }
     }
 
-    const discountVal = (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT') && totalNum > 0 && editor.discountAmount.trim()
-      ? editor.discountAmount.trim()
-      : '0.00';
+    let discountVal = '0.00';
+    if ((editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT') && totalMinor > 0n && editor.discountAmount.trim()) {
+      const discMinor = parseExactMoneyMinor(editor.discountAmount);
+      if (discMinor === null || discMinor < 0n) {
+        setError('折让金额格式无效（需为非负且最多保留两位小数）');
+        return;
+      }
+      discountVal = formatMinorDecimal(discMinor);
+    }
 
     const keepExpenseParty = editor.docKind === 'EXPENSE' && (editor.unpaidCredit || !!editor.partyKey);
     const values: FinanceDocumentDraftValues = {
@@ -400,18 +443,20 @@ export function FinanceBookkeepingPage(props: {
       hallId,
       fromAccountId: null,
       toAccountId: null,
-      totalAmount: totalNum.toFixed(2),
+      totalAmount: formatMinorDecimal(totalMinor),
       discountAmount: discountVal,
       excludeFromProfit: editor.docKind === 'OTHER_INCOME' ? editor.excludeFromProfit : false,
       note: editor.note.trim() || null,
-      lines: isLineDoc ? validLines.map(l => ({ categoryId: l.categoryId, amount: Number(l.amount).toFixed(2), purpose: l.purpose.trim() || null })) : [],
-      settlements: validSettlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: null, amount: Number(s.amount).toFixed(2) })),
+      lines: isLineDoc ? parsedLines.map(l => ({ categoryId: l.categoryId, amount: formatMinorDecimal(l.minor), purpose: l.purpose })) : [],
+      settlements: parsedSettlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: null, amount: formatMinorDecimal(s.minor) })),
     };
 
     // Single shared idempotency slot across SAVE_DRAFT and SAVE_AND_APPROVE per open editor session
     const keySlot = `DOC:${editor.id ?? 'new'}`;
     const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
     pendingWriteKeys.set(keySlot, requestKey);
+    ++openReqSeqRef.current;
+    writeLockRef.current = true;
     setSaving(true);
     onUnresolvedWriteChange(true);
     let settled = false;
@@ -445,7 +490,10 @@ export function FinanceBookkeepingPage(props: {
       handleErr(err);
     } finally {
       setSaving(false);
-      if (settled) onUnresolvedWriteChange(false);
+      if (settled) {
+        writeLockRef.current = false;
+        onUnresolvedWriteChange(false);
+      }
     }
   };
 
@@ -453,10 +501,11 @@ export function FinanceBookkeepingPage(props: {
   const submitTransfer = async (keepNext: boolean) => {
     if (saving) return;
     setError(null);
-    const amt = Number(trAmount.trim());
     if (!trFromId || !trToId) { setError('请选择转出账户和转入账户'); return; }
     if (trFromId === trToId) { setError('转出账户和转入账户不能相同'); return; }
-    if (!Number.isFinite(amt) || amt <= 0) { setError('转账金额必须大于 0'); return; }
+    const amtMinor = parseExactMoneyMinor(trAmount);
+    if (amtMinor === null) { setError('转账金额格式无效（最多保留两位小数）'); return; }
+    if (amtMinor <= 0n) { setError('转账金额必须大于 0'); return; }
 
     const transferPayload = {
       docKind: 'ACCOUNT_TRANSFER' as const,
@@ -468,7 +517,7 @@ export function FinanceBookkeepingPage(props: {
       hallId: null,
       fromAccountId: trFromId,
       toAccountId: trToId,
-      totalAmount: amt.toFixed(2),
+      totalAmount: formatMinorDecimal(amtMinor),
       discountAmount: '0.00',
       note: trNote.trim() || null,
       lines: [],
@@ -477,6 +526,8 @@ export function FinanceBookkeepingPage(props: {
     const keySlot = `TRANSFER:${trEditing?.id ?? 'new'}`;
     const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
     pendingWriteKeys.set(keySlot, requestKey);
+    ++openReqSeqRef.current;
+    writeLockRef.current = true;
     setSaving(true);
     onUnresolvedWriteChange(true);
     let settled = false;
@@ -519,7 +570,10 @@ export function FinanceBookkeepingPage(props: {
       handleErr(err);
     } finally {
       setSaving(false);
-      if (settled) onUnresolvedWriteChange(false);
+      if (settled) {
+        writeLockRef.current = false;
+        onUnresolvedWriteChange(false);
+      }
     }
   };
 
@@ -697,6 +751,7 @@ export function FinanceBookkeepingPage(props: {
                 disabled={saving}
                 onClick={() => {
                   pendingWriteKeys.delete(`DOC:${editor.id ?? 'new'}`);
+                  writeLockRef.current = false;
                   setUncertainAction(null);
                   setError(null);
                   onUnresolvedWriteChange(false);
@@ -984,6 +1039,7 @@ export function FinanceBookkeepingPage(props: {
             disabled={saving}
             onClick={() => {
               pendingWriteKeys.delete(`TRANSFER:${trEditing?.id ?? 'new'}`);
+              writeLockRef.current = false;
               setUncertainTransfer(false);
               setError(null);
               onUnresolvedWriteChange(false);
