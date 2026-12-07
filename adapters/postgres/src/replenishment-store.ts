@@ -212,9 +212,9 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     if (!reqKey) throw new ReplenishmentError("INVALID_INPUT", "缺少请求标识");
     const agg = new Map<string, number>();
     for (const l of input.lines) {
-      const sid = String(l.skuId ?? "").trim().toLowerCase(), q = Math.trunc(l.quantity);
-      if (!sid || !Number.isFinite(q) || q <= 0 || q > 9999) throw new ReplenishmentError("INVALID_QUANTITY", "调拨数量须为 1 至 9999 的正整数");
-      agg.set(sid, (agg.get(sid) ?? 0) + q);
+      const sid = String(l.skuId ?? "").trim().toLowerCase(), q = Math.trunc(l.quantity), next = (agg.get(sid) ?? 0) + q;
+      if (!sid || !Number.isFinite(q) || q <= 0 || next > 9999) throw new ReplenishmentError("INVALID_QUANTITY", "单规格调拨总数须为 1 至 9999 的正整数");
+      agg.set(sid, next);
     }
     if (!agg.size) throw new ReplenishmentError("INVALID_INPUT", "请至少选择一件商品生成调拨草稿");
     const normLines = [...agg.entries()].map(([skuId, quantity]) => ({ skuId, quantity }));
