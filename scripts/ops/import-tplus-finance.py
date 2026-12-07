@@ -848,8 +848,6 @@ class FinanceImporter:
             src_key = f"FY:{num}"
             head = rows[0]
             bdate = parse_date(pick(head, "单据日期"))
-            if not bdate:
-                continue
             scope = self.resolve_scope(pick(head, "部门", "业务部门", "营业厅"))
             party = self.resolve_party(pick(head, "往来单位编码"), pick(head, "往来单位"), prefer="SUPPLIER")
             note = clean_str(pick(head, "备注", "表头备注")) or None
@@ -898,6 +896,8 @@ class FinanceImporter:
                     self.delete_stale_if_unmodified(src_key, "deleted_zero_source", legacy_aliases=(f"BE:{num}",))
                     self.stats["skipped_zero"] += 1
                     continue
+                if not bdate:
+                    raise ValueError(f"费用单 {num} 存在非零现结流水但缺少有效单据日期")
                 if paid_sum != 0:
                     raise ValueError(f"费用单 {num} 费用净额为零但现结净额非零 ({paid_sum})，无法无损入账，请人工核查")
                 self._try_import_net_zero_transfer(
@@ -911,6 +911,9 @@ class FinanceImporter:
                     creator=creator,
                 )
                 continue
+
+            if not bdate:
+                raise ValueError(f"费用单 {num} 存在非零费用 ({total}) 但缺少有效单据日期")
 
             if paid_sum != 0:
                 same_sign = (total > 0 and paid_sum > 0) or (total < 0 and paid_sum < 0)
@@ -1029,15 +1032,31 @@ class FinanceImporter:
                 if not acc_id:
                     raise ValueError(f"付款单 {num} 存在无法识别的资金账户: {raw_acc!r} (金额={amt})")
                 settlements.append((acc_id, amt))
+            disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
             if not settlements:
-                self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
-                self.stats["skipped_zero"] += 1
+                if disc_raw == 0:
+                    self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
+                    self.stats["skipped_zero"] += 1
+                    continue
+                if not bdate:
+                    raise ValueError(f"付款单 {num} 存在纯折让 ({disc_raw}) 但缺少有效单据日期")
+                if not party:
+                    raise ValueError(f"付款单 {num} 存在纯折让 ({disc_raw}) 但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
+                self.upsert_document(
+                    source_number=src_key,
+                    doc_kind="PARTY_ADJUST",
+                    business_date=bdate,
+                    total_amount=abs(disc_raw),
+                    party=party,
+                    adjust_direction="PAYABLE_DOWN" if disc_raw > 0 else "PAYABLE_UP",
+                    note=clean_str(pick(head, "备注", "摘要")) or "付款折让",
+                    creator=clean_str(pick(head, "制单人")) or None,
+                )
                 continue
             if not bdate:
                 raise ValueError(f"付款单 {num} 存在非零付款但缺少有效单据日期")
             if not party:
                 raise ValueError(f"付款单 {num} 存在非零付款但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
-            disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
             explicit_refs = list(writeoffs_by_num.get(num, []))
             for ref_col in ("来源单号", "进货单号", "费用单号", "关联单号", "核销单号", "采购订单号"):
                 rv = clean_str(head.get(ref_col))
@@ -1175,15 +1194,31 @@ class FinanceImporter:
                 if not acc_id:
                     raise ValueError(f"收款单 {num} 存在无法识别的资金账户: {raw_acc!r} (金额={amt})")
                 settlements.append((acc_id, amt))
+            disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
             if not settlements:
-                self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
-                self.stats["skipped_zero"] += 1
+                if disc_raw == 0:
+                    self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
+                    self.stats["skipped_zero"] += 1
+                    continue
+                if not bdate:
+                    raise ValueError(f"收款单 {num} 存在纯折让 ({disc_raw}) 但缺少有效单据日期")
+                if not party:
+                    raise ValueError(f"收款单 {num} 存在纯折让 ({disc_raw}) 但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
+                self.upsert_document(
+                    source_number=src_key,
+                    doc_kind="PARTY_ADJUST",
+                    business_date=bdate,
+                    total_amount=abs(disc_raw),
+                    party=party,
+                    adjust_direction="RECEIVABLE_DOWN" if disc_raw > 0 else "RECEIVABLE_UP",
+                    note=clean_str(pick(head, "备注", "摘要")) or "收款折让",
+                    creator=clean_str(pick(head, "制单人")) or None,
+                )
                 continue
             if not bdate:
                 raise ValueError(f"收款单 {num} 存在非零收款但缺少有效单据日期")
             if not party:
                 raise ValueError(f"收款单 {num} 存在非零收款但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
-            disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
             sk_note = clean_str(pick(head, "备注", "摘要"))
             dept_raw = clean_str(pick(head, "部门", "业务部门", "营业厅"))
             has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
@@ -1296,8 +1331,6 @@ class FinanceImporter:
             src_key = f"SR:{num}"
             head = rows[0]
             bdate = parse_date(pick(head, "单据日期"))
-            if not bdate:
-                continue
             note = clean_str(pick(head, "备注", "表头备注")) or None
             lines: list[tuple[str, Decimal, str | None]] = []
             text_blob = note or ""
@@ -1345,6 +1378,8 @@ class FinanceImporter:
                     self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
                     self.stats["skipped_zero"] += 1
                     continue
+                if not bdate:
+                    raise ValueError(f"收入单 {num} 存在非零现结流水但缺少有效单据日期")
                 if cash_sum != 0:
                     raise ValueError(f"收入单 {num} 收入净额为零但现结净额非零 ({cash_sum})，无法无损入账，请人工核查")
                 self._try_import_net_zero_transfer(
@@ -1357,6 +1392,9 @@ class FinanceImporter:
                     creator=clean_str(pick(head, "制单人")) or None,
                 )
                 continue
+
+            if not bdate:
+                raise ValueError(f"收入单 {num} 存在非零收入 ({total}) 但缺少有效单据日期")
 
             if cash_sum != total:
                 raise ValueError(f"收入单 {num} 存在部分现结或未现结 (总额={total}, 现结={cash_sum})，无法无损入账，请核查原单")
@@ -1466,9 +1504,9 @@ class FinanceImporter:
                 raw_acc = pick(rec, "账号名称", "账号", "结算账户", "收款账户")
                 acc_id = self.resolve_account(raw_acc)
                 ap_aliases: list[str] = [f"OP:{num}"]
-                if self.legacy_qtyf305_meta is not None and party is not None:
+                if self.legacy_qtyf305_meta is not None and party is not None and amt != 0:
                     l_pkind, l_pid, l_tot = self.legacy_qtyf305_meta
-                    if party == (l_pkind, l_pid) and (amt == 0 or abs(amt) == abs(l_tot)):
+                    if party == (l_pkind, l_pid) and abs(amt) == abs(l_tot):
                         ap_aliases.append("QTYF-305")
                 ap_alias_tuple = tuple(ap_aliases)
                 if amt == 0:
@@ -1627,7 +1665,7 @@ class FinanceImporter:
         if has_cash_sheet:
             orphans = [
                 n for n, xj_rows in cash_by_num.items()
-                if n not in grouped and n not in self.live_po_totals and any(to_dec(pick(r, "付款金额", "现结金额", "实付金额", "金额")) != 0 for r in xj_rows)
+                if n not in grouped and any(to_dec(pick(r, "付款金额", "现结金额", "实付金额", "金额")) != 0 for r in xj_rows)
             ]
             if orphans:
                 raise ValueError(f"进货单.xlsx 现结页存在无法匹配主表单据编号的非零付款行: {orphans[:5]}")

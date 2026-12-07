@@ -288,6 +288,7 @@ export function FinanceBookkeepingPage(props: {
   };
 
   const openDocument = async (item: FinanceDocumentListItem) => {
+    if (saving || uncertainTransfer) return;
     setError(null);
     try {
       const detail = await client.getDocumentDetail(item.id);
@@ -1124,14 +1125,14 @@ export function FinanceBookkeepingPage(props: {
                 return (
                   <tr key={item.id}>
                     <td>{item.businessDate}</td>
-                    <td><button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>{item.number}</button></td>
+                    <td><button type="button" className="fin-link-btn" disabled={saving || uncertainTransfer} onClick={() => void openDocument(item)}>{item.number}</button></td>
                     <td>{item.fromAccountName ?? '—'}</td>
                     <td>{item.toAccountName ?? '—'}</td>
                     <td className="fin-num"><strong>¥{formatMoney(item.totalAmount)}</strong></td>
                     <td className="fin-wrap fin-muted">{item.note ?? '—'}</td>
                     <td>
-                      <button type="button" className="fin-link-btn" disabled={uncertainTransfer} onClick={() => void openDocument(item)}>编辑</button>
-                      <button type="button" className="fin-link-btn danger" disabled={uncertainTransfer} onClick={() => setConfirmVoid(item)}>删除</button>
+                      <button type="button" className="fin-link-btn" disabled={saving || uncertainTransfer} onClick={() => void openDocument(item)}>编辑</button>
+                      <button type="button" className="fin-link-btn danger" disabled={saving || uncertainTransfer} onClick={() => setConfirmVoid(item)}>删除</button>
                     </td>
                   </tr>
                 );
