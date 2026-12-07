@@ -11,7 +11,15 @@ function limiter(max: number) {
   const m = new Map<string, { c: number; r: number }>();
   return (k: string) => { const t = Date.now(), cur = m.get(k); if (!cur || t >= cur.r) { if (m.size > 2000) m.clear(); m.set(k, { c: 1, r: t + 60_000 }); return true; } if (cur.c >= max) return false; cur.c++; return true; };
 }
-const parseItems = (raw: unknown) => !Array.isArray(raw) ? [] : raw.flatMap(x => x && typeof x === "object" && String((x as { skuId?: unknown }).skuId ?? "").trim() && Number.isInteger(Number((x as { quantity?: unknown }).quantity)) && Number((x as { quantity?: unknown }).quantity) > 0 ? [{ skuId: String((x as { skuId?: unknown }).skuId).trim(), quantity: Number((x as { quantity?: unknown }).quantity) }] : []);
+const parseItems = (raw: unknown) => {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(x => {
+    const skuId = x && typeof x === "object" ? String((x as { skuId?: unknown }).skuId ?? "").trim() : "";
+    const q = x && typeof x === "object" ? Number((x as { quantity?: unknown }).quantity) : NaN;
+    if (!skuId || !Number.isInteger(q) || q <= 0 || q > 9999) throw new ReplenishmentError("INVALID_QUANTITY", "补货数量须为 1 至 9999 的正整数");
+    return { skuId, quantity: q };
+  });
+};
 const parseTrackings = (raw: unknown) => {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>(), out: { readonly no: string; readonly carrier: string }[] = [];

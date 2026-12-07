@@ -47,7 +47,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     } catch { stopCamera(); showToast('未能开启摄像头权限，请直接输入货号查询'); }
   };
   const tap = (pr: ReplenishmentProductStockDto, color: string, sz: { skuId: string; sizeName: string; stock: number | null }, delta: number) => { if (busy) return; setCart(old => { const next = Math.max(0, (old[sz.skuId]?.quantity ?? 0) + delta), c = { ...old }; if (!next) delete c[sz.skuId]; else c[sz.skuId] = { skuId: sz.skuId, productCode: pr.productCode, productName: pr.productName, colorName: color, sizeName: sz.sizeName, quantity: next, stockRef: sz.stock }; return c; }); };
-  const editExact = (pr: ReplenishmentProductStockDto, color: string, sz: { skuId: string; sizeName: string; stock: number | null }) => { if (busy) return; const raw = window.prompt(`修改 ${pr.productCode}（${color}/${sz.sizeName}）补货件数（输 0 清空）：`, String(cart[sz.skuId]?.quantity ?? 0)); if (raw === null) return; const t = raw.trim(); if (!/^\d+$/.test(t)) { showToast('请输入非负整数'); return; } const n = Number(t); setCart(old => { const c = { ...old }; if (!n) delete c[sz.skuId]; else c[sz.skuId] = { skuId: sz.skuId, productCode: pr.productCode, productName: pr.productName, colorName: color, sizeName: sz.sizeName, quantity: n, stockRef: sz.stock }; return c; }); };
+  const editExact = (pr: ReplenishmentProductStockDto, color: string, sz: { skuId: string; sizeName: string; stock: number | null }) => { if (busy) return; const raw = window.prompt(`修改 ${pr.productCode}（${color}/${sz.sizeName}）补货件数（输 0 清空）：`, String(cart[sz.skuId]?.quantity ?? 0)); if (raw === null) return; const t = raw.trim(); if (!/^\d{1,4}$/.test(t)) { showToast('请输入 0 至 9999 的整数'); return; } const n = Number(t); setCart(old => { const c = { ...old }; if (!n) delete c[sz.skuId]; else c[sz.skuId] = { skuId: sz.skuId, productCode: pr.productCode, productName: pr.productName, colorName: color, sizeName: sz.sizeName, quantity: n, stockRef: sz.stock }; return c; }); };
   const submit = async () => {
     const items = Object.values(cart).map(i => ({ skuId: i.skuId, quantity: i.quantity }));
     if (!hallId) { showToast('请选择所属门店'); return; }
@@ -62,12 +62,14 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     } catch (e) { showToast(e instanceof Error ? e.message : '提交失败'); } finally { setBusy(false); }
   };
   const withdraw = async (id: string) => {
+    if (busy) return;
+    setBusy(true);
     try {
       const r = await client.withdrawOrder(id, hallId), next: Record<string, CartItem> = {};
       for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? 0 };
       setHallId(r.order.hallId); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
       try { setOrders((await client.listOrders(hallId)).items); } catch {}
-    } catch (e) { showToast(e instanceof Error ? e.message : '撤回失败'); try { setOrders((await client.listOrders(hallId)).items); } catch {} }
+    } catch (e) { showToast(e instanceof Error ? e.message : '撤回失败'); try { setOrders((await client.listOrders(hallId)).items); } catch {} } finally { setBusy(false); }
   };
 
   if (linkError) return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f4f5f7', padding: 24 }}><div style={{ background: '#fff', borderRadius: 16, padding: 24, textAlign: 'center', maxWidth: 340, width: '100%' }}><div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>补货表链接不可用</div><div style={{ fontSize: 13, color: '#86909c' }}>{linkError}</div></div></div>;
@@ -81,8 +83,8 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
       <div style={{ background: '#fff', position: 'sticky', top: 0, zIndex: 20, borderBottom: '1px solid #e5e6eb' }}>
         <div style={{ padding: '12px 16px 8px', textAlign: 'center', fontSize: 16, fontWeight: 600 }}>奈爵补货表</div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', fontSize: 13, fontWeight: 500 }}>
-          <button type="button" onClick={() => setSubTab('form')} style={{ padding: '10px 0', border: 0, background: 'transparent', cursor: 'pointer', color: subTab === 'form' ? '#165dff' : '#86909c', borderBottom: `2px solid ${subTab === 'form' ? '#165dff' : 'transparent'}` }}>填补货单</button>
-          <button type="button" onClick={() => setSubTab('list')} style={{ padding: '10px 0', border: 0, background: 'transparent', cursor: 'pointer', color: subTab === 'list' ? '#165dff' : '#86909c', borderBottom: `2px solid ${subTab === 'list' ? '#165dff' : 'transparent'}` }}>本店进度 {pendingCount > 0 && <span style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 999, background: '#fff7e8', color: '#ff7d00', fontSize: 11 }}>{pendingCount}</span>}</button>
+          <button type="button" disabled={busy} onClick={() => setSubTab('form')} style={{ padding: '10px 0', border: 0, background: 'transparent', cursor: 'pointer', color: subTab === 'form' ? '#165dff' : '#86909c', borderBottom: `2px solid ${subTab === 'form' ? '#165dff' : 'transparent'}` }}>填补货单</button>
+          <button type="button" disabled={busy} onClick={() => setSubTab('list')} style={{ padding: '10px 0', border: 0, background: 'transparent', cursor: 'pointer', color: subTab === 'list' ? '#165dff' : '#86909c', borderBottom: `2px solid ${subTab === 'list' ? '#165dff' : 'transparent'}` }}>本店进度 {pendingCount > 0 && <span style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 999, background: '#fff7e8', color: '#ff7d00', fontSize: 11 }}>{pendingCount}</span>}</button>
         </div>
       </div>
       {toast && <div style={{ position: 'fixed', top: 64, left: '50%', transform: 'translateX(-50%)', zIndex: 50, background: 'rgba(29,33,41,0.92)', color: '#fff', padding: '8px 14px', borderRadius: 999, fontSize: 12, maxWidth: '88vw' }}>{toast}</div>}

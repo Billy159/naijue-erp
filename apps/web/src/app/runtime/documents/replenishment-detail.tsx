@@ -74,7 +74,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
 
 interface EditorRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly sizes: readonly { readonly skuId: string; readonly sizeName: string; readonly stock: number | null }[] }
 
-export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void }) {
+export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void }) {
   const isSales = p.role === 'SALESPERSON';
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [hallId, setHallId] = useState(p.initialPrefill?.hallId ?? p.defaultHallId ?? '');
   const [authorName, setAuthorName] = useState(p.initialPrefill?.authorName ?? p.defaultAuthorName), [note, setNote] = useState(p.initialPrefill?.note ?? '');
@@ -117,15 +117,15 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
     const items = Object.entries(qtyBySku).filter(([id, q]) => visibleSkus.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity }));
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
-    setSubmitting(true);
-    try { const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items }, p.scope.signal); submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; p.notify(`已提交补货单 ${r.order.number}`); p.onCreated(r.order); }
-    catch (e) { p.notify(e instanceof Error ? e.message : '提交补货单失败'); } finally { setSubmitting(false); }
+    setSubmitting(true); p.onWritingChange?.(true);
+    try { const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items }, p.scope.signal); submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; p.notify(`已提交补货单 ${r.order.number}`); p.onWritingChange?.(false); p.onCreated(r.order); }
+    catch (e) { p.notify(e instanceof Error ? e.message : '提交补货单失败'); } finally { setSubmitting(false); p.onWritingChange?.(false); }
   };
 
   return (
     <section className="tc-workbench">
       <div className="tc-head">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><button type="button" className="btn" onClick={p.back}>← 返回列表</button><h1>新增补货单</h1></div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><button type="button" className="btn" disabled={submitting} onClick={p.back}>← 返回列表</button><h1>新增补货单</h1></div>
         <button type="button" className="btn primary" disabled={submitting} onClick={() => void submit()}>{submitting ? '提交中…' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>
       </div>
       <div style={{ background: '#fff', border: '1px solid #e5e6eb', borderRadius: 8, padding: 16, marginBottom: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, fontSize: 13 }}>
