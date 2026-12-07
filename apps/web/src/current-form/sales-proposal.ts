@@ -242,6 +242,8 @@ export class SalesProposalSession {
   applyDefaultReference(kind: 'hall' | 'customer' | 'warehouse', candidate: CurrentSalesReferenceItem, expectedDraft: SalesProposal): boolean {
     if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#touchedDefaults.has(kind) || this.#state.draft !== expectedDraft || this.#state.draft[kind] !== null) return false;
     if (kind === 'customer') {
+      const hasPricedProducts = this.#state.draft.lines.length > 0 || !!this.#state.lineEdit || Object.values(this.#state.entries).flat().some(e => !!e.product);
+      if (hasPricedProducts && isNonRetailCustomer(candidate)) return false;
       this.#lastCustomerTier = candidate.priceTier ?? 'retail_price';
       if (this.#state.picker?.kind === 'product') this.closePicker();
     }
@@ -1000,7 +1002,7 @@ export class SalesProposalSession {
       for (const entry of Object.values(this.#state.entries).flat()) {
         if (entry.product) map.set(entry.product.id, entry.product);
       }
-      if (this.#state.lineEdit && (recalculatePrices || !this.#state.lineEdit.original.sourceLine)) {
+      if (this.#state.lineEdit && (recalculatePrices || !this.#state.lineEdit.original.sourceLine || this.#state.lineEdit.product.id !== this.#state.lineEdit.original.product.id)) {
         map.set(this.#state.lineEdit.product.id, this.#state.lineEdit.product);
       }
       return map;
@@ -1047,7 +1049,7 @@ export class SalesProposalSession {
         OUT: this.#state.entries.OUT.map(e => e.product ? keepPriceWithNewRef({ ...e, product: e.product }) : e),
       };
       const currentEdit = this.#state.lineEdit;
-      const keepEditBase = currentEdit && !currentEdit.original.sourceLine ? keepPriceWithNewRef(currentEdit) : currentEdit;
+      const keepEditBase = currentEdit && (!currentEdit.original.sourceLine || currentEdit.product.id !== currentEdit.original.product.id) ? keepPriceWithNewRef(currentEdit) : currentEdit;
       const keepMappedOriginal = keepEditBase ? lineMap.get(keepEditBase.key) : undefined;
       const nextLineEdit = keepEditBase && keepMappedOriginal
         ? { ...keepEditBase, key: keepMappedOriginal.key, original: keepMappedOriginal }
