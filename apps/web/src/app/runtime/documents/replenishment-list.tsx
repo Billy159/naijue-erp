@@ -138,7 +138,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
                   const isDone = o.status === 'COMPLETED', chk = selectedIds.has(o.id), dis = isDone || (lockHallId !== null && o.hallId !== lockHallId);
                   return (
                     <tr key={o.id}>
-                      {!isSales && <td style={chkCellStyle}>{!isDone && <input type="checkbox" aria-label={`选择 ${o.number}`} checked={chk} disabled={dis} onChange={e => { const c = e.target.checked; setSelectedIds(prev => { const n = new Set(prev); if (c) { if (n.size >= 50) { p.notify('单次批量合箱最多选择 50 张补货单'); return prev; } n.add(o.id); } else n.delete(o.id); return n; }); }} />}</td>}
+                      {!isSales && <td style={chkCellStyle}><input type="checkbox" aria-label={`选择 ${o.number}`} checked={chk} disabled={dis} onChange={e => { if (dis) return; const c = e.target.checked; setSelectedIds(prev => { const n = new Set(prev); if (c) { if (n.size >= 50) { p.notify('单次批量合箱最多选择 50 张补货单'); return prev; } n.add(o.id); } else n.delete(o.id); return n; }); }} /></td>}
                       <td>{o.businessDate}</td>
                       <td><button type="button" className="btn tc-link" onClick={() => p.openDetail(o.id)}>{o.number}</button></td>
                       <td>
