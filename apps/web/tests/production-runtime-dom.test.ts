@@ -1227,13 +1227,15 @@ test('SalesScanner drawer supports continuous scan, reports dropped queued codes
       isActive: true,
     };
     let releaseFirstFailure: (() => void) | null = null;
+    const receivedBarcodes: string[] = [];
     const reader = {
       readSalesReferences: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: 0n, recommendationAvailability: 'UNAVAILABLE' }),
       readProducts: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: 0n }),
       readProductSkus: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: 0n }),
       readBarcode: async (query: { barcode: string }) => {
+        receivedBarcodes.push(query.barcode);
         if (query.barcode === '6900000000001') return { state: 'FOUND', barcode: query.barcode, sku: sku1 };
-        if (query.barcode === 'NOT-EXIST-999') {
+        if (query.barcode === 'NOT-EXIST-999 ') {
           await new Promise<void>(resolve => { releaseFirstFailure = resolve; });
         }
         return { state: 'NOT_FOUND', barcode: query.barcode };
@@ -1276,9 +1278,9 @@ test('SalesScanner drawer supports continuous scan, reports dropped queued codes
     assert.equal(session.getSnapshot().draft.lines[0].quantity, '2');
     assert.match(dom.window.document.body.textContent ?? '', /1 → 2/);
 
-    // Scan unknown barcode, then immediately queue a second barcode before the first resolves -> error must explicitly report the dropped queued barcode
+    // Scan unknown barcode with trailing space, then immediately queue a second barcode before the first resolves -> raw barcode must not be trimmed, and error must explicitly report the dropped queued barcode
     await actFn!(async () => {
-      setter.call(scanInput, 'NOT-EXIST-999');
+      setter.call(scanInput, 'NOT-EXIST-999 ');
       scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     await actFn!(async () => {
@@ -1295,6 +1297,7 @@ test('SalesScanner drawer supports continuous scan, reports dropped queued codes
       releaseFirstFailure?.();
       await new Promise(r => setTimeout(r, 25));
     });
+    assert.equal(receivedBarcodes.at(-1), 'NOT-EXIST-999 ', 'SalesScanner must preserve raw barcode without trimming whitespace');
     assert.match(dom.window.document.body.textContent ?? '', /扫码失败 · 已暂停/);
     assert.match(dom.window.document.body.textContent ?? '', /QUEUED-6900000000002/, 'Dropped queued barcode must be surfaced explicitly on failure');
     assert.equal(scanInput.disabled, true);

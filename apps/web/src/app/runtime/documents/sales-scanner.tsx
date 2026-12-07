@@ -55,7 +55,7 @@ export default function SalesScanner(p:{controller:DocumentScanController;sessio
  };
  const scan=()=>{
   if(composing.current||p.busy||paused.current||!p.session.canScan)return;
-  const submitted=rawRef.current.trim();if(!submitted)return;
+  const submitted=rawRef.current;if(!submitted.trim())return;
   const run=epoch.current,hadInputFocus=document.activeElement===input.current;
   if(pending.current===0)expectedDraft.current=p.session.getSnapshot().draft;
   changeRaw('');queuedCodes.current.push(submitted);pending.current++;latest.current.onPendingChange?.(pending.current);setPendingCount(pending.current);
