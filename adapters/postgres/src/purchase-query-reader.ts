@@ -72,7 +72,7 @@ async function readPurchaseCatalog(query: Query, lines: readonly PurchaseLineRow
       ON present.product_id = s.product_id AND present.color_id = s.color_id AND present.fit_id = s.fit_id
     JOIN naijue_erp.product p ON p.id = s.product_id
     JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
-    ORDER BY s.product_id, s.color_id, s.fit_id, s.size_id, s.id LIMIT 20001`, [actualSkuIds])).rows;
+    ORDER BY CASE WHEN s.id = ANY($1::uuid[]) THEN 0 ELSE 1 END, s.product_id, s.color_id, s.fit_id, s.size_id, s.id LIMIT 20001`, [actualSkuIds])).rows;
   const skus: TransferCatalogSku[] = rows.map(r => ({
     skuId: id("sku", r.sku_id), productId: id("product", r.product_id), productCode: stringValue(r.product_code),
     productName: stringValue(r.product_name), colorId: id("color", r.color_id), colorName: stringValue(r.color_name),

@@ -96,9 +96,28 @@ export function buildInitialPurchaseRows(detail: PurchaseDetailDto): MatrixRow[]
   const rowMeta = new Map<string, { readonly sign: 'IN' | 'OUT' }>();
   for (const ln of detail.document.lines) {
     const cat = skuMap.get(ln.skuId);
-    if (!cat) continue;
     const priceDec = formatPurchaseDecimal(ln.unitPrice);
     const sign: 'IN' | 'OUT' = BigInt(ln.quantity) < 0n ? 'OUT' : 'IN';
+    if (!cat) {
+      const sizeKey = `sku:${ln.skuId}`;
+      const key = freshRowKey();
+      rows.push({
+        key,
+        productId: `snapshot:${ln.snapshot.productCode ?? ln.skuId}`,
+        productCode: ln.snapshot.productCode ?? '未记录',
+        productName: ln.snapshot.productName ?? '未记录',
+        sizeGroupId: 'other',
+        colorId: `snapshot:${ln.snapshot.colorName ?? ''}`,
+        colorName: ln.snapshot.colorName ?? '未记录',
+        fitId: `snapshot:${ln.snapshot.fitName ?? ''}`,
+        fitName: ln.snapshot.fitName ?? '未记录',
+        unitPrice: priceDec,
+        cells: { [sizeKey]: { skuId: ln.skuId, lineId: ln.id, quantity: ln.quantity } },
+        skuBySize: { [sizeKey]: ln.skuId },
+      });
+      rowMeta.set(key, { sign });
+      continue;
+    }
     let row = rows.find(r =>
       r.productId === cat.productId && r.colorId === cat.colorId && r.fitId === cat.fitId
       && r.unitPrice === priceDec && rowMeta.get(r.key)?.sign === sign && !Object.hasOwn(r.cells, cat.sizeId),
@@ -210,6 +229,9 @@ export function PurchasesEditor(p: {
     const init: Record<string, string> = {};
     for (const g of p.initialDetail?.catalog.sizeGroups ?? []) {
       for (const m of g.members) init[m.sizeId] = m.name;
+    }
+    for (const ln of p.initialDetail?.document.lines ?? []) {
+      init[`sku:${ln.skuId}`] = ln.snapshot.sizeName ?? '尺码';
     }
     return init;
   });
@@ -713,7 +735,7 @@ export function PurchasesEditor(p: {
               handleTerminalRecovered(existing.document.header.id, 'VOID');
               return;
             }
-            if (target === null && unconfirmedSaveKey !== null) {
+            if (unconfirmedSaveKey !== null) {
               let lateSave: Awaited<ReturnType<typeof p.client.readReceipt>> = null;
               try { lateSave = await p.client.readReceipt(unconfirmedSaveKey, p.scope.signal); } catch { lateSave = null; }
               if (lateSave !== null) {
