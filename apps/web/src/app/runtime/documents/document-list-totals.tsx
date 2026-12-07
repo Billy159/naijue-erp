@@ -146,5 +146,5 @@ export function renderTransferTotalsSummary(
   if (state.phase === 'error') {
     return <>合计读取失败，<button type="button" className="tc-totals-retry" disabled={busy} onClick={retry}>重试</button></>;
   }
-  return `合计：数量 ${formatExactCount(state.totals.totalQuantity)} 件`;
+  return `合计：${formatExactCount(state.totals.totalQuantity)} 件`;
 }

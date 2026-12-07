@@ -263,7 +263,21 @@ test('global Pagination omits current-range copy and renders right-aligned plain
     });
     assert.ok(!host.textContent!.includes('当前第'));
     assert.ok(host.textContent!.includes('共 15527 张'));
-    assert.equal(host.querySelector('.iw-pagination-summary')?.textContent, '合计：数量 186,420 件');
+    assert.equal(host.querySelector('.iw-pagination-summary')?.textContent, '合计：186,420 件');
+
+    // 8. Inventory pagination hides "共 N 款" when hideTotal is set and renders total summary
+    await mod.act(async () => {
+      root.render(mod.createElement(mod.Pagination, {
+        hideTotal: true,
+        page: 1,
+        size: 100,
+        total: 2276,
+        summary: '合计：80,643 件',
+        change: () => {},
+      }));
+    });
+    assert.ok(!host.textContent!.includes('共 2276 款'));
+    assert.equal(host.querySelector('.iw-pagination-summary')?.textContent, '合计：80,643 件');
 
     await mod.act(async () => { root.unmount(); });
     scope.dispose();
