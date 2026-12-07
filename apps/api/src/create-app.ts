@@ -16,6 +16,7 @@ import { registerSalesRoutes } from "./routes/sales-routes.ts";
 import { registerTransferRoutes } from "./routes/transfer-routes.ts";
 import { registerPurchaseRoutes } from "./routes/purchase-routes.ts";
 import { registerStocktakeRoutes } from "./routes/stocktake-routes.ts";
+import { registerReplenishmentRoutes } from "./routes/replenishment-routes.ts";
 import { registerSettingsRoutes } from "./routes/settings-routes.ts";
 import { registerFinanceRoutes } from "./routes/finance-routes.ts";
 import type {
@@ -130,10 +131,11 @@ export async function createPostgresRuntime35ApplicationApi(
     registerProductRoutes(app, { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media });
     registerInventoryRoutes(app, { pool, authenticate: auth.authenticate, authorization: policies.inventory, issuer, outputSpool: options.inventoryOutputSpool });
     registerSalesRoutes(app, { pool, auth, authorization: policies.sales, issuer, now: authConfig.now, currentForms: options.currentForms, documentCommands: options.documentCommands });
-    registerTransferRoutes(app, { pool, auth, authorization: policies.transfers, issuer, now: authConfig.now, documentCommands: options.documentCommands });
+    const transferDependencies = registerTransferRoutes(app, { pool, auth, authorization: policies.transfers, issuer, now: authConfig.now, documentCommands: options.documentCommands });
     registerFinanceRoutes(app, { pool, auth, now: authConfig.now });
     registerPurchaseRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands });
     registerStocktakeRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands });
+    registerReplenishmentRoutes(app, { pool, auth, now: authConfig.now, transferDependencies });
 
     await app.ready();
     const readyApp = app;

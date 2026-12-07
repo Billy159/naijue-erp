@@ -26,7 +26,7 @@ export interface TransferRoutesOptions {
   readonly documentCommands?: PostgresDocumentCommandsCapability | undefined;
 }
 
-export function registerTransferRoutes(app: FastifyInstance, input: TransferRoutesOptions): void {
+export function registerTransferRoutes(app: FastifyInstance, input: TransferRoutesOptions): TransferDependencies | null {
   const { pool, auth, authorization, issuer, now, documentCommands } = input;
   const { authenticateTransfer } = auth;
 
@@ -83,5 +83,7 @@ export function registerTransferRoutes(app: FastifyInstance, input: TransferRout
       preparation: createNativeTransferPreparation(dependencies),
       existingPreparation: createNativeTransferExistingPreparation(dependencies),
     }));
+    return dependencies;
   }
+  return null;
 }

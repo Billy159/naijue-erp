@@ -3,6 +3,11 @@ import { configureReplicaStyleAssetBase, prepareReplicaCommonStyles, prepareRepl
 import { parseProductionHostAssets, parseExact35ProductionHostConfiguration } from '../production-host/configuration.ts';
 
 export async function startReplicaProductionHost() {
+ if (location.pathname.startsWith('/m/replenish/')) {
+  const token = decodeURIComponent(location.pathname.slice('/m/replenish/'.length).split('/')[0] ?? '');
+  const { mountPublicReplenishMobile } = await import('./runtime/documents/replenishment-mobile-public.tsx');
+  return mountPublicReplenishMobile(token);
+ }
  const element=document.getElementById('naijue-erp-production-configuration');
  if(element?.tagName!=='SCRIPT'||element.getAttribute('type')!=='application/json'||!element.textContent||element.textContent.length>16_384)throw new TypeError('Public production configuration is missing.');
  const payload:unknown=JSON.parse(element.textContent);
