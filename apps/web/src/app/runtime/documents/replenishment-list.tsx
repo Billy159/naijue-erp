@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Alert from '@arco-design/web-react/es/Alert';
-import Checkbox from '@arco-design/web-react/es/Checkbox';
 import Tag from '@arco-design/web-react/es/Tag';
 import type { ReplenishmentConfigDto, ReplenishmentListFilter, ReplenishmentListPageDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
@@ -115,22 +114,22 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
         {error && <p className="tc-empty" role="alert" style={{ textAlign: 'center', padding: '32px 12px' }}>{error} <button type="button" className="btn" onClick={() => loadList(applied, p.view.page, p.view.pageSize)}>重试</button></p>}
         {pageData ? (
           <>
-            <table>
+            <table style={{ minWidth: isSales ? 980 : 1140 }}>
               <colgroup>
-                {!isSales && <col style={{ width: 44 }} />}
-                <col style={{ width: 100 }} />
-                <col style={{ width: 162 }} />
+                {!isSales && <col style={{ width: 40 }} />}
+                <col style={{ width: 94 }} />
+                <col style={{ width: 148 }} />
                 <col style={{ width: 132 }} />
-                {!isSales && <col style={{ width: 140 }} />}
-                <col style={{ width: isSales ? 320 : 240 }} />
-                <col style={{ width: 72 }} />
-                <col style={{ width: 90 }} />
+                {!isSales && <col style={{ width: 156 }} />}
+                <col style={{ width: isSales ? 300 : 196 }} />
+                <col style={{ width: 58 }} />
+                <col style={{ width: 74 }} />
                 <col style={{ width: 168 }} />
-                <col style={{ width: isSales ? 100 : 140 }} />
+                <col style={{ width: isSales ? 100 : 122 }} />
               </colgroup>
               <thead>
                 <tr>
-                  {!isSales && <th style={chkCellStyle}><Checkbox disabled={!lockHallId} checked={sameStorePending.length > 0 && sameStorePending.slice(0, 50).every(o => selectedIds.has(o.id))} onChange={c => setSelectedIds(c ? new Set(sameStorePending.slice(0, 50).map(o => o.id)) : new Set())} /></th>}
+                  {!isSales && <th style={chkCellStyle}><input type="checkbox" aria-label="全选同店待处理补货单" disabled={!lockHallId} checked={sameStorePending.length > 0 && sameStorePending.slice(0, 50).every(o => selectedIds.has(o.id))} onChange={e => setSelectedIds(e.target.checked ? new Set(sameStorePending.slice(0, 50).map(o => o.id)) : new Set())} /></th>}
                   <th>日期</th><th>补货单号</th><th>状态</th>{!isSales && <th>申请营业厅</th>}<th>商品信息</th><th className="tc-num">数量</th><th>填写人</th><th>物流单号</th><th className="ui-action-cell">操作</th>
                 </tr>
               </thead>
@@ -139,7 +138,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
                   const isDone = o.status === 'COMPLETED', chk = selectedIds.has(o.id), dis = isDone || (lockHallId !== null && o.hallId !== lockHallId);
                   return (
                     <tr key={o.id}>
-                      {!isSales && <td style={chkCellStyle}>{!isDone && <Checkbox checked={chk} disabled={dis} onChange={c => setSelectedIds(prev => { const n = new Set(prev); if (c) { if (n.size >= 50) { p.notify('单次批量合箱最多选择 50 张补货单'); return prev; } n.add(o.id); } else n.delete(o.id); return n; })} />}</td>}
+                      {!isSales && <td style={chkCellStyle}>{!isDone && <input type="checkbox" aria-label={`选择 ${o.number}`} checked={chk} disabled={dis} onChange={e => { const c = e.target.checked; setSelectedIds(prev => { const n = new Set(prev); if (c) { if (n.size >= 50) { p.notify('单次批量合箱最多选择 50 张补货单'); return prev; } n.add(o.id); } else n.delete(o.id); return n; }); }} />}</td>}
                       <td>{o.businessDate}</td>
                       <td><button type="button" className="btn tc-link" onClick={() => p.openDetail(o.id)}>{o.number}</button></td>
                       <td>
@@ -150,14 +149,14 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
                       {!isSales && <td title={o.storeName}>{o.storeName}</td>}
                       <td title={o.note ? `备注：${o.note}` : undefined}>
                         <span className="tc-product-tags">
-                          {o.categories.length ? o.categories.slice(0, 3).map(c => <span key={c.categoryName} className="tc-product-tag">{c.categoryName} {c.quantity}</span>) : <span className="tc-product-tag">仅备注</span>}
-                          {o.categories.length > 3 && <span className="tc-product-tag">+{o.categories.length - 3} 更多</span>}
+                          {o.categories.length ? o.categories.slice(0, 2).map(c => <span key={c.categoryName} className="tc-product-tag" style={{ maxWidth: 140 }}>{c.categoryName} {c.quantity}</span>) : <span className="tc-product-tag">仅备注</span>}
+                          {o.categories.length > 2 && <span className="tc-product-tag">+{o.categories.length - 2}</span>}
                           {o.note && <span style={{ color: '#86909c', fontSize: 12, marginLeft: 4 }}>· 含备注</span>}
                         </span>
                       </td>
                       <td className="tc-num">{o.totalQuantity}</td>
                       <td title={o.authorName}>{o.authorName}</td>
-                      <td>{o.trackings.length ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><button type="button" className="btn tc-link" style={{ fontFamily: 'monospace' }} onClick={() => setLogisticsOrder(o)}>{o.trackings[0]!.no}</button>{o.trackings.length > 1 && <Tag size="small">{o.trackings.length}箱</Tag>}</span> : '—'}</td>
+                      <td style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.trackings.length ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%' }}><button type="button" className="btn tc-link" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis' }} onClick={() => setLogisticsOrder(o)}>{o.trackings[0]!.no}</button>{o.trackings.length > 1 && <Tag size="small">{o.trackings.length}箱</Tag>}</span> : '—'}</td>
                       <td className="ui-action-cell">
                         <span style={{ display: 'inline-flex', gap: 6 }}>
                           <button type="button" className="btn tc-link" onClick={() => p.openDetail(o.id)}>查看</button>
@@ -171,7 +170,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
                 })}
               </tbody>
             </table>
-            {!items.length && <div className="tc-empty" style={{ textAlign: 'center', padding: '40px 12px' }}>没有符合条件的补货单</div>}
+            {!items.length && <div className="tc-empty" style={{ textAlign: 'center', padding: '120px 12px' }}>没有符合条件的补货单</div>}
           </>
         ) : !busy && !error && <div className="tc-empty" style={{ textAlign: 'center', padding: '40px 12px' }}>列表资料尚未读取</div>}
       </div>

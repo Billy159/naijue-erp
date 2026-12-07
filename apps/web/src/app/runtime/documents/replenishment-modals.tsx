@@ -4,7 +4,6 @@ import Button from '@arco-design/web-react/es/Button';
 import Input from '@arco-design/web-react/es/Input';
 import Select from '@arco-design/web-react/es/Select';
 import Tag from '@arco-design/web-react/es/Tag';
-import TimePicker from '@arco-design/web-react/es/TimePicker';
 import type { ReplenishmentConfigDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto, ReplenishmentTrackingResultDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import { StandardOverlay } from '../../../components/standard-overlay.tsx';
 import type { ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
@@ -12,6 +11,12 @@ import { buildReplenishmentA4PrintHtml, buildReplenishmentMatrixGroups, buildWin
 
 const inferCarrier = (no: string) => /^SF\d{10,}/.test(no) ? '顺丰速运' : /^(?:ZT|75|78|73|54|37)\d{10,}/.test(no) ? '中通快递' : /^(?:YT|YTO)\d{10,}/.test(no) ? '圆通速递' : /^(?:YD|43|46|31)\d{11,}/.test(no) ? '韵达快递' : /^(?:JD|JDV|JDVA)\d{10,}/.test(no) ? '京东物流' : '快递包裹';
 const BUFFER_OPTS = [{ value: 10, label: '10 分钟（默认）' }, { value: 5, label: '5 分钟' }, { value: 2, label: '2 分钟' }, { value: 0, label: '不缓冲，立即打印' }];
+const TIME_OPTS = Array.from({ length: 36 }, (_, i) => {
+  const mins = 6 * 60 + i * 30;
+  const hh = String(Math.floor(mins / 60)).padStart(2, '0');
+  const mm = String(mins % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+});
 
 export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; client: ReplenishmentHttpClient; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto) => Promise<{ readonly printCount: number; readonly printedAt: string }> }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [live, setLive] = useState<ReplenishmentOrderDetailDto | null>(null);
@@ -121,8 +126,8 @@ export function ReplenishmentTransferModal(p: { order: ReplenishmentOrderDetailD
           return (
             <section key={g.groupKey} className="mx-section" style={{ marginBottom: 10 }}>
               <table className="mx-table" style={{ width: '100%' }}>
-                <thead><tr><th className="mx-product">款号／商品名称</th><th className="tc-color mx-color">颜色</th>{g.sizes.map(sz => <th key={sz} style={{ width: 58 }}>{sz}</th>)}<th className="tc-subtotal">小计</th><th className="ui-action-cell">操作</th></tr></thead>
-                <tbody>{vRows.map(r => { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`, rt = g.sizes.reduce((a, sz) => a + (r.skusBySize[sz] ?? []).reduce((s, id) => s + (qtyMap[id] ?? 0), 0), 0); return <tr key={rk}><td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td><td className="tc-color mx-color">{r.colorLabel}</td>{g.sizes.map(sz => { const ids = r.skusBySize[sz] ?? []; return !ids.length ? <td key={sz} /> : <td key={sz}><div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>{ids.map(id => <input key={id} disabled={busy} className="tc-qty" type="text" inputMode="numeric" value={qtyMap[id] || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyMap(o => ({ ...o, [id]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyMap(o => ({ ...o, [id]: Number(raw) })); }} />)}</div></td>; })}<td className="tc-subtotal">{rt || ''}</td><td className="ui-action-cell"><button type="button" className="btn tc-link tc-delete-action" disabled={busy} onClick={() => setHiddenRows(o => new Set(o).add(rk))}>删除</button></td></tr>; })}</tbody>
+                <thead><tr><th className="mx-product">款号／商品名称</th><th className="tc-color mx-color">颜色</th>{g.sizes.map(sz => <th key={sz} data-size-id={sz} style={{ width: 58, textAlign: 'center' }}>{sz}</th>)}<th className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center' }}>小计</th><th className="ui-action-cell">操作</th></tr></thead>
+                <tbody>{vRows.map(r => { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`, rt = g.sizes.reduce((a, sz) => a + (r.skusBySize[sz] ?? []).reduce((s, id) => s + (qtyMap[id] ?? 0), 0), 0); return <tr key={rk}><td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td><td className="tc-color mx-color">{r.colorLabel}</td>{g.sizes.map(sz => { const ids = r.skusBySize[sz] ?? []; return !ids.length ? <td key={sz} /> : <td key={sz}><div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>{ids.map(id => <input key={id} disabled={busy} className="tc-qty" type="text" inputMode="numeric" value={qtyMap[id] || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyMap(o => ({ ...o, [id]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyMap(o => ({ ...o, [id]: Number(raw) })); }} />)}</div></td>; })}<td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td><td className="ui-action-cell"><button type="button" className="btn tc-link" style={{ color: 'var(--ca-danger, #b42318)' }} disabled={busy} onClick={() => setHiddenRows(o => new Set(o).add(rk))}>删除</button></td></tr>; })}</tbody>
               </table>
             </section>
           );
@@ -149,9 +154,9 @@ export function ReplenishmentSettingsModal(p: { visible: boolean; config: Replen
           <div style={{ fontWeight: 500, marginBottom: 4 }}>自动打印时间窗</div>
           <div style={{ fontSize: 12, color: '#86909c', marginBottom: 6 }}>夜间提交的补货单将在次日开窗时按序自动出纸</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <TimePicker format="HH:mm" step={{ minute: 15 }} allowClear={false} value={start} onChange={v => { if (v) setStart(v); }} style={{ width: 140 }} />
+            <Select value={start} onChange={v => setStart(String(v))} style={{ width: 140 }} options={[...new Set([start, ...TIME_OPTS])].sort().map(t => ({ value: t, label: t }))} />
             <span style={{ color: '#86909c' }}>至</span>
-            <TimePicker format="HH:mm" step={{ minute: 15 }} allowClear={false} value={end} onChange={v => { if (v) setEnd(v); }} style={{ width: 140 }} />
+            <Select value={end} onChange={v => setEnd(String(v))} style={{ width: 140 }} options={[...new Set([end, ...TIME_OPTS])].sort().map(t => ({ value: t, label: t }))} />
           </div>
         </div>
         <div>

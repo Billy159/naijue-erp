@@ -69,10 +69,10 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
 
       <div className="tc-doc-header">
         <div className="tc-gold-doc-fields" style={{ gridTemplateColumns: isSales ? 'repeat(4, minmax(140px, 1fr))' : 'minmax(150px, 1.1fr) minmax(96px, .7fr) minmax(150px, 1fr) minmax(155px, 1fr) minmax(150px, 1fr) minmax(170px, 1.2fr)' }}>
-          <label className="tc-gold-field"><span>申请营业厅</span><span className="sale-read-value">{order.storeName}</span></label>
+          <label className="tc-gold-field tc-gold-meta"><span>申请营业厅</span><span className="sale-read-value">{order.storeName}</span></label>
           <label className="tc-gold-field tc-gold-meta"><span>填写人</span><span className="sale-read-value">{order.authorName}</span></label>
           <label className="tc-gold-field tc-gold-meta"><span>提交时间</span><span className="sale-read-value">{formatBeijingTime(order.createdAt)}</span></label>
-          <label className="tc-gold-field tc-gold-meta"><span>单号</span><strong className="tc-doc-number-value">{order.number}</strong></label>
+          <label className="tc-gold-field tc-gold-meta"><span>单号</span><span className="sale-read-value" style={{ fontWeight: 600, fontFamily: 'monospace' }}>{order.number}</span></label>
           {!isSales && (
             <label className="tc-gold-field tc-gold-meta">
               <span>自动打印</span>
@@ -122,8 +122,8 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
                     <tr>
                       <th className="mx-product">款号／商品名称</th>
                       <th className="tc-color mx-color">颜色</th>
-                      {g.sizes.map(sz => <th key={sz}>{sz}</th>)}
-                      <th className="tc-subtotal">小计</th>
+                      {g.sizes.map(sz => <th key={sz} data-size-id={sz} style={{ textAlign: 'center' }}>{sz}</th>)}
+                      <th className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', width: 72, minWidth: 72, maxWidth: 72 }}>小计</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -132,7 +132,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
                         <td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td>
                         <td className="tc-color mx-color">{r.colorLabel}</td>
                         {g.sizes.map(sz => <td key={sz} style={{ textAlign: 'center', fontWeight: r.qtyBySize[sz] ? 600 : 400 }}>{r.qtyBySize[sz] || ''}</td>)}
-                        <td className="tc-subtotal">{r.totalQuantity}</td>
+                        <td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', width: 72, minWidth: 72, maxWidth: 72, fontWeight: 600 }}>{r.totalQuantity}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -140,9 +140,11 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
               </section>
             ))}
           </div>
-          <DocumentDetailFooter id="tc-totals" className="tc-gold-footer">
-            <DocumentDetailSummary styles={styleCount} quantity={order.totalQuantity} />
-          </DocumentDetailFooter>
+          <div style={{ marginTop: 12 }}>
+            <DocumentDetailFooter id="tc-totals" className="tc-gold-footer">
+              <DocumentDetailSummary styles={styleCount} quantity={order.totalQuantity} />
+            </DocumentDetailFooter>
+          </div>
         </div>
       </div>
 
@@ -288,8 +290,8 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
                     <tr>
                       <th className="mx-product">款号／商品名称</th>
                       <th className="tc-color mx-color">颜色</th>
-                      {sec.sizeNames.map(sz => <th key={sz}>{sz}</th>)}
-                      <th className="tc-subtotal">小计</th>
+                      {sec.sizeNames.map(sz => <th key={sz} data-size-id={sz} style={{ textAlign: 'center' }}>{sz}</th>)}
+                      <th className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center' }}>小计</th>
                       <th className="ui-action-cell">操作</th>
                     </tr>
                   </thead>
@@ -312,7 +314,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
                               </td>
                             );
                           })}
-                          <td className="tc-subtotal">{rt || ''}</td>
+                          <td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td>
                           <td className="ui-action-cell">
                             <div className="mx-actions">
                               <button disabled={submitting} type="button" className="btn" onClick={() => { const sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) delete n[id]; return n; }); setRows(o => o.filter((_, i) => i !== ri)); }}>删除</button>
