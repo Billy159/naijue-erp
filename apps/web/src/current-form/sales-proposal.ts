@@ -1120,7 +1120,9 @@ export class SalesProposalSession {
       OUT: this.#state.entries.OUT.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
     };
     const currentEdit = this.#state.lineEdit;
-    const recalcEditBase = currentEdit ? updateProductPrice(currentEdit) : null;
+    const retainEditHistorical = !!currentEdit && this.#savedSignedSale && !!currentEdit.original.sourceLine && currentEdit.product.id === currentEdit.original.product.id;
+    const recalcEditUpdated = currentEdit ? updateProductPrice(currentEdit) : null;
+    const recalcEditBase = recalcEditUpdated && retainEditHistorical ? { ...recalcEditUpdated, product: currentEdit!.original.product } : recalcEditUpdated;
     const recalcMappedOriginal = recalcEditBase ? lineMap.get(recalcEditBase.key) : undefined;
     const nextLineEdit = recalcEditBase && recalcMappedOriginal
       ? { ...recalcEditBase, key: recalcMappedOriginal.key, original: recalcMappedOriginal }
