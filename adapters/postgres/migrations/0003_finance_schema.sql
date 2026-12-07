@@ -285,7 +285,7 @@ BEGIN
   FROM ranked r
   WHERE d.id = r.id AND r.rn > 1;
 
-  -- 3) Normalize primary legacy BE: expense source_number prefix to FY: (companions are already tagged #legacy:)
+  -- 3) Normalize primary legacy source_number prefixes (companions are already tagged #legacy:)
   UPDATE naijue_erp.finance_document d
   SET source_number = 'FY:' || substr(d.source_number, 4)
   WHERE d.doc_kind = 'EXPENSE'
@@ -294,6 +294,36 @@ BEGIN
     AND NOT EXISTS (
       SELECT 1 FROM naijue_erp.finance_document e
       WHERE e.source_number = 'FY:' || substr(d.source_number, 4)
+    );
+
+  UPDATE naijue_erp.finance_document d
+  SET source_number = 'YH:' || substr(d.source_number, 4)
+  WHERE d.doc_kind = 'ACCOUNT_TRANSFER'
+    AND d.source_number LIKE 'BT:%'
+    AND d.source_number NOT LIKE '%#legacy:%'
+    AND NOT EXISTS (
+      SELECT 1 FROM naijue_erp.finance_document e
+      WHERE e.source_number = 'YH:' || substr(d.source_number, 4)
+    );
+
+  UPDATE naijue_erp.finance_document d
+  SET source_number = 'QTYS:' || substr(d.source_number, 4)
+  WHERE d.doc_kind = 'PARTY_ADJUST'
+    AND d.source_number LIKE 'OR:%'
+    AND d.source_number NOT LIKE '%#legacy:%'
+    AND NOT EXISTS (
+      SELECT 1 FROM naijue_erp.finance_document e
+      WHERE e.source_number = 'QTYS:' || substr(d.source_number, 4)
+    );
+
+  UPDATE naijue_erp.finance_document d
+  SET source_number = 'QTYF:' || substr(d.source_number, 4)
+  WHERE d.doc_kind IN ('RECEIPT', 'PARTY_ADJUST')
+    AND d.source_number LIKE 'OP:%'
+    AND d.source_number NOT LIKE '%#legacy:%'
+    AND NOT EXISTS (
+      SELECT 1 FROM naijue_erp.finance_document e
+      WHERE e.source_number = 'QTYF:' || substr(d.source_number, 4)
     );
 
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_party_kind_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN

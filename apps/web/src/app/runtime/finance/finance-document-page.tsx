@@ -182,6 +182,7 @@ export function FinanceBookkeepingPage(props: {
   const [trAmount, setTrAmount] = useState('');
   const [trNote, setTrNote] = useState('');
   const [trEditing, setTrEditing] = useState<{ id: string; version: number; number: string } | null>(null);
+  const [uncertainTransfer, setUncertainTransfer] = useState(false);
   const trFromRef = useRef<HTMLSelectElement | null>(null);
 
   const handleErr = useCallback((err: unknown) => {
@@ -487,6 +488,7 @@ export function FinanceBookkeepingPage(props: {
         values: transferPayload,
       });
       pendingWriteKeys.delete(keySlot);
+      setUncertainTransfer(false);
       settled = true;
       notify(`已保存转账 ${res.number}`);
       setTrEditing(null);
@@ -508,7 +510,10 @@ export function FinanceBookkeepingPage(props: {
         (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
       if (isClientReject) {
         pendingWriteKeys.delete(keySlot);
+        setUncertainTransfer(false);
         settled = true;
+      } else {
+        setUncertainTransfer(true);
       }
       handleErr(err);
     } finally {
@@ -623,7 +628,7 @@ export function FinanceBookkeepingPage(props: {
       <section className="fin-workbench">
         <div className="fin-head">
           <h1>
-            <button type="button" className="btn" disabled={saving} onClick={() => { setUncertainAction(null); setEditor(null); }}>← 返回</button>
+            <button type="button" className="btn" disabled={saving || uncertainAction !== null} onClick={() => setEditor(null)}>← 返回</button>
             <span>{editor.id ? `编辑${isExpenseFamily ? '支出单' : '收款单'}` : `新建${isExpenseFamily ? '支出单' : '收款单'}`}</span>
             <div className="fin-seg">
               {isExpenseFamily ? (
@@ -678,6 +683,26 @@ export function FinanceBookkeepingPage(props: {
 
         <div className="fin-editor-body">
           {error && <div className="fin-impact-bar error">{error}</div>}
+          {uncertainAction && (
+            <div className="fin-impact-bar error" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span>上次提交结果待确认：请点击原保存按钮重试（相同请求键防重复记账）；若已确认单据入账，可放弃本次编辑并返回列表。</span>
+              <button
+                type="button"
+                className="btn"
+                disabled={saving}
+                onClick={() => {
+                  pendingWriteKeys.delete(`DOC:${editor.id ?? 'new'}`);
+                  setUncertainAction(null);
+                  setError(null);
+                  onUnresolvedWriteChange(false);
+                  setEditor(null);
+                  void loadList();
+                }}
+              >
+                放弃并返回列表
+              </button>
+            </div>
+          )}
 
           {editor.docKind === 'EXPENSE' && (
             <div className={editor.partyKey && !editor.unpaidCredit ? 'fin-grid-4' : 'fin-grid-3'}>
@@ -943,6 +968,25 @@ export function FinanceBookkeepingPage(props: {
       </div>
 
       {error && <div className="fin-impact-bar error" style={{ margin: '10px 16px 0' }}>{error}</div>}
+      {tab === 'transfers' && uncertainTransfer && (
+        <div className="fin-impact-bar error" style={{ margin: '8px 16px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <span>上次转账提交结果待确认：请直接重试以防重复扣款；若已在列表中确认到账，可清除待确认状态。</span>
+          <button
+            type="button"
+            className="btn"
+            disabled={saving}
+            onClick={() => {
+              pendingWriteKeys.delete(`TRANSFER:${trEditing?.id ?? 'new'}`);
+              setUncertainTransfer(false);
+              setError(null);
+              onUnresolvedWriteChange(false);
+              void loadList();
+            }}
+          >
+            放弃待确认转账并刷新
+          </button>
+        </div>
+      )}
 
       {tab === 'transfers' && (
         <div className="fin-quick-box">
@@ -1078,8 +1122,8 @@ export function FinanceBookkeepingPage(props: {
                     <td className="fin-num"><strong>¥{formatMoney(item.totalAmount)}</strong></td>
                     <td className="fin-wrap fin-muted">{item.note ?? '—'}</td>
                     <td>
-                      <button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>编辑</button>
-                      <button type="button" className="fin-link-btn danger" onClick={() => setConfirmVoid(item)}>删除</button>
+                      <button type="button" className="fin-link-btn" disabled={uncertainTransfer} onClick={() => void openDocument(item)}>编辑</button>
+                      <button type="button" className="fin-link-btn danger" disabled={uncertainTransfer} onClick={() => setConfirmVoid(item)}>删除</button>
                     </td>
                   </tr>
                 );
