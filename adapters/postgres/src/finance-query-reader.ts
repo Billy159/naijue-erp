@@ -88,7 +88,7 @@ const PARTY_MOVEMENTS_CTE = `
     FROM naijue_erp.finance_opening_party op
 
     UNION ALL
-    -- Purchase AP bridge (payable increases company debt => negative net_receivable; cash_paid offsets it)
+    -- Purchase AP bridge (T+ historical purchases: payable increases company debt => negative net_receivable; cash_paid offsets it)
     SELECT 'SUPPLIER'::text AS party_kind, b.supplier_id AS party_id, b.business_date, 'PURCHASE'::text AS source_kind,
       b.id AS document_id, b.number, 'TPLUS_HISTORY'::text AS origin_kind,
       CASE WHEN b.business_type = 'PURCHASE_RETURN' THEN '采购退货' ELSE '采购进货' END
@@ -97,6 +97,19 @@ const PARTY_MOVEMENTS_CTE = `
       (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM naijue_erp.finance_purchase_ap_bridge b
     WHERE b.status = 'APPROVED' AND (b.payable_amount - b.cash_paid_amount) <> 0
+
+    UNION ALL
+    -- Live ERP Purchase Orders (approved purchase_header; positive total_amount increases supplier AP => negative net_receivable)
+    SELECT 'SUPPLIER'::text AS party_kind, ph.supplier_id AS party_id, ph.business_date, 'PURCHASE'::text AS source_kind,
+      ph.id AS document_id, ph.number, 'ERP'::text AS origin_kind,
+      CASE ph.business_type WHEN 'RETURN' THEN '采购退货' ELSE '采购进货' END
+        || COALESCE(' · ' || w.name, '') AS summary,
+      ABS(ph.total_amount)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
+      (-ph.total_amount)::numeric(18,2) AS net_delta, 1 AS sort_rank
+    FROM naijue_erp.purchase_header ph
+    LEFT JOIN naijue_erp.warehouse w ON w.id = ph.warehouse_id
+    WHERE ph.status = 'APPROVED' AND ph.total_amount <> 0
+      AND NOT EXISTS (SELECT 1 FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.number = ph.number)
 
     UNION ALL
     -- Sales unpaid delta (approved sales_header minus approved sales_settlement).

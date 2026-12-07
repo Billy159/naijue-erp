@@ -8,7 +8,7 @@ export interface DocumentSpecification {
 export type DocumentSkuSelection = { readonly skuId: string; readonly spec?: never }
   | { readonly spec: DocumentSpecification; readonly skuId?: never };
 export interface DocumentSpecificationSaveScope {
-  readonly kind: 'SALES' | 'TRANSFER'; readonly documentId: string; readonly operationId: string;
+  readonly kind: 'SALES' | 'TRANSFER' | 'PURCHASE'; readonly documentId: string; readonly operationId: string;
   readonly actor: ActorContext; readonly completedAt: string;
 }
 export interface DocumentSpecificationResolution {

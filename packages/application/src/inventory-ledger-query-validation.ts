@@ -76,6 +76,13 @@ function source(value: unknown, allowMaskedSource: boolean): InventoryLedgerSour
     }
     return Object.freeze({ kind, transferId: id("transfer", row.transferId, reject), transferLineId: id("transferLine", row.transferLineId, reject), endpoint: row.endpoint });
   }
+  if (kind === "PURCHASE") {
+    const row = record(value, ["kind", "purchaseId", "purchaseLineId", "endpoint"], reject); if (row.endpoint !== "PURCHASE_WAREHOUSE") reject();
+    if (allowMaskedSource && row.purchaseId === null && row.purchaseLineId === null) {
+      return Object.freeze({ kind, purchaseId: null, purchaseLineId: null, endpoint: "PURCHASE_WAREHOUSE" });
+    }
+    return Object.freeze({ kind, purchaseId: id("purchase", row.purchaseId, reject), purchaseLineId: id("purchaseLine", row.purchaseLineId, reject), endpoint: "PURCHASE_WAREHOUSE" });
+  }
   if (kind === "HISTORY_REVISION") {
     if ((value as { documentKind?: unknown }).documentKind === "SALES") {
       const row = record(value, ["kind", "documentKind", "revisionId", "salesId", "salesLineId", "endpoint"], reject); if (row.endpoint !== "SALES_WAREHOUSE") reject();
@@ -97,6 +104,7 @@ function source(value: unknown, allowMaskedSource: boolean): InventoryLedgerSour
 function isSourceMasked(provenance: InventoryLedgerSource): boolean {
   if (provenance.kind === "SALES") return provenance.salesId === null;
   if (provenance.kind === "TRANSFER") return provenance.transferId === null;
+  if (provenance.kind === "PURCHASE") return provenance.purchaseId === null;
   if (provenance.kind === "HISTORY_REVISION") return provenance.revisionId === null;
   return false;
 }
@@ -128,7 +136,8 @@ function entry(value: unknown, numbered: boolean, allowMaskedSource: boolean): I
     if (operator.labelBasis !== "CURRENT_REFERENCE" || (operator.accountId === null && operator.name !== null)) reject();
     const transition = checkedInventoryLedgerBalanceTransition(d.balanceTransition,
       { eventKind, sourceKind: provenance.kind, quantityDelta: row.quantityDelta as string }, reject);
-    if (isSourceMasked(provenance) && d.sourceNumber !== null) reject();
+    if (isSourceMasked(provenance) && provenance.kind !== "PURCHASE" && d.sourceNumber !== null) reject();
+    if (isSourceMasked(provenance) && provenance.kind === "PURCHASE" && (operator.accountId !== null || operator.name !== null)) reject();
     display = Object.freeze({ date, businessType: d.businessType as NonNullable<InventoryLedgerEntry["display"]>["businessType"],
       sourceNumber: d.sourceNumber === null ? null : text(d.sourceNumber, reject), operator: Object.freeze({ accountId: operator.accountId === null ? null : id("account", operator.accountId, reject),
         name: operator.name === null ? null : text(operator.name, reject), labelBasis: "CURRENT_REFERENCE" as const }),

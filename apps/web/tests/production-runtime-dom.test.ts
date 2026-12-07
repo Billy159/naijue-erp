@@ -636,3 +636,352 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('runtime shell places 进货单 right below 调拨单 and blocks SALESPERSON from purchase routes and ledger links', () => {
+  const html = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime.html'), 'utf8');
+  assert.match(html, /data-route="transfer">调拨单<\/a><a class="nav child" href="#purchase" data-route="purchase">进货单<\/a>/);
+  const hostSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/common/runtime-host.tsx'), 'utf8');
+  assert.match(hostSrc, /target !== 'purchase' && !target\.startsWith\('purchase\/'\)/);
+  assert.match(hostSrc, /kind === 'PURCHASE' && \(!options\.routes\.transfers \|\| principal\.role === 'SALESPERSON'\)/);
+  const ledgerSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/inventory/ledger.tsx'), 'utf8');
+  assert.match(ledgerSrc, /p\.scope\.identity\.role==='SALESPERSON'&&entry\.source\.kind==='PURCHASE'/);
+});
+
+test('PurchasesEditor preserves distinct per-size unit prices, propagates default-price failure, and retries approve without duplicate draft', async () => {
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require('jsdom') as {
+    JSDOM: new (html: string, options?: { url?: string; pretendToBeVisual?: boolean }) => {
+      window: Record<string, unknown> & {
+        document: Document;
+        HTMLDialogElement: { prototype: { showModal: () => void; close: () => void } };
+        HTMLElement: { prototype: { getBoundingClientRect: () => DOMRect; scrollTo: () => void } };
+        HTMLInputElement: { prototype: HTMLInputElement };
+        Event: typeof Event;
+        KeyboardEvent: typeof KeyboardEvent;
+        close: () => void;
+      };
+    };
+  };
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://erp.example.test/', pretendToBeVisual: true });
+  dom.window.HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  dom.window.HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+  dom.window.HTMLElement.prototype.scrollTo = () => {};
+  const restoreGlobals = installDomGlobals(dom.window);
+  const temp = await mkdtemp(path.join(tmpdir(), 'naijue-purchase-editor-dom-'));
+  await symlink(path.join(REPO_ROOT, 'node_modules'), path.join(temp, 'node_modules'));
+  let root: { render(node: unknown): void; unmount(): void } | undefined;
+  let actFn: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
+  try {
+    const outfile = path.join(temp, 'purchase-editor-entry.mjs');
+    await build({
+      stdin: {
+        contents: `
+          export { createElement, act } from 'react';
+          export { createRoot } from 'react-dom/client';
+          export { PurchasesEditor, buildInitialPurchaseRows } from './apps/web/src/app/runtime/documents/purchases-editor.tsx';
+          export { HttpQueryError } from './apps/web/src/transport/http-query.ts';
+        `,
+        resolveDir: REPO_ROOT,
+        sourcefile: 'purchase-editor-entry.tsx',
+      },
+      outfile,
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      jsx: 'automatic',
+      external: ['react', 'react-dom', 'react-dom/*'],
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+      plugins: [{
+        name: 'stub-shadow-controls',
+        setup(b) {
+          b.onLoad({ filter: /ui\/source-control\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceControl = () => null; export const SourceEmpty = () => null;' }));
+          b.onLoad({ filter: /documents\/source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate = () => null; export const SourceMulti = () => null;' }));
+          b.onLoad({ filter: /documents\/responsible-select\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const ResponsibleSelect = () => null;' }));
+        },
+      }],
+      loader: { '.css': 'text' },
+      logLevel: 'warning',
+    });
+    const mod = await import(pathToFileURL(outfile).href) as {
+      createElement: (type: unknown, props: Record<string, unknown>) => unknown;
+      act: (work: () => Promise<void> | void) => Promise<void>;
+      createRoot: (host: HTMLElement) => { render(node: unknown): void; unmount(): void };
+      PurchasesEditor: unknown;
+      buildInitialPurchaseRows: (detail: unknown) => Array<{ unitPrice: string; cells: Record<string, { quantity: string }> }>;
+      HttpQueryError: new (kind: string, code: string, status?: number | null) => Error;
+    };
+    actFn = mod.act;
+
+    // 1. Distinct per-size prices on same product+color+fit stay separate rows (100 + 120 = 220, never collapsed to 200)
+    const detail = {
+      stockBasis: 'RUNTIME_LEDGER',
+      document: {
+        header: {
+          id: '00000000-0000-4000-8000-000000000101', number: 'V2-JH-000000000001',
+          businessType: 'PURCHASE', businessDate: '2026-12-07',
+          supplierId: '00000000-0000-4000-8000-000000000201', warehouseId: '00000000-0000-4000-8000-000000000301',
+          status: 'DRAFT', version: 1, totalAmount: '22000', note: null,
+          responsibleStaffId: '00000000-0000-4000-8000-000000000401',
+          createdByAccountId: '00000000-0000-4000-8000-000000000501', approvedByAccountId: null,
+          createdAt: '2026-12-07T01:00:00.000Z', updatedAt: '2026-12-07T01:00:00.000Z', approvedAt: null,
+        },
+        lines: [
+          { id: '00000000-0000-4000-8000-000000000601', purchaseId: '00000000-0000-4000-8000-000000000101', lineNo: 1, skuId: '00000000-0000-4000-8000-000000000701', quantity: '1', unitPrice: '10000', lineAmount: '10000', isCurrent: true, snapshot: { productCode: 'P1', productName: '外套', colorName: '黑', fitName: '标准', sizeName: 'M', barcode: null } },
+          { id: '00000000-0000-4000-8000-000000000602', purchaseId: '00000000-0000-4000-8000-000000000101', lineNo: 2, skuId: '00000000-0000-4000-8000-000000000702', quantity: '1', unitPrice: '12000', lineAmount: '12000', isCurrent: true, snapshot: { productCode: 'P1', productName: '外套', colorName: '黑', fitName: '标准', sizeName: 'L', barcode: null } },
+        ],
+      },
+      references: { supplierCode: 'S1', supplierName: '华美', warehouseName: '多立方总仓', hallName: '总仓', responsibleName: '张三', createdByName: '张三', approvedByName: null },
+      catalog: {
+        skus: [
+          { skuId: '00000000-0000-4000-8000-000000000701', productId: '00000000-0000-4000-8000-000000000801', productCode: 'P1', productName: '外套', colorId: '00000000-0000-4000-8000-000000000901', colorName: '黑', fitId: '00000000-0000-4000-8000-000000000951', fitName: '标准', sizeId: '00000000-0000-4000-8000-000000000961', sizeGroupId: '00000000-0000-4000-8000-000000000971' },
+          { skuId: '00000000-0000-4000-8000-000000000702', productId: '00000000-0000-4000-8000-000000000801', productCode: 'P1', productName: '外套', colorId: '00000000-0000-4000-8000-000000000901', colorName: '黑', fitId: '00000000-0000-4000-8000-000000000951', fitName: '标准', sizeId: '00000000-0000-4000-8000-000000000962', sizeGroupId: '00000000-0000-4000-8000-000000000971' },
+        ],
+        sizeGroups: [{ sizeGroupId: '00000000-0000-4000-8000-000000000971', code: 'G1', name: '上衣', members: [{ sizeId: '00000000-0000-4000-8000-000000000961', code: 'M', name: 'M', displayOrder: 1 }, { sizeId: '00000000-0000-4000-8000-000000000962', code: 'L', name: 'L', displayOrder: 2 }, { sizeId: '00000000-0000-4000-8000-000000000969', code: 'XL', name: 'XL', displayOrder: 3 }] }],
+      },
+    };
+    const rows = mod.buildInitialPurchaseRows(detail);
+    assert.equal(rows.length, 2, 'Different per-size unit prices must not merge into one row');
+    assert.deepEqual(rows.map(r => r.unitPrice).sort(), ['100.00', '120.00']);
+
+    // 1b. Mixed positive (+5) and negative (-3) lines for the SAME SKU at the SAME price stay two separate rows with distinct lineIds
+    const mixedSameSku = mod.buildInitialPurchaseRows({
+      ...detail,
+      document: {
+        ...detail.document,
+        lines: [
+          { id: '00000000-0000-4000-8000-000000000611', purchaseId: '00000000-0000-4000-8000-000000000101', lineNo: 1, skuId: '00000000-0000-4000-8000-000000000701', quantity: '5', unitPrice: '10000', lineAmount: '50000', isCurrent: true, snapshot: { productCode: 'P1', productName: '外套', colorName: '黑', fitName: '标准', sizeName: 'M', barcode: null } },
+          { id: '00000000-0000-4000-8000-000000000612', purchaseId: '00000000-0000-4000-8000-000000000101', lineNo: 2, skuId: '00000000-0000-4000-8000-000000000701', quantity: '-3', unitPrice: '10000', lineAmount: '-30000', isCurrent: true, snapshot: { productCode: 'P1', productName: '外套', colorName: '黑', fitName: '标准', sizeName: 'M', barcode: null } },
+        ],
+      },
+    });
+    assert.equal(mixedSameSku.length, 2, 'Same-SKU +5 and -3 lines must stay separate rows without collapsing to +2');
+    assert.deepEqual(mixedSameSku.map(r => r.cells['00000000-0000-4000-8000-000000000961']?.quantity).sort(), ['-3', '5']);
+
+    // 2. Uncertain SAVE + edit -> retry queries readReceipt, adopts committed draft id/version, and updates THAT draft (no duplicate, sync onDirtyChange(false) before onSaved)
+    const saveCalls: Array<{ requestKey: string; purchaseId: string | null; expectedVersion: number | null }> = [];
+    const approveCalls: Array<{ requestKey: string; id: string; version: number }> = [];
+    const receiptCalls: string[] = [];
+    const committedReceipts = new Map<string, { operationId: string; purchaseId: string; version: number; status: 'DRAFT' | 'APPROVED'; ledgerEntryIds: string[] }>();
+    let failFirstSave = true;
+    let failFirstApprove = true;
+    let defaultsShouldThrow = true;
+    let dirtyStateAtOnSaved: boolean | null = null;
+    let latestDirty = false;
+    let latestUnresolved = false;
+    let rejectWith422Once = true;
+    const context = new ReadContext({ accountId: '00000000-0000-4000-8000-000000000501', sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' });
+    const scope = context.createScope('purchase-editor-retry');
+    const host = dom.window.document.getElementById('root') as HTMLElement;
+    root = mod.createRoot(host);
+    let savedEvent: { id: string; approved: boolean } | null = null;
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.PurchasesEditor, {
+        scope,
+        client: {
+          async readWarehouses() { return { page: 1, pageSize: 50, exactTotal: '1', items: [{ id: '00000000-0000-4000-8000-000000000301', name: '多立方总仓', hallId: '00000000-0000-4000-8000-000000000399', hallName: '总仓', enabled: true, hallEnabled: true, hasNonzeroInventory: true }] }; },
+          async readSuppliers() { return { items: [{ id: '00000000-0000-4000-8000-000000000201', code: 'S1', name: '华美', enabled: true }], total: 1 }; },
+          async readProductDefaults() {
+            if (defaultsShouldThrow) throw new Error('network timeout');
+            return { items: [{ productId: '00000000-0000-4000-8000-000000000899', purchasePrice: '99.00', supplierId: null, supplierName: null, supplierEnabled: false }] };
+          },
+          async readReceipt(rk: string) {
+            receiptCalls.push(rk);
+            return committedReceipts.get(rk) ?? null;
+          },
+          async save(rk: string, input: { purchaseId: string | null; expectedVersion: number | null }) {
+            saveCalls.push({ requestKey: rk, purchaseId: input.purchaseId, expectedVersion: input.expectedVersion });
+            if (rejectWith422Once) {
+              rejectWith422Once = false;
+              throw new mod.HttpQueryError('http', 'EMPTY_DOCUMENT', 422);
+            }
+            const res = { operationId: `op-s-${saveCalls.length}`, purchaseId: input.purchaseId ?? '00000000-0000-4000-8000-000000000101', version: (input.expectedVersion ?? 0) + 1, status: 'DRAFT' as const, ledgerEntryIds: [] };
+            committedReceipts.set(rk, res);
+            if (failFirstSave) { failFirstSave = false; throw new Error('lost save response'); }
+            return res;
+          },
+          async transition(_act: string, rk: string, id: string, ver: number) {
+            approveCalls.push({ requestKey: rk, id, version: ver });
+            const res = { operationId: `op-a-${approveCalls.length}`, purchaseId: id, version: ver + 1, status: 'APPROVED' as const, ledgerEntryIds: ['l-1'] };
+            committedReceipts.set(rk, res);
+            if (failFirstApprove) { failFirstApprove = false; throw new Error('lost approve response'); }
+            return res;
+          },
+        },
+        currentForm: {
+          async readSizeGroups(input: { page: number; pageSize: number }) {
+            if (input.page === 1) {
+              return { items: Array.from({ length: 100 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(10000 + i).padStart(12, '0')}`, name: `G${i}`, sizes: [] })), total: 101, page: 1, pageSize: 100 };
+            }
+            return { items: [{ id: '00000000-0000-4000-8000-000000000972', name: '第101组', sizes: [{ id: '00000000-0000-4000-8000-000000000969', name: 'XL', displayOrder: 1 }] }], total: 101, page: 2, pageSize: 100 };
+          },
+          async readProducts() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
+          async readProductSkus() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
+          async readBarcode(input: { barcode: string }) {
+            if (input.barcode === 'BC-UNKNOWN') return { state: 'NOT_FOUND', barcode: 'BC-UNKNOWN' };
+            return {
+              state: 'FOUND', barcode: 'BC-FAIL-PRICE', binding: { id: 'b-1', kind: 'MAIN' },
+              sku: {
+                id: '00000000-0000-4000-8000-000000000799', skuCode: 'S-99',
+                productId: '00000000-0000-4000-8000-000000000899', productCode: 'P9', productName: '大衣',
+                colorId: '00000000-0000-4000-8000-000000000909', colorName: '黑',
+                fitId: '00000000-0000-4000-8000-000000000959', fitName: '标准',
+                sizeId: '00000000-0000-4000-8000-000000000969', sizeName: 'XL',
+                sizeGroupId: '00000000-0000-4000-8000-000000000972', barcodeAvailability: 'UNAVAILABLE',
+              },
+            };
+          },
+        },
+        productReader: {},
+        responsibleStaff: { async readCandidates() { return { items: [], exactTotal: 0, page: 1 }; } },
+        currentEmployee: { id: '00000000-0000-4000-8000-000000000401', name: '张三' },
+        initialDetail: detail,
+        newRequestKey: () => `rk-${Math.random()}`,
+        back: () => {},
+        onSaved: (id: string, approved: boolean) => { dirtyStateAtOnSaved = latestDirty; savedEvent = { id, approved }; },
+        onVoided: () => {},
+        onDirtyChange: (d: boolean) => { latestDirty = d; },
+        onUnresolvedWriteChange: (u: boolean) => { latestUnresolved = u; },
+        notify: () => {},
+        denied: () => {},
+      }));
+    });
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
+    // 3. Default-price failure locks scan input; once defaults succeed, scanning +1 IN then -1 OUT creates TWO distinct rows (never cancels)
+    const rowsBeforeScan = dom.window.document.querySelectorAll('.mx-table tbody tr').length;
+    const openScanBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '扫码录入') as HTMLButtonElement;
+    await actFn!(async () => { openScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+    const scanInput = dom.window.document.getElementById('purchase-scan-input') as HTMLInputElement;
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-FAIL-PRICE');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 25));
+    });
+    assert.equal(scanInput.disabled, true, 'Default-price failure during scan must lock scan input instead of silently inserting 0.00');
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr').length, rowsBeforeScan, 'Default-price failure must not insert a new row');
+    // Resume scanner and verify +1 IN and -1 OUT stay separate rows
+    defaultsShouldThrow = false;
+    const ignoreBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
+    await actFn!(async () => { ignoreBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+    // 3b. Failed barcode lookup preserves a queued valid scan behind it and processes it on 忽略并继续
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-UNKNOWN');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      setter.call(scanInput, 'BC-OK');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 35));
+    });
+    assert.equal(scanInput.disabled, true, 'Unknown barcode must lock scan input');
+    const bizSelect = dom.window.document.querySelector('select[aria-label="业务类型"]') as HTMLSelectElement;
+    assert.equal(bizSelect.disabled, true, 'Business type selector must lock while queued scans remain');
+    assert.match(dom.window.document.body.textContent ?? '', /队列中还有 1 条已扫条码/, 'Queued valid scan behind failed barcode must be retained');
+    const resumeAfterFailBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
+    await actFn!(async () => { resumeAfterFailBtn.click(); await new Promise(r => setTimeout(r, 35)); });
+    // Now scan one more rapid BC-OK so the accumulated quantity reaches 2
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-OK');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 35));
+    });
+    const inRowInputs = Array.from(dom.window.document.querySelectorAll('.mx-table tbody tr'))[rowsBeforeScan]!.querySelectorAll<HTMLInputElement>('input.purchase-qty-input');
+    assert.ok(Array.from(inRowInputs).some(el => el.value === '2'), 'Queued scan after failed lookup plus second scan must both accumulate to 2 without dropping');
+    // 3c. Large 14-digit int64 quantity increments cleanly during scan instead of tripping 12-digit cap
+    const targetQtyInput = Array.from(inRowInputs).find(el => el.value === '2')!;
+    await actFn!(async () => {
+      setter.call(targetQtyInput, '10000000000000');
+      targetQtyInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-OK');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 25));
+    });
+    assert.equal(targetQtyInput.value, '10000000000001', 'Scanning over a 14-digit int64 quantity must increment cleanly');
+    // Restore to small quantity so later save stays within normal bounds
+    await actFn!(async () => {
+      setter.call(targetQtyInput, '2');
+      targetQtyInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    const outModeBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '扫码退回 (-1)') as HTMLButtonElement;
+    await actFn!(async () => { outModeBtn.click(); await new Promise(r => setTimeout(r, 10)); });
+    await actFn!(async () => {
+      setter.call(scanInput, 'BC-OK');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 25));
+    });
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr').length, rowsBeforeScan + 2, 'Scanning +1 IN then -1 OUT on same barcode must keep two distinct rows');
+    const closeScanBtn = dom.window.document.querySelector('button[aria-label="关闭扫码抽屉"]') as HTMLButtonElement;
+    await actFn!(async () => { closeScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+
+    // Edit note -> first click commits SAVE (v1->v2) on server but loses response -> edit note again -> retry recovers v2 via readReceipt and saves v2->v3, then loses APPROVE response
+    const noteInput = dom.window.document.querySelector('input[aria-label="备注"]') as HTMLInputElement;
+    await actFn!(async () => {
+      setter.call(noteInput, '改备注1');
+      noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    const approveBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '审核入库') as HTMLButtonElement;
+    // 422 validation rejection must clear unresolved write immediately so user is never trapped
+    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(latestUnresolved, false, 'HTTP 422 rejection must clear unresolved write flag');
+    assert.equal(saveCalls.length, 1);
+    assert.ok(saveCalls[0]!.purchaseId, 'SAVE must always pin a non-null purchaseId');
+
+    // Next click: commits SAVE (v1->v2) on server but loses response -> unresolved stays true
+    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(saveCalls.length, 2);
+    assert.equal(approveCalls.length, 0);
+    assert.equal(latestUnresolved, true, 'Uncertain transport error must keep unresolved write guarded');
+
+    // Edit remarks while SAVE outcome was uncertain -> retry checks readReceipt, adopts v2, then saves v2->v3 on SAME purchaseId!
+    await actFn!(async () => {
+      setter.call(noteInput, '改备注2');
+      noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(receiptCalls.length, 1, 'Retry after uncertain SAVE must check server receipt first');
+    assert.equal(saveCalls.length, 3);
+    assert.equal(saveCalls[2]!.expectedVersion, 2, 'After recovering committed v2 receipt, edited retry must update v2 -> v3');
+    assert.equal(approveCalls.length, 1);
+    assert.equal(approveCalls[0]!.version, 3);
+    assert.match(dom.window.document.body.textContent ?? '', /草稿已保存，但审核失败/);
+
+    // Edit remarks AFTER lost APPROVE response and click 保存草稿 -> receipt shows already APPROVED, so editor warns that new edit was NOT saved instead of silently navigating away!
+    const saveDraftBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '保存草稿') as HTMLButtonElement;
+    await actFn!(async () => {
+      setter.call(noteInput, '审核后误改的备注');
+      noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => { saveDraftBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(receiptCalls.length, 2);
+    assert.equal(approveCalls.length, 1, 'Committed approval recovered via receipt must not resend APPROVE');
+    assert.equal(savedEvent, null, 'Recovering committed approval when user made new local edits must NOT silently navigate away');
+    assert.match(dom.window.document.body.textContent ?? '', /原进货单此前已完成审核，您刚才修改的内容未被保存/);
+    const viewApprovedBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '查看已审核单据') as HTMLButtonElement;
+    assert.ok(viewApprovedBtn, 'Operator must get an explicit button to view the approved document after acknowledging the warning');
+    await actFn!(async () => { viewApprovedBtn.click(); });
+    assert.equal(dirtyStateAtOnSaved, false, 'onDirtyChange(false) must fire synchronously BEFORE onSaved');
+    assert.equal(latestUnresolved, false);
+    assert.deepEqual(savedEvent, { id: '00000000-0000-4000-8000-000000000101', approved: true });
+    context.clear();
+  } finally {
+    if (root && actFn) await actFn(async () => { root!.unmount(); });
+    dom.window.close();
+    restoreGlobals();
+    await rm(temp, { recursive: true, force: true });
+  }
+});

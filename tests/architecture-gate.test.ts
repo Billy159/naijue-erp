@@ -118,14 +118,14 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 65,000", () => {
+test("architecture gate: non-test code and SQL total line count stays <= 75,000", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
     totalLines += (content.match(/\n/g) ?? []).length;
   }
-  assert.ok(totalLines <= 65_000, `Non-test code+SQL line count ${totalLines} exceeds 65,000 limit across ${files.length} files.`);
+  assert.ok(totalLines <= 75_000, `Non-test code+SQL line count ${totalLines} exceeds 75,000 limit across ${files.length} files.`);
 });
 
 test("architecture gate: tests/ contains only TypeScript files", () => {

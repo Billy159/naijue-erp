@@ -4,7 +4,7 @@ declare const entityIdBrand: unique symbol;
 export type EntityKind = "product" | "productImage" | "category" | "color" | "fit" | "size" | "sizeGroup" | "season"
   | "sku" | "barcode" | "barcodeScheme" | "customer" | "supplier" | "hall" | "warehouse" | "staff" | "account"
   | "paymentMethod" | "paymentAccount" | "sales" | "salesLine" | "settlement" | "transfer"
-  | "transferLine" | "ledger" | "operation" | "audit";
+  | "transferLine" | "purchase" | "purchaseLine" | "ledger" | "operation" | "audit";
 export type EntityId<K extends EntityKind> = string & { readonly [entityIdBrand]: K };
 
 export function entityId<K extends EntityKind>(_kind: K, value: string): EntityId<K> {

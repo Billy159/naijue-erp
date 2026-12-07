@@ -34,15 +34,18 @@ apply_db_migrations() {
       exit 2
       ;;
   esac
-  local migration_file="$ROOT/adapters/postgres/migrations/0003_finance_schema.sql"
-  if [[ ! -f "$migration_file" ]]; then
-    echo "Missing migration file: ${migration_file}" >&2
-    exit 1
-  fi
-  echo "==> Applying idempotent finance schema migration (0003) on ${env_name} (${db_container}:${db_port})..."
-  ssh "${SSH_OPTS[@]}" "$SSH_HOST" \
-    "sudo -n docker exec -i -u 61035:61035 ${db_container} /opt/naijue-erp/fresh35-combined-v1/runtime/pg/usr/lib/postgresql/17/bin/psql -h /run/postgresql -p ${db_port} -U erp35_admin_20261110_r3 -d erp_fresh35_20261110_r3 -v ON_ERROR_STOP=1 >/dev/null" \
-    < "$migration_file"
+  local migration_name
+  for migration_name in 0003_finance_schema.sql 0007_purchase_orders.sql; do
+    local migration_file="$ROOT/adapters/postgres/migrations/${migration_name}"
+    if [[ ! -f "$migration_file" ]]; then
+      echo "Missing migration file: ${migration_file}" >&2
+      exit 1
+    fi
+    echo "==> Applying idempotent schema migration (${migration_name}) on ${env_name} (${db_container}:${db_port})..."
+    ssh "${SSH_OPTS[@]}" "$SSH_HOST" \
+      "sudo -n docker exec -i -u 61035:61035 ${db_container} /opt/naijue-erp/fresh35-combined-v1/runtime/pg/usr/lib/postgresql/17/bin/psql -h /run/postgresql -p ${db_port} -U erp35_admin_20261110_r3 -d erp_fresh35_20261110_r3 -v ON_ERROR_STOP=1 >/dev/null" \
+      < "$migration_file"
+  done
 }
 
 upload_and_unpack() {

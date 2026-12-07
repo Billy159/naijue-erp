@@ -5,7 +5,7 @@ import type { DocumentInventoryAnchor } from "../../domain/src/document-inventor
 import type { EntityId } from "../../domain/src/values.ts";
 
 export interface InventoryPostingTransaction {
-  getDocumentInventoryAnchor?(kind: "SALES" | "TRANSFER", documentId: EntityId<"sales"> | EntityId<"transfer">): Promise<DocumentInventoryAnchor | undefined>;
+  getDocumentInventoryAnchor?(kind: "SALES" | "TRANSFER" | "PURCHASE", documentId: EntityId<"sales"> | EntityId<"transfer"> | EntityId<"purchase">): Promise<DocumentInventoryAnchor | undefined>;
   getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<InventoryBalanceRow | undefined>;
   assertAbsentBalanceIsPublishedZero?(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<void>;
   appendLedger(row: InventoryLedgerRow): Promise<void>;
@@ -29,6 +29,29 @@ export async function assertPostingCoverage(tx: InventoryPostingTransaction, ent
     balances.set(key, { warehouseId: entry.warehouseId, skuId: entry.skuId, quantity,
       version: balance ? nextVersion(balance.version) : version(1), lastOperationId: entry.operationId, updatedAt: entry.postedAt });
   }
+}
+export function advanceTimestampAfter(candidateIso: string, floorIsos: readonly (string | null | undefined)[]): string {
+  const candidateMs = Date.parse(candidateIso);
+  let targetMs = candidateMs;
+  for (const floor of floorIsos) {
+    if (!floor) continue;
+    const floorMs = Date.parse(floor);
+    if (!Number.isNaN(floorMs) && targetMs <= floorMs) targetMs = floorMs + 1;
+  }
+  return targetMs === candidateMs ? candidateIso : new Date(targetMs).toISOString();
+}
+export async function resolvePostLockTimestamp(
+  tx: Pick<InventoryPostingTransaction, "getBalance">,
+  touchedKeys: readonly { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }[],
+  candidateIso: string,
+  extraFloors: readonly (string | null | undefined)[] = [],
+): Promise<string> {
+  const floors: (string | null | undefined)[] = [...extraFloors];
+  for (const key of touchedKeys) {
+    const bal = await tx.getBalance(key.warehouseId, key.skuId);
+    if (bal && bal.lastOperationId !== null) floors.push(bal.updatedAt);
+  }
+  return advanceTimestampAfter(candidateIso, floors);
 }
 export async function applyInventoryEntry(tx: InventoryPostingTransaction, entry: InventoryLedgerRow): Promise<void> {
   const balance = await tx.getBalance(entry.warehouseId, entry.skuId);

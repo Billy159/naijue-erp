@@ -75,10 +75,13 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
   });
 
   await mkdir(path.join(stageDir, 'migrations'), { recursive: true });
-  await copyFile(
-    path.join(ROOT, 'adapters/postgres/migrations/0003_finance_schema.sql'),
-    path.join(stageDir, 'migrations/0003_finance_schema.sql'),
-  );
+  const migrationFiles = ['0003_finance_schema.sql', '0007_purchase_orders.sql'];
+  for (const name of migrationFiles) {
+    await copyFile(
+      path.join(ROOT, 'adapters/postgres/migrations', name),
+      path.join(stageDir, 'migrations', name),
+    );
+  }
 
   const manifest = {
     schemaVersion: 1,
@@ -88,7 +91,7 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
     entry: 'backend/serve-main.mjs',
     webRoot: 'web',
     webOutputs: web.outputs.length,
-    migrations: ['migrations/0003_finance_schema.sql'],
+    migrations: migrationFiles.map(name => `migrations/${name}`),
   };
   await writeFile(path.join(stageDir, 'release.json'), JSON.stringify(manifest, null, 2) + '\n');
 

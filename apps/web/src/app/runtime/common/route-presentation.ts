@@ -3,7 +3,7 @@ export function routePresentationModes(route:string):readonly string[]{
  if(route==='inventory')return ['gold-mode','inventory-workbench'];
  if(route==='products'||route.startsWith('products/')||['product-categories','product-settings','barcode-schemes'].includes(route))return ['pc-mode'];
  if(route==='sales'||route.startsWith('sales/'))return ['sale-mode','gold-mode'];
- if(route==='transfer'||route.startsWith('transfer/'))return ['tc-mode','gold-mode'];
+ if(route==='transfer'||route.startsWith('transfer/')||route==='purchase'||route.startsWith('purchase/'))return ['tc-mode','gold-mode'];
  return [];
 }
 export function createRoutePresentationOwner(page:HTMLElement){
