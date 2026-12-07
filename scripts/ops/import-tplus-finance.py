@@ -376,7 +376,9 @@ class FinanceImporter:
         self.customers_by_code: dict[str, str] = {}
         self.customers_by_name: dict[str, list[str]] = defaultdict(list)
         self.customer_name_by_id: dict[str, str] = {}
-        self.categories: dict[tuple[str, str], str] = {}  # (kind, code or name) -> id
+        self.categories_by_code: dict[tuple[str, str], str] = {}
+        self.categories_by_name: dict[tuple[str, str], list[str]] = defaultdict(list)
+        self.category_name_by_id: dict[str, tuple[str, str]] = {}
         self.existing_by_source: dict[str, tuple[str, str, int]] = {}
         self.legacy_qtyf305_meta: tuple[str, str, Decimal, str] | None = None
         self.legacy_qtyf305_claimed = False
@@ -423,10 +425,13 @@ class FinanceImporter:
                 if cname and cid_s not in self.customers_by_name[cname]:
                     self.customers_by_name[cname].append(cid_s)
 
-            cur.execute("SELECT id, kind, code, name FROM naijue_erp.finance_category")
+            cur.execute("SELECT id, kind, code, name FROM naijue_erp.finance_category ORDER BY code COLLATE \"C\", id")
             for cid, kind, code, name in cur.fetchall():
-                self.categories[(kind, clean_str(code))] = str(cid)
-                self.categories[(kind, clean_str(name))] = str(cid)
+                cid_s, ccode, cname = str(cid), clean_str(code), clean_str(name)
+                self.categories_by_code[(kind, ccode)] = cid_s
+                if cname and cid_s not in self.categories_by_name[(kind, cname)]:
+                    self.categories_by_name[(kind, cname)].append(cid_s)
+                self.category_name_by_id[cid_s] = (kind, cname)
 
             cur.execute("SELECT id, number, doc_kind, version, source_number, party_kind, party_id, total_amount, business_date FROM naijue_erp.finance_document WHERE source_number IS NOT NULL OR origin_kind = 'TPLUS_HISTORY'")
             for did, num, dkind, ver, src, pkind, pid, tot, bdt in cur.fetchall():
@@ -598,6 +603,19 @@ class FinanceImporter:
             return ("HALL", sub_hits[0][1])
         return ("HQ", None)
 
+    def resolve_category(self, kind: str, code_raw: str, name_raw: str) -> str | None:
+        code = clean_str(code_raw)
+        name = clean_str(name_raw)
+        if code and (kind, code) in self.categories_by_code:
+            return self.categories_by_code[(kind, code)]
+        if name:
+            hits = self.categories_by_name.get((kind, name), [])
+            if len(hits) == 1:
+                return hits[0]
+            if len(hits) > 1:
+                raise ValueError(f"收支项目名称存在重名歧义 ({kind}): {name!r} (共 {len(hits)} 项)，请补充项目编码")
+        return None
+
     def ensure_category(self, kind: str, code: str, name: str, stat_group: str, include_in_profit: bool, description: str | None, enabled: bool) -> str:
         code = clean_str(code) or det_uuid("catcode", f"{kind}:{name}")[:8]
         name = clean_str(name) or code
@@ -619,8 +637,15 @@ class FinanceImporter:
                        VALUES (%s::uuid,%s,%s,%s,NULL,%s,%s,%s,true,%s,1)""",
                     (cid, kind, code, name, stat_group, include_in_profit, description, enabled),
                 )
-        self.categories[(kind, code)] = cid
-        self.categories[(kind, name)] = cid
+        prev_info = self.category_name_by_id.get(cid)
+        if prev_info and prev_info != (kind, name):
+            old_list = self.categories_by_name.get(prev_info)
+            if old_list and cid in old_list:
+                old_list.remove(cid)
+        self.categories_by_code[(kind, code)] = cid
+        if name and cid not in self.categories_by_name[(kind, name)]:
+            self.categories_by_name[(kind, name)].append(cid)
+        self.category_name_by_id[cid] = (kind, name)
         return cid
 
     def import_categories(self) -> None:
@@ -1106,7 +1131,7 @@ class FinanceImporter:
                     continue
                 cat_code = clean_str(pick(r, "费用编码", "费用项目编码"))
                 cat_name = clean_str(pick(r, "费用名称", "费用项目"))
-                cat_id = self.categories.get(("EXPENSE", cat_code)) or self.categories.get(("EXPENSE", cat_name))
+                cat_id = self.resolve_category("EXPENSE", cat_code, cat_name)
                 if not cat_id:
                     cat_id = self.ensure_category("EXPENSE", cat_code or cat_name, cat_name or cat_code, guess_stat_group(cat_name), True, "导入自动补建", False)
                 lines.append((cat_id, amt, clean_str(pick(r, "用途", "明细备注", "摘要")) or None))
@@ -1403,6 +1428,8 @@ class FinanceImporter:
                 else:
                     cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
                 for cand in cands:
+                    if doc["fk_has_dept_col"] and cand["has_dept_col"] and doc["fk_dept"] != cand["dept"]:
+                        continue
                     if (
                         cand["id"] not in consumed_cash_doc_ids
                         and cand["bdate"] == doc["bdate"]
@@ -1508,7 +1535,7 @@ class FinanceImporter:
                 )
                 if did_write:
                     if disc_raw != 0:
-                        self.upsert_document(
+                        disc_wrote = self.upsert_document(
                             source_number=f"{src_key}:DISC",
                             doc_kind="PARTY_ADJUST",
                             business_date=bdate,
@@ -1518,6 +1545,10 @@ class FinanceImporter:
                             note=f"{fk_note_val or f'付款单 {num}'}（折让调整）",
                             creator=fk_creator,
                         )
+                        if not disc_wrote:
+                            raise ValueError(
+                                f"付款单 {num} 配套折让单 {src_key}:DISC 已被人工修改(version > 1)，继续重导将导致主单与折让脱节，请先人工核查后再重导"
+                            )
                     else:
                         self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
 
@@ -1642,6 +1673,10 @@ class FinanceImporter:
                     self.sales_docs_by_number.get(ref_num, []),
                     key=lambda c: (c["created_ts"] if c["created_ts"] is not None else float("inf"), c["id"]),
                 ):
+                    if doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"]:
+                        continue
+                    if doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"]:
+                        continue
                     if (
                         cand["id"] not in consumed_sales_ids
                         and cand["business_date"] == doc["bdate"]
@@ -1741,7 +1776,7 @@ class FinanceImporter:
                 )
                 if did_write:
                     if disc_raw != 0:
-                        self.upsert_document(
+                        disc_wrote = self.upsert_document(
                             source_number=f"{src_key}:DISC",
                             doc_kind="PARTY_ADJUST",
                             business_date=bdate,
@@ -1751,6 +1786,10 @@ class FinanceImporter:
                             note=f"{sk_note or f'收款单 {num}'}（折让调整）",
                             creator=sk_creator,
                         )
+                        if not disc_wrote:
+                            raise ValueError(
+                                f"收款单 {num} 配套折让单 {src_key}:DISC 已被人工修改(version > 1)，继续重导将导致主单与折让脱节，请先人工核查后再重导"
+                            )
                     else:
                         self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
 
@@ -1784,7 +1823,7 @@ class FinanceImporter:
                     continue
                 cat_code = clean_str(pick(r, "收入编码", "收入项目编码"))
                 cat_name = clean_str(pick(r, "收入名称", "收入项目"))
-                cat_id = self.categories.get(("INCOME", cat_code)) or self.categories.get(("INCOME", cat_name))
+                cat_id = self.resolve_category("INCOME", cat_code, cat_name)
                 if not cat_id:
                     cat_id = self.ensure_category("INCOME", cat_code or cat_name, cat_name or cat_code, "INCOME_OTHER", "贷款" not in cat_name, None, True)
                 purpose = clean_str(pick(r, "用途", "明细备注", "摘要")) or None
