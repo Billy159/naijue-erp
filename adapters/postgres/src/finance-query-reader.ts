@@ -102,7 +102,7 @@ const PARTY_MOVEMENTS_CTE = `
       b.cash_paid_amount::numeric(18,2) AS settled_amount,
       (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM naijue_erp.finance_purchase_ap_bridge b
-    WHERE b.status = 'APPROVED' AND (b.payable_amount - b.cash_paid_amount) <> 0
+    WHERE b.status = 'APPROVED' AND (b.payable_amount <> 0 OR b.cash_paid_amount <> 0)
       AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id)
 
     UNION ALL
@@ -125,7 +125,7 @@ const PARTY_MOVEMENTS_CTE = `
       WHERE ph.status = 'APPROVED'
     ) ph
     LEFT JOIN naijue_erp.warehouse w ON w.id = ph.warehouse_id
-    WHERE (ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) <> 0
+    WHERE ph.total_amount <> 0 OR (ph.rn = 1 AND COALESCE(ph.bridge_cash, 0) <> 0)
 
     UNION ALL
     SELECT 'CUSTOMER'::text AS party_kind, h.customer_id AS party_id, h.business_date, 'SALES'::text AS source_kind,
@@ -133,7 +133,7 @@ const PARTY_MOVEMENTS_CTE = `
       CASE
         WHEN h.business_type = 'RETURN' AND h.net_due < 0 THEN '销售退货'
         WHEN h.business_type IN ('RETURN', 'EXCHANGE') THEN '销售换货'
-        ELSE '销货挂账'
+        ELSE '销货单'
       END AS summary,
       ABS(h.net_due)::numeric(18,2) AS amount,
       0::numeric(18,2) AS discount_amount,
@@ -145,9 +145,7 @@ const PARTY_MOVEMENTS_CTE = `
       2 AS sort_rank
     FROM naijue_erp.sales_header h
     WHERE h.status = 'APPROVED'
-      AND (h.net_due
-        - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)
-                    FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)) <> 0
+      AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
 
     UNION ALL
     SELECT d.party_kind, d.party_id, d.business_date, d.doc_kind AS source_kind,
@@ -155,7 +153,7 @@ const PARTY_MOVEMENTS_CTE = `
       COALESCE(NULLIF(d.note, ''), CASE d.doc_kind
         WHEN 'PAYMENT' THEN CASE WHEN d.total_amount < 0 THEN '往来退款' ELSE '往来付款' END
         WHEN 'RECEIPT' THEN CASE WHEN d.total_amount < 0 THEN '退回客户款' ELSE '往来回款' END
-        WHEN 'EXPENSE' THEN '挂账费用'
+        WHEN 'EXPENSE' THEN '往来费用'
         ELSE CASE d.adjust_direction
           WHEN 'RECEIVABLE_UP' THEN '应收增加'
           WHEN 'PAYABLE_UP' THEN '应付增加'
@@ -185,10 +183,6 @@ const PARTY_MOVEMENTS_CTE = `
     WHERE d.status = 'APPROVED'
       AND d.party_id IS NOT NULL
       AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')
-      AND (
-        d.doc_kind <> 'EXPENSE'
-        OR (d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0)) <> 0
-      )
   )
 `;
 

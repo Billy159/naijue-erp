@@ -419,6 +419,8 @@ test("finance query reader: supplier statement counts EXPENSE and PURCHASE cash 
                 { business_date: "2026-12-01", source_kind: "EXPENSE", document_id: ID_DOC, number: "ZC-1", summary: "运费", amount: "100.00", discount_amount: "0.00", settled_amount: "40.00", net_delta: "-60.00", sort_rank: 3 },
                 // Partially paid purchase bridge: payable 200, cash paid 50, unpaid 150
                 { business_date: "2026-12-02", source_kind: "PURCHASE", document_id: ID_DOC, number: "PO-1", summary: "采购进货", amount: "200.00", discount_amount: "0.00", settled_amount: "50.00", net_delta: "-150.00", sort_rank: 1 },
+                // Fully cash-settled purchase: payable 100, cash paid 100, net_delta 0
+                { business_date: "2026-12-03", source_kind: "PURCHASE", document_id: ID_DOC, number: "PO-2", summary: "采购进货", amount: "100.00", discount_amount: "0.00", settled_amount: "100.00", net_delta: "0.00", sort_rank: 1 },
               ],
             };
           }
@@ -435,8 +437,8 @@ test("finance query reader: supplier statement counts EXPENSE and PURCHASE cash 
     { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31" },
     new AbortController().signal,
   );
-  assert.equal(stmt.periodIncreaseDebt, "300.00");
-  assert.equal(stmt.periodSettled, "90.00");
+  assert.equal(stmt.periodIncreaseDebt, "400.00");
+  assert.equal(stmt.periodSettled, "190.00");
   assert.equal(stmt.closingNetReceivable, "-210.00");
 });
 

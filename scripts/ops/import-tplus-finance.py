@@ -180,15 +180,43 @@ def _parse_ws_rows(ws: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _has_known_tplus_headers(rows: list[dict[str, Any]]) -> bool:
+    if not rows:
+        return False
+    joined = "".join(rows[0].keys())
+    return any(
+        k in joined
+        for k in (
+            "单据编号", "所属", "编码", "单据日期", "账号", "往来单位",
+            "结算客户", "供应商", "客户", "费用名称", "收入名称", "名称", "期初余额", "期末余额", "金额",
+        )
+    )
+
+
 def read_sheet_rows(path: Path, sheet_name: str | None = None) -> list[dict[str, Any]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         if sheet_name:
-            ws = wb[sheet_name]
-        else:
-            primary_names = [n for n in wb.sheetnames if "现结" not in n and "核销" not in n]
-            ws = wb[primary_names[0]] if primary_names else wb.worksheets[0]
-        return _parse_ws_rows(ws)
+            return _parse_ws_rows(wb[sheet_name])
+        primary_names = [n for n in wb.sheetnames if "现结" not in n and "核销" not in n]
+        if not primary_names:
+            return _parse_ws_rows(wb.worksheets[0])
+        active_name = wb.active.title if wb.active is not None else None
+        candidates = (
+            [active_name, *[n for n in primary_names if n != active_name]]
+            if active_name in primary_names
+            else primary_names
+        )
+        fallback_rows: list[dict[str, Any]] | None = None
+        for name in candidates:
+            rows = _parse_ws_rows(wb[name])
+            if not rows:
+                continue
+            if _has_known_tplus_headers(rows):
+                return rows
+            if fallback_rows is None:
+                fallback_rows = rows
+        return fallback_rows or []
     finally:
         wb.close()
 
@@ -714,8 +742,12 @@ class FinanceImporter:
         fund_file = find_file(root, "*现金银行*期初*.xlsx", "*账号期初*.xlsx")
         if fund_file:
             fund_totals: dict[str, tuple[str, Decimal]] = {}
+            parsed_fund_sheets = 0
             for sheet_name, rows in read_all_sheets(fund_file):
+                if not rows:
+                    continue
                 assert_has_any_column(rows, ("期初余额", "余额", "金额"), f"{fund_file.name}[{sheet_name}]")
+                parsed_fund_sheets += 1
                 for rec in rows:
                     raw_acc = pick(rec, "账号名称", "账号", "账户名称", "结算账户")
                     amt = to_dec(pick(rec, "期初余额", "余额", "金额"))
@@ -741,6 +773,8 @@ class FinanceImporter:
                         fund_totals[acc_id] = (eff_date, prev_amt + amt)
                     else:
                         fund_totals[acc_id] = (bdate, amt)
+            if parsed_fund_sheets == 0:
+                raise ValueError(f"资金期初余额工作簿 {fund_file.name} 未包含任何有效数据行，拒绝清空已有资金期初余额")
             for acc_id, (bdate, amt) in fund_totals.items():
                 with self.conn.cursor() as cur:
                     cur.execute(
@@ -766,7 +800,10 @@ class FinanceImporter:
             saw_ar_sheet = False
             saw_ap_sheet = False
             saw_combined_sheet = False
+            parsed_party_sheets = 0
             for sheet_name, rows in read_all_sheets(party_file):
+                if not rows:
+                    continue
                 is_ar_sheet = "应收" in sheet_name and "应付" not in sheet_name
                 is_ap_sheet = "应付" in sheet_name and "应收" not in sheet_name
                 if is_ar_sheet:
@@ -775,6 +812,7 @@ class FinanceImporter:
                     saw_ap_sheet = True
                 else:
                     saw_combined_sheet = True
+                parsed_party_sheets += 1
                 if is_ar_sheet:
                     assert_has_any_column(
                         rows,
@@ -868,36 +906,56 @@ class FinanceImporter:
                         party_totals[party] = (eff_date, prev_net + net_delta)
                     else:
                         party_totals[party] = (bdate, net_delta)
+            if parsed_party_sheets == 0:
+                raise ValueError(f"往来期初余额工作簿 {party_file.name} 未包含任何有效数据行，拒绝清空已有往来期初余额")
+            is_full_party_opening = saw_combined_sheet or (saw_ar_sheet and saw_ap_sheet)
+            opening_note = (
+                "T+ 期初往来余额"
+                if is_full_party_opening
+                else ("T+ 期初应收余额" if saw_ar_sheet else "T+ 期初应付余额")
+            )
             for (pkind, pid), (bdate, net) in party_totals.items():
                 with self.conn.cursor() as cur:
                     cur.execute(
                         """INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note)
-                           VALUES (%s, %s::uuid, %s::date, %s::numeric, 'T+ 期初往来余额')
+                           VALUES (%s, %s::uuid, %s::date, %s::numeric, %s)
                            ON CONFLICT (party_kind, party_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, net_receivable = EXCLUDED.net_receivable, note = EXCLUDED.note""",
-                        (pkind, pid, bdate, net),
+                        (pkind, pid, bdate, net, opening_note),
                     )
                 self.stats["opening_party"] += 1
-            prune_kinds: list[str] = []
-            if saw_combined_sheet or (saw_ar_sheet and saw_ap_sheet):
-                prune_kinds = ["CUSTOMER", "SUPPLIER"]
-            elif saw_ar_sheet:
-                prune_kinds = ["CUSTOMER"]
-            elif saw_ap_sheet:
-                prune_kinds = ["SUPPLIER"]
-            if prune_kinds:
-                with self.conn.cursor() as cur:
-                    if party_totals:
-                        keep_keys = [f"{pk}:{pid}" for pk, pid in party_totals.keys()]
+            keep_keys = [f"{pk}:{pid}" for pk, pid in party_totals.keys()]
+            with self.conn.cursor() as cur:
+                if is_full_party_opening:
+                    if keep_keys:
                         cur.execute(
-                            "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初往来余额' AND party_kind = ANY(%s::text[]) AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
-                            (prune_kinds, keep_keys),
+                            "DELETE FROM naijue_erp.finance_opening_party WHERE note IN ('T+ 期初往来余额', 'T+ 期初应收余额', 'T+ 期初应付余额') AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
+                            (keep_keys,),
                         )
                     else:
                         cur.execute(
-                            "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初往来余额' AND party_kind = ANY(%s::text[])",
-                            (prune_kinds,),
+                            "DELETE FROM naijue_erp.finance_opening_party WHERE note IN ('T+ 期初往来余额', 'T+ 期初应收余额', 'T+ 期初应付余额')"
                         )
-                    self.stats["deleted_stale_opening_party"] += cur.rowcount
+                elif saw_ar_sheet:
+                    if keep_keys:
+                        cur.execute(
+                            "DELETE FROM naijue_erp.finance_opening_party WHERE (note = 'T+ 期初应收余额' OR (note = 'T+ 期初往来余额' AND party_kind = 'CUSTOMER')) AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
+                            (keep_keys,),
+                        )
+                    else:
+                        cur.execute(
+                            "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初应收余额' OR (note = 'T+ 期初往来余额' AND party_kind = 'CUSTOMER')"
+                        )
+                elif saw_ap_sheet:
+                    if keep_keys:
+                        cur.execute(
+                            "DELETE FROM naijue_erp.finance_opening_party WHERE (note = 'T+ 期初应付余额' OR (note = 'T+ 期初往来余额' AND party_kind = 'SUPPLIER')) AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
+                            (keep_keys,),
+                        )
+                    else:
+                        cur.execute(
+                            "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初应付余额' OR (note = 'T+ 期初往来余额' AND party_kind = 'SUPPLIER')"
+                        )
+                self.stats["deleted_stale_opening_party"] += cur.rowcount
 
     def reconcile_legacy_companions(self, base_keys: tuple[str, ...], *, supplier_id: str | None = None, po_num: str | None = None) -> None:
         companions: list[tuple[str, str, bool]] = []

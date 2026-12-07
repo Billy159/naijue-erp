@@ -75,6 +75,7 @@ function formatPartyChange(entry: PartyStatementEntry, partyKind: FinancePartyKi
   const absDelta = formatMoney(Math.abs(delta));
   const absCash = formatMoney(Math.abs(Number(entry.amount)));
   if (entry.sourceKind === 'OPENING') return { text: delta >= 0 ? `对方欠 ${absDelta}` : `我欠 ${absDelta}`, cls: '' };
+  if (delta === 0) return { text: `现结 ${absCash}`, cls: 'fin-pos' };
   if (partyKind === 'CUSTOMER') {
     if (entry.sourceKind === 'RECEIPT' && delta < 0) return { text: `已收 ${absCash}`, cls: 'fin-pos', discountPrefix: '另折让' };
     if (delta > 0) return { text: `对方欠 +${absDelta}`, cls: '', discountPrefix: '含折让' };
