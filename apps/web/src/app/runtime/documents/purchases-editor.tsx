@@ -673,8 +673,12 @@ export function PurchasesEditor(p: {
     if (focusSizeId) {
       requestAnimationFrame(() => {
         if (!p.scope.active) return;
-        const target = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-purchase-row][data-purchase-size]') ?? [])
-          .find(input => input.dataset.purchaseRow === committedKey && input.dataset.purchaseSize === focusSizeId);
+        const rowInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-purchase-row][data-purchase-size]') ?? [])
+          .filter(input => input.dataset.purchaseRow === committedKey);
+        const preferred = rowInputs.find(input => input.dataset.purchaseSize === focusSizeId);
+        const target = preferred && (existingIdx < 0 || preferred.value.trim() === '')
+          ? preferred
+          : rowInputs.find(input => input.value.trim() === '');
         if (target) {
           target.focus({ preventScroll: true });
           target.select();
