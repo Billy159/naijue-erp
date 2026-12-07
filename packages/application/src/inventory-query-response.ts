@@ -1,4 +1,5 @@
 import { DomainError } from "../../domain/src/errors.ts";
+import { sizeGroupLabelRank } from "../../domain/src/size-group-order.ts";
 import { Buffer } from "node:buffer";
 import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryCandidate, InventoryQueryColorFit, InventoryQueryPage, InventoryPageRows, InventoryFilterTotal, InventoryQueryProduct, InventoryQueryRow, InventoryReadScope, InventoryReadSnapshot, InventorySelection, InventoryStockCell, InventoryStockTotal, InventoryOutputFrame, InventoryOutputSummary } from "./inventory-query-contracts.ts";
 import { equalTotal, exactInteger, idValue, numberValue, record, rejectInventoryResponse as reject, stockTotal, sumTotals, textValue } from "./inventory-query-validation.ts";
@@ -157,7 +158,12 @@ export function checkedInventorySnapshot(value: unknown, query: InventoryQuery, 
   const warehouseLabels = list(row.warehouseLabels, scope.warehouses.length).map(label => textValue(label, reject)); orderedScopeLabels(warehouseLabels, scope);
   const budget = createBudget(scope), products = list(row.products, query.pageSize).map(value => product(value, scope, query, budget, warehouseLabels));
   if (products.length !== pageLength(exactTotalProducts, query.page, query.pageSize) || new Set(products.map(row => row.id)).size !== products.length) reject();
-  for (let i = 1; i < products.length; i++) { const previous = products[i - 1]!, current = products[i]!, codeOrder = compareUtf8(previous.code, current.code); if (codeOrder > 0 || (codeOrder === 0 && previous.id >= current.id)) reject(); }
+  for (let i = 1; i < products.length; i++) {
+    const previous = products[i - 1]!, current = products[i]!;
+    const groupOrder = sizeGroupLabelRank(previous.sizeGroup.label) - sizeGroupLabelRank(current.sizeGroup.label);
+    const codeOrder = groupOrder === 0 ? compareUtf8(previous.code, current.code) : groupOrder;
+    if (codeOrder > 0 || (codeOrder === 0 && previous.id >= current.id)) reject();
+  }
   const page = { page: query.page, pageSize: query.pageSize, exactTotalProducts, products: Object.freeze(products), warehouseLabels: Object.freeze(warehouseLabels), readReference };
   if (rowsOnly && !Object.hasOwn(row, "allMatchesTotal")) return Object.freeze({ readReference, readiness, data: Object.freeze(page) });
   const allMatchesTotal = stockTotal(row.allMatchesTotal), pageTotal = sumTotals(products.map(row => row.total));
@@ -169,7 +175,7 @@ export function checkedInventoryTotalSnapshot(value: unknown): InventoryReadSnap
   return Object.freeze({ readReference, readiness, data: Object.freeze({ allMatchesTotal: stockTotal(data.allMatchesTotal) }) });
 }
 export async function* checkedInventoryOutputFrames(values: AsyncIterable<unknown>, query: InventoryQuery, scope: InventoryReadScope): AsyncIterable<InventoryOutputFrame> {
-  let summary: InventoryOutputSummary | undefined, completion: Extract<InventoryOutputFrame, { kind: "complete" }> | undefined, completed = false, count = 0, sum = 0n, unknown = 0, previous: { code: string; id: string } | undefined;
+  let summary: InventoryOutputSummary | undefined, completion: Extract<InventoryOutputFrame, { kind: "complete" }> | undefined, completed = false, count = 0, sum = 0n, unknown = 0, previous: { groupRank: number; code: string; id: string } | undefined;
   const ids = new Set<string>(), budget = createBudget(scope);
   for await (const value of values) {
     if (completed) reject();
@@ -185,8 +191,13 @@ export async function* checkedInventoryOutputFrames(values: AsyncIterable<unknow
     if (kind === "product") {
       const row = record(value, ["kind", "product"], [], reject); if (count % 100 === 0) budget.units = 0;
       const current = product(row.product, scope, query, budget, summary.warehouseLabels); if (ids.has(current.id) || ++count > summary.exactTotalProducts) reject(); ids.add(current.id);
-      if (previous) { const order = compareUtf8(previous.code, current.code); if (order > 0 || order === 0 && previous.id >= current.id) reject(); }
-      previous = { code: current.code, id: current.id }; sum += BigInt(current.total.knownQuantity); unknown += current.total.unknownCells; if (!Number.isSafeInteger(unknown)) reject(); yield Object.freeze({ kind: "product", product: current }); continue;
+      const currentGroupRank = sizeGroupLabelRank(current.sizeGroup.label);
+      if (previous) {
+        const groupOrder = previous.groupRank - currentGroupRank;
+        const order = groupOrder === 0 ? compareUtf8(previous.code, current.code) : groupOrder;
+        if (order > 0 || order === 0 && previous.id >= current.id) reject();
+      }
+      previous = { groupRank: currentGroupRank, code: current.code, id: current.id }; sum += BigInt(current.total.knownQuantity); unknown += current.total.unknownCells; if (!Number.isSafeInteger(unknown)) reject(); yield Object.freeze({ kind: "product", product: current }); continue;
     }
     const row = record(value, ["kind", "readReference", "exactTotalProducts", "emittedProducts", "allMatchesTotal"], [], reject);
     if (kind !== "complete" || row.readReference !== summary.readReference || row.exactTotalProducts !== summary.exactTotalProducts || row.emittedProducts !== count || count !== summary.exactTotalProducts || sum.toString() !== summary.allMatchesTotal.knownQuantity || unknown !== summary.allMatchesTotal.unknownCells) reject();

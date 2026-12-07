@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import Input from '@arco-design/web-react/es/Input';
 import Modal from '@arco-design/web-react/es/Modal';
 import { LatestQuery, type QueryRead } from '../../../loading/latest-query.ts';
+import { InlineLoadingNotice } from '../common/loading-states.tsx';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { CatalogueEditorController, type CatalogueEditorDraft } from '../../../product-settings/catalogue-maintenance-state.ts';
 import type { CatalogueMaintenanceCommand, CatalogueMaintenanceResult } from '../../../product-settings/catalogue-maintenance-http-client.ts';
@@ -58,9 +59,9 @@ export function useRead<P, D>(options: Pick<CataloguePageOptions, 'scope' | 'onA
   return { query, snapshot };
 }
 export function ReadNotice({ phase, error, retry, cancel }: { phase: string; error: unknown; retry: () => void; cancel: () => void }) {
+  if (phase === 'loading') return <InlineLoadingNotice label="正在读取资料…" onCancel={cancel} />;
   const message = error instanceof HttpQueryError ? ({ unauthenticated: '登录已失效，请重新登录。', forbidden: '没有读取此资料的权限。', unavailable: '资料尚未准备好，请稍后重试。', 'not-implemented': '此读取能力尚未接入。', timeout: '读取超时，请重试。', network: '无法连接服务器，请重试。', 'malformed-response': '服务器返回的资料不完整，请重试。', 'too-large': '资料超出安全读取上限，未截断显示。' } as Readonly<Record<string, string>>)[error.kind] ?? '资料读取失败，请重试。' : '资料读取失败，请重试。';
-  return <div className="inline-error" role="status">{phase === 'loading' ? <>正在读取资料… <button className="btn ghost" onClick={cancel}>取消</button></>
-    : phase === 'error' || phase === 'stale' || phase === 'idle' ? <>{phase === 'idle' ? '尚未读取资料。' : phase === 'stale' && !error ? '本次读取已停止，仍显示上次成功读取的资料。' : message} <button className="btn ghost" onClick={retry}>重试加载资料</button></> : null}</div>;
+  return <div className="inline-error" role={phase === 'error' ? 'alert' : 'status'}>{phase === 'error' || phase === 'stale' || phase === 'idle' ? <>{phase === 'idle' ? '尚未读取资料。' : phase === 'stale' && !error ? '本次读取已停止，仍显示上次成功读取的资料。' : message} <button className="btn ghost" onClick={retry}>重试加载资料</button></> : null}</div>;
 }
 export function Pager({ options, page, pageSize, total, change, disabled = false }: { options: CataloguePageOptions; page: number; pageSize: 20 | 50 | 100; total: number; change: (page: number, size: 20 | 50 | 100) => void; disabled?: boolean }) {
   const busy = disabled || !options.scope.active;

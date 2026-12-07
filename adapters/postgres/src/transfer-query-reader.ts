@@ -6,6 +6,7 @@ import type { TransferLineRow } from "../../../packages/domain/src/documents.ts"
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
 import type { RuntimeTransferHeader } from "../../../packages/application/src/transfer-ports.ts";
 import type { TransferCatalogSku, TransferDetail, TransferDetailCatalog, TransferDetailQuery, TransferHistoryPage, TransferHistoryQuery, TransferListPage, TransferListQuery, TransferReadScope, TransferReferenceNames, TransferScopedRead, TransferSummary, TransferWarehousePage, TransferWarehouseQuery, TrustedTransferSnapshotReader } from "../../../packages/application/src/transfer-query-ports.ts";
 import { activeTransferRead, checkedTransferReadScope, parseTransferDetailQuery, parseTransferHistoryQuery, parseTransferListQuery, parseTransferWarehouseQuery } from "../../../packages/application/src/transfer-query-validation.ts";
@@ -139,7 +140,7 @@ async function readCatalog(query: ReadQuery, lines: readonly TransferLineRow[], 
   const members = (await query(`SELECT g.id AS size_group_id, g.code AS group_code, g.name AS group_name, m.size_id,
     z.code AS size_code, z.name AS size_name, m.display_order FROM naijue_erp.size_group g
     JOIN naijue_erp.size_group_member m ON m.size_group_id = g.id JOIN naijue_erp.size z ON z.id = m.size_id
-    WHERE g.id = ANY($1::uuid[]) ORDER BY g.id, m.display_order, z.id LIMIT $2`, [groupIds, TRANSFER_DETAIL_MAX_SIZE_MEMBERS + 1])).rows;
+    WHERE g.id = ANY($1::uuid[]) ORDER BY ${sizeGroupRankSql("g")}, g.code COLLATE "C", g.id, m.display_order, z.id LIMIT $2`, [groupIds, TRANSFER_DETAIL_MAX_SIZE_MEMBERS + 1])).rows;
   requireDomain(members.length <= TRANSFER_DETAIL_MAX_SIZE_MEMBERS, "TRANSFER_READ_TOO_LARGE", "Transfer full size groups exceed bounded response limit");
   const groups = new Map<EntityId<"sizeGroup">, { sizeGroupId: EntityId<"sizeGroup">; code: string; name: string; members: { sizeId: EntityId<"size">; code: string | null; name: string; displayOrder: number }[] }>();
   const groupSet = new Set(groupIds); const membership = new Set<string>(); const sizes = new Map<string, string>();

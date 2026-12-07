@@ -28,15 +28,36 @@ function checkedIntent(input: NativeTransferCreateProposal): NativeTransferCreat
   }
   return frozenSnapshot(value);
 }
+const transferPreparationErrorCodes: Readonly<Record<number, readonly string[]>> = {
+  409: ['WAREHOUSE_UNAVAILABLE', 'SKU_UNAVAILABLE', 'RESPONSIBLE_STAFF_UNAVAILABLE', 'NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE', 'TRANSFER_SNAPSHOT_MISMATCH', 'VERSION_CONFLICT', 'INVALID_STATE'],
+  413: ['TRANSFER_PAYLOAD_TOO_LARGE'],
+  422: ['SAME_WAREHOUSE', 'EMPTY_DOCUMENT', 'INVALID_LINES', 'INVALID_TRANSFER_LINE'],
+};
+function transferPreparationNotice(error: unknown): string {
+  if (error instanceof HttpQueryError) {
+    if (error.kind === 'network' || error.kind === 'timeout') return '网络连接异常，尚未发送保存，请稍后重试。';
+    if (error.kind === 'too-large' || error.code === 'TRANSFER_PAYLOAD_TOO_LARGE') return '调拨单明细过多，超出单次保存限制，请分单保存。';
+    const byCode: Readonly<Record<string, string>> = {
+      WAREHOUSE_UNAVAILABLE: '所选调拨仓库已停用或不可用，请重新选择。',
+      SKU_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
+      NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
+      TRANSFER_SNAPSHOT_MISMATCH: '商品规格资料刚有变动，请核对后重试。',
+      RESPONSIBLE_STAFF_UNAVAILABLE: '所选负责人已离职或不可用，请重新选择。',
+      SAME_WAREHOUSE: '调出和调入仓库不能相同。',
+    };
+    if (byCode[error.code]) return byCode[error.code]!;
+  }
+  return '调拨单保存未通过校验（可能商品规格或仓库状态刚有变动），已保留当前输入，请核对后重试。';
+}
 function checkedPreparation(value: unknown, intent: NativeTransferCreateProposal): TransferDraftDto {
   const draft = validateTransferDraft(value), h = draft.header;
   if (h.responsibleStaffId !== intent.responsibleStaffId || h.businessDate !== intent.businessDate || h.note !== intent.note || h.fromWarehouseId !== intent.fromWarehouseId || h.toWarehouseId !== intent.toWarehouseId
     || draft.lines.length !== intent.lines.length || draft.lines.some((row, index) => row.skuId !== intent.lines[index]!.skuId || row.quantity !== intent.lines[index]!.quantity
-      || row.lineNo !== index + 1 || typeof row.snapshot.barcode !== 'string' || !row.snapshot.barcode.trim())) throw new TypeError('Preparation does not match the selected intent.');
+      || row.lineNo !== index + 1 || (row.snapshot.barcode !== null && (typeof row.snapshot.barcode !== 'string' || !row.snapshot.barcode.trim())))) throw new TypeError('Preparation does not match the selected intent.');
   return draft;
 }
 export function createTransferPreparationHttpClient(options: HttpQueryOptions): TransferCreatePreparation {
-  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES);
+  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES, transferPreparationErrorCodes);
   return Object.freeze({ prepareCreate(input: NativeTransferCreateProposal, signal: AbortSignal) {
     const intent = checkedIntent(input);
     return http.post('/transfers/prepare-create', intent, signal, value => checkedPreparation(value, intent));
@@ -88,7 +109,7 @@ export class TransferNewDocumentSession {
     }
     const proposal = this.proposal.validate(); if (!proposal) return false;
     const intent = checkedIntent(transferPreparationIntent(proposal)), sequence = ++this.#sequence, request = new AbortController(); this.#request = request;
-    this.#publish({ preparing: true, notice: '正在保存调拨单…' });
+    this.#publish({ preparing: true, notice: null });
     try {
       const prepared = await this.#preparation.prepareCreate(intent, AbortSignal.any([request.signal, this.#scope.signal]));
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active || this.proposal.getSnapshot().draft !== proposal) return false;
@@ -99,7 +120,7 @@ export class TransferNewDocumentSession {
     } catch (error) {
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active) return false;
       if (error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* Scope already cleared. */ } return false; }
-      this.#publish({ notice: '调拨单保存未通过校验（可能商品规格或仓库状态刚有变动），已保留当前输入，请核对后重试。' }); return false;
+      this.#publish({ notice: transferPreparationNotice(error) }); return false;
     } finally { if (this.#request === request) { this.#request = null; if (!this.#state.disposed) this.#publish({ preparing: false }); } }
   }
   readonly dispose = (): void => {

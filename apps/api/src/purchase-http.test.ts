@@ -6,6 +6,8 @@ import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { entityId, minorAmount } from "../../../packages/domain/src/values.ts";
 import { createPurchaseHttpPlugin } from "./purchase-http.ts";
 import { createPurchaseQueryHttpPlugin } from "./purchase-query-http.ts";
+import { PostgresPurchaseQueryReader } from "../../../adapters/postgres/src/purchase-query-reader.ts";
+import type { PgPool } from "../../../adapters/postgres/src/pg-transactions.ts";
 
 const admin: PurchaseActor = { accountId: entityId("account", "00000000-0000-4000-8000-000000000001"), hallId: null, role: "ADMIN" };
 const warehouse: PurchaseActor = { accountId: entityId("account", "00000000-0000-4000-8000-000000000002"), hallId: null, role: "WAREHOUSE" };
@@ -19,6 +21,7 @@ const stubReader: TrustedPurchaseQueryReader = {
   async readHistory() { return { purchaseId, page: 1, pageSize: 20, exactTotal: 0n, items: [] }; },
   async readWarehouses() { return { page: 1, pageSize: 20, exactTotal: 0n, items: [] }; },
   async readProductDefaults() { return { items: [] }; },
+  async readResponsibleStaff() { return { page: 1, pageSize: 20, exactTotal: 0n, items: [] }; },
 };
 
 async function buildApp(actor: PurchaseActor | null) {
@@ -46,6 +49,7 @@ test("purchase HTTP enforces 401 unauthenticated, 403 SALESPERSON across all rea
     ["/purchases/history/query", { purchaseId, page: 1, pageSize: 20 }],
     ["/purchases/warehouses/query", { search: "", selectedIds: [], page: 1, pageSize: 20 }],
     ["/purchases/product-defaults/query", { productIds: [entityId("product", "00000000-0000-4000-8000-000000000088")] }],
+    ["/purchases/responsible-staff/query", { search: "", page: 1, pageSize: 20 }],
   ] as const;
 
   const anonApp = await buildApp(null);
@@ -77,6 +81,9 @@ test("purchase HTTP enforces 401 unauthenticated, 403 SALESPERSON across all rea
         assert.equal(res.statusCode, 200, `${roleActor.role} must get 200 on ${url}: ${res.body}`);
       }
       assert.equal((await okApp.inject({ method: "POST", url: "/purchases/detail/query", payload: { purchaseId } })).statusCode, 404);
+      const nulRes = await okApp.inject({ method: "POST", url: "/purchases/responsible-staff/query", payload: { search: "张\u0000三", page: 1, pageSize: 20 } });
+      assert.equal(nulRes.statusCode, 400);
+      assert.equal(JSON.parse(nulRes.body).error.code, "INVALID_PURCHASE_QUERY");
     } finally { await okApp.close(); }
   }
 
@@ -105,6 +112,129 @@ test("purchase HTTP enforces 401 unauthenticated, 403 SALESPERSON across all rea
       },
     });
     assert.equal(res.statusCode, 422);
-    assert.equal(JSON.parse(res.body).error.code, "INVALID_RESPONSIBLE_STAFF");
+    const body = JSON.parse(res.body);
+    assert.equal(body.error.code, "INVALID_RESPONSIBLE_STAFF");
+    assert.equal(body.error.message, "已指定负责人的单据不能清空负责人");
   } finally { await errApp.close(); }
+});
+
+test("PostgresPurchaseQueryReader populates categorySummary for list and detail including return lines", async () => {
+  const catSuit = "00000000-0000-4000-8000-000000000811";
+  const catPant = "00000000-0000-4000-8000-000000000812";
+  const prod1 = "00000000-0000-4000-8000-000000000711";
+  const prod2 = "00000000-0000-4000-8000-000000000712";
+  const sku1 = "00000000-0000-4000-8000-000000000701";
+  const sku2 = "00000000-0000-4000-8000-000000000702";
+  const sku3 = "00000000-0000-4000-8000-000000000703";
+  const sg1 = "00000000-0000-4000-8000-000000000901";
+  const size1 = "00000000-0000-4000-8000-000000000911";
+  const size2 = "00000000-0000-4000-8000-000000000912";
+  const fakePool: PgPool = {
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [], rowCount: 0 };
+          if (sql.includes("SELECT COUNT(*)::text AS exact_total")) return { rows: [{ exact_total: "1" }], rowCount: 1 };
+          if (sql.includes("SELECT h.id, h.number, h.business_type")) {
+            return {
+              rows: [{
+                id: purchaseId, number: "PS-2026-11-0035", business_type: "RETURN", business_date: "2026-11-29",
+                supplier_id: "00000000-0000-4000-8000-000000000201", supplier_code: "510", supplier_name: "温州供货商",
+                warehouse_id: "00000000-0000-4000-8000-000000000301", warehouse_name: "杭州多立方总仓", hall_name: "总仓",
+                status: "APPROVED", version: 1, total_amount: "-1900.00", note: null,
+                responsible_staff_id: null, responsible_name: "陈春祥", created_by_account_id: null, created_by_staff_id: null,
+                created_hall_id: null, created_by_name: null, approved_by_account_id: null, approved_by_staff_id: null,
+                approved_by_name: null, created_at: "2026-11-29T02:00:00.000000Z", updated_at: "2026-11-29T02:21:00.000000Z",
+                approved_at: "2026-11-29T02:21:00.000000Z", stock_basis: "RUNTIME_LEDGER",
+              }],
+              rowCount: 1,
+            };
+          }
+          if (sql.includes("WITH page_lines AS MATERIALIZED")) {
+            assert.match(sql, /LEFT JOIN naijue_erp\.product_category cc ON cc\.id = cp\.category_id/);
+            assert.match(sql, /WHERE quantity <> 0/);
+            return {
+              rows: [{
+                purchase_id: purchaseId, in_qty: "0", ret_qty: "13", net_qty: "-13",
+                product_summary: "510XK5399661 西裤", product_count: 2,
+                category_items: [
+                  { categoryId: catPant, categoryName: "西裤", value: "1" },
+                  { categoryId: catSuit, categoryName: "西服", value: "2" },
+                ],
+              }],
+              rowCount: 1,
+            };
+          }
+          if (sql.includes("FROM naijue_erp.purchase_line WHERE purchase_id")) {
+            return {
+              rows: [
+                { id: "00000000-0000-4000-8000-000000000601", purchase_id: purchaseId, line_no: 1, sku_id: sku1, quantity: "-5", unit_price: "100.00", line_amount: "-500.00", product_code_snapshot: "P1", product_name_snapshot: "西裤A", color_name_snapshot: "黑", fit_name_snapshot: "修身", size_name_snapshot: "M", barcode_snapshot: null, is_current: true },
+                { id: "00000000-0000-4000-8000-000000000602", purchase_id: purchaseId, line_no: 2, sku_id: sku2, quantity: "-8", unit_price: "100.00", line_amount: "-800.00", product_code_snapshot: "P1", product_name_snapshot: "西裤A", color_name_snapshot: "黑", fit_name_snapshot: "修身", size_name_snapshot: "L", barcode_snapshot: null, is_current: true },
+                { id: "00000000-0000-4000-8000-000000000603", purchase_id: purchaseId, line_no: 3, sku_id: sku3, quantity: "3", unit_price: "200.00", line_amount: "600.00", product_code_snapshot: "P2", product_name_snapshot: "无分类款", color_name_snapshot: "黑", fit_name_snapshot: "修身", size_name_snapshot: "M", barcode_snapshot: null, is_current: true },
+              ],
+              rowCount: 3,
+            };
+          }
+          if (sql.includes("FROM naijue_erp.sku s")) {
+            return {
+              rows: [
+                { sku_id: sku1, product_id: prod1, product_code: "P1", product_name: "西裤A", color_id: "00000000-0000-4000-8000-000000000921", color_name: "黑", fit_id: "00000000-0000-4000-8000-000000000931", fit_name: "修身", size_id: size1, size_group_id: sg1, category_id: catPant, category_name: "西裤" },
+                { sku_id: sku2, product_id: prod1, product_code: "P1", product_name: "西裤A", color_id: "00000000-0000-4000-8000-000000000921", color_name: "黑", fit_id: "00000000-0000-4000-8000-000000000931", fit_name: "修身", size_id: size2, size_group_id: sg1, category_id: catPant, category_name: "西裤" },
+                { sku_id: sku3, product_id: prod2, product_code: "P2", product_name: "无分类款", color_id: "00000000-0000-4000-8000-000000000921", color_name: "黑", fit_id: "00000000-0000-4000-8000-000000000931", fit_name: "修身", size_id: size1, size_group_id: sg1, category_id: null, category_name: null },
+              ],
+              rowCount: 3,
+            };
+          }
+          if (sql.includes("FROM naijue_erp.size_group g")) {
+            return {
+              rows: [
+                { size_group_id: sg1, group_code: "G1", group_name: "标准码", size_id: size1, size_code: "M", size_name: "M", display_order: 1 },
+                { size_group_id: sg1, group_code: "G1", group_name: "标准码", size_id: size2, size_code: "L", size_name: "L", display_order: 2 },
+              ],
+              rowCount: 2,
+            };
+          }
+          throw new Error(`Unexpected SQL: ${sql}`);
+        },
+        release() {},
+      };
+    },
+  };
+  const reader = new PostgresPurchaseQueryReader(fakePool);
+  const controller = new AbortController();
+  const list = await reader.readList({ actor: admin, parameters: { filter: emptyFilter, page: 1, pageSize: 20 }, signal: controller.signal });
+  assert.equal(list.items.length, 1);
+  assert.deepEqual(list.items[0]!.categorySummary, {
+    basis: "CURRENT", metric: "PRODUCT_COUNT", categoryCount: 2n, hasMore: false,
+    items: [
+      { categoryId: catPant, categoryName: "西裤", value: 1n },
+      { categoryId: catSuit, categoryName: "西服", value: 2n },
+    ],
+  });
+
+  const detail = await reader.readDetail({ actor: admin, parameters: { purchaseId }, signal: controller.signal });
+  assert.deepEqual(detail.categorySummary, {
+    basis: "CURRENT", metric: "PRODUCT_COUNT", categoryCount: 2n, hasMore: false,
+    items: [
+      { categoryId: catPant, categoryName: "西裤", value: 1n },
+      { categoryId: null, categoryName: null, value: 1n },
+    ],
+  });
+
+  // Verify wire JSON serialization through Fastify query plugin
+  const app = Fastify({ logger: false });
+  await app.register(createPurchaseQueryHttpPlugin({ authenticate: async () => admin, reader }));
+  await app.ready();
+  try {
+    const res = await app.inject({ method: "POST", url: "/purchases/query", payload: { filter: emptyFilter, page: 1, pageSize: 20 } });
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.deepEqual(body.items[0].categorySummary, {
+      basis: "CURRENT", metric: "PRODUCT_COUNT", categoryCount: "2", hasMore: false,
+      items: [
+        { categoryId: catPant, categoryName: "西裤", value: "1" },
+        { categoryId: catSuit, categoryName: "西服", value: "2" },
+      ],
+    });
+  } finally { await app.close(); }
 });

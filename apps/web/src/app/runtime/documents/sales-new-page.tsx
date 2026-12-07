@@ -10,6 +10,9 @@ import {WriteRecovery} from './sales-write-recovery.tsx';
 import {salesCanLeave} from './sales-session.ts';
 export default function NewDocument(p:Options){
  const session=p.session,created=useSyncExternalStore(session.create.subscribe,session.create.getSnapshot,session.create.getSnapshot),editor=useSyncExternalStore(session.editor.subscribe,session.editor.getSnapshot,session.editor.getSnapshot);
+ const scanPending=useRef(0),[scanPendingCount,setScanPendingCount]=useState(0);
+ const pendingScan=(count:number)=>{scanPending.current=count;session.presentation.scanPending=count;setScanPendingCount(count);};
+ const stopScan=useRef<()=>void>(()=>{});
  const [discard,setDiscard]=useState(false),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false),approveAfterSavePending=useRef(false);
  const [businessChoice,setBusinessChoice]=useState(session.presentation.businessChoice??'SALE');const chooseBusiness=(value:'SALE'|'RETURN_EXCHANGE'|null)=>{session.presentation.businessChoice=value;setBusinessChoice(value??'SALE');};
  const defaultState=session.presentation.salespersonDefault,defaultRequest=useRef<AbortController|null>(null);
@@ -112,8 +115,9 @@ export default function NewDocument(p:Options){
   finishNavigation(write.result.salesId,write.result.status==='APPROVED');
  };
  const save=async(andApprove=false)=>{
+  if(scanPending.current>0){setNotice('还有扫码未处理，请等待核对完成或关闭扫码后再保存。');return;}
   if(!businessChoice){setNotice('请选择业务类型。');return;}
-  setNotice(null);approveAfterSavePending.current=andApprove;
+  stopScan.current();setNotice(null);approveAfterSavePending.current=andApprove;
   if(andApprove)setApproving(true);
   try{
    await session.create.save();
@@ -126,5 +130,5 @@ export default function NewDocument(p:Options){
   }catch{approveAfterSavePending.current=false;if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
   finally{if(p.scope.active)setApproving(false);}
  };
- return <><SalesProposalForm onSalespersonIntent={salespersonIntent} businessChoice={businessChoice} chooseBusiness={chooseBusiness} currentEmployeeId={session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={session.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??salespersonNotice??created.notice??editor.notice??editor.command.notice} actions={<><button className="btn" disabled={busy} onClick={()=>salesCanLeave(session)?p.navigate('sales'):setDiscard(true)}>返回列表</button><button className="btn" disabled={busy} onClick={()=>void save(false)}>{busy&&!approving?'保存中…':'保存'}</button><button type="button" className="btn primary" disabled={busy} onClick={()=>void save(true)}>{approving?'保存并审核中…':'保存并审核'}</button></>}/><WriteRecovery session={session} committed={done}/>{discard&&<ConfirmDialog tone="danger" title={unsavedChanges.leaveTitle} cancelLabel="继续编辑" confirmLabel="放弃并返回" onCancel={()=>setDiscard(false)} onConfirm={()=>{approveAfterSavePending.current=false;if(session.editor.discardEditor(true)&&session.proposal.reset(true)){setDiscard(false);p.onDiscarded();p.navigate('sales');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
+ return <>{scanPendingCount>0&&<p role="status">还有{scanPendingCount}次扫码正在核对，请完成后保存。</p>}<SalesProposalForm onScanPendingChange={pendingScan} registerScanCloser={close=>{stopScan.current=close;}} onSalespersonIntent={salespersonIntent} businessChoice={businessChoice} chooseBusiness={chooseBusiness} currentEmployeeId={session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={session.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??salespersonNotice??created.notice??editor.notice??editor.command.notice} actions={<><button className="btn" disabled={busy} onClick={()=>{if(scanPending.current===0&&salesCanLeave(session)){stopScan.current();p.navigate('sales');}else setDiscard(true);}}>返回列表</button><button className="btn" disabled={busy||scanPendingCount>0} onClick={()=>void save(false)}>{busy&&!approving?'保存中…':'保存'}</button><button type="button" className="btn primary" disabled={busy||scanPendingCount>0} onClick={()=>void save(true)}>{approving?'保存并审核中…':'保存并审核'}</button></>}/><WriteRecovery session={session} committed={done}/>{discard&&<ConfirmDialog tone="danger" title={unsavedChanges.leaveTitle} cancelLabel="继续编辑" confirmLabel="放弃并返回" onCancel={()=>setDiscard(false)} onConfirm={()=>{approveAfterSavePending.current=false;stopScan.current();if(session.editor.discardEditor(true)&&session.proposal.reset(true)){setDiscard(false);p.onDiscarded();p.navigate('sales');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
 }

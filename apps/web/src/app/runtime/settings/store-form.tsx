@@ -1,6 +1,7 @@
 import { unsavedChanges, uncertainOperation } from '../common/dialog-copy.ts';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { SettingsDialog } from './settings-dialog.tsx';
+import { ModalLoadingSkeleton } from '../common/loading-states.tsx';
 import { Button, Input, Switch } from '@arco-design/web-react';
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { ReadScope } from '../../../loading/read-scope.ts';
@@ -29,7 +30,7 @@ function Detail(props: Props & { detail: NonNullable<Props['detail']> }) {
   const delivered = useRef(false);
   useEffect(() => { if (!delivered.current && state.phase === 'success' && state.success?.data.item) { delivered.current = true; props.onRecord(state.success.data.item); } }, [state, props.onRecord]);
   return <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title={`编辑${names[props.kind]}`} autoFocus={false} footer={<Button onClick={props.close}>取消</Button>} onCancel={props.close}>
-    {state.phase === 'loading' || state.phase === 'idle' ? <p role="status">正在加载…</p> : state.phase === 'error' ? <p className="bs-error" role="alert">{readMessage(state.error)}<Button type="text" onClick={() => { if (state.request) void props.detail.run(state.request.parameters); }}>重试</Button></p> : <p role="status">{state.success?.data.item ? '正在打开…' : '找不到这条资料。'}</p>}
+    {state.phase === 'loading' || state.phase === 'idle' ? <ModalLoadingSkeleton variant="form" label={`正在加载${names[props.kind]}…`} /> : state.phase === 'error' ? <p className="bs-error" role="alert">{readMessage(state.error)}<Button type="text" onClick={() => { if (state.request) void props.detail.run(state.request.parameters); }}>重试</Button></p> : state.success?.data.item ? <ModalLoadingSkeleton variant="form" label="正在打开…" /> : <p role="status">找不到这条资料。</p>}
   </SettingsDialog>;
 }
 function Editor(props: Props & { editor: StoreMaintenanceController }) {

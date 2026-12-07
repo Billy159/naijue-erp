@@ -21,7 +21,7 @@ export const REQUIRED_NAIJUE_TABLES: readonly string[] = Object.freeze([
   'product', 'product_category', 'product_image', 'purchase_header', 'purchase_line', 'runtime_document_number_allocation', 'sales_header',
   'sales_line', 'sales_settlement', 'schema_migration', 'season', 'size',
   'size_group', 'size_group_member', 'sku', 'sku_barcode', 'staff',
-  'supplier', 'transfer_header', 'transfer_line', 'user_account', 'warehouse',
+  'stocktake_header', 'stocktake_line', 'supplier', 'transfer_header', 'transfer_line', 'user_account', 'warehouse',
 ]);
 
 export async function verifyDatabaseSchemaReady(pool: PgSalesPool): Promise<void> {

@@ -39,6 +39,11 @@ body.inventory-workbench .main,body.inventory-workbench main{background:var(--ca
 .iw-number:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .iw-pagination{display:flex;align-items:center;gap:14px;min-height:40px;flex:none;font-size:13px}
 .iw-pagination .actions{margin-left:auto}
+.iw-pagination-summary{margin-left:auto;padding-right:6px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.iw-pagination-summary .tc-totals-retry{border:0;background:transparent;padding:0;min-height:auto;height:auto;color:var(--primary);font-size:inherit;font-weight:inherit;vertical-align:baseline}
+.iw-pagination-summary .tc-totals-retry:hover,.iw-pagination-summary .tc-totals-retry:focus-visible{text-decoration:underline;background:transparent;border-color:transparent}
+.iw-pagination-with-summary .actions{margin-left:0}
+@media (max-width:650px){.iw-pagination-summary{margin-left:0;padding-right:0;white-space:normal}}
 .iw-jump{display:flex;align-items:center;gap:4px}
 .iw-jump input{padding:4px;text-align:center;font:inherit}
 .iw-pagination select{height:30px;font-size:13px}

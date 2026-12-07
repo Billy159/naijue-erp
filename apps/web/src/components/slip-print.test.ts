@@ -749,7 +749,7 @@ test('transfer unifies eleven sizes across sections and restores section headers
   assert.equal(joined.length, 1);
   assert.equal(joined[0]!.rowQuantity, '5');
   assert.deepEqual(joined[0]!.quantities, ['', '', '', '', '', '1', '1', '', '1', '2', '']);
-  assert.equal(slip.rows[0]!.quantities[10], '1');
+  assert.equal(slip.rows.at(-1)!.quantities[10], '1');
   assert.ok(slip.rows.every(row => row.groupKey === joined[0]!.groupKey && row.sizes === joined[0]!.sizes));
   assert.equal(pages.length, 1);
   assert.equal(pages[0]!.pageQuantity, '12');
@@ -760,9 +760,11 @@ test('transfer unifies eleven sizes across sections and restores section headers
   const splitPages = paginateSlipDocument(split, DEFAULT_SLIP_PRINT_CONFIG);
   assert.equal(splitPages.length, 1);
   assert.equal(splitPages[0]!.pageQuantity, '12');
-  assert.deepEqual(splitPages[0]!.entries.filter(entry => entry.kind === 'group').map(entry => entry.sizes.at(-1)), ['无尺码']);
-  assert.ok(splitPages[0]!.headerSizes.includes('均码'));
-  assert.equal(split.rows[0]!.quantities[10], '1');
+  const splitGroupHeaders = splitPages[0]!.entries.filter(entry => entry.kind === 'group');
+  assert.equal(splitGroupHeaders.length, 1);
+  assert.ok(splitGroupHeaders[0]!.sizes.includes('均码'));
+  assert.equal(splitPages[0]!.headerSizes.at(-1), '无尺码');
+  assert.equal(split.rows.at(-1)!.quantities[10], '1');
 
   const wide = transferDocumentOutput({ ...source,
     catalog: { skus: [{ ...skus[0]!, sizeGroupId: topGroup.sizeGroupId }], sizeGroups: [{ ...topGroup, members }] },

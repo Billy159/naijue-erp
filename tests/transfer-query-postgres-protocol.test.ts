@@ -77,7 +77,7 @@ const catalogSteps = (historical = false): Step[] => [{ sql: /^SELECT s.id AS sk
                 assert.match(sql, /LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id/);
         } }, { sql: /^SELECT g.id AS size_group_id/, rows: [member(), { ...member(), size_id: catalogIds.size2, display_order: 0 }, { ...member(), size_id: catalogIds.size3, display_order: 1 }], inspect(values, sql) {
             assert.deepEqual(values, [[catalogIds.group], TRANSFER_DETAIL_MAX_SIZE_MEMBERS + 1]);
-            assert.match(sql, /ORDER BY g.id, m.display_order, z.id LIMIT \$2/);
+            assert.match(sql, /ORDER BY CASE WHEN upper\(g\.code\) = 'UPPER' OR g\.name = '男装上衣尺码' THEN 1 .* ELSE 99 END, g\.code COLLATE "C", g\.id, m\.display_order, z\.id LIMIT \$2/);
         } }];
 function scoped(values: unknown[], sql: string) {
     assert.deepEqual(values.slice(0, 4), [ids.hall, ids.hall, ids.hall, "SALESPERSON"]);

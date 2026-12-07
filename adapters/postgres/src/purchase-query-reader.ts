@@ -1,12 +1,15 @@
 import type {
   PurchaseDetail, PurchaseDetailQuery, PurchaseHistoryPage, PurchaseHistoryQuery, PurchaseListPage, PurchaseListQuery,
-  PurchaseProductDefaultsQuery, PurchaseProductDefaultsResult, PurchaseQueryContext, PurchaseQueryFilter, PurchaseSummary,
+  PurchaseProductDefaultsQuery, PurchaseProductDefaultsResult, PurchaseQueryContext, PurchaseQueryFilter,
+  PurchaseResponsibleStaffPage, PurchaseResponsibleStaffQuery, PurchaseSummary,
   PurchaseTotals, PurchaseTotalsQuery, TrustedPurchaseQueryReader,
 } from "../../../packages/application/src/purchase-ports.ts";
 import { activePurchaseRead } from "../../../packages/application/src/purchase-service.ts";
+import type { DocumentCategorySummary } from "../../../packages/application/src/sales-query-ports.ts";
 import type { TransferCatalogSizeGroup, TransferCatalogSku, TransferWarehousePage, TransferWarehouseQuery } from "../../../packages/application/src/transfer-query-ports.ts";
 import type { PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
 import { businessDate, decimalToMinor, entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import { booleanValue, integerValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
@@ -63,13 +66,16 @@ class PurchasePredicate {
 type Query = (sql: string, values?: unknown[]) => Promise<PgQueryResult>;
 
 async function readPurchaseCatalog(query: Query, lines: readonly PurchaseLineRow[]) {
-  if (!lines.length) return { skus: [] as TransferCatalogSku[], sizeGroups: [] as TransferCatalogSizeGroup[] };
+  const emptyCategories: DocumentCategorySummary = { basis: "CURRENT", metric: "PRODUCT_COUNT", items: [], hasMore: false, categoryCount: 0n };
+  if (!lines.length) return { catalog: { skus: [] as TransferCatalogSku[], sizeGroups: [] as TransferCatalogSizeGroup[] }, categorySummary: emptyCategories };
   const actualSkuIds = [...new Set(lines.map(l => l.skuId))];
   const rows = (await query(`SELECT s.id AS sku_id, s.product_id, p.product_code, p.name AS product_name,
-    s.color_id, c.name AS color_name, s.fit_id, f.name AS fit_name, s.size_id, p.size_group_id
+    s.color_id, c.name AS color_name, s.fit_id, f.name AS fit_name, s.size_id, p.size_group_id,
+    pc.id AS category_id, pc.name AS category_name
     FROM naijue_erp.sku s
     JOIN naijue_erp.product p ON p.id = s.product_id
     JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
+    LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
     WHERE s.id = ANY($1::uuid[])
     ORDER BY s.product_id, s.color_id, s.fit_id, s.size_id, s.id`, [actualSkuIds])).rows;
   const skus: TransferCatalogSku[] = rows.map(r => ({
@@ -77,12 +83,30 @@ async function readPurchaseCatalog(query: Query, lines: readonly PurchaseLineRow
     productName: stringValue(r.product_name), colorId: id("color", r.color_id), colorName: stringValue(r.color_name),
     fitId: id("fit", r.fit_id), fitName: stringValue(r.fit_name), sizeId: id("size", r.size_id), sizeGroupId: id("sizeGroup", r.size_group_id),
   }));
+  const bySku = new Map(skus.map(s => [s.skuId, s] as const));
+  const categoryBySku = new Map(rows.map(r => [id("sku", r.sku_id), { categoryId: nullableId("category", r.category_id), categoryName: nullableString(r.category_name) }] as const));
+  const seenProducts = new Set<string>();
+  const categoryGroups = new Map<string | null, { categoryId: string | null; categoryName: string | null; value: bigint }>();
+  for (const line of lines) {
+    if (line.quantity === 0n) continue;
+    const sku = bySku.get(line.skuId);
+    if (!sku || seenProducts.has(sku.productId)) continue;
+    seenProducts.add(sku.productId);
+    const cat = categoryBySku.get(line.skuId) ?? { categoryId: null, categoryName: null };
+    requireDomain((cat.categoryId === null) === (cat.categoryName === null), "INVALID_DATABASE_VALUE", "Current category identity mismatch");
+    const existing = categoryGroups.get(cat.categoryId);
+    requireDomain(!existing || existing.categoryName === cat.categoryName, "INVALID_DATABASE_VALUE", "Current category label mismatch");
+    categoryGroups.set(cat.categoryId, { ...cat, value: (existing?.value ?? 0n) + 1n });
+  }
+  const categorySummary: DocumentCategorySummary = {
+    basis: "CURRENT", metric: "PRODUCT_COUNT", items: [...categoryGroups.values()], hasMore: false, categoryCount: BigInt(categoryGroups.size),
+  };
   const groupIds = [...new Set(skus.map(s => s.sizeGroupId))];
   const members = (await query(`SELECT g.id AS size_group_id, g.code AS group_code, g.name AS group_name,
     m.size_id, z.code AS size_code, z.name AS size_name, m.display_order
     FROM naijue_erp.size_group g JOIN naijue_erp.size_group_member m ON m.size_group_id = g.id
     JOIN naijue_erp.size z ON z.id = m.size_id WHERE g.id = ANY($1::uuid[])
-    ORDER BY g.id, m.display_order, z.id LIMIT 20001`, [groupIds])).rows;
+    ORDER BY ${sizeGroupRankSql("g")}, g.code COLLATE "C", g.id, m.display_order, z.id LIMIT 20001`, [groupIds])).rows;
   const groups = new Map<EntityId<"sizeGroup">, { sizeGroupId: EntityId<"sizeGroup">; code: string; name: string; members: { sizeId: EntityId<"size">; code: string | null; name: string; displayOrder: number }[] }>();
   for (const r of members) {
     const gid = id("sizeGroup", r.size_group_id);
@@ -90,7 +114,7 @@ async function readPurchaseCatalog(query: Query, lines: readonly PurchaseLineRow
     if (!g) { g = { sizeGroupId: gid, code: stringValue(r.group_code), name: stringValue(r.group_name), members: [] }; groups.set(gid, g); }
     g.members.push({ sizeId: id("size", r.size_id), code: nullableString(r.size_code), name: stringValue(r.size_name), displayOrder: integerValue(r.display_order) });
   }
-  return { skus, sizeGroups: [...groups.values()] };
+  return { catalog: { skus, sizeGroups: [...groups.values()] }, categorySummary };
 }
 
 export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
@@ -127,32 +151,77 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
         ${RELATIONS} WHERE ${p.where()}
         ORDER BY h.created_at DESC NULLS LAST, h.number COLLATE "C" ASC, h.id ASC LIMIT ${limit} OFFSET ${offset}::bigint`, p.values)).rows;
       const pageIds = rows.map(r => id("purchase", r.id));
-      const aggMap = new Map<string, { inQty: bigint; retQty: bigint; netQty: bigint; summary: string | null }>();
+      const emptyCategories: DocumentCategorySummary = { basis: "CURRENT", metric: "PRODUCT_COUNT", items: [], hasMore: false, categoryCount: 0n };
+      const aggMap = new Map<string, { inQty: bigint; retQty: bigint; netQty: bigint; summary: string | null; categorySummary: DocumentCategorySummary }>();
       if (pageIds.length > 0) {
-        const aggs = (await query(`SELECT page.id AS purchase_id,
-          COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity::numeric ELSE 0 END), 0)::text AS in_qty,
-          COALESCE(SUM(CASE WHEN l.quantity < 0 THEN -(l.quantity::numeric) ELSE 0 END), 0)::text AS ret_qty,
-          COALESCE(SUM(l.quantity::numeric), 0)::text AS net_qty,
-          (SELECT string_agg(prod, '、' ORDER BY first_no) FROM (
-            SELECT coalesce(l2.product_code_snapshot, '') || CASE WHEN l2.product_name_snapshot IS NOT NULL THEN ' ' || l2.product_name_snapshot ELSE '' END AS prod,
-              MIN(l2.line_no) AS first_no
-            FROM naijue_erp.purchase_line l2 WHERE l2.purchase_id = page.id AND l2.is_current
-            GROUP BY l2.product_code_snapshot, l2.product_name_snapshot ORDER BY MIN(l2.line_no) LIMIT 3
-          ) sub) AS product_summary,
-          (SELECT COUNT(DISTINCT coalesce(l3.product_code_snapshot, l3.sku_id::text))::int FROM naijue_erp.purchase_line l3 WHERE l3.purchase_id = page.id AND l3.is_current) AS product_count
-          FROM unnest($1::uuid[]) AS page(id)
-          LEFT JOIN naijue_erp.purchase_line l ON l.purchase_id = page.id AND l.is_current
-          GROUP BY page.id`, [pageIds])).rows;
+        const aggs = (await query(`WITH page_lines AS MATERIALIZED (
+            SELECT l.purchase_id, l.line_no, l.sku_id, l.quantity::numeric AS quantity,
+              l.product_code_snapshot, l.product_name_snapshot,
+              s.product_id, cc.id AS category_id, cc.name AS category_name
+            FROM unnest($1::uuid[]) AS page(id)
+            JOIN naijue_erp.purchase_line l ON l.purchase_id = page.id AND l.is_current
+            LEFT JOIN naijue_erp.sku s ON s.id = l.sku_id
+            LEFT JOIN naijue_erp.product cp ON cp.id = s.product_id
+            LEFT JOIN naijue_erp.product_category cc ON cc.id = cp.category_id
+          ),
+          qty_agg AS (
+            SELECT page.id AS purchase_id,
+              COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity ELSE 0 END), 0)::text AS in_qty,
+              COALESCE(SUM(CASE WHEN l.quantity < 0 THEN -l.quantity ELSE 0 END), 0)::text AS ret_qty,
+              COALESCE(SUM(l.quantity), 0)::text AS net_qty
+            FROM unnest($1::uuid[]) AS page(id)
+            LEFT JOIN page_lines l ON l.purchase_id = page.id
+            GROUP BY page.id
+          ),
+          cat_groups AS (
+            SELECT purchase_id, category_id, category_name, MIN(line_no) AS first_line,
+              COUNT(DISTINCT COALESCE(product_id::text, 'sku:' || sku_id::text))::bigint AS value
+            FROM page_lines
+            WHERE quantity <> 0
+            GROUP BY purchase_id, category_id, category_name
+          ),
+          cat_agg AS (
+            SELECT purchase_id,
+              jsonb_agg(jsonb_build_object('categoryId', category_id, 'categoryName', category_name, 'value', value::text) ORDER BY first_line, category_id) AS category_items
+            FROM cat_groups
+            GROUP BY purchase_id
+          )
+          SELECT q.purchase_id, q.in_qty, q.ret_qty, q.net_qty,
+            COALESCE(ca.category_items, '[]'::jsonb) AS category_items,
+            (SELECT string_agg(prod, '、' ORDER BY first_no) FROM (
+              SELECT coalesce(l2.product_code_snapshot, '') || CASE WHEN l2.product_name_snapshot IS NOT NULL THEN ' ' || l2.product_name_snapshot ELSE '' END AS prod,
+                MIN(l2.line_no) AS first_no
+              FROM page_lines l2 WHERE l2.purchase_id = q.purchase_id
+              GROUP BY l2.product_code_snapshot, l2.product_name_snapshot ORDER BY MIN(l2.line_no) LIMIT 3
+            ) sub) AS product_summary,
+            (SELECT COUNT(DISTINCT coalesce(l3.product_code_snapshot, l3.sku_id::text))::int FROM page_lines l3 WHERE l3.purchase_id = q.purchase_id) AS product_count
+          FROM qty_agg q
+          LEFT JOIN cat_agg ca ON ca.purchase_id = q.purchase_id`, [pageIds])).rows;
         for (const a of aggs) {
           const base = nullableString(a.product_summary);
           const cnt = Number(a.product_count ?? 0);
           const summary = base ? (cnt > 3 ? `${base} 等${cnt}款` : base) : null;
-          aggMap.set(stringValue(a.purchase_id), { inQty: bigintVal(a.in_qty), retQty: bigintVal(a.ret_qty), netQty: bigintVal(a.net_qty), summary });
+          requireDomain(Array.isArray(a.category_items), "INVALID_DATABASE_VALUE", "Purchase category summary array required");
+          const seenCat = new Set<string | null>();
+          const catItems = a.category_items.map((item: unknown) => {
+            requireDomain(item !== null && typeof item === "object" && !Array.isArray(item), "INVALID_DATABASE_VALUE", "Purchase category item required");
+            const entry = item as Record<string, unknown>;
+            const categoryId = nullableId("category", entry.categoryId);
+            const categoryName = nullableString(entry.categoryName);
+            const value = bigintVal(entry.value);
+            requireDomain((categoryId === null) === (categoryName === null) && !seenCat.has(categoryId) && value > 0n, "INVALID_DATABASE_VALUE", "Purchase category item invalid");
+            seenCat.add(categoryId);
+            return { categoryId, categoryName, value };
+          });
+          const categorySummary: DocumentCategorySummary = {
+            basis: "CURRENT", metric: "PRODUCT_COUNT", items: catItems, hasMore: false, categoryCount: BigInt(catItems.length),
+          };
+          aggMap.set(stringValue(a.purchase_id), { inQty: bigintVal(a.in_qty), retQty: bigintVal(a.ret_qty), netQty: bigintVal(a.net_qty), summary, categorySummary });
         }
       }
       const items: PurchaseSummary[] = rows.map(r => {
         const pid = id("purchase", r.id);
-        const agg = aggMap.get(pid) ?? { inQty: 0n, retQty: 0n, netQty: 0n, summary: null };
+        const agg = aggMap.get(pid) ?? { inQty: 0n, retQty: 0n, netQty: 0n, summary: null, categorySummary: emptyCategories };
         return {
           id: pid, number: stringValue(r.number), businessType: choice(r.business_type, ["PURCHASE", "RETURN"] as const),
           businessDate: businessDate(stringValue(r.business_date)),
@@ -160,7 +229,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
           warehouseId: id("warehouse", r.warehouse_id), warehouseName: stringValue(r.warehouse_name),
           status: choice(r.status, ["DRAFT", "APPROVED", "VOID"] as const), version: versionFromSql(r.version),
           totalAmount: moneyFromSql(r.total_amount), incomingQuantity: agg.inQty, returnQuantity: agg.retQty, netQuantity: agg.netQty,
-          productSummary: agg.summary, note: nullableString(r.note),
+          productSummary: agg.summary, categorySummary: agg.categorySummary, note: nullableString(r.note),
           responsibleStaffId: nullableId("staff", r.responsible_staff_id), responsibleName: nullableString(r.responsible_name),
           createdByAccountId: nullableId("account", r.created_by_account_id), createdByName: nullableString(r.created_by_name),
           approvedByName: nullableString(r.approved_by_name), createdAt: nullableString(r.created_at), updatedAt: nullableString(r.updated_at),
@@ -223,7 +292,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
           sizeName: nullableString(lr.size_name_snapshot), barcode: nullableString(lr.barcode_snapshot),
         },
       }));
-      const catalog = await readPurchaseCatalog(query, lines);
+      const { catalog, categorySummary } = await readPurchaseCatalog(query, lines);
       return {
         document: { header, lines },
         stockBasis: choice(r.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"] as const),
@@ -234,6 +303,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
           approvedByName: nullableString(r.approved_by_name),
         },
         catalog,
+        categorySummary,
       };
     });
   }
@@ -308,6 +378,33 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
           supplierName: nullableString(r.supplier_name),
           supplierEnabled: r.supplier_enabled === null ? null : booleanValue(r.supplier_enabled),
         })),
+      };
+    });
+  }
+  async readResponsibleStaff(read: PurchaseQueryContext<PurchaseResponsibleStaffQuery>): Promise<PurchaseResponsibleStaffPage> {
+    const params = read.parameters;
+    return this.snapshot(read, async query => {
+      const values: unknown[] = [];
+      const clauses = ["s.employment_status = '在职'", "s.role IN ('ADMIN', 'WAREHOUSE')"];
+      if (params.search) {
+        values.push(params.search);
+        clauses.push(`strpos(lower(s.name), lower($${values.length}::text)) > 0`);
+      }
+      const from = `FROM naijue_erp.staff s WHERE ${clauses.join(" AND ")}`;
+      const exactTotal = bigintVal((await query(`SELECT COUNT(*)::text AS exact_total ${from}`, values)).rows[0]!.exact_total);
+      const actorIdx = values.push(read.actor.accountId);
+      const limitIdx = values.push(params.pageSize);
+      const offsetIdx = values.push(String((params.page - 1) * params.pageSize));
+      const rows = (await query(`SELECT s.id, s.name ${from}
+        ORDER BY CASE WHEN EXISTS (SELECT 1 FROM naijue_erp.user_account ua WHERE ua.id = $${actorIdx}::uuid AND ua.staff_id = s.id) THEN 0 ELSE 1 END,
+          CASE WHEN s.role = 'ADMIN' THEN 0 ELSE 1 END,
+          s.name ASC, s.id ASC
+        LIMIT $${limitIdx} OFFSET $${offsetIdx}::bigint`, values)).rows;
+      return {
+        page: params.page,
+        pageSize: params.pageSize,
+        exactTotal,
+        items: rows.map(r => ({ id: id("staff", r.id), name: stringValue(r.name) })),
       };
     });
   }

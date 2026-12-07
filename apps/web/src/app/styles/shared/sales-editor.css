@@ -7,6 +7,8 @@
 #page .sale-editor .sale-head .actions{flex:none;flex-wrap:nowrap;margin-left:auto}
 #page .sale-editor>.sale-doc-header.tc-doc-header{display:block!important;margin:0 0 8px;padding:0!important;border:0;border-radius:0;background:transparent}
 #page .sale-editor .sale-doc-fields.tc-gold-doc-fields{display:grid;grid-template-columns:160px repeat(5,minmax(0,1fr));align-items:start;gap:var(--sales-document-column-gap,8px)}
+#page .sale-editor .sale-doc-fields.tc-gold-doc-fields:has(>.tc-gold-entry-actions){grid-template-columns:152px repeat(5,minmax(0,1fr)) auto}
+#page .sale-editor .sale-doc-fields>.tc-gold-entry-actions{grid-column:7!important;grid-row:1;align-self:end}
 #page .sale-editor .sale-doc-fields>.tc-gold-field{display:flex;flex-direction:column;align-items:stretch;gap:4px;min-width:0;max-width:none;margin:0;color:var(--ca-ink-2);font-size:12px}
 #page .sale-editor .sale-doc-fields .sale-field-label{min-height:16px;line-height:16px}
 #page .sale-editor .sale-doc-fields .tc-gold-field>:is(input:not([type=hidden]),select,.entity-control,.sale-read-value){box-sizing:border-box;width:100%;min-width:0;height:32px;min-height:32px;margin:0;padding:5px 9px;border:1px solid transparent;border-radius:var(--ca-radius-control);background:var(--ca-surface-muted);color:var(--ca-ink);font-size:13px;line-height:20px}
@@ -95,8 +97,8 @@
 #page .sale-editor .sale-summary-detail strong{margin-right:4px;color:var(--ca-ink);font-size:13px}
 #page .tc-list .sale-pagination-count{display:inline-flex;flex:none;align-items:center;gap:10px;white-space:nowrap}
 #page .tc-list .tc-list-pagination nav{flex:none;white-space:nowrap}
-@media (max-width:1100px){#page .sale-editor .sale-doc-fields.tc-gold-doc-fields{grid-template-columns:repeat(3,minmax(0,1fr))}#page .sale-editor .sale-doc-fields>.sale-payment-field{grid-column:1/-1!important}}
-@media (max-width:700px){#page .sale-editor .sale-head.tc-head{flex-wrap:wrap}#page .sale-editor .sale-head .actions{flex-wrap:wrap;margin-left:0}#page .sale-editor .sale-doc-fields.tc-gold-doc-fields{grid-template-columns:repeat(2,minmax(0,1fr))}#page .sale-editor .sale-payment-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#page .sale-editor .sale-payment-actions{grid-column:1/-1}#page .sale-editor .sale-note{grid-template-columns:1fr}#page .sale-editor .sale-summary.tc-gold-footer{flex-wrap:wrap}}
+@media (max-width:1100px){#page .sale-editor .sale-doc-fields.tc-gold-doc-fields{grid-template-columns:repeat(3,minmax(0,1fr))}#page .sale-editor .sale-doc-fields>.tc-gold-entry-actions{grid-column:1/-1!important;grid-row:auto}#page .sale-editor .sale-doc-fields>.sale-payment-field{grid-column:1/-1!important}}
+@media (max-width:700px){#page .sale-editor .sale-head.tc-head{flex-wrap:wrap}#page .sale-editor .sale-head .actions{flex-wrap:wrap;margin-left:0}#page .sale-editor .sale-doc-fields.tc-gold-doc-fields{grid-template-columns:repeat(2,minmax(0,1fr))}#page .sale-editor .sale-doc-fields>.tc-gold-entry-actions{grid-column:1/-1!important;grid-row:auto}#page .sale-editor .sale-payment-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#page .sale-editor .sale-payment-actions{grid-column:1/-1}#page .sale-editor .sale-note{grid-template-columns:1fr}#page .sale-editor .sale-summary.tc-gold-footer{flex-wrap:wrap}}
 #page .sale-editor .sale-doc-fields .tc-gold-field>.ui-single-host{display:block!important;box-sizing:border-box;width:100%!important;min-width:0;height:32px!important;min-height:32px!important;padding:0!important;margin:0;border:0!important;background:transparent!important}
 #page .sale-editor .sale-payment-row{grid-template-columns:minmax(100px,calc((100% - 16px)/3)) minmax(0,1fr) 110px 80px;gap:8px}
 #page .sale-editor .sale-payment-read{grid-template-columns:100px minmax(160px,1fr) 110px;max-width:560px}

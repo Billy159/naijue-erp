@@ -5,6 +5,7 @@ import type { SettingsAuditCapability } from '../../../settings/audit/contracts.
 import { SettingsAuditController } from '../../../settings/audit/controller.ts';
 import { auditActionLabels, auditModuleLabels, type SettingsAuditItem, type SettingsAuditValue } from '../../../settings/audit/contracts.ts';
 import { Pager, readMessage, SmallSelect } from './controls.tsx';
+import { ModalLoadingSkeleton } from '../common/loading-states.tsx';
 
 const hiddenAuditFields = new Set(['created_operation_id', 'auth_version', 'created_at', 'updated_at', 'accounts', 'payment_halls']);
 function valueText(field: string, value: SettingsAuditValue): string {
@@ -26,7 +27,7 @@ export default function AuditDrawer(props: { scope: ReadScope; capability: Setti
     setBinding({ scope: props.scope, capability: props.capability, controller });
     return controller.dispose;
   }, [props.scope, props.capability]);
-  return binding?.scope === props.scope && binding.capability === props.capability && binding.controller.scope.active ? <AuditBody {...props} controller={binding.controller}/> : <p role="status">正在读取操作记录…</p>;
+  return binding?.scope === props.scope && binding.capability === props.capability && binding.controller.scope.active ? <AuditBody {...props} controller={binding.controller}/> : <Drawer visible title="基础设置操作记录" width={720} footer={null} onCancel={props.close}><ModalLoadingSkeleton variant="list" label="正在读取操作记录…" rows={6} /></Drawer>;
 }
 function AuditBody(props: Parameters<typeof AuditDrawer>[0] & { controller: SettingsAuditController }) {
   const { controller } = props;

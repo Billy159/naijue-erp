@@ -34,6 +34,7 @@ export function createPurchaseQueryHttpPlugin(options: PurchaseQueryHttpOptions)
       ["/purchases/history/query", service.readHistory],
       ["/purchases/warehouses/query", service.readWarehouses],
       ["/purchases/product-defaults/query", service.readProductDefaults],
+      ["/purchases/responsible-staff/query", service.readResponsibleStaff],
     ] as const;
     for (const [url, handler] of routes) {
       app.post(url, { bodyLimit: 65_536 }, async (request, reply) => {

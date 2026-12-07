@@ -4,6 +4,7 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type {ReadyPageOptions,MountedReplicaPage,Navigate} from '../common/feature-contracts.ts';
 import {createDocumentProductActivation} from '../products/document-activation.ts';
 const loadListPage=()=>import('./sales-list-page.tsx');
+const loadRoutePage=(route:string)=>route==='sales'?loadListPage():route==='sales/new'?import('./sales-new-page.tsx'):route.startsWith('sales/edit/')?import('./sales-edit-page.tsx'):route.startsWith('sales/view/')?import('./sales-detail-page.tsx'):Promise.resolve(null);
 export function createSalesFeature(options:ReadyPageOptions,navigate:Navigate){
   const {session}=options;
   let sales:ReplicaSalesSession|null=null,salesView:SalesListViewState|null=null;
@@ -13,7 +14,7 @@ export function createSalesFeature(options:ReadyPageOptions,navigate:Navigate){
     if (!principal || principal.accountId !== scope.identity.accountId || !scope.active) throw new Error('当前登录身份尚未确认。');
     const http = session.http, config = options.routes, flags = config.maintenance;
     if ((route==='sales'||route==='sales/new'||route.startsWith('sales/view/')||route.startsWith('sales/edit/')) && config.sales) {
-      const [module,factory,references,products,listPage] = await Promise.all([import('./sales-entry.tsx'),import('./sales-session.ts'),import('../../../sales/http-reader.ts'),import('../../../transport/product-http-reader.ts'),route==='sales'?loadListPage():null]);
+      const [module,factory,references,products,routePage] = await Promise.all([import('./sales-entry.tsx'),import('./sales-session.ts'),import('../../../sales/http-reader.ts'),import('../../../transport/product-http-reader.ts'),loadRoutePage(route)]);
       if(!scope.active)return {dispose:()=>{},canLeave:()=>true};
       if(route==='sales/new'&&sales&&factory.salesCanStartFreshCreate(sales)){sales.dispose();sales=null;}
       if(!sales?.scope.active)sales=factory.createReplicaSalesSession(session,{instanceId:'replica-sales-owner',newRequestKey:options.newRequestKey,...(config.documentListProfile ? {documentListProfile: config.documentListProfile} : {}),responsibleReady:config.documentResponsibleReady===true});
@@ -27,10 +28,10 @@ export function createSalesFeature(options:ReadyPageOptions,navigate:Navigate){
       }
       const resetSales=()=>{sales?.dispose();sales=null;};
       const activation=config.salesProductFullPage&&config.products&&config.productFullPage?createDocumentProductActivation(session,host,scope):null;
-      try{const mounted=module.mountSales(host,route,{principal,session:sales,scope,view:salesView!,references:references.createSalesFilterReferenceHttpReader(http),productReader:products.createProductHttpReader(http),http,historyRevision:options.historyRevision?.sales===true,newRequestKey:options.newRequestKey,manualCreate:config.salesManualCreate===true,existingEdit:config.salesExistingEdit===true,denied:session.onAccessFailure,navigate,onCommitted:resetSales,onDiscarded:resetSales,...(activation?{viewProduct:(product:{id:string;label:string})=>{void activation.open(product);}}:{})},listPage?.default);return {...mounted,dispose:()=>{activation?.dispose();mounted.dispose();}};}catch(error){activation?.dispose();throw error;}
+      try{const mounted=module.mountSales(host,route,{principal,session:sales,scope,view:salesView!,references:references.createSalesFilterReferenceHttpReader(http),productReader:products.createProductHttpReader(http),http,historyRevision:options.historyRevision?.sales===true,newRequestKey:options.newRequestKey,manualCreate:config.salesManualCreate===true,existingEdit:config.salesExistingEdit===true,denied:session.onAccessFailure,navigate,onCommitted:resetSales,onDiscarded:resetSales,...(activation?{viewProduct:(product:{id:string;label:string})=>{void activation.open(product);}}:{})},routePage?.default);return {...mounted,dispose:()=>{activation?.dispose();mounted.dispose();}};}catch(error){activation?.dispose();throw error;}
     }
     throw new Error('此页面尚未接入当前版本。');
   }
-  const prepare=(route:string)=>Promise.all([import('./sales-entry.tsx'),import('./sales-session.ts'),route==='sales'?loadListPage():route==='sales/new'?import('./sales-new-page.tsx'):route.startsWith('sales/edit/')?import('./sales-edit-page.tsx'):import('./sales-detail-page.tsx')]);
+  const prepare=(route:string)=>Promise.all([import('./sales-entry.tsx'),import('./sales-session.ts'),loadRoutePage(route)]);
   return {prepare,mount,hasUnresolvedWrite:()=>!!sales?.scope.active&&sales.editor.commands.hasUnresolvedWrite,dispose(){salesViewScope?.dispose();salesViewScope=null;salesView=null;sales?.dispose();sales=null;}};
 }

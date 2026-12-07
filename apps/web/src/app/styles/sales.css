@@ -12,6 +12,7 @@
 @import "./shared/settings-account.css";
 @import "./shared/inventory-query.css";
 @import "./shared/surface-controls.css";
+@import "./shared/transfer-scanner.css";
 @import "./shared/sales-layout.css";
 @import "./shared/confirmations.css";
 @import "./shared/sales-controls.css";

@@ -1,4 +1,5 @@
 import { ExpandCaret } from '../common/ui/expand-caret.tsx';
+import { TableAreaSkeleton } from '../common/loading-states.tsx';
 import { useLayoutEffect, useMemo, useRef, useState, Fragment, type CSSProperties, type RefObject, type ReactNode } from 'react';
 import { defaultDisplaySettings, type InventoryDisplaySettings, type InventoryPageRows, type InventoryProduct, type InventoryCellTarget, type Selection, type StockTotal, type InventoryColorFit } from '../../../inventory/contracts.ts';
 import { projectInventoryColors, identifiedDisplaySources, type InventoryDisplayColor } from '../../../inventory/display-projection.ts';
@@ -7,6 +8,7 @@ import { InventoryWindowModel, inventorySectionKey, inventorySectionScrollLeft, 
 import { createInventoryRenderPlan, type InventoryColumnPart } from '../../../inventory/windowing/render-plan.ts';
 import { inventoryMatrixDimensions } from '../../../inventory/matrix-geometry.ts';
 import { inventoryMeasurementKey } from './measurement-key.ts';
+import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import { observeInventoryFontGeometry } from './font-measurement.ts';
 export type DisplaySettings = InventoryDisplaySettings;
 export const defaults: DisplaySettings = defaultDisplaySettings;
@@ -33,7 +35,7 @@ export function InventoryMatrix(p:Props){
  const geometryStyle=(tableWidth:number)=>({'--mx-table-width':tableWidth+'px','--iw-matrix-identity':fixedColumnWidths[0]+'px'} as CSSProperties);
  const [fontRevision,setFontRevision]=useState(0);
  useLayoutEffect(()=>{const doc=p.viewport.current?.ownerDocument,win=doc?.defaultView;if(!doc||!win)return;return observeInventoryFontGeometry(doc.fonts,fn=>win.requestAnimationFrame(fn),id=>win.cancelAnimationFrame(id),()=>setFontRevision(n=>n+1));},[p.viewport]);
- const sections=useMemo(()=>{const map=new Map<string,InventoryProduct[]>();for(const product of p.data.products){const key=inventorySectionKey(product);const group=map.get(key);group?group.push(product):map.set(key,[product]);}return [...map];},[p.data]);
+ const sections=useMemo(()=>{const map=new Map<string,InventoryProduct[]>();for(const product of p.data.products){const key=inventorySectionKey(product);const group=map.get(key);group?group.push(product):map.set(key,[product]);}return [...map].sort((a,b)=>compareSizeGroupRank(a[1][0]?.sizeGroup,b[1][0]?.sizeGroup));},[p.data]);
  const projections=useMemo(()=>new WeakMap<InventoryProduct,readonly InventoryDisplayColor[]>(),[p.data]);
  const projectColors=(product:InventoryProduct)=>{let colors=projections.get(product);if(!colors){colors=projectInventoryColors(product);projections.set(product,colors);}return colors;};
  useLayoutEffect(()=>{const el=p.viewport.current;if(!el)return;let frame=0;const update=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(!el.clientWidth||!el.clientHeight)return;setViewport({scrollLeft:el.scrollLeft,scrollTop:el.scrollTop,width:el.clientWidth,height:el.clientHeight,fixedLeadingWidth:0,fixedTrailingWidth:0,stickyHeaderOffset:0,overscanRows:3,overscanColumns:1});});};const ro=new ResizeObserver(update);ro.observe(el);el.addEventListener('scroll',update,{passive:true});update();return()=>{cancelAnimationFrame(frame);ro.disconnect();el.removeEventListener('scroll',update);};},[p.viewport]);
@@ -70,7 +72,7 @@ export function InventoryMatrix(p:Props){
  // Unmounting it for every remeasure collapses the viewport and oscillates width.
  const needsMeasurement=!!viewport?.width&&(!geometry||geometry.data!==p.data||geometry.measurementKey!==measurementKey||geometry.width!==viewport.width||geometry.fontRevision!==fontRevision);
  const measurement=needsMeasurement?<div ref={probe} aria-hidden inert style={{position:'fixed',top:0,left:0,width:viewport?.width??p.viewport.current?.clientWidth??0,visibility:'hidden',pointerEvents:'none'}}>{sections.map(([key,products],index)=>{const first=products[0]!,cols=columns(first.sizes),g=first.colorFits.find(x=>x.rows.length>0)??first.colorFits[0],r=g?.rows[0];return <section key={key} className="mx-section" data-matrix-compact={compact||undefined} data-probe-section={key} style={probeStyle(first.sizes.length)}><h3 hidden={!p.settings.sizeDescription}>{first.sizeGroup.label}<small>{first.sizes.map(x=>x.label).join(' / ')}</small></h3><table className="mx-table">{colgroup(cols)}{header(cols)}<tbody>{index===0&&<>{g&&r?dataRow(first,g,r,cols,false,false,'','warehouse'):totalRow(first,cols,first.sizeTotals,first.total,'total',<Identity product={first} settings={p.settings} meta={false}/>,'','',false,'warehouse')}{totalRow(first,cols,first.sizeTotals,first.total,'subtotal','颜色小计','','',false,'color-total')}{totalRow(first,cols,first.sizeTotals,first.total,'total','商品合计','','',false,'product-total')}</>}{products.flatMap(product=>{const groups=p.settings.fit?[...new Map(product.colorFits.map(g=>[g.fit.id,g])).values()]:[product.colorFits.find(x=>x.rows.length>0)??product.colorFits[0]!];return [...(p.settings.fit?[<Fragment key={metaKey(product,undefined)}>{totalRow(product,cols,product.sizeTotals,product.total,'total',<Identity product={product} settings={p.settings} meta/>,'','',true,metaKey(product,undefined))}</Fragment>]:[]),...groups.filter(Boolean).map(group=>group.rows[0]?<Fragment key={metaKey(product,p.settings.fit?group.fit.label:undefined)}>{dataRow(product,group,group.rows[0],cols,true,true,'',metaKey(product,p.settings.fit?group.fit.label:undefined))}</Fragment>:null)];})}</tbody></table></section>;})}</div>:null;
- if(!plan||!model||!view||!current)return <>{measurement}<div className="iw-state" role="status">正在整理库存…</div></>;
+ if(!plan||!model||!view||!current)return <>{measurement}<TableAreaSkeleton label="正在整理库存…" /></>;
  // The scroll area must not shrink when a short section becomes the only
  // visible section. Its real sizes clamp at their own end; inert padding
  // carries the remaining shared scroll distance and keeps totals pinned.

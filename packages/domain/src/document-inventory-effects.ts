@@ -113,7 +113,9 @@ const sourceKey = (source: InventorySource): string => source.kind === "SALES"
   ? JSON.stringify([source.kind, source.salesId, source.salesLineId, source.endpoint])
   : source.kind === "TRANSFER"
     ? JSON.stringify([source.kind, source.transferId, source.transferLineId, source.endpoint])
-    : JSON.stringify([source.kind, source.purchaseId, source.purchaseLineId, source.endpoint]);
+  : source.kind === "PURCHASE"
+    ? JSON.stringify([source.kind, source.purchaseId, source.purchaseLineId, source.endpoint])
+    : JSON.stringify([source.kind, source.stocktakeId, source.stocktakeLineId, source.endpoint]);
 const effectKey = (effect: DocumentInventoryEffect): string => JSON.stringify([sourceKey(effect.source), effect.warehouseId, effect.skuId, effect.quantityDelta.toString()]);
 function actualTime(value: string): boolean {
   return typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));

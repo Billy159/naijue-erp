@@ -76,6 +76,11 @@ export function checkedLedgerPage(value: unknown, parameters: InventoryLedgerQue
         if (baseline || source.endpoint !== 'PURCHASE_WAREHOUSE') return invalid();
         if (!(source.purchaseId === null && source.purchaseLineId === null)) { uuid(source.purchaseId); uuid(source.purchaseLineId); }
       }
+      else if (kind === 'STOCKTAKE') {
+        const source = object(item.source, ['kind', 'stocktakeId', 'stocktakeLineId', 'endpoint']);
+        if (baseline || source.endpoint !== 'STOCKTAKE_WAREHOUSE') return invalid();
+        if (!(source.stocktakeId === null && source.stocktakeLineId === null)) { uuid(source.stocktakeId); uuid(source.stocktakeLineId); }
+      }
       else if (kind === 'HISTORY_REVISION') {
         if ((item.source as { documentKind?: unknown }).documentKind === 'SALES') {
           const source = object(item.source, ['kind', 'documentKind', 'revisionId', 'salesId', 'salesLineId', 'endpoint']);
@@ -148,5 +153,5 @@ export function createInventoryLedgerQuery(scope: ReadScope, reader: InventoryLe
 }
 export function ledgerSourceLabel(entry: InventoryLedgerEntry): string {
   if (entry.source.kind === 'HISTORY_REVISION') return entry.source.documentKind === 'SALES' ? '历史销货单修订' : entry.source.endpoint === 'FROM' ? '历史调拨出库修订' : '历史调拨入库修订';
-  return entry.source.kind === 'SALES' ? '销货单' : entry.source.kind === 'TRANSFER' ? (entry.source.endpoint === 'FROM' ? '调拨出库' : '调拨入库') : entry.source.kind === 'PURCHASE' ? '进货单' : '切换库存基线';
+  return entry.source.kind === 'SALES' ? '销货单' : entry.source.kind === 'TRANSFER' ? (entry.source.endpoint === 'FROM' ? '调拨出库' : '调拨入库') : entry.source.kind === 'PURCHASE' ? '进货单' : entry.source.kind === 'STOCKTAKE' ? '盘点单' : '切换库存基线';
 }

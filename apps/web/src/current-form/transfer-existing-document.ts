@@ -73,7 +73,7 @@ export class TransferExistingDocumentSession {
     if (value.lines.some(row => row.existingLineId !== undefined && !originalIds.has(row.existingLineId))) { this.#publish({ notice: '原行关系已变化，输入已保留；未发送保存。' }); return false; }
     const intent: NativeTransferExistingProposal = frozenSnapshot({ ...(value.responsible ? { responsibleStaffId: value.responsible.id } : {}), transferId: this.#original.document.header.id, expectedVersion: this.#original.document.header.version, businessDate: value.businessDate, note: value.note === (this.#original.document.header.note ?? '') ? this.#original.document.header.note : value.note, fromWarehouseId: value.from.id, toWarehouseId: value.to.id, lines: value.lines.map(row => { if (!row.sku) throw new TypeError('Local specifications require native SAVE.'); return { existingLineId: row.existingLineId ?? null, skuId: row.sku.id, quantity: row.quantity }; }) });
     const request = new AbortController(), sequence = ++this.#sequence; this.#request = request; const captured = proposal.getSnapshot(), ownerInput = this.owner.getSnapshot().editor?.input;
-    this.#publish({ preparing: true, notice: '正在核实旧单资料，尚未发送保存。' });
+    this.#publish({ preparing: true, notice: null });
     const stillCurrent = () => this.#current(sequence, request) && proposal.getSnapshot().draft === captured.draft && proposal.getSnapshot().pending === captured.pending && proposal.getSnapshot().replacement === captured.replacement;
     try {
       const response = checkedExistingTransferPreparation(await this.#preparation.prepareExisting(intent, AbortSignal.any([request.signal, this.#scope.signal])), intent);
@@ -81,7 +81,29 @@ export class TransferExistingDocumentSession {
       this.#validateOriginalFacts(response.draft, intent);
       this.#publish({ notice: null });
       return await this.owner.applyExistingPrepared(this, response, ownerInput ?? null, stillCurrent);
-    } catch (error) { if (!stillCurrent()) return false; if (error instanceof HttpQueryError && error.kind === 'unauthenticated') this.owner.expireExistingIdentity(); else this.#publish({ notice: error instanceof HttpQueryError && error.kind === 'forbidden' ? '本次提案无权准备，原输入已保留；未采用草稿，也未发送保存。' : '旧单资料准备未完成，输入已保留；请处理资料或版本问题后明确重试。' }); return false; }
+    } catch (error) {
+      if (!stillCurrent()) return false;
+      if (error instanceof HttpQueryError && error.kind === 'unauthenticated') this.owner.expireExistingIdentity();
+      else {
+        const byCode: Readonly<Record<string, string>> = {
+          VERSION_CONFLICT: '这张调拨单刚被其他人改过，已保留您填的内容，请刷新后再保存。',
+          INVALID_STATE: '这张调拨单状态已变化，无法继续保存修改，请刷新核对。',
+          WAREHOUSE_UNAVAILABLE: '所选调拨仓库已停用或不可用，请重新选择。',
+          SKU_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
+          NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
+          RESPONSIBLE_STAFF_UNAVAILABLE: '所选负责人已离职或不可用，请重新选择。',
+          SAME_WAREHOUSE: '调出和调入仓库不能相同。',
+        };
+        const message = error instanceof HttpQueryError && error.kind === 'forbidden'
+          ? '本次提案无权准备，原输入已保留；未采用草稿，也未发送保存。'
+          : error instanceof HttpQueryError && (error.kind === 'network' || error.kind === 'timeout')
+            ? '网络连接异常，尚未发送保存，请稍后重试。'
+            : (error instanceof HttpQueryError && byCode[error.code])
+              || '旧单资料准备未完成，输入已保留；请处理资料或版本问题后明确重试。';
+        this.#publish({ notice: message });
+      }
+      return false;
+    }
     finally { if (this.#request === request) { this.#request = null; if (!this.#state.disposed) this.#publish({ preparing: false }); } }
   }
   markUnchanged(): void { const proposal = this.#state.proposal; if (proposal) proposal.markUnchanged(proposal.getSnapshot().draft); this.#publish({ notice: '内容未改变，无需保存。' }); }

@@ -46,7 +46,7 @@ test('dictionary pg is inert; invalid/mismatched/aborted requests never connect'
 });
 test('dictionary pg one RR snapshot holds count, parameterized bounded page and ordered member set, preserving same-name distinct IDs', async () => {
     const client = new Client([begin(), { ...count(1), inspect(values, sql) { assert.deepEqual(values, [parameters.search]); assert.match(sql, /strpos\(lower\(name \|\| ' ' \|\| code\), lower\(\$1::text\)\)/); assert.ok(!sql.includes(parameters.search)); } },
-        { sql: /^SELECT id, name FROM naijue_erp.size_group/, rows: [{ id: groupId, name: 'SYNTHETIC GROUP' }], inspect(values, sql) { assert.deepEqual(values, [parameters.search, 20, 0]); assert.match(sql, /ORDER BY code COLLATE "C", id LIMIT \$2 OFFSET \$3/); } },
+        { sql: /^SELECT id, name FROM naijue_erp.size_group/, rows: [{ id: groupId, name: 'SYNTHETIC GROUP' }], inspect(values, sql) { assert.deepEqual(values, [parameters.search, 20, 0]); assert.match(sql, /ORDER BY CASE WHEN upper\(code\) = 'UPPER' OR name = '男装上衣尺码' THEN 1 .* ELSE 99 END, code COLLATE "C", id LIMIT \$2 OFFSET \$3/); } },
         { sql: /^SELECT m.size_group_id/, rows: [{ size_group_id: groupId, id: size1, name: '同名', display_order: 1 }, { size_group_id: groupId, id: size2, name: '同名', display_order: 2 }], inspect(values, sql) { assert.deepEqual(values, [[groupId], DICTIONARY_MAX_GROUP_MEMBERS + 1]); assert.match(sql, /WHERE m.size_group_id = ANY\(\$1::uuid\[\]\)/); assert.match(sql, /ORDER BY m.size_group_id, m.display_order, s.id LIMIT \$2/); } }, commit()]);
     const result = await reader(client).readSizeGroups(read('size-groups'));
     assert.deepEqual(result.items[0]!.sizes.map(size => size.id), [size1, size2]);

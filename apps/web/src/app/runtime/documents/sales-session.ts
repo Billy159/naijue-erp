@@ -20,7 +20,7 @@ export function createReplicaSalesSession(runtime: ReplicaSession, options: {
 }) {
  if(options.documentListProfile!=='source-confirmed-ordinary-documents-v1')throw new TypeError('Unsupported document list profile.');
   const selection:{row:NormalSalesRow|null}={row:null};
-  const presentation:{businessChoice:'SALE'|'RETURN_EXCHANGE'|null;salespersonDefault:{attempted:boolean;touched:boolean;notice:string|null}}={businessChoice:'SALE',salespersonDefault:{attempted:false,touched:false,notice:null}};
+  const presentation:{businessChoice:'SALE'|'RETURN_EXCHANGE'|null;salespersonDefault:{attempted:boolean;touched:boolean;notice:string|null};scanPending:number}={businessChoice:'SALE',salespersonDefault:{attempted:false,touched:false,notice:null},scanPending:0};
   const principal = runtime.auth.getSnapshot().principal;
   if (!principal) throw new Error('An authenticated session is required to open sales.');
   const scope = runtime.reads.createScope(options.instanceId);
@@ -73,6 +73,6 @@ export function salesCanLeave(session:ReplicaSalesSession):boolean {
  if(!session.scope.active)return true;
  if(session.editor.getSnapshot().command.write.phase==='committed')return true;
  const proposal=session.proposal.getSnapshot();
- return session.editor.canLeave()&&!session.create.getSnapshot().preparing&&!proposal.dirty&&!proposal.lineEdit&&!Object.values(proposal.entries).flat().some(row=>row.product||row.query.trim());
+ return session.presentation.scanPending===0&&session.editor.canLeave()&&!session.create.getSnapshot().preparing&&!proposal.dirty&&!proposal.lineEdit&&!Object.values(proposal.entries).flat().some(row=>row.product||row.query.trim());
 }
 export function salesCanDiscard(session:ReplicaSalesSession){return session.scope.active&&!session.create.getSnapshot().preparing&&!session.editor.getSnapshot().preparing&&!session.editor.commands.hasUnresolvedWrite;}
