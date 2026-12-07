@@ -1156,3 +1156,188 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('SalesScanner drawer supports continuous scan, reports dropped queued codes on error, delete undo, and SalesReadBody omits fake scan history', async () => {
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require('jsdom') as {
+    JSDOM: new (html: string, opts: { url: string; pretendToBeVisual: boolean }) => {
+      window: Record<string, unknown> & {
+        document: Document;
+        Event: typeof Event;
+        KeyboardEvent: typeof KeyboardEvent;
+        HTMLInputElement: typeof HTMLInputElement;
+        close: () => void;
+      };
+    };
+  };
+  const dom = new JSDOM('<!doctype html><div id="root"><button id="anchor">扫码录入</button></div>', {
+    url: 'https://erp.example.test/',
+    pretendToBeVisual: true,
+  });
+  const restoreGlobals = installDomGlobals(dom.window);
+  const temp = await mkdtemp(path.join(tmpdir(), 'naijue-prod-sales-scan-'));
+  await symlink(path.join(REPO_ROOT, 'node_modules'), path.join(temp, 'node_modules'));
+  let root: { render(node: unknown): void; unmount(): void } | undefined;
+  let actFn: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
+  try {
+    const outfile = path.join(temp, 'sales-scan-entry.mjs');
+    await build({
+      stdin: {
+        contents: `
+          export { createElement, act } from 'react';
+          export { createRoot } from 'react-dom/client';
+          export { default as SalesScanner } from './apps/web/src/app/runtime/documents/sales-scanner.tsx';
+          export { SalesReadBody } from './apps/web/src/app/runtime/documents/sales-read-body.tsx';
+          export { SalesProposalSession } from './apps/web/src/current-form/sales-proposal.ts';
+          export { ReadContext } from './apps/web/src/loading/read-scope.ts';
+          export { detail as salesDetailFixture } from './apps/web/src/sales/tests/fixtures.ts';
+        `,
+        resolveDir: REPO_ROOT,
+        sourcefile: 'prod-sales-scan-entry.tsx',
+      },
+      outfile,
+      bundle: true,
+      platform: 'browser',
+      format: 'esm',
+      jsx: 'automatic',
+      external: ['react', 'react-dom', 'react-dom/*'],
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+      loader: { '.css': 'text' },
+      logLevel: 'warning',
+    });
+    const mod = await import(pathToFileURL(outfile).href);
+    actFn = mod.act;
+    const manager = new mod.ReadContext({
+      accountId: '00000000-0000-4000-8000-000000000001',
+      sessionRevision: '1',
+      permissionRevision: '1',
+    });
+    const scope = manager.createScope('sales-scan-test');
+    const sku1 = {
+      id: '00000000-0000-4000-8000-000000000701',
+      productId: '00000000-0000-4000-8000-000000000601',
+      productCode: 'NJ-S01',
+      productName: '测试西装',
+      skuCode: 'NJ-S01-BLK-M',
+      barcode: '6900000000001',
+      colorId: 'c1', colorName: '黑色',
+      fitId: 'f1', fitName: '修身',
+      sizeId: 's1', sizeName: '170/M',
+      sizeGroupId: 'sg1', sizeGroupName: '男装标准码',
+      isActive: true,
+    };
+    let releaseFirstFailure: (() => void) | null = null;
+    const receivedBarcodes: string[] = [];
+    const reader = {
+      readSalesReferences: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: 0n, recommendationAvailability: 'UNAVAILABLE' }),
+      readProducts: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: 0n }),
+      readProductSkus: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: 0n }),
+      readBarcode: async (query: { barcode: string }) => {
+        receivedBarcodes.push(query.barcode);
+        if (query.barcode === '6900000000001') return { state: 'FOUND', barcode: query.barcode, sku: sku1 };
+        if (query.barcode === 'NOT-EXIST-999 ') {
+          await new Promise<void>(resolve => { releaseFirstFailure = resolve; });
+        }
+        return { state: 'NOT_FOUND', barcode: query.barcode };
+      },
+    };
+    const session = new mod.SalesProposalSession(scope, reader);
+    const controller = session.createScanner('OUT');
+    const host = dom.window.document.getElementById('root')!;
+    const anchor = dom.window.document.getElementById('anchor') as HTMLButtonElement;
+    root = mod.createRoot(host);
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
+
+    let closed = false;
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.SalesScanner, {
+        controller,
+        session,
+        direction: 'OUT',
+        anchor,
+        busy: false,
+        close: () => { closed = true; },
+      }));
+    });
+
+    const scanInput = dom.window.document.getElementById('transfer-scan-input') as HTMLInputElement;
+    assert.ok(scanInput, 'SalesScanner must render barcode input');
+
+    // Scan valid barcode twice -> quantity becomes 2
+    for (let i = 0; i < 2; i++) {
+      await actFn!(async () => {
+        setter.call(scanInput, '6900000000001');
+        scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      });
+      await actFn!(async () => {
+        scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        await new Promise(r => setTimeout(r, 25));
+      });
+    }
+    assert.equal(session.getSnapshot().draft.lines.length, 1);
+    assert.equal(session.getSnapshot().draft.lines[0].quantity, '2');
+    assert.match(dom.window.document.body.textContent ?? '', /1 → 2/);
+
+    // Scan unknown barcode with trailing space, then immediately queue a second barcode before the first resolves -> raw barcode must not be trimmed, and error must explicitly report the dropped queued barcode
+    await actFn!(async () => {
+      setter.call(scanInput, 'NOT-EXIST-999 ');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await actFn!(async () => {
+      setter.call(scanInput, 'QUEUED-6900000000002');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await actFn!(async () => {
+      releaseFirstFailure?.();
+      await new Promise(r => setTimeout(r, 25));
+    });
+    assert.equal(receivedBarcodes.at(-1), 'NOT-EXIST-999 ', 'SalesScanner must preserve raw barcode without trimming whitespace');
+    assert.match(dom.window.document.body.textContent ?? '', /扫码失败 · 已暂停/);
+    assert.match(dom.window.document.body.textContent ?? '', /QUEUED-6900000000002/, 'Dropped queued barcode must be surfaced explicitly on failure');
+    assert.equal(scanInput.disabled, true);
+
+    // Click 忽略并继续 -> resumes scanning
+    const resumeBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
+    assert.ok(resumeBtn);
+    await actFn!(async () => { resumeBtn.click(); });
+    assert.equal(scanInput.disabled, false);
+
+    // Delete line -> undo restores line
+    const delBtn = dom.window.document.querySelector('button.tsd-delete') as HTMLButtonElement;
+    assert.ok(delBtn);
+    await actFn!(async () => { delBtn.click(); });
+    assert.equal(session.getSnapshot().draft.lines.length, 0);
+    const undoBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '撤回') as HTMLButtonElement;
+    assert.ok(undoBtn, 'Deleting a line in SalesScanner must offer 撤回');
+    await actFn!(async () => { undoBtn.click(); });
+    assert.equal(session.getSnapshot().draft.lines.length, 1);
+    assert.equal(session.getSnapshot().draft.lines[0].quantity, '2');
+
+    // Escape closes drawer
+    const drawer = dom.window.document.getElementById('transfer-scan-drawer')!;
+    await actFn!(async () => {
+      drawer.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    assert.equal(closed, true);
+
+    // SalesReadBody must not mislabel manual/historical lines as scan history
+    const detail = mod.salesDetailFixture();
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.SalesReadBody, { detail, actions: null }));
+    });
+    const viewScanBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '查看扫码记录') as HTMLButtonElement | undefined;
+    assert.equal(viewScanBtn, undefined, 'SalesReadBody must not render a misleading 查看扫码记录 button for manual/historical lines');
+    scope.dispose();
+  } finally {
+    if (root && actFn) await actFn(async () => { root!.unmount(); });
+    dom.window.close();
+    restoreGlobals();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
