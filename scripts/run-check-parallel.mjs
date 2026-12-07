@@ -61,16 +61,8 @@ function tscNoEmitJob(tsconfigRel) {
 }
 
 function tscBuildJob() {
-  // Store build tsbuildinfo inside dist/ so deleting dist/ always forces a clean full emit.
-  const distDir = path.join(ROOT, 'dist');
-  mkdirSync(distDir, { recursive: true });
-  return run('build', TSC, [
-    '-p',
-    'tsconfig.build.json',
-    '--incremental',
-    '--tsBuildInfoFile',
-    path.join(distDir, '.build.tsbuildinfo'),
-  ]);
+  // Always run full emit for tsconfig.build.json so partially deleted dist/ subtrees are cleanly rebuilt.
+  return run('build', TSC, ['-p', 'tsconfig.build.json']);
 }
 
 if (typecheckOnly) {
