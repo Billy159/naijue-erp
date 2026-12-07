@@ -6,7 +6,7 @@ import { ensureLabelPrintingStyles } from './styles.ts';
 
 type PageTab = 'print' | 'templates' | 'defaults';
 const CARE_WIDTH_OPTIONS = ['6.5cm', '5.5cm', '3.5cm', '3.0cm'] as const;
-export interface LabelPrintingPageProps { readonly apiBase?: string; readonly canManageTemplates: boolean; readonly onToast?: (msg: string) => void; }
+export interface LabelPrintingPageProps { readonly apiBase?: string; readonly canManageTemplates: boolean; readonly onToast?: (msg: string) => void; readonly onPrintingChange?: (printing: boolean) => void; }
 
 export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const api = useMemo(() => createLabelApiClient(p.apiBase ?? '/api'), [p.apiBase]);
@@ -417,7 +417,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
         </div>
       )}
 
-      {printBatch && <LabelPrintModal api={api} batch={printBatch.res} requestedItems={printBatch.items} canManageTemplates={p.canManageTemplates} onClose={() => setPrintBatch(null)} onPrinted={cnt => notify(`已发送 ${cnt} 张标签到打印机`)} onTemplateSynced={() => { if (selectedProductId) void loadWorkspace(selectedProductId, labelKind); }} />}
+      {printBatch && <LabelPrintModal api={api} batch={printBatch.res} requestedItems={printBatch.items} canManageTemplates={p.canManageTemplates} {...(p.onPrintingChange ? { onPrintingChange: p.onPrintingChange } : {})} onClose={() => setPrintBatch(null)} onPrinted={cnt => notify(`已发送 ${cnt} 张标签到打印机`)} onTemplateSynced={() => { if (selectedProductId) void loadWorkspace(selectedProductId, labelKind); }} />}
 
       {overrideModalOpen && workspace && (
         <div className="lp-modal-backdrop" role="dialog" aria-modal="true" aria-label="本款号型特例">
