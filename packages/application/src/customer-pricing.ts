@@ -43,7 +43,7 @@ export function parseCustomerPriceTier(value: unknown, onInvalid?: () => never):
 
 export function parseCustomerCreditLimit(value: unknown, onInvalid?: () => never): string | null {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value !== "string" || value.length > 19 || !/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value)) {
+  if (typeof value !== "string" || value.length > 19 || !/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(value)) {
     if (onInvalid) onInvalid();
     throw new DomainError("INVALID_PARTY_INPUT", "Credit limit must be null or a nonnegative decimal with up to two fractional digits");
   }

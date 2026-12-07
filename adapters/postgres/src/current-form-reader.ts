@@ -351,7 +351,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
                 WHERE ib.status<>'IMPORTED' AND src.entity_type='BARCODE'
                   AND src.field_provenance->>'native_sku_id'=s.id::text AND src.field_provenance->>'native_barcode'=b.barcode)`})))`;
       let customerTier: CustomerPriceTier | undefined;
-      if (parameters.customerId) {
+      if (parameters.customerId && parameters.context.kind === "SALES" && identity.role !== "SALESPERSON") {
         const cRows = (await query("/* current-form:customer-tier */ SELECT price_tier FROM naijue_erp.customer WHERE id = $1::uuid AND enabled LIMIT 1", [parameters.customerId])).rows;
         const rawTier = cRows[0]?.price_tier;
         customerTier = isCustomerPriceTier(rawTier) ? rawTier : DEFAULT_CUSTOMER_PRICE_TIER;

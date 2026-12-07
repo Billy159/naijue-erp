@@ -17,10 +17,10 @@ function timestamp(value: unknown): value is string { return typeof value === 's
 function nullableTimestamp(value: unknown): value is string | null { return value === null || timestamp(value); }
 export function validateKind(kind: unknown): asserts kind is PartyKind { if (kind !== 'CUSTOMER' && kind !== 'SUPPLIER') reject(); }
 export function validCreditLimitInput(value: unknown): value is string | null {
-  return value === null || (typeof value === 'string' && (value === '' || (value.length <= 19 && /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value))));
+  return value === null || (typeof value === 'string' && (value === '' || (value.length <= 19 && /^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(value))));
 }
 function validCreditLimit(value: unknown): value is string | null {
-  return value === null || (typeof value === 'string' && value.length <= 19 && /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value));
+  return value === null || (typeof value === 'string' && value.length <= 19 && /^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(value));
 }
 export function validateCommand(command: PartyCommand): PartyCommand {
   const action = command?.action;
