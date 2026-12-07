@@ -316,6 +316,7 @@ export function PurchasesEditor(p: {
   const [pendingSkuLoading, setPendingSkuLoading] = useState(false);
   const dismissedQueryRef = useRef<string | null>(null);
   const prodSearchSeqRef = useRef(0);
+  const prodAttemptRef = useRef<{ readonly q: string; readonly page: number }>({ q: '', page: 1 });
   const selectSeqRef = useRef(0);
 
   // Scanner drawer state
@@ -447,6 +448,7 @@ export function PurchasesEditor(p: {
 
   const searchProducts = (q: string, page = 1) => {
     const seq = ++prodSearchSeqRef.current;
+    prodAttemptRef.current = { q, page };
     setProdPhase('loading');
     if (page === 1) {
       setProdLoadedQuery(null);
@@ -492,7 +494,7 @@ export function PurchasesEditor(p: {
   };
 
   const loadMoreProducts = () => {
-    if (prodPhase === 'loading') return;
+    if (prodPhase === 'loading' || prodPhase === 'error') return;
     if (BigInt(prodItems.length) >= prodTotal) return;
     searchProducts(prodQuery, prodPage + 1);
   };
@@ -1560,7 +1562,7 @@ export function PurchasesEditor(p: {
                       ))}
                       {!prodItems.length && <p>没有匹配结果，请继续输入</p>}
                     </div>
-                    <FinderProgress loaded={prodItems.length} total={prodTotal} phase={prodPhase} retry={() => searchProducts(prodQuery, prodPage)} />
+                    <FinderProgress loaded={prodItems.length} total={prodTotal} phase={prodPhase} retry={() => searchProducts(prodAttemptRef.current.q, prodAttemptRef.current.page)} />
                   </div>
                   {previewProduct && (
                     <aside className="pf-preview">
