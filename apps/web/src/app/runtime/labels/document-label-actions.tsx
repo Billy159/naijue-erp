@@ -4,7 +4,7 @@ import { LabelPrintModal } from './label-print-modal.tsx';
 import { ensureLabelPrintingStyles } from './styles.ts';
 
 export interface DocumentLabelLineInput { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: number; }
-export interface DocumentLabelHeaderActionsProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly documentNumber: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; }
+export interface DocumentLabelHeaderActionsProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly documentNumber: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; }
 export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly rowTitle: string; readonly lines: readonly DocumentLabelLineInput[]; }
 
 function mergeDocumentLabelLines(lines: readonly DocumentLabelLineInput[]): readonly DocumentLabelLineInput[] {
@@ -34,8 +34,8 @@ export function DocumentLabelHeaderActions(p: DocumentLabelHeaderActionsProps) {
   };
   return (
     <span className="lp-doc-actions">
-      <button type="button" className="btn" disabled={p.disabled || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('PRICE_TAG')}>{loadingKind === 'PRICE_TAG' ? '准备中…' : '整单打印价格牌'}</button>
-      {p.mode === 'BOTH' && <button type="button" className="btn" disabled={p.disabled || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('CARE_LABEL')}>{loadingKind === 'CARE_LABEL' ? '准备中…' : '整单打印洗水唛'}</button>}
+      <button type="button" className="btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('PRICE_TAG')}>{loadingKind === 'PRICE_TAG' ? '准备中…' : '整单打印价格牌'}</button>
+      {p.mode === 'BOTH' && <button type="button" className="btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('CARE_LABEL')}>{loadingKind === 'CARE_LABEL' ? '准备中…' : '整单打印洗水唛'}</button>}
       {error && <span className="lp-badge lp-badge-danger" role="alert">{error}</span>}
       {batch && <LabelPrintModal api={api} batch={batch} title={`${p.documentNumber} · 整单打印${batch.labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`} onClose={() => setBatch(null)} />}
     </span>

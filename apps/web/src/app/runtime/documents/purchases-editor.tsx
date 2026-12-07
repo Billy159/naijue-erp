@@ -1883,6 +1883,8 @@ export function PurchasesEditor(p: {
               <DocumentLabelHeaderActions
                 mode="BOTH"
                 documentNumber={initH?.number ?? '进货单草稿'}
+                disabled={dirty || actionLocked || rows.some(r => Object.entries(r.cells).some(([sizeKey, cell]) => (Math.abs(Number(cell.quantity)) || 0) > 0 && !(cell.skuId ?? r.skuBySize[sizeKey])))}
+                disabledReason="请先保存当前进货单修改（生成新尺码规格）后再打印标签"
                 lines={rows.flatMap<DocumentLabelLineInput>(r =>
                   Object.entries(r.cells).flatMap(([sizeKey, cell]) => {
                     const skuId = cell.skuId ?? r.skuBySize[sizeKey];
