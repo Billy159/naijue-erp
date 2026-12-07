@@ -71,7 +71,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       if (!ex) return null;
       const exActor = ex.created_by_account_id ? String(ex.created_by_account_id) : null;
       if (String(ex.hall_id) !== input.hallId || String(ex.source) !== input.source || exActor !== actorAccountId) throw new ReplenishmentError("CONFLICT", "请求标识冲突，请刷新后重试", 409);
-      return this.getOrderDetail(String(ex.id), input.hallId);
+      return this.getOrderDetail(String(ex.id), input.hallId, true);
     };
     const existing = await lookupIdempotent();
     if (existing) return existing;

@@ -283,26 +283,31 @@ function groupEditorRows(rows: readonly EditorRow[]): readonly { readonly key: s
 }
 
 interface PendingErpCreate { key: string; hallId: string; authorName: string; note: string; rows: EditorRow[]; qtyBySku: Record<string, number> }
-const erpPendingCreateKey = (accountId: string) => `naijue.replenish.erp.pendingCreate.${accountId}`;
+const erpPendingCreatePrefix = (accountId: string) => `naijue.replenish.erp.pendingCreate.${accountId}.`;
 function loadErpPendingCreate(accountId: string): PendingErpCreate | null {
   try {
-    const raw = window.localStorage.getItem(erpPendingCreateKey(accountId));
-    if (!raw) return null;
-    const p = JSON.parse(raw) as Partial<PendingErpCreate>;
-    return typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && Array.isArray(p.rows) && p.qtyBySku && typeof p.qtyBySku === 'object'
-      ? { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, rows: p.rows as EditorRow[], qtyBySku: p.qtyBySku as Record<string, number> }
-      : null;
-  } catch { return null; }
-}
-function saveErpPendingCreate(accountId: string, val: PendingErpCreate | null) {
-  try {
-    const k = erpPendingCreateKey(accountId);
-    if (val) window.localStorage.setItem(k, JSON.stringify(val));
-    else window.localStorage.removeItem(k);
+    const prefix = erpPendingCreatePrefix(accountId);
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith(prefix)) continue;
+      const raw = window.localStorage.getItem(k);
+      if (!raw) continue;
+      const p = JSON.parse(raw) as Partial<PendingErpCreate>;
+      if (typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && Array.isArray(p.rows) && p.qtyBySku && typeof p.qtyBySku === 'object') {
+        return { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, rows: p.rows as EditorRow[], qtyBySku: p.qtyBySku as Record<string, number> };
+      }
+    }
   } catch {}
+  return null;
+}
+function saveErpPendingCreate(accountId: string, val: PendingErpCreate) {
+  try { window.localStorage.setItem(`${erpPendingCreatePrefix(accountId)}${val.key}`, JSON.stringify(val)); } catch {}
+}
+function removeErpPendingCreate(accountId: string, key: string) {
+  try { window.localStorage.removeItem(`${erpPendingCreatePrefix(accountId)}${key}`); } catch {}
 }
 
-export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void }) {
+export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
   const isSales = p.role === 'SALESPERSON';
   const savedPending = useRef(p.initialPrefill ? null : loadErpPendingCreate(p.accountId)).current;
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [hallId, setHallId] = useState(savedPending?.hallId ?? p.initialPrefill?.hallId ?? p.defaultHallId ?? '');
@@ -352,21 +357,29 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
     setSubmitting(true); setPendingSubmit(true); p.onWritingChange?.(true);
-    saveErpPendingCreate(p.accountId, { key: submitKey.current, hallId, authorName, note, rows, qtyBySku });
+    const reqKey = submitKey.current;
+    saveErpPendingCreate(p.accountId, { key: reqKey, hallId, authorName, note, rows, qtyBySku });
     let stillPending = true;
     try {
-      const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items });
+      const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: reqKey, items });
       stillPending = false;
-      saveErpPendingCreate(p.accountId, null);
+      removeErpPendingCreate(p.accountId, reqKey);
       setPendingSubmit(false);
       submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      p.notify(`已提交补货单 ${r.order.number}`); p.onWritingChange?.(false); p.onCreated(r.order);
+      p.notify(r.order.status === 'WITHDRAWN' ? `原补货单 ${r.order.number} 已创建并已撤回` : `已提交补货单 ${r.order.number}`); p.onWritingChange?.(false); p.onCreated(r.order);
     } catch (e) {
+      if (e instanceof HttpQueryError && e.kind === 'unauthenticated') {
+        stillPending = false;
+        setPendingSubmit(false);
+        p.onWritingChange?.(false);
+        p.denied(e);
+        return;
+      }
       const definitiveReject = (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429)
         || (e instanceof HttpQueryError && e.kind === 'forbidden');
       if (definitiveReject) {
         stillPending = false;
-        saveErpPendingCreate(p.accountId, null);
+        removeErpPendingCreate(p.accountId, reqKey);
         setPendingSubmit(false);
       }
       p.notify(e instanceof Error ? e.message : '提交补货单失败');

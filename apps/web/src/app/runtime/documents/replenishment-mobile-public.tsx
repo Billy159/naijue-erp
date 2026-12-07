@@ -5,20 +5,28 @@ import { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicRep
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
 
 interface CartItem { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly sizeName: string; readonly quantity: number; readonly stockRef: string | null }
-const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author', LS_RETRY_PREFIX = 'naijue.replenish.public.retry.', LS_PENDING_CREATE = 'naijue.replenish.public.pendingCreate';
+const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author', LS_RETRY_PREFIX = 'naijue.replenish.public.retry.', LS_PENDING_CREATE_PREFIX = 'naijue.replenish.public.pendingCreate.';
 interface PendingMobileCreate { key: string; hallId: string; authorName: string; note: string; cart: Record<string, CartItem> }
 function loadMobilePendingCreate(): PendingMobileCreate | null {
   try {
-    const raw = localStorage.getItem(LS_PENDING_CREATE);
-    if (!raw) return null;
-    const p = JSON.parse(raw) as Partial<PendingMobileCreate>;
-    return typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && p.cart && typeof p.cart === 'object'
-      ? { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, cart: p.cart as Record<string, CartItem> }
-      : null;
-  } catch { return null; }
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(LS_PENDING_CREATE_PREFIX)) continue;
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const p = JSON.parse(raw) as Partial<PendingMobileCreate>;
+      if (typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && p.cart && typeof p.cart === 'object') {
+        return { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, cart: p.cart as Record<string, CartItem> };
+      }
+    }
+  } catch {}
+  return null;
 }
-function saveMobilePendingCreate(val: PendingMobileCreate | null) {
-  try { if (val) localStorage.setItem(LS_PENDING_CREATE, JSON.stringify(val)); else localStorage.removeItem(LS_PENDING_CREATE); } catch {}
+function saveMobilePendingCreate(val: PendingMobileCreate) {
+  try { localStorage.setItem(`${LS_PENDING_CREATE_PREFIX}${val.key}`, JSON.stringify(val)); } catch {}
+}
+function removeMobilePendingCreate(key: string) {
+  try { localStorage.removeItem(`${LS_PENDING_CREATE_PREFIX}${key}`); } catch {}
 }
 
 function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentClient }) {
@@ -47,7 +55,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   const showToast = (m: string) => { setToast(m); window.clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(''), 3400); };
   const stopCamera = () => { setScanning(false); streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; };
 
-  useEffect(() => { void client.listStores().then(r => { setStores(r.stores); if ((!hallId || !r.stores.some(s => s.hallId === hallId)) && r.stores[0]) setHallId(r.stores[0].hallId); }, e => setLinkError(e instanceof Error ? e.message : '补货表链接无效')); return () => stopCamera(); }, [client]);
+  useEffect(() => { void client.listStores().then(r => { setStores(r.stores); if (!savedPending && (!hallId || !r.stores.some(s => s.hallId === hallId)) && r.stores[0]) setHallId(r.stores[0].hallId); }, e => setLinkError(e instanceof Error ? e.message : '补货表链接无效')); return () => stopCamera(); }, [client]);
   useEffect(() => { if (!hallId) return; let cancelled = false; setOrders([]); setOrdersErr(''); try { localStorage.setItem(LS_HALL, hallId); } catch {} void client.listOrders(hallId).then(r => { if (!cancelled) setOrders(r.items); }, e => { if (!cancelled) setOrdersErr(e instanceof Error ? e.message : '加载本店进度失败'); }); return () => { cancelled = true; }; }, [hallId, subTab, listTick, client]);
   useEffect(() => { if (!pendingSubmit) submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, cart, pendingSubmit]);
   useEffect(() => { try { localStorage.setItem(LS_AUTHOR, authorName); } catch {} }, [authorName]);
@@ -81,19 +89,20 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     if (!hallId) { showToast('请选择所属门店'); return; }
     if (!items.length && !note.trim()) { showToast('请先轻点尺码选货，或在备注栏填写需求'); return; }
     setBusy(true); setPendingSubmit(true);
-    saveMobilePendingCreate({ key: submitKey.current, hallId, authorName, note, cart });
+    const reqKey = submitKey.current;
+    saveMobilePendingCreate({ key: reqKey, hallId, authorName, note, cart });
     try {
-      const r = await client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items });
-      saveMobilePendingCreate(null);
+      const r = await client.createOrder({ hallId, authorName, note, clientRequestKey: reqKey, items });
+      removeMobilePendingCreate(reqKey);
       setPendingSubmit(false);
       submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       setCart({}); setNote(''); setActiveProduct(null); setSearch(''); setSubTab('list');
       const bufMins = Math.max(0, Math.round((new Date(r.order.printReadyAt).getTime() - new Date(r.order.createdAt).getTime()) / 60000));
-      showToast(r.order.canWithdraw && bufMins > 0 ? `已提交 ${r.order.number}！${bufMins} 分钟内可撤回` : `已提交 ${r.order.number}`);
+      showToast(r.order.status === 'WITHDRAWN' ? `原补货单 ${r.order.number} 已创建并已撤回` : r.order.canWithdraw && bufMins > 0 ? `已提交 ${r.order.number}！${bufMins} 分钟内可撤回` : `已提交 ${r.order.number}`);
       setListTick(v => v + 1);
     } catch (e) {
       if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) {
-        saveMobilePendingCreate(null);
+        removeMobilePendingCreate(reqKey);
         setPendingSubmit(false);
       }
       showToast(e instanceof Error ? e.message : '提交失败');
@@ -137,7 +146,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
           <div style={{ padding: '12px 12px 84px', display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
             {pendingSubmit && !busy && <div style={{ background: '#fff3e0', color: '#b25e09', borderRadius: 10, padding: '8px 12px', fontSize: 12 }}>上次提交未收到服务器回执，已锁定当前内容；请直接点击底部「重试确认提交」核实结果，避免重复下单。</div>}
             <div style={{ background: '#fff', borderRadius: 12, padding: 12, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-              <div><div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>门店 <span style={{ color: '#b42318' }}>*</span></div><select disabled={formLocked} value={hallId} onChange={e => setHallId(e.target.value)} style={{ width: '100%', border: 0, borderRadius: 8, background: '#f2f3f5', padding: '8px 10px', fontSize: 13, fontWeight: 500 }}>{stores.map(s => <option key={s.hallId} value={s.hallId}>{s.hallName}</option>)}</select></div>
+              <div><div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>门店 <span style={{ color: '#b42318' }}>*</span></div><select disabled={formLocked} value={hallId} onChange={e => setHallId(e.target.value)} style={{ width: '100%', border: 0, borderRadius: 8, background: '#f2f3f5', padding: '8px 10px', fontSize: 13, fontWeight: 500 }}>{hallId && !stores.some(s => s.hallId === hallId) && <option value={hallId}>原提交门店</option>}{stores.map(s => <option key={s.hallId} value={s.hallId}>{s.hallName}</option>)}</select></div>
               <div><div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>填写人（选填）</div><input disabled={formLocked} type="text" value={authorName} onChange={e => setAuthorName(e.target.value)} placeholder="姓名" style={{ width: '100%', border: 0, borderRadius: 8, background: '#f2f3f5', padding: '8px 10px', fontSize: 13 }} /></div>
             </div>
             <div style={{ background: '#fff', borderRadius: 12, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
