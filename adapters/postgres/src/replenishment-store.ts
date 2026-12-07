@@ -198,6 +198,6 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     return r ? { carrier: String(r.carrier), isSigned: Boolean(r.is_signed), tracks: Array.isArray(r.tracks) ? (r.tracks as ReplenishmentTrackingStep[]) : [], fetchedAt: new Date(String(r.fetched_at)).toISOString() } : null;
   }
   async saveTrackingCache(input: { readonly trackingNo: string; readonly carrier: string; readonly phoneLast4: string; readonly isSigned: boolean; readonly tracks: readonly ReplenishmentTrackingStep[] }): Promise<void> {
-    await this.query(`INSERT INTO naijue_erp.replenishment_tracking_cache (tracking_no,carrier,phone_last4,is_signed,tracks,fetched_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (tracking_no) DO UPDATE SET carrier=EXCLUDED.carrier,phone_last4=EXCLUDED.phone_last4,is_signed=EXCLUDED.is_signed,tracks=EXCLUDED.tracks,fetched_at=EXCLUDED.fetched_at`, [input.trackingNo, input.carrier, input.phoneLast4 || null, input.isSigned, JSON.stringify(input.tracks), this.now()]);
+    await this.query(`INSERT INTO naijue_erp.replenishment_tracking_cache (tracking_no,carrier,phone_last4,is_signed,tracks,fetched_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (tracking_no) DO UPDATE SET carrier=EXCLUDED.carrier,phone_last4=EXCLUDED.phone_last4,is_signed=EXCLUDED.is_signed,tracks=EXCLUDED.tracks,fetched_at=EXCLUDED.fetched_at WHERE NOT replenishment_tracking_cache.is_signed OR EXCLUDED.is_signed`, [input.trackingNo, input.carrier, input.phoneLast4 || null, input.isSigned, JSON.stringify(input.tracks), this.now()]);
   }
 }
