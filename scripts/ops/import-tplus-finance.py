@@ -410,6 +410,12 @@ def build_migration_sql(
                 f"WHERE c.kind = 'EXPENSE' AND c.code = {sql_str(code)} AND c.version = 1 "
                 f"AND p.kind = 'EXPENSE' AND p.code = {sql_str(pcode)};"
             )
+        elif code and not pcode:
+            lines.append(
+                f"UPDATE naijue_erp.finance_category "
+                f"SET parent_id = NULL "
+                f"WHERE kind = 'EXPENSE' AND code = {sql_str(code)} AND version = 1 AND parent_id IS NOT NULL;"
+            )
 
     for r in inc_cat_rows:
         code = r.get("收入编码", "").strip()
@@ -426,6 +432,14 @@ def build_migration_sql(
             f"ON CONFLICT (kind, code) DO UPDATE SET name = EXCLUDED.name WHERE naijue_erp.finance_category.version = 1;"
         )
         stats["income_categories"] += 1
+
+    # Recompute is_leaf truthfully AFTER all parent_id moves/inserts so both app-added children and
+    # moved children keep every category's is_leaf flag consistent with live parent_id references.
+    lines.append(
+        "UPDATE naijue_erp.finance_category p "
+        "SET is_leaf = NOT EXISTS (SELECT 1 FROM naijue_erp.finance_category c WHERE c.parent_id = p.id) "
+        "WHERE p.is_leaf IS DISTINCT FROM (NOT EXISTS (SELECT 1 FROM naijue_erp.finance_category c WHERE c.parent_id = p.id));"
+    )
 
     # Default income category used solely when converting red-ink expense refunds into OTHER_INCOME
     default_inc_cat = cat_id_by_key.get(("INCOME", "001")) or next((v for (k, _), v in cat_id_by_key.items() if k == "INCOME"), None)
@@ -518,6 +532,8 @@ def build_migration_sql(
     def resolve_party(code: str, name: str, prefer: str = "SUPPLIER") -> tuple[str, str]:
         c = (code or "").strip()
         n = (name or "").strip()
+        if not c and not n:
+            raise ValueError("Missing counterparty code and name; cannot fabricate empty other_party")
         # Exact code match across ALL THREE party tables ALWAYS takes precedence over name match
         if prefer == "SUPPLIER":
             if c in sup_by_code:
@@ -1512,7 +1528,11 @@ def build_migration_sql(
             neg_settlements = [(str(aid), Decimal(rem)) for aid, rem in neg_list if Decimal(rem) > ZERO]
             net_cash = sum((a for _, a in pos_settlements), ZERO) - sum((a for _, a in neg_settlements), ZERO)
             disc = Decimal(info["discount"])  # type: ignore[arg-type]
-            pkind, pid = resolve_party(str(info["sup_code"]), str(info["sup_name"]), "SUPPLIER")
+            pkind, pid = (
+                resolve_party(str(info["sup_code"]), str(info["sup_name"]), "SUPPLIER")
+                if (net_cash != ZERO or disc != ZERO)
+                else ("", "")
+            )
             base_note = info["note"] if isinstance(info["note"], str) else None
 
             if net_cash > ZERO:
@@ -1705,7 +1725,11 @@ def build_migration_sql(
             neg_settlements = [(str(aid), Decimal(rem)) for aid, rem in neg_list if Decimal(rem) > ZERO]
             net_cash = sum((a for _, a in pos_settlements), ZERO) - sum((a for _, a in neg_settlements), ZERO)
             disc = Decimal(info["discount"])  # type: ignore[arg-type]
-            pkind, pid = resolve_party(str(info["ccode"]), str(info["cname"]), "CUSTOMER")
+            pkind, pid = (
+                resolve_party(str(info["ccode"]), str(info["cname"]), "CUSTOMER")
+                if (net_cash != ZERO or disc != ZERO)
+                else ("", "")
+            )
             base_note = info["note"] if isinstance(info["note"], str) else None
 
             if net_cash > ZERO:
@@ -2017,7 +2041,7 @@ def build_migration_sql(
                         raise ValueError(
                             f"Unsupported non-zero net cash inflow ({settle_sum}) on zero-net non-capital income document {num}"
                         )
-                for stale_sfx in ("", "-EX", "-IN", "-ZIN"):
+                for stale_sfx in ("", "-AP", "-EX", "-IN", "-ZIN"):
                     if stale_sfx not in emitted_sr_companions:
                         lines.append(
                             f"DELETE FROM naijue_erp.finance_document "
@@ -2076,6 +2100,11 @@ def build_migration_sql(
                         settlements=signed_settlements,
                         where_sql_guard=companion_guard,
                     )
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
+                )
             elif net_total > ZERO:
                 raw_inc_lines: list[tuple[str, Decimal, str | None]] = []
                 for ic, iname, lamt in raw_lines:
@@ -2116,6 +2145,32 @@ def build_migration_sql(
                     settlements=signed_settlements,
                     where_sql_guard=companion_guard,
                 )
+                # If an operating income bill has an unreceived remainder tied to a counterparty, record AR via PARTY_ADJUST
+                unreceived = inc_total - settle_sum
+                sr_pcode = str(info["pcode"])
+                sr_pname = str(info["pname"])
+                if unreceived > ZERO and (sr_pcode or sr_pname):
+                    sr_pkind, sr_pid = resolve_party(sr_pcode, sr_pname, "CUSTOMER")
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SR_AP:{num}",
+                        number=f"T-{num}-AP",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=str(info["date"]),
+                        party_kind=sr_pkind,
+                        party_id=sr_pid,
+                        adjust_direction="RECEIVABLE_UP",
+                        total_amount=unreceived,
+                        note=f"[原T+收入单未收挂账] {info['note'] or num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        require_parent_synced_number=f"T-{num}",
+                    )
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
+                    )
             elif net_total < ZERO:
                 # Fail closed instead of silently fabricating phantom AR, fake expenses, or dropping cash
                 raise ValueError(
