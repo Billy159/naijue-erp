@@ -182,16 +182,16 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const nowIso = this.now();
     if (opts?.mode === "release") {
       const rr = opts.expectedClaimedAt
-        ? await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=NULL,print_claim_source=NULL,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claimed_at=$3::timestamptz AND print_claim_source='MANUAL' RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at`, [orderId, nowIso, opts.expectedClaimedAt])
+        ? await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=NULL,print_claim_source=NULL,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claim_source='MANUAL:' || $3::text RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at`, [orderId, nowIso, opts.expectedClaimedAt])
         : { rows: [] };
       const rf = rr.rows[0]; return { printCount: Number(rf?.print_count ?? 0), printedAt: rf?.printed_at ? toIso(rf.printed_at) : nowIso };
     }
     const manualLeaseUntil = new Date(new Date(nowIso).getTime() + 13 * 60_000).toISOString();
     if (opts?.mode === "claim") {
-      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=CASE WHEN $4::timestamptz IS NOT NULL AND print_claim_source='MANUAL' AND print_claimed_at=$4::timestamptz AND print_claimed_at>$2::timestamptz - interval '120 seconds' THEN print_claimed_at ELSE $3::timestamptz END,print_claim_source='MANUAL',updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds' OR ($4::timestamptz IS NOT NULL AND print_claim_source='MANUAL' AND print_claimed_at=$4::timestamptz)) RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,print_claimed_at`, [orderId, nowIso, manualLeaseUntil, opts.expectedClaimedAt ?? null]);
+      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,print_claim_source=CASE WHEN $4::text IS NOT NULL AND print_claim_source='MANUAL:' || $4::text THEN print_claim_source ELSE 'MANUAL:' || $3::text END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds' OR ($4::text IS NOT NULL AND print_claim_source='MANUAL:' || $4::text)) RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,substring(print_claim_source from 8) AS claim_token`, [orderId, nowIso, manualLeaseUntil, opts.expectedClaimedAt ?? null]);
       if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或正在打印中，请稍候", 409);
       const f = res.rows[0]!;
-      return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at), ...(f.print_claimed_at ? { claimedAt: toIso(f.print_claimed_at) } : {}) };
+      return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at), ...(f.claim_token ? { claimedAt: String(f.claim_token) } : {}) };
     }
     if (opts?.idempotent) {
       const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=CASE WHEN print_claim_source='AGENT' OR print_claimed_at<=$2::timestamptz - interval '120 seconds' THEN NULL ELSE print_claimed_at END,print_claim_source=CASE WHEN print_claim_source='AGENT' OR print_claimed_at<=$2::timestamptz - interval '120 seconds' THEN NULL ELSE print_claim_source END,printed_at=COALESCE(printed_at,$2),agent_acked_at=COALESCE(agent_acked_at,$2),print_count=CASE WHEN agent_acked_at IS NULL THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, nowIso]);
@@ -199,7 +199,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at) };
     }
     if (!opts?.expectedClaimedAt) throw new ReplenishmentError("PRINT_CLAIM_REQUIRED", "请先点击「打印」获取本次打印占用后再确认已出纸", 409);
-    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,print_claim_source=NULL,last_confirmed_claim_at=$3::timestamptz,printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claimed_at=$3::timestamptz AND print_claim_source='MANUAL' RETURNING print_count,printed_at`, [orderId, nowIso, opts.expectedClaimedAt]);
+    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,print_claim_source=NULL,last_confirmed_claim_at=$3::timestamptz,printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claim_source='MANUAL:' || $3::text RETURNING print_count,printed_at`, [orderId, nowIso, opts.expectedClaimedAt]);
     if (res.rows.length) { const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at) }; }
     const ex = (await this.query(`SELECT print_status,print_count,printed_at,last_confirmed_claim_at FROM naijue_erp.replenishment_order WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId])).rows[0];
     if (ex && String(ex.print_status) === "PRINTED" && ex.last_confirmed_claim_at && ex.printed_at && toMs(ex.last_confirmed_claim_at) === new Date(opts.expectedClaimedAt).getTime()) {

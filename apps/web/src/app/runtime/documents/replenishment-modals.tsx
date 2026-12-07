@@ -22,9 +22,10 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [live, setLive] = useState<ReplenishmentOrderDetailDto | null>(null), [claimedAt, setClaimedAt] = useState<string | null>(null);
   const claimedRef = useRef<{ orderId: string; claimedAt: string } | null>(null);
   const mountedRef = useRef(true);
+  const confirmingRef = useRef(false);
   useEffect(() => {
     const prev = claimedRef.current;
-    if (prev && prev.orderId !== p.order?.id) {
+    if (prev && prev.orderId !== p.order?.id && !confirmingRef.current) {
       claimedRef.current = null;
       void p.client.markPrinted(prev.orderId, undefined, 'release', prev.claimedAt).catch(() => {});
     }
@@ -35,7 +36,7 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
     return () => {
       mountedRef.current = false;
       const active = claimedRef.current;
-      if (active) {
+      if (active && !confirmingRef.current) {
         claimedRef.current = null;
         void p.client.markPrinted(active.orderId, undefined, 'release', active.claimedAt).catch(() => {});
       }
@@ -76,7 +77,7 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
       if (mountedRef.current) setErr(e instanceof Error ? e.message : '补货单已被撤回或自动打印正在出纸中，请稍候');
     } finally { if (mountedRef.current) setBusy(false); }
   };
-  const markDone = async () => { if (!claimedAt) return; setBusy(true); setErr(''); try { const res = await p.onPrinted(order, claimedAt), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; claimedRef.current = null; setClaimedAt(null); setLive(next); } catch (e) { if (e instanceof ReplenishmentHttpError && e.status === 409) { claimedRef.current = null; setClaimedAt(null); } setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
+  const markDone = async () => { if (!claimedAt) return; setBusy(true); setErr(''); confirmingRef.current = true; try { const res = await p.onPrinted(order, claimedAt), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; claimedRef.current = null; if (mountedRef.current) { setClaimedAt(null); setLive(next); } } catch (e) { if (e instanceof ReplenishmentHttpError && e.status === 409) { claimedRef.current = null; if (mountedRef.current) setClaimedAt(null); } if (mountedRef.current) setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { confirmingRef.current = false; if (mountedRef.current) setBusy(false); } };
   return (
     <StandardOverlay title={`打印预览 · ${order.number}（${order.storeName}）`} closeLabel="关闭打印预览" close={closeModal} closePlacement="header" width={900} footer={
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>

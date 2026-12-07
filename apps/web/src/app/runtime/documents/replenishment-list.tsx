@@ -205,7 +205,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
         ) : <span>分页资料尚未读取</span>}
       </div>
 
-      <ReplenishmentPrintModal order={printOrder} client={p.client} onClose={() => setPrintOrder(null)} onPrinted={async (ord, claimedAt) => { const r = await p.client.markPrinted(ord.id, p.scope.signal, 'confirm', claimedAt); p.notify(`已标记 ${ord.number} 打印`); loadList(applied, p.view.page, p.view.pageSize); return r; }} />
+      <ReplenishmentPrintModal order={printOrder} client={p.client} onClose={() => setPrintOrder(null)} onPrinted={async (ord, claimedAt) => { const r = await p.client.markPrinted(ord.id, undefined, 'confirm', claimedAt); p.notify(`已标记 ${ord.number} 打印`); loadList(applied, p.view.page, p.view.pageSize); return r; }} />
       <ReplenishmentShipModal targets={shipTargets} onClose={() => setShipTargets([])} onConfirm={async (ids, tks, exp) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal); p.notify(tks.length ? `已完成 ${ids.length} 张补货单` : `已无单号完成 ${ids.length} 张补货单`); loadList(applied, p.view.page, p.view.pageSize); }} />
       <ReplenishmentLogisticsModal order={logisticsOrder} client={p.client} onClose={() => setLogisticsOrder(null)} notify={p.notify} />
       <ReplenishmentSettingsModal visible={settingsOpen} config={config} onClose={() => setSettingsOpen(false)} notify={p.notify} onSave={async patch => { setConfig((await p.client.updateConfig(patch, p.scope.signal)).config); p.notify('补货表设置已保存'); }} />
