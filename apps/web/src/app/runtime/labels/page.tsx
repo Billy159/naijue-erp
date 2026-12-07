@@ -303,7 +303,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                             const missingBc = labelKind === 'PRICE_TAG' && !cell.mainBarcode, val = qtyMap[cell.skuId] ?? '', sizeText = formatLabelSizeText(cell.offlineModel, cell.offlineSpec, sz.sizeName);
                             return (
                               <td key={sz.sizeId}><div className="lp-cell-box">
-                                <input type="text" inputMode="numeric" aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`} className={`lp-qty-input ${Number(val) > 0 ? 'has-qty' : ''}`} placeholder="0" disabled={missingBc} value={val} onChange={e => setQtyMap(prev => ({ ...prev, [cell.skuId]: e.target.value.replace(/[^\d]/g, '').slice(0, 4) }))} />
+                                <input type="text" inputMode="numeric" aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`} className={`lp-qty-input ${Number(val) > 0 ? 'has-qty' : ''}`} placeholder="0" disabled={missingBc} value={val} onChange={e => setQtyMap(prev => ({ ...prev, [cell.skuId]: e.target.value.replace(/[^\d]/g, '').slice(0, 7) }))} />
                                 <span className="lp-cell-model" title={sizeText}>{sizeText}</span>
                                 {missingBc ? <span className="lp-cell-nobc">缺主条码</span> : <button type="button" className="lp-cell-quick" disabled={!workspace.template || resolvingBatch} onClick={() => void handleResolveAndOpenModal([{ skuId: cell.skuId, quantity: 1 }])}>只打1张</button>}
                               </div></td>
