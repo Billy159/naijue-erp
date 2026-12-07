@@ -5,7 +5,7 @@ import { createPublicReplenishmentClient, type PublicReplenishmentClient } from 
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
 
 interface CartItem { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly sizeName: string; readonly quantity: number; readonly stockRef: string | null }
-const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author';
+const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author', LS_RETRY = 'naijue.replenish.public.retryWithdraws';
 
 function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentClient }) {
   const [subTab, setSubTab] = useState<'form' | 'list'>('form'), [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]);
@@ -14,7 +14,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   const [note, setNote] = useState(''), [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]);
   const [activeProduct, setActiveProduct] = useState<ReplenishmentProductStockDto | null>(null), [activeColor, setActiveColor] = useState('');
   const [cart, setCart] = useState<Record<string, CartItem>>({}), [orders, setOrders] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
-  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string; hallId: string }[]>([]);
+  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string; hallId: string }[]>(() => { try { const raw = JSON.parse(localStorage.getItem(LS_RETRY) ?? '[]'); return Array.isArray(raw) ? raw.filter((x): x is { id: string; number: string; hallId: string } => Boolean(x && typeof x.id === 'string' && typeof x.number === 'string' && typeof x.hallId === 'string')) : []; } catch { return []; } });
   const videoRef = useRef<HTMLVideoElement | null>(null), streamRef = useRef<MediaStream | null>(null), timerRef = useRef<number | undefined>(undefined), toastTimer = useRef<number | undefined>(undefined), submitKey = useRef(`wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const showToast = (m: string) => { setToast(m); window.clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(''), 3400); };
   const stopCamera = () => { setScanning(false); streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; };
@@ -23,6 +23,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   useEffect(() => { if (!hallId) return; let cancelled = false; setOrders([]); setOrdersErr(''); try { localStorage.setItem(LS_HALL, hallId); } catch {} void client.listOrders(hallId).then(r => { if (!cancelled) setOrders(r.items); }, e => { if (!cancelled) setOrdersErr(e instanceof Error ? e.message : '加载本店进度失败'); }); return () => { cancelled = true; }; }, [hallId, subTab, client]);
   useEffect(() => { submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, cart]);
   useEffect(() => { try { localStorage.setItem(LS_AUTHOR, authorName); } catch {} }, [authorName]);
+  useEffect(() => { try { localStorage.setItem(LS_RETRY, JSON.stringify(retryWithdraws)); } catch {} }, [retryWithdraws]);
   useEffect(() => { if (subTab !== 'list') return; for (const o of orders) if (o.status === 'COMPLETED') for (const tk of o.trackings) if (!tracksByNo[tk.no]) void client.queryTracking(tk.no).then(r => setTracksByNo(old => ({ ...old, [tk.no]: r })), () => {}); }, [subTab, orders, client]);
 
   const onSearch = (v: string) => { setSearch(v); window.clearTimeout(timerRef.current); const q = v.trim(); if (!q) { setSuggestions([]); return; } timerRef.current = window.setTimeout(() => { void client.searchProductStock(q).then(r => setSuggestions(r.items), () => {}); }, 180); };
