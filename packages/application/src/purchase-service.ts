@@ -187,11 +187,13 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           });
           const priorCurrentById = new Map((previous?.lines ?? []).filter(l => l.isCurrent).map(l => [l.id, l]));
           const priorCurrentSkuIds = new Set((previous?.lines ?? []).filter(l => l.isCurrent).map(l => l.skuId));
-          for (const skuId of new Set(resolvedSkuIds)) {
+          const uniqueResolvedSkuIds = [...new Set(resolvedSkuIds)];
+          await tx.prefetchSkuFacts?.(uniqueResolvedSkuIds);
+          for (const skuId of uniqueResolvedSkuIds) {
             const fact = await tx.getSkuFact(skuId);
             requireDomain(fact !== undefined && (fact.enabled || priorCurrentSkuIds.has(skuId)), "SKU_UNAVAILABLE", "包含已停用或不存在的商品规格");
           }
-          const snapshots = await tx.getCurrentPurchaseSnapshots([...new Set(resolvedSkuIds)]);
+          const snapshots = await tx.getCurrentPurchaseSnapshots(uniqueResolvedSkuIds);
           const number = previous
             ? previous.header.number
             : tx.reserveRuntimeDocumentNumber
@@ -247,7 +249,9 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
             requireDomain(currentApproveLines.length > 0, "EMPTY_DOCUMENT", "空明细进货单不能审核");
             requireDomain((await tx.getSupplierFact(previous.header.supplierId)) !== undefined, "SUPPLIER_UNAVAILABLE", "所选供应商不可用");
             requireDomain((await tx.getWarehouseFact(previous.header.warehouseId)) !== undefined, "WAREHOUSE_UNAVAILABLE", "所选仓库不可用");
-            for (const skuId of new Set(currentApproveLines.map(l => l.skuId))) {
+            const approveSkuIds = [...new Set(currentApproveLines.map(l => l.skuId))];
+            await tx.prefetchSkuFacts?.(approveSkuIds);
+            for (const skuId of approveSkuIds) {
               const fact = await tx.getSkuFact(skuId);
               requireDomain(fact !== undefined && fact.inSizeGroup !== false, "SKU_UNAVAILABLE", "包含已删除或已移出当前尺码组的商品规格，请移除后再审核");
             }

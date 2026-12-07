@@ -1,3 +1,4 @@
+import { parseDocumentSkuSelection } from "../../../packages/application/src/document-specification.ts";
 import type { DocumentSpecificationResolution } from "../../../packages/application/src/document-specification.ts";
 import type {
   PurchaseAuditRow, PurchaseCurrentIdentity, PurchaseDocument, PurchaseReceiptRow, PurchaseResult,
@@ -117,6 +118,8 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   private balancesLocked = false;
   private readonly balances: PostgresPostingBalances;
   private readonly previousLines = new Map<EntityId<"purchaseLine">, PurchaseLineRow>();
+  private readonly lockedProducts = new Set<string>();
+  private readonly skuFacts = new Map<EntityId<"sku">, PurchaseSkuFact | null>();
   private readonly client: PgSalesClient;
   private readonly pool: PgSalesPool;
   private readonly runtime27: Runtime27CommandCapability | undefined;
@@ -157,13 +160,36 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     const bound = () => requireDomain(this.active && input.scope.kind === "PURCHASE" && input.scope.actor.accountId === this.receiptActor
       && input.scope.documentId === this.loaded?.id, "TRANSACTION_SCOPE", "Specification resolution requires bound purchase SAVE");
     bound(); await this.getCurrentPurchaseIdentity(input.scope.actor.accountId);
-    if (input.selections.every(s => typeof s.skuId === "string" && s.spec === undefined)) {
-      const ids = input.selections.map(s => entityId("sku", s.skuId!));
-      if (this.standardCatalogue) await this.standardCatalogue.assertExistingSkus(ids);
-      bound(); return ids;
+    const selections = input.selections.map(parseDocumentSkuSelection);
+    const specProductIds = new Set<string>();
+    const existingSkuIds: EntityId<"sku">[] = [];
+    for (const selected of selections) {
+      if (selected.spec) specProductIds.add(selected.spec.productId);
+      else existingSkuIds.push(entityId("sku", selected.skuId));
     }
-    requireDomain(this.runtime27 && this.standardCatalogue, "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Runtime27 catalogue authority required");
-    return resolveNativeDocumentSpecifications({ pool: this.pool, client: this.client, runtime: this.runtime27, catalogue: this.standardCatalogue, assertBound: bound }, input);
+    if (specProductIds.size > 0) {
+      requireDomain(this.runtime27 && this.standardCatalogue, "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Runtime27 catalogue authority required");
+    }
+    const existingProductIds = existingSkuIds.length > 0
+      ? (await this.query("SELECT DISTINCT product_id FROM naijue_erp.sku WHERE id = ANY($1::uuid[])", [[...new Set(existingSkuIds)]])).rows.map(r => id("product", r.product_id))
+      : [];
+    const allProductIds = [...new Set([...specProductIds, ...existingProductIds])].sort();
+    for (const pid of allProductIds) {
+      if (specProductIds.has(pid)) {
+        await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:product:${pid}`]);
+        await this.query("SELECT id FROM naijue_erp.product WHERE id = $1::uuid FOR UPDATE", [pid]);
+        this.lockedProducts.add(pid);
+      } else if (!this.lockedProducts.has(pid)) {
+        await this.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", [`naijue:product:${pid}`]);
+        await this.query("SELECT id FROM naijue_erp.product WHERE id = $1::uuid FOR SHARE", [pid]);
+        this.lockedProducts.add(pid);
+      }
+    }
+    if (specProductIds.size === 0) {
+      if (this.standardCatalogue) await this.standardCatalogue.assertExistingSkus(existingSkuIds);
+      bound(); return existingSkuIds;
+    }
+    return resolveNativeDocumentSpecifications({ pool: this.pool, client: this.client, runtime: this.runtime27!, catalogue: this.standardCatalogue!, assertBound: bound }, input);
   }
   async getCurrentPurchaseSnapshots(skuIds: readonly EntityId<"sku">[]) {
     requireDomain(this.loaded !== undefined, "TRANSACTION_SCOPE", "Load purchase before snapshots");
@@ -177,7 +203,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
       JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
       JOIN naijue_erp.size sz ON sz.id = s.size_id
       WHERE s.id = ANY($1::uuid[]) AND p.deleted_at IS NULL AND pc.deleted_at IS NULL AND c.deleted_at IS NULL AND f.deleted_at IS NULL
-      ORDER BY s.id FOR SHARE OF s, p, pc, c, f, sz`, [ids])).rows;
+      ORDER BY p.id, pc.id, c.id, f.id, sz.id, s.id FOR SHARE OF p, pc, c, f, sz, s`, [ids])).rows;
     requireDomain(rows.length === ids.length, "SKU_UNAVAILABLE", "包含不可用的商品规格");
     const mains = new Map<EntityId<"sku">, string>();
     const mainRows = (await this.query(`SELECT sku_id, barcode FROM naijue_erp.sku_barcode
@@ -260,8 +286,17 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     const row = (await this.query("SELECT id, enabled FROM naijue_erp.supplier WHERE id = $1::uuid FOR SHARE", [supplierId])).rows[0];
     return row ? { id: id("supplier", row.id), enabled: booleanValue(row.enabled) } : undefined;
   }
-  async getSkuFact(skuId: EntityId<"sku">): Promise<PurchaseSkuFact | undefined> {
-    const row = (await this.query(`SELECT s.id,
+  async prefetchSkuFacts(skuIds: readonly EntityId<"sku">[]): Promise<void> {
+    const missing = [...new Set(skuIds.map(v => entityId("sku", v)))].filter(sid => !this.skuFacts.has(sid)).sort();
+    if (missing.length === 0) return;
+    const productRows = (await this.query("SELECT DISTINCT product_id FROM naijue_erp.sku WHERE id = ANY($1::uuid[]) ORDER BY product_id", [missing])).rows;
+    const unlockedProducts = productRows.map(r => id("product", r.product_id)).filter(pid => !this.lockedProducts.has(pid)).sort();
+    for (const pid of unlockedProducts) {
+      await this.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", [`naijue:product:${pid}`]);
+      await this.query("SELECT id FROM naijue_erp.product WHERE id = $1::uuid FOR SHARE", [pid]);
+      this.lockedProducts.add(pid);
+    }
+    const rows = (await this.query(`SELECT s.id,
       (p.deleted_at IS NULL AND pc.deleted_at IS NULL AND c.deleted_at IS NULL AND f.deleted_at IS NULL) AS retainable,
       EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = s.size_id) AS in_size_group,
       (s.enabled AND p.enabled AND c.enabled AND f.enabled
@@ -269,9 +304,19 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
       FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id
       JOIN naijue_erp.product_category pc ON pc.id = p.category_id
       JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
-      WHERE s.id = $1::uuid FOR SHARE OF s, p, pc, c, f`, [skuId])).rows[0];
-    if (!row || !booleanValue(row.retainable)) return undefined;
-    return { id: id("sku", row.id), enabled: booleanValue(row.enabled), inSizeGroup: booleanValue(row.in_size_group) };
+      WHERE s.id = ANY($1::uuid[]) ORDER BY p.id, pc.id, c.id, f.id, s.id FOR SHARE OF p, pc, c, f, s`, [missing])).rows;
+    for (const sid of missing) this.skuFacts.set(sid, null);
+    for (const row of rows) {
+      const sid = id("sku", row.id);
+      if (booleanValue(row.retainable)) {
+        this.skuFacts.set(sid, { id: sid, enabled: booleanValue(row.enabled), inSizeGroup: booleanValue(row.in_size_group) });
+      }
+    }
+  }
+  async getSkuFact(skuId: EntityId<"sku">): Promise<PurchaseSkuFact | undefined> {
+    const sid = entityId("sku", skuId);
+    if (!this.skuFacts.has(sid)) await this.prefetchSkuFacts([sid]);
+    return this.skuFacts.get(sid) ?? undefined;
   }
   async lockBalances(keys: readonly { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }[]): Promise<void> {
     requireDomain(this.loaded && !this.balancesLocked && keys.length > 0, "TRANSACTION_SCOPE", "Lock complete posting set once");
@@ -343,18 +388,25 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
       await this.query("UPDATE naijue_erp.purchase_line SET is_current = false WHERE purchase_id = $1 AND id = ANY($2::uuid[]) AND is_current", [h.id, freedIds]);
     }
     for (const l of changed) {
+      const prev = this.previousLines.get(l.id);
+      if (!l.isCurrent) {
+        requireDomain(prev !== undefined && prev.isCurrent && requestHash({ ...prev, isCurrent: false }) === requestHash(l),
+          "FOREIGN_LINE_ID", "Retired purchase line must match previous line");
+        continue;
+      }
       const s = l.snapshot;
-      const row = await this.query(`INSERT INTO naijue_erp.purchase_line (id,purchase_id,line_no,sku_id,quantity,unit_price,line_amount,
-        product_code_snapshot,product_name_snapshot,color_name_snapshot,fit_name_snapshot,size_name_snapshot,barcode_snapshot,is_current)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-        ON CONFLICT (id) DO UPDATE SET line_no=EXCLUDED.line_no, sku_id=EXCLUDED.sku_id, quantity=EXCLUDED.quantity,
-          unit_price=EXCLUDED.unit_price, line_amount=EXCLUDED.line_amount,
-          product_code_snapshot=EXCLUDED.product_code_snapshot, product_name_snapshot=EXCLUDED.product_name_snapshot,
-          color_name_snapshot=EXCLUDED.color_name_snapshot, fit_name_snapshot=EXCLUDED.fit_name_snapshot,
-          size_name_snapshot=EXCLUDED.size_name_snapshot, barcode_snapshot=EXCLUDED.barcode_snapshot, is_current=EXCLUDED.is_current
-        WHERE purchase_line.purchase_id = EXCLUDED.purchase_id`,
-      [l.id, l.purchaseId, l.lineNo, l.skuId, l.quantity.toString(), moneyToSql(l.unitPrice), moneyToSql(l.lineAmount),
-        s.productCode, s.productName, s.colorName, s.fitName, s.sizeName, s.barcode, l.isCurrent]);
+      const row = prev !== undefined
+        ? await this.query(`UPDATE naijue_erp.purchase_line SET line_no=$3, sku_id=$4, quantity=$5, unit_price=$6, line_amount=$7,
+            product_code_snapshot=$8, product_name_snapshot=$9, color_name_snapshot=$10, fit_name_snapshot=$11,
+            size_name_snapshot=$12, barcode_snapshot=$13, is_current=true
+            WHERE id=$1 AND purchase_id=$2`,
+          [l.id, l.purchaseId, l.lineNo, l.skuId, l.quantity.toString(), moneyToSql(l.unitPrice), moneyToSql(l.lineAmount),
+            s.productCode, s.productName, s.colorName, s.fitName, s.sizeName, s.barcode])
+        : await this.query(`INSERT INTO naijue_erp.purchase_line (id,purchase_id,line_no,sku_id,quantity,unit_price,line_amount,
+            product_code_snapshot,product_name_snapshot,color_name_snapshot,fit_name_snapshot,size_name_snapshot,barcode_snapshot,is_current)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true) ON CONFLICT (id) DO NOTHING`,
+          [l.id, l.purchaseId, l.lineNo, l.skuId, l.quantity.toString(), moneyToSql(l.unitPrice), moneyToSql(l.lineAmount),
+            s.productCode, s.productName, s.colorName, s.fitName, s.sizeName, s.barcode]);
       requireDomain(row.rowCount === 1, "FOREIGN_LINE_ID", "Purchase line belongs to another document");
     }
   }

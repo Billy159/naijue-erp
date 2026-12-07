@@ -74,6 +74,7 @@ export interface PurchaseTransaction extends InventoryPostingTransaction, Runtim
   insertReceipt(row: PurchaseReceiptRow): Promise<void>;
   getWarehouseFact(id: EntityId<"warehouse">): Promise<PurchaseWarehouseFact | undefined>;
   getSupplierFact(id: EntityId<"supplier">): Promise<PurchaseSupplierFact | undefined>;
+  prefetchSkuFacts?(skuIds: readonly EntityId<"sku">[]): Promise<void>;
   getSkuFact(id: EntityId<"sku">): Promise<PurchaseSkuFact | undefined>;
   lockBalances(keys: readonly { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }[]): Promise<void>;
   getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<InventoryBalanceRow | undefined>;
