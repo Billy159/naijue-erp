@@ -1307,7 +1307,11 @@ def build_migration_sql(
                     where_sql_guard=companion_guard,
                 )
                 unreceived = abs_bill - refund_cash_sum
-                if unreceived > ZERO and (pcode or pname):
+                if unreceived > ZERO:
+                    if not (pcode or pname):
+                        raise ValueError(
+                            f"Unreceived red-ink expense refund ({unreceived}) on document {num} is missing counterparty"
+                        )
                     pkind, pid = resolve_party(pcode, pname, "SUPPLIER")
                     emit_finance_doc(
                         doc_key=f"TPLUS_BE_AP:{num}",
@@ -1420,9 +1424,13 @@ def build_migration_sql(
                     f"WHERE number = {sql_str(f'T-{num}-RF')} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'RECEIPT' AND version = 1 AND ({companion_guard});"
                 )
-            # If the expense has an unpaid remainder tied to a counterparty, record AP via PARTY_ADJUST
+            # If the expense has an unpaid remainder, require a counterparty and record AP via PARTY_ADJUST
             unpaid = total - settle_sum
-            if unpaid > ZERO and (pcode or pname):
+            if unpaid > ZERO:
+                if not (pcode or pname):
+                    raise ValueError(
+                        f"Unpaid expense remainder ({unpaid}) on document {num} is missing counterparty"
+                    )
                 pkind, pid = resolve_party(pcode, pname, "SUPPLIER")
                 emit_finance_doc(
                     doc_key=f"TPLUS_BE_AP:{num}",
@@ -2145,11 +2153,15 @@ def build_migration_sql(
                     settlements=signed_settlements,
                     where_sql_guard=companion_guard,
                 )
-                # If an operating income bill has an unreceived remainder tied to a counterparty, record AR via PARTY_ADJUST
+                # If an operating income bill has an unreceived remainder, require a counterparty and record AR via PARTY_ADJUST
                 unreceived = inc_total - settle_sum
                 sr_pcode = str(info["pcode"])
                 sr_pname = str(info["pname"])
-                if unreceived > ZERO and (sr_pcode or sr_pname):
+                if unreceived > ZERO:
+                    if not (sr_pcode or sr_pname):
+                        raise ValueError(
+                            f"Unreceived operating income remainder ({unreceived}) on document {num} is missing counterparty"
+                        )
                     sr_pkind, sr_pid = resolve_party(sr_pcode, sr_pname, "CUSTOMER")
                     emit_finance_doc(
                         doc_key=f"TPLUS_SR_AP:{num}",

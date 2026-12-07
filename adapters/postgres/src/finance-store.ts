@@ -406,14 +406,15 @@ export class PostgresFinanceStore implements FinanceStore {
           requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "单据已被其他人修改，请刷新后再试");
           await assertNotPairedHistoricalCompanion(query, existing);
           existingOriginKind = String(existing.origin_kind);
+          const existingNum = String(existing.number);
           if (
             existingOriginKind === "TPLUS_HISTORY" &&
-            (String(existing.number).endsWith("-CASH") || String(existing.number).endsWith("-PS"))
+            (existingNum.endsWith("-CASH") || existingNum.endsWith("-PS") || /#CASH\d+$/.test(existingNum))
           ) {
             requireDomain(
               v.partyKind === existing.party_kind && v.partyId === existing.party_id,
               "INVALID_FINANCE_INPUT",
-              String(existing.number).endsWith("-PS")
+              existingNum.endsWith("-PS")
                 ? "历史进货单挂账单不可更改往来单位（须与原进货单保持一致）"
                 : "历史进货单现结单不可更改往来单位（须与原进货单保持一致）",
             );
