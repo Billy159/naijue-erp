@@ -708,22 +708,32 @@ export function PurchasesEditor(p: {
   const handleQtyKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (!['Enter', 'Tab'].includes(event.key)) return;
-    event.preventDefault();
     const isPendingCell = event.currentTarget.dataset.purchasePending === 'true';
-    const selector = isPendingCell
-      ? 'input[data-purchase-pending="true"]:not([disabled])'
-      : 'input[data-purchase-quantity]:not([data-purchase-pending]):not([disabled])';
-    const inputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>(selector) ?? []);
-    const next = inputs[inputs.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
     if (isPendingCell) {
       const parsed = normalizeCellQty(event.currentTarget.value, businessTypeRef.current);
       if (parsed !== null && parsed !== 0n) {
-        commitPendingDraft(next?.dataset.purchaseSize ?? event.currentTarget.dataset.purchaseSize);
+        event.preventDefault();
+        const pendingInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]:not([disabled])') ?? []);
+        const nextPending = pendingInputs[pendingInputs.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
+        commitPendingDraft(nextPending?.dataset.purchaseSize ?? event.currentTarget.dataset.purchaseSize);
         return;
       }
+      if (event.key === 'Tab') return;
+      event.preventDefault();
+      const pendingInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]:not([disabled])') ?? []);
+      const nextPending = pendingInputs[pendingInputs.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
+      (nextPending ?? prodInputRef.current)?.focus();
+      return;
     }
-    (next ?? prodInputRef.current)?.focus();
-    next?.select();
+    if (event.key === 'Tab') return;
+    event.preventDefault();
+    const rowKey = event.currentTarget.dataset.purchaseRow;
+    const rowInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-purchase-quantity]:not([data-purchase-pending]):not([disabled])') ?? [])
+      .filter(input => input.dataset.purchaseRow === rowKey);
+    const idx = rowInputs.indexOf(event.currentTarget);
+    const candidates = event.shiftKey ? rowInputs.slice(0, idx).reverse() : rowInputs.slice(idx + 1);
+    const nextEmpty = candidates.find(input => input.value.trim() === '');
+    (nextEmpty ?? prodInputRef.current)?.focus();
   };
 
   // Sequential barcode scan queue with immediate input clear and error lock (preserving remaining queued scans)
