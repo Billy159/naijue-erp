@@ -1,4 +1,5 @@
 /* Shared authoritative rule sequence. Keep import order in page entries. */
+@import "./loading-states.css";
 *{box-sizing:border-box}
 body{margin:0;font:var(--ui-font)/1.5 var(--ca-font-sans);font-synthesis:none;color:var(--text)}
 button,input,select,textarea{font:inherit;color:inherit}
