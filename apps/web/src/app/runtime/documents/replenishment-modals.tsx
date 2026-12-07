@@ -23,14 +23,14 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
   useEffect(() => { setErr(''); setLive(p.order); setClaimed(false); }, [p.order]);
   if (!live) return null;
   const order = live, html = buildReplenishmentA4PrintHtml(order);
-  const closeModal = () => { if (claimed && order.printStatus === 'PENDING') void p.client.markPrinted(order.id, undefined, 'release').catch(() => {}); setClaimed(false); p.onClose(); };
+  const closeModal = () => { if (busy) return; if (claimed && order.printStatus === 'PENDING') void p.client.markPrinted(order.id, undefined, 'release').catch(() => {}); setClaimed(false); p.onClose(); };
   const triggerPrint = async () => { setBusy(true); setErr(''); try { await p.client.markPrinted(order.id, undefined, 'claim'); setClaimed(true); const fresh = (await p.client.getDetail(order.id)).order; setLive(fresh); openReplenishmentPrintWindow(fresh); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或自动打印正在出纸中，请稍候'); } finally { setBusy(false); } };
   const markDone = async () => { setBusy(true); setErr(''); try { const res = await p.onPrinted(order), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; setClaimed(false); setLive(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
   return (
     <StandardOverlay title={`打印预览 · ${order.number}（${order.storeName}）`} closeLabel="关闭打印预览" close={closeModal} closePlacement="header" width={900} footer={
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
         <span style={{ fontSize: 12, color: '#86909c' }}>仅点「确认已出纸」才会标记已打印；未确认直接关闭将释放占用，继续交由自动打印</span>
-        <div style={{ display: 'flex', gap: 8 }}><Button onClick={closeModal}>关闭</Button><Button loading={busy} onClick={() => void markDone()}>确认已出纸</Button><Button type="primary" loading={busy} onClick={() => void triggerPrint()}>打印</Button></div>
+        <div style={{ display: 'flex', gap: 8 }}><Button disabled={busy} onClick={closeModal}>关闭</Button><Button loading={busy} onClick={() => void markDone()}>确认已出纸</Button><Button type="primary" loading={busy} onClick={() => void triggerPrint()}>打印</Button></div>
       </div>
     }>
       {err && <Alert type="error" content={err} style={{ marginBottom: 10 }} />}

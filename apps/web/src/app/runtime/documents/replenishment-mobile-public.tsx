@@ -67,12 +67,13 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     if (busy) return;
     if ((Object.keys(cart).length > 0 || note.trim()) && !window.confirm('当前填单页还有未提交的内容，撤回历史单将覆盖当前草稿，是否继续？')) return;
     setBusy(true);
+    setRetryWithdraws(prev => { const next = prev.some(x => x.id === id) ? prev : [...prev, { id, number, hallId: targetHallId }]; try { localStorage.setItem(LS_RETRY, JSON.stringify(next)); } catch {} return next; });
     try {
       const r = await client.withdrawOrder(id, targetHallId), next: Record<string, CartItem> = {};
       for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: colorLabelOf(l), sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? null };
-      setRetryWithdraws(prev => prev.filter(x => x.id !== id)); setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
+      setRetryWithdraws(prev => { const nextList = prev.filter(x => x.id !== id); try { localStorage.setItem(LS_RETRY, JSON.stringify(nextList)); } catch {} return nextList; }); setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
       try { setOrders((await client.listOrders(r.order.hallId)).items); } catch {}
-    } catch (e) { setRetryWithdraws(prev => prev.some(x => x.id === id) ? prev : [...prev, { id, number, hallId: targetHallId }]); showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
+    } catch (e) { showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
   };
 
   if (linkError) return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f4f5f7', padding: 24 }}><div style={{ background: '#fff', borderRadius: 16, padding: 24, textAlign: 'center', maxWidth: 340, width: '100%' }}><div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>补货表链接不可用</div><div style={{ fontSize: 13, color: '#86909c' }}>{linkError}</div></div></div>;

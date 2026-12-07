@@ -34,7 +34,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
     p.onWritingChange?.(true);
     try {
       const fresh = (await p.client.getDetail(order.id, p.scope.signal)).order;
-      if (fresh.canWithdraw) throw new Error('该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单');
+      if (fresh.canWithdraw || (fresh.printStatus === 'PENDING' && new Date(fresh.printReadyAt).getTime() > Date.now())) throw new Error('该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单');
       const noteText = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ''}`.slice(0, 200);
       const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: transferKeyRef.current.key, expectedVersion: null, proposal: { transferId: null, businessDate: fresh.businessDate, fromWarehouseId: fresh.sourceWarehouseId ?? order.sourceWarehouseId, toWarehouseId: fresh.targetWarehouseId ?? order.targetWarehouseId, note: noteText, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
       transferKeyRef.current = null;
@@ -62,7 +62,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
                   <button type="button" className="btn tc-delete-action" onClick={() => void handleRevert()}>退回待处理</button>
                 </>
               )}
-              {order.lines.length > 0 && <button type="button" className="btn" disabled={order.canWithdraw} title={order.canWithdraw ? '缓冲期内不可转调拨单，避免门店撤回冲突' : undefined} onClick={() => setTransferOpen(true)}>一键转调拨单</button>}
+              {order.lines.length > 0 && <button type="button" className="btn" disabled={order.canWithdraw || (order.printStatus === 'PENDING' && new Date(order.printReadyAt).getTime() > Date.now())} title={order.canWithdraw || (order.printStatus === 'PENDING' && new Date(order.printReadyAt).getTime() > Date.now()) ? '缓冲期内不可转调拨单，避免门店撤回冲突' : undefined} onClick={() => setTransferOpen(true)}>一键转调拨单</button>}
               <button type="button" className="btn" onClick={() => setPrintOpen(true)}>打印</button>
             </>
           )}
