@@ -7,7 +7,7 @@ import { businessDate, decimalToMinor, entityId, minorAmount, multiplyMoney, nex
 import type { BusinessDate, EntityId, MinorAmount } from "../../domain/src/values.ts";
 import { parseDocumentSkuSelection } from "./document-specification.ts";
 import { DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from "./document-payload-budget.ts";
-import { applyInventoryEntry, assertPostingCoverage } from "./inventory-posting.ts";
+import { applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type {
   PurchaseActor, PurchaseAuditValues, PurchaseCommand, PurchaseCurrentIdentity, PurchaseDependencies,
   PurchaseDetailQuery, PurchaseDocument, PurchaseHistoryQuery, PurchaseListQuery, PurchaseProductDefaultsQuery,
@@ -23,17 +23,6 @@ const MAX_ABS_MINOR = 9_999_999_999_999_999_99n;
 const MAX_REVERSIBLE_QUANTITY = 9_223_372_036_854_775_807n;
 const MIN_INT64_QUANTITY = -9_223_372_036_854_775_808n;
 const MONEY_POLICY = { scale: 2, maxAbsMinor: MAX_ABS_MINOR } as const;
-
-function advanceTimestampAfter(candidateIso: string, floorIsos: readonly (string | null | undefined)[]): string {
-  const candidateMs = Date.parse(candidateIso);
-  let targetMs = candidateMs;
-  for (const floor of floorIsos) {
-    if (!floor) continue;
-    const floorMs = Date.parse(floor);
-    if (!Number.isNaN(floorMs) && targetMs <= floorMs) targetMs = floorMs + 1;
-  }
-  return targetMs === candidateMs ? candidateIso : new Date(targetMs).toISOString();
-}
 
 async function orderSafeLedgerIntents<T extends { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; readonly quantityDelta: bigint; readonly source: { readonly kind: string; readonly purchaseLineId?: EntityId<"purchaseLine"> } }>(
   tx: { getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<{ readonly quantity: bigint } | undefined> },
@@ -170,8 +159,11 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
         const identity = assertLivePurchaseIdentity(submitted.actor, await tx.getCurrentPurchaseIdentity(submitted.actor.accountId));
         requireDomain(previous || submitted.action === "SAVE", "DOCUMENT_NOT_FOUND", "进货单不存在");
         requireDomain(submitted.expectedVersion === (previous?.header.version ?? null), "VERSION_CONFLICT", "单据已被他人修改，请刷新后重试");
-        let timestamp = now();
-        requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "系统时间无效");
+        const isPostingAction = submitted.action === "APPROVE" || submitted.action === "UNAPPROVE";
+        let timestamp = isPostingAction ? (previous?.header.updatedAt ?? "1970-01-01T00:00:00.000Z") : now();
+        if (!isPostingAction) {
+          requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "系统时间无效");
+        }
         const operationId = newId("operation");
         const ledgerEntryIds: EntityId<"ledger">[] = [];
         let next: PurchaseDocument;
@@ -289,15 +281,9 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
         });
         if (posting.ledgerIntents.length > 0) {
           await tx.lockBalances(posting.touchedKeys);
-          const postLockNow = now();
-          requireDomain(!Number.isNaN(Date.parse(postLockNow)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(postLockNow), "INVALID_ACTION_TIME", "系统时间无效");
-          const candidate = Date.parse(postLockNow) > Date.parse(timestamp) ? postLockNow : timestamp;
-          const floors: (string | null | undefined)[] = [previous?.header.updatedAt];
-          for (const key of posting.touchedKeys) {
-            const bal = await tx.getBalance(key.warehouseId, key.skuId);
-            if (bal) floors.push(bal.updatedAt);
-          }
-          timestamp = advanceTimestampAfter(candidate, floors);
+          const rawTime = now();
+          requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "系统时间无效");
+          timestamp = await resolvePostLockTimestamp(tx, posting.touchedKeys, rawTime);
           next = {
             ...next,
             header: {
@@ -313,6 +299,18 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           const effects: readonly InventoryLedgerRow[] = orderedIntents.map(({ intentKey: _intentKey, ...intent }, idx) => ({ ...intent, id: ledgerIds[idx]!, postedAt: timestamp }));
           await assertPostingCoverage(tx, effects);
           for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
+        } else if (isPostingAction) {
+          const rawTime = now();
+          requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "系统时间无效");
+          timestamp = rawTime;
+          next = {
+            ...next,
+            header: {
+              ...next.header,
+              updatedAt: timestamp,
+              approvedAt: submitted.action === "APPROVE" ? timestamp : null,
+            },
+          };
         }
         await tx.putRuntimePurchase(next);
         const oldLines = new Map(previous?.lines.map(l => [l.id, l]) ?? []);

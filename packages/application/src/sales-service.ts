@@ -3,7 +3,7 @@ import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnkno
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate } from '../../domain/src/values.ts';
-import { applyInventoryEntry, assertPostingCoverage } from "./inventory-posting.ts";
+import { applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
@@ -127,8 +127,11 @@ export function createSalesService(dependencies: SalesDependencies): {
         if (command.action !== "SAVE") requireDomain(!isRetiredSalesExchange(previous), "INVALID_BUSINESS_TYPE", "Legacy exchanges are read-only");
         if(previous && (command.action === "SAVE" || command.action === "APPROVE"))await loadHistoricalSaleOrigin(previous,stored?.stockBasis,tx);
         if (command.action === "SAVE") assertActiveSalesWrite(command.draft.header.businessType, command.draft.lines, previous, isHistoricalSignedSale(previous, stored?.stockBasis, tx));
-        const timestamp = preparedAt ?? now();
-        requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "A real time with timezone is required");
+        const isPostingAction = command.action === "APPROVE" || command.action === "UNAPPROVE";
+        let timestamp = isPostingAction ? (previous?.header.updatedAt ?? "1970-01-01T00:00:00.000Z") : (preparedAt ?? now());
+        if (!isPostingAction) {
+          requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "A real time with timezone is required");
+        }
         const operationId = preparedOperationId ?? newId("operation");
         const actionStaffId = (command.action === "APPROVE" || (command.action === "SAVE" && previous === undefined))
           ? (await tx.getCurrentSalesIdentity(command.actor.accountId))?.staffId ?? null : null;
@@ -190,11 +193,20 @@ export function createSalesService(dependencies: SalesDependencies): {
         }
         const posting = planDocumentInventoryTransition({ action: command.action, operationId, ...(stored?{stockBasis:stored.stockBasis}:{}), before: previous ? { kind: "SALES", ...previous } : null,
           after: { kind: "SALES", ...next }, ...(priorEvidence === undefined ? {} : { priorEvidence }) });
-        const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
-        if (effects.length > 0) {
+        if (posting.ledgerIntents.length > 0) {
           await tx.lockBalances?.(posting.touchedKeys);
+          const rawTime = now();
+          requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "A real time with timezone is required");
+          timestamp = await resolvePostLockTimestamp(tx, posting.touchedKeys, rawTime);
+          next = { ...next, header: { ...next.header, updatedAt: timestamp, approvedAt: command.action === "APPROVE" ? timestamp : null } };
+          const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
           await assertPostingCoverage(tx, effects);
           for (const entry of effects) { await applyInventoryEntry(tx, entry); entryIds.push(entry.id); }
+        } else if (isPostingAction) {
+          const rawTime = now();
+          requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "A real time with timezone is required");
+          timestamp = rawTime;
+          next = { ...next, header: { ...next.header, updatedAt: timestamp, approvedAt: command.action === "APPROVE" ? timestamp : null } };
         }
         await tx.putRuntimeSales(next);
         await tx.appendAudit({ id: newId("audit"), operationId, actorAccountId: command.actor.accountId, salesId, action: command.action, occurredAt: timestamp,

@@ -1,7 +1,7 @@
 import { parseNativeTransferSaveProposal, prepareNativeTransferOnTransaction } from './native-transfer-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate, entityId } from '../../domain/src/values.ts';
-import { applyInventoryEntry, assertPostingCoverage } from "./inventory-posting.ts";
+import { applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
 import { planDocumentInventoryTransition } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentInventoryPriorEvidence } from "../../domain/src/document-inventory-effects.ts";
@@ -91,8 +91,11 @@ export function createTransferService(dependencies: TransferDependencies): {
       if (previous && command.action === "SAVE") await authorization.assertAllowed(command.actor, "SAVE", command.draft, previous, tx);
       const proposed = command.action === "SAVE" ? command.draft : target;
       await references.assertValid(tx, command.actor, command.action, previous, proposed);
-      const timestamp = preparedAt ?? now();
-      requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "A real action time with timezone is required");
+      const isPostingAction = command.action === "APPROVE" || command.action === "UNAPPROVE";
+      let timestamp = isPostingAction ? (previous?.header.updatedAt ?? "1970-01-01T00:00:00.000Z") : (preparedAt ?? now());
+      if (!isPostingAction) {
+        requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "A real action time with timezone is required");
+      }
       const operationId = preparedOperationId ?? newId("operation");
       const actionStaffId = (command.action === "APPROVE" || (command.action === "SAVE" && previous === undefined))
         ? (await tx.getCurrentTransferIdentity?.(command.actor.accountId))?.staffId ?? null : null;
@@ -140,11 +143,20 @@ export function createTransferService(dependencies: TransferDependencies): {
       }
       const posting = planDocumentInventoryTransition({ action: command.action, operationId, before: previous ? { kind: "TRANSFER", ...previous } : null,
         after: { kind: "TRANSFER", ...next }, ...(priorEvidence === undefined ? {} : { priorEvidence }) });
-      const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
-      if (effects.length > 0) {
+      if (posting.ledgerIntents.length > 0) {
         await tx.lockBalances(posting.touchedKeys);
+        const rawTime = now();
+        requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "A real action time with timezone is required");
+        timestamp = await resolvePostLockTimestamp(tx, posting.touchedKeys, rawTime);
+        next = { ...next, header: { ...next.header, updatedAt: timestamp, approvedAt: command.action === "APPROVE" ? timestamp : null } };
+        const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
         await assertPostingCoverage(tx, effects);
         for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
+      } else if (isPostingAction) {
+        const rawTime = now();
+        requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "A real action time with timezone is required");
+        timestamp = rawTime;
+        next = { ...next, header: { ...next.header, updatedAt: timestamp, approvedAt: command.action === "APPROVE" ? timestamp : null } };
       }
       await tx.putRuntimeTransfer(next);
       const oldLines = new Map(previous?.lines.map(line => [line.id, line]) ?? []);
