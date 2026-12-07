@@ -1,6 +1,7 @@
 import {candidateQuery,useCandidateScroll,CandidateScrollStatus,type CandidateScrollParameters} from '../common/ui/candidate-scroll.tsx';
 import { unsavedChanges, uncertainOperation } from '../common/dialog-copy.ts';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
+import { ModalLoadingSkeleton } from '../common/loading-states.tsx';
 import { SettingsDialog } from './settings-dialog.tsx';
 import { Button, Input, Switch } from '@arco-design/web-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -16,7 +17,7 @@ export default function AccountForm(props:Props){return props.editor?<Editor {..
 function Detail(props:Props&{detail:NonNullable<Props['detail']>}){
  const state=useSyncExternalStore(props.detail.subscribe,props.detail.getSnapshot,props.detail.getSnapshot),delivered=useRef(false);
  useEffect(()=>{if(!delivered.current&&state.phase==='success'&&state.success?.data){delivered.current=true;props.onRecord(state.success.data);}},[state,props.onRecord]);
- return <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title="登录账号" onCancel={props.close} footer={<Button onClick={props.close}>取消</Button>}>{state.phase==='loading'||state.phase==='idle'?<p role="status">正在加载…</p>:state.phase==='error'?<p className="bs-error" role="alert">{readMessage(state.error)}<Button onClick={()=>{if(state.request)void props.detail.run(state.request.parameters);}}>重试</Button></p>:<p role="status">{state.success?.data?'正在打开…':'找不到这个账号。'}</p>}</SettingsDialog>;
+ return <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title="登录账号" onCancel={props.close} footer={<Button onClick={props.close}>取消</Button>}>{state.phase==='loading'||state.phase==='idle'?<ModalLoadingSkeleton variant="form" label="正在加载账号资料…" />:state.phase==='error'?<p className="bs-error" role="alert">{readMessage(state.error)}<Button onClick={()=>{if(state.request)void props.detail.run(state.request.parameters);}}>重试</Button></p>:state.success?.data?<ModalLoadingSkeleton variant="form" label="正在打开…" />:<p role="status">找不到这个账号。</p>}</SettingsDialog>;
 }
 function Editor(props:Props&{editor:AccountSettingsController}){
  const {editor}=props,state=useSyncExternalStore(editor.subscribe,editor.getSnapshot,editor.getSnapshot),password=useRef<HTMLDivElement>(null),[passwordKey,setPasswordKey]=useState(0),confirmed=useRef(false),autoRecovered=useRef<string|null>(null);

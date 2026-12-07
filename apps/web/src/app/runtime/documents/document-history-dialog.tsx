@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { LatestQuery, type QueryRead } from '../../../loading/latest-query.ts';
+import { ModalLoadingSkeleton } from '../common/loading-states.tsx';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { DocumentHistoryEntry } from '../../../transport/document-history-reader.ts';
@@ -61,7 +62,7 @@ export function DocumentHistoryDialog(props: {
     >
       {props.intro && <p>{props.intro}</p>}
       {state.phase === 'loading' ? (
-        <p role="status">正在读取操作历史…</p>
+        <ModalLoadingSkeleton variant="list" label="正在读取操作历史…" />
       ) : state.error ? (
         <p role="alert">
           操作历史读取失败{' '}

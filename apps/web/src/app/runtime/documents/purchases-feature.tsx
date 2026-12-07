@@ -8,6 +8,7 @@ import { createCurrentFormHttpReader } from '../../../current-form/http-reader.t
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
+import { PageLoadingSkeleton } from '../common/loading-states.tsx';
 import { createDocumentProductActivation } from '../products/document-activation.ts';
 import { DocumentDetailBack } from './document-detail-back.tsx';
 import { PurchasesDetail } from './purchases-detail.tsx';
@@ -78,15 +79,26 @@ function PurchaseDocumentLoader(p: {
   }, [p.id, p.scope, reloadTick]);
 
   if (!detail) {
+    if (!error) {
+      return (
+        <PageLoadingSkeleton
+          variant="form"
+          title="查看进货单"
+          label="正在读取进货单…"
+          backAction={<DocumentDetailBack onBack={() => void p.navigate('purchase')} />}
+          delayed
+        />
+      );
+    }
     return (
       <section className="tc-workbench tc-editor">
         <div className="tc-head">
           <DocumentDetailBack onBack={() => void p.navigate('purchase')} />
           <h1>查看进货单</h1>
         </div>
-        <p role={error ? 'alert' : 'status'}>
-          {error || '正在读取进货单…'}
-          {!!error && <button type="button" className="btn" onClick={() => setReloadTick(t => t + 1)}>重试</button>}
+        <p role="alert">
+          {error}
+          <button type="button" className="btn" onClick={() => setReloadTick(t => t + 1)}>重试</button>
         </p>
       </section>
     );

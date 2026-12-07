@@ -1,4 +1,5 @@
 import { SettingsDialog } from './settings-dialog.tsx';
+import { ModalLoadingSkeleton } from '../common/loading-states.tsx';
 import { useRuntimeTabs, SettingsTabPanel, type RuntimeTabs } from '../common/tabs.tsx';
 import { Button, Empty, Input, Table, Tag } from '@arco-design/web-react';
 import { IconSearch } from '@arco-design/web-react/icon';
@@ -83,8 +84,8 @@ function PartyPage(props: PartyRuntimeProps & { controller: PartyMaintenanceCont
     ]}/></div>
     <Pager total={data?.total??0} page={applied.page} size={applied.pageSize} disabled={busy} onPage={page=>{void controller.queryList({...applied,page});}} onSize={pageSize=>{void controller.queryList({...applied,page:1,pageSize});}}/>
     {state.write.phase!=='committed' && state.editor && (!props.readOnly || controller.hasUnresolvedWrite) && (formModule ? <formModule.default controller={controller}/> : <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title={`${state.editor.action==='CREATE'?'新增':'编辑'}${label}`} autoFocus={false} onCancel={()=>{controller.discardEditor();}} footer={<Button onClick={()=>{controller.discardEditor();}}>取消</Button>}>
-      <p role={formError?'alert':'status'}>{formError?'没打开，填好的内容还在。':'正在加载…'}{formError&&<Button type="text" onClick={()=>setFormAttempt(value=>value+1)}>重试</Button>}</p></SettingsDialog>)}
+      {formError?<p className="bs-error" role="alert">没打开，填好的内容还在。<Button type="text" onClick={()=>setFormAttempt(value=>value+1)}>重试</Button></p>:<ModalLoadingSkeleton variant="form" label="正在加载…" />}</SettingsDialog>)}
     {committed&&state.editor&&<SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title="已保存" onCancel={()=>{controller.discardEditor();}} footer={<Button onClick={()=>{controller.discardEditor();}}>关闭</Button>}><p role={readback==='error'?'alert':'status'}>{readback==='error'?'已保存，正在刷新列表…':'已保存'}</p>{readback==='error'&&<Button onClick={()=>retryReadback(value=>value+1)}>重试</Button>}</SettingsDialog>}
-    {auditOpen&&props.audit&&(auditModule?<auditModule.default scope={controller.scope} capability={props.audit} onAccessFailure={props.audit.onAccessFailure} close={()=>{setAuditOpen(false);restoreFocus();}}/>:<SettingsDialog visible title="基础设置操作记录" onCancel={()=>{setAuditOpen(false);restoreFocus();}} footer={<Button onClick={()=>{setAuditOpen(false);restoreFocus();}}>取消</Button>}><p role={auditError?'alert':'status'}>{auditError?'操作记录没打开。':'正在加载…'}{auditError&&<Button type="text" onClick={()=>setAuditAttempt(value=>value+1)}>重试</Button>}</p></SettingsDialog>)}
+    {auditOpen&&props.audit&&(auditModule?<auditModule.default scope={controller.scope} capability={props.audit} onAccessFailure={props.audit.onAccessFailure} close={()=>{setAuditOpen(false);restoreFocus();}}/>:<SettingsDialog visible title="基础设置操作记录" onCancel={()=>{setAuditOpen(false);restoreFocus();}} footer={<Button onClick={()=>{setAuditOpen(false);restoreFocus();}}>取消</Button>}>{auditError?<p className="bs-error" role="alert">操作记录没打开。<Button type="text" onClick={()=>setAuditAttempt(value=>value+1)}>重试</Button></p>:<ModalLoadingSkeleton variant="list" label="正在加载操作记录…" />}</SettingsDialog>)}
   </SettingsTabPanel></section></div>;
 }
