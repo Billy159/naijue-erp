@@ -2130,7 +2130,7 @@ export function PurchasesEditor(p: {
                 <><div className="tsd-feedback-top"><strong>{scanStatus === 'loading' ? '正在核对条码…' : '待扫码'}</strong></div><p>扫描商品条码并回车，自动累加数量并带出默认进货价</p></>
               )}
             </div>
-            <div className="tsd-feedback-total" data-scan-total-qty aria-label={`当前总数量 ${summary.netQty.toString()}`}>
+            <div className="tsd-feedback-total" data-scan-total-qty data-qty-scale={summary.netQty.toString().length >= 8 ? 'sm' : summary.netQty.toString().length >= 5 ? 'md' : undefined} aria-label={`当前总数量 ${summary.netQty.toString()}`}>
               <strong>{summary.netQty.toString()}</strong>
             </div>
           </section>
