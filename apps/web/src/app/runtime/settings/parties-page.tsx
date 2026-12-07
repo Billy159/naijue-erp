@@ -26,8 +26,10 @@ export interface PartyRuntimeProps {
 }
 function hasPendingPartyEditorReadback(controller:PartyMaintenanceController):boolean {const state=controller.getSnapshot();return !!state.editor&&state.write.phase==='committed';}
 export function hasPendingPartyReadback(workspace:PartyWorkspace):boolean {return (['CUSTOMER','SUPPLIER'] as const).some(kind=>hasPendingPartyEditorReadback(workspace.get(kind)));}
-export function PartiesRuntime(props: PartyRuntimeProps & { initialTab?: PartyKind | 'OTHER_PARTY' }) {
+export function PartiesRuntime(props: PartyRuntimeProps & { initialTab?: PartyKind | 'OTHER_PARTY'; onOtherPartyLockChange?: (locked: boolean) => void }) {
   const [kind, setKind] = useState<PartyKind | 'OTHER_PARTY'>(props.initialTab ?? 'CUSTOMER');
+  const [otherLocked, setOtherLocked] = useState(false);
+  const handleOtherLock = (next: boolean) => { setOtherLocked(next); props.onOtherPartyLockChange?.(next); };
   const items: readonly (readonly [PartyKind | 'OTHER_PARTY', string])[] = props.otherParty
     ? [['CUSTOMER', partyLabels.CUSTOMER], ['SUPPLIER', partyLabels.SUPPLIER], ['OTHER_PARTY', '其他往来']]
     : [['CUSTOMER', partyLabels.CUSTOMER], ['SUPPLIER', partyLabels.SUPPLIER]];
@@ -37,7 +39,9 @@ export function PartiesRuntime(props: PartyRuntimeProps & { initialTab?: PartyKi
     selected: kind,
     onSelect: tab => {
       if (tab === kind || hasPendingPartyReadback(props.workspace)) return;
-      if (kind !== 'OTHER_PARTY') {
+      if (kind === 'OTHER_PARTY') {
+        if (otherLocked) return;
+      } else {
         const active = props.workspace.get(kind);
         if (!active.canLeave()) { active.requestClose(); return; }
       }
@@ -46,12 +50,16 @@ export function PartiesRuntime(props: PartyRuntimeProps & { initialTab?: PartyKi
     className: 'bs-tabs',
   });
   if (kind === 'OTHER_PARTY' && props.otherParty) {
-    return <OtherPartyRuntime config={props.otherParty} readOnly={props.readOnly} tabs={tabs} />;
+    return <OtherPartyRuntime config={props.otherParty} readOnly={props.readOnly} tabs={tabs} onLockChange={handleOtherLock} />;
   }
   return <PartyRuntime {...props} kind={kind === 'OTHER_PARTY' ? 'CUSTOMER' : kind} tabs={tabs}/>;
 }
 
-function OtherPartyRuntime({ config, readOnly, tabs }: { readonly config: OtherPartyTabConfig; readonly readOnly?: true | undefined; readonly tabs: RuntimeTabs }) {
+type PendingOtherPartyCommand =
+  | { readonly action: 'CREATE'; readonly code: string | null; readonly name: string; readonly category: OtherPartyCategory; readonly enabled: boolean }
+  | { readonly action: 'EDIT'; readonly id: string; readonly expectedVersion: number; readonly name: string; readonly category: OtherPartyCategory; readonly enabled: boolean };
+
+function OtherPartyRuntime({ config, readOnly, tabs, onLockChange }: { readonly config: OtherPartyTabConfig; readonly readOnly?: true | undefined; readonly tabs: RuntimeTabs; readonly onLockChange: (locked: boolean) => void }) {
   const client = useRef(createFinanceHttpClient(config.http)).current;
   const [draft, setDraft] = useState<{ search: string; category: OtherPartyCategory | 'ALL'; enabled: 'ALL' | 'ENABLED' | 'DISABLED' }>({ search: '', category: 'ALL', enabled: 'ENABLED' });
   const [applied, setApplied] = useState({ search: '', category: 'ALL' as OtherPartyCategory | 'ALL', enabled: 'ENABLED' as 'ALL' | 'ENABLED' | 'DISABLED', page: 1, pageSize: 20 as 20 | 50 | 100 });
@@ -62,7 +70,15 @@ function OtherPartyRuntime({ config, readOnly, tabs }: { readonly config: OtherP
   const [editing, setEditing] = useState<{ mode: 'CREATE' | 'EDIT'; record: OtherPartyRecord | null; code: string; name: string; category: OtherPartyCategory; enabled: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
-  const pendingRequestRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const [unresolvedSubmit, setUnresolvedSubmit] = useState<{ readonly payload: PendingOtherPartyCommand; readonly requestKey: string } | null>(null);
+  const locked = saving || unresolvedSubmit !== null;
+  const onLockChangeRef = useRef(onLockChange);
+  onLockChangeRef.current = onLockChange;
+
+  useEffect(() => {
+    onLockChangeRef.current(locked);
+    return () => onLockChangeRef.current(false);
+  }, [locked]);
 
   const load = async (q: typeof applied) => {
     setLoading(true); setError(null);
@@ -79,38 +95,41 @@ function OtherPartyRuntime({ config, readOnly, tabs }: { readonly config: OtherP
 
   const submitForm = async () => {
     if (!editing || saving) return;
-    const name = editing.name.trim();
-    if (!name) { setFormErr('请输入往来名称'); return; }
+    let payload: PendingOtherPartyCommand;
+    let requestKey: string;
+    if (unresolvedSubmit) {
+      payload = unresolvedSubmit.payload;
+      requestKey = unresolvedSubmit.requestKey;
+    } else {
+      const name = editing.name.trim();
+      if (!name) { setFormErr('请输入往来名称'); return; }
+      payload = editing.mode === 'CREATE'
+        ? { action: 'CREATE' as const, code: editing.code.trim() || null, name, category: editing.category, enabled: editing.enabled }
+        : { action: 'EDIT' as const, id: editing.record?.id ?? '', expectedVersion: editing.record?.version ?? 0, name, category: editing.category, enabled: editing.enabled };
+      requestKey = config.newRequestKey();
+      setUnresolvedSubmit({ payload, requestKey });
+    }
     setSaving(true); setFormErr(null);
-    const payload = editing.mode === 'CREATE'
-      ? { action: 'CREATE' as const, code: editing.code.trim() || null, name, category: editing.category, enabled: editing.enabled }
-      : { action: 'EDIT' as const, id: editing.record?.id ?? '', expectedVersion: editing.record?.version ?? 0, name, category: editing.category, enabled: editing.enabled };
-    const fingerprint = JSON.stringify(payload);
-    const requestKey = pendingRequestRef.current?.fingerprint === fingerprint
-      ? pendingRequestRef.current.key
-      : config.newRequestKey();
-    pendingRequestRef.current = { fingerprint, key: requestKey };
     try {
-      if (payload.action === 'CREATE') {
-        await client.executeOtherPartyCommand({ ...payload, requestKey });
-      } else if (editing.record) {
-        await client.executeOtherPartyCommand({ ...payload, requestKey });
-      }
-      pendingRequestRef.current = null;
+      await client.executeOtherPartyCommand({ ...payload, requestKey });
+      setUnresolvedSubmit(null);
       setEditing(null);
       await load(applied);
     } catch (err) {
       if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) config.onAccessFailure(err.kind);
-      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated' || err.kind === 'not-found')) {
-        pendingRequestRef.current = null;
-      }
-      setFormErr(err instanceof Error ? err.message : '保存失败');
+      const definite = err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated' || err.kind === 'not-found');
+      if (definite) setUnresolvedSubmit(null);
+      setFormErr(
+        definite
+          ? (err instanceof Error ? err.message : '保存失败')
+          : `${err instanceof Error ? err.message : '保存结果未确认'}。表单已锁定，请点击「重试原提交」使用原请求确认结果，避免重复新建。`,
+      );
     } finally { setSaving(false); }
   };
 
   return <div id="basic-settings-v2"><section className="bs-page iw-workbench iw-arco-controls runtime-settings" data-settings-area="other-parties">
     <header className="bs-head iw-head"><h1>往来单位</h1><div className="bs-head-actions">
-      <Button type="primary" disabled={readOnly === true} onClick={() => { setFormErr(null); setEditing({ mode: 'CREATE', record: null, code: '', name: '', category: '个人及内部', enabled: true }); }}>新增其他往来</Button>
+      <Button type="primary" disabled={readOnly === true || locked} onClick={() => { setFormErr(null); setEditing({ mode: 'CREATE', record: null, code: '', name: '', category: '个人及内部', enabled: true }); }}>新增其他往来</Button>
     </div></header>
     {tabs.header}
     <SettingsTabPanel tabs={tabs}>
@@ -131,15 +150,15 @@ function OtherPartyRuntime({ config, readOnly, tabs }: { readonly config: OtherP
         { title: '编码', dataIndex: 'code', width: 130 },
         { title: '分类', dataIndex: 'category', width: 130 },
         { title: '状态', width: 100, render: (_, row) => <Tag className={`iw-status ${row.enabled ? 'normal' : 'off'}`}>{row.enabled ? '正常' : '已停用'}</Tag> },
-        { title: '操作', width: 90, render: (_, row) => <div className="bs-row-actions"><Button type="text" size="small" disabled={readOnly === true || loading} onClick={() => { setFormErr(null); setEditing({ mode: 'EDIT', record: row, code: row.code, name: row.name, category: row.category, enabled: row.enabled }); }}>编辑</Button></div> },
+        { title: '操作', width: 90, render: (_, row) => <div className="bs-row-actions"><Button type="text" size="small" disabled={readOnly === true || loading || locked} onClick={() => { setFormErr(null); setEditing({ mode: 'EDIT', record: row, code: row.code, name: row.name, category: row.category, enabled: row.enabled }); }}>编辑</Button></div> },
       ]} /></div>
       <Pager total={total} page={applied.page} size={applied.pageSize} disabled={loading} onPage={page => void load({ ...applied, page })} onSize={pageSize => void load({ ...applied, page: 1, pageSize })} />
-      {editing && <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title={editing.mode === 'CREATE' ? '新增其他往来' : '编辑其他往来'} onCancel={() => setEditing(null)} footer={<><Button onClick={() => setEditing(null)} disabled={saving}>取消</Button><Button type="primary" loading={saving} onClick={() => void submitForm()}>保存</Button></>}>
+      {editing && <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title={editing.mode === 'CREATE' ? '新增其他往来' : '编辑其他往来'} closable={!locked} escToExit={!locked} onCancel={() => { if (!locked) setEditing(null); }} footer={<><Button onClick={() => { if (!locked) setEditing(null); }} disabled={locked}>取消</Button><Button type="primary" loading={saving} onClick={() => void submitForm()}>{unresolvedSubmit ? '重试原提交' : '保存'}</Button></>}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {editing.mode === 'CREATE' && <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span>编码（留空自动生成 WL-XXXX）</span><Input value={editing.code} onChange={code => setEditing(v => v ? { ...v, code } : null)} placeholder="例如 WL-0001" /></label>}
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span>名称 *</span><Input value={editing.name} onChange={name => setEditing(v => v ? { ...v, name } : null)} placeholder="例如：叶雪洁、工行6385奈爵对公、某商场押金" /></label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span>分类</span><SmallSelect label="分类" value={editing.category} items={OTHER_PARTY_CATEGORIES.map(c => ({ value: c, label: c }))} onChange={category => setEditing(v => v ? { ...v, category: category as OtherPartyCategory } : null)} /></label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" checked={editing.enabled} onChange={e => setEditing(v => v ? { ...v, enabled: e.target.checked } : null)} /><span>启用该往来对象</span></label>
+          {editing.mode === 'CREATE' && <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span>编码（留空自动生成 WL-XXXX）</span><Input disabled={locked} value={editing.code} onChange={code => setEditing(v => v ? { ...v, code } : null)} placeholder="例如 WL-0001" /></label>}
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span>名称 *</span><Input disabled={locked} value={editing.name} onChange={name => setEditing(v => v ? { ...v, name } : null)} placeholder="例如：叶雪洁、工行6385奈爵对公、某商场押金" /></label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span>分类</span><SmallSelect label="分类" disabled={locked} value={editing.category} items={OTHER_PARTY_CATEGORIES.map(c => ({ value: c, label: c }))} onChange={category => setEditing(v => v ? { ...v, category: category as OtherPartyCategory } : null)} /></label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" disabled={locked} checked={editing.enabled} onChange={e => setEditing(v => v ? { ...v, enabled: e.target.checked } : null)} /><span>启用该往来对象</span></label>
           {formErr && <p role="alert" style={{ color: '#d9534f', margin: 0 }}>{formErr}</p>}
         </div>
       </SettingsDialog>}

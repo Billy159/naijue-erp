@@ -746,9 +746,19 @@ def build_migration_sql(
             )
             payable = Decimal(info["payable"])  # type: ignore[arg-type]
             cash_rows = ps_cash_by_num.get(num, [])
+            # Freeze BOTH the payable leg (bridge / T-{num}-PS) and ALL cash/transfer legs atomically
+            # whenever any member of this purchase family (T-{num}-PS, T-{num}-CASH, T-{num}#CASH%, T-{num}-CASH-ZZ%)
+            # has been edited (version > 1), so rerun never updates payable without its matching cash leg.
+            edited_fallback_guard = (
+                f"({edited_other_party_guard}) AND NOT EXISTS ("
+                f"SELECT 1 FROM naijue_erp.finance_document d "
+                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
+                f"AND (d.number = {sql_str(f'T-{num}-PS')} OR d.number = {sql_str(f'T-{num}-CASH')} "
+                f"OR d.number LIKE {sql_str(f'T-{num}#CASH%')} OR d.number LIKE {sql_str(f'T-{num}-CASH-ZZ%')}))"
+            )
             if pkind != "SUPPLIER":
                 lines.append(
-                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)} AND {edited_other_party_guard};"
+                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)} AND {edited_fallback_guard};"
                 )
                 if payable != ZERO:
                     ps_non_supplier_adjusts.append((
@@ -758,25 +768,18 @@ def build_migration_sql(
                         pid,
                         payable,
                         info["note"] if isinstance(info["note"], str) else None,
-                        edited_other_party_guard,
+                        edited_fallback_guard,
                     ))
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
                         f"WHERE number = {sql_str(f'T-{num}-PS')} AND origin_kind = 'TPLUS_HISTORY' "
-                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_other_party_guard};"
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_fallback_guard};"
                     )
-                ps_cash_docs.append((num, str(info["date"]), pkind, pid, cash_rows, edited_other_party_guard))
+                ps_cash_docs.append((num, str(info["date"]), pkind, pid, cash_rows, edited_fallback_guard))
                 stats["non_supplier_purchase_docs"] += 1
                 continue
             sup_id = pid
-            # Also block transitioning/clearing bridge cash if T-{num}-PS or any legacy T-{num}#CASH% leg was edited (version > 1).
-            edited_fallback_guard = (
-                f"({edited_other_party_guard}) AND NOT EXISTS ("
-                f"SELECT 1 FROM naijue_erp.finance_document d "
-                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
-                f"AND (d.number = {sql_str(f'T-{num}-PS')} OR d.number LIKE {sql_str(f'T-{num}#CASH%')}))"
-            )
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE number = {sql_str(f'T-{num}-PS')} AND origin_kind = 'TPLUS_HISTORY' "
@@ -2119,7 +2122,15 @@ def build_migration_sql(
             from_raw = r.get("转出账号") or r.get("转出账户") or r.get("付款账号") or ""
             to_raw = r.get("转入账号") or r.get("转入账户") or r.get("收款账号") or ""
             raw_amt = r.get("金额") if "金额" in r else r.get("转账金额")
-            if not num or raw_amt is None or not str(raw_amt).strip():
+            has_amt = raw_amt is not None and bool(str(raw_amt).strip())
+            if not num:
+                if has_amt and to_dec(raw_amt) != ZERO:
+                    raise ValueError(
+                        f"Bank transfer row with non-zero amount ({raw_amt}) is missing document number "
+                        f"(from={from_raw!r}, to={to_raw!r})"
+                    )
+                continue
+            if not has_amt:
                 continue
             amt = to_dec(raw_amt)
             if amt == ZERO:
@@ -2165,7 +2176,15 @@ def build_migration_sql(
             pcode = r.get("往来单位编码") or r.get("客户编码") or ""
             pname = r.get("往来单位") or r.get("客户") or ""
             raw_amt = r.get("金额") if "金额" in r else r.get("应收金额")
-            if not num or raw_amt is None or not str(raw_amt).strip():
+            has_amt = raw_amt is not None and bool(str(raw_amt).strip())
+            if not num:
+                if has_amt and to_dec(raw_amt) != ZERO:
+                    raise ValueError(
+                        f"Other-receivable row with non-zero amount ({raw_amt}) is missing document number "
+                        f"(party={pcode!r}/{pname!r})"
+                    )
+                continue
+            if not has_amt:
                 continue
             amt = to_dec(raw_amt)
             if amt == ZERO:
