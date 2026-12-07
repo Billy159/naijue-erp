@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
-import { base64ToUint8, createLabelApiClient, formatLabelSizeText, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductSearchItem, type LabelProductWorkspace, type LabelSizeDefaultGroup, type LabelTemplateListResult } from './api.ts';
+import { base64ToUint8, createLabelApiClient, formatLabelSizeText, labelTemplateCacheKey, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductSearchItem, type LabelProductWorkspace, type LabelSizeDefaultGroup, type LabelTemplateListResult } from './api.ts';
 import { LabelPrintModal } from './label-print-modal.tsx';
 import { ensureLabelPrintingStyles } from './styles.ts';
 
@@ -117,7 +117,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     if (!status.connected || (status.version ?? 0) < 9 || !status.bartenderReady) { notify('请先安装并启动最新版 Windows 打印小助手（含 BarTender 10.1）'); return; }
     try {
       const shaMap = await syncTemplatesToLocalBridge(api, [template]);
-      const actualSha = shaMap.get(template.sha256) ?? template.sha256;
+      const actualSha = shaMap.get(labelTemplateCacheKey(template)) ?? template.sha256;
       const opened = await openLabelInBarTender({ sha256: actualSha, fileName: template.fileName });
       setEditSession({ editId: opened.editId, productId, labelKind: kind, fileName: template.fileName, careWidth: template.careWidth, changed: false });
       notify(`已在 BarTender 中打开「${template.fileName}」，保存后可一键同步回 ERP`);

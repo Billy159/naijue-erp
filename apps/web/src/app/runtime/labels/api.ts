@@ -146,28 +146,33 @@ export function base64ToUint8(b64: string): Uint8Array {
   return out;
 }
 
+export function labelTemplateCacheKey(meta: Pick<LabelTemplateMeta, 'productId' | 'labelKind'>): string {
+  return `${meta.productId}:${meta.labelKind}`;
+}
+
 export async function syncTemplatesToLocalBridge(
   api: LabelApiClient,
   templates: readonly LabelTemplateMeta[],
   signal?: AbortSignal,
 ): Promise<ReadonlyMap<string, string>> {
-  const uniqueBySha = new Map<string, LabelTemplateMeta>();
+  const uniqueByProduct = new Map<string, LabelTemplateMeta>();
   for (const t of templates) {
-    if (!uniqueBySha.has(t.sha256)) uniqueBySha.set(t.sha256, t);
+    const k = labelTemplateCacheKey(t);
+    if (!uniqueByProduct.has(k)) uniqueByProduct.set(k, t);
   }
   const resolvedSha = new Map<string, string>();
-  const allHashes = [...uniqueBySha.keys()];
+  const allHashes = [...new Set([...uniqueByProduct.values()].map(t => t.sha256))];
   if (allHashes.length === 0) return resolvedSha;
   const cached = new Set(await checkLabelBridgeCache(allHashes, signal));
-  for (const [sha, meta] of uniqueBySha.entries()) {
-    if (cached.has(sha)) { resolvedSha.set(sha, sha); continue; }
+  for (const [key, meta] of uniqueByProduct.entries()) {
+    if (cached.has(meta.sha256)) { resolvedSha.set(key, meta.sha256); continue; }
     const dl = await api.downloadTemplateBytes(meta.productId, meta.labelKind, signal);
-    const actualSha = dl.sha256 || sha;
+    const actualSha = dl.sha256 || meta.sha256;
     if (!cached.has(actualSha)) {
       await putLabelBridgeCache({ sha256: actualSha, fileName: meta.fileName, bytesBase64: uint8ToBase64(dl.bytes) }, signal);
       cached.add(actualSha);
     }
-    resolvedSha.set(sha, actualSha);
+    resolvedSha.set(key, actualSha);
   }
   return resolvedSha;
 }

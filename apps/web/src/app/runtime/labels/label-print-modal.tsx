@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
-import { base64ToUint8, formatLabelSizeText, pickPreferredLabelPrinter, savePreferredLabelPrinter, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult, type LabelTemplateMeta } from './api.ts';
+import { base64ToUint8, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult, type LabelTemplateMeta } from './api.ts';
 
 export interface LabelPrintModalProps {
   readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly title?: string;
@@ -69,7 +69,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     (async () => {
       try {
         const shaMap = await syncTemplatesToLocalBridge(api, [selectedItem.template], ctrl.signal);
-        const actualSha = shaMap.get(selectedItem.template.sha256) ?? selectedItem.template.sha256;
+        const actualSha = shaMap.get(labelTemplateCacheKey(selectedItem.template)) ?? selectedItem.template.sha256;
         const res = await previewLabelViaBridge({ sha256: actualSha, barcode: isPrice ? selectedItem.mainBarcode : null, sizeText: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName), colorText: selectedItem.colorName, fitText: selectedItem.fitName }, ctrl.signal);
         if (!cancelled) setPreviewPng(res.pngDataUrl);
       } catch (err) { if (!cancelled) setPreviewError(err instanceof Error ? err.message : '样张预览生成失败'); }
@@ -96,7 +96,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     if (!bridgeReady) { setErrorMsg('请先安装并启动最新版 Windows 本机打印小助手（含 BarTender 10.1）'); return; }
     try {
       const shaMap = await syncTemplatesToLocalBridge(api, [selectedItem.template]);
-      const actualSha = shaMap.get(selectedItem.template.sha256) ?? selectedItem.template.sha256;
+      const actualSha = shaMap.get(labelTemplateCacheKey(selectedItem.template)) ?? selectedItem.template.sha256;
       const opened = await openLabelInBarTender({ sha256: actualSha, fileName: selectedItem.template.fileName });
       setEditSession({ editId: opened.editId, productId: selectedItem.productId, fileName: selectedItem.template.fileName, careWidth: selectedItem.template.careWidth, changed: false });
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '打开 BarTender 失败'); }
@@ -131,7 +131,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       const shaMap = await syncTemplatesToLocalBridge(api, pending.map(it => it.template));
       for (let i = 0; i < pending.length; i++) {
         const it = pending[i]!;
-        const actualSha = shaMap.get(it.template.sha256) ?? it.template.sha256;
+        const actualSha = shaMap.get(labelTemplateCacheKey(it.template)) ?? it.template.sha256;
         setPrintProgress(`正在打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
         const res = await printLabelsViaBridge({
           jobKey: `${batchSessionId}:${it.skuId}`,
