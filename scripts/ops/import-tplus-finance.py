@@ -830,7 +830,7 @@ class FinanceImporter:
                     )
                 self.stats["opening_party"] += 1
 
-    def reconcile_legacy_companions(self, base_keys: tuple[str, ...]) -> None:
+    def reconcile_legacy_companions(self, base_keys: tuple[str, ...], *, supplier_id: str | None = None, po_num: str | None = None) -> None:
         companions: list[tuple[str, str, int]] = []
         seen_ids: set[str] = set()
         for bk in base_keys:
@@ -841,41 +841,85 @@ class FinanceImporter:
         if not companions:
             return
         ids = [did for did, _num, _ver in companions]
+        other_supplier_po_exists = (
+            po_num is not None
+            and supplier_id is not None
+            and any(pnum == po_num and psup != supplier_id for pnum, psup in self.all_po_keys)
+        )
+        retired_ids: set[str] = set()
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT id::text, number, version, status FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
+                "SELECT id::text, number, version, status, party_kind, party_id::text FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
                 (ids,),
             )
             locked = cur.fetchall()
-            edited = [str(num) for _did, num, ver, st in locked if int(ver) > 1 and str(st) != "VOID"]
+            scoped = []
+            for did, num, ver, st, pkind, pid in locked:
+                if po_num is not None:
+                    if supplier_id is None:
+                        continue
+                    if pid is not None and not (pkind == "SUPPLIER" and pid == supplier_id):
+                        continue
+                    if pid is None and other_supplier_po_exists:
+                        continue
+                scoped.append((did, num, ver, st))
+            edited = [str(num) for _did, num, ver, st in scoped if int(ver) > 1 and str(st) != "VOID"]
             if edited:
                 raise ValueError(f"单据 {base_keys[0]} 存在人工修改过的旧版伴生单 {edited}，无法自动合并重导，请人工核查后处理")
-            for did, _num, ver, _st in locked:
+            for did, _num, ver, _st in scoped:
                 if int(ver) == 1:
                     cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (did,))
                     self.stats["retired_legacy_companions"] += cur.rowcount
-        for bk in base_keys:
-            self.legacy_companions_by_base.pop(bk, None)
+                    retired_ids.add(did)
+        if po_num is None:
+            for bk in base_keys:
+                self.legacy_companions_by_base.pop(bk, None)
+        elif retired_ids:
+            for bk in base_keys:
+                if bk in self.legacy_companions_by_base:
+                    remaining = [item for item in self.legacy_companions_by_base[bk] if item[0] not in retired_ids]
+                    if remaining:
+                        self.legacy_companions_by_base[bk] = remaining
+                    else:
+                        del self.legacy_companions_by_base[bk]
 
-    def retire_legacy_po_cash(self, po_num: str) -> None:
-        self.reconcile_legacy_companions((f"PS:{po_num}", f"PO:{po_num}", f"PO_CASH:{po_num}", f"CG:{po_num}"))
+    def retire_legacy_po_cash(self, po_num: str, supplier_id: str | None = None) -> None:
+        if supplier_id is None:
+            return
+        self.reconcile_legacy_companions((f"PS:{po_num}", f"PO:{po_num}", f"PO_CASH:{po_num}", f"CG:{po_num}"), supplier_id=supplier_id, po_num=po_num)
         legacy_cash_docs = self.legacy_po_cash_by_num.get(po_num, [])
         if not legacy_cash_docs:
             return
+        other_supplier_po_exists = any(pnum == po_num and psup != supplier_id for pnum, psup in self.all_po_keys)
         ids = [ldid for ldid, _lnum, _lver in legacy_cash_docs]
+        retired_ids: set[str] = set()
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT id::text, number, version FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
+                "SELECT id::text, number, version, status, party_kind, party_id::text FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
                 (ids,),
             )
             locked = cur.fetchall()
-            edited = [str(lnum) for _ldid, lnum, lver in locked if int(lver) > 1]
+            scoped = []
+            for ldid, lnum, lver, lst, pkind, pid in locked:
+                if pid is not None and not (pkind == "SUPPLIER" and pid == supplier_id):
+                    continue
+                if pid is None and other_supplier_po_exists:
+                    continue
+                scoped.append((ldid, lnum, lver, lst))
+            edited = [str(lnum) for _ldid, lnum, lver, lst in scoped if int(lver) > 1 and str(lst) != "VOID"]
             if edited:
                 raise ValueError(f"进货单 {po_num} 存在人工修改过的旧版关联单据 {edited}，无法安全重导采购桥接")
-            for ldid, _lnum, _lver in locked:
-                cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (ldid,))
-                self.stats["retired_legacy_po_cash_docs"] += cur.rowcount
-        self.legacy_po_cash_by_num.pop(po_num, None)
+            for ldid, _lnum, lver, _lst in scoped:
+                if int(lver) == 1:
+                    cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (ldid,))
+                    self.stats["retired_legacy_po_cash_docs"] += cur.rowcount
+                    retired_ids.add(ldid)
+        if retired_ids:
+            remaining = [item for item in legacy_cash_docs if item[0] not in retired_ids]
+            if remaining:
+                self.legacy_po_cash_by_num[po_num] = remaining
+            else:
+                self.legacy_po_cash_by_num.pop(po_num, None)
 
     def delete_stale_if_unmodified(
         self,
@@ -1412,11 +1456,9 @@ class FinanceImporter:
                 "created_ts": fk_created_ts,
             })
 
-        # Two-pass order-independent dedup:
-        # Pass 1: explicit source references always match first via deterministic maximum-cardinality bipartite matching (typed refs ordered before untyped refs).
-        # Pass 2: unreferenced T+ auto-generated mirror 普通付款 via deterministic maximum-cardinality bipartite matching.
-        consumed_cash_doc_ids: set[str] = set()
-        deduped_nums: set[str] = set()
+        # Unified deterministic maximum-cardinality bipartite matching:
+        # Explicit-reference docs (typed before untyped) are ordered first so they keep priority on ties,
+        # while BFS augmenting paths can still reassign multi-candidate explicit refs when an unreferenced mirror needs one.
         pass1_pay_docs = sorted(
             [
                 doc for doc in parsed_docs
@@ -1424,7 +1466,18 @@ class FinanceImporter:
             ],
             key=lambda d: (0 if d["explicit_refs"][0][0] is not None else 1, d["num"]),
         )
-        pay_pass1_adj: dict[str, list[str]] = {}
+        pass2_pay_docs = sorted(
+            [
+                doc for doc in parsed_docs
+                if not doc["explicit_refs"]
+                and doc["btype"] == "普通付款"
+                and doc["btype_code"] == "35"
+                and doc["disc_raw"] == 0
+                and doc["created_ts"] is not None
+            ],
+            key=lambda d: (d["created_ts"], d["num"]),
+        )
+        pay_adj: dict[str, list[str]] = {}
         for doc in pass1_pay_docs:
             sig = tuple(sorted(doc["settlements"]))
             ref_kind, ref_num = doc["explicit_refs"][0]
@@ -1446,30 +1499,12 @@ class FinanceImporter:
                 )
             ]
             if eligible:
-                pay_pass1_adj[doc["num"]] = eligible
-        for matched_num, matched_cid in match_max_bipartite([d["num"] for d in pass1_pay_docs], pay_pass1_adj).items():
-            consumed_cash_doc_ids.add(matched_cid)
-            deduped_nums.add(matched_num)
-        pass2_pay_docs = sorted(
-            [
-                doc for doc in parsed_docs
-                if doc["num"] not in deduped_nums
-                and not doc["explicit_refs"]
-                and doc["btype"] == "普通付款"
-                and doc["btype_code"] == "35"
-                and doc["disc_raw"] == 0
-                and doc["created_ts"] is not None
-            ],
-            key=lambda d: (d["created_ts"], d["num"]),
-        )
-        pay_adj: dict[str, list[str]] = {}
+                pay_adj[doc["num"]] = eligible
         for doc in pass2_pay_docs:
             sig = tuple(sorted(doc["settlements"]))
             sig_key = (doc["bdate"], doc["party"][0], doc["party"][1], sig)
             eligible = []
             for cand in (*self.expense_cash_docs_by_sig.get(sig_key, []), *self.purchase_cash_docs_by_sig.get(sig_key, [])):
-                if cand["id"] in consumed_cash_doc_ids:
-                    continue
                 if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
                     continue
                 if doc["fk_note"] != cand["note"]:
@@ -1480,9 +1515,9 @@ class FinanceImporter:
             if eligible:
                 eligible.sort(key=lambda c: (abs(doc["created_ts"] - c["created_ts"]), c["created_ts"], c["id"]))
                 pay_adj[doc["num"]] = [c["id"] for c in eligible]
-        for matched_num, matched_cid in match_max_bipartite([d["num"] for d in pass2_pay_docs], pay_adj).items():
-            consumed_cash_doc_ids.add(matched_cid)
-            deduped_nums.add(matched_num)
+        deduped_nums: set[str] = set(
+            match_max_bipartite([d["num"] for d in (*pass1_pay_docs, *pass2_pay_docs)], pay_adj).keys()
+        )
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw = (
@@ -1666,10 +1701,7 @@ class FinanceImporter:
                 "created_ts": sk_created_ts,
             })
 
-        # Two-pass order-independent dedup: explicit references ALWAYS match first via deterministic maximum-cardinality bipartite matching,
-        # then Pass 2 uses deterministic maximum-cardinality bipartite matching invariant to workbook row order.
-        consumed_sales_ids: set[str] = set()
-        deduped_nums: set[str] = set()
+        # Unified deterministic maximum-cardinality bipartite matching (explicit refs prioritized first, augmenting paths allowed across passes).
         pass1_rcpt_docs = sorted(
             [
                 doc for doc in parsed_docs
@@ -1682,7 +1714,20 @@ class FinanceImporter:
             ],
             key=lambda d: (0 if d["explicit_refs"][0][0] is not None else 1, d["num"]),
         )
-        rcpt_pass1_adj: dict[str, list[str]] = {}
+        pass2_rcpt_docs = sorted(
+            [
+                doc for doc in parsed_docs
+                if sum((s[1] for s in doc["settlements"]), Decimal("0.00")) != 0
+                and not doc["explicit_refs"]
+                and doc["btype"] == "普通收款"
+                and doc["btype_code"] == "33"
+                and doc["created_ts"] is not None
+                and doc["party"][0] == "CUSTOMER"
+                and doc["disc_raw"] == 0
+            ],
+            key=lambda d: (d["created_ts"], d["num"]),
+        )
+        rcpt_adj: dict[str, list[str]] = {}
         for doc in pass1_rcpt_docs:
             _ref_kind, ref_num = doc["explicit_refs"][0]
             sig = tuple(sorted(doc["settlements"]))
@@ -1701,31 +1746,11 @@ class FinanceImporter:
                 )
             ]
             if eligible:
-                rcpt_pass1_adj[doc["num"]] = eligible
-        for matched_num, matched_sid in match_max_bipartite([d["num"] for d in pass1_rcpt_docs], rcpt_pass1_adj).items():
-            consumed_sales_ids.add(matched_sid)
-            deduped_nums.add(matched_num)
-        pass2_rcpt_docs = sorted(
-            [
-                doc for doc in parsed_docs
-                if sum((s[1] for s in doc["settlements"]), Decimal("0.00")) != 0
-                and doc["num"] not in deduped_nums
-                and not doc["explicit_refs"]
-                and doc["btype"] == "普通收款"
-                and doc["btype_code"] == "33"
-                and doc["created_ts"] is not None
-                and doc["party"][0] == "CUSTOMER"
-                and doc["disc_raw"] == 0
-            ],
-            key=lambda d: (d["created_ts"], d["num"]),
-        )
-        rcpt_adj: dict[str, list[str]] = {}
+                rcpt_adj[doc["num"]] = eligible
         for doc in pass2_rcpt_docs:
             sig = tuple(sorted(doc["settlements"]))
             eligible = []
             for cand in self.sales_docs_by_sig.get((doc["bdate"], doc["party"][1], sig), []):
-                if cand["id"] in consumed_sales_ids:
-                    continue
                 if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
                     continue
                 if doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"]:
@@ -1738,9 +1763,9 @@ class FinanceImporter:
             if eligible:
                 eligible.sort(key=lambda c: (abs(doc["created_ts"] - c["created_ts"]), c["created_ts"], c["id"]))
                 rcpt_adj[doc["num"]] = [c["id"] for c in eligible]
-        for matched_num, matched_sid in match_max_bipartite([d["num"] for d in pass2_rcpt_docs], rcpt_adj).items():
-            consumed_sales_ids.add(matched_sid)
-            deduped_nums.add(matched_num)
+        deduped_nums: set[str] = set(
+            match_max_bipartite([d["num"] for d in (*pass1_rcpt_docs, *pass2_rcpt_docs)], rcpt_adj).keys()
+        )
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw, sk_note = (
@@ -2176,7 +2201,7 @@ class FinanceImporter:
             # if it HAS T+ cash_paid != 0, keep the bridge row so cash outflow & net AP remain exact!
             po_key = (num, supplier_id) if supplier_id else None
             if po_key is not None and po_key in self.live_po_totals and cash_paid == 0:
-                self.retire_legacy_po_cash(num)
+                self.retire_legacy_po_cash(num, supplier_id)
                 with self.conn.cursor() as cur:
                     cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
                 continue
@@ -2184,7 +2209,7 @@ class FinanceImporter:
                 payable = self.live_po_totals[po_key]
 
             if payable == 0 and cash_paid == 0:
-                self.retire_legacy_po_cash(num)
+                self.retire_legacy_po_cash(num, supplier_id)
                 if supplier_id:
                     with self.conn.cursor() as cur:
                         cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
@@ -2195,13 +2220,13 @@ class FinanceImporter:
             if not supplier_id:
                 raise ValueError(f"进货单 {num} 供应商无法匹配到供应商档案 (code={raw_sup_code!r}, name={raw_sup_name!r}, payable={payable}, cash={cash_paid})")
             if abs(payable) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier:
-                self.retire_legacy_po_cash(num)
+                self.retire_legacy_po_cash(num, supplier_id)
                 with self.conn.cursor() as cur:
                     cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
                 self.warnings.append(f"Skipped outlier purchase {num} payable={payable}")
                 continue
             po_note = clean_str(pick(head, "备注")) or None
-            self.retire_legacy_po_cash(num)
+            self.retire_legacy_po_cash(num, supplier_id)
             with self.conn.cursor() as cur:
                 cur.execute(
                     """INSERT INTO naijue_erp.finance_purchase_ap_bridge (

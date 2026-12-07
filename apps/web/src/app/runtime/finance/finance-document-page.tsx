@@ -609,7 +609,7 @@ export function FinanceBookkeepingPage(props: {
       notify(`已删除单据 ${confirmVoid.number ?? ''}`);
       setConfirmVoid(null);
       setEditor(null);
-      setTrEditing(null);
+      resetTransferForm();
       await loadRefs();
       await loadList();
     } catch (err) {
