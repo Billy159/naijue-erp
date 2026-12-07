@@ -26,7 +26,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
   const isDone = order.status === 'COMPLETED', groups = buildReplenishmentMatrixGroups(order.lines);
   const styleCount = new Set(order.lines.map(l => l.productId)).size;
   const handleRevert = async () => { try { await p.client.revertOrder(order.id, p.scope.signal); p.notify(`${order.number} 已退回待处理`); setTick(v => v + 1); } catch (e) { p.notify(e instanceof Error ? e.message : '退回失败'); } };
-  const handleWithdraw = async () => { p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { p.notify(e instanceof Error ? e.message : '撤回失败'); setTick(v => v + 1); } finally { p.onWritingChange?.(false); } };
+  const handleWithdraw = async () => { p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { p.notify(e instanceof Error ? e.message : '撤回失败，可重试恢复原单'); } finally { p.onWritingChange?.(false); } };
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     if (!order.sourceWarehouseId || !order.targetWarehouseId) { p.notify('缺少多立方总仓或营业厅默认仓库配置'); return; }
     const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');

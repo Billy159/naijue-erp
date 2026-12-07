@@ -23,12 +23,13 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
   useEffect(() => { setErr(''); setLive(p.order); }, [p.order]);
   if (!live) return null;
   const order = live, html = buildReplenishmentA4PrintHtml(order);
-  const triggerPrint = async () => { setBusy(true); setErr(''); try { const res = await p.onPrinted(order), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; setLive(next); openReplenishmentPrintWindow(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法打印'); } finally { setBusy(false); } };
+  const triggerPrint = () => { setErr(''); openReplenishmentPrintWindow(order); };
+  const markDone = async () => { setBusy(true); setErr(''); try { const res = await p.onPrinted(order), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; setLive(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
   return (
     <StandardOverlay title={`打印预览 · ${order.number}（${order.storeName}）`} closeLabel="关闭打印预览" close={p.onClose} closePlacement="header" width={900} footer={
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
-        <span style={{ fontSize: 12, color: '#86909c' }}>点「打印」即标记为已打印（不会再自动重复出纸），取消打印可随时再点打印</span>
-        <div style={{ display: 'flex', gap: 8 }}><Button onClick={p.onClose}>关闭</Button><Button type="primary" loading={busy} onClick={() => void triggerPrint()}>打印</Button></div>
+        <span style={{ fontSize: 12, color: '#86909c' }}>仅点「确认已出纸」才会标记已打印并跳过自动出纸；取消浏览器打印弹窗不会影响自动打印</span>
+        <div style={{ display: 'flex', gap: 8 }}><Button onClick={p.onClose}>关闭</Button><Button loading={busy} onClick={() => void markDone()}>确认已出纸</Button><Button type="primary" onClick={triggerPrint}>打印</Button></div>
       </div>
     }>
       {err && <Alert type="error" content={err} style={{ marginBottom: 10 }} />}
