@@ -148,7 +148,11 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const srcSql = requireSource ? ` AND source=$3` : "";
     if (requireSource) params.push(requireSource);
     const res = await this.query(`UPDATE naijue_erp.replenishment_order SET status='WITHDRAWN',updated_at=$2 WHERE id=$1 AND status='PENDING' AND print_status='PENDING' AND print_claimed_at IS NULL AND print_ready_at>$2::timestamptz${srcSql} RETURNING id`, params);
-    if (!res.rows.length) throw new ReplenishmentError("CANNOT_WITHDRAW", "仓库已开始打单配货或已超出缓冲时间，无法撤回", 409);
+    if (!res.rows.length) {
+      const again = await this.getOrderDetail(orderId, restrictHallId, true);
+      if (again && again.status === "WITHDRAWN" && (!requireSource || again.source === requireSource)) return again;
+      throw new ReplenishmentError("CANNOT_WITHDRAW", "仓库已开始打单配货或已超出缓冲时间，无法撤回", 409);
+    }
     return detail;
   }
   async shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED"): Promise<{ readonly updatedCount: number }> {
@@ -186,7 +190,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     if (input.printerStatus !== "ONLINE" || !okWin) return { orders: [], inWindow: okWin };
     const due = await this.query(`WITH picked AS (SELECT id FROM naijue_erp.replenishment_order WHERE status='PENDING' AND print_status='PENDING' AND print_ready_at<=$1::timestamptz AND (print_claimed_at IS NULL OR print_claimed_at<=$1::timestamptz - interval '120 seconds') ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE naijue_erp.replenishment_order o SET print_claimed_at=$1::timestamptz,updated_at=$1::timestamptz FROM picked WHERE o.id=picked.id RETURNING o.id`, [nowIso]);
     const orders: ReplenishmentOrderDetailDto[] = [];
-    for (const r of due.rows) { const d = await this.getOrderDetail(String(r.id), null); if (d && d.status === "PENDING") orders.push(d); }
+    for (const r of due.rows) { const d = await this.getOrderDetail(String(r.id), null); if (d && d.status === "PENDING" && d.printStatus === "PENDING") orders.push(d); }
     return { orders, inWindow: okWin };
   }
   async getTrackingCache(trackingNo: string) {
