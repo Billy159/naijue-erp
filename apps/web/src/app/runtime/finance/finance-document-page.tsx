@@ -321,7 +321,9 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
     const isLineDoc = docKind === 'EXPENSE' || docKind === 'OTHER_INCOME';
     const isSettleDoc = docKind === 'PAYMENT' || docKind === 'RECEIPT' || isLineDoc;
     const totalNum = isLineDoc ? sumDraftAmounts(d.lines) : (docKind === 'PAYMENT' || docKind === 'RECEIPT' ? sumDraftAmounts(d.settlements) : Number(d.totalAmount));
-    const totalStr = Number.isFinite(totalNum) && totalNum > 0 ? totalNum.toFixed(2) : '0.00';
+    const totalStr = isSettleDoc
+      ? (Number.isFinite(totalNum) && totalNum > 0 ? totalNum.toFixed(2) : '0.00')
+      : d.totalAmount.trim();
 
     // For NATIVE EXPENSE/OTHER_INCOME with a single untouched blank settlement row, auto-sync to line total.
     // Never overwrite explicit zero/negative inputs so validation catches them instead of fabricating cash flow.
@@ -353,9 +355,9 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
       fromAccountId: docKind === 'ACCOUNT_TRANSFER' ? (d.fromAccountId || null) : null,
       toAccountId: docKind === 'ACCOUNT_TRANSFER' ? (d.toAccountId || null) : null,
       totalAmount: totalStr,
-      discountAmount: docKind === 'PAYMENT' || docKind === 'RECEIPT' ? Number(d.discountAmount || 0).toFixed(2) : '0.00',
+      discountAmount: docKind === 'PAYMENT' || docKind === 'RECEIPT' ? (d.discountAmount.trim() || '0.00') : '0.00',
       note: d.note.trim() || null,
-      lines: isLineDoc ? d.lines.map(l => ({ categoryId: l.categoryId, amount: Number(l.amount || 0).toFixed(2), purpose: l.purpose.trim() || null })) : [],
+      lines: isLineDoc ? d.lines.map(l => ({ categoryId: l.categoryId, amount: l.amount.trim(), purpose: l.purpose.trim() || null })) : [],
       settlements,
     };
   };

@@ -442,7 +442,7 @@ test("finance store: syncs paired T-*-AP on TPLUS_HISTORY OTHER_INCOME lifecycle
           if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('EXPENSE', 'OTHER_INCOME')")) {
             return { rows: [{ id: ID_DOC }] };
           }
-          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST'")) {
+          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2")) {
             return { rows: [{ id: pairedApId, status: "APPROVED", version: 1 }] };
           }
           if (sql.includes("UPDATE naijue_erp.finance_document SET")) {
@@ -533,7 +533,7 @@ test("finance store: syncs paired T-*-DR on TPLUS_HISTORY PAYMENT/RECEIPT lifecy
           if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT')")) {
             return { rows: [{ id: ID_DOC }] };
           }
-          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST'")) {
+          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2")) {
             return { rows: [{ id: pairedDrId, status: "APPROVED", version: 1 }] };
           }
           if (sql.includes("UPDATE naijue_erp.finance_document SET")) {
@@ -567,5 +567,97 @@ test("finance store: syncs paired T-*-DR on TPLUS_HISTORY PAYMENT/RECEIPT lifecy
   assert.equal(updates[0]!.params?.[0], ID_DOC);
   assert.equal(updates[0]!.params?.[1], "DRAFT");
   assert.equal(updates[1]!.params?.[0], pairedDrId);
+  assert.equal(updates[1]!.params?.[4], "DRAFT");
+});
+
+test("finance store: syncs paired T-*-RF on TPLUS_HISTORY EXPENSE lifecycle and blocks direct RF edits", async () => {
+  const actor = { accountId: "00000000-0000-4000-8000-000000000001" as never, hallId: null };
+  const pairedRfId = "00000000-0000-4000-8000-000000000097";
+  const updates: Array<{ sql: string; params: unknown[] | undefined }> = [];
+
+  const makeStore = (target: "PARENT" | "PAIRED_RF") => new PostgresFinanceStore({
+    async connect() {
+      return {
+        async query(sql: string, params?: unknown[]) {
+          if (sql.includes("finance:identity")) {
+            return {
+              rows: [{
+                account_id: actor.accountId,
+                staff_id: "00000000-0000-4000-8000-000000000002",
+                login_enabled: true,
+                staff_name: "测试财务",
+                role: "FINANCE",
+                employment_status: "在职",
+                hall_id: null,
+                hall_enabled: null,
+              }],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE")) {
+            if (target === "PARENT") {
+              return {
+                rows: [{
+                  id: ID_DOC,
+                  number: "T-BE-2025-02-0001",
+                  doc_kind: "EXPENSE",
+                  origin_kind: "TPLUS_HISTORY",
+                  status: "APPROVED",
+                  total_amount: "100.00",
+                  version: 1,
+                }],
+              };
+            }
+            return {
+              rows: [{
+                id: pairedRfId,
+                number: "T-BE-2025-02-0001-RF",
+                doc_kind: "RECEIPT",
+                origin_kind: "TPLUS_HISTORY",
+                status: "APPROVED",
+                total_amount: "20.00",
+                version: 1,
+              }],
+            };
+          }
+          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'EXPENSE'")) {
+            return { rows: [{ id: ID_DOC }] };
+          }
+          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2")) {
+            if (params?.[1] === "RECEIPT") {
+              return { rows: [{ id: pairedRfId, status: "APPROVED", version: 1 }] };
+            }
+            return { rows: [] };
+          }
+          if (sql.includes("UPDATE naijue_erp.finance_document SET")) {
+            updates.push({ sql, params });
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as never);
+
+  await assert.rejects(
+    () => makeStore("PAIRED_RF").executeDocumentCommand(actor, {
+      action: "UNAPPROVE",
+      requestKey: "rk-rf-block",
+      id: pairedRfId,
+      expectedVersion: 1,
+    }, "2026-12-07T08:00:00.000Z"),
+    /退款收款单由历史费用单/,
+  );
+
+  await makeStore("PARENT").executeDocumentCommand(actor, {
+    action: "UNAPPROVE",
+    requestKey: "rk-exp-rf-unapprove",
+    id: ID_DOC,
+    expectedVersion: 1,
+  }, "2026-12-07T08:00:00.000Z");
+
+  assert.equal(updates.length, 2);
+  assert.equal(updates[0]!.params?.[0], ID_DOC);
+  assert.equal(updates[0]!.params?.[1], "DRAFT");
+  assert.equal(updates[1]!.params?.[0], pairedRfId);
   assert.equal(updates[1]!.params?.[4], "DRAFT");
 });

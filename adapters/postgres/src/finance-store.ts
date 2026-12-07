@@ -163,8 +163,9 @@ async function validateDocumentReferences(query: PgQuery, values: FinanceDocumen
 }
 
 async function assertNotPairedHistoricalCompanion(query: PgQuery, existing: Record<string, unknown>): Promise<void> {
-  if (existing.origin_kind === "TPLUS_HISTORY" && existing.doc_kind === "PARTY_ADJUST") {
-    const num = String(existing.number);
+  if (existing.origin_kind !== "TPLUS_HISTORY") return;
+  const num = String(existing.number);
+  if (existing.doc_kind === "PARTY_ADJUST") {
     if (num.endsWith("-AP")) {
       const parentNumber = num.slice(0, -3);
       const parentRows = (await query(
@@ -180,6 +181,13 @@ async function assertNotPairedHistoricalCompanion(query: PgQuery, existing: Reco
       )).rows;
       requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该折让调账单由历史收付款单 ${parentNumber} 自动联动生成，请直接操作原单据`);
     }
+  } else if (existing.doc_kind === "RECEIPT" && num.endsWith("-RF")) {
+    const parentNumber = num.slice(0, -3);
+    const parentRows = (await query(
+      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'EXPENSE'`,
+      [parentNumber],
+    )).rows;
+    requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该退款收款单由历史费用单 ${parentNumber} 自动联动生成，请直接操作原费用单`);
   }
 }
 
@@ -187,6 +195,7 @@ async function syncPairedHistoricalCompanion(
   query: PgQuery,
   input: {
     readonly pairedNumber: string;
+    readonly pairedDocKind?: "PARTY_ADJUST" | "RECEIPT";
     readonly nextStatus: FinanceDocStatus;
     readonly businessDate?: string;
     readonly partyKind?: string | null;
@@ -196,11 +205,12 @@ async function syncPairedHistoricalCompanion(
     readonly now: string;
   },
 ): Promise<void> {
+  const pairedDocKind = input.pairedDocKind ?? "PARTY_ADJUST";
   const pairedRows = (await query(
     `SELECT id, status, version FROM naijue_erp.finance_document
-     WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST'
+     WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2
      FOR UPDATE`,
-    [input.pairedNumber],
+    [input.pairedNumber, pairedDocKind],
   )).rows;
   if (pairedRows.length !== 1) return;
   const paired = pairedRows[0]!;
@@ -440,6 +450,16 @@ export class PostgresFinanceStore implements FinanceStore {
             now,
           });
         }
+        if (existingOriginKind === "TPLUS_HISTORY" && v.docKind === "EXPENSE") {
+          await syncPairedHistoricalCompanion(query, {
+            pairedNumber: `${docNumber}-RF`,
+            pairedDocKind: "RECEIPT",
+            nextStatus,
+            businessDate: v.businessDate,
+            identity,
+            now,
+          });
+        }
 
         const result: FinanceDocumentCommandResult = {
           operationId,
@@ -521,6 +541,15 @@ export class PostgresFinanceStore implements FinanceStore {
           identity,
           now,
         });
+        if (existing.doc_kind === "EXPENSE") {
+          await syncPairedHistoricalCompanion(query, {
+            pairedNumber: `${String(existing.number)}-RF`,
+            pairedDocKind: "RECEIPT",
+            nextStatus,
+            identity,
+            now,
+          });
+        }
       } else if (existing.origin_kind === "TPLUS_HISTORY" && (existing.doc_kind === "PAYMENT" || existing.doc_kind === "RECEIPT")) {
         await syncPairedHistoricalCompanion(query, {
           pairedNumber: `${String(existing.number)}-DR`,
