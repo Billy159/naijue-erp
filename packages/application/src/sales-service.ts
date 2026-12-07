@@ -187,6 +187,9 @@ export function createSalesService(dependencies: SalesDependencies): {
             next = { ...previous, header: { ...previous.header, status: "APPROVED", version: nextDocumentVersion, updatedAt: timestamp, approvedByAccountId: command.actor.accountId, approvedByStaffId: actionStaffId, approvedAt: timestamp } };
           } else if (command.action === "UNAPPROVE") {
             requireDomain(previous.header.status === "APPROVED", "INVALID_STATE", "Only an approved document can be unapproved");
+            if (stored?.stockBasis === "CUTOFF_HISTORY" || needsRetainedSalesApproval(previous)) {
+              requireDomain(previous.header.version <= SALES_RETAINED_APPROVAL_MAX_HISTORY, "UNKNOWN_PRICING_FACTS", "Historical sales reached maximum retained audit history and cannot be unapproved");
+            }
             next = { ...previous, header: { ...previous.header, status: "DRAFT", version: nextDocumentVersion, updatedAt: timestamp, approvedByAccountId: null, approvedByStaffId: null, approvedAt: null } };
           } else {
             requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "Only a saved draft can be voided");
