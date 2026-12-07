@@ -27,11 +27,11 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     try {
       const raw = sessionStorage.getItem(batchStorageKey);
       if (raw) {
-        const parsed = JSON.parse(raw) as { id?: string; printed?: string[]; attempted?: Record<string, string[]> };
-        if (typeof parsed.id === 'string' && parsed.id) return { id: parsed.id, printed: Array.isArray(parsed.printed) ? parsed.printed : [], attempted: parsed.attempted && typeof parsed.attempted === 'object' ? parsed.attempted : {} };
+        const parsed = JSON.parse(raw) as { id?: string; counts?: Record<string, number>; attempted?: Record<string, string[]> };
+        if (typeof parsed.id === 'string' && parsed.id) return { id: parsed.id, counts: parsed.counts && typeof parsed.counts === 'object' ? parsed.counts : {}, attempted: parsed.attempted && typeof parsed.attempted === 'object' ? parsed.attempted : {} };
       }
     } catch { /* ignore */ }
-    const fresh = { id: `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, printed: [] as string[], attempted: {} as Record<string, string[]> };
+    const fresh = { id: `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, counts: {} as Record<string, number>, attempted: {} as Record<string, string[]> };
     try { sessionStorage.setItem(batchStorageKey, JSON.stringify(fresh)); } catch { /* ignore */ }
     return fresh;
   };
@@ -42,26 +42,29 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   useEffect(() => { p.onPrintingChange?.(printing); if (!printing) return; setLabelPrintActive(true); const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; }; window.addEventListener('beforeunload', h); return () => { setLabelPrintActive(false); window.removeEventListener('beforeunload', h); }; }, [printing]);
   const attemptedJobsRef = useRef<Map<string, string[]>>(new Map(Object.entries(savedInit.attempted)));
   const [printProgress, setPrintProgress] = useState<string | null>(null);
-  const [printedKeys, setPrintedKeys] = useState<ReadonlySet<string>>(() => new Set(savedInit.printed));
-  const persistSession = (id: string, printed: ReadonlySet<string>) => {
-    if (initialRequestedItems.length > 0 && initialRequestedItems.every(it => printed.has(it.skuId))) {
+  const [printedCounts, setPrintedCounts] = useState<Readonly<Record<string, number>>>(() => savedInit.counts);
+  const remQtyFor = (skuId: string, total: number, counts: Readonly<Record<string, number>> = printedCounts) => Math.max(0, total - Math.max(0, counts[skuId] ?? 0));
+  const persistSession = (id: string, counts: Readonly<Record<string, number>>) => {
+    if (initialRequestedItems.length > 0 && initialRequestedItems.every(it => remQtyFor(it.skuId, it.quantity, counts) === 0)) {
       try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
       return;
     }
-    try { sessionStorage.setItem(batchStorageKey, JSON.stringify({ id, printed: [...printed], attempted: Object.fromEntries(attemptedJobsRef.current.entries()) })); } catch { /* ignore */ }
+    try { sessionStorage.setItem(batchStorageKey, JSON.stringify({ id, counts, attempted: Object.fromEntries(attemptedJobsRef.current.entries()) })); } catch { /* ignore */ }
   };
   const [uncertainSkuIds, setUncertainSkuIds] = useState<readonly string[]>([]);
-  const resolveUncertainSession = (markPrinted: boolean) => {
-    const id = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const nextPrinted = new Set(printedKeys);
+  const [uncertainConfirmed, setUncertainConfirmed] = useState<Record<string, string>>({});
+  const resolveUncertainSession = () => {
+    const nextCounts: Record<string, number> = { ...printedCounts };
     for (const skuId of uncertainSkuIds) {
+      const target = initialRequestedItems.find(x => x.skuId === skuId)?.quantity ?? 0;
+      const maxAdd = remQtyFor(skuId, target, nextCounts);
+      const raw = (uncertainConfirmed[skuId] ?? '0').trim();
+      if (!/^[0-9]+$/.test(raw) || Number(raw) > maxAdd) { setErrorMsg(`请输入 0 ~ ${maxAdd} 之间的整数已出张数`); return; }
+      nextCounts[skuId] = (nextCounts[skuId] ?? 0) + Number(raw);
       attemptedJobsRef.current.delete(skuId);
-      if (markPrinted) nextPrinted.add(skuId);
     }
-    if (uncertainSkuIds.length === 0) {
-      for (const skuId of [...attemptedJobsRef.current.keys()]) { if (!nextPrinted.has(skuId)) attemptedJobsRef.current.delete(skuId); }
-    }
-    setBatchSessionId(id); setPrintedKeys(nextPrinted); persistSession(id, nextPrinted); setErrorMsg(null); setUncertainSkuIds([]);
+    const id = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setBatchSessionId(id); setPrintedCounts(nextCounts); persistSession(id, nextCounts); setErrorMsg(null); setUncertainSkuIds([]); setUncertainConfirmed({});
   };
   const [staleDetected, setStaleDetected] = useState(false);
   const [refreshingStale, setRefreshingStale] = useState(false);
@@ -83,8 +86,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     return effectiveItems.filter(it => (it.template.careWidth || '未标注宽度') === effectiveGroup);
   }, [effectiveItems, isPrice, widthGroups, activeWidthGroup]);
   const selectedWidthGroup = useMemo(() => (widthGroups.length <= 1 ? 'ALL' : (widthGroups.some(g => g.width === activeWidthGroup) ? activeWidthGroup : widthGroups[0]!.width)), [widthGroups, activeWidthGroup]);
-  const remainingItems = useMemo(() => visibleItems.filter(it => !printedKeys.has(it.skuId)), [visibleItems, printedKeys]);
-  const totalQty = useMemo(() => remainingItems.reduce((sum, it) => sum + it.quantity, 0), [remainingItems]);
+  const remainingItems = useMemo(() => visibleItems.filter(it => remQtyFor(it.skuId, it.quantity) > 0), [visibleItems, printedCounts]);
+  const totalQty = useMemo(() => remainingItems.reduce((sum, it) => sum + remQtyFor(it.skuId, it.quantity), 0), [remainingItems, printedCounts]);
   const selectedItem = visibleItems[selectedIdx] ?? visibleItems[0] ?? null;
   const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
 
@@ -157,32 +160,45 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     finally { setSyncingEdit(false); }
   };
 
-  const hasRemainingRequested = initialRequestedItems.some(it => !printedKeys.has(it.skuId));
-  const reconcileAttemptedJobs = async (signal?: AbortSignal): Promise<ReadonlySet<string>> => {
-    const entries = [...attemptedJobsRef.current.entries()].filter(([skuId, keys]) => !printedKeys.has(skuId) && keys.length > 0);
-    if (entries.length === 0) return printedKeys;
+  const hasRemainingRequested = initialRequestedItems.some(it => remQtyFor(it.skuId, it.quantity) > 0);
+  const reconcileAttemptedJobs = async (signal?: AbortSignal): Promise<Readonly<Record<string, number>>> => {
+    const entries = [...attemptedJobsRef.current.entries()].filter(([skuId, keys]) => { const req = initialRequestedItems.find(x => x.skuId === skuId); return req && remQtyFor(skuId, req.quantity) > 0 && keys.length > 0; });
+    if (entries.length === 0) return printedCounts;
     const status = await checkLabelBridgeCompletedJobs(entries.flatMap(([, keys]) => keys), signal);
     const done = new Set(status.completed), unc = new Set(status.uncertain);
     const uncSkus = entries.filter(([, keys]) => keys.some(k => unc.has(k))).map(([skuId]) => skuId);
     if (uncSkus.length > 0) {
       setUncertainSkuIds(uncSkus);
-      throw new Error(`检测到 ${uncSkus.length} 个规格上次打印中途异常中断，无法确认是否已出纸，已阻止自动重打；请核对打印机纸张后选择「已出纸跳过」或「未出纸重打」`);
+      setUncertainConfirmed(prev => { const next = { ...prev }; for (const id of uncSkus) if (!(id in next)) next[id] = '0'; return next; });
+      throw new Error(`检测到 ${uncSkus.length} 个规格上次打印中途异常中断，无法确认是否已出纸，已阻止自动重打；请填写实际已出纸张数后确认续打剩余`);
     }
-    const next = new Set(printedKeys);
-    for (const [skuId, keys] of entries) { if (keys.some(k => done.has(k))) next.add(skuId); }
-    if (next.size !== printedKeys.size) { setPrintedKeys(next); persistSession(batchSessionId, next); }
+    const next: Record<string, number> = { ...printedCounts };
+    let changed = false;
+    for (const [skuId, keys] of entries) {
+      const doneKey = keys.find(k => done.has(k));
+      if (doneKey) {
+        const tail = Number(doneKey.split(':').at(-1) ?? 0);
+        const target = initialRequestedItems.find(x => x.skuId === skuId)?.quantity ?? 0;
+        const add = Number.isSafeInteger(tail) && tail > 0 ? tail : target;
+        next[skuId] = Math.min(target, (next[skuId] ?? 0) + add);
+        attemptedJobsRef.current.delete(skuId);
+        changed = true;
+      }
+    }
+    if (changed) { setPrintedCounts(next); persistSession(batchSessionId, next); }
     return next;
   };
   const handleRefreshRemaining = async () => {
     setRefreshingStale(true); setErrorMsg(null);
     try {
-      const confirmedPrinted = await reconcileAttemptedJobs();
-      const unprinted = initialRequestedItems.filter(it => !confirmedPrinted.has(it.skuId));
+      const confirmedCounts = await reconcileAttemptedJobs();
+      const unprinted = initialRequestedItems.map(it => ({ skuId: it.skuId, quantity: remQtyFor(it.skuId, it.quantity, confirmedCounts) })).filter(it => it.quantity > 0);
       if (unprinted.length === 0) { setStaleDetected(false); setSuccessMsg('经小助手核对，本批剩余规格均已打印完成，无需重打'); return; }
       const fresh = await api.resolvePrintBatch({ labelKind: curBatch.labelKind, items: unprinted });
-      setCurBatch(prev => ({ ...prev, readyItems: [...prev.readyItems.filter(it => confirmedPrinted.has(it.skuId)), ...fresh.readyItems], missingTemplates: fresh.missingTemplates, missingBarcodes: fresh.missingBarcodes }));
+      const origBySku = new Map(initialRequestedItems.map(it => [it.skuId, it.quantity]));
+      setCurBatch(prev => ({ ...prev, readyItems: [...prev.readyItems.filter(it => remQtyFor(it.skuId, it.quantity, confirmedCounts) === 0), ...fresh.readyItems.map(r => ({ ...r, quantity: origBySku.get(r.skuId) ?? r.quantity }))], missingTemplates: fresh.missingTemplates, missingBarcodes: fresh.missingBarcodes }));
       setStaleDetected(false);
-      setSuccessMsg('已刷新剩余未打印规格的最新状态（已核对小助手回执，已打印规格不会重复打印）');
+      setSuccessMsg('已刷新剩余未打印规格的最新状态（已核对小助手回执，已打印张数不会重复打印）');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '刷新剩余规格失败');
     }
@@ -197,21 +213,23 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     const ctrl = new AbortController(); printAbortRef.current = ctrl;
     let sentThisRun = 0;
     try {
-      const confirmedPrinted = await reconcileAttemptedJobs(ctrl.signal);
-      const pending = visibleItems.filter(it => !confirmedPrinted.has(it.skuId));
+      const confirmedCounts = await reconcileAttemptedJobs(ctrl.signal);
+      const pending = visibleItems.filter(it => remQtyFor(it.skuId, it.quantity, confirmedCounts) > 0);
       if (pending.length === 0) { setSuccessMsg('经小助手核对，当前列表规格均已打印完成，无需重复出标'); return; }
       savePreferredLabelPrinter(batch.labelKind, printerName);
-      const runningPrinted = new Set(confirmedPrinted);
+      const runningCounts: Record<string, number> = { ...confirmedCounts };
       for (let i = 0; i < pending.length; i++) {
         if (ctrl.signal.aborted) break;
         const it = pending[i]!;
+        const needQty = remQtyFor(it.skuId, it.quantity, runningCounts);
+        if (needQty <= 0) continue;
         setPrintProgress(`正在复核并打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
         let shaMap: ReadonlyMap<string, string>;
         try { shaMap = await syncTemplatesToLocalBridge(api, [it.template], ctrl.signal); }
         catch (syncErr) { setStaleDetected(true); throw syncErr; }
         if (ctrl.signal.aborted) break;
         const actualSha = shaMap.get(labelTemplateCacheKey(it.template)) ?? it.template.sha256;
-        const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: it.quantity }] });
+        const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: needQty }] });
         if (ctrl.signal.aborted) break;
         const cur = fresh.readyItems.find(r => r.skuId === it.skuId);
         if (!cur || cur.template.id !== it.template.id || cur.template.sha256 !== actualSha || cur.template.version !== it.template.version || cur.template.careWidth !== it.template.careWidth || cur.mainBarcode !== it.mainBarcode || cur.offlineModel !== it.offlineModel || cur.offlineSpec !== it.offlineSpec || cur.colorName !== it.colorName || cur.fitName !== it.fitName || cur.sizeName !== it.sizeName) {
@@ -220,22 +238,26 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         }
         const sizeText = formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName);
         const bcVal = isPrice ? it.mainBarcode : null;
-        const jobKey = `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${it.quantity}`;
+        const jobKey = `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${needQty}`;
         const prevKeys = attemptedJobsRef.current.get(it.skuId) ?? [];
-        if (!prevKeys.includes(jobKey)) { attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]); persistSession(batchSessionId, runningPrinted); }
+        if (!prevKeys.includes(jobKey)) { attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]); persistSession(batchSessionId, runningCounts); }
         try {
-          const res = await printLabelsViaBridge({ jobKey, printerName, labelKind: curBatch.labelKind, items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }] }, ctrl.signal);
+          const res = await printLabelsViaBridge({ jobKey, printerName, labelKind: curBatch.labelKind, items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: needQty }] }, ctrl.signal);
           sentThisRun += res.printedCount;
-          runningPrinted.add(it.skuId);
-          if (!ctrl.signal.aborted) { const snap = new Set(runningPrinted); setPrintedKeys(snap); persistSession(batchSessionId, snap); }
+          runningCounts[it.skuId] = Math.min(it.quantity, (runningCounts[it.skuId] ?? 0) + needQty);
+          attemptedJobsRef.current.delete(it.skuId);
+          if (!ctrl.signal.aborted) { const snap = { ...runningCounts }; setPrintedCounts(snap); persistSession(batchSessionId, snap); }
         } catch (printErr) {
           const pm = printErr instanceof Error ? printErr.message : '';
-          if (pm.includes('阻止自动重打') || pm.includes('超时')) setUncertainSkuIds([it.skuId]);
+          if (pm.includes('阻止自动重打') || pm.includes('超时')) {
+            setUncertainSkuIds([it.skuId]);
+            setUncertainConfirmed(prev => ({ ...prev, [it.skuId]: prev[it.skuId] ?? '0' }));
+          }
           throw printErr;
         }
       }
       if (!ctrl.signal.aborted) {
-        if (initialRequestedItems.length > 0 && initialRequestedItems.every(it => runningPrinted.has(it.skuId))) {
+        if (initialRequestedItems.length > 0 && initialRequestedItems.every(it => remQtyFor(it.skuId, it.quantity, runningCounts) === 0)) {
           try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
         }
         setSuccessMsg(`已发送 ${sentThisRun} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(sentThisRun);
@@ -268,7 +290,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         {curBatch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {curBatch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{curBatch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
         {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请逐组换带打印：</span>{widthGroups.map(g => <button key={g.width} type="button" disabled={printing} className={`lp-chip ${selectedWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
         {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit || printing}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
-        {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}{uncertainSkuIds.length > 0 && <><button type="button" className="btn" onClick={() => resolveUncertainSession(true)} disabled={printing}>已出纸，跳过续打剩余</button><button type="button" className="btn" onClick={() => resolveUncertainSession(false)} disabled={printing}>未出纸，重新打印</button></>}</div>}
+        {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}{uncertainSkuIds.length > 0 && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>{uncertainSkuIds.map(id => { const it = curBatch.readyItems.find(x => x.skuId === id); const max = remQtyFor(id, initialRequestedItems.find(x => x.skuId === id)?.quantity ?? 0); return <label key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><span>{it ? `${it.productCode} ${it.sizeName}` : id} 已出(0~{max})：</span><input type="text" inputMode="numeric" className="lp-qty-input" style={{ width: 64 }} value={uncertainConfirmed[id] ?? '0'} onChange={e => setUncertainConfirmed(prev => ({ ...prev, [id]: e.target.value }))} /></label>; })}<button type="button" className="btn" onClick={resolveUncertainSession} disabled={printing}>确认已出张数并续打剩余</button></span>}</div>}
         {successMsg && <div className="lp-alert lp-alert-ok" role="status">{successMsg}</div>}
         <div className="lp-modal-body">
           <div className="lp-pane-left">
