@@ -325,7 +325,7 @@ export class SalesProposalSession {
   }
   #syncAutoSettlements(draft: SalesProposal, entries: SalesProposalSnapshot['entries'], lineEdit: SalesProposalSnapshot['lineEdit']): SalesProposal {
     if (!draft.settlements.length) return draft;
-    if (isNonRetailCustomer(draft.customer)) return draft;
+    if (isNonRetailCustomer(draft.customer) || (draft.customer === null && this.#lastCustomerTier !== null && this.#lastCustomerTier !== 'retail_price')) return draft;
     const autoRows = draft.settlements.filter(row => !this.#manualSettlementKeys.has(row.key));
     if (autoRows.length !== 1) return draft;
     const autoRow = autoRows[0]!;

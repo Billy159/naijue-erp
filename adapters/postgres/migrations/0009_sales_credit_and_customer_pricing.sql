@@ -166,6 +166,31 @@ BEGIN
     EXECUTE fn_def;
     ALTER FUNCTION naijue_erp.standard_import_row_intent(text, jsonb) OWNER TO erp35_owner_20261110_r3;
   END IF;
+
+  FOR proc_rec IN
+    SELECT p.oid::regprocedure AS proc_sig
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'naijue_erp'
+      AND p.prokind = 'f'
+      AND (pg_get_functiondef(p.oid) LIKE '%STANDARD_TYPED_NATIVE_ROW_DIFFERS%'
+           OR pg_get_functiondef(p.oid) LIKE '%INTO prior_value USING proof->''fields'';%')
+  LOOP
+    fn_def := pg_get_functiondef(proc_rec.proc_sig);
+    IF position(E'INTO expected USING item->''fields'';' in fn_def) > 0 THEN
+      fn_def := replace(fn_def,
+        E'INTO expected USING item->''fields'';',
+        E'INTO expected USING CASE WHEN kind=''CUSTOMER'' AND NOT ((item->''fields'') ? ''price_tier'') THEN (item->''fields'') || jsonb_build_object(''price_tier'',''retail_price'') ELSE item->''fields'' END;');
+      EXECUTE fn_def;
+      EXECUTE format('ALTER FUNCTION %s OWNER TO erp35_owner_20261110_r3', proc_rec.proc_sig);
+    ELSIF position(E'INTO prior_value USING proof->''fields'';' in fn_def) > 0 THEN
+      fn_def := replace(fn_def,
+        E'INTO prior_value USING proof->''fields'';',
+        E'INTO prior_value USING CASE WHEN source_row.target_type=''CUSTOMER'' AND NOT ((proof->''fields'') ? ''price_tier'') THEN (proof->''fields'') || jsonb_build_object(''price_tier'',''retail_price'') ELSE proof->''fields'' END;');
+      EXECUTE fn_def;
+      EXECUTE format('ALTER FUNCTION %s OWNER TO erp35_owner_20261110_r3', proc_rec.proc_sig);
+    END IF;
+  END LOOP;
 END $$;
 
 -- Serialize RUNTIME_LEDGER status transitions into/out of APPROVED per customer AFTER inventory locks
