@@ -100,7 +100,7 @@ function sku(value: unknown): CurrentFormSku {
 }
 export function createCurrentFormHttpReader(options: HttpQueryOptions) {
   const http = createHttpJsonQuery(options);
-  const customerHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','customer-v1');return options.fetch(input,{...init,headers});}});
+  const customerHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','customer-v2');return options.fetch(input,{...init,headers});}});
   const selfSalespersonHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-salesperson','self-v1');return options.fetch(input,{...init,headers});}});
   const warehouseHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','warehouse-v1');return options.fetch(input,{...init,headers});}});
   return Object.freeze({
