@@ -92,6 +92,7 @@ function rowScanSign(row: MatrixRow, bt: PurchaseBusinessType): 'IN' | 'OUT' | '
 
 export function buildInitialPurchaseRows(detail: PurchaseDetailDto): MatrixRow[] {
   const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(detail.catalog.skus.map(s => [s.skuId, s]));
+  const activeGroupSizes = new Map<string, Set<string>>(detail.catalog.sizeGroups.map(g => [g.sizeGroupId, new Set<string>(g.members.map(m => m.sizeId))]));
   const rows: MatrixRow[] = [];
   const rowMeta = new Map<string, { readonly sign: 'IN' | 'OUT' }>();
   for (const ln of detail.document.lines) {
@@ -124,8 +125,11 @@ export function buildInitialPurchaseRows(detail: PurchaseDetailDto): MatrixRow[]
     );
     if (!row) {
       const skuBySize: Record<string, string> = {};
+      const activeSizes = activeGroupSizes.get(cat.sizeGroupId);
       for (const s of detail.catalog.skus) {
-        if (s.productId === cat.productId && s.colorId === cat.colorId && s.fitId === cat.fitId) skuBySize[s.sizeId] = s.skuId;
+        if (s.productId === cat.productId && s.colorId === cat.colorId && s.fitId === cat.fitId && (!activeSizes || activeSizes.has(s.sizeId))) {
+          skuBySize[s.sizeId] = s.skuId;
+        }
       }
       const key = freshRowKey();
       row = {
@@ -225,14 +229,24 @@ export function PurchasesEditor(p: {
 
   const [suppliers, setSuppliers] = useState<readonly PurchaseSupplierCandidateDto[]>([]);
   const [warehouses, setWarehouses] = useState<readonly TransferWarehouseReference[]>([]);
-  const [sizeGroups, setSizeGroups] = useState<Map<string, DictionarySizeGroup>>(new Map());
+  const [sizeGroups, setSizeGroups] = useState<Map<string, DictionarySizeGroup>>(() => {
+    const init = new Map<string, DictionarySizeGroup>();
+    for (const g of p.initialDetail?.catalog.sizeGroups ?? []) {
+      init.set(g.sizeGroupId, { id: g.sizeGroupId, name: g.name, sizes: g.members.map(m => ({ id: m.sizeId, name: m.name, displayOrder: m.displayOrder })) });
+    }
+    return init;
+  });
   const [sizeNames, setSizeNames] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const g of p.initialDetail?.catalog.sizeGroups ?? []) {
       for (const m of g.members) init[m.sizeId] = m.name;
     }
+    const initSkuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>((p.initialDetail?.catalog.skus ?? []).map(s => [s.skuId, s]));
     for (const ln of p.initialDetail?.document.lines ?? []) {
-      init[`sku:${ln.skuId}`] = ln.snapshot.sizeName ?? '尺码';
+      const label = ln.snapshot.sizeName ?? '尺码';
+      init[`sku:${ln.skuId}`] = label;
+      const cat = initSkuMap.get(ln.skuId);
+      if (cat && !init[cat.sizeId]) init[cat.sizeId] = label;
     }
     return init;
   });
@@ -917,13 +931,14 @@ export function PurchasesEditor(p: {
     return groupIds.map(gid => {
       const secRows = rows.filter(r => r.sizeGroupId === gid);
       const group = sizeGroups.get(gid);
-      const baseSizes = [...(group?.sizes ?? [])];
+      const baseSizes: Array<{ readonly id: string; readonly name: string; readonly displayOrder: number; readonly retainedOnly: boolean }> =
+        (group?.sizes ?? []).map(s => ({ ...s, retainedOnly: false }));
       const knownIds = new Set(baseSizes.map(s => s.id));
       for (const r of secRows) {
         for (const sid of [...Object.keys(r.skuBySize), ...Object.keys(r.cells)]) {
           if (!knownIds.has(sid)) {
             knownIds.add(sid);
-            baseSizes.push({ id: sid, name: sizeNames[sid] ?? '尺码', displayOrder: 9999 });
+            baseSizes.push({ id: sid, name: sizeNames[sid] ?? '尺码', displayOrder: 9999, retainedOnly: group !== undefined || gid === 'other' });
           }
         }
       }
@@ -1102,6 +1117,12 @@ export function PurchasesEditor(p: {
                           <td className="mx-color">{row.colorName}</td>
                           <td className="mx-fit-col">{row.fitName}</td>
                           {sec.sizes.map(s => {
+                            const canEditCell = (s.retainedOnly || row.productId.startsWith('snapshot:'))
+                              ? Boolean(row.cells[s.id]?.skuId ?? row.skuBySize[s.id])
+                              : true;
+                            if (!canEditCell) {
+                              return <td key={s.id} className="tc-num" aria-disabled="true">—</td>;
+                            }
                             const raw = row.cells[s.id]?.quantity ?? '';
                             const parsed = normalizeCellQty(raw, businessType);
                             const isNeg = parsed !== null && parsed < 0n;
