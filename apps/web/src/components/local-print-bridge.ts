@@ -396,18 +396,26 @@ function Invoke-BtPreview($req){
   if(-not (Test-Path -LiteralPath $src)){ throw '本机缓存缺少模板' }
   $bc=[string]$req.barcode
   $tmp=Patch-BtwTempCopy $src ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
-  $png=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.png')
+  $prevDir=Join-Path $script:BtwTempDir ([Guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force -Path $prevDir | Out-Null
   $doc=$null
   try{
     $doc=$eng.Documents.Open($tmp)
     $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
     if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
-    $doc.ExportImageToFile($png,[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[Seagull.BarTender.Print.OverwriteOptions]::Overwrite) | Out-Null
-    $bytes=[System.IO.File]::ReadAllBytes($png)
+    try{ $doc.PrintSetup.UseDatabase=$false }catch{}
+    try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}
+    try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
+    $doc.PrintSetup.IdenticalCopiesOfLabel=1
+    $doc.ExportPrintPreviewToFile($prevDir,'preview_%PageNumber%.png',[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[System.Drawing.Color]::White,[Seagull.BarTender.Print.OverwriteOptions]::Overwrite,$true,$true,[ref]$null) | Out-Null
+    $pngFile=Get-ChildItem -LiteralPath $prevDir -Filter '*.png' | Sort-Object Name | Select-Object -First 1
+    if(-not $pngFile){ throw 'BarTender 未生成打印预览图' }
+    $bytes=[System.IO.File]::ReadAllBytes($pngFile.FullName)
     return [Convert]::ToBase64String($bytes)
   }finally{
     if($null -ne $doc){ try{ $doc.Close([Seagull.BarTender.Print.SaveOptions]::DoNotSaveChanges) }catch{} }
-    Remove-Item -LiteralPath $tmp,$png -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $prevDir -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
 while($true){
