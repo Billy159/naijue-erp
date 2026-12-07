@@ -177,31 +177,31 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     if (!res.rows.length) throw new ReplenishmentError("NOT_FOUND", "仅已完成的补货单可退回待处理", 404);
   }
   async markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly mode?: "claim" | "confirm" | "release"; readonly expectedClaimedAt?: string }): Promise<{ readonly printCount: number; readonly printedAt: string; readonly claimedAt?: string }> {
-    const nowIso = this.now();
+    const nowIso = this.now(), toIso = (v: unknown) => (v instanceof Date ? v : new Date(String(v))).toISOString();
     if (opts?.mode === "release") {
       const rr = opts.expectedClaimedAt
-        ? await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=NULL,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_status='PENDING' AND print_claimed_at=$3::timestamptz RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at`, [orderId, nowIso, opts.expectedClaimedAt])
+        ? await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=NULL,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claimed_at=$3::timestamptz RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at`, [orderId, nowIso, opts.expectedClaimedAt])
         : { rows: [] };
-      const rf = rr.rows[0]; return { printCount: Number(rf?.print_count ?? 0), printedAt: rf?.printed_at ? new Date(String(rf.printed_at)).toISOString() : nowIso };
+      const rf = rr.rows[0]; return { printCount: Number(rf?.print_count ?? 0), printedAt: rf?.printed_at ? toIso(rf.printed_at) : nowIso };
     }
     const manualLeaseUntil = new Date(new Date(nowIso).getTime() + 13 * 60_000).toISOString();
     if (opts?.mode === "claim") {
       const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds') RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,print_claimed_at`, [orderId, nowIso, manualLeaseUntil]);
       if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或正在打印中，请稍候", 409);
       const f = res.rows[0]!;
-      return { printCount: Number(f.print_count), printedAt: new Date(String(f.printed_at)).toISOString(), ...(f.print_claimed_at ? { claimedAt: new Date(String(f.print_claimed_at)).toISOString() } : {}) };
+      return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at), ...(f.print_claimed_at ? { claimedAt: toIso(f.print_claimed_at) } : {}) };
     }
     if (opts?.idempotent) {
-      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=CASE WHEN print_status='PENDING' THEN NULL ELSE print_claimed_at END,printed_at=COALESCE(printed_at,$2),print_count=CASE WHEN print_status='PENDING' THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, nowIso]);
+      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=CASE WHEN print_status='PENDING' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz) THEN NULL ELSE print_claimed_at END,printed_at=COALESCE(printed_at,$2),print_count=CASE WHEN print_status='PENDING' THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, nowIso]);
       if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或不存在", 409);
-      const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: new Date(String(f.printed_at)).toISOString() };
+      const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at) };
     }
     if (!opts?.expectedClaimedAt) throw new ReplenishmentError("PRINT_CLAIM_REQUIRED", "请先点击「打印」获取本次打印占用后再确认已出纸", 409);
     const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claimed_at=$3::timestamptz RETURNING print_count,printed_at`, [orderId, nowIso, opts.expectedClaimedAt]);
-    if (res.rows.length) { const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: new Date(String(f.printed_at)).toISOString() }; }
+    if (res.rows.length) { const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at) }; }
     const ex = (await this.query(`SELECT print_status,print_claimed_at,print_count,printed_at FROM naijue_erp.replenishment_order WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId])).rows[0];
-    if (ex && String(ex.print_status) === "PRINTED" && !ex.print_claimed_at && ex.printed_at && new Date(String(ex.printed_at)).getTime() >= new Date(opts.expectedClaimedAt).getTime() - 15 * 60_000) {
-      return { printCount: Number(ex.print_count), printedAt: new Date(String(ex.printed_at)).toISOString() };
+    if (ex && String(ex.print_status) === "PRINTED" && !ex.print_claimed_at && ex.printed_at && (ex.printed_at instanceof Date ? ex.printed_at.getTime() : new Date(String(ex.printed_at)).getTime()) >= new Date(opts.expectedClaimedAt).getTime() - 15 * 60_000) {
+      return { printCount: Number(ex.print_count), printedAt: toIso(ex.printed_at) };
     }
     throw new ReplenishmentError("PRINT_BUSY", "本次打印占用已过期或已被其他打印接管，请重新点击「打印」", 409);
   }

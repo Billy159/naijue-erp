@@ -5,7 +5,7 @@ import { createPublicReplenishmentClient, type PublicReplenishmentClient } from 
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
 
 interface CartItem { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly sizeName: string; readonly quantity: number; readonly stockRef: string | null }
-const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author', LS_RETRY = 'naijue.replenish.public.retryWithdraws';
+const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author', LS_RETRY_PREFIX = 'naijue.replenish.public.retry.';
 
 function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentClient }) {
   const [subTab, setSubTab] = useState<'form' | 'list'>('form'), [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]);
@@ -14,7 +14,18 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   const [note, setNote] = useState(''), [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]);
   const [activeProduct, setActiveProduct] = useState<ReplenishmentProductStockDto | null>(null), [activeColor, setActiveColor] = useState('');
   const [cart, setCart] = useState<Record<string, CartItem>>({}), [orders, setOrders] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
-  const readMobileRetries = (): { id: string; number: string; hallId: string }[] => { try { const raw = JSON.parse(localStorage.getItem(LS_RETRY) ?? '[]'); return Array.isArray(raw) ? raw.filter((x): x is { id: string; number: string; hallId: string } => Boolean(x && typeof x.id === 'string' && typeof x.number === 'string' && typeof x.hallId === 'string')) : []; } catch { return []; } };
+  const readMobileRetries = (): { id: string; number: string; hallId: string }[] => {
+    const out: { id: string; number: string; hallId: string }[] = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith(LS_RETRY_PREFIX)) continue;
+        const raw = JSON.parse(localStorage.getItem(k) ?? 'null');
+        if (raw && typeof raw.id === 'string' && typeof raw.number === 'string' && typeof raw.hallId === 'string') out.push({ id: raw.id, number: raw.number, hallId: raw.hallId });
+      }
+    } catch {}
+    return out;
+  };
   const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string; hallId: string }[]>(readMobileRetries);
   const videoRef = useRef<HTMLVideoElement | null>(null), streamRef = useRef<MediaStream | null>(null), timerRef = useRef<number | undefined>(undefined), toastTimer = useRef<number | undefined>(undefined), submitKey = useRef(`wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const showToast = (m: string) => { setToast(m); window.clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(''), 3400); };
@@ -67,11 +78,13 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     if (busy) return;
     if ((Object.keys(cart).length > 0 || note.trim()) && !window.confirm('当前填单页还有未提交的内容，撤回历史单将覆盖当前草稿，是否继续？')) return;
     setBusy(true);
-    { const cur = readMobileRetries(); const next = cur.some(x => x.id === id) ? cur : [...cur, { id, number, hallId: targetHallId }]; try { localStorage.setItem(LS_RETRY, JSON.stringify(next)); } catch {} setRetryWithdraws(next); }
+    try { localStorage.setItem(`${LS_RETRY_PREFIX}${id}`, JSON.stringify({ id, number, hallId: targetHallId })); } catch {}
+    setRetryWithdraws(readMobileRetries());
     try {
       const r = await client.withdrawOrder(id, targetHallId), next: Record<string, CartItem> = {};
       for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: colorLabelOf(l), sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? null };
-      { const nextList = readMobileRetries().filter(x => x.id !== id); try { localStorage.setItem(LS_RETRY, JSON.stringify(nextList)); } catch {} setRetryWithdraws(nextList); } setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
+      try { localStorage.removeItem(`${LS_RETRY_PREFIX}${id}`); } catch {}
+      setRetryWithdraws(readMobileRetries()); setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
       try { setOrders((await client.listOrders(r.order.hallId)).items); } catch {}
     } catch (e) { showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
   };

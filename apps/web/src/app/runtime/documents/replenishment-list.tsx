@@ -10,23 +10,26 @@ import { Pagination } from '../common/ui/pagination.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentSettingsModal, ReplenishmentShipModal } from './replenishment-modals.tsx';
 import { SourceDate, SourceSingle } from './source-controls.tsx';
 
-const erpRetryKey = (accountId: string) => `naijue.replenish.erp.retryWithdraws.${accountId}`;
+const erpRetryPrefix = (accountId: string) => `naijue.replenish.erp.retry.${accountId}.`;
 export function readErpRetryWithdraws(accountId: string): { id: string; number: string }[] {
-  try { const raw = JSON.parse(localStorage.getItem(erpRetryKey(accountId)) ?? '[]'); return Array.isArray(raw) ? raw.filter((x): x is { id: string; number: string } => Boolean(x && typeof x.id === 'string' && typeof x.number === 'string')) : []; } catch { return []; }
-}
-export function writeErpRetryWithdraws(accountId: string, items: readonly { id: string; number: string }[]): void {
-  try { localStorage.setItem(erpRetryKey(accountId), JSON.stringify(items)); } catch {}
+  const out: { id: string; number: string }[] = [], prefix = erpRetryPrefix(accountId);
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(prefix)) continue;
+      const raw = JSON.parse(localStorage.getItem(k) ?? 'null');
+      if (raw && typeof raw.id === 'string' && typeof raw.number === 'string') out.push({ id: raw.id, number: raw.number });
+    }
+  } catch {}
+  return out;
 }
 export function addErpRetryWithdraw(accountId: string, item: { id: string; number: string }): { id: string; number: string }[] {
-  const cur = readErpRetryWithdraws(accountId);
-  const next = cur.some(x => x.id === item.id) ? cur : [...cur, item];
-  writeErpRetryWithdraws(accountId, next);
-  return next;
+  try { localStorage.setItem(`${erpRetryPrefix(accountId)}${item.id}`, JSON.stringify(item)); } catch {}
+  return readErpRetryWithdraws(accountId);
 }
 export function removeErpRetryWithdraw(accountId: string, id: string): { id: string; number: string }[] {
-  const next = readErpRetryWithdraws(accountId).filter(x => x.id !== id);
-  writeErpRetryWithdraws(accountId, next);
-  return next;
+  try { localStorage.removeItem(`${erpRetryPrefix(accountId)}${id}`); } catch {}
+  return readErpRetryWithdraws(accountId);
 }
 export interface ReplenishmentListViewState { accountId: string; draft: ReplenishmentListFilter; applied: ReplenishmentListFilter; page: number; pageSize: 20 | 50 | 100 | 200; more: boolean; retryWithdraws: { id: string; number: string }[] }
 export function newReplenishmentListViewState(accountId: string): ReplenishmentListViewState {

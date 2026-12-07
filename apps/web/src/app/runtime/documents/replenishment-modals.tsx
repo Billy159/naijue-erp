@@ -23,7 +23,7 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
   useEffect(() => { setErr(''); setLive(p.order); setClaimedAt(null); }, [p.order?.id]);
   if (!live) return null;
   const order = live, html = buildReplenishmentA4PrintHtml({ ...order, printCount: order.printCount + 1, printedAt: new Date().toISOString() });
-  const closeModal = () => { if (busy) return; if (claimedAt && order.printStatus === 'PENDING') void p.client.markPrinted(order.id, undefined, 'release', claimedAt).catch(() => {}); setClaimedAt(null); p.onClose(); };
+  const closeModal = () => { if (busy) return; if (claimedAt) void p.client.markPrinted(order.id, undefined, 'release', claimedAt).catch(() => {}); setClaimedAt(null); p.onClose(); };
   const triggerPrint = async () => {
     setBusy(true); setErr('');
     let lease: string | null = null;
