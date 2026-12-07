@@ -313,6 +313,14 @@ export function FinanceBookkeepingPage(props: {
   };
 
   const switchTab = (nextTab: BookkeepingTab) => {
+    if (nextTab === tab) {
+      if (editor) setEditor(null);
+      if (trEditing) resetTransferForm();
+      if (subFilter !== 'ALL') { setSubFilter('ALL'); setPage(1); }
+      else if (page !== 1) { setPage(1); }
+      setError(null);
+      return;
+    }
     ++openReqSeqRef.current;
     ++listReqSeqRef.current;
     setTab(nextTab);

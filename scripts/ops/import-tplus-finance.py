@@ -208,30 +208,31 @@ def read_cash_settlement_sheet(
 ) -> tuple[bool, dict[str, list[dict[str, Any]]]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
-        cash_sheet = next((name for name in wb.sheetnames if "现结" in name), None)
-        if not cash_sheet:
+        cash_sheets = [name for name in wb.sheetnames if "现结" in name]
+        if not cash_sheets:
             return (False, {})
-        cash_rows = _parse_ws_rows(wb[cash_sheet])
-        assert_has_any_column(cash_rows, expected_amount_cols, f"{path.name}[{cash_sheet}]")
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for idx, rec in enumerate(cash_rows, start=2):
-            doc_num = clean_str(
-                pick(
-                    rec,
-                    "所属费用单单据编号",
-                    "所属收入单单据编号",
-                    "所属进货单单据编号",
-                    "所属销货单单据编号",
-                    "所属单据编号",
-                    "单据编号",
+        for cash_sheet in cash_sheets:
+            cash_rows = _parse_ws_rows(wb[cash_sheet])
+            assert_has_any_column(cash_rows, expected_amount_cols, f"{path.name}[{cash_sheet}]")
+            for idx, rec in enumerate(cash_rows, start=2):
+                doc_num = clean_str(
+                    pick(
+                        rec,
+                        "所属费用单单据编号",
+                        "所属收入单单据编号",
+                        "所属进货单单据编号",
+                        "所属销货单单据编号",
+                        "所属单据编号",
+                        "单据编号",
+                    )
                 )
-            )
-            amt = to_dec(pick(rec, *expected_amount_cols))
-            if not doc_num:
-                if amt != 0:
-                    raise ValueError(f"{path.name} [{cash_sheet}] 第 {idx} 行存在非零现结金额 ({amt}) 但缺少所属单据编号")
-                continue
-            grouped[doc_num].append(rec)
+                amt = to_dec(pick(rec, *expected_amount_cols))
+                if not doc_num:
+                    if amt != 0:
+                        raise ValueError(f"{path.name} [{cash_sheet}] 第 {idx} 行存在非零现结金额 ({amt}) 但缺少所属单据编号")
+                    continue
+                grouped[doc_num].append(rec)
         return (True, grouped)
     finally:
         wb.close()
@@ -262,36 +263,37 @@ def merge_typed_refs(refs: list[tuple[str | None, str]]) -> list[tuple[str | Non
 def read_writeoff_sheet(path: Path) -> dict[str, list[tuple[str | None, str]]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
-        wo_sheet = next((name for name in wb.sheetnames if "核销" in name), None)
-        if not wo_sheet:
+        wo_sheets = [name for name in wb.sheetnames if "核销" in name]
+        if not wo_sheets:
             return {}
         grouped: dict[str, list[tuple[str | None, str]]] = defaultdict(list)
-        for rec in _parse_ws_rows(wb[wo_sheet]):
-            doc_num = clean_str(pick(rec, "所属收款单单据编号", "所属付款单单据编号", "所属单据编号", "单据编号"))
-            if not doc_num:
-                continue
-            src_type = clean_str(pick(rec, "来源单据类型", "来源类型", "单据类型", "业务类型"))
-            inferred_kind: str | None = None
-            if any(k in src_type for k in ("进货", "采购")):
-                inferred_kind = "PO"
-            elif "费用" in src_type:
-                inferred_kind = "FY"
-            elif any(k in src_type for k in ("销货", "销售")):
-                inferred_kind = "SA"
-            typed_cols = (
-                ("进货单号", "PO"),
-                ("采购订单号", "PO"),
-                ("费用单号", "FY"),
-                ("销货单号", "SA"),
-                ("来源单号", inferred_kind),
-                ("核销单号", inferred_kind),
-                ("业务单号", inferred_kind),
-                ("单据号", inferred_kind),
-            )
-            for col, kind in typed_cols:
-                val = clean_str(rec.get(col))
-                if val:
-                    grouped[doc_num].append((kind, val))
+        for wo_sheet in wo_sheets:
+            for rec in _parse_ws_rows(wb[wo_sheet]):
+                doc_num = clean_str(pick(rec, "所属收款单单据编号", "所属付款单单据编号", "所属单据编号", "单据编号"))
+                if not doc_num:
+                    continue
+                src_type = clean_str(pick(rec, "来源单据类型", "来源类型", "单据类型", "业务类型"))
+                inferred_kind: str | None = None
+                if any(k in src_type for k in ("进货", "采购")):
+                    inferred_kind = "PO"
+                elif "费用" in src_type:
+                    inferred_kind = "FY"
+                elif any(k in src_type for k in ("销货", "销售")):
+                    inferred_kind = "SA"
+                typed_cols = (
+                    ("进货单号", "PO"),
+                    ("采购订单号", "PO"),
+                    ("费用单号", "FY"),
+                    ("销货单号", "SA"),
+                    ("来源单号", inferred_kind),
+                    ("核销单号", inferred_kind),
+                    ("业务单号", inferred_kind),
+                    ("单据号", inferred_kind),
+                )
+                for col, kind in typed_cols:
+                    val = clean_str(rec.get(col))
+                    if val:
+                        grouped[doc_num].append((kind, val))
         return {doc_num: merge_typed_refs(ref_list) for doc_num, ref_list in grouped.items()}
     finally:
         wb.close()
@@ -858,7 +860,13 @@ class FinanceImporter:
                 if po_num is not None:
                     if supplier_id is None:
                         continue
-                    if pid is not None and not (pkind == "SUPPLIER" and pid == supplier_id):
+                    if pid is not None and pkind == "SUPPLIER" and pid != supplier_id:
+                        if (po_num, pid) in self.all_po_keys:
+                            continue
+                        if str(st) != "VOID":
+                            raise ValueError(
+                                f"进货单 {po_num} 存在关联到其他历史供应商 ({pid}) 的旧版伴生单 {num}，与当前供应商 ({supplier_id}) 冲突，请先人工核查"
+                            )
                         continue
                     if pid is None and other_supplier_po_exists:
                         continue
@@ -901,7 +909,13 @@ class FinanceImporter:
             locked = cur.fetchall()
             scoped = []
             for ldid, lnum, lver, lst, pkind, pid in locked:
-                if pid is not None and not (pkind == "SUPPLIER" and pid == supplier_id):
+                if pid is not None and pkind == "SUPPLIER" and pid != supplier_id:
+                    if (po_num, pid) in self.all_po_keys:
+                        continue
+                    if str(lst) != "VOID":
+                        raise ValueError(
+                            f"进货单 {po_num} 存在关联到其他历史供应商 ({pid}) 的旧版现结单 {lnum}，与当前供应商 ({supplier_id}) 冲突，请先人工核查"
+                        )
                     continue
                 if pid is None and other_supplier_po_exists:
                     continue

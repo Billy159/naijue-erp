@@ -689,6 +689,12 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                   OR ($1::date IS NULL AND pm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR pm.business_date <= ft.first_tx_date))
                 )
               ), 0)::numeric(18,2) AS period_net,
+              COUNT(*) FILTER (WHERE
+                ($2::date IS NULL OR pm.business_date <= $2::date) AND NOT (
+                  ($1::date IS NOT NULL AND (pm.business_date < $1::date OR (pm.source_kind = 'OPENING' AND pm.business_date = $1::date)))
+                  OR ($1::date IS NULL AND pm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR pm.business_date <= ft.first_tx_date))
+                )
+              )::int AS period_tx_count,
               COALESCE(SUM(pm.net_delta) FILTER (WHERE $2::date IS NULL OR pm.business_date <= $2::date), 0)::numeric(18,2) AS closing_net,
               MAX(pm.business_date) FILTER (WHERE $2::date IS NULL OR pm.business_date <= $2::date) AS last_date
             FROM party_movements pm
@@ -698,6 +704,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           SELECT ap.party_kind, ap.party_id, ap.code, ap.name,
                  COALESCE(agg.opening_net, 0)::text AS opening_net,
                  COALESCE(agg.period_net, 0)::text AS period_net,
+                 COALESCE(agg.period_tx_count, 0)::int AS period_tx_count,
                  COALESCE(agg.closing_net, 0)::text AS closing_net,
                  agg.last_date
           FROM all_parties ap
@@ -715,8 +722,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       for (const r of res.rows) {
         const opening = toMinor(r.opening_net);
         const period = toMinor(r.period_net);
+        const periodTxCount = Number(r.period_tx_count ?? 0);
         const closing = toMinor(r.closing_net);
-        const hasActivity = opening !== 0n || period !== 0n || closing !== 0n;
+        const hasActivity = opening !== 0n || period !== 0n || closing !== 0n || periodTxCount > 0;
         if (q.onlyNonZero && !hasActivity) continue;
         if (closing !== 0n) activePartyCount++;
         const kind = String(r.party_kind) as FinancePartyKind;
