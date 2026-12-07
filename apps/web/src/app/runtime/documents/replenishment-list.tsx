@@ -10,17 +10,17 @@ import { Pagination } from '../common/ui/pagination.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentSettingsModal, ReplenishmentShipModal } from './replenishment-modals.tsx';
 import { SourceDate, SourceSingle } from './source-controls.tsx';
 
-const LS_ERP_RETRY = 'naijue.replenish.erp.retryWithdraws';
-export function readErpRetryWithdraws(): { id: string; number: string }[] {
-  try { const raw = JSON.parse(localStorage.getItem(LS_ERP_RETRY) ?? '[]'); return Array.isArray(raw) ? raw.filter((x): x is { id: string; number: string } => Boolean(x && typeof x.id === 'string' && typeof x.number === 'string')) : []; } catch { return []; }
+const erpRetryKey = (accountId: string) => `naijue.replenish.erp.retryWithdraws.${accountId}`;
+export function readErpRetryWithdraws(accountId: string): { id: string; number: string }[] {
+  try { const raw = JSON.parse(localStorage.getItem(erpRetryKey(accountId)) ?? '[]'); return Array.isArray(raw) ? raw.filter((x): x is { id: string; number: string } => Boolean(x && typeof x.id === 'string' && typeof x.number === 'string')) : []; } catch { return []; }
 }
-export function writeErpRetryWithdraws(items: readonly { id: string; number: string }[]): void {
-  try { localStorage.setItem(LS_ERP_RETRY, JSON.stringify(items)); } catch {}
+export function writeErpRetryWithdraws(accountId: string, items: readonly { id: string; number: string }[]): void {
+  try { localStorage.setItem(erpRetryKey(accountId), JSON.stringify(items)); } catch {}
 }
-export interface ReplenishmentListViewState { draft: ReplenishmentListFilter; applied: ReplenishmentListFilter; page: number; pageSize: 20 | 50 | 100 | 200; more: boolean; retryWithdraws: { id: string; number: string }[] }
-export function newReplenishmentListViewState(): ReplenishmentListViewState {
+export interface ReplenishmentListViewState { accountId: string; draft: ReplenishmentListFilter; applied: ReplenishmentListFilter; page: number; pageSize: 20 | 50 | 100 | 200; more: boolean; retryWithdraws: { id: string; number: string }[] }
+export function newReplenishmentListViewState(accountId: string): ReplenishmentListViewState {
   const empty: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' };
-  return { draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20, more: false, retryWithdraws: readErpRetryWithdraws() };
+  return { accountId, draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20, more: false, retryWithdraws: readErpRetryWithdraws(accountId) };
 }
 
 const STATUS_OPTS = [{ value: 'PENDING', label: '待处理' }, { value: 'COMPLETED', label: '已完成' }];
@@ -73,7 +73,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
 
   const handleReset = () => { const e: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' }; setDraft(e); loadList(e, 1, p.view.pageSize); };
   const handleOpenPrint = async (id: string) => { try { setPrintOrder((await p.client.getDetail(id, p.scope.signal)).order); } catch (err) { p.notify(err instanceof Error ? err.message : '读取打印数据失败'); } };
-  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); if (!p.view.retryWithdraws.some(x => x.id === id)) { p.view.retryWithdraws = [...p.view.retryWithdraws, { id, number }]; writeErpRetryWithdraws(p.view.retryWithdraws); setRetryWithdraws([...p.view.retryWithdraws]); } try { const r = await p.client.withdrawOrder(id); p.view.retryWithdraws = p.view.retryWithdraws.filter(x => x.id !== id); writeErpRetryWithdraws(p.view.retryWithdraws); setRetryWithdraws([...p.view.retryWithdraws]); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
+  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); if (!p.view.retryWithdraws.some(x => x.id === id)) { p.view.retryWithdraws = [...p.view.retryWithdraws, { id, number }]; writeErpRetryWithdraws(p.view.accountId, p.view.retryWithdraws); setRetryWithdraws([...p.view.retryWithdraws]); } try { const r = await p.client.withdrawOrder(id); p.view.retryWithdraws = p.view.retryWithdraws.filter(x => x.id !== id); writeErpRetryWithdraws(p.view.accountId, p.view.retryWithdraws); setRetryWithdraws([...p.view.retryWithdraws]); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
 
   return (
     <section className="tc-workbench tc-list" data-document-list="replenishment">
@@ -191,7 +191,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
         ) : <span>分页资料尚未读取</span>}
       </div>
 
-      <ReplenishmentPrintModal order={printOrder} client={p.client} onClose={() => setPrintOrder(null)} onPrinted={async ord => { const r = await p.client.markPrinted(ord.id, p.scope.signal); p.notify(`已标记 ${ord.number} 打印`); loadList(applied, p.view.page, p.view.pageSize); return r; }} />
+      <ReplenishmentPrintModal order={printOrder} client={p.client} onClose={() => setPrintOrder(null)} onPrinted={async (ord, claimedAt) => { const r = await p.client.markPrinted(ord.id, p.scope.signal, 'confirm', claimedAt); p.notify(`已标记 ${ord.number} 打印`); loadList(applied, p.view.page, p.view.pageSize); return r; }} />
       <ReplenishmentShipModal targets={shipTargets} onClose={() => setShipTargets([])} onConfirm={async (ids, tks, exp) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal); p.notify(tks.length ? `已完成 ${ids.length} 张补货单` : `已无单号完成 ${ids.length} 张补货单`); loadList(applied, p.view.page, p.view.pageSize); }} />
       <ReplenishmentLogisticsModal order={logisticsOrder} client={p.client} onClose={() => setLogisticsOrder(null)} notify={p.notify} />
       <ReplenishmentSettingsModal visible={settingsOpen} config={config} onClose={() => setSettingsOpen(false)} notify={p.notify} onSave={async patch => { setConfig((await p.client.updateConfig(patch, p.scope.signal)).config); p.notify('补货表设置已保存'); }} />

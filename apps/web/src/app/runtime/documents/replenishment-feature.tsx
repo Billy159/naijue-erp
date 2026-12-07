@@ -12,7 +12,7 @@ export function createReplenishmentFeature(options: ReadyPageOptions, navigate: 
   async function mount(host: HTMLElement, route: string, scope: ReadScope): Promise<MountedReplicaPage> {
     const principal = session.auth.getSnapshot().principal;
     if (!principal || principal.accountId !== scope.identity.accountId || !scope.active) throw new Error('当前登录身份尚未确认。');
-    if (!listView) listView = newReplenishmentListViewState();
+    if (!listView || listView.accountId !== principal.accountId) listView = newReplenishmentListViewState(principal.accountId);
     writing = false;
     const client = createReplenishmentHttpClient(session.http), role = principal.role as 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON';
     const notify = (msg: string) => options.notify?.(msg), denied = session.onAccessFailure;
@@ -26,7 +26,7 @@ export function createReplenishmentFeature(options: ReadyPageOptions, navigate: 
       root.render(<ReplenishmentEditor role={role} defaultHallId={principal.hallId} defaultAuthorName={principal.staffName ?? principal.loginName} initialPrefill={initial} scope={scope} client={client} onWritingChange={v => { writing = v; }} back={() => { if (!writing) void navigate('replenish'); }} onCreated={() => { writing = false; void navigate('replenish'); }} notify={notify} />);
     } else if (route.startsWith('replenish/view/')) {
       const lv = listView;
-      root.render(<ReplenishmentDetail id={decodeURIComponent(route.slice('replenish/view/'.length))} role={role} scope={scope} httpOptions={session.http} client={client} newRequestKey={options.newRequestKey} onWritingChange={v => { writing = v; }} onWithdrawFailed={item => { if (!lv.retryWithdraws.some(x => x.id === item.id)) { lv.retryWithdraws = [...lv.retryWithdraws, item]; writeErpRetryWithdraws(lv.retryWithdraws); } }} onWithdrawSucceeded={id => { lv.retryWithdraws = lv.retryWithdraws.filter(x => x.id !== id); writeErpRetryWithdraws(lv.retryWithdraws); }} back={() => { if (!writing) void navigate('replenish'); }} openTransferEdit={tid => { writing = false; void navigate(`transfer/view/${encodeURIComponent(tid)}`); }} onWithdrawnToEdit={openWithdrawnEditor} notify={notify} denied={denied} />);
+      root.render(<ReplenishmentDetail id={decodeURIComponent(route.slice('replenish/view/'.length))} role={role} scope={scope} httpOptions={session.http} client={client} newRequestKey={options.newRequestKey} onWritingChange={v => { writing = v; }} onWithdrawFailed={item => { if (!lv.retryWithdraws.some(x => x.id === item.id)) { lv.retryWithdraws = [...lv.retryWithdraws, item]; writeErpRetryWithdraws(lv.accountId, lv.retryWithdraws); } }} onWithdrawSucceeded={id => { lv.retryWithdraws = lv.retryWithdraws.filter(x => x.id !== id); writeErpRetryWithdraws(lv.accountId, lv.retryWithdraws); }} back={() => { if (!writing) void navigate('replenish'); }} openTransferEdit={tid => { writing = false; void navigate(`transfer/view/${encodeURIComponent(tid)}`); }} onWithdrawnToEdit={openWithdrawnEditor} notify={notify} denied={denied} />);
     } else void navigate('replenish');
     return { canLeave: () => !writing, dispose() { writing = false; root.unmount(); host.replaceChildren(); } };
   }

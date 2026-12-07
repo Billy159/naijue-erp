@@ -18,7 +18,7 @@ const TIME_OPTS = Array.from({ length: 36 }, (_, i) => {
   return `${hh}:${mm}`;
 });
 
-export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; client: ReplenishmentHttpClient; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto) => Promise<{ readonly printCount: number; readonly printedAt: string }> }) {
+export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; client: ReplenishmentHttpClient; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto, claimedAt: string) => Promise<{ readonly printCount: number; readonly printedAt: string }> }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [live, setLive] = useState<ReplenishmentOrderDetailDto | null>(null), [claimedAt, setClaimedAt] = useState<string | null>(null);
   useEffect(() => { setErr(''); setLive(p.order); setClaimedAt(null); }, [p.order?.id]);
   if (!live) return null;
@@ -38,7 +38,7 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
       setErr(e instanceof Error ? e.message : '补货单已被撤回或自动打印正在出纸中，请稍候');
     } finally { setBusy(false); }
   };
-  const markDone = async () => { setBusy(true); setErr(''); try { const res = await p.onPrinted(order), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; setClaimedAt(null); setLive(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
+  const markDone = async () => { if (!claimedAt) return; setBusy(true); setErr(''); try { const res = await p.onPrinted(order, claimedAt), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; setClaimedAt(null); setLive(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
   return (
     <StandardOverlay title={`打印预览 · ${order.number}（${order.storeName}）`} closeLabel="关闭打印预览" close={closeModal} closePlacement="header" width={900} footer={
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
