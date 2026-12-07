@@ -121,7 +121,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const wSql = where.join(" AND ");
     const totRes = await this.query(`SELECT COUNT(*)::integer AS total_count,COALESCE((SELECT SUM(l.quantity) FROM naijue_erp.replenishment_line l WHERE l.order_id IN (SELECT o.id FROM naijue_erp.replenishment_order o WHERE ${wSql})),0) AS total_qty FROM naijue_erp.replenishment_order o WHERE ${wSql}`, params);
     const totalCount = Number(totRes.rows[0]?.total_count ?? 0), totalQuantity = Number(totRes.rows[0]?.total_qty ?? 0);
-    const rowsRes = await this.query(`SELECT o.id,o.number,o.business_date::text AS business_date,o.hall_id,o.store_name_snapshot,o.author_name,o.source,o.status,o.note,o.print_ready_at,o.print_status,o.printed_at,o.print_count,o.trackings,o.created_at FROM naijue_erp.replenishment_order o WHERE ${wSql} ORDER BY o.created_at DESC,o.id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, pageSize, (page - 1) * pageSize]);
+    const rowsRes = await this.query(`SELECT o.id,o.number,o.business_date::text AS business_date,o.hall_id,o.store_name_snapshot,o.author_name,o.source,o.status,o.note,o.print_ready_at,o.print_status,o.printed_at,o.print_count,o.trackings,o.created_at,o.updated_at FROM naijue_erp.replenishment_order o WHERE ${wSql} ORDER BY o.created_at DESC,o.id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, pageSize, (page - 1) * pageSize]);
     if (!rowsRes.rows.length) return { items: [], totalCount, totalQuantity, page, pageSize };
     const linesRes = await this.query(`SELECT order_id,category_name_snapshot,quantity FROM naijue_erp.replenishment_line WHERE order_id=ANY($1::uuid[])`, [rowsRes.rows.map(r => String(r.id))]);
     const lMap = new Map<string, { categoryName: string | null; quantity: number }[]>();
@@ -129,19 +129,19 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const nowMs = new Date(this.now()).getTime();
     const items: ReplenishmentOrderSummaryDto[] = rowsRes.rows.map(r => {
       const id = String(r.id), ols = lMap.get(id) ?? [], st = String(r.status) as ReplenishmentOrderSummaryDto["status"], ps = String(r.print_status) as ReplenishmentOrderSummaryDto["printStatus"], readyAt = toIso(r.print_ready_at);
-      return { id, number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderSummaryDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: ols.reduce((a, b) => a + b.quantity, 0), categories: sumCats(ols), printReadyAt: readyAt, printStatus: ps, printedAt: r.printed_at ? toIso(r.printed_at) : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < toMs(r.print_ready_at), trackings: parseTrackings(r.trackings), createdAt: toIso(r.created_at) };
+      return { id, number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderSummaryDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: ols.reduce((a, b) => a + b.quantity, 0), categories: sumCats(ols), printReadyAt: readyAt, printStatus: ps, printedAt: r.printed_at ? toIso(r.printed_at) : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < toMs(r.print_ready_at), trackings: parseTrackings(r.trackings), createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at) };
     });
     return { items, totalCount, totalQuantity, page, pageSize };
   }
   async getOrderDetail(orderId: string, restrictHallId: string | null, includeWithdrawn = false): Promise<ReplenishmentOrderDetailDto | null> {
     const cfg = await this.getConfig();
-    const res = await this.query(`SELECT o.id,o.number,o.business_date::text AS business_date,o.hall_id,o.store_name_snapshot,o.author_name,o.source,o.status,o.note,o.print_ready_at,o.print_status,o.print_claimed_at,o.printed_at,o.print_count,o.trackings,o.created_at,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=o.hall_id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS target_warehouse_id FROM naijue_erp.replenishment_order o LEFT JOIN naijue_erp.hall h ON h.id=o.hall_id WHERE o.id=$1${includeWithdrawn ? "" : " AND o.status<>'WITHDRAWN'"}`, [orderId]);
+    const res = await this.query(`SELECT o.id,o.number,o.business_date::text AS business_date,o.hall_id,o.store_name_snapshot,o.author_name,o.source,o.status,o.note,o.print_ready_at,o.print_status,o.print_claimed_at,o.printed_at,o.print_count,o.trackings,o.created_at,o.updated_at,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=o.hall_id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS target_warehouse_id FROM naijue_erp.replenishment_order o LEFT JOIN naijue_erp.hall h ON h.id=o.hall_id WHERE o.id=$1${includeWithdrawn ? "" : " AND o.status<>'WITHDRAWN'"}`, [orderId]);
     const r = res.rows[0]; if (!r || (restrictHallId && String(r.hall_id).toLowerCase() !== restrictHallId.trim().toLowerCase())) return null;
     const lr = await this.query(`SELECT l.id,l.line_no,l.sku_id,l.product_id,l.quantity,l.product_code_snapshot,l.product_name_snapshot,l.category_name_snapshot,l.color_name_snapshot,l.fit_name_snapshot,l.size_name_snapshot,CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid,l.sku_id)->>'state'='EXPLICIT_ZERO' THEN 0 ELSE NULL END AS source_stock FROM naijue_erp.replenishment_line l LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=l.sku_id AND ib.warehouse_id=$2 WHERE l.order_id=$1 ORDER BY l.line_no ASC`, [orderId, cfg.sourceWarehouseId]);
     const lines: ReplenishmentLineDto[] = lr.rows.map(l => ({ id: String(l.id), lineNo: Number(l.line_no), skuId: String(l.sku_id), productId: String(l.product_id), quantity: Number(l.quantity), productCode: String(l.product_code_snapshot), productName: String(l.product_name_snapshot), categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null, colorName: String(l.color_name_snapshot), fitName: l.fit_name_snapshot ? String(l.fit_name_snapshot) : null, sizeName: String(l.size_name_snapshot), sourceStock: l.source_stock === null || l.source_stock === undefined ? null : String(l.source_stock) }));
     const st = String(r.status) as ReplenishmentOrderDetailDto["status"], ps = String(r.print_status) as ReplenishmentOrderDetailDto["printStatus"], readyAt = toIso(r.print_ready_at), nowMs = new Date(this.now()).getTime();
     const printClaimed = ps === "PENDING" && Boolean(r.print_claimed_at) && toMs(r.print_claimed_at) > nowMs - 120_000;
-    return { id: String(r.id), number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderDetailDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: ps, printClaimed, printedAt: r.printed_at ? toIso(r.printed_at) : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < toMs(r.print_ready_at), trackings: parseTrackings(r.trackings), createdAt: toIso(r.created_at), sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId: r.target_warehouse_id ? String(r.target_warehouse_id) : null, lines };
+    return { id: String(r.id), number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderDetailDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: ps, printClaimed, printedAt: r.printed_at ? toIso(r.printed_at) : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < toMs(r.print_ready_at), trackings: parseTrackings(r.trackings), createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at), sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId: r.target_warehouse_id ? String(r.target_warehouse_id) : null, lines };
   }
   async withdrawOrder(orderId: string, restrictHallId: string | null, requireSource?: "ERP" | "WECHAT"): Promise<ReplenishmentOrderDetailDto> {
     const detail = await this.getOrderDetail(orderId, restrictHallId, true);
@@ -158,16 +158,19 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     return { ...detail, status: "WITHDRAWN", canWithdraw: false };
   }
-  async shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED", expectedTrackingNos?: readonly string[]): Promise<{ readonly updatedCount: number }> {
+  async shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED", expectedTrackingNos?: readonly string[], expectedUpdatedAt?: string): Promise<{ readonly updatedCount: number }> {
     const ids = [...new Set(orderIds.map(s => s.trim()).filter(Boolean))];
     if (!ids.length || ids.length > 50) throw new ReplenishmentError("INVALID_INPUT", "请选择 1 至 50 张补货单");
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const cr = await client.query(`SELECT id,hall_id,status,trackings FROM naijue_erp.replenishment_order WHERE id=ANY($1::uuid[]) AND status<>'WITHDRAWN' FOR UPDATE`, [ids]);
+      const cr = await client.query(`SELECT id,hall_id,status,trackings,updated_at FROM naijue_erp.replenishment_order WHERE id=ANY($1::uuid[]) AND status<>'WITHDRAWN' FOR UPDATE`, [ids]);
       if (cr.rows.length !== ids.length) throw new ReplenishmentError("NOT_FOUND", "包含不存在或已撤回的补货单", 404);
       const wantStatus = ids.length > 1 ? "PENDING" : expectedStatus;
       if (wantStatus && cr.rows.some(r => String(r.status) !== wantStatus)) throw new ReplenishmentError("STATUS_CONFLICT", "补货单状态已被他人更新，请刷新列表后重试", 409);
+      if (wantStatus === "COMPLETED" && expectedUpdatedAt && toMs(cr.rows[0]?.updated_at) !== new Date(expectedUpdatedAt).getTime()) {
+        throw new ReplenishmentError("STATUS_CONFLICT", "补货单发货信息已被他人更新，请刷新后重试", 409);
+      }
       if (wantStatus === "COMPLETED" && expectedTrackingNos !== undefined) {
         const curNos = parseTrackings(cr.rows[0]?.trackings).map(t => t.no);
         if (curNos.length !== expectedTrackingNos.length || curNos.some((no, idx) => no !== expectedTrackingNos[idx])) {
@@ -175,24 +178,27 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         }
       }
       if (ids.length > 1 && new Set(cr.rows.map(r => String(r.hall_id))).size > 1) throw new ReplenishmentError("CROSS_STORE_BATCH", "批量合箱发货仅支持同一家门店的补货单", 400);
-      await client.query(`UPDATE naijue_erp.replenishment_order SET status='COMPLETED',trackings=$2::jsonb,completed_at=COALESCE(completed_at,$3),completed_by_account_id=COALESCE(completed_by_account_id,$4),updated_at=$3 WHERE id=ANY($1::uuid[])`, [ids, JSON.stringify(trackings), this.now(), actorAccountId]);
+      await client.query(`UPDATE naijue_erp.replenishment_order SET status='COMPLETED',trackings=$2::jsonb,completed_at=COALESCE(completed_at,$3),completed_by_account_id=COALESCE(completed_by_account_id,$4),updated_at=GREATEST($3::timestamptz,updated_at + interval '1 millisecond') WHERE id=ANY($1::uuid[])`, [ids, JSON.stringify(trackings), this.now(), actorAccountId]);
       await client.query("COMMIT");
       return { updatedCount: ids.length };
     } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
   }
-  async revertToPending(orderId: string, expectedTrackingNos?: readonly string[]): Promise<void> {
+  async revertToPending(orderId: string, expectedTrackingNos?: readonly string[], expectedUpdatedAt?: string): Promise<void> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const cr = await client.query(`SELECT status,trackings FROM naijue_erp.replenishment_order WHERE id=$1 AND status='COMPLETED' FOR UPDATE`, [orderId]);
+      const cr = await client.query(`SELECT status,trackings,updated_at FROM naijue_erp.replenishment_order WHERE id=$1 AND status='COMPLETED' FOR UPDATE`, [orderId]);
       if (!cr.rows.length) throw new ReplenishmentError("NOT_FOUND", "仅已完成的补货单可退回待处理", 404);
+      if (expectedUpdatedAt && toMs(cr.rows[0]?.updated_at) !== new Date(expectedUpdatedAt).getTime()) {
+        throw new ReplenishmentError("STATUS_CONFLICT", "补货单发货信息已被他人更新，请刷新后重试", 409);
+      }
       if (expectedTrackingNos !== undefined) {
         const curNos = parseTrackings(cr.rows[0]?.trackings).map(t => t.no);
         if (curNos.length !== expectedTrackingNos.length || curNos.some((no, idx) => no !== expectedTrackingNos[idx])) {
           throw new ReplenishmentError("STATUS_CONFLICT", "物流单号已被他人更新，请刷新后重试", 409);
         }
       }
-      await client.query(`UPDATE naijue_erp.replenishment_order SET status='PENDING',trackings='[]'::jsonb,completed_at=NULL,completed_by_account_id=NULL,updated_at=$2 WHERE id=$1 AND status='COMPLETED'`, [orderId, this.now()]);
+      await client.query(`UPDATE naijue_erp.replenishment_order SET status='PENDING',trackings='[]'::jsonb,completed_at=NULL,completed_by_account_id=NULL,updated_at=GREATEST($2::timestamptz,updated_at + interval '1 millisecond') WHERE id=$1 AND status='COMPLETED'`, [orderId, this.now()]);
       await client.query("COMMIT");
     } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
   }

@@ -104,17 +104,18 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
   );
 }
 
-export function ReplenishmentShipModal(p: { targets: readonly ReplenishmentOrderSummaryDto[]; onClose: () => void; onConfirm: (orderIds: readonly string[], trackings: readonly string[], expectedStatus: 'PENDING' | 'COMPLETED', expectedTrackingNos?: readonly string[]) => Promise<void> }) {
+export function ReplenishmentShipModal(p: { targets: readonly ReplenishmentOrderSummaryDto[]; onClose: () => void; onConfirm: (orderIds: readonly string[], trackings: readonly string[], expectedStatus: 'PENDING' | 'COMPLETED', expectedTrackingNos?: readonly string[], expectedUpdatedAt?: string) => Promise<void> }) {
   const isEdit = p.targets.length === 1 && p.targets[0]!.status === 'COMPLETED';
   const [tags, setTags] = useState<string[]>(() => (isEdit ? p.targets[0]!.trackings.map(t => t.no) : []));
   const initialNosRef = useRef<readonly string[]>(isEdit ? p.targets[0]!.trackings.map(t => t.no) : []);
+  const initialUpdRef = useRef<string | undefined>(isEdit ? p.targets[0]!.updatedAt : undefined);
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const ref = useRef<HTMLInputElement | null>(null);
   const targetKey = p.targets.map(t => `${t.id}:${t.status}`).join(',');
-  useEffect(() => { if (p.targets.length) { const init = isEdit ? p.targets[0]!.trackings.map(t => t.no) : []; initialNosRef.current = init; setTags(init); setInput(''); setErr(''); setTimeout(() => ref.current?.focus(), 60); } }, [targetKey]);
+  useEffect(() => { if (p.targets.length) { const init = isEdit ? p.targets[0]!.trackings.map(t => t.no) : []; initialNosRef.current = init; initialUpdRef.current = isEdit ? p.targets[0]!.updatedAt : undefined; setTags(init); setInput(''); setErr(''); setTimeout(() => ref.current?.focus(), 60); } }, [targetKey]);
   if (!p.targets.length) return null;
   const ids = p.targets.map(t => t.id);
-  const commit = async (list: readonly string[]) => { setBusy(true); setErr(''); try { await p.onConfirm(ids, list, isEdit ? 'COMPLETED' : 'PENDING', isEdit ? initialNosRef.current : undefined); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '保存发货信息失败'); } finally { setBusy(false); } };
+  const commit = async (list: readonly string[]) => { setBusy(true); setErr(''); try { await p.onConfirm(ids, list, isEdit ? 'COMPLETED' : 'PENDING', isEdit ? initialNosRef.current : undefined, isEdit ? initialUpdRef.current : undefined); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '保存发货信息失败'); } finally { setBusy(false); } };
   const onEnter = () => { const v = input.trim().toUpperCase(); if (!v) { if (tags.length && !busy) void commit(tags); return; } if (!tags.includes(v)) setTags(prev => [...prev, v]); setInput(''); };
   const onSave = () => { const v = input.trim().toUpperCase(), list = v && !tags.includes(v) ? [...tags, v] : tags; if (list.length) void commit(list); };
   return (

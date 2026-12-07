@@ -70,7 +70,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
   if (!order) return <p className="iw-state" role="status">正在读取补货单…</p>;
   const isDone = order.status === 'COMPLETED', groups = buildReplenishmentMatrixGroups(order.lines);
   const styleCount = new Set(order.lines.map(l => l.productId)).size;
-  const handleRevert = async () => { try { await p.client.revertOrder(order.id, p.scope.signal, order.trackings.map(t => t.no)); p.notify(`${order.number} 已退回待处理`); setTick(v => v + 1); } catch (e) { p.notify(e instanceof Error ? e.message : '退回失败'); } };
+  const handleRevert = async () => { try { await p.client.revertOrder(order.id, p.scope.signal, order.trackings.map(t => t.no), order.updatedAt); p.notify(`${order.number} 已退回待处理`); setTick(v => v + 1); } catch (e) { p.notify(e instanceof Error ? e.message : '退回失败'); } };
   const handleWithdraw = async () => { p.onWritingChange?.(true); p.onWithdrawFailed?.({ id: order.id, number: order.number }); try { const r = await p.client.withdrawOrder(order.id); p.onWithdrawSucceeded?.(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { if (e instanceof HttpQueryError && e.kind === 'unauthenticated') { p.denied(e); return; } if ((e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) || (e instanceof HttpQueryError && e.kind === 'forbidden')) { p.onWithdrawSucceeded?.(order.id); setTick(v => v + 1); } p.notify(e instanceof Error ? e.message : '撤回失败，可重试或返回列表点击重试恢复'); } finally { p.onWritingChange?.(false); } };
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     p.onWritingChange?.(true);
@@ -99,10 +99,13 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
             try {
               const live = await createTransferHttpReader(p.httpOptions).readDetail({ identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: racedRaw.transferId, parameters: { transferId: racedRaw.transferId as Parameters<ReturnType<typeof createTransferHttpReader>['readDetail']>[0]['parameters']['transferId'] }, signal: p.scope.signal });
               const hdr = live.document.header;
-              if (hdr.status === 'DRAFT' && hdr.businessDate === fresh.businessDate && hdr.fromWarehouseId === fromWarehouseId && hdr.toWarehouseId === toWarehouseId && canonicalLineSig(live.document.lines) === sig) {
-                transferKeyRef.current = null;
-                setPendingTransfer(null);
-                return { transferId: racedRaw.transferId, reused: true };
+              if (hdr.status === 'DRAFT') {
+                if (hdr.businessDate === fresh.businessDate && hdr.fromWarehouseId === fromWarehouseId && hdr.toWarehouseId === toWarehouseId && canonicalLineSig(live.document.lines) === sig) {
+                  transferKeyRef.current = null;
+                  setPendingTransfer(null);
+                  return { transferId: racedRaw.transferId, reused: true };
+                }
+                throw new Error(`本补货单已有关联的未审核调拨草稿（${hdr.number}），请先在调拨单中修改或作废后再重新生成`);
               }
               saveTransferReqKey(p.accountId, order.id, null);
             } catch (e) {
@@ -267,7 +270,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
         </div>
       </div>
 
-      <ReplenishmentShipModal targets={shipOpen ? [order] : []} onClose={() => setShipOpen(false)} onConfirm={async (ids, tks, exp, expNos) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos); p.notify('发货信息已保存'); setTick(v => v + 1); }} />
+      <ReplenishmentShipModal targets={shipOpen ? [order] : []} onClose={() => setShipOpen(false)} onConfirm={async (ids, tks, exp, expNos, expUpd) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos, expUpd); p.notify('发货信息已保存'); setTick(v => v + 1); }} />
       <ReplenishmentPrintModal order={printOpen ? order : null} client={p.client} onClose={() => setPrintOpen(false)} onPrinted={async (ord, claimedAt) => { const r = await p.client.markPrinted(ord.id, undefined, 'confirm', claimedAt); p.notify(`已标记 ${ord.number} 打印`); setTick(v => v + 1); return r; }} />
       <ReplenishmentLogisticsModal order={logisticsOpen ? order : null} client={p.client} onClose={() => setLogisticsOpen(false)} notify={p.notify} />
       <ReplenishmentTransferModal order={transferOpen ? order : null} pendingLines={transferOpen ? (pendingTransfer?.lines ?? null) : null} onClose={() => setTransferOpen(false)} onGenerate={handleGenTransfer} />
