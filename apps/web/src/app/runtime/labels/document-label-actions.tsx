@@ -78,7 +78,7 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
                 <tbody>{mergedLines.map(ln => (
                   <tr key={ln.skuId}>
                     <td><strong>{ln.sizeName}</strong></td><td>{ln.quantity}</td>
-                    <td><input type="text" inputMode="numeric" className="lp-qty-input" value={qtys[ln.skuId] ?? ''} onChange={e => setQtys(prev => ({ ...prev, [ln.skuId]: e.target.value.replace(/[^0-9]/g, '').slice(0, 7) }))} /></td>
+                    <td><input type="text" inputMode="numeric" className="lp-qty-input" value={qtys[ln.skuId] ?? ''} onChange={e => { const v = e.target.value.trim(); if (v === '' || (/^[0-9]+$/.test(v) && Number(v) <= 1_000_000)) setQtys(prev => ({ ...prev, [ln.skuId]: v })); }} /></td>
                     <td className="num"><button type="button" className="lp-link-btn" disabled={resolving} onClick={() => void resolveItems(pickKind, [{ skuId: ln.skuId, quantity: Number(qtys[ln.skuId]) || 1 }])}>只打此码</button></td>
                   </tr>
                 ))}</tbody>

@@ -160,16 +160,11 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     let ok = 0, skip = 0; const failed: string[] = [];
     for (let i = 0; i < btwFiles.length; i++) {
       const file = btwFiles[i]!; setBatchProgress(`正在处理 (${i + 1}/${btwFiles.length})：${file.name}`);
-      const stem = file.name.replace(/\.btw$/i, '').trim();
-      const candidates = [...new Set([stem, ...(stem.match(/[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+/g) ?? []), ...(stem.match(/[A-Za-z0-9]{4,}/g) ?? [])].map(s => s.toUpperCase()).filter(Boolean))];
-      if (candidates.length === 0) { skip++; failed.push(`${file.name}(未识别款号)`); continue; }
+      const code = file.name.replace(/\.btw$/i, '').trim().toUpperCase();
+      if (!code) { skip++; failed.push(`${file.name}(未识别款号)`); continue; }
       try {
-        let exact: LabelProductSearchItem | null = null;
-        for (const code of candidates) {
-          const res = await api.searchProducts({ search: code, labelKind, page: 1, pageSize: 5 });
-          exact = res.items.find(it => it.productCode.toUpperCase() === code) ?? null;
-          if (exact) break;
-        }
+        const res = await api.searchProducts({ search: code, labelKind, page: 1, pageSize: 5 });
+        const exact = res.items.find(it => it.productCode.toUpperCase() === code) ?? null;
         if (!exact) { skip++; failed.push(`${file.name}(未匹配到商品)`); continue; }
         await api.uploadTemplate({ productId: exact.productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? (exact.template?.careWidth ?? (tplCareWidth || '6.5cm')) : null, bytes: await file.arrayBuffer() });
         ok++;
@@ -307,7 +302,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                             const missingBc = labelKind === 'PRICE_TAG' && !cell.mainBarcode, val = qtyMap[cell.skuId] ?? '', sizeText = formatLabelSizeText(cell.offlineModel, cell.offlineSpec, sz.sizeName);
                             return (
                               <td key={sz.sizeId}><div className="lp-cell-box">
-                                <input type="text" inputMode="numeric" aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`} className={`lp-qty-input ${Number(val) > 0 ? 'has-qty' : ''}`} placeholder="0" disabled={missingBc} value={val} onChange={e => setQtyMap(prev => ({ ...prev, [cell.skuId]: e.target.value.replace(/[^0-9]/g, '').slice(0, 7) }))} />
+                                <input type="text" inputMode="numeric" aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`} className={`lp-qty-input ${Number(val) > 0 ? 'has-qty' : ''}`} placeholder="0" disabled={missingBc} value={val} onChange={e => { const v = e.target.value.trim(); if (v === '' || (/^[0-9]+$/.test(v) && Number(v) <= 1_000_000)) setQtyMap(prev => ({ ...prev, [cell.skuId]: v })); }} />
                                 <span className="lp-cell-model" title={sizeText}>{sizeText}</span>
                                 {missingBc ? <span className="lp-cell-nobc">缺主条码</span> : <button type="button" className="lp-cell-quick" disabled={!workspace.template || resolvingBatch} onClick={() => void handleResolveAndOpenModal([{ skuId: cell.skuId, quantity: 1 }])}>只打1张</button>}
                               </div></td>
