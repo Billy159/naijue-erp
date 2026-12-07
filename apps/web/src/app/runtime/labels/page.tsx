@@ -168,7 +168,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
         const res = await api.searchProducts({ search: rawCode, labelKind, page: 1, pageSize: 10 });
         const exact = res.items.find(it => it.productCode === rawCode) ?? null;
         if (!exact) { skip++; failed.push(`${file.name}(未匹配到精确款号)`); continue; }
-        await api.uploadTemplate({ productId: exact.productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? (exact.template ? null : (tplCareWidth || '6.5cm')) : null, bytes: await file.arrayBuffer() });
+        await api.uploadTemplate({ productId: exact.productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? (tplCareWidth || null) : null, bytes: await file.arrayBuffer() });
         ok++;
       } catch (err) { skip++; failed.push(`${file.name}(${err instanceof Error ? err.message : '失败'})`); }
     }
