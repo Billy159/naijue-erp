@@ -132,4 +132,20 @@ test("purchase slip print renders title, supplier/warehouse metadata, hidePurcha
   });
   assert.equal(zeroNet.slipPrint?.rows.length, 2, "Same-SKU +5 and -5 must stay two separate slip-print rows");
   assert.deepEqual(zeroNet.slipPrint?.rows.map(r => r.rowQuantity).sort(), ["-5", "5"]);
+
+  // Distinct SKUs sharing the same sizeName ("M") must stay separate print rows instead of merging into 5
+  const sameSizeNameBase = samplePurchase("APPROVED");
+  const sameSizeName = purchaseDocumentOutput({
+    ...sameSizeNameBase,
+    document: {
+      ...sameSizeNameBase.document,
+      header: { ...sameSizeNameBase.document.header, businessType: "PURCHASE", totalAmount: "50000" },
+      lines: [
+        { ...sameSizeNameBase.document.lines[0]!, skuId: "00000000-0000-4000-8000-000000000701", quantity: "2", unitPrice: "10000", lineAmount: "20000" },
+        { ...sameSizeNameBase.document.lines[0]!, id: "00000000-0000-4000-8000-000000000610", lineNo: 2, skuId: "00000000-0000-4000-8000-000000000799", quantity: "3", unitPrice: "10000", lineAmount: "30000" },
+      ],
+    },
+  });
+  assert.equal(sameSizeName.slipPrint?.rows.length, 2, "Distinct SKUs with identical sizeName must stay separate print rows");
+  assert.deepEqual(sameSizeName.slipPrint?.rows.map(r => r.rowQuantity).sort(), ["2", "3"]);
 });

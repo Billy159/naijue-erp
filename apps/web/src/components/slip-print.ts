@@ -281,7 +281,7 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
   const tops = sizesFor('tops').sort(compareSizes), numeric = sizesFor('numeric').sort(compareSizes), other = sizesFor('other');
   const all = [...tops, ...numeric, ...other], slotCount = FIXED_SIZE_SLOTS;
   const unified = all.length <= slotCount, orderedSizes = { tops, numeric, other, all };
-  const grouped = new Map<string, { readonly family: 'all' | ReturnType<typeof classifySize>; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint> }>();
+  const grouped = new Map<string, { readonly family: 'all' | ReturnType<typeof classifySize>; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>; readonly sizeSku: Map<string, string> }>();
   let totalQuantity = 0n, inQty = 0n, retQty = 0n;
   for (const line of lines) {
     const qty = BigInt(line.quantity), amt = BigInt(line.lineAmount);
@@ -289,12 +289,23 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
     const size = line.snapshot.sizeName ?? '\0NULL', family = unified ? 'all' : classifySize(size);
     const colorLabel = `${cleanInline(line.snapshot.colorName ?? '未记录')}/${cleanInline(fitLabelOf(line.snapshot.fitName))}`;
     const sign = qty < 0n ? 'OUT' : 'IN';
-    const key = JSON.stringify([family, line.snapshot.productCode, line.snapshot.productName, line.snapshot.colorName, line.snapshot.fitName, line.unitPrice, sign]);
-    let entry = grouped.get(key);
-    if (!entry) {
-      entry = { family, productName: cleanInline(line.snapshot.productName ?? '未记录'), productCode: cleanInline(line.snapshot.productCode ?? '未记录'), colorLabel, unitPrice: formatMinorMoney(line.unitPrice), sizeQty: new Map(), sizeAmount: new Map() };
-      grouped.set(key, entry);
+    const baseKey = JSON.stringify([family, line.snapshot.productCode, line.snapshot.productName, line.snapshot.colorName, line.snapshot.fitName, line.unitPrice, sign]);
+    let entry: { readonly family: 'all' | ReturnType<typeof classifySize>; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>; readonly sizeSku: Map<string, string> } | undefined;
+    for (let slot = 0; ; slot++) {
+      const candidateKey = slot === 0 ? baseKey : `${baseKey}#${slot}`;
+      const existing = grouped.get(candidateKey);
+      if (!existing) {
+        entry = { family, productName: cleanInline(line.snapshot.productName ?? '未记录'), productCode: cleanInline(line.snapshot.productCode ?? '未记录'), colorLabel, unitPrice: formatMinorMoney(line.unitPrice), sizeQty: new Map(), sizeAmount: new Map(), sizeSku: new Map() };
+        grouped.set(candidateKey, entry);
+        break;
+      }
+      const existingSku = existing.sizeSku.get(size);
+      if (existingSku === undefined || existingSku === line.skuId) {
+        entry = existing;
+        break;
+      }
     }
+    entry.sizeSku.set(size, line.skuId);
     entry.sizeQty.set(size, (entry.sizeQty.get(size) ?? 0n) + qty);
     entry.sizeAmount.set(size, (entry.sizeAmount.get(size) ?? 0n) + amt);
   }
@@ -429,7 +440,7 @@ export function formatSlipSubtotalLabel(slip: SlipPrintDocument, page: SlipRende
   if (page.totalPages > 1) {
     if (!page.isLastGoodsPage) return '本页小计';
     if (slip.kind === 'sales') return `本页小计（整单总计 ${slip.totalQuantity} 件，${nonGift}${showPrice && slip.sales ? ` / ¥${slip.sales.grossAmountText}` : ''}）`;
-    if (slip.kind === 'purchase' && slip.purchase) return `本页小计（${slip.purchase.qtySummaryText}${showPrice ? ` / ¥${slip.purchase.totalAmountText}` : ''}）`;
+    if (slip.kind === 'purchase' && slip.purchase) return `本页小计（整单合计：${slip.purchase.qtySummaryText}${showPrice ? ` / 整单金额 ¥${slip.purchase.totalAmountText}` : ''}）`;
     return `本页小计（整单总计 ${slip.totalQuantity} 件）`;
   }
   if (slip.kind === 'sales') return `合 计（${nonGift}）`;
