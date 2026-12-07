@@ -46,7 +46,10 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     setWsLoading(true); setWsError(null); setWorkspace(null); setQtyMap({});
     try {
       const ws = await api.readProductWorkspace(productId, kind);
-      if (wsSeqRef.current === seq) setWorkspace(ws);
+      if (wsSeqRef.current === seq) {
+        setWorkspace(ws);
+        if (kind === 'CARE_LABEL') setUploadCareWidth(ws.template?.careWidth || '6.5cm');
+      }
     } catch (err) {
       if (wsSeqRef.current === seq) setWsError(err instanceof Error ? err.message : '加载商品规格失败');
     } finally {
@@ -113,8 +116,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     const status = await probeLocalPrintBridge(); setBridge(status);
     if (!status.connected || (status.version ?? 0) < 9 || !status.bartenderReady) { notify('请先安装并启动最新版 Windows 打印小助手（含 BarTender 10.1）'); return; }
     try {
-      await syncTemplatesToLocalBridge(api, [template]);
-      const opened = await openLabelInBarTender({ sha256: template.sha256, fileName: template.fileName });
+      const shaMap = await syncTemplatesToLocalBridge(api, [template]);
+      const actualSha = shaMap.get(template.sha256) ?? template.sha256;
+      const opened = await openLabelInBarTender({ sha256: actualSha, fileName: template.fileName });
       setEditSession({ editId: opened.editId, productId, labelKind: kind, fileName: template.fileName, careWidth: template.careWidth, changed: false });
       notify(`已在 BarTender 中打开「${template.fileName}」，保存后可一键同步回 ERP`);
     } catch (err) { notify(err instanceof Error ? err.message : '打开 BarTender 失败'); }
@@ -163,7 +167,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
         const res = await api.searchProducts({ search: code, labelKind, page: 1, pageSize: 5 });
         const exact = res.items.find(it => it.productCode.toUpperCase() === code) ?? null;
         if (!exact) { skip++; failed.push(`${file.name}(未匹配到商品)`); continue; }
-        await api.uploadTemplate({ productId: exact.productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? (tplCareWidth || '6.5cm') : null, bytes: await file.arrayBuffer() });
+        await api.uploadTemplate({ productId: exact.productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? (exact.template?.careWidth ?? (tplCareWidth || '6.5cm')) : null, bytes: await file.arrayBuffer() });
         ok++;
       } catch (err) { skip++; failed.push(`${file.name}(${err instanceof Error ? err.message : '失败'})`); }
     }

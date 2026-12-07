@@ -29,7 +29,7 @@ export interface LabelApiClient {
   readProductWorkspace(productId: string, labelKind: LabelKind, signal?: AbortSignal): Promise<LabelProductWorkspace>;
   listTemplates(input: { labelKind: LabelKind; search?: string; status?: 'ALL' | 'READY' | 'MISSING'; careWidth?: string | null; page?: number; pageSize?: number }, signal?: AbortSignal): Promise<LabelTemplateListResult>;
   uploadTemplate(input: { productId: string; labelKind: LabelKind; fileName: string; careWidth?: string | null; bytes: ArrayBuffer | Uint8Array }, signal?: AbortSignal): Promise<LabelTemplateMeta>;
-  downloadTemplateBytes(productId: string, labelKind: LabelKind, signal?: AbortSignal): Promise<Uint8Array>;
+  downloadTemplateBytes(productId: string, labelKind: LabelKind, signal?: AbortSignal): Promise<{ readonly bytes: Uint8Array; readonly sha256: string | null }>;
   deleteTemplate(productId: string, labelKind: LabelKind, signal?: AbortSignal): Promise<void>;
   readDefaultSizeMappings(signal?: AbortSignal): Promise<{ readonly groups: readonly LabelSizeDefaultGroup[] }>;
   saveDefaultSizeMappings(input: { sizeGroupId: string; fitId: string | null; garmentScope: GarmentScope; items: readonly { sizeId: string; offlineModel: string; offlineSpec: string }[] }, signal?: AbortSignal): Promise<void>;
@@ -106,7 +106,7 @@ export function createLabelApiClient(apiBase?: string): LabelApiClient {
         signal: signal ?? null,
       });
       if (!res.ok) throw new Error(await parseErrorMessage(res));
-      return new Uint8Array(await res.arrayBuffer());
+      return { bytes: new Uint8Array(await res.arrayBuffer()), sha256: res.headers.get('X-Label-Sha256') };
     },
     async deleteTemplate(productId, labelKind, signal) {
       await postJson('/labels/templates/delete', { productId, labelKind }, signal);
@@ -150,19 +150,26 @@ export async function syncTemplatesToLocalBridge(
   api: LabelApiClient,
   templates: readonly LabelTemplateMeta[],
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<ReadonlyMap<string, string>> {
   const uniqueBySha = new Map<string, LabelTemplateMeta>();
   for (const t of templates) {
     if (!uniqueBySha.has(t.sha256)) uniqueBySha.set(t.sha256, t);
   }
+  const resolvedSha = new Map<string, string>();
   const allHashes = [...uniqueBySha.keys()];
-  if (allHashes.length === 0) return;
+  if (allHashes.length === 0) return resolvedSha;
   const cached = new Set(await checkLabelBridgeCache(allHashes, signal));
   for (const [sha, meta] of uniqueBySha.entries()) {
-    if (cached.has(sha)) continue;
-    const bytes = await api.downloadTemplateBytes(meta.productId, meta.labelKind, signal);
-    await putLabelBridgeCache({ sha256: sha, fileName: meta.fileName, bytesBase64: uint8ToBase64(bytes) }, signal);
+    if (cached.has(sha)) { resolvedSha.set(sha, sha); continue; }
+    const dl = await api.downloadTemplateBytes(meta.productId, meta.labelKind, signal);
+    const actualSha = dl.sha256 || sha;
+    if (!cached.has(actualSha)) {
+      await putLabelBridgeCache({ sha256: actualSha, fileName: meta.fileName, bytesBase64: uint8ToBase64(dl.bytes) }, signal);
+      cached.add(actualSha);
+    }
+    resolvedSha.set(sha, actualSha);
   }
+  return resolvedSha;
 }
 
 export function formatLabelSizeText(offlineModel: string, offlineSpec: string, sizeName: string): string {

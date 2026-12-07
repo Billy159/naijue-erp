@@ -39,7 +39,12 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     for (const it of effectiveItems) { const k = it.template.careWidth || '未标注宽度'; counts.set(k, (counts.get(k) ?? 0) + it.quantity); }
     return [...counts.entries()].map(([width, qty]) => ({ width, qty }));
   }, [effectiveItems, isPrice]);
-  const visibleItems = useMemo(() => (isPrice || activeWidthGroup === 'ALL' ? effectiveItems : effectiveItems.filter(it => (it.template.careWidth || '未标注宽度') === activeWidthGroup)), [effectiveItems, isPrice, activeWidthGroup]);
+  const visibleItems = useMemo(() => {
+    if (isPrice || widthGroups.length <= 1) return effectiveItems;
+    const effectiveGroup = widthGroups.some(g => g.width === activeWidthGroup) ? activeWidthGroup : widthGroups[0]!.width;
+    return effectiveItems.filter(it => (it.template.careWidth || '未标注宽度') === effectiveGroup);
+  }, [effectiveItems, isPrice, widthGroups, activeWidthGroup]);
+  const selectedWidthGroup = useMemo(() => (widthGroups.length <= 1 ? 'ALL' : (widthGroups.some(g => g.width === activeWidthGroup) ? activeWidthGroup : widthGroups[0]!.width)), [widthGroups, activeWidthGroup]);
   const remainingItems = useMemo(() => visibleItems.filter(it => !printedKeys.has(it.skuId)), [visibleItems, printedKeys]);
   const totalQty = useMemo(() => remainingItems.reduce((sum, it) => sum + it.quantity, 0), [remainingItems]);
   const selectedItem = visibleItems[selectedIdx] ?? visibleItems[0] ?? null;
@@ -63,8 +68,9 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     setPreviewLoading(true);
     (async () => {
       try {
-        await syncTemplatesToLocalBridge(api, [selectedItem.template], ctrl.signal);
-        const res = await previewLabelViaBridge({ sha256: selectedItem.template.sha256, barcode: isPrice ? selectedItem.mainBarcode : null, sizeText: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName), colorText: selectedItem.colorName, fitText: selectedItem.fitName }, ctrl.signal);
+        const shaMap = await syncTemplatesToLocalBridge(api, [selectedItem.template], ctrl.signal);
+        const actualSha = shaMap.get(selectedItem.template.sha256) ?? selectedItem.template.sha256;
+        const res = await previewLabelViaBridge({ sha256: actualSha, barcode: isPrice ? selectedItem.mainBarcode : null, sizeText: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName), colorText: selectedItem.colorName, fitText: selectedItem.fitName }, ctrl.signal);
         if (!cancelled) setPreviewPng(res.pngDataUrl);
       } catch (err) { if (!cancelled) setPreviewError(err instanceof Error ? err.message : '样张预览生成失败'); }
       finally { if (!cancelled) setPreviewLoading(false); }
@@ -89,8 +95,9 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     setErrorMsg(null);
     if (!bridgeReady) { setErrorMsg('请先安装并启动最新版 Windows 本机打印小助手（含 BarTender 10.1）'); return; }
     try {
-      await syncTemplatesToLocalBridge(api, [selectedItem.template]);
-      const opened = await openLabelInBarTender({ sha256: selectedItem.template.sha256, fileName: selectedItem.template.fileName });
+      const shaMap = await syncTemplatesToLocalBridge(api, [selectedItem.template]);
+      const actualSha = shaMap.get(selectedItem.template.sha256) ?? selectedItem.template.sha256;
+      const opened = await openLabelInBarTender({ sha256: actualSha, fileName: selectedItem.template.fileName });
       setEditSession({ editId: opened.editId, productId: selectedItem.productId, fileName: selectedItem.template.fileName, careWidth: selectedItem.template.careWidth, changed: false });
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '打开 BarTender 失败'); }
   };
@@ -121,15 +128,16 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     let sentThisRun = 0;
     try {
       savePreferredLabelPrinter(batch.labelKind, printerName);
-      await syncTemplatesToLocalBridge(api, pending.map(it => it.template));
+      const shaMap = await syncTemplatesToLocalBridge(api, pending.map(it => it.template));
       for (let i = 0; i < pending.length; i++) {
         const it = pending[i]!;
+        const actualSha = shaMap.get(it.template.sha256) ?? it.template.sha256;
         setPrintProgress(`正在打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
         const res = await printLabelsViaBridge({
           jobKey: `${batchSessionId}:${it.skuId}`,
           printerName,
           labelKind: batch.labelKind,
-          items: [{ sha256: it.template.sha256, barcode: isPrice ? it.mainBarcode : null, sizeText: formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName), colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }],
+          items: [{ sha256: actualSha, barcode: isPrice ? it.mainBarcode : null, sizeText: formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName), colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }],
         });
         sentThisRun += res.printedCount;
         setPrintedKeys(prev => { const next = new Set(prev); next.add(it.skuId); return next; });
@@ -160,7 +168,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         </div>
         {batch.missingTemplates.length > 0 && <div className="lp-alert lp-alert-warn" role="status"><strong>待补模板（以下 {batch.missingTemplates.length} 款未上传{kindLabel} .btw，未参与本次打印）：</strong><span>{batch.missingTemplates.map(m => `${m.productCode} ${m.productName}`).join('、')}</span></div>}
         {batch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {batch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{batch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span></div>}
-        {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请按宽度分组换带打印：</span><button type="button" className={`lp-chip ${activeWidthGroup === 'ALL' ? 'active' : ''}`} onClick={() => setActiveWidthGroup('ALL')}>全部（{batch.readyItems.reduce((s, i) => s + i.quantity, 0)} 张）</button>{widthGroups.map(g => <button key={g.width} type="button" className={`lp-chip ${activeWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
+        {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请逐组换带打印：</span>{widthGroups.map(g => <button key={g.width} type="button" className={`lp-chip ${selectedWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
         {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
         {errorMsg && <div className="lp-alert lp-alert-danger" role="alert">{errorMsg}</div>}
         {successMsg && <div className="lp-alert lp-alert-ok" role="status">{successMsg}</div>}

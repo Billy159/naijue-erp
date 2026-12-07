@@ -298,7 +298,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     }
     return this.runRead(actor, async (client) => {
       const rows = (await client.query(
-        `/* label:resolve-batch */ SELECT s.id AS sku_id, s.product_id, p.product_code, p.name AS product_name, p.size_group_id, coalesce(pc.name, '') AS category_name,
+        `/* label:resolve-batch */ SELECT s.id AS sku_id, s.product_id, p.product_code, p.name AS product_name, p.deleted_at, p.size_group_id, coalesce(pc.name, '') AS category_name,
          c.name AS color_name, s.fit_id, f.name AS fit_name, s.size_id, z.name AS size_name,
          (SELECT sb.barcode FROM naijue_erp.sku_barcode sb WHERE sb.sku_id = s.id AND sb.barcode_kind = 'MAIN' AND sb.enabled = true ORDER BY sb.barcode ASC LIMIT 1) AS main_barcode,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
@@ -307,7 +307,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
          JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id JOIN naijue_erp.size z ON z.id = s.size_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $2::text
          LEFT JOIN naijue_erp.user_account ua ON ua.id = lt.updated_by_account_id LEFT JOIN naijue_erp.staff st ON st.id = ua.staff_id
-         WHERE s.id = ANY($1::uuid[]) AND p.deleted_at IS NULL`, [orderedSkuIds, input.labelKind],
+         WHERE s.id = ANY($1::uuid[])`, [orderedSkuIds, input.labelKind],
       )).rows;
       const bySku = new Map<string, Row>(rows.map(r => [String(r.sku_id), r]));
       const sgIds = [...new Set(rows.map(r => String(r.size_group_id)))], pIds = [...new Set(rows.map(r => String(r.product_id)))];
@@ -315,8 +315,16 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       const overrides = pIds.length === 0 ? [] : (await client.query(`SELECT product_id, fit_id, size_id, offline_model, offline_spec FROM naijue_erp.label_product_size_override WHERE product_id = ANY($1::uuid[])`, [pIds])).rows.map(mapOverrideRow);
       const readyItems: LabelPrintBatchReadyItem[] = [], missingTemplates = new Map<string, LabelPrintBatchMissingTemplate>(), missingBarcodes: LabelPrintBatchMissingBarcode[] = [];
       for (const skuId of orderedSkuIds) {
-        const r = bySku.get(skuId); if (!r) continue;
+        const r = bySku.get(skuId);
+        if (!r) {
+          missingTemplates.set(`missing-sku:${skuId}`, { productId: skuId, productCode: skuId.slice(0, 8), productName: "商品规格已失效", reason: "该规格不存在或已被删除，无法打印" });
+          continue;
+        }
         const productId = String(r.product_id), productCode = String(r.product_code), productName = String(r.product_name), template = mapOptTemplate(r);
+        if (r.deleted_at !== null) {
+          if (!missingTemplates.has(productId)) missingTemplates.set(productId, { productId, productCode, productName, reason: "商品已删除，无法打印" });
+          continue;
+        }
         if (!template) {
           if (!missingTemplates.has(productId)) missingTemplates.set(productId, { productId, productCode, productName, reason: input.labelKind === "PRICE_TAG" ? "未上传价格牌 .btw 模板" : "未上传洗水唛 .btw 模板" });
           continue;
