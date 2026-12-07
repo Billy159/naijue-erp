@@ -52,6 +52,28 @@ function checkedIntent(input: NativeSalesCreateProposal): NativeSalesCreatePropo
   }
   return frozenSnapshot(value);
 }
+const salesPreparationErrorCodes: Readonly<Record<number, readonly string[]>> = {
+  409: ['WAREHOUSE_UNAVAILABLE', 'SKU_UNAVAILABLE', 'CUSTOMER_UNAVAILABLE', 'SALESPERSON_UNAVAILABLE', 'PAYMENT_ACCOUNT_UNAVAILABLE', 'PAYMENT_METHOD_UNAVAILABLE', 'NATIVE_SALES_SNAPSHOT_UNAVAILABLE', 'SALES_SNAPSHOT_MISMATCH', 'PRICE_MISMATCH', 'BELOW_MINIMUM_PRICE'],
+  413: ['SALES_PAYLOAD_TOO_LARGE'],
+};
+function salesPreparationNotice(error: unknown): string {
+  if (error instanceof HttpQueryError) {
+    if (error.kind === 'network' || error.kind === 'timeout') return '网络连接异常，尚未发送保存，请稍后重试。';
+    if (error.kind === 'too-large' || error.code === 'SALES_PAYLOAD_TOO_LARGE') return '销货单明细过多，超出单次保存限制，请分单保存。';
+    const byCode: Readonly<Record<string, string>> = {
+      WAREHOUSE_UNAVAILABLE: '所选出库仓已停用或不可用，请重新选择。',
+      SKU_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
+      NATIVE_SALES_SNAPSHOT_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
+      CUSTOMER_UNAVAILABLE: '所选客户已停用或不可用，请重新选择。',
+      SALESPERSON_UNAVAILABLE: '所选营业员已离职或不可用，请重新选择。',
+      PAYMENT_ACCOUNT_UNAVAILABLE: '所选收款账户已停用或不可用，请重新选择。',
+      PAYMENT_METHOD_UNAVAILABLE: '所选收款方式已停用或不可用，请重新选择。',
+      BELOW_MINIMUM_PRICE: '商品成交价低于最低限价，请调整后再保存。',
+    };
+    if (byCode[error.code]) return byCode[error.code]!;
+  }
+  return '保存未通过校验（可能商品价格刚有变动或低于最低限价），已保留当前输入，请核对后重试。';
+}
 function checkedPreparation(value: unknown, intent: NativeSalesCreateProposal): SalesDraftDto {
   const draft = validateSalesDraft(value), h = draft.header;
   if (h.businessType !== intent.businessType || h.businessDate !== intent.businessDate || h.note !== intent.note || h.hallId !== intent.hallId || h.customerId !== intent.customerId || h.salespersonId !== intent.salespersonId || h.warehouseId !== intent.warehouseId || h.orderDiscount !== moneyMinor(intent.orderDiscount)
@@ -59,13 +81,13 @@ function checkedPreparation(value: unknown, intent: NativeSalesCreateProposal): 
   draft.lines.forEach((row, index) => {
     const original = intent.lines[index]!;
     if (row.skuId !== original.skuId || row.quantity !== original.quantity || row.lineNo !== index + 1 || row.pricingRule !== original.pricingRule || row.discountTenths !== original.discountTenths || row.isGift !== original.isGift || row.zeroConfirmed !== original.zeroConfirmed
-      || original.dealPrice !== null && row.dealPrice !== moneyMinor(original.dealPrice) || typeof row.snapshot.barcode !== 'string' || !row.snapshot.barcode.trim()) throw new TypeError('Preparation line does not match intent.');
+      || original.dealPrice !== null && row.dealPrice !== moneyMinor(original.dealPrice) || (row.snapshot.barcode !== null && (typeof row.snapshot.barcode !== 'string' || !row.snapshot.barcode.trim()))) throw new TypeError('Preparation line does not match intent.');
   });
   draft.settlements.forEach((row, index) => { const original = intent.settlements[index]!; if (row.lineNo !== index + 1 || row.paymentAccountId !== original.paymentAccountId || row.paymentMethodId !== original.paymentMethodId || row.direction !== original.direction || row.amount !== moneyMinor(original.amount)) throw new TypeError('Preparation settlement does not match intent.'); });
   return draft;
 }
 export function createSalesPreparationHttpClient(options: HttpQueryOptions): SalesCreatePreparation {
-  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES);
+  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES, salesPreparationErrorCodes);
   return Object.freeze({ prepareCreate(input: NativeSalesCreateProposal, signal: AbortSignal) {
     const intent = checkedIntent(input); return http.post('/sales/prepare-create', intent, signal, value => checkedPreparation(value, intent));
   } });
@@ -119,7 +141,7 @@ export class SalesNewDocumentSession {
     let intent: NativeSalesCreateProposal;
     try { intent = salesPreparationIntent(proposal); } catch { this.#publish({ notice: '价格或收退金额格式不正确（最多 3 笔收退款），请核对后再保存。' }); return false; }
     const sequence = ++this.#sequence, request = new AbortController(); this.#request = request;
-    this.#publish({ preparing: true, notice: '正在保存销货单…' });
+    this.#publish({ preparing: true, notice: null });
     try {
       const prepared = await this.#preparation.prepareCreate(intent, AbortSignal.any([request.signal, this.#scope.signal]));
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active || this.proposal.getSnapshot().draft !== proposal) return false;
@@ -133,7 +155,7 @@ export class SalesNewDocumentSession {
     } catch (error) {
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active) return false;
       if (error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* Cleared first. */ } return false; }
-      this.#publish({ notice: '保存未通过校验（可能商品价格刚有变动或低于最低限价），已保留当前输入，请核对后重试。' }); return false;
+      this.#publish({ notice: salesPreparationNotice(error) }); return false;
     } finally { if (this.#request === request) { this.#request = null; if (!this.#state.disposed) this.#publish({ preparing: false }); } }
   }
   readonly dispose = (): void => { if (this.#state.disposed) return; this.cancelPreparation(); this.#unsubscribe(); this.#scope.signal.removeEventListener('abort', this.dispose); this.#publish({ disposed: true, preparing: false, notice: null }); this.#listeners.clear(); };

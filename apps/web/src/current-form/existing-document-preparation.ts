@@ -93,7 +93,13 @@ export function checkedExistingTransferPreparation(value: unknown, intent: Nativ
   draft.lines.forEach((row, index) => { const original = intent.lines[index]!; if (row.skuId !== original.skuId || row.quantity !== original.quantity || row.lineNo !== index + 1 || (original.existingLineId === null || row.id !== original.existingLineId) && (row.snapshot.barcode !== null && (typeof row.snapshot.barcode !== 'string' || !row.snapshot.barcode.trim()) || !(['productCode', 'productName', 'colorName', 'fitName', 'sizeName'] as const).every(key => typeof row.snapshot[key] === 'string'))) throw new TypeError('Existing transfer prepared line mismatches intent.'); });
   return Object.freeze({ expectedVersion: response.expectedVersion, draft });
 }
+const transferExistingErrorCodes: Readonly<Record<number, readonly string[]>> = {
+  404: ['DOCUMENT_NOT_FOUND'],
+  409: ['VERSION_CONFLICT', 'INVALID_STATE', 'WAREHOUSE_UNAVAILABLE', 'SKU_UNAVAILABLE', 'RESPONSIBLE_STAFF_UNAVAILABLE', 'NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE', 'TRANSFER_SNAPSHOT_MISMATCH'],
+  413: ['TRANSFER_PAYLOAD_TOO_LARGE'],
+  422: ['SAME_WAREHOUSE', 'EMPTY_DOCUMENT', 'INVALID_LINES', 'INVALID_TRANSFER_LINE'],
+};
 export function createTransferExistingPreparationHttpClient(options: HttpQueryOptions): TransferExistingPreparation {
-  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES);
+  const http = createHttpJsonQuery({ ...options, maxResponseBytes: Math.min(options.maxResponseBytes ?? DOCUMENT_PREPARED_RESPONSE_MAX_BYTES, DOCUMENT_PREPARED_RESPONSE_MAX_BYTES) }, DOCUMENT_PREPARE_MAX_REQUEST_BYTES, transferExistingErrorCodes);
   return Object.freeze({ prepareExisting(input: NativeTransferExistingProposal, signal: AbortSignal) { const intent = checkedExistingTransferIntent(input); return http.post('/transfers/prepare-existing', intent, signal, value => checkedExistingTransferPreparation(value, intent)); } });
 }
