@@ -1087,8 +1087,8 @@ export class SalesProposalSession {
         return nextRow;
       });
       const nextEntries = {
-        IN: this.#state.entries.IN.map(e => e.product ? keepPriceWithNewRef({ ...e, product: e.product }) : e),
-        OUT: this.#state.entries.OUT.map(e => e.product ? keepPriceWithNewRef({ ...e, product: e.product }) : e),
+        IN: this.#state.entries.IN.map(e => { if (e.product) { this.#manualPriceEntryKeys.add(e.key); return keepPriceWithNewRef({ ...e, product: e.product }); } return e; }),
+        OUT: this.#state.entries.OUT.map(e => { if (e.product) { this.#manualPriceEntryKeys.add(e.key); return keepPriceWithNewRef({ ...e, product: e.product }); } return e; }),
       };
       const currentEdit = this.#state.lineEdit;
       const keepEditBase = currentEdit && (!currentEdit.original.sourceLine || currentEdit.sku?.id !== currentEdit.original.sourceLine.skuId) ? keepPriceWithNewRef(currentEdit) : currentEdit;
