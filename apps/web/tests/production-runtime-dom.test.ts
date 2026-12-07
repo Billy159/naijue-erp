@@ -704,7 +704,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
         name: 'stub-shadow-controls',
         setup(b) {
           b.onLoad({ filter: /ui\/source-control\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceControl = () => null; export const SourceEmpty = () => null;' }));
-          b.onLoad({ filter: /documents\/source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate = () => null; export const SourceMulti = () => null; export const SourceSingle = (p: { label: string; value: string; disabled?: boolean; change?: (v: string) => void }) => <select aria-label={p.label} disabled={p.disabled} value={p.value} onChange={e => p.change?.(e.target.value)} />;' }));
+          b.onLoad({ filter: /documents\/source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate = () => null; export const SourceMulti = () => null; export const SourceSingle = (p: { label: string; value: string; items?: readonly { value: string; label: string }[]; disabled?: boolean; change?: (v: string) => void }) => <select aria-label={p.label} disabled={p.disabled} value={p.value} onChange={e => p.change?.(e.target.value)}>{p.items?.map(it => <option key={it.value} value={it.value}>{it.label}</option>)}</select>;' }));
           b.onLoad({ filter: /documents\/responsible-select\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const ResponsibleSelect = () => null;' }));
         },
       }],
@@ -1089,23 +1089,32 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       targetQtyInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     assert.equal(dom.window.document.querySelector('.purchase-scan-mode'), null, 'Purchase scan drawer must not render IN/OUT direction toggle buttons');
-    assert.equal(dom.window.document.querySelectorAll('#transfer-scan-drawer .tsd-grid-head > span').length, 6, 'Purchase scan drawer must render 6-column header matching transfer-scanner.css');
+    assert.equal(dom.window.document.querySelectorAll('#transfer-scan-drawer .tsd-grid-head > span').length, 7, 'Purchase scan drawer must render 7-column header including 单价');
     assert.ok(dom.window.document.getElementById('tsd-scan-hint'), 'Purchase scan drawer must include #tsd-scan-hint below barcode input');
-    const firstScanRow = dom.window.document.querySelector('#transfer-scan-drawer .tsd-list .tsd-row');
-    assert.equal(firstScanRow?.children.length, 6, 'Each purchase scan drawer row must have 6 grid cells matching .tsd-grid-head');
+    const scanDrawerRowsDom = Array.from(dom.window.document.querySelectorAll<HTMLElement>('#transfer-scan-drawer .tsd-list .tsd-row'));
+    assert.equal(scanDrawerRowsDom[0]?.children.length, 7, 'Each purchase scan drawer row must have 7 grid cells matching .tsd-grid-head');
+    // Same SKU/size rows with distinct unit prices must display distinct prices, titles, and delete aria-labels in scan drawer
+    const priceLabelsInDrawer = scanDrawerRowsDom.map(r => r.querySelector('[data-purchase-scan-price]')?.textContent);
+    assert.ok(priceLabelsInDrawer.includes('¥100.00') && priceLabelsInDrawer.includes('¥120.00'), 'Scan drawer must show distinct unit prices for split-price rows');
+    const deleteLabelsInDrawer = scanDrawerRowsDom.map(r => r.querySelector('button.tsd-delete')?.getAttribute('aria-label') ?? '');
+    assert.ok(deleteLabelsInDrawer.some(l => l.includes('¥100.00')) && deleteLabelsInDrawer.some(l => l.includes('¥120.00')), 'Scan drawer delete buttons must include unit price in aria-label');
+    assert.ok(scanDrawerRowsDom.every(r => (r.getAttribute('title') ?? '').includes('单价 ¥')), 'Scan drawer rows must include unit price in tooltip title');
     // Switching business type after a +1 scan must NOT retroactively flip the previous scan feedback label to 数量 -1
     const scanFeedbackTopBefore = dom.window.document.querySelector('#transfer-scan-drawer .tsd-feedback-top strong')?.textContent ?? '';
     assert.match(scanFeedbackTopBefore, /数量 \+1/);
+    const selectSetter = Object.getOwnPropertyDescriptor((dom.window as unknown as { HTMLSelectElement: typeof HTMLSelectElement }).HTMLSelectElement.prototype, 'value')!.set!;
     const bizSelectGuard = dom.window.document.querySelector('select[aria-label="业务类型"]') as HTMLSelectElement;
     await actFn!(async () => {
-      bizSelectGuard.value = 'RETURN';
+      selectSetter.call(bizSelectGuard, 'RETURN');
       bizSelectGuard.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     });
+    assert.equal(bizSelectGuard.value, 'RETURN', 'Business type selector must switch to RETURN');
     assert.match(dom.window.document.querySelector('#transfer-scan-drawer .tsd-feedback-top strong')?.textContent ?? '', /数量 \+1/, 'Switching business type must keep prior scan delta direction (+1)');
     await actFn!(async () => {
-      bizSelectGuard.value = 'PURCHASE';
+      selectSetter.call(bizSelectGuard, 'PURCHASE');
       bizSelectGuard.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     });
+    assert.equal(bizSelectGuard.value, 'PURCHASE', 'Business type selector must switch back to PURCHASE');
     assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeScan + 1);
     const closeScanBtn = dom.window.document.querySelector('button[aria-label="关闭扫码抽屉"]') as HTMLButtonElement;
     await actFn!(async () => { closeScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });

@@ -110,6 +110,12 @@ function rowScanSign(row: MatrixRow, bt: PurchaseBusinessType): 'IN' | 'OUT' | '
   if (hasNeg) return 'OUT';
   return 'EMPTY';
 }
+function formatScanUnitPrice(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '未填';
+  const minor = parsePriceToMinor(trimmed);
+  return minor === null ? trimmed : `¥${formatPurchaseDecimal(minor.toString())}`;
+}
 
 export function buildInitialPurchaseRows(detail: PurchaseDetailDto): MatrixRow[] {
   const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(detail.catalog.skus.map(s => [s.skuId, s]));
@@ -394,6 +400,7 @@ export function PurchasesEditor(p: {
     readonly color: string;
     readonly fit: string;
     readonly size: string;
+    readonly priceLabel: string;
   } | null>(null);
   const [activeScanCellKey, setActiveScanCellKey] = useState<string | null>(null);
   const scanInputRef = useRef<HTMLInputElement>(null);
@@ -835,10 +842,12 @@ export function PurchasesEditor(p: {
           let afterQty = delta.toString();
           let beforeQty: string | null = null;
           let scannedRowKey = '';
+          let scannedUnitPrice = defaultPrice;
           let nextRows: MatrixRow[];
           if (idx >= 0) {
             const target = prev[idx]!;
             scannedRowKey = target.key;
+            scannedUnitPrice = target.unitPrice;
             const rawExisting = target.cells[sku.sizeId]?.quantity ?? '';
             const oldVal = normalizeCellQty(rawExisting, enqueuedType);
             if (oldVal === null) {
@@ -872,6 +881,7 @@ export function PurchasesEditor(p: {
           setScanSuccess({
             rowKey: scannedRowKey, sizeId: sku.sizeId, delta, before: beforeQty, after: afterQty,
             code: sku.productCode, name: sku.productName, color: sku.colorName, fit: sku.fitName, size: sku.sizeName,
+            priceLabel: formatScanUnitPrice(scannedUnitPrice),
           });
         } catch (err) {
           if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { scanQueueRef.current.length = 0; p.denied(err); return; }
@@ -1812,10 +1822,14 @@ export function PurchasesEditor(p: {
       readonly color: string;
       readonly fit: string;
       readonly size: string;
+      readonly priceLabel: string;
+      readonly priceInvalid: boolean;
       readonly quantity: string;
     }> = [];
     for (const r of rows) {
       const groupSizes = sizeGroups.get(r.sizeGroupId)?.sizes;
+      const priceLabel = formatScanUnitPrice(r.unitPrice);
+      const priceInvalid = parsePriceToMinor(r.unitPrice) === null;
       for (const [sizeId, cell] of Object.entries(r.cells)) {
         const key = `${r.key}:${sizeId}`;
         if (cell.quantity.trim() === '' && activeScanCellKey !== key) continue;
@@ -1829,6 +1843,8 @@ export function PurchasesEditor(p: {
           color: r.colorName,
           fit: r.fitName,
           size: sizeLabel,
+          priceLabel,
+          priceInvalid,
           quantity: cell.quantity,
         });
       }
@@ -2216,7 +2232,7 @@ export function PurchasesEditor(p: {
         />
       )}
       {scanOpen && createPortal(
-        <aside id="transfer-scan-drawer" role="dialog" aria-modal="false" aria-label="进货扫码录入" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setScanOpen(false); } }}>
+        <aside id="transfer-scan-drawer" data-purchase-scanner="" role="dialog" aria-modal="false" aria-label="进货扫码录入" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setScanOpen(false); } }}>
           <header className="tsd-header"><h2>扫码录入</h2><span className="tsd-doc">{initH?.number ?? '新增进货单（未保存）'}</span><button type="button" className="tsd-close" aria-label="关闭扫码抽屉" onClick={() => setScanOpen(false)}>×</button></header>
           <section className="tsd-feedback" data-state={scanStatus} role={scanStatus === 'error' ? 'alert' : 'status'} aria-live={scanStatus === 'error' ? 'assertive' : 'polite'}>
             <div className="tsd-feedback-main">
@@ -2245,7 +2261,7 @@ export function PurchasesEditor(p: {
                     <b>{scanSuccess.before === null ? `当前 ${scanSuccess.after} 件` : `${scanSuccess.before} → ${scanSuccess.after}`}</b>
                   </div>
                   <p className="tsd-feedback-product"><b>{scanSuccess.code}</b> {scanSuccess.name}</p>
-                  <p className="tsd-feedback-spec">{scanSuccess.color} / {scanSuccess.fit} / {scanSuccess.size}</p>
+                  <p className="tsd-feedback-spec">{scanSuccess.color} / {scanSuccess.fit} / {scanSuccess.size} · 单价 {scanSuccess.priceLabel}</p>
                 </>
               ) : (
                 <><div className="tsd-feedback-top"><strong>{scanStatus === 'loading' ? '正在核对条码…' : '待扫码'}</strong></div><p>{businessType === 'RETURN' ? '扫描商品条码并回车，按退货（-1）连续录入' : '扫描商品条码并回车，自动累加数量并带出默认进货价'}</p></>
@@ -2266,21 +2282,23 @@ export function PurchasesEditor(p: {
             <p id="tsd-scan-hint">扫描后自动清空，可连续扫描下一件</p>
           </div>
           <div className="tsd-list-title"><h3>录入明细</h3><span data-transfer-count>{scanDrawerRows.length} 条明细</span></div>
-          <div className="tsd-grid-head" aria-hidden>{['款号／商品名称', '颜色', '版型', '尺码', '数量', '操作'].map(label => <span key={label}>{label}</span>)}</div>
+          <div className="tsd-grid-head" aria-hidden>{['款号／商品名称', '颜色', '版型', '尺码', '单价', '数量', '操作'].map(label => <span key={label}>{label}</span>)}</div>
           <div className="tsd-list">
             {scanDrawerRows.map(item => {
               const parsed = normalizeCellQty(item.quantity, businessType);
               const isCurrent = scanSuccess?.rowKey === item.rowKey && scanSuccess?.sizeId === item.sizeId;
+              const priceTag = `单价 ${item.priceLabel}`;
               return (
-                <div className={'tsd-row' + (isCurrent ? ' tsd-row-current' : '')} key={item.key} title={[item.code, item.name, item.color, item.fit, item.size].join(' / ')}>
+                <div className={'tsd-row' + (isCurrent ? ' tsd-row-current' : '')} key={item.key} title={[item.code, item.name, item.color, item.fit, item.size, priceTag].join(' / ')}>
                   <span className="tsd-product"><strong>{item.code}</strong><span>{item.name}</span></span>
                   <span className="tsd-short">{item.color}</span>
                   <span className="tsd-short">{item.fit}</span>
                   <span className="tsd-size">{item.size}</span>
+                  <span className={'tsd-price' + (item.priceInvalid ? ' purchase-neg' : '')} data-purchase-scan-price>{item.priceLabel}</span>
                   <input
                     data-transfer-qty
                     inputMode="text"
-                    aria-label={[item.code, item.color, item.size, '数量'].join(' ')}
+                    aria-label={[item.code, item.color, item.size, priceTag, '数量'].join(' ')}
                     className={(parsed === null ? 'invalid' : '') + (parsed !== null && parsed < 0n ? ' purchase-neg' : '')}
                     value={item.quantity}
                     disabled={busy}
@@ -2298,7 +2316,7 @@ export function PurchasesEditor(p: {
                   <button
                     type="button"
                     className="tsd-delete"
-                    aria-label={'删除 ' + [item.code, item.color, item.size].join(' ')}
+                    aria-label={'删除 ' + [item.code, item.color, item.size, priceTag].join(' ')}
                     disabled={busy}
                     onClick={() => {
                       setActiveScanCellKey(cur => (cur === item.key ? null : cur));

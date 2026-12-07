@@ -27,19 +27,20 @@ function PurchaseScanReadOnly(p: { detail: PurchaseDetailDto; anchor: HTMLButton
   const { header, lines } = p.detail.document;
   const hint = header.status === 'APPROVED' ? '已审核，仅查看录入记录（如需修改请先弃审）' : '此单已作废，仅查看录入记录';
   return createPortal(
-    <aside id="transfer-scan-drawer" role="dialog" aria-label="查看扫码记录" data-read-only="" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); p.close(); } }}>
+    <aside id="transfer-scan-drawer" data-purchase-scanner="" role="dialog" aria-label="查看扫码记录" data-read-only="" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); p.close(); } }}>
       <header className="tsd-header"><h2>查看扫码记录</h2><span className="tsd-doc">{header.number}</span><button type="button" className="tsd-close" aria-label="关闭扫码记录" ref={closeBtn} onClick={p.close}>×</button></header>
       <p className="hint" style={{ margin: '0 0 8px' }}>{hint}</p>
       <div className="tsd-list-title"><h3>录入明细</h3><span>{lines.length} 条明细</span></div>
       <div className="tsd-read-table" role="table" aria-label="进货扫码录入明细">
-        <div className="tsd-grid-head" role="row">{['款号／商品名称', '颜色', '版型', '尺码', '数量'].map(l => <span role="columnheader" key={l}>{l}</span>)}</div>
+        <div className="tsd-grid-head" role="row">{['款号／商品名称', '颜色', '版型', '尺码', '单价', '数量'].map(l => <span role="columnheader" key={l}>{l}</span>)}</div>
         <div className="tsd-list" role="rowgroup">
           {lines.map(ln => (
-            <div className="tsd-row" role="row" key={ln.id}>
+            <div className="tsd-row" role="row" key={ln.id} title={[ln.snapshot.productCode ?? '—', ln.snapshot.productName ?? '—', ln.snapshot.colorName ?? '—', ln.snapshot.fitName ?? '—', ln.snapshot.sizeName ?? '—', '单价 ' + formatExactMoney(ln.unitPrice)].join(' / ')}>
               <span className="tsd-product" role="cell"><strong>{ln.snapshot.productCode ?? '—'}</strong><span>{ln.snapshot.productName ?? '—'}</span></span>
               <span role="cell">{ln.snapshot.colorName ?? '—'}</span>
               <span role="cell">{ln.snapshot.fitName ?? '—'}</span>
               <span className="tsd-size" role="cell">{ln.snapshot.sizeName ?? '—'}</span>
+              <span className="tsd-price" role="cell">{formatExactMoney(ln.unitPrice)}</span>
               <span className={'tsd-read-quantity' + (ln.quantity.startsWith('-') ? ' purchase-neg' : '')} role="cell">{ln.quantity}</span>
             </div>
           ))}
