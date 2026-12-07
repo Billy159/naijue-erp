@@ -587,8 +587,7 @@ def build_migration_sql(
         ps_extra_payments: list[tuple[str, str, str, str, Decimal]] = []
         for num, info in ps_grouped.items():
             if num in ps_unmatched_cash:
-                stats["skipped_unmatched_account_docs"] += 1
-                continue
+                raise ValueError(f"Unmatched payment account on purchase document {num}; aborting to avoid stale bridge/ledger rows")
             sup_code = str(info["sup_code"])
             sup_name = str(info["sup_name"])
             sup_id = sup_by_code.get(sup_code) or sup_by_name.get(sup_name)
@@ -850,8 +849,7 @@ def build_migration_sql(
 
         for num, info in be_grouped.items():
             if num in be_unmatched_cash:
-                stats["skipped_unmatched_account_docs"] += 1
-                continue
+                raise ValueError(f"Unmatched payment account on expense document {num}; aborting to avoid stale ledger rows")
             net_bill, cat_lines = net_same_sign_category_lines(num, info["raw_lines"])  # type: ignore[arg-type]
             raw_cash = be_cash_by_num.get(num, [])
             acc_net: dict[str, Decimal] = {}
@@ -1133,8 +1131,7 @@ def build_migration_sql(
 
         for num, info in fk_grouped.items():
             if info["has_unmatched_account"]:
-                stats["skipped_unmatched_account_docs"] += 1
-                continue
+                raise ValueError(f"Unmatched payment account on payment document {num}; aborting to avoid stale ledger rows")
             raw_settlements: list[tuple[str, Decimal]] = info["settlements"]  # type: ignore[assignment]
             acc_net: dict[str, Decimal] = {}
             for aid, a in raw_settlements:
@@ -1318,8 +1315,7 @@ def build_migration_sql(
 
         for num, info in sk_grouped.items():
             if info["has_unmatched_account"]:
-                stats["skipped_unmatched_account_docs"] += 1
-                continue
+                raise ValueError(f"Unmatched payment account on receipt document {num}; aborting to avoid stale ledger rows")
             raw_settlements = info["settlements"]  # type: ignore[assignment]
             acc_net = {}
             for aid, a in raw_settlements:
@@ -1500,8 +1496,7 @@ def build_migration_sql(
 
         for num, info in sr_grouped.items():
             if num in sr_unmatched_cash:
-                stats["skipped_unmatched_account_docs"] += 1
-                continue
+                raise ValueError(f"Unmatched payment account on income document {num}; aborting to avoid stale ledger rows")
             raw_lines: list[tuple[str, str, Decimal]] = info["lines"]  # type: ignore[assignment]
             net_total = sum((a for _, _, a in raw_lines), ZERO)
             note_text = str(info["note"] or "")

@@ -326,22 +326,19 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
       : d.totalAmount.trim();
 
     // For NATIVE EXPENSE/OTHER_INCOME with a single untouched blank settlement row, auto-sync to line total.
-    // Never overwrite explicit zero/negative inputs so validation catches them instead of fabricating cash flow.
-    // For TPLUS_HISTORY docs, preserve unpaid ([]) or partial cash settlements verbatim.
+    // Never silently drop a row with a cleared amount so backend validation catches incomplete edits.
     const settlements = isSettleDoc
-      ? d.settlements
-          .filter(s => d.originKind === 'NATIVE' || (Boolean(s.paymentAccountId) && s.amount.trim() !== ''))
-          .map(s => {
-            const rawAmt = s.amount.trim();
-            const amount = isLineDoc && d.originKind === 'NATIVE' && d.settlements.length === 1 && rawAmt === ''
-              ? totalStr
-              : rawAmt;
-            return {
-              paymentAccountId: s.paymentAccountId,
-              paymentMethodId: refs?.accounts.find(a => a.id === s.paymentAccountId)?.paymentMethodId ?? null,
-              amount,
-            };
-          })
+      ? d.settlements.map(s => {
+          const rawAmt = s.amount.trim();
+          const amount = isLineDoc && d.originKind === 'NATIVE' && d.settlements.length === 1 && rawAmt === ''
+            ? totalStr
+            : rawAmt;
+          return {
+            paymentAccountId: s.paymentAccountId,
+            paymentMethodId: refs?.accounts.find(a => a.id === s.paymentAccountId)?.paymentMethodId ?? null,
+            amount,
+          };
+        })
       : [];
 
     return {

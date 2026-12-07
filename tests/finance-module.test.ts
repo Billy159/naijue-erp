@@ -442,7 +442,7 @@ test("finance store: syncs paired T-*-AP on TPLUS_HISTORY OTHER_INCOME lifecycle
           if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('EXPENSE', 'OTHER_INCOME')")) {
             return { rows: [{ id: ID_DOC }] };
           }
-          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2")) {
+          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2") && params?.[1] === "PARTY_ADJUST") {
             return { rows: [{ id: pairedApId, status: "APPROVED", version: 1 }] };
           }
           if (sql.includes("UPDATE naijue_erp.finance_document SET")) {
@@ -533,7 +533,7 @@ test("finance store: syncs paired T-*-DR on TPLUS_HISTORY PAYMENT/RECEIPT lifecy
           if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT')")) {
             return { rows: [{ id: ID_DOC }] };
           }
-          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2")) {
+          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2") && params?.[1] === "PARTY_ADJUST") {
             return { rows: [{ id: pairedDrId, status: "APPROVED", version: 1 }] };
           }
           if (sql.includes("UPDATE naijue_erp.finance_document SET")) {
@@ -660,4 +660,93 @@ test("finance store: syncs paired T-*-RF on TPLUS_HISTORY EXPENSE lifecycle and 
   assert.equal(updates[0]!.params?.[1], "DRAFT");
   assert.equal(updates[1]!.params?.[0], pairedRfId);
   assert.equal(updates[1]!.params?.[4], "DRAFT");
+});
+
+test("finance store: syncs paired T-*-ZZ1 transfers on TPLUS_HISTORY PAYMENT lifecycle and blocks direct ZZ edits", async () => {
+  const actor = { accountId: "00000000-0000-4000-8000-000000000001" as never, hallId: null };
+  const pairedZzId = "00000000-0000-4000-8000-000000000096";
+  const updates: Array<{ sql: string; params: unknown[] | undefined }> = [];
+
+  const makeStore = (target: "PARENT" | "PAIRED_ZZ") => new PostgresFinanceStore({
+    async connect() {
+      return {
+        async query(sql: string, params?: unknown[]) {
+          if (sql.includes("finance:identity")) {
+            return {
+              rows: [{
+                account_id: actor.accountId,
+                staff_id: "00000000-0000-4000-8000-000000000002",
+                login_enabled: true,
+                staff_name: "测试财务",
+                role: "FINANCE",
+                employment_status: "在职",
+                hall_id: null,
+                hall_enabled: null,
+              }],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE")) {
+            if (target === "PARENT") {
+              return {
+                rows: [{
+                  id: ID_DOC,
+                  number: "T-FK-2025-03-0001",
+                  doc_kind: "PAYMENT",
+                  origin_kind: "TPLUS_HISTORY",
+                  status: "APPROVED",
+                  total_amount: "70.00",
+                  version: 1,
+                }],
+              };
+            }
+            return {
+              rows: [{
+                id: pairedZzId,
+                number: "T-FK-2025-03-0001-ZZ1",
+                doc_kind: "ACCOUNT_TRANSFER",
+                origin_kind: "TPLUS_HISTORY",
+                status: "APPROVED",
+                total_amount: "30.00",
+                version: 1,
+              }],
+            };
+          }
+          if (sql.includes("doc_kind IN ('PAYMENT', 'RECEIPT', 'EXPENSE', 'OTHER_INCOME', 'PARTY_ADJUST')")) {
+            return { rows: [{ id: ID_DOC }] };
+          }
+          if (sql.includes("doc_kind = 'ACCOUNT_TRANSFER'") && sql.includes("left(number, length($1)) = $1")) {
+            return { rows: [{ id: pairedZzId, status: "APPROVED", version: 1 }] };
+          }
+          if (sql.includes("UPDATE naijue_erp.finance_document SET")) {
+            updates.push({ sql, params });
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as never);
+
+  await assert.rejects(
+    () => makeStore("PAIRED_ZZ").executeDocumentCommand(actor, {
+      action: "UNAPPROVE",
+      requestKey: "rk-zz-block",
+      id: pairedZzId,
+      expectedVersion: 1,
+    }, "2026-12-07T08:00:00.000Z"),
+    /跨户调账单由历史单据/,
+  );
+
+  await makeStore("PARENT").executeDocumentCommand(actor, {
+    action: "UNAPPROVE",
+    requestKey: "rk-fk-zz-unapprove",
+    id: ID_DOC,
+    expectedVersion: 1,
+  }, "2026-12-07T08:00:00.000Z");
+
+  assert.equal(updates.length, 2);
+  assert.equal(updates[0]!.params?.[0], ID_DOC);
+  assert.equal(updates[0]!.params?.[1], "DRAFT");
+  assert.equal(updates[1]!.params?.[0], pairedZzId);
+  assert.equal(updates[1]!.params?.[2], "DRAFT");
 });
