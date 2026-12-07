@@ -42,6 +42,20 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
       }
     };
   }, [p.client]);
+  useEffect(() => {
+    if (!claimedAt || !live?.id) return;
+    const oid = live.id, lease = claimedAt;
+    const iv = window.setInterval(() => {
+      if (confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
+      void p.client.markPrinted(oid, undefined, 'claim', lease).catch(e => {
+        if (e instanceof ReplenishmentHttpError && e.status === 409 && claimedRef.current?.claimedAt === lease) {
+          claimedRef.current = null;
+          if (mountedRef.current) { setClaimedAt(null); setErr(e.message || '打印占用已失效'); }
+        }
+      });
+    }, 300_000);
+    return () => window.clearInterval(iv);
+  }, [claimedAt, live?.id, p.client]);
   if (!live) return null;
   const order = live, html = buildReplenishmentA4PrintHtml({ ...order, printCount: order.printCount + 1, printedAt: new Date().toISOString() });
   const closeModal = () => { if (busy) return; const active = claimedRef.current; claimedRef.current = null; if (active) void p.client.markPrinted(active.orderId, undefined, 'release', active.claimedAt).catch(() => {}); setClaimedAt(null); p.onClose(); };
