@@ -10,7 +10,7 @@ import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-f
 import { SourceSingle } from './source-controls.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentShipModal, ReplenishmentTransferModal } from './replenishment-modals.tsx';
 
-export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; scope: ReadScope; httpOptions: HttpQueryOptions; client: ReplenishmentHttpClient; newRequestKey: () => string; onWritingChange?: (writing: boolean) => void; back: () => void; openTransferEdit: (transferId: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
+export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; scope: ReadScope; httpOptions: HttpQueryOptions; client: ReplenishmentHttpClient; newRequestKey: () => string; onWritingChange?: (writing: boolean) => void; onWithdrawFailed?: (item: { id: string; number: string }) => void; onWithdrawSucceeded?: (id: string) => void; back: () => void; openTransferEdit: (transferId: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
   const isSales = p.role === 'SALESPERSON';
   const [order, setOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [error, setError] = useState(''), [tick, setTick] = useState(0);
   const [shipOpen, setShipOpen] = useState(false), [printOpen, setPrintOpen] = useState(false), [logisticsOpen, setLogisticsOpen] = useState(false), [transferOpen, setTransferOpen] = useState(false);
@@ -26,15 +26,17 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
   const isDone = order.status === 'COMPLETED', groups = buildReplenishmentMatrixGroups(order.lines);
   const styleCount = new Set(order.lines.map(l => l.productId)).size;
   const handleRevert = async () => { try { await p.client.revertOrder(order.id, p.scope.signal); p.notify(`${order.number} 已退回待处理`); setTick(v => v + 1); } catch (e) { p.notify(e instanceof Error ? e.message : '退回失败'); } };
-  const handleWithdraw = async () => { p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { p.notify(e instanceof Error ? e.message : '撤回失败，可重试恢复原单'); } finally { p.onWritingChange?.(false); } };
+  const handleWithdraw = async () => { p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(order.id); p.onWithdrawSucceeded?.(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { p.onWithdrawFailed?.({ id: order.id, number: order.number }); p.notify(e instanceof Error ? e.message : '撤回失败，可重试或返回列表点击重试恢复'); } finally { p.onWritingChange?.(false); } };
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     if (!order.sourceWarehouseId || !order.targetWarehouseId) { p.notify('缺少多立方总仓或营业厅默认仓库配置'); return; }
     const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
     if (!transferKeyRef.current || transferKeyRef.current.sig !== sig) transferKeyRef.current = { sig, key: p.newRequestKey() };
     p.onWritingChange?.(true);
     try {
-      const noteText = `由补货单 ${order.number} 生成${order.note ? `；${order.note}` : ''}`.slice(0, 200);
-      const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: transferKeyRef.current.key, expectedVersion: null, proposal: { transferId: null, businessDate: order.businessDate, fromWarehouseId: order.sourceWarehouseId, toWarehouseId: order.targetWarehouseId, note: noteText, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
+      const fresh = (await p.client.getDetail(order.id, p.scope.signal)).order;
+      setOrder(fresh);
+      const noteText = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ''}`.slice(0, 200);
+      const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: transferKeyRef.current.key, expectedVersion: null, proposal: { transferId: null, businessDate: fresh.businessDate, fromWarehouseId: fresh.sourceWarehouseId ?? order.sourceWarehouseId, toWarehouseId: fresh.targetWarehouseId ?? order.targetWarehouseId, note: noteText, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
       transferKeyRef.current = null;
       p.notify('已生成调拨单草稿'); p.onWritingChange?.(false); p.openTransferEdit(res.transferId);
     } finally { p.onWritingChange?.(false); }
