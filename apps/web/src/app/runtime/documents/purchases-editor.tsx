@@ -2105,29 +2105,34 @@ export function PurchasesEditor(p: {
             <button type="button" className={scanMode === 'OUT' ? 'is-active is-out' : ''} onClick={() => setScanMode('OUT')}>扫码退回 (-1)</button>
           </div>
           <section className="tsd-feedback" data-state={scanStatus} role={scanStatus === 'error' ? 'alert' : 'status'} aria-live={scanStatus === 'error' ? 'assertive' : 'polite'}>
-            {scanStatus === 'error' ? (
-              <>
-                <div className="tsd-feedback-top"><strong>扫码失败 · 已暂停</strong><span className="tsd-feedback-code">{scanFailedCode}</span></div>
-                <p className="tsd-feedback-reason">{scanMsg}</p>
-                {scanQueuedCount > 0 && <p className="tsd-feedback-reason">队列中还有 {scanQueuedCount} 条已扫条码待继续处理。</p>}
-                <div className="tsd-feedback-actions">
-                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { scanRetryNextRef.current = scanFailedDeltaRef.current; setScanRetryPending(true); setScanStatus('idle'); scanStatusRef.current = 'idle'; syncUnresolved(busyRef.current); setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
-                  <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = null; setScanRetryPending(false); setScanStatus('idle'); scanStatusRef.current = 'idle'; syncUnresolved(busyRef.current); setScanRaw(''); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
-                </div>
-              </>
-            ) : scanStatus === 'idle' && scanRetryPending ? (
-              <>
-                <div className="tsd-feedback-top"><strong>待补扫确认</strong><span className="tsd-feedback-code">{scanFailedCode}</span></div>
-                <p>请重新扫描或修改条码并回车，或点击忽略跳过此条。</p>
-                <div className="tsd-feedback-actions">
-                  <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = null; setScanRetryPending(false); setScanRaw(''); syncUnresolved(busyRef.current); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
-                </div>
-              </>
-            ) : scanStatus === 'success' ? (
-              <><div className="tsd-feedback-top"><strong>✓ 扫码成功</strong></div><p className="tsd-feedback-product">{scanMsg}</p></>
-            ) : (
-              <><div className="tsd-feedback-top"><strong>{scanStatus === 'loading' ? '正在核对条码…' : '待扫码'}</strong></div><p>扫描商品条码并回车，自动累加数量并带出默认进货价</p></>
-            )}
+            <div className="tsd-feedback-main">
+              {scanStatus === 'error' ? (
+                <>
+                  <div className="tsd-feedback-top"><strong>扫码失败 · 已暂停</strong><span className="tsd-feedback-code">{scanFailedCode}</span></div>
+                  <p className="tsd-feedback-reason">{scanMsg}</p>
+                  {scanQueuedCount > 0 && <p className="tsd-feedback-reason">队列中还有 {scanQueuedCount} 条已扫条码待继续处理。</p>}
+                  <div className="tsd-feedback-actions">
+                    <button type="button" className="btn" ref={scanRetryRef} onClick={() => { scanRetryNextRef.current = scanFailedDeltaRef.current; setScanRetryPending(true); setScanStatus('idle'); scanStatusRef.current = 'idle'; syncUnresolved(busyRef.current); setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
+                    <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = null; setScanRetryPending(false); setScanStatus('idle'); scanStatusRef.current = 'idle'; syncUnresolved(busyRef.current); setScanRaw(''); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
+                  </div>
+                </>
+              ) : scanStatus === 'idle' && scanRetryPending ? (
+                <>
+                  <div className="tsd-feedback-top"><strong>待补扫确认</strong><span className="tsd-feedback-code">{scanFailedCode}</span></div>
+                  <p>请重新扫描或修改条码并回车，或点击忽略跳过此条。</p>
+                  <div className="tsd-feedback-actions">
+                    <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = null; setScanRetryPending(false); setScanRaw(''); syncUnresolved(busyRef.current); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
+                  </div>
+                </>
+              ) : scanStatus === 'success' ? (
+                <><div className="tsd-feedback-top"><strong>✓ 扫码成功</strong></div><p className="tsd-feedback-product">{scanMsg}</p></>
+              ) : (
+                <><div className="tsd-feedback-top"><strong>{scanStatus === 'loading' ? '正在核对条码…' : '待扫码'}</strong></div><p>扫描商品条码并回车，自动累加数量并带出默认进货价</p></>
+              )}
+            </div>
+            <div className="tsd-feedback-total" data-scan-total-qty aria-label={`当前总数量 ${summary.netQty.toString()}`}>
+              <strong>{summary.netQty.toString()}</strong>
+            </div>
           </section>
           <div className="tsd-scan-control">
             <label htmlFor="purchase-scan-input">条码</label>
