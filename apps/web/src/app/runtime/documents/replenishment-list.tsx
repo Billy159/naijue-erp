@@ -22,7 +22,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [config, setConfig] = useState<ReplenishmentConfigDto | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set()), [shipTargets, setShipTargets] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
   const [printOrder, setPrintOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [logisticsOrder, setLogisticsOrder] = useState<ReplenishmentOrderSummaryDto | null>(null), [settingsOpen, setSettingsOpen] = useState(false);
-  const reqCtrl = useRef<AbortController | null>(null);
+  const reqCtrl = useRef<AbortController | null>(null), withdrawingRef = useRef(false);
   useEffect(() => { p.view.draft = draft; }, [draft, p.view]);
 
   const loadList = (filter: ReplenishmentListFilter, page: number, pageSize: 20 | 50 | 100 | 200) => {
@@ -58,7 +58,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
   const sameStorePending = lockHallId ? items.filter(o => o.hallId === lockHallId && o.status === 'PENDING') : [];
   const handleReset = () => { const e: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' }; setDraft(e); loadList(e, 1, p.view.pageSize); };
   const handleOpenPrint = async (id: string) => { try { setPrintOrder((await p.client.getDetail(id, p.scope.signal)).order); } catch (err) { p.notify(err instanceof Error ? err.message : '读取打印数据失败'); } };
-  const handleWithdraw = async (id: string) => { p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { p.notify(err instanceof Error ? err.message : '撤回失败'); loadList(applied, p.view.page, p.view.pageSize); } finally { p.onWritingChange?.(false); } };
+  const handleWithdraw = async (id: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { p.notify(err instanceof Error ? err.message : '撤回失败'); loadList(applied, p.view.page, p.view.pageSize); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
 
   return (
     <section className="tc-workbench tc-list">
