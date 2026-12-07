@@ -119,7 +119,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
       </div>
 
       {pageData && <Pagination documentNavigation documentNavigationLabel="补货表列表分页" unit="张" pageSizes={[20, 50, 100, 200]} page={pageData.page} size={pageData.pageSize} total={BigInt(pageData.totalCount)} summary={<span>合计：数量 <strong>{pageData.totalQuantity}</strong> 件</span>} change={n => loadList(applied, n, p.view.pageSize)} sizeChange={s => loadList(applied, 1, s as 20 | 50 | 100 | 200)} />}
-      <ReplenishmentPrintModal order={printOrder} client={p.client} onClose={() => setPrintOrder(null)} onPrinted={async ord => { await p.client.markPrinted(ord.id, p.scope.signal); p.notify(`已标记 ${ord.number} 打印`); loadList(applied, p.view.page, p.view.pageSize); }} />
+      <ReplenishmentPrintModal order={printOrder} client={p.client} onClose={() => setPrintOrder(null)} onPrinted={async ord => { const r = await p.client.markPrinted(ord.id, p.scope.signal); p.notify(`已标记 ${ord.number} 打印`); loadList(applied, p.view.page, p.view.pageSize); return r; }} />
       <ReplenishmentShipModal targets={shipTargets} onClose={() => setShipTargets([])} onConfirm={async (ids, tks, exp) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal); p.notify(tks.length ? `已完成 ${ids.length} 张补货单` : `已无单号完成 ${ids.length} 张补货单`); loadList(applied, p.view.page, p.view.pageSize); }} />
       <ReplenishmentLogisticsModal order={logisticsOrder} client={p.client} onClose={() => setLogisticsOrder(null)} notify={p.notify} />
       <ReplenishmentSettingsModal visible={settingsOpen} config={config} onClose={() => setSettingsOpen(false)} notify={p.notify} onSave={async patch => { setConfig((await p.client.updateConfig(patch, p.scope.signal)).config); p.notify('补货表设置已保存'); }} />

@@ -6,12 +6,12 @@ import { buildReplenishmentA4PrintHtml, buildReplenishmentMatrixGroups, buildWin
 
 const inferCarrier = (no: string) => /^SF\d{10,}/.test(no) ? '顺丰速运' : /^(?:ZT|75|78|73|54|37)\d{10,}/.test(no) ? '中通快递' : /^(?:YT|YTO)\d{10,}/.test(no) ? '圆通速递' : /^(?:YD|43|46|31)\d{11,}/.test(no) ? '韵达快递' : /^(?:JD|JDV|JDVA)\d{10,}/.test(no) ? '京东物流' : '快递包裹';
 
-export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; client: ReplenishmentHttpClient; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto) => Promise<void> }) {
-  const [busy, setBusy] = useState(false), [err, setErr] = useState('');
-  useEffect(() => { setErr(''); }, [p.order]);
-  if (!p.order) return null;
-  const order = p.order, html = buildReplenishmentA4PrintHtml(order);
-  const triggerPrint = async () => { setBusy(true); setErr(''); try { await p.onPrinted(order); openReplenishmentPrintWindow(order); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法打印'); } finally { setBusy(false); } };
+export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; client: ReplenishmentHttpClient; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto) => Promise<{ readonly printCount: number; readonly printedAt: string }> }) {
+  const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [live, setLive] = useState<ReplenishmentOrderDetailDto | null>(null);
+  useEffect(() => { setErr(''); setLive(p.order); }, [p.order]);
+  if (!live) return null;
+  const order = live, html = buildReplenishmentA4PrintHtml(order);
+  const triggerPrint = async () => { setBusy(true); setErr(''); try { const res = await p.onPrinted(order), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; setLive(next); openReplenishmentPrintWindow(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法打印'); } finally { setBusy(false); } };
   return (
     <Modal visible title={`打印预览 · ${order.number}（${order.storeName}）`} onCancel={p.onClose} style={{ width: 880, maxWidth: '95vw' }} footer={<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}><span style={{ fontSize: 12, color: err ? '#f53f3f' : '#86909c' }}>{err || '点「打印」即标记为已打印（不会再自动重复出纸），取消打印可随时再点打印'}</span><div style={{ display: 'flex', gap: 8 }}><button type="button" className="btn" onClick={p.onClose}>关闭</button><button type="button" className="btn primary" disabled={busy} onClick={() => void triggerPrint()}>{busy ? '准备中…' : '打印'}</button></div></div>}>
       <iframe title="补货配货单打印预览" srcDoc={html} style={{ width: '100%', height: '68vh', border: '1px solid #e5e6eb', borderRadius: 6, background: '#fff' }} />
