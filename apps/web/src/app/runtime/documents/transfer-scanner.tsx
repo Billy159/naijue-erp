@@ -2,7 +2,7 @@ import {createPortal} from 'react-dom';
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import type {DocumentScanController} from '../../../components/document-scan-controller.ts';
 import type {TransferProposal,TransferProposalLine,TransferProposalSession,TransferProposalSnapshot} from '../../../current-form/transfer-proposal.ts';
-import {transferProposalLineIdentity,transferProposalRowKey} from '../../../current-form/transfer-proposal.ts';
+import {transferProposalLineIdentity} from '../../../current-form/transfer-proposal.ts';
 
 function playErrorBeep(){
  try{
@@ -58,8 +58,8 @@ export default function TransferScanner(p:{controller:DocumentScanController;ses
  };
  const rows=proposal.draft.lines.flatMap(line=>line.sku?[line]:[]),locked=p.busy,failed=feedback==='error';
  if(state.phase==='disposed')return null;
- const replacementReady=!!proposal.replacement&&proposal.pending?.phase==='ready'&&proposal.replacement.originals.every(orig=>proposal.draft.lines.includes(orig)),replacedKey=replacementReady?proposal.replacement!.key:undefined;
- const qtyInputs=[...proposal.draft.lines.filter(line=>!replacedKey||transferProposalRowKey(transferProposalLineIdentity(line))!==replacedKey).map(line=>line.quantity),...Object.values(proposal.matrixQuantities).filter(cell=>!replacedKey||cell.rowKey!==replacedKey).map(cell=>cell.quantity),...(!proposal.replacement||replacementReady?[...Object.values(proposal.pending?.quantities??{}),...Object.values(proposal.pending?.sizeQuantities??{}),...(replacementReady?(proposal.pending?.unmapped??[]).map(item=>item.quantity):[])]:[]),...Object.values(proposal.replacement?.previousPending?.quantities??{}),...Object.values(proposal.replacement?.previousPending?.sizeQuantities??{})];
+ const replacementReady=!!proposal.replacement&&proposal.pending?.phase==='ready'&&proposal.replacement.originals.every(orig=>proposal.draft.lines.includes(orig)),replacedLines=replacementReady?new Set(proposal.replacement!.originals):null;
+ const qtyInputs=[...proposal.draft.lines.filter(line=>!replacedLines?.has(line)).map(line=>line.quantity),...Object.values(proposal.matrixQuantities).map(cell=>cell.quantity),...(!proposal.replacement||replacementReady?[...Object.values(proposal.pending?.quantities??{}),...Object.values(proposal.pending?.sizeQuantities??{}),...(replacementReady?(proposal.pending?.unmapped??[]).map(item=>item.quantity):[])]:[]),...Object.values(proposal.replacement?.previousPending?.quantities??{}),...Object.values(proposal.replacement?.previousPending?.sizeQuantities??{})];
  let totalQty=0n;for(const rawQty of qtyInputs)if(/^(?:0|[1-9]\d{0,18})$/.test(rawQty))totalQty+=BigInt(rawQty);
  const totalQtyText=totalQty.toString(),totalQtyScale=totalQtyText.length>=8?'sm':totalQtyText.length>=5?'md':undefined;
  return createPortal(<aside id="transfer-scan-drawer" role="dialog" aria-modal="false" aria-label="调拨扫码录入" onKeyDown={event=>{if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();dismiss();}}}>
