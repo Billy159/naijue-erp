@@ -207,7 +207,8 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const isSalespersonReader = (detailIdentity?.role ?? ("role" in read.actor ? read.actor.role : undefined)) === "SALESPERSON";
       const balanceScopeWhere = p.parts.map((part, index) => index === targetPartIndex ? `${targetParam} IS NOT NULL` : part).join(" AND ");
       const balanceScopeValues = [...p.values];
-      const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, c.price_tier AS customer_price_tier, c.credit_limit::text AS customer_credit_limit, sp.name AS salesperson_name
+      const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, c.price_tier AS customer_price_tier, c.credit_limit::text AS customer_credit_limit, sp.name AS salesperson_name,
+        ((creator.role IS NOT NULL AND creator.role <> 'SALESPERSON') OR EXISTS (SELECT 1 FROM naijue_erp.audit_change ac JOIN naijue_erp.user_account ua ON ua.id = ac.actor_account_id JOIN naijue_erp.staff st ON st.id = ua.staff_id WHERE ac.object_type = 'SALES' AND ac.object_id = h.id AND ac.action = 'SAVE' AND st.role <> 'SALESPERSON')) AS has_non_salesperson_save
         FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.hall hall ON hall.id = h.hall_id
         JOIN naijue_erp.warehouse wh ON wh.id = h.warehouse_id JOIN naijue_erp.customer c ON c.id = h.customer_id
         LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.user_account creator_account ON creator_account.id=h.created_by_account_id LEFT JOIN naijue_erp.staff creator ON creator.id=CASE WHEN to_jsonb(h) ? 'created_by_staff_id' THEN (to_jsonb(h)->>'created_by_staff_id')::uuid ELSE creator_account.staff_id END WHERE ${p.where()}`, p.values)).rows;
@@ -264,7 +265,8 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
           ...(balanceScoped ? { balanceScoped: true } : {}),
         };
       }
-      const responseDocument: SalesDocument = isSalespersonReader
+      const hasNonSalespersonSave = row.has_non_salesperson_save === true;
+      const responseDocument: SalesDocument = isSalespersonReader && hasNonSalespersonSave
         ? {
             ...document,
             lines: document.lines.map((line, index) => {

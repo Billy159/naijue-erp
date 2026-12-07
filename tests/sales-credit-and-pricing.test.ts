@@ -77,7 +77,7 @@ test("sales credit limit blocks approval when projected debt exceeds creditLimit
 
 test("PostgresSalesQueryReader masks non-retail referencePrice and priceTier for SALESPERSON while preserving retail referencePrice for salesperson drafts", async () => {
   const time = "2026-10-20T12:00:00.000000Z";
-  const makePool = (dbRole: "SALESPERSON" | "ADMIN", optsRow: { customerPriceTier: string; lineReferencePrice: string; productRetailPrice: string }) => ({
+  const makePool = (dbRole: "SALESPERSON" | "ADMIN", optsRow: { customerPriceTier: string; lineReferencePrice: string; productRetailPrice: string; hasNonSalespersonSave: boolean }) => ({
     async connect() {
       return {
         async query(sql: string) {
@@ -95,6 +95,7 @@ test("PostgresSalesQueryReader masks non-retail referencePrice and priceTier for
                 approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER",
                 hall_name: "HALL", warehouse_name: "WH", customer_name: "WHOLESALE CUST",
                 customer_price_tier: optsRow.customerPriceTier, customer_credit_limit: "50000.00", salesperson_name: null,
+                has_non_salesperson_save: optsRow.hasNonSalespersonSave,
               }],
               rowCount: 1,
             };
@@ -126,7 +127,7 @@ test("PostgresSalesQueryReader masks non-retail referencePrice and priceTier for
   };
   // 1. SALESPERSON reading ADMIN-saved wholesale order even after customer was switched back to retail_price -> masked
   const spWholesale = await new PostgresSalesQueryReader(
-    makePool("SALESPERSON", { customerPriceTier: "retail_price", lineReferencePrice: "350.00", productRetailPrice: "999.00" }),
+    makePool("SALESPERSON", { customerPriceTier: "retail_price", lineReferencePrice: "350.00", productRetailPrice: "999.00", hasNonSalespersonSave: true }),
     opts,
   ).readViewDetail({
     actor,
@@ -138,9 +139,9 @@ test("PostgresSalesQueryReader masks non-retail referencePrice and priceTier for
   assert.equal(spWholesale.customerPricing?.priceTier, "retail_price");
   assert.equal(spWholesale.customerPricing?.balance, "1200.00");
 
-  // 2. SALESPERSON reopening their own retail-priced draft for a wholesale customer -> retail referencePrice preserved
+  // 2. SALESPERSON reopening their own retail-priced draft even after product retail_price later changed -> preserved
   const spOwnDraft = await new PostgresSalesQueryReader(
-    makePool("SALESPERSON", { customerPriceTier: "wholesale5_price", lineReferencePrice: "999.00", productRetailPrice: "999.00" }),
+    makePool("SALESPERSON", { customerPriceTier: "wholesale5_price", lineReferencePrice: "999.00", productRetailPrice: "1099.00", hasNonSalespersonSave: false }),
     opts,
   ).readEditDetail({
     actor,
@@ -153,7 +154,7 @@ test("PostgresSalesQueryReader masks non-retail referencePrice and priceTier for
 
   // 3. ADMIN reading wholesale order -> wholesale referencePrice & priceTier preserved
   const adminDetail = await new PostgresSalesQueryReader(
-    makePool("ADMIN", { customerPriceTier: "wholesale5_price", lineReferencePrice: "350.00", productRetailPrice: "999.00" }),
+    makePool("ADMIN", { customerPriceTier: "wholesale5_price", lineReferencePrice: "350.00", productRetailPrice: "999.00", hasNonSalespersonSave: true }),
     opts,
   ).readViewDetail({
     actor,
