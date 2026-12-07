@@ -385,9 +385,7 @@ function Invoke-BtPrintBatch($job){
       $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
       if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
       $qty=[Math]::Max(1,[int]$item.quantity)
-      try{ $doc.PrintSetup.UseDatabase=$false }catch{}
-      try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}
-      try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
+      try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}; try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
       $doc.PrintSetup.IdenticalCopiesOfLabel=$qty
       if($jobKey -and (-not $walWritten)){ Write-JobLog $jobKey 'PENDING'; $script:PendingPrintJobs[$jobKey]=$true; $walWritten=$true }
       $res=$doc.Print('NaijueLabelJob',30000)
@@ -415,9 +413,7 @@ function Invoke-BtPreview($req){
     $doc=if($printer){ $eng.Documents.Open($tmp,$printer) }else{ $eng.Documents.Open($tmp) }
     $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
     if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
-    try{ $doc.PrintSetup.UseDatabase=$false }catch{}
-    try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}
-    try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
+    try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}; try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
     $doc.PrintSetup.IdenticalCopiesOfLabel=1
     try{ $doc.ExportPrintPreviewToFile($prevDir,'preview_%PageNumber%.png',[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[System.Drawing.Color]::White,[Seagull.BarTender.Print.OverwriteOptions]::Overwrite,$true,$true,[ref]$null) | Out-Null }catch{}
     $pngFile=Get-ChildItem -LiteralPath $prevDir -Filter '*.png' | Sort-Object Name | Select-Object -First 1
