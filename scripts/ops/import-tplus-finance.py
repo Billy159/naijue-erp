@@ -334,13 +334,14 @@ def build_migration_sql(
         if not dept_name:
             return None
         dn = dept_name.strip()
-        # Non-store HQ departments fold into HQ (None)
-        if re.search(r"财务|总经办|电商|商品中心|采购中心|配送中心|行政|人事|总部|研发|设计|市场|仓库|总仓", dn):
-            return None
+        # Exact hall match ALWAYS takes precedence over HQ keyword heuristics (e.g. a real store named "义乌市场店")
         if dn in ambiguous_hall_names:
             raise ValueError(f"Ambiguous hall name {dn!r} for department ({dept_code!r}, {dept_name!r})")
         if dn in hall_by_name:
             return hall_by_name[dn]
+        # Non-store HQ departments fold into HQ (None)
+        if re.search(r"财务|总经办|电商|商品中心|采购中心|配送中心|行政|人事|总部|研发|设计|市场|仓库|总仓", dn):
+            return None
         matches = [hid for hname, hid in hall_by_name.items() if dn in hname or hname in dn]
         ambiguous_hits = [hname for hname in ambiguous_hall_names if dn in hname or hname in dn]
         if ambiguous_hits or len(matches) > 1:
@@ -2093,7 +2094,11 @@ def build_migration_sql(
                         where_sql_guard=companion_guard,
                     )
                 else:
-                    doc_total = settle_sum if settle_sum > ZERO else abs_amt
+                    if settle_sum != abs_amt:
+                        raise ValueError(
+                            f"Unsupported partially/over-settled capital document {num}: "
+                            f"bill={abs_amt}, settled={settle_sum}"
+                        )
                     emit_finance_doc(
                         doc_key=f"TPLUS_SR_LOAN:{num}",
                         number=f"T-{num}",
@@ -2101,7 +2106,7 @@ def build_migration_sql(
                         business_date=str(info["date"]),
                         party_kind=pkind,
                         party_id=pid,
-                        total_amount=doc_total,
+                        total_amount=abs_amt,
                         note=f"[原T+{label_prefix}收入单] {info['note'] or info['iname']}",
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
