@@ -55,7 +55,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
   const isDone = order.status === 'COMPLETED', groups = buildReplenishmentMatrixGroups(order.lines);
   const styleCount = new Set(order.lines.map(l => l.productId)).size;
   const handleRevert = async () => { try { await p.client.revertOrder(order.id, p.scope.signal); p.notify(`${order.number} 已退回待处理`); setTick(v => v + 1); } catch (e) { p.notify(e instanceof Error ? e.message : '退回失败'); } };
-  const handleWithdraw = async () => { p.onWritingChange?.(true); p.onWithdrawFailed?.({ id: order.id, number: order.number }); try { const r = await p.client.withdrawOrder(order.id); p.onWithdrawSucceeded?.(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { if ((e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500) || (e instanceof HttpQueryError && e.status !== null && e.status >= 400 && e.status < 500)) { p.onWithdrawSucceeded?.(order.id); setTick(v => v + 1); } p.notify(e instanceof Error ? e.message : '撤回失败，可重试或返回列表点击重试恢复'); } finally { p.onWritingChange?.(false); } };
+  const handleWithdraw = async () => { p.onWritingChange?.(true); p.onWithdrawFailed?.({ id: order.id, number: order.number }); try { const r = await p.client.withdrawOrder(order.id); p.onWithdrawSucceeded?.(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { if ((e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) || (e instanceof HttpQueryError && e.status !== null && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429)) { p.onWithdrawSucceeded?.(order.id); setTick(v => v + 1); } p.notify(e instanceof Error ? e.message : '撤回失败，可重试或返回列表点击重试恢复'); } finally { p.onWritingChange?.(false); } };
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     if (!order.sourceWarehouseId || !order.targetWarehouseId) { p.notify('缺少多立方总仓或营业厅默认仓库配置'); return; }
     p.onWritingChange?.(true);
@@ -83,7 +83,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
         p.notify('已生成调拨单草稿'); p.onWritingChange?.(false); p.openTransferEdit(res.transferId);
       } catch (err) {
         const definitelyNotCommitted = (err instanceof TransferCommandError && (err.outcome === 'not-sent' || err.outcome === 'rejected'))
-          || (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500);
+          || (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429);
         if (definitelyNotCommitted) {
           transferKeyRef.current = null;
           saveTransferReqKey(p.accountId, order.id, null);

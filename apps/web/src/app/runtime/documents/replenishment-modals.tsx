@@ -48,29 +48,29 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
     setBusy(true); setErr('');
     let newlyAcquiredLease: string | null = null;
     try {
-      let activeLease = claimedRef.current?.orderId === order.id ? claimedRef.current.claimedAt : null;
-      if (!activeLease) {
-        const c = await p.client.markPrinted(order.id, undefined, 'claim');
-        newlyAcquiredLease = c.claimedAt ?? null;
-        activeLease = newlyAcquiredLease;
-        if (!mountedRef.current) {
-          if (newlyAcquiredLease) void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
-          return;
-        }
+      const prevLease = claimedRef.current?.orderId === order.id ? claimedRef.current.claimedAt : undefined;
+      const c = await p.client.markPrinted(order.id, undefined, 'claim', prevLease);
+      newlyAcquiredLease = c.claimedAt ?? null;
+      if (!mountedRef.current) {
+        if (newlyAcquiredLease) void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
+        return;
       }
+      claimedRef.current = newlyAcquiredLease ? { orderId: order.id, claimedAt: newlyAcquiredLease } : null;
       const fresh = (await p.client.getDetail(order.id)).order;
       if (!mountedRef.current) {
-        if (activeLease) void p.client.markPrinted(order.id, undefined, 'release', activeLease).catch(() => {});
+        if (newlyAcquiredLease) void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
         claimedRef.current = null;
         return;
       }
       const printDoc: ReplenishmentOrderDetailDto = { ...fresh, printCount: fresh.printCount + 1, printedAt: new Date().toISOString() };
-      claimedRef.current = activeLease ? { orderId: order.id, claimedAt: activeLease } : null;
-      setLive(fresh); setClaimedAt(activeLease); openReplenishmentPrintWindow(printDoc);
+      setLive(fresh); setClaimedAt(newlyAcquiredLease); openReplenishmentPrintWindow(printDoc);
     } catch (e) {
       if (newlyAcquiredLease) {
         if (claimedRef.current?.claimedAt === newlyAcquiredLease) claimedRef.current = null;
         void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
+      } else if (e instanceof ReplenishmentHttpError && e.status === 409) {
+        claimedRef.current = null;
+        if (mountedRef.current) setClaimedAt(null);
       }
       if (mountedRef.current) setErr(e instanceof Error ? e.message : '补货单已被撤回或自动打印正在出纸中，请稍候');
     } finally { if (mountedRef.current) setBusy(false); }

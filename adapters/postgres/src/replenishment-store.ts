@@ -188,7 +188,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     const manualLeaseUntil = new Date(new Date(nowIso).getTime() + 13 * 60_000).toISOString();
     if (opts?.mode === "claim") {
-      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,print_claim_source='MANUAL',updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds') RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,print_claimed_at`, [orderId, nowIso, manualLeaseUntil]);
+      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,print_claim_source='MANUAL',updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds' OR ($4::timestamptz IS NOT NULL AND print_claim_source='MANUAL' AND print_claimed_at=$4::timestamptz)) RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,print_claimed_at`, [orderId, nowIso, manualLeaseUntil, opts.expectedClaimedAt ?? null]);
       if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或正在打印中，请稍候", 409);
       const f = res.rows[0]!;
       return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at), ...(f.print_claimed_at ? { claimedAt: toIso(f.print_claimed_at) } : {}) };

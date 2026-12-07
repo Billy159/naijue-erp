@@ -86,7 +86,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
       try { localStorage.removeItem(`${LS_RETRY_PREFIX}${id}`); } catch {}
       setRetryWithdraws(readMobileRetries()); setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
       try { setOrders((await client.listOrders(r.order.hallId)).items); } catch {}
-    } catch (e) { if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500) { try { localStorage.removeItem(`${LS_RETRY_PREFIX}${id}`); } catch {} setRetryWithdraws(readMobileRetries()); if (hallId) void client.listOrders(hallId).then(r => setOrders(r.items), () => {}); } showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
+    } catch (e) { if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) { try { localStorage.removeItem(`${LS_RETRY_PREFIX}${id}`); } catch {} setRetryWithdraws(readMobileRetries()); if (hallId) void client.listOrders(hallId).then(r => setOrders(r.items), () => {}); } showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
   };
 
   if (linkError) return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f4f5f7', padding: 24 }}><div style={{ background: '#fff', borderRadius: 16, padding: 24, textAlign: 'center', maxWidth: 340, width: '100%' }}><div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>补货表链接不可用</div><div style={{ fontSize: 13, color: '#86909c' }}>{linkError}</div></div></div>;
