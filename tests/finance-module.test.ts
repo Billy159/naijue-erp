@@ -750,3 +750,77 @@ test("finance store: syncs paired T-*-ZZ1 transfers on TPLUS_HISTORY PAYMENT lif
   assert.equal(updates[1]!.params?.[0], pairedZzId);
   assert.equal(updates[1]!.params?.[2], "DRAFT");
 });
+
+test("finance store: blocks changing counterparty on historical T-*-PS purchase payable adjustment", async () => {
+  const actor = { accountId: "00000000-0000-4000-8000-000000000001" as never, hallId: null };
+  const otherPartyId = "00000000-0000-4000-8000-000000000099";
+  const store = new PostgresFinanceStore({
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("finance:identity")) {
+            return {
+              rows: [{
+                account_id: actor.accountId,
+                staff_id: "00000000-0000-4000-8000-000000000002",
+                login_enabled: true,
+                staff_name: "测试财务",
+                role: "FINANCE",
+                employment_status: "在职",
+                hall_id: null,
+                hall_enabled: null,
+              }],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.customer WHERE id = $1::uuid")) {
+            return { rows: [{ id: otherPartyId }] };
+          }
+          if (sql.includes("FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE")) {
+            return {
+              rows: [{
+                id: ID_DOC,
+                number: "T-PU-2025-03-0001-PS",
+                doc_kind: "PARTY_ADJUST",
+                origin_kind: "TPLUS_HISTORY",
+                status: "DRAFT",
+                party_kind: "CUSTOMER",
+                party_id: ID_PARTY,
+                adjust_direction: "PAYABLE_UP",
+                total_amount: "100.00",
+                version: 2,
+              }],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as never);
+
+  await assert.rejects(
+    () => store.executeDocumentCommand(actor, {
+      action: "SAVE_AND_APPROVE",
+      requestKey: "rk-ps-party-change",
+      id: ID_DOC,
+      expectedVersion: 2,
+      values: {
+        docKind: "PARTY_ADJUST",
+        businessDate: "2025-03-01",
+        partyKind: "CUSTOMER",
+        partyId: otherPartyId,
+        adjustDirection: "PAYABLE_UP",
+        scopeKind: null,
+        hallId: null,
+        fromAccountId: null,
+        toAccountId: null,
+        totalAmount: "100.00",
+        discountAmount: "0.00",
+        note: null,
+        lines: [],
+        settlements: [],
+      },
+    }, "2026-12-07T08:00:00.000Z"),
+    /历史进货单挂账单不可更改往来单位/,
+  );
+});

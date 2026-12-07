@@ -938,7 +938,7 @@ def build_migration_sql(
 
     def cleanup_stale_zz(num: str, keep_count: int) -> None:
         parent_guard = (
-            f" AND NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document p "
+            f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document p "
             f"WHERE p.number = {sql_str(f'T-{num}')} AND p.version > 1)"
             f" AND ({no_edited_standalone_companion_guard(num)})"
         )
@@ -946,7 +946,7 @@ def build_migration_sql(
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
-                f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')}{parent_guard};"
+                f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')} AND ({parent_guard});"
             )
         else:
             kept = ", ".join(sql_str(f"T-{num}-ZZ{i}") for i in range(1, keep_count + 1))
@@ -954,7 +954,7 @@ def build_migration_sql(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
                 f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')} "
-                f"AND number NOT IN ({kept}){parent_guard};"
+                f"AND number NOT IN ({kept}) AND ({parent_guard});"
             )
 
     # Emit non-supplier purchase adjustments and consolidated multi-account purchase cash settlements
@@ -984,7 +984,7 @@ def build_migration_sql(
         lines.append(
             f"DELETE FROM naijue_erp.finance_document "
             f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(pnum)} "
-            f"AND number LIKE {sql_str(f'T-{pnum}#CASH%')} AND {cash_emit_guard};"
+            f"AND number LIKE {sql_str(f'T-{pnum}#CASH%')} AND ({cash_emit_guard});"
         )
         acc_net: dict[str, Decimal] = {}
         for c_amt, c_acc in cash_rows:
@@ -1027,7 +1027,7 @@ def build_migration_sql(
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
-                f"AND source_number = {sql_str(pnum)} AND number LIKE {sql_str(f'{cash_doc_num}-ZZ%')} AND {cash_parent_guard};"
+                f"AND source_number = {sql_str(pnum)} AND number LIKE {sql_str(f'{cash_doc_num}-ZZ%')} AND ({cash_parent_guard});"
             )
         else:
             kept = ", ".join(sql_str(f"{cash_doc_num}-ZZ{i}") for i in range(1, t_idx + 1))
@@ -1035,7 +1035,7 @@ def build_migration_sql(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
                 f"AND source_number = {sql_str(pnum)} AND number LIKE {sql_str(f'{cash_doc_num}-ZZ%')} "
-                f"AND number NOT IN ({kept}) AND {cash_parent_guard};"
+                f"AND number NOT IN ({kept}) AND ({cash_parent_guard});"
             )
         pos_settlements = [(str(aid), Decimal(rem)) for aid, rem in pos_list if Decimal(rem) > ZERO]
         neg_settlements = [(str(aid), Decimal(rem)) for aid, rem in neg_list if Decimal(rem) > ZERO]
