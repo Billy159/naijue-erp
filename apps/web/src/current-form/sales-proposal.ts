@@ -1149,14 +1149,14 @@ export class SalesProposalSession {
       const autoDealPrice = product.priceFallbackToRetail ? '' : (product.customerPrice ?? product.retailPrice ?? '');
       if (this.#state.lineEdit) {
         const sameProduct = product.id === this.#state.lineEdit.product.id;
-        const nextProduct = sameProduct && this.#state.lineEdit.original.sourceLine ? this.#state.lineEdit.product : product;
-        this.#publish({ lineEdit: { ...this.#state.lineEdit, product: nextProduct, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, ...(sameProduct ? {} : { dealPrice: this.#state.lineEdit.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '' }) } });
+        this.#publish({ lineEdit: { ...this.#state.lineEdit, product, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, ...(sameProduct ? {} : { dealPrice: this.#state.lineEdit.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '', zeroConfirmed: false }) } });
       }
       else if (target) {
         const entry = this.#entry(target.direction, target.key); if (!entry) return false;
         if (this.#state.draft.lines.length + Object.values(this.#state.entries).flat().filter(row => row.product || row.query.trim()).length > 200) { this.#publish({ notice: '已达 200 行上限。请修改现有行。' }); return false; }
+        const hasManualPrice = entry.dealPrice.trim() !== '' || entry.discount.trim() !== '' || entry.pricingRule === 'DISCOUNT';
         const sameProduct = entry.product?.id === product.id;
-        this.#replaceEntry(target.direction, { ...entry, product, query: product.code, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1, ...(sameProduct ? {} : { dealPrice: entry.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '' }) });
+        this.#replaceEntry(target.direction, { ...entry, product, query: product.code, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1, ...(hasManualPrice ? (sameProduct ? {} : { zeroConfirmed: false }) : { dealPrice: entry.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '', zeroConfirmed: false }) });
       }
       this.closePicker();
       return true;
@@ -1277,7 +1277,8 @@ export class SalesProposalSession {
       const lines: NativeSalesSaveProposal['lines'][number][] = draft.lines.map(row => {
         const edited = lineEdit?.key === row.key ? lineEdit : null;
         if (edited && edited.original !== row) throw Error();
-        return { existingLineId: originalLines.has(row.key) ? row.key : null, ...(edited ? selection(edited) : row.sku ? { skuId: row.sku.id } : selection({ product: row.product, sku: null, ...row.specification })), ...price(edited ?? row) };
+        const editedForPrice = edited && row.sourceLine && edited.sku?.id === row.sourceLine.skuId ? { ...edited, product: row.product } : edited;
+        return { existingLineId: originalLines.has(row.key) ? row.key : null, ...(edited ? selection(edited) : row.sku ? { skuId: row.sku.id } : selection({ product: row.product, sku: null, ...row.specification })), ...price(editedForPrice ?? row) };
       });
       for (const direction of ['IN', 'OUT'] as const) for (const entry of entries[direction]) if (entry.product || entry.query.trim()) {
         if (!entry.product || entry.query !== entry.product.code || draft.businessType !== 'SALE' && entry.quantity.startsWith('-') !== (direction === 'IN')) throw Error();
