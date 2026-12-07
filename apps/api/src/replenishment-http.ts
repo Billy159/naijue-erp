@@ -40,7 +40,16 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
   }
   return async function replenishmentHttp(app) {
     app.addHook("onRequest", async (_req, reply) => { reply.header("Cache-Control", "no-store").header("Pragma", "no-cache"); });
-    app.setErrorHandler((err, _req, reply) => err instanceof ReplenishmentError ? reply.code(err.status).send({ error: { code: err.code, message: err.message } }) : reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "补货表请求处理失败，请稍后重试" } }));
+    app.setErrorHandler((err, _req, reply) => {
+      if (err instanceof ReplenishmentError) return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
+      const sc = typeof (err as { statusCode?: unknown }).statusCode === "number" ? (err as { statusCode: number }).statusCode : 500;
+      if (sc >= 400 && sc < 500) {
+        const code = typeof (err as { code?: unknown }).code === "string" ? (err as { code: string }).code : "INVALID_REQUEST";
+        const msg = sc === 413 ? "提交内容过长，请精简备注或明细后重试" : sc === 415 ? "请求格式不支持" : "请求参数格式有误，请检查后重试";
+        return reply.code(sc).send({ error: { code, message: msg } });
+      }
+      return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "补货表请求处理失败，请稍后重试" } });
+    });
     const reqActor = async (req: FastifyRequest, reply: FastifyReply) => { const a = await authenticate({ headers: req.headers, method: req.method, url: req.url, ip: req.ip ?? "" }); if (!a) { await reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "请先登录系统" } }); return null; } return a; };
     const reqWh = async (req: FastifyRequest, reply: FastifyReply) => { const a = await reqActor(req, reply); if (!a) return null; if (a.role === "SALESPERSON") { await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权执行此操作" } }); return null; } return a; };
     const reqPub = async (req: FastifyRequest, reply: FastifyReply, write = false) => {

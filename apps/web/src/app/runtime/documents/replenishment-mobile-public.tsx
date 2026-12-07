@@ -5,15 +5,30 @@ import { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicRep
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
 
 interface CartItem { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly sizeName: string; readonly quantity: number; readonly stockRef: string | null }
-const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author', LS_RETRY_PREFIX = 'naijue.replenish.public.retry.';
+const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author', LS_RETRY_PREFIX = 'naijue.replenish.public.retry.', LS_PENDING_CREATE = 'naijue.replenish.public.pendingCreate';
+interface PendingMobileCreate { key: string; hallId: string; authorName: string; note: string; cart: Record<string, CartItem> }
+function loadMobilePendingCreate(): PendingMobileCreate | null {
+  try {
+    const raw = localStorage.getItem(LS_PENDING_CREATE);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<PendingMobileCreate>;
+    return typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && p.cart && typeof p.cart === 'object'
+      ? { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, cart: p.cart as Record<string, CartItem> }
+      : null;
+  } catch { return null; }
+}
+function saveMobilePendingCreate(val: PendingMobileCreate | null) {
+  try { if (val) localStorage.setItem(LS_PENDING_CREATE, JSON.stringify(val)); else localStorage.removeItem(LS_PENDING_CREATE); } catch {}
+}
 
 function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentClient }) {
+  const savedPending = useRef(loadMobilePendingCreate()).current;
   const [subTab, setSubTab] = useState<'form' | 'list'>('form'), [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]);
-  const [hallId, setHallId] = useState(() => { try { return localStorage.getItem(LS_HALL) ?? ''; } catch { return ''; } });
-  const [authorName, setAuthorName] = useState(() => { try { return localStorage.getItem(LS_AUTHOR) ?? ''; } catch { return ''; } });
-  const [note, setNote] = useState(''), [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]);
+  const [hallId, setHallId] = useState(() => savedPending?.hallId ?? (() => { try { return localStorage.getItem(LS_HALL) ?? ''; } catch { return ''; } })());
+  const [authorName, setAuthorName] = useState(() => savedPending?.authorName ?? (() => { try { return localStorage.getItem(LS_AUTHOR) ?? ''; } catch { return ''; } })());
+  const [note, setNote] = useState(() => savedPending?.note ?? ''), [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]);
   const [activeProduct, setActiveProduct] = useState<ReplenishmentProductStockDto | null>(null), [activeColor, setActiveColor] = useState('');
-  const [cart, setCart] = useState<Record<string, CartItem>>({}), [orders, setOrders] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
+  const [cart, setCart] = useState<Record<string, CartItem>>(() => savedPending?.cart ?? {}), [orders, setOrders] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
   const readMobileRetries = (): { id: string; number: string; hallId: string }[] => {
     const out: { id: string; number: string; hallId: string }[] = [];
     try {
@@ -26,9 +41,9 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     } catch {}
     return out;
   };
-  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [pendingSubmit, setPendingSubmit] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string; hallId: string }[]>(readMobileRetries), [listTick, setListTick] = useState(0);
+  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending)), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string; hallId: string }[]>(readMobileRetries), [listTick, setListTick] = useState(0);
   const formLocked = busy || pendingSubmit;
-  const videoRef = useRef<HTMLVideoElement | null>(null), streamRef = useRef<MediaStream | null>(null), timerRef = useRef<number | undefined>(undefined), toastTimer = useRef<number | undefined>(undefined), submitKey = useRef(`wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const videoRef = useRef<HTMLVideoElement | null>(null), streamRef = useRef<MediaStream | null>(null), timerRef = useRef<number | undefined>(undefined), toastTimer = useRef<number | undefined>(undefined), submitKey = useRef(savedPending?.key ?? `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const showToast = (m: string) => { setToast(m); window.clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(''), 3400); };
   const stopCamera = () => { setScanning(false); streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; };
 
@@ -66,8 +81,10 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     if (!hallId) { showToast('请选择所属门店'); return; }
     if (!items.length && !note.trim()) { showToast('请先轻点尺码选货，或在备注栏填写需求'); return; }
     setBusy(true); setPendingSubmit(true);
+    saveMobilePendingCreate({ key: submitKey.current, hallId, authorName, note, cart });
     try {
       const r = await client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items });
+      saveMobilePendingCreate(null);
       setPendingSubmit(false);
       submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       setCart({}); setNote(''); setActiveProduct(null); setSearch(''); setSubTab('list');
@@ -75,7 +92,10 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
       showToast(r.order.canWithdraw && bufMins > 0 ? `已提交 ${r.order.number}！${bufMins} 分钟内可撤回` : `已提交 ${r.order.number}`);
       setListTick(v => v + 1);
     } catch (e) {
-      if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) setPendingSubmit(false);
+      if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) {
+        saveMobilePendingCreate(null);
+        setPendingSubmit(false);
+      }
       showToast(e instanceof Error ? e.message : '提交失败');
     } finally { setBusy(false); }
   };

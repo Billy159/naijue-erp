@@ -282,13 +282,35 @@ function groupEditorRows(rows: readonly EditorRow[]): readonly { readonly key: s
   });
 }
 
-export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void }) {
-  const isSales = p.role === 'SALESPERSON';
-  const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [hallId, setHallId] = useState(p.initialPrefill?.hallId ?? p.defaultHallId ?? '');
-  const [authorName, setAuthorName] = useState(p.initialPrefill?.authorName ?? p.defaultAuthorName), [note, setNote] = useState(p.initialPrefill?.note ?? '');
-  const [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [rows, setRows] = useState<EditorRow[]>([]), [qtyBySku, setQtyBySku] = useState<Record<string, number>>({}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(false);
-  const timer = useRef<number | undefined>(undefined), submitKey = useRef(`erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+interface PendingErpCreate { key: string; hallId: string; authorName: string; note: string; rows: EditorRow[]; qtyBySku: Record<string, number> }
+const erpPendingCreateKey = (accountId: string) => `naijue.replenish.erp.pendingCreate.${accountId}`;
+function loadErpPendingCreate(accountId: string): PendingErpCreate | null {
+  try {
+    const raw = window.localStorage.getItem(erpPendingCreateKey(accountId));
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<PendingErpCreate>;
+    return typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && Array.isArray(p.rows) && p.qtyBySku && typeof p.qtyBySku === 'object'
+      ? { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, rows: p.rows as EditorRow[], qtyBySku: p.qtyBySku as Record<string, number> }
+      : null;
+  } catch { return null; }
+}
+function saveErpPendingCreate(accountId: string, val: PendingErpCreate | null) {
+  try {
+    const k = erpPendingCreateKey(accountId);
+    if (val) window.localStorage.setItem(k, JSON.stringify(val));
+    else window.localStorage.removeItem(k);
+  } catch {}
+}
 
+export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void }) {
+  const isSales = p.role === 'SALESPERSON';
+  const savedPending = useRef(p.initialPrefill ? null : loadErpPendingCreate(p.accountId)).current;
+  const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [hallId, setHallId] = useState(savedPending?.hallId ?? p.initialPrefill?.hallId ?? p.defaultHallId ?? '');
+  const [authorName, setAuthorName] = useState(savedPending?.authorName ?? p.initialPrefill?.authorName ?? p.defaultAuthorName), [note, setNote] = useState(savedPending?.note ?? p.initialPrefill?.note ?? '');
+  const [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [rows, setRows] = useState<EditorRow[]>(() => savedPending?.rows ?? []), [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
+  const timer = useRef<number | undefined>(undefined), submitKey = useRef(savedPending?.key ?? `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+
+  useEffect(() => { p.onWritingChange?.(submitting || pendingSubmit); }, [submitting, pendingSubmit]);
   useEffect(() => { if (!pendingSubmit) submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingSubmit]);
   useEffect(() => { void p.client.listStores(p.scope.signal).then(r => { if (!p.scope.signal.aborted) { setStores(r.stores); if (!hallId && r.stores[0]) setHallId(r.stores[0].hallId); } }, () => {}); }, [p.scope]);
   useEffect(() => {
@@ -330,28 +352,36 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
     setSubmitting(true); setPendingSubmit(true); p.onWritingChange?.(true);
+    saveErpPendingCreate(p.accountId, { key: submitKey.current, hallId, authorName, note, rows, qtyBySku });
+    let stillPending = true;
     try {
-      const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items }, p.scope.signal);
+      const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items });
+      stillPending = false;
+      saveErpPendingCreate(p.accountId, null);
       setPendingSubmit(false);
       submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       p.notify(`已提交补货单 ${r.order.number}`); p.onWritingChange?.(false); p.onCreated(r.order);
     } catch (e) {
       const definitiveReject = (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429)
         || (e instanceof HttpQueryError && e.kind === 'forbidden');
-      if (definitiveReject) setPendingSubmit(false);
+      if (definitiveReject) {
+        stillPending = false;
+        saveErpPendingCreate(p.accountId, null);
+        setPendingSubmit(false);
+      }
       p.notify(e instanceof Error ? e.message : '提交补货单失败');
-    } finally { setSubmitting(false); p.onWritingChange?.(false); }
+    } finally { setSubmitting(false); if (!stillPending) p.onWritingChange?.(false); }
   };
 
   return (
     <section className="tc-workbench tc-editor transfer-editor transfer-proposal-editor">
       <div className="tc-head">
-        <DocumentDetailBack onBack={p.back} disabled={submitting} />
+        <DocumentDetailBack onBack={p.back} disabled={formLocked} />
         <h1>新增补货单</h1>
         <span className="tc-status" data-document-status="pending">待处理</span>
         <span id="tc-save-state">· {submitting ? '正在提交' : pendingSubmit ? '待确认提交结果' : rows.length > 0 || note.trim() ? '有未提交内容' : '未提交'}</span>
         <div className="actions">
-          <button type="button" className="btn" disabled={submitting} onClick={p.back}>取消</button>
+          <button type="button" className="btn" disabled={formLocked} onClick={p.back}>取消</button>
           <button type="button" className="btn primary" disabled={submitting} onClick={() => void submit()}>{submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>
         </div>
       </div>
