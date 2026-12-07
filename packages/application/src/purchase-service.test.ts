@@ -304,7 +304,7 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
   );
   assert.equal(env.docs.size, 3);
   // Mixed -1 / +1 purchase approved at int64 max balance must unapprove cleanly by reversing ledger effects in reverse order
-  env.balances.set(`${env.warehouseId}:${env.skuB}`, {
+  env.balances.set(`${env.warehouseId}|${env.skuB}`, {
     warehouseId: env.warehouseId, skuId: env.skuB,
     quantity: quantity("9223372036854775807"), version: version(1), lastOperationId: ID("operation", 1), updatedAt: "2026-12-07T01:00:00.000Z",
   });
@@ -320,7 +320,28 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
     },
   });
   await env.service.execute({ actor: env.admin, requestKey: "boundary-approve", action: "APPROVE", purchaseId: boundaryDraft.purchaseId, expectedVersion: version(1) });
-  assert.equal(env.balances.get(`${env.warehouseId}:${env.skuB}`)?.quantity, 9223372036854775807n);
+  assert.equal(env.balances.get(`${env.warehouseId}|${env.skuB}`)?.quantity, 9223372036854775807n);
   await env.service.execute({ actor: env.admin, requestKey: "boundary-unapprove", action: "UNAPPROVE", purchaseId: boundaryDraft.purchaseId, expectedVersion: version(2) });
-  assert.equal(env.balances.get(`${env.warehouseId}:${env.skuB}`)?.quantity, 9223372036854775807n);
+  assert.equal(env.balances.get(`${env.warehouseId}|${env.skuB}`)?.quantity, 9223372036854775807n);
+  // Mixed [+MAX, +1, -1] from balance 0 must approve AND unapprove cleanly regardless of random line UUID order
+  env.balances.set(`${env.warehouseId}|${env.skuA}`, {
+    warehouseId: env.warehouseId, skuId: env.skuA,
+    quantity: quantity("0"), version: version(1), lastOperationId: ID("operation", 2), updatedAt: "2026-12-07T01:00:00.000Z",
+  });
+  const mixedExtreme = await env.service.execute({
+    actor: env.admin, requestKey: "mixed-extreme-save", action: "SAVE", expectedVersion: null,
+    proposal: {
+      purchaseId: null, businessDate: "2026-12-07", businessType: "PURCHASE",
+      supplierId: env.supplierId, warehouseId: env.warehouseId, note: null,
+      lines: [
+        { skuId: env.skuA, quantity: "9223372036854775807", unitPrice: "0.00" },
+        { skuId: env.skuA, quantity: "1", unitPrice: "0.00" },
+        { skuId: env.skuA, quantity: "-1", unitPrice: "0.00" },
+      ],
+    },
+  });
+  await env.service.execute({ actor: env.admin, requestKey: "mixed-extreme-approve", action: "APPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(1) });
+  assert.equal(env.balances.get(`${env.warehouseId}|${env.skuA}`)?.quantity, 9223372036854775807n);
+  await env.service.execute({ actor: env.admin, requestKey: "mixed-extreme-unapprove", action: "UNAPPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(2) });
+  assert.equal(env.balances.get(`${env.warehouseId}|${env.skuA}`)?.quantity, 0n);
 });

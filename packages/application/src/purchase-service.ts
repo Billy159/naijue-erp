@@ -21,7 +21,51 @@ import { canonicalValuesEqual } from "./validation-primitives.ts";
 
 const MAX_ABS_MINOR = 9_999_999_999_999_999_99n;
 const MAX_REVERSIBLE_QUANTITY = 9_223_372_036_854_775_807n;
+const MIN_INT64_QUANTITY = -9_223_372_036_854_775_808n;
 const MONEY_POLICY = { scale: 2, maxAbsMinor: MAX_ABS_MINOR } as const;
+
+async function orderSafeLedgerIntents<T extends { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; readonly quantityDelta: bigint; readonly source: { readonly kind: string; readonly purchaseLineId?: EntityId<"purchaseLine"> } }>(
+  tx: { getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<{ readonly quantity: bigint } | undefined> },
+  intents: readonly T[],
+  lineNoById: ReadonlyMap<string, number>,
+  reverseLineOrder: boolean,
+): Promise<readonly T[]> {
+  const byKey = new Map<string, T[]>();
+  const keyOrder: string[] = [];
+  for (const intent of intents) {
+    const k = `${intent.warehouseId}:${intent.skuId}`;
+    let bucket = byKey.get(k);
+    if (!bucket) { bucket = []; byKey.set(k, bucket); keyOrder.push(k); }
+    bucket.push(intent);
+  }
+  const ordered: T[] = [];
+  for (const k of keyOrder) {
+    const bucket = byKey.get(k)!;
+    bucket.sort((a, b) => {
+      const la = (a.source.purchaseLineId ? lineNoById.get(a.source.purchaseLineId) : undefined) ?? 0;
+      const lb = (b.source.purchaseLineId ? lineNoById.get(b.source.purchaseLineId) : undefined) ?? 0;
+      return reverseLineOrder ? lb - la : la - lb;
+    });
+    if (bucket.length < 2) { ordered.push(...bucket); continue; }
+    const start = (await tx.getBalance(bucket[0]!.warehouseId, bucket[0]!.skuId))?.quantity ?? 0n;
+    const net = bucket.reduce((acc, row) => acc + row.quantityDelta, 0n);
+    const finalBal = start + net;
+    if (finalBal < MIN_INT64_QUANTITY || finalBal > MAX_REVERSIBLE_QUANTITY) { ordered.push(...bucket); continue; }
+    const remaining = [...bucket];
+    let running = start;
+    while (remaining.length > 0) {
+      const idx = remaining.findIndex(item => {
+        const nextBal = running + item.quantityDelta;
+        return nextBal >= MIN_INT64_QUANTITY && nextBal <= MAX_REVERSIBLE_QUANTITY;
+      });
+      if (idx < 0) { ordered.push(...remaining); break; }
+      const [picked] = remaining.splice(idx, 1);
+      running += picked!.quantityDelta;
+      ordered.push(picked!);
+    }
+  }
+  return ordered;
+}
 
 export function assertPurchaseRole(actor: PurchaseActor): void {
   requireDomain(actor.role === "ADMIN" || actor.role === "WAREHOUSE", "FORBIDDEN", "进货单仅限管理员与仓库人员访问");
@@ -232,9 +276,12 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           after: { kind: "PURCHASE", ...next },
           ...(priorEvidence === undefined ? {} : { priorEvidence }),
         });
-        const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
-        if (effects.length > 0) {
+        if (posting.ledgerIntents.length > 0) {
           await tx.lockBalances(posting.touchedKeys);
+          const lineNoById = new Map<string, number>((previous?.lines ?? next.lines).map(l => [l.id, l.lineNo]));
+          for (const l of next.lines) lineNoById.set(l.id, l.lineNo);
+          const orderedIntents = await orderSafeLedgerIntents(tx, posting.ledgerIntents, lineNoById, submitted.action === "UNAPPROVE");
+          const effects: readonly InventoryLedgerRow[] = orderedIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
           await assertPostingCoverage(tx, effects);
           for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
         }

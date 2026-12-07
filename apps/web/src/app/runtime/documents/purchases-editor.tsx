@@ -155,6 +155,8 @@ export function PurchasesEditor(p: {
   const initH = p.initialDetail?.document.header ?? null;
   const [date, setDate] = useState(initH?.businessDate ?? currentBusinessDate());
   const [businessType, setBusinessType] = useState<PurchaseBusinessType>(initH?.businessType ?? 'PURCHASE');
+  const businessTypeRef = useRef<PurchaseBusinessType>(businessType);
+  businessTypeRef.current = businessType;
   const [supplier, setSupplier] = useState<{ id: string; name: string } | null>(
     initH && p.initialDetail ? { id: initH.supplierId, name: p.initialDetail.references.supplierName } : null,
   );
@@ -207,6 +209,13 @@ export function PurchasesEditor(p: {
   const [suppliers, setSuppliers] = useState<readonly PurchaseSupplierCandidateDto[]>([]);
   const [warehouses, setWarehouses] = useState<readonly TransferWarehouseReference[]>([]);
   const [sizeGroups, setSizeGroups] = useState<Map<string, DictionarySizeGroup>>(new Map());
+  const [sizeNames, setSizeNames] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    for (const g of p.initialDetail?.catalog.sizeGroups ?? []) {
+      for (const m of g.members) init[m.sizeId] = m.name;
+    }
+    return init;
+  });
 
   // Product picker state
   const [prodQuery, setProdQuery] = useState('');
@@ -225,7 +234,7 @@ export function PurchasesEditor(p: {
   const [scanStatus, setScanStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const scanStatusRef = useRef(scanStatus);
   scanStatusRef.current = scanStatus;
-  const scanQueueRef = useRef<Array<{ readonly code: string; readonly delta: bigint }>>([]);
+  const scanQueueRef = useRef<Array<{ readonly code: string; readonly delta: bigint; readonly enqueuedType: PurchaseBusinessType }>>([]);
   const [scanQueuedCount, setScanQueuedCount] = useState(0);
   const scanFailedDeltaRef = useRef<bigint>(1n);
   const scanRetryNextRef = useRef<bigint | null>(null);
@@ -251,14 +260,24 @@ export function PurchasesEditor(p: {
       }
     }, err => { if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err); });
     void p.client.readSuppliers('', 1, 50, signal).then(res => { if (!signal.aborted) setSuppliers(res.items); }, () => {});
-    void p.currentForm.readSizeGroups({ search: '', page: 1, pageSize: 100 }, signal).then(res => {
-      if (signal.aborted) return;
-      setSizeGroups(prev => {
-        const next = new Map(prev);
-        for (const g of res.items) next.set(g.id, g);
-        return next;
-      });
-    }, () => {});
+    void (async () => {
+      try {
+        for (let page = 1; ; page++) {
+          const res = await p.currentForm.readSizeGroups({ search: '', page, pageSize: 100 }, signal);
+          if (signal.aborted) return;
+          if (res.items.length > 0) {
+            setSizeGroups(prev => {
+              const next = new Map(prev);
+              for (const g of res.items) next.set(g.id, g);
+              return next;
+            });
+          }
+          if (page * 100 >= res.total || res.items.length === 0) break;
+        }
+      } catch (err) {
+        if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      }
+    })();
   }, [p.scope]);
 
   // Keep size groups populated if detail has groups
@@ -299,6 +318,14 @@ export function PurchasesEditor(p: {
       const next = await p.currentForm.readProductSkus({ context: { kind: 'TRANSFER' }, productId, page: pg, pageSize: 20 }, p.scope.signal);
       if (!next.items.length) break;
       items.push(...next.items);
+    }
+    if (items.length > 0) {
+      setSizeNames(prev => {
+        let changed = false;
+        const next = { ...prev };
+        for (const s of items) if (next[s.sizeId] !== s.sizeName) { next[s.sizeId] = s.sizeName; changed = true; }
+        return changed ? next : prev;
+      });
     }
     return items;
   };
@@ -378,8 +405,12 @@ export function PurchasesEditor(p: {
           break;
         }
         if (busyRef.current || isScanLocked()) break;
-        const { code, delta } = scanQueueRef.current.shift()!;
+        const { code, delta, enqueuedType } = scanQueueRef.current.shift()!;
         setScanQueuedCount(scanQueueRef.current.length);
+        if (businessTypeRef.current !== enqueuedType) {
+          lockScanError(code, delta, '扫码核对期间单据业务类型已变更，已暂停写入，请确认业务类型后重新扫码。');
+          return;
+        }
         try {
           const res = await p.currentForm.readBarcode({ context: { kind: 'TRANSFER_DRAFT' }, barcode: code }, p.scope.signal);
           if (res.state !== 'FOUND' || !res.sku) {
@@ -388,10 +419,15 @@ export function PurchasesEditor(p: {
           }
           const sku = res.sku;
           const defaultPrice = await applyProductDefaults(sku.productId);
+          if (businessTypeRef.current !== enqueuedType) {
+            lockScanError(code, delta, '扫码核对期间单据业务类型已变更，已暂停写入，请确认业务类型后重新扫码。');
+            return;
+          }
+          setSizeNames(prev => prev[sku.sizeId] === sku.sizeName ? prev : { ...prev, [sku.sizeId]: sku.sizeName });
           const wantedSign: 'IN' | 'OUT' = delta < 0n ? 'OUT' : 'IN';
           const prev = rowsRef.current;
           const compatible = (r: MatrixRow) => {
-            const sign = rowScanSign(r, businessType);
+            const sign = rowScanSign(r, enqueuedType);
             return sign === wantedSign || sign === 'EMPTY';
           };
           let idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice && compatible(r));
@@ -404,7 +440,7 @@ export function PurchasesEditor(p: {
           if (idx >= 0) {
             const target = prev[idx]!;
             const rawExisting = target.cells[sku.sizeId]?.quantity ?? '';
-            const oldVal = normalizeCellQty(rawExisting, businessType);
+            const oldVal = normalizeCellQty(rawExisting, enqueuedType);
             if (oldVal === null) {
               lockScanError(code, delta, '当前规格已有非法或超限数量，请先核对主表明细后再扫码。');
               return;
@@ -455,13 +491,14 @@ export function PurchasesEditor(p: {
     if (!code) return;
     if (scanInputRef.current) scanInputRef.current.value = '';
     setScanRaw('');
+    const currentType = businessTypeRef.current;
     const retryDelta = scanRetryNextRef.current;
-    const delta = retryDelta !== null ? (businessType === 'RETURN' ? -1n : retryDelta) : ((businessType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n);
+    const delta = retryDelta !== null ? (currentType === 'RETURN' ? -1n : retryDelta) : ((currentType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n);
     if (retryDelta !== null) {
       scanRetryNextRef.current = null;
-      scanQueueRef.current.unshift({ code, delta });
+      scanQueueRef.current.unshift({ code, delta, enqueuedType: currentType });
     } else {
-      scanQueueRef.current.push({ code, delta });
+      scanQueueRef.current.push({ code, delta, enqueuedType: currentType });
     }
     setScanQueuedCount(scanQueueRef.current.length);
     if (!scanDrainingRef.current) void drainScanQueue();
@@ -749,11 +786,21 @@ export function PurchasesEditor(p: {
   const sections = useMemo(() => {
     const groupIds = [...new Set(rows.map(r => r.sizeGroupId))];
     return groupIds.map(gid => {
+      const secRows = rows.filter(r => r.sizeGroupId === gid);
       const group = sizeGroups.get(gid);
-      const sizes = group?.sizes ?? [];
-      return { id: gid, name: group?.name ?? '尺码', sizes, rows: rows.filter(r => r.sizeGroupId === gid) };
+      const baseSizes = [...(group?.sizes ?? [])];
+      const knownIds = new Set(baseSizes.map(s => s.id));
+      for (const r of secRows) {
+        for (const sid of [...Object.keys(r.skuBySize), ...Object.keys(r.cells)]) {
+          if (!knownIds.has(sid)) {
+            knownIds.add(sid);
+            baseSizes.push({ id: sid, name: sizeNames[sid] ?? '尺码', displayOrder: 9999 });
+          }
+        }
+      }
+      return { id: gid, name: group?.name ?? '尺码', sizes: baseSizes, rows: secRows };
     });
-  }, [rows, sizeGroups]);
+  }, [rows, sizeGroups, sizeNames]);
 
   const savedOutput = useMemo(() => (p.initialDetail ? purchaseDocumentOutput(p.initialDetail) : null), [p.initialDetail]);
 
@@ -781,7 +828,7 @@ export function PurchasesEditor(p: {
           </label>
           <label className="tc-gold-field">
             <span className="tc-required-label">业务类型<span className="ui-required"> *</span></span>
-            <select aria-label="业务类型" className="purchase-native-select" value={businessType} disabled={busy} onChange={e => { setBusinessType(e.target.value as PurchaseBusinessType); markDirty(); }}>
+            <select aria-label="业务类型" className="purchase-native-select" value={businessType} disabled={busy || scanStatus === 'loading' || scanQueuedCount > 0 || committedTerminal !== null} onChange={e => { setBusinessType(e.target.value as PurchaseBusinessType); markDirty(); }}>
               <option value="PURCHASE">{purchaseBusinessTypeLabels.PURCHASE}</option>
               <option value="RETURN">{purchaseBusinessTypeLabels.RETURN}</option>
             </select>

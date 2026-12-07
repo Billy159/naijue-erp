@@ -808,7 +808,12 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
           },
         },
         currentForm: {
-          async readSizeGroups() { return { items: [], total: 0, page: 1, pageSize: 100 }; },
+          async readSizeGroups(input: { page: number; pageSize: number }) {
+            if (input.page === 1) {
+              return { items: Array.from({ length: 100 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(10000 + i).padStart(12, '0')}`, name: `G${i}`, sizes: [] })), total: 101, page: 1, pageSize: 100 };
+            }
+            return { items: [{ id: '00000000-0000-4000-8000-000000000972', name: '第101组', sizes: [{ id: '00000000-0000-4000-8000-000000000969', name: 'XL', displayOrder: 1 }] }], total: 101, page: 2, pageSize: 100 };
+          },
           async readProducts() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
           async readProductSkus() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
           async readBarcode(input: { barcode: string }) {
@@ -821,7 +826,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
                 colorId: '00000000-0000-4000-8000-000000000909', colorName: '黑',
                 fitId: '00000000-0000-4000-8000-000000000959', fitName: '标准',
                 sizeId: '00000000-0000-4000-8000-000000000969', sizeName: 'XL',
-                sizeGroupId: '00000000-0000-4000-8000-000000000971', barcodeAvailability: 'UNAVAILABLE',
+                sizeGroupId: '00000000-0000-4000-8000-000000000972', barcodeAvailability: 'UNAVAILABLE',
               },
             };
           },
@@ -873,6 +878,8 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       await new Promise(r => setTimeout(r, 35));
     });
     assert.equal(scanInput.disabled, true, 'Unknown barcode must lock scan input');
+    const bizSelect = dom.window.document.querySelector('select[aria-label="业务类型"]') as HTMLSelectElement;
+    assert.equal(bizSelect.disabled, true, 'Business type selector must lock while queued scans remain');
     assert.match(dom.window.document.body.textContent ?? '', /队列中还有 1 条已扫条码/, 'Queued valid scan behind failed barcode must be retained');
     const resumeAfterFailBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
     await actFn!(async () => { resumeAfterFailBtn.click(); await new Promise(r => setTimeout(r, 35)); });
