@@ -107,9 +107,9 @@ export class PostgresNativeSalesFacts {
     const customerCreditLimit = customer.credit_limit === undefined || customer.credit_limit === null ? null : amount(customer.credit_limit);
     let existingBalance = amount("0.00")!;
     if (customerCreditLimit !== null) {
-      // Serialize concurrent approvals for the same credit-limited customer so two
-      // simultaneous orders cannot both observe the same pre-commit balance and exceed credit_limit.
-      await this.query("/* native-sales-facts:credit-lock */ SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:customer-credit:${h.customerId}`]);
+      // Early non-locking balance read for rich application-level CREDIT_LIMIT_EXCEEDED errors.
+      // Authoritative serialized enforcement happens in the Postgres BEFORE UPDATE OF status trigger
+      // AFTER inventory locks are acquired, keeping lock order identical across APPROVE and UNAPPROVE.
       const balanceRow = (await this.query(`/* native-sales-facts:credit-balance */ SELECT ROUND(COALESCE(SUM(sh.net_due - COALESCE((
         SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
         FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id

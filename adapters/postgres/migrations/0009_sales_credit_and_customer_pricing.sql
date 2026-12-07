@@ -136,18 +136,48 @@ BEGIN
   END IF;
 END $$;
 
--- Serialize RUNTIME_LEDGER status transitions into/out of APPROVED per customer using the same
--- advisory lock key as sales-native-facts.ts so concurrent UNAPPROVE of a prepaid order cannot
--- interleave with credit-limit verification during APPROVE.
+-- Serialize RUNTIME_LEDGER status transitions into/out of APPROVED per customer AFTER inventory locks
+-- (identical lock order across APPROVE and UNAPPROVE -> deadlock-free) and authoritatively enforce
+-- customer.credit_limit under the advisory lock so concurrent APPROVE/UNAPPROVE cannot breach credit_limit.
 CREATE OR REPLACE FUNCTION naijue_erp.lock_customer_credit_on_status_change() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
     AS $$
+DECLARE
+  v_credit_limit numeric(18,2);
+  v_existing_balance numeric;
+  v_this_settled numeric;
+  v_this_unpaid numeric;
 BEGIN
   IF NEW.stock_basis = 'RUNTIME_LEDGER'
     AND (OLD.status = 'APPROVED' OR NEW.status = 'APPROVED')
     AND OLD.status IS DISTINCT FROM NEW.status THEN
     PERFORM pg_advisory_xact_lock(hashtextextended('naijue:customer-credit:' || NEW.customer_id::text, 0));
+    IF NEW.status = 'APPROVED' THEN
+      SELECT c.credit_limit INTO v_credit_limit FROM naijue_erp.customer c WHERE c.id = NEW.customer_id;
+      IF v_credit_limit IS NOT NULL THEN
+        SELECT COALESCE(SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END), 0)
+          INTO v_this_settled
+          FROM naijue_erp.sales_settlement ss
+          WHERE ss.sales_id = NEW.id;
+        v_this_unpaid := NEW.net_due - v_this_settled;
+        IF v_this_unpaid > 0 THEN
+          SELECT COALESCE(SUM(sh.net_due - COALESCE((
+            SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
+            FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
+          ), 0)), 0)
+            INTO v_existing_balance
+            FROM naijue_erp.sales_header sh
+            WHERE sh.customer_id = NEW.customer_id
+              AND sh.id <> NEW.id
+              AND sh.status = 'APPROVED'
+              AND sh.stock_basis = 'RUNTIME_LEDGER';
+          IF v_existing_balance + v_this_unpaid > v_credit_limit THEN
+            RAISE EXCEPTION 'SALES_CREDIT_LIMIT_EXCEEDED' USING ERRCODE = '23514';
+          END IF;
+        END IF;
+      END IF;
+    END IF;
   END IF;
   RETURN NEW;
 END;
