@@ -18,6 +18,7 @@ import { DocumentDetailBack } from './document-detail-back.tsx';
 import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-footer.tsx';
 import { DocumentHistoryDialog } from './document-history-dialog.tsx';
 import { formatExactMoney } from './document-list-totals.tsx';
+import { DocumentLabelHeaderActions, DocumentRowLabelTrigger, type DocumentLabelLineInput } from '../labels/document-label-actions.tsx';
 
 function PurchaseScanReadOnly(p: { detail: PurchaseDetailDto; anchor: HTMLButtonElement; close: () => void }) {
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -76,7 +77,7 @@ export function PurchasesDetail(p: {
   const sections = useMemo(() => {
     const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(p.detail.catalog.skus.map(s => [s.skuId, s]));
     const groupMap = new Map<string, PurchaseDetailDto['catalog']['sizeGroups'][number]>(p.detail.catalog.sizeGroups.map(g => [g.sizeGroupId, g]));
-    const rowsByGroup = new Map<string, Map<string, { key: string; productId: string | null; code: string; name: string; color: string; fit: string; unitPrice: string; qtyBySize: Map<string, bigint>; amount: bigint; netQty: bigint }>>();
+    const rowsByGroup = new Map<string, Map<string, { key: string; productId: string | null; code: string; name: string; color: string; fit: string; unitPrice: string; qtyBySize: Map<string, bigint>; labelLines: DocumentLabelLineInput[]; amount: bigint; netQty: bigint }>>();
     const sizeLabelsByGroup = new Map<string, Map<string, string>>();
     for (const ln of lines) {
       const cat = skuMap.get(ln.skuId);
@@ -102,12 +103,25 @@ export function PurchasesDetail(p: {
           fit: ln.snapshot.fitName ?? cat?.fitName ?? '—',
           unitPrice: ln.unitPrice,
           qtyBySize: new Map(),
+          labelLines: [],
           amount: 0n,
           netQty: 0n,
         };
         gRows.set(rKey, row);
       }
       row.qtyBySize.set(sizeKey, (row.qtyBySize.get(sizeKey) ?? 0n) + q);
+      const absQty = Math.abs(Number(ln.quantity)) || 0;
+      if (absQty > 0) {
+        row.labelLines.push({
+          skuId: ln.skuId,
+          productCode: row.code,
+          productName: row.name,
+          colorName: row.color,
+          fitName: row.fit,
+          sizeName: sizeLabel,
+          quantity: absQty,
+        });
+      }
       row.netQty += q;
       row.amount += BigInt(ln.lineAmount);
     }
@@ -187,6 +201,21 @@ export function PurchasesDetail(p: {
         </span>
         {header.status === 'APPROVED' && <span id="tc-save-state">已审核，修改前请先弃审</span>}
         <div className="actions">
+          {header.status !== 'VOID' && (
+            <DocumentLabelHeaderActions
+              mode="BOTH"
+              documentNumber={header.number}
+              lines={lines.map(ln => ({
+                skuId: ln.skuId,
+                productCode: ln.snapshot.productCode ?? '',
+                productName: ln.snapshot.productName ?? '',
+                colorName: ln.snapshot.colorName ?? '',
+                fitName: ln.snapshot.fitName ?? '',
+                sizeName: ln.snapshot.sizeName ?? '',
+                quantity: Math.abs(Number(ln.quantity)) || 0,
+              })).filter(x => x.quantity > 0)}
+            />
+          )}
           {header.status === 'APPROVED' && (
             <button type="button" className="btn" disabled={busy} onClick={() => setConfirmUnapprove(true)}>弃审</button>
           )}
@@ -293,6 +322,13 @@ export function PurchasesDetail(p: {
                                 >
                                   查看
                                 </button>
+                              )}
+                              {header.status !== 'VOID' && row.labelLines.length > 0 && (
+                                <DocumentRowLabelTrigger
+                                  mode="BOTH"
+                                  rowTitle={`${row.code} ${row.color}/${row.fit}`}
+                                  lines={row.labelLines}
+                                />
                               )}
                             </div>
                           </td>

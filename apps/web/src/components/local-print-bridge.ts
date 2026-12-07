@@ -2,7 +2,46 @@ import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './sli
 import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, SLIP_PRINTABLE_WIDTH_MM, slipBodyFontPt, slipColumnWidths, slipMetadata, slipVoidNotice } from './slip-print.ts';
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
 export interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
-export interface LocalPrintBridgeStatus { readonly connected: boolean; readonly outdated?: boolean; readonly platform?: string; readonly printers: readonly LocalPrinterInfo[]; }
+export interface LocalPrintBridgeStatus {
+  readonly connected: boolean;
+  readonly outdated?: boolean;
+  readonly platform?: string;
+  readonly version?: number;
+  readonly bartenderReady?: boolean;
+  readonly printers: readonly LocalPrinterInfo[];
+}
+export interface LabelBridgePrintItem {
+  readonly sha256: string;
+  readonly barcode: string | null;
+  readonly sizeText: string;
+  readonly colorText: string;
+  readonly fitText: string;
+  readonly quantity: number;
+}
+export interface LabelBridgePrintRequest {
+  readonly printerName: string;
+  readonly labelKind: 'PRICE_TAG' | 'CARE_LABEL';
+  readonly items: readonly LabelBridgePrintItem[];
+}
+export interface LabelBridgePreviewRequest {
+  readonly sha256: string;
+  readonly barcode: string | null;
+  readonly sizeText: string;
+  readonly colorText: string;
+  readonly fitText: string;
+}
+export interface LabelBridgeOpenEditResult {
+  readonly editId: string;
+  readonly filePath: string;
+  readonly initialSha256: string;
+}
+export interface LabelBridgePollEditResult {
+  readonly changed: boolean;
+  readonly sha256?: string;
+  readonly byteSize?: number;
+  readonly bytesBase64?: string;
+  readonly fileName?: string;
+}
 export interface LocalPrintBridgePagePayload {
   readonly title: string; readonly voidNotice: string; readonly pageLabel: string; readonly isGoodsPage: boolean;
   readonly meta: readonly (readonly [string, string])[]; readonly columns: readonly string[];
@@ -25,9 +64,10 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
   try {
     const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/health`, { method: 'GET', mode: 'cors', headers: { 'X-Naijue-Print': '1' }, signal: combined });
     if (!response.ok) return { connected: false, printers: [] };
-    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; printers?: unknown };
+    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; bartenderReady?: unknown; printers?: unknown };
     if (!data?.ok || data.service !== 'naijue-print-helper' || !Array.isArray(data.printers)) return { connected: false, printers: [] };
-    if (!(data.paperSize === '241x140mm' && Number(data.version ?? 0) >= 8)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
+    const ver = Number(data.version ?? 0);
+    if (!(data.paperSize === '241x140mm' && ver >= 8)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
     const printers: LocalPrinterInfo[] = [];
     for (const item of data.printers) {
       if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
@@ -35,7 +75,12 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
         if (name) printers.push({ name, isDefault: Boolean((item as { isDefault?: unknown }).isDefault) });
       }
     }
-    return { connected: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers };
+    return {
+      connected: true,
+      ...(ver >= 9 ? { version: ver, bartenderReady: Boolean(data.bartenderReady) } : {}),
+      ...(typeof data.platform === 'string' ? { platform: data.platform } : {}),
+      printers,
+    };
   } catch { return { connected: false, printers: [] }; } finally { clearTimeout(timer); }
 }
 export function buildLocalPrintBridgeRequest(slip: SlipPrintDocument, pages: readonly SlipRenderedPage[], config: SlipPrintConfig, printerName: string): LocalPrintBridgeRequest {
@@ -74,6 +119,49 @@ export async function sendToLocalPrintBridge(payload: LocalPrintBridgeRequest, s
     if (!response.ok) { const text = await response.text().catch(() => ''); throw new Error(text || `本机打印小助手返回错误（${response.status}）`); }
   } finally { clearTimeout(timer); }
 }
+async function postLocalBridgeJson<T>(path: string, payload: unknown, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs), combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  try {
+    const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}${path}`, {
+      method: 'POST',
+      mode: 'cors',
+      headers: { 'Content-Type': 'application/json', 'X-Naijue-Print': '1' },
+      body: JSON.stringify(payload),
+      signal: combined,
+    });
+    const text = await response.text().catch(() => '');
+    let parsed: Record<string, unknown> | null = null;
+    try { parsed = text ? JSON.parse(text) as Record<string, unknown> : null; } catch { parsed = null; }
+    if (!response.ok || (parsed && parsed.ok === false)) {
+      const msg = typeof parsed?.error === 'string' && parsed.error.length > 0 ? parsed.error : (text || `本机打印小助手返回错误（${response.status}）`);
+      throw new Error(msg);
+    }
+    return (parsed ?? {}) as T;
+  } finally { clearTimeout(timer); }
+}
+export async function checkLabelBridgeCache(hashes: readonly string[], signal?: AbortSignal): Promise<readonly string[]> {
+  if (hashes.length === 0) return [];
+  const res = await postLocalBridgeJson<{ cached?: string[] }>('/label-cache-check', { hashes }, 5000, signal);
+  return Array.isArray(res.cached) ? res.cached : [];
+}
+export async function putLabelBridgeCache(input: { readonly sha256: string; readonly fileName: string; readonly bytesBase64: string }, signal?: AbortSignal): Promise<void> {
+  await postLocalBridgeJson<{ ok: boolean }>('/label-cache-put', input, 15_000, signal);
+}
+export async function printLabelsViaBridge(req: LabelBridgePrintRequest, signal?: AbortSignal): Promise<{ readonly printedCount: number }> {
+  const res = await postLocalBridgeJson<{ printedCount?: number }>('/print-labels', req, 120_000, signal);
+  return { printedCount: Number(res.printedCount ?? 0) };
+}
+export async function previewLabelViaBridge(req: LabelBridgePreviewRequest, signal?: AbortSignal): Promise<{ readonly pngDataUrl: string }> {
+  const res = await postLocalBridgeJson<{ pngBase64?: string }>('/preview-label', req, 30_000, signal);
+  if (!res.pngBase64) throw new Error('BarTender 未能生成预览图');
+  return { pngDataUrl: `data:image/png;base64,${res.pngBase64}` };
+}
+export async function openLabelInBarTender(req: { readonly sha256: string; readonly fileName: string }, signal?: AbortSignal): Promise<LabelBridgeOpenEditResult> {
+  return postLocalBridgeJson<LabelBridgeOpenEditResult>('/open-label', req, 15_000, signal);
+}
+export async function pollLabelBarTenderEdit(editId: string, signal?: AbortSignal): Promise<LabelBridgePollEditResult> {
+  return postLocalBridgeJson<LabelBridgePollEditResult>('/poll-label-edit', { editId }, 10_000, signal);
+}
 const WINDOWS_PS1 = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing
 $listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,19877); $listener.Start()
 if($PSScriptRoot){[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'helper.pid'),[string]$PID,[System.Text.Encoding]::ASCII)}
@@ -97,7 +185,7 @@ function Read-HttpRequest($stream){
   }
   $all=$ms.ToArray(); $hdrText=[System.Text.Encoding]::ASCII.GetString($all,0,$hdrEnd); $lines=$hdrText -split "\`r\`n"; $parts=$lines[0] -split ' '
   $headers=@{}; for($i=1;$i -lt $lines.Count;$i++){$ln=$lines[$i]; $idx=$ln.IndexOf(':'); if($idx -gt 0){$headers[$ln.Substring(0,$idx).Trim().ToLower()]=$ln.Substring($idx+1).Trim()}}
-  $cl=if($headers.ContainsKey('content-length')){[int]$headers['content-length']}else{0}; $bodyMs=[System.IO.MemoryStream]::new()
+  $cl=if($headers.ContainsKey('content-length')){[int]$headers['content-length']}else{0}; if($cl -gt 12582912){throw 'Body too large'}; $bodyMs=[System.IO.MemoryStream]::new()
   if($all.Length -gt $hdrEnd){$bodyMs.Write($all,$hdrEnd,$all.Length-$hdrEnd)}
   while($bodyMs.Length -lt $cl){$n=$stream.Read($buf,0,$buf.Length); if($n -le 0){break}; $bodyMs.Write($buf,0,$n)}
   return @{method=$parts[0];path=$parts[1].Split('?')[0];headers=$headers;body=[System.Text.Encoding]::UTF8.GetString($bodyMs.ToArray())}
@@ -165,14 +253,162 @@ function Print-SlipJob($job){
   })
   $doc.Print(); $doc.Dispose()
 }
+$script:BaseDir=if($PSScriptRoot){$PSScriptRoot}else{Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'NaijuePrintHelper'}
+$script:BtwCacheDir=Join-Path $script:BaseDir 'btw-cache'
+$script:BtwTempDir=Join-Path $script:BaseDir 'btw-temp'
+$script:BtwEditDir=Join-Path $script:BaseDir 'btw-editing'
+New-Item -ItemType Directory -Force -Path $script:BtwCacheDir,$script:BtwTempDir,$script:BtwEditDir|Out-Null
+$script:EditSessions=@{}
+$script:BtEngine=$null
+$script:BtSdkLoaded=$false
+try{ $asm=[System.Reflection.Assembly]::LoadWithPartialName('Seagull.BarTender.Print'); if($null -ne $asm){ $script:BtSdkLoaded=$true } }catch{}
+function Get-BtEngine{
+  if(-not $script:BtSdkLoaded){ throw 'BarTender 10.1 SDK 未就绪，请确认本机已安装 BarTender 10.1 且使用 32 位打印小助手' }
+  if($null -eq $script:BtEngine){
+    $eng=New-Object Seagull.BarTender.Print.Engine
+    $eng.Start()
+    $script:BtEngine=$eng
+  }
+  return $script:BtEngine
+}
+function Stop-BtEngine{
+  if($null -ne $script:BtEngine){ try{ $script:BtEngine.Stop([Seagull.BarTender.Print.SaveOptions]::DoNotSaveChanges) }catch{}; $script:BtEngine=$null }
+}
+function Get-FileSha256Hex([byte[]]$bytes){
+  $sha=[System.Security.Cryptography.SHA256]::Create()
+  try{ return ([BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()) }finally{ $sha.Dispose() }
+}
+function Test-ValidSha256([string]$h){ return ($h -match '^[a-f0-9]{64}$') }
+function Get-BtwCachePath([string]$sha){
+  if(-not (Test-ValidSha256 $sha)){ throw '无效的模板校验码' }
+  return (Join-Path $script:BtwCacheDir ($sha+'.btw'))
+}
+function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
+  $raw=[System.IO.File]::ReadAllBytes($srcPath)
+  $outPath=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.btw')
+  $marker=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82,0x00,0x01)
+  $zpos=-1
+  for($i=$raw.Length-$marker.Length;$i -ge 0;$i--){
+    $ok=$true; for($j=0;$j -lt $marker.Length;$j++){ if($raw[$i+$j] -ne $marker[$j]){ $ok=$false; break } }
+    if($ok){ $zpos=$i+$marker.Length; break }
+  }
+  if($zpos -lt 0 -or $zpos+2 -ge $raw.Length -or $raw[$zpos] -ne 0x78 -or $raw[$zpos+1] -ne 0x9c){
+    [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath
+  }
+  try{
+    $inMs=[System.IO.MemoryStream]::new($raw,$zpos+2,$raw.Length-$zpos-2)
+    $ds=[System.IO.Compression.DeflateStream]::new($inMs,[System.IO.Compression.CompressionMode]::Decompress)
+    $decMs=[System.IO.MemoryStream]::new(); $ds.CopyTo($decMs); $ds.Dispose(); $inMs.Dispose()
+    $dec=$decMs.ToArray(); $decMs.Dispose()
+    $outMs=[System.IO.MemoryStream]::new()
+    $i=0; $n=$dec.Length; $patched=$false
+    while($i -lt $n){
+      if($i+4 -le $n -and $dec[$i] -eq 0xff -and $dec[$i+1] -eq 0xfe -and $dec[$i+2] -eq 0xff){
+        $lb=$dec[$i+3]; $charLen=0; $hdrLen=4
+        if($lb -lt 0xff){ $charLen=$lb } elseif($i+6 -le $n){ $charLen=[BitConverter]::ToUInt16($dec,$i+4); $hdrLen=6 }
+        $st=$i+$hdrLen; $en=$st+($charLen*2)
+        if($charLen -gt 0 -and $en -le $n){
+          $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s
+          if($barcode -and $s -match '^\\d{8,18}$'){ $ns=$barcode }
+          if($sizeText){
+            if($ns -match '\\b\\d{3}/\\d{2,3}[A-Z]\\b'){ $ns=[regex]::Replace($ns,'\\b\\d{3}/\\d{2,3}[A-Z](?:\\s*\\([^)]*\\))?\\b',{ param($m) $sizeText }) }
+            elseif($ns -match '^(?:号型|尺码|规格)[:：]'){ $ns=[regex]::Replace($ns,'^((?:号型|尺码|规格)[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$sizeText }) }
+          }
+          if($colorText -and $ns -match '^(?:颜色)[:：]'){ $ns=[regex]::Replace($ns,'^(颜色[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$colorText }) }
+          if($fitText -and $ns -match '^(?:版型)[:：]'){ $ns=[regex]::Replace($ns,'^(版型[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$fitText }) }
+          if($ns -ne $s){
+            $patched=$true; $nb=[System.Text.Encoding]::Unicode.GetBytes($ns); $nl=$ns.Length
+            if($nl -lt 255){ $outMs.Write([byte[]]@(0xff,0xfe,0xff,[byte]$nl),0,4) }
+            else{ $lb2=[BitConverter]::GetBytes([uint16]$nl); $outMs.Write([byte[]]@(0xff,0xfe,0xff,0xff,$lb2[0],$lb2[1]),0,6) }
+            $outMs.Write($nb,0,$nb.Length); $i=$en; continue
+          }
+          $outMs.Write($dec,$i,$en-$i); $i=$en; continue
+        }
+      }
+      $outMs.WriteByte($dec[$i]); $i++
+    }
+    if(-not $patched){ $outMs.Dispose(); [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath }
+    $newDec=$outMs.ToArray(); $outMs.Dispose()
+    $compMs=[System.IO.MemoryStream]::new()
+    $compMs.Write([byte[]]@(0x78,0x9c),0,2)
+    $df=[System.IO.Compression.DeflateStream]::new($compMs,[System.IO.Compression.CompressionMode]::Compress,$true)
+    $df.Write($newDec,0,$newDec.Length); $df.Dispose()
+    $s1=[uint32]1; $s2=[uint32]0
+    foreach($b in $newDec){ $s1=($s1+$b)%65521; $s2=($s2+$s1)%65521 }
+    $adler=($s2 -shl 16) -bor $s1
+    $compMs.Write([byte[]]@([byte](($adler -shr 24) -band 0xff),[byte](($adler -shr 16) -band 0xff),[byte](($adler -shr 8) -band 0xff),[byte]($adler -band 0xff)),0,4)
+    $compBytes=$compMs.ToArray(); $compMs.Dispose()
+    $finalMs=[System.IO.MemoryStream]::new()
+    $finalMs.Write($raw,0,$zpos); $finalMs.Write($compBytes,0,$compBytes.Length)
+    [System.IO.File]::WriteAllBytes($outPath,$finalMs.ToArray()); $finalMs.Dispose()
+    return $outPath
+  }catch{
+    [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath
+  }
+}
+function Set-BtNamedSubStrings($doc,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
+  foreach($sub in $doc.SubStrings){
+    $nm=[string]$sub.Name
+    if($barcode -and ($nm -ieq 'barcode' -or $nm -eq '条码')){ $sub.Value=$barcode }
+    elseif($sizeText -and ($nm -ieq 'size_text' -or $nm -ieq 'model_text' -or $nm -eq '号型' -or $nm -eq '规格' -or $nm -eq '尺码')){ $sub.Value=$sizeText }
+    elseif($colorText -and ($nm -ieq 'color' -or $nm -eq '颜色')){ $sub.Value=$colorText }
+    elseif($fitText -and ($nm -ieq 'fit' -or $nm -eq '版型')){ $sub.Value=$fitText }
+  }
+}
+function Invoke-BtPrintBatch($job){
+  $eng=Get-BtEngine; $printer=[string]$job.printerName; $printed=0
+  foreach($item in @($job.items)){
+    $src=Get-BtwCachePath ([string]$item.sha256)
+    if(-not (Test-Path -LiteralPath $src)){ throw ('本机缓存缺少模板: '+[string]$item.sha256) }
+    $tmp=Patch-BtwTempCopy $src ([string]$item.barcode) ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+    $doc=$null
+    try{
+      $doc=if($printer){ $eng.Documents.Open($tmp,$printer) }else{ $eng.Documents.Open($tmp) }
+      Set-BtNamedSubStrings $doc ([string]$item.barcode) ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+      $qty=[Math]::Max(1,[int]$item.quantity)
+      $doc.PrintSetup.IdenticalCopiesOfLabel=$qty
+      $res=$doc.Print('NaijueLabelJob',30000)
+      if($res -ne [Seagull.BarTender.Print.Result]::Success){ throw ('BarTender 打印失败: '+[string]$res) }
+      $printed+=$qty
+    }finally{
+      if($null -ne $doc){ try{ $doc.Close([Seagull.BarTender.Print.SaveOptions]::DoNotSaveChanges) }catch{} }
+      Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+  }
+  return $printed
+}
+function Invoke-BtPreview($req){
+  $eng=Get-BtEngine
+  $src=Get-BtwCachePath ([string]$req.sha256)
+  if(-not (Test-Path -LiteralPath $src)){ throw '本机缓存缺少模板' }
+  $tmp=Patch-BtwTempCopy $src ([string]$req.barcode) ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+  $png=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.png')
+  $doc=$null
+  try{
+    $doc=$eng.Documents.Open($tmp)
+    Set-BtNamedSubStrings $doc ([string]$req.barcode) ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+    $doc.ExportImageToFile($png,[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[Seagull.BarTender.Print.OverwriteOptions]::Overwrite) | Out-Null
+    $bytes=[System.IO.File]::ReadAllBytes($png)
+    return [Convert]::ToBase64String($bytes)
+  }finally{
+    if($null -ne $doc){ try{ $doc.Close([Seagull.BarTender.Print.SaveOptions]::DoNotSaveChanges) }catch{} }
+    Remove-Item -LiteralPath $tmp,$png -Force -ErrorAction SilentlyContinue
+  }
+}
 while($true){
   $client=$listener.AcceptTcpClient(); $origin=$null; $stream=$null
   try{
-    $client.ReceiveTimeout=10000; $client.SendTimeout=10000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
+    $client.ReceiveTimeout=15000; $client.SendTimeout=15000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
     if($req.method -eq 'OPTIONS'){if(-not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 204 'No Content' $origin $null; continue}
-    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=8;paperSize='241x140mm';platform='win32';pid=$PID;printers=$list}; continue}
-    if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1' -or ($origin -and -not (Test-AllowedOrigin $origin))){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=9;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1' -or ($origin -and -not (Test-AllowedOrigin $origin))){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Stop-BtEngine; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/label-cache-check'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $cached=@(); foreach($h in @($p.hashes)){ if(Test-ValidSha256 ([string]$h)){ $fp=Join-Path $script:BtwCacheDir (([string]$h)+'.btw'); if(Test-Path -LiteralPath $fp){ $cached+=[string]$h } } }; Write-Http $stream 200 'OK' $origin @{ok=$true;cached=$cached}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/label-cache-put'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $fp=Get-BtwCachePath ([string]$p.sha256); $bytes=[Convert]::FromBase64String([string]$p.bytesBase64); if((Get-FileSha256Hex $bytes) -ne [string]$p.sha256){ throw '模板校验和不匹配' }; [System.IO.File]::WriteAllBytes($fp,$bytes); Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/print-labels'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; $cnt=Invoke-BtPrintBatch $job; Write-Http $stream 200 'OK' $origin @{ok=$true;printedCount=$cnt}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/preview-label'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $b64=Invoke-BtPreview $p; Write-Http $stream 200 'OK' $origin @{ok=$true;pngBase64=$b64}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/open-label'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $src=Get-BtwCachePath ([string]$p.sha256); if(-not (Test-Path -LiteralPath $src)){ throw '本机缓存缺少模板' }; $editId=[Guid]::NewGuid().ToString('N'); $dir=Join-Path $script:BtwEditDir $editId; New-Item -ItemType Directory -Force -Path $dir|Out-Null; $safeName=([System.IO.Path]::GetFileName([string]$p.fileName)); if(-not $safeName){ $safeName='template.btw' }; $dst=Join-Path $dir $safeName; [System.IO.File]::Copy($src,$dst,$true); $script:EditSessions[$editId]=@{path=$dst;fileName=$safeName;initialSha256=[string]$p.sha256}; Start-Process -FilePath $dst; Write-Http $stream 200 'OK' $origin @{ok=$true;editId=$editId;filePath=$dst;initialSha256=[string]$p.sha256}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/poll-label-edit'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $eid=[string]$p.editId; if(-not $script:EditSessions.ContainsKey($eid)){ Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$false}; continue }; $sess=$script:EditSessions[$eid]; if(-not (Test-Path -LiteralPath $sess.path)){ Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$false}; continue }; $bytes=[System.IO.File]::ReadAllBytes($sess.path); $curSha=Get-FileSha256Hex $bytes; if($curSha -eq $sess.initialSha256){ Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$false}; continue }; Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$true;sha256=$curSha;byteSize=$bytes.Length;bytesBase64=[Convert]::ToBase64String($bytes);fileName=$sess.fileName}; continue}
     Write-Http $stream 404 'Not Found' $origin @{ok=$false;error='NOT_FOUND'}
   }catch{if($null -ne $stream){try{Write-Http $stream 500 'Internal Server Error' $origin @{ok=$false;error=$_.Exception.Message}}catch{}}}
   finally{$client.Close()}
@@ -346,7 +582,8 @@ export function buildLocalPrintHelperScript(platform: 'windows' | 'macos', curre
       'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$up=$false;try{$t=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$t.Close();$up=$true}catch{};if($up){$h=$null;try{$h=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 20}catch{exit 1};if($h.service -ne \'naijue-print-helper\'){exit 1};try{Invoke-RestMethod -Method Post -Uri \'http://127.0.0.1:19877/shutdown\' -Headers @{\'X-Naijue-Print\'=\'1\'} -TimeoutSec 20|Out-Null}catch{exit 1}};exit 0" || (echo 19877 端口正忙或被其他程序占用，请等待当前打印完成或关闭占用程序后重试 & pause & exit /b 1)',
       'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$busy=$false;for($w=0;$w -lt 15;$w++){$busy=$false;try{$c=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$c.Close();$busy=$true}catch{};if(-not $busy){break};Start-Sleep -Milliseconds 200};if($busy){exit 1};if(Test-Path -LiteralPath $pf){Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue};exit 0" || (echo 旧版小助手尚未退出或 19877 端口被占用，请稍后重试 & pause & exit /b 1)',
       `powershell -NoProfile -Command "$ErrorActionPreference='Stop';$dir=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'NaijuePrintHelper';$af=Join-Path $dir 'allowed-origins.txt';$set=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal);if(Test-Path -LiteralPath $af){foreach($ln in (Get-Content -LiteralPath $af -ErrorAction SilentlyContinue)){$t=$ln.Trim();if($t -match '^https://[A-Za-z0-9.\\-\\[\\]:]+$'){[void]$set.Add($t)}}};foreach($o in @(${quotedOrigins})){[void]$set.Add($o)};[IO.File]::WriteAllLines($af,[string[]]$set,[Text.Encoding]::ASCII);exit 0" || (echo 写入允许来源列表失败 & pause & exit /b 1)`,
-      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');$ps1=Join-Path $dir \'print-helper.ps1\';[IO.File]::WriteAllBytes($ps1,[Convert]::FromBase64String($b64));$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[string][char]34;$cmd=\'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList ($q+$vbs+$q);exit 0" || (echo 写入或启动本机打印小助手失败 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');[IO.File]::WriteAllBytes((Join-Path $dir \'print-helper.ps1\'),[Convert]::FromBase64String($b64));exit 0" || (echo 写入本机打印小助手失败 & pause & exit /b 1)',
+      'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$ps1=Join-Path $dir \'print-helper.ps1\';$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[string][char]34;$psExe=\'C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe\';if(-not (Test-Path -LiteralPath $psExe)){$psExe=\'powershell\'};$cmd=$psExe+\' -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList ($q+$vbs+$q);exit 0" || (echo 启动本机打印小助手失败 & pause & exit /b 1)',
       'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$ok=$false;for($t=0;$t -lt 15;$t++){Start-Sleep -Milliseconds 300;try{if(-not (Test-Path -LiteralPath $pf)){continue};$want=[int](Get-Content -LiteralPath $pf -ErrorAction Stop|Select-Object -First 1);$r=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 1;if($r.ok -and $r.service -eq \'naijue-print-helper\' -and [int]$r.pid -eq $want){$ok=$true;break}}catch{}};if(-not $ok){exit 1};exit 0" || (echo 新版本机打印小助手未能监听 19877 端口 & pause & exit /b 1)',
       'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
       'pause',

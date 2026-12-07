@@ -1,0 +1,178 @@
+import { useEffect, useMemo, useState } from 'react';
+import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
+import { base64ToUint8, formatLabelSizeText, pickPreferredLabelPrinter, savePreferredLabelPrinter, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
+
+export interface LabelPrintModalProps {
+  readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly title?: string;
+  readonly canManageTemplates?: boolean; readonly onClose: () => void;
+  readonly onPrinted?: (printedCount: number) => void; readonly onTemplateSynced?: () => void;
+}
+
+export function LabelPrintModal(p: LabelPrintModalProps) {
+  const { api, batch, onClose, onPrinted, onTemplateSynced } = p;
+  const isPrice = batch.labelKind === 'PRICE_TAG', kindLabel = isPrice ? '价格牌' : '洗水唛';
+  const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
+  const [probing, setProbing] = useState(true);
+  const [printerName, setPrinterName] = useState('');
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [activeWidthGroup, setActiveWidthGroup] = useState('ALL');
+  const [previewPng, setPreviewPng] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [editSession, setEditSession] = useState<{ editId: string; productId: string; fileName: string; careWidth: string | null; changed: boolean; bytesBase64?: string } | null>(null);
+  const [syncingEdit, setSyncingEdit] = useState(false);
+
+  const widthGroups = useMemo(() => {
+    if (isPrice) return [];
+    const counts = new Map<string, number>();
+    for (const it of batch.readyItems) { const k = it.template.careWidth || '未标注宽度'; counts.set(k, (counts.get(k) ?? 0) + it.quantity); }
+    return [...counts.entries()].map(([width, qty]) => ({ width, qty }));
+  }, [batch.readyItems, isPrice]);
+  const visibleItems = useMemo(() => (isPrice || activeWidthGroup === 'ALL' ? batch.readyItems : batch.readyItems.filter(it => (it.template.careWidth || '未标注宽度') === activeWidthGroup)), [batch.readyItems, isPrice, activeWidthGroup]);
+  const totalQty = useMemo(() => visibleItems.reduce((sum, it) => sum + it.quantity, 0), [visibleItems]);
+  const selectedItem = visibleItems[selectedIdx] ?? visibleItems[0] ?? null;
+  const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
+
+  const refreshBridge = async () => {
+    setProbing(true);
+    try {
+      const st = await probeLocalPrintBridge();
+      setBridge(st);
+      if (st.connected && st.printers.length > 0) setPrinterName(prev => (prev && st.printers.some(x => x.name === prev) ? prev : pickPreferredLabelPrinter(st.printers, batch.labelKind)));
+    } finally { setProbing(false); }
+  };
+  useEffect(() => { void refreshBridge(); }, [batch.labelKind]);
+  useEffect(() => { setSelectedIdx(0); }, [activeWidthGroup, batch]);
+
+  useEffect(() => {
+    if (!selectedItem || !bridgeReady) { setPreviewPng(null); setPreviewError(null); return; }
+    let cancelled = false; const ctrl = new AbortController();
+    setPreviewLoading(true); setPreviewError(null);
+    (async () => {
+      try {
+        await syncTemplatesToLocalBridge(api, [selectedItem.template], ctrl.signal);
+        const res = await previewLabelViaBridge({ sha256: selectedItem.template.sha256, barcode: selectedItem.mainBarcode, sizeText: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName), colorText: selectedItem.colorName, fitText: selectedItem.fitName }, ctrl.signal);
+        if (!cancelled) setPreviewPng(res.pngDataUrl);
+      } catch (err) { if (!cancelled) setPreviewError(err instanceof Error ? err.message : '样张预览生成失败'); }
+      finally { if (!cancelled) setPreviewLoading(false); }
+    })();
+    return () => { cancelled = true; ctrl.abort(); };
+  }, [api, selectedItem, bridgeReady]);
+
+  useEffect(() => {
+    if (!editSession || editSession.changed) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await pollLabelBarTenderEdit(editSession.editId); const b64 = res.bytesBase64;
+        if (res.changed && b64) setEditSession(prev => prev ? { ...prev, changed: true, bytesBase64: b64 } : null);
+      } catch { /* ignore */ }
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [editSession]);
+
+  const handleOpenInBarTender = async () => {
+    if (!selectedItem) return;
+    setErrorMsg(null);
+    if (!bridgeReady) { setErrorMsg('请先安装并启动最新版 Windows 本机打印小助手（含 BarTender 10.1）'); return; }
+    try {
+      await syncTemplatesToLocalBridge(api, [selectedItem.template]);
+      const opened = await openLabelInBarTender({ sha256: selectedItem.template.sha256, fileName: selectedItem.template.fileName });
+      setEditSession({ editId: opened.editId, productId: selectedItem.productId, fileName: selectedItem.template.fileName, careWidth: selectedItem.template.careWidth, changed: false });
+    } catch (err) { setErrorMsg(err instanceof Error ? err.message : '打开 BarTender 失败'); }
+  };
+
+  const handleSyncEditedTemplate = async () => {
+    if (!editSession?.bytesBase64) return;
+    setSyncingEdit(true); setErrorMsg(null);
+    try {
+      await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(editSession.bytesBase64) });
+      setEditSession(null); setSuccessMsg('已将你在 BarTender 修改的模板同步回 ERP 模板库'); onTemplateSynced?.();
+    } catch (err) { setErrorMsg(err instanceof Error ? err.message : '回传模板失败'); }
+    finally { setSyncingEdit(false); }
+  };
+
+  const handlePrint = async () => {
+    if (visibleItems.length === 0) return;
+    if (!bridgeReady) { setErrorMsg('本机打印小助手未连接或未检测到 BarTender 10.1，请先安装/启动最新版 Windows 小助手'); return; }
+    if (!printerName) { setErrorMsg('请先选择标签打印机'); return; }
+    setPrinting(true); setErrorMsg(null); setSuccessMsg(null);
+    try {
+      savePreferredLabelPrinter(batch.labelKind, printerName);
+      await syncTemplatesToLocalBridge(api, visibleItems.map(it => it.template));
+      const res = await printLabelsViaBridge({ printerName, labelKind: batch.labelKind, items: visibleItems.map(it => ({ sha256: it.template.sha256, barcode: isPrice ? it.mainBarcode : null, sizeText: formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName), colorText: it.colorName, fitText: it.fitName, quantity: it.quantity })) });
+      setSuccessMsg(`已发送 ${res.printedCount} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(res.printedCount);
+    } catch (err) { setErrorMsg(err instanceof Error ? err.message : '发送打印失败'); }
+    finally { setPrinting(false); }
+  };
+
+  return (
+    <div className="lp-modal-backdrop" role="dialog" aria-modal="true" aria-label={p.title ?? `${kindLabel}打印确认`}>
+      <div className="lp-modal-card">
+        <div className="lp-modal-head">
+          <div>
+            <h3 className="lp-modal-title">{p.title ?? `${kindLabel}打印预览与确认`}</h3>
+            <div className="lp-modal-sub">就绪 <strong>{visibleItems.length}</strong> 个规格，共 <strong>{totalQty}</strong> 张{batch.missingTemplates.length > 0 && <span className="lp-tag-warn">待补模板 {batch.missingTemplates.length} 款</span>}{batch.missingBarcodes.length > 0 && <span className="lp-tag-danger">缺主条码 {batch.missingBarcodes.length} 项</span>}</div>
+          </div>
+          <button type="button" className="btn" onClick={onClose} disabled={printing}>关闭</button>
+        </div>
+        <div className="lp-bridge-bar">
+          <div className="lp-bridge-status"><span className={`lp-dot ${bridgeReady ? 'ok' : 'warn'}`} />{probing ? '正在检测本机打印小助手…' : bridgeReady ? `本机小助手 v${bridge.version} 已就绪（BarTender 10.1 可用）` : bridge.connected ? '检测到旧版或非 BarTender 环境的小助手，请升级 Windows 打印小助手' : '未连接到本机打印小助手（127.0.0.1:19877）'}</div>
+          <div className="lp-bridge-actions">
+            {bridgeReady && <label className="lp-printer-pick"><span>打印机：</span><select value={printerName} onChange={e => setPrinterName(e.target.value)} disabled={printing}>{bridge.printers.map(pr => <option key={pr.name} value={pr.name}>{pr.name}{pr.isDefault ? '（默认）' : ''}</option>)}</select></label>}
+            {!bridgeReady && <button type="button" className="btn" onClick={() => downloadLocalPrintHelper('windows')}>下载 Windows 小助手</button>}
+            <button type="button" className="btn" onClick={() => void refreshBridge()} disabled={probing || printing}>重新检测</button>
+          </div>
+        </div>
+        {batch.missingTemplates.length > 0 && <div className="lp-alert lp-alert-warn" role="status"><strong>待补模板（以下 {batch.missingTemplates.length} 款未上传{kindLabel} .btw，未参与本次打印）：</strong><span>{batch.missingTemplates.map(m => `${m.productCode} ${m.productName}`).join('、')}</span></div>}
+        {batch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {batch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{batch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span></div>}
+        {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请按宽度分组换带打印：</span><button type="button" className={`lp-chip ${activeWidthGroup === 'ALL' ? 'active' : ''}`} onClick={() => setActiveWidthGroup('ALL')}>全部（{batch.readyItems.reduce((s, i) => s + i.quantity, 0)} 张）</button>{widthGroups.map(g => <button key={g.width} type="button" className={`lp-chip ${activeWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
+        {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
+        {errorMsg && <div className="lp-alert lp-alert-danger" role="alert">{errorMsg}</div>}
+        {successMsg && <div className="lp-alert lp-alert-ok" role="status">{successMsg}</div>}
+        <div className="lp-modal-body">
+          <div className="lp-pane-left">
+            {visibleItems.length === 0 ? <div className="lp-empty">没有可打印的就绪明细，请先补齐模板或主条码。</div> : (
+              <table className="lp-table">
+                <thead><tr><th>款号 / 商品</th><th>颜色 / 版型</th><th>尺码</th><th>线下号型</th>{isPrice ? <th>主条码</th> : <th>宽度</th>}<th className="num">张数</th></tr></thead>
+                <tbody>{visibleItems.map((it, idx) => (
+                  <tr key={`${it.skuId}-${idx}`} className={idx === selectedIdx ? 'selected' : ''} onClick={() => setSelectedIdx(idx)}>
+                    <td><div className="lp-code">{it.productCode}</div><div className="lp-muted">{it.productName}</div></td>
+                    <td>{it.colorName} / {it.fitName}</td><td><strong>{it.sizeName}</strong></td>
+                    <td>{formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName)}</td>
+                    {isPrice ? <td className="lp-mono">{it.mainBarcode}</td> : <td>{it.template.careWidth || '—'}</td>}
+                    <td className="num"><strong>{it.quantity}</strong></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            )}
+          </div>
+          <div className="lp-pane-right">
+            <div className="lp-preview-head"><strong>实景样张核对</strong>{selectedItem && <button type="button" className="btn" onClick={() => void handleOpenInBarTender()} disabled={printing}>在 BarTender 中打开</button>}</div>
+            {selectedItem ? (
+              <>
+                <div className="lp-preview-stage">
+                  {previewLoading && <div className="lp-muted">正在由 BarTender 渲染真实样张…</div>}
+                  {!previewLoading && previewPng && <img src={previewPng} alt="BarTender 实景样张" className="lp-preview-img" />}
+                  {!previewLoading && !previewPng && (
+                    <div className="lp-preview-fallback">
+                      <div className="lp-muted">{previewError ?? '连接本机 Windows 小助手后可显示 BarTender 真实 PNG 样张'}</div>
+                      <dl className="lp-kv"><dt>模板文件</dt><dd>{selectedItem.template.fileName} (v{selectedItem.template.version})</dd><dt>款号</dt><dd>{selectedItem.productCode}</dd><dt>颜色 / 版型</dt><dd>{selectedItem.colorName} / {selectedItem.fitName}</dd><dt>线下号型</dt><dd>{formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName)}</dd>{isPrice && <><dt>主条码</dt><dd className="lp-mono">{selectedItem.mainBarcode}</dd></>}</dl>
+                    </div>
+                  )}
+                </div>
+                <div className="lp-preview-foot">点击左侧任意一行可切换核对；打印浓度以 Windows 打印机首选项为准，价格严格沿用 .btw 原模板。</div>
+              </>
+            ) : <div className="lp-empty">暂无可预览的规格</div>}
+          </div>
+        </div>
+        <div className="lp-modal-foot">
+          <button type="button" className="btn" onClick={onClose} disabled={printing}>取消</button>
+          <button type="button" className="btn primary" onClick={() => void handlePrint()} disabled={printing || visibleItems.length === 0 || !bridgeReady}>{printing ? '正在打印…' : `确认打印 ${totalQty} 张${kindLabel}`}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
