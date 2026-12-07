@@ -136,8 +136,9 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const cr = await client.query(`SELECT id,hall_id FROM naijue_erp.replenishment_order WHERE id=ANY($1::uuid[]) AND status<>'WITHDRAWN' FOR UPDATE`, [ids]);
+      const cr = await client.query(`SELECT id,hall_id,status FROM naijue_erp.replenishment_order WHERE id=ANY($1::uuid[]) AND status<>'WITHDRAWN' FOR UPDATE`, [ids]);
       if (cr.rows.length !== ids.length) throw new ReplenishmentError("NOT_FOUND", "包含不存在或已撤回的补货单", 404);
+      if (ids.length > 1 && cr.rows.some(r => String(r.status) !== "PENDING")) throw new ReplenishmentError("ALREADY_COMPLETED", "部分补货单已被他人处理，请刷新列表后重试", 409);
       if (ids.length > 1 && new Set(cr.rows.map(r => String(r.hall_id))).size > 1) throw new ReplenishmentError("CROSS_STORE_BATCH", "批量合箱发货仅支持同一家门店的补货单", 400);
       await client.query(`UPDATE naijue_erp.replenishment_order SET status='COMPLETED',trackings=$2::jsonb,completed_at=$3,completed_by_account_id=$4,updated_at=$3 WHERE id=ANY($1::uuid[])`, [ids, JSON.stringify(trackings), this.now(), actorAccountId]);
       await client.query("COMMIT");
@@ -148,8 +149,11 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const res = await this.query(`UPDATE naijue_erp.replenishment_order SET status='PENDING',completed_at=NULL,completed_by_account_id=NULL,updated_at=$2 WHERE id=$1 AND status='COMPLETED' RETURNING id`, [orderId, this.now()]);
     if (!res.rows.length) throw new ReplenishmentError("NOT_FOUND", "仅已完成的补货单可退回待处理", 404);
   }
-  async markPrinted(orderId: string): Promise<{ readonly printCount: number; readonly printedAt: string }> {
-    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, this.now()]);
+  async markPrinted(orderId: string, idempotent = false): Promise<{ readonly printCount: number; readonly printedAt: string }> {
+    const sql = idempotent
+      ? `UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',printed_at=COALESCE(printed_at,$2),print_count=CASE WHEN print_status='PENDING' THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`
+      : `UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`;
+    const res = await this.query(sql, [orderId, this.now()]);
     if (!res.rows.length) throw new ReplenishmentError("NOT_FOUND", "补货单不存在", 404);
     const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: new Date(String(f.printed_at)).toISOString() };
   }
@@ -158,7 +162,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     await this.query(`UPDATE naijue_erp.replenishment_config SET printer_name=COALESCE($1,printer_name),printer_status=$2,printer_error_message=$3,printer_heartbeat_at=$4,updated_at=$4 WHERE id=1`, [input.printerName, input.printerStatus, input.printerStatus === "ERROR" ? (input.errorMessage ?? "打印机异常") : null, nowIso]);
     const cfg = await this.getConfig(), okWin = inWindow(nowIso, cfg.printWindowStart, cfg.printWindowEnd);
     if (input.printerStatus !== "ONLINE" || !okWin) return { orders: [], inWindow: okWin };
-    const due = await this.query(`SELECT id FROM naijue_erp.replenishment_order WHERE status='PENDING' AND print_status='PENDING' AND print_ready_at<=$1::timestamptz ORDER BY created_at ASC LIMIT 10`, [nowIso]);
+    const due = await this.query(`WITH picked AS (SELECT id FROM naijue_erp.replenishment_order WHERE status='PENDING' AND print_status='PENDING' AND print_ready_at<=$1::timestamptz ORDER BY created_at ASC LIMIT 10 FOR UPDATE SKIP LOCKED) UPDATE naijue_erp.replenishment_order o SET print_status='PRINTED',printed_at=$1::timestamptz,print_count=o.print_count+1,updated_at=$1::timestamptz FROM picked WHERE o.id=picked.id RETURNING o.id`, [nowIso]);
     const orders: ReplenishmentOrderDetailDto[] = [];
     for (const r of due.rows) { const d = await this.getOrderDetail(String(r.id), null); if (d) orders.push(d); }
     return { orders, inWindow: okWin };
