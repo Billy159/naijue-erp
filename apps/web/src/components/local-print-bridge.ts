@@ -293,7 +293,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     if($ok){ $zpos=$i+$marker.Length; break }
   }
   if($zpos -lt 0 -or $zpos+2 -ge $raw.Length -or $raw[$zpos] -ne 0x78 -or $raw[$zpos+1] -ne 0x9c){
-    [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath
+    [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false}
   }
   try{
     $inMs=[System.IO.MemoryStream]::new($raw,$zpos+2,$raw.Length-$zpos-2)
@@ -315,7 +315,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
       $k++
     }
     $outMs=[System.IO.MemoryStream]::new()
-    $i=0; $n=$dec.Length; $patched=$false
+    $i=0; $n=$dec.Length; $patched=$false; $bcPatched=$false
     while($i -lt $n){
       if($i+4 -le $n -and $dec[$i] -eq 0xff -and $dec[$i+1] -eq 0xfe -and $dec[$i+2] -eq 0xff){
         $lb=$dec[$i+3]; $charLen=0; $hdrLen=4
@@ -323,7 +323,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
         $st=$i+$hdrLen; $en=$st+($charLen*2)
         if($charLen -gt 0 -and $en -le $n){
           $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s
-          if($barcode -and (-not $hasNamedBc) -and $bcOrig -and $s.Trim() -eq $bcOrig){ $ns=$barcode }
+          if($barcode -and (-not $hasNamedBc) -and $bcOrig -and $s.Trim() -eq $bcOrig){ $ns=$barcode; $bcPatched=$true }
           if($sizeText){
             if($ns -match '\\b\\d{3}/\\d{2,3}[A-Z]\\b'){ $ns=[regex]::Replace($ns,'\\b\\d{3}/\\d{2,3}[A-Z](?:\\s*\\([^)]*\\))?',{ param($m) $sizeText }) }
             elseif($ns -match '^(?:号型|尺码|规格)[:：]'){ $ns=[regex]::Replace($ns,'^((?:号型|尺码|规格)[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$sizeText }) }
@@ -341,7 +341,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
       }
       $outMs.WriteByte($dec[$i]); $i++
     }
-    if(-not $patched){ $outMs.Dispose(); [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath }
+    if(-not $patched){ $outMs.Dispose(); [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$bcPatched} }
     $newDec=$outMs.ToArray(); $outMs.Dispose()
     $compMs=[System.IO.MemoryStream]::new()
     $compMs.Write([byte[]]@(0x78,0x9c),0,2)
@@ -355,30 +355,35 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     $finalMs=[System.IO.MemoryStream]::new()
     $finalMs.Write($raw,0,$zpos); $finalMs.Write($compBytes,0,$compBytes.Length)
     [System.IO.File]::WriteAllBytes($outPath,$finalMs.ToArray()); $finalMs.Dispose()
-    return $outPath
+    return @{path=$outPath;barcodePatched=$bcPatched}
   }catch{
-    [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath
+    [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false}
   }
 }
 function Set-BtNamedSubStrings($doc,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
+  $bcSet=$false
   foreach($sub in $doc.SubStrings){
     $nm=[string]$sub.Name
-    if($barcode -and ($nm -ieq 'barcode' -or $nm -eq '条码')){ $sub.Value=$barcode }
+    if($barcode -and ($nm -ieq 'barcode' -or $nm -eq '条码')){ $sub.Value=$barcode; $bcSet=$true }
     elseif($sizeText -and ($nm -ieq 'size_text' -or $nm -ieq 'model_text' -or $nm -eq '号型' -or $nm -eq '规格' -or $nm -eq '尺码')){ $sub.Value=$sizeText }
     elseif($colorText -and ($nm -ieq 'color' -or $nm -eq '颜色')){ $sub.Value=$colorText }
     elseif($fitText -and ($nm -ieq 'fit' -or $nm -eq '版型')){ $sub.Value=$fitText }
   }
+  return $bcSet
 }
 function Invoke-BtPrintBatch($job){
   $eng=Get-BtEngine; $printer=[string]$job.printerName; $printed=0
   foreach($item in @($job.items)){
     $src=Get-BtwCachePath ([string]$item.sha256)
     if(-not (Test-Path -LiteralPath $src)){ throw ('本机缓存缺少模板: '+[string]$item.sha256) }
-    $tmp=Patch-BtwTempCopy $src ([string]$item.barcode) ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+    $bc=[string]$item.barcode
+    $patchRes=Patch-BtwTempCopy $src $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+    $tmp=$patchRes.path
     $doc=$null
     try{
       $doc=if($printer){ $eng.Documents.Open($tmp,$printer) }else{ $eng.Documents.Open($tmp) }
-      Set-BtNamedSubStrings $doc ([string]$item.barcode) ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+      $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+      if($bc -and (-not $patchRes.barcodePatched) -and (-not $namedBc)){ throw '该价格牌模板无法替换条码（请用 BarTender 10.1 打开另存或添加命名数据源 barcode）' }
       $qty=[Math]::Max(1,[int]$item.quantity)
       $doc.PrintSetup.IdenticalCopiesOfLabel=$qty
       $res=$doc.Print('NaijueLabelJob',30000)
@@ -395,12 +400,15 @@ function Invoke-BtPreview($req){
   $eng=Get-BtEngine
   $src=Get-BtwCachePath ([string]$req.sha256)
   if(-not (Test-Path -LiteralPath $src)){ throw '本机缓存缺少模板' }
-  $tmp=Patch-BtwTempCopy $src ([string]$req.barcode) ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+  $bc=[string]$req.barcode
+  $patchRes=Patch-BtwTempCopy $src $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+  $tmp=$patchRes.path
   $png=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.png')
   $doc=$null
   try{
     $doc=$eng.Documents.Open($tmp)
-    Set-BtNamedSubStrings $doc ([string]$req.barcode) ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+    $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+    if($bc -and (-not $patchRes.barcodePatched) -and (-not $namedBc)){ throw '该价格牌模板无法替换条码（请用 BarTender 10.1 打开另存或添加命名数据源 barcode）' }
     $doc.ExportImageToFile($png,[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[Seagull.BarTender.Print.OverwriteOptions]::Overwrite) | Out-Null
     $bytes=[System.IO.File]::ReadAllBytes($png)
     return [Convert]::ToBase64String($bytes)

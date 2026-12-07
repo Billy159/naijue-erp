@@ -51,8 +51,12 @@ async function parseErrorMessage(response: Response): Promise<string> {
   return `请求失败（HTTP ${response.status}）`;
 }
 
-export function createLabelApiClient(apiBase = '/api'): LabelApiClient {
-  const base = normalizeBaseUrl(apiBase);
+let defaultLabelApiBase = '/api';
+export function setDefaultLabelApiBase(basePath: string): void {
+  if (typeof basePath === 'string' && basePath.trim().length > 0) defaultLabelApiBase = normalizeBaseUrl(basePath.trim());
+}
+export function createLabelApiClient(apiBase?: string): LabelApiClient {
+  const base = normalizeBaseUrl(apiBase ?? defaultLabelApiBase);
 
   async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     const res = await fetch(`${base}${path}`, {

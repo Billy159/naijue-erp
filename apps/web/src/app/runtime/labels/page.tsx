@@ -17,7 +17,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [qtyMap, setQtyMap] = useState<Record<string, string>>({}), [printBatch, setPrintBatch] = useState<LabelPrintBatchResult | null>(null), [resolvingBatch, setResolvingBatch] = useState(false), [wsError, setWsError] = useState<string | null>(null);
   const [overrideModalOpen, setOverrideModalOpen] = useState(false), [overrideFitId, setOverrideFitId] = useState(''), [overrideDraft, setOverrideDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingOverride, setSavingOverride] = useState(false);
   const [uploadCareWidth, setUploadCareWidth] = useState('6.5cm'), [uploadingSingle, setUploadingSingle] = useState(false);
-  const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0);
+  const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0), tplSeqRef = useRef(0);
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; careWidth: string | null; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
   const [tplSearch, setTplSearch] = useState(''), [tplStatus, setTplStatus] = useState<'ALL' | 'READY' | 'MISSING'>('ALL'), [tplCareWidth, setTplCareWidth] = useState(''), [tplPage, setTplPage] = useState(1);
   const [tplList, setTplList] = useState<LabelTemplateListResult | null>(null), [tplLoading, setTplLoading] = useState(false), [tplTargetProductId, setTplTargetProductId] = useState<string | null>(null), [batchProgress, setBatchProgress] = useState<string | null>(null);
@@ -55,18 +55,22 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   useEffect(() => {
     if (!editSession || editSession.changed) return;
+    const currentEditId = editSession.editId;
     const timer = window.setInterval(async () => {
-      try { const res = await pollLabelBarTenderEdit(editSession.editId); const b64 = res.bytesBase64; if (res.changed && b64) setEditSession(prev => prev ? { ...prev, changed: true, bytesBase64: b64 } : null); }
+      try { const res = await pollLabelBarTenderEdit(currentEditId); const b64 = res.bytesBase64; if (res.changed && b64) setEditSession(prev => prev && prev.editId === currentEditId ? { ...prev, changed: true, bytesBase64: b64 } : prev); }
       catch { /* ignore */ }
     }, 2500);
     return () => window.clearInterval(timer);
   }, [editSession]);
 
   const loadTemplates = async (pageOverride?: number) => {
-    setTplLoading(true);
-    try { setTplList(await api.listTemplates({ labelKind, search: tplSearch.trim(), status: tplStatus, careWidth: labelKind === 'CARE_LABEL' && tplCareWidth ? tplCareWidth : null, page: pageOverride ?? tplPage, pageSize: 50 })); }
-    catch (err) { notify(err instanceof Error ? err.message : '加载模板列表失败'); }
-    finally { setTplLoading(false); }
+    const seq = ++tplSeqRef.current;
+    setTplLoading(true); setTplList(null);
+    try {
+      const res = await api.listTemplates({ labelKind, search: tplSearch.trim(), status: tplStatus, careWidth: labelKind === 'CARE_LABEL' && tplCareWidth ? tplCareWidth : null, page: pageOverride ?? tplPage, pageSize: 50 });
+      if (tplSeqRef.current === seq) setTplList(res);
+    } catch (err) { if (tplSeqRef.current === seq) notify(err instanceof Error ? err.message : '加载模板列表失败'); }
+    finally { if (tplSeqRef.current === seq) setTplLoading(false); }
   };
   useEffect(() => { if (tab === 'templates') void loadTemplates(); }, [tab, labelKind, tplStatus, tplCareWidth, tplPage]);
 

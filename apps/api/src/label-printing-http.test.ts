@@ -171,7 +171,7 @@ test("regression guards: label store SQL schema columns, atomic upsert, /api bas
   assert.match(storeSrc, /ON CONFLICT \(size_group_id, COALESCE\(fit_id, '00000000-0000-0000-0000-000000000000'::uuid\), garment_scope, size_id\) DO UPDATE/);
 
   const apiSrc = readFileSync(new URL("../../web/src/app/runtime/labels/api.ts", import.meta.url), "utf8");
-  assert.match(apiSrc, /createLabelApiClient\(apiBase = '\/api'\)/);
+  assert.match(apiSrc, /let defaultLabelApiBase = '\/api'/);
 
   // Verify model regex replaces full "170/92A(L)" without leaving trailing "(L)"
   const replaced = "号型：170/92A(L)".replace(/\b\d{3}\/\d{2,3}[A-Z](?:\s*\([^)]*\))?/, "175/96A(XL)");

@@ -39,7 +39,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     return [...counts.entries()].map(([width, qty]) => ({ width, qty }));
   }, [effectiveItems, isPrice]);
   const visibleItems = useMemo(() => (isPrice || activeWidthGroup === 'ALL' ? effectiveItems : effectiveItems.filter(it => (it.template.careWidth || '未标注宽度') === activeWidthGroup)), [effectiveItems, isPrice, activeWidthGroup]);
-  const remainingItems = useMemo(() => visibleItems.filter((it, idx) => !printedKeys.has(`${it.skuId}:${idx}`)), [visibleItems, printedKeys]);
+  const remainingItems = useMemo(() => visibleItems.filter(it => !printedKeys.has(it.skuId)), [visibleItems, printedKeys]);
   const totalQty = useMemo(() => remainingItems.reduce((sum, it) => sum + it.quantity, 0), [remainingItems]);
   const selectedItem = visibleItems[selectedIdx] ?? visibleItems[0] ?? null;
   const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
@@ -73,10 +73,11 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
 
   useEffect(() => {
     if (!editSession || editSession.changed) return;
+    const currentEditId = editSession.editId;
     const timer = window.setInterval(async () => {
       try {
-        const res = await pollLabelBarTenderEdit(editSession.editId); const b64 = res.bytesBase64;
-        if (res.changed && b64) setEditSession(prev => prev ? { ...prev, changed: true, bytesBase64: b64 } : null);
+        const res = await pollLabelBarTenderEdit(currentEditId); const b64 = res.bytesBase64;
+        if (res.changed && b64) setEditSession(prev => prev && prev.editId === currentEditId ? { ...prev, changed: true, bytesBase64: b64 } : prev);
       } catch { /* ignore */ }
     }, 2500);
     return () => window.clearInterval(timer);
@@ -105,7 +106,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   };
 
   const handlePrint = async () => {
-    const pending = visibleItems.map((it, idx) => ({ it, key: `${it.skuId}:${idx}` })).filter(x => !printedKeys.has(x.key));
+    const pending = visibleItems.filter(it => !printedKeys.has(it.skuId));
     if (pending.length === 0) return;
     if (!bridgeReady) { setErrorMsg('本机打印小助手未连接或未检测到 BarTender 10.1，请先安装/启动最新版 Windows 小助手'); return; }
     if (!printerName) { setErrorMsg('请先选择标签打印机'); return; }
@@ -113,9 +114,9 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     let sentThisRun = 0;
     try {
       savePreferredLabelPrinter(batch.labelKind, printerName);
-      await syncTemplatesToLocalBridge(api, pending.map(x => x.it.template));
+      await syncTemplatesToLocalBridge(api, pending.map(it => it.template));
       for (let i = 0; i < pending.length; i++) {
-        const { it, key } = pending[i]!;
+        const it = pending[i]!;
         setPrintProgress(`正在打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
         const res = await printLabelsViaBridge({
           printerName,
@@ -123,7 +124,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
           items: [{ sha256: it.template.sha256, barcode: isPrice ? it.mainBarcode : null, sizeText: formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName), colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }],
         });
         sentThisRun += res.printedCount;
-        setPrintedKeys(prev => { const next = new Set(prev); next.add(key); return next; });
+        setPrintedKeys(prev => { const next = new Set(prev); next.add(it.skuId); return next; });
       }
       setSuccessMsg(`已发送 ${sentThisRun} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(sentThisRun);
     } catch (err) {

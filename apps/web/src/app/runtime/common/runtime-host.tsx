@@ -13,6 +13,7 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { ReplicaSession } from './session.ts';
 import type { InventoryLedgerEntry } from '../../../inventory/ledger-contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
+import { setDefaultLabelApiBase } from '../labels/api.ts';
 
 const emptyPasswords = (): OwnPasswordFields => ({ currentPassword: '', newPassword: '', confirmation: '' });
 const captions: Readonly<Record<string, string>> = {
@@ -120,6 +121,7 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
 export function mountNormalReplica(options: ReadyPageOptions & { readonly page: HTMLElement; readonly accountHost: HTMLElement; readonly app: HTMLElement; readonly breadcrumb: HTMLElement; readonly transportMode: 'same-origin-https' | 'approved-synthetic'; readonly prepareRoute?: (route: string, signal: AbortSignal) => Promise<void> }) {
  const { session, page, app, breadcrumb } = options;
  const presentation=createRoutePresentationOwner(page);
+ setDefaultLabelApiBase(session.http.basePath);
  if (options.transportMode === 'same-origin-https' && (location.protocol !== 'https:' || location.origin !== session.http.origin)) throw new TypeError('正常运行需要已配置的同源 HTTPS。');
  app.dataset.replicaTransport = options.transportMode;
  const pages = createReadyPageMounts({ ...options, notify: message => toast(message), inventory: { ...options.inventory, onOpenSource: options.inventory.onOpenSource ?? openInventorySource } }, next => navigate(next), options.prepareRoute), chromeHost = document.createElement('div');
