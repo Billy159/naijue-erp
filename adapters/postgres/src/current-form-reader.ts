@@ -293,7 +293,8 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           const creditLimit = row.credit_limit === undefined || row.credit_limit === null ? null : price(row.credit_limit);
           const balance = row.customer_balance === undefined ? "0.00" : signedPrice(row.customer_balance);
           const balanceScoped = grant.kind !== "all" || identity.role === "SALESPERSON";
-          customerExtras = { priceTier: tier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}) };
+          const visibleTier = identity.role === "SALESPERSON" ? DEFAULT_CUSTOMER_PRICE_TIER : tier;
+          customerExtras = { priceTier: visibleTier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}) };
         }
         return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...((parameters.kind==="customer"||parameters.kind==="warehouse")?{isRecommended:booleanValue(row.is_recommended)}:{}), ...customerExtras });
       };

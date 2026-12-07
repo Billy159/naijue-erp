@@ -295,18 +295,10 @@ export class SalesProposalSession {
     this.#lastCustomerTier = draft.customer?.priceTier ?? null;
     for (const row of draft.settlements) {
       if (row.key !== 'local-settlement-saved-zero') this.#savedSettlementKeys.add(row.key);
-    }
-    const singleBalancedSaved = draft.settlements.length === 1 && !draft.settlementFactsMissing && !this.#savedSignedSale && !isNonRetailCustomer(draft.customer) && (() => {
-      try {
-        const netDue = this.#computeNetDue(draft, emptyEntries(), null);
-        if (netDue === null) return false;
-        const row = draft.settlements[0]!;
-        if (!row.method) return false;
-        return ((row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount)) === netDue;
-      } catch { return false; }
-    })();
-    if (!singleBalancedSaved) {
-      for (const row of draft.settlements) this.#manualSettlementKeys.add(row.key);
+      // Saved draft settlements are explicit recorded payments and must not be silently
+      // overwritten when lines change after reopening (including when a salesperson's
+      // customer priceTier is masked to retail_price).
+      this.#manualSettlementKeys.add(row.key);
     }
     this.#publish({ draft, dirty, entries: emptyEntries(), lineEdit: null, errors: [], notice: null, totals: null }); return true;
   }
