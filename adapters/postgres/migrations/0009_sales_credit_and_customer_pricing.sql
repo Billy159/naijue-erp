@@ -27,6 +27,9 @@ ALTER TABLE naijue_erp.customer ADD CONSTRAINT customer_credit_limit_check CHECK
   credit_limit IS NULL OR credit_limit >= 0::numeric
 );
 
+GRANT INSERT(price_tier, credit_limit), UPDATE(price_tier, credit_limit)
+  ON TABLE naijue_erp.customer TO erp_unified27_runtime_2393dbc6db9581c2;
+
 CREATE INDEX IF NOT EXISTS sales_header_customer_approved_runtime_idx
   ON naijue_erp.sales_header (customer_id)
   WHERE status = 'APPROVED'::text AND stock_basis = 'RUNTIME_LEDGER'::text;

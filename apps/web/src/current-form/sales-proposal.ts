@@ -84,8 +84,8 @@ export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailP
 export function isNonRetailCustomer(customer: CurrentSalesReferenceItem | null | undefined): boolean {
   return !!customer?.priceTier && customer.priceTier !== 'retail_price';
 }
-export function isExplicitZeroSettlementRow(row: { readonly method: CurrentSalesReferenceItem | null; readonly account: CurrentSalesReferenceItem | null; readonly amount: string }): boolean {
-  if (row.method || row.account || row.amount.trim() === '') return false;
+export function isExplicitZeroSettlementRow(row: { readonly amount: string }): boolean {
+  if (row.amount.trim() === '') return false;
   try { return amount(row.amount) === 0n; } catch { return false; }
 }
 export function salesProposalCreditStatus(
@@ -729,11 +729,6 @@ export class SalesProposalSession {
         direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: val }] });
     }
     const val = raw.startsWith('-') ? raw.slice(1) : raw;
-    const isZero = val.trim() !== '' && (() => { try { return amount(val) === 0n; } catch { return false; } })();
-    if (isZero) {
-      this.#manualSettlementKeys.add(key);
-      return this.#edit({ ...this.#state.draft, settlements: this.#state.draft.settlements.map(row => row.key === key ? { ...row, method: null, account: null, direction: 'RECEIVE', amount: val } : row) });
-    }
     return this.updateSettlement(key, { direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: val });
   }
   updateSettlement(key: string, patch: { readonly amount?: string; readonly direction?: 'RECEIVE' | 'REFUND' }): boolean {
@@ -974,7 +969,14 @@ export class SalesProposalSession {
       const autoDeal = updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? '');
       return { ...row, product: updated, dealPrice: autoDeal, pricingRule: 'UNIT_PRICE', discount: '' };
     };
-    const nextLines = this.#state.draft.lines.map(updateProductPrice);
+    const nextLines = this.#state.draft.lines.map(row => {
+      const updated = refreshed.get(row.product.id);
+      if (!updated) return row;
+      const { sourceLine: _oldSource, ...rest } = row;
+      if (row.isGift === true) return { ...rest, key: `local-line-${++this.#nextLine}`, product: updated };
+      const autoDeal = updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? '');
+      return { ...rest, key: `local-line-${++this.#nextLine}`, product: updated, dealPrice: autoDeal, pricingRule: 'UNIT_PRICE' as const, discount: '' };
+    });
     const nextEntries = {
       IN: this.#state.entries.IN.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
       OUT: this.#state.entries.OUT.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
