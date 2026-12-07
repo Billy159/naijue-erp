@@ -16,7 +16,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null), [workspace, setWorkspace] = useState<LabelProductWorkspace | null>(null), [wsLoading, setWsLoading] = useState(false);
   const [qtyMap, setQtyMap] = useState<Record<string, string>>({}), [printBatch, setPrintBatch] = useState<LabelPrintBatchResult | null>(null), [resolvingBatch, setResolvingBatch] = useState(false), [wsError, setWsError] = useState<string | null>(null);
   const [overrideModalOpen, setOverrideModalOpen] = useState(false), [overrideFitId, setOverrideFitId] = useState(''), [overrideDraft, setOverrideDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingOverride, setSavingOverride] = useState(false);
-  const [uploadCareWidth, setUploadCareWidth] = useState('6.5cm'), [uploadingSingle, setUploadingSingle] = useState(false);
+  const [uploadCareWidth, setUploadCareWidth] = useState(''), [uploadingSingle, setUploadingSingle] = useState(false);
   const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0), tplSeqRef = useRef(0), labelKindRef = useRef<LabelKind>('PRICE_TAG'), selectedProductIdRef = useRef<string | null>(null);
   labelKindRef.current = labelKind;
   selectedProductIdRef.current = selectedProductId;
@@ -48,7 +48,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       const ws = await api.readProductWorkspace(productId, kind);
       if (wsSeqRef.current === seq) {
         setWorkspace(ws);
-        if (kind === 'CARE_LABEL') setUploadCareWidth(ws.template?.careWidth || '6.5cm');
+        if (kind === 'CARE_LABEL') setUploadCareWidth(ws.template?.careWidth ?? '');
       }
     } catch (err) {
       if (wsSeqRef.current === seq) setWsError(err instanceof Error ? err.message : '加载商品规格失败');
@@ -160,8 +160,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     let ok = 0, skip = 0; const failed: string[] = [];
     for (let i = 0; i < btwFiles.length; i++) {
       const file = btwFiles[i]!; setBatchProgress(`正在处理 (${i + 1}/${btwFiles.length})：${file.name}`);
-      const rawCode = file.name.replace(/\.btw$/i, '').trim();
-      if (!rawCode) { skip++; failed.push(`${file.name}(未识别款号)`); continue; }
+      const rawCode = file.name.replace(/\.btw$/i, '');
+      if (!rawCode || rawCode.trim() !== rawCode) { skip++; failed.push(`${file.name}(未识别款号)`); continue; }
       try {
         const res = await api.searchProducts({ search: rawCode, labelKind, page: 1, pageSize: 10 });
         const exact = res.items.find(it => it.productCode === rawCode) ?? null;
@@ -279,8 +279,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   {workspace.template && <button type="button" className="btn" onClick={() => void handleOpenTemplateInBarTender(workspace.productId, labelKind, workspace.template!)}>在 BarTender 中打开</button>}
                   {p.canManageTemplates && (
                     <>
-                      {labelKind === 'CARE_LABEL' && <select className="lp-input-sm" value={uploadCareWidth} onChange={e => setUploadCareWidth(e.target.value)}>{CARE_WIDTH_OPTIONS.map(w => <option key={w} value={w}>{w}</option>)}</select>}
-                      <input ref={singleFileInputRef} type="file" accept=".btw" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void handleUploadForProduct(workspace.productId, f, uploadCareWidth); }} />
+                      {labelKind === 'CARE_LABEL' && <select className="lp-input-sm" value={uploadCareWidth} onChange={e => setUploadCareWidth(e.target.value)}><option value="">未标注 / 保持原宽度</option>{CARE_WIDTH_OPTIONS.map(w => <option key={w} value={w}>{w}</option>)}</select>}
+                      <input ref={singleFileInputRef} type="file" accept=".btw" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void handleUploadForProduct(workspace.productId, f, uploadCareWidth || null); }} />
                       <button type="button" className="btn" disabled={uploadingSingle} onClick={() => singleFileInputRef.current?.click()}>{uploadingSingle ? '上传中…' : workspace.template ? '替换 .btw' : '上传 .btw'}</button>
                       <button type="button" className="btn" onClick={openOverrideModal}>本款号型特例</button>
                     </>

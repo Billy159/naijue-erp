@@ -5,7 +5,7 @@ import { ensureLabelPrintingStyles } from './styles.ts';
 
 export interface DocumentLabelLineInput { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: number; }
 export interface DocumentLabelHeaderActionsProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly documentNumber: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; }
-export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly rowTitle: string; readonly lines: readonly DocumentLabelLineInput[]; }
+export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly rowTitle: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; }
 
 function mergeDocumentLabelLines(lines: readonly DocumentLabelLineInput[]): readonly DocumentLabelLineInput[] {
   const bySku = new Map<string, DocumentLabelLineInput>();
@@ -65,8 +65,8 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
   };
   return (
     <>
-      <button type="button" className="lp-link-btn" onClick={() => openPicker('PRICE_TAG')}>打价格牌</button>
-      {p.mode === 'BOTH' && <button type="button" className="lp-link-btn" onClick={() => openPicker('CARE_LABEL')}>打洗水唛</button>}
+      <button type="button" className="lp-link-btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled} onClick={() => openPicker('PRICE_TAG')}>打价格牌</button>
+      {p.mode === 'BOTH' && <button type="button" className="lp-link-btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled} onClick={() => openPicker('CARE_LABEL')}>打洗水唛</button>}
       {pickKind && (
         <div className="lp-modal-backdrop" role="dialog" aria-modal="true" aria-label="选码打印">
           <div className="lp-modal-card compact">
