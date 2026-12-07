@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS naijue_erp.replenishment_order (
   client_request_key text UNIQUE,
   note text, print_ready_at timestamptz NOT NULL,
   print_status text NOT NULL DEFAULT 'PENDING' CHECK (print_status = ANY (ARRAY['PENDING'::text,'PRINTED'::text])),
-  print_claimed_at timestamptz,
+  print_claimed_at timestamptz, print_claim_source text,
   printed_at timestamptz, agent_acked_at timestamptz, last_confirmed_claim_at timestamptz, print_count integer NOT NULL DEFAULT 0 CHECK (print_count >= 0),
   trackings jsonb NOT NULL DEFAULT '[]'::jsonb, completed_at timestamptz,
   completed_by_account_id uuid REFERENCES naijue_erp.user_account(id),

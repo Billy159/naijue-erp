@@ -10,16 +10,19 @@ import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-f
 import { SourceSingle } from './source-controls.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentShipModal, ReplenishmentTransferModal } from './replenishment-modals.tsx';
 
+interface PendingTransferDraftReq { sig: string; key: string; businessDate: string; fromWarehouseId: string; toWarehouseId: string; note: string }
 const transferReqStorageKey = (accountId: string, orderId: string) => `naijue.replenish.transfer.req.${accountId}.${orderId}`;
-function loadTransferReqKey(accountId: string, orderId: string): { sig: string; key: string } | null {
+function loadTransferReqKey(accountId: string, orderId: string): PendingTransferDraftReq | null {
   try {
     const raw = window.localStorage.getItem(transferReqStorageKey(accountId, orderId));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { sig?: unknown; key?: unknown };
-    return typeof parsed.sig === 'string' && typeof parsed.key === 'string' && parsed.key ? { sig: parsed.sig, key: parsed.key } : null;
+    const p = JSON.parse(raw) as Partial<PendingTransferDraftReq>;
+    return typeof p.sig === 'string' && typeof p.key === 'string' && p.key && typeof p.businessDate === 'string' && typeof p.fromWarehouseId === 'string' && typeof p.toWarehouseId === 'string' && typeof p.note === 'string'
+      ? { sig: p.sig, key: p.key, businessDate: p.businessDate, fromWarehouseId: p.fromWarehouseId, toWarehouseId: p.toWarehouseId, note: p.note }
+      : null;
   } catch { return null; }
 }
-function saveTransferReqKey(accountId: string, orderId: string, val: { sig: string; key: string } | null) {
+function saveTransferReqKey(accountId: string, orderId: string, val: PendingTransferDraftReq | null) {
   try {
     const k = transferReqStorageKey(accountId, orderId);
     if (val) window.localStorage.setItem(k, JSON.stringify(val));
@@ -31,7 +34,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
   const isSales = p.role === 'SALESPERSON';
   const [order, setOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [error, setError] = useState(''), [tick, setTick] = useState(0);
   const [shipOpen, setShipOpen] = useState(false), [printOpen, setPrintOpen] = useState(false), [logisticsOpen, setLogisticsOpen] = useState(false), [transferOpen, setTransferOpen] = useState(false);
-  const transferKeyRef = useRef<{ sig: string; key: string } | null>(null);
+  const transferKeyRef = useRef<PendingTransferDraftReq | null>(null);
 
   useEffect(() => {
     setError(''); const signal = p.scope.signal;
@@ -55,21 +58,34 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
     if (!order.sourceWarehouseId || !order.targetWarehouseId) { p.notify('缺少多立方总仓或营业厅默认仓库配置'); return; }
     p.onWritingChange?.(true);
     try {
-      const fresh = (await p.client.getDetail(order.id, p.scope.signal)).order;
-      if (fresh.canWithdraw || (fresh.printStatus === 'PENDING' && new Date(fresh.printReadyAt).getTime() > Date.now())) throw new Error('该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单');
-      const fromWarehouseId = fresh.sourceWarehouseId ?? order.sourceWarehouseId;
-      const toWarehouseId = fresh.targetWarehouseId ?? order.targetWarehouseId;
-      if (!fromWarehouseId || !toWarehouseId) throw new Error('缺少多立方总仓或营业厅默认仓库配置');
-      const sig = `${fresh.businessDate}|${fromWarehouseId}|${toWarehouseId}|${lines.map(l => `${l.skuId}:${l.quantity}`).join(',')}`;
+      const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
       const existing = transferKeyRef.current ?? loadTransferReqKey(p.accountId, order.id);
-      const entry = existing && existing.sig === sig ? existing : { sig, key: p.newRequestKey() };
+      let entry: PendingTransferDraftReq;
+      if (existing && existing.sig === sig) {
+        entry = existing;
+      } else {
+        const fresh = (await p.client.getDetail(order.id, p.scope.signal)).order;
+        if (fresh.canWithdraw || (fresh.printStatus === 'PENDING' && new Date(fresh.printReadyAt).getTime() > Date.now())) throw new Error('该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单');
+        const fromWarehouseId = fresh.sourceWarehouseId ?? order.sourceWarehouseId;
+        const toWarehouseId = fresh.targetWarehouseId ?? order.targetWarehouseId;
+        if (!fromWarehouseId || !toWarehouseId) throw new Error('缺少多立方总仓或营业厅默认仓库配置');
+        const note = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ''}`.slice(0, 200);
+        entry = { sig, key: p.newRequestKey(), businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note };
+      }
       transferKeyRef.current = entry;
       saveTransferReqKey(p.accountId, order.id, entry);
-      const noteText = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ''}`.slice(0, 200);
-      const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: entry.key, expectedVersion: null, proposal: { transferId: null, businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note: noteText, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
-      transferKeyRef.current = null;
-      saveTransferReqKey(p.accountId, order.id, null);
-      p.notify('已生成调拨单草稿'); p.onWritingChange?.(false); p.openTransferEdit(res.transferId);
+      try {
+        const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: entry.key, expectedVersion: null, proposal: { transferId: null, businessDate: entry.businessDate, fromWarehouseId: entry.fromWarehouseId, toWarehouseId: entry.toWarehouseId, note: entry.note, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
+        transferKeyRef.current = null;
+        saveTransferReqKey(p.accountId, order.id, null);
+        p.notify('已生成调拨单草稿'); p.onWritingChange?.(false); p.openTransferEdit(res.transferId);
+      } catch (err) {
+        if (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500) {
+          transferKeyRef.current = null;
+          saveTransferReqKey(p.accountId, order.id, null);
+        }
+        throw err;
+      }
     } finally { p.onWritingChange?.(false); }
   };
 

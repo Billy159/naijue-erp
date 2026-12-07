@@ -25,17 +25,29 @@ export function buildReplenishmentMatrixGroups(lines: readonly ReplenishmentLine
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export const formatBeijingTime = (iso: string | null) => { if (!iso) return '—'; const d = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString(); return `${d.slice(0, 10)} ${d.slice(11, 16)}`; };
 export function buildReplenishmentA4PrintHtml(order: ReplenishmentOrderDetailDto): string {
-  const groups = buildReplenishmentMatrixGroups(order.lines), maxCols = Math.max(5, ...groups.map(g => g.sizes.length)), pad = (sz: readonly string[]) => Array.from({ length: maxCols }, (_, i) => sz[i] ?? '');
+  const MAX_BAND_SIZES = 7;
+  const groups = buildReplenishmentMatrixGroups(order.lines);
   let tableHtml = `<table><tbody><tr><td style="padding:20px;color:#4b5563;">（本单无具体款号明细，请看下方备注需求）</td></tr></tbody></table>`;
   if (groups.length) {
-    let seq = 1, bodyRows = ''; const first = pad(groups[0]!.sizes);
-    groups.forEach((g, gi) => {
-      const p = pad(g.sizes);
-      if (gi > 0) bodyRows += `<tr class="sub-head"><td colspan="4" style="text-align:left;padding-left:6px;">尺码组切换：${esc(g.label)}</td>${p.map(s => `<td>${esc(s)}</td>`).join('')}<td>小计</td></tr>`;
-      for (const r of g.rows) bodyRows += `<tr><td>${seq++}</td><td>${esc(r.productName)}</td><td style="font-family:monospace;font-weight:700;">${esc(r.productCode)}</td><td>${esc(r.colorLabel)}</td>${p.map(s => `<td style="font-weight:${s && r.qtyBySize[s] ? 700 : 400};">${s && r.qtyDisplayBySize[s] ? esc(r.qtyDisplayBySize[s]!) : ''}</td>`).join('')}<td style="font-weight:700;">${r.totalQuantity}</td></tr>`;
-    });
-    bodyRows += `<tr style="font-weight:700;"><td colspan="${4 + maxCols}" style="text-align:right;padding-right:8px;">合 计</td><td>${order.totalQuantity}</td></tr>`;
-    tableHtml = `<table><thead><tr><th style="width:32px;">序</th><th>存货名称</th><th style="width:96px;">款号</th><th style="width:68px;">颜色</th>${first.map(s => `<th style="width:44px;">${esc(s)}</th>`).join('')}<th style="width:48px;">数量</th></tr></thead><tbody>${bodyRows}</tbody></table>`;
+    const tables: string[] = [];
+    for (const g of groups) {
+      const bandCount = Math.max(1, Math.ceil(g.sizes.length / MAX_BAND_SIZES));
+      for (let bi = 0; bi < bandCount; bi++) {
+        const bandSizes = g.sizes.slice(bi * MAX_BAND_SIZES, (bi + 1) * MAX_BAND_SIZES);
+        const bandRows = bandCount === 1 ? g.rows : g.rows.filter(r => bandSizes.some(s => (r.qtyBySize[s] ?? 0) > 0));
+        if (!bandRows.length) continue;
+        let seq = 1;
+        const rowsHtml = bandRows.map(r => {
+          const rowQty = bandSizes.reduce((acc, s) => acc + (r.qtyBySize[s] ?? 0), 0);
+          return `<tr><td>${seq++}</td><td>${esc(r.productName)}</td><td style="font-family:monospace;font-weight:700;">${esc(r.productCode)}</td><td>${esc(r.colorLabel)}</td>${bandSizes.map(s => `<td style="font-weight:${r.qtyBySize[s] ? 700 : 400};">${r.qtyDisplayBySize[s] ? esc(r.qtyDisplayBySize[s]!) : ''}</td>`).join('')}<td style="font-weight:700;">${rowQty}</td></tr>`;
+        }).join('');
+        const bandSum = bandRows.reduce((acc, r) => acc + bandSizes.reduce((sAcc, s) => sAcc + (r.qtyBySize[s] ?? 0), 0), 0);
+        const cap = groups.length > 1 || bandCount > 1 ? `<div style="font-size:11px;font-weight:700;margin:${tables.length ? '8px' : '0'} 0 4px;color:#111827;">${esc(g.label)}${bandCount > 1 ? `（第 ${bi + 1}/${bandCount} 组尺码）` : ''}</div>` : '';
+        tables.push(`${cap}<table><thead><tr><th style="width:28px;">序</th><th>存货名称</th><th style="width:94px;">款号</th><th style="width:66px;">颜色</th>${bandSizes.map(s => `<th style="width:44px;">${esc(s)}</th>`).join('')}<th style="width:46px;">数量</th></tr></thead><tbody>${rowsHtml}<tr style="font-weight:700;"><td colspan="${4 + bandSizes.length}" style="text-align:right;padding-right:8px;">${groups.length === 1 && bandCount === 1 ? '合 计' : '本组小计'}</td><td>${bandSum}</td></tr></tbody></table>`);
+      }
+    }
+    const grandTotal = tables.length > 1 ? `<div style="margin-top:6px;text-align:right;font-weight:700;font-size:13px;">整单合计：${order.totalQuantity} 件</div>` : '';
+    tableHtml = tables.join('') + grandTotal;
   }
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${esc(order.number)} · 奈爵服饰补货配货单</title><style>@page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{margin:0;background:#fff;color:#000;font-family:"Songti SC","SimSun","PingFang SC",serif;font-size:12px}.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:10px}.title{font-size:20px;font-weight:700;letter-spacing:1px}.sub{font-size:12px;color:#374151;margin-top:4px}.store-box{font-size:22px;font-weight:800;border:2px solid #000;padding:4px 14px}.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 12px;margin-bottom:10px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #111827;padding:5px 4px;text-align:center;vertical-align:middle;word-break:break-all}th,tr.sub-head td{background:#f3f4f6;font-weight:700}.note{margin-top:10px;border:1px solid #111827;padding:8px 10px;min-height:44px}.sign{margin-top:22px;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.sign div{border-bottom:1px solid #4b5563;padding-bottom:5px}</style></head><body><div class="head"><div><div class="title">奈爵服饰 · 补货配货单</div><div class="sub">出货仓：${esc(order.sourceWarehouseName)}</div></div><div class="store-box">${esc(order.storeName)}</div></div><div class="meta"><div><strong>单据编号：</strong><span style="font-family:monospace;">${esc(order.number)}</span></div><div><strong>提交时间：</strong>${esc(formatBeijingTime(order.createdAt))}</div><div><strong>填写营业员：</strong>${esc(order.authorName)}</div><div><strong>打印时间：</strong>${esc(formatBeijingTime(order.printedAt ?? new Date().toISOString()))}</div><div><strong>打印次数：</strong>第 ${Math.max(1, order.printCount)} 次</div><div><strong>整单补货总数：</strong><strong>${order.totalQuantity} 件</strong></div></div>${tableHtml}<div class="note"><strong>门店备注 / 辅料需求：</strong>${esc(order.note || '—')}</div><div class="sign"><div>配货人：</div><div>复核 / 打包：</div><div>快递单号：${esc(order.trackings.map(t => t.no).join(' / '))}</div></div></body></html>`;
 }
