@@ -445,6 +445,6 @@ test('product management HTTP enforces readBudgetMs timeout (503) and reader rej
         return { rowCount: 0, rows: [] };
       },
     }),
-  });
+  }, { profile: 'EXACT27', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', async assertReady() {} });
   await assert.rejects(reader.readList({ actor, grant: { kind: 'all', totalStock: 'all-warehouses' }, parameters: { page: 1, pageSize: 100, filter: { productIds: [], categoryIds: [], years: [], seasonIds: [], supplierIds: [], fitIds: [], thicknesses: [], shapeCodes: [] } }, signal: new AbortController().signal }), /Native inventory facts are inconsistent/);
 });

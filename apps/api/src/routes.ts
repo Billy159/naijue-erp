@@ -164,7 +164,7 @@ export function registerProductRoutes(app: FastifyInstance, { pool, options, aut
     app.register(createProductManagementQueryHttpPlugin({ authenticate, dependencies: { authorization: extensions.productManagement, reader: new PostgresProductManagementQueryReader(pool, issuer?.ordinaryRead) } }));
     if (issuer) app.register(createProductDetailsQueryHttpPlugin({ authenticate, dependencies: { authorization: extensions.productDetails, reader: new PostgresProductDetailsQueryReader(pool, issuer.ordinaryRead), stockReader: new Ordinary27ProductWarehouseStockReader(pool, policies.inventory, issuer.ordinaryRead) } }));
   }
-  if (options.productManagementRead) app.register(createProductManagementQueryHttpPlugin({ authenticate, dependencies: { authorization: options.productManagementRead.authorization, reader: new PostgresProductManagementQueryReader(pool, issuer?.ordinaryRead) } }));
+  if (options.productManagementRead) app.register(createProductManagementQueryHttpPlugin({ authenticate, dependencies: { authorization: options.productManagementRead.authorization, reader: new PostgresProductManagementQueryReader(pool) } }));
 }
 export function registerSettingsRoutes(app: FastifyInstance, { pool, options, auth: { authenticate, authenticateParty }, issuer, maintenanceProof, extensions }: { readonly pool: PgPool; readonly options: PostgresApplicationApiOptions; readonly auth: RegisteredAuthRoutes; readonly issuer: Runtime27CommandIssuer | null; readonly maintenanceProof: Runtime27MaintenanceCapabilities | null; readonly extensions: SourceConfirmedApplicationReadAuthorization | null }): void {
   const now = options.authentication.now, work = options.authentication.work!, newId = () => randomUUID();
