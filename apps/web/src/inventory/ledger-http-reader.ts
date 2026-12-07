@@ -61,16 +61,30 @@ export function checkedLedgerPage(value: unknown, parameters: InventoryLedgerQue
       if (item.reversesEntryId !== null && uuid(item.reversesEntryId) === entryId) return invalid();
       const kind = (item.source as { kind?: unknown } | null)?.kind;
       if ((kind === 'HISTORY_REVISION') !== historyRevision) return invalid();
-      if (kind === 'SALES') { const source = object(item.source, ['kind', 'salesId', 'salesLineId', 'endpoint']); uuid(source.salesId); uuid(source.salesLineId); if (baseline || source.endpoint !== 'SALES_WAREHOUSE') return invalid(); }
-      else if (kind === 'TRANSFER') { const source = object(item.source, ['kind', 'transferId', 'transferLineId', 'endpoint']); uuid(source.transferId); uuid(source.transferLineId); if (baseline || !['FROM', 'TO'].includes(source.endpoint as string)) return invalid(); }
-      else if (kind === 'PURCHASE') { const source = object(item.source, ['kind', 'purchaseId', 'purchaseLineId', 'endpoint']); uuid(source.purchaseId); uuid(source.purchaseLineId); if (baseline || source.endpoint !== 'PURCHASE_WAREHOUSE') return invalid(); }
+      if (kind === 'SALES') {
+        const source = object(item.source, ['kind', 'salesId', 'salesLineId', 'endpoint']);
+        if (baseline || source.endpoint !== 'SALES_WAREHOUSE') return invalid();
+        if (!(source.salesId === null && source.salesLineId === null)) { uuid(source.salesId); uuid(source.salesLineId); }
+      }
+      else if (kind === 'TRANSFER') {
+        const source = object(item.source, ['kind', 'transferId', 'transferLineId', 'endpoint']);
+        if (baseline || !['FROM', 'TO'].includes(source.endpoint as string)) return invalid();
+        if (!(source.transferId === null && source.transferLineId === null)) { uuid(source.transferId); uuid(source.transferLineId); }
+      }
+      else if (kind === 'PURCHASE') {
+        const source = object(item.source, ['kind', 'purchaseId', 'purchaseLineId', 'endpoint']);
+        if (baseline || source.endpoint !== 'PURCHASE_WAREHOUSE') return invalid();
+        if (!(source.purchaseId === null && source.purchaseLineId === null)) { uuid(source.purchaseId); uuid(source.purchaseLineId); }
+      }
       else if (kind === 'HISTORY_REVISION') {
         if ((item.source as { documentKind?: unknown }).documentKind === 'SALES') {
           const source = object(item.source, ['kind', 'documentKind', 'revisionId', 'salesId', 'salesLineId', 'endpoint']);
-          uuid(source.revisionId); uuid(source.salesId); uuid(source.salesLineId); if (source.endpoint !== 'SALES_WAREHOUSE') return invalid();
+          if (source.endpoint !== 'SALES_WAREHOUSE') return invalid();
+          if (!(source.revisionId === null && source.salesId === null && source.salesLineId === null)) { uuid(source.revisionId); uuid(source.salesId); uuid(source.salesLineId); }
         } else {
           const source = object(item.source, ['kind', 'documentKind', 'revisionId', 'transferId', 'transferLineId', 'endpoint']);
-          uuid(source.revisionId); uuid(source.transferId); uuid(source.transferLineId); if (source.documentKind !== 'TRANSFER' || !['FROM', 'TO'].includes(source.endpoint as string)) return invalid();
+          if (source.documentKind !== 'TRANSFER' || !['FROM', 'TO'].includes(source.endpoint as string)) return invalid();
+          if (!(source.revisionId === null && source.transferId === null && source.transferLineId === null)) { uuid(source.revisionId); uuid(source.transferId); uuid(source.transferLineId); }
         }
       }
       else if (kind === 'CUTOFF_BASELINE') { const source = object(item.source, ['kind', 'importBatchId', 'endpoint']); uuid(source.importBatchId); if (!baseline || source.endpoint !== 'IMPORT_BASELINE') return invalid(); }

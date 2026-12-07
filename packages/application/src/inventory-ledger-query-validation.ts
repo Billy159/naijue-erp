@@ -58,39 +58,61 @@ function selection(kind: EntityKind, value: unknown) {
   const row = record(value, ["id", "label"], invalidInventoryLedgerResponse);
   return Object.freeze({ id: id(kind, row.id, invalidInventoryLedgerResponse), label: text(row.label, invalidInventoryLedgerResponse) });
 }
-function source(value: unknown): InventoryLedgerSource {
+function source(value: unknown, allowMaskedSource: boolean): InventoryLedgerSource {
   const reject: Reject = invalidInventoryLedgerResponse;
   if (!value || typeof value !== "object") reject();
   const kind = (value as { kind?: unknown }).kind;
   if (kind === "SALES") {
     const row = record(value, ["kind", "salesId", "salesLineId", "endpoint"], reject); if (row.endpoint !== "SALES_WAREHOUSE") reject();
+    if (allowMaskedSource && row.salesId === null && row.salesLineId === null) {
+      return Object.freeze({ kind, salesId: null, salesLineId: null, endpoint: "SALES_WAREHOUSE" });
+    }
     return Object.freeze({ kind, salesId: id("sales", row.salesId, reject), salesLineId: id("salesLine", row.salesLineId, reject), endpoint: "SALES_WAREHOUSE" });
   }
   if (kind === "TRANSFER") {
     const row = record(value, ["kind", "transferId", "transferLineId", "endpoint"], reject); if (row.endpoint !== "FROM" && row.endpoint !== "TO") reject();
+    if (allowMaskedSource && row.transferId === null && row.transferLineId === null) {
+      return Object.freeze({ kind, transferId: null, transferLineId: null, endpoint: row.endpoint });
+    }
     return Object.freeze({ kind, transferId: id("transfer", row.transferId, reject), transferLineId: id("transferLine", row.transferLineId, reject), endpoint: row.endpoint });
   }
   if (kind === "PURCHASE") {
     const row = record(value, ["kind", "purchaseId", "purchaseLineId", "endpoint"], reject); if (row.endpoint !== "PURCHASE_WAREHOUSE") reject();
+    if (allowMaskedSource && row.purchaseId === null && row.purchaseLineId === null) {
+      return Object.freeze({ kind, purchaseId: null, purchaseLineId: null, endpoint: "PURCHASE_WAREHOUSE" });
+    }
     return Object.freeze({ kind, purchaseId: id("purchase", row.purchaseId, reject), purchaseLineId: id("purchaseLine", row.purchaseLineId, reject), endpoint: "PURCHASE_WAREHOUSE" });
   }
   if (kind === "HISTORY_REVISION") {
     if ((value as { documentKind?: unknown }).documentKind === "SALES") {
       const row = record(value, ["kind", "documentKind", "revisionId", "salesId", "salesLineId", "endpoint"], reject); if (row.endpoint !== "SALES_WAREHOUSE") reject();
+      if (allowMaskedSource && row.revisionId === null && row.salesId === null && row.salesLineId === null) {
+        return Object.freeze({ kind, documentKind: "SALES", revisionId: null, salesId: null, salesLineId: null, endpoint: "SALES_WAREHOUSE" });
+      }
       return Object.freeze({ kind, documentKind: "SALES", revisionId: id("operation", row.revisionId, reject), salesId: id("sales", row.salesId, reject), salesLineId: id("salesLine", row.salesLineId, reject), endpoint: "SALES_WAREHOUSE" });
     }
     const row = record(value, ["kind", "documentKind", "revisionId", "transferId", "transferLineId", "endpoint"], reject); if (row.documentKind !== "TRANSFER" || row.endpoint !== "FROM" && row.endpoint !== "TO") reject();
+    if (allowMaskedSource && row.revisionId === null && row.transferId === null && row.transferLineId === null) {
+      return Object.freeze({ kind, documentKind: "TRANSFER", revisionId: null, transferId: null, transferLineId: null, endpoint: row.endpoint });
+    }
     return Object.freeze({ kind, documentKind: "TRANSFER", revisionId: id("operation", row.revisionId, reject), transferId: id("transfer", row.transferId, reject), transferLineId: id("transferLine", row.transferLineId, reject), endpoint: row.endpoint });
   }
   if (kind !== "CUTOFF_BASELINE") reject();
   const row = record(value, ["kind", "importBatchId", "endpoint"], reject); if (row.endpoint !== "IMPORT_BASELINE") reject();
   return Object.freeze({ kind, importBatchId: id("operation", row.importBatchId, reject), endpoint: "IMPORT_BASELINE" });
 }
-function entry(value: unknown, numbered: boolean): InventoryLedgerEntry {
+function isSourceMasked(provenance: InventoryLedgerSource): boolean {
+  if (provenance.kind === "SALES") return provenance.salesId === null;
+  if (provenance.kind === "TRANSFER") return provenance.transferId === null;
+  if (provenance.kind === "PURCHASE") return provenance.purchaseId === null;
+  if (provenance.kind === "HISTORY_REVISION") return provenance.revisionId === null;
+  return false;
+}
+function entry(value: unknown, numbered: boolean, allowMaskedSource: boolean): InventoryLedgerEntry {
   const reject: Reject = invalidInventoryLedgerResponse;
   const hasAnchor = value !== null && typeof value === "object" && Object.hasOwn(value, "baselineAnchorOperationId");
   const row = record(value, ["id", "operationId", "eventKind", "quantityDelta", "source", "sourceDocumentVersion", "reversesEntryId", ...(hasAnchor ? ["baselineAnchorOperationId"] : []), "businessDate", "postedAt", ...(numbered ? ["display"] : [])], reject);
-  const provenance = source(row.source);
+  const provenance = source(row.source, allowMaskedSource);
   if (!["APPROVE", "UNAPPROVE", "CUTOFF_BASELINE", "HISTORY_REVISION"].includes(row.eventKind as string)) reject();
   const eventKind = row.eventKind as InventoryLedgerEntry["eventKind"];
   try { if (quantity(row.quantityDelta as string) === 0n) reject(); } catch { reject(); }
@@ -114,6 +136,7 @@ function entry(value: unknown, numbered: boolean): InventoryLedgerEntry {
     if (operator.labelBasis !== "CURRENT_REFERENCE" || (operator.accountId === null && operator.name !== null)) reject();
     const transition = checkedInventoryLedgerBalanceTransition(d.balanceTransition,
       { eventKind, sourceKind: provenance.kind, quantityDelta: row.quantityDelta as string }, reject);
+    if (isSourceMasked(provenance) && d.sourceNumber !== null) reject();
     display = Object.freeze({ date, businessType: d.businessType as NonNullable<InventoryLedgerEntry["display"]>["businessType"],
       sourceNumber: d.sourceNumber === null ? null : text(d.sourceNumber, reject), operator: Object.freeze({ accountId: operator.accountId === null ? null : id("account", operator.accountId, reject),
         name: operator.name === null ? null : text(operator.name, reject), labelBasis: "CURRENT_REFERENCE" as const }),
@@ -144,7 +167,8 @@ export function checkedInventoryLedgerSnapshot(value: unknown, parameters: Inven
     color: selection("color", s.color), fit: Object.freeze({ id: id("fit", fit.id, reject), code: fitCode, label: text(fit.label, reject) }),
     sizeGroup: selection("sizeGroup", s.sizeGroup), size: Object.freeze({ id: id("size", size.id, reject), code: size.code === null ? null : text(size.code, reject, true), label: text(size.label, reject) }) });
   if (sku.id !== parameters.skuId || !Array.isArray(row.entries) || row.entries.length > parameters.pageSize) reject();
-  const entries = row.entries.map(value => entry(value, numbered)); const ids = new Set<string>(); let previous = parameters.after;
+  const allowMaskedSource = scope.hideSupplier === true;
+  const entries = row.entries.map(value => entry(value, numbered, allowMaskedSource)); const ids = new Set<string>(); let previous = parameters.after;
   for (const item of entries) {
     const current = { postedAt: item.postedAt, entryId: item.id };
     if (ids.has(item.id) || (previous !== null && !inventoryLedgerBefore(current, previous))) reject();

@@ -68,7 +68,7 @@ export interface SalesBusinessRules {
   assertReferencesAndEconomics(document: SalesDocument, tx?: SalesTransaction, retained?: RetainedSalesApproval, stockBasis?: StoredSales["stockBasis"]): void | Promise<void>;
 }
 export interface SalesAuthorization {
-  assertAllowed(actor: ActorContext, action: SalesAction, document: SalesDocument | SalesDraft, tx?: SalesTransaction): Promise<void>;
+  assertAllowed(actor: ActorContext, action: SalesAction, document: SalesDocument | SalesDraft, tx?: SalesTransaction, mode?: "COMMAND" | "RECEIPT"): Promise<void>;
 }
 export interface SalesDependencies {
   readonly unitOfWork: SalesUnitOfWork; readonly rules: SalesBusinessRules; readonly authorization: SalesAuthorization;

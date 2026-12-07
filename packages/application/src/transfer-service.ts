@@ -151,6 +151,7 @@ export function createTransferService(dependencies: TransferDependencies): {
         next = { ...next, header: { ...next.header, updatedAt: timestamp, approvedAt: command.action === "APPROVE" ? timestamp : null } };
         const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
         await assertPostingCoverage(tx, effects);
+        if (command.action === "APPROVE") await references.assertLockedBalances?.(tx, command.action, next);
         for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
       } else if (isPostingAction) {
         const rawTime = now();

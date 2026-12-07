@@ -37,6 +37,7 @@ export interface TransferScopedRead<P> { readonly actor: TransferActor; readonly
 export interface TransferReferenceNames {
   readonly fromWarehouseName: string; readonly toWarehouseName: string;
   readonly fromHallName: string; readonly toHallName: string;
+  readonly fromHallId?: EntityId<"hall">; readonly toHallId?: EntityId<"hall">;
   readonly responsibleName: string | null;
   readonly createdByName: string | null; readonly approvedByName: string | null;
 }

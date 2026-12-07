@@ -188,6 +188,8 @@ export function storeRejectionMessage(code: string): string {
   return ({ VERSION_CONFLICT: '资料已被他人修改。输入已保留，请关闭并重新读取最新资料后再准备，不能强制覆盖。',
     ORGANIZATION_REFERENCE_UNAVAILABLE: '所选营业厅、默认客户或默认出库仓已不可用，或出库仓不属于本厅，请检查后重新选择。',
     WAREHOUSE_DEFAULT_IN_USE: '该仓库仍被营业厅作为默认出库仓引用，不能停用或移到其他营业厅。请先明确调整对应默认设置。',
+    LAST_AVAILABLE_ADMIN: '停用该营业厅会导致系统没有可用管理员，请先保留至少一名总部或其他启用营业厅的在职管理员。',
+    CANNOT_DISABLE_CURRENT_HALL: '不能停用当前登录账号所属的营业厅，请使用总部或其他营业厅管理员账号操作。',
     NO_ORGANIZATION_CHANGE: '资料没有变化，无需提交。', INVALID_ORGANIZATION_STATE: '使用状态已改变，请重新读取。', VERSION_STORAGE_OVERFLOW: '资料版本已达技术上限，不能变更。',
     IDEMPOTENCY_CONFLICT: '操作身份已被其他内容使用，请核实后重新准备。' } as Readonly<Record<string, string>>)[code] ?? '请求已被拒绝，填写内容已保留。请检查后再提交。';
 }

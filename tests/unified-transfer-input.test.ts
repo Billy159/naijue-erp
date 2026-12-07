@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { parseTransferCommand } from '../apps/api/src/transfer-input.ts';
 import { createTransferService } from '../packages/application/src/transfer-service.ts';
 import type { TransferDocument, TransferDraft } from '../packages/application/src/transfer-ports.ts';
-import { actor, draft, fixture, ids, sid } from './support/synthetic-transfer.ts';
+import { actor, warehouseActor as admin, draft, fixture, ids, sid } from './support/synthetic-transfer.ts';
 import { version } from '../packages/domain/src/values.ts';
 function wire(value:unknown):unknown{return JSON.parse(JSON.stringify(value,(_k,v:unknown)=>typeof v==='bigint'?v.toString():v));}
 function nullLabels(value:TransferDraft= draft()):TransferDraft{return {...value,lines:value.lines.map(line=>({...line,snapshot:{...line.snapshot,productCode:null,productName:null,colorName:null,fitName:null,sizeName:null}}))};}
 function document(value:TransferDraft):TransferDocument{return {...value,header:{...value.header,status:'DRAFT',version:version(4),responsibleStaffId:null,
   createdByAccountId:null,createdHallId:null,createdRole:null,createdAt:null,updatedAt:null,approvedByAccountId:null,approvedAt:null}};}
-function command(value:TransferDraft,expectedVersion:number|null=4,key='memo'){
-  return parseTransferCommand(wire({action:'SAVE',requestKey:key,expectedVersion,draft:value}),actor);
+function command(value:TransferDraft,expectedVersion:number|null=4,key='memo',who=admin){
+  return parseTransferCommand(wire({action:'SAVE',requestKey:key,expectedVersion,draft:value}),who);
 }
 test('SYNTHETIC transfer input: existing SAVE retains all five original nullable labels exactly',()=>{
   const parsed=command(nullLabels());assert.ok(parsed.action==='SAVE'&&'draft' in parsed);
@@ -35,14 +35,14 @@ test('SYNTHETIC transfer ordinary full SAVE roundtrips original nulls using sour
 });
 test('SYNTHETIC transfer service guard: known labels cannot be replaced with invented nulls even if reference policy only checks warehouses/SKU',async()=>{
   const f=fixture();f.store.seedDocument(document(draft()),'CUTOFF_HISTORY');const before=f.store.snapshot();
-  await assert.rejects(f.service.execute({actor,action:'SAVE',requestKey:'invented-null',expectedVersion:version(4),draft:nullLabels()}),{code:'UNKNOWN_SNAPSHOT_FACTS'});
+  await assert.rejects(f.service.execute({actor:admin,action:'SAVE',requestKey:'invented-null',expectedVersion:version(4),draft:nullLabels()}),{code:'UNKNOWN_SNAPSHOT_FACTS'});
   assert.deepEqual(f.store.snapshot(),before);
 });
 test('SYNTHETIC transfer service guard: new or replaced line cannot adopt another retained line null snapshot',async()=>{
   const original=nullLabels();
   for(const replacement of [original.lines.map(line=>({...line,id:sid('transferLine',989001)})),original.lines.map(line=>({...line,skuId:ids.sku2}))]){
     const f=fixture();f.store.seedDocument(document(original),'CUTOFF_HISTORY');const before=f.store.snapshot();
-    await assert.rejects(f.service.execute({actor,action:'SAVE',requestKey:'replacement',expectedVersion:version(4),draft:{...original,lines:replacement}}),{code:'UNKNOWN_SNAPSHOT_FACTS'});
+    await assert.rejects(f.service.execute({actor:admin,action:'SAVE',requestKey:'replacement',expectedVersion:version(4),draft:{...original,lines:replacement}}),{code:'UNKNOWN_SNAPSHOT_FACTS'});
     assert.deepEqual(f.store.snapshot(),before);
   }
 });
@@ -52,6 +52,7 @@ test('SYNTHETIC transfer service guard: new direct service create still cannot i
 });
 test('SYNTHETIC transfer approval: factual SKU/quantity/endpoints do not require inventing original display labels',async()=>{
   const f=fixture();f.store.seedDocument(document(nullLabels()),'CUTOFF_HISTORY');
-  await f.service.execute({actor,action:'APPROVE',requestKey:'a',expectedVersion:version(4),transferId:ids.transfer});
+  await assert.rejects(f.service.execute({actor,action:'APPROVE',requestKey:'sp-blocked',expectedVersion:version(4),transferId:ids.transfer}),{code:'FORBIDDEN'});
+  await f.service.execute({actor:admin,action:'APPROVE',requestKey:'a',expectedVersion:version(4),transferId:ids.transfer});
   assert.equal(f.balance(ids.fromWarehouse),-2n);assert.equal(f.balance(ids.toWarehouse),2n);assert.equal(f.document().lines[0]?.snapshot.productName,null);
 });

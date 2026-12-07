@@ -70,6 +70,10 @@ export function registerTransferRoutes(app: FastifyInstance, input: TransferRout
             await originalReferences.assertValid(...args);
             await nativeReferences.assertValid(...args);
           },
+          async assertLockedBalances(...args) {
+            await originalReferences.assertLockedBalances?.(...args);
+            await nativeReferences.assertLockedBalances?.(...args);
+          },
         },
       }
       : baseTransfers;

@@ -130,7 +130,8 @@ export class SalesEditorSession {
     if (!header || editor.detail && isLegacyExchangeSale(editor.detail.document)) return false;
     if (principal.role !== 'SALESPERSON') return true;
     if (principal.hallId === null || principal.hallId !== header.hallId || action === 'UNAPPROVE') return false;
-    return action !== 'APPROVE' || editor.detail?.document.header.createdByAccountId === principal.accountId;
+    if (editor.detail) return editor.detail.document.header.createdByAccountId === principal.accountId;
+    return action === 'SAVE';
   }
   async openExisting(salesId: string): Promise<boolean> {
     if (!this.canLeave()) return false;

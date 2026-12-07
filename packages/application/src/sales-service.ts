@@ -1,11 +1,11 @@
 import { SalesSettlementMismatchError } from '../../domain/src/sales-settlement-error.ts';
-import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
+import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot, SALES_RETAINED_APPROVAL_MAX_HISTORY, type SalesRetainedApprovalHistory } from './sales-retained-approval.ts';
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate } from '../../domain/src/values.ts';
 import { applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
-import { requireDomain } from "../../domain/src/errors.ts";
+import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
 import { addMoney, checkedQuantity, entityId, minorAmount, negateMoney, nextVersion, version } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
@@ -90,7 +90,7 @@ export function createSalesService(dependencies: SalesDependencies): {
           requireDomain(prior.requestHash === fingerprint, "IDEMPOTENCY_CONFLICT", "The original key cannot be reused with different content");
           const current = await tx.getSales(prior.targetSalesId);
           requireDomain(current, "DOCUMENT_NOT_FOUND", "Committed operation target is unavailable");
-          await authorization.assertAllowed(submitted.actor, submitted.action, current.document, tx);
+          await authorization.assertAllowed(submitted.actor, submitted.action, current.document, tx, "RECEIPT");
           return prior.result;
         }
         let command:LegacySalesCommand,proposalHandled=false,resolvedStored:StoredSales|undefined,preparedAt:string|undefined,preparedOperationId:EntityId<'operation'>|undefined;
@@ -125,7 +125,7 @@ export function createSalesService(dependencies: SalesDependencies): {
         await authorization.assertAllowed(command.actor, command.action, previous ?? (command.action === "SAVE" ? command.draft : (() => { throw new Error("Document missing"); })()), tx);
         if (previous && command.action === "SAVE") await authorization.assertAllowed(command.actor, "SAVE", command.draft, tx);
         if (command.action !== "SAVE") requireDomain(!isRetiredSalesExchange(previous), "INVALID_BUSINESS_TYPE", "Legacy exchanges are read-only");
-        if(previous && (command.action === "SAVE" || command.action === "APPROVE"))await loadHistoricalSaleOrigin(previous,stored?.stockBasis,tx);
+        if(previous && (command.action === "SAVE" || command.action === "APPROVE"))await loadHistoricalSaleOrigin(previous,stored?.stockBasis,tx,command.action);
         if (command.action === "SAVE") assertActiveSalesWrite(command.draft.header.businessType, command.draft.lines, previous, isHistoricalSignedSale(previous, stored?.stockBasis, tx));
         const isPostingAction = command.action === "APPROVE" || command.action === "UNAPPROVE";
         let timestamp = isPostingAction ? (previous?.header.updatedAt ?? "1970-01-01T00:00:00.000Z") : (preparedAt ?? now());
@@ -139,6 +139,9 @@ export function createSalesService(dependencies: SalesDependencies): {
         const entryIds: EntityId<"ledger">[] = [];
         if (command.action === "SAVE") {
           requireDomain(!previous || previous.header.status === "DRAFT", "INVALID_STATE", "Only a draft can be edited; approved documents must first be unapproved");
+          if (previous && (stored?.stockBasis === "CUTOFF_HISTORY" || needsRetainedSalesApproval(previous))) {
+            requireDomain(previous.header.version <= SALES_RETAINED_APPROVAL_MAX_HISTORY, "UNKNOWN_PRICING_FACTS", "Historical sales draft reached maximum retained audit history; approve without further edits");
+          }
           validateDraft(command.draft, previous, true, stored?.stockBasis==='CUTOFF_HISTORY', true);
           await rules.assertDraftChange(previous, command.draft, tx, stored?.stockBasis);
           if (previous) requireDomain(command.draft.header.number === previous.header.number,
@@ -146,7 +149,11 @@ export function createSalesService(dependencies: SalesDependencies): {
           else if (tx.assertRuntimeDocumentNumber) await tx.assertRuntimeDocumentNumber({ kind: "SALES", documentId: salesId,
             actorAccountId: command.actor.accountId, number: command.draft.header.number });
           next = {
-            header: { ...command.draft.header, responsibleStaffId: previous?.header.responsibleStaffId ?? null, status: "DRAFT", version: previous ? nextVersion(previous.header.version) : version(1),
+            header: { ...command.draft.header,
+              responsibleStaffId: Object.hasOwn(command.draft.header, "responsibleStaffId")
+                ? (command.draft.header.responsibleStaffId === null ? null : entityId("staff", command.draft.header.responsibleStaffId as string))
+                : (previous?.header.responsibleStaffId ?? null),
+              status: "DRAFT", version: previous ? nextVersion(previous.header.version) : version(1),
               createdByAccountId: previous ? previous.header.createdByAccountId : command.actor.accountId,
               createdByStaffId: previous ? previous.header.createdByStaffId ?? null : actionStaffId, approvedByStaffId: null,
               createdHallId: previous ? previous.header.createdHallId : command.actor.hallId,
@@ -158,8 +165,16 @@ export function createSalesService(dependencies: SalesDependencies): {
           const nextDocumentVersion = nextVersion(previous.header.version);
           if (command.action === "APPROVE") {
             requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "Only a draft can be approved");
-            const history = (needsRetainedSalesApproval(previous) || stored?.stockBasis === 'CUTOFF_HISTORY') && tx.getRetainedSalesApprovalHistory
-              ? await tx.getRetainedSalesApprovalHistory(salesId, previous.header.version) : undefined;
+            const mustHaveRetainedHistory = needsRetainedSalesApproval(previous) || stored?.stockBasis === 'CUTOFF_HISTORY';
+            let history: SalesRetainedApprovalHistory | undefined;
+            if ((mustHaveRetainedHistory || previous.header.version > 1) && tx.getRetainedSalesApprovalHistory) {
+              try {
+                history = await tx.getRetainedSalesApprovalHistory(salesId, previous.header.version);
+              } catch (error) {
+                if (mustHaveRetainedHistory || !(error instanceof DomainError) || error.code !== 'UNKNOWN_PRICING_FACTS') throw error;
+                history = undefined;
+              }
+            }
             const retained = history ? certifyRetainedSalesApproval(previous, history, tx)
               ?? (stored?.stockBasis==='CUTOFF_HISTORY' ? await certifyHistoricalReceiveAmountApproval(previous,history,tx) : undefined) : undefined;
             if(stored?.stockBasis==='CUTOFF_HISTORY' && needsRetainedSalesApproval(previous)) {
@@ -175,6 +190,9 @@ export function createSalesService(dependencies: SalesDependencies): {
             next = { ...previous, header: { ...previous.header, status: "APPROVED", version: nextDocumentVersion, updatedAt: timestamp, approvedByAccountId: command.actor.accountId, approvedByStaffId: actionStaffId, approvedAt: timestamp } };
           } else if (command.action === "UNAPPROVE") {
             requireDomain(previous.header.status === "APPROVED", "INVALID_STATE", "Only an approved document can be unapproved");
+            if (stored?.stockBasis === "CUTOFF_HISTORY" || needsRetainedSalesApproval(previous)) {
+              requireDomain(previous.header.version <= SALES_RETAINED_APPROVAL_MAX_HISTORY, "UNKNOWN_PRICING_FACTS", "Historical sales reached maximum retained audit history and cannot be unapproved");
+            }
             next = { ...previous, header: { ...previous.header, status: "DRAFT", version: nextDocumentVersion, updatedAt: timestamp, approvedByAccountId: null, approvedByStaffId: null, approvedAt: null } };
           } else {
             requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "Only a saved draft can be voided");
@@ -223,7 +241,7 @@ export function createSalesService(dependencies: SalesDependencies): {
         requireDomain(found, "RECEIPT_NOT_FOUND", "Operation receipt is unavailable");
         const stored = await tx.getSales(found.targetSalesId);
         requireDomain(stored, "DOCUMENT_NOT_FOUND", "Operation target is unavailable");
-        await authorization.assertAllowed(actor, found.action, stored.document, tx);
+        await authorization.assertAllowed(actor, found.action, stored.document, tx, "RECEIPT");
         return { requestKey: found.requestKey, action: found.action, status: found.status, completedAt: found.completedAt, result: found.result };
       });
     },

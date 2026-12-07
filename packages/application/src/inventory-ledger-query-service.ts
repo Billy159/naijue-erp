@@ -18,7 +18,7 @@ export function createInventoryLedgerQueryService(dependencies: InventoryLedgerQ
     const supplied = checkedInventoryScope(await authorize(trustedActor, Object.freeze({ kind: "inventory", parameters: inventory }), signal)); activeInventoryLedgerRead(signal);
     const warehouse = supplied.warehouses.find(item => item.id === parameters.warehouseId);
     if (!warehouse) throw new DomainError("FORBIDDEN", "Requested warehouse is outside authorized inventory scope");
-    const scope = checkedInventoryScope({ hallIds: [warehouse.hallId], warehouses: [warehouse] });
+    const scope = checkedInventoryScope({ hallIds: [warehouse.hallId], warehouses: [warehouse], ...(supplied.hideSupplier === true ? { hideSupplier: true as const } : {}) });
     const result = await readLedger(Object.freeze({ actor: trustedActor, scope, parameters, signal })); activeInventoryLedgerRead(signal);
     return checkedInventoryLedgerSnapshot(result, parameters, scope);
   } });

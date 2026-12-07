@@ -17,3 +17,7 @@ export function inventoryParametersWithoutSupplier(parameters: InventoryParamete
 export function canViewProductYear(identity: Pick<ReadIdentity, 'role'> | undefined): boolean {
   return identity?.role !== 'SALESPERSON';
 }
+
+export function canViewConfidentialProductPrices(identity: Pick<ReadIdentity, 'role'> | undefined): boolean {
+  return identity?.role !== 'SALESPERSON';
+}

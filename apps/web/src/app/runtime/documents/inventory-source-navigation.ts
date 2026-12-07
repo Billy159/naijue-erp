@@ -16,9 +16,9 @@ export async function resolveInventorySourceRoute({ http, scope, entry, signal: 
  const source=entry.source;
  let kind:'sales'|'transfers'|'purchases',id:string;
  try{
-  if(source.kind==='SALES'){kind='sales';id=entityId('sales',source.salesId);}
-  else if(source.kind==='TRANSFER'){kind='transfers';id=entityId('transfer',source.transferId);}
-  else if(source.kind==='PURCHASE'){kind='purchases';id=entityId('purchase',source.purchaseId);}
+  if(source.kind==='SALES'&&source.salesId!==null){kind='sales';id=entityId('sales',source.salesId);}
+  else if(source.kind==='TRANSFER'&&source.transferId!==null){kind='transfers';id=entityId('transfer',source.transferId);}
+  else if(source.kind==='PURCHASE'&&source.purchaseId!==null){kind='purchases';id=entityId('purchase',source.purchaseId);}
   else return null;
  }catch{return null;}
  const read=<P>(parameters:P):QueryRead<P>=>({parameters,signal,identity:scope.identity,routeInstanceId:scope.routeInstanceId,entityId:scope.entityId});

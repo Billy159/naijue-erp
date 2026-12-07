@@ -153,8 +153,8 @@ function buildProductionApplicationOptions(
       credentialCompatibility: "legacy-pbkdf2-v1",
       policy: createSourceAuthenticationPolicy(config.authentication.sessionTtlSeconds),
       work: {
-        passwordGate: createPasswordWorkGate(config.authentication.passwordWork),
-        loginAdmission: createLoginAdmission({ ...config.authentication.loginAdmission, now: () => performance.now() }),
+        passwordGate: createPasswordWorkGate({ ...config.authentication.passwordWork, maxQueue: config.authentication.passwordWork.maxConcurrent * 4, queueTimeoutMillis: 2000 }),
+        loginAdmission: createLoginAdmission({ ...config.authentication.loginAdmission, maxInFlightPerAccount: 2, now: () => performance.now() }),
       },
     },
     currentForms: { authorization: createSourceConfirmedCurrentFormAuthorization() },

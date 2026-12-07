@@ -52,7 +52,7 @@ export interface OrganizationWriteTransaction {
   readonly evidence: MaintenanceEvidenceSession;
   lockTopology(): Promise<void>;
   load(kind: OrganizationWriteKind, id: string): Promise<OrganizationWriteRecord | undefined>;
-  validateChange(previous: OrganizationWriteRecord | undefined, next: OrganizationWriteRecord): Promise<void>;
+  validateChange(previous: OrganizationWriteRecord | undefined, next: OrganizationWriteRecord, actor?: ActorContext): Promise<void>;
   put(previous: OrganizationWriteRecord | undefined, next: OrganizationWriteRecord): Promise<void>;
 }
 export interface OrganizationWriteUnitOfWork { transaction<T>(work: (tx: OrganizationWriteTransaction) => Promise<T>): Promise<T> }

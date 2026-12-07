@@ -272,7 +272,7 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
     const parameters = parseTransferDetailQuery(read.parameters); const p = new Predicate(checkedTransferReadScope(read.scope)); p.target(parameters.transferId);
     return this.snapshot(read.signal, async (query, client) => {
       await this.addOrdinaryDocumentScope(read, p, query, client);
-      const result = await query(`SELECT ${HEADER_COLUMNS}, ${REFERENCES} ${RELATIONS} WHERE ${p.where()}`, p.values);
+      const result = await query(`SELECT ${HEADER_COLUMNS}, ${REFERENCES}, fw.hall_id AS from_hall_id, tw.hall_id AS to_hall_id ${RELATIONS} WHERE ${p.where()}`, p.values);
       requireDomain(result.rows.length > 0, "DOCUMENT_NOT_FOUND", "Transfer document is unavailable");
       const row = one(result); const header = decodeHeader(row);
       requireDomain(header.id === parameters.transferId, "INVALID_DATABASE_VALUE", "Unexpected transfer target");
@@ -285,7 +285,12 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
         ids.add(line.id); positions.add(line.lineNo); return valid; }), "INVALID_DATABASE_VALUE", "Invalid transfer line ownership or identity");
       const stockBasis = choice(row.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"]);
       const {catalog,categorySummary} = await readCatalog(query, lines, stockBasis, currentListCategories);
-      return { document: { header, lines }, stockBasis, references: decodeReferences(row), catalog, categorySummary };
+      const references: TransferReferenceNames = {
+        ...decodeReferences(row),
+        ...(row.from_hall_id !== undefined ? { fromHallId: id("hall", row.from_hall_id) } : {}),
+        ...(row.to_hall_id !== undefined ? { toHallId: id("hall", row.to_hall_id) } : {}),
+      };
+      return { document: { header, lines }, stockBasis, references, catalog, categorySummary };
     });
   }
 }

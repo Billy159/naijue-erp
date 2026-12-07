@@ -201,13 +201,12 @@ test("SYNTHETIC existing transfer preserves disabled outgoing nonzero exception 
   const destination = await existingSetup(); destination.store.seedWarehouse({ ...destination.store.snapshot().warehouses.get(ids.toWarehouse)!, enabled: false, hasNonzeroInventory: true });
   await assert.rejects(destination.existing.prepareExisting(actor, destination.input()), code("WAREHOUSE_UNAVAILABLE"));
 });
-test("SYNTHETIC existing transfer keeps trusted creation-hall visibility for proposed endpoints and rejects outside original scope", async () => {
+test("SYNTHETIC existing transfer rejects salesperson moving both endpoints outside own hall or hijacking admin draft", async () => {
   const h = await existingSetup(), doc = h.document(), otherA = sid("warehouse", 991), otherB = sid("warehouse", 992);
   for (const id of [otherA, otherB]) h.store.seedWarehouse({ id, hallId: ids.otherHall, enabled: true, hallEnabled: true, hasNonzeroInventory: false });
-  const p = await h.existing.prepareExisting(actor, { ...h.input(), fromWarehouseId: otherA, toWarehouseId: otherB });
-  assert.equal(p.draft.header.fromWarehouseId, otherA); // Original salesperson creation hall remains the legitimate visibility branch.
-  h.store.seedDocument({ ...doc, header: { ...doc.header, fromWarehouseId: otherA, toWarehouseId: otherB, createdRole: "ADMIN", createdHallId: null } });
   await assert.rejects(h.existing.prepareExisting(actor, { ...h.input(), fromWarehouseId: otherA, toWarehouseId: otherB }), code("FORBIDDEN"));
+  h.store.seedDocument({ ...doc, header: { ...doc.header, createdRole: "ADMIN", createdHallId: null } });
+  await assert.rejects(h.existing.prepareExisting(actor, h.input()), code("FORBIDDEN"));
 });
 test("SYNTHETIC existing transfer rejects foreign/noncurrent/duplicate pointers, stale/state and revoked access before snapshots; imported draft shares ordinary preparation", async () => {
   const h = await existingSetup(), input = h.input(), before = h.store.snapshot();

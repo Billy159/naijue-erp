@@ -114,7 +114,7 @@ test('SYNTHETIC retained approval keeps current reference/minimum/CAS and atomic
     const before = f.store.snapshot(), approve = { action: 'APPROVE', actor, requestKey: 'guard-a', expectedVersion: version(5), salesId: ids.sales } as const;
     await assert.rejects(f.service.execute({ ...approve, expectedVersion: version(4) }), { code: 'VERSION_CONFLICT' });
     assert.deepEqual(f.store.snapshot(), before);
-    options.facts = { ...facts, paymentAccounts: facts.paymentAccounts.map(a => ({ ...a, methodEnabled: false })) };
+    options.facts = { ...facts, warehouse: { ...facts.warehouse, enabled: false } };
     await assert.rejects(f.service.execute(approve), { code: 'SALES_REFERENCE_UNAVAILABLE' });
     assert.deepEqual(f.store.snapshot(), before);
     options.facts = { ...facts, products: facts.products.map(p => ({ ...p, minimumPrice: minorAmount('126') })) };

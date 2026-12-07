@@ -26,8 +26,7 @@ test("sales action policy: exact salesperson hall/creator matrix is independent 
     for (const action of actions) {
       if (action === "UNAPPROVE") assert.throws(() => assertSalesActionAllowed(actor, action, mine, syntheticSalesIdentity()), { code: "FORBIDDEN" });
       else assert.doesNotThrow(() => assertSalesActionAllowed(actor, action, mine, syntheticSalesIdentity()));
-      if (action === "APPROVE" || action === "UNAPPROVE") assert.throws(() => assertSalesActionAllowed(actor, action, other, syntheticSalesIdentity()), { code: "FORBIDDEN" });
-      else assert.doesNotThrow(() => assertSalesActionAllowed(actor, action, other, syntheticSalesIdentity()));
+      assert.throws(() => assertSalesActionAllowed(actor, action, other, syntheticSalesIdentity()), { code: "FORBIDDEN" });
       assert.throws(() => assertSalesActionAllowed(actor, action, document({ status, hallId: sid("hall", 99) }), syntheticSalesIdentity()), { code: "FORBIDDEN" });
     }
   }
@@ -92,17 +91,18 @@ test("sales transaction authorization: service preserves true creator, checks pr
   assert.deepEqual(f.store.snapshot(), before);
 });
 
-test("sales transaction authorization: salesperson can save/void a colleague's draft, never approve or unapprove it", async () => {
+test("sales transaction authorization: salesperson cannot save, void, approve, or unapprove a colleague's draft", async () => {
   const f = actionFixture(syntheticSalesIdentity({ role: "ADMIN" }));
   const colleague = { ...actor, accountId: sid("account", 99) };
   f.store.seedIdentity(syntheticSalesIdentity({ ...colleague, role: "SALESPERSON" }));
   await f.service.execute({ ...save(), actor: colleague });
   f.store.seedIdentity(syntheticSalesIdentity());
-  await f.service.execute({ action: "SAVE", actor, requestKey: "edit", expectedVersion: version(1), draft: syntheticDraft() });
   const before = f.store.snapshot();
-  await assert.rejects(() => f.service.execute({ action: "APPROVE", actor, requestKey: "approve", expectedVersion: version(2), salesId: ids.sales }), { code: "FORBIDDEN" });
+  await assert.rejects(() => f.service.execute({ action: "SAVE", actor, requestKey: "edit", expectedVersion: version(1), draft: syntheticDraft() }), { code: "FORBIDDEN" });
+  await assert.rejects(() => f.service.execute({ action: "APPROVE", actor, requestKey: "approve", expectedVersion: version(1), salesId: ids.sales }), { code: "FORBIDDEN" });
+  await assert.rejects(() => f.service.execute({ action: "VOID", actor, requestKey: "void", expectedVersion: version(1), salesId: ids.sales }), { code: "FORBIDDEN" });
   assert.deepEqual(f.store.snapshot(), before); assert.equal(f.document().header.createdByAccountId, colleague.accountId);
-  await f.service.execute({ action: "VOID", actor, requestKey: "void", expectedVersion: version(2), salesId: ids.sales }); assert.equal(f.balance(), 0n);
+  await f.service.execute({ action: "VOID", actor: colleague, requestKey: "owner-void", expectedVersion: version(1), salesId: ids.sales }); assert.equal(f.balance(), 0n);
 });
 
 test("sales transaction authorization: replay remains recoverable after approval, but current identity is rechecked", async () => {

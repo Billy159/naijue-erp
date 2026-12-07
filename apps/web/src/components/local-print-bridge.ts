@@ -27,7 +27,7 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
     if (!response.ok) return { connected: false, printers: [] };
     const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; printers?: unknown };
     if (!data?.ok || data.service !== 'naijue-print-helper' || !Array.isArray(data.printers)) return { connected: false, printers: [] };
-    if (!(data.paperSize === '241x140mm' && Number(data.version ?? 0) >= 7)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
+    if (!(data.paperSize === '241x140mm' && Number(data.version ?? 0) >= 8)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
     const printers: LocalPrinterInfo[] = [];
     for (const item of data.printers) {
       if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
@@ -77,10 +77,14 @@ export async function sendToLocalPrintBridge(payload: LocalPrintBridgeRequest, s
 const WINDOWS_PS1 = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing
 $listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,19877); $listener.Start()
 if($PSScriptRoot){[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'helper.pid'),[string]$PID,[System.Text.Encoding]::ASCII)}
+$script:AllowedOrigins=[System.Collections.Generic.HashSet[string]]::new([string[]]@(__NAIJUE_ALLOWED_ORIGINS_PS__),[System.StringComparer]::Ordinal)
+if($PSScriptRoot){$af=Join-Path $PSScriptRoot 'allowed-origins.txt';if(Test-Path -LiteralPath $af){foreach($ln in (Get-Content -LiteralPath $af -ErrorAction SilentlyContinue)){$t=$ln.Trim();if($t -match '^https://[A-Za-z0-9.\\-\\[\\]:]+$'){[void]$script:AllowedOrigins.Add($t)}}}}
+if($env:NAIJUE_PRINT_ALLOWED_ORIGINS){foreach($part in ($env:NAIJUE_PRINT_ALLOWED_ORIGINS -split ',')){$t=$part.Trim();if($t -match '^https://[A-Za-z0-9.\\-\\[\\]:]+$'){[void]$script:AllowedOrigins.Add($t)}}}
+function Test-AllowedOrigin($o){if(-not $o){return $false};return ($script:AllowedOrigins.Contains($o) -or $o -match '^http://(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d{1,5})?$')}
 function Write-Http($stream,$code,$reason,$origin,$bodyObj){
-  $o=if($origin){$origin}else{'*'}
   $bodyBytes=if($null -ne $bodyObj){[System.Text.Encoding]::UTF8.GetBytes(($bodyObj|ConvertTo-Json -Depth 12 -Compress))}else{[byte[]]@()}
-  $hdr="HTTP/1.1 $code $reason\`r\`nAccess-Control-Allow-Origin: $o\`r\`nAccess-Control-Allow-Methods: GET, POST, OPTIONS\`r\`nAccess-Control-Allow-Headers: Content-Type, X-Naijue-Print\`r\`nAccess-Control-Allow-Private-Network: true\`r\`nContent-Type: application/json; charset=utf-8\`r\`nContent-Length: $($bodyBytes.Length)\`r\`nConnection: close\`r\`n\`r\`n"
+  $cors=if(Test-AllowedOrigin $origin){"Access-Control-Allow-Origin: $origin\`r\`nAccess-Control-Allow-Methods: GET, POST, OPTIONS\`r\`nAccess-Control-Allow-Headers: Content-Type, X-Naijue-Print\`r\`nAccess-Control-Allow-Private-Network: true\`r\`nVary: Origin\`r\`n"}else{''}
+  $hdr="HTTP/1.1 $code $reason\`r\`n$($cors)Content-Type: application/json; charset=utf-8\`r\`nContent-Length: $($bodyBytes.Length)\`r\`nConnection: close\`r\`n\`r\`n"
   $hdrBytes=[System.Text.Encoding]::ASCII.GetBytes($hdr); $stream.Write($hdrBytes,0,$hdrBytes.Length)
   if($bodyBytes.Length -gt 0){$stream.Write($bodyBytes,0,$bodyBytes.Length)}; $stream.Flush()
 }
@@ -165,10 +169,10 @@ while($true){
   $client=$listener.AcceptTcpClient(); $origin=$null; $stream=$null
   try{
     $client.ReceiveTimeout=10000; $client.SendTimeout=10000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
-    if($req.method -eq 'OPTIONS'){Write-Http $stream 204 'No Content' $origin $null; continue}
-    if($req.method -eq 'GET' -and $req.path -eq '/health'){$def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=7;paperSize='241x140mm';platform='win32';pid=$PID;printers=$list}; continue}
-    if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1'){Write-Http $stream 403 'Forbidden' $origin @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
-    if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1'){Write-Http $stream 403 'Forbidden' $origin @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
+    if($req.method -eq 'OPTIONS'){if(-not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 204 'No Content' $origin $null; continue}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=8;paperSize='241x140mm';platform='win32';pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1' -or ($origin -and -not (Test-AllowedOrigin $origin))){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
+    if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     Write-Http $stream 404 'Not Found' $origin @{ok=$false;error='NOT_FOUND'}
   }catch{if($null -ne $stream){try{Write-Http $stream 500 'Internal Server Error' $origin @{ok=$false;error=$_.Exception.Message}}catch{}}}
   finally{$client.Close()}
@@ -181,9 +185,17 @@ sub list_printers {
   my @printers; if (open(my $efh, '-|', '/usr/bin/lpstat', '-e')) { while (my $ln = <$efh>) { $ln = decode_utf8($ln); $ln =~ s/^\\s+|\\s+$//g; next unless length $ln; push @printers, { name => $ln, isDefault => ($ln eq $def ? JSON::PP::true : JSON::PP::false) }; } close $efh; }
   return \\@printers;
 }
+my %ALLOWED_ORIGINS = map { $_ => 1 } (__NAIJUE_ALLOWED_ORIGINS_PL__);
+if (open(my $afh, '<', "$BASE/allowed-origins.txt")) { while (my $ln = <$afh>) { $ln =~ s/^\\s+|\\s+$//g; $ALLOWED_ORIGINS{$ln} = 1 if $ln =~ /^https:\\/\\/[A-Za-z0-9.\\-\\[\\]:]+$/; } close $afh; }
+if (defined $ENV{NAIJUE_PRINT_ALLOWED_ORIGINS}) { for my $part (split /,/, $ENV{NAIJUE_PRINT_ALLOWED_ORIGINS}) { $part =~ s/^\\s+|\\s+$//g; $ALLOWED_ORIGINS{$part} = 1 if $part =~ /^https:\\/\\/[A-Za-z0-9.\\-\\[\\]:]+$/; } }
+sub allowed_origin {
+  my ($o) = @_; return 0 unless defined $o && length $o;
+  return $ALLOWED_ORIGINS{$o} || $o =~ /^http:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d{1,5})?$/;
+}
 sub write_http {
-  my ($c, $code, $reason, $origin, $obj) = @_; my $o = (defined $origin && length $origin) ? $origin : '*'; my $body = defined $obj ? encode_json($obj) : '';
-  print $c "HTTP/1.1 $code $reason\\r\\nAccess-Control-Allow-Origin: $o\\r\\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\\r\\nAccess-Control-Allow-Headers: Content-Type, X-Naijue-Print\\r\\nAccess-Control-Allow-Private-Network: true\\r\\nContent-Type: application/json; charset=utf-8\\r\\nContent-Length: " . length($body) . "\\r\\nConnection: close\\r\\n\\r\\n" . $body;
+  my ($c, $code, $reason, $origin, $obj) = @_; my $body = defined $obj ? encode_json($obj) : '';
+  my $cors = allowed_origin($origin) ? "Access-Control-Allow-Origin: $origin\\r\\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\\r\\nAccess-Control-Allow-Headers: Content-Type, X-Naijue-Print\\r\\nAccess-Control-Allow-Private-Network: true\\r\\nVary: Origin\\r\\n" : '';
+  print $c "HTTP/1.1 $code $reason\\r\\n" . $cors . "Content-Type: application/json; charset=utf-8\\r\\nContent-Length: " . length($body) . "\\r\\nConnection: close\\r\\n\\r\\n" . $body;
 }
 sub read_req {
   my ($c) = @_; my ($raw, $hdr_end) = ('', -1);
@@ -198,15 +210,15 @@ my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $PORT,
 if (open(my $pfh, '>', "$BASE/helper.pid")) { print $pfh "$$"; close $pfh; }
 my $sel = IO::Select->new($server);
 while (!$stopping) {
-  next unless $sel->can_read(0.3); my $client = $server->accept() or next; binmode($client); my $origin = '*';
+  next unless $sel->can_read(0.3); my $client = $server->accept() or next; binmode($client); my $origin = '';
   eval {
     local $SIG{ALRM} = sub { die 'Request timeout' }; alarm(15); my $req = read_req($client); alarm(0); return unless $req;
-    $origin = $req->{headers}{origin} || '*';
-    if ($req->{method} eq 'OPTIONS') { write_http($client, 204, 'No Content', $origin, undef); return; }
-    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 7, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
-    if ($req->{method} eq 'POST' && $req->{path} eq '/shutdown') { if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); $stopping = 1; return; }
+    $origin = defined $req->{headers}{origin} ? $req->{headers}{origin} : '';
+    if ($req->{method} eq 'OPTIONS') { if (!allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 204, 'No Content', $origin, undef); return; }
+    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { if (length($origin) && !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 8, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
+    if ($req->{method} eq 'POST' && $req->{path} eq '/shutdown') { if (($req->{headers}{'x-naijue-print'} || '') ne '1' || (length($origin) && !allowed_origin($origin))) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); $stopping = 1; return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
-      if (($req->{headers}{'x-naijue-print'} || '') ne '1') { write_http($client, 403, 'Forbidden', $origin, { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
+      if (($req->{headers}{'x-naijue-print'} || '') ne '1' || !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
       my $job = decode_json($req->{body}); my ($jfh, $json_path) = tempfile('naijue_slip_XXXXXX', SUFFIX => '.json', DIR => '/tmp', UNLINK => 0);
       binmode($jfh); print $jfh $req->{body}; close $jfh; my $pdf_path = "$json_path.pdf";
       eval {
@@ -305,15 +317,35 @@ function toBase64Utf8(text: string): string {
   for (const b of bytes) binary += String.fromCharCode(b);
   return btoa(binary);
 }
-export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { readonly filename: string; readonly content: string } {
+const DEFAULT_ALLOWED_HTTPS_ORIGINS = ['https://1n5635n614.goho.co', 'https://100.91.40.86:18443'] as const;
+function canonicalHttpsOrigin(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.origin !== raw || url.username || url.password) return null;
+    if (!/^https:\/\/[A-Za-z0-9.\-[\]:]+$/.test(url.origin)) return null;
+    return url.origin;
+  } catch { return null; }
+}
+function resolveAllowedHttpsOrigins(currentOrigin?: string): readonly string[] {
+  const extra = canonicalHttpsOrigin(currentOrigin);
+  return extra && !DEFAULT_ALLOWED_HTTPS_ORIGINS.includes(extra as typeof DEFAULT_ALLOWED_HTTPS_ORIGINS[number])
+    ? [...DEFAULT_ALLOWED_HTTPS_ORIGINS, extra]
+    : [...DEFAULT_ALLOWED_HTTPS_ORIGINS];
+}
+export function buildLocalPrintHelperScript(platform: 'windows' | 'macos', currentOrigin: string | undefined = typeof globalThis.location === 'object' ? globalThis.location.origin : undefined): { readonly filename: string; readonly content: string } {
+  const allowedOrigins = resolveAllowedHttpsOrigins(currentOrigin);
+  const quotedOrigins = allowedOrigins.map(o => `'${o}'`).join(',');
   if (platform === 'windows') {
-    const b64 = toBase64Utf8('\uFEFF' + WINDOWS_PS1);
+    const ps1 = WINDOWS_PS1.replace('__NAIJUE_ALLOWED_ORIGINS_PS__', quotedOrigins);
+    const b64 = toBase64Utf8('\uFEFF' + ps1);
     const content = [
       '@echo off',
       'chcp 65001 >nul',
       'set "NAIJUE_BAT_SRC=%~f0"',
       'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';New-Item -ItemType Directory -Force -Path $dir|Out-Null;$up=$false;try{$t=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$t.Close();$up=$true}catch{};if($up){$h=$null;try{$h=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 20}catch{exit 1};if($h.service -ne \'naijue-print-helper\'){exit 1};try{Invoke-RestMethod -Method Post -Uri \'http://127.0.0.1:19877/shutdown\' -Headers @{\'X-Naijue-Print\'=\'1\'} -TimeoutSec 20|Out-Null}catch{exit 1}};exit 0" || (echo 19877 端口正忙或被其他程序占用，请等待当前打印完成或关闭占用程序后重试 & pause & exit /b 1)',
       'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$busy=$false;for($w=0;$w -lt 15;$w++){$busy=$false;try{$c=[System.Net.Sockets.TcpClient]::new(\'127.0.0.1\',19877);$c.Close();$busy=$true}catch{};if(-not $busy){break};Start-Sleep -Milliseconds 200};if($busy){exit 1};if(Test-Path -LiteralPath $pf){Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue};exit 0" || (echo 旧版小助手尚未退出或 19877 端口被占用，请稍后重试 & pause & exit /b 1)',
+      `powershell -NoProfile -Command "$ErrorActionPreference='Stop';$dir=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'NaijuePrintHelper';$af=Join-Path $dir 'allowed-origins.txt';$set=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal);if(Test-Path -LiteralPath $af){foreach($ln in (Get-Content -LiteralPath $af -ErrorAction SilentlyContinue)){$t=$ln.Trim();if($t -match '^https://[A-Za-z0-9.\\-\\[\\]:]+$'){[void]$set.Add($t)}}};foreach($o in @(${quotedOrigins})){[void]$set.Add($o)};[IO.File]::WriteAllLines($af,[string[]]$set,[Text.Encoding]::ASCII);exit 0" || (echo 写入允许来源列表失败 & pause & exit /b 1)`,
       'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');$ps1=Join-Path $dir \'print-helper.ps1\';[IO.File]::WriteAllBytes($ps1,[Convert]::FromBase64String($b64));$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[string][char]34;$cmd=\'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList ($q+$vbs+$q);exit 0" || (echo 写入或启动本机打印小助手失败 & pause & exit /b 1)',
       'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$ok=$false;for($t=0;$t -lt 15;$t++){Start-Sleep -Milliseconds 300;try{if(-not (Test-Path -LiteralPath $pf)){continue};$want=[int](Get-Content -LiteralPath $pf -ErrorAction Stop|Select-Object -First 1);$r=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 1;if($r.ok -and $r.service -eq \'naijue-print-helper\' -and [int]$r.pid -eq $want){$ok=$true;break}}catch{}};if(-not $ok){exit 1};exit 0" || (echo 新版本机打印小助手未能监听 19877 端口 & pause & exit /b 1)',
       'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
@@ -324,7 +356,9 @@ export function buildLocalPrintHelperScript(platform: 'windows' | 'macos'): { re
     ].join('\r\n') + '\r\n';
     return { filename: '奈爵本机打印小助手-Windows一键安装.bat', content };
   }
-  const perlB64 = toBase64Utf8(MAC_PERL), jxaB64 = toBase64Utf8(MAC_JXA);
+  const perlSrc = MAC_PERL.replace('__NAIJUE_ALLOWED_ORIGINS_PL__', quotedOrigins);
+  const shOrigins = allowedOrigins.map(o => `'${o}'`).join(' ');
+  const perlB64 = toBase64Utf8(perlSrc), jxaB64 = toBase64Utf8(MAC_JXA);
   const content = `#!/usr/bin/env bash
 set -euo pipefail
 DIR="$HOME/Library/Application Support/NaijuePrintHelper"; PLIST="$HOME/Library/LaunchAgents/com.naijue.print-helper.plist"
@@ -341,6 +375,7 @@ if [ "$BUSY" -eq 1 ]; then echo "旧版小助手尚未退出或 19877 端口被�
 UID_VAL="$(id -u)"
 launchctl bootout "gui/$UID_VAL/com.naijue.print-helper" 2>/dev/null || launchctl bootout "gui/$UID_VAL" "$PLIST" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
 mkdir -p "$DIR" "$HOME/Library/LaunchAgents"; rm -f "$DIR/helper.pid"
+printf '%s\\n' ${shOrigins} >> "$DIR/allowed-origins.txt"; sort -u "$DIR/allowed-origins.txt" -o "$DIR/allowed-origins.txt"
 printf '%s' '${perlB64}' | /usr/bin/base64 -d > "$DIR/server.pl"; printf '%s' '${jxaB64}' | /usr/bin/base64 -d > "$DIR/render_pdf.js"
 /usr/bin/perl -e 'my ($srv, $out) = @ARGV; for ($srv) { s/&/&amp;/g; s/</&lt;/g; s/>/&gt;/g; s/"/&quot;/g; } open my $fh, ">", $out or die $!; print $fh qq{<?xml version="1.0" encoding="UTF-8"?>\\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\\n<plist version="1.0"><dict><key>Label</key><string>com.naijue.print-helper</string><key>ProgramArguments</key><array><string>/usr/bin/perl</string><string>$srv</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ExitTimeOut</key><integer>30</integer></dict></plist>\\n}; close $fh or die $!;' "$DIR/server.pl" "$PLIST"
 /usr/bin/plutil -lint "$PLIST" >/dev/null
