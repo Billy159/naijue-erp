@@ -82,6 +82,9 @@ function signedAmount(raw: string | null | undefined): bigint {
 export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice'>): string | null {
   return product.customerPrice !== undefined && product.customerPrice !== null ? product.customerPrice : product.retailPrice;
 }
+export function effectiveLineEditProduct(edit: NonNullable<SalesProposalSnapshot['lineEdit']>): CurrentFormProduct {
+  return edit.original.sourceLine && edit.sku?.id === edit.original.sourceLine.skuId ? edit.original.product : edit.product;
+}
 export function isNonRetailCustomer(customer: CurrentSalesReferenceItem | null | undefined): boolean {
   return !!customer?.priceTier && customer.priceTier !== 'retail_price';
 }
@@ -214,6 +217,7 @@ export class SalesProposalSession {
   readonly #savedLines = new Map<string, { readonly skuId: string; readonly snapshot: SalesDraftDto['lines'][number]['snapshot']; readonly product: CurrentFormProduct }>();
   readonly #manualSettlementKeys = new Set<string>();
   readonly #savedSettlementKeys = new Set<string>();
+  readonly #manualPriceEntryKeys = new Set<string>();
   #defaultAutoSettlementKey: string | null = null;
   #customerRefreshSeq = 0;
   #customerRefreshing = false;
@@ -317,7 +321,7 @@ export class SalesProposalSession {
     return `${abs / 100n}.${(abs % 100n).toString().padStart(2, '0')}`;
   }
   #computeNetDue(draft: SalesProposal, entries: SalesProposalSnapshot['entries'], lineEdit: SalesProposalSnapshot['lineEdit']): bigint | null {
-    const lines: SalesProposalPricingLine[] = draft.lines.map(row => lineEdit?.key === row.key ? lineEdit : row);
+    const lines: SalesProposalPricingLine[] = draft.lines.map(row => lineEdit?.key === row.key ? { ...lineEdit, product: effectiveLineEditProduct(lineEdit) } : row);
     for (const entry of Object.values(entries).flat().filter(row => row.product).sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
       lines.push({ ...entry, product: entry.product! });
     }
@@ -403,7 +407,7 @@ export class SalesProposalSession {
       for (const key of ['IN', 'OUT'] as const) entries[key] = [emptyEntry(key, `entry-${key}-${++this.#nextEntry}`)];
       entries[direction] = [...selected, ...entries[direction]];
     }
-    this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#revision++;
+    this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#manualPriceEntryKeys.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#revision++;
     this.#publish({ draft: { ...this.#state.draft, businessType: salesBusinessType(mode), lines, orderDiscount: '0.00', settlements: [] },
       entries, picker: null, dirty: true, errors: [], notice: null, totals: null, customerRefreshing: false });
     return true;
@@ -498,11 +502,13 @@ export class SalesProposalSession {
   }
   updateEntry(direction: 'IN' | 'OUT', patch: Partial<Pick<SalesProposalEntry, 'query' | 'quantity' | 'dealPrice' | 'pricingRule' | 'discount' | 'isGift' | 'zeroConfirmed'>>, key?: string): void {
     const entry = this.#entry(direction, key); if (this.#state.disposed || !entry || direction === 'OUT' && this.#state.draft.businessType === 'RETURN') return;
+    if (patch.dealPrice !== undefined || patch.discount !== undefined || patch.pricingRule !== undefined) this.#manualPriceEntryKeys.add(entry.key);
     if (patch.quantity !== undefined && this.#state.draft.businessType === 'RETURN') patch = { ...patch, quantity: returnQuantity(patch.quantity) };
     this.#replaceEntry(direction, { ...entry, ...patch, ...(patch.query !== undefined && patch.query !== entry.product?.code ? { product: null, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1 } : {}) });
   }
   clearEntry(direction: 'IN' | 'OUT', key?: string): void {
     const entry = this.#entry(direction, key); if (this.#state.disposed || !entry) return;
+    this.#manualPriceEntryKeys.delete(entry.key);
     this.closePicker(); const rows = this.#state.entries[direction].filter(row => row !== entry);
     if (!rows.some(row => !row.product && !row.query.trim())) rows.push(emptyEntry(direction, `entry-${direction}-${++this.#nextEntry}`));
     this.#revision++;
@@ -939,7 +945,7 @@ export class SalesProposalSession {
       if (consumed || this.#state.disposed || !this.#scope.active || this.#state.draft !== draft || this.#state.entries !== entries || this.#state.lineEdit !== lineEdit || this.#state.picker !== null) return false;
       consumed = true;
       this.#cancelRead(); this.#savedLines.clear(); this.#specSkus.clear(); this.#savedWarehouse = null;
-      this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#salespersonDefaultClosed = true; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = null; this.#revision++;
+      this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#salespersonDefaultClosed = true; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#manualPriceEntryKeys.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = null; this.#revision++;
       this.#publish({ draft: { ...draft, hall, customer: null, salesperson: null, warehouse: null, lines: [], settlements: [], orderDiscount: '0.00' }, entries: emptyEntries(), lineEdit: null, picker: null, dirty: true, errors: [], notice: null, totals: null, customerRefreshing: false });
       return true;
     };
@@ -1154,7 +1160,7 @@ export class SalesProposalSession {
       else if (target) {
         const entry = this.#entry(target.direction, target.key); if (!entry) return false;
         if (this.#state.draft.lines.length + Object.values(this.#state.entries).flat().filter(row => row.product || row.query.trim()).length > 200) { this.#publish({ notice: '已达 200 行上限。请修改现有行。' }); return false; }
-        const hasManualPrice = entry.dealPrice.trim() !== '' || entry.discount.trim() !== '' || entry.pricingRule === 'DISCOUNT';
+        const hasManualPrice = this.#manualPriceEntryKeys.has(entry.key);
         const sameProduct = entry.product?.id === product.id;
         this.#replaceEntry(target.direction, { ...entry, product, query: product.code, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1, ...(hasManualPrice ? (sameProduct ? {} : { zeroConfirmed: false }) : { dealPrice: entry.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '', zeroConfirmed: false }) });
       }
@@ -1215,7 +1221,7 @@ export class SalesProposalSession {
   get pricingLines(): readonly SalesProposalPricingLine[] | null {
     const { draft, lineEdit, entries } = this.#state;
     if (lineEdit && !draft.lines.includes(lineEdit.original)) return null;
-    const lines: SalesProposalPricingLine[] = draft.lines.map(row => lineEdit?.key === row.key ? lineEdit : row);
+    const lines: SalesProposalPricingLine[] = draft.lines.map(row => lineEdit?.key === row.key ? { ...lineEdit, product: effectiveLineEditProduct(lineEdit) } : row);
     for (const entry of Object.values(entries).flat().filter(entry => entry.product || entry.query.trim()).sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
       if (!entry.product) return null;
       lines.push({ ...entry, product: entry.product });
@@ -1343,9 +1349,9 @@ export class SalesProposalSession {
     if (this.#state.disposed || this.#state.dirty && !discardConfirmed) return false;
     this.#salespersonDefaultClosed = false;
     this.#touchedDefaults.clear();
-    this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = null;
+    this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#manualPriceEntryKeys.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = null;
     this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear(); this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#revision++; this.#publish({ draft: empty(), dirty: false, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); return true;
   }
   cancel(discardConfirmed = false): boolean { if (!this.reset(discardConfirmed)) return false; this.dispose(); return true; }
-  readonly dispose = (): void => { if (this.#state.disposed) return; this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = null; this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear();  this.#savedWarehouse = null; this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#scope.signal.removeEventListener('abort', this.dispose); this.#publish({ draft: empty(), dirty: false, disposed: true, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); this.#listeners.clear(); };
+  readonly dispose = (): void => { if (this.#state.disposed) return; this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#manualPriceEntryKeys.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = null; this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear();  this.#savedWarehouse = null; this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#scope.signal.removeEventListener('abort', this.dispose); this.#publish({ draft: empty(), dirty: false, disposed: true, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); this.#listeners.clear(); };
 }

@@ -6,7 +6,7 @@ import type {SalesDetailDto} from '../../../sales/contracts.ts';
 import { useState, useRef, useEffect, useId, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { SalesProposalSession, SalesProposalEntry, SalesProposalLine, SalesProposalSnapshot } from '../../../current-form/sales-proposal.ts';
-import { salesProposalMoney, salesProposalMoneyInputDisplay, salesProposalHasMixedQuantities, mixedSalesDiscountNotice, salesProposalLineSelection, salesProposalPriceDisplay, salesProposalNeedsZeroConfirmation, productReferencePrice, isNonRetailCustomer, isExplicitZeroSettlementRow, salesProposalCreditStatus } from '../../../current-form/sales-proposal.ts';
+import { salesProposalMoney, salesProposalMoneyInputDisplay, salesProposalHasMixedQuantities, mixedSalesDiscountNotice, salesProposalLineSelection, salesProposalPriceDisplay, salesProposalNeedsZeroConfirmation, productReferencePrice, effectiveLineEditProduct, isNonRetailCustomer, isExplicitZeroSettlementRow, salesProposalCreditStatus } from '../../../current-form/sales-proposal.ts';
 import { salesBusinessMode } from '../../../current-form/sales-business-mode.ts';
 import { salesInputMoney } from '../../../sales/commands/form-model.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
@@ -65,7 +65,7 @@ export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScop
  useEffect(()=>{if(!undoLine)return;if(p.busy||state.lineEdit||state.draft!==undoLine.expectedDraft)setUndoLine(null);},[p.busy,state.lineEdit,state.draft,undoLine]);
  useEffect(()=>{setUndoLine(null);},[session]);
  const mode=salesBusinessMode(d.businessType),exchange=mode==='RETURN_EXCHANGE'||session.preservesHistoricalSale,section:Direction=exchange?'IN':'OUT';
- const pricing=[...d.lines.map(row=>state.lineEdit?.original===row?state.lineEdit:row),
+ const pricing=[...d.lines.map(row=>state.lineEdit?.original===row?{...state.lineEdit,product:effectiveLineEditProduct(state.lineEdit)}:row),
   ...Object.values(state.entries).flat().sort((a,b)=>(a.order??0)-(b.order??0)).flatMap(entry=>entry.product?[{...entry,product:entry.product}]:[])];
  const mixedDiscountBlocked=!session.allowsSignedSaleRows&&salesProposalHasMixedQuantities(pricing);
  const units=salesQuantitySummary(pricing),money=salesProposalMoney({...d,lines:pricing});
@@ -157,7 +157,7 @@ export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScop
  const lineAmount=(row:Pick<SalesProposalLine,'product'|'quantity'|'dealPrice'|'pricingRule'|'discount'|'isGift'|'zeroConfirmed'>)=>salesProposalMoney({...d,orderDiscount:'0.00',settlements:[],lines:[{...row,key:'display'}]})?.grossMinor;
  const row=(originalEntry:SalesProposalEntry|SalesProposalLine,direction:Direction,line:boolean)=>{
   const editing=line&&state.lineEdit?.key===originalEntry.key?state.lineEdit:null;
-  const entry=editing?{...editing,key:originalEntry.key,order:null,query:editing.product.code}:originalEntry;
+  const entry=editing?{...editing,product:effectiveLineEditProduct(editing),key:originalEntry.key,order:null,query:editing.product.code}:originalEntry;
   const product=entry.product,selection=editing??(line?salesProposalLineSelection(entry as SalesProposalLine):entry as SalesProposalEntry);
   const update=(patch:Partial<Pick<SalesProposalEntry,'quantity'|'dealPrice'|'pricingRule'|'discount'|'isGift'|'zeroConfirmed'>>)=>editing?session.updateLineEdit(patch):line?session.updateLine(entry.key,patch):session.updateEntry(direction,patch,entry.key);
   const visiblePrice=product?salesProposalPriceDisplay({...entry,product}):{dealPrice:entry.dealPrice,discount:entry.discount};
