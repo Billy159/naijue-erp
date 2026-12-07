@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import Input from '@arco-design/web-react/es/Input';
 import type { ReplenishmentOrderDetailDto, ReplenishmentProductStockDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
@@ -69,7 +68,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
       </div>
 
       <div className="tc-doc-header">
-        <div className="tc-gold-doc-fields">
+        <div className="tc-gold-doc-fields" style={{ gridTemplateColumns: isSales ? 'repeat(4, minmax(140px, 1fr))' : 'minmax(150px, 1.1fr) minmax(96px, .7fr) minmax(150px, 1fr) minmax(155px, 1fr) minmax(150px, 1fr) minmax(170px, 1.2fr)' }}>
           <label className="tc-gold-field"><span>申请营业厅</span><span className="sale-read-value">{order.storeName}</span></label>
           <label className="tc-gold-field tc-gold-meta"><span>填写人</span><span className="sale-read-value">{order.authorName}</span></label>
           <label className="tc-gold-field tc-gold-meta"><span>提交时间</span><span className="sale-read-value">{formatBeijingTime(order.createdAt)}</span></label>
@@ -98,7 +97,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
 
       <div className="tc-note-row">
         <span>备注</span>
-        <span className="sale-read-value">{order.note || '—'}</span>
+        <span className="sale-read-value" style={{ display: 'flex', alignItems: 'center', minHeight: 32, padding: '4px 10px', background: 'var(--ca-surface-muted)', borderRadius: 4, fontSize: 13, color: 'var(--ca-ink)' }}>{order.note || '—'}</span>
       </div>
 
       <div className="tc-layout mx-transfer-layout">
@@ -247,14 +246,14 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
       </div>
 
       <div className="tc-doc-header">
-        <div className="tc-gold-doc-fields">
+        <div className="tc-gold-doc-fields" style={{ gridTemplateColumns: 'minmax(220px, 1.4fr) minmax(160px, 1fr) minmax(160px, 1fr)' }}>
           <label className="tc-gold-field">
             <span className="tc-required-label">申请营业厅<span className="ui-required"> *</span></span>
             <SourceSingle label="申请营业厅" value={hallId} disabled={isSales || submitting} clearable={false} placeholder="选择申请营业厅" items={stores.map(s => ({ value: s.hallId, label: s.hallName }))} change={v => setHallId(v)} />
           </label>
           <label className="tc-gold-field">
             <span>填写人</span>
-            <Input size="small" disabled={submitting} value={authorName} placeholder="填写人姓名" onChange={v => setAuthorName(v)} />
+            <input type="text" disabled={submitting} value={authorName} placeholder="填写人姓名" onChange={e => setAuthorName(e.target.value)} />
           </label>
           <label className="tc-gold-field tc-gold-meta">
             <span>单号</span>

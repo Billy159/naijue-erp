@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Alert from '@arco-design/web-react/es/Alert';
 import Checkbox from '@arco-design/web-react/es/Checkbox';
-import Input from '@arco-design/web-react/es/Input';
 import Tag from '@arco-design/web-react/es/Tag';
 import type { ReplenishmentConfigDto, ReplenishmentListFilter, ReplenishmentListPageDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
@@ -18,7 +17,7 @@ export function newReplenishmentListViewState(): ReplenishmentListViewState {
   return { draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20, more: false };
 }
 
-const STATUS_OPTS = [{ value: 'ALL', label: '全部状态' }, { value: 'PENDING', label: '待处理' }, { value: 'COMPLETED', label: '已完成' }];
+const STATUS_OPTS = [{ value: 'PENDING', label: '待处理' }, { value: 'COMPLETED', label: '已完成' }];
 
 export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; client: ReplenishmentHttpClient; view: ReplenishmentListViewState; onWritingChange?: (writing: boolean) => void; create: () => void; openDetail: (id: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
   const isSales = p.role === 'SALESPERSON';
@@ -57,7 +56,14 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
   const sameStorePending = lockHallId ? items.filter(o => o.hallId === lockHallId && o.status === 'PENDING') : [];
   const changed = JSON.stringify(draft) !== JSON.stringify(applied);
   const moreCount = (draft.keyword ?? '').trim() ? 1 : 0;
-  const storeOpts = [{ value: '', label: '全部营业厅' }, ...stores.map(s => ({ value: s.hallId, label: s.hallName }))];
+  const storeOpts = stores.map(s => ({ value: s.hallId, label: s.hallName }));
+  const filterGridStyle = {
+    '--tc-list-filter-columns': isSales
+      ? 'minmax(130px, .8fr) minmax(130px, .8fr) 155px max-content'
+      : 'minmax(130px, .75fr) minmax(130px, .75fr) 155px minmax(180px, 1.15fr) max-content',
+    '--tc-list-filter-min-width': '0px',
+  } as CSSProperties;
+  const chkCellStyle: CSSProperties = { width: 44, padding: '0 8px', textAlign: 'center', overflow: 'visible', textOverflow: 'clip' };
 
   const handleReset = () => { const e: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' }; setDraft(e); loadList(e, 1, p.view.pageSize); };
   const handleOpenPrint = async (id: string) => { try { setPrintOrder((await p.client.getDetail(id, p.scope.signal)).order); } catch (err) { p.notify(err instanceof Error ? err.message : '读取打印数据失败'); } };
@@ -70,19 +76,19 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
       )}
       <div className="tc-head">
         <h1>补货表列表</h1>
-        <div className="actions">
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
           {!isSales && selectedIds.size > 0 && <button type="button" className="btn primary" onClick={() => setShipTargets(items.filter(o => selectedIds.has(o.id)))}>批量填单号 ({selectedIds.size})</button>}
           {!isSales && <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>设置</button>}
           <button type="button" className="btn primary" onClick={p.create}>新增补货单</button>
         </div>
       </div>
 
-      <form id="tc-list-filter" className="tc-filters tc-filters-two-row" onSubmit={e => e.preventDefault()}>
+      <form id="tc-list-filter" className="tc-filters tc-filters-two-row" style={filterGridStyle} onSubmit={e => e.preventDefault()}>
         <div className="tc-filter-row tc-filter-primary">
           <label className="tc-date-field"><span>开始日期</span><span className="tc-arco-date-host"><SourceDate label="开始日期" value={draft.startDate ?? ''} change={v => setDraft(d => ({ ...d, startDate: v || null }))} /></span></label>
           <label className="tc-date-field"><span>结束日期</span><span className="tc-arco-date-host"><SourceDate label="结束日期" value={draft.endDate ?? ''} change={v => setDraft(d => ({ ...d, endDate: v || null }))} /></span></label>
-          <label className="tc-status-field"><span>状态</span><SourceSingle label="状态" value={draft.status ?? 'ALL'} items={STATUS_OPTS} clearable={false} change={v => setDraft(d => ({ ...d, status: (v || 'ALL') as 'ALL' | 'PENDING' | 'COMPLETED' }))} /></label>
-          {!isSales && <label><span>申请营业厅</span><SourceSingle label="申请营业厅" value={draft.hallId ?? ''} items={storeOpts} clearable={false} change={v => setDraft(d => ({ ...d, hallId: v || null }))} /></label>}
+          <label className="tc-status-field"><span>状态</span><SourceSingle label="状态" placeholder="全部状态" value={draft.status === 'ALL' || !draft.status ? '' : draft.status} items={STATUS_OPTS} clearable change={v => setDraft(d => ({ ...d, status: (v || 'ALL') as 'ALL' | 'PENDING' | 'COMPLETED' }))} /></label>
+          {!isSales && <label><span>申请营业厅</span><SourceSingle label="申请营业厅" placeholder="全部营业厅" value={draft.hallId ?? ''} items={storeOpts} clearable change={v => setDraft(d => ({ ...d, hallId: v || null }))} /></label>}
           <div className="tc-filter-actions">
             <button type="button" className="btn tc-filter-toggle" aria-expanded={more} aria-controls="tc-extra-filters" onClick={() => setMore(v => !v)}>
               <span className="iw-filter-icon" aria-hidden>☷</span><span>{more ? '收起筛选' : '高级筛选'}</span>{moreCount > 0 && <span className="iw-filter-count">{moreCount}</span>}<ExpandCaret direction={more ? 'up' : 'down'} />
@@ -95,24 +101,36 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
           <div className="tc-filter-row tc-filter-secondary" id="tc-extra-filters">
             <label className="tc-number-field">
               <span>单号 / 货号 / 物流单号 / 备注</span>
-              <Input allowClear placeholder="输入单号、货号、物流单号或备注" value={draft.keyword ?? ''} onChange={v => setDraft(d => ({ ...d, keyword: v }))} />
+              <input name="q" aria-label="单号 / 货号 / 物流单号 / 备注" autoComplete="off" placeholder="输入单号、货号、物流单号或备注" value={draft.keyword ?? ''} onChange={e => setDraft(d => ({ ...d, keyword: e.target.value }))} />
             </label>
           </div>
         )}
       </form>
 
-      <p className="ui-query-note" role="status" data-pending={changed}>
+      <p className="ui-query-note" role="status" data-pending={changed ? 'true' : undefined} style={{ color: changed ? 'var(--ca-warning)' : 'var(--ca-ink-2)' }}>
         {busy ? '正在读取补货单…' : changed ? '条件已修改，点击“查询”更新结果。' : '修改条件后点击“查询”；“重置”恢复全部结果。'}
       </p>
 
       <div className="tc-list-scroll" aria-busy={busy}>
-        {error && <p className="tc-empty" role="alert">{error} <button type="button" className="btn" onClick={() => loadList(applied, p.view.page, p.view.pageSize)}>重试</button></p>}
+        {error && <p className="tc-empty" role="alert" style={{ textAlign: 'center', padding: '32px 12px' }}>{error} <button type="button" className="btn" onClick={() => loadList(applied, p.view.page, p.view.pageSize)}>重试</button></p>}
         {pageData ? (
           <>
             <table>
+              <colgroup>
+                {!isSales && <col style={{ width: 44 }} />}
+                <col style={{ width: 100 }} />
+                <col style={{ width: 162 }} />
+                <col style={{ width: 132 }} />
+                {!isSales && <col style={{ width: 140 }} />}
+                <col style={{ width: isSales ? 320 : 240 }} />
+                <col style={{ width: 72 }} />
+                <col style={{ width: 90 }} />
+                <col style={{ width: 168 }} />
+                <col style={{ width: isSales ? 100 : 140 }} />
+              </colgroup>
               <thead>
                 <tr>
-                  {!isSales && <th style={{ width: 36, textAlign: 'center' }}><Checkbox disabled={!lockHallId} checked={sameStorePending.length > 0 && sameStorePending.slice(0, 50).every(o => selectedIds.has(o.id))} onChange={c => setSelectedIds(c ? new Set(sameStorePending.slice(0, 50).map(o => o.id)) : new Set())} /></th>}
+                  {!isSales && <th style={chkCellStyle}><Checkbox disabled={!lockHallId} checked={sameStorePending.length > 0 && sameStorePending.slice(0, 50).every(o => selectedIds.has(o.id))} onChange={c => setSelectedIds(c ? new Set(sameStorePending.slice(0, 50).map(o => o.id)) : new Set())} /></th>}
                   <th>日期</th><th>补货单号</th><th>状态</th>{!isSales && <th>申请营业厅</th>}<th>商品信息</th><th className="tc-num">数量</th><th>填写人</th><th>物流单号</th><th className="ui-action-cell">操作</th>
                 </tr>
               </thead>
@@ -121,7 +139,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
                   const isDone = o.status === 'COMPLETED', chk = selectedIds.has(o.id), dis = isDone || (lockHallId !== null && o.hallId !== lockHallId);
                   return (
                     <tr key={o.id}>
-                      {!isSales && <td style={{ textAlign: 'center' }}>{!isDone && <Checkbox checked={chk} disabled={dis} onChange={c => setSelectedIds(prev => { const n = new Set(prev); if (c) { if (n.size >= 50) { p.notify('单次批量合箱最多选择 50 张补货单'); return prev; } n.add(o.id); } else n.delete(o.id); return n; })} />}</td>}
+                      {!isSales && <td style={chkCellStyle}>{!isDone && <Checkbox checked={chk} disabled={dis} onChange={c => setSelectedIds(prev => { const n = new Set(prev); if (c) { if (n.size >= 50) { p.notify('单次批量合箱最多选择 50 张补货单'); return prev; } n.add(o.id); } else n.delete(o.id); return n; })} />}</td>}
                       <td>{o.businessDate}</td>
                       <td><button type="button" className="btn tc-link" onClick={() => p.openDetail(o.id)}>{o.number}</button></td>
                       <td>
@@ -143,7 +161,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
                       <td className="ui-action-cell">
                         <span style={{ display: 'inline-flex', gap: 6 }}>
                           <button type="button" className="btn tc-link" onClick={() => p.openDetail(o.id)}>查看</button>
-                          {isSales ? (o.canWithdraw && <button type="button" className="btn tc-link tc-delete-action" onClick={() => void handleWithdraw(o.id)}>撤回</button>) : (
+                          {isSales ? (o.canWithdraw && <button type="button" className="btn tc-link" style={{ color: 'var(--ca-danger, #b42318)' }} onClick={() => void handleWithdraw(o.id)}>撤回</button>) : (
                             <><button type="button" className="btn tc-link" onClick={() => setShipTargets([o])}>{isDone ? '改单号' : '填单号'}</button><button type="button" className="btn tc-link" onClick={() => void handleOpenPrint(o.id)}>打印</button></>
                           )}
                         </span>
@@ -153,9 +171,9 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
                 })}
               </tbody>
             </table>
-            {!items.length && <div className="tc-empty">没有符合条件的补货单</div>}
+            {!items.length && <div className="tc-empty" style={{ textAlign: 'center', padding: '40px 12px' }}>没有符合条件的补货单</div>}
           </>
-        ) : !busy && !error && <div className="tc-empty">列表资料尚未读取</div>}
+        ) : !busy && !error && <div className="tc-empty" style={{ textAlign: 'center', padding: '40px 12px' }}>列表资料尚未读取</div>}
       </div>
 
       <div className="tc-foot tc-list-pagination">
