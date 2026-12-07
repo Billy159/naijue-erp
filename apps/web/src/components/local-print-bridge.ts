@@ -407,7 +407,7 @@ function Invoke-BtPreview($req){
     try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}
     try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
     $doc.PrintSetup.IdenticalCopiesOfLabel=1
-    $doc.ExportPrintPreviewToFile($prevDir,'preview_%PageNumber%.png',[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[System.Drawing.Color]::White,[Seagull.BarTender.Print.OverwriteOptions]::Overwrite,$true,$true,[ref]$null) | Out-Null
+    try{ $doc.ExportPrintPreviewToFile($prevDir,'preview_%PageNumber%.png',[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[System.Drawing.Color]::White,[Seagull.BarTender.Print.OverwriteOptions]::Overwrite,$true,$true,[ref]$null) | Out-Null }catch{ $doc.ExportImageToFile((Join-Path $prevDir 'preview_1.png'),[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[Seagull.BarTender.Print.OverwriteOptions]::Overwrite) | Out-Null }
     $pngFile=Get-ChildItem -LiteralPath $prevDir -Filter '*.png' | Sort-Object Name | Select-Object -First 1
     if(-not $pngFile){ throw 'BarTender 未生成打印预览图' }
     $bytes=[System.IO.File]::ReadAllBytes($pngFile.FullName)

@@ -160,13 +160,15 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     let ok = 0, skip = 0; const failed: string[] = [];
     for (let i = 0; i < btwFiles.length; i++) {
       const file = btwFiles[i]!; setBatchProgress(`正在处理 (${i + 1}/${btwFiles.length})：${file.name}`);
-      const code = file.name.replace(/\.btw$/i, '').trim().toUpperCase();
-      if (!code) { skip++; failed.push(`${file.name}(未识别款号)`); continue; }
+      const rawCode = file.name.replace(/\.btw$/i, '').trim();
+      if (!rawCode) { skip++; failed.push(`${file.name}(未识别款号)`); continue; }
       try {
-        const res = await api.searchProducts({ search: code, labelKind, page: 1, pageSize: 5 });
-        const exact = res.items.find(it => it.productCode.toUpperCase() === code) ?? null;
-        if (!exact) { skip++; failed.push(`${file.name}(未匹配到商品)`); continue; }
-        await api.uploadTemplate({ productId: exact.productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? (exact.template?.careWidth ?? (tplCareWidth || '6.5cm')) : null, bytes: await file.arrayBuffer() });
+        const res = await api.searchProducts({ search: rawCode, labelKind, page: 1, pageSize: 10 });
+        const exactCase = res.items.find(it => it.productCode === rawCode) ?? null;
+        const ciMatches = res.items.filter(it => it.productCode.toUpperCase() === rawCode.toUpperCase());
+        const exact = exactCase ?? (ciMatches.length === 1 ? ciMatches[0]! : null);
+        if (!exact) { skip++; failed.push(`${file.name}(未匹配到唯一商品)`); continue; }
+        await api.uploadTemplate({ productId: exact.productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? (exact.template ? null : (tplCareWidth || '6.5cm')) : null, bytes: await file.arrayBuffer() });
         ok++;
       } catch (err) { skip++; failed.push(`${file.name}(${err instanceof Error ? err.message : '失败'})`); }
     }

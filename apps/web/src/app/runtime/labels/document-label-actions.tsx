@@ -10,10 +10,10 @@ export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'B
 function mergeDocumentLabelLines(lines: readonly DocumentLabelLineInput[]): readonly DocumentLabelLineInput[] {
   const bySku = new Map<string, DocumentLabelLineInput>();
   for (const ln of lines) {
-    if (!Number.isFinite(ln.quantity) || ln.quantity <= 0) continue;
+    if (!Number.isSafeInteger(ln.quantity) || ln.quantity <= 0) continue;
     const prev = bySku.get(ln.skuId);
-    if (prev) bySku.set(ln.skuId, { ...prev, quantity: prev.quantity + Math.round(ln.quantity) });
-    else bySku.set(ln.skuId, { ...ln, quantity: Math.max(1, Math.round(ln.quantity)) });
+    if (prev) bySku.set(ln.skuId, { ...prev, quantity: prev.quantity + ln.quantity });
+    else bySku.set(ln.skuId, { ...ln, quantity: ln.quantity });
   }
   return [...bySku.values()];
 }

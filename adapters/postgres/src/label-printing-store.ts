@@ -102,7 +102,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       if (q.length > 0) {
         countParams.push(`%${q}%`); countWhere += ` AND (p.product_code ILIKE $1 OR p.name ILIKE $1)`;
         params.push(`%${q}%`, q); where += ` AND (p.product_code ILIKE $2 OR p.name ILIKE $2)`;
-        orderBy = `(upper(p.product_code) = upper($3)) DESC, (lt.id IS NOT NULL) DESC, p.product_code ASC`;
+        orderBy = `(p.product_code = $3) DESC, (upper(p.product_code) = upper($3)) DESC, (lt.id IS NOT NULL) DESC, p.product_code ASC`;
       }
       const total = Number((await client.query(`/* label:search-count */ SELECT count(*)::int AS total FROM naijue_erp.product p WHERE ${countWhere}`, countParams)).rows[0]?.total ?? 0);
       params.push(pageSize, (page - 1) * pageSize);
