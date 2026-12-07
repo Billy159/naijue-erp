@@ -199,10 +199,10 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at) };
     }
     if (!opts?.expectedClaimedAt) throw new ReplenishmentError("PRINT_CLAIM_REQUIRED", "请先点击「打印」获取本次打印占用后再确认已出纸", 409);
-    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claimed_at=$3::timestamptz RETURNING print_count,printed_at`, [orderId, nowIso, opts.expectedClaimedAt]);
+    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,last_confirmed_claim_at=$3::timestamptz,printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claimed_at=$3::timestamptz RETURNING print_count,printed_at`, [orderId, nowIso, opts.expectedClaimedAt]);
     if (res.rows.length) { const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at) }; }
-    const ex = (await this.query(`SELECT print_status,print_claimed_at,print_count,printed_at FROM naijue_erp.replenishment_order WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId])).rows[0];
-    if (ex && String(ex.print_status) === "PRINTED" && !ex.print_claimed_at && ex.printed_at && toMs(ex.printed_at) >= new Date(opts.expectedClaimedAt).getTime() - 15 * 60_000) {
+    const ex = (await this.query(`SELECT print_status,print_count,printed_at,last_confirmed_claim_at FROM naijue_erp.replenishment_order WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId])).rows[0];
+    if (ex && String(ex.print_status) === "PRINTED" && ex.last_confirmed_claim_at && ex.printed_at && toMs(ex.last_confirmed_claim_at) === new Date(opts.expectedClaimedAt).getTime()) {
       return { printCount: Number(ex.print_count), printedAt: toIso(ex.printed_at) };
     }
     throw new ReplenishmentError("PRINT_BUSY", "本次打印占用已过期或已被其他打印接管，请重新点击「打印」", 409);

@@ -10,7 +10,24 @@ import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-f
 import { SourceSingle } from './source-controls.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentShipModal, ReplenishmentTransferModal } from './replenishment-modals.tsx';
 
-export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; scope: ReadScope; httpOptions: HttpQueryOptions; client: ReplenishmentHttpClient; newRequestKey: () => string; onWritingChange?: (writing: boolean) => void; onWithdrawFailed?: (item: { id: string; number: string }) => void; onWithdrawSucceeded?: (id: string) => void; back: () => void; openTransferEdit: (transferId: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
+const transferReqStorageKey = (accountId: string, orderId: string) => `naijue.replenish.transfer.req.${accountId}.${orderId}`;
+function loadTransferReqKey(accountId: string, orderId: string): { sig: string; key: string } | null {
+  try {
+    const raw = window.localStorage.getItem(transferReqStorageKey(accountId, orderId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { sig?: unknown; key?: unknown };
+    return typeof parsed.sig === 'string' && typeof parsed.key === 'string' && parsed.key ? { sig: parsed.sig, key: parsed.key } : null;
+  } catch { return null; }
+}
+function saveTransferReqKey(accountId: string, orderId: string, val: { sig: string; key: string } | null) {
+  try {
+    const k = transferReqStorageKey(accountId, orderId);
+    if (val) window.localStorage.setItem(k, JSON.stringify(val));
+    else window.localStorage.removeItem(k);
+  } catch {}
+}
+
+export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; scope: ReadScope; httpOptions: HttpQueryOptions; client: ReplenishmentHttpClient; newRequestKey: () => string; onWritingChange?: (writing: boolean) => void; onWithdrawFailed?: (item: { id: string; number: string }) => void; onWithdrawSucceeded?: (id: string) => void; back: () => void; openTransferEdit: (transferId: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
   const isSales = p.role === 'SALESPERSON';
   const [order, setOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [error, setError] = useState(''), [tick, setTick] = useState(0);
   const [shipOpen, setShipOpen] = useState(false), [printOpen, setPrintOpen] = useState(false), [logisticsOpen, setLogisticsOpen] = useState(false), [transferOpen, setTransferOpen] = useState(false);
@@ -36,15 +53,19 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
   const handleWithdraw = async () => { p.onWritingChange?.(true); p.onWithdrawFailed?.({ id: order.id, number: order.number }); try { const r = await p.client.withdrawOrder(order.id); p.onWithdrawSucceeded?.(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { p.notify(e instanceof Error ? e.message : '撤回失败，可重试或返回列表点击重试恢复'); } finally { p.onWritingChange?.(false); } };
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     if (!order.sourceWarehouseId || !order.targetWarehouseId) { p.notify('缺少多立方总仓或营业厅默认仓库配置'); return; }
-    const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
-    if (!transferKeyRef.current || transferKeyRef.current.sig !== sig) transferKeyRef.current = { sig, key: p.newRequestKey() };
+    const sig = `${order.businessDate}|${order.sourceWarehouseId}|${order.targetWarehouseId}|${lines.map(l => `${l.skuId}:${l.quantity}`).join(',')}`;
+    const existing = transferKeyRef.current ?? loadTransferReqKey(p.accountId, order.id);
+    const entry = existing && existing.sig === sig ? existing : { sig, key: p.newRequestKey() };
+    transferKeyRef.current = entry;
+    saveTransferReqKey(p.accountId, order.id, entry);
     p.onWritingChange?.(true);
     try {
       const fresh = (await p.client.getDetail(order.id, p.scope.signal)).order;
       if (fresh.canWithdraw || (fresh.printStatus === 'PENDING' && new Date(fresh.printReadyAt).getTime() > Date.now())) throw new Error('该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单');
       const noteText = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ''}`.slice(0, 200);
-      const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: transferKeyRef.current.key, expectedVersion: null, proposal: { transferId: null, businessDate: fresh.businessDate, fromWarehouseId: fresh.sourceWarehouseId ?? order.sourceWarehouseId, toWarehouseId: fresh.targetWarehouseId ?? order.targetWarehouseId, note: noteText, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
+      const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: entry.key, expectedVersion: null, proposal: { transferId: null, businessDate: fresh.businessDate, fromWarehouseId: fresh.sourceWarehouseId ?? order.sourceWarehouseId, toWarehouseId: fresh.targetWarehouseId ?? order.targetWarehouseId, note: noteText, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
       transferKeyRef.current = null;
+      saveTransferReqKey(p.accountId, order.id, null);
       p.notify('已生成调拨单草稿'); p.onWritingChange?.(false); p.openTransferEdit(res.transferId);
     } finally { p.onWritingChange?.(false); }
   };
