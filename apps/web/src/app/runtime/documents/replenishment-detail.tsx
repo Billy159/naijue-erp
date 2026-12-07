@@ -38,7 +38,14 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
   const [shipOpen, setShipOpen] = useState(false), [printOpen, setPrintOpen] = useState(false), [logisticsOpen, setLogisticsOpen] = useState(false), [transferOpen, setTransferOpen] = useState(false);
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransferDraftReq | null>(() => loadTransferReqKey(p.accountId, p.id));
   const transferKeyRef = useRef<PendingTransferDraftReq | null>(pendingTransfer);
-  useEffect(() => { const loaded = loadTransferReqKey(p.accountId, p.id); transferKeyRef.current = loaded; setPendingTransfer(loaded); }, [p.accountId, p.id]);
+  useEffect(() => {
+    const sync = () => { const loaded = loadTransferReqKey(p.accountId, p.id); transferKeyRef.current = loaded; setPendingTransfer(loaded); };
+    sync();
+    const k = transferReqStorageKey(p.accountId, p.id);
+    const onStorage = (ev: StorageEvent) => { if (!ev.key || ev.key === k) sync(); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [p.accountId, p.id]);
 
   useEffect(() => {
     setError(''); const signal = p.scope.signal;
@@ -65,6 +72,11 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
       const existing = transferKeyRef.current ?? loadTransferReqKey(p.accountId, order.id);
       let entry: PendingTransferDraftReq;
       if (existing) {
+        if (existing.sig !== sig) {
+          transferKeyRef.current = existing;
+          setPendingTransfer(existing);
+          throw new Error('检测到另一标签页存在未收到回执的调拨草稿请求，已为您同步并锁定原提交数量，请核对后点击「重试原草稿请求」');
+        }
         entry = existing;
       } else {
         const fresh = (await p.client.getDetail(order.id, p.scope.signal)).order;
