@@ -304,13 +304,21 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
                           <td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td>
                           <td className="tc-color mx-color">{cl}</td>
                           {sec.sizeNames.map(szName => {
-                            const sz = r.sizes.find(s => s.sizeName === szName);
-                            if (!sz) return <td key={szName} className="mx-size-gap" />;
-                            const v = qtyBySku[sz.skuId] ?? 0, over = sz.stock !== null && BigInt(v) > BigInt(sz.stock);
+                            const matched = r.sizes.filter(s => s.sizeName === szName);
+                            if (!matched.length) return <td key={szName} className="mx-size-gap" />;
                             return (
-                              <td key={sz.skuId} style={{ textAlign: 'center', verticalAlign: 'bottom', paddingTop: 4, paddingBottom: 4 }}>
-                                <div style={{ fontSize: 11, color: '#86909c', lineHeight: 1.2, marginBottom: 2 }}>余{sz.stock === null ? '—' : sz.stock}</div>
-                                <input className="tc-qty" disabled={submitting} type="text" inputMode="numeric" aria-label={`${r.productCode} ${cl} ${sz.sizeName} 补货数量`} value={v || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} />
+                              <td key={szName} style={{ textAlign: 'center', verticalAlign: 'bottom', paddingTop: 4, paddingBottom: 4 }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
+                                  {matched.map(sz => {
+                                    const v = qtyBySku[sz.skuId] ?? 0, over = sz.stock !== null && BigInt(v) > BigInt(sz.stock);
+                                    return (
+                                      <div key={sz.skuId}>
+                                        <div style={{ fontSize: 11, color: '#86909c', lineHeight: 1.2, marginBottom: 2 }}>余{sz.stock === null ? '—' : sz.stock}</div>
+                                        <input className="tc-qty" disabled={submitting} type="text" inputMode="numeric" aria-label={`${r.productCode} ${cl} ${sz.sizeName} 补货数量`} value={v || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} />
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                               </td>
                             );
                           })}
