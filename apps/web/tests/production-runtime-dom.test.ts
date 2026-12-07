@@ -1157,7 +1157,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
   }
 });
 
-test('SalesScanner drawer supports continuous scan, error pause/resume, delete undo, and SalesReadBody keeps 查看扫码记录 accessible', async () => {
+test('SalesScanner drawer supports continuous scan, reports dropped queued codes on error, delete undo, and SalesReadBody omits fake scan history', async () => {
   const require = createRequire(import.meta.url);
   const { JSDOM } = require('jsdom') as {
     JSDOM: new (html: string, opts: { url: string; pretendToBeVisual: boolean }) => {
@@ -1226,12 +1226,16 @@ test('SalesScanner drawer supports continuous scan, error pause/resume, delete u
       sizeGroupId: 'sg1', sizeGroupName: '男装标准码',
       isActive: true,
     };
+    let releaseFirstFailure: (() => void) | null = null;
     const reader = {
       readSalesReferences: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: 0n, recommendationAvailability: 'UNAVAILABLE' }),
       readProducts: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: 0n }),
       readProductSkus: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: 0n }),
       readBarcode: async (query: { barcode: string }) => {
         if (query.barcode === '6900000000001') return { state: 'FOUND', barcode: query.barcode, sku: sku1 };
+        if (query.barcode === 'NOT-EXIST-999') {
+          await new Promise<void>(resolve => { releaseFirstFailure = resolve; });
+        }
         return { state: 'NOT_FOUND', barcode: query.barcode };
       },
     };
@@ -1272,16 +1276,27 @@ test('SalesScanner drawer supports continuous scan, error pause/resume, delete u
     assert.equal(session.getSnapshot().draft.lines[0].quantity, '2');
     assert.match(dom.window.document.body.textContent ?? '', /1 → 2/);
 
-    // Scan unknown barcode -> pauses with error
+    // Scan unknown barcode, then immediately queue a second barcode before the first resolves -> error must explicitly report the dropped queued barcode
     await actFn!(async () => {
       setter.call(scanInput, 'NOT-EXIST-999');
       scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     await actFn!(async () => {
       scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await actFn!(async () => {
+      setter.call(scanInput, 'QUEUED-6900000000002');
+      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await actFn!(async () => {
+      releaseFirstFailure?.();
       await new Promise(r => setTimeout(r, 25));
     });
     assert.match(dom.window.document.body.textContent ?? '', /扫码失败 · 已暂停/);
+    assert.match(dom.window.document.body.textContent ?? '', /QUEUED-6900000000002/, 'Dropped queued barcode must be surfaced explicitly on failure');
     assert.equal(scanInput.disabled, true);
 
     // Click 忽略并继续 -> resumes scanning
@@ -1308,20 +1323,13 @@ test('SalesScanner drawer supports continuous scan, error pause/resume, delete u
     });
     assert.equal(closed, true);
 
-    // SalesReadBody read-only view keeps 查看扫码记录 drawer accessible
+    // SalesReadBody must not mislabel manual/historical lines as scan history
     const detail = mod.salesDetailFixture();
     await actFn!(async () => {
       root!.render(mod.createElement(mod.SalesReadBody, { detail, actions: null }));
     });
     const viewScanBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '查看扫码记录') as HTMLButtonElement | undefined;
-    assert.ok(viewScanBtn, 'SalesReadBody must show 查看扫码记录 button');
-    await actFn!(async () => { viewScanBtn!.click(); });
-    const roDialog = dom.window.document.querySelector('aside[role="dialog"][aria-label="查看扫码记录"]') as HTMLElement | null;
-    assert.ok(roDialog, 'Clicking 查看扫码记录 in SalesReadBody must open read-only scan dialog');
-    await actFn!(async () => {
-      roDialog!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    });
-    assert.equal(dom.window.document.querySelector('aside[role="dialog"][aria-label="查看扫码记录"]'), null);
+    assert.equal(viewScanBtn, undefined, 'SalesReadBody must not render a misleading 查看扫码记录 button for manual/historical lines');
     scope.dispose();
   } finally {
     if (root && actFn) await actFn(async () => { root!.unmount(); });
