@@ -30,7 +30,7 @@ export function createReplenishmentHttpClient(options: HttpQueryOptions) {
     withdrawOrder: (id: string, signal?: AbortSignal) => post<{ readonly order: ReplenishmentOrderDetailDto }>(`/replenishment/${encodeURIComponent(id)}/withdraw`, {}, signal),
     shipOrders: (orderIds: readonly string[], trackings: readonly string[], expectedStatus?: 'PENDING' | 'COMPLETED', signal?: AbortSignal) => post<{ readonly updatedCount: number }>('/replenishment/ship', { orderIds, trackings, ...(expectedStatus ? { expectedStatus } : {}) }, signal),
     revertOrder: (id: string, signal?: AbortSignal) => post<{ readonly ok: boolean }>(`/replenishment/${encodeURIComponent(id)}/revert`, {}, signal),
-    markPrinted: (id: string, signal?: AbortSignal) => post<{ readonly printCount: number; readonly printedAt: string }>(`/replenishment/${encodeURIComponent(id)}/mark-printed`, {}, signal),
+    markPrinted: (id: string, signal?: AbortSignal, claimOnly = false) => post<{ readonly printCount: number; readonly printedAt: string | null }>(`/replenishment/${encodeURIComponent(id)}/mark-printed`, claimOnly ? { claimOnly: true } : {}, signal),
     queryTracking: (no: string, signal?: AbortSignal) => get<ReplenishmentTrackingResultDto>(`/replenishment/tracking/${encodeURIComponent(no)}`, signal),
     getConfig: (signal?: AbortSignal) => get<{ readonly config: ReplenishmentConfigDto }>('/replenishment/config', signal),
     updateConfig: (patch: { readonly printWindowStart?: string; readonly printWindowEnd?: string; readonly bufferMinutes?: number; readonly sfSenderPhoneLast4?: string }, signal?: AbortSignal) => post<{ readonly config: ReplenishmentConfigDto }>('/replenishment/config', patch, signal),
@@ -50,7 +50,7 @@ export function createPublicReplenishmentClient(token: string) {
     listStores: () => req<{ readonly stores: readonly ReplenishmentStoreOption[] }>('/stores'),
     searchProductStock: (q: string) => req<{ readonly items: readonly ReplenishmentProductStockDto[] }>(`/product-stock?q=${encodeURIComponent(q)}`),
     listOrders: (hallId: string) => req<ReplenishmentListPageDto>(`/orders?hallId=${encodeURIComponent(hallId)}`),
-    createOrder: (input: { readonly hallId: string; readonly authorName: string; readonly note: string; readonly items: readonly { readonly skuId: string; readonly quantity: number }[] }) => req<{ readonly order: ReplenishmentOrderDetailDto }>('/orders', { method: 'POST', body: JSON.stringify(input) }),
+    createOrder: (input: { readonly hallId: string; readonly authorName: string; readonly note: string; readonly clientRequestKey?: string; readonly items: readonly { readonly skuId: string; readonly quantity: number }[] }) => req<{ readonly order: ReplenishmentOrderDetailDto }>('/orders', { method: 'POST', body: JSON.stringify(input) }),
     withdrawOrder: (id: string, hallId: string) => req<{ readonly order: ReplenishmentOrderDetailDto }>(`/orders/${encodeURIComponent(id)}/withdraw`, { method: 'POST', body: JSON.stringify({ hallId }) }),
     queryTracking: (no: string) => req<ReplenishmentTrackingResultDto>(`/tracking/${encodeURIComponent(no)}`),
   });
