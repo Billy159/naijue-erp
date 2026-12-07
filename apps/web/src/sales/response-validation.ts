@@ -65,10 +65,12 @@ export function salesDetailResponse(value: unknown, parameters: Readonly<SalesDe
   const hasCustomerPricing = !!value && typeof value === 'object' && Object.hasOwn(value, 'customerPricing');
   const result = record(value, ['document', 'stockBasis', 'referenceNames', 'settlementNames', ...(hasOrigin ? ['historicalSaleOrigin'] : []), ...(hasCustomerPricing ? ['customerPricing'] : []), ...historicalHallFields(value), ...(extended ? ['productSummary', 'categorySummary'] : [])]); choice(result.stockBasis, ['RUNTIME_LEDGER', 'CUTOFF_HISTORY']);
   if (hasCustomerPricing) {
-    const cp = record(result.customerPricing, ['priceTier', 'creditLimit', 'balance']);
+    const hasScoped = !!result.customerPricing && typeof result.customerPricing === 'object' && Object.hasOwn(result.customerPricing, 'balanceScoped');
+    const cp = record(result.customerPricing, ['priceTier', 'creditLimit', 'balance', ...(hasScoped ? ['balanceScoped'] : [])]);
     if (!isCustomerPriceTier(cp.priceTier)) invalid();
     if (cp.creditLimit !== null && (typeof cp.creditLimit !== 'string' || !/^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(cp.creditLimit))) invalid();
     if (typeof cp.balance !== 'string' || !/^-?(?:0|[1-9]\d*)\.\d{2}$/.test(cp.balance)) invalid();
+    if (hasScoped && typeof cp.balanceScoped !== 'boolean') invalid();
   }
   const document = record(result.document, ['header', 'lines', 'settlements']);
   const optionalStaffFields = ['createdByStaffId', 'approvedByStaffId'].filter(key => document.header && typeof document.header === 'object' && Object.hasOwn(document.header, key));

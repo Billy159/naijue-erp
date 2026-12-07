@@ -50,7 +50,7 @@ function signedPrice(value: unknown): string {
   if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d*)\.\d{2}$/.test(value)) invalid(); return value;
 }
 function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, recommendation?: 'AVAILABLE' | 'UNAVAILABLE'): CurrentSalesReferenceItem {
-  const row = object(value, ['id', 'name', 'code', 'hallId', 'hallName', 'paymentMethodId', 'paymentMethodName'], ['isRecommended', 'priceTier', 'creditLimit', 'balance']);
+  const row = object(value, ['id', 'name', 'code', 'hallId', 'hallName', 'paymentMethodId', 'paymentMethodName'], ['isRecommended', 'priceTier', 'creditLimit', 'balance', 'balanceScoped']);
   const kind = ({ hall: 'hall', customer: 'customer', salesperson: 'staff', warehouse: 'warehouse', paymentMethod: 'paymentMethod', paymentAccount: 'paymentAccount' } as const)[parameters.kind];
   const nativeId = id(kind, row.id), hallId = row.hallId === null ? null : id('hall', row.hallId), hallName = nullableText(row.hallName);
   const paymentMethodId = row.paymentMethodId === null ? null : id('paymentMethod', row.paymentMethodId), paymentMethodName = nullableText(row.paymentMethodName);
@@ -65,11 +65,13 @@ function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, 
   if (Object.hasOwn(row, 'priceTier') && !isCustomerPriceTier(row.priceTier)) invalid();
   const creditLimit = Object.hasOwn(row, 'creditLimit') ? price(row.creditLimit) : undefined;
   const balance = Object.hasOwn(row, 'balance') ? signedPrice(row.balance) : undefined;
+  const balanceScoped = Object.hasOwn(row, 'balanceScoped') ? boolean(row.balanceScoped) : undefined;
   return Object.freeze({
     ...(Object.hasOwn(row, 'isRecommended') ? { isRecommended: boolean(row.isRecommended) } : {}),
     ...(Object.hasOwn(row, 'priceTier') ? { priceTier: row.priceTier as CustomerPriceTier } : {}),
     ...(creditLimit !== undefined ? { creditLimit } : {}),
     ...(balance !== undefined ? { balance } : {}),
+    ...(balanceScoped !== undefined ? { balanceScoped } : {}),
     id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName
   });
 }

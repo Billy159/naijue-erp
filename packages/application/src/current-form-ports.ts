@@ -25,6 +25,7 @@ export interface CurrentSalesReferenceItem {
   readonly priceTier?: CustomerPriceTier;
   readonly creditLimit?: string | null;
   readonly balance?: string;
+  readonly balanceScoped?: boolean;
 }
 export interface CurrentTransferWarehouseQuery extends CurrentFormSearch { readonly direction: "FROM" | "TO" }
 export interface CurrentTransferWarehouse {

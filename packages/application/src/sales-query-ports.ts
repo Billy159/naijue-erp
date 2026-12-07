@@ -89,6 +89,7 @@ export interface SalesDetailCustomerPricing {
   readonly priceTier: CustomerPriceTier;
   readonly creditLimit: string | null;
   readonly balance: string;
+  readonly balanceScoped?: boolean;
 }
 export interface SalesDetail {
   readonly historicalHallEvidence?: HistoricalSalesHallEvidence;

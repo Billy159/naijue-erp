@@ -254,10 +254,12 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         const customerParam = `$${balanceValues.length}::uuid`;
         const balanceRows = (await query(`/* sales-detail:customer-balance */ SELECT ROUND(COALESCE(SUM(h.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)), 0)::numeric, 2)::text AS customer_balance FROM naijue_erp.sales_header h WHERE ${balanceScopeWhere} AND h.customer_id = ${customerParam} AND h.status = 'APPROVED' AND h.stock_basis = 'RUNTIME_LEDGER'`, balanceValues)).rows;
         const balanceVal = balanceRows[0]?.customer_balance;
+        const balanceScoped = read.scope.kind !== "all" || balanceScopeValues.length > 1;
         customerPricing = {
           priceTier: isCustomerPriceTier(row.customer_price_tier) ? row.customer_price_tier : DEFAULT_CUSTOMER_PRICE_TIER,
           creditLimit: row.customer_credit_limit === undefined || row.customer_credit_limit === null ? null : stringValue(row.customer_credit_limit),
           balance: balanceVal === undefined || balanceVal === null ? "0.00" : stringValue(balanceVal),
+          ...(balanceScoped ? { balanceScoped: true } : {}),
         };
       }
       return { document, ...decodeHistoricalSalesHallProjection(row), ...(historicalSaleOrigin?{historicalSaleOrigin}:{}), ...(customerPricing ? { customerPricing } : {}), ...salesDetailIdentitySummary(lineRows, row.stock_basis), stockBasis,

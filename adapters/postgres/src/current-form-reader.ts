@@ -286,13 +286,14 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         requireDomain((paymentMethodId === null) === (paymentMethodName === null)
           && (parameters.kind === "paymentAccount" ? paymentMethodId === parameters.paymentMethodId : paymentMethodId === null), "INVALID_DATABASE_VALUE", "Native payment method identity/label mismatch");
         requireDomain(parameters.kind === "customer" ? row.code !== null : row.code === null, "INVALID_DATABASE_VALUE", "Unexpected native reference code shape");
-        let customerExtras: { readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null; readonly balance?: string } = {};
+        let customerExtras: { readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null; readonly balance?: string; readonly balanceScoped?: boolean } = {};
         if (parameters.kind === "customer") {
           const tier = row.price_tier === undefined ? DEFAULT_CUSTOMER_PRICE_TIER : row.price_tier;
           requireDomain(isCustomerPriceTier(tier), "INVALID_DATABASE_VALUE", "Invalid customer price_tier");
           const creditLimit = row.credit_limit === undefined || row.credit_limit === null ? null : price(row.credit_limit);
           const balance = row.customer_balance === undefined ? "0.00" : signedPrice(row.customer_balance);
-          customerExtras = { priceTier: tier, creditLimit, balance };
+          const balanceScoped = grant.kind !== "all" || identity.role === "SALESPERSON";
+          customerExtras = { priceTier: tier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}) };
         }
         return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...((parameters.kind==="customer"||parameters.kind==="warehouse")?{isRecommended:booleanValue(row.is_recommended)}:{}), ...customerExtras });
       };

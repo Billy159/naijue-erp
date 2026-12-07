@@ -93,7 +93,7 @@ export function isExplicitZeroSettlementRow(row: { readonly amount: string }): b
   try { return amount(row.amount) === 0n; } catch { return false; }
 }
 export function salesProposalCreditStatus(
-  draft: Pick<SalesProposal, 'customer' | 'businessType'>,
+  draft: Pick<SalesProposal, 'customer' | 'businessType' | 'isCutoffHistory'>,
   money: ReturnType<typeof salesProposalMoney>
 ): {
   readonly showBalance: boolean;
@@ -114,7 +114,7 @@ export function salesProposalCreditStatus(
       ? BigInt(money.netDueMinor)
       : 0n;
   const projectedDebtMinor = balanceMinor + thisUnpaidMinor;
-  const overLimit = creditLimitMinor !== null && thisUnpaidMinor > 0n && projectedDebtMinor > creditLimitMinor;
+  const overLimit = !draft.isCutoffHistory && !customer?.balanceScoped && creditLimitMinor !== null && thisUnpaidMinor > 0n && projectedDebtMinor > creditLimitMinor;
   const shortfallMinor = overLimit ? projectedDebtMinor - creditLimitMinor : 0n;
   return { showBalance, balanceMinor, creditLimitMinor, thisUnpaidMinor, projectedDebtMinor, overLimit, shortfallMinor };
 }
