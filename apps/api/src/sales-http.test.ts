@@ -13,6 +13,8 @@ import { actor, fixture, ids, sid, syntheticDraft, syntheticSalesIdentity, SYNTH
 import { createSalesHttpPlugin, exactJson } from "./document-http.ts";
 import type { SalesHttpOptions } from "./document-http.ts";
 import { registerProductRoutes, registerSettingsRoutes, type PostgresApplicationApiOptions, type RegisteredAuthRoutes } from "./routes.ts";
+import { createProductManagementQueryHttpPlugin } from "./product-http.ts";
+import { PostgresProductManagementQueryReader } from "../../../adapters/postgres/src/product-query-reader.ts";
 
 interface WireDraft { header: Record<string, unknown>; lines: Record<string, unknown>[]; settlements: Record<string, unknown>[] }
 function draft(businessType: SalesBusinessType = "SALE"): WireDraft { return JSON.parse(exactJson(syntheticDraft(businessType))) as WireDraft; }
@@ -421,4 +423,28 @@ test('explicit read configs register productManagement, storeSettings, catalogue
   for (const [method, url] of [['POST', '/product-management/query'], ['POST', '/product-management/candidates/query'], ['POST', '/store-settings-read/stores/query'], ['POST', '/catalogue-settings-read/categories/query'], ['POST', '/dictionary-read/size-groups/query'], ['GET', '/customers'], ['GET', '/suppliers/candidates']] as const) {
     assert.equal((await app.inject({ method, url, ...(method === 'POST' ? { headers: { 'content-type': 'application/json' }, payload: '{}' } : {}) })).statusCode, 401, `${method} ${url} must be registered`);
   }
+});
+test('product management HTTP enforces readBudgetMs timeout (503) and reader rejects invalid SKU size/balance provenance', async t => {
+  const app = Fastify(); t.after(() => app.close());
+  app.register(createProductManagementQueryHttpPlugin({
+    authenticate: async () => actor, readBudgetMs: 25,
+    dependencies: { authorization: { authorize: async () => ({ kind: 'all', totalStock: 'unavailable' }) }, reader: { readList: async () => new Promise(() => {}), readCandidates: async () => new Promise(() => {}) } },
+  }));
+  await app.ready();
+  const emptyFilter = { productIds: [], categoryIds: [], years: [], seasonIds: [], supplierIds: [], fitIds: [], thicknesses: [], shapeCodes: [] };
+  const timedOut = await app.inject({ method: 'POST', url: '/product-management/query', headers: { 'content-type': 'application/json' }, payload: JSON.stringify({ page: 1, pageSize: 100, filter: emptyFilter }) });
+  assert.equal(timedOut.statusCode, 503);
+  assert.equal(timedOut.json().error.code, 'PRODUCT_MANAGEMENT_READ_TIMEOUT');
+  const reader = new PostgresProductManagementQueryReader({
+    connect: async () => ({
+      release() {},
+      async query(sql: string) {
+        if (sql.includes('product-management:count')) return { rowCount: 1, rows: [{ exact_total: '1', invalid_category_tree: false }] };
+        if (sql.includes('product-management:page')) return { rowCount: 1, rows: [{ id: sid('product', 1), product_code: 'P1', name: 'N1', category_name: 'C1', year: 2026, season_name: null, supplier_name: null, thickness: null, retail_price: null }] };
+        if (sql.includes('product-management:ordinary-stock-coverage')) return { rowCount: 1, rows: [{ invalid_size: true, missing_sizes: false, invalid_balance: false }] };
+        return { rowCount: 0, rows: [] };
+      },
+    }),
+  });
+  await assert.rejects(reader.readList({ actor, grant: { kind: 'all', totalStock: 'all-warehouses' }, parameters: { page: 1, pageSize: 100, filter: { productIds: [], categoryIds: [], years: [], seasonIds: [], supplierIds: [], fitIds: [], thicknesses: [], shapeCodes: [] } }, signal: new AbortController().signal }), /Native inventory facts are inconsistent/);
 });

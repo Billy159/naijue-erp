@@ -1,4 +1,7 @@
+import { performance } from 'node:perf_hooks';
+import { PassThrough } from 'node:stream';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
+import { awaitRead } from '../../../packages/application/src/shared-primitives.ts';
 import type { ActorContext } from '../../../packages/application/src/sales-service.ts';
 import { createProductQueryService, invalidProductQuery, PRODUCT_IMAGE_UPLOAD_MAX_BYTES, type ProductQueryDependencies, type ControlledProductMediaProvider, type ProductMediaStage } from '../../../packages/application/src/product-read-services.ts';
 import { createProductManagementQueryService, invalidProductManagementQuery, type ProductManagementQueryDependencies } from '../../../packages/application/src/product-read-services.ts';
@@ -30,10 +33,68 @@ export function createProductQueryHttpPlugin(options: { readonly authenticate: A
 }
 export function createProductManagementQueryHttpPlugin(options: { readonly authenticate: Auth; readonly dependencies: ProductManagementQueryDependencies; readonly readBudgetMs?: number }): FastifyPluginAsync {
   if (typeof options?.authenticate !== "function") throw new TypeError("Product management HTTP requires explicit trusted authentication");
-  const s = createProductManagementQueryService(options.dependencies);
+  const authenticate = options.authenticate, service = createProductManagementQueryService(options.dependencies), budget = options.readBudgetMs ?? 20_000;
+  if (!Number.isSafeInteger(budget) || budget < 1 || budget > 20_000) throw new TypeError("Bounded product read budget required");
   return async app => {
-    const { getContext } = installAuthenticatedPlugin(app, { authenticate: options.authenticate, abortSignal: true, statuses: { INVALID_PRODUCT_MANAGEMENT_QUERY: 400, FORBIDDEN: 403, PRODUCT_MANAGEMENT_READ_TOO_LARGE: 413, PRODUCT_MANAGEMENT_READ_ABORTED: 408, PRODUCT_MANAGEMENT_STOCK_NOT_READY: 503, PRODUCT_MANAGEMENT_READ_TIMEOUT: 503 }, authFailureMessage: "Trusted product management authentication failed", missingContextMessage: "Missing trusted product management context", domainErrorMessage: (_c, st) => st === 403 ? "Access denied" : st === 503 ? "Complete stock scope is unavailable" : "Product management read rejected", internalErrorMessage: "The product management read could not be completed" });
-    postJsonQueries(app, getContext, 65_536, invalidProductManagementQuery, [["/product-management/query", s.readList], ["/product-management/candidates/query", s.readCandidates]]);
+    const actors = new WeakMap<object, ActorContext>(), reads = new WeakMap<object, { controller: AbortController; deadline: number; expired: () => boolean; cancelled: () => DomainError; cleanup: () => void; bodyCleanup: () => void }>();
+    app.addHook("onRequest", async (req, rep) => {
+      rep.header("Cache-Control", "no-store").header("Pragma", "no-cache");
+      const controller = new AbortController(), deadline = performance.now() + budget;
+      let budgetExpired = false;
+      const expired = () => budgetExpired || performance.now() >= deadline;
+      const cancelled = () => new DomainError(expired() ? "PRODUCT_MANAGEMENT_READ_TIMEOUT" : "PRODUCT_MANAGEMENT_READ_ABORTED", "Product management read budget ended");
+      const finished = () => { reads.get(req)?.cleanup(); actors.delete(req); }, aborted = () => { controller.abort(); finished(); }, closed = () => { if (!rep.raw.writableFinished) controller.abort(); finished(); };
+      const timer = setTimeout(() => { budgetExpired = true; controller.abort(); }, budget); timer.unref();
+      req.raw.once("aborted", aborted); rep.raw.once("close", closed);
+      const state = { controller, deadline, expired, cancelled, bodyCleanup: () => {}, cleanup: () => { clearTimeout(timer); req.raw.off("aborted", aborted); rep.raw.off("close", closed); state.bodyCleanup(); } };
+      reads.set(req, state);
+      let actor: ActorContext | null;
+      try { actor = await awaitRead(authenticate({ headers: Object.freeze({ ...req.headers }), ip: req.ip, method: req.method, url: req.url }), controller.signal, cancelled); }
+      catch { if (controller.signal.aborted) throw cancelled(); throw new Error("Trusted product management authentication failed"); }
+      if (actor === null) { observeRequestStage("AUTHENTICATION", { code: "UNAUTHENTICATED" }); return rep.code(401).send({ error: { code: "UNAUTHENTICATED", message: "Authentication required" } }); }
+      actors.set(req, actor);
+    });
+    app.addHook("preParsing", (req, _rep, payload, done) => {
+      const state = reads.get(req); if (!state) return done(new Error("Missing trusted product management context")); if (state.controller.signal.aborted) return done(state.cancelled());
+      const body = new PassThrough(); let disposed = false;
+      Object.defineProperty(body, "receivedEncodedLength", { get: () => payload.receivedEncodedLength });
+      const abort = () => { body.destroy(state.cancelled()); }, failed = (e: Error) => { body.destroy(e); };
+      const cleanup = () => { if (disposed) return; disposed = true; state.controller.signal.removeEventListener("abort", abort); payload.off("error", failed); payload.unpipe(body); body.destroy(); };
+      const closed = () => { cleanup(); body.off("end", cleanup); body.off("error", cleanup); };
+      body.once("end", cleanup); body.once("error", cleanup); body.once("close", closed);
+      state.bodyCleanup = cleanup; state.controller.signal.addEventListener("abort", abort, { once: true }); payload.once("error", failed);
+      done(null, body);
+      if (state.controller.signal.aborted) abort(); else if (!body.destroyed) payload.pipe(body);
+    });
+    app.addHook("onResponse", async req => { reads.get(req)?.cleanup(); reads.delete(req); actors.delete(req); });
+    app.addHook("onSend", async (req, rep, payload) => {
+      const state = reads.get(req);
+      if (state && !rep.raw.destroyed && (state.controller.signal.aborted || state.expired()) && rep.statusCode < 400) {
+        const err = state.cancelled(); observeRequestStage("SERIALIZE", err); state.controller.abort();
+        rep.code(err.code === "PRODUCT_MANAGEMENT_READ_TIMEOUT" ? 503 : 408).type("application/json");
+        return JSON.stringify({ error: { code: err.code, message: "Product management read budget ended" } });
+      }
+      return payload;
+    });
+    app.setErrorHandler((err, req, rep) => {
+      const state = reads.get(req); state?.bodyCleanup(); if (rep.sent || rep.raw.destroyed) return;
+      if (state && performance.now() >= state.deadline) err = state.cancelled() as typeof err;
+      const stMap: Readonly<Record<string, number>> = { INVALID_PRODUCT_MANAGEMENT_QUERY: 400, FORBIDDEN: 403, PRODUCT_MANAGEMENT_READ_TOO_LARGE: 413, PRODUCT_MANAGEMENT_READ_ABORTED: 408, PRODUCT_MANAGEMENT_STOCK_NOT_READY: 503, PRODUCT_MANAGEMENT_READ_TIMEOUT: 503 };
+      if (err instanceof DomainError && Object.hasOwn(stMap, err.code)) { const st = stMap[err.code]!; observeRequestStage("HANDLER", { code: err.code }); return rep.code(st).send({ error: { code: err.code, message: st === 403 ? "Access denied" : st === 503 ? "Complete stock scope is unavailable" : "Product management read rejected" } }); }
+      const code = (err as { code?: string }).code;
+      if (code === "FST_ERR_CTP_BODY_TOO_LARGE") { observeRequestStage("VALIDATION", { code: "BODY_TOO_LARGE" }); return rep.code(413).send({ error: { code: "BODY_TOO_LARGE", message: "Request body is too large" } }); }
+      if (code === "FST_ERR_CTP_INVALID_JSON_BODY" || code === "FST_ERR_CTP_EMPTY_JSON_BODY") { observeRequestStage("VALIDATION", { code: "INVALID_JSON" }); return rep.code(400).send({ error: { code: "INVALID_JSON", message: "A valid JSON body is required" } }); }
+      if (code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") { observeRequestStage("VALIDATION", { code: "UNSUPPORTED_MEDIA_TYPE" }); return rep.code(415).send({ error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "Use application/json" } }); }
+      observeRequestStage("HANDLER", { code: "INTERNAL_ERROR" }); return rep.code(500).send({ error: { code: "INTERNAL_ERROR", message: "The product management read could not be completed" } });
+    });
+    for (const [url, read] of [["/product-management/query", service.readList], ["/product-management/candidates/query", service.readCandidates]] as const) app.post(url, { bodyLimit: 65_536 }, async (req, rep) => {
+      if (hasUnexpectedQuery(req.query)) invalidProductManagementQuery();
+      if (!isJsonContentType(req)) return replyUnsupportedMediaType(rep);
+      const actor = actors.get(req), state = reads.get(req); if (!actor || !state) throw new Error("Missing trusted product management context");
+      const res = await awaitRead<unknown>(read(actor, req.body, state.controller.signal), state.controller.signal, state.cancelled);
+      if (performance.now() >= state.deadline) { state.controller.abort(); throw state.cancelled(); }
+      return rep.type("application/json").send(res);
+    });
   };
 }
 export function createProductDetailsQueryHttpPlugin(options: { readonly authenticate: Auth; readonly dependencies: ProductDetailsQueryDependencies }): FastifyPluginAsync {

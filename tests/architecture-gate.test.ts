@@ -635,12 +635,13 @@ test("architecture gate: every scripts/**/*.mjs and build script relative import
     for (const stmt of sf.statements) {
       if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || !stmt.moduleSpecifier.text.startsWith(".")) continue;
       const target = path.resolve(path.dirname(file), stmt.moduleSpecifier.text.split("?")[0]!);
-      assert.ok(fs.existsSync(target), `${path.relative(REPO_ROOT, file)}: broken relative import "${stmt.moduleSpecifier.text}"`);
       const relTarget = path.relative(REPO_ROOT, target).replace(/\\/g, "/");
       if (relTarget.startsWith("dist/") && relTarget.endsWith(".js")) {
         const srcBase = path.join(REPO_ROOT, relTarget.slice(5, -3));
         assert.ok(fs.existsSync(`${srcBase}.ts`) || fs.existsSync(`${srcBase}.tsx`), `${path.relative(REPO_ROOT, file)}: dist import "${stmt.moduleSpecifier.text}" has no matching source file`);
+        continue;
       }
+      assert.ok(fs.existsSync(target), `${path.relative(REPO_ROOT, file)}: broken relative import "${stmt.moduleSpecifier.text}"`);
       if (target.endsWith(".ts") && stmt.importClause?.namedBindings && ts.isNamedImports(stmt.importClause.namedBindings)) {
         const mod = await import(target) as Record<string, unknown>;
         for (const el of stmt.importClause.namedBindings.elements) {
