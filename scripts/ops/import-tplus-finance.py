@@ -468,6 +468,7 @@ class FinanceImporter:
         self.purchase_cash_docs_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, int, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_totals: dict[tuple[str, str], Decimal] = {}
+        self.void_po_keys: set[tuple[str, str]] = set()
         self.all_po_keys: set[tuple[str, str]] = set()
 
     def load_db_context(self) -> None:
@@ -559,7 +560,7 @@ class FinanceImporter:
                        CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END AS amt
                 FROM naijue_erp.sales_header h
                 JOIN naijue_erp.sales_settlement ss ON ss.sales_id = h.id
-                WHERE h.status = 'APPROVED' AND ss.amount > 0
+                WHERE h.status IN ('APPROVED', 'VOID') AND ss.amount > 0
             """
             if has_sales_import_records:
                 sales_sql += " AND EXISTS (SELECT 1 FROM naijue_erp.import_record ir WHERE ir.target_type = 'SALES_HEADER' AND ir.status = 'IMPORTED' AND ir.target_id = h.id)"
@@ -597,6 +598,8 @@ class FinanceImporter:
                 self.all_po_keys.add(key)
                 if st == "APPROVED":
                     self.live_po_totals[key] = to_dec(tot)
+                elif st == "VOID":
+                    self.void_po_keys.add(key)
 
     def resolve_account(self, raw: Any) -> str | None:
         s = clean_str(raw)
@@ -1042,6 +1045,10 @@ class FinanceImporter:
                         saw_combined_sheet = True
             if parsed_party_sheets == 0 or not party_totals:
                 raise ValueError(f"往来期初余额工作簿 {party_file.name} 未解析出任何有效往来单位期初余额，拒绝清空已有往来期初余额")
+            if saw_combined_sheet and (saw_ar_sheet or saw_ap_sheet):
+                raise ValueError(
+                    f"往来期初余额工作簿 {party_file.name} 同时混杂了合并期初页与应收/应付分项页，无法确保每个往来单位覆盖完整双边余额，请统一仅使用合并页或应收+应付分项页"
+                )
             overlap_parties = combined_sheet_parties & detail_sheet_parties
             if overlap_parties:
                 op0 = next(iter(sorted(overlap_parties)))
@@ -1568,7 +1575,7 @@ class FinanceImporter:
                                     (ex_id,),
                                 )
                                 ex_row = cur.fetchone()
-                                if ex_row and ex_row[0] == "APPROVED" and ex_row[1] == "ACCOUNT_TRANSFER" and ex_row[3] and ex_row[4]:
+                                if ex_row and ex_row[0] in ("APPROVED", "VOID") and ex_row[1] == "ACCOUNT_TRANSFER" and ex_row[3] and ex_row[4]:
                                     t_amt = to_dec(ex_row[5])
                                     live_sig = settlement_signature([(ex_row[3], t_amt), (ex_row[4], -t_amt)])
                                     if live_sig:
@@ -1636,7 +1643,7 @@ class FinanceImporter:
                                 (ex_id,),
                             )
                             ex_row = cur.fetchone()
-                            if ex_row and ex_row[0] == "APPROVED" and ex_row[1] == "EXPENSE" and ex_row[3] and ex_row[4]:
+                            if ex_row and ex_row[0] in ("APPROVED", "VOID") and ex_row[1] == "EXPENSE" and ex_row[3] and ex_row[4]:
                                 cur.execute(
                                     "SELECT payment_account_id, amount FROM naijue_erp.finance_document_settlement WHERE document_id = %s::uuid ORDER BY line_no",
                                     (ex_id,),
@@ -2675,7 +2682,7 @@ class FinanceImporter:
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, po_note,
                     ),
                 )
-            if cash_paid != 0 and acc_id and (po_key not in self.all_po_keys or po_key in self.live_po_totals):
+            if cash_paid != 0 and acc_id and (po_key not in self.all_po_keys or po_key in self.live_po_totals or po_key in self.void_po_keys):
                 po_sig = settlement_signature(po_cash_legs)
                 if po_sig:
                     po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
