@@ -301,9 +301,10 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     throw new ReplenishmentError("PRINT_BUSY", "本次打印占用已过期或已被其他打印接管，请重新点击「打印」", 409);
   }
-  async pollForPrintAgent(input: { readonly printerName: string | null; readonly printerStatus: "ONLINE" | "ERROR"; readonly errorMessage: string | null }): Promise<{ readonly orders: readonly ReplenishmentOrderDetailDto[]; readonly inWindow: boolean }> {
+  async pollForPrintAgent(input: { readonly printerName: string | null; readonly printerStatus: "ONLINE" | "ERROR"; readonly errorMessage: string | null; readonly pendingAckIds?: readonly string[] }): Promise<{ readonly orders: readonly ReplenishmentOrderDetailDto[]; readonly inWindow: boolean }> {
     const nowIso = this.now();
     await this.query(`UPDATE naijue_erp.replenishment_config SET printer_name=COALESCE($1,printer_name),printer_status=$2,printer_error_message=$3,printer_heartbeat_at=$4,updated_at=$4 WHERE id=1`, [input.printerName, input.printerStatus, input.printerStatus === "ERROR" ? (input.errorMessage ?? "打印机异常") : null, nowIso]);
+    await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=NULL,print_claim_source=NULL WHERE print_claim_source='AGENT' AND print_claimed_at<=$1::timestamptz - interval '120 seconds' AND NOT (id::text = ANY($2::text[]))`, [nowIso, [...(input.pendingAckIds ?? [])]]);
     const cfg = await this.getConfig(), okWin = inWindow(nowIso, cfg.printWindowStart, cfg.printWindowEnd);
     if (input.printerStatus !== "ONLINE" || !okWin) return { orders: [], inWindow: okWin };
     const due = await this.query(`WITH picked AS (SELECT id FROM naijue_erp.replenishment_order WHERE status='PENDING' AND print_status='PENDING' AND print_ready_at<=$1::timestamptz AND (print_claimed_at IS NULL OR print_claimed_at<=$1::timestamptz - interval '120 seconds') ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE naijue_erp.replenishment_order o SET print_claimed_at=$1::timestamptz,print_claim_source='AGENT',updated_at=$1::timestamptz FROM picked WHERE o.id=picked.id RETURNING o.id`, [nowIso]);
