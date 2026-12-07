@@ -88,12 +88,12 @@ def to_dec(val: Any) -> Decimal:
     if isinstance(val, Decimal):
         return val.quantize(Decimal("0.01"))
     s = str(val).strip().replace(",", "").replace("¥", "").replace("￥", "")
-    if not s or s == "-":
+    if not s or s in ("-", "—"):
         return Decimal("0.00")
     try:
         return Decimal(s).quantize(Decimal("0.01"))
-    except InvalidOperation:
-        return Decimal("0.00")
+    except InvalidOperation as exc:
+        raise ValueError(f"非法金额值: {val!r}") from exc
 
 
 def parse_date(val: Any) -> str | None:
@@ -179,7 +179,7 @@ class FinanceImporter:
         self.customers_by_name: dict[str, str] = {}
         self.categories: dict[tuple[str, str], str] = {}  # (kind, code or name) -> id
         self.existing_by_source: dict[str, tuple[str, str, int]] = {}
-        self.sales_settlement_multiset: Counter[tuple[str, str, Decimal]] = Counter()
+        self.sales_settlement_multiset: Counter[tuple[str, str, str, Decimal]] = Counter()
         self.live_po_numbers: set[str] = set()
 
     def load_db_context(self) -> None:
@@ -188,7 +188,7 @@ class FinanceImporter:
             for hid, name in cur.fetchall():
                 self.halls[clean_str(name)] = str(hid)
 
-            cur.execute("SELECT id, name FROM naijue_erp.payment_account")
+            cur.execute("SELECT id, name FROM naijue_erp.payment_account ORDER BY name COLLATE \"C\", id")
             for aid, name in cur.fetchall():
                 self.accounts[clean_str(name)] = str(aid)
 
@@ -212,14 +212,14 @@ class FinanceImporter:
                 self.existing_by_source[str(src)] = (str(did), str(num), int(ver))
 
             cur.execute("""
-                SELECT h.business_date, ss.payment_account_id,
+                SELECT h.business_date, h.customer_id, ss.payment_account_id,
                        CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END AS amt
                 FROM naijue_erp.sales_settlement ss
                 JOIN naijue_erp.sales_header h ON h.id = ss.sales_id
                 WHERE h.status = 'APPROVED' AND ss.amount > 0
             """)
-            for bdate, aid, amt in cur.fetchall():
-                self.sales_settlement_multiset[(str(bdate), str(aid), to_dec(amt))] += 1
+            for bdate, cid, aid, amt in cur.fetchall():
+                self.sales_settlement_multiset[(str(bdate), str(cid), str(aid), to_dec(amt))] += 1
 
             cur.execute("SELECT number FROM naijue_erp.purchase_header WHERE status = 'APPROVED'")
             for (num,) in cur.fetchall():
@@ -231,16 +231,20 @@ class FinanceImporter:
             return None
         if s in self.accounts:
             return self.accounts[s]
-        # Prefix match on leading digits (e.g. 30101 / 96110)
+        # Prefix match on leading digits (e.g. 30101 / 96110) - must be unique
         m = re.match(r"^(\d{4,6})", s)
         if m:
             code = m.group(1)
-            for name, aid in self.accounts.items():
-                if name.startswith(code):
-                    return aid
-        for name, aid in self.accounts.items():
-            if s in name or name in s:
-                return aid
+            prefix_hits = [(name, aid) for name, aid in self.accounts.items() if name.startswith(code)]
+            if len(prefix_hits) == 1:
+                return prefix_hits[0][1]
+            if len(prefix_hits) > 1:
+                raise ValueError(f"资金账户前缀匹配存在歧义: {s!r} -> {[n for n, _ in prefix_hits]}")
+        sub_hits = [(name, aid) for name, aid in self.accounts.items() if s in name or name in s]
+        if len(sub_hits) == 1:
+            return sub_hits[0][1]
+        if len(sub_hits) > 1:
+            raise ValueError(f"资金账户名称匹配存在歧义: {s!r} -> {[n for n, _ in sub_hits]}")
         return None
 
     def resolve_party(self, code_raw: Any, name_raw: Any, prefer: str = "CUSTOMER") -> tuple[str, str] | None:
@@ -608,9 +612,11 @@ class FinanceImporter:
                 settlements.append((acc_id, amt))
             if not settlements:
                 continue
-            # Exact DB dedup for 普通收款 against sales_settlement (multiset-safe + removes stale version=1 import on rerun)
-            if btype == "普通收款":
-                needed = Counter((bdate, acc_id, amt) for acc_id, amt in settlements)
+            # Exact DB dedup for 普通收款 against sales_settlement:
+            # Must match (date, customer_id, account_id, amount) AND have zero discount so independent discounts/collections are never dropped.
+            disc_raw = to_dec(pick(head, "折让金额", "抹零金额"))
+            if btype == "普通收款" and party[0] == "CUSTOMER" and disc_raw == 0:
+                needed = Counter((bdate, party[1], acc_id, amt) for acc_id, amt in settlements)
                 if all(remaining_sales[k] >= cnt for k, cnt in needed.items()):
                     for k, cnt in needed.items():
                         remaining_sales[k] -= cnt
@@ -677,9 +683,11 @@ class FinanceImporter:
             paid_raw = pick(head, "现结金额", "实收金额", "收款金额")
             has_paid_col = any(k in head for k in ("现结金额", "实收金额", "收款金额"))
             cash_amt = to_dec(paid_raw) if has_paid_col else total
-            if cash_amt != 0 and not acc_id:
+            if cash_amt != total:
+                raise ValueError(f"收入单 {num} 存在部分现结或未现结 (总额={total}, 现结={cash_amt})，无法无损入账，请核查原单")
+            if not acc_id:
                 raise ValueError(f"收入单 {num} 存在无法识别的资金账户: {raw_acc!r} (现结金额={cash_amt})")
-            settlements = [(acc_id, cash_amt)] if (acc_id and cash_amt != 0) else []
+            settlements = [(acc_id, cash_amt)]
             exclude_profit = any(k in text_blob for k in ("大额存单", "存单", "定期存款", "理财本金"))
             self.upsert_document(
                 source_number=f"SR:{num}",
@@ -789,7 +797,10 @@ class FinanceImporter:
             btype = "PURCHASE_RETURN" if "退" in clean_str(pick(head, "业务类型")) else "PURCHASE"
             payable = sum((to_dec(pick(r, "含税金额", "金额", "价税合计")) for r in rows), Decimal("0.00"))
             cash_paid = to_dec(pick(head, "现结金额", "付款金额", "实付金额"))
-            acc_id = self.resolve_account(pick(head, "账号", "结算账户")) if cash_paid != 0 else None
+            raw_acc = pick(head, "账号", "结算账户")
+            acc_id = self.resolve_account(raw_acc) if cash_paid != 0 else None
+            if cash_paid != 0 and not acc_id:
+                raise ValueError(f"进货单 {num} 现结金额 {cash_paid} 对应的资金账户无法识别: {raw_acc!r}")
             with self.conn.cursor() as cur:
                 cur.execute(
                     """INSERT INTO naijue_erp.finance_purchase_ap_bridge (
@@ -797,9 +808,14 @@ class FinanceImporter:
                          cash_paid_amount, payment_account_id, warehouse_name, note, status
                        ) VALUES (%s::uuid,%s,%s::date,%s,%s::uuid,%s::numeric,%s::numeric,%s::uuid,%s,%s,'APPROVED')
                        ON CONFLICT (number) DO UPDATE SET
+                         business_date = EXCLUDED.business_date,
+                         business_type = EXCLUDED.business_type,
+                         supplier_id = EXCLUDED.supplier_id,
                          payable_amount = EXCLUDED.payable_amount,
                          cash_paid_amount = EXCLUDED.cash_paid_amount,
-                         payment_account_id = EXCLUDED.payment_account_id""",
+                         payment_account_id = EXCLUDED.payment_account_id,
+                         warehouse_name = EXCLUDED.warehouse_name,
+                         note = EXCLUDED.note""",
                     (
                         det_uuid("po_bridge", num), num, bdate, btype, party[1], payable,
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, clean_str(pick(head, "备注")) or None,
@@ -896,6 +912,9 @@ def main() -> int:
         if args.dry_run:
             conn.rollback()
             print("DRY-RUN: transaction rolled back.")
+        elif mismatches > 0:
+            conn.rollback()
+            print(f"ROLLED BACK: balance verification failed with {mismatches} mismatches.")
         else:
             conn.commit()
             print("COMMITTED successfully.")

@@ -129,6 +129,19 @@ test("finance validation: supports signed lines, WAREHOUSE scope, unpaid credit 
   assert.equal(unpaidExp.partyId, ID_PARTY);
   assert.equal(unpaidExp.settlements.length, 0);
 
+  // Reject overpaid credit EXPENSE (150 paid > 100 expense)
+  assert.throws(() => parseFinanceDocumentValues({
+    docKind: "EXPENSE",
+    businessDate: "2026-12-07",
+    scopeKind: "HQ",
+    hallId: null,
+    partyKind: "SUPPLIER",
+    partyId: ID_PARTY,
+    totalAmount: "100.00",
+    lines: [{ categoryId: ID_CAT, amount: "100.00", purpose: "快递费" }],
+    settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "150.00" }],
+  }), /不能超过费用明细合计/);
+
   // Reject OTHER_PARTY (deleted)
   assert.throws(() => parseFinanceDocumentValues({
     docKind: "PAYMENT",

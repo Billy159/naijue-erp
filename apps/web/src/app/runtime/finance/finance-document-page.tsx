@@ -326,6 +326,32 @@ export function FinanceBookkeepingPage(props: {
     setError(null);
 
     const isLineDoc = editor.docKind === 'EXPENSE' || editor.docKind === 'OTHER_INCOME';
+    if (isLineDoc) {
+      for (let i = 0; i < editor.lines.length; i++) {
+        const l = editor.lines[i]!;
+        const hasAmt = l.amount.trim().length > 0;
+        const hasCat = l.categoryId.length > 0;
+        if (!hasAmt && !hasCat && !l.purpose.trim() && editor.lines.length > 1) continue;
+        if (!hasCat) { setError(`第 ${i + 1} 行明细尚未选择项目`); return; }
+        if (!hasAmt || !Number.isFinite(Number(l.amount.trim())) || Math.abs(Number(l.amount.trim())) < 0.005) {
+          setError(`第 ${i + 1} 行明细请填写非零金额`);
+          return;
+        }
+      }
+    }
+    if (!editor.unpaidCredit) {
+      for (let i = 0; i < editor.settlements.length; i++) {
+        const s = editor.settlements[i]!;
+        const hasAmt = s.amount.trim().length > 0;
+        const hasAcc = s.paymentAccountId.length > 0;
+        if (!hasAmt && !hasAcc && editor.settlements.length > 1) continue;
+        if (!hasAcc) { setError(`第 ${i + 1} 行资金账户尚未选择`); return; }
+        if (!hasAmt || !Number.isFinite(Number(s.amount.trim())) || Math.abs(Number(s.amount.trim())) < 0.005) {
+          setError(`第 ${i + 1} 行资金账户请填写非零金额`);
+          return;
+        }
+      }
+    }
     const validLines = editor.lines.filter(l => l.categoryId && l.amount.trim());
     const validSettlements = editor.unpaidCredit ? [] : editor.settlements.filter(s => s.paymentAccountId && s.amount.trim());
 

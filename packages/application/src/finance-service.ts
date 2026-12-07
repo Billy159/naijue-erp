@@ -186,8 +186,13 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     requireDomain(lineSum === totalMinor, "INVALID_FINANCE_INPUT", "费用明细合计必须等于单据总金额");
     if (settlements.length === 0) {
       requireDomain(partyKind !== null && partyId !== null, "INVALID_FINANCE_INPUT", "未选择付款账户时，请填写挂账往来单位");
+    } else if (partyKind !== null && partyId !== null) {
+      const withinBounds = totalMinor > 0n
+        ? (settleSum >= 0n && settleSum <= totalMinor)
+        : (settleSum <= 0n && settleSum >= totalMinor);
+      requireDomain(withinBounds, "INVALID_FINANCE_INPUT", "挂账费用单的实付金额不能超过费用明细合计或与费用方向相反");
     } else {
-      requireDomain(settleSum === totalMinor || (partyKind !== null && partyId !== null), "INVALID_FINANCE_INPUT", "付款账户合计必须等于费用明细合计");
+      requireDomain(settleSum === totalMinor, "INVALID_FINANCE_INPUT", "付款账户合计必须等于费用明细合计");
     }
   } else if (docKind === "OTHER_INCOME") {
     requireDomain(partyKind === null && partyId === null && adjustDirection === null && scopeKind === null && hallId === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "其他收入不需要往来单位、门店或转账账户");

@@ -391,7 +391,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [debtAmount, setDebtAmount] = useState('');
   const [debtNote, setDebtNote] = useState('');
   const [debtBusy, setDebtBusy] = useState(false);
-  const debtRequestKeyRef = useRef<{ sig: string; key: string } | null>(null);
+  const pendingDebtKeysRef = useRef<Map<string, string>>(new Map());
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) {
@@ -456,7 +456,6 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   }, [client, handleErr]);
 
   const openDebtModal = (presetParty?: { kind: FinancePartyKind; id: string } | null) => {
-    debtRequestKeyRef.current = null;
     setDebtEditing(null);
     const pk = presetParty ? `${presetParty.kind}:${presetParty.id}` : '';
     setDebtPartyKey(pk);
@@ -468,7 +467,6 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   };
 
   const openEditDebt = async (docId: string) => {
-    debtRequestKeyRef.current = null;
     try {
       const detail = await client.getDocumentDetail(docId);
       setDebtEditing({ id: detail.id, version: detail.version, number: detail.number });
@@ -490,10 +488,11 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (!Number.isFinite(amt) || amt <= 0) { setError('欠款金额必须大于 0'); return; }
     const [pk, pid] = debtPartyKey.split(':');
     const payloadSig = JSON.stringify({ id: debtEditing?.id ?? null, version: debtEditing?.version ?? null, pk, pid, debtDate, debtDirection, amt: amt.toFixed(2), note: debtNote.trim() });
-    if (!debtRequestKeyRef.current || debtRequestKeyRef.current.sig !== payloadSig) {
-      debtRequestKeyRef.current = { sig: payloadSig, key: newRequestKey() };
+    let requestKey = pendingDebtKeysRef.current.get(payloadSig);
+    if (!requestKey) {
+      requestKey = newRequestKey();
+      pendingDebtKeysRef.current.set(payloadSig, requestKey);
     }
-    const requestKey = debtRequestKeyRef.current.key;
     setDebtBusy(true);
     setError(null);
     try {
@@ -519,14 +518,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           settlements: [],
         },
       });
-      debtRequestKeyRef.current = null;
+      pendingDebtKeysRef.current.delete(payloadSig);
       notify(`已保存欠账单 ${res.number}`);
       setDebtModalOpen(false);
       await load();
       if (selectedParty) await loadStatement(selectedParty);
       if (debtListOpen) await loadDebtList();
     } catch (err) {
-      if (!(err instanceof FinanceHttpError && err.kind === 'network')) debtRequestKeyRef.current = null;
+      if (!(err instanceof FinanceHttpError && err.kind === 'network')) pendingDebtKeysRef.current.delete(payloadSig);
       handleErr(err);
     } finally {
       setDebtBusy(false);
