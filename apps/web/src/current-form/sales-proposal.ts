@@ -969,12 +969,15 @@ export class SalesProposalSession {
     };
     if (!recalculatePrices) {
       const settlements = pruneUntouchedAutoForNonRetail(draft.settlements);
-      const nextLines = draft.lines.map(row => row.sourceLine ? row : freezeDiscountToUnitPrice(row));
-      const nextEntries = {
+      const oldTier = draft.customer?.priceTier ?? 'retail_price';
+      const nextTier = nextCustomer.priceTier ?? 'retail_price';
+      const tierChanged = !!draft.customer && oldTier !== nextTier;
+      const nextLines = tierChanged ? draft.lines.map(row => row.sourceLine ? row : freezeDiscountToUnitPrice(row)) : draft.lines;
+      const nextEntries = tierChanged ? {
         IN: this.#state.entries.IN.map(e => e.product ? freezeDiscountToUnitPrice({ ...e, product: e.product }) : e),
         OUT: this.#state.entries.OUT.map(e => e.product ? freezeDiscountToUnitPrice({ ...e, product: e.product }) : e),
-      };
-      const nextLineEdit = this.#state.lineEdit && !this.#state.lineEdit.original.sourceLine
+      } : this.#state.entries;
+      const nextLineEdit = tierChanged && this.#state.lineEdit && !this.#state.lineEdit.original.sourceLine
         ? freezeDiscountToUnitPrice(this.#state.lineEdit)
         : this.#state.lineEdit;
       this.#revision++;
@@ -994,9 +997,13 @@ export class SalesProposalSession {
         const res = await this.#reader.readProducts({ context, search: prod.code, page: 1, pageSize: 20, customerId }, this.#scope.signal);
         const found = res.items.find(item => item.id === pid);
         if (found) refreshed.set(pid, found);
-      } catch { /* Keep original product if refresh fails */ }
+      } catch { /* Handled below when refreshed.size !== productsToRefresh.size */ }
     }
     if (this.#state.disposed || !this.#scope.active) return false;
+    if (refreshed.size !== productsToRefresh.size) {
+      this.#publish({ notice: '部分商品的新客户价格读取失败，已取消客户切换，原价格已保留，请重试。' });
+      return false;
+    }
     const updateProductPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
       const updated = refreshed.get(row.product.id);
       if (!updated) return row;
@@ -1163,7 +1170,7 @@ export class SalesProposalSession {
       if (!salesProposalMoney({ ...draft, businessType, lines: pricing })) throw Error();
       const proposal = parseNativeSalesSaveProposal({ ...(draft.responsible ? { responsibleStaffId: draft.responsible.id } : draft.responsible === null ? { responsibleStaffId: null } : {}), salesId, businessType, businessDate: draft.businessDate, note: draft.note === '' ? null : draft.note,
         hallId: draft.hall.id, customerId: draft.customer.id, salespersonId: draft.salesperson?.id ?? null, warehouseId: draft.warehouse.id, orderDiscount: yuan(draft.orderDiscount), lines,
-        settlements: draft.settlements.filter(row => !isExplicitZeroSettlementRow(row)).map(row => { if (!row.account || (!row.method && !originalSettlements.has(row.key)) || row.account.paymentMethodId !== (row.method?.id ?? null)) throw Error(); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null,
+        settlements: draft.settlements.filter(row => originalSettlements.has(row.key) || !isExplicitZeroSettlementRow(row)).map(row => { if (!row.account || (!row.method && !originalSettlements.has(row.key)) || row.account.paymentMethodId !== (row.method?.id ?? null)) throw Error(); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null,
           paymentAccountId: row.account.id, paymentMethodId: row.method?.id ?? null, direction: row.direction, amount: yuan(row.amount) }; }) });
       this.#publish({ errors: [], notice: null }); return freeze(proposal);
     } catch { this.#publish({ errors: ['请完成当前商品组内的规格、数量、价格及收退款资料；普通零价须确认。'], notice: '保存资料未通过校验，原输入已保留，未发送保存。' }); return null; }

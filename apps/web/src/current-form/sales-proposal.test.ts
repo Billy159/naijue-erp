@@ -1111,3 +1111,72 @@ test('applyCustomerSelection(recalculate) preserves settlement edits made during
     assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '50.00');
     session.dispose();
 });
+test('re-selecting same-tier customer preserves DISCOUNT pricingRule', async () => {
+    const retailA = ref(11, { priceTier: 'retail_price' });
+    const retailB = ref(22, { priceTier: 'retail_price' });
+    const { session } = setup({
+        async readSalesReferences(query) {
+            if (query.kind === 'hall') return page([hall]);
+            if (query.kind === 'warehouse') return page([ref(10, { hallId, hallName: 'TEST hall' })]);
+            if (query.kind === 'customer') return page([retailA, retailB]);
+            return page([ref(11)]);
+        },
+        async readProducts() { return page([{ ...product, retailPrice: '100.00', customerPrice: '100.00' }]); },
+    }, '100.00');
+    await fill(session);
+    session.updateLine(sku.id, { quantity: '1', pricingRule: 'DISCOUNT', discount: '8' });
+    await session.openPicker('customer');
+    assert.equal(await session.applyCustomerSelection(retailB.id, false), true);
+    const line = session.getSnapshot().draft.lines[0]!;
+    assert.equal(line.pricingRule, 'DISCOUNT');
+    assert.equal(line.discount, '8');
+    session.dispose();
+});
+test('applyCustomerSelection(recalculate) aborts switch when product price refresh fails', async () => {
+    const retailCustomer = ref(11, { priceTier: 'retail_price' });
+    const wholesaleCustomer = ref(21, { priceTier: 'wholesale5_price' });
+    const { session } = setup({
+        async readSalesReferences(query) {
+            if (query.kind === 'hall') return page([hall]);
+            if (query.kind === 'warehouse') return page([ref(10, { hallId, hallName: 'TEST hall' })]);
+            if (query.kind === 'customer') return page([retailCustomer, wholesaleCustomer]);
+            return page([ref(11)]);
+        },
+        async readProducts(query) {
+            if (query.customerId === wholesaleCustomer.id) throw new Error('network error');
+            return page([{ ...product, retailPrice: '100.00', customerPrice: '100.00' }]);
+        },
+    }, '100.00');
+    await fill(session);
+    session.updateLine(sku.id, { quantity: '1', dealPrice: '100.00' });
+    await session.openPicker('customer');
+    assert.equal(await session.applyCustomerSelection(wholesaleCustomer.id, true), false);
+    assert.equal(session.getSnapshot().draft.customer?.id, retailCustomer.id);
+    assert.equal(session.getSnapshot().draft.lines[0]!.dealPrice, '100.00');
+    assert.ok(session.getSnapshot().notice?.includes('取消客户切换'));
+    session.dispose();
+});
+test('saveProposal retains persisted zero-amount existing settlement row', () => {
+    const retailCustomer = ref(11, { priceTier: 'retail_price' });
+    const method = ref(12), account = ref(13, { paymentMethodId: uuid(12) });
+    const { session } = setup();
+    const savedSettlementId = uuid(61);
+    assert.equal(session.initializeFromSaved({
+        businessType: 'SALE',
+        businessDate: '2026-10-21',
+        note: 'updated note',
+        orderDiscount: '0.00',
+        hall,
+        customer: retailCustomer,
+        salesperson: ref(11),
+        warehouse: ref(10, { hallId, hallName: 'TEST hall' }),
+        lines: [{ key: uuid(51), sku, product: { ...product, retailPrice: '100.00' }, quantity: '1', dealPrice: '0.00', pricingRule: 'UNIT_PRICE', discount: '', isGift: true, zeroConfirmed: false }],
+        settlements: [{ key: savedSettlementId, method, account, direction: 'RECEIVE', amount: '0.00' }],
+    }), true);
+    const proposal = session.saveProposal(uuid(71), new Set([uuid(51)]), new Set([savedSettlementId]));
+    assert.ok(proposal);
+    assert.equal(proposal.settlements.length, 1);
+    assert.equal(proposal.settlements[0]!.existingSettlementId, savedSettlementId);
+    assert.equal(proposal.settlements[0]!.amount, '0.00');
+    session.dispose();
+});
