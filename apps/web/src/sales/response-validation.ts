@@ -68,7 +68,7 @@ export function salesDetailResponse(value: unknown, parameters: Readonly<SalesDe
     const cp = record(result.customerPricing, ['priceTier', 'creditLimit', 'balance']);
     if (!isCustomerPriceTier(cp.priceTier)) invalid();
     if (cp.creditLimit !== null && (typeof cp.creditLimit !== 'string' || !/^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(cp.creditLimit))) invalid();
-    if (typeof cp.balance !== 'string' || !/^-?(?:0|[1-9]\d{0,15})\.\d{2}$/.test(cp.balance)) invalid();
+    if (typeof cp.balance !== 'string' || !/^-?(?:0|[1-9]\d*)\.\d{2}$/.test(cp.balance)) invalid();
   }
   const document = record(result.document, ['header', 'lines', 'settlements']);
   const optionalStaffFields = ['createdByStaffId', 'approvedByStaffId'].filter(key => document.header && typeof document.header === 'object' && Object.hasOwn(document.header, key));

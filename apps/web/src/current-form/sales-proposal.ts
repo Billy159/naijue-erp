@@ -977,42 +977,74 @@ export class SalesProposalSession {
         return row;
       }
     };
-    if (!recalculatePrices) {
+    const tierChanged = oldTier !== nextTier;
+    if (!recalculatePrices && !tierChanged) {
       const settlements = pruneUntouchedAutoForNonRetail(draft.settlements);
-      const tierChanged = oldTier !== nextTier;
-      const nextLines = tierChanged ? draft.lines.map(row => row.sourceLine ? row : freezeDiscountToUnitPrice(row)) : draft.lines;
-      const nextEntries = tierChanged ? {
-        IN: this.#state.entries.IN.map(e => e.product ? freezeDiscountToUnitPrice({ ...e, product: e.product }) : e),
-        OUT: this.#state.entries.OUT.map(e => e.product ? freezeDiscountToUnitPrice({ ...e, product: e.product }) : e),
-      } : this.#state.entries;
-      const nextLineEdit = tierChanged && this.#state.lineEdit && !this.#state.lineEdit.original.sourceLine
-        ? freezeDiscountToUnitPrice(this.#state.lineEdit)
-        : this.#state.lineEdit;
       this.#lastCustomerTier = nextTier;
       this.#revision++;
       const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(draft.businessType));
-      const synced = this.#syncAutoSettlements({ ...draft, businessType, customer: nextCustomer, lines: nextLines, settlements }, nextEntries, nextLineEdit);
-      this.#publish({ draft: synced, entries: nextEntries, lineEdit: nextLineEdit, dirty: true, errors: [], notice: null, totals: null });
+      const synced = this.#syncAutoSettlements({ ...draft, businessType, customer: nextCustomer, settlements }, this.#state.entries, this.#state.lineEdit);
+      this.#publish({ draft: synced, dirty: true, errors: [], notice: null, totals: null });
       return true;
     }
     const customerId = entityId('customer', nextCustomer.id);
     const context = this.#catalogueContext();
-    const productsToRefresh = new Map<string, CurrentFormProduct>();
-    for (const line of draft.lines) productsToRefresh.set(line.product.id, line.product);
-    for (const entry of Object.values(this.#state.entries).flat()) if (entry.product) productsToRefresh.set(entry.product.id, entry.product);
+    const collectTargetProducts = (): Map<string, CurrentFormProduct> => {
+      const map = new Map<string, CurrentFormProduct>();
+      for (const line of this.#state.draft.lines) {
+        if (recalculatePrices || !line.sourceLine) map.set(line.product.id, line.product);
+      }
+      for (const entry of Object.values(this.#state.entries).flat()) {
+        if (entry.product) map.set(entry.product.id, entry.product);
+      }
+      if (this.#state.lineEdit && (recalculatePrices || !this.#state.lineEdit.original.sourceLine)) {
+        map.set(this.#state.lineEdit.product.id, this.#state.lineEdit.product);
+      }
+      return map;
+    };
     const refreshed = new Map<string, CurrentFormProduct>();
-    for (const [pid, prod] of productsToRefresh) {
-      try {
-        const res = await this.#reader.readProducts({ context, search: prod.code, page: 1, pageSize: 20, customerId }, this.#scope.signal);
-        if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
-        const found = res.items.find(item => item.id === pid);
-        if (found) refreshed.set(pid, found);
-      } catch { /* Handled below when refreshed.size !== productsToRefresh.size */ }
+    for (let pass = 0; pass < 3; pass++) {
+      const targets = collectTargetProducts();
+      const missing = [...targets.entries()].filter(([pid]) => !refreshed.has(pid));
+      if (missing.length === 0) break;
+      for (const [pid, prod] of missing) {
+        try {
+          const res = await this.#reader.readProducts({ context, search: prod.code, page: 1, pageSize: 20, customerId }, this.#scope.signal);
+          if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
+          const found = res.items.find(item => item.id === pid);
+          if (found) refreshed.set(pid, found);
+        } catch { /* Handled below when any target product is missing from refreshed */ }
+      }
+      if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
     }
-    if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
-    if (refreshed.size !== productsToRefresh.size) {
-      this.#publish({ notice: '部分商品的新客户价格读取失败，已取消客户切换，原价格已保留，请重试。' });
-      return false;
+    const finalTargets = collectTargetProducts();
+    for (const pid of finalTargets.keys()) {
+      if (!refreshed.has(pid)) {
+        this.#publish({ notice: '部分商品的新客户价格读取失败，已取消客户切换，原价格已保留，请重试。' });
+        return false;
+      }
+    }
+    if (!recalculatePrices) {
+      const keepPriceWithNewRef = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
+        const frozen = freezeDiscountToUnitPrice(row);
+        const updated = refreshed.get(row.product.id);
+        return updated ? { ...frozen, product: updated } : frozen;
+      };
+      const nextLines = this.#state.draft.lines.map(row => row.sourceLine ? row : keepPriceWithNewRef(row));
+      const nextEntries = {
+        IN: this.#state.entries.IN.map(e => e.product ? keepPriceWithNewRef({ ...e, product: e.product }) : e),
+        OUT: this.#state.entries.OUT.map(e => e.product ? keepPriceWithNewRef({ ...e, product: e.product }) : e),
+      };
+      const nextLineEdit = this.#state.lineEdit && !this.#state.lineEdit.original.sourceLine
+        ? keepPriceWithNewRef(this.#state.lineEdit)
+        : this.#state.lineEdit;
+      this.#lastCustomerTier = nextTier;
+      this.#revision++;
+      const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
+      const latestSettlements = pruneUntouchedAutoForNonRetail(this.#state.draft.settlements);
+      const synced = this.#syncAutoSettlements({ ...this.#state.draft, businessType, customer: nextCustomer, lines: nextLines, settlements: latestSettlements }, nextEntries, nextLineEdit);
+      this.#publish({ draft: synced, entries: nextEntries, lineEdit: nextLineEdit, dirty: true, errors: [], notice: null, totals: null });
+      return true;
     }
     const updateProductPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
       const updated = refreshed.get(row.product.id);
@@ -1033,12 +1065,13 @@ export class SalesProposalSession {
       IN: this.#state.entries.IN.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
       OUT: this.#state.entries.OUT.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
     };
+    const nextLineEdit = this.#state.lineEdit ? updateProductPrice(this.#state.lineEdit) : null;
     this.#lastCustomerTier = nextTier;
     this.#revision++;
     const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
     const latestSettlements = pruneUntouchedAutoForNonRetail(this.#state.draft.settlements);
-    const synced = this.#syncAutoSettlements({ ...this.#state.draft, businessType, customer: nextCustomer, lines: nextLines, settlements: latestSettlements }, nextEntries, this.#state.lineEdit);
-    this.#publish({ draft: synced, entries: nextEntries, dirty: true, errors: [], notice: null, totals: null });
+    const synced = this.#syncAutoSettlements({ ...this.#state.draft, businessType, customer: nextCustomer, lines: nextLines, settlements: latestSettlements }, nextEntries, nextLineEdit);
+    this.#publish({ draft: synced, entries: nextEntries, lineEdit: nextLineEdit, dirty: true, errors: [], notice: null, totals: null });
     return true;
   }
   async select(id: string, initialQuantity: '1' | '-1' = '1'): Promise<boolean> {

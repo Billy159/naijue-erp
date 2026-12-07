@@ -2,7 +2,7 @@ import { historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
 import type { HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../../packages/domain/src/documents.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
-import { entityId, version } from "../../../packages/domain/src/values.ts";
+import { entityId, minorAmount, version } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { SALES_NATIVE_FACT_MAX_LINES, SALES_NATIVE_FACT_QUERY_BATCH_SIZE } from "../../../packages/application/src/sales-native-facts.ts";
 import type { NativeSalesReferenceFacts, NativeSalesReferenceMode } from "../../../packages/application/src/sales-native-facts.ts";
@@ -115,7 +115,11 @@ export class PostgresNativeSalesFacts {
         FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
       ), 0)), 0)::numeric, 2)::text AS balance FROM naijue_erp.sales_header sh
         WHERE sh.customer_id = $1::uuid AND sh.id <> $2::uuid AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER'`, [h.customerId, h.id])).rows[0];
-      existingBalance = moneyFromSql(balanceRow?.balance ?? "0.00");
+      const rawBalance = typeof balanceRow?.balance === "string" ? balanceRow.balance.trim() : "0.00";
+      const balMatch = /^(-?)(0|[1-9]\d*)\.(\d{2})$/.exec(rawBalance);
+      if (!balMatch) throw new Error("INVALID_CUSTOMER_BALANCE");
+      const balMinor = BigInt(balMatch[2]!) * 100n + BigInt(balMatch[3]!);
+      existingBalance = minorAmount((balMatch[1] === "-" ? -balMinor : balMinor).toString());
     }
     let salesperson: NativeSalesReferenceFacts["salesperson"] = null;
     if (h.salespersonId !== null) {

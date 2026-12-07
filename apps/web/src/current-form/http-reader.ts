@@ -47,7 +47,7 @@ function page<T extends { readonly id: string }>(value: unknown, parameters: { r
     ...(hasHint ? { recommendationAvailability: row.recommendationAvailability as 'AVAILABLE' | 'UNAVAILABLE' } : {}) });
 }
 function signedPrice(value: unknown): string {
-  if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d{0,15})\.\d{2}$/.test(value)) invalid(); return value;
+  if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d*)\.\d{2}$/.test(value)) invalid(); return value;
 }
 function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, recommendation?: 'AVAILABLE' | 'UNAVAILABLE'): CurrentSalesReferenceItem {
   const row = object(value, ['id', 'name', 'code', 'hallId', 'hallName', 'paymentMethodId', 'paymentMethodName'], ['isRecommended', 'priceTier', 'creditLimit', 'balance']);
