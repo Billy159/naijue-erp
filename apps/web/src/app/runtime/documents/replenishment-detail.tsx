@@ -75,11 +75,6 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
       const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
       const runCritical = async (): Promise<{ transferId: string; reusedRecent: boolean }> => {
         const raw = loadRawTransferReq(p.accountId, order.id);
-        if (raw?.transferId && raw.doneAt && raw.sig === sig && Date.now() - raw.doneAt < 60_000) {
-          transferKeyRef.current = null;
-          setPendingTransfer(null);
-          return { transferId: raw.transferId, reusedRecent: true };
-        }
         const existing = transferKeyRef.current ?? (raw && !raw.transferId ? raw : null);
         let entry: PendingTransferDraftReq;
         let isRetry = false;
@@ -94,8 +89,11 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
         } else {
           const fresh = (await p.client.getDetail(order.id, p.scope.signal)).order;
           if (fresh.canWithdraw || (fresh.printStatus === 'PENDING' && new Date(fresh.printReadyAt).getTime() > Date.now())) throw new Error('该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单');
+          const fromWarehouseId = fresh.sourceWarehouseId;
+          const toWarehouseId = fresh.targetWarehouseId;
+          if (!fromWarehouseId || !toWarehouseId) throw new Error('缺少多立方总仓或营业厅默认仓库配置');
           const racedRaw = loadRawTransferReq(p.accountId, order.id);
-          if (racedRaw?.transferId && racedRaw.doneAt && racedRaw.sig === sig && Date.now() - racedRaw.doneAt < 60_000) {
+          if (racedRaw?.transferId && racedRaw.doneAt && racedRaw.sig === sig && racedRaw.businessDate === fresh.businessDate && racedRaw.fromWarehouseId === fromWarehouseId && racedRaw.toWarehouseId === toWarehouseId && Date.now() - racedRaw.doneAt < 60_000) {
             transferKeyRef.current = null;
             setPendingTransfer(null);
             return { transferId: racedRaw.transferId, reusedRecent: true };
@@ -109,9 +107,6 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
             entry = racedRaw;
             isRetry = true;
           } else {
-            const fromWarehouseId = fresh.sourceWarehouseId;
-            const toWarehouseId = fresh.targetWarehouseId;
-            if (!fromWarehouseId || !toWarehouseId) throw new Error('缺少多立方总仓或营业厅默认仓库配置');
             const note = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ''}`.slice(0, 200);
             entry = { sig, key: p.newRequestKey(), businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: lines.map(l => ({ skuId: l.skuId, quantity: l.quantity })) };
           }

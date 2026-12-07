@@ -49,15 +49,17 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
     setBusy(true); setErr('');
     const prevLease = claimedRef.current?.orderId === order.id ? claimedRef.current.claimedAt : undefined;
     let newlyAcquiredLease: string | null = null;
+    let renewedExisting = false;
     try {
       const c = await p.client.markPrinted(order.id, undefined, 'claim', prevLease);
       newlyAcquiredLease = c.claimedAt ?? null;
+      renewedExisting = Boolean(prevLease && newlyAcquiredLease === prevLease);
       if (!mountedRef.current) {
         if (newlyAcquiredLease) void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
         return;
       }
       claimedRef.current = newlyAcquiredLease ? { orderId: order.id, claimedAt: newlyAcquiredLease } : null;
-      if (prevLease) setClaimedAt(newlyAcquiredLease);
+      if (renewedExisting) setClaimedAt(newlyAcquiredLease);
       const fresh = (await p.client.getDetail(order.id)).order;
       if (!mountedRef.current) {
         if (newlyAcquiredLease) void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
@@ -67,8 +69,9 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
       const printDoc: ReplenishmentOrderDetailDto = { ...fresh, printCount: fresh.printCount + 1, printedAt: new Date().toISOString() };
       setLive(fresh); setClaimedAt(newlyAcquiredLease); openReplenishmentPrintWindow(printDoc);
     } catch (e) {
-      if (newlyAcquiredLease && !prevLease) {
+      if (newlyAcquiredLease && !renewedExisting) {
         if (claimedRef.current?.claimedAt === newlyAcquiredLease) claimedRef.current = null;
+        if (mountedRef.current) setClaimedAt(null);
         void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
       } else if (!newlyAcquiredLease && e instanceof ReplenishmentHttpError && e.status === 409) {
         claimedRef.current = null;
