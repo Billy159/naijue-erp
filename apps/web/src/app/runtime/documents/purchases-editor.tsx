@@ -199,6 +199,7 @@ export function PurchasesEditor(p: {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const pendingSaveKeyRef = useRef<string | null>(null);
+  const unconfirmedSaveKeyRef = useRef<string | null>(null);
   const editedDuringPendingSaveRef = useRef(false);
   const pendingApproveRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
   const pendingVoidRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
@@ -267,6 +268,7 @@ export function PurchasesEditor(p: {
       || scanRetryNextRef.current !== null
       || scanQueueRef.current.length > 0
       || pendingSaveKeyRef.current !== null
+      || unconfirmedSaveKeyRef.current !== null
       || pendingApproveRef.current !== null
       || pendingVoidRef.current !== null,
     );
@@ -346,7 +348,7 @@ export function PurchasesEditor(p: {
     const first = await p.currentForm.readProductSkus({ context: { kind: 'TRANSFER' }, productId, page: 1, pageSize: 20 }, p.scope.signal);
     const items = [...first.items];
     const total = Number(first.exactTotal);
-    for (let pg = 2; items.length < total && pg <= 20; pg++) {
+    for (let pg = 2; items.length < total && pg <= 300; pg++) {
       const next = await p.currentForm.readProductSkus({ context: { kind: 'TRANSFER' }, productId, page: pg, pageSize: 20 }, p.scope.signal);
       if (!next.items.length) break;
       items.push(...next.items);
@@ -619,6 +621,7 @@ export function PurchasesEditor(p: {
     pendingApproveRef.current = null;
     pendingVoidRef.current = null;
     pendingSaveKeyRef.current = null;
+    unconfirmedSaveKeyRef.current = null;
     syncUnresolved(false);
     if (!dirtyRef.current) {
       markClean();
@@ -668,7 +671,6 @@ export function PurchasesEditor(p: {
       if (check.error || !check.lines) { setError(check.error ?? '请检查表单输入。'); return; }
       let target = savedDocRef.current;
       let reuseSaveKey: string | null = null;
-      let unconfirmedSaveKey: string | null = null;
       let recoveredUneditedSave = false;
       // Recover any uncertain prior SAVE via server receipt before deciding whether to SAVE again
       if (pendingSaveKeyRef.current !== null) {
@@ -676,6 +678,7 @@ export function PurchasesEditor(p: {
         const recovered = await p.client.readReceipt(prevKey, p.scope.signal);
         if (recovered !== null) {
           pendingSaveKeyRef.current = null;
+          unconfirmedSaveKeyRef.current = null;
           target = { id: recovered.purchaseId, version: recovered.version };
           savedDocRef.current = target;
           setSavedDoc(target);
@@ -686,9 +689,18 @@ export function PurchasesEditor(p: {
           // Receipt not found yet (possible slow in-flight POST): keep the same requestKey
           reuseSaveKey = prevKey;
         } else {
-          unconfirmedSaveKey = prevKey;
+          unconfirmedSaveKeyRef.current = prevKey;
           pendingSaveKeyRef.current = null;
           editedDuringPendingSaveRef.current = false;
+        }
+      } else if (unconfirmedSaveKeyRef.current !== null) {
+        const recovered = await p.client.readReceipt(unconfirmedSaveKeyRef.current, p.scope.signal);
+        if (recovered !== null) {
+          unconfirmedSaveKeyRef.current = null;
+          target = { id: recovered.purchaseId, version: recovered.version };
+          savedDocRef.current = target;
+          setSavedDoc(target);
+          pendingApproveRef.current = null;
         }
       }
       if ((!andApprove && !recoveredUneditedSave) || !target || dirtyRef.current) {
@@ -708,6 +720,7 @@ export function PurchasesEditor(p: {
               lines: check.lines!,
             }, p.scope.signal);
             pendingSaveKeyRef.current = null;
+            unconfirmedSaveKeyRef.current = null;
             pendingApproveRef.current = null;
             target = { id: saveRes.purchaseId, version: saveRes.version };
             savedDocRef.current = target;
@@ -735,9 +748,9 @@ export function PurchasesEditor(p: {
               handleTerminalRecovered(existing.document.header.id, 'VOID');
               return;
             }
-            if (unconfirmedSaveKey !== null) {
-              let lateSave: Awaited<ReturnType<typeof p.client.readReceipt>> = null;
-              try { lateSave = await p.client.readReceipt(unconfirmedSaveKey, p.scope.signal); } catch { lateSave = null; }
+            if (unconfirmedSaveKeyRef.current !== null) {
+              const lateSave = await p.client.readReceipt(unconfirmedSaveKeyRef.current, p.scope.signal);
+              unconfirmedSaveKeyRef.current = null;
               if (lateSave !== null) {
                 const adopted = { id: lateSave.purchaseId, version: lateSave.version };
                 savedDocRef.current = adopted;
@@ -791,6 +804,7 @@ export function PurchasesEditor(p: {
         }
       }
       pendingSaveKeyRef.current = null;
+      unconfirmedSaveKeyRef.current = null;
       pendingApproveRef.current = null;
       pendingVoidRef.current = null;
       markClean(); syncUnresolved(false);
@@ -806,7 +820,6 @@ export function PurchasesEditor(p: {
     let target = savedDocRef.current;
     if (!target || busyRef.current || scanStatusRef.current === 'loading' || scanStatusRef.current === 'error' || scanRetryNextRef.current !== null || scanQueueRef.current.length > 0 || committedTerminal !== null) return;
     setBusy(true); busyRef.current = true; setError(''); syncUnresolved(true);
-    let unconfirmedSaveKey: string | null = null;
     try {
       if (pendingApproveRef.current !== null) {
         const rec = await p.client.readReceipt(pendingApproveRef.current.requestKey, p.scope.signal);
@@ -821,11 +834,21 @@ export function PurchasesEditor(p: {
         const rec = await p.client.readReceipt(prevSaveKey, p.scope.signal);
         if (rec !== null) {
           pendingSaveKeyRef.current = null;
+          unconfirmedSaveKeyRef.current = null;
           target = { id: rec.purchaseId, version: rec.version };
           savedDocRef.current = target;
           setSavedDoc(target);
         } else {
-          unconfirmedSaveKey = prevSaveKey;
+          unconfirmedSaveKeyRef.current = prevSaveKey;
+          pendingSaveKeyRef.current = null;
+        }
+      } else if (unconfirmedSaveKeyRef.current !== null) {
+        const rec = await p.client.readReceipt(unconfirmedSaveKeyRef.current, p.scope.signal);
+        if (rec !== null) {
+          unconfirmedSaveKeyRef.current = null;
+          target = { id: rec.purchaseId, version: rec.version };
+          savedDocRef.current = target;
+          setSavedDoc(target);
         }
       }
       const targetKey = `${target.id}:${target.version}`;
@@ -845,6 +868,7 @@ export function PurchasesEditor(p: {
       await p.client.transition('VOID', voidKey, target.id, target.version, p.scope.signal);
       pendingVoidRef.current = null;
       pendingSaveKeyRef.current = null;
+      unconfirmedSaveKeyRef.current = null;
       pendingApproveRef.current = null;
       markClean(); setConfirmVoid(false); syncUnresolved(false);
       p.notify('进货单已作废。');
@@ -857,16 +881,23 @@ export function PurchasesEditor(p: {
           handleTerminalRecovered(existing.document.header.id, existing.document.header.status);
           return;
         }
-        if (unconfirmedSaveKey !== null) {
-          let lateSave: Awaited<ReturnType<typeof p.client.readReceipt>> = null;
-          try { lateSave = await p.client.readReceipt(unconfirmedSaveKey, p.scope.signal); } catch { lateSave = null; }
-          if (lateSave !== null) {
-            pendingSaveKeyRef.current = null;
+        if (unconfirmedSaveKeyRef.current !== null) {
+          try {
+            const lateSave = await p.client.readReceipt(unconfirmedSaveKeyRef.current, p.scope.signal);
+            unconfirmedSaveKeyRef.current = null;
+            if (lateSave !== null) {
+              pendingSaveKeyRef.current = null;
+              pendingVoidRef.current = null;
+              const adopted = { id: lateSave.purchaseId, version: lateSave.version };
+              savedDocRef.current = adopted;
+              setSavedDoc(adopted);
+              setError('本窗口先前的保存刚刚完成，请再次点击确认作废。');
+              return;
+            }
+          } catch (recErr) {
             pendingVoidRef.current = null;
-            const adopted = { id: lateSave.purchaseId, version: lateSave.version };
-            savedDocRef.current = adopted;
-            setSavedDoc(adopted);
-            setError('本窗口先前的保存刚刚完成，请再次点击确认作废。');
+            if (recErr instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(recErr.kind)) p.denied(recErr);
+            else setError('网络异常，无法确认先前保存状态，请稍后重试。');
             return;
           }
         }

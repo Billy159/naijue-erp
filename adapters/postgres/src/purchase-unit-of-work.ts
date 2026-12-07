@@ -16,7 +16,6 @@ import {
 } from "./codec.ts";
 import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import { resolveNativeDocumentSpecifications } from "./native-document-specification.ts";
-import { createStandardTransferSnapshotReader, loadNativeTransferSnapshots } from "./native-transfer-snapshots.ts";
 import { assertRuntimeDocumentNumber, reserveRuntimeDocumentNumber } from "./runtime-document-number.ts";
 import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from "./runtime27-command-capability.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
@@ -122,7 +121,6 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   private readonly pool: PgSalesPool;
   private readonly runtime27: Runtime27CommandCapability | undefined;
   private readonly standardCatalogue: ReturnType<typeof createStandardCatalogue27TransactionProof> | undefined;
-  private standardSnapshots: ReturnType<typeof createStandardTransferSnapshotReader> | undefined;
 
   constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: Runtime27CommandCapability) {
     this.client = client; this.pool = pool; this.runtime27 = runtime27;
@@ -165,17 +163,39 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
       bound(); return ids;
     }
     requireDomain(this.runtime27 && this.standardCatalogue, "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Runtime27 catalogue authority required");
-    this.standardSnapshots = undefined;
     return resolveNativeDocumentSpecifications({ pool: this.pool, client: this.client, runtime: this.runtime27, catalogue: this.standardCatalogue, assertBound: bound }, input);
   }
   async getCurrentPurchaseSnapshots(skuIds: readonly EntityId<"sku">[]) {
     requireDomain(this.loaded !== undefined, "TRANSACTION_SCOPE", "Load purchase before snapshots");
-    if (this.standardCatalogue) {
-      await this.standardCatalogue.assertExistingSkus(skuIds);
-      this.standardSnapshots ??= createStandardTransferSnapshotReader((sql, values) => this.query(sql, values));
-      return this.standardSnapshots(skuIds);
+    const ids = [...new Set(skuIds.map(v => entityId("sku", v)))].sort();
+    requireDomain(ids.length > 0 && ids.length <= 200, "INVALID_LINES", "Bounded SKU selection required");
+    if (this.standardCatalogue) await this.standardCatalogue.assertExistingSkus(ids);
+    const rows = (await this.query(`SELECT s.id, p.product_code, p.name AS product_name,
+      c.name AS color_name, f.name AS fit_name, sz.name AS size_name
+      FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id
+      JOIN naijue_erp.product_category pc ON pc.id = p.category_id
+      JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
+      JOIN naijue_erp.size sz ON sz.id = s.size_id
+      WHERE s.id = ANY($1::uuid[]) AND p.deleted_at IS NULL AND pc.deleted_at IS NULL AND c.deleted_at IS NULL AND f.deleted_at IS NULL
+      ORDER BY s.id FOR SHARE OF s, p, pc, c, f, sz`, [ids])).rows;
+    requireDomain(rows.length === ids.length, "SKU_UNAVAILABLE", "包含不可用的商品规格");
+    const mains = new Map<EntityId<"sku">, string>();
+    const mainRows = (await this.query(`SELECT sku_id, barcode FROM naijue_erp.sku_barcode
+      WHERE sku_id = ANY($1::uuid[]) AND enabled AND barcode_kind = 'MAIN' ORDER BY sku_id, id FOR SHARE`, [ids])).rows;
+    for (const r of mainRows) {
+      const sid = id("sku", r.sku_id);
+      if (!mains.has(sid) && typeof r.barcode === "string" && r.barcode.length > 0) mains.set(sid, r.barcode);
     }
-    return loadNativeTransferSnapshots((sql, values) => this.query(sql, values), skuIds);
+    const out = new Map<EntityId<"sku">, PurchaseLineRow["snapshot"]>();
+    for (const r of rows) {
+      const sid = id("sku", r.id);
+      out.set(sid, Object.freeze({
+        productCode: stringValue(r.product_code), productName: stringValue(r.product_name),
+        colorName: stringValue(r.color_name), fitName: stringValue(r.fit_name),
+        sizeName: stringValue(r.size_name), barcode: mains.get(sid) ?? null,
+      }));
+    }
+    return out;
   }
   async getCurrentPurchaseIdentity(accountId: EntityId<"account">): Promise<PurchaseCurrentIdentity | undefined> {
     requireDomain(this.active && this.receiptActor === accountId && this.loaded !== undefined, "TRANSACTION_SCOPE", "Bind actor and target first");
@@ -241,11 +261,16 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     return row ? { id: id("supplier", row.id), enabled: booleanValue(row.enabled) } : undefined;
   }
   async getSkuFact(skuId: EntityId<"sku">): Promise<PurchaseSkuFact | undefined> {
-    const row = (await this.query(`SELECT s.id, (s.enabled AND p.enabled AND p.deleted_at IS NULL AND c.enabled AND c.deleted_at IS NULL
-      AND f.enabled AND f.deleted_at IS NULL AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = s.size_id)) AS enabled
-      FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id JOIN naijue_erp.color c ON c.id = s.color_id
-      JOIN naijue_erp.fit f ON f.id = s.fit_id WHERE s.id = $1::uuid FOR SHARE OF s, p, c, f`, [skuId])).rows[0];
-    return row ? { id: id("sku", row.id), enabled: booleanValue(row.enabled) } : undefined;
+    const row = (await this.query(`SELECT s.id,
+      (p.deleted_at IS NULL AND pc.deleted_at IS NULL AND c.deleted_at IS NULL AND f.deleted_at IS NULL) AS retainable,
+      (s.enabled AND p.enabled AND c.enabled AND f.enabled
+        AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = s.size_id)) AS enabled
+      FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id
+      JOIN naijue_erp.product_category pc ON pc.id = p.category_id
+      JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
+      WHERE s.id = $1::uuid FOR SHARE OF s, p, pc, c, f`, [skuId])).rows[0];
+    if (!row || !booleanValue(row.retainable)) return undefined;
+    return { id: id("sku", row.id), enabled: booleanValue(row.enabled) };
   }
   async lockBalances(keys: readonly { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }[]): Promise<void> {
     requireDomain(this.loaded && !this.balancesLocked && keys.length > 0, "TRANSACTION_SCOPE", "Lock complete posting set once");
