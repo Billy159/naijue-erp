@@ -180,9 +180,21 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       return { updatedCount: ids.length };
     } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
   }
-  async revertToPending(orderId: string): Promise<void> {
-    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET status='PENDING',trackings='[]'::jsonb,completed_at=NULL,completed_by_account_id=NULL,updated_at=$2 WHERE id=$1 AND status='COMPLETED' RETURNING id`, [orderId, this.now()]);
-    if (!res.rows.length) throw new ReplenishmentError("NOT_FOUND", "仅已完成的补货单可退回待处理", 404);
+  async revertToPending(orderId: string, expectedTrackingNos?: readonly string[]): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const cr = await client.query(`SELECT status,trackings FROM naijue_erp.replenishment_order WHERE id=$1 AND status='COMPLETED' FOR UPDATE`, [orderId]);
+      if (!cr.rows.length) throw new ReplenishmentError("NOT_FOUND", "仅已完成的补货单可退回待处理", 404);
+      if (expectedTrackingNos !== undefined) {
+        const curNos = parseTrackings(cr.rows[0]?.trackings).map(t => t.no);
+        if (curNos.length !== expectedTrackingNos.length || curNos.some((no, idx) => no !== expectedTrackingNos[idx])) {
+          throw new ReplenishmentError("STATUS_CONFLICT", "物流单号已被他人更新，请刷新后重试", 409);
+        }
+      }
+      await client.query(`UPDATE naijue_erp.replenishment_order SET status='PENDING',trackings='[]'::jsonb,completed_at=NULL,completed_by_account_id=NULL,updated_at=$2 WHERE id=$1 AND status='COMPLETED'`, [orderId, this.now()]);
+      await client.query("COMMIT");
+    } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
   }
   async markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly mode?: "claim" | "confirm" | "release"; readonly expectedClaimedAt?: string }): Promise<{ readonly printCount: number; readonly printedAt: string; readonly claimedAt?: string }> {
     const nowIso = this.now();

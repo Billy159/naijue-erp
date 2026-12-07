@@ -47,12 +47,7 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
     const oid = live.id, lease = claimedAt;
     const iv = window.setInterval(() => {
       if (confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
-      void p.client.markPrinted(oid, undefined, 'claim', lease).catch(e => {
-        if (e instanceof ReplenishmentHttpError && e.status === 409 && claimedRef.current?.claimedAt === lease) {
-          claimedRef.current = null;
-          if (mountedRef.current) { setClaimedAt(null); setErr(e.message || '打印占用已失效'); }
-        }
-      });
+      void p.client.markPrinted(oid, undefined, 'claim', lease).catch(() => {});
     }, 300_000);
     return () => window.clearInterval(iv);
   }, [claimedAt, live?.id, p.client]);
