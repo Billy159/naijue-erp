@@ -222,6 +222,8 @@ export function PurchasesEditor(p: {
   const [supplier, setSupplier] = useState<{ id: string; name: string } | null>(
     initH && p.initialDetail ? { id: initH.supplierId, name: p.initialDetail.references.supplierName } : null,
   );
+  const supplierRef = useRef<{ id: string; name: string } | null>(supplier);
+  supplierRef.current = supplier;
   const [warehouse, setWarehouse] = useState<{ id: string; name: string } | null>(
     initH && p.initialDetail ? { id: initH.warehouseId, name: p.initialDetail.references.warehouseName } : null,
   );
@@ -306,6 +308,7 @@ export function PurchasesEditor(p: {
   const [prodPage, setProdPage] = useState(1);
   const [prodTotal, setProdTotal] = useState<bigint>(0n);
   const [prodPhase, setProdPhase] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [prodLoadedQuery, setProdLoadedQuery] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [pendingProd, setPendingProd] = useState<PendingDraft | null>(null);
   const pendingProdRef = useRef<PendingDraft | null>(pendingProd);
@@ -445,11 +448,17 @@ export function PurchasesEditor(p: {
   const searchProducts = (q: string, page = 1) => {
     const seq = ++prodSearchSeqRef.current;
     setProdPhase('loading');
+    if (page === 1) {
+      setProdLoadedQuery(null);
+      setProdItems([]);
+      setPreviewId(null);
+    }
     void p.currentForm.readProducts({ context: { kind: 'TRANSFER' }, search: q, page, pageSize: 20 }, p.scope.signal)
       .then(res => {
         if (prodSearchSeqRef.current !== seq || p.scope.signal.aborted) return;
         setProdPage(page);
         setProdTotal(res.exactTotal);
+        setProdLoadedQuery(q);
         setProdItems(prev => {
           const next = page === 1 ? res.items : [...new Map([...prev, ...res.items].map(item => [item.id, item])).values()];
           if (page === 1) setPreviewId(next[0]?.id ?? null);
@@ -488,7 +497,10 @@ export function PurchasesEditor(p: {
 
   const applyProductDefaults = async (productId: string): Promise<string> => {
     const info = await readProductDefaultInfo(productId);
-    if (info.supplier && !p.scope.signal.aborted) setSupplier(prev => prev ?? info.supplier);
+    if (info.supplier && !p.scope.signal.aborted && !supplierRef.current) {
+      supplierRef.current = info.supplier;
+      setSupplier(prev => prev ?? info.supplier);
+    }
     return info.purchasePrice;
   };
 
@@ -532,7 +544,6 @@ export function PurchasesEditor(p: {
         setPendingProd(null);
         return;
       }
-      if (defaults.supplier) setSupplier(prev => prev ?? defaults.supplier);
       const colors = [...new Map(skus.map(s => [s.colorId, s.colorName])).entries()];
       const autoColorId = colors.length === 1 ? colors[0]![0] : '';
       const autoFitId = autoColorId ? autoFitForColor(skus, autoColorId) : '';
@@ -631,6 +642,10 @@ export function PurchasesEditor(p: {
         cells,
         skuBySize,
       }];
+    }
+    if (draft.defaultSupplier && !supplierRef.current) {
+      supplierRef.current = draft.defaultSupplier;
+      setSupplier(prev => prev ?? draft.defaultSupplier);
     }
     rowsRef.current = nextRows;
     setRows(nextRows);
@@ -878,9 +893,6 @@ export function PurchasesEditor(p: {
   }, [rows, pendingProd, businessType]);
 
   const collectLines = (): { lines?: PurchaseSaveLineInput[]; error?: string } => {
-    if (!date) return { error: '请选择单据日期。' };
-    if (!supplier) return { error: '请选择供应商。' };
-    if (!warehouse) return { error: '请选择仓库。' };
     if (pendingProdRef.current) {
       commitPendingDraft();
       const leftover = pendingProdRef.current;
@@ -898,6 +910,9 @@ export function PurchasesEditor(p: {
         }
       }
     }
+    if (!date) return { error: '请选择单据日期。' };
+    if (!supplierRef.current) return { error: '请选择供应商。' };
+    if (!warehouse) return { error: '请选择仓库。' };
     const lines: PurchaseSaveLineInput[] = [];
     for (const r of rowsRef.current) {
       const activeCells: Array<{ sizeId: string; cell: MatrixCell; q: bigint }> = [];
@@ -1021,7 +1036,7 @@ export function PurchasesEditor(p: {
               expectedVersion,
               businessDate: date,
               businessType,
-              supplierId: supplier!.id,
+              supplierId: supplierRef.current!.id,
               warehouseId: warehouse!.id,
               responsibleStaffId: responsible?.id ?? null,
               note: note.trim() || null,
@@ -1363,6 +1378,15 @@ export function PurchasesEditor(p: {
                     if (!pendingProd) return;
                     if (kind === 'color') {
                       const nextColorId = value.id;
+                      if (nextColorId === pendingProd.colorId) {
+                        if (pendingProd.fitId) {
+                          setAnchor(null);
+                          requestAnimationFrame(() => rootRef.current?.querySelector<HTMLInputElement>('[data-purchase-pending="true"]')?.focus({ preventScroll: true }));
+                        } else {
+                          setAnchor('fit');
+                        }
+                        return;
+                      }
                       const currentFitStillValid = pendingProd.fitId && pendingProd.skus.some(s => s.colorId === nextColorId && s.fitId === pendingProd.fitId);
                       const nextFitId = currentFitStillValid ? pendingProd.fitId : autoFitForColor(pendingProd.skus, nextColorId);
                       const nextPending = { ...pendingProd, colorId: nextColorId, fitId: nextFitId, quantities: {} };
@@ -1376,6 +1400,11 @@ export function PurchasesEditor(p: {
                         setAnchor('fit');
                       }
                     } else {
+                      if (value.id === pendingProd.fitId) {
+                        setAnchor(null);
+                        requestAnimationFrame(() => rootRef.current?.querySelector<HTMLInputElement>('[data-purchase-pending="true"]')?.focus({ preventScroll: true }));
+                        return;
+                      }
                       const nextPending = { ...pendingProd, fitId: value.id, quantities: {} };
                       pendingProdRef.current = nextPending;
                       setPendingProd(nextPending);
@@ -1529,8 +1558,8 @@ export function PurchasesEditor(p: {
                   event.preventDefault();
                   if (anchor === 'PRODUCT') {
                     const options = rootRef.current?.ownerDocument.querySelectorAll<HTMLButtonElement>('[data-transfer-candidate]');
-                    if (event.key === 'Enter' && options?.length === 1) options[0]?.click();
-                    else options?.[0]?.focus();
+                    if (event.key === 'Enter' && prodPhase === 'ready' && prodLoadedQuery === prodQuery && options?.length === 1) options[0]?.click();
+                    else if (prodPhase === 'ready' && prodLoadedQuery === prodQuery) options?.[0]?.focus();
                   } else if (event.key === 'Enter') {
                     openProductPicker();
                   }

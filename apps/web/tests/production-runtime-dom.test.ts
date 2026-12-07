@@ -905,6 +905,14 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       setter.call(pendingInputs[1]!, '');
       pendingInputs[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
+    // Re-selecting the same fit or color must preserve already typed pending quantities
+    const fitBtn = dom.window.document.getElementById('mx-transfer-fit') as HTMLButtonElement;
+    await actFn!(async () => { fitBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+    const sameFitOpt = dom.window.document.querySelector('.mx-spec-menu [data-mx-spec-option]') as HTMLButtonElement;
+    assert.ok(sameFitOpt, 'Fit picker should show current fit option');
+    await actFn!(async () => { sameFitOpt.click(); await new Promise(r => setTimeout(r, 15)); });
+    assert.equal(pendingInputs[0]!.value, '2', 'Re-selecting the same fit must NOT clear typed pending quantities');
+
     const draftClearBtn = dom.window.document.querySelector('button[data-mx="draft-clear"]') as HTMLButtonElement;
     assert.ok(draftClearBtn, 'Draft clear button must be visible');
     await actFn!(async () => {
