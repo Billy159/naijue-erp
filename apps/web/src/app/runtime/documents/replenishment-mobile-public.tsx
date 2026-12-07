@@ -14,13 +14,13 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   const [note, setNote] = useState(''), [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]);
   const [activeProduct, setActiveProduct] = useState<ReplenishmentProductStockDto | null>(null), [activeColor, setActiveColor] = useState('');
   const [cart, setCart] = useState<Record<string, CartItem>>({}), [orders, setOrders] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
-  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [scanning, setScanning] = useState(false);
+  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null), streamRef = useRef<MediaStream | null>(null), timerRef = useRef<number | undefined>(undefined), toastTimer = useRef<number | undefined>(undefined), submitKey = useRef(`wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const showToast = (m: string) => { setToast(m); window.clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(''), 3400); };
   const stopCamera = () => { setScanning(false); streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; };
 
   useEffect(() => { void client.listStores().then(r => { setStores(r.stores); if ((!hallId || !r.stores.some(s => s.hallId === hallId)) && r.stores[0]) setHallId(r.stores[0].hallId); }, e => setLinkError(e instanceof Error ? e.message : '补货表链接无效')); return () => stopCamera(); }, [client]);
-  useEffect(() => { if (!hallId) return; let cancelled = false; try { localStorage.setItem(LS_HALL, hallId); } catch {} void client.listOrders(hallId).then(r => { if (!cancelled) setOrders(r.items); }, () => {}); return () => { cancelled = true; }; }, [hallId, subTab, client]);
+  useEffect(() => { if (!hallId) return; let cancelled = false; setOrders([]); setOrdersErr(''); try { localStorage.setItem(LS_HALL, hallId); } catch {} void client.listOrders(hallId).then(r => { if (!cancelled) setOrders(r.items); }, e => { if (!cancelled) setOrdersErr(e instanceof Error ? e.message : '加载本店进度失败'); }); return () => { cancelled = true; }; }, [hallId, subTab, client]);
   useEffect(() => { submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, cart]);
   useEffect(() => { try { localStorage.setItem(LS_AUTHOR, authorName); } catch {} }, [authorName]);
   useEffect(() => { if (subTab !== 'list') return; for (const o of orders) if (o.status === 'COMPLETED') for (const tk of o.trackings) if (!tracksByNo[tk.no]) void client.queryTracking(tk.no).then(r => setTracksByNo(old => ({ ...old, [tk.no]: r })), () => {}); }, [subTab, orders, client]);
@@ -69,7 +69,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     try {
       const r = await client.withdrawOrder(id, hallId), next: Record<string, CartItem> = {};
       for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? 0 };
-      setHallId(r.order.hallId); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
+      setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
       try { setOrders((await client.listOrders(hallId)).items); } catch {}
     } catch (e) { showToast(e instanceof Error ? e.message : '撤回失败'); try { setOrders((await client.listOrders(hallId)).items); } catch {} } finally { setBusy(false); }
   };
@@ -129,7 +129,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
         </>
       ) : (
         <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {!orders.length ? <div style={{ padding: 40, textAlign: 'center', color: '#86909c', fontSize: 13 }}>本店暂无补货记录</div> : orders.map(o => {
+          {ordersErr ? <div style={{ padding: 28, textAlign: 'center', color: '#f53f3f', fontSize: 13 }}>{ordersErr}</div> : !orders.length ? <div style={{ padding: 40, textAlign: 'center', color: '#86909c', fontSize: 13 }}>本店暂无补货记录</div> : orders.map(o => {
             const isDone = o.status === 'COMPLETED';
             return (
               <div key={o.id} style={{ background: '#fff', borderRadius: 12, padding: 12, fontSize: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>

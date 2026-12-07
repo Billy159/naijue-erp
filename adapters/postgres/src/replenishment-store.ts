@@ -63,10 +63,16 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const note = input.note.trim(), authorName = input.authorName.trim() || "未填写", reqKey = input.clientRequestKey?.trim().slice(0, 80) || null;
     if (!input.items.length && !note) throw new ReplenishmentError("EMPTY_ORDER", "请至少选择一件补货商品，或在备注栏写明需求");
     if (input.items.length > 200) throw new ReplenishmentError("TOO_MANY_ITEMS", "单张补货单最多包含 200 条明细");
-    if (reqKey) {
-      const ex = (await this.query(`SELECT id FROM naijue_erp.replenishment_order WHERE client_request_key=$1`, [reqKey])).rows[0];
-      if (ex) { const d = await this.getOrderDetail(String(ex.id), null); if (d) return d; }
-    }
+    const lookupIdempotent = async () => {
+      if (!reqKey) return null;
+      const ex = (await this.query(`SELECT id,hall_id,source,created_by_account_id FROM naijue_erp.replenishment_order WHERE client_request_key=$1`, [reqKey])).rows[0];
+      if (!ex) return null;
+      const exActor = ex.created_by_account_id ? String(ex.created_by_account_id) : null;
+      if (String(ex.hall_id) !== input.hallId || String(ex.source) !== input.source || exActor !== actorAccountId) throw new ReplenishmentError("CONFLICT", "请求标识冲突，请刷新后重试", 409);
+      return this.getOrderDetail(String(ex.id), input.hallId);
+    };
+    const existing = await lookupIdempotent();
+    if (existing) return existing;
     const cfg = await this.getConfig(), nowIso = this.now(), bizDate = beijingDate(nowIso), readyAt = new Date(new Date(nowIso).getTime() + cfg.bufferMinutes * 60_000).toISOString();
     const client = await this.pool.connect();
     let created: ReplenishmentOrderDetailDto | null = null, dupKey = false;
@@ -99,7 +105,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       if (reqKey && (err as { code?: string } | null)?.code === "23505") dupKey = true;
       else throw err;
     } finally { client.release(); }
-    if (dupKey && reqKey) { const ex = (await this.query(`SELECT id FROM naijue_erp.replenishment_order WHERE client_request_key=$1`, [reqKey])).rows[0]; if (ex) { const d = await this.getOrderDetail(String(ex.id), null); if (d) return d; } throw new ReplenishmentError("CONFLICT", "补货单已提交，请刷新列表确认", 409); }
+    if (dupKey && reqKey) { const d = await lookupIdempotent(); if (d) return d; throw new ReplenishmentError("CONFLICT", "补货单已提交，请刷新列表确认", 409); }
     return created!;
   }
   async listOrders(filter: ReplenishmentListFilter, restrictHallId: string | null): Promise<ReplenishmentListPageDto> {
