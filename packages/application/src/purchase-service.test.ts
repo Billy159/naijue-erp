@@ -346,6 +346,11 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
   for (let i = 1; i < approveRes.ledgerEntryIds.length; i++) {
     assert.ok(approveRes.ledgerEntryIds[i - 1]! < approveRes.ledgerEntryIds[i]!, "Sequential ledger IDs must be strictly ascending in posting order");
   }
-  await env.service.execute({ actor: env.admin, requestKey: "mixed-extreme-unapprove", action: "UNAPPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(2) });
+  const unapproveRes = await env.service.execute({ actor: env.admin, requestKey: "mixed-extreme-unapprove", action: "UNAPPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(2) });
   assert.equal(env.balances.get(`${env.warehouseId}|${env.skuA}`)?.quantity, 0n);
+  // Post-lock monotonic timestamp: even with identical clock reading, second posting strictly advances postedAt beyond prior balance updatedAt
+  const approveEntry = env.ledger.find(e => e.id === approveRes.ledgerEntryIds[0]);
+  const unapproveEntry = env.ledger.find(e => e.id === unapproveRes.ledgerEntryIds[0]);
+  assert.ok(approveEntry && unapproveEntry && Date.parse(unapproveEntry.postedAt) > Date.parse(approveEntry.postedAt),
+    "Sequential postings to the same key must strictly advance postedAt for unambiguous ledger ordering");
 });

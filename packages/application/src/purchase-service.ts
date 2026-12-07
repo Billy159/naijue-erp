@@ -24,6 +24,17 @@ const MAX_REVERSIBLE_QUANTITY = 9_223_372_036_854_775_807n;
 const MIN_INT64_QUANTITY = -9_223_372_036_854_775_808n;
 const MONEY_POLICY = { scale: 2, maxAbsMinor: MAX_ABS_MINOR } as const;
 
+function advanceTimestampAfter(candidateIso: string, floorIsos: readonly (string | null | undefined)[]): string {
+  const candidateMs = Date.parse(candidateIso);
+  let targetMs = candidateMs;
+  for (const floor of floorIsos) {
+    if (!floor) continue;
+    const floorMs = Date.parse(floor);
+    if (!Number.isNaN(floorMs) && targetMs <= floorMs) targetMs = floorMs + 1;
+  }
+  return targetMs === candidateMs ? candidateIso : new Date(targetMs).toISOString();
+}
+
 async function orderSafeLedgerIntents<T extends { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; readonly quantityDelta: bigint; readonly source: { readonly kind: string; readonly purchaseLineId?: EntityId<"purchaseLine"> } }>(
   tx: { getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<{ readonly quantity: bigint } | undefined> },
   intents: readonly T[],
@@ -159,7 +170,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
         const identity = assertLivePurchaseIdentity(submitted.actor, await tx.getCurrentPurchaseIdentity(submitted.actor.accountId));
         requireDomain(previous || submitted.action === "SAVE", "DOCUMENT_NOT_FOUND", "进货单不存在");
         requireDomain(submitted.expectedVersion === (previous?.header.version ?? null), "VERSION_CONFLICT", "单据已被他人修改，请刷新后重试");
-        const timestamp = now();
+        let timestamp = now();
         requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "系统时间无效");
         const operationId = newId("operation");
         const ledgerEntryIds: EntityId<"ledger">[] = [];
@@ -278,6 +289,23 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
         });
         if (posting.ledgerIntents.length > 0) {
           await tx.lockBalances(posting.touchedKeys);
+          const postLockNow = now();
+          requireDomain(!Number.isNaN(Date.parse(postLockNow)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(postLockNow), "INVALID_ACTION_TIME", "系统时间无效");
+          const candidate = Date.parse(postLockNow) > Date.parse(timestamp) ? postLockNow : timestamp;
+          const floors: (string | null | undefined)[] = [previous?.header.updatedAt];
+          for (const key of posting.touchedKeys) {
+            const bal = await tx.getBalance(key.warehouseId, key.skuId);
+            if (bal) floors.push(bal.updatedAt);
+          }
+          timestamp = advanceTimestampAfter(candidate, floors);
+          next = {
+            ...next,
+            header: {
+              ...next.header,
+              updatedAt: timestamp,
+              approvedAt: submitted.action === "APPROVE" ? timestamp : null,
+            },
+          };
           const lineNoById = new Map<string, number>((previous?.lines ?? next.lines).map(l => [l.id, l.lineNo]));
           for (const l of next.lines) lineNoById.set(l.id, l.lineNo);
           const orderedIntents = await orderSafeLedgerIntents(tx, posting.ledgerIntents, lineNoById, submitted.action === "UNAPPROVE");
