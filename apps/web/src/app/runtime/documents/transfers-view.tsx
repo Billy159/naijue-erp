@@ -14,8 +14,8 @@ export function TransferReadBody(p:{data:TransferDetailDto;actions:ReactNode;bac
  const [rowPage,setRowPage]=useState(1),all=sections.flatMap(section=>section.rows.map(row=>({section,row}))),visible=new Set(all.slice((rowPage-1)*60,rowPage*60).map(item=>item.row.key));
  const sumLines=(lines:typeof d.lines)=>{try{return lines.reduce((sum,line)=>{const raw=p.editor?p.editor.input.quantities[line.id]??'':line.quantity;if(!/^[1-9]\d{0,18}$/.test(raw))throw Error();return sum+quantity(raw);},0n).toString();}catch{return '—';}},total=sumLines(d.lines),styles=new Set(all.map(item=>item.row.current.productId)).size;
  const approved=h.status==='APPROVED', finalStatus=approved||h.status==='VOID';
- const parsePosInt=(raw:string):number=>/^[1-9]\d{0,6}$/.test(raw.trim())?Number(raw.trim()):0;
- const hasInvalidDraftQty=Boolean(p.editor)&&d.lines.some(line=>{const raw=(p.editor!.input.quantities[line.id]??'').trim();return raw!==''&&!/^[1-9]\d{0,6}$/.test(raw);});
+ const parsePosInt=(raw:string):number=>{const s=raw.trim();if(!/^[1-9]\d*$/.test(s))return 0;const n=Number(s);return Number.isSafeInteger(n)?n:0;};
+ const hasInvalidDraftQty=d.lines.some(line=>{const raw=(p.editor?p.editor.input.quantities[line.id]??'':line.quantity).trim();if(p.editor&&raw==='')return false;if(!/^[1-9]\d*$/.test(raw))return true;const n=Number(raw);return !Number.isSafeInteger(n)||n>1_000_000;});
  const docLabelLines:DocumentLabelLineInput[]=h.status==='VOID'?[]:d.lines.map(line=>{const raw=p.editor?p.editor.input.quantities[line.id]??'':line.quantity;const qty=parsePosInt(raw);return {skuId:line.skuId,productCode:line.snapshot.productCode??'',productName:line.snapshot.productName??'',colorName:line.snapshot.colorName??'',fitName:line.snapshot.fitName??'',sizeName:line.snapshot.sizeName??'',quantity:qty};}).filter(x=>x.quantity>0);
  const [scan,setScan]=useState<{id:string;anchor:HTMLButtonElement}|null>(null);
  const scanOpen=!p.editor&&scan?.id===h.id;

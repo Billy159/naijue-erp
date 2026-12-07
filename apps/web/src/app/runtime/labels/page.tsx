@@ -164,10 +164,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       if (!rawCode) { skip++; failed.push(`${file.name}(未识别款号)`); continue; }
       try {
         const res = await api.searchProducts({ search: rawCode, labelKind, page: 1, pageSize: 10 });
-        const exactCase = res.items.find(it => it.productCode === rawCode) ?? null;
-        const ciMatches = res.items.filter(it => it.productCode.toUpperCase() === rawCode.toUpperCase());
-        const exact = exactCase ?? (ciMatches.length === 1 ? ciMatches[0]! : null);
-        if (!exact) { skip++; failed.push(`${file.name}(未匹配到唯一商品)`); continue; }
+        const exact = res.items.find(it => it.productCode === rawCode) ?? null;
+        if (!exact) { skip++; failed.push(`${file.name}(未匹配到精确款号)`); continue; }
         await api.uploadTemplate({ productId: exact.productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? (exact.template ? null : (tplCareWidth || '6.5cm')) : null, bytes: await file.arrayBuffer() });
         ok++;
       } catch (err) { skip++; failed.push(`${file.name}(${err instanceof Error ? err.message : '失败'})`); }
@@ -364,7 +362,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   <td className="lp-muted">{row.template ? `${row.template.updatedAt.slice(0, 16).replace('T', ' ')} · ${row.template.updatedByName}` : '—'}</td>
                   <td className="num" style={{ whiteSpace: 'nowrap' }}>
                     {row.template && <button type="button" className="lp-link-btn" onClick={() => void handleOpenTemplateInBarTender(row.productId, row.template!.labelKind, row.template!)}>在 BarTender 中打开</button>}
-                    {p.canManageTemplates && <button type="button" className="lp-link-btn" onClick={() => { setTplTarget({ productId: row.productId, careWidth: row.template?.careWidth ?? (tplCareWidth || '6.5cm') }); tplRowFileRef.current?.click(); }}>{row.template ? '替换' : '上传'}</button>}
+                    {p.canManageTemplates && <button type="button" className="lp-link-btn" onClick={() => { setTplTarget({ productId: row.productId, careWidth: row.template ? null : (tplCareWidth || '6.5cm') }); tplRowFileRef.current?.click(); }}>{row.template ? '替换' : '上传'}</button>}
                     {row.template && p.canManageTemplates && <button type="button" className="lp-link-btn" style={{ color: '#f53f3f' }} onClick={async () => { const delKind = row.template!.labelKind; if (!window.confirm(`确认删除 ${row.productCode} 的${delKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板吗？`)) return; try { await api.deleteTemplate(row.productId, delKind); notify('已删除模板'); void loadTemplates(undefined, labelKindRef.current); } catch (err) { notify(err instanceof Error ? err.message : '删除失败'); } }}>删除</button>}
                   </td>
                 </tr>
