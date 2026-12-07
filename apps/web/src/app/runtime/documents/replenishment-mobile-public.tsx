@@ -14,7 +14,8 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   const [note, setNote] = useState(''), [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]);
   const [activeProduct, setActiveProduct] = useState<ReplenishmentProductStockDto | null>(null), [activeColor, setActiveColor] = useState('');
   const [cart, setCart] = useState<Record<string, CartItem>>({}), [orders, setOrders] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
-  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string; hallId: string }[]>(() => { try { const raw = JSON.parse(localStorage.getItem(LS_RETRY) ?? '[]'); return Array.isArray(raw) ? raw.filter((x): x is { id: string; number: string; hallId: string } => Boolean(x && typeof x.id === 'string' && typeof x.number === 'string' && typeof x.hallId === 'string')) : []; } catch { return []; } });
+  const readMobileRetries = (): { id: string; number: string; hallId: string }[] => { try { const raw = JSON.parse(localStorage.getItem(LS_RETRY) ?? '[]'); return Array.isArray(raw) ? raw.filter((x): x is { id: string; number: string; hallId: string } => Boolean(x && typeof x.id === 'string' && typeof x.number === 'string' && typeof x.hallId === 'string')) : []; } catch { return []; } };
+  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string; hallId: string }[]>(readMobileRetries);
   const videoRef = useRef<HTMLVideoElement | null>(null), streamRef = useRef<MediaStream | null>(null), timerRef = useRef<number | undefined>(undefined), toastTimer = useRef<number | undefined>(undefined), submitKey = useRef(`wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const showToast = (m: string) => { setToast(m); window.clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(''), 3400); };
   const stopCamera = () => { setScanning(false); streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; };
@@ -23,7 +24,6 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   useEffect(() => { if (!hallId) return; let cancelled = false; setOrders([]); setOrdersErr(''); try { localStorage.setItem(LS_HALL, hallId); } catch {} void client.listOrders(hallId).then(r => { if (!cancelled) setOrders(r.items); }, e => { if (!cancelled) setOrdersErr(e instanceof Error ? e.message : '加载本店进度失败'); }); return () => { cancelled = true; }; }, [hallId, subTab, client]);
   useEffect(() => { submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, cart]);
   useEffect(() => { try { localStorage.setItem(LS_AUTHOR, authorName); } catch {} }, [authorName]);
-  useEffect(() => { try { localStorage.setItem(LS_RETRY, JSON.stringify(retryWithdraws)); } catch {} }, [retryWithdraws]);
   useEffect(() => { if (subTab !== 'list') return; for (const o of orders) if (o.status === 'COMPLETED') for (const tk of o.trackings) if (!tracksByNo[tk.no]) void client.queryTracking(tk.no).then(r => setTracksByNo(old => ({ ...old, [tk.no]: r })), () => {}); }, [subTab, orders, client]);
 
   const onSearch = (v: string) => { setSearch(v); window.clearTimeout(timerRef.current); const q = v.trim(); if (!q) { setSuggestions([]); return; } timerRef.current = window.setTimeout(() => { void client.searchProductStock(q).then(r => setSuggestions(r.items), () => {}); }, 180); };
@@ -67,11 +67,11 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     if (busy) return;
     if ((Object.keys(cart).length > 0 || note.trim()) && !window.confirm('当前填单页还有未提交的内容，撤回历史单将覆盖当前草稿，是否继续？')) return;
     setBusy(true);
-    setRetryWithdraws(prev => { const next = prev.some(x => x.id === id) ? prev : [...prev, { id, number, hallId: targetHallId }]; try { localStorage.setItem(LS_RETRY, JSON.stringify(next)); } catch {} return next; });
+    { const cur = readMobileRetries(); const next = cur.some(x => x.id === id) ? cur : [...cur, { id, number, hallId: targetHallId }]; try { localStorage.setItem(LS_RETRY, JSON.stringify(next)); } catch {} setRetryWithdraws(next); }
     try {
       const r = await client.withdrawOrder(id, targetHallId), next: Record<string, CartItem> = {};
       for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: colorLabelOf(l), sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? null };
-      setRetryWithdraws(prev => { const nextList = prev.filter(x => x.id !== id); try { localStorage.setItem(LS_RETRY, JSON.stringify(nextList)); } catch {} return nextList; }); setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
+      { const nextList = readMobileRetries().filter(x => x.id !== id); try { localStorage.setItem(LS_RETRY, JSON.stringify(nextList)); } catch {} setRetryWithdraws(nextList); } setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
       try { setOrders((await client.listOrders(r.order.hallId)).items); } catch {}
     } catch (e) { showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
   };

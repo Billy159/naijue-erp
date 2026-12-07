@@ -17,6 +17,17 @@ export function readErpRetryWithdraws(accountId: string): { id: string; number: 
 export function writeErpRetryWithdraws(accountId: string, items: readonly { id: string; number: string }[]): void {
   try { localStorage.setItem(erpRetryKey(accountId), JSON.stringify(items)); } catch {}
 }
+export function addErpRetryWithdraw(accountId: string, item: { id: string; number: string }): { id: string; number: string }[] {
+  const cur = readErpRetryWithdraws(accountId);
+  const next = cur.some(x => x.id === item.id) ? cur : [...cur, item];
+  writeErpRetryWithdraws(accountId, next);
+  return next;
+}
+export function removeErpRetryWithdraw(accountId: string, id: string): { id: string; number: string }[] {
+  const next = readErpRetryWithdraws(accountId).filter(x => x.id !== id);
+  writeErpRetryWithdraws(accountId, next);
+  return next;
+}
 export interface ReplenishmentListViewState { accountId: string; draft: ReplenishmentListFilter; applied: ReplenishmentListFilter; page: number; pageSize: 20 | 50 | 100 | 200; more: boolean; retryWithdraws: { id: string; number: string }[] }
 export function newReplenishmentListViewState(accountId: string): ReplenishmentListViewState {
   const empty: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' };
@@ -73,7 +84,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
 
   const handleReset = () => { const e: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' }; setDraft(e); loadList(e, 1, p.view.pageSize); };
   const handleOpenPrint = async (id: string) => { try { setPrintOrder((await p.client.getDetail(id, p.scope.signal)).order); } catch (err) { p.notify(err instanceof Error ? err.message : '读取打印数据失败'); } };
-  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); if (!p.view.retryWithdraws.some(x => x.id === id)) { p.view.retryWithdraws = [...p.view.retryWithdraws, { id, number }]; writeErpRetryWithdraws(p.view.accountId, p.view.retryWithdraws); setRetryWithdraws([...p.view.retryWithdraws]); } try { const r = await p.client.withdrawOrder(id); p.view.retryWithdraws = p.view.retryWithdraws.filter(x => x.id !== id); writeErpRetryWithdraws(p.view.accountId, p.view.retryWithdraws); setRetryWithdraws([...p.view.retryWithdraws]); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
+  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); p.view.retryWithdraws = addErpRetryWithdraw(p.view.accountId, { id, number }); setRetryWithdraws([...p.view.retryWithdraws]); try { const r = await p.client.withdrawOrder(id); p.view.retryWithdraws = removeErpRetryWithdraw(p.view.accountId, id); setRetryWithdraws([...p.view.retryWithdraws]); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
 
   return (
     <section className="tc-workbench tc-list" data-document-list="replenishment">

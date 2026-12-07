@@ -186,13 +186,13 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     const manualLeaseUntil = new Date(new Date(nowIso).getTime() + 13 * 60_000).toISOString();
     if (opts?.mode === "claim") {
-      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_status='PRINTED' OR print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds') RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,print_claimed_at`, [orderId, nowIso, manualLeaseUntil]);
-      if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或自动打印正在出纸中，请稍候", 409);
+      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds') RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,print_claimed_at`, [orderId, nowIso, manualLeaseUntil]);
+      if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或正在打印中，请稍候", 409);
       const f = res.rows[0]!;
       return { printCount: Number(f.print_count), printedAt: new Date(String(f.printed_at)).toISOString(), ...(f.print_claimed_at ? { claimedAt: new Date(String(f.print_claimed_at)).toISOString() } : {}) };
     }
     if (opts?.idempotent) {
-      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=COALESCE(printed_at,$2),print_count=CASE WHEN print_status='PENDING' THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, nowIso]);
+      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=CASE WHEN print_status='PENDING' THEN NULL ELSE print_claimed_at END,printed_at=COALESCE(printed_at,$2),print_count=CASE WHEN print_status='PENDING' THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, nowIso]);
       if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或不存在", 409);
       const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: new Date(String(f.printed_at)).toISOString() };
     }
