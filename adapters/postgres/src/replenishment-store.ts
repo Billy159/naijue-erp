@@ -226,13 +226,14 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const nowIso = this.now();
     let claimed = false;
     try {
-      const claimRes = await this.query(`UPDATE naijue_erp.replenishment_order o SET transfer_claim_key=$2,transfer_claim_at=$3::timestamptz WHERE o.id=$1 AND o.status<>'WITHDRAWN' AND (o.transfer_claim_key IS NULL OR o.transfer_claim_key=$2 OR o.transfer_claim_at<=$3::timestamptz - interval '120 seconds') RETURNING o.id`, [orderId, reqKey, nowIso]);
+      const claimRes = await this.query(`UPDATE naijue_erp.replenishment_order o SET transfer_claim_key=$2,transfer_claim_at=$3::timestamptz WHERE o.id=$1 AND o.status<>'WITHDRAWN' AND (o.transfer_claim_key IS NULL OR o.transfer_claim_key=$2 OR o.transfer_claim_at<=$3::timestamptz - interval '120 seconds') RETURNING o.id,o.linked_transfer_id`, [orderId, reqKey, nowIso]);
       if (!claimRes.rows.length) {
         const exists = (await this.query(`SELECT id FROM naijue_erp.replenishment_order WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId])).rows.length > 0;
         if (!exists) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已撤回", 404);
         throw new ReplenishmentError("TRANSFER_BUSY", "另一操作员正在为本补货单生成调拨草稿，请稍候刷新查看", 409);
       }
       claimed = true;
+      const storedLinkedId = claimRes.rows[0]?.linked_transfer_id ? String(claimRes.rows[0].linked_transfer_id) : null;
       const fresh = await this.getOrderDetail(orderId, null);
       if (!fresh) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已撤回", 404);
       if (fresh.canWithdraw || (fresh.printStatus === "PENDING" && toMs(fresh.printReadyAt) > new Date(this.now()).getTime())) {
@@ -240,8 +241,11 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       }
       const fromWarehouseId = fresh.sourceWarehouseId, toWarehouseId = fresh.targetWarehouseId;
       if (!fromWarehouseId || !toWarehouseId) throw new ReplenishmentError("INVALID_STORE", "缺少多立方总仓或营业厅默认仓库配置", 400);
-      const draftRow = (await this.query(`SELECT id,number,business_date::text AS business_date,from_warehouse_id,to_warehouse_id FROM naijue_erp.transfer_header WHERE status='DRAFT' AND (id=$1::uuid OR note=$2 OR note LIKE $3) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [fresh.linkedTransferDraftId ?? null, `由补货单 ${fresh.number} 生成`, `由补货单 ${fresh.number} 生成；%`])).rows[0];
+      const draftRow = (await this.query(`SELECT id,number,status,business_date::text AS business_date,from_warehouse_id,to_warehouse_id FROM naijue_erp.transfer_header WHERE status IN ('DRAFT','APPROVED') AND (id=$1::uuid OR note=$2 OR note LIKE $3) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [storedLinkedId ?? fresh.linkedTransferDraftId ?? null, `由补货单 ${fresh.number} 生成`, `由补货单 ${fresh.number} 生成；%`])).rows[0];
       if (draftRow) {
+        if (String(draftRow.status) === "APPROVED") {
+          throw new ReplenishmentError("TRANSFER_APPROVED", `本补货单已生成并审核调拨单（${String(draftRow.number)}），不可重复转调拨单；如需重做请先弃审并作废原调拨单`, 409);
+        }
         const dl = (await this.query(`SELECT sku_id,quantity FROM naijue_erp.transfer_line WHERE transfer_id=$1 AND is_current=true`, [String(draftRow.id)])).rows;
         const dSig = dl.map(x => `${String(x.sku_id).trim().toLowerCase()}:${Number(x.quantity)}`).sort().join(",");
         if (String(draftRow.business_date) === fresh.businessDate && String(draftRow.from_warehouse_id).toLowerCase() === fromWarehouseId.toLowerCase() && String(draftRow.to_warehouse_id).toLowerCase() === toWarehouseId.toLowerCase() && dSig === reqSig) {
