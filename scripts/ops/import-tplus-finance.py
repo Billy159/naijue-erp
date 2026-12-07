@@ -530,6 +530,7 @@ def build_migration_sql(
         "账号",
         require_header=True,
         required_all_cols=("余额",),
+        required_any_cols=("账号名称", "账号"),
     )
     seen_opening_fund_accounts: dict[str, str] = {}
     for r in fund_open_rows:
@@ -566,12 +567,20 @@ def build_migration_sql(
     for sheet_name, raw_rows in party_open_sheets.items():
         is_ap = "应付" in sheet_name
         req_open = "应收" in sheet_name or "应付" in sheet_name
-        parsed = rows_as_dicts(raw_rows, "期初余额", require_header=req_open, required_all_cols=("期初余额",) if req_open else ())
+        parsed = rows_as_dicts(
+            raw_rows,
+            "期初余额",
+            require_header=req_open,
+            required_all_cols=("期初余额",) if req_open else (),
+            required_any_cols=(("供应商编码", "供应商") if is_ap else ("结算客户编码", "结算客户", "客户编码", "客户")) if req_open else (),
+        )
         for r in parsed:
             code = r.get("供应商编码" if is_ap else "结算客户编码") or r.get("客户编码") or ""
             name = r.get("供应商" if is_ap else "结算客户") or r.get("客户") or ""
             bal = to_dec(r.get("期初余额"))
             if not (code or name):
+                if bal != ZERO:
+                    raise ValueError(f"Non-zero opening party balance ({bal}) missing counterparty code/name in sheet {sheet_name!r}")
                 continue
             odate = excel_date_to_iso(r.get("日期"), "2024-06-30")
             if bal == ZERO:
@@ -655,18 +664,18 @@ def build_migration_sql(
         ps_rows = rows_as_dicts(ps_sheets.get("进货单", []), "单据编号", require_header=True, required_all_cols=("单据编号", "含税金额"))
         ps_cash_rows = rows_as_dicts(ps_sheets.get("现结", []), "进货单单据编号", required_all_cols=("所属进货单单据编号", "付款金额"))
         ps_cash_by_num: dict[str, list[tuple[Decimal, str]]] = defaultdict(list)
-        ps_unmatched_cash: set[str] = set()
         for cr in ps_cash_rows:
             num = cr.get("所属进货单单据编号", "").strip()
-            if not num:
-                continue
             amt = to_dec(cr.get("付款金额"))
+            if not num:
+                if amt != ZERO:
+                    raise ValueError(f"Purchase cash settlement row with non-zero amount ({amt}) is missing parent document number")
+                continue
             aid = find_account_id(cr.get("账号名称"))
             if amt != ZERO:
-                if aid:
-                    ps_cash_by_num[num].append((amt, aid))
-                else:
-                    ps_unmatched_cash.add(num)
+                if not aid:
+                    raise ValueError(f"Unmatched payment account {cr.get('账号名称')!r} on purchase cash row {num}")
+                ps_cash_by_num[num].append((amt, aid))
 
         ps_grouped: dict[str, dict[str, object]] = {}
         for r in ps_rows:
@@ -694,26 +703,26 @@ def build_migration_sql(
         ps_cash_docs: list[tuple[str, str, str, str, list[tuple[Decimal, str]], str | None]] = []
         ps_non_supplier_adjusts: list[tuple[str, str, str, str, Decimal, str | None, str | None]] = []
         for num, info in ps_grouped.items():
-            if num in ps_unmatched_cash:
-                raise ValueError(f"Unmatched payment account on purchase document {num}; aborting to avoid stale bridge/ledger rows")
             sup_code = str(info["sup_code"])
             sup_name = str(info["sup_name"])
             if not (sup_code or sup_name):
                 raise ValueError(f"Missing supplier/counterparty on purchase document {num}")
             # Always resolve exact code across ALL 3 party tables before any name fallback
             pkind, pid = resolve_party(sup_code, sup_name, "SUPPLIER")
+            pid_sql = sql_party_id_expr(pkind, pid)
+            # Unified party-consistency guard: never move purchase debt onto a counterparty that differs from
+            # an already-edited T-{num}-CASH / T-{num}#CASH% / T-{num}-PS document.
+            edited_other_party_guard = (
+                f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
+                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
+                f"AND (d.number = {sql_str(f'T-{num}-PS')} OR d.number = {sql_str(f'T-{num}-CASH')} OR d.number LIKE {sql_str(f'T-{num}#CASH%')}) "
+                f"AND (d.party_kind IS DISTINCT FROM {sql_str(pkind)} OR d.party_id IS DISTINCT FROM {pid_sql}))"
+            )
             payable = Decimal(info["payable"])  # type: ignore[arg-type]
             cash_rows = ps_cash_by_num.get(num, [])
             if pkind != "SUPPLIER":
-                # Counterparty is not in naijue_erp.supplier: symmetric guard ensures we never split an edited
-                # supplier T-{num}-CASH/#CASH% payment from its supplier purchase bridge.
-                edited_supplier_cash_guard = (
-                    f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
-                    f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.party_kind = 'SUPPLIER' "
-                    f"AND (d.number = {sql_str(f'T-{num}-CASH')} OR d.number LIKE {sql_str(f'T-{num}#CASH%')}))"
-                )
                 lines.append(
-                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)} AND {edited_supplier_cash_guard};"
+                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)} AND {edited_other_party_guard};"
                 )
                 if payable != ZERO:
                     ps_non_supplier_adjusts.append((
@@ -723,26 +732,23 @@ def build_migration_sql(
                         pid,
                         payable,
                         info["note"] if isinstance(info["note"], str) else None,
-                        edited_supplier_cash_guard,
+                        edited_other_party_guard,
                     ))
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
                         f"WHERE number = {sql_str(f'T-{num}-PS')} AND origin_kind = 'TPLUS_HISTORY' "
-                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_supplier_cash_guard};"
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_other_party_guard};"
                     )
-                ps_cash_docs.append((num, str(info["date"]), pkind, pid, cash_rows, edited_supplier_cash_guard))
+                ps_cash_docs.append((num, str(info["date"]), pkind, pid, cash_rows, edited_other_party_guard))
                 stats["non_supplier_purchase_docs"] += 1
                 continue
             sup_id = pid
-            # Guard transition from non-supplier fallback docs into purchase_ap_bridge:
-            # only block when an operator already edited/re-approved a non-supplier fallback doc.
+            # Also block transitioning into purchase_ap_bridge if T-{num}-PS itself was edited (version > 1).
             edited_fallback_guard = (
-                f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
-                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
-                f"AND ((d.number = {sql_str(f'T-{num}-PS')}) "
-                f"OR (d.number = {sql_str(f'T-{num}-CASH')} AND d.party_kind <> 'SUPPLIER') "
-                f"OR (d.number LIKE {sql_str(f'T-{num}#CASH%')} AND d.party_kind <> 'SUPPLIER')))"
+                f"({edited_other_party_guard}) AND NOT EXISTS ("
+                f"SELECT 1 FROM naijue_erp.finance_document d "
+                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.number = {sql_str(f'T-{num}-PS')})"
             )
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
@@ -1035,16 +1041,18 @@ def build_migration_sql(
         be_rows = rows_as_dicts(be_sheets.get("费用单", []), "单据编号", require_header=True, required_all_cols=("单据编号",), required_any_cols=("含税金额", "金额"))
         be_cash_rows = rows_as_dicts(be_sheets.get("现结", []), "费用单单据编号", required_all_cols=("所属费用单单据编号", "付款金额"))
         be_cash_by_num: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
-        be_unmatched_cash: set[str] = set()
         for cr in be_cash_rows:
             num = cr.get("所属费用单单据编号", "").strip()
-            aid = find_account_id(cr.get("账号名称"))
             amt = to_dec(cr.get("付款金额"))
-            if num and amt != ZERO:
-                if aid:
-                    be_cash_by_num[num].append((aid, amt))
-                else:
-                    be_unmatched_cash.add(num)
+            if not num:
+                if amt != ZERO:
+                    raise ValueError(f"Expense cash settlement row with non-zero amount ({amt}) is missing parent document number")
+                continue
+            aid = find_account_id(cr.get("账号名称"))
+            if amt != ZERO:
+                if not aid:
+                    raise ValueError(f"Unmatched payment account {cr.get('账号名称')!r} on expense cash row {num}")
+                be_cash_by_num[num].append((aid, amt))
 
         be_grouped: dict[str, dict[str, object]] = {}
         for r in be_rows:
@@ -1102,8 +1110,6 @@ def build_migration_sql(
         if orphan_be_cash:
             raise ValueError(f"Orphan expense cash settlement rows without matching expense header: {orphan_be_cash[:5]}")
         for num, info in be_grouped.items():
-            if num in be_unmatched_cash:
-                raise ValueError(f"Unmatched payment account on expense document {num}; aborting to avoid stale ledger rows")
             net_bill, cat_lines = net_same_sign_category_lines(num, info["raw_lines"])  # type: ignore[arg-type]
             raw_cash = be_cash_by_num.get(num, [])
             acc_net: dict[str, Decimal] = {}
@@ -1716,16 +1722,18 @@ def build_migration_sql(
         sr_rows = rows_as_dicts(sr_sheets.get("收入单", []), "单据编号", require_header=True, required_all_cols=("单据编号",), required_any_cols=("含税金额", "金额"))
         sr_cash_rows = rows_as_dicts(sr_sheets.get("现结", []), "收入单单据编号", required_all_cols=("所属收入单单据编号", "收款金额"))
         sr_cash_by_num: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
-        sr_unmatched_cash: set[str] = set()
         for cr in sr_cash_rows:
             num = cr.get("所属收入单单据编号", "").strip()
-            aid = find_account_id(cr.get("账号名称"))
             amt = to_dec(cr.get("收款金额"))
-            if num and amt != ZERO:
-                if aid:
-                    sr_cash_by_num[num].append((aid, amt))
-                else:
-                    sr_unmatched_cash.add(num)
+            if not num:
+                if amt != ZERO:
+                    raise ValueError(f"Income cash settlement row with non-zero amount ({amt}) is missing parent document number")
+                continue
+            aid = find_account_id(cr.get("账号名称"))
+            if amt != ZERO:
+                if not aid:
+                    raise ValueError(f"Unmatched payment account {cr.get('账号名称')!r} on income cash row {num}")
+                sr_cash_by_num[num].append((aid, amt))
 
         sr_grouped: dict[str, dict[str, object]] = {}
         for r in sr_rows:
@@ -1752,8 +1760,6 @@ def build_migration_sql(
         if orphan_sr_cash:
             raise ValueError(f"Orphan income cash settlement rows without matching income header: {orphan_sr_cash[:5]}")
         for num, info in sr_grouped.items():
-            if num in sr_unmatched_cash:
-                raise ValueError(f"Unmatched payment account on income document {num}; aborting to avoid stale ledger rows")
             raw_lines: list[tuple[str, str, Decimal]] = info["lines"]  # type: ignore[assignment]
             net_total = sum((a for _, _, a in raw_lines), ZERO)
             note_text = str(info["note"] or "")
