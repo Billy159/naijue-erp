@@ -398,7 +398,7 @@ export function PurchasesEditor(p: {
       : (p.currentForm as { readFits?: CurrentFormReader['readFits'] }).readFits;
     if (typeof fn !== 'function') return [];
     const out: Array<readonly [string, string]> = [];
-    for (let pg = 1; pg <= 20; pg++) {
+    for (let pg = 1; ; pg++) {
       const res = await fn({ search: '', status: 'normal', page: pg, pageSize: 100 }, p.scope.signal);
       for (const item of res.items) if (item.enabled) out.push([item.id, item.name] as const);
       if (pg * 100 >= res.total || res.items.length === 0) break;
