@@ -11,7 +11,7 @@ import type { DocumentResponsibleStaffCapability } from '../../../application/co
 import { DocumentOutputActions } from '../../../components/document-output.tsx';
 import { purchaseDocumentOutput } from '../../../components/document-output-contracts.ts';
 import { currentBusinessDate } from '../../../current-form/business-date.ts';
-import { defaultDocumentFit, documentSpecOptions, standardDocumentFitSkus } from '../../../current-form/document-fit-default.ts';
+import { defaultDocumentFit, standardDocumentFitSkus } from '../../../current-form/document-fit-default.ts';
 import type { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
@@ -593,7 +593,7 @@ export function PurchasesEditor(p: {
     }
   };
 
-  const commitPendingDraft = (focusSizeId?: string): boolean => {
+  const commitPendingDraft = (focusSizeId?: string, keepProduct = false): boolean => {
     const draft = pendingProdRef.current;
     if (!draft || !draft.colorId || !draft.fitId) return false;
     const activeEntries: Array<{ sizeId: string; raw: string; qty: bigint }> = [];
@@ -664,11 +664,12 @@ export function PurchasesEditor(p: {
     }
     rowsRef.current = nextRows;
     setRows(nextRows);
+    markDirty();
+    if (keepProduct) return true;
     setPendingProd(null);
     pendingProdRef.current = null;
     setProdQuery('');
     setAnchor(null);
-    markDirty();
     if (focusSizeId) {
       requestAnimationFrame(() => {
         if (!p.scope.active) return;
@@ -1346,14 +1347,29 @@ export function PurchasesEditor(p: {
 
   const renderSpecPicker = (kind: 'color' | 'fit') => {
     const skus = pendingProd?.skus ?? [];
-    const selectedColor = pendingProd?.colorId ? { id: pendingProd.colorId } : null;
-    const selectedFit = pendingProd?.fitId ? { id: pendingProd.fitId } : null;
-    const filtered = pendingProd ? documentSpecOptions(skus, kind, { color: selectedColor, fit: selectedFit }) : [];
+    const filtered = !pendingProd
+      ? []
+      : kind === 'color'
+        ? skus
+        : (pendingProd.colorId ? skus.filter(s => s.colorId === pendingProd.colorId) : skus);
     const values = [...new Map<string, { id: string; name: string }>(
       filtered.map(s => kind === 'color' ? [s.colorId, { id: s.colorId, name: s.colorName }] : [s.fitId, { id: s.fitId, name: s.fitName }]),
     ).values()];
     const selectedId = pendingProd ? (kind === 'color' ? pendingProd.colorId : pendingProd.fitId) : '';
     const selectedName = selectedId ? (values.find(v => v.id === selectedId)?.name ?? skus.find(s => (kind === 'color' ? s.colorId : s.fitId) === selectedId)?.[kind === 'color' ? 'colorName' : 'fitName'] ?? null) : null;
+
+    const flushPendingBeforeSpecChange = (): boolean => {
+      const cur = pendingProdRef.current;
+      if (!cur) return true;
+      const nonEmpty = Object.values(cur.quantities).map(v => v.trim()).filter(Boolean);
+      if (!nonEmpty.length) return true;
+      if (nonEmpty.some(raw => normalizeCellQty(raw, businessTypeRef.current) === null)) {
+        setError(`「${cur.product.code}」待录入行数量必须为整数，请先修正或点击删除后再切换规格。`);
+        return false;
+      }
+      if (cur.colorId && cur.fitId) commitPendingDraft(undefined, true);
+      return true;
+    };
 
     return (
       <ProposalTrigger
@@ -1402,6 +1418,7 @@ export function PurchasesEditor(p: {
                         }
                         return;
                       }
+                      if (!flushPendingBeforeSpecChange()) { setAnchor(null); return; }
                       const currentFitStillValid = pendingProd.fitId && pendingProd.skus.some(s => s.colorId === nextColorId && s.fitId === pendingProd.fitId);
                       const nextFitId = currentFitStillValid ? pendingProd.fitId : autoFitForColor(pendingProd.skus, nextColorId);
                       const nextPending = { ...pendingProd, colorId: nextColorId, fitId: nextFitId, quantities: {} };
@@ -1420,6 +1437,7 @@ export function PurchasesEditor(p: {
                         requestAnimationFrame(() => rootRef.current?.querySelector<HTMLInputElement>('[data-purchase-pending="true"]')?.focus({ preventScroll: true }));
                         return;
                       }
+                      if (!flushPendingBeforeSpecChange()) { setAnchor(null); return; }
                       const nextPending = { ...pendingProd, fitId: value.id, quantities: {} };
                       pendingProdRef.current = nextPending;
                       setPendingProd(nextPending);
