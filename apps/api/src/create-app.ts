@@ -16,6 +16,7 @@ import { registerSalesRoutes } from "./routes/sales-routes.ts";
 import { registerTransferRoutes } from "./routes/transfer-routes.ts";
 import { registerPurchaseRoutes } from "./routes/purchase-routes.ts";
 import { registerStocktakeRoutes } from "./routes/stocktake-routes.ts";
+import { registerLabelPrintingRoutes } from "./routes/label-printing-routes.ts";
 import { registerReplenishmentRoutes } from "./routes/replenishment-routes.ts";
 import { registerSettingsRoutes } from "./routes/settings-routes.ts";
 import { registerFinanceRoutes } from "./routes/finance-routes.ts";
@@ -135,6 +136,7 @@ export async function createPostgresRuntime35ApplicationApi(
     registerFinanceRoutes(app, { pool, auth, now: authConfig.now });
     registerPurchaseRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands });
     registerStocktakeRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands });
+    registerLabelPrintingRoutes(app, { pool, auth, issuer, now: authConfig.now });
     registerReplenishmentRoutes(app, { pool, auth, now: authConfig.now, transferDependencies });
 
     await app.ready();

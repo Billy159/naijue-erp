@@ -13,11 +13,12 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { ReplicaSession } from './session.ts';
 import type { InventoryLedgerEntry } from '../../../inventory/ledger-contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
+import { isLabelPrintActive, setDefaultLabelApiBase } from '../labels/api.ts';
 
 const emptyPasswords = (): OwnPasswordFields => ({ currentPassword: '', newPassword: '', confirmation: '' });
 const captions: Readonly<Record<string, string>> = {
  transfer:'库存管理 / 调拨单列表','transfer/new':'库存管理 / 新增调拨单',purchase:'库存管理 / 进货单列表','purchase/new':'库存管理 / 新增进货单',replenish:'库存管理 / 补货表列表','replenish/new':'库存管理 / 新增补货单',sales:'销售管理 / 销货单列表','sales/new':'销售管理 / 新增销货单',products:'商品管理 / 商品信息',
- inventory: '库存管理 / 库存状况表', 'product-categories': '商品管理 / 商品分类', 'product-settings': '商品管理 / 商品设置', 'barcode-schemes': '商品管理 / 条码方案',
+ inventory: '库存管理 / 库存状况表', 'label-printing': '商品管理 / 标签打印', 'product-categories': '商品管理 / 商品分类', 'product-settings': '商品管理 / 商品设置', 'barcode-schemes': '商品管理 / 条码方案',
  'settings/stores': '基础设置 / 营业厅与仓库', 'settings/warehouses': '基础设置 / 营业厅与仓库', 'settings/parties': '基础设置 / 往来单位', customers: '基础设置 / 往来单位', suppliers: '基础设置 / 往来单位',
  'settings/staff': '基础设置 / 员工与账号', 'settings/accounts': '基础设置 / 员工与账号', 'settings/payments': '基础设置 / 收款配置', 'settings/fundAccounts': '基础设置 / 收款配置', 'settings/finance-categories': '基础设置 / 费用与收入项目',
  'finance/bookkeeping': '财务管理 / 财务记账',
@@ -127,6 +128,7 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
 export function mountNormalReplica(options: ReadyPageOptions & { readonly page: HTMLElement; readonly accountHost: HTMLElement; readonly app: HTMLElement; readonly breadcrumb: HTMLElement; readonly transportMode: 'same-origin-https' | 'approved-synthetic'; readonly prepareRoute?: (route: string, signal: AbortSignal) => Promise<void> }) {
  const { session, page, app, breadcrumb } = options;
  const presentation=createRoutePresentationOwner(page);
+ setDefaultLabelApiBase(session.http.basePath);
  if (options.transportMode === 'same-origin-https' && (location.protocol !== 'https:' || location.origin !== session.http.origin)) throw new TypeError('正常运行需要已配置的同源 HTTPS。');
  app.dataset.replicaTransport = options.transportMode;
  const pages = createReadyPageMounts({ ...options, notify: message => toast(message), inventory: { ...options.inventory, onOpenSource: options.inventory.onOpenSource ?? openInventorySource } }, next => navigate(next), options.prepareRoute), chromeHost = document.createElement('div');
@@ -162,7 +164,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   }
  }
  const toast = (message: string) => { let node = document.getElementById('toast'); if (!node) { node = document.createElement('div'); node.id = 'toast'; node.setAttribute('role', 'status'); document.body.append(node); } node.textContent = message; node.style.display = 'block'; window.clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { if (node) node.style.display = 'none'; }, 4200); };
- const canLeave = () => !pages.hasUnresolvedWrite() && (current?.canLeave() ?? true);
+ const canLeave = () => !isLabelPrintActive() && !pages.hasUnresolvedWrite() && (current?.canLeave() ?? true);
  const leaveHost=document.createElement('div');leaveHost.dataset.documentLeave='';document.body.append(leaveHost);const leaveRoot=createRoot(leaveHost);
  const routePosition=()=>{const value=history.state?.replicaRoutePosition;return Number.isSafeInteger(value)?value as number:null;};
  let currentPosition=routePosition()??0;
@@ -215,7 +217,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
    if (replace && location.hash !== '#' + next) history.replaceState({ replicaRoutePosition: currentPosition }, '', '#' + next);
    return true;
   }
-  if (!canLeave()) { if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
+  if (!canLeave()) { if(isLabelPrintActive())toast('标签正在打印中，请等待当前批次完成后再离开页面。');else if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
   clearPage(); route = next; presentation.activate(next); const request = serial;
   const pageCaption = (Object.hasOwn(captions, next) ? captions[next] : undefined) ?? (next.startsWith('finance/bookkeeping/')?'财务管理 / 财务记账':next.startsWith('finance/')?'财务管理':next.startsWith('transfer/')?'库存管理 / 调拨单':next.startsWith('purchase/')?'库存管理 / 进货单':next.startsWith('replenish/')?'库存管理 / 补货表':next.startsWith('sales/')?'销售管理 / 销货单':next.startsWith('products/')?'商品管理 / 商品信息':'业务页面');
   breadcrumb.textContent = pageCaption;

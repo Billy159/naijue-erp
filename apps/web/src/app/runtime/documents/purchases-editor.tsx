@@ -36,6 +36,7 @@ import { FinderMatch, FinderProgress } from './product-finder-presentation.tsx';
 import { ProposalTrigger } from './proposal-picker.tsx';
 import { ResponsibleSelect } from './responsible-select.tsx';
 import { SourceDate, SourceSingle } from './source-controls.tsx';
+import { DocumentLabelHeaderActions, type DocumentLabelLineInput } from '../labels/document-label-actions.tsx';
 
 const FlatSelect = Select as unknown as ComponentType<Omit<SelectProps, 'value'> & { readonly value: SelectProps['value'] }>;
 type CurrentFormReader = ReturnType<typeof createCurrentFormHttpReader>;
@@ -1878,6 +1879,28 @@ export function PurchasesEditor(p: {
                 sourceKey={`purchase:${savedDoc.id}:${savedDoc.version}`}
                 {...(savedOutput && !dirty && !actionLocked && initH && savedDoc.version === initH.version ? { getDocument: () => savedOutput } : {})}
                 unavailableReason="请先保存当前修改后再导出或打印"
+              />
+              <DocumentLabelHeaderActions
+                mode="BOTH"
+                documentNumber={initH?.number ?? '进货单草稿'}
+                disabled={dirty || actionLocked || rows.some(r => Object.entries(r.cells).some(([sizeKey, cell]) => (Math.abs(Number(cell.quantity)) || 0) > 0 && !(cell.skuId ?? r.skuBySize[sizeKey])))}
+                disabledReason="请先保存当前进货单修改（生成新尺码规格）后再打印标签"
+                lines={rows.flatMap<DocumentLabelLineInput>(r =>
+                  Object.entries(r.cells).flatMap(([sizeKey, cell]) => {
+                    const skuId = cell.skuId ?? r.skuBySize[sizeKey];
+                    const rawQ = cell.quantity.trim().replace(/^-/, '');
+                    if (!skuId || !rawQ || rawQ === '0') return [];
+                    return [{
+                      skuId,
+                      productCode: r.productCode,
+                      productName: r.productName,
+                      colorName: r.colorName,
+                      fitName: r.fitName,
+                      sizeName: sizeKey,
+                      quantity: cell.quantity,
+                    }];
+                  }),
+                )}
               />
               <button type="button" className="btn tc-secondary-action" disabled={busy} onClick={() => setHistoryOpen(true)}>操作历史</button>
             </>
