@@ -233,11 +233,10 @@ export function PurchasesList(p: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pageData, setPageData] = useState<PurchaseListPageDto | null>(null);
-  const [totalsByKey, setTotalsByKey] = useState<Record<string, { readonly phase: 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null }>>({});
+  const [listSeq, setListSeq] = useState(0);
+  const [totalsState, setTotalsState] = useState<{ readonly phase: 'idle' | 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null }>({ phase: 'idle', data: null });
+  const [totalsRetryTick, setTotalsRetryTick] = useState(0);
   const reqCtrl = useRef<AbortController | null>(null);
-  const totalsCtrl = useRef<AbortController | null>(null);
-  const appliedKeyRef = useRef<string>(JSON.stringify(p.view.applied));
-  appliedKeyRef.current = JSON.stringify(applied);
   const lastAttemptRef = useRef<{ filter: PurchaseFilterDraft; page: number; pageSize: 20 | 50 | 100 | 200 }>({
     filter: structuredClone(p.view.applied), page: p.view.page, pageSize: p.view.pageSize,
   });
@@ -251,28 +250,28 @@ export function PurchasesList(p: {
     }
   }, []);
 
-  const fetchTotals = (snap: PurchaseFilterDraft) => {
-    const key = JSON.stringify(snap);
-    totalsCtrl.current?.abort();
+  useEffect(() => {
+    if (listSeq === 0 || !pageData) return;
+    if (pageData.exactTotal === '0') {
+      setTotalsState({
+        phase: 'ready',
+        data: { documentCount: '0', incomingQuantity: '0', returnQuantity: '0', netQuantity: '0', totalAmount: '0' },
+      });
+      return;
+    }
     const tCtrl = new AbortController();
-    totalsCtrl.current = tCtrl;
     const tSignal = AbortSignal.any([p.scope.signal, tCtrl.signal]);
-    setTotalsByKey(prev => {
-      const keepApplied = prev[appliedKeyRef.current];
-      return {
-        ...(keepApplied && appliedKeyRef.current !== key ? { [appliedKeyRef.current]: keepApplied } : {}),
-        [key]: { phase: 'loading', data: prev[key]?.data ?? null },
-      };
-    });
-    void p.client.readTotals(snap, tSignal).then(totRes => {
+    setTotalsState({ phase: 'loading', data: null });
+    void p.client.readTotals(applied, tSignal).then(totRes => {
       if (tSignal.aborted) return;
-      setTotalsByKey(prev => ({ ...prev, [key]: { phase: 'ready', data: totRes } }));
+      setTotalsState({ phase: 'ready', data: totRes });
     }, err => {
       if (tSignal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else setTotalsByKey(prev => ({ ...prev, [key]: { phase: 'error', data: null } }));
+      else setTotalsState({ phase: 'error', data: null });
     });
-  };
+    return () => { tCtrl.abort(); };
+  }, [applied, listSeq, totalsRetryTick, p.scope, p.client]);
 
   const execute = (filter: PurchaseFilterDraft, page: number, pageSize: 20 | 50 | 100 | 200) => {
     const dateErr = documentDateOrderMessage(filter.startDate ?? '', filter.endDate ?? '');
@@ -284,12 +283,11 @@ export function PurchasesList(p: {
     setBusy(true); setError('');
     const snap = structuredClone(filter);
     lastAttemptRef.current = { filter: snap, page, pageSize };
-    fetchTotals(snap);
     void p.client.readList(snap, page, pageSize, signal)
       .then(listRes => {
         if (signal.aborted) return;
         p.view.applied = snap; p.view.page = page; p.view.pageSize = pageSize; p.view.reload = false;
-        setApplied(snap); setPageData(listRes);
+        setApplied(snap); setPageData(listRes); setListSeq(s => s + 1);
       }, err => {
         if (signal.aborted) return;
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -299,10 +297,7 @@ export function PurchasesList(p: {
 
   useEffect(() => {
     execute(p.view.applied, p.view.page, p.view.pageSize);
-    return () => {
-      reqCtrl.current?.abort(); reqCtrl.current = null;
-      totalsCtrl.current?.abort(); totalsCtrl.current = null;
-    };
+    return () => { reqCtrl.current?.abort(); reqCtrl.current = null; };
   }, [p.scope]);
 
   const set = <K extends keyof PurchaseFilterDraft>(key: K, val: PurchaseFilterDraft[K]) => setDraft(old => ({ ...old, [key]: val }));
@@ -322,15 +317,13 @@ export function PurchasesList(p: {
   };
 
   const totalCount = BigInt(pageData?.exactTotal ?? '0');
-  const appliedKey = JSON.stringify(applied);
-  const matchedTotals = totalsByKey[appliedKey] ?? null;
-  const summaryNode = matchedTotals?.phase === 'error'
-    ? <>合计暂不可用 <button type="button" className="btn tc-link" disabled={busy} onClick={() => fetchTotals(applied)}>重试</button></>
-    : matchedTotals?.phase === 'ready' && matchedTotals.data
-      ? BigInt(matchedTotals.data.returnQuantity) > 0n
-        ? `合计：进货 ${formatExactCount(matchedTotals.data.incomingQuantity)} 件，退货 ${formatExactCount(matchedTotals.data.returnQuantity)} 件，净入库 ${formatExactCount(matchedTotals.data.netQuantity)} 件，金额 ${formatExactMoney(matchedTotals.data.totalAmount)}`
-        : `合计：数量 ${formatExactCount(matchedTotals.data.netQuantity)} 件，金额 ${formatExactMoney(matchedTotals.data.totalAmount)}`
-      : (busy || matchedTotals?.phase === 'loading' ? '合计计算中…' : null);
+  const summaryNode = totalsState.phase === 'error'
+    ? <>合计暂不可用 <button type="button" className="btn tc-link" disabled={busy} onClick={() => setTotalsRetryTick(n => n + 1)}>重试</button></>
+    : totalsState.phase === 'ready' && totalsState.data
+      ? BigInt(totalsState.data.returnQuantity) > 0n
+        ? `合计：进货 ${formatExactCount(totalsState.data.incomingQuantity)} 件，退货 ${formatExactCount(totalsState.data.returnQuantity)} 件，净入库 ${formatExactCount(totalsState.data.netQuantity)} 件，金额 ${formatExactMoney(totalsState.data.totalAmount)}`
+        : `合计：数量 ${formatExactCount(totalsState.data.netQuantity)} 件，金额 ${formatExactMoney(totalsState.data.totalAmount)}`
+      : (busy || totalsState.phase === 'loading' ? '合计计算中…' : null);
 
   return (
     <section className="tc-workbench tc-list" data-document-list="purchase">
