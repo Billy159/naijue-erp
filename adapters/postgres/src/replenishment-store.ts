@@ -3,6 +3,8 @@ import type { PgPool } from "./pg-transactions.ts";
 import { ReplenishmentError, type InternalReplenishmentConfig, type ReplenishmentCategoryTag, type ReplenishmentCreateInput, type ReplenishmentLineDto, type ReplenishmentListFilter, type ReplenishmentListPageDto, type ReplenishmentOrderDetailDto, type ReplenishmentOrderSummaryDto, type ReplenishmentPrinterStatus, type ReplenishmentProductStockColorDto, type ReplenishmentProductStockDto, type ReplenishmentStoreOption, type ReplenishmentStorePort, type ReplenishmentTrackingItem, type ReplenishmentTrackingStep } from "../../../packages/application/src/replenishment-contracts.ts";
 export { ReplenishmentError, type InternalReplenishmentConfig };
 
+const toIso = (v: unknown): string => (v instanceof Date ? v : new Date(String(v))).toISOString();
+const toMs = (v: unknown): number => (v instanceof Date ? v.getTime() : new Date(String(v)).getTime());
 const beijingDate = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 const inWindow = (iso: string, s: string, e: string) => { const cur = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(11, 16); return s <= e ? cur >= s && cur <= e : cur >= s || cur <= e; };
 const parseTrackings = (raw: unknown): ReplenishmentTrackingItem[] => !Array.isArray(raw) ? [] : raw.flatMap(x => x && typeof x === "object" && String((x as { no?: unknown }).no ?? "").trim() ? [{ no: String((x as { no?: unknown }).no).trim(), carrier: String((x as { carrier?: unknown }).carrier ?? "快递包裹").trim() }] : []);
@@ -22,7 +24,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const row = res.rows[0]; if (!row) throw new ReplenishmentError("CONFIG_NOT_READY", "补货表配置尚未初始化", 503);
     let sourceWarehouseId = (row.source_warehouse_id as string | null) ?? null, sourceWarehouseName = (row.source_warehouse_name as string | null) ?? "";
     if (!sourceWarehouseId) { const wh = await this.query(`SELECT id,name FROM naijue_erp.warehouse WHERE enabled=true AND name LIKE '%多立方%' ORDER BY name ASC LIMIT 1`); if (wh.rows[0]) { sourceWarehouseId = String(wh.rows[0].id); sourceWarehouseName = String(wh.rows[0].name); } }
-    const hb = row.printer_heartbeat_at ? new Date(String(row.printer_heartbeat_at)).toISOString() : null;
+    const hb = row.printer_heartbeat_at ? toIso(row.printer_heartbeat_at) : null;
     const st = printerState(String(row.printer_status ?? "OFFLINE"), hb, new Date(this.now()).getTime());
     const publicToken = String(row.public_token);
     return { publicToken, printToken: String(row.print_token), publicPath: `/m/replenish/${publicToken}`, printWindowStart: String(row.print_window_start ?? "08:30"), printWindowEnd: String(row.print_window_end ?? "20:30"), bufferMinutes: Number(row.buffer_minutes ?? 10), sfSenderPhoneLast4: String(row.sf_sender_phone_last4 ?? "1881"), sourceWarehouseId, sourceWarehouseName: sourceWarehouseName || "多立方总仓", logisticsApiUrl: (row.logistics_api_url as string | null) ?? null, logisticsApiKey: (row.logistics_api_key as string | null) ?? null, printerName: (row.printer_name as string | null) ?? null, printerStatus: st, printerErrorMessage: st === "ERROR" ? ((row.printer_error_message as string | null) ?? null) : null, printerHeartbeatAt: hb };
@@ -126,8 +128,8 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     for (const l of linesRes.rows) { const oid = String(l.order_id); if (!lMap.has(oid)) lMap.set(oid, []); lMap.get(oid)!.push({ categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null, quantity: Number(l.quantity) }); }
     const nowMs = new Date(this.now()).getTime();
     const items: ReplenishmentOrderSummaryDto[] = rowsRes.rows.map(r => {
-      const id = String(r.id), ols = lMap.get(id) ?? [], st = String(r.status) as ReplenishmentOrderSummaryDto["status"], ps = String(r.print_status) as ReplenishmentOrderSummaryDto["printStatus"], readyAt = new Date(String(r.print_ready_at)).toISOString();
-      return { id, number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderSummaryDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: ols.reduce((a, b) => a + b.quantity, 0), categories: sumCats(ols), printReadyAt: readyAt, printStatus: ps, printedAt: r.printed_at ? new Date(String(r.printed_at)).toISOString() : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < new Date(readyAt).getTime(), trackings: parseTrackings(r.trackings), createdAt: new Date(String(r.created_at)).toISOString() };
+      const id = String(r.id), ols = lMap.get(id) ?? [], st = String(r.status) as ReplenishmentOrderSummaryDto["status"], ps = String(r.print_status) as ReplenishmentOrderSummaryDto["printStatus"], readyAt = toIso(r.print_ready_at);
+      return { id, number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderSummaryDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: ols.reduce((a, b) => a + b.quantity, 0), categories: sumCats(ols), printReadyAt: readyAt, printStatus: ps, printedAt: r.printed_at ? toIso(r.printed_at) : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < toMs(r.print_ready_at), trackings: parseTrackings(r.trackings), createdAt: toIso(r.created_at) };
     });
     return { items, totalCount, totalQuantity, page, pageSize };
   }
@@ -137,9 +139,9 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const r = res.rows[0]; if (!r || (restrictHallId && String(r.hall_id) !== restrictHallId)) return null;
     const lr = await this.query(`SELECT l.id,l.line_no,l.sku_id,l.product_id,l.quantity,l.product_code_snapshot,l.product_name_snapshot,l.category_name_snapshot,l.color_name_snapshot,l.fit_name_snapshot,l.size_name_snapshot,CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid,l.sku_id)->>'state'='EXPLICIT_ZERO' THEN 0 ELSE NULL END AS source_stock FROM naijue_erp.replenishment_line l LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=l.sku_id AND ib.warehouse_id=$2 WHERE l.order_id=$1 ORDER BY l.line_no ASC`, [orderId, cfg.sourceWarehouseId]);
     const lines: ReplenishmentLineDto[] = lr.rows.map(l => ({ id: String(l.id), lineNo: Number(l.line_no), skuId: String(l.sku_id), productId: String(l.product_id), quantity: Number(l.quantity), productCode: String(l.product_code_snapshot), productName: String(l.product_name_snapshot), categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null, colorName: String(l.color_name_snapshot), fitName: l.fit_name_snapshot ? String(l.fit_name_snapshot) : null, sizeName: String(l.size_name_snapshot), sourceStock: l.source_stock === null || l.source_stock === undefined ? null : String(l.source_stock) }));
-    const st = String(r.status) as ReplenishmentOrderDetailDto["status"], ps = String(r.print_status) as ReplenishmentOrderDetailDto["printStatus"], readyAt = new Date(String(r.print_ready_at)).toISOString(), nowMs = new Date(this.now()).getTime();
-    const printClaimed = ps === "PENDING" && Boolean(r.print_claimed_at) && new Date(String(r.print_claimed_at)).getTime() > nowMs - 120_000;
-    return { id: String(r.id), number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderDetailDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: ps, printClaimed, printedAt: r.printed_at ? new Date(String(r.printed_at)).toISOString() : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < new Date(readyAt).getTime(), trackings: parseTrackings(r.trackings), createdAt: new Date(String(r.created_at)).toISOString(), sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId: r.target_warehouse_id ? String(r.target_warehouse_id) : null, lines };
+    const st = String(r.status) as ReplenishmentOrderDetailDto["status"], ps = String(r.print_status) as ReplenishmentOrderDetailDto["printStatus"], readyAt = toIso(r.print_ready_at), nowMs = new Date(this.now()).getTime();
+    const printClaimed = ps === "PENDING" && Boolean(r.print_claimed_at) && toMs(r.print_claimed_at) > nowMs - 120_000;
+    return { id: String(r.id), number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderDetailDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: ps, printClaimed, printedAt: r.printed_at ? toIso(r.printed_at) : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < toMs(r.print_ready_at), trackings: parseTrackings(r.trackings), createdAt: toIso(r.created_at), sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId: r.target_warehouse_id ? String(r.target_warehouse_id) : null, lines };
   }
   async withdrawOrder(orderId: string, restrictHallId: string | null, requireSource?: "ERP" | "WECHAT"): Promise<ReplenishmentOrderDetailDto> {
     const detail = await this.getOrderDetail(orderId, restrictHallId, true);
@@ -177,7 +179,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     if (!res.rows.length) throw new ReplenishmentError("NOT_FOUND", "仅已完成的补货单可退回待处理", 404);
   }
   async markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly mode?: "claim" | "confirm" | "release"; readonly expectedClaimedAt?: string }): Promise<{ readonly printCount: number; readonly printedAt: string; readonly claimedAt?: string }> {
-    const nowIso = this.now(), toIso = (v: unknown) => (v instanceof Date ? v : new Date(String(v))).toISOString();
+    const nowIso = this.now();
     if (opts?.mode === "release") {
       const rr = opts.expectedClaimedAt
         ? await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=NULL,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claimed_at=$3::timestamptz RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at`, [orderId, nowIso, opts.expectedClaimedAt])
@@ -192,7 +194,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at), ...(f.print_claimed_at ? { claimedAt: toIso(f.print_claimed_at) } : {}) };
     }
     if (opts?.idempotent) {
-      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=CASE WHEN print_status='PENDING' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz) THEN NULL ELSE print_claimed_at END,printed_at=COALESCE(printed_at,$2),print_count=CASE WHEN print_status='PENDING' THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, nowIso]);
+      const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=CASE WHEN print_status='PENDING' AND (print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz) THEN NULL ELSE print_claimed_at END,printed_at=COALESCE(printed_at,$2),agent_acked_at=COALESCE(agent_acked_at,$2),print_count=CASE WHEN agent_acked_at IS NULL THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`, [orderId, nowIso]);
       if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或不存在", 409);
       const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at) };
     }
@@ -200,7 +202,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const res = await this.query(`UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND print_claimed_at=$3::timestamptz RETURNING print_count,printed_at`, [orderId, nowIso, opts.expectedClaimedAt]);
     if (res.rows.length) { const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at) }; }
     const ex = (await this.query(`SELECT print_status,print_claimed_at,print_count,printed_at FROM naijue_erp.replenishment_order WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId])).rows[0];
-    if (ex && String(ex.print_status) === "PRINTED" && !ex.print_claimed_at && ex.printed_at && (ex.printed_at instanceof Date ? ex.printed_at.getTime() : new Date(String(ex.printed_at)).getTime()) >= new Date(opts.expectedClaimedAt).getTime() - 15 * 60_000) {
+    if (ex && String(ex.print_status) === "PRINTED" && !ex.print_claimed_at && ex.printed_at && toMs(ex.printed_at) >= new Date(opts.expectedClaimedAt).getTime() - 15 * 60_000) {
       return { printCount: Number(ex.print_count), printedAt: toIso(ex.printed_at) };
     }
     throw new ReplenishmentError("PRINT_BUSY", "本次打印占用已过期或已被其他打印接管，请重新点击「打印」", 409);
@@ -217,7 +219,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
   }
   async getTrackingCache(trackingNo: string) {
     const r = (await this.query(`SELECT carrier,is_signed,tracks,fetched_at FROM naijue_erp.replenishment_tracking_cache WHERE tracking_no=$1`, [trackingNo])).rows[0];
-    return r ? { carrier: String(r.carrier), isSigned: Boolean(r.is_signed), tracks: Array.isArray(r.tracks) ? (r.tracks as ReplenishmentTrackingStep[]) : [], fetchedAt: new Date(String(r.fetched_at)).toISOString() } : null;
+    return r ? { carrier: String(r.carrier), isSigned: Boolean(r.is_signed), tracks: Array.isArray(r.tracks) ? (r.tracks as ReplenishmentTrackingStep[]) : [], fetchedAt: toIso(r.fetched_at) } : null;
   }
   async saveTrackingCache(input: { readonly trackingNo: string; readonly carrier: string; readonly phoneLast4: string; readonly isSigned: boolean; readonly tracks: readonly ReplenishmentTrackingStep[] }): Promise<void> {
     await this.query(`INSERT INTO naijue_erp.replenishment_tracking_cache (tracking_no,carrier,phone_last4,is_signed,tracks,fetched_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (tracking_no) DO UPDATE SET carrier=EXCLUDED.carrier,phone_last4=EXCLUDED.phone_last4,is_signed=EXCLUDED.is_signed,tracks=EXCLUDED.tracks,fetched_at=EXCLUDED.fetched_at WHERE NOT replenishment_tracking_cache.is_signed OR EXCLUDED.is_signed`, [input.trackingNo, input.carrier, input.phoneLast4 || null, input.isSigned, JSON.stringify(input.tracks), this.now()]);
