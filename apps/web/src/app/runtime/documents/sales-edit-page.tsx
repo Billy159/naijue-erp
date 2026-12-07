@@ -104,7 +104,7 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;ba
   }
  };
  const busy=actionBusy||model.preparing||editor.preparing||['submitting','checking','replaying','uncertain','committed'].includes(editor.command.write.phase);
- const exit=useEditExit(p,busy,()=>p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft);
+ const exit=useEditExit(p,busy,()=>p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft||scanPending.current>0);
  const runStatusAction=async()=>{
   const intent=confirmAction;setConfirmAction(null);
   if(!intent||!p.scope.active)return;
