@@ -468,7 +468,6 @@ class FinanceImporter:
         self.purchase_cash_docs_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, int, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_totals: dict[tuple[str, str], Decimal] = {}
-        self.void_po_keys: set[tuple[str, str]] = set()
         self.all_po_keys: set[tuple[str, str]] = set()
 
     def load_db_context(self) -> None:
@@ -560,7 +559,7 @@ class FinanceImporter:
                        CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END AS amt
                 FROM naijue_erp.sales_header h
                 JOIN naijue_erp.sales_settlement ss ON ss.sales_id = h.id
-                WHERE h.status IN ('APPROVED', 'VOID') AND ss.amount > 0
+                WHERE h.status IN ('APPROVED', 'DRAFT', 'VOID') AND ss.amount > 0
             """
             if has_sales_import_records:
                 sales_sql += " AND EXISTS (SELECT 1 FROM naijue_erp.import_record ir WHERE ir.target_type = 'SALES_HEADER' AND ir.status = 'IMPORTED' AND ir.target_id = h.id)"
@@ -598,8 +597,6 @@ class FinanceImporter:
                 self.all_po_keys.add(key)
                 if st == "APPROVED":
                     self.live_po_totals[key] = to_dec(tot)
-                elif st == "VOID":
-                    self.void_po_keys.add(key)
 
     def resolve_account(self, raw: Any) -> str | None:
         s = clean_str(raw)
@@ -1549,48 +1546,21 @@ class FinanceImporter:
                     creator=creator,
                 )
                 exp_btype = clean_str(pick(head, "业务类型"))
-                if exp_btype == "往来费用":
+                has_erp_doc = did_write or (src_key in self.existing_by_source or f"BE:{num}" in self.existing_by_source)
+                if exp_btype == "往来费用" and has_erp_doc and party and settlements:
                     dept_val = clean_str(pick(head, "部门", "业务部门", "营业厅"))
                     has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
                     created_ts = parse_excel_ts(pick(head, "创建时间"))
-                    if did_write and party and settlements:
-                        sig = settlement_signature(settlements)
-                        if sig:
-                            entry = {
-                                "id": f"FY:{num}", "number": num, "bdate": bdate,
-                                "party_kind": party[0], "party_id": party[1], "sig": sig,
-                                "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
-                                "created_ts": created_ts,
-                            }
-                            self.expense_cash_docs_by_num[num].append(entry)
-                            self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
-                    elif not did_write and party:
-                        # Manually modified net-zero transfer (version != importer_version): read live DB ACCOUNT_TRANSFER legs before allowing payment dedup
-                        existing_info = self.existing_by_source.get(src_key) or self.existing_by_source.get(f"BE:{num}")
-                        if existing_info is not None:
-                            ex_id = existing_info[0]
-                            with self.conn.cursor() as cur:
-                                cur.execute(
-                                    "SELECT status, doc_kind, business_date, from_account_id::text, to_account_id::text, total_amount, COALESCE(note, '') FROM naijue_erp.finance_document WHERE id = %s::uuid",
-                                    (ex_id,),
-                                )
-                                ex_row = cur.fetchone()
-                                if ex_row and ex_row[0] in ("APPROVED", "VOID") and ex_row[1] == "ACCOUNT_TRANSFER" and ex_row[3] and ex_row[4]:
-                                    t_amt = to_dec(ex_row[5])
-                                    live_sig = settlement_signature([(ex_row[3], t_amt), (ex_row[4], -t_amt)])
-                                    if live_sig:
-                                        live_bdate = str(ex_row[2])[:10]
-                                        live_note = clean_str(ex_row[6])
-                                        if live_note == f"费用单 {num}跨户结转":
-                                            live_note = ""
-                                        entry = {
-                                            "id": f"FY:{num}", "number": num, "bdate": live_bdate,
-                                            "party_kind": party[0], "party_id": party[1], "sig": live_sig,
-                                            "dept": dept_val, "has_dept_col": has_dept_col, "note": live_note,
-                                            "created_ts": created_ts,
-                                        }
-                                        self.expense_cash_docs_by_num[num].append(entry)
-                                        self.expense_cash_docs_by_sig[(live_bdate, party[0], party[1], live_sig)].append(entry)
+                    sig = settlement_signature(settlements)
+                    if sig:
+                        entry = {
+                            "id": f"FY:{num}", "number": num, "bdate": bdate,
+                            "party_kind": party[0], "party_id": party[1], "sig": sig,
+                            "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
+                            "created_ts": created_ts,
+                        }
+                        self.expense_cash_docs_by_num[num].append(entry)
+                        self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
                 continue
 
             if not bdate:
@@ -1617,61 +1587,21 @@ class FinanceImporter:
                 settlements=settlements,
             )
             exp_btype = clean_str(pick(head, "业务类型"))
-            if exp_btype == "往来费用":
+            has_erp_doc = did_write or (src_key in self.existing_by_source or f"BE:{num}" in self.existing_by_source)
+            if exp_btype == "往来费用" and has_erp_doc and party and settlements:
                 dept_val = clean_str(pick(head, "部门", "业务部门", "营业厅"))
                 has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
                 created_ts = parse_excel_ts(pick(head, "创建时间"))
-                if did_write and party and settlements:
-                    sig = settlement_signature(settlements)
-                    if sig:
-                        entry = {
-                            "id": f"FY:{num}", "number": num, "bdate": bdate,
-                            "party_kind": party[0], "party_id": party[1], "sig": sig,
-                            "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
-                            "created_ts": created_ts,
-                        }
-                        self.expense_cash_docs_by_num[num].append(entry)
-                        self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
-                elif not did_write:
-                    # Expense was manually modified (version != importer_version): read its ACTUAL live DB cash settlements before allowing payment dedup
-                    existing_info = self.existing_by_source.get(src_key) or self.existing_by_source.get(f"BE:{num}")
-                    if existing_info is not None:
-                        ex_id = existing_info[0]
-                        with self.conn.cursor() as cur:
-                            cur.execute(
-                                "SELECT status, doc_kind, business_date, party_kind, party_id, COALESCE(note, ''), scope_kind, hall_id::text FROM naijue_erp.finance_document WHERE id = %s::uuid",
-                                (ex_id,),
-                            )
-                            ex_row = cur.fetchone()
-                            if ex_row and ex_row[0] in ("APPROVED", "VOID") and ex_row[1] in ("EXPENSE", "PAYMENT") and ex_row[3] and ex_row[4]:
-                                cur.execute(
-                                    "SELECT payment_account_id, amount FROM naijue_erp.finance_document_settlement WHERE document_id = %s::uuid ORDER BY line_no",
-                                    (ex_id,),
-                                )
-                                live_settlements = [(str(r[0]), to_dec(r[1])) for r in cur.fetchall() if to_dec(r[1]) != 0]
-                                if live_settlements:
-                                    live_bdate = str(ex_row[2])[:10]
-                                    live_pk, live_pid, live_note = str(ex_row[3]), str(ex_row[4]), clean_str(ex_row[5])
-                                    is_live_expense = ex_row[1] == "EXPENSE"
-                                    live_scope_kind = str(ex_row[6]) if ex_row[6] else "HQ"
-                                    live_hall_id = str(ex_row[7]) if ex_row[7] else None
-                                    live_dept = (
-                                        self.hall_name_by_id.get(live_hall_id, "")
-                                        if is_live_expense and live_scope_kind == "HALL" and live_hall_id
-                                        else ("多立方总仓" if is_live_expense and live_scope_kind == "WAREHOUSE" else "")
-                                    )
-                                    live_sig = settlement_signature(live_settlements)
-                                    if live_sig:
-                                        entry = {
-                                            "id": f"FY:{num}", "number": num, "bdate": live_bdate,
-                                            "party_kind": live_pk, "party_id": live_pid, "sig": live_sig,
-                                            "dept": live_dept, "has_dept_col": is_live_expense,
-                                            "live_scope": (live_scope_kind, live_hall_id) if is_live_expense else None,
-                                            "note": live_note,
-                                            "created_ts": created_ts,
-                                        }
-                                        self.expense_cash_docs_by_num[num].append(entry)
-                                        self.expense_cash_docs_by_sig[(live_bdate, live_pk, live_pid, live_sig)].append(entry)
+                sig = settlement_signature(settlements)
+                if sig:
+                    entry = {
+                        "id": f"FY:{num}", "number": num, "bdate": bdate,
+                        "party_kind": party[0], "party_id": party[1], "sig": sig,
+                        "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
+                        "created_ts": created_ts,
+                    }
+                    self.expense_cash_docs_by_num[num].append(entry)
+                    self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
         if has_cash_sheet:
             orphans = [
                 n for n, xj_rows in cash_by_num.items()
@@ -2684,7 +2614,7 @@ class FinanceImporter:
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, po_note,
                     ),
                 )
-            if cash_paid != 0 and acc_id and (po_key not in self.all_po_keys or po_key in self.live_po_totals or po_key in self.void_po_keys):
+            if cash_paid != 0 and acc_id:
                 po_sig = settlement_signature(po_cash_legs)
                 if po_sig:
                     po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
