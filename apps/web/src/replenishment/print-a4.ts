@@ -62,7 +62,7 @@ function Print-ReplenishmentOrder($pn,$o) {
       $vals=@([string]($script:ri+1),[string]$f.productName,[string]$f.productCode,$cl); foreach($sz in $script:szs){$q=($grp.Group|Where-Object{$_.sizeName -eq $sz}|Measure-Object -Property quantity -Sum).Sum;$vals+=$(if($q -gt 0){[string]$q}else{''})}; $vals+=[string]$rt
       $cx=$ox; for($i=0;$i -lt $vals.Count;$i++){$g.DrawRectangle($pen,$cx,$y,$cw[$i],24);$g.DrawString($vals[$i],$fM,$br,[System.Drawing.RectangleF]::new($cx,$y,$cw[$i],24),$sfC);$cx+=$cw[$i]}; $y+=24; $script:ri++
     }
-    $y+=12; $g.DrawRectangle($pen,$ox,$y,$w,42); $g.DrawString("门店备注：$($o.note)",$fM,$br,$ox+8,$y+10); $y+=64; $g.DrawString('配货人：__________________  复核/打包：__________________  快递单号：__________________',$fM,$br,$ox,$y); $e.HasMorePages=$false })
+    $y+=12; $g.DrawRectangle($pen,$ox,$y,$w,64); $g.DrawString("门店备注：$($o.note)",$fM,$br,[System.Drawing.RectangleF]::new($ox+8,$y+6,$w-16,52)); $y+=82; $g.DrawString('配货人：__________________  复核/打包：__________________  快递单号：__________________',$fM,$br,$ox,$y); $e.HasMorePages=$false })
   $doc.Print()
 }
 $ackFile=Join-Path $PSScriptRoot 'pending-ack.json'; $pendingAck=@{}; if(Test-Path $ackFile){ try{ foreach($k in (Get-Content $ackFile -Raw|ConvertFrom-Json).PSObject.Properties.Name){$pendingAck[$k]=$true} }catch{} }
