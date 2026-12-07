@@ -20,10 +20,25 @@ const TIME_OPTS = Array.from({ length: 36 }, (_, i) => {
 
 export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; client: ReplenishmentHttpClient; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto, claimedAt: string) => Promise<{ readonly printCount: number; readonly printedAt: string }> }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [live, setLive] = useState<ReplenishmentOrderDetailDto | null>(null), [claimedAt, setClaimedAt] = useState<string | null>(null);
-  useEffect(() => { setErr(''); setLive(p.order); setClaimedAt(null); }, [p.order?.id]);
+  const claimedRef = useRef<{ orderId: string; claimedAt: string } | null>(null);
+  useEffect(() => {
+    const prev = claimedRef.current;
+    if (prev && prev.orderId !== p.order?.id) {
+      claimedRef.current = null;
+      void p.client.markPrinted(prev.orderId, undefined, 'release', prev.claimedAt).catch(() => {});
+    }
+    setErr(''); setLive(p.order); setClaimedAt(null);
+  }, [p.order?.id, p.client]);
+  useEffect(() => () => {
+    const active = claimedRef.current;
+    if (active) {
+      claimedRef.current = null;
+      void p.client.markPrinted(active.orderId, undefined, 'release', active.claimedAt).catch(() => {});
+    }
+  }, [p.client]);
   if (!live) return null;
   const order = live, html = buildReplenishmentA4PrintHtml({ ...order, printCount: order.printCount + 1, printedAt: new Date().toISOString() });
-  const closeModal = () => { if (busy) return; if (claimedAt) void p.client.markPrinted(order.id, undefined, 'release', claimedAt).catch(() => {}); setClaimedAt(null); p.onClose(); };
+  const closeModal = () => { if (busy) return; const active = claimedRef.current; claimedRef.current = null; if (active) void p.client.markPrinted(active.orderId, undefined, 'release', active.claimedAt).catch(() => {}); setClaimedAt(null); p.onClose(); };
   const triggerPrint = async () => {
     setBusy(true); setErr('');
     let lease: string | null = null;
@@ -32,13 +47,15 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
       lease = c.claimedAt ?? null;
       const fresh = (await p.client.getDetail(order.id)).order;
       const printDoc: ReplenishmentOrderDetailDto = { ...fresh, printCount: fresh.printCount + 1, printedAt: new Date().toISOString() };
+      claimedRef.current = lease ? { orderId: order.id, claimedAt: lease } : null;
       setLive(fresh); setClaimedAt(lease); openReplenishmentPrintWindow(printDoc);
     } catch (e) {
+      claimedRef.current = null;
       if (lease) void p.client.markPrinted(order.id, undefined, 'release', lease).catch(() => {});
       setErr(e instanceof Error ? e.message : '补货单已被撤回或自动打印正在出纸中，请稍候');
     } finally { setBusy(false); }
   };
-  const markDone = async () => { if (!claimedAt) return; setBusy(true); setErr(''); try { const res = await p.onPrinted(order, claimedAt), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; setClaimedAt(null); setLive(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
+  const markDone = async () => { if (!claimedAt) return; setBusy(true); setErr(''); try { const res = await p.onPrinted(order, claimedAt), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; claimedRef.current = null; setClaimedAt(null); setLive(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
   return (
     <StandardOverlay title={`打印预览 · ${order.number}（${order.storeName}）`} closeLabel="关闭打印预览" close={closeModal} closePlacement="header" width={900} footer={
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
@@ -117,9 +134,18 @@ export function ReplenishmentLogisticsModal(p: { order: ReplenishmentOrderSummar
   );
 }
 
-export function ReplenishmentTransferModal(p: { order: ReplenishmentOrderDetailDto | null; onClose: () => void; onGenerate: (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => Promise<void> }) {
+export function ReplenishmentTransferModal(p: { order: ReplenishmentOrderDetailDto | null; pendingLines?: readonly { readonly skuId: string; readonly quantity: number }[] | null; onClose: () => void; onGenerate: (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => Promise<void> }) {
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({}), [hiddenRows, setHiddenRows] = useState<Set<string>>(new Set()), [busy, setBusy] = useState(false), [err, setErr] = useState('');
-  useEffect(() => { if (!p.order) return; const init: Record<string, number> = {}; for (const l of p.order.lines) init[l.skuId] = (init[l.skuId] ?? 0) + l.quantity; setQtyMap(init); setHiddenRows(new Set()); setErr(''); }, [p.order]);
+  useEffect(() => {
+    if (!p.order) return;
+    const init: Record<string, number> = {};
+    if (p.pendingLines && p.pendingLines.length) {
+      for (const l of p.pendingLines) init[l.skuId] = (init[l.skuId] ?? 0) + l.quantity;
+    } else {
+      for (const l of p.order.lines) init[l.skuId] = (init[l.skuId] ?? 0) + l.quantity;
+    }
+    setQtyMap(init); setHiddenRows(new Set()); setErr('');
+  }, [p.order?.id]);
   if (!p.order) return null;
   const order = p.order, groups = buildReplenishmentMatrixGroups(order.lines), activeLines: { skuId: string; quantity: number }[] = [];
   for (const g of groups) for (const r of g.rows) { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`; if (hiddenRows.has(rk)) continue; for (const sz of g.sizes) for (const id of (r.skusBySize[sz] ?? [])) if ((qtyMap[id] ?? 0) > 0) activeLines.push({ skuId: id, quantity: qtyMap[id]! }); }
@@ -133,6 +159,7 @@ export function ReplenishmentTransferModal(p: { order: ReplenishmentOrderDetailD
       </div>
     }>
       {err && <Alert type="error" content={err} style={{ marginBottom: 10 }} />}
+      {p.pendingLines && p.pendingLines.length > 0 && <Alert type="info" content="检测到上次生成草稿尚未收到回执，已自动恢复上次提交的数量；直接点击「生成调拨单草稿」将安全重试，不会重复建单。" style={{ marginBottom: 10 }} />}
       <div style={{ fontSize: 12, color: '#86909c', marginBottom: 10 }}>调出仓库：<strong style={{ color: '#1d2129' }}>{order.sourceWarehouseName}</strong>　→　调入门店：<strong style={{ color: '#1d2129' }}>{order.storeName}</strong></div>
       <div style={{ maxHeight: '55vh', overflow: 'auto' }}>
         {groups.map(g => {

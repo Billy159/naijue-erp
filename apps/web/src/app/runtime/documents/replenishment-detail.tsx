@@ -3,6 +3,7 @@ import type { ReplenishmentOrderDetailDto, ReplenishmentProductStockDto, Repleni
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
 import { buildReplenishmentMatrixGroups, formatBeijingTime } from '../../../replenishment/print-a4.ts';
+import { TransferCommandError } from '../../../transfers/commands/contracts.ts';
 import { createTransferCommandHttpClient } from '../../../transfers/commands/http-client.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { DocumentDetailBack } from './document-detail-back.tsx';
@@ -10,15 +11,16 @@ import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-f
 import { SourceSingle } from './source-controls.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentShipModal, ReplenishmentTransferModal } from './replenishment-modals.tsx';
 
-interface PendingTransferDraftReq { sig: string; key: string; businessDate: string; fromWarehouseId: string; toWarehouseId: string; note: string }
+interface PendingTransferDraftReq { sig: string; key: string; businessDate: string; fromWarehouseId: string; toWarehouseId: string; note: string; lines: readonly { readonly skuId: string; readonly quantity: number }[] }
 const transferReqStorageKey = (accountId: string, orderId: string) => `naijue.replenish.transfer.req.${accountId}.${orderId}`;
 function loadTransferReqKey(accountId: string, orderId: string): PendingTransferDraftReq | null {
   try {
     const raw = window.localStorage.getItem(transferReqStorageKey(accountId, orderId));
     if (!raw) return null;
     const p = JSON.parse(raw) as Partial<PendingTransferDraftReq>;
-    return typeof p.sig === 'string' && typeof p.key === 'string' && p.key && typeof p.businessDate === 'string' && typeof p.fromWarehouseId === 'string' && typeof p.toWarehouseId === 'string' && typeof p.note === 'string'
-      ? { sig: p.sig, key: p.key, businessDate: p.businessDate, fromWarehouseId: p.fromWarehouseId, toWarehouseId: p.toWarehouseId, note: p.note }
+    const validLines = Array.isArray(p.lines) && p.lines.every(l => l && typeof l.skuId === 'string' && typeof l.quantity === 'number' && l.quantity > 0);
+    return typeof p.sig === 'string' && typeof p.key === 'string' && p.key && typeof p.businessDate === 'string' && typeof p.fromWarehouseId === 'string' && typeof p.toWarehouseId === 'string' && typeof p.note === 'string' && validLines
+      ? { sig: p.sig, key: p.key, businessDate: p.businessDate, fromWarehouseId: p.fromWarehouseId, toWarehouseId: p.toWarehouseId, note: p.note, lines: p.lines as { skuId: string; quantity: number }[] }
       : null;
   } catch { return null; }
 }
@@ -70,17 +72,19 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
         const toWarehouseId = fresh.targetWarehouseId ?? order.targetWarehouseId;
         if (!fromWarehouseId || !toWarehouseId) throw new Error('缺少多立方总仓或营业厅默认仓库配置');
         const note = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ''}`.slice(0, 200);
-        entry = { sig, key: p.newRequestKey(), businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note };
+        entry = { sig, key: p.newRequestKey(), businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: lines.map(l => ({ skuId: l.skuId, quantity: l.quantity })) };
       }
       transferKeyRef.current = entry;
       saveTransferReqKey(p.accountId, order.id, entry);
       try {
-        const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: entry.key, expectedVersion: null, proposal: { transferId: null, businessDate: entry.businessDate, fromWarehouseId: entry.fromWarehouseId, toWarehouseId: entry.toWarehouseId, note: entry.note, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
+        const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: entry.key, expectedVersion: null, proposal: { transferId: null, businessDate: entry.businessDate, fromWarehouseId: entry.fromWarehouseId, toWarehouseId: entry.toWarehouseId, note: entry.note, lines: entry.lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
         transferKeyRef.current = null;
         saveTransferReqKey(p.accountId, order.id, null);
         p.notify('已生成调拨单草稿'); p.onWritingChange?.(false); p.openTransferEdit(res.transferId);
       } catch (err) {
-        if (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500) {
+        const definitelyNotCommitted = (err instanceof TransferCommandError && (err.outcome === 'not-sent' || err.outcome === 'rejected'))
+          || (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500);
+        if (definitelyNotCommitted) {
           transferKeyRef.current = null;
           saveTransferReqKey(p.accountId, order.id, null);
         }
@@ -200,7 +204,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
       <ReplenishmentShipModal targets={shipOpen ? [order] : []} onClose={() => setShipOpen(false)} onConfirm={async (ids, tks, exp) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal); p.notify('发货信息已保存'); setTick(v => v + 1); }} />
       <ReplenishmentPrintModal order={printOpen ? order : null} client={p.client} onClose={() => setPrintOpen(false)} onPrinted={async (ord, claimedAt) => { const r = await p.client.markPrinted(ord.id, p.scope.signal, 'confirm', claimedAt); p.notify(`已标记 ${ord.number} 打印`); setTick(v => v + 1); return r; }} />
       <ReplenishmentLogisticsModal order={logisticsOpen ? order : null} client={p.client} onClose={() => setLogisticsOpen(false)} notify={p.notify} />
-      <ReplenishmentTransferModal order={transferOpen ? order : null} onClose={() => setTransferOpen(false)} onGenerate={handleGenTransfer} />
+      <ReplenishmentTransferModal order={transferOpen ? order : null} pendingLines={transferOpen ? ((transferKeyRef.current ?? loadTransferReqKey(p.accountId, order.id))?.lines ?? null) : null} onClose={() => setTransferOpen(false)} onGenerate={handleGenTransfer} />
     </section>
   );
 }
