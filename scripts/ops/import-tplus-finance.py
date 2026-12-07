@@ -734,6 +734,28 @@ def build_migration_sql(
         "AND NOT EXISTS (SELECT 1 FROM _tplus_opening_parties cur WHERE cur.party_kind = op.party_kind AND cur.party_id = op.party_id);"
     )
 
+    def merge_grouped_party(
+        entry: dict[str, object],
+        code_key: str,
+        name_key: str,
+        code: str,
+        name: str,
+        doc_label: str,
+        num: str,
+    ) -> None:
+        prev_code = str(entry[code_key])
+        prev_name = str(entry[name_key])
+        if code:
+            if not prev_code:
+                entry[code_key] = code
+            elif prev_code != code:
+                raise ValueError(f"Conflicting counterparty code ({prev_code!r} vs {code!r}) on {doc_label} {num}")
+        if name:
+            if not prev_name:
+                entry[name_key] = name
+            elif prev_name != name:
+                raise ValueError(f"Conflicting counterparty name ({prev_name!r} vs {name!r}) on {doc_label} {num}")
+
     # 5. Purchase Orders AP Bridge (单据/进货单.xlsx)
     purchase_xlsx = os.path.join(docs_dir, "进货单.xlsx")
     if os.path.exists(purchase_xlsx):
@@ -776,6 +798,15 @@ def build_migration_sql(
                     "payable": amt,
                 }
             else:
+                merge_grouped_party(
+                    ps_grouped[num],
+                    "sup_code",
+                    "sup_name",
+                    r.get("供应商编码", "").strip(),
+                    r.get("供应商", "").strip(),
+                    "purchase document",
+                    num,
+                )
                 ps_grouped[num]["payable"] = Decimal(ps_grouped[num]["payable"]) + amt  # type: ignore[arg-type]
 
         orphan_ps_cash = sorted(set(ps_cash_by_num) - set(ps_grouped))
@@ -1189,6 +1220,16 @@ def build_migration_sql(
                     "creator": r.get("业务员", "").strip() or None,
                     "raw_lines": [],
                 }
+            else:
+                merge_grouped_party(
+                    be_grouped[num],
+                    "party_code",
+                    "party_name",
+                    r.get("往来单位编码", "").strip(),
+                    r.get("往来单位", "").strip(),
+                    "expense document",
+                    num,
+                )
             if amt != ZERO:
                 if not cat_id:
                     raise ValueError(f"Unmatched expense category code {cat_code!r} on expense document {num}")
@@ -1270,6 +1311,7 @@ def build_migration_sql(
                         f"Unsupported unmatched cash movement (outflow={rem_pos}, inflow={rem_neg}) "
                         f"on zero-net expense document {num}"
                     )
+                claim_doc_number(f"T-{num}", f"TPLUS_BE:{num}")
                 for stale_sfx in ("", "-AP", "-RF"):
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
@@ -1509,12 +1551,14 @@ def build_migration_sql(
                     "settlements": [],
                     "has_unmatched_account": False,
                 }
-            elif disc != ZERO:
-                prev_disc = Decimal(fk_grouped[num]["discount"])  # type: ignore[arg-type]
-                if prev_disc == ZERO:
-                    fk_grouped[num]["discount"] = disc
-                elif prev_disc != disc:
-                    raise ValueError(f"Conflicting discount amounts ({prev_disc} vs {disc}) on payment document {num}")
+            else:
+                merge_grouped_party(fk_grouped[num], "sup_code", "sup_name", sup_code, sup_name, "payment document", num)
+                if disc != ZERO:
+                    prev_disc = Decimal(fk_grouped[num]["discount"])  # type: ignore[arg-type]
+                    if prev_disc == ZERO:
+                        fk_grouped[num]["discount"] = disc
+                    elif prev_disc != disc:
+                        raise ValueError(f"Conflicting discount amounts ({prev_disc} vs {disc}) on payment document {num}")
             if amt != ZERO:
                 if acc_id:
                     fk_grouped[num]["settlements"].append((acc_id, amt))  # type: ignore[union-attr]
@@ -1668,6 +1712,7 @@ def build_migration_sql(
                         where_sql_guard=companion_guard,
                     )
                 else:
+                    claim_doc_number(f"T-{num}", f"TPLUS_FK:{num}")
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
                         f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
@@ -1706,12 +1751,14 @@ def build_migration_sql(
                     "settlements": [],
                     "has_unmatched_account": False,
                 }
-            elif disc != ZERO:
-                prev_disc = Decimal(sk_grouped[num]["discount"])  # type: ignore[arg-type]
-                if prev_disc == ZERO:
-                    sk_grouped[num]["discount"] = disc
-                elif prev_disc != disc:
-                    raise ValueError(f"Conflicting discount amounts ({prev_disc} vs {disc}) on receipt document {num}")
+            else:
+                merge_grouped_party(sk_grouped[num], "ccode", "cname", ccode, cname, "receipt document", num)
+                if disc != ZERO:
+                    prev_disc = Decimal(sk_grouped[num]["discount"])  # type: ignore[arg-type]
+                    if prev_disc == ZERO:
+                        sk_grouped[num]["discount"] = disc
+                    elif prev_disc != disc:
+                        raise ValueError(f"Conflicting discount amounts ({prev_disc} vs {disc}) on receipt document {num}")
             if amt != ZERO:
                 if acc_id:
                     sk_grouped[num]["settlements"].append((acc_id, amt))  # type: ignore[union-attr]
@@ -1865,6 +1912,7 @@ def build_migration_sql(
                         where_sql_guard=companion_guard,
                     )
                 else:
+                    claim_doc_number(f"T-{num}", f"TPLUS_SK:{num}")
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
                         f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
@@ -1914,6 +1962,16 @@ def build_migration_sql(
                     "creator": r.get("业务员", "").strip() or None,
                     "lines": [],
                 }
+            else:
+                merge_grouped_party(
+                    sr_grouped[num],
+                    "pcode",
+                    "pname",
+                    r.get("往来单位编码", "").strip(),
+                    r.get("往来单位", "").strip(),
+                    "income document",
+                    num,
+                )
             sr_grouped[num]["lines"].append((icode, iname, amt))  # type: ignore[union-attr]
 
         orphan_sr_cash = sorted(set(sr_cash_by_num) - set(sr_grouped))
@@ -2078,6 +2136,7 @@ def build_migration_sql(
                         raise ValueError(
                             f"Unsupported non-zero net cash inflow ({settle_sum}) on zero-net non-capital income document {num}"
                         )
+                claim_doc_number(f"T-{num}", f"TPLUS_SR:{num}")
                 for stale_sfx in ("", "-AP", "-EX", "-IN", "-ZIN"):
                     if stale_sfx not in emitted_sr_companions:
                         lines.append(
