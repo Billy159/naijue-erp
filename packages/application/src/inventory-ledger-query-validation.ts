@@ -58,7 +58,7 @@ function selection(kind: EntityKind, value: unknown) {
   const row = record(value, ["id", "label"], invalidInventoryLedgerResponse);
   return Object.freeze({ id: id(kind, row.id, invalidInventoryLedgerResponse), label: text(row.label, invalidInventoryLedgerResponse) });
 }
-function source(value: unknown, allowMaskedSource: boolean): InventoryLedgerSource {
+function source(value: unknown, allowMaskedSource: boolean, allowMaskedStocktake: boolean): InventoryLedgerSource {
   const reject: Reject = invalidInventoryLedgerResponse;
   if (!value || typeof value !== "object") reject();
   const kind = (value as { kind?: unknown }).kind;
@@ -83,6 +83,11 @@ function source(value: unknown, allowMaskedSource: boolean): InventoryLedgerSour
     }
     return Object.freeze({ kind, purchaseId: id("purchase", row.purchaseId, reject), purchaseLineId: id("purchaseLine", row.purchaseLineId, reject), endpoint: "PURCHASE_WAREHOUSE" });
   }
+  if (kind === "STOCKTAKE") {
+    const row = record(value, ["kind", "stocktakeId", "stocktakeLineId", "endpoint"], reject); if (row.endpoint !== "STOCKTAKE_WAREHOUSE") reject();
+    if (allowMaskedStocktake && row.stocktakeId === null && row.stocktakeLineId === null) return Object.freeze({ kind, stocktakeId: null, stocktakeLineId: null, endpoint: "STOCKTAKE_WAREHOUSE" });
+    return Object.freeze({ kind, stocktakeId: id("stocktake", row.stocktakeId, reject), stocktakeLineId: id("stocktakeLine", row.stocktakeLineId, reject), endpoint: "STOCKTAKE_WAREHOUSE" });
+  }
   if (kind === "HISTORY_REVISION") {
     if ((value as { documentKind?: unknown }).documentKind === "SALES") {
       const row = record(value, ["kind", "documentKind", "revisionId", "salesId", "salesLineId", "endpoint"], reject); if (row.endpoint !== "SALES_WAREHOUSE") reject();
@@ -105,14 +110,15 @@ function isSourceMasked(provenance: InventoryLedgerSource): boolean {
   if (provenance.kind === "SALES") return provenance.salesId === null;
   if (provenance.kind === "TRANSFER") return provenance.transferId === null;
   if (provenance.kind === "PURCHASE") return provenance.purchaseId === null;
+  if (provenance.kind === "STOCKTAKE") return provenance.stocktakeId === null;
   if (provenance.kind === "HISTORY_REVISION") return provenance.revisionId === null;
   return false;
 }
-function entry(value: unknown, numbered: boolean, allowMaskedSource: boolean): InventoryLedgerEntry {
+function entry(value: unknown, numbered: boolean, allowMaskedSource: boolean, allowMaskedStocktake: boolean): InventoryLedgerEntry {
   const reject: Reject = invalidInventoryLedgerResponse;
   const hasAnchor = value !== null && typeof value === "object" && Object.hasOwn(value, "baselineAnchorOperationId");
   const row = record(value, ["id", "operationId", "eventKind", "quantityDelta", "source", "sourceDocumentVersion", "reversesEntryId", ...(hasAnchor ? ["baselineAnchorOperationId"] : []), "businessDate", "postedAt", ...(numbered ? ["display"] : [])], reject);
-  const provenance = source(row.source, allowMaskedSource);
+  const provenance = source(row.source, allowMaskedSource, allowMaskedStocktake);
   if (!["APPROVE", "UNAPPROVE", "CUTOFF_BASELINE", "HISTORY_REVISION"].includes(row.eventKind as string)) reject();
   const eventKind = row.eventKind as InventoryLedgerEntry["eventKind"];
   try { if (quantity(row.quantityDelta as string) === 0n) reject(); } catch { reject(); }
@@ -169,7 +175,7 @@ export function checkedInventoryLedgerSnapshot(value: unknown, parameters: Inven
     sizeGroup: selection("sizeGroup", s.sizeGroup), size: Object.freeze({ id: id("size", size.id, reject), code: size.code === null ? null : text(size.code, reject, true), label: text(size.label, reject) }) });
   if (sku.id !== parameters.skuId || !Array.isArray(row.entries) || row.entries.length > parameters.pageSize) reject();
   const allowMaskedSource = scope.hideSupplier === true;
-  const entries = row.entries.map(value => entry(value, numbered, allowMaskedSource)); const ids = new Set<string>(); let previous = parameters.after;
+  const entries = row.entries.map(value => entry(value, numbered, allowMaskedSource, allowMaskedSource)); const ids = new Set<string>(); let previous = parameters.after;
   for (const item of entries) {
     const current = { postedAt: item.postedAt, entryId: item.id };
     if (ids.has(item.id) || (previous !== null && !inventoryLedgerBefore(current, previous))) reject();
