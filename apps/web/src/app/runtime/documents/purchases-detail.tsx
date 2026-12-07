@@ -69,10 +69,15 @@ export function PurchasesDetail(p: {
     const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(p.detail.catalog.skus.map(s => [s.skuId, s]));
     const groupMap = new Map<string, PurchaseDetailDto['catalog']['sizeGroups'][number]>(p.detail.catalog.sizeGroups.map(g => [g.sizeGroupId, g]));
     const rowsByGroup = new Map<string, Map<string, { key: string; code: string; name: string; color: string; fit: string; unitPrice: string; qtyBySize: Map<string, bigint>; amount: bigint; netQty: bigint }>>();
+    const sizeLabelsByGroup = new Map<string, Map<string, string>>();
     for (const ln of lines) {
       const cat = skuMap.get(ln.skuId);
       const gid = cat?.sizeGroupId ?? 'other';
-      const sizeKey = cat?.sizeId ?? (ln.snapshot.sizeName ?? '');
+      const sizeKey = cat?.sizeId ?? (ln.snapshot.sizeName ?? '无尺码');
+      const sizeLabel = ln.snapshot.sizeName ?? '无尺码';
+      let gSizeLabels = sizeLabelsByGroup.get(gid);
+      if (!gSizeLabels) { gSizeLabels = new Map(); sizeLabelsByGroup.set(gid, gSizeLabels); }
+      if (!gSizeLabels.has(sizeKey)) gSizeLabels.set(sizeKey, sizeLabel);
       let gRows = rowsByGroup.get(gid);
       if (!gRows) { gRows = new Map(); rowsByGroup.set(gid, gRows); }
       const q = BigInt(ln.quantity);
@@ -89,7 +94,14 @@ export function PurchasesDetail(p: {
     }
     return [...rowsByGroup.entries()].map(([gid, rMap]) => {
       const group = groupMap.get(gid);
-      const members = group ? group.members : [...new Set(lines.map(l => l.snapshot.sizeName ?? '无尺码'))].map(name => ({ sizeId: name, name }));
+      const members: Array<{ readonly sizeId: string; readonly name: string }> = group ? group.members.map(m => ({ sizeId: m.sizeId, name: m.name })) : [];
+      const seen = new Set<string>(members.map(m => m.sizeId));
+      const extraLabels = sizeLabelsByGroup.get(gid);
+      if (extraLabels) {
+        for (const [sizeId, name] of extraLabels) {
+          if (!seen.has(sizeId)) { seen.add(sizeId); members.push({ sizeId, name }); }
+        }
+      }
       return { id: gid, name: group?.name ?? '尺码', members, rows: [...rMap.values()] };
     });
   }, [p.detail]);
