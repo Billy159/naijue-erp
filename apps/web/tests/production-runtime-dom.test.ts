@@ -1084,17 +1084,8 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       setter.call(targetQtyInput, '2');
       targetQtyInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
-    const outModeBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '扫码退回 (-1)') as HTMLButtonElement;
-    await actFn!(async () => { outModeBtn.click(); await new Promise(r => setTimeout(r, 10)); });
-    await actFn!(async () => {
-      setter.call(scanInput, 'BC-OK');
-      scanInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-    });
-    await actFn!(async () => {
-      scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      await new Promise(r => setTimeout(r, 25));
-    });
-    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeScan + 2, 'Scanning +1 IN then -1 OUT on same barcode must keep two distinct rows');
+    assert.equal(dom.window.document.querySelector('.purchase-scan-mode'), null, 'Purchase scan drawer must not render IN/OUT direction toggle buttons');
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeScan + 1);
     const closeScanBtn = dom.window.document.querySelector('button[aria-label="关闭扫码抽屉"]') as HTMLButtonElement;
     await actFn!(async () => { closeScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
 
