@@ -554,7 +554,7 @@ export function PurchasesEditor(p: {
       }
       const amt = priceMinor !== null ? rowQty * priceMinor : 0n;
       netAmount += amt;
-      rowStats.set(r.key, { qty: rowQty, amount: amt, priceValid: priceMinor !== null });
+      rowStats.set(r.key, { qty: rowQty, amount: amt, priceValid: rowQty !== 0n ? priceMinor !== null : (r.unitPrice.trim() === '' || priceMinor !== null) });
     }
     return { styles: products.size, inQty, retQty, netQty: inQty - retQty, netAmount, rowStats };
   }, [rows, businessType]);
@@ -565,15 +565,20 @@ export function PurchasesEditor(p: {
     if (!warehouse) return { error: '请选择仓库。' };
     const lines: PurchaseSaveLineInput[] = [];
     for (const r of rows) {
-      const priceMinor = parsePriceToMinor(r.unitPrice);
-      if (priceMinor === null) return { error: `「${r.productCode} ${r.colorName}」进货单价格式不正确（需为非负数，最多两位小数）。` };
-      const unitPrice = formatPurchaseDecimal(priceMinor.toString());
+      const activeCells: Array<{ sizeId: string; cell: MatrixCell; q: bigint }> = [];
       for (const [sizeId, cell] of Object.entries(r.cells)) {
         const raw = cell.quantity.trim();
         if (raw === '' || raw === '0') continue;
         const q = normalizeCellQty(raw, businessType);
         if (q === null) return { error: `「${r.productCode} ${r.colorName}」数量必须为整数。` };
         if (q === 0n) continue;
+        activeCells.push({ sizeId, cell, q });
+      }
+      if (!activeCells.length) continue;
+      const priceMinor = parsePriceToMinor(r.unitPrice);
+      if (priceMinor === null) return { error: `「${r.productCode} ${r.colorName}」进货单价格式不正确（需为非负数，最多两位小数）。` };
+      const unitPrice = formatPurchaseDecimal(priceMinor.toString());
+      for (const { sizeId, cell, q } of activeCells) {
         const skuId = cell.skuId ?? r.skuBySize[sizeId];
         lines.push({
           ...(cell.lineId ? { lineId: cell.lineId } : {}),

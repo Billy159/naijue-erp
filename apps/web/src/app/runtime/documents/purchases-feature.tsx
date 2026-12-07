@@ -54,7 +54,7 @@ function PurchaseDocumentLoader(p: {
         responsibleStaff={p.responsibleStaff} currentEmployee={p.currentEmployee}
         initialDetail={detail} newRequestKey={p.newRequestKey}
         back={() => void p.navigate('purchase')}
-        onSaved={(id, approved) => { if (approved) void p.navigate('purchase/view/' + encodeURIComponent(id)); else setReloadTick(t => t + 1); }}
+        onSaved={(id, approved) => { setReloadTick(t => t + 1); if (approved) void p.navigate('purchase/view/' + encodeURIComponent(id)); }}
         onVoided={() => void p.navigate('purchase')}
         onDirtyChange={p.onDirtyChange} onUnresolvedWriteChange={p.onUnresolvedWriteChange} notify={p.notify} denied={p.denied}
       />
@@ -64,7 +64,7 @@ function PurchaseDocumentLoader(p: {
     <PurchasesDetail
       scope={p.scope} client={p.client} detail={detail} newRequestKey={p.newRequestKey}
       back={() => void p.navigate('purchase')}
-      onUnapproved={() => setReloadTick(t => t + 1)}
+      onUnapproved={id => { setReloadTick(t => t + 1); void p.navigate('purchase/edit/' + encodeURIComponent(id)); }}
       notify={p.notify} denied={p.denied}
     />
   );

@@ -75,13 +75,14 @@ export function PurchasesDetail(p: {
       const sizeKey = cat?.sizeId ?? (ln.snapshot.sizeName ?? '');
       let gRows = rowsByGroup.get(gid);
       if (!gRows) { gRows = new Map(); rowsByGroup.set(gid, gRows); }
-      const rKey = JSON.stringify([cat?.productId ?? ln.snapshot.productCode, cat?.colorId ?? ln.snapshot.colorName, cat?.fitId ?? ln.snapshot.fitName, ln.unitPrice]);
+      const q = BigInt(ln.quantity);
+      const sign = q < 0n ? 'OUT' : 'IN';
+      const rKey = JSON.stringify([cat?.productId ?? ln.snapshot.productCode, cat?.colorId ?? ln.snapshot.colorName, cat?.fitId ?? ln.snapshot.fitName, ln.unitPrice, sign]);
       let row = gRows.get(rKey);
       if (!row) {
         row = { key: rKey, code: ln.snapshot.productCode ?? cat?.productCode ?? '—', name: ln.snapshot.productName ?? cat?.productName ?? '—', color: ln.snapshot.colorName ?? cat?.colorName ?? '—', fit: ln.snapshot.fitName ?? cat?.fitName ?? '—', unitPrice: ln.unitPrice, qtyBySize: new Map(), amount: 0n, netQty: 0n };
         gRows.set(rKey, row);
       }
-      const q = BigInt(ln.quantity);
       row.qtyBySize.set(sizeKey, (row.qtyBySize.get(sizeKey) ?? 0n) + q);
       row.netQty += q;
       row.amount += BigInt(ln.lineAmount);
