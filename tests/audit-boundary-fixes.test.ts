@@ -435,10 +435,19 @@ test('Item 11a & 11b: SalesProposalSession auto-syncs saved single-payment draft
   assert.equal(session.getSnapshot().draft.settlements[0]!.direction, 'RECEIVE');
   assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '700.00');
   assert.equal(session.getSnapshot().draft.settlements[1]!.amount, '1000.00');
+  // Adding a 3rd settlement while overshot must NOT pre-fill a REFUND
+  assert.equal(session.addSettlement(), true);
+  const s3 = session.getSnapshot().draft.settlements[2]!;
+  assert.equal(s3.direction, 'RECEIVE');
+  assert.equal(s3.amount, '');
+  session.removeSettlement(s3.key);
+  session.updateSettlement(s2.key, { amount: '200.00' });
+  session.updateSettlement(session.getSnapshot().draft.settlements[0]!.key, { amount: '700.00' });
   // 7b: selectResponsibleStaff and clearResponsibleStaff serialize into saveProposal
   const respId = ssid('staff', 701);
   assert.equal(session.selectResponsibleStaff({ id: respId, name: '负责人A' }), true);
   session.removeSettlement(s2.key);
+  session.updateSettlement(session.getSnapshot().draft.settlements[0]!.key, { amount: '900.00' });
   const prop1 = session.saveProposal(sids.sales);
   assert.ok(prop1, `saveProposal failed: ${JSON.stringify(session.getSnapshot().errors)} / ${session.getSnapshot().notice}`);
   assert.equal(prop1.responsibleStaffId, respId);

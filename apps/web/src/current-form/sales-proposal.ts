@@ -631,13 +631,15 @@ export class SalesProposalSession {
     } catch { this.#publish({ notice: '请先为已有收退款行填写有效金额，再添加下一笔；原输入已保留。' }); return false; }
     const netDue = this.#computeNetDue(draft, this.#state.entries, this.#state.lineEdit);
     const remaining = netDue === null ? null : netDue - existingSettled;
+    const expectedDirection: 'RECEIVE' | 'REFUND' = (netDue !== null && netDue < 0n) || draft.businessType === 'RETURN' ? 'REFUND' : 'RECEIVE';
+    const overshot = remaining !== null && ((remaining < 0n && expectedDirection === 'RECEIVE') || (remaining > 0n && expectedDirection === 'REFUND'));
     const singleAutoBalanced = draft.settlements.length === 1 && !this.#manualSettlementKeys.has(draft.settlements[0]!.key) && remaining === 0n;
     if (!singleAutoBalanced) {
       for (const row of draft.settlements) this.#manualSettlementKeys.add(row.key);
     }
-    const autoFill = remaining !== null && remaining !== 0n;
+    const autoFill = remaining !== null && remaining !== 0n && !overshot;
     const key = `local-settlement-${++this.#nextSettlement}`;
-    if (singleAutoBalanced) this.#manualSettlementKeys.add(key);
+    if (singleAutoBalanced || overshot) this.#manualSettlementKeys.add(key);
     return this.#edit({
       ...draft,
       settlements: [
