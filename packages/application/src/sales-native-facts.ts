@@ -52,7 +52,8 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
         requireDomain(account !== undefined && ((account.enabled === true && account.methodEnabled === true) || unchangedApprovedAccount),
           "SALES_REFERENCE_UNAVAILABLE", "Settlement account and its actual method must remain enabled");
         const untouchedUnknown = settlement.paymentMethodId === null && (previous?.settlements.some(old => old.id === settlement.id && sameSalesSettlementFacts(old, settlement)) || hasUnchangedHistoricalSettlement(document,settlement.id,owner));
-        requireDomain(untouchedUnknown || retainedReceiveAmount || (settlement.paymentMethodId !== null && settlement.paymentMethodId === account.methodId),
+        const unchangedApprovedSettlement = priorApproved !== undefined && priorApproved.settlements.some(old => old.id === settlement.id && sameSalesSettlementFacts(old, settlement));
+        requireDomain(untouchedUnknown || unchangedApprovedSettlement || retainedReceiveAmount || (settlement.paymentMethodId !== null && settlement.paymentMethodId === account.methodId),
           "SETTLEMENT_METHOD_MISMATCH", "Selected payment-method identity must match the locked account actual method");
       }
       for (const line of proposed.lines.filter(row => row.isCurrent)) {

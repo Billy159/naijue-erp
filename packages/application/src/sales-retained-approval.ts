@@ -208,7 +208,12 @@ function checkedReceiveCorrectionOrigin(locked:SalesDocument,draft:SalesDraft,hi
   if(history.events.length!==locked.header.version-1||history.events[0]?.audit.action!=='UNAPPROVE')return undefined;
   for(let i=1;i<history.events.length;i++){
     const ev=history.events[i]!, after=ev.audit.after;
-    if(ev.audit.action!=='SAVE'||!record(after)||!record(after.header)||!Array.isArray(after.lines)||after.lines.length!==0||!Array.isArray(after.settlements))return undefined;
+    if(!record(after)||!record(after.header)||!Array.isArray(after.lines)||after.lines.length!==0||!Array.isArray(after.settlements))return undefined;
+    if(ev.audit.action==='APPROVE'||ev.audit.action==='UNAPPROVE'){
+      if(after.settlements.length!==0||Object.keys(after.header).some(k=>!unapproveKeys.has(k)))return undefined;
+      continue;
+    }
+    if(ev.audit.action!=='SAVE')return undefined;
     if(Object.keys(after.header).some(k=>!saveKeys.has(k)))return undefined;
     if(after.settlements.length>1)return undefined;
     if(after.settlements.length===1){
