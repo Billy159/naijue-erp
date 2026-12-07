@@ -154,6 +154,18 @@ BEGIN
     EXECUTE replace(fn_def, old_line, new_line);
     ALTER FUNCTION naijue_erp.is_native_party_import_insert(text, jsonb) OWNER TO erp35_owner_20261110_r3;
   END IF;
+
+  fn_def := pg_get_functiondef('naijue_erp.standard_import_row_intent(text,jsonb)'::regprocedure);
+  IF position(E'INTO expected USING proof->''fields'';' in fn_def) > 0 OR position(E'INTO expected USING item->''fields'';' in fn_def) > 0 THEN
+    fn_def := replace(fn_def,
+      E'INTO expected USING proof->''fields'';',
+      E'INTO expected USING CASE WHEN kind=''CUSTOMER'' AND NOT ((proof->''fields'') ? ''price_tier'') THEN (proof->''fields'') || jsonb_build_object(''price_tier'',''retail_price'') ELSE proof->''fields'' END;');
+    fn_def := replace(fn_def,
+      E'INTO expected USING item->''fields'';',
+      E'INTO expected USING CASE WHEN kind=''CUSTOMER'' AND NOT ((item->''fields'') ? ''price_tier'') THEN (item->''fields'') || jsonb_build_object(''price_tier'',''retail_price'') ELSE item->''fields'' END;');
+    EXECUTE fn_def;
+    ALTER FUNCTION naijue_erp.standard_import_row_intent(text, jsonb) OWNER TO erp35_owner_20261110_r3;
+  END IF;
 END $$;
 
 -- Serialize RUNTIME_LEDGER status transitions into/out of APPROVED per customer AFTER inventory locks
