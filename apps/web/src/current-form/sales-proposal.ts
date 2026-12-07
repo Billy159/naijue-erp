@@ -765,8 +765,8 @@ export class SalesProposalSession {
     const draft = this.#state.draft;
     if (kind === 'salesperson') this.#salespersonDefaultClosed = true;
     if (kind === 'paymentMethod' || kind === 'paymentAccount') { this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, settlements: draft.settlements.map(row => row.key === paymentKey ? { ...row, account: null, ...(kind === 'paymentMethod' ? { method: null } : {}) } : row) }); }
-    if (kind === 'hall') { this.#customerRefreshSeq++; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, hall: null, salesperson: null, customer: null, warehouse: null, settlements: draft.settlements.map(row => ({ ...row, method: null, account: null })) }); }
-    if (kind === 'customer') { this.#customerRefreshSeq++; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('customer'); }
+    if (kind === 'hall') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, hall: null, salesperson: null, customer: null, warehouse: null, settlements: draft.settlements.map(row => ({ ...row, method: null, account: null })) }); }
+    if (kind === 'customer') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('customer'); }
     if (kind === 'warehouse') this.#touchedDefaults.add(kind);
     return this.#edit({ ...draft, [kind]: null });
   }
@@ -956,6 +956,7 @@ export class SalesProposalSession {
     const nextCustomer = p.result?.items.find(row => row.id === id) as CurrentSalesReferenceItem | undefined;
     if (!nextCustomer) return false;
     const refreshSeq = ++this.#customerRefreshSeq;
+    this.#customerRefreshing = false;
     this.#touchedDefaults.add('customer');
     this.closePicker();
     let draft = this.#state.draft;

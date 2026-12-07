@@ -122,14 +122,34 @@ BEGIN
   END IF;
 END $$;
 
--- Preserve legacy STANDARD_IMPORT_SQL_V1 customer import payloads that omit price_tier
--- by supplying the column default ('retail_price') when reconstructing the expected customer row.
+-- Preserve legacy STANDARD_IMPORT_SQL_V1 customer import payloads that omit price_tier / credit_limit
+-- both in standard_import_* command functions (before STANDARD_EXACT_TYPED_FIELDS_REQUIRED and INSERT)
+-- and in is_native_party_import_insert().
 DO $$
 DECLARE
-  fn_def text := pg_get_functiondef('naijue_erp.is_native_party_import_insert(text,jsonb)'::regprocedure);
+  proc_rec record;
+  fn_def text;
+  old_exec text := E'EXECUTE format(''SELECT to_jsonb(jsonb_populate_record(NULL::naijue_erp.%I,$1))'',table_name) INTO expected USING fields;';
+  new_exec text := E'IF kind=''CUSTOMER'' THEN IF NOT (fields ? ''price_tier'') THEN fields:=fields || jsonb_build_object(''price_tier'',''retail_price''); END IF; IF NOT (fields ? ''credit_limit'') THEN fields:=fields || jsonb_build_object(''credit_limit'',NULL); END IF; END IF;\n   EXECUTE format(''SELECT to_jsonb(jsonb_populate_record(NULL::naijue_erp.%I,$1))'',table_name) INTO expected USING fields;';
   old_line text := E'IF kind=''CUSTOMER'' THEN expected:=to_jsonb(jsonb_populate_record(NULL::naijue_erp.customer,item->''fields''));';
   new_line text := E'IF kind=''CUSTOMER'' THEN expected:=to_jsonb(jsonb_populate_record(NULL::naijue_erp.customer,CASE WHEN (item->''fields'') ? ''price_tier'' THEN item->''fields'' ELSE (item->''fields'') || jsonb_build_object(''price_tier'',''retail_price'') END));';
 BEGIN
+  FOR proc_rec IN
+    SELECT p.oid::regprocedure AS proc_sig
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'naijue_erp'
+      AND p.prokind = 'f'
+      AND pg_get_functiondef(p.oid) LIKE '%STANDARD_EXACT_TYPED_FIELDS_REQUIRED%'
+  LOOP
+    fn_def := pg_get_functiondef(proc_rec.proc_sig);
+    IF position(old_exec in fn_def) > 0 AND position('IF NOT (fields ? ''price_tier'')' in fn_def) = 0 THEN
+      EXECUTE replace(fn_def, old_exec, new_exec);
+      EXECUTE format('ALTER FUNCTION %s OWNER TO erp35_owner_20261110_r3', proc_rec.proc_sig);
+    END IF;
+  END LOOP;
+
+  fn_def := pg_get_functiondef('naijue_erp.is_native_party_import_insert(text,jsonb)'::regprocedure);
   IF position(old_line in fn_def) > 0 THEN
     EXECUTE replace(fn_def, old_line, new_line);
     ALTER FUNCTION naijue_erp.is_native_party_import_insert(text, jsonb) OWNER TO erp35_owner_20261110_r3;
