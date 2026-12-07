@@ -100,10 +100,10 @@ const PARTY_MOVEMENTS_CTE = `
 
     UNION ALL
     -- Sales unpaid delta (approved sales_header minus approved sales_settlement).
-    -- Note on CUTOFF_HISTORY: in T+ exports, POS retail orders (26,443 bills) carry sales_settlement rows,
-    -- whereas wholesale credit sales / 挂账销货单 (1,483 bills, ¥1,306,519.80, e.g. AC-04-0010) legitimately
-    -- have empty sales_settlement and are offset by imported T+ 收款单 (RECEIPT). Therefore empty settlement
-    -- on approved sales_header MUST contribute net_due to customer AR.
+    -- Confirmed accounting policy (see AGENTS.md): T+ CUTOFF_HISTORY POS retail orders carry sales_settlement rows,
+    -- whereas wholesale credit sales / 挂账销货单 legitimately have empty sales_settlement and are offset by
+    -- imported T+ 收款单 (RECEIPT). By explicit business decision, empty settlement on approved sales_header
+    -- (including CUTOFF_HISTORY) MUST contribute full net_due to customer AR.
     SELECT 'CUSTOMER'::text AS party_kind, h.customer_id AS party_id, h.business_date, 'SALES'::text AS source_kind,
       h.id AS document_id, h.number, 'ERP'::text AS origin_kind,
       CASE h.business_type WHEN 'RETURN' THEN '销售退货未退差额' WHEN 'EXCHANGE' THEN '换货未结差额' ELSE '销售未结差额' END AS summary,
