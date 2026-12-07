@@ -318,12 +318,14 @@ def guess_stat_group(name: str) -> str:
     return "TRAVEL_OFFICE_TAX"
 
 
-def settlement_signature(settlements: list[tuple[str, Decimal]]) -> tuple[tuple[str, Decimal], ...]:
-    """Aggregate settlement legs by account_id so split same-account lines match single-account totals."""
-    by_acc: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
+def settlement_signature(settlements: list[tuple[str, Decimal]]) -> tuple[tuple[str, int, Decimal], ...]:
+    """Aggregate settlement legs by (account_id, sign) so same-direction splits match while preserving opposite-direction cash flows."""
+    by_acc_sign: dict[tuple[str, int], Decimal] = defaultdict(lambda: Decimal("0.00"))
     for acc_id, amt in settlements:
-        by_acc[acc_id] += amt
-    return tuple(sorted((acc_id, amt) for acc_id, amt in by_acc.items() if amt != 0))
+        if amt == 0:
+            continue
+        by_acc_sign[(acc_id, 1 if amt > 0 else -1)] += amt
+    return tuple(sorted((acc_id, sign, amt) for (acc_id, sign), amt in by_acc_sign.items() if amt != 0))
 
 
 def find_file(root: Path, *patterns: str) -> Path | None:
@@ -378,6 +380,7 @@ class FinanceImporter:
         self.warnings: list[str] = []
 
         self.halls: dict[str, str] = {}
+        self.hall_name_by_id: dict[str, str] = {}
         self.accounts_by_name: dict[str, list[str]] = defaultdict(list)
         self.account_entries: list[tuple[str, str]] = []
         self.suppliers_by_code: dict[str, str] = {}
@@ -395,11 +398,11 @@ class FinanceImporter:
         self.legacy_companions_by_base: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
         self.legacy_po_cash_by_num: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
         self.sales_docs_by_number: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        self.sales_docs_by_sig: dict[tuple[str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
+        self.sales_docs_by_sig: dict[tuple[str, str, tuple[tuple[str, int, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.expense_cash_docs_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        self.expense_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
+        self.expense_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, int, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.purchase_cash_docs_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
+        self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, int, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_totals: dict[tuple[str, str], Decimal] = {}
         self.all_po_keys: set[tuple[str, str]] = set()
 
@@ -407,7 +410,9 @@ class FinanceImporter:
         with self.conn.cursor() as cur:
             cur.execute("SELECT id, name FROM naijue_erp.hall")
             for hid, name in cur.fetchall():
-                self.halls[clean_str(name)] = str(hid)
+                hid_s, hname = str(hid), clean_str(name)
+                self.halls[hname] = hid_s
+                self.hall_name_by_id[hid_s] = hname
 
             cur.execute("SELECT id, name FROM naijue_erp.payment_account ORDER BY name COLLATE \"C\", id")
             for aid, name in cur.fetchall():
@@ -1318,7 +1323,7 @@ class FinanceImporter:
                         ex_id = existing_info[0]
                         with self.conn.cursor() as cur:
                             cur.execute(
-                                "SELECT status, doc_kind, business_date, party_kind, party_id, COALESCE(note, '') FROM naijue_erp.finance_document WHERE id = %s::uuid",
+                                "SELECT status, doc_kind, business_date, party_kind, party_id, COALESCE(note, ''), scope_kind, hall_id::text FROM naijue_erp.finance_document WHERE id = %s::uuid",
                                 (ex_id,),
                             )
                             ex_row = cur.fetchone()
@@ -1331,12 +1336,20 @@ class FinanceImporter:
                                 if live_settlements:
                                     live_bdate = str(ex_row[2])[:10]
                                     live_pk, live_pid, live_note = str(ex_row[3]), str(ex_row[4]), clean_str(ex_row[5])
+                                    live_scope_kind = str(ex_row[6]) if ex_row[6] else "HQ"
+                                    live_hall_id = str(ex_row[7]) if ex_row[7] else None
+                                    live_dept = (
+                                        self.hall_name_by_id.get(live_hall_id, "")
+                                        if live_scope_kind == "HALL" and live_hall_id
+                                        else ("多立方总仓" if live_scope_kind == "WAREHOUSE" else "")
+                                    )
                                     live_sig = settlement_signature(live_settlements)
                                     if live_sig:
                                         entry = {
                                             "id": f"FY:{num}", "number": num, "bdate": live_bdate,
                                             "party_kind": live_pk, "party_id": live_pid, "sig": live_sig,
-                                            "dept": dept_val, "has_dept_col": has_dept_col, "note": live_note,
+                                            "dept": live_dept, "has_dept_col": True, "live_scope": (live_scope_kind, live_hall_id),
+                                            "note": live_note,
                                             "created_ts": created_ts,
                                         }
                                         self.expense_cash_docs_by_num[num].append(entry)
@@ -1505,10 +1518,22 @@ class FinanceImporter:
         # Unified deterministic maximum-cardinality bipartite matching:
         # Explicit-reference docs (typed before untyped) are ordered first so they keep priority on ties,
         # while BFS augmenting paths can still reassign multi-candidate explicit refs when an unreferenced mirror needs one.
+        def _pay_dept_matches(doc: dict[str, Any], cand: dict[str, Any]) -> bool:
+            if not doc["fk_has_dept_col"]:
+                return True
+            if cand.get("live_scope") is not None:
+                return self.resolve_scope(doc["fk_dept"]) == cand["live_scope"]
+            if cand["has_dept_col"] and doc["fk_dept"] != cand["dept"]:
+                return False
+            return True
+
         pass1_pay_docs = sorted(
             [
                 doc for doc in parsed_docs
-                if doc["btype"] == "普通付款" and doc["disc_raw"] == 0 and len(doc["explicit_refs"]) == 1
+                if doc["btype"] == "普通付款"
+                and doc["disc_raw"] == 0
+                and len(doc["explicit_refs"]) == 1
+                and doc["explicit_refs"][0][0] in (None, "PO", "FY")
             ],
             key=lambda d: (0 if d["explicit_refs"][0][0] is not None else 1, d["num"]),
         )
@@ -1531,13 +1556,15 @@ class FinanceImporter:
                 cands = self.purchase_cash_docs_by_num.get(ref_num, [])
             elif ref_kind == "FY":
                 cands = self.expense_cash_docs_by_num.get(ref_num, [])
-            else:
+            elif ref_kind is None:
                 cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
+            else:
+                cands = []
             eligible = [
                 cand["id"]
                 for cand in cands
                 if (
-                    not (doc["fk_has_dept_col"] and cand["has_dept_col"] and doc["fk_dept"] != cand["dept"])
+                    _pay_dept_matches(doc, cand)
                     and cand["bdate"] == doc["bdate"]
                     and cand["party_kind"] == doc["party"][0]
                     and cand["party_id"] == doc["party"][1]
@@ -1555,7 +1582,7 @@ class FinanceImporter:
                     continue
                 if doc["fk_note"] != cand["note"]:
                     continue
-                if doc["fk_has_dept_col"] and cand["has_dept_col"] and doc["fk_dept"] != cand["dept"]:
+                if not _pay_dept_matches(doc, cand):
                     continue
                 eligible.append(cand)
             if eligible:
@@ -2194,6 +2221,7 @@ class FinanceImporter:
 
             cash_paid = Decimal("0.00")
             acc_id: str | None = None
+            po_cash_legs: list[tuple[str, Decimal]] = []
             if has_cash_sheet:
                 xj_rows = cash_by_num.get(num, [])
                 distinct_accs: set[str] = set()
@@ -2209,6 +2237,7 @@ class FinanceImporter:
                     if not resolved:
                         raise ValueError(f"进货单 {num} 现结页存在无法识别的资金账户: {raw_acc!r} (付款金额={amt})")
                     distinct_accs.add(resolved)
+                    po_cash_legs.append((resolved, amt))
                     cash_paid += amt
                 if len(distinct_accs) > 1:
                     raise ValueError(f"进货单 {num} 现结页存在多个不同资金账户，桥接表无法单账户入账，请核查原单")
@@ -2222,8 +2251,10 @@ class FinanceImporter:
                 acc_id = self.resolve_account(raw_acc) if cash_paid != 0 else None
                 if cash_paid != 0 and not acc_id:
                     raise ValueError(f"进货单 {num} 现结金额 {cash_paid} 对应的资金账户无法识别: {raw_acc!r}")
+                if cash_paid != 0 and acc_id:
+                    po_cash_legs.append((acc_id, cash_paid))
 
-            # Guard against conflicting bridge-only historical rows under another supplier BEFORE any zero/live/outlier skip or delete
+            # Guard against conflicting bridge rows under another supplier (or unattributed zero-reset) BEFORE any zero/live/outlier skip or delete
             with self.conn.cursor() as cur:
                 if supplier_id:
                     cur.execute(
@@ -2237,10 +2268,10 @@ class FinanceImporter:
                         )
                 elif payable == 0 and cash_paid == 0:
                     cur.execute("SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s", (num,))
-                    other_sups = [str(r[0]) for r in cur.fetchall() if (num, str(r[0])) not in self.all_po_keys]
-                    if other_sups:
+                    existing_sups = [str(r[0]) for r in cur.fetchall()]
+                    if existing_sups:
                         raise ValueError(
-                            f"进货单 {num} 归零重导缺少供应商信息，但采购桥接表中已存在历史供应商 ({other_sups[0]}) 的记录，拒绝静默保留旧欠款"
+                            f"进货单 {num} 归零重导缺少可识别的供应商，但采购桥接表中已存在历史记录 ({existing_sups[0]})，拒绝静默保留旧欠款/现付"
                         )
 
             # If already in live purchase_header for the same supplier AND has NO T+ cash settlement, purchase_header covers AP completely;
@@ -2293,16 +2324,18 @@ class FinanceImporter:
                     ),
                 )
             if cash_paid != 0 and acc_id and (po_key not in self.all_po_keys or po_key in self.live_po_totals):
-                po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
-                po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
-                entry = {
-                    "id": f"PO:{num}:{supplier_id}", "number": num, "bdate": bdate,
-                    "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": ((acc_id, cash_paid),),
-                    "dept": po_dept, "has_dept_col": po_has_dept_col, "note": po_note or "",
-                    "created_ts": parse_excel_ts(pick(head, "创建时间")),
-                }
-                self.purchase_cash_docs_by_num[num].append(entry)
-                self.purchase_cash_docs_by_sig[(bdate, "SUPPLIER", supplier_id, ((acc_id, cash_paid),))].append(entry)
+                po_sig = settlement_signature(po_cash_legs)
+                if po_sig:
+                    po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
+                    po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
+                    entry = {
+                        "id": f"PO:{num}:{supplier_id}", "number": num, "bdate": bdate,
+                        "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": po_sig,
+                        "dept": po_dept, "has_dept_col": po_has_dept_col, "note": po_note or "",
+                        "created_ts": parse_excel_ts(pick(head, "创建时间")),
+                    }
+                    self.purchase_cash_docs_by_num[num].append(entry)
+                    self.purchase_cash_docs_by_sig[(bdate, "SUPPLIER", supplier_id, po_sig)].append(entry)
             self.stats["purchase_bridge"] += 1
         if has_cash_sheet:
             orphans = [
