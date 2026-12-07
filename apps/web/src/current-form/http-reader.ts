@@ -92,10 +92,6 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
         return result.exactTotal === 1n ? result.items[0] ?? null : null;
       });
     },
-    readColors(parameters: CatalogueSettingsListQuery, signal: AbortSignal) {
-      const query = parseCatalogueSettingsListQuery(parameters);
-      return http.post('/catalogue-settings-read/colors/query', query, signal, value => validateCatalogueSettingsPage(value, query));
-    },
     readFits(parameters: CatalogueSettingsListQuery, signal: AbortSignal) {
       const query = parseCatalogueSettingsListQuery(parameters);
       return http.post('/catalogue-settings-read/fits/query', query, signal, value => validateCatalogueSettingsPage(value, query));

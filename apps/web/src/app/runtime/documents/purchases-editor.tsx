@@ -264,8 +264,6 @@ export function PurchasesEditor(p: {
     defaultSupplier?: { readonly id: string; readonly name: string } | null;
     colorId: string;
     fitId: string;
-    fallbackColors?: ReadonlyArray<readonly [string, string]>;
-    fallbackFits?: ReadonlyArray<readonly [string, string]>;
   } | null>(null);
   const prodInputRef = useRef<HTMLInputElement>(null);
   const selectSeqRef = useRef(0);
@@ -365,7 +363,6 @@ export function PurchasesEditor(p: {
 
   const readProductDefaultInfo = async (productId: string): Promise<{
     readonly purchasePrice: string;
-    readonly hasAnySkus: boolean | undefined;
     readonly supplier: { readonly id: string; readonly name: string } | null;
   }> => {
     const res = await p.client.readProductDefaults([productId], p.scope.signal);
@@ -373,7 +370,7 @@ export function PurchasesEditor(p: {
     const supplier = item?.supplierId && item.supplierName && item.supplierEnabled
       ? { id: item.supplierId, name: item.supplierName }
       : null;
-    return { purchasePrice: item?.purchasePrice ?? '', hasAnySkus: item?.hasAnySkus, supplier };
+    return { purchasePrice: item?.purchasePrice ?? '', supplier };
   };
 
   const applyProductDefaults = async (productId: string): Promise<string> => {
@@ -402,21 +399,6 @@ export function PurchasesEditor(p: {
     return items;
   };
 
-  const loadEnabledSettings = async (kind: 'colors' | 'fits', isStale: () => boolean): Promise<Array<readonly [string, string]>> => {
-    const fn = kind === 'colors'
-      ? (p.currentForm as { readColors?: CurrentFormReader['readFits'] }).readColors
-      : (p.currentForm as { readFits?: CurrentFormReader['readFits'] }).readFits;
-    if (typeof fn !== 'function') return [];
-    const out: Array<readonly [string, string]> = [];
-    for (let pg = 1; ; pg++) {
-      const res = await fn({ search: '', status: 'normal', page: pg, pageSize: 100 }, p.scope.signal);
-      if (isStale()) return [];
-      for (const item of res.items) if (item.enabled) out.push([item.id, item.name] as const);
-      if (pg * 100 >= res.total || res.items.length === 0) break;
-    }
-    return out;
-  };
-
   const selectProduct = async (prod: CurrentFormProduct) => {
     const seq = ++selectSeqRef.current;
     const isStale = () => selectSeqRef.current !== seq || p.scope.signal.aborted;
@@ -429,32 +411,8 @@ export function PurchasesEditor(p: {
       if (isStale()) return;
       const defaultPrice = defaults.purchasePrice;
       if (skus.length === 0) {
-        if (defaults.hasAnySkus !== false) {
-          setError('该商品现有规格均已停用，请先在商品信息中启用规格后再录入。');
-          setProdQuery(''); setPendingProd(null);
-          return;
-        }
-        const [fallbackColors, fallbackFits] = await Promise.all([
-          loadEnabledSettings('colors', isStale),
-          loadEnabledSettings('fits', isStale),
-        ]);
-        if (isStale()) return;
-        if (!fallbackColors.length || !fallbackFits.length) {
-          setError('该商品暂无已建规格，且当前无启用中的颜色或版型可选。');
-          setProdQuery(''); setPendingProd(null);
-          return;
-        }
-        if (fallbackColors.length === 1 && fallbackFits.length === 1) {
-          if (defaults.supplier) setSupplier(prev => prev ?? defaults.supplier);
-          addColorFitRow(prod, [], fallbackColors[0]![0], fallbackColors[0]![1], fallbackFits[0]![0], fallbackFits[0]![1], defaultPrice);
-          setProdQuery(''); setPendingProd(null);
-        } else {
-          setPendingProd({
-            product: prod, skus: [], defaultPrice, defaultSupplier: defaults.supplier,
-            colorId: fallbackColors[0]![0], fitId: fallbackFits[0]![0],
-            fallbackColors, fallbackFits,
-          });
-        }
+        setError('该商品暂无可用规格，请先在商品信息中维护规格后再录入。');
+        setProdQuery(''); setPendingProd(null);
         return;
       }
       const colors = [...new Map(skus.map(s => [s.colorId, s.colorName])).entries()];
@@ -1137,24 +1095,13 @@ export function PurchasesEditor(p: {
             </ProposalTrigger>
 
             {pendingProd && (() => {
-              const hasExistingSkus = pendingProd.skus.length > 0;
-              const colors = hasExistingSkus
-                ? [...new Map(pendingProd.skus.map(s => [s.colorId, s.colorName])).entries()]
-                : [...(pendingProd.fallbackColors ?? [])];
-              const fits = hasExistingSkus
-                ? [...new Map(pendingProd.skus.filter(s => !pendingProd.colorId || s.colorId === pendingProd.colorId).map(s => [s.fitId, s.fitName])).entries()]
-                : [...(pendingProd.fallbackFits ?? [])];
-              const validPair = Boolean(pendingProd.colorId && pendingProd.fitId && (hasExistingSkus
-                ? pendingProd.skus.some(s => s.colorId === pendingProd.colorId && s.fitId === pendingProd.fitId)
-                : (colors.some(([cid]) => cid === pendingProd.colorId) && fits.some(([fid]) => fid === pendingProd.fitId))));
+              const colors = [...new Map(pendingProd.skus.map(s => [s.colorId, s.colorName])).entries()];
+              const fits = [...new Map(pendingProd.skus.filter(s => !pendingProd.colorId || s.colorId === pendingProd.colorId).map(s => [s.fitId, s.fitName])).entries()];
+              const validPair = Boolean(pendingProd.colorId && pendingProd.fitId && pendingProd.skus.some(s => s.colorId === pendingProd.colorId && s.fitId === pendingProd.fitId));
               return (
                 <>
                   <select aria-label="选择颜色" className="purchase-native-select" style={{ width: 110 }} value={pendingProd.colorId} onChange={e => {
                     const nextColorId = e.target.value;
-                    if (!hasExistingSkus) {
-                      setPendingProd({ ...pendingProd, colorId: nextColorId });
-                      return;
-                    }
                     const colorSkus = pendingProd.skus.filter(s => s.colorId === nextColorId);
                     const nextFitId = colorSkus.some(s => s.fitId === pendingProd.fitId) ? pendingProd.fitId : (colorSkus[0]?.fitId ?? '');
                     setPendingProd({ ...pendingProd, colorId: nextColorId, fitId: nextFitId });

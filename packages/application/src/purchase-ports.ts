@@ -140,7 +140,6 @@ export interface PurchaseHistoryPage extends PurchaseHistoryQuery { readonly exa
 export interface PurchaseProductDefault {
   readonly productId: EntityId<"product">; readonly purchasePrice: string | null;
   readonly supplierId: EntityId<"supplier"> | null; readonly supplierName: string | null; readonly supplierEnabled: boolean | null;
-  readonly hasAnySkus?: boolean;
 }
 export interface PurchaseProductDefaultsResult { readonly items: readonly PurchaseProductDefault[] }
 export interface PurchaseQueryContext<P> { readonly actor: PurchaseActor; readonly parameters: P; readonly signal: AbortSignal }

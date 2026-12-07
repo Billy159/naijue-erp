@@ -296,8 +296,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
   async readProductDefaults(read: PurchaseQueryContext<PurchaseProductDefaultsQuery>): Promise<PurchaseProductDefaultsResult> {
     return this.snapshot(read, async query => {
       const rows = (await query(`SELECT p.id AS product_id, p.purchase_price::text AS purchase_price,
-        p.supplier_id, sp.name AS supplier_name, sp.enabled AS supplier_enabled,
-        EXISTS (SELECT 1 FROM naijue_erp.sku s WHERE s.product_id = p.id) AS has_any_skus
+        p.supplier_id, sp.name AS supplier_name, sp.enabled AS supplier_enabled
         FROM naijue_erp.product p
         LEFT JOIN naijue_erp.supplier sp ON sp.id = p.supplier_id
         WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL`, [[...read.parameters.productIds]])).rows;
@@ -308,7 +307,6 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
           supplierId: nullableId("supplier", r.supplier_id),
           supplierName: nullableString(r.supplier_name),
           supplierEnabled: r.supplier_enabled === null ? null : booleanValue(r.supplier_enabled),
-          hasAnySkus: booleanValue(r.has_any_skus),
         })),
       };
     });
