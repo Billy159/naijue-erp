@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { reserveRuntimeDocumentNumber, assertRuntimeDocumentNumber } from "../adapters/postgres/src/runtime-document-number.ts";
-import { entityId } from "../packages/domain/src/values.ts";
+import { businessDate, entityId } from "../packages/domain/src/values.ts";
 import type { RuntimeDocumentNumberInput } from "../packages/application/src/runtime-document-number.ts";
 import { PostgresSalesUnitOfWork } from "../adapters/postgres/src/sales-unit-of-work.ts";
 import { PostgresTransferUnitOfWork } from "../adapters/postgres/src/transfer-unit-of-work.ts";
@@ -12,8 +12,8 @@ import { createNativeTransferPreparation } from "../packages/application/src/nat
 import { createSourceConfirmedTransferAuthorization, createSourceConfirmedTransferReferences } from "../packages/application/src/transfer-policy.ts";
 import { createTransferService } from "../packages/application/src/transfer-service.ts";
 import type { TransferDependencies } from "../packages/application/src/transfer-ports.ts";
-const input: RuntimeDocumentNumberInput = { kind: "SALES", actorAccountId: entityId("account", "00000000-0000-4000-8000-000000000001"), documentId: entityId("sales", "00000000-0000-4000-8000-000000000002") };
-const number = "V2-XS-000000000001";
+const input: RuntimeDocumentNumberInput = { kind: "SALES", actorAccountId: entityId("account", "00000000-0000-4000-8000-000000000001"), documentId: entityId("sales", "00000000-0000-4000-8000-000000000002"), businessDate: businessDate("2026-10-22") };
+const number = "SA-2026-10-0001";
 
 test("new reservation locks then inserts only trusted identities; database supplies the number", async () => {
   const calls: { sql: string; values: unknown[] }[] = [];
@@ -23,7 +23,7 @@ test("new reservation locks then inserts only trusted identities; database suppl
   }, input);
   assert.equal(result, number); assert.equal(calls.length, 3);
   assert.ok(calls[0]!.sql.includes("pg_advisory_xact_lock")); assert.ok(calls[1]!.sql.includes("FOR SHARE"));
-  assert.deepEqual(calls[2]!.values, [input.kind, input.documentId, input.actorAccountId]);
+  assert.deepEqual(calls[2]!.values, [input.kind, input.documentId, input.actorAccountId, input.businessDate]);
   assert.ok(!calls.some(c => /COMMIT|ROLLBACK|BEGIN/.test(c.sql)));
 });
 test("original actor/document recovery returns original allocation and performs no insert or new sequence request", async () => {
@@ -37,9 +37,9 @@ test("foreign actor, missing rows and wrong returned allocation fail closed with
     if (sql.includes("INSERT")) inserts++;
     return { rows: sql.includes(":existing") ? [{ number, actor_account_id: "OTHER_ACCOUNT" }] : [], rowCount: 1 };
   }, input), { code: "FORBIDDEN" }); assert.equal(inserts, 0);
-  for (const rows of [[], [{ number, actor_account_id: "OTHER_ACCOUNT" }], [{ number: "V2-XS-000000000002", actor_account_id: input.actorAccountId }]])
+  for (const rows of [[], [{ number, actor_account_id: "OTHER_ACCOUNT" }], [{ number: "SA-2026-10-0002", actor_account_id: input.actorAccountId }]])
     await assert.rejects(assertRuntimeDocumentNumber(async () => ({ rows, rowCount: rows.length }), { ...input, number }), { code: "DOCUMENT_NUMBER_MISMATCH" });
-  await assert.rejects(reserveRuntimeDocumentNumber(async sql => ({ rows: sql.includes(":reserve") ? [{ number: "V2-XS-00000000", actor_account_id: input.actorAccountId }] : [], rowCount: 1 }), input), { code: "INVALID_DOCUMENT_NUMBER" });
+  await assert.rejects(reserveRuntimeDocumentNumber(async sql => ({ rows: sql.includes(":reserve") ? [{ number: "SA-2026-10-001", actor_account_id: input.actorAccountId }] : [], rowCount: 1 }), input), { code: "INVALID_DOCUMENT_NUMBER" });
 });
 test("SAVE mapping read binds exact family, UUID, actor and full number on caller's transaction", async () => {
   let reads = 0;
@@ -50,7 +50,7 @@ test("SAVE mapping read binds exact family, UUID, actor and full number on calle
 });
 for (const family of ["SALES", "TRANSFER"] as const) test(`adapter: ${family} numbering uses original bound lease and rejects another actor/closed handle`, async () => {
   let connects = 0, releases = 0; const calls: string[] = [];
-  const n = family === "SALES" ? number : "V2-DB-000000000001";
+  const n = family === "SALES" ? number : "AL-2026-10-0001";
   const pool = { async connect() { connects++; return { async query(sql: string) { calls.push(sql); return { rows: sql.includes("sales:current-schema")
     ? [{ current_sales_schema_ready: true }] : sql.includes("document-number:reserve") || sql.includes("document-number:validate")
       ? [{ number: n, actor_account_id: input.actorAccountId }] : [], rowCount: 1 }; }, release() { releases++; } }; } };
@@ -87,7 +87,7 @@ function actualTransferPreparationProtocol() {
     else if (sql.includes("FROM naijue_erp.sku s JOIN naijue_erp.product")) rows = [{ id: id(904), enabled: true }];
     else if (sql.includes("document-number:existing") || sql.includes("document-number:validate")) {
       const assigned = numbers.get(values[1] as string); rows = assigned ? [{ number: assigned, actor_account_id: actor.accountId }] : [];
-    } else if (sql.includes("document-number:reserve")) { allocations++; numbers.set(values[1] as string, "V2-DB-000000000001"); rows = [{ number: "V2-DB-000000000001", actor_account_id: actor.accountId }]; }
+    } else if (sql.includes("document-number:reserve")) { allocations++; numbers.set(values[1] as string, "AL-2026-10-0001"); rows = [{ number: "AL-2026-10-0001", actor_account_id: actor.accountId }]; }
     else if (sql.startsWith("INSERT INTO naijue_erp.transfer_header") && failSave) { failSave = false; throw failure; }
     return { rows, rowCount: 1 };
   }, release() {} }; } };
@@ -98,7 +98,7 @@ function actualTransferPreparationProtocol() {
 }
 test("repair QB-NUMBER-TRANSFER-01: actual prepare binds private actor/key, returns assigned number and retains it after SAVE failure/retry", async () => {
   const p = actualTransferPreparationProtocol(), draft = await p.prepare.prepareCreate(p.actor, p.proposal);
-  assert.equal(draft.header.number, "V2-DB-000000000001"); assert.equal(p.allocations(), 1);
+  assert.equal(draft.header.number, "AL-2026-10-0001"); assert.equal(p.allocations(), 1);
   const prepCalls = [...p.calls], receiptRead = prepCalls.find(c => c.sql.includes("FROM naijue_erp.operation_receipt"))!;
   assert.equal(receiptRead.values[0], p.actor.accountId); assert.match(receiptRead.values[1] as string, /^prepare-transfer:[0-9a-f-]{36}$/);
   assert.ok(!prepCalls.some(c => /INSERT INTO naijue_erp\.(operation_receipt|audit_change|transfer_header|inventory_)/.test(c.sql)));

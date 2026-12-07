@@ -81,8 +81,8 @@ export function salesFactsFixture() {
       };
       if (!table || !tables[table]) throw Error("Unexpected synthetic fact " + sql);
       rows = (values[0] as string[]).map(id => ({ ...tables[table], id }));
-    } else if (sql.includes("document-number:reserve")) { allocation = true; rows = [{ number: "V2-XS-000000000001", actor_account_id: ids.account }]; }
-    else if (sql.includes("document-number:existing") || sql.includes("document-number:validate")) rows = allocation ? [{ number: "V2-XS-000000000001", actor_account_id: ids.account }] : [];
+    } else if (sql.includes("document-number:reserve")) { allocation = true; rows = [{ number: "SA-2026-10-0001", actor_account_id: ids.account }]; }
+    else if (sql.includes("document-number:existing") || sql.includes("document-number:validate")) rows = allocation ? [{ number: "SA-2026-10-0001", actor_account_id: ids.account }] : [];
     else if (!/^(?:BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory|INSERT INTO naijue_erp\.(?:sales_|audit_change|operation_receipt))/.test(sql)
       && !sql.includes("FROM naijue_erp.sales_header") && !sql.includes("FROM naijue_erp.operation_receipt") && !sql.includes("document-number:lock")) throw Error("Unexpected synthetic SQL " + sql);
     return { rows: structuredClone(rows), rowCount: sql.startsWith("INSERT") ? 1 : rows.length };

@@ -89,8 +89,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         for (const r of sr.rows) skuMap.set(String(r.sku_id), r as Record<string, unknown>);
         if (skuMap.size !== skuIds.length) throw new ReplenishmentError("INVALID_SKU", "包含无效或已停用的商品规格");
       }
-      const seq = Number((await client.query(`SELECT nextval('naijue_erp.replenishment_order_number_seq') AS seq`)).rows[0]?.seq ?? 0);
-      const orderId = randomUUID(), number = `BH-${bizDate.slice(0, 7)}-${String(seq).padStart(4, "0")}`;
+      const orderId = randomUUID(), number = String((await client.query(`SELECT naijue_erp.next_monthly_document_number('REPLENISHMENT', $1::date) AS number`, [bizDate])).rows[0]!.number);
       await client.query(`INSERT INTO naijue_erp.replenishment_order (id,number,business_date,hall_id,store_name_snapshot,author_name,created_by_account_id,source,status,client_request_key,note,print_ready_at,print_status,print_count,trackings,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'PENDING',$9,$10,$11,'PENDING',0,'[]'::jsonb,$12,$12)`, [orderId, number, bizDate, input.hallId, storeName, authorName, actorAccountId, input.source, reqKey, note || null, readyAt, nowIso]);
       let lineNo = 1; const lines: ReplenishmentLineDto[] = [];
       for (const [skuId, qty] of qtyBySku.entries()) {

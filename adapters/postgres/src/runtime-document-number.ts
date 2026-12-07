@@ -15,8 +15,8 @@ export async function reserveRuntimeDocumentNumber(query: RuntimeDocumentNumberQ
     return checkedAllocatedDocumentNumber(value.kind, rows[0]!.number);
   }
   const inserted = (await query(`/* document-number:reserve */ INSERT INTO naijue_erp.runtime_document_number_allocation
-    (document_kind,document_id,actor_account_id) VALUES($1,$2::uuid,$3::uuid) RETURNING number,actor_account_id`,
-  [value.kind, value.documentId, value.actorAccountId])).rows;
+    (document_kind,document_id,actor_account_id,business_date) VALUES($1,$2::uuid,$3::uuid,$4::date) RETURNING number,actor_account_id`,
+  [value.kind, value.documentId, value.actorAccountId, value.businessDate ?? null])).rows;
   requireDomain(inserted.length === 1 && inserted[0]!.actor_account_id === value.actorAccountId,
     "INVALID_DOCUMENT_NUMBER", "One actual database allocation required");
   return checkedAllocatedDocumentNumber(value.kind, inserted[0]!.number);
