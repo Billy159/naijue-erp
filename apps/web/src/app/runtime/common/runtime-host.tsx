@@ -15,7 +15,7 @@ import { HttpQueryError } from '../../../transport/http-query.ts';
 
 const emptyPasswords = (): OwnPasswordFields => ({ currentPassword: '', newPassword: '', confirmation: '' });
 const captions: Readonly<Record<string, string>> = {
- transfer:'库存管理 / 调拨单列表','transfer/new':'库存管理 / 新增调拨单',purchase:'库存管理 / 进货单列表','purchase/new':'库存管理 / 新增进货单',sales:'销售管理 / 销货单列表','sales/new':'销售管理 / 新增销货单',products:'商品管理 / 商品信息',
+ transfer:'库存管理 / 调拨单列表','transfer/new':'库存管理 / 新增调拨单',purchase:'库存管理 / 进货单列表','purchase/new':'库存管理 / 新增进货单',replenish:'库存管理 / 补货表列表','replenish/new':'库存管理 / 新增补货单',sales:'销售管理 / 销货单列表','sales/new':'销售管理 / 新增销货单',products:'商品管理 / 商品信息',
  inventory: '库存管理 / 库存状况表', 'product-categories': '商品管理 / 商品分类', 'product-settings': '商品管理 / 商品设置', 'barcode-schemes': '商品管理 / 条码方案',
  'settings/stores': '基础设置 / 营业厅与仓库', 'settings/warehouses': '基础设置 / 营业厅与仓库', 'settings/parties': '基础设置 / 往来单位', customers: '基础设置 / 往来单位', suppliers: '基础设置 / 往来单位',
  'settings/staff': '基础设置 / 员工与账号', 'settings/accounts': '基础设置 / 员工与账号', 'settings/payments': '基础设置 / 收款配置', 'settings/fundAccounts': '基础设置 / 收款配置',
@@ -197,8 +197,8 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   }
   if (!canLeave()) { if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
   clearPage(); route = next; presentation.activate(next); const request = serial;
-  breadcrumb.textContent = captions[next] ?? (next.startsWith('transfer/')?'库存管理 / 调拨单':next.startsWith('purchase/')?'库存管理 / 进货单':next.startsWith('sales/')?'销售管理 / 销货单':next.startsWith('products/')?'商品管理 / 商品信息':'业务页面');
-  document.querySelectorAll<HTMLAnchorElement>('.sidebar a[data-route]').forEach(link => { const selected = link.dataset.route === next || (next === 'customers' || next === 'suppliers') && link.dataset.route === 'settings/parties' || next === 'settings/accounts' && link.dataset.route === 'settings/staff' || next.startsWith('transfer/') && link.dataset.route==='transfer' || next.startsWith('purchase/') && link.dataset.route==='purchase' || next.startsWith('sales/') && link.dataset.route==='sales' || next.startsWith('products/') && link.dataset.route==='products'; link.classList.toggle('selected', selected); if (selected) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
+  breadcrumb.textContent = captions[next] ?? (next.startsWith('transfer/')?'库存管理 / 调拨单':next.startsWith('purchase/')?'库存管理 / 进货单':next.startsWith('replenish/')?'库存管理 / 补货表':next.startsWith('sales/')?'销售管理 / 销货单':next.startsWith('products/')?'商品管理 / 商品信息':'业务页面');
+  document.querySelectorAll<HTMLAnchorElement>('.sidebar a[data-route]').forEach(link => { const selected = link.dataset.route === next || (next === 'customers' || next === 'suppliers') && link.dataset.route === 'settings/parties' || next === 'settings/accounts' && link.dataset.route === 'settings/staff' || next.startsWith('transfer/') && link.dataset.route==='transfer' || next.startsWith('purchase/') && link.dataset.route==='purchase' || next.startsWith('replenish/') && link.dataset.route==='replenish' || next.startsWith('sales/') && link.dataset.route==='sales' || next.startsWith('products/') && link.dataset.route==='products'; link.classList.toggle('selected', selected); if (selected) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
   if(replace){currentPosition=routePosition()??currentPosition;history.replaceState({replicaRoutePosition:currentPosition},'','#'+next);}
   else if(location.hash!=='#'+next){currentPosition++;history.pushState({replicaRoutePosition:currentPosition},'','#'+next);}
   else if(routePosition()===null)history.replaceState({replicaRoutePosition:currentPosition},'','#'+next);

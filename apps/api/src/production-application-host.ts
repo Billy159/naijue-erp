@@ -164,7 +164,7 @@ export async function createProductionRequestHandler(options: ProductionApplicat
       }); return;
     }
     let name: string;
-    try { name = pathname === "/" ? entry : pathname.startsWith("/assets/") ? decodeURIComponent(pathname.slice(8)) : ""; }
+    try { name = pathname === "/" || pathname.startsWith("/m/replenish/") ? entry : pathname.startsWith("/assets/") ? decodeURIComponent(pathname.slice(8)) : ""; }
     catch { return failure(response, 400); }
     const buildPrefix = `${config.build.buildId}/`;
     if (pathname.startsWith("/assets/") && name.startsWith(buildPrefix)) name = name.slice(buildPrefix.length);
