@@ -6,6 +6,7 @@ import type { InventoryPostingTransaction } from "./inventory-posting.ts";
 import type { ActorContext } from "./ports.ts";
 import type { RuntimeDocumentNumberTransaction } from "./runtime-document-number.ts";
 import type { TransferRole } from "./transfer-ports.ts";
+import type { DocumentCategorySummary } from "./sales-query-ports.ts";
 import type { TransferDetailCatalog, TransferWarehousePage, TransferWarehouseQuery } from "./transfer-query-ports.ts";
 
 export type PurchaseAction = "SAVE" | "APPROVE" | "UNAPPROVE" | "VOID";
@@ -125,7 +126,7 @@ export interface PurchaseSummary {
   readonly warehouseId: EntityId<"warehouse">; readonly warehouseName: string;
   readonly status: DocumentStatus; readonly version: Version; readonly totalAmount: MinorAmount;
   readonly incomingQuantity: bigint; readonly returnQuantity: bigint; readonly netQuantity: bigint;
-  readonly productSummary: string | null; readonly note: string | null;
+  readonly productSummary: string | null; readonly categorySummary: DocumentCategorySummary; readonly note: string | null;
   readonly responsibleStaffId: EntityId<"staff"> | null; readonly responsibleName: string | null;
   readonly createdByAccountId: EntityId<"account"> | null; readonly createdByName: string | null;
   readonly approvedByName: string | null; readonly createdAt: string | null; readonly updatedAt: string | null;
@@ -138,6 +139,7 @@ export interface PurchaseTotals {
 export interface PurchaseDetail {
   readonly document: PurchaseDocument; readonly stockBasis: "RUNTIME_LEDGER" | "CUTOFF_HISTORY";
   readonly references: PurchaseReferenceNames; readonly catalog: TransferDetailCatalog;
+  readonly categorySummary: DocumentCategorySummary;
 }
 export interface PurchaseHistoryEntry {
   readonly id: EntityId<"audit">; readonly operationId: EntityId<"operation">; readonly actorAccountId: EntityId<"account">;

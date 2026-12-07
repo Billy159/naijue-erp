@@ -12,6 +12,7 @@ import { transferCount, transferUpdatedMinute } from '../../../transfers/format.
 import { candidateQuery, CandidateScrollStatus, useCandidateScroll } from '../common/ui/candidate-scroll.tsx';
 import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import { Pagination } from '../common/ui/pagination.tsx';
+import { FullCategoryTags } from './category-tags.tsx';
 import { documentDateOrderMessage } from './date-order-message.ts';
 import { formatExactCount, formatExactMoney } from './document-list-totals.tsx';
 import { SourceDate, SourceMulti } from './source-controls.tsx';
@@ -451,7 +452,7 @@ export function PurchasesList(p: {
                     <td>{purchaseBusinessTypeLabels[row.businessType]}</td>
                     <td title={row.supplierName}>{row.supplierName}</td>
                     <td title={row.warehouseName}>{row.warehouseName}</td>
-                    <td title={row.productSummary ?? ''}>{row.productSummary ?? '—'}</td>
+                    <td>{row.categorySummary && row.categorySummary.items.length > 0 ? <FullCategoryTags summary={row.categorySummary} /> : '—'}</td>
                     <td className="tc-num">{renderQtyCell(row)}</td>
                     <td className={'tc-num' + (row.totalAmount.startsWith('-') ? ' purchase-neg' : '')}>{formatExactMoney(row.totalAmount)}</td>
                     <td title={row.responsibleName ?? ''}>{row.responsibleName ?? '—'}</td>

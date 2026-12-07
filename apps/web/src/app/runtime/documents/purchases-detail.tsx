@@ -13,6 +13,7 @@ import { purchaseDocumentOutput } from '../../../components/document-output-cont
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { transferCount } from '../../../transfers/format.ts';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
+import { FullCategoryTags } from './category-tags.tsx';
 import { DocumentDetailBack } from './document-detail-back.tsx';
 import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-footer.tsx';
 import { DocumentHistoryDialog } from './document-history-dialog.tsx';
@@ -314,6 +315,9 @@ export function PurchasesDetail(p: {
             )}
           >
             <DocumentDetailSummary styles={metrics.styles} quantity={netQtyFormatted}>
+              {p.detail.categorySummary && p.detail.categorySummary.items.length > 0 && (
+                <FullCategoryTags summary={p.detail.categorySummary} />
+              )}
               {metrics.retQty > 0n && (
                 <span>
                   进货 {transferCount(metrics.inQty.toString())}件 · 退货 <span className="purchase-neg">{transferCount(metrics.retQty.toString())}</span>件
