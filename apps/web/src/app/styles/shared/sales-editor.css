@@ -52,7 +52,7 @@
 #page .sale-editor .sale-summary-primary{gap:18px}
 #page .sale-editor .sale-summary-primary strong{font-size:13px;font-weight:600}
 #page .sale-editor .sale-summary-detail{flex-wrap:wrap;white-space:normal}
-#page .sale-editor .sale-doc-fields>.sale-payment-field{grid-column:4/-1!important;min-width:0}
+#page .sale-editor .sale-doc-fields>.sale-payment-field{grid-column:4/span 3!important;min-width:0}
 #page .sale-editor .sale-doc-fields .sale-due-value{display:flex;align-items:center;height:32px;color:var(--ca-ink);font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 #page .sale-editor .sale-payment-rows{display:grid;gap:5px;min-width:0}
 #page .sale-editor .sale-payment-row{display:grid;align-items:center;min-width:0}

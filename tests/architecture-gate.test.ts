@@ -637,3 +637,12 @@ test("architecture gate: SALESPERSON role is forbidden from UNAPPROVE in backend
   const transferDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/transfers-detail-page.tsx"), "utf8");
   assert.match(transferDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*\?\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "transfers-detail-page.tsx must hide 弃审 from SALESPERSON");
 });
+
+test("architecture gate: sales header payment field stays aligned with columns 4-6 instead of spanning into scan action column", () => {
+  const salesEditorCss = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/styles/shared/sales-editor.css"), "utf8");
+  assert.match(
+    salesEditorCss,
+    /#page \.sale-editor \.sale-doc-fields>\.sale-payment-field\{grid-column:4\/span 3!important;/,
+    "sales-editor.css must keep .sale-payment-field at grid-column: 4 / span 3 so 支付方式/资金账户/金额 stay aligned with 营业员/客户/出库仓; do not span into column 7 (.tc-gold-entry-actions)",
+  );
+});
