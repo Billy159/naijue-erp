@@ -859,7 +859,7 @@ def build_migration_sql(
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-PS')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-PS')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_fallback_guard};"
                     )
                 ps_cash_docs.append((num, str(info["date"]), pkind, pid, cash_rows, edited_fallback_guard))
@@ -868,7 +868,7 @@ def build_migration_sql(
             sup_id = pid
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
-                f"WHERE number = {sql_str(f'T-{num}-PS')} AND origin_kind = 'TPLUS_HISTORY' "
+                f"WHERE number = {sql_str(f'T-{num}-PS')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                 f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_fallback_guard};"
             )
             # Bridge holds ONLY payable_amount (cash_paid_amount = 0); ALL purchase cash settlements live in one
@@ -1168,7 +1168,7 @@ def build_migration_sql(
         else:
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
-                f"WHERE number = {sql_str(cash_doc_num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 AND {cash_emit_guard};"
+                f"WHERE number = {sql_str(cash_doc_num)} AND source_number = {sql_str(pnum)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 AND ({cash_emit_guard});"
             )
 
     # 6. Expenses (单据/费用单.xlsx: 费用单 + 现结)
@@ -1315,7 +1315,7 @@ def build_migration_sql(
                 for stale_sfx in ("", "-AP", "-RF"):
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                         f"AND ({companion_guard});"
                     )
                 continue
@@ -1401,12 +1401,12 @@ def build_migration_sql(
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'RECEIPT' AND version = 1 AND ({companion_guard});"
                 )
                 continue
@@ -1492,7 +1492,7 @@ def build_migration_sql(
             else:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'RECEIPT' AND version = 1 AND ({companion_guard});"
                 )
             # If the expense has an unpaid remainder, require a counterparty and record AP via PARTY_ADJUST
@@ -1520,7 +1520,7 @@ def build_migration_sql(
             else:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                 )
 
@@ -1650,7 +1650,7 @@ def build_migration_sql(
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             elif net_cash < ZERO:
@@ -1687,13 +1687,13 @@ def build_migration_sql(
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             else:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                 )
                 if disc != ZERO:
@@ -1715,7 +1715,7 @@ def build_migration_sql(
                     claim_doc_number(f"T-{num}", f"TPLUS_FK:{num}")
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                        f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                         f"AND ({companion_guard});"
                     )
 
@@ -1725,6 +1725,7 @@ def build_migration_sql(
     if os.path.exists(sk_path):
         sk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(sk_path).values())), "单据编号", require_header=True, required_all_cols=("单据编号", "收款金额"))
         sk_grouped: dict[str, dict[str, object]] = {}
+        retail_sk_nums: set[str] = set()
         for r in sk_rows:
             num = r.get("单据编号", "").strip()
             ccode = r.get("结算客户编码", "").strip()
@@ -1735,10 +1736,16 @@ def build_migration_sql(
                 if amt != ZERO or disc != ZERO:
                     raise ValueError(f"Receipt row with non-zero amount/discount ({amt}/{disc}) is missing document number")
                 continue
-            # Skip retail POS auto-receipts (AC-05-* / 零售客户) which already exist in sales_settlement
+            # Skip retail POS auto-receipts (AC-05-* / 零售客户) which already exist in sales_settlement;
+            # fail closed if a single receipt document mixes retail and non-retail customers.
             if ccode.startswith("AC-05") or "零售客户" in cname:
+                if num in sk_grouped:
+                    raise ValueError(f"Mixed retail and non-retail customer rows on receipt document {num}")
+                retail_sk_nums.add(num)
                 stats["skipped_retail_sk"] += 1
                 continue
+            if num in retail_sk_nums:
+                raise ValueError(f"Mixed retail and non-retail customer rows on receipt document {num}")
             acc_id = find_account_id(r.get("账号名称"))
             if num not in sk_grouped:
                 sk_grouped[num] = {
@@ -1850,7 +1857,7 @@ def build_migration_sql(
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             elif net_cash < ZERO:
@@ -1887,13 +1894,13 @@ def build_migration_sql(
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             else:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                 )
                 if disc != ZERO:
@@ -1915,7 +1922,7 @@ def build_migration_sql(
                     claim_doc_number(f"T-{num}", f"TPLUS_SK:{num}")
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                        f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                         f"AND ({companion_guard});"
                     )
 
@@ -2141,7 +2148,7 @@ def build_migration_sql(
                     if stale_sfx not in emitted_sr_companions:
                         lines.append(
                             f"DELETE FROM naijue_erp.finance_document "
-                            f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                            f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                             f"AND ({companion_guard});"
                         )
                 continue
@@ -2150,7 +2157,7 @@ def build_migration_sql(
                 if stale_sfx not in emitted_sr_companions:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                         f"AND ({companion_guard});"
                     )
 
@@ -2202,7 +2209,7 @@ def build_migration_sql(
                     )
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                 )
             elif net_total > ZERO:
@@ -2272,7 +2279,7 @@ def build_migration_sql(
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             elif net_total < ZERO:
@@ -2329,7 +2336,7 @@ def build_migration_sql(
                 claim_doc_number(f"T-{num}", f"TPLUS_BT:{num}")
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1;"
                 )
                 continue
@@ -2384,7 +2391,7 @@ def build_migration_sql(
                 claim_doc_number(f"T-{num}", f"TPLUS_OR:{num}")
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
                 )
                 continue
