@@ -7,7 +7,7 @@ import { businessDate, decimalToMinor, entityId, minorAmount, multiplyMoney, nex
 import type { BusinessDate, EntityId, MinorAmount } from "../../domain/src/values.ts";
 import { parseDocumentSkuSelection } from "./document-specification.ts";
 import { DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from "./document-payload-budget.ts";
-import { applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
+import { advanceTimestampAfter, applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type {
   PurchaseActor, PurchaseAuditValues, PurchaseCommand, PurchaseCurrentIdentity, PurchaseDependencies,
   PurchaseDetailQuery, PurchaseDocument, PurchaseHistoryQuery, PurchaseListQuery, PurchaseProductDefaultsQuery,
@@ -163,6 +163,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
         let timestamp = isPostingAction ? (previous?.header.updatedAt ?? "1970-01-01T00:00:00.000Z") : now();
         if (!isPostingAction) {
           requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "系统时间无效");
+          timestamp = advanceTimestampAfter(timestamp, [previous?.header.updatedAt]);
         }
         const operationId = newId("operation");
         const ledgerEntryIds: EntityId<"ledger">[] = [];
@@ -295,7 +296,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           await tx.lockBalances(posting.touchedKeys);
           const rawTime = now();
           requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "系统时间无效");
-          timestamp = await resolvePostLockTimestamp(tx, posting.touchedKeys, rawTime);
+          timestamp = await resolvePostLockTimestamp(tx, posting.touchedKeys, rawTime, [previous?.header.updatedAt]);
           next = {
             ...next,
             header: {
@@ -314,7 +315,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
         } else if (isPostingAction) {
           const rawTime = now();
           requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "系统时间无效");
-          timestamp = rawTime;
+          timestamp = advanceTimestampAfter(rawTime, [previous?.header.updatedAt]);
           next = {
             ...next,
             header: {

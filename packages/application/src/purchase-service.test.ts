@@ -368,4 +368,22 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
   const unapproveEntry = env.ledger.find(e => e.id === unapproveRes.ledgerEntryIds[0]);
   assert.ok(approveEntry && unapproveEntry && Date.parse(unapproveEntry.postedAt) > Date.parse(approveEntry.postedAt),
     "Sequential postings to the same key must strictly advance postedAt for unambiguous ledger ordering");
+  // SAVE and VOID after UNAPPROVE must also strictly advance updatedAt & audit occurredAt even when wall clock has not moved
+  const unapprovedDocTime = Date.parse(env.docs.get(mixedExtreme.purchaseId)!.document.header.updatedAt!);
+  await env.service.execute({
+    actor: env.admin, requestKey: "post-unapprove-save", action: "SAVE", expectedVersion: version(3),
+    proposal: {
+      purchaseId: mixedExtreme.purchaseId, businessDate: "2026-12-07", businessType: "PURCHASE",
+      supplierId: env.supplierId, warehouseId: env.warehouseId, note: "revised after unapprove",
+      lines: [{ skuId: env.skuA, quantity: "1", unitPrice: "10.00" }],
+    },
+  });
+  const savedAfterUnapproveTime = Date.parse(env.docs.get(mixedExtreme.purchaseId)!.document.header.updatedAt!);
+  assert.ok(savedAfterUnapproveTime > unapprovedDocTime, "SAVE after UNAPPROVE must strictly advance updatedAt");
+  await env.service.execute({
+    actor: env.admin, requestKey: "post-unapprove-void", action: "VOID",
+    purchaseId: mixedExtreme.purchaseId, expectedVersion: version(4),
+  });
+  const voidAfterSaveTime = Date.parse(env.docs.get(mixedExtreme.purchaseId)!.document.header.updatedAt!);
+  assert.ok(voidAfterSaveTime > savedAfterUnapproveTime, "VOID after SAVE must strictly advance updatedAt");
 });
