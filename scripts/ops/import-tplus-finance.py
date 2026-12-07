@@ -962,32 +962,37 @@ class FinanceImporter:
                             raise ValueError(
                                 f"往来期初合并表 [{sheet_name}] 存在单侧留空行 (code={code_raw!r}, name={name_raw!r})，拒绝将留空一侧视作 0 覆盖净期初余额，请显式填 0 或补全另一侧金额"
                             )
-                        if has_direct_net and not has_ar_val and not has_ap_val:
-                            net_delta = to_dec(direct_net_raw)
+                        ar_bal = pick(rec, "应收余额", "期初应收")
+                        ar = (
+                            to_dec(ar_bal)
+                            if ar_bal is not None and clean_str(ar_bal) != ""
+                            else (
+                                to_dec(pick(rec, "应收账款"))
+                                + to_dec(pick(rec, "期初收入单"))
+                                + to_dec(pick(rec, "其它应收", "其他应收"))
+                                - to_dec(pick(rec, "预收账款"))
+                            )
+                        )
+                        ap_bal = pick(rec, "应付余额", "期初应付")
+                        ap = (
+                            to_dec(ap_bal)
+                            if ap_bal is not None and clean_str(ap_bal) != ""
+                            else (
+                                to_dec(pick(rec, "应付账款"))
+                                + to_dec(pick(rec, "期初费用单"))
+                                + to_dec(pick(rec, "其它应付", "其他应付"))
+                                - to_dec(pick(rec, "预付账款"))
+                            )
+                        )
+                        if has_direct_net:
+                            direct_net = to_dec(direct_net_raw)
+                            if has_ar_val and has_ap_val and (ar - ap) != direct_net:
+                                raise ValueError(
+                                    f"往来期初合并表 [{sheet_name}] 同时填写净应收 ({direct_net}) 与应收/应付明细 ({ar} - {ap}) 但不一致 (code={code_raw!r}, name={name_raw!r})"
+                                )
+                            net_delta = direct_net
                         else:
-                            ar_bal = pick(rec, "应收余额", "期初应收")
-                            ar = (
-                                to_dec(ar_bal)
-                                if ar_bal is not None and clean_str(ar_bal) != ""
-                                else (
-                                    to_dec(pick(rec, "应收账款"))
-                                    + to_dec(pick(rec, "期初收入单"))
-                                    + to_dec(pick(rec, "其它应收", "其他应收"))
-                                    - to_dec(pick(rec, "预收账款"))
-                                )
-                            )
-                            ap_bal = pick(rec, "应付余额", "期初应付")
-                            ap = (
-                                to_dec(ap_bal)
-                                if ap_bal is not None and clean_str(ap_bal) != ""
-                                else (
-                                    to_dec(pick(rec, "应付账款"))
-                                    + to_dec(pick(rec, "期初费用单"))
-                                    + to_dec(pick(rec, "其它应付", "其他应付"))
-                                    - to_dec(pick(rec, "预付账款"))
-                                )
-                            )
-                            net_delta = ar - ap if (has_ar_val or has_ap_val) else to_dec(direct_net_raw)
+                            net_delta = ar - ap
                     if not clean_str(code_raw) and not clean_str(name_raw) and net_delta == 0:
                         continue
                     party = self.resolve_party(code_raw, name_raw, prefer=prefer)
