@@ -158,16 +158,22 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     return { ...detail, status: "WITHDRAWN", canWithdraw: false };
   }
-  async shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED"): Promise<{ readonly updatedCount: number }> {
+  async shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED", expectedTrackingNos?: readonly string[]): Promise<{ readonly updatedCount: number }> {
     const ids = [...new Set(orderIds.map(s => s.trim()).filter(Boolean))];
     if (!ids.length || ids.length > 50) throw new ReplenishmentError("INVALID_INPUT", "请选择 1 至 50 张补货单");
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const cr = await client.query(`SELECT id,hall_id,status FROM naijue_erp.replenishment_order WHERE id=ANY($1::uuid[]) AND status<>'WITHDRAWN' FOR UPDATE`, [ids]);
+      const cr = await client.query(`SELECT id,hall_id,status,trackings FROM naijue_erp.replenishment_order WHERE id=ANY($1::uuid[]) AND status<>'WITHDRAWN' FOR UPDATE`, [ids]);
       if (cr.rows.length !== ids.length) throw new ReplenishmentError("NOT_FOUND", "包含不存在或已撤回的补货单", 404);
       const wantStatus = ids.length > 1 ? "PENDING" : expectedStatus;
       if (wantStatus && cr.rows.some(r => String(r.status) !== wantStatus)) throw new ReplenishmentError("STATUS_CONFLICT", "补货单状态已被他人更新，请刷新列表后重试", 409);
+      if (wantStatus === "COMPLETED" && expectedTrackingNos !== undefined) {
+        const curNos = parseTrackings(cr.rows[0]?.trackings).map(t => t.no);
+        if (curNos.length !== expectedTrackingNos.length || curNos.some((no, idx) => no !== expectedTrackingNos[idx])) {
+          throw new ReplenishmentError("STATUS_CONFLICT", "物流单号已被他人更新，请刷新后重试", 409);
+        }
+      }
       if (ids.length > 1 && new Set(cr.rows.map(r => String(r.hall_id))).size > 1) throw new ReplenishmentError("CROSS_STORE_BATCH", "批量合箱发货仅支持同一家门店的补货单", 400);
       await client.query(`UPDATE naijue_erp.replenishment_order SET status='COMPLETED',trackings=$2::jsonb,completed_at=COALESCE(completed_at,$3),completed_by_account_id=COALESCE(completed_by_account_id,$4),updated_at=$3 WHERE id=ANY($1::uuid[])`, [ids, JSON.stringify(trackings), this.now(), actorAccountId]);
       await client.query("COMMIT");

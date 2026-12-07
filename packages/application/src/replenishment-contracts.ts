@@ -28,7 +28,7 @@ export interface ReplenishmentStorePort {
   listOrders(filter: ReplenishmentListFilter, restrictHallId: string | null): Promise<ReplenishmentListPageDto>;
   getOrderDetail(orderId: string, restrictHallId: string | null): Promise<ReplenishmentOrderDetailDto | null>;
   withdrawOrder(orderId: string, restrictHallId: string | null, requireSource?: ReplenishmentSource): Promise<ReplenishmentOrderDetailDto>;
-  shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED"): Promise<{ readonly updatedCount: number }>;
+  shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED", expectedTrackingNos?: readonly string[]): Promise<{ readonly updatedCount: number }>;
   revertToPending(orderId: string): Promise<void>;
   markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly mode?: "claim" | "confirm" | "release"; readonly expectedClaimedAt?: string }): Promise<{ readonly printCount: number; readonly printedAt: string; readonly claimedAt?: string }>;
   pollForPrintAgent(input: { readonly printerName: string | null; readonly printerStatus: "ONLINE" | "ERROR"; readonly errorMessage: string | null }): Promise<{ readonly orders: readonly ReplenishmentOrderDetailDto[]; readonly inWindow: boolean }>;
