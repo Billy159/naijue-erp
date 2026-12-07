@@ -118,20 +118,22 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     finally { setSyncingEdit(false); }
   };
 
+  const initialRequestedItems = useMemo(() => batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity })), [batch]);
+  const hasRemainingRequested = initialRequestedItems.some(it => !printedKeys.has(it.skuId));
   const handleRefreshRemaining = async () => {
-    const unprinted = curBatch.readyItems.filter(it => !printedKeys.has(it.skuId));
+    const unprinted = initialRequestedItems.filter(it => !printedKeys.has(it.skuId));
     if (unprinted.length === 0) return;
     setRefreshingStale(true); setErrorMsg(null);
     try {
-      const fresh = await api.resolvePrintBatch({ labelKind: curBatch.labelKind, items: unprinted.map(it => ({ skuId: it.skuId, quantity: it.quantity })) });
+      const fresh = await api.resolvePrintBatch({ labelKind: curBatch.labelKind, items: unprinted });
       setCurBatch(prev => ({
         ...prev,
         readyItems: [...prev.readyItems.filter(it => printedKeys.has(it.skuId)), ...fresh.readyItems],
-        missingTemplates: [...prev.missingTemplates.filter(m => !fresh.missingTemplates.some(n => n.productId === m.productId)), ...fresh.missingTemplates],
-        missingBarcodes: [...prev.missingBarcodes.filter(m => !fresh.missingBarcodes.some(n => n.skuId === m.skuId)), ...fresh.missingBarcodes],
+        missingTemplates: [...batch.missingTemplates.filter(m => !fresh.readyItems.some(r => r.productId === m.productId) && !fresh.missingTemplates.some(n => n.productId === m.productId)), ...fresh.missingTemplates],
+        missingBarcodes: [...batch.missingBarcodes.filter(m => !fresh.readyItems.some(r => r.skuId === m.skuId) && !fresh.missingBarcodes.some(n => n.skuId === m.skuId)), ...fresh.missingBarcodes],
       }));
       setStaleDetected(false);
-      setSuccessMsg('已刷新剩余未打印规格的最新状态（已失效规格已移入缺项提示，已打印规格不会重复打印）');
+      setSuccessMsg('已刷新剩余未打印规格的最新状态（已失效规格已移入缺项提示，补齐后可再次刷新恢复，已打印规格不会重复打印）');
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '刷新剩余规格失败'); }
     finally { setRefreshingStale(false); }
   };
@@ -203,8 +205,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
             <button type="button" className="btn" onClick={() => void refreshBridge()} disabled={probing || printing}>重新检测</button>
           </div>
         </div>
-        {curBatch.missingTemplates.length > 0 && <div className="lp-alert lp-alert-warn" role="status"><strong>待补模板/失效规格（以下 {curBatch.missingTemplates.length} 项未参与本次打印）：</strong><span>{curBatch.missingTemplates.map(m => `${m.productCode} ${m.productName}`).join('、')}</span></div>}
-        {curBatch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {curBatch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{curBatch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span></div>}
+        {curBatch.missingTemplates.length > 0 && <div className="lp-alert lp-alert-warn" role="status"><strong>待补模板/失效规格（以下 {curBatch.missingTemplates.length} 项未参与本次打印）：</strong><span>{curBatch.missingTemplates.map(m => `${m.productCode} ${m.productName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
+        {curBatch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {curBatch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{curBatch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
         {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请逐组换带打印：</span>{widthGroups.map(g => <button key={g.width} type="button" disabled={printing} className={`lp-chip ${selectedWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
         {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
         {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}

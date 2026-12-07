@@ -63,6 +63,8 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
     catch (err) { setError(err instanceof Error ? err.message : '加载标签打印数据失败'); }
     finally { setResolving(false); }
   };
+  const isValidQtyText = (raw: string) => { const t = raw.trim(); return t === '' || (/^[0-9]+$/.test(t) && Number(t) <= 1_000_000); };
+  const hasInvalidQty = mergedLines.some(ln => !isValidQtyText(qtys[ln.skuId] ?? ''));
   return (
     <>
       <button type="button" className="lp-link-btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled} onClick={() => openPicker('PRICE_TAG')}>打价格牌</button>
@@ -78,15 +80,15 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
                 <tbody>{mergedLines.map(ln => (
                   <tr key={ln.skuId}>
                     <td><strong>{ln.sizeName}</strong></td><td>{ln.quantity}</td>
-                    <td><input type="text" inputMode="numeric" className="lp-qty-input" value={qtys[ln.skuId] ?? ''} onChange={e => { const v = e.target.value.trim(); if (v === '' || (/^[0-9]+$/.test(v) && Number(v) <= 1_000_000)) setQtys(prev => ({ ...prev, [ln.skuId]: v })); }} /></td>
-                    <td className="num"><button type="button" className="lp-link-btn" disabled={resolving} onClick={() => { const raw = (qtys[ln.skuId] ?? '').trim(); if (raw !== '' && Number(raw) <= 0) { setError('请输入大于 0 的打印张数'); return; } void resolveItems(pickKind, [{ skuId: ln.skuId, quantity: raw === '' ? 1 : Number(raw) }]); }}>只打此码</button></td>
+                    <td><input type="text" inputMode="numeric" className="lp-qty-input" style={!isValidQtyText(qtys[ln.skuId] ?? '') ? { borderColor: '#f53f3f', color: '#cb2634' } : undefined} value={qtys[ln.skuId] ?? ''} onChange={e => { setError(null); setQtys(prev => ({ ...prev, [ln.skuId]: e.target.value })); }} /></td>
+                    <td className="num"><button type="button" className="lp-link-btn" disabled={resolving} onClick={() => { const raw = (qtys[ln.skuId] ?? '').trim(); if (!isValidQtyText(raw) || (raw !== '' && Number(raw) <= 0)) { setError('打印张数必须为 1 ~ 1,000,000 之间的正整数'); return; } void resolveItems(pickKind, [{ skuId: ln.skuId, quantity: raw === '' ? 1 : Number(raw) }]); }}>只打此码</button></td>
                   </tr>
                 ))}</tbody>
               </table>
             </div>
             <div className="lp-modal-foot">
               <button type="button" className="btn" onClick={() => setPickKind(null)} disabled={resolving}>取消</button>
-              <button type="button" className="btn primary" disabled={resolving} onClick={() => void resolveItems(pickKind, mergedLines.map(ln => ({ skuId: ln.skuId, quantity: Number(qtys[ln.skuId] ?? 0) })).filter(it => Number.isSafeInteger(it.quantity) && it.quantity > 0))}>{resolving ? '准备中…' : '预览并打印选中尺码'}</button>
+              <button type="button" className="btn primary" disabled={resolving} onClick={() => { if (hasInvalidQty) { setError('存在无效或超过 1,000,000 的打印张数，请先修正为整数后再打印'); return; } void resolveItems(pickKind, mergedLines.map(ln => ({ skuId: ln.skuId, quantity: Number((qtys[ln.skuId] ?? '').trim() || 0) })).filter(it => Number.isSafeInteger(it.quantity) && it.quantity > 0)); }}>{resolving ? '准备中…' : '预览并打印选中尺码'}</button>
             </div>
           </div>
         </div>

@@ -101,7 +101,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     setDefaultDraft(draft);
   }, [activeGroup, activeFitId, activeScope]);
 
-  const totalSelectedQty = useMemo(() => Object.values(qtyMap).reduce((s, v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? s + n : s; }, 0), [qtyMap]);
+  const isValidQtyText = (v: string) => { const t = v.trim(); return t === '' || (/^[0-9]+$/.test(t) && Number(t) <= 1_000_000); };
+  const hasInvalidQty = useMemo(() => Object.values(qtyMap).some(v => !isValidQtyText(v)), [qtyMap]);
+  const totalSelectedQty = useMemo(() => Object.values(qtyMap).reduce((s, v) => { const t = v.trim(); if (!/^[0-9]+$/.test(t)) return s; const n = Number(t); return Number.isSafeInteger(n) && n > 0 && n <= 1_000_000 ? s + n : s; }, 0), [qtyMap]);
   const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
 
   const handleResolveAndOpenModal = async (items: readonly { skuId: string; quantity: number }[]) => {
@@ -302,7 +304,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                             const missingBc = labelKind === 'PRICE_TAG' && !cell.mainBarcode, val = qtyMap[cell.skuId] ?? '', sizeText = formatLabelSizeText(cell.offlineModel, cell.offlineSpec, sz.sizeName);
                             return (
                               <td key={sz.sizeId}><div className="lp-cell-box">
-                                <input type="text" inputMode="numeric" aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`} className={`lp-qty-input ${Number(val) > 0 ? 'has-qty' : ''}`} placeholder="0" disabled={missingBc} value={val} onChange={e => { const v = e.target.value.trim(); if (v === '' || (/^[0-9]+$/.test(v) && Number(v) <= 1_000_000)) setQtyMap(prev => ({ ...prev, [cell.skuId]: v })); }} />
+                                <input type="text" inputMode="numeric" aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`} className={`lp-qty-input ${isValidQtyText(val) && Number(val.trim()) > 0 ? 'has-qty' : ''}`} style={!isValidQtyText(val) ? { borderColor: '#f53f3f', color: '#cb2634' } : undefined} placeholder="0" disabled={missingBc} value={val} onChange={e => setQtyMap(prev => ({ ...prev, [cell.skuId]: e.target.value }))} />
                                 <span className="lp-cell-model" title={sizeText}>{sizeText}</span>
                                 {missingBc ? <span className="lp-cell-nobc">缺主条码</span> : <button type="button" className="lp-cell-quick" disabled={!workspace.template || resolvingBatch} onClick={() => void handleResolveAndOpenModal([{ skuId: cell.skuId, quantity: 1 }])}>只打1张</button>}
                               </div></td>
@@ -315,10 +317,10 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                 </table>
               </div>
               <div className="lp-footer-bar">
-                <div className="lp-muted">已填写共 <strong style={{ color: '#1d2129', fontSize: 14 }}>{totalSelectedQty}</strong> 张{labelKind === 'PRICE_TAG' ? '价格牌 · 双排价格牌自动按同尺码配对排版' : '洗水唛'}</div>
+                <div className="lp-muted">已填写共 <strong style={{ color: '#1d2129', fontSize: 14 }}>{totalSelectedQty}</strong> 张{labelKind === 'PRICE_TAG' ? '价格牌 · 双排价格牌自动按同尺码配对排版' : '洗水唛'}{hasInvalidQty && <span style={{ color: '#cb2634', marginLeft: 8 }}>存在无效或超限数量（需为 0~1,000,000 整数）</span>}</div>
                 <div className="lp-toolbar-right">
-                  <button type="button" className="btn" onClick={() => setQtyMap({})} disabled={totalSelectedQty === 0}>清空数量</button>
-                  <button type="button" className="btn primary" disabled={totalSelectedQty === 0 || !workspace.template || resolvingBatch} onClick={() => void handleResolveAndOpenModal(Object.entries(qtyMap).map(([skuId, raw]) => ({ skuId, quantity: Number(raw) })).filter(it => Number.isSafeInteger(it.quantity) && it.quantity > 0))}>{resolvingBatch ? '准备中…' : `预览并打印 (${totalSelectedQty} 张)`}</button>
+                  <button type="button" className="btn" onClick={() => setQtyMap({})} disabled={Object.values(qtyMap).every(v => v.trim() === '')}>清空数量</button>
+                  <button type="button" className="btn primary" disabled={hasInvalidQty || totalSelectedQty === 0 || !workspace.template || resolvingBatch} onClick={() => { if (hasInvalidQty) { setWsError('存在无效或超限打印张数，请修正后再打印'); return; } void handleResolveAndOpenModal(Object.entries(qtyMap).map(([skuId, raw]) => ({ skuId, quantity: Number(raw.trim()) })).filter(it => Number.isSafeInteger(it.quantity) && it.quantity > 0)); }}>{resolvingBatch ? '准备中…' : `预览并打印 (${totalSelectedQty} 张)`}</button>
                 </div>
               </div>
             </>
