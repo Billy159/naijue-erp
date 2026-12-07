@@ -46,9 +46,9 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
   const closeModal = () => { if (busy) return; const active = claimedRef.current; claimedRef.current = null; if (active) void p.client.markPrinted(active.orderId, undefined, 'release', active.claimedAt).catch(() => {}); setClaimedAt(null); p.onClose(); };
   const triggerPrint = async () => {
     setBusy(true); setErr('');
+    const prevLease = claimedRef.current?.orderId === order.id ? claimedRef.current.claimedAt : undefined;
     let newlyAcquiredLease: string | null = null;
     try {
-      const prevLease = claimedRef.current?.orderId === order.id ? claimedRef.current.claimedAt : undefined;
       const c = await p.client.markPrinted(order.id, undefined, 'claim', prevLease);
       newlyAcquiredLease = c.claimedAt ?? null;
       if (!mountedRef.current) {
@@ -56,6 +56,7 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
         return;
       }
       claimedRef.current = newlyAcquiredLease ? { orderId: order.id, claimedAt: newlyAcquiredLease } : null;
+      if (prevLease) setClaimedAt(newlyAcquiredLease);
       const fresh = (await p.client.getDetail(order.id)).order;
       if (!mountedRef.current) {
         if (newlyAcquiredLease) void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
@@ -65,10 +66,10 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
       const printDoc: ReplenishmentOrderDetailDto = { ...fresh, printCount: fresh.printCount + 1, printedAt: new Date().toISOString() };
       setLive(fresh); setClaimedAt(newlyAcquiredLease); openReplenishmentPrintWindow(printDoc);
     } catch (e) {
-      if (newlyAcquiredLease) {
+      if (newlyAcquiredLease && !prevLease) {
         if (claimedRef.current?.claimedAt === newlyAcquiredLease) claimedRef.current = null;
         void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
-      } else if (e instanceof ReplenishmentHttpError && e.status === 409) {
+      } else if (!newlyAcquiredLease && e instanceof ReplenishmentHttpError && e.status === 409) {
         claimedRef.current = null;
         if (mountedRef.current) setClaimedAt(null);
       }
