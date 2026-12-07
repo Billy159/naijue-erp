@@ -23,7 +23,7 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
   useEffect(() => { setErr(''); setLive(p.order); }, [p.order]);
   if (!live) return null;
   const order = live, html = buildReplenishmentA4PrintHtml(order);
-  const triggerPrint = async () => { setBusy(true); setErr(''); try { const fresh = (await p.client.getDetail(order.id)).order; setLive(fresh); openReplenishmentPrintWindow(fresh); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法打印'); } finally { setBusy(false); } };
+  const triggerPrint = async () => { setBusy(true); setErr(''); try { const fresh = (await p.client.getDetail(order.id)).order; setLive(fresh); if (fresh.printClaimed && fresh.printStatus === 'PENDING') { setErr('仓库自动打印机正在出纸，请稍候避免重复打印'); return; } openReplenishmentPrintWindow(fresh); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法打印'); } finally { setBusy(false); } };
   const markDone = async () => { setBusy(true); setErr(''); try { const res = await p.onPrinted(order), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; setLive(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
   return (
     <StandardOverlay title={`打印预览 · ${order.number}（${order.storeName}）`} closeLabel="关闭打印预览" close={p.onClose} closePlacement="header" width={900} footer={

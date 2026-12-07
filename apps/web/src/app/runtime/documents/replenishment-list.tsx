@@ -10,10 +10,10 @@ import { Pagination } from '../common/ui/pagination.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentSettingsModal, ReplenishmentShipModal } from './replenishment-modals.tsx';
 import { SourceDate, SourceSingle } from './source-controls.tsx';
 
-export interface ReplenishmentListViewState { draft: ReplenishmentListFilter; applied: ReplenishmentListFilter; page: number; pageSize: 20 | 50 | 100 | 200; more: boolean }
+export interface ReplenishmentListViewState { draft: ReplenishmentListFilter; applied: ReplenishmentListFilter; page: number; pageSize: 20 | 50 | 100 | 200; more: boolean; retryWithdraws: { id: string; number: string }[] }
 export function newReplenishmentListViewState(): ReplenishmentListViewState {
   const empty: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' };
-  return { draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20, more: false };
+  return { draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20, more: false, retryWithdraws: [] };
 }
 
 const STATUS_OPTS = [{ value: 'PENDING', label: '待处理' }, { value: 'COMPLETED', label: '已完成' }];
@@ -24,7 +24,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
   const [more, setMore] = useState(p.view.more), [busy, setBusy] = useState(false), [error, setError] = useState(''), [pageData, setPageData] = useState<ReplenishmentListPageDto | null>(null);
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [config, setConfig] = useState<ReplenishmentConfigDto | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set()), [shipTargets, setShipTargets] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
-  const [printOrder, setPrintOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [logisticsOrder, setLogisticsOrder] = useState<ReplenishmentOrderSummaryDto | null>(null), [settingsOpen, setSettingsOpen] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string }[]>([]);
+  const [printOrder, setPrintOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [logisticsOrder, setLogisticsOrder] = useState<ReplenishmentOrderSummaryDto | null>(null), [settingsOpen, setSettingsOpen] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string }[]>(() => p.view.retryWithdraws);
   const reqCtrl = useRef<AbortController | null>(null), withdrawingRef = useRef(false);
 
   const loadList = (f: ReplenishmentListFilter, page: number, pageSize: 20 | 50 | 100 | 200) => {
@@ -66,7 +66,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
 
   const handleReset = () => { const e: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' }; setDraft(e); loadList(e, 1, p.view.pageSize); };
   const handleOpenPrint = async (id: string) => { try { setPrintOrder((await p.client.getDetail(id, p.scope.signal)).order); } catch (err) { p.notify(err instanceof Error ? err.message : '读取打印数据失败'); } };
-  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(id); setRetryWithdraws(prev => prev.filter(x => x.id !== id)); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { setRetryWithdraws(prev => prev.some(x => x.id === id) ? prev : [...prev, { id, number }]); p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
+  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(id); p.view.retryWithdraws = p.view.retryWithdraws.filter(x => x.id !== id); setRetryWithdraws([...p.view.retryWithdraws]); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { if (!p.view.retryWithdraws.some(x => x.id === id)) p.view.retryWithdraws = [...p.view.retryWithdraws, { id, number }]; setRetryWithdraws([...p.view.retryWithdraws]); p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
 
   return (
     <section className="tc-workbench tc-list" data-document-list="replenishment">

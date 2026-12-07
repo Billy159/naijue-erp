@@ -14,7 +14,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   const [note, setNote] = useState(''), [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]);
   const [activeProduct, setActiveProduct] = useState<ReplenishmentProductStockDto | null>(null), [activeColor, setActiveColor] = useState('');
   const [cart, setCart] = useState<Record<string, CartItem>>({}), [orders, setOrders] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
-  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string }[]>([]);
+  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string; hallId: string }[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null), streamRef = useRef<MediaStream | null>(null), timerRef = useRef<number | undefined>(undefined), toastTimer = useRef<number | undefined>(undefined), submitKey = useRef(`wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const showToast = (m: string) => { setToast(m); window.clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(''), 3400); };
   const stopCamera = () => { setScanning(false); streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; };
@@ -62,16 +62,16 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
       try { setOrders((await client.listOrders(hallId)).items); } catch {}
     } catch (e) { showToast(e instanceof Error ? e.message : '提交失败'); } finally { setBusy(false); }
   };
-  const withdraw = async (id: string, number: string) => {
+  const withdraw = async (id: string, number: string, targetHallId = hallId) => {
     if (busy) return;
     if ((Object.keys(cart).length > 0 || note.trim()) && !window.confirm('当前填单页还有未提交的内容，撤回历史单将覆盖当前草稿，是否继续？')) return;
     setBusy(true);
     try {
-      const r = await client.withdrawOrder(id, hallId), next: Record<string, CartItem> = {};
+      const r = await client.withdrawOrder(id, targetHallId), next: Record<string, CartItem> = {};
       for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: colorLabelOf(l), sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? null };
       setRetryWithdraws(prev => prev.filter(x => x.id !== id)); setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
-      try { setOrders((await client.listOrders(hallId)).items); } catch {}
-    } catch (e) { setRetryWithdraws(prev => prev.some(x => x.id === id) ? prev : [...prev, { id, number }]); showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
+      try { setOrders((await client.listOrders(r.order.hallId)).items); } catch {}
+    } catch (e) { setRetryWithdraws(prev => prev.some(x => x.id === id) ? prev : [...prev, { id, number, hallId: targetHallId }]); showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
   };
 
   if (linkError) return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f4f5f7', padding: 24 }}><div style={{ background: '#fff', borderRadius: 16, padding: 24, textAlign: 'center', maxWidth: 340, width: '100%' }}><div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>补货表链接不可用</div><div style={{ fontSize: 13, color: '#86909c' }}>{linkError}</div></div></div>;
@@ -132,7 +132,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
           {retryWithdraws.map(rw => (
             <div key={rw.id} style={{ background: '#fff3e0', color: '#b25e09', borderRadius: 10, padding: '10px 12px', fontSize: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <span>撤回 {rw.number} 未收到结果，可重试恢复明细</span>
-              <button type="button" disabled={busy} onClick={() => void withdraw(rw.id, rw.number)} style={{ border: 0, borderRadius: 6, background: '#b25e09', color: '#fff', padding: '5px 10px', fontSize: 12, fontWeight: 500, cursor: 'pointer', flexShrink: 0 }}>重试恢复</button>
+              <button type="button" disabled={busy} onClick={() => void withdraw(rw.id, rw.number, rw.hallId)} style={{ border: 0, borderRadius: 6, background: '#b25e09', color: '#fff', padding: '5px 10px', fontSize: 12, fontWeight: 500, cursor: 'pointer', flexShrink: 0 }}>重试恢复</button>
             </div>
           ))}
           {ordersErr ? <div style={{ padding: 28, textAlign: 'center', color: '#b42318', fontSize: 13 }}>{ordersErr}</div> : !orders.length ? <div style={{ padding: 40, textAlign: 'center', color: '#86909c', fontSize: 13 }}>本店暂无补货记录</div> : orders.map(o => {
@@ -143,7 +143,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
                 <div style={{ color: '#86909c', marginBottom: 6 }}>{formatBeijingTime(o.createdAt)} · {o.authorName} · 共 {o.totalQuantity} 件</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{o.categories.length ? o.categories.map(c => <span key={c.categoryName} style={{ background: '#f2f3f5', color: '#4e5969', padding: '2px 7px', borderRadius: 4 }}>{c.categoryName} {c.quantity}</span>) : <span style={{ color: '#86909c' }}>仅备注</span>}</div>
                 {o.note && <div style={{ color: '#86909c', marginTop: 6 }}>备注：{o.note}</div>}
-                {o.canWithdraw && o.source === 'WECHAT' && <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f2f3f5', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ background: '#e8f3ff', color: '#165dff', padding: '2px 8px', borderRadius: 4 }}>缓冲期内可撤回</span><button type="button" onClick={() => void withdraw(o.id, o.number)} style={{ border: 0, background: 'transparent', color: '#b42318', fontWeight: 500, cursor: 'pointer' }}>撤回</button></div>}
+                {o.canWithdraw && o.source === 'WECHAT' && <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f2f3f5', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ background: '#e8f3ff', color: '#165dff', padding: '2px 8px', borderRadius: 4 }}>缓冲期内可撤回</span><button type="button" onClick={() => void withdraw(o.id, o.number, o.hallId)} style={{ border: 0, background: 'transparent', color: '#b42318', fontWeight: 500, cursor: 'pointer' }}>撤回</button></div>}
                 {isDone && o.trackings.map((tk, idx) => { const tr = tracksByNo[tk.no]; return <div key={tk.no} style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f2f3f5' }}><div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}><span style={{ fontFamily: 'monospace', fontWeight: 500 }}>{o.trackings.length > 1 ? `箱${idx + 1} · ` : ''}{tk.carrier} {tk.no}</span><button type="button" onClick={() => { void navigator.clipboard?.writeText(tk.no).catch(() => {}); showToast(`已复制 ${tk.no}`); }} style={{ border: 0, background: 'transparent', color: '#165dff', cursor: 'pointer' }}>复制</button></div>{tr?.tracks.length ? <div style={{ background: '#f7f8fa', borderRadius: 8, padding: 8, color: '#4e5969' }}>{tr.tracks[0]!.time} {tr.tracks[0]!.description}</div> : <div style={{ background: '#f7f8fa', borderRadius: 8, padding: '6px 8px', display: 'flex', justifyContent: 'space-between', color: '#86909c' }}><span>点击直查完整物流</span><a href={tr?.queryUrl ?? `https://www.kuaidi100.com/chaxun?nu=${encodeURIComponent(tk.no)}`} target="_blank" rel="noopener noreferrer" style={{ color: '#165dff', textDecoration: 'none' }}>查轨迹 →</a></div>}</div>; })}
                 {isDone && !o.trackings.length && <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f2f3f5', color: '#86909c' }}>已完成（无单号 / 自送）</div>}
               </div>
