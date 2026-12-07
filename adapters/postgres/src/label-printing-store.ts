@@ -20,7 +20,7 @@ type DefaultRec = { readonly sizeGroupId: string; readonly fitId: string | null;
 type OverrideRec = { readonly productId: string; readonly fitId: string; readonly sizeId: string; readonly offlineModel: string; readonly offlineSpec: string };
 
 const stamp = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-const mapSchemaErr = (e: unknown): unknown => (e && typeof e === "object" && (e as { code?: unknown }).code === "42P01") ? new DomainError("SERVICE_UNAVAILABLE", "标签打印数据表尚未初始化，请联系管理员先执行 0009_label_printing.sql 数据库迁移") : e;
+const mapSchemaErr = (e: unknown): unknown => (e && typeof e === "object" && (e as { code?: unknown }).code === "42P01") ? new DomainError("SERVICE_UNAVAILABLE", "标签打印数据表尚未初始化，请联系管理员先执行 0010_label_printing.sql 数据库迁移") : e;
 function checkedPage(raw: number | undefined, fb: number, max: number): number {
   const n = raw === undefined ? fb : raw;
   requireDomain(typeof n === "number" && Number.isSafeInteger(n) && n >= 1 && n <= max, "INVALID_QUERY", "分页参数超出有效范围");
