@@ -493,6 +493,10 @@ def build_migration_sql(
 
     for (pkind, pid), (odate, net_val) in opening_party_net.items():
         if net_val == ZERO:
+            lines.append(
+                f"DELETE FROM naijue_erp.finance_opening_party "
+                f"WHERE party_kind = {sql_str(pkind)} AND party_id = {sql_party_id_expr(pkind, pid)};"
+            )
             continue
         lines.append(
             f"INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note) "
@@ -556,9 +560,26 @@ def build_migration_sql(
             cash_rows = ps_cash_by_num.get(num, [])
             # Keep 1st settlement account on bridge row; preserve 2nd+ accounts (both positive payments & negative return refunds) as separate docs so every account and AP net conserve exactly
             cash_paid, cash_acc = (cash_rows[0] if cash_rows else (ZERO, None))
+            current_extra_nums: list[str] = []
             for extra_idx, (extra_amt, extra_acc) in enumerate(cash_rows[1:], start=2):
                 if extra_amt != ZERO:
-                    ps_extra_payments.append((f"{num}#CASH{extra_idx}", str(info["date"]), sup_id, extra_acc, extra_amt))
+                    cash_key = f"{num}#CASH{extra_idx}"
+                    current_extra_nums.append(f"T-{cash_key}")
+                    ps_extra_payments.append((cash_key, str(info["date"]), sup_id, extra_acc, extra_amt))
+            # Remove any stale untouched version=1 extra purchase cash docs if a re-run reduced the split count
+            if current_extra_nums:
+                keep_arr = "ARRAY[" + ",".join(sql_str(n) for n in current_extra_nums) + "]::text[]"
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(num)} "
+                    f"AND number LIKE {sql_str(f'T-{num}#CASH%')} AND NOT (number = ANY({keep_arr}));"
+                )
+            else:
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(num)} "
+                    f"AND number LIKE {sql_str(f'T-{num}#CASH%')};"
+                )
             if payable == ZERO and cash_paid == ZERO:
                 continue
             bid = det_uuid("purchase_bridge", num)
@@ -593,24 +614,35 @@ def build_migration_sql(
         source_creator: str | None = None,
         doc_lines: list[tuple[str, Decimal, str | None]] | None = None,
         settlements: list[tuple[str, Decimal]] | None = None,
+        require_parent_synced_number: str | None = None,
     ) -> None:
         if total_amount <= ZERO:
             return
         did = det_uuid("finance_doc", doc_key)
-        lines.append(
-            f"WITH synced AS ("
-            f"INSERT INTO naijue_erp.finance_document ("
-            f"id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction, "
-            f"scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount, "
-            f"note, origin_kind, source_number, source_creator_name, source_approver_name, version"
-            f") VALUES ("
+        values_sql = (
             f"{sql_str(did)}::uuid, {sql_str(number)}, {sql_str(doc_kind)}, {sql_str(business_date)}::date, 'APPROVED', "
             f"{sql_str(party_kind)}, {sql_party_id_expr(party_kind, party_id)}, {sql_str(adjust_direction)}, "
             f"{sql_str(scope_kind)}, {sql_str(hall_id) + '::uuid' if hall_id else 'NULL'}, "
             f"{sql_str(from_account_id) + '::uuid' if from_account_id else 'NULL'}, {sql_str(to_account_id) + '::uuid' if to_account_id else 'NULL'}, "
             f"{total_amount}, {discount_amount}, {sql_str(note)}, 'TPLUS_HISTORY', {sql_str(source_number)}, "
             f"{sql_str(source_creator)}, 'T+历史审核', 1"
-            f") ON CONFLICT (number) DO UPDATE SET "
+        )
+        if require_parent_synced_number:
+            src_clause = (
+                f"SELECT {values_sql} WHERE EXISTS ("
+                f"SELECT 1 FROM naijue_erp.finance_document p JOIN _tplus_inserted_docs ins ON ins.doc_id = p.id "
+                f"WHERE p.number = {sql_str(require_parent_synced_number)})"
+            )
+        else:
+            src_clause = f"VALUES ({values_sql})"
+        lines.append(
+            f"WITH synced AS ("
+            f"INSERT INTO naijue_erp.finance_document ("
+            f"id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction, "
+            f"scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount, "
+            f"note, origin_kind, source_number, source_creator_name, source_approver_name, version"
+            f") {src_clause} "
+            f"ON CONFLICT (number) DO UPDATE SET "
             f"doc_kind = EXCLUDED.doc_kind, business_date = EXCLUDED.business_date, "
             f"party_kind = EXCLUDED.party_kind, party_id = EXCLUDED.party_id, adjust_direction = EXCLUDED.adjust_direction, "
             f"scope_kind = EXCLUDED.scope_kind, hall_id = EXCLUDED.hall_id, "
@@ -700,7 +732,7 @@ def build_migration_sql(
             num = cr.get("所属费用单单据编号", "").strip()
             aid = find_account_id(cr.get("账号名称"))
             amt = to_dec(cr.get("付款金额"))
-            if num and amt > ZERO:
+            if num and amt != ZERO:
                 if aid:
                     be_cash_by_num[num].append((aid, amt))
                 else:
@@ -733,42 +765,172 @@ def build_migration_sql(
             if cat_id:
                 be_grouped[num]["raw_lines"].append((cat_id, amt, purpose))  # type: ignore[union-attr]
 
-        def net_positive_category_lines(raw_items: list[tuple[str, Decimal, str | None]]) -> list[tuple[str, Decimal, str | None]]:
-            # Net by category first, then offset any remaining negative-category adjustment against
-            # positive categories so total_amount and unpaid AP conserve exact bill net (never inflated).
+        def net_same_sign_category_lines(
+            doc_num: str,
+            raw_items: list[tuple[str, Decimal, str | None]],
+        ) -> tuple[Decimal, list[tuple[str, Decimal, str | None]]]:
+            # Net identical categories first. Fail closed if a single bill mixes positive-net and negative-net
+            # categories so we never silently deduct one expense/income category from another.
             by_cat: dict[str, tuple[Decimal, str | None]] = {}
             for cid, amt, purp in raw_items:
                 prev_a, prev_p = by_cat.get(cid, (ZERO, None))
                 by_cat[cid] = (prev_a + amt, prev_p or purp)
-            neg_rem = sum((-amt for _, (amt, _) in by_cat.items() if amt < ZERO), ZERO)
-            pos = sorted(
-                [(cid, amt, purp) for cid, (amt, purp) in by_cat.items() if amt > ZERO],
-                key=lambda x: x[1],
-                reverse=True,
-            )
-            if neg_rem <= ZERO:
-                return pos
-            adjusted: list[tuple[str, Decimal, str | None]] = []
-            for cid, amt, purp in pos:
-                if neg_rem > ZERO:
-                    take = min(amt, neg_rem)
-                    amt = amt - take
-                    neg_rem = neg_rem - take
-                if amt > ZERO:
-                    adjusted.append((cid, amt, purp))
-            return adjusted
+            pos = [(cid, amt, purp) for cid, (amt, purp) in by_cat.items() if amt > ZERO]
+            neg = [(cid, -amt, purp) for cid, (amt, purp) in by_cat.items() if amt < ZERO]
+            if pos and neg:
+                raise ValueError(
+                    f"Unsupported cross-category negative offset on document {doc_num}: "
+                    "cannot silently reduce one category using another category's negative line"
+                )
+            if pos:
+                return sum((a for _, a, _ in pos), ZERO), pos
+            if neg:
+                return -sum((a for _, a, _ in neg), ZERO), neg
+            return ZERO, []
 
         for num, info in be_grouped.items():
             if num in be_unmatched_cash:
                 stats["skipped_unmatched_account_docs"] += 1
                 continue
-            pos_lines = net_positive_category_lines(info["raw_lines"])  # type: ignore[arg-type]
-            total = sum((amt for _, amt, _ in pos_lines), ZERO)
-            if total <= ZERO:
+            net_bill, cat_lines = net_same_sign_category_lines(num, info["raw_lines"])  # type: ignore[arg-type]
+            raw_cash = be_cash_by_num.get(num, [])
+            acc_net: dict[str, Decimal] = {}
+            for aid, a in raw_cash:
+                acc_net[aid] = acc_net.get(aid, ZERO) + a
+            pcode = str(info["party_code"])
+            pname = str(info["party_name"])
+
+            if net_bill == ZERO:
+                # Emit any cross-account transfer on a zero-net expense bill
+                pos_c = sorted([[aid, v] for aid, v in acc_net.items() if v > ZERO], key=lambda x: x[1], reverse=True)
+                neg_c = sorted([[aid, -v] for aid, v in acc_net.items() if v < ZERO], key=lambda x: x[1], reverse=True)
+                t_idx = 0
+                for n_item in neg_c:
+                    n_rem = Decimal(n_item[1])
+                    for p_item in pos_c:
+                        if n_rem <= ZERO:
+                            break
+                        p_rem = Decimal(p_item[1])
+                        if p_rem <= ZERO:
+                            continue
+                        take = min(p_rem, n_rem)
+                        p_item[1] = p_rem - take
+                        n_rem = n_rem - take
+                        t_idx += 1
+                        emit_finance_doc(
+                            doc_key=f"TPLUS_BE_XFER:{num}:{t_idx}",
+                            number=f"T-{num}-ZZ{t_idx}",
+                            doc_kind="ACCOUNT_TRANSFER",
+                            business_date=str(info["date"]),
+                            from_account_id=str(p_item[0]),
+                            to_account_id=str(n_item[0]),
+                            total_amount=take,
+                            note=f"[原T+零净额费用单跨户调账] {num}",
+                            source_number=num,
+                            source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        )
                 continue
 
-            settlements = be_cash_by_num.get(num, [])
-            pcode = str(info["party_code"])
+            if net_bill < ZERO:
+                # Pure red-ink expense refund (e.g. 退装修押金 / 银行手续费返还 / 商场扣款退回):
+                # cash flows INTO the account (acc_net < 0 -> inflow = -v), recorded as OTHER_INCOME so bank balances stay exact.
+                abs_bill = -net_bill
+                inflow_list = sorted([[aid, -v] for aid, v in acc_net.items() if v < ZERO], key=lambda x: x[1], reverse=True)
+                outflow_list = sorted([[aid, v] for aid, v in acc_net.items() if v > ZERO], key=lambda x: x[1], reverse=True)
+                t_idx = 0
+                for o_item in outflow_list:
+                    o_rem = Decimal(o_item[1])
+                    for i_item in inflow_list:
+                        if o_rem <= ZERO:
+                            break
+                        i_rem = Decimal(i_item[1])
+                        if i_rem <= ZERO:
+                            continue
+                        take = min(i_rem, o_rem)
+                        i_item[1] = i_rem - take
+                        o_rem = o_rem - take
+                        t_idx += 1
+                        emit_finance_doc(
+                            doc_key=f"TPLUS_BE_XFER:{num}:{t_idx}",
+                            number=f"T-{num}-ZZ{t_idx}",
+                            doc_kind="ACCOUNT_TRANSFER",
+                            business_date=str(info["date"]),
+                            from_account_id=str(o_item[0]),
+                            to_account_id=str(i_item[0]),
+                            total_amount=take,
+                            note=f"[原T+红字费用单跨户调账] {num}",
+                            source_number=num,
+                            source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        )
+                    if o_rem > ZERO:
+                        raise ValueError(f"Unsupported net cash outflow ({o_rem}) on red-ink expense refund {num}")
+                refund_settlements = [(str(aid), Decimal(rem)) for aid, rem in inflow_list if Decimal(rem) > ZERO]
+                refund_cash_sum = sum((a for _, a in refund_settlements), ZERO)
+                if default_inc_cat:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_BE:{num}",
+                        number=f"T-{num}",
+                        doc_kind="OTHER_INCOME",
+                        business_date=str(info["date"]),
+                        total_amount=abs_bill,
+                        note=f"[原T+费用退回] {info['note'] or num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        doc_lines=[(default_inc_cat, abs_bill, f"原费用单退回 {num}")],
+                        settlements=refund_settlements,
+                    )
+                    unreceived = abs_bill - refund_cash_sum
+                    if unreceived > ZERO and (pcode or pname):
+                        pkind, pid = resolve_party(pcode, pname, "SUPPLIER")
+                        emit_finance_doc(
+                            doc_key=f"TPLUS_BE_AP:{num}",
+                            number=f"T-{num}-AP",
+                            doc_kind="PARTY_ADJUST",
+                            business_date=str(info["date"]),
+                            party_kind=pkind,
+                            party_id=pid,
+                            adjust_direction="RECEIVABLE_UP",
+                            total_amount=unreceived,
+                            note=f"[原T+红字费用单未退挂账] {info['note'] or num}",
+                            source_number=num,
+                            source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                            require_parent_synced_number=f"T-{num}",
+                        )
+                continue
+
+            total = net_bill
+            # Positive expense: positive acc_net is outflow, negative acc_net is cash refund inflow
+            out_list = sorted([[aid, v] for aid, v in acc_net.items() if v > ZERO], key=lambda x: x[1], reverse=True)
+            in_list = sorted([[aid, -v] for aid, v in acc_net.items() if v < ZERO], key=lambda x: x[1], reverse=True)
+            t_idx = 0
+            extra_inflows: list[tuple[str, Decimal]] = []
+            for i_item in in_list:
+                i_rem = Decimal(i_item[1])
+                for o_item in out_list:
+                    if i_rem <= ZERO:
+                        break
+                    o_rem = Decimal(o_item[1])
+                    if o_rem <= ZERO:
+                        continue
+                    take = min(o_rem, i_rem)
+                    o_item[1] = o_rem - take
+                    i_rem = i_rem - take
+                    t_idx += 1
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_BE_XFER:{num}:{t_idx}",
+                        number=f"T-{num}-ZZ{t_idx}",
+                        doc_kind="ACCOUNT_TRANSFER",
+                        business_date=str(info["date"]),
+                        from_account_id=str(o_item[0]),
+                        to_account_id=str(i_item[0]),
+                        total_amount=take,
+                        note=f"[原T+费用单跨户调账] {num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    )
+                if i_rem > ZERO:
+                    extra_inflows.append((str(i_item[0]), i_rem))
+            settlements = [(str(aid), Decimal(rem)) for aid, rem in out_list if Decimal(rem) > ZERO]
             # Never fabricate or overwrite cash settlements on partially paid or unpaid expenses
             settle_sum = sum((a for _, a in settlements), ZERO)
 
@@ -783,12 +945,39 @@ def build_migration_sql(
                 note=info["note"] if isinstance(info["note"], str) else None,
                 source_number=num,
                 source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                doc_lines=pos_lines,
+                doc_lines=cat_lines,
                 settlements=settlements,
             )
+            if extra_inflows:
+                inflow_tot = sum((a for _, a in extra_inflows), ZERO)
+                if pcode or pname:
+                    pkind, pid = resolve_party(pcode, pname, "SUPPLIER")
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_BE_RF:{num}",
+                        number=f"T-{num}-RF",
+                        doc_kind="RECEIPT",
+                        business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
+                        total_amount=inflow_tot,
+                        note=f"[原T+费用单负数现结退款] {info['note'] or num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        settlements=extra_inflows,
+                        require_parent_synced_number=f"T-{num}",
+                    )
+                else:
+                    raise ValueError(
+                        f"Unsupported net cash inflow ({inflow_tot}) on positive expense document {num} without counterparty"
+                    )
+            else:
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"AND doc_kind = 'RECEIPT' AND version = 1;"
+                )
             # If the expense has an unpaid remainder tied to a counterparty, record AP via PARTY_ADJUST
             unpaid = total - settle_sum
-            pname = str(info["party_name"])
             if unpaid > ZERO and (pcode or pname):
                 pkind, pid = resolve_party(pcode, pname, "SUPPLIER")
                 emit_finance_doc(
@@ -803,6 +992,7 @@ def build_migration_sql(
                     note=f"[原T+费用单未付挂账] {info['note'] or num}",
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    require_parent_synced_number=f"T-{num}",
                 )
             else:
                 lines.append(
@@ -1160,25 +1350,19 @@ def build_migration_sql(
                     cid = cat_id_by_key.get(("INCOME", ic)) or default_inc_cat
                     if cid and lamt != ZERO:
                         raw_inc_lines.append((cid, lamt, info["note"] if isinstance(info["note"], str) else iname))
-                # Net by income category and offset any negative adjustment rows while preserving multi-category lines
+                # Net by income category; fail closed on cross-category negative offsets so no category is misstated
                 inc_by_cat: dict[str, tuple[Decimal, str | None]] = {}
                 for cid, lamt, purp in raw_inc_lines:
                     prev_a, prev_p = inc_by_cat.get(cid, (ZERO, None))
                     inc_by_cat[cid] = (prev_a + lamt, prev_p or purp)
-                inc_neg = sum((-amt for _, (amt, _) in inc_by_cat.items() if amt < ZERO), ZERO)
-                inc_pos = sorted(
-                    [(cid, amt, purp) for cid, (amt, purp) in inc_by_cat.items() if amt > ZERO],
-                    key=lambda x: x[1],
-                    reverse=True,
-                )
-                doc_inc_lines: list[tuple[str, Decimal, str | None]] = []
-                for cid, amt, purp in inc_pos:
-                    if inc_neg > ZERO:
-                        take = min(amt, inc_neg)
-                        amt = amt - take
-                        inc_neg = inc_neg - take
-                    if amt > ZERO:
-                        doc_inc_lines.append((cid, amt, purp))
+                inc_pos = [(cid, amt, purp) for cid, (amt, purp) in inc_by_cat.items() if amt > ZERO]
+                inc_neg = [(cid, -amt, purp) for cid, (amt, purp) in inc_by_cat.items() if amt < ZERO]
+                if inc_pos and inc_neg:
+                    raise ValueError(
+                        f"Unsupported cross-category negative offset on income document {num}: "
+                        "cannot silently deduct one income category from another"
+                    )
+                doc_inc_lines = inc_pos
                 inc_total = sum((amt for _, amt, _ in doc_inc_lines), ZERO)
                 if inc_total <= ZERO:
                     continue
