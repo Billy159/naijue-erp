@@ -75,13 +75,14 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
       const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
       const runCritical = async (): Promise<{ transferId: string; reusedRecent: boolean }> => {
         const raw = loadRawTransferReq(p.accountId, order.id);
-        if (raw?.transferId && raw.doneAt && Date.now() - raw.doneAt < 60_000) {
+        if (raw?.transferId && raw.doneAt && raw.sig === sig && Date.now() - raw.doneAt < 60_000) {
           transferKeyRef.current = null;
           setPendingTransfer(null);
           return { transferId: raw.transferId, reusedRecent: true };
         }
         const existing = transferKeyRef.current ?? (raw && !raw.transferId ? raw : null);
         let entry: PendingTransferDraftReq;
+        let isRetry = false;
         if (existing) {
           if (existing.sig !== sig) {
             transferKeyRef.current = existing;
@@ -89,11 +90,12 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
             throw new Error('检测到另一标签页存在未收到回执的调拨草稿请求，已为您同步并锁定原提交数量，请核对后点击「重试原草稿请求」');
           }
           entry = existing;
+          isRetry = true;
         } else {
           const fresh = (await p.client.getDetail(order.id, p.scope.signal)).order;
           if (fresh.canWithdraw || (fresh.printStatus === 'PENDING' && new Date(fresh.printReadyAt).getTime() > Date.now())) throw new Error('该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单');
           const racedRaw = loadRawTransferReq(p.accountId, order.id);
-          if (racedRaw?.transferId && racedRaw.doneAt && Date.now() - racedRaw.doneAt < 60_000) {
+          if (racedRaw?.transferId && racedRaw.doneAt && racedRaw.sig === sig && Date.now() - racedRaw.doneAt < 60_000) {
             transferKeyRef.current = null;
             setPendingTransfer(null);
             return { transferId: racedRaw.transferId, reusedRecent: true };
@@ -105,6 +107,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
               throw new Error('检测到另一标签页存在未收到回执的调拨草稿请求，已为您同步并锁定原提交数量，请核对后点击「重试原草稿请求」');
             }
             entry = racedRaw;
+            isRetry = true;
           } else {
             const fromWarehouseId = fresh.sourceWarehouseId;
             const toWarehouseId = fresh.targetWarehouseId;
@@ -123,7 +126,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
           saveTransferReqKey(p.accountId, order.id, { ...entry, transferId: res.transferId, doneAt: Date.now() });
           return { transferId: res.transferId, reusedRecent: false };
         } catch (err) {
-          const definitelyNotCommitted = (err instanceof TransferCommandError && (err.outcome === 'not-sent' || err.outcome === 'rejected'))
+          const definitelyNotCommitted = (err instanceof TransferCommandError && (err.outcome === 'rejected' || (!isRetry && err.outcome === 'not-sent')))
             || (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429);
           if (definitelyNotCommitted) {
             transferKeyRef.current = null;
