@@ -326,6 +326,7 @@ export function PurchasesDetail(p: {
                                 <DocumentRowLabelTrigger
                                   mode="BOTH"
                                   rowTitle={`${row.code} ${row.color}/${row.fit}`}
+                                  sessionScope={row.key}
                                   lines={row.labelLines}
                                 />
                               )}

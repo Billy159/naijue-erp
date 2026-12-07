@@ -5,7 +5,7 @@ import { ensureLabelPrintingStyles } from './styles.ts';
 
 export interface DocumentLabelLineInput { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: number | string; }
 export interface DocumentLabelHeaderActionsProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly documentNumber: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; }
-export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly rowTitle: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; }
+export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly rowTitle: string; readonly sessionScope?: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; }
 
 interface MergedLabelLine { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: number; readonly rawQtyText: string; }
 function mergeDocumentLabelLines(lines: readonly DocumentLabelLineInput[]): { readonly lines: readonly MergedLabelLine[]; readonly overLimit: boolean } {
@@ -97,7 +97,7 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
           </div>
         </div>
       )}
-      {batch && <LabelPrintModal api={api} batch={batch.res} requestedItems={batch.items} title={`${p.rowTitle} · 打印${batch.res.labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`} onClose={() => setBatch(null)} />}
+      {batch && <LabelPrintModal api={api} batch={batch.res} requestedItems={batch.items} {...(p.sessionScope ? { sessionScope: p.sessionScope } : {})} title={`${p.rowTitle} · 打印${batch.res.labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`} onClose={() => setBatch(null)} />}
     </>
   );
 }

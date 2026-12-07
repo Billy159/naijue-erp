@@ -3,7 +3,7 @@ import { checkLabelBridgeCompletedJobs, downloadLocalPrintHelper, openLabelInBar
 import { base64ToUint8, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, setLabelPrintActive, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
 
 export interface LabelPrintModalProps {
-  readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly requestedItems?: readonly { readonly skuId: string; readonly quantity: number }[]; readonly title?: string;
+  readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly requestedItems?: readonly { readonly skuId: string; readonly quantity: number }[]; readonly title?: string; readonly sessionScope?: string;
   readonly canManageTemplates?: boolean; readonly onClose: () => void;
   readonly onPrinted?: (printedCount: number) => void; readonly onTemplateSynced?: () => void; readonly onPrintingChange?: (printing: boolean) => void;
 }
@@ -22,7 +22,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const initialRequestedItems = useMemo(() => (p.requestedItems && p.requestedItems.length > 0 ? p.requestedItems : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity }))), [p.requestedItems, batch]);
   const routeScope = typeof window !== 'undefined' ? window.location.hash : '';
-  const batchStorageKey = `naijue_lbl_batch:${routeScope}:${curBatch.labelKind}:${p.title ?? 'manual'}:${initialRequestedItems.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
+  const batchStorageKey = `naijue_lbl_batch:${routeScope}:${p.sessionScope ?? ''}:${curBatch.labelKind}:${p.title ?? 'manual'}:${initialRequestedItems.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
   const loadSavedSession = () => {
     try {
       const raw = sessionStorage.getItem(batchStorageKey);
