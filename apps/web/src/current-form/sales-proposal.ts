@@ -1149,7 +1149,8 @@ export class SalesProposalSession {
       const autoDealPrice = product.priceFallbackToRetail ? '' : (product.customerPrice ?? product.retailPrice ?? '');
       if (this.#state.lineEdit) {
         const sameProduct = product.id === this.#state.lineEdit.product.id;
-        this.#publish({ lineEdit: { ...this.#state.lineEdit, product, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, ...(sameProduct ? {} : { dealPrice: this.#state.lineEdit.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '' }) } });
+        const nextProduct = sameProduct && this.#state.lineEdit.original.sourceLine ? this.#state.lineEdit.product : product;
+        this.#publish({ lineEdit: { ...this.#state.lineEdit, product: nextProduct, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, ...(sameProduct ? {} : { dealPrice: this.#state.lineEdit.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '' }) } });
       }
       else if (target) {
         const entry = this.#entry(target.direction, target.key); if (!entry) return false;
