@@ -8,7 +8,7 @@ import { checkedProductActor } from "../../../packages/application/src/product-q
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, integerValue, nullableString, stringValue } from "./codec.ts";
-import { GUARD_CAPABILITY } from "./inventory-publication-guards.ts";
+import { GUARD_CAPABILITY, maintainedInventoryAvailable } from "./inventory-publication-guards.ts";
 import type { PgProductQueryClient, PgProductQueryPool, PgProductQueryResult } from "./product-query-reader.ts";
 import { catalogueRetainedDeleteEnabled, productSeasonArrayEnabled, productSeasonLabelJoin, type ProductSeasonArrayCapability, type CatalogueRetainedDeleteCapability } from "./product-query-reader.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
@@ -139,10 +139,94 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
         const productFits = fits.get(productId) ?? []; integrity(!productFits.some(value => value.id === fit.id), "Repeated product fit");
         productFits.push(fit); fits.set(productId, productFits);
       }
-      const stockSql = `/* product-management:stock */ SELECT p.id,
+      let stockRows: Row[] = [];
+      if (grant.totalStock === "all-warehouses" && ids.length) {
+        let stockSql: string;
+        if (this.runtime27) {
+          const maintained = await maintainedInventoryAvailable(query);
+          stockSql = maintained ? `/* product-management:stock */
+        WITH page_products AS (SELECT id FROM naijue_erp.product WHERE id = ANY($1::uuid[])),
+        product_skus AS (SELECT id, product_id FROM naijue_erp.sku WHERE product_id = ANY($1::uuid[])),
+        sku_counts AS (SELECT product_id, count(*)::numeric AS sku_count FROM product_skus GROUP BY product_id),
+        wh_count AS (SELECT count(*)::numeric AS n FROM naijue_erp.warehouse),
+        facts AS (
+          SELECT s.product_id,
+            count(*) FILTER (WHERE k.balance_present OR k.proof_state = 'EXPLICIT_ZERO')::numeric AS accounted_keys,
+            coalesce(sum(k.quantity) FILTER (WHERE k.balance_present), 0) AS known_quantity
+          FROM product_skus s
+          JOIN naijue_erp.inventory_maintained_key_v1 k ON k.sku_id = s.id
+          JOIN naijue_erp.warehouse w ON w.id = k.warehouse_id
+          GROUP BY s.product_id
+        )
+        SELECT p.id,
+          CASE WHEN coalesce(sc.sku_count, 0) * (SELECT n FROM wh_count) = coalesce(f.accounted_keys, 0)
+            THEN coalesce(f.known_quantity, 0)::text ELSE NULL END AS quantity
+        FROM page_products p
+        LEFT JOIN sku_counts sc ON sc.product_id = p.id
+        LEFT JOIN facts f ON f.product_id = p.id
+        ORDER BY p.id` : `/* product-management:stock */
+        WITH page_products AS (SELECT id FROM naijue_erp.product WHERE id = ANY($1::uuid[])),
+        warehouses AS MATERIALIZED (SELECT id FROM naijue_erp.warehouse ORDER BY id),
+        wh_meta AS (SELECT count(*)::integer AS wh_count, (SELECT id FROM warehouses LIMIT 1) AS anchor_wh FROM warehouses),
+        product_skus AS MATERIALIZED (SELECT id, product_id FROM naijue_erp.sku WHERE product_id = ANY($1::uuid[])),
+        sku_bal AS MATERIALIZED (
+          SELECT s.id AS sku_id, s.product_id,
+            count(b.warehouse_id)::integer AS bal_count,
+            coalesce(bool_or(b.warehouse_id = (SELECT anchor_wh FROM wh_meta)), false) AS has_anchor_bal,
+            coalesce(sum(b.quantity), 0) AS qty_sum
+          FROM product_skus s
+          LEFT JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
+          GROUP BY s.id, s.product_id
+        ),
+        sku_proofs AS MATERIALIZED (
+          SELECT sb.sku_id, sb.product_id, sb.bal_count, sb.qty_sum,
+            CASE
+              WHEN (SELECT wh_count FROM wh_meta) = 0 OR sb.bal_count = (SELECT wh_count FROM wh_meta) THEN true
+              ELSE (
+                SELECT CASE WHEN sb.has_anchor_bal THEN st IN ('EXPLICIT_ZERO', 'NONZERO') ELSE st = 'EXPLICIT_ZERO' END
+                FROM (SELECT naijue_erp.standard_inventory_key_proof((SELECT anchor_wh FROM wh_meta), sb.sku_id)->>'state' AS st) p
+              )
+            END AS sku_ok
+          FROM sku_bal sb
+        ),
+        anchor_sku AS (SELECT sku_id FROM sku_proofs WHERE sku_ok AND bal_count < (SELECT wh_count FROM wh_meta) LIMIT 1),
+        wh_all_ok AS (
+          SELECT CASE
+            WHEN (SELECT wh_count FROM wh_meta) = 0 THEN true
+            WHEN NOT EXISTS (SELECT 1 FROM anchor_sku) THEN false
+            ELSE coalesce((
+              SELECT bool_and(
+                CASE WHEN b.warehouse_id IS NOT NULL
+                  THEN naijue_erp.standard_inventory_key_proof(w.id, a.sku_id)->>'state' IN ('EXPLICIT_ZERO', 'NONZERO')
+                  ELSE naijue_erp.standard_inventory_key_proof(w.id, a.sku_id)->>'state' = 'EXPLICIT_ZERO'
+                END
+              )
+              FROM warehouses w
+              CROSS JOIN anchor_sku a
+              LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id = w.id AND b.sku_id = a.sku_id
+            ), false)
+          END AS ok
+        ),
+        facts AS (
+          SELECT sp.product_id,
+            bool_and(sp.bal_count = (SELECT wh_count FROM wh_meta) OR ((SELECT ok FROM wh_all_ok) AND sp.sku_ok)) AS all_known,
+            coalesce(sum(sp.qty_sum), 0) AS known_quantity
+          FROM sku_proofs sp
+          GROUP BY sp.product_id
+        )
+        SELECT p.id,
+          CASE WHEN coalesce(f.all_known, true)
+            THEN coalesce(f.known_quantity, 0)::text ELSE NULL END AS quantity
+        FROM page_products p
+        LEFT JOIN facts f ON f.product_id = p.id
+        ORDER BY p.id`;
+        } else {
+          stockSql = `/* product-management:stock */ SELECT p.id,
         coalesce(sum(b.quantity), 0)::text AS quantity FROM naijue_erp.product p LEFT JOIN naijue_erp.sku s ON s.product_id = p.id
         LEFT JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id WHERE p.id = ANY($1::uuid[]) GROUP BY p.id ORDER BY p.id`;
-      const stockRows = grant.totalStock === "all-warehouses" && ids.length ? (await query(stockSql, [ids])).rows : [];
+        }
+        stockRows = (await query(stockSql, [ids])).rows;
+      }
       const totals = new Map<string, string | null>();
       for (const row of stockRows) { const id = entityId("product", stringValue(row.id)); integrity(ids.includes(id) && !totals.has(id), "Mismatched total stock target");
         integrity(this.runtime27 !== undefined || row.quantity !== null, "Legacy stock requires complete totals"); totals.set(id, nullableString(row.quantity)); }

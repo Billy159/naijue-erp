@@ -5,13 +5,13 @@ import { PostgresProductManagementQueryReader } from '../adapters/postgres/src/p
 import { actor, sid } from './support/synthetic-fixtures.ts';
 const id = sid('product', 9700), fit = sid('fit', 9701);
 const parameters = { filter: { productIds: [], categoryIds: [], years: [], seasonIds: [], supplierIds: [], fitIds: [], thicknesses: [], shapeCodes: [] }, page: 2, pageSize: 100 as const };
-function fixture(coverage: Record<string, unknown> = { invalid_size: false, missing_sizes: false, invalid_balance: false }, quantity: string | null = '-12') {
+function fixture(coverage: Record<string, unknown> = { invalid_size: false, missing_sizes: false, invalid_balance: false }, quantity: string | null = '-12', maintained = false) {
     const calls: {
         sql: string;
         values: unknown[];
     }[] = [];
     let proofs = 0;
-    const pool = { async connect() { return { async query(sql: string, values: unknown[] = []) { calls.push({ sql, values }); const key = sql.match(/product-management:([^ ]+) \*\//)?.[1]; const rows: Record<string, unknown>[] = key === 'count' ? [{ exact_total: '101', invalid_category_tree: false }] : key === 'ordinary-stock-coverage' ? [coverage] : key === 'page' ? [{ id, product_code: 'SYNTH', name: 'Synthetic', category_name: 'Category', year: null, season_name: null, supplier_name: null, thickness: null, retail_price: null }] : key === 'fits' ? [{ product_id: id, id: fit, name: 'Fit', code: 'F' }] : key === 'stock' ? [{ id, quantity }] : key === 'candidate-slice' ? [{ exact_total: '1', id, label: 'SYNTH Synthetic', code: 'SYNTH', name: 'Synthetic' }] : []; return { rows, rowCount: rows.length }; }, release() { } }; } };
+    const pool = { async connect() { return { async query(sql: string, values: unknown[] = []) { calls.push({ sql, values }); const key = sql.match(/product-management:([^ ]+) \*\//)?.[1]; const rows: Record<string, unknown>[] = sql.includes('ordinary-stock:maintained-capability') ? [{ installed: maintained }] : sql.includes('ordinary-stock:maintained-generation') ? [{ ready: maintained }] : key === 'count' ? [{ exact_total: '101', invalid_category_tree: false }] : key === 'ordinary-stock-coverage' ? [coverage] : key === 'page' ? [{ id, product_code: 'SYNTH', name: 'Synthetic', category_name: 'Category', year: null, season_name: null, supplier_name: null, thickness: null, retail_price: null }] : key === 'fits' ? [{ product_id: id, id: fit, name: 'Fit', code: 'F' }] : key === 'stock' ? [{ id, quantity }] : key === 'candidate-slice' ? [{ exact_total: '1', id, label: 'SYNTH Synthetic', code: 'SYNTH', name: 'Synthetic' }] : []; return { rows, rowCount: rows.length }; }, release() { } }; } };
     const runtime = { profile: 'EXACT27' as const, contract: 'UNIFIED_ORDINARY_RUNTIME27_V1' as const, async assertReady(client: object, purpose: 'ORDINARY_DOCUMENT_READ') { assert.equal(purpose, 'ORDINARY_DOCUMENT_READ'); assert.equal(typeof (client as {
             query: unknown;
         }).query, 'function'); assert.equal(calls.at(-1)?.sql, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); proofs++; } };
@@ -31,9 +31,18 @@ test('ordinary27 list uses verified read lease, native catalogue and complete ex
     assert.match(count.sql, /p\.season_ids/);
     assert.match(coverage.sql, /naijue_erp\.inventory_balance/);
     const stockSql = f.calls.find(x => x.sql.includes('product-management:stock */'))!.sql;
-    assert.match(stockSql, /coalesce\(sum\(b\.quantity\), 0\)::text AS quantity/);
-    assert.doesNotMatch(stockSql, /standard_inventory_key_proof|count\(DISTINCT s\.id\)/);
+    assert.match(stockSql, /standard_inventory_key_proof/);
+    assert.match(stockSql, /wh_all_ok/);
+    assert.match(stockSql, /sku_proofs/);
     assert.deepEqual(page.values.slice(-2), [100, 100]);
+});
+test('ordinary27 uses maintained inventory key view when installed and ready', async () => {
+    const f = fixture(undefined, '42', true), result = await f.reader.readList(read('all-warehouses'));
+    assert.equal(result.items[0]?.totalStock, '42');
+    const stockSql = f.calls.find(x => x.sql.includes('product-management:stock */'))!.sql;
+    assert.match(stockSql, /inventory_maintained_key_v1/);
+    assert.match(stockSql, /k\.balance_present OR k\.proof_state = 'EXPLICIT_ZERO'/);
+    assert.doesNotMatch(stockSql, /standard_inventory_key_proof/);
 });
 test('ordinary27 missing stock stays unknown, while catalog-only and candidates do not touch stock', async () => {
     const incomplete = fixture(undefined, null);
