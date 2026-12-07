@@ -391,7 +391,7 @@ function Invoke-BtPrintBatch($job){
       $doc.PrintSetup.IdenticalCopiesOfLabel=$qty
       if($jobKey -and (-not $walWritten)){ Write-JobLog $jobKey 'PENDING'; $script:PendingPrintJobs[$jobKey]=$true; $walWritten=$true }
       $res=$doc.Print('NaijueLabelJob',30000)
-      if($res -ne [Seagull.BarTender.Print.Result]::Success){ if($walWritten){ try{ Write-JobLog $jobKey 'FAILED'; $script:PendingPrintJobs.Remove($jobKey) }catch{} }; throw ('BarTender 打印失败: '+[string]$res) }
+      if($res -ne [Seagull.BarTender.Print.Result]::Success){ if($walWritten -and $res -eq [Seagull.BarTender.Print.Result]::Failure){ try{ Write-JobLog $jobKey 'FAILED'; $script:PendingPrintJobs.Remove($jobKey) }catch{} }; throw ('BarTender 打印失败或超时: '+[string]$res) }
       $printed+=$qty
     }finally{
       if($null -ne $doc){ try{ $doc.Close([Seagull.BarTender.Print.SaveOptions]::DoNotSaveChanges) }catch{} }
