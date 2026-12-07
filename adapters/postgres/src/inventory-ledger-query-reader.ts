@@ -177,10 +177,6 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
       let rows: Row[], filteredTotal: string | undefined;
       if (parameters.page !== undefined) {
         const f = parameters.filter!;
-        if (maskCrossHall && f.source !== "") {
-          rows = [];
-          filteredTotal = "0";
-        } else {
         // A reversal is a distinct business action. For other entries, align with document business_date.
         const displayDate = `CASE WHEN l.event_kind='UNAPPROVE' THEN to_char(l.posted_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')
             ELSE to_char(l.business_date,'YYYY-MM-DD') END`;
@@ -193,11 +189,13 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
             WHEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'} IN ('SALE','RETURN','EXCHANGE') THEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'}
             ELSE 'UNKNOWN' END`;
         const rawSourceNumber = this.runtime27 ? 'coalesce(sh.number,th.number,ph.number)' : "CASE WHEN l.event_kind='HISTORY_REVISION' THEN coalesce(hsh.number,hth.number) ELSE coalesce(sh.number,th.number,ph.number) END";
-        const displaySourceNumber = restrictSalespersonHall && !maskCrossHall
-          ? (this.runtime27
-            ? `CASE WHEN sl.id IS NOT NULL AND sh.hall_id IS DISTINCT FROM $2::uuid THEN NULL ELSE ${rawSourceNumber} END`
-            : `CASE WHEN sl.id IS NOT NULL AND sh.hall_id IS DISTINCT FROM $2::uuid THEN NULL WHEN l.event_kind='HISTORY_REVISION' AND hsh.id IS NOT NULL AND hsh.hall_id IS DISTINCT FROM $2::uuid THEN NULL ELSE ${rawSourceNumber} END`)
-          : rawSourceNumber;
+        const displaySourceNumber = maskCrossHall
+          ? 'CASE WHEN pl.id IS NOT NULL THEN ph.number ELSE NULL END'
+          : restrictSalespersonHall
+            ? (this.runtime27
+              ? `CASE WHEN sl.id IS NOT NULL AND sh.hall_id IS DISTINCT FROM $2::uuid THEN NULL ELSE ${rawSourceNumber} END`
+              : `CASE WHEN sl.id IS NOT NULL AND sh.hall_id IS DISTINCT FROM $2::uuid THEN NULL WHEN l.event_kind='HISTORY_REVISION' AND hsh.id IS NOT NULL AND hsh.hall_id IS DISTINCT FROM $2::uuid THEN NULL ELSE ${rawSourceNumber} END`)
+            : rawSourceNumber;
         const headers = `LEFT JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id
           LEFT JOIN naijue_erp.transfer_header th ON th.id=tl.transfer_id
           LEFT JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id`;
@@ -248,7 +246,6 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
           ORDER BY posted_at DESC, id DESC LIMIT $8 OFFSET $9::bigint`, pageValues)).rows;
         }
         integrity(typeof total === "string" && /^(0|[1-9]\d{0,127})$/.test(total), "Exact filtered inventory ledger total is unavailable"); filteredTotal = total;
-        }
 
       } else {
         rows = (await query(`/* inventory-ledger:entries */ SELECT ${columns}${restrictSalespersonHall ? ", sh.hall_id AS source_sales_hall_id" : ""} ${source}${restrictSalespersonHall ? " LEFT JOIN naijue_erp.sales_header sh ON sh.id = sl.sales_id" : ""}
