@@ -125,7 +125,9 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const reconcileAttemptedJobs = async (signal?: AbortSignal): Promise<ReadonlySet<string>> => {
     const entries = [...attemptedJobsRef.current.entries()].filter(([skuId, keys]) => !printedKeys.has(skuId) && keys.length > 0);
     if (entries.length === 0) return printedKeys;
-    const done = new Set(await checkLabelBridgeCompletedJobs(entries.flatMap(([, keys]) => keys), signal));
+    const status = await checkLabelBridgeCompletedJobs(entries.flatMap(([, keys]) => keys), signal);
+    const done = new Set(status.completed), unc = new Set(status.uncertain);
+    if (entries.some(([, keys]) => keys.some(k => unc.has(k)))) throw new Error('检测到部分规格上次打印中途异常中断，无法确认是否已出纸，已阻止自动重打；请核对打印机纸张后关闭本弹窗重新发起');
     const next = new Set(printedKeys);
     for (const [skuId, keys] of entries) { if (keys.some(k => done.has(k))) next.add(skuId); }
     if (next.size !== printedKeys.size) setPrintedKeys(next);

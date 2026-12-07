@@ -146,10 +146,10 @@ export async function checkLabelBridgeCache(hashes: readonly string[], signal?: 
   const res = await postLocalBridgeJson<{ cached?: string[] }>('/label-cache-check', { hashes }, 5000, signal);
   return Array.isArray(res.cached) ? res.cached : [];
 }
-export async function checkLabelBridgeCompletedJobs(jobKeys: readonly string[], signal?: AbortSignal): Promise<readonly string[]> {
-  if (jobKeys.length === 0) return [];
-  const res = await postLocalBridgeJson<{ completed?: string[] }>('/label-job-check', { jobKeys }, 5000, signal);
-  return Array.isArray(res.completed) ? res.completed : [];
+export async function checkLabelBridgeCompletedJobs(jobKeys: readonly string[], signal?: AbortSignal): Promise<{ readonly completed: readonly string[]; readonly uncertain: readonly string[] }> {
+  if (jobKeys.length === 0) return { completed: [], uncertain: [] };
+  const res = await postLocalBridgeJson<{ completed?: string[]; uncertain?: string[] }>('/label-job-check', { jobKeys }, 5000, signal);
+  return { completed: Array.isArray(res.completed) ? res.completed : [], uncertain: Array.isArray(res.uncertain) ? res.uncertain : [] };
 }
 export async function putLabelBridgeCache(input: { readonly sha256: string; readonly fileName: string; readonly bytesBase64: string }, signal?: AbortSignal): Promise<void> {
   await postLocalBridgeJson<{ ok: boolean }>('/label-cache-put', input, 15_000, signal);
@@ -269,7 +269,9 @@ $script:BtwEditDir=Join-Path $script:BaseDir 'btw-editing'
 New-Item -ItemType Directory -Force -Path $script:BtwCacheDir,$script:BtwTempDir,$script:BtwEditDir|Out-Null
 $script:EditSessions=@{}
 $script:JobLogFile=Join-Path $script:BaseDir 'completed-label-jobs.log'
-$script:CompletedPrintJobs=@{}; if(Test-Path -LiteralPath $script:JobLogFile){ try{ foreach($ln in [System.IO.File]::ReadAllLines($script:JobLogFile,[System.Text.Encoding]::UTF8)){ $parts=$ln.Split([char]9); if($parts.Length -ge 2 -and $parts[0]){ try{ $k=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[0])); $script:CompletedPrintJobs[$k]=[int]$parts[1] }catch{} } } }catch{} }
+$script:CompletedPrintJobs=@{}; $script:PendingPrintJobs=@{}
+if(Test-Path -LiteralPath $script:JobLogFile){ try{ foreach($ln in [System.IO.File]::ReadAllLines($script:JobLogFile,[System.Text.Encoding]::UTF8)){ $parts=$ln.Split([char]9); if($parts.Length -ge 2 -and $parts[0]){ try{ $k=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[0])); if($parts[1] -eq 'PENDING'){ $script:PendingPrintJobs[$k]=$true }elseif($parts[1] -eq 'FAILED'){ $script:PendingPrintJobs.Remove($k) }else{ $script:CompletedPrintJobs[$k]=[int]$parts[1]; $script:PendingPrintJobs.Remove($k) } }catch{} } } }catch{} }
+function Write-JobLog($jobKey,[string]$state){ $b64=[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($jobKey)); [System.IO.File]::AppendAllText($script:JobLogFile,($b64+[char]9+$state+[char]10),[System.Text.Encoding]::UTF8) }
 $script:BtEngine=$null
 $script:BtSdkLoaded=$false
 try{ $asm=[System.Reflection.Assembly]::LoadWithPartialName('Seagull.BarTender.Print'); if($null -ne $asm){ $script:BtSdkLoaded=$true } }catch{}
@@ -370,7 +372,8 @@ function Set-BtNamedSubStrings($doc,[string]$barcode,[string]$sizeText,[string]$
 function Invoke-BtPrintBatch($job){
   $jobKey=[string]$job.jobKey
   if($jobKey -and $script:CompletedPrintJobs.ContainsKey($jobKey)){ return [int]$script:CompletedPrintJobs[$jobKey] }
-  $eng=Get-BtEngine; $printer=[string]$job.printerName; $printed=0
+  if($jobKey -and $script:PendingPrintJobs.ContainsKey($jobKey)){ throw '上次打印中途小助手异常退出或写盘失败，无法确认打印机是否已出纸，已阻止自动重打，请核对已出纸张后重新发起' }
+  $eng=Get-BtEngine; $printer=[string]$job.printerName; $printed=0; $walWritten=$false
   foreach($item in @($job.items)){
     $src=Get-BtwCachePath ([string]$item.sha256)
     if(-not (Test-Path -LiteralPath $src)){ throw ('本机缓存缺少模板: '+[string]$item.sha256) }
@@ -386,15 +389,16 @@ function Invoke-BtPrintBatch($job){
       try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}
       try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
       $doc.PrintSetup.IdenticalCopiesOfLabel=$qty
+      if($jobKey -and (-not $walWritten)){ Write-JobLog $jobKey 'PENDING'; $script:PendingPrintJobs[$jobKey]=$true; $walWritten=$true }
       $res=$doc.Print('NaijueLabelJob',30000)
-      if($res -ne [Seagull.BarTender.Print.Result]::Success){ throw ('BarTender 打印失败: '+[string]$res) }
+      if($res -ne [Seagull.BarTender.Print.Result]::Success){ if($walWritten){ try{ Write-JobLog $jobKey 'FAILED'; $script:PendingPrintJobs.Remove($jobKey) }catch{} }; throw ('BarTender 打印失败: '+[string]$res) }
       $printed+=$qty
     }finally{
       if($null -ne $doc){ try{ $doc.Close([Seagull.BarTender.Print.SaveOptions]::DoNotSaveChanges) }catch{} }
       Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     }
   }
-  if($jobKey){ $script:CompletedPrintJobs[$jobKey]=$printed; try{ $b64=[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($jobKey)); [System.IO.File]::AppendAllText($script:JobLogFile,($b64+[char]9+[string]$printed+[char]10),[System.Text.Encoding]::UTF8) }catch{} }
+  if($jobKey){ $script:CompletedPrintJobs[$jobKey]=$printed; $script:PendingPrintJobs.Remove($jobKey); try{ Write-JobLog $jobKey ([string]$printed) }catch{} }
   return $printed
 }
 function Invoke-BtPreview($req){
@@ -442,7 +446,7 @@ while($true){
     if($req.method -eq 'POST' -and $req.path -eq '/label-cache-check'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $cached=@(); foreach($h in @($p.hashes)){ if(Test-ValidSha256 ([string]$h)){ $fp=Join-Path $script:BtwCacheDir (([string]$h)+'.btw'); if(Test-Path -LiteralPath $fp){ try{ if((Get-FileSha256Hex ([System.IO.File]::ReadAllBytes($fp))) -eq [string]$h){ $cached+=[string]$h } else { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } }catch{ Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } } } }; Write-Http $stream 200 'OK' $origin @{ok=$true;cached=$cached}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/label-cache-put'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $fp=Get-BtwCachePath ([string]$p.sha256); $bytes=[Convert]::FromBase64String([string]$p.bytesBase64); if((Get-FileSha256Hex $bytes) -ne [string]$p.sha256){ throw '模板校验和不匹配' }; $tmpFp=$fp+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmpFp,$bytes); if(Test-Path -LiteralPath $fp){ Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue }; [System.IO.File]::Move($tmpFp,$fp) }catch{ Remove-Item -LiteralPath $tmpFp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/print-labels'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; $cnt=Invoke-BtPrintBatch $job; Write-Http $stream 200 'OK' $origin @{ok=$true;printedCount=$cnt}; continue}
-    if($req.method -eq 'POST' -and $req.path -eq '/label-job-check'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $done=@(); foreach($k in @($p.jobKeys)){ $ks=[string]$k; if($ks -and $script:CompletedPrintJobs.ContainsKey($ks)){ $done+=$ks } }; Write-Http $stream 200 'OK' $origin @{ok=$true;completed=$done}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/label-job-check'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $done=@(); $unc=@(); foreach($k in @($p.jobKeys)){ $ks=[string]$k; if($ks -and $script:CompletedPrintJobs.ContainsKey($ks)){ $done+=$ks }elseif($ks -and $script:PendingPrintJobs.ContainsKey($ks)){ $unc+=$ks } }; Write-Http $stream 200 'OK' $origin @{ok=$true;completed=$done;uncertain=$unc}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/preview-label'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $b64=Invoke-BtPreview $p; Write-Http $stream 200 'OK' $origin @{ok=$true;pngBase64=$b64}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/open-label'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $src=Get-BtwCachePath ([string]$p.sha256); if(-not (Test-Path -LiteralPath $src)){ throw '本机缓存缺少模板' }; $editId=[Guid]::NewGuid().ToString('N'); $dir=Join-Path $script:BtwEditDir $editId; New-Item -ItemType Directory -Force -Path $dir|Out-Null; $safeName=([System.IO.Path]::GetFileName([string]$p.fileName)); if(-not $safeName){ $safeName='template.btw' }; $dst=Join-Path $dir $safeName; [System.IO.File]::Copy($src,$dst,$true); $script:EditSessions[$editId]=@{path=$dst;fileName=$safeName;initialSha256=[string]$p.sha256}; Start-Process -FilePath $dst; Write-Http $stream 200 'OK' $origin @{ok=$true;editId=$editId;filePath=$dst;initialSha256=[string]$p.sha256}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/poll-label-edit'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $eid=[string]$p.editId; if(-not $script:EditSessions.ContainsKey($eid)){ Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$false}; continue }; $sess=$script:EditSessions[$eid]; if(-not (Test-Path -LiteralPath $sess.path)){ Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$false}; continue }; $bytes=[System.IO.File]::ReadAllBytes($sess.path); $curSha=Get-FileSha256Hex $bytes; if($curSha -eq $sess.initialSha256){ Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$false}; continue }; Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$true;sha256=$curSha;byteSize=$bytes.Length;bytesBase64=[Convert]::ToBase64String($bytes);fileName=$sess.fileName}; continue}
