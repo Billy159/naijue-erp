@@ -68,11 +68,10 @@ async function readPurchaseCatalog(query: Query, lines: readonly PurchaseLineRow
   const rows = (await query(`SELECT s.id AS sku_id, s.product_id, p.product_code, p.name AS product_name,
     s.color_id, c.name AS color_name, s.fit_id, f.name AS fit_name, s.size_id, p.size_group_id
     FROM naijue_erp.sku s
-    JOIN (SELECT DISTINCT product_id, color_id, fit_id FROM naijue_erp.sku WHERE id = ANY($1::uuid[])) present
-      ON present.product_id = s.product_id AND present.color_id = s.color_id AND present.fit_id = s.fit_id
     JOIN naijue_erp.product p ON p.id = s.product_id
     JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
-    ORDER BY CASE WHEN s.id = ANY($1::uuid[]) THEN 0 ELSE 1 END, s.product_id, s.color_id, s.fit_id, s.size_id, s.id LIMIT 20001`, [actualSkuIds])).rows;
+    WHERE s.id = ANY($1::uuid[])
+    ORDER BY s.product_id, s.color_id, s.fit_id, s.size_id, s.id`, [actualSkuIds])).rows;
   const skus: TransferCatalogSku[] = rows.map(r => ({
     skuId: id("sku", r.sku_id), productId: id("product", r.product_id), productCode: stringValue(r.product_code),
     productName: stringValue(r.product_name), colorId: id("color", r.color_id), colorName: stringValue(r.color_name),
