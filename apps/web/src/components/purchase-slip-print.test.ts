@@ -148,4 +148,27 @@ test("purchase slip print renders title, supplier/warehouse metadata, hidePurcha
   });
   assert.equal(sameSizeName.slipPrint?.rows.length, 2, "Distinct SKUs with identical sizeName must stay separate print rows");
   assert.deepEqual(sameSizeName.slipPrint?.rows.map(r => r.rowQuantity).sort(), ["2", "3"]);
+
+  // Distinct colorId/fitId sharing the same colorName/fitName across different sizes must NOT merge into one print row
+  const dupColorBase = samplePurchase("APPROVED");
+  const dupColor = purchaseDocumentOutput({
+    ...dupColorBase,
+    document: {
+      ...dupColorBase.document,
+      header: { ...dupColorBase.document.header, businessType: "PURCHASE", totalAmount: "70000" },
+      lines: [
+        { ...dupColorBase.document.lines[0]!, skuId: "00000000-0000-4000-8000-000000000701", quantity: "2", unitPrice: "10000", lineAmount: "20000" },
+        { ...dupColorBase.document.lines[1]!, skuId: "00000000-0000-4000-8000-000000000702", quantity: "5", unitPrice: "10000", lineAmount: "50000" },
+      ],
+    },
+    catalog: {
+      ...dupColorBase.catalog,
+      skus: [
+        dupColorBase.catalog.skus[0]!,
+        { ...dupColorBase.catalog.skus[1]!, colorId: "00000000-0000-4000-8000-000000000999" as never },
+      ],
+    },
+  });
+  assert.equal(dupColor.slipPrint?.rows.length, 2, "Distinct catalog colorIds with same colorName must stay separate print rows");
+  assert.deepEqual(dupColor.slipPrint?.rows.map(r => r.rowQuantity).sort(), ["2", "5"]);
 });

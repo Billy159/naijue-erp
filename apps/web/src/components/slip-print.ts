@@ -281,6 +281,7 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
   const tops = sizesFor('tops').sort(compareSizes), numeric = sizesFor('numeric').sort(compareSizes), other = sizesFor('other');
   const all = [...tops, ...numeric, ...other], slotCount = FIXED_SIZE_SLOTS;
   const unified = all.length <= slotCount, orderedSizes = { tops, numeric, other, all };
+  const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(data.catalog.skus.map(s => [s.skuId, s]));
   const grouped = new Map<string, { readonly family: 'all' | ReturnType<typeof classifySize>; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>; readonly sizeSku: Map<string, string> }>();
   let totalQuantity = 0n, inQty = 0n, retQty = 0n;
   for (const line of lines) {
@@ -289,7 +290,19 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
     const size = line.snapshot.sizeName ?? '\0NULL', family = unified ? 'all' : classifySize(size);
     const colorLabel = `${cleanInline(line.snapshot.colorName ?? '未记录')}/${cleanInline(fitLabelOf(line.snapshot.fitName))}`;
     const sign = qty < 0n ? 'OUT' : 'IN';
-    const baseKey = JSON.stringify([family, line.snapshot.productCode, line.snapshot.productName, line.snapshot.colorName, line.snapshot.fitName, line.unitPrice, sign]);
+    const cat = skuMap.get(line.skuId);
+    const baseKey = JSON.stringify([
+      family,
+      cat?.productId ?? line.snapshot.productCode,
+      line.snapshot.productCode,
+      line.snapshot.productName,
+      cat?.colorId ?? line.snapshot.colorName,
+      line.snapshot.colorName,
+      cat?.fitId ?? line.snapshot.fitName,
+      line.snapshot.fitName,
+      line.unitPrice,
+      sign,
+    ]);
     let entry: { readonly family: 'all' | ReturnType<typeof classifySize>; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>; readonly sizeSku: Map<string, string> } | undefined;
     for (let slot = 0; ; slot++) {
       const candidateKey = slot === 0 ? baseKey : `${baseKey}#${slot}`;
