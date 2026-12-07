@@ -758,11 +758,12 @@ def build_migration_sql(
                 stats["non_supplier_purchase_docs"] += 1
                 continue
             sup_id = pid
-            # Also block transitioning into purchase_ap_bridge if T-{num}-PS itself was edited (version > 1).
+            # Also block transitioning/clearing bridge cash if T-{num}-PS or any legacy T-{num}#CASH% leg was edited (version > 1).
             edited_fallback_guard = (
                 f"({edited_other_party_guard}) AND NOT EXISTS ("
                 f"SELECT 1 FROM naijue_erp.finance_document d "
-                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.number = {sql_str(f'T-{num}-PS')})"
+                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
+                f"AND (d.number = {sql_str(f'T-{num}-PS')} OR d.number LIKE {sql_str(f'T-{num}#CASH%')}))"
             )
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
