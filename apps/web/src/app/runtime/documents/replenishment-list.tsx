@@ -85,7 +85,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, background: '#e8f3ff', border: '1px solid #94bfff', borderRadius: 6, padding: '8px 12px', marginBottom: 10, fontSize: 13 }}>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
             <span>已选 <strong>{selectedIds.size}</strong> 张【{lockStoreName}】待处理单（已自动锁定同店防跨店误勾）</span>
-            {selectedIds.size < sameStorePending.length && <button type="button" className="link-btn" onClick={() => setSelectedIds(new Set(sameStorePending.map(o => o.id)))}>全选{lockStoreName}本页待处理（{sameStorePending.length}单）</button>}
+            {selectedIds.size < Math.min(50, sameStorePending.length) && <button type="button" className="link-btn" onClick={() => setSelectedIds(new Set(sameStorePending.slice(0, 50).map(o => o.id)))}>全选{lockStoreName}待处理（{Math.min(50, sameStorePending.length)}单{sameStorePending.length > 50 ? '，上限50' : ''}）</button>}
           </div>
           <div style={{ display: 'flex', gap: 8 }}><button type="button" className="btn" onClick={() => setSelectedIds(new Set())}>取消选择</button><button type="button" className="btn primary" onClick={() => setShipTargets(items.filter(o => selectedIds.has(o.id)))}>批量填单号完成（合箱发货）</button></div>
         </div>
@@ -100,7 +100,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
               const isDone = row.status === 'COMPLETED', dis = !isDone && lockHallId !== null && lockHallId !== row.hallId;
               return (
                 <tr key={row.id}>
-                  {!isSales && <td style={{ textAlign: 'center' }}>{!isDone && <input type="checkbox" checked={selectedIds.has(row.id)} disabled={dis} onChange={e => { const n = new Set(selectedIds); if (e.target.checked) n.add(row.id); else n.delete(row.id); setSelectedIds(n); }} />}</td>}
+                  {!isSales && <td style={{ textAlign: 'center' }}>{!isDone && <input type="checkbox" checked={selectedIds.has(row.id)} disabled={dis || (!selectedIds.has(row.id) && selectedIds.size >= 50)} onChange={e => { const n = new Set(selectedIds); if (e.target.checked && n.size < 50) n.add(row.id); else n.delete(row.id); setSelectedIds(n); }} />}</td>}
                   <td style={{ whiteSpace: 'nowrap' }}>{row.businessDate}</td>
                   <td style={{ whiteSpace: 'nowrap' }}><button type="button" className="link-btn" onClick={() => p.openDetail(row.id)}>{row.number}</button></td>
                   <td style={{ whiteSpace: 'nowrap' }}><span className={`status-pill ${isDone ? 'approved' : 'draft'}`}>{isDone ? '已完成' : '待处理'}</span></td>

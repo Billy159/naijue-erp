@@ -7,21 +7,27 @@ import { buildReplenishmentA4PrintHtml, buildReplenishmentMatrixGroups, buildWin
 const inferCarrier = (no: string) => /^SF\d{10,}/.test(no) ? '顺丰速运' : /^(?:ZT|75|78|73|54|37)\d{10,}/.test(no) ? '中通快递' : /^(?:YT|YTO)\d{10,}/.test(no) ? '圆通速递' : /^(?:YD|43|46|31)\d{11,}/.test(no) ? '韵达快递' : /^(?:JD|JDV|JDVA)\d{10,}/.test(no) ? '京东物流' : '快递包裹';
 
 export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto) => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [openedPrint, setOpenedPrint] = useState(false), [err, setErr] = useState('');
+  useEffect(() => { setOpenedPrint(false); setErr(''); }, [p.order]);
   if (!p.order) return null;
   const order = p.order, html = buildReplenishmentA4PrintHtml(order);
-  const run = async () => { setBusy(true); try { await p.onPrinted(order); openReplenishmentPrintWindow(order); p.onClose(); } finally { setBusy(false); } };
-  return <Modal visible title={`打印预览 · ${order.number}（${order.storeName}）`} onCancel={p.onClose} footer={<><button type="button" className="btn" onClick={p.onClose}>关闭</button><button type="button" className="btn primary" disabled={busy} onClick={() => void run()}>{busy ? '正在发送…' : '打印'}</button></>} style={{ width: 880, maxWidth: '95vw' }}><iframe title="补货配货单打印预览" srcDoc={html} style={{ width: '100%', height: '68vh', border: '1px solid #e5e6eb', borderRadius: 6, background: '#fff' }} /></Modal>;
+  const triggerPrint = () => { setErr(''); openReplenishmentPrintWindow(order); setOpenedPrint(true); };
+  const confirmPrinted = async () => { setBusy(true); setErr(''); try { await p.onPrinted(order); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '标记已打印失败'); } finally { setBusy(false); } };
+  return (
+    <Modal visible title={`打印预览 · ${order.number}（${order.storeName}）`} onCancel={p.onClose} style={{ width: 880, maxWidth: '95vw' }} footer={<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}><span style={{ fontSize: 12, color: err ? '#f53f3f' : '#86909c' }}>{err || (openedPrint ? '确认已出纸后点「确认已打印」，取消打印请直接关闭（不影响自动队列）' : '')}</span><div style={{ display: 'flex', gap: 8 }}><button type="button" className="btn" onClick={p.onClose}>关闭</button><button type="button" className="btn primary" onClick={triggerPrint}>打印</button>{openedPrint && <button type="button" className="btn" disabled={busy} onClick={() => void confirmPrinted()}>{busy ? '标记中…' : '确认已打印'}</button>}</div></div>}>
+      <iframe title="补货配货单打印预览" srcDoc={html} style={{ width: '100%', height: '68vh', border: '1px solid #e5e6eb', borderRadius: 6, background: '#fff' }} />
+    </Modal>
+  );
 }
 
 export function ReplenishmentShipModal(p: { targets: readonly ReplenishmentOrderSummaryDto[]; onClose: () => void; onConfirm: (orderIds: readonly string[], trackings: readonly string[]) => Promise<void> }) {
   const isEdit = p.targets.length === 1 && p.targets[0]!.status === 'COMPLETED';
   const [tags, setTags] = useState<string[]>(() => (isEdit ? p.targets[0]!.trackings.map(t => t.no) : []));
-  const [input, setInput] = useState(''); const [busy, setBusy] = useState(false); const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (p.targets.length) { setTags(isEdit ? p.targets[0]!.trackings.map(t => t.no) : []); setInput(''); setTimeout(() => ref.current?.focus(), 60); } }, [p.targets, isEdit]);
+  const [input, setInput] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (p.targets.length) { setTags(isEdit ? p.targets[0]!.trackings.map(t => t.no) : []); setInput(''); setErr(''); setTimeout(() => ref.current?.focus(), 60); } }, [p.targets, isEdit]);
   if (!p.targets.length) return null;
   const ids = p.targets.map(t => t.id);
-  const commit = async (list: readonly string[]) => { setBusy(true); try { await p.onConfirm(ids, list); p.onClose(); } finally { setBusy(false); } };
+  const commit = async (list: readonly string[]) => { setBusy(true); setErr(''); try { await p.onConfirm(ids, list); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '保存发货信息失败'); } finally { setBusy(false); } };
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return; e.preventDefault(); const v = input.trim().toUpperCase();
     if (!v) { if (tags.length && !busy) void commit(tags); return; }
@@ -31,7 +37,8 @@ export function ReplenishmentShipModal(p: { targets: readonly ReplenishmentOrder
   return (
     <Modal visible title={p.targets.length > 1 ? `批量合箱填单号（共 ${p.targets.length} 单）` : (isEdit ? '修改物流单号' : '填单号完成')} onCancel={p.onClose} style={{ width: 480, maxWidth: '94vw' }} footer={<div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', gap: 8 }}><button type="button" className="btn" disabled={busy} onClick={() => void commit([])}>无单号直接完成</button><div style={{ display: 'flex', gap: 8 }}><button type="button" className="btn" disabled={busy} onClick={p.onClose}>取消</button><button type="button" className="btn primary" disabled={busy || (!tags.length && !input.trim())} onClick={onSave}>{busy ? '保存中…' : '保存并完成'}</button></div></div>}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
-        <div style={{ background: '#f7f8fa', border: '1px solid #e5e6eb', borderRadius: 6, padding: '8px 10px', color: '#4e5969' }}>{p.targets.map(t => <div key={t.id}>{t.number} · {t.storeName}（{t.authorName}）</div>)}</div>
+        {err && <div role="alert" style={{ background: '#ffece8', color: '#cb2634', border: '1px solid #f53f3f', borderRadius: 6, padding: '6px 10px', fontSize: 12 }}>{err}</div>}
+        <div style={{ background: '#f7f8fa', border: '1px solid #e5e6eb', borderRadius: 6, padding: '8px 10px', color: '#4e5969', maxHeight: 120, overflowY: 'auto' }}>{p.targets.map(t => <div key={t.id}>{t.number} · {t.storeName}（{t.authorName}）</div>)}</div>
         <div><div style={{ marginBottom: 6, fontWeight: 500 }}>扫入或输入快递单号（回车添加包裹；空框再按回车直接保存）</div><input ref={ref} type="text" value={input} onChange={e => setInput(e.target.value)} onKeyDown={onKey} placeholder="扫面单自动回车生成标签，如 SF1689203847123" style={{ width: '100%', padding: '7px 10px', border: '1px solid #c9cdd4', borderRadius: 6, fontFamily: 'monospace', fontSize: 13 }} /></div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minHeight: 28 }}>{tags.length === 0 ? <span style={{ color: '#86909c', fontSize: 12 }}>暂未扫入单号</span> : tags.map(no => <span key={no} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#e8f3ff', color: '#165dff', padding: '2px 8px', borderRadius: 4, fontSize: 12, fontFamily: 'monospace' }}>{inferCarrier(no)} {no}<button type="button" onClick={() => setTags(prev => prev.filter(x => x !== no))} style={{ border: 0, background: 'transparent', color: '#165dff', cursor: 'pointer', padding: 0, fontWeight: 700 }}>×</button></span>)}</div>
       </div>

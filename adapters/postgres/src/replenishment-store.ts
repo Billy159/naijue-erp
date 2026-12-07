@@ -63,6 +63,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     if (input.items.length > 200) throw new ReplenishmentError("TOO_MANY_ITEMS", "单张补货单最多包含 200 条明细");
     const cfg = await this.getConfig(), nowIso = this.now(), bizDate = beijingDate(nowIso), readyAt = new Date(new Date(nowIso).getTime() + cfg.bufferMinutes * 60_000).toISOString();
     const client = await this.pool.connect();
+    let orderId = "";
     try {
       await client.query("BEGIN");
       const hallRes = await client.query(`SELECT id,name FROM naijue_erp.hall WHERE id=$1 AND enabled=true`, [input.hallId]);
@@ -76,7 +77,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         if (skuMap.size !== skuIds.length) throw new ReplenishmentError("INVALID_SKU", "包含无效或已停用的商品规格");
       }
       const seq = Number((await client.query(`SELECT nextval('naijue_erp.replenishment_order_number_seq') AS seq`)).rows[0]?.seq ?? 0);
-      const orderId = randomUUID(), number = `BH-${bizDate.slice(0, 7)}-${String(seq).padStart(4, "0")}`;
+      orderId = randomUUID(); const number = `BH-${bizDate.slice(0, 7)}-${String(seq).padStart(4, "0")}`;
       await client.query(`INSERT INTO naijue_erp.replenishment_order (id,number,business_date,hall_id,store_name_snapshot,author_name,created_by_account_id,source,status,note,print_ready_at,print_status,print_count,trackings,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'PENDING',$9,$10,'PENDING',0,'[]'::jsonb,$11,$11)`, [orderId, number, bizDate, input.hallId, String(hallRes.rows[0].name), authorName, actorAccountId, input.source, note || null, readyAt, nowIso]);
       let lineNo = 1;
       for (const [skuId, qty] of qtyBySku.entries()) {
@@ -84,8 +85,8 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         await client.query(`INSERT INTO naijue_erp.replenishment_line (id,order_id,line_no,sku_id,product_id,quantity,product_code_snapshot,product_name_snapshot,category_name_snapshot,color_name_snapshot,fit_name_snapshot,size_name_snapshot) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [randomUUID(), orderId, lineNo++, skuId, String(m.product_id), qty, String(m.product_code), String(m.product_name), m.category_name ? String(m.category_name) : null, String(m.color_name), m.fit_name ? String(m.fit_name) : null, String(m.size_name)]);
       }
       await client.query("COMMIT");
-      return (await this.getOrderDetail(orderId, null))!;
     } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
+    return (await this.getOrderDetail(orderId, null))!;
   }
   async listOrders(filter: ReplenishmentListFilter, restrictHallId: string | null): Promise<ReplenishmentListPageDto> {
     const page = Math.max(1, Math.trunc(filter.page ?? 1)), pageSize = ([20, 50, 100, 200] as const).includes((filter.pageSize ?? 20) as 20 | 50 | 100 | 200) ? (filter.pageSize ?? 20) : 20;
@@ -119,9 +120,13 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const st = String(r.status) as ReplenishmentOrderDetailDto["status"], ps = String(r.print_status) as ReplenishmentOrderDetailDto["printStatus"], readyAt = new Date(String(r.print_ready_at)).toISOString();
     return { id: String(r.id), number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderDetailDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: ps, printedAt: r.printed_at ? new Date(String(r.printed_at)).toISOString() : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && new Date(this.now()).getTime() < new Date(readyAt).getTime(), trackings: parseTrackings(r.trackings), createdAt: new Date(String(r.created_at)).toISOString(), sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId: r.target_warehouse_id ? String(r.target_warehouse_id) : null, lines };
   }
-  async withdrawOrder(orderId: string, restrictHallId: string | null): Promise<ReplenishmentOrderDetailDto> {
-    const detail = await this.getOrderDetail(orderId, restrictHallId); if (!detail) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或无权操作", 404);
-    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET status='WITHDRAWN',updated_at=$2 WHERE id=$1 AND status='PENDING' AND print_status='PENDING' AND print_ready_at>$2::timestamptz RETURNING id`, [orderId, this.now()]);
+  async withdrawOrder(orderId: string, restrictHallId: string | null, requireSource?: "ERP" | "WECHAT"): Promise<ReplenishmentOrderDetailDto> {
+    const detail = await this.getOrderDetail(orderId, restrictHallId);
+    if (!detail || (requireSource && detail.source !== requireSource)) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或无权操作", 404);
+    const params: unknown[] = [orderId, this.now()];
+    const srcSql = requireSource ? ` AND source=$3` : "";
+    if (requireSource) params.push(requireSource);
+    const res = await this.query(`UPDATE naijue_erp.replenishment_order SET status='WITHDRAWN',updated_at=$2 WHERE id=$1 AND status='PENDING' AND print_status='PENDING' AND print_ready_at>$2::timestamptz${srcSql} RETURNING id`, params);
     if (!res.rows.length) throw new ReplenishmentError("CANNOT_WITHDRAW", "仓库已开始打单配货或已超出缓冲时间，无法撤回", 409);
     return detail;
   }
