@@ -181,11 +181,11 @@ class PostgresSalesTransaction implements SalesTransaction {
     this.nativeFacts = new PostgresNativeSalesFacts(this.standardCatalogue?.query ?? ((sql, values) => this.query(sql, values)), salesId => {
       requireDomain(this.active && this.receiptActor !== undefined && this.sales?.id === salesId,
         "TRANSACTION_SCOPE", "Native facts require the original bound sales actor and target in an active transaction");
-    }, () => [...this.previousLines.values()].filter(line => line.isCurrent).map(line => ({ id: line.id, skuId: line.skuId, snapshot: line.snapshot })), this.standardCatalogue?.verifier ?? verifier, historicalCustomers);
+    }, () => [...this.previousLines.values()].filter(line => line.isCurrent).map(line => ({ id: line.id, skuId: line.skuId, snapshot: line.snapshot })), this.standardCatalogue?.verifier ?? verifier, historicalCustomers, () => this.identity?.role ?? null);
     this.specificationNativeFacts = this.standardCatalogue ? new PostgresNativeSalesFacts(this.standardCatalogue.query, salesId => {
       requireDomain(this.active && this.specificationResolved && this.receiptActor !== undefined && this.sales?.id === salesId,
         'TRANSACTION_SCOPE', 'Native proposal facts require the original resolved SAVE target');
-    }, () => [...this.previousLines.values()].filter(l => l.isCurrent).map(l => ({ id: l.id, skuId: l.skuId, snapshot: l.snapshot })), this.standardCatalogue.verifier, historicalCustomers) : undefined;
+    }, () => [...this.previousLines.values()].filter(l => l.isCurrent).map(l => ({ id: l.id, skuId: l.skuId, snapshot: l.snapshot })), this.standardCatalogue.verifier, historicalCustomers, () => this.identity?.role ?? null) : undefined;
   }
   async resolveDocumentSkus(input: DocumentSpecificationResolution): Promise<readonly EntityId<'sku'>[]> {
     await this.assertOrdinaryOrigin();

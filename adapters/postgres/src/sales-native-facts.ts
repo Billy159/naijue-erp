@@ -77,11 +77,13 @@ export class PostgresNativeSalesFacts {
   private readonly checkScope: (salesId: EntityId<"sales">) => void;
   private readonly retained: () => readonly Pick<SalesLineRow, "id" | "skuId" | "snapshot">[];
   private readonly verifier: NativeCatalogueCompletenessVerifier["assertComplete"] | undefined;
+  private readonly getActorRole: (() => string | null) | undefined;
   constructor(query: NativeSalesFactQuery, checkScope: (salesId: EntityId<"sales">) => void,
-    retained: () => readonly Pick<SalesLineRow, "id" | "skuId" | "snapshot">[], verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers) {
+    retained: () => readonly Pick<SalesLineRow, "id" | "skuId" | "snapshot">[], verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, getActorRole?: () => string | null) {
     this.excludeHistoricalCustomers = historicalCustomers === undefined ? false : historicalCustomerExclusionEnabled(historicalCustomers.target, historicalCustomers.capability);
     this.query = query; this.checkScope = checkScope; this.retained = retained;
     this.verifier = verifier?.assertComplete.bind(verifier);
+    this.getActorRole = getActorRole;
   }
   private async targets<K extends EntityKind>(kind: K, wanted: readonly EntityId<K>[], columns: string, table: string): Promise<Map<EntityId<K>, Record<string, unknown>>> {
     const rows: Record<string, unknown>[] = [];
@@ -172,9 +174,10 @@ export class PostgresNativeSalesFacts {
     // Real verifier must query persisted creation/import evidence here, on this
     // original transaction. Schema version or nullable values alone are not proof.
     await this.verifier(Object.freeze({ productIds: Object.freeze([...productIds]), query: this.query })); this.checkScope(h.id);
+    const effectiveTier = this.getActorRole?.() === "SALESPERSON" ? DEFAULT_CUSTOMER_PRICE_TIER : customerTier;
     const productFacts = [...products].map(([productId, row]) => {
       for (const field of CATALOGUE_PRICE_KEYS) amount(row[field]);
-      const tierPrice = customerTier !== "retail_price" ? amount(row[customerTier]) : null;
+      const tierPrice = effectiveTier !== "retail_price" ? amount(row[effectiveTier]) : null;
       const referencePrice = tierPrice !== null ? tierPrice : amount(row.retail_price);
       return Object.freeze({ id: productId, enabled: booleanValue(row.enabled), referencePrice, minimumPrice: amount(row.minimum_price) });
     });
