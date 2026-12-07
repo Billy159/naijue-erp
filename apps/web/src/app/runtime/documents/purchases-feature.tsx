@@ -86,7 +86,6 @@ function PurchaseDocumentLoader(p: {
           title="查看进货单"
           label="正在读取进货单…"
           backAction={<DocumentDetailBack onBack={() => void p.navigate('purchase')} />}
-          delayed
         />
       );
     }

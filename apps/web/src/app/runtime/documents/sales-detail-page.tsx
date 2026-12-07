@@ -63,8 +63,8 @@ export default function ReadDocument(p:Options&{id:string}){
   p.session.editor.discardEditor(true);
   p.navigate('sales/edit/'+encodeURIComponent(p.id));
  },[canAutoEdit,p.id,p.scope,p.navigate,p.session.editor]);
- if(state.phase!=='success'||!state.success||!detail||!h)return state.error?<div className="sale-empty" role="alert">销货单读取失败。<button className="btn" onClick={()=>void query.run({salesId:entityId('sales',p.id)})}>重试</button><button className="btn" onClick={()=>p.navigate('sales')}>返回列表</button></div>:<PageLoadingSkeleton variant="form" title="查看销货单" label="正在读取销货单…" onBack={()=>p.navigate('sales')} backLabel="返回列表" delayed/>;
- if(canAutoEdit)return <PageLoadingSkeleton variant="form" title="编辑销货单" label="正在打开销货单…" onBack={()=>p.navigate('sales')} backLabel="返回列表" delayed/>;
+ if(state.phase!=='success'||!state.success||!detail||!h)return state.error?<div className="sale-empty" role="alert">销货单读取失败。<button className="btn" onClick={()=>void query.run({salesId:entityId('sales',p.id)})}>重试</button><button className="btn" onClick={()=>p.navigate('sales')}>返回列表</button></div>:<PageLoadingSkeleton variant="form" title="查看销货单" label="正在读取销货单…" onBack={()=>p.navigate('sales')} backLabel="返回列表"/>;
+ if(canAutoEdit)return <PageLoadingSkeleton variant="form" title="编辑销货单" label="正在打开销货单…" onBack={()=>p.navigate('sales')} backLabel="返回列表"/>;
  const readHistory=p.session.reader.readHistory;
  const needsHistory=p.session.ordinary&&detail.stockBasis==='CUTOFF_HISTORY';
  const readOutput=async(signal:AbortSignal)=>{

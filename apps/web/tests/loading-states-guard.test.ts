@@ -10,8 +10,15 @@ function readAppFile(rel: string): string {
 }
 
 test('global shell and entry loading states use unified skeletons instead of raw text or error styling', () => {
+  const baseCss = readAppFile('styles/shared/base-reset-shell.css');
+  assert.match(baseCss, /@import\s+["']\.\/loading-states\.css["']/, 'base-reset-shell.css (always active on every route) must import ./loading-states.css');
   const shellCss = readAppFile('styles/shell.css');
-  assert.match(shellCss, /@import\s+["']\.\/shared\/loading-states\.css["']/, 'shell.css must import shared/loading-states.css');
+  assert.doesNotMatch(shellCss, /loading-states\.css/, 'shell.css is deactivated on route switches and must not be the owner of loading-states.css');
+
+  const transfersFeature = readAppFile('runtime/documents/transfers-feature.ts');
+  assert.match(transfersFeature, /loadRoutePage\(route\)/, 'transfers-feature must preload and pass route page modules to avoid redundant AsyncLeaf suspense');
+  const salesFeature = readAppFile('runtime/documents/sales-feature.ts');
+  assert.match(salesFeature, /loadRoutePage\(route\)/, 'sales-feature must preload and pass route page modules to avoid redundant AsyncLeaf suspense');
 
   const runtimeHost = readAppFile('runtime/common/runtime-host.tsx');
   assert.match(runtimeHost, /Object\.hasOwn\(captions,\s*next\)/, 'route caption lookup must check own properties so hashes like #constructor cannot return Object.prototype properties');
