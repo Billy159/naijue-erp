@@ -34,7 +34,7 @@ function price(value: unknown): string | null {
   return value;
 }
 function signedPrice(value: unknown): string {
-  requireDomain(typeof value === "string" && /^-?(?:0|[1-9]\d{0,15})\.\d{2}$/.test(value),
+  requireDomain(typeof value === "string" && /^-?(?:0|[1-9]\d*)\.\d{2}$/.test(value),
     "INVALID_DATABASE_VALUE", "Expected signed exact decimal(18,2) customer balance");
   return value;
 }

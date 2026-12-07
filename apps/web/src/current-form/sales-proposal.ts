@@ -940,7 +940,7 @@ export class SalesProposalSession {
     if (!nextCustomer || (draft.customer && nextCustomer.id === draft.customer.id)) return false;
     const oldTier = draft.customer?.priceTier ?? this.#lastCustomerTier ?? 'retail_price';
     const nextTier = nextCustomer.priceTier ?? 'retail_price';
-    if (oldTier === nextTier) return false;
+    if (oldTier === nextTier && !(draft.customer === null && nextTier !== 'retail_price')) return false;
     return draft.lines.length > 0 || !!lineEdit || Object.values(entries).flat().some(entry => !!entry.product);
   }
   async applyCustomerSelection(id: string, recalculatePrices: boolean): Promise<boolean> {
@@ -977,7 +977,7 @@ export class SalesProposalSession {
         return row;
       }
     };
-    const tierChanged = oldTier !== nextTier;
+    const tierChanged = oldTier !== nextTier || (draft.customer === null && nextTier !== 'retail_price');
     if (!recalculatePrices && !tierChanged) {
       const settlements = pruneUntouchedAutoForNonRetail(draft.settlements);
       this.#lastCustomerTier = nextTier;
@@ -1030,14 +1030,22 @@ export class SalesProposalSession {
         const updated = refreshed.get(row.product.id);
         return updated ? { ...frozen, product: updated } : frozen;
       };
-      const nextLines = this.#state.draft.lines.map(row => row.sourceLine ? row : keepPriceWithNewRef(row));
+      const lineMap = new Map<string, SalesProposalLine>();
+      const nextLines = this.#state.draft.lines.map(row => {
+        const nextRow = row.sourceLine ? row : keepPriceWithNewRef(row);
+        lineMap.set(row.key, nextRow);
+        return nextRow;
+      });
       const nextEntries = {
         IN: this.#state.entries.IN.map(e => e.product ? keepPriceWithNewRef({ ...e, product: e.product }) : e),
         OUT: this.#state.entries.OUT.map(e => e.product ? keepPriceWithNewRef({ ...e, product: e.product }) : e),
       };
-      const nextLineEdit = this.#state.lineEdit && !this.#state.lineEdit.original.sourceLine
-        ? keepPriceWithNewRef(this.#state.lineEdit)
-        : this.#state.lineEdit;
+      const currentEdit = this.#state.lineEdit;
+      const keepEditBase = currentEdit && !currentEdit.original.sourceLine ? keepPriceWithNewRef(currentEdit) : currentEdit;
+      const keepMappedOriginal = keepEditBase ? lineMap.get(keepEditBase.key) : undefined;
+      const nextLineEdit = keepEditBase && keepMappedOriginal
+        ? { ...keepEditBase, key: keepMappedOriginal.key, original: keepMappedOriginal }
+        : keepEditBase;
       this.#lastCustomerTier = nextTier;
       this.#revision++;
       const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
@@ -1053,19 +1061,27 @@ export class SalesProposalSession {
       const autoDeal = updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? '');
       return { ...row, product: updated, dealPrice: autoDeal, pricingRule: 'UNIT_PRICE', discount: '' };
     };
+    const lineMap = new Map<string, SalesProposalLine>();
     const nextLines = this.#state.draft.lines.map(row => {
       const updated = refreshed.get(row.product.id);
-      if (!updated) return row;
+      if (!updated) { lineMap.set(row.key, row); return row; }
       const { sourceLine: _oldSource, ...rest } = row;
-      if (row.isGift === true) return { ...rest, key: `local-line-${++this.#nextLine}`, product: updated };
-      const autoDeal = updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? '');
-      return { ...rest, key: `local-line-${++this.#nextLine}`, product: updated, dealPrice: autoDeal, pricingRule: 'UNIT_PRICE' as const, discount: '' };
+      const nextRow = row.isGift === true
+        ? { ...rest, key: `local-line-${++this.#nextLine}`, product: updated }
+        : { ...rest, key: `local-line-${++this.#nextLine}`, product: updated, dealPrice: updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? ''), pricingRule: 'UNIT_PRICE' as const, discount: '' };
+      lineMap.set(row.key, nextRow);
+      return nextRow;
     });
     const nextEntries = {
       IN: this.#state.entries.IN.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
       OUT: this.#state.entries.OUT.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
     };
-    const nextLineEdit = this.#state.lineEdit ? updateProductPrice(this.#state.lineEdit) : null;
+    const currentEdit = this.#state.lineEdit;
+    const recalcEditBase = currentEdit ? updateProductPrice(currentEdit) : null;
+    const recalcMappedOriginal = recalcEditBase ? lineMap.get(recalcEditBase.key) : undefined;
+    const nextLineEdit = recalcEditBase && recalcMappedOriginal
+      ? { ...recalcEditBase, key: recalcMappedOriginal.key, original: recalcMappedOriginal }
+      : recalcEditBase;
     this.#lastCustomerTier = nextTier;
     this.#revision++;
     const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
