@@ -288,6 +288,8 @@ def build_migration_sql(
             ("SK", f"TPLUS_SK:{raw_src}"),
             ("SK", f"TPLUS_SK_DR:{raw_src}"),
             ("SR", f"TPLUS_SR:{raw_src}"),
+            ("SR", f"TPLUS_SR_LOAN:{raw_src}"),
+            ("SR", f"TPLUS_SR_REFUND:{raw_src}"),
             ("SR", f"TPLUS_SR_EXOUT:{raw_src}"),
             ("SR", f"TPLUS_SR_EXIN:{raw_src}"),
             ("SR", f"TPLUS_SR_ZERO_IN:{raw_src}"),
@@ -297,6 +299,9 @@ def build_migration_sql(
         ):
             if doc_id == det_uuid("finance_doc", key):
                 return f"{prefix}:{raw_src}"
+        m_cash = re.search(r"#CASH(\d+)$", existing_num)
+        if m_cash and doc_id == det_uuid("finance_doc", f"TPLUS_PS_CASH:{raw_src}#CASH{int(m_cash.group(1))}"):
+            return f"PS:{raw_src}"
         m_zz = re.search(r"-ZZ(\d+)$", existing_num)
         if m_zz:
             zz_idx = int(m_zz.group(1))
@@ -412,7 +417,7 @@ def build_migration_sql(
         "CREATE TEMP TABLE _tplus_inserted_docs (doc_id uuid PRIMARY KEY) ON COMMIT DROP;",
     ]
     preamble_insert_idx = len(lines)
-    incoming_doc_specs: list[tuple[str, str, str | None]] = []
+    incoming_doc_specs: list[tuple[str, str, tuple[str, ...], str | None]] = []
     stats: dict[str, int] = defaultdict(int)
 
     # 1. Categories: 费用.xlsx + 收入.xlsx
@@ -949,6 +954,17 @@ def build_migration_sql(
     # Helper to emit a TPLUS_HISTORY finance_document (only overwrites if version = 1!)
     emitted_doc_numbers: dict[str, str] = {}
 
+    def valid_doc_ids_for_key(doc_key: str) -> tuple[str, ...]:
+        primary = det_uuid("finance_doc", doc_key)
+        if doc_key.startswith("TPLUS_SR:"):
+            raw_num = doc_key[len("TPLUS_SR:"):]
+            return (
+                primary,
+                det_uuid("finance_doc", f"TPLUS_SR_LOAN:{raw_num}"),
+                det_uuid("finance_doc", f"TPLUS_SR_REFUND:{raw_num}"),
+            )
+        return (primary,)
+
     def is_compatible_source_number(prev_src: str | None, incoming_src: str | None) -> bool:
         if prev_src == incoming_src:
             return True
@@ -964,14 +980,14 @@ def build_migration_sql(
             )
         if number in existing_doc_meta_by_number:
             prev_id, prev_src = existing_doc_meta_by_number[number]
-            expected_id = det_uuid("finance_doc", doc_key)
-            if prev_id != expected_id or (
+            valid_ids = valid_doc_ids_for_key(doc_key)
+            if prev_id not in valid_ids or (
                 source_number is not None and not is_compatible_source_number(prev_src, source_number)
             ):
                 raise ValueError(
                     f"Cross-batch document number collision on {number!r}: "
                     f"existing DB (id={prev_id}, source_number={prev_src!r}) vs "
-                    f"incoming (id={expected_id}, source_number={source_number!r}, key={doc_key!r})"
+                    f"incoming (id={valid_ids[0]}, source_number={source_number!r}, key={doc_key!r})"
                 )
         emitted_doc_numbers[number] = doc_key
 
@@ -1002,8 +1018,10 @@ def build_migration_sql(
         if total_amount <= ZERO:
             return
         claim_doc_number(number, doc_key, source_number)
-        did = det_uuid("finance_doc", doc_key)
-        incoming_doc_specs.append((number, did, source_number))
+        valid_ids = valid_doc_ids_for_key(doc_key)
+        did = valid_ids[0]
+        legacy_alias_ids = valid_ids[1:]
+        incoming_doc_specs.append((number, did, legacy_alias_ids, source_number))
         values_sql = (
             f"{sql_str(did)}::uuid, {sql_str(number)}, {sql_str(doc_kind)}, {sql_str(business_date)}::date, 'APPROVED', "
             f"{sql_str(party_kind)}, {sql_party_id_expr(party_kind, party_id)}, {sql_str(adjust_direction)}, "
@@ -1026,6 +1044,11 @@ def build_migration_sql(
         if where_sql_guard:
             predicates.append(f"({where_sql_guard})")
         src_clause = f"SELECT {values_sql} WHERE {' AND '.join(predicates)}" if predicates else f"VALUES ({values_sql})"
+        id_match_sql = (
+            f"naijue_erp.finance_document.id = ANY(ARRAY[{', '.join(sql_str(vid) for vid in valid_ids)}]::uuid[])"
+            if legacy_alias_ids
+            else "naijue_erp.finance_document.id = EXCLUDED.id"
+        )
         lines.append(
             f"WITH synced AS ("
             f"INSERT INTO naijue_erp.finance_document ("
@@ -1040,7 +1063,7 @@ def build_migration_sql(
             f"from_account_id = EXCLUDED.from_account_id, to_account_id = EXCLUDED.to_account_id, "
             f"total_amount = EXCLUDED.total_amount, discount_amount = EXCLUDED.discount_amount, note = EXCLUDED.note "
             f"WHERE naijue_erp.finance_document.origin_kind = 'TPLUS_HISTORY' AND naijue_erp.finance_document.version = 1 "
-            f"AND naijue_erp.finance_document.id = EXCLUDED.id "
+            f"AND {id_match_sql} "
             f"AND naijue_erp.finance_document.source_number IS NOT DISTINCT FROM EXCLUDED.source_number "
             f"RETURNING id"
             f") INSERT INTO _tplus_inserted_docs (doc_id) SELECT id FROM synced ON CONFLICT (doc_id) DO NOTHING;"
@@ -2554,16 +2577,22 @@ def build_migration_sql(
             )
     if incoming_doc_specs:
         preamble_guard.append(
-            "CREATE TEMP TABLE _tplus_incoming_docs (number text PRIMARY KEY, doc_id uuid NOT NULL, source_number text) ON COMMIT DROP;"
+            "CREATE TEMP TABLE _tplus_incoming_docs (number text PRIMARY KEY, doc_id uuid NOT NULL, legacy_doc_ids uuid[] NOT NULL, source_number text) ON COMMIT DROP;"
         )
         for i in range(0, len(incoming_doc_specs), 500):
             chunk = incoming_doc_specs[i : i + 500]
             vals = ", ".join(
-                f"({sql_str(num)}, {sql_str(did)}::uuid, {sql_str(src_num)})"
-                for num, did, src_num in chunk
+                f"({sql_str(num)}, {sql_str(did)}::uuid, "
+                + (
+                    f"ARRAY[{', '.join(sql_str(aid) for aid in legacy_ids)}]::uuid[]"
+                    if legacy_ids
+                    else "ARRAY[]::uuid[]"
+                )
+                + f", {sql_str(src_num)})"
+                for num, did, legacy_ids, src_num in chunk
             )
             preamble_guard.append(
-                f"INSERT INTO _tplus_incoming_docs (number, doc_id, source_number) VALUES {vals};"
+                f"INSERT INTO _tplus_incoming_docs (number, doc_id, legacy_doc_ids, source_number) VALUES {vals};"
             )
         preamble_guard.append(
             "DO $$\n"
@@ -2576,7 +2605,7 @@ def build_migration_sql(
             "  FROM _tplus_incoming_docs inc\n"
             "  JOIN naijue_erp.finance_document d ON d.number = inc.number\n"
             "  WHERE d.origin_kind <> 'TPLUS_HISTORY'\n"
-            "     OR d.id <> inc.doc_id\n"
+            "     OR NOT (d.id = inc.doc_id OR d.id = ANY(inc.legacy_doc_ids))\n"
             "     OR (\n"
             "       d.source_number IS DISTINCT FROM inc.source_number\n"
             "       AND NOT (\n"
@@ -2593,7 +2622,7 @@ def build_migration_sql(
             "  FROM _tplus_incoming_docs inc\n"
             "  WHERE d.number = inc.number\n"
             "    AND d.origin_kind = 'TPLUS_HISTORY'\n"
-            "    AND d.id = inc.doc_id\n"
+            "    AND (d.id = inc.doc_id OR d.id = ANY(inc.legacy_doc_ids))\n"
             "    AND inc.source_number LIKE '%:%'\n"
             "    AND d.source_number IS DISTINCT FROM inc.source_number\n"
             "    AND d.source_number IS NOT DISTINCT FROM substr(inc.source_number, strpos(inc.source_number, ':') + 1);\n"
