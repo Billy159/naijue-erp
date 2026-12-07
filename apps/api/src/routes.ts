@@ -135,8 +135,8 @@ export function registerTransferRoutes(app: FastifyInstance, { pool, auth: { aut
     app.register(createTransferHttpPlugin({ authenticate: authenticateTransfer, dependencies: orig !== ordinaryTransferReferences ? { ...base, references: { async assertValid(...a) { await orig.assertValid(...a); await native.assertValid(...a); }, async assertLockedBalances(...a) { await orig.assertLockedBalances?.(...a); await native.assertLockedBalances?.(...a); } } } : base }));
   }
 }
-export function registerProductRoutes(app: FastifyInstance, { pool, options, auth: { authenticate }, capacity, issuer, maintenanceProof, policies, extensions, media }: { readonly pool: PgPool; readonly options: PostgresApplicationApiOptions; readonly auth: RegisteredAuthRoutes; readonly capacity: CapacityAdmission; readonly issuer: Runtime27CommandIssuer; readonly maintenanceProof: Runtime27MaintenanceCapabilities; readonly policies: { readonly inventory: InventoryQueryAuthorization; readonly products: ProductQueryAuthorization }; readonly extensions: SourceConfirmedApplicationReadAuthorization | null; readonly media?: ProductMediaConfiguration | undefined }): void {
-  const now = options.authentication.now, newId = () => randomUUID(), productReader = new PostgresProductQueryReader(pool, issuer.ordinaryRead);
+export function registerProductRoutes(app: FastifyInstance, { pool, options, auth: { authenticate }, capacity, issuer, maintenanceProof, policies, extensions, media }: { readonly pool: PgPool; readonly options: PostgresApplicationApiOptions; readonly auth: RegisteredAuthRoutes; readonly capacity: CapacityAdmission; readonly issuer: Runtime27CommandIssuer | null; readonly maintenanceProof: Runtime27MaintenanceCapabilities | null; readonly policies: { readonly inventory: InventoryQueryAuthorization; readonly products: ProductQueryAuthorization }; readonly extensions: SourceConfirmedApplicationReadAuthorization | null; readonly media?: ProductMediaConfiguration | undefined }): void {
+  const now = options.authentication.now, newId = () => randomUUID(), productReader = new PostgresProductQueryReader(pool, issuer?.ordinaryRead);
   let productMedia = options.productMedia;
   if (issuer && options.productMaintenance && media === undefined) app.register(createProductMaintenanceHttpPlugin({ authenticate, dependencies: { unitOfWork: new PostgresProductMaintenanceUnitOfWork(new PostgresMaintenanceCommandUnitOfWork(pool), { ordinary27Capacity: createOrdinary27ProductCapacityFactory(pool, issuer.runtime27), deletionGuard: null }), now, newId, media: options.productMedia } }));
   if (media !== undefined) {
@@ -161,11 +161,12 @@ export function registerProductRoutes(app: FastifyInstance, { pool, options, aut
   }
   app.register(createProductQueryHttpPlugin({ authenticate, dependencies: { authorization: policies.products, reader: productReader, media: productMedia } }));
   if (extensions) {
-    app.register(createProductManagementQueryHttpPlugin({ authenticate, dependencies: { authorization: extensions.productManagement, reader: new PostgresProductManagementQueryReader(pool, issuer.ordinaryRead) } }));
-    app.register(createProductDetailsQueryHttpPlugin({ authenticate, dependencies: { authorization: extensions.productDetails, reader: new PostgresProductDetailsQueryReader(pool, issuer.ordinaryRead), stockReader: new Ordinary27ProductWarehouseStockReader(pool, policies.inventory, issuer.ordinaryRead) } }));
+    app.register(createProductManagementQueryHttpPlugin({ authenticate, dependencies: { authorization: extensions.productManagement, reader: new PostgresProductManagementQueryReader(pool, issuer?.ordinaryRead) } }));
+    if (issuer) app.register(createProductDetailsQueryHttpPlugin({ authenticate, dependencies: { authorization: extensions.productDetails, reader: new PostgresProductDetailsQueryReader(pool, issuer.ordinaryRead), stockReader: new Ordinary27ProductWarehouseStockReader(pool, policies.inventory, issuer.ordinaryRead) } }));
   }
+  if (options.productManagementRead) app.register(createProductManagementQueryHttpPlugin({ authenticate, dependencies: { authorization: options.productManagementRead.authorization, reader: new PostgresProductManagementQueryReader(pool, issuer?.ordinaryRead) } }));
 }
-export function registerSettingsRoutes(app: FastifyInstance, { pool, options, auth: { authenticate, authenticateParty }, issuer, maintenanceProof, extensions }: { readonly pool: PgPool; readonly options: PostgresApplicationApiOptions; readonly auth: RegisteredAuthRoutes; readonly issuer: Runtime27CommandIssuer; readonly maintenanceProof: Runtime27MaintenanceCapabilities; readonly extensions: SourceConfirmedApplicationReadAuthorization | null }): void {
+export function registerSettingsRoutes(app: FastifyInstance, { pool, options, auth: { authenticate, authenticateParty }, issuer, maintenanceProof, extensions }: { readonly pool: PgPool; readonly options: PostgresApplicationApiOptions; readonly auth: RegisteredAuthRoutes; readonly issuer: Runtime27CommandIssuer | null; readonly maintenanceProof: Runtime27MaintenanceCapabilities | null; readonly extensions: SourceConfirmedApplicationReadAuthorization | null }): void {
   const now = options.authentication.now, work = options.authentication.work!, newId = () => randomUUID();
   if (issuer && (options.organizationMaintenance || options.catalogueMaintenance || options.paymentMaintenance || options.staffMaintenance)) {
     const driver = new PostgresMaintenanceCommandUnitOfWork(pool, issuer.runtime27);
@@ -180,10 +181,14 @@ export function registerSettingsRoutes(app: FastifyInstance, { pool, options, au
   if (issuer && options.partyMaintenance) app.register(createPartyMaintenanceHttpPlugin({ authenticate: authenticateParty, includeReadRoutes: false, dependencies: { unitOfWork: new PostgresPartyUnitOfWork(pool), authorization: createSourcePartyAuthorization(), codes: createApprovedPartyCodeAllocator(), now, newId: kind => entityId(kind, randomUUID()) } }));
   if (extensions) {
     app.register(createStoreSettingsReadHttpPlugin({ authenticate, dependencies: { authorization: extensions.settings, reader: new PostgresStoreSettingsReadReader(pool) } }));
-    app.register(createCatalogueSettingsReadHttpPlugin({ authenticate, ...(options.catalogueMaintenance ? { exactReadback: true as const } : {}), dependencies: { authorization: extensions.catalogueSettings, reader: new PostgresCatalogueSettingsReadReader(pool, issuer.ordinaryRead) } }));
+    app.register(createCatalogueSettingsReadHttpPlugin({ authenticate, ...(options.catalogueMaintenance ? { exactReadback: true as const } : {}), dependencies: { authorization: extensions.catalogueSettings, reader: new PostgresCatalogueSettingsReadReader(pool, issuer?.ordinaryRead) } }));
     app.register(createDictionaryReadHttpPlugin({ authenticate, dependencies: { authorization: extensions.dictionary, reader: new PostgresDictionaryReadReader(pool) } }));
     app.register(createPartyReadHttpPlugin({ authenticate: authenticateParty, dependencies: { authorization: extensions.party, reader: new PostgresPartyReadReader(pool) } }));
     app.register(createOrganizationMaintenanceReadHttpPlugin({ authenticate, unitOfWork: new PostgresOrganizationMaintenanceReadUnitOfWork(new PostgresMaintenanceCommandUnitOfWork(pool)) }));
     app.register(createSettingsAuditHttpPlugin({ authenticate, reader: new PostgresSettingsAuditUnitOfWork(new PostgresMaintenanceCommandUnitOfWork(pool)) }));
   }
+  if (options.storeSettingsRead) app.register(createStoreSettingsReadHttpPlugin({ authenticate, dependencies: { authorization: options.storeSettingsRead.authorization, reader: new PostgresStoreSettingsReadReader(pool) } }));
+  if (options.catalogueSettingsRead) app.register(createCatalogueSettingsReadHttpPlugin({ authenticate, ...(options.catalogueMaintenance ? { exactReadback: true as const } : {}), dependencies: { authorization: options.catalogueSettingsRead.authorization, reader: new PostgresCatalogueSettingsReadReader(pool, issuer?.ordinaryRead) } }));
+  if (options.dictionaryRead) app.register(createDictionaryReadHttpPlugin({ authenticate, dependencies: { authorization: options.dictionaryRead.authorization, reader: new PostgresDictionaryReadReader(pool) } }));
+  if (options.partyRead) app.register(createPartyReadHttpPlugin({ authenticate: authenticateParty, dependencies: { authorization: options.partyRead.authorization, reader: new PostgresPartyReadReader(pool) } }));
 }

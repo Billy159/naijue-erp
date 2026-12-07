@@ -37,10 +37,10 @@ const IMAGE_COLUMNS = "i.id, i.product_id, i.file_ref, i.mime, i.byte_size::text
 
 export class PostgresProductQueryReader implements TrustedProductSnapshotReader {
   private readonly pool: PgProductQueryPool;
-  private readonly runtime27: OrdinaryDocumentRuntime27Capability;
-  constructor(pool: PgProductQueryPool, runtime27: OrdinaryDocumentRuntime27Capability) {
+  private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
+  constructor(pool: PgProductQueryPool, runtime27?: OrdinaryDocumentRuntime27Capability) {
     if (typeof pool?.connect !== "function") throw new TypeError("Product query reader requires an explicit PostgreSQL pool");
-    this.pool = pool; this.runtime27 = checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27;
+    this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
   }
   private validate<P extends ProductQuery>(read: ProductScopedRead<P>, parameters: P): void {
     checkedProductActor(read.actor); checkedProductGrant(read.grant, parameters); activeProductRead(read.signal);
@@ -48,7 +48,7 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
   private snapshot<T>(signal: AbortSignal, work: (query: Query) => Promise<T>): Promise<T> {
     return runRepeatableReadSnapshot(this.pool, {
       assertActive: () => activeProductRead(signal), label: "Product", checkAfterCommit: false,
-      beforeWork: client => this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"),
+      ...(this.runtime27 ? { beforeWork: client => this.runtime27!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
     }, work);
   }
   async readBasics(read: ProductScopedRead<ProductQuery>): Promise<ProductBasicsDto | null> {
@@ -236,13 +236,13 @@ const SCOPE_SQL = "WITH authorized_products AS (SELECT p.* FROM naijue_erp.produ
 const MATCHED_SQL = `${SCOPE_SQL}, matched_products AS (SELECT p.* FROM authorized_products p WHERE (cardinality($3::uuid[]) = 0 OR p.id = ANY($3::uuid[])) AND (cardinality($4::uuid[]) = 0 OR p.category_id = ANY($4::uuid[]) OR EXISTS (SELECT 1 FROM naijue_erp.product_category c WHERE c.id = p.category_id AND c.parent_id = ANY($4::uuid[]))) AND (cardinality($5::integer[]) = 0 OR p.year = ANY($5::integer[])) AND (cardinality($6::uuid[]) = 0 OR p.season_ids && $6::uuid[]) AND (cardinality($7::uuid[]) = 0 OR p.supplier_id = ANY($7::uuid[])) AND (cardinality($8::uuid[]) = 0 OR EXISTS (SELECT 1 FROM naijue_erp.sku s WHERE s.product_id = p.id AND s.fit_id = ANY($8::uuid[]))) AND (cardinality($9::text[]) = 0 OR p.thickness = ANY($9::text[])) AND (cardinality($10::text[]) = 0 OR p.collar_pants_type = ANY($10::text[])))`;
 
 export class PostgresProductManagementQueryReader implements TrustedProductManagementSnapshotReader {
-  private readonly pool: PgProductManagementQueryPool; private readonly runtime27: OrdinaryDocumentRuntime27Capability;
-  constructor(pool: PgProductManagementQueryPool, runtime27: OrdinaryDocumentRuntime27Capability) {
+  private readonly pool: PgProductManagementQueryPool; private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
+  constructor(pool: PgProductManagementQueryPool, runtime27?: OrdinaryDocumentRuntime27Capability) {
     if (typeof pool?.connect !== "function") throw new TypeError("Product management reader requires an explicit PostgreSQL pool");
-    this.pool = pool; this.runtime27 = checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27;
+    this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
   }
   private snapshot<T>(signal: AbortSignal, work: (query: (sql: string, values?: unknown[]) => Promise<{ rows: Row[] }>) => Promise<T>): Promise<T> {
-    return runRepeatableReadSnapshot(this.pool, { assertActive: () => activeProductManagementRead(signal), label: "Product management", checkAfterQuery: true, checkAfterBegin: true, beforeWork: client => this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ") }, work);
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => activeProductManagementRead(signal), label: "Product management", checkAfterQuery: true, checkAfterBegin: true, ...(this.runtime27 ? { beforeWork: client => this.runtime27!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}) }, work);
   }
   async readList(read: ProductManagementScopedRead<ProductManagementListQuery>): Promise<ProductManagementListPage> {
     checkedProductActor(read.actor); const grant = checkedProductManagementGrant(read.grant), parameters = parseProductManagementListQuery(read.parameters);

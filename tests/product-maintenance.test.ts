@@ -624,42 +624,29 @@ test("W18 two/three image cycles keep IDs creator/time and one version, require 
         const c = { ...mediaCreate(`cycle-${count}`, colors.map((colorId, n) => ({ action: "ADD" as const, uploadId: gid(17100 + n), role: "COLOR" as const, colorId, displayOrder: n }))), skus: colors.map(color => sku(color)), barcodes: [] };
         const saved = await f.service.executeV2(actor, c), before = f.images();
         f.seedImages(before.map((i, n) => n === 0 ? { ...i, createdByAccountId: null } : i));
-        const actualBefore = f.images();
-        f.events.length = 0;
+        const actualBefore = f.images(); f.events.length = 0;
         const changed = actualBefore.map((i, n) => ({ action: "EDIT_METADATA" as const, id: i.id, expectedVersion: i.version, role: "COLOR" as const, colorId: actualBefore[(n + 1) % count]!.colorId, displayOrder: i.displayOrder }));
         const swapCommand = mediaEdit(saved.targetId, 1, changed, `swap-${count}`), result = await f.service.executeV2(actor, swapCommand);
         assert.equal(result.version, 2);
         assert.ok(f.events.indexOf("prepared-proof") < f.events.indexOf("swap-proof") && f.events.indexOf("swap-proof") < f.events.indexOf("root"));
-        for (const old of actualBefore) {
-            const next = f.images().find(i => i.id === old.id)!;
-            assert.equal(next.version, old.version + 1);
-            assert.equal(next.createdAt, old.createdAt);
-            assert.equal(next.createdByAccountId, old.createdByAccountId);
-        }
-        const audit = f.audit.at(-1)!;
-        assert.equal((audit.before!.images as unknown[]).length, count);
-        assert.equal((audit.after.images as unknown[]).length, count);
-        const eventCount = f.events.length;
+        for (const old of actualBefore) { const next = f.images().find(i => i.id === old.id)!; assert.deepEqual([next.version, next.createdAt, next.createdByAccountId], [old.version + 1, old.createdAt, old.createdByAccountId]); }
+        const audit = f.audit.at(-1)!, eventCount = f.events.length;
+        assert.deepEqual([(audit.before!.images as unknown[]).length, (audit.after.images as unknown[]).length], [count, count]);
         assert.deepEqual(await f.service.executeV2(actor, swapCommand), result);
         assert.equal(f.events.length, eventCount);
         f.imageFault();
-        const state = f.state(), images = f.images();
-        const reverse = f.images().map((i, n) => ({ ...changed[n]!, id: i.id, expectedVersion: i.version, colorId: actualBefore.find(b => b.id === i.id)!.colorId }));
+        const state = f.state(), images = f.images(), reverse = f.images().map((i, n) => ({ ...changed[n]!, id: i.id, expectedVersion: i.version, colorId: actualBefore.find(b => b.id === i.id)!.colorId }));
         await assert.rejects(f.service.executeV2(actor, mediaEdit(saved.targetId, 2, reverse, `rollback-${count}`)));
-        assert.deepEqual(f.state(), state);
-        assert.deepEqual(f.images(), images);
+        assert.deepEqual([f.state(), f.images()], [state, images]);
     }
     const missing = mediaFixture(), colors = [gid(806), gid(807)], saved = await missing.service.executeV2(actor, { ...mediaCreate("missing-v4", colors.map((colorId, n) => ({ ...addImage("COLOR", gid(17500 + n)), colorId }))), skus: colors.map(c => sku(c)), barcodes: [] });
     const before = missing.images(), count = missing.writes();
     await assert.rejects(missing.service.executeV2(actor, mediaEdit(saved.targetId, 1, before.map((i, n) => ({ action: "EDIT_METADATA", id: i.id, expectedVersion: i.version, role: "COLOR", colorId: before[1 - n]!.colorId, displayOrder: 0 })))), { code: "PRODUCT_MEDIA_NOT_READY" });
-    assert.equal(missing.writes(), count);
-    assert.deepEqual(missing.images(), before);
+    assert.deepEqual([missing.writes(), missing.images()], [count, before]);
 });
 test("season v2: canonical multi-set uses one root CAS, prepared audit and original receipt; clear and known-to-unknown differ", async () => {
     const f = fixture("ready", true), c = commandV2(), saved = await f.service.executeV2(actor, c);
-    assert.deepEqual(f.state()!.product.seasonIds, [gid(803), gid(850)]);
-    assert.equal(f.state()!.product.seasonId, null);
-    assert.deepEqual(f.audit[0]!.after.season_ids, [gid(803), gid(850)]);
+    assert.deepEqual([f.state()!.product.seasonIds, f.state()!.product.seasonId, f.audit[0]!.after.season_ids], [[gid(803), gid(850)], null, [gid(803), gid(850)]]);
     assert.ok(!Object.hasOwn(f.audit[0]!.after, "seasons"));
     assert.deepEqual(await f.service.executeV2(actor, commandV2("v2", [gid(803), gid(850)])), saved);
     assert.equal(f.audit.length, 1);
@@ -668,30 +655,20 @@ test("season v2: canonical multi-set uses one root CAS, prepared audit and origi
     await assert.rejects(f.service.executeV2(actor, { ...edit, expectedVersion: 2 }), { code: "VERSION_CONFLICT" });
     await assert.rejects(f.service.executeV2(actor, { ...edit, values: { ...c.values, seasonIds: null } }), { code: "PRODUCT_SEASON_UNKNOWN_RESET" });
     const clear = await f.service.executeV2(actor, { ...edit, values: { ...c.values, seasonIds: [] } });
-    assert.equal(clear.version, 2);
-    assert.deepEqual(f.audit[1]!.before!.season_ids, [gid(803), gid(850)]);
-    assert.deepEqual(f.audit[1]!.after.season_ids, []);
+    assert.deepEqual([clear.version, f.audit[1]!.before!.season_ids, f.audit[1]!.after.season_ids], [2, [gid(803), gid(850)], []]);
     await f.service.executeV2(actor, { action: "DISABLE", requestKey: "disable-old", id: saved.targetId, expectedVersion: 2 });
-    assert.deepEqual(f.state()!.product.seasonIds, []);
-    assert.equal(f.state()!.product.seasonId, null);
+    assert.deepEqual([f.state()!.product.seasonIds, f.state()!.product.seasonId], [[], null]);
 });
 test("season v2: unknown remains NULL, actual legacy scalar remains immutable, editor members match and explicit clear records NULL to []", async () => {
     const f = fixture(), original = await f.service.executeV2(actor, command()), state = f.state()!;
     f.seed({ ...state, product: { ...state.product, seasonId: gid(803), seasonIds: null } });
     const c = commandV2("unused", null), edit = { action: "EDIT", requestKey: "keep-unknown", id: original.targetId, expectedVersion: 1, values: { ...c.values, name: "RENAMED" }, skus: [], barcodes: [] };
     await f.service.executeV2(actor, edit);
-    assert.equal(f.state()!.product.seasonIds, null);
-    assert.equal(f.state()!.product.seasonId, gid(803));
-    assert.ok(!Object.hasOwn(f.audit[1]!.after, "season_ids"));
+    assert.deepEqual([f.state()!.product.seasonIds, f.state()!.product.seasonId, Object.hasOwn(f.audit[1]!.after, "season_ids")], [null, gid(803), false]);
     const read = await f.service.detailV2(actor, { productId: original.targetId });
-    assert.equal(read.values.seasonIds, null);
-    assert.deepEqual(read.references.seasons, []);
-    assert.ok(!Object.hasOwn(read.values, "seasonId"));
-    assert.ok(!Object.hasOwn(read.references, "season"));
+    assert.deepEqual([read.values.seasonIds, read.references.seasons, Object.hasOwn(read.values, "seasonId"), Object.hasOwn(read.references, "season")], [null, [], false, false]);
     await f.service.executeV2(actor, { ...edit, requestKey: "clear-unknown", expectedVersion: 2, values: { ...edit.values, seasonIds: [] } });
-    assert.equal(f.audit[2]!.before!.season_ids, null);
-    assert.deepEqual(f.audit[2]!.after.season_ids, []);
-    assert.equal(f.state()!.product.seasonId, gid(803));
+    assert.deepEqual([f.audit[2]!.before!.season_ids, f.audit[2]!.after.season_ids, f.state()!.product.seasonId], [null, [], gid(803)]);
 });
 test("season v2: unavailable and malformed inputs fail without writes", async () => {
     const f = fixture("ready", false);
