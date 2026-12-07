@@ -13,7 +13,7 @@ import { SourceSingle } from './source-controls.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentShipModal, ReplenishmentTransferModal } from './replenishment-modals.tsx';
 
 interface PendingTransferDraftReq { sig: string; key: string; businessDate: string; fromWarehouseId: string; toWarehouseId: string; note: string; lines: readonly { readonly skuId: string; readonly quantity: number }[]; transferId?: string; doneAt?: number }
-const transferReqStorageKey = (accountId: string, orderId: string) => `naijue.replenish.transfer.req.${accountId}.${orderId}`;
+const transferReqStorageKey = (_accountId: string, orderId: string) => `naijue.replenish.transfer.req.${orderId}`;
 const canonicalLineSig = (lines: readonly { readonly skuId: string; readonly quantity: number | string }[]) =>
   [...lines].map(l => `${l.skuId.trim().toLowerCase()}:${Number(l.quantity)}`).sort().join(',');
 function loadRawTransferReq(accountId: string, orderId: string): PendingTransferDraftReq | null {
@@ -95,22 +95,23 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
           const toWarehouseId = fresh.targetWarehouseId;
           if (!fromWarehouseId || !toWarehouseId) throw new Error('缺少多立方总仓或营业厅默认仓库配置');
           const racedRaw = loadRawTransferReq(p.accountId, order.id);
-          if (racedRaw?.transferId) {
+          const candidateDraftId = fresh.linkedTransferDraftId ?? racedRaw?.transferId ?? null;
+          if (candidateDraftId) {
             try {
-              const live = await createTransferHttpReader(p.httpOptions).readDetail({ identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: racedRaw.transferId, parameters: { transferId: racedRaw.transferId as Parameters<ReturnType<typeof createTransferHttpReader>['readDetail']>[0]['parameters']['transferId'] }, signal: p.scope.signal });
+              const live = await createTransferHttpReader(p.httpOptions).readDetail({ identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: candidateDraftId, parameters: { transferId: candidateDraftId as Parameters<ReturnType<typeof createTransferHttpReader>['readDetail']>[0]['parameters']['transferId'] }, signal: p.scope.signal });
               const hdr = live.document.header;
               if (hdr.status === 'DRAFT') {
                 if (hdr.businessDate === fresh.businessDate && hdr.fromWarehouseId === fromWarehouseId && hdr.toWarehouseId === toWarehouseId && canonicalLineSig(live.document.lines) === sig) {
                   transferKeyRef.current = null;
                   setPendingTransfer(null);
-                  return { transferId: racedRaw.transferId, reused: true };
+                  return { transferId: candidateDraftId, reused: true };
                 }
                 throw new Error(`本补货单已有关联的未审核调拨草稿（${hdr.number}），请先在调拨单中修改或作废后再重新生成`);
               }
-              saveTransferReqKey(p.accountId, order.id, null);
+              if (racedRaw?.transferId) saveTransferReqKey(p.accountId, order.id, null);
             } catch (e) {
               if (e instanceof HttpQueryError && e.status === 404) {
-                saveTransferReqKey(p.accountId, order.id, null);
+                if (racedRaw?.transferId) saveTransferReqKey(p.accountId, order.id, null);
               } else {
                 throw e;
               }
@@ -151,7 +152,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
       };
       const locksApi = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: { request: <T>(name: string, opts: { ifAvailable?: boolean }, cb: (lock: unknown) => Promise<T>) => Promise<T> } }).locks : undefined;
       const out = locksApi
-        ? await locksApi.request(`naijue-replenish-transfer-${p.accountId}-${order.id}`, { ifAvailable: true }, async lock => {
+        ? await locksApi.request(`naijue-replenish-transfer-${order.id}`, { ifAvailable: true }, async lock => {
             if (!lock) throw new Error('另一标签页正在生成该补货单的调拨草稿，请稍候查看');
             return runCritical();
           })
