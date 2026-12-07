@@ -865,6 +865,14 @@ def build_migration_sql(
     # Helper to emit a TPLUS_HISTORY finance_document (only overwrites if version = 1!)
     emitted_doc_numbers: dict[str, str] = {}
 
+    def claim_doc_number(number: str, doc_key: str) -> None:
+        if number in emitted_doc_numbers:
+            raise ValueError(
+                f"Duplicate finance document number {number!r} claimed by {doc_key!r} "
+                f"(already claimed by {emitted_doc_numbers[number]!r})"
+            )
+        emitted_doc_numbers[number] = doc_key
+
     def emit_finance_doc(
         *,
         doc_key: str,
@@ -891,12 +899,7 @@ def build_migration_sql(
     ) -> None:
         if total_amount <= ZERO:
             return
-        if number in emitted_doc_numbers:
-            raise ValueError(
-                f"Duplicate finance document number {number!r} emitted by {doc_key!r} "
-                f"(already emitted by {emitted_doc_numbers[number]!r})"
-            )
-        emitted_doc_numbers[number] = doc_key
+        claim_doc_number(number, doc_key)
         did = det_uuid("finance_doc", doc_key)
         values_sql = (
             f"{sql_str(did)}::uuid, {sql_str(number)}, {sql_str(doc_kind)}, {sql_str(business_date)}::date, 'APPROVED', "
@@ -2264,6 +2267,7 @@ def build_migration_sql(
                 continue
             amt = to_dec(raw_amt)
             if amt == ZERO:
+                claim_doc_number(f"T-{num}", f"TPLUS_BT:{num}")
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
                     f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' "
@@ -2318,6 +2322,7 @@ def build_migration_sql(
                 continue
             amt = to_dec(raw_amt)
             if amt == ZERO:
+                claim_doc_number(f"T-{num}", f"TPLUS_OR:{num}")
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
                     f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' "
