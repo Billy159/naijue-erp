@@ -497,8 +497,8 @@ test('TransferScanner locks input immediately on failed scan and resumes only af
       },
       dispose: () => {},
     };
-    const draft = { businessDate: '2026-12-03', note: '', from: null, to: null, lines: [] };
-    const proposalSnapshot = { draft, matrixQuantities: {} };
+    const draft = { businessDate: '2026-12-03', note: '', from: null, to: null, lines: [{ sku: null, product: { id: 'p1', code: 'P1', name: '测试款', sizeGroupId: 'sg1' }, specification: { color: { id: 'c1', name: '黑色' }, fit: { id: 'f1', name: '常规' }, size: { id: 's1', name: 'M' }, sizeGroup: { id: 'sg1', name: '常规尺码' } }, quantity: '5' }] };
+    const proposalSnapshot = { draft, matrixQuantities: { 'cell-1': { product: { id: 'p1' }, colorId: 'c1', fitId: 'f1', sizeId: 's2', quantity: '2' } }, pending: { quantities: { 'sku-p': '3' }, sizeQuantities: {} } };
     const session = {
       canScan: true,
       subscribe: () => () => {},
@@ -521,6 +521,7 @@ test('TransferScanner locks input immediately on failed scan and resumes only af
     const input = dom.window.document.getElementById('transfer-scan-input') as HTMLInputElement;
     assert.ok(input);
     assert.equal(input.disabled, false);
+    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '10', 'TransferScanner total must include unresolved lines, matrix cells, and pending quantities');
 
     const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
     await actFn!(async () => {
@@ -535,6 +536,7 @@ test('TransferScanner locks input immediately on failed scan and resumes only af
     assert.equal(scanCalls, 1);
     assert.equal(input.disabled, true, 'Failed warehouse scan MUST lock #transfer-scan-input immediately');
     assert.match(dom.window.document.body.textContent ?? '', /扫码失败 · 已暂停/);
+    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '10', 'TransferScanner total must remain visible in error state');
 
     await actFn!(async () => {
       setter.call(input, 'SHOULD-BE-BLOCKED');
@@ -1262,6 +1264,7 @@ test('SalesScanner drawer supports continuous scan, reports dropped queued codes
 
     const scanInput = dom.window.document.getElementById('transfer-scan-input') as HTMLInputElement;
     assert.ok(scanInput, 'SalesScanner must render barcode input');
+    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '0');
 
     // Scan valid barcode twice -> quantity becomes 2
     for (let i = 0; i < 2; i++) {
@@ -1277,6 +1280,7 @@ test('SalesScanner drawer supports continuous scan, reports dropped queued codes
     assert.equal(session.getSnapshot().draft.lines.length, 1);
     assert.equal(session.getSnapshot().draft.lines[0].quantity, '2');
     assert.match(dom.window.document.body.textContent ?? '', /1 → 2/);
+    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '2');
 
     // Scan unknown barcode with trailing space, then immediately queue a second barcode before the first resolves -> raw barcode must not be trimmed, and error must explicitly report the dropped queued barcode
     await actFn!(async () => {
@@ -1318,6 +1322,16 @@ test('SalesScanner drawer supports continuous scan, reports dropped queued codes
     await actFn!(async () => { undoBtn.click(); });
     assert.equal(session.getSnapshot().draft.lines.length, 1);
     assert.equal(session.getSnapshot().draft.lines[0].quantity, '2');
+    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '2');
+
+    // Signed negative quantity in an editable OUT draft must still be included in the net total
+    await actFn!(async () => {
+      session.updateLine(session.getSnapshot().draft.lines[0].key, { quantity: '-2' });
+    });
+    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '-2', 'SalesScanner total must include signed negative lines');
+    await actFn!(async () => {
+      session.updateLine(session.getSnapshot().draft.lines[0].key, { quantity: '2' });
+    });
 
     // Escape closes drawer
     const drawer = dom.window.document.getElementById('transfer-scan-drawer')!;

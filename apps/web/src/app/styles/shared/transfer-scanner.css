@@ -6,9 +6,16 @@
 #transfer-scan-drawer .tsd-doc{min-width:0;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--ca-ink-3)}
 #transfer-scan-drawer .tsd-close{flex:none;width:30px;height:30px;border:0;border-radius:4px;background:transparent;color:var(--ca-ink-2);font:24px/1 var(--ca-font-sans);cursor:pointer}
 #transfer-scan-drawer .tsd-close:hover{background:var(--ca-surface-muted)}
-#transfer-scan-drawer .tsd-feedback{box-sizing:border-box;flex:none;height:104px;margin:16px 20px 0;padding:11px 16px;border:1px solid var(--ca-line);border-radius:var(--ca-radius-card);background:var(--ca-surface-subtle);overflow:hidden}
+#transfer-scan-drawer .tsd-feedback{box-sizing:border-box;flex:none;display:flex;align-items:stretch;min-height:104px;margin:16px 20px 0;border:1px solid var(--ca-line);border-radius:var(--ca-radius-card);background:var(--ca-surface-subtle)}
 #transfer-scan-drawer .tsd-feedback[data-state=success]{border-color:#a8d6ba;background:var(--ca-success-soft)}
-#transfer-scan-drawer .tsd-feedback[data-state=error]{height:auto;min-height:126px;border-color:#ecc4c6;background:var(--ca-critical-soft);overflow:visible}
+#transfer-scan-drawer .tsd-feedback[data-state=error]{min-height:126px;border-color:#ecc4c6;background:var(--ca-critical-soft)}
+#transfer-scan-drawer .tsd-feedback-main{flex:1;min-width:0;padding:11px 16px;display:flex;flex-direction:column;justify-content:center}
+#transfer-scan-drawer .tsd-feedback-total{flex:0 1 auto;min-width:108px;max-width:45%;padding:8px 16px;border-left:1px solid var(--ca-line);display:flex;align-items:center;justify-content:center;box-sizing:border-box}
+#transfer-scan-drawer .tsd-feedback[data-state=success] .tsd-feedback-total{border-left-color:#b7dfc6}
+#transfer-scan-drawer .tsd-feedback[data-state=error] .tsd-feedback-total{border-left-color:#e6b8bb}
+#transfer-scan-drawer .tsd-feedback-total strong{font-family:'PT Mono','Courier New',ui-monospace,monospace;font-size:48px;line-height:1;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-0.04em;color:var(--ca-ink);text-align:center;overflow-wrap:anywhere}
+#transfer-scan-drawer .tsd-feedback-total[data-qty-scale=md] strong{font-size:30px;line-height:1.1}
+#transfer-scan-drawer .tsd-feedback-total[data-qty-scale=sm] strong{font-size:18px;line-height:1.2;letter-spacing:-0.02em}
 #transfer-scan-drawer .tsd-feedback-top{display:flex;align-items:center;gap:10px;min-height:25px}
 #transfer-scan-drawer .tsd-feedback-top strong{min-width:0;font-size:18px;line-height:25px;font-weight:600;color:var(--ca-ink)}
 #transfer-scan-drawer .tsd-feedback[data-state=success] .tsd-feedback-top strong{color:var(--ca-success)}
@@ -53,7 +60,7 @@
 #transfer-scan-drawer .tsd-empty{padding:28px 20px;color:var(--ca-ink-3);text-align:center}
 .transfer-scan-open .tc-editor .mx-table tr.mx-located td{background:var(--ca-primary-selected)}
 .transfer-scan-open .tc-editor .mx-table td.mx-scan-cell{box-shadow:inset 0 0 0 2px var(--ca-primary)}
-@media (max-width:680px){#transfer-scan-drawer{width:100vw}#transfer-scan-drawer .tsd-header{padding:0 12px}#transfer-scan-drawer .tsd-feedback{margin-left:12px;margin-right:12px}#transfer-scan-drawer .tsd-scan-control,#transfer-scan-drawer .tsd-list-title{padding-left:12px;padding-right:12px}#transfer-scan-drawer .tsd-grid-head,#transfer-scan-drawer .tsd-row{grid-template-columns:minmax(110px,2fr) 48px 60px 49px 58px 34px;gap:4px;padding-left:12px;padding-right:10px}#transfer-scan-drawer [data-transfer-qty]{width:56px}}
+@media (max-width:680px){#transfer-scan-drawer{width:100vw}#transfer-scan-drawer .tsd-header{padding:0 12px}#transfer-scan-drawer .tsd-feedback{margin-left:12px;margin-right:12px}#transfer-scan-drawer .tsd-feedback-main{padding:10px 12px}#transfer-scan-drawer .tsd-feedback-total{min-width:84px;max-width:48%;padding:8px 10px}#transfer-scan-drawer .tsd-feedback-total strong{font-size:38px}#transfer-scan-drawer .tsd-feedback-total[data-qty-scale=md] strong{font-size:24px}#transfer-scan-drawer .tsd-feedback-total[data-qty-scale=sm] strong{font-size:15px}#transfer-scan-drawer .tsd-scan-control,#transfer-scan-drawer .tsd-list-title{padding-left:12px;padding-right:12px}#transfer-scan-drawer .tsd-grid-head,#transfer-scan-drawer .tsd-row{grid-template-columns:minmax(110px,2fr) 48px 60px 49px 58px 34px;gap:4px;padding-left:12px;padding-right:10px}#transfer-scan-drawer [data-transfer-qty]{width:56px}}
 
 
 #transfer-scan-drawer[data-read-only] .tsd-read-table{display:flex;flex:1;min-height:0;flex-direction:column}
