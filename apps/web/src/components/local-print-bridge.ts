@@ -271,7 +271,7 @@ $script:EditSessions=@{}
 $script:JobLogFile=Join-Path $script:BaseDir 'completed-label-jobs.log'
 $script:CompletedPrintJobs=@{}; $script:PendingPrintJobs=@{}
 if(Test-Path -LiteralPath $script:JobLogFile){ try{ foreach($ln in [System.IO.File]::ReadAllLines($script:JobLogFile,[System.Text.Encoding]::UTF8)){ $parts=$ln.Split([char]9); if($parts.Length -ge 2 -and $parts[0]){ try{ $k=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[0])); if($parts[1] -eq 'PENDING'){ $script:PendingPrintJobs[$k]=$true }elseif($parts[1] -eq 'FAILED'){ $script:PendingPrintJobs.Remove($k) }else{ $script:CompletedPrintJobs[$k]=[int]$parts[1]; $script:PendingPrintJobs.Remove($k) } }catch{} } } }catch{} }
-function Write-JobLog($jobKey,[string]$state){ $b64=[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($jobKey)); [System.IO.File]::AppendAllText($script:JobLogFile,($b64+[char]9+$state+[char]10),[System.Text.Encoding]::UTF8) }
+function Write-JobLog($jobKey,[string]$state){ $b64=[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($jobKey)); [System.IO.File]::AppendAllText($script:JobLogFile,([char]10+$b64+[char]9+$state+[char]10),[System.Text.Encoding]::UTF8) }
 $script:BtEngine=$null
 $script:BtSdkLoaded=$false
 try{ $asm=[System.Reflection.Assembly]::LoadWithPartialName('Seagull.BarTender.Print'); if($null -ne $asm){ $script:BtSdkLoaded=$true } }catch{}
@@ -391,7 +391,7 @@ function Invoke-BtPrintBatch($job){
       $doc.PrintSetup.IdenticalCopiesOfLabel=$qty
       if($jobKey -and (-not $walWritten)){ Write-JobLog $jobKey 'PENDING'; $script:PendingPrintJobs[$jobKey]=$true; $walWritten=$true }
       $res=$doc.Print('NaijueLabelJob',30000)
-      if($res -ne [Seagull.BarTender.Print.Result]::Success){ if($walWritten -and $res -eq [Seagull.BarTender.Print.Result]::Failure){ try{ Write-JobLog $jobKey 'FAILED'; $script:PendingPrintJobs.Remove($jobKey) }catch{} }; throw ('BarTender 打印失败或超时: '+[string]$res) }
+      if($res -ne [Seagull.BarTender.Print.Result]::Success){ if($walWritten -and $printed -eq 0 -and $res -eq [Seagull.BarTender.Print.Result]::Failure){ try{ Write-JobLog $jobKey 'FAILED'; $script:PendingPrintJobs.Remove($jobKey) }catch{} }; throw ('BarTender 打印失败或超时: '+[string]$res) }
       $printed+=$qty
     }finally{
       if($null -ne $doc){ try{ $doc.Close([Seagull.BarTender.Print.SaveOptions]::DoNotSaveChanges) }catch{} }
