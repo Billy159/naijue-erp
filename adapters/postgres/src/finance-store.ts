@@ -274,6 +274,26 @@ export class PostgresFinanceStore implements FinanceStore {
           );
           await query(`DELETE FROM naijue_erp.finance_document_line WHERE document_id = $1::uuid`, [docId]);
           await query(`DELETE FROM naijue_erp.finance_document_settlement WHERE document_id = $1::uuid`, [docId]);
+          if (existing.source_number && (existingKind === "PAYMENT" || existingKind === "RECEIPT")) {
+            const pairedSource = `${String(existing.source_number)}:DISC`;
+            const hasNativeDiscount = parseNonNegativeMoney(v.discountAmount) !== 0n;
+            if ((v.docKind !== "PAYMENT" && v.docKind !== "RECEIPT") || hasNativeDiscount) {
+              await query(
+                `UPDATE naijue_erp.finance_document
+                 SET status = 'VOID', updated_at = $2::timestamptz, version = version + 1
+                 WHERE source_number = $1 AND doc_kind = 'PARTY_ADJUST' AND status <> 'VOID'`,
+                [pairedSource, now],
+              );
+            } else {
+              await query(
+                `UPDATE naijue_erp.finance_document
+                 SET business_date = $2::date, party_kind = $3, party_id = $4::uuid, updated_at = $5::timestamptz, version = version + 1
+                 WHERE source_number = $1 AND doc_kind = 'PARTY_ADJUST' AND status <> 'VOID'
+                   AND (business_date IS DISTINCT FROM $2::date OR party_kind IS DISTINCT FROM $3 OR party_id IS DISTINCT FROM $4::uuid)`,
+                [pairedSource, v.businessDate, v.partyKind, v.partyId, now],
+              );
+            }
+          }
         }
 
         for (let i = 0; i < v.lines.length; i++) {

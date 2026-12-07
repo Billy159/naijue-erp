@@ -237,13 +237,35 @@ def read_cash_settlement_sheet(
         wb.close()
 
 
+def merge_typed_refs(refs: list[tuple[str | None, str]]) -> list[tuple[str | None, str]]:
+    """Preserve distinct (kind, number) pairs while upgrading untyped refs when a unique specific kind exists."""
+    specific_by_num: dict[str, set[str]] = defaultdict(set)
+    untyped_nums: set[str] = set()
+    for kind, num in refs:
+        if not num:
+            continue
+        if kind is not None:
+            specific_by_num[num].add(kind)
+        else:
+            untyped_nums.add(num)
+    out: list[tuple[str | None, str]] = []
+    for num in sorted(set(specific_by_num.keys()) | untyped_nums):
+        kinds = sorted(specific_by_num.get(num, ()))
+        if kinds:
+            for k in kinds:
+                out.append((k, num))
+        else:
+            out.append((None, num))
+    return out
+
+
 def read_writeoff_sheet(path: Path) -> dict[str, list[tuple[str | None, str]]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         wo_sheet = next((name for name in wb.sheetnames if "核销" in name), None)
         if not wo_sheet:
             return {}
-        grouped: dict[str, dict[str, str | None]] = defaultdict(dict)
+        grouped: dict[str, list[tuple[str | None, str]]] = defaultdict(list)
         for rec in _parse_ws_rows(wb[wo_sheet]):
             doc_num = clean_str(pick(rec, "所属收款单单据编号", "所属付款单单据编号", "所属单据编号", "单据编号"))
             if not doc_num:
@@ -269,11 +291,8 @@ def read_writeoff_sheet(path: Path) -> dict[str, list[tuple[str | None, str]]]:
             for col, kind in typed_cols:
                 val = clean_str(rec.get(col))
                 if val:
-                    prev = grouped[doc_num].get(val)
-                    if val not in grouped[doc_num] or (prev is None and kind is not None):
-                        grouped[doc_num][val] = kind
-                    break
-        return {doc_num: [(kind, num) for num, kind in ref_map.items()] for doc_num, ref_map in grouped.items()}
+                    grouped[doc_num].append((kind, val))
+        return {doc_num: merge_typed_refs(ref_list) for doc_num, ref_list in grouped.items()}
     finally:
         wb.close()
 
@@ -363,7 +382,7 @@ class FinanceImporter:
         self.legacy_qtyf305_claimed = False
         self.legacy_companions_by_base: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
         self.legacy_po_cash_by_num: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
-        self.sales_docs_by_number: dict[str, dict[str, Any]] = {}
+        self.sales_docs_by_number: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self.sales_docs_by_sig: dict[tuple[str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.expense_cash_docs_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self.expense_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
@@ -481,7 +500,7 @@ class FinanceImporter:
             for entry in sales_grouped.values():
                 sig = tuple(sorted(entry["settlements"]))
                 entry["sig"] = sig
-                self.sales_docs_by_number[entry["number"]] = entry
+                self.sales_docs_by_number[entry["number"]].append(entry)
                 self.sales_docs_by_sig[(entry["business_date"], entry["customer_id"], sig)].append(entry)
 
             cur.execute("SELECT number, supplier_id, status, total_amount FROM naijue_erp.purchase_header")
@@ -681,13 +700,29 @@ class FinanceImporter:
         if party_file:
             party_totals: dict[tuple[str, str], tuple[str, Decimal]] = {}
             for sheet_name, rows in read_all_sheets(party_file):
-                assert_has_any_column(
-                    rows,
-                    ("期初余额", "应收余额", "期初应收", "应收账款", "应付余额", "期初应付", "应付账款", "净应收"),
-                    f"{party_file.name}[{sheet_name}]",
-                )
                 is_ar_sheet = "应收" in sheet_name and "应付" not in sheet_name
                 is_ap_sheet = "应付" in sheet_name and "应收" not in sheet_name
+                if is_ar_sheet:
+                    assert_has_any_column(
+                        rows,
+                        ("期初余额", "应收余额", "期初应收", "应收账款", "期初收入单", "其它应收", "其他应收", "预收账款"),
+                        f"{party_file.name}[{sheet_name}]",
+                    )
+                elif is_ap_sheet:
+                    assert_has_any_column(
+                        rows,
+                        ("期初余额", "应付余额", "期初应付", "应付账款", "期初费用单", "其它应付", "其他应付", "预付账款"),
+                        f"{party_file.name}[{sheet_name}]",
+                    )
+                else:
+                    assert_has_any_column(
+                        rows,
+                        (
+                            "期初余额", "净应收", "应收余额", "期初应收", "应收账款", "期初收入单", "其它应收", "其他应收", "预收账款",
+                            "应付余额", "期初应付", "应付账款", "期初费用单", "其它应付", "其他应付", "预付账款",
+                        ),
+                        f"{party_file.name}[{sheet_name}]",
+                    )
                 prefer = "SUPPLIER" if is_ap_sheet else "CUSTOMER"
                 for rec in rows:
                     code_raw = pick(rec, "结算客户编码", "客户编码", "供应商编码", "往来单位编码", "编码")
@@ -715,8 +750,28 @@ class FinanceImporter:
                                 - to_dec(pick(rec, "预付账款"))
                             )
                     else:
-                        ar = to_dec(pick(rec, "应收余额", "期初应收"))
-                        ap = to_dec(pick(rec, "应付余额", "期初应付"))
+                        ar_bal = pick(rec, "应收余额", "期初应收")
+                        ar = (
+                            to_dec(ar_bal)
+                            if ar_bal is not None
+                            else (
+                                to_dec(pick(rec, "应收账款"))
+                                + to_dec(pick(rec, "期初收入单"))
+                                + to_dec(pick(rec, "其它应收", "其他应收"))
+                                - to_dec(pick(rec, "预收账款"))
+                            )
+                        )
+                        ap_bal = pick(rec, "应付余额", "期初应付")
+                        ap = (
+                            to_dec(ap_bal)
+                            if ap_bal is not None
+                            else (
+                                to_dec(pick(rec, "应付账款"))
+                                + to_dec(pick(rec, "期初费用单"))
+                                + to_dec(pick(rec, "其它应付", "其他应付"))
+                                - to_dec(pick(rec, "预付账款"))
+                            )
+                        )
                         net_delta = ar - ap if (ar != 0 or ap != 0) else to_dec(pick(rec, "期初余额", "净应收"))
                     if not clean_str(code_raw) and not clean_str(name_raw) and net_delta == 0:
                         continue
@@ -1274,7 +1329,7 @@ class FinanceImporter:
             if not settlements:
                 if disc_raw == 0:
                     if self.delete_stale_if_unmodified(src_key, "deleted_zero_source"):
-                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                     self.stats["skipped_zero"] += 1
                     continue
                 if not bdate:
@@ -1291,16 +1346,13 @@ class FinanceImporter:
                     note=clean_str(pick(head, "备注", "摘要")) or "付款折让",
                     creator=clean_str(pick(head, "制单人")) or None,
                 ):
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 continue
             if not bdate:
                 raise ValueError(f"付款单 {num} 存在非零付款但缺少有效单据日期")
             if not party:
                 raise ValueError(f"付款单 {num} 存在非零付款但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
-            explicit_ref_map: dict[str, str | None] = {}
-            for rk, rv in writeoffs_by_num.get(num, []):
-                if rv not in explicit_ref_map or (explicit_ref_map[rv] is None and rk is not None):
-                    explicit_ref_map[rv] = rk
+            raw_explicit_refs: list[tuple[str | None, str]] = list(writeoffs_by_num.get(num, []))
             for ref_col, ref_kind in (
                 ("进货单号", "PO"),
                 ("采购订单号", "PO"),
@@ -1311,9 +1363,8 @@ class FinanceImporter:
             ):
                 rv = clean_str(head.get(ref_col))
                 if rv:
-                    if rv not in explicit_ref_map or (explicit_ref_map[rv] is None and ref_kind is not None):
-                        explicit_ref_map[rv] = ref_kind
-            explicit_refs: list[tuple[str | None, str]] = [(rk, rv) for rv, rk in explicit_ref_map.items()]
+                    raw_explicit_refs.append((ref_kind, rv))
+            explicit_refs = merge_typed_refs(raw_explicit_refs)
             fk_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
             fk_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
             fk_note = clean_str(pick(head, "备注", "摘要"))
@@ -1417,11 +1468,11 @@ class FinanceImporter:
                     note=clean_str(pick(head, "备注", "摘要")) or None,
                     creator=clean_str(pick(head, "制单人")) or None,
                 ):
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 continue
             if abs(total) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier:
                 if self.delete_stale_if_unmodified(src_key, "deleted_stale_outlier"):
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 self.warnings.append(f"Skipped outlier payment {num} amount={total} (pass --include-outlier to force)")
                 self.stats["skipped_outlier_payment"] += 1
                 continue
@@ -1442,7 +1493,7 @@ class FinanceImporter:
                     settlements=settlements,
                 )
                 if did_write:
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
             else:
                 did_write = self.upsert_document(
                     source_number=src_key,
@@ -1468,7 +1519,7 @@ class FinanceImporter:
                             creator=fk_creator,
                         )
                     else:
-                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
 
     def import_receipts(self) -> None:
         fpath = find_file(self.data_dir, "收款单.xlsx")
@@ -1520,7 +1571,7 @@ class FinanceImporter:
             if not settlements:
                 if disc_raw == 0:
                     if self.delete_stale_if_unmodified(src_key, "deleted_zero_source"):
-                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                     self.stats["skipped_zero"] += 1
                     continue
                 if not bdate:
@@ -1537,7 +1588,7 @@ class FinanceImporter:
                     note=clean_str(pick(head, "备注", "摘要")) or "收款折让",
                     creator=clean_str(pick(head, "制单人")) or None,
                 ):
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 continue
             if not bdate:
                 raise ValueError(f"收款单 {num} 存在非零收款但缺少有效单据日期")
@@ -1549,16 +1600,12 @@ class FinanceImporter:
             scope_kind, sk_hall_id = self.resolve_scope(dept_raw) if dept_raw else (None, None)
             if scope_kind != "HALL":
                 sk_hall_id = None
-            sk_ref_map: dict[str, str | None] = {}
-            for rk, rv in writeoffs_by_num.get(num, []):
-                if rv not in sk_ref_map or (sk_ref_map[rv] is None and rk is not None):
-                    sk_ref_map[rv] = rk
+            raw_sk_refs: list[tuple[str | None, str]] = list(writeoffs_by_num.get(num, []))
             for ref_col, ref_kind in (("销货单号", "SA"), ("来源单号", None), ("关联单号", None), ("核销单号", None)):
                 rv = clean_str(head.get(ref_col))
                 if rv:
-                    if rv not in sk_ref_map or (sk_ref_map[rv] is None and ref_kind is not None):
-                        sk_ref_map[rv] = ref_kind
-            explicit_refs: list[tuple[str | None, str]] = [(rk, rv) for rv, rk in sk_ref_map.items()]
+                    raw_sk_refs.append((ref_kind, rv))
+            explicit_refs = merge_typed_refs(raw_sk_refs)
             sk_btype_code = clean_str(pick(head, "业务类型编码"))
             sk_created_ts = parse_excel_ts(pick(head, "创建时间"))
             parsed_docs.append({
@@ -1591,16 +1638,19 @@ class FinanceImporter:
                 if ref_kind not in (None, "SA"):
                     continue
                 sig = tuple(sorted(doc["settlements"]))
-                cand = self.sales_docs_by_number.get(ref_num)
-                if (
-                    cand is not None
-                    and cand["id"] not in consumed_sales_ids
-                    and cand["business_date"] == doc["bdate"]
-                    and cand["customer_id"] == doc["party"][1]
-                    and cand["sig"] == sig
+                for cand in sorted(
+                    self.sales_docs_by_number.get(ref_num, []),
+                    key=lambda c: (c["created_ts"] if c["created_ts"] is not None else float("inf"), c["id"]),
                 ):
-                    consumed_sales_ids.add(cand["id"])
-                    deduped_nums.add(doc["num"])
+                    if (
+                        cand["id"] not in consumed_sales_ids
+                        and cand["business_date"] == doc["bdate"]
+                        and cand["customer_id"] == doc["party"][1]
+                        and cand["sig"] == sig
+                    ):
+                        consumed_sales_ids.add(cand["id"])
+                        deduped_nums.add(doc["num"])
+                        break
         pass2_rcpt_docs = sorted(
             [
                 doc for doc in parsed_docs
@@ -1654,7 +1704,7 @@ class FinanceImporter:
                     note=sk_note or None,
                     creator=clean_str(pick(head, "制单人")) or None,
                 ):
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 continue
             if num in deduped_nums:
                 self.delete_stale_if_unmodified(src_key, "removed_stale_dedup_sales_receipt", fail_if_active_manual_edit=True)
@@ -1676,7 +1726,7 @@ class FinanceImporter:
                     settlements=settlements,
                 )
                 if did_write:
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
             else:
                 did_write = self.upsert_document(
                     source_number=src_key,
@@ -1702,7 +1752,7 @@ class FinanceImporter:
                             creator=sk_creator,
                         )
                     else:
-                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
 
     def import_other_incomes(self) -> None:
         fpath = find_file(self.data_dir, "收入单.xlsx")
