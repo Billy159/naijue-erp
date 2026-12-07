@@ -96,7 +96,7 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
   if(e.key==='ArrowDown'){e.preventDefault();if(!open)openPopup();else moveHighlight(1);}
   else if(e.key==='ArrowUp'){e.preventDefault();if(!open)openPopup();else moveHighlight(-1);}
   else if(e.key==='Enter'&&open){const target=visibleChoices[activeIdx];if(target&&!target.disabled){e.preventDefault();commitToggleItem(target);}}
-  else if(e.key==='Backspace'&&p.search===''&&p.selected.length>0&&!p.disabled){e.preventDefault();const next=p.selected.slice(0,-1);p.onChange(next.length?next:null);}
+  else if(e.key==='Backspace'&&p.search===''&&p.selected.length>0&&!p.disabled){e.preventDefault();cancelBatch();const next=p.selected.slice(0,-1);p.onChange(next.length?next:null);}
   else if(e.key==='Tab'&&open){closePopup(false);}
  };
  const first=p.selected[0],hasRows=p.treeNodes?p.treeNodes.length>0:orderedFlat.length>0,hasTags=p.selected.length>0&&!!first;
@@ -108,7 +108,7 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
  return <>
   <div className={triggerClass} title={triggerTitle}>
    <div className="fms-trigger-field" onClick={()=>{if(p.disabled)return;if(!open)openPopup();else inputRef.current?.focus({preventScroll:true});}}>
-    {hasTags&&<span className="fms-tag"><span className="fms-tag-label">{first.label}</span>{!p.disabled&&<button type="button" className="fms-tag-close" aria-label={`移除${first.label}`} onMouseDown={e=>e.preventDefault()} onClick={e=>{e.stopPropagation();const next=p.selected.filter(x=>x.id!==first.id);p.onChange(next.length?next:null);}}>×</button>}</span>}
+    {hasTags&&<span className="fms-tag"><span className="fms-tag-label">{first.label}</span>{!p.disabled&&<button type="button" className="fms-tag-close" aria-label={`移除${first.label}`} onMouseDown={e=>e.preventDefault()} onClick={e=>{e.stopPropagation();cancelBatch();const next=p.selected.filter(x=>x.id!==first.id);p.onChange(next.length?next:null);}}>×</button>}</span>}
     {p.selected.length>1&&<span className="fms-tag-more">{`+${p.selected.length-1}`}</span>}
     <input ref={inputRef} type="text" role="combobox" className="fms-trigger-input" autoComplete="off" value={p.search} maxLength={searchMaxLength} disabled={p.disabled===true} placeholder={inputPlaceholder} aria-label={p.ariaLabel??`${p.label}，多选`} aria-haspopup="listbox" aria-expanded={open} onFocus={()=>{if(suppressFocusOpenRef.current){suppressFocusOpenRef.current=false;return;}if(!open&&!p.disabled)openPopup();}} onKeyDown={handleInputKeyDown} onChange={e=>{if(!open&&!p.disabled)openPopup();p.onSearchChange(sanitizeFilterSearch(e.target.value,searchMaxLength));}}/>
    </div>

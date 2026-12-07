@@ -607,6 +607,32 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     });
     assert.deepEqual(budgetNotices, [], 'Deselect must not trigger SelectionBudgetError');
     assert.equal(budgetSelection!.length, 99, 'Page-2 matched warehouse should be removed cleanly');
+
+    // Regression: removing a selected white tag via × while async paginated select-all is in flight must cancel the in-flight batch
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.WarehouseHarness));
+    });
+    const cancelShadow = hostEl.querySelector('#warehouse-host > div')!.shadowRoot!;
+    await actFn!(async () => {
+      cancelShadow.querySelector<HTMLDivElement>('.fms-trigger-field')!.click();
+    });
+    const cancelInput = cancelShadow.querySelector<HTMLInputElement>('.fms-trigger-input')!;
+    await actFn!(async () => {
+      nativeSetter.call(cancelInput, '银泰');
+      cancelInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      cancelInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    assert.equal(cancelShadow.querySelector<HTMLElement>('.fms-tag-label')?.textContent?.trim(), '世贸银泰ST仓库');
+    // Trigger async paginated select-all and immediately remove the tag before the promise resolves
+    await actFn!(async () => {
+      cancelShadow.querySelector<HTMLButtonElement>('.fms-footer-actions button')!.click();
+      cancelShadow.querySelector<HTMLButtonElement>('.fms-tag-close')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(cancelShadow.querySelector('.fms-tag-label'), null, 'Cancelled in-flight batch must not re-add removed warehouse');
   } finally {
     if (root && actFn) {
       await actFn(async () => {
