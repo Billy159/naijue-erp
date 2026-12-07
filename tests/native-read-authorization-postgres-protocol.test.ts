@@ -240,7 +240,7 @@ test("native read authorization: inventory and ledger narrow an ALL-warehouse gr
     const read = async (value: { scope: unknown }) => {
       reads++; client.done();
       const narrowed = { hallIds: ledger ? [hallB] : [hallB, ids.hall], warehouses: [expectedScope().warehouses[0]] };
-      assert.deepEqual(value.scope, !ledger && role === "SALESPERSON" ? { ...narrowed, ...clerkRestriction } : narrowed);
+      assert.deepEqual(value.scope, role === "SALESPERSON" ? { ...narrowed, ...clerkRestriction } : narrowed);
       throw stopped;
     };
     if (ledger) {

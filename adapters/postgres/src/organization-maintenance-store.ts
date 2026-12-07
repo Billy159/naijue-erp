@@ -47,7 +47,7 @@ class OrganizationWriteSqlTransaction implements OrganizationWriteTransaction {
       : { ...base, kind, hallId: nativeUuid(row.hall_id), createdOperationId: row.created_operation_id === null ? null : nativeUuid(row.created_operation_id) };
   }
   private assertRoot(next: OrganizationWriteRecord) { requireDomain(this.loaded?.kind === next.kind && this.loaded.id === next.id, "TRANSACTION_SCOPE", "Change only the locked hall/warehouse"); }
-  async validateChange(previous: OrganizationWriteRecord | undefined, next: OrganizationWriteRecord): Promise<void> {
+  async validateChange(previous: OrganizationWriteRecord | undefined, next: OrganizationWriteRecord, actor?: ActorContext): Promise<void> {
     this.assertRoot(next);
     if (next.kind === "HALL") {
       if (next.defaultCustomerId !== null) {
@@ -57,6 +57,17 @@ class OrganizationWriteSqlTransaction implements OrganizationWriteTransaction {
       if (next.defaultSalesWarehouseId !== null) {
         const rows = (await this.query("SELECT id,hall_id,enabled FROM naijue_erp.warehouse WHERE id=$1::uuid FOR SHARE", [next.defaultSalesWarehouseId])).rows;
         requireDomain(rows.length === 1 && rows[0]!.id === next.defaultSalesWarehouseId && rows[0]!.hall_id === next.id && (!next.enabled || rows[0]!.enabled === true), "ORGANIZATION_REFERENCE_UNAVAILABLE", "Default sales warehouse must belong to this hall and be enabled for an enabled hall");
+      }
+      if (!next.enabled && previous?.enabled === true) {
+        requireDomain(actor?.hallId !== next.id, "CANNOT_DISABLE_CURRENT_HALL", "不能停用当前账号所属营业厅");
+        const remaining = (await this.query(`SELECT EXISTS(
+          SELECT 1 FROM naijue_erp.user_account a
+          JOIN naijue_erp.staff s ON s.id=a.staff_id
+          LEFT JOIN naijue_erp.hall h ON h.id=s.hall_id
+          WHERE a.login_enabled AND s.employment_status='在职' AND s.role='ADMIN'
+            AND (s.hall_id IS NULL OR (s.hall_id<>$1::uuid AND h.enabled))
+        ) AS available`, [next.id])).rows;
+        requireDomain(remaining.length === 1 && remaining[0]!.available === true, "LAST_AVAILABLE_ADMIN", "至少保留一名可用管理员");
       }
     } else {
       const rows = (await this.query("SELECT id,enabled FROM naijue_erp.hall WHERE id=$1::uuid FOR SHARE", [next.hallId])).rows;

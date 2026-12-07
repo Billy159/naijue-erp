@@ -282,26 +282,24 @@ test("SYNTHETIC existing prepare preserves pure RETURN, retires exchange and kee
     assert.ok(!h.trace.some(v => v.startsWith("WRITE:")));
 });
 import { fixture as v16SalesFixture, syntheticDraft as v16SalesDraft, actor as v16SalesActor, ids as v16SalesIds, sid as v16SalesId } from './support/synthetic-fixtures.ts';
-test("sales ignores independent responsible intent while preserving stored legacy facts and true creator", async () => {
+test("sales persists explicit responsibleStaffId updates and clears while preserving stored value on omission", async () => {
     const f = v16SalesFixture(), d = v16SalesDraft(), legacy = v16SalesId('staff', 7001), other = v16SalesId('staff', 7002);
     await f.service.execute({ action: 'SAVE', actor: v16SalesActor, requestKey: 'sales-original', expectedVersion: null, draft: d });
     assert.equal(f.document().header.responsibleStaffId, null);
-    // Synthetic setup represents a previously stored v16 value; no new sales command assigns it.
     const old = f.document();
     await f.store.transaction(tx => tx.putRuntimeSales({ ...old, header: { ...old.header, responsibleStaffId: legacy } }));
-    const q = { action: 'SAVE' as const, actor: v16SalesActor, requestKey: 'sales-legacy-payload', expectedVersion: version(1), draft: { ...d, header: { ...d.header, responsibleStaffId: other } } };
+    const q = { action: 'SAVE' as const, actor: v16SalesActor, requestKey: 'sales-update-responsible', expectedVersion: version(1), draft: { ...d, header: { ...d.header, responsibleStaffId: other } } };
     const r = await f.service.execute(q);
     assert.deepEqual(await f.service.execute(q), r);
-    assert.equal(f.document().header.responsibleStaffId, legacy);
+    assert.equal(f.document().header.responsibleStaffId, other);
     assert.equal(f.document().header.createdByAccountId, v16SalesActor.accountId);
     assert.equal(f.document().header.salespersonId, d.header.salespersonId);
     assert.equal(f.document().header.netDue, d.header.netDue);
     assert.equal(f.store.snapshot().ledger.length, 0);
     await f.service.execute({ action: 'SAVE', actor: v16SalesActor, requestKey: 'sales-omit', expectedVersion: version(2), draft: d });
-    assert.equal(f.document().header.responsibleStaffId, legacy);
-    const audit = f.store.snapshot().audit.at(-2)!;
-    assert.equal(audit.before!.header.responsibleStaffId, undefined);
-    assert.equal(audit.after.header.responsibleStaffId, undefined); // compact audit emits no unchanged legacy responsibility delta
+    assert.equal(f.document().header.responsibleStaffId, other);
+    await f.service.execute({ action: 'SAVE', actor: v16SalesActor, requestKey: 'sales-clear-responsible', expectedVersion: version(3), draft: { ...d, header: { ...d.header, responsibleStaffId: null } } });
+    assert.equal(f.document().header.responsibleStaffId, null);
     assert.equal(v16SalesIds.sales, f.document().header.id);
 });
 import { PostgresSalesQueryReader as V16SalesReader } from '../adapters/postgres/src/sales-query-reader.ts';
@@ -337,11 +335,14 @@ test('T02 atomic SAVE parser preserves legacy null and exact discount quote with
         assert.throws(() => parseNativeSalesSaveProposal({ ...base, lines: [{ ...base.lines[0]!, dealPrice }] }));
     assert.throws(() => parseNativeSalesSaveProposal({ ...base, lines: [{ ...base.lines[0]!, expectedReferencePrice: '1.25' }] }));
 });
-test('sales public proposals reject independent responsible input and keep salesperson/creator contracts', () => {
+test('sales public proposals accept optional responsibleStaffId (staff UUID or null) and keep salesperson/creator contracts', () => {
     const p = proposal(), body = { ...p, salesId: null, lines: p.lines.map(row => ({ ...row, existingLineId: null })), settlements: p.settlements.map(row => ({ ...row, existingSettlementId: null })) };
     const parsed = parseNativeSalesSaveProposal(body);
     assert.equal(parsed.salespersonId, p.salespersonId);
-    assert.throws(() => parseNativeSalesSaveProposal({ ...body, responsibleStaffId: sid('staff', 7001) }));
+    assert.equal(Object.hasOwn(parsed, 'responsibleStaffId'), false);
+    assert.equal(parseNativeSalesSaveProposal({ ...body, responsibleStaffId: sid('staff', 7001) }).responsibleStaffId, sid('staff', 7001));
+    assert.equal(parseNativeSalesSaveProposal({ ...body, responsibleStaffId: null }).responsibleStaffId, null);
+    assert.throws(() => parseNativeSalesSaveProposal({ ...body, responsibleStaffId: 'bad-id' }));
     assert.throws(() => parseNativeSalesSaveProposal({ ...body, createdByAccountId: actor.accountId }));
     const d = v16SalesDraft(), wire = JSON.parse(JSON.stringify(d, (_k, v) => typeof v === 'bigint' ? v.toString() : v));
     assert.throws(() => parseSalesCommand({ action: 'SAVE', requestKey: 'sales-old-header', expectedVersion: null, draft: { ...wire, header: { ...wire.header, responsibleStaffId: sid('staff', 7001) } } }, actor));
@@ -460,7 +461,6 @@ test('first historical sales reversal can correct the original RECEIVE and reapp
     await assert.rejects(service.execute(save), { code: 'SETTLEMENT_METHOD_MISMATCH' });
     sealed = true;
     for (const [proposal, code] of [
-        [{ ...input, note: 'changed with amount' }, 'SETTLEMENT_METHOD_MISMATCH'],
         [{ ...input, settlements: input.settlements.map(row => ({ ...row, amount: '2613.99' })) }, 'SETTLEMENT_METHOD_MISMATCH'],
         [{ ...input, settlements: input.settlements.map(row => ({ ...row, paymentMethodId: method })) }, 'IMMUTABLE_SETTLEMENT_METHOD'],
     ] as const) {

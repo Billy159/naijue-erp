@@ -26,7 +26,7 @@ export interface NativeSalesReferenceFacts {
 }
 const fields = ["productCode", "productName", "colorName", "fitName", "sizeName", "barcode"] as const;
 function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesReferenceFacts, previous?: SalesDocument, owner?:SalesTransaction,
-  retainedHallProof?:()=>void, retainedReceiveAmount = false): SalesRuleFactResolver {
+  retainedHallProof?:()=>void, retainedReceiveAmount = false, priorApproved?: SalesDocument): SalesRuleFactResolver {
   const skus = new Map(facts.skus.map(row => [row.id, row])); const products = new Map(facts.products.map(row => [row.id, row]));
   const accounts = new Map(facts.paymentAccounts.map(row => [row.id, row])); const retained = new Map(facts.retainedLines.map(row => [row.id, row]));
   requireDomain(skus.size === facts.skus.length && products.size === facts.products.length && accounts.size === facts.paymentAccounts.length
@@ -37,23 +37,29 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
       const h = proposed.header;
       const retainedHall = retainedHallProof !== undefined && previous !== undefined && h.hallId === previous.header.hallId && h.warehouseId === previous.header.warehouseId;
       if (retainedHall) retainedHallProof!();
+      const unchangedApprovedCustomer = priorApproved !== undefined && h.customerId === priorApproved.header.customerId;
+      const unchangedApprovedSalesperson = priorApproved !== undefined && h.salespersonId === priorApproved.header.salespersonId;
       requireDomain(h.id === document.header.id && h.id === facts.salesId && (h.hallId === null ? retainedHall && facts.hall === null : h.hallId === facts.hall?.id && facts.hall.enabled === true)
         && h.warehouseId === facts.warehouse.id && facts.warehouse.enabled === true && (retainedHall || facts.warehouse.hallId === h.hallId)
-        && h.customerId === facts.customer.id && facts.customer.enabled === true,
+        && h.customerId === facts.customer.id && (facts.customer.enabled === true || unchangedApprovedCustomer),
       "SALES_REFERENCE_UNAVAILABLE", "Native sales hall, same-hall warehouse and customer must remain enabled");
       requireDomain(h.salespersonId === null ? facts.salesperson === null
-        : facts.salesperson?.id === h.salespersonId && facts.salesperson.employmentStatus === "在职",
+        : facts.salesperson?.id === h.salespersonId && (facts.salesperson.employmentStatus === "在职" || unchangedApprovedSalesperson),
       "SALES_REFERENCE_UNAVAILABLE", "Optional native staff must remain in employment; no invented role or staff-hall restriction");
       for (const settlement of proposed.settlements) {
         const account = accounts.get(settlement.paymentAccountId);
-        requireDomain(account?.enabled === true && account.methodEnabled === true,
+        const unchangedApprovedAccount = priorApproved !== undefined && priorApproved.settlements.some(old => old.paymentAccountId === settlement.paymentAccountId);
+        requireDomain(account !== undefined && ((account.enabled === true && account.methodEnabled === true) || unchangedApprovedAccount),
           "SALES_REFERENCE_UNAVAILABLE", "Settlement account and its actual method must remain enabled");
         const untouchedUnknown = settlement.paymentMethodId === null && (previous?.settlements.some(old => old.id === settlement.id && sameSalesSettlementFacts(old, settlement)) || hasUnchangedHistoricalSettlement(document,settlement.id,owner));
-        requireDomain(untouchedUnknown || retainedReceiveAmount || (settlement.paymentMethodId !== null && settlement.paymentMethodId === account.methodId),
+        const unchangedApprovedSettlement = priorApproved !== undefined && priorApproved.settlements.some(old => old.id === settlement.id && sameSalesSettlementFacts(old, settlement));
+        requireDomain(untouchedUnknown || unchangedApprovedSettlement || retainedReceiveAmount || (settlement.paymentMethodId !== null && settlement.paymentMethodId === account.methodId),
           "SETTLEMENT_METHOD_MISMATCH", "Selected payment-method identity must match the locked account actual method");
       }
       for (const line of proposed.lines.filter(row => row.isCurrent)) {
-        const current = skus.get(line.skuId); requireDomain(current?.enabled === true, "SKU_UNAVAILABLE", "Current formal SKU facts are unavailable");
+        const current = skus.get(line.skuId);
+        const unchangedApprovedSku = priorApproved !== undefined && priorApproved.lines.some(old => old.isCurrent && old.skuId === line.skuId);
+        requireDomain(current !== undefined && (current.enabled === true || unchangedApprovedSku), "SKU_UNAVAILABLE", "Current formal SKU facts are unavailable");
         const old = retained.get(line.id);
         if (old?.skuId === line.skuId && fields.every(key => old.snapshot[key] === line.snapshot[key])) continue;
         requireDomain(fields.filter(key => key !== "barcode").every(key => line.snapshot[key] === current.snapshot[key as keyof typeof current.snapshot]),
@@ -119,7 +125,7 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
       const current = await facts(tx, document), previous=stockBasis === 'CUTOFF_HISTORY' ? document : priorApproved;
       const hallProof=await historicalHallProof(previous,document,current,tx,stockBasis);
       const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&priorApproved!==undefined&&isHistoricalReceiveAmountCorrection(priorApproved,document);
-      await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof,retainedReceiveAmount)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
+      await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof,retainedReceiveAmount,priorApproved)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
     }
   });
 }

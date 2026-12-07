@@ -50,24 +50,30 @@
     },
     "loginAdmission": {
       "global": {
-        "burst": 30,
-        "tokens": 30,
-        "intervalMillis": 60000
+        "burst": 32,
+        "tokens": 32,
+        "intervalMillis": 1000
       },
       "source": {
-        "burst": 10,
-        "tokens": 10,
-        "intervalMillis": 60000
+        "burst": 16,
+        "tokens": 16,
+        "intervalMillis": 1000
       },
       "sourceAccount": {
-        "burst": 5,
-        "tokens": 5,
-        "intervalMillis": 60000
+        "burst": 4,
+        "tokens": 4,
+        "intervalMillis": 1000
       },
-      "entryTtlMillis": 600000,
+      "entryTtlMillis": 60000,
       "maxEntries": 1024,
       "maxRetryAfterSeconds": 60
     }
+  },
+  "inventoryOutputSpool": {
+    "directory": "/private/inventory-exports",
+    "maxBytes": 536870912,
+    "maxConcurrent": 4,
+    "maxDurationMs": 120000
   },
   "productMedia": {
     "root": "/srv/naijue-erp/media/product-media",

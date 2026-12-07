@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { PostgresProductQueryReader } from "../../../../adapters/postgres/src/product-query-reader.ts";
 import { PostgresProductManagementQueryReader } from "../../../../adapters/postgres/src/product-management-query-reader.ts";
-import { PostgresProductDetailsQueryReader } from "../../../../adapters/postgres/src/product-details-query-reader.ts";
+import { PostgresProductDetailsQueryReader, isProductImageFileRefRetained } from "../../../../adapters/postgres/src/product-details-query-reader.ts";
 import { Ordinary27ProductWarehouseStockReader } from "../../../../adapters/postgres/src/ordinary27-product-warehouse-stock-reader.ts";
 import { PostgresMaintenanceCommandUnitOfWork } from "../../../../adapters/postgres/src/maintenance-command-unit-of-work.ts";
 import { PostgresProductMaintenanceUnitOfWork } from "../../../../adapters/postgres/src/product-maintenance-store.ts";
@@ -86,6 +86,9 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
       ...media,
       codec: new SharpProductImageCodec(),
       now: () => new Date(now()),
+      async isRetainedUpload(uploadId, signal) {
+        return isProductImageFileRefRetained(pool, issuer.ordinaryRead, `staged-product-media:${uploadId}`, signal);
+      },
       async authorize(request, signal) {
         activeProductRead(signal);
         const action = request.productId === null ? "CREATE" : "EDIT";

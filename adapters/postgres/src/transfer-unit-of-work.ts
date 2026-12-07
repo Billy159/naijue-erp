@@ -240,6 +240,13 @@ class PostgresTransferTransaction implements TransferTransaction {
       hallEnabled: booleanValue(row.hall_enabled), hasNonzeroInventory: booleanValue(row.has_nonzero_inventory) } : undefined;
     this.warehouseFacts.set(warehouseId, fact); return structuredClone(fact);
   }
+  async getWarehouseSkuQuantities(warehouseId: EntityId<"warehouse">, skuIds: readonly EntityId<"sku">[]): Promise<ReadonlyMap<EntityId<"sku">, bigint>> {
+    requireDomain(this.active && this.loaded, "TRANSACTION_SCOPE", "Load the transfer before warehouse inventory lookup");
+    const unique = [...new Set(skuIds)];
+    if (unique.length === 0) return new Map();
+    const rows = (await this.query(`SELECT sku_id, quantity::text AS quantity FROM naijue_erp.inventory_balance WHERE warehouse_id = $1::uuid AND sku_id = ANY($2::uuid[])`, [warehouseId, unique])).rows;
+    return new Map(rows.map(row => [id("sku", row.sku_id), quantityFromSql(row.quantity)]));
+  }
   async getSkuFact(skuId: EntityId<"sku">): Promise<TransferSkuFact | undefined> {
     requireDomain(this.active && this.loaded, "TRANSACTION_SCOPE", "Load the transfer before reference facts");
     if(this.standardCatalogue)await this.standardCatalogue.assertExistingSkus([skuId]);
