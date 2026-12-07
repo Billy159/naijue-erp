@@ -357,9 +357,9 @@ def build_migration_sql(
         "-- Auto-generated idempotent T+ Historical Finance Migration SQL",
         "BEGIN;",
         "SET LOCAL search_path = pg_catalog, naijue_erp;",
-        # Prevent concurrent finance writes (e.g., UNAPPROVE/EDIT of T-*-CASH) from interleaving mid-import
-        # while allowing live read-only ERP queries and reports to continue unblocked.
-        "LOCK TABLE naijue_erp.finance_document, naijue_erp.finance_purchase_ap_bridge, naijue_erp.finance_opening_fund, naijue_erp.finance_opening_party, naijue_erp.finance_category, naijue_erp.other_party IN SHARE ROW EXCLUSIVE MODE;",
+        # Use EXCLUSIVE mode (blocks ROW SHARE / SELECT FOR UPDATE and writes, permits plain SELECT reads)
+        # so live finance commands cannot acquire row locks before UPDATE and deadlock with the import.
+        "LOCK TABLE naijue_erp.finance_document, naijue_erp.finance_purchase_ap_bridge, naijue_erp.finance_opening_fund, naijue_erp.finance_opening_party, naijue_erp.finance_category, naijue_erp.other_party IN EXCLUSIVE MODE;",
         "CREATE TEMP TABLE _tplus_inserted_docs (doc_id uuid PRIMARY KEY) ON COMMIT DROP;",
     ]
     stats: dict[str, int] = defaultdict(int)
