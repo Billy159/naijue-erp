@@ -8,6 +8,7 @@ import { createInventoryStreamValidationContext, inventoryProductResponse, type 
 import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
 import { INVENTORY_OUTPUT_FRAME_MAX_BYTES } from '../../../../packages/application/src/inventory-query-contracts.ts';
 import { parseInventoryOutputQuery } from '../../../../packages/application/src/inventory-query-validation.ts';
+import { compareSizeGroupRank } from '../../../../packages/domain/src/size-group-order.ts';
 
 const invalid = (): never => { throw new HttpQueryError('malformed-response', 'INVALID_INVENTORY_OUTPUT'); };
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
@@ -178,7 +179,7 @@ function sections(data: InventoryOutputData): readonly (readonly InventoryProduc
     const group = groups.get(key);
     if (group) group.push(product); else groups.set(key, [product]);
   }
-  return [...groups.values()];
+  return [...groups.values()].sort((a, b) => compareSizeGroupRank(a[0]?.sizeGroup, b[0]?.sizeGroup));
 }
 const colors = (product: InventoryProduct, settings: InventoryDisplaySettings) => settings.fit ? product.colorFits : projectInventoryColors(product);
 const outputTotal = (t: StockTotal) => t.completeness === 'complete' ? t.knownQuantity : `已知 ${t.knownQuantity}（${t.unknownCells}格未知）`;
@@ -218,7 +219,7 @@ export async function* inventoryWorkbookRowsAsync(data:InventoryOutputData,filte
  * product DTOs plus a second table. This is not a constant-memory ZIP pipeline. */
 export async function* inventoryWorkbookRowsStream(reader:InventoryOutputReader,read:Parameters<InventoryOutputReader['readOutput']>[0],settings:InventoryDisplaySettings):AsyncGenerator<readonly string[]>{
  if(!reader.streamOutput)throw new HttpQueryError('not-implemented','INVENTORY_OUTPUT_STREAM_NOT_CONFIGURED');
- const checkpoint=outputCheckpoint(read.signal),budget=new InventoryOutputBudget(),groups=new Map<string,(readonly string[])[]>();let summary:Omit<InventoryOutputData,'products'>|null=null,complete=false;
+ const checkpoint=outputCheckpoint(read.signal),budget=new InventoryOutputBudget(),groups=new Map<string,{label:string;rows:(readonly string[])[]}>();let summary:Omit<InventoryOutputData,'products'>|null=null,complete=false;
  try{
   for await(const chunk of reader.streamOutput(read)){
    await checkpoint();
@@ -227,31 +228,32 @@ export async function* inventoryWorkbookRowsStream(reader:InventoryOutputReader,
    if(!summary)return invalid();
    const product=chunk.product,key=sizeSectionKey(product);let group=groups.get(key);
    if(!group){
-    group=[];groups.set(key,group);
-    for(const row of workbookSectionHeader(product,settings)){budget.reserveRow(row);group.push(row);await checkpoint();}
+    group={label:product.sizeGroup.label,rows:[]};groups.set(key,group);
+    for(const row of workbookSectionHeader(product,settings)){budget.reserveRow(row);group.rows.push(row);await checkpoint();}
    }
-   for(const row of workbookProductRows(product,settings)){budget.reserveRow(row);group.push(row);await checkpoint();}
+   for(const row of workbookProductRows(product,settings)){budget.reserveRow(row);group.rows.push(row);await checkpoint();}
   }
   if(!summary||!complete)return invalid();await checkpoint();
   const heading=['奈爵服饰 库存状况'],scopeRow=['查询范围',inventoryOutputScope(read.parameters,summary,canViewProductSupplier(read.identity))];budget.reserveRow(heading);budget.reserveRow(scopeRow);yield heading;yield scopeRow;
-  for(const [key,rows] of groups){for(let index=0;index<rows.length;index++){await checkpoint();const row=rows[index]!;rows[index]=[];yield row;}rows.length=0;groups.delete(key);}
- }finally{for(const rows of groups.values())rows.length=0;groups.clear();}
+  const orderedGroups=[...groups.entries()].sort((a,b)=>compareSizeGroupRank(a[1].label,b[1].label));
+  for(const [key,group] of orderedGroups){for(let index=0;index<group.rows.length;index++){await checkpoint();const row=group.rows[index]!;group.rows[index]=[];yield row;}group.rows.length=0;groups.delete(key);}
+ }finally{for(const group of groups.values())group.rows.length=0;groups.clear();}
 }
 
 /** Same native print fragments, grouped as before; no retained product matrix.
  * The final preview document still occupies memory and is published after EOF. */
 export async function createInventoryPrintHtmlStream(reader:InventoryOutputReader,read:Parameters<InventoryOutputReader['readOutput']>[0],settings:InventoryDisplaySettings):Promise<string>{
  if(!reader.streamOutput)throw new HttpQueryError('not-implemented','INVENTORY_OUTPUT_STREAM_NOT_CONFIGURED');
- const budget=new InventoryOutputBudget(),checkpoint=outputCheckpoint(read.signal),groups=new Map<string,{head:string;parts:string[]}>(),emptyRows=new Map<number,readonly string[]>();let summary:Omit<InventoryOutputData,'products'>|null=null,complete=false,detailRows=0;
+ const budget=new InventoryOutputBudget(),checkpoint=outputCheckpoint(read.signal),groups=new Map<string,{label:string;head:string;parts:string[]}>(),emptyRows=new Map<number,readonly string[]>();let summary:Omit<InventoryOutputData,'products'>|null=null,complete=false,detailRows=0;
  try{
   for await(const chunk of reader.streamOutput(read)){
    await checkpoint();if(chunk.kind==='summary'){const {kind:_,...data}=chunk;summary=data;continue;}if(chunk.kind==='complete'){complete=true;continue;}if(!summary)return invalid();
-   const product=chunk.product,key=sizeSectionKey(product);const fragments=printTables({...summary,products:[product]},settings);let first=fragments.next();if(first.done)return invalid();let group=groups.get(key);if(!group){budget.reserveXml(first.value);group={head:first.value,parts:[]};groups.set(key,group);}
+   const product=chunk.product,key=sizeSectionKey(product);const fragments=printTables({...summary,products:[product]},settings);let first=fragments.next();if(first.done)return invalid();let group=groups.get(key);if(!group){budget.reserveXml(first.value);group={label:product.sizeGroup.label,head:first.value,parts:[]};groups.set(key,group);}
    const rowLen=product.sizes.length+4;let emptyRow=emptyRows.get(rowLen);if(!emptyRow){emptyRow=Array.from({length:rowLen},()=>'');emptyRows.set(rowLen,emptyRow);}
    let previous:string|null=null,next=fragments.next();while(!next.done){if(previous!==null){budget.reserveRow(emptyRow);budget.reserveXml(previous);group.parts.push(previous);}previous=next.value;await checkpoint();next=fragments.next();}detailRows+=next.value;
    // The last yielded fragment closes the section; close once after all products.
   }
-  if(!summary||!complete)return invalid();const parts:string[]=[];for(const [key,group] of groups){parts.push(group.head,group.parts.join(''),'</tbody></table></section>');group.parts.length=0;groups.delete(key);await checkpoint();}
+  if(!summary||!complete)return invalid();const parts:string[]=[];const orderedGroups=[...groups.entries()].sort((a,b)=>compareSizeGroupRank(a[1].label,b[1].label));for(const [key,group] of orderedGroups){parts.push(group.head,group.parts.join(''),'</tbody></table></section>');group.parts.length=0;groups.delete(key);await checkpoint();}
   const showSupplier=canViewProductSupplier(read.identity);budget.reserveXml(printDocument(summary,read.parameters,detailRows,'',showSupplier));const html=printDocument(summary,read.parameters,detailRows,parts.join(''),showSupplier);parts.length=0;await checkpoint();return html;
  }finally{for(const group of groups.values())group.parts.length=0;groups.clear();}
 }

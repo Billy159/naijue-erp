@@ -2,6 +2,7 @@ import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResu
 import type { DictionaryBarcodeScheme, DictionaryKind, DictionaryPage, DictionaryReader, DictionaryScopedRead, DictionarySeason, DictionarySize, DictionarySizeGroup } from '../../../packages/application/src/dictionary-read-ports.ts';
 import { activeDictionaryRead, checkedDictionaryActor, checkedDictionaryGrant, checkedDictionaryIntent, dictionaryId, validateDictionaryPage, validateDictionaryScheme, validateDictionarySeason, validateDictionarySizeGroup } from '../../../packages/application/src/dictionary-read-validation.ts';
 import { DomainError, requireDomain } from '../../../packages/domain/src/errors.ts';
+import { sizeGroupRankSql } from '../../../packages/domain/src/size-group-order.ts';
 import { integerValue, stringValue } from './codec.ts';
 
 export type PgDictionaryResult = PgQueryResult;
@@ -42,7 +43,7 @@ export class PostgresDictionaryReadReader implements DictionaryReader {
       const table = TABLES[kind]; // Fixed internal whitelist; no identifiers from wire parameters.
       const predicate = kind === 'barcode-schemes' ? "strpos(lower(name), lower($1::text)) > 0" : "strpos(lower(name || ' ' || code), lower($1::text)) > 0";
       const count = total((await query(`SELECT count(*)::text AS total FROM naijue_erp.${table} WHERE ${predicate}`, [parameters.search])).rows);
-      const order = kind === 'seasons' ? 'display_order, id' : kind === 'size-groups' ? 'code COLLATE "C", id' : "CASE status WHEN 'CURRENT' THEN 0 ELSE 1 END, name COLLATE \"C\", id";
+      const order = kind === 'seasons' ? 'display_order, id' : kind === 'size-groups' ? `${sizeGroupRankSql()}, code COLLATE "C", id` : "CASE status WHEN 'CURRENT' THEN 0 ELSE 1 END, name COLLATE \"C\", id";
       const columns = kind === 'barcode-schemes' ? SCHEME_COLUMNS : 'id, name';
       const rows = (await query(`SELECT ${columns} FROM naijue_erp.${table} WHERE ${predicate} ORDER BY ${order} LIMIT $2 OFFSET $3`,
         [parameters.search, parameters.pageSize, (parameters.page - 1) * parameters.pageSize])).rows;

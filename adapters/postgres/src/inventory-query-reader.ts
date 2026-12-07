@@ -8,6 +8,7 @@ import { checkedInventoryActor } from "../../../packages/application/src/invento
 import { checkedCandidateSnapshot, checkedInventorySnapshot, checkedInventoryTotalSnapshot } from "../../../packages/application/src/inventory-query-response.ts";
 import { checkedInventoryScope, parseInventoryCandidateQuery, parseInventoryQuery, record } from "../../../packages/application/src/inventory-query-validation.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { sizeGroupLabelRank, sizeGroupLabelRankSql } from "../../../packages/domain/src/size-group-order.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityKind } from "../../../packages/domain/src/values.ts";
 import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, integerValue, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
@@ -413,7 +414,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         const productRows = (await query(`/* inventory:output-products-all */ ${catalog(seasonArray)}${visibleStockProducts}, product_totals AS (SELECT product_id, sum(quantity)::text AS product_qty FROM active_balances GROUP BY product_id)
           SELECT p.id, p.product_code, p.name, p.size_group_id, g.name AS size_group_name, c.name AS category_name, su.name AS supplier_name, se.name AS season_name, p.system_item_code, p.retail_price::text AS retail_price, pt.product_qty
           FROM product_totals pt JOIN naijue_erp.product p ON p.id = pt.product_id JOIN naijue_erp.product_category c ON c.id = p.category_id JOIN naijue_erp.size_group g ON g.id = p.size_group_id LEFT JOIN naijue_erp.supplier su ON su.id = p.supplier_id ${productSeasonLabelJoin(seasonArray)}
-          ORDER BY p.product_code COLLATE "C", p.id`, values)).rows;
+          ORDER BY ${sizeGroupLabelRankSql("g.name")}, p.product_code COLLATE "C", p.id`, values)).rows;
         const exactTotal = productRows.length, productIds: string[] = new Array(exactTotal), sizeGroupIdSet = new Set<string>(); let knownQuantity = 0n;
         for (let i = 0; i < exactTotal; i++) { const r = productRows[i]!; productIds[i] = id("product", r.id); sizeGroupIdSet.add(id("sizeGroup", r.size_group_id)); knownQuantity += aggregate(r.product_qty); }
         const allMatchesTotal = total(knownQuantity, 0);
@@ -427,7 +428,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
           integrity(!entry.sizeIds.has(sizeSel.id), "Invalid size-group membership"); entry.sizeIds.add(sizeSel.id); entry.sizes.push(sizeSel);
         }
         const activeWhIds = activeScope.warehouses.map(w => w.id);
-        let countProducts = 0, sum = 0n, unknown = 0, lastCode: string | null = null, lastId: string | null = null;
+        let countProducts = 0, sum = 0n, unknown = 0, lastGroupRank: number | null = null, lastCode: string | null = null, lastId: string | null = null;
         for (let offset = 0; offset < exactTotal; offset += 100) {
           const batchRows = productRows.slice(offset, offset + 100), batchIds = productIds.slice(offset, offset + 100);
           const skuRows = (await query(`/* inventory:output-skus */ SELECT s.id, s.product_id, s.color_id, s.fit_id, s.size_id, c.name AS color_name, f.name AS fit_name, sb.barcode AS main_barcode
@@ -441,8 +442,13 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
           bounded(balanceRows, INVENTORY_READ_MAX_PAGE_BALANCES);
           const matrices = pageProducts(batchRows, [], skuRows, balanceRows, activeScope, true, mainBarcodes, true, { sizesByGroup });
           for (const product of matrices) {
-            if (lastCode !== null) { const order = compareUtf8(lastCode, product.code); integrity(order < 0 || order === 0 && lastId! < product.id, "Inventory output product order did not advance"); }
-            lastCode = product.code; lastId = product.id; countProducts++; sum += BigInt(product.total.knownQuantity); unknown += product.total.unknownCells; yield { kind: "product", product };
+            const currentGroupRank = sizeGroupLabelRank(product.sizeGroup.label);
+            if (lastCode !== null) {
+              const groupOrder = lastGroupRank! - currentGroupRank;
+              const codeOrder = groupOrder === 0 ? compareUtf8(lastCode, product.code) : groupOrder;
+              integrity(codeOrder < 0 || codeOrder === 0 && lastId! < product.id, "Inventory output product order did not advance");
+            }
+            lastGroupRank = currentGroupRank; lastCode = product.code; lastId = product.id; countProducts++; sum += BigInt(product.total.knownQuantity); unknown += product.total.unknownCells; yield { kind: "product", product };
           }
         }
         integrity(countProducts === exactTotal && sum === knownQuantity && unknown === 0, "Complete inventory output differs from full-filter summary");
@@ -454,9 +460,9 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
       const exactTotal = count(summary.exact_total);
       const status = { exactTotal, allMatchesTotal: total(aggregate(summary.known_quantity), 0) };
       yield { kind: "summary", readReference, exactTotalProducts: status.exactTotal, warehouseLabels, allMatchesTotal: status.allMatchesTotal };
-      let countProducts = 0, sum = 0n, unknown = 0, lastCode: string | null = null, lastId: string | null = null;
+      let countProducts = 0, sum = 0n, unknown = 0, lastGroupRank: number | null = null, lastCode: string | null = null, lastId: string | null = null;
       const pageSource = `${catalog(seasonArray)}${visibleStockProducts} ${productSelection(seasonArray, true)}
-        JOIN visible_products visible ON visible.id=p.id ORDER BY p.product_code COLLATE "C",p.id`;
+        JOIN visible_products visible ON visible.id=p.id ORDER BY ${sizeGroupLabelRankSql("g.name")},p.product_code COLLATE "C",p.id`;
       const cursor = status.exactTotal > 100;
       // For multi-batch output, let PostgreSQL reuse the ordered catalogue plan in
       // this transaction. The non-holdable cursor is closed by COMMIT or ROLLBACK.
@@ -469,8 +475,13 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         const page = checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: pageInput.page, pageSize: 100, exactTotalProducts: status.exactTotal,
           products: matrices, warehouseLabels, allMatchesTotal: status.allMatchesTotal, readReference } }, pageInput, activeScope).data;
         for (const product of page.products) {
-          if (lastCode !== null) { const order = compareUtf8(lastCode, product.code); integrity(order < 0 || order === 0 && lastId! < product.id, "Inventory output product order did not advance"); }
-          lastCode = product.code; lastId = product.id; countProducts++; sum += BigInt(product.total.knownQuantity); unknown += product.total.unknownCells;
+          const currentGroupRank = sizeGroupLabelRank(product.sizeGroup.label);
+          if (lastCode !== null) {
+            const groupOrder = lastGroupRank! - currentGroupRank;
+            const codeOrder = groupOrder === 0 ? compareUtf8(lastCode, product.code) : groupOrder;
+            integrity(codeOrder < 0 || codeOrder === 0 && lastId! < product.id, "Inventory output product order did not advance");
+          }
+          lastGroupRank = currentGroupRank; lastCode = product.code; lastId = product.id; countProducts++; sum += BigInt(product.total.knownQuantity); unknown += product.total.unknownCells;
           yield { kind: "product", product };
         }
       }
@@ -502,11 +513,11 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
       const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray)}${visibleStockProducts},
         page_products AS (
           ${productSelection(this.seasonArray)} JOIN visible_products visible ON visible.id=p.id
-          ORDER BY p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint
+          ORDER BY ${sizeGroupLabelRankSql("g.name")}, p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint
         )
         SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
           (SELECT coalesce(sum(quantity), 0)::text FROM active_balances) AS known_quantity,
-          coalesce(jsonb_agg(page_products ORDER BY product_code COLLATE "C", id),'[]'::jsonb) AS page_rows
+          coalesce(jsonb_agg(page_products ORDER BY ${sizeGroupLabelRankSql("size_group_name")}, product_code COLLATE "C", id),'[]'::jsonb) AS page_rows
         FROM page_products`, pageParameters));
       const exactTotalProducts = count(page.exact_total);
       const allMatchesTotal = total(aggregate(page.known_quantity), 0);

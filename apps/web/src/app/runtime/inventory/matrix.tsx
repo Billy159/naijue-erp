@@ -8,6 +8,7 @@ import { InventoryWindowModel, inventorySectionKey, inventorySectionScrollLeft, 
 import { createInventoryRenderPlan, type InventoryColumnPart } from '../../../inventory/windowing/render-plan.ts';
 import { inventoryMatrixDimensions } from '../../../inventory/matrix-geometry.ts';
 import { inventoryMeasurementKey } from './measurement-key.ts';
+import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import { observeInventoryFontGeometry } from './font-measurement.ts';
 export type DisplaySettings = InventoryDisplaySettings;
 export const defaults: DisplaySettings = defaultDisplaySettings;
@@ -34,7 +35,7 @@ export function InventoryMatrix(p:Props){
  const geometryStyle=(tableWidth:number)=>({'--mx-table-width':tableWidth+'px','--iw-matrix-identity':fixedColumnWidths[0]+'px'} as CSSProperties);
  const [fontRevision,setFontRevision]=useState(0);
  useLayoutEffect(()=>{const doc=p.viewport.current?.ownerDocument,win=doc?.defaultView;if(!doc||!win)return;return observeInventoryFontGeometry(doc.fonts,fn=>win.requestAnimationFrame(fn),id=>win.cancelAnimationFrame(id),()=>setFontRevision(n=>n+1));},[p.viewport]);
- const sections=useMemo(()=>{const map=new Map<string,InventoryProduct[]>();for(const product of p.data.products){const key=inventorySectionKey(product);const group=map.get(key);group?group.push(product):map.set(key,[product]);}return [...map];},[p.data]);
+ const sections=useMemo(()=>{const map=new Map<string,InventoryProduct[]>();for(const product of p.data.products){const key=inventorySectionKey(product);const group=map.get(key);group?group.push(product):map.set(key,[product]);}return [...map].sort((a,b)=>compareSizeGroupRank(a[1][0]?.sizeGroup,b[1][0]?.sizeGroup));},[p.data]);
  const projections=useMemo(()=>new WeakMap<InventoryProduct,readonly InventoryDisplayColor[]>(),[p.data]);
  const projectColors=(product:InventoryProduct)=>{let colors=projections.get(product);if(!colors){colors=projectInventoryColors(product);projections.set(product,colors);}return colors;};
  useLayoutEffect(()=>{const el=p.viewport.current;if(!el)return;let frame=0;const update=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(!el.clientWidth||!el.clientHeight)return;setViewport({scrollLeft:el.scrollLeft,scrollTop:el.scrollTop,width:el.clientWidth,height:el.clientHeight,fixedLeadingWidth:0,fixedTrailingWidth:0,stickyHeaderOffset:0,overscanRows:3,overscanColumns:1});});};const ro=new ResizeObserver(update);ro.observe(el);el.addEventListener('scroll',update,{passive:true});update();return()=>{cancelAnimationFrame(frame);ro.disconnect();el.removeEventListener('scroll',update);};},[p.viewport]);
