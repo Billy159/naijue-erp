@@ -1,3 +1,5 @@
+import { SalesCreditLimitExceededError } from '../../../packages/domain/src/sales-settlement-error.ts';
+import { minorAmount as parseMinorAmount } from '../../../packages/domain/src/values.ts';
 import { readPublishedDocumentInventoryAnchor, type PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
 import { readSalesRetainedApprovalEvidence } from './sales-retained-approval-reader.ts';
 import { isHistoricalReceiveAmountCorrection, type SalesRetainedApprovalHistory } from '../../../packages/application/src/sales-retained-approval.ts';
@@ -112,6 +114,15 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
           discard = rollbackError instanceof Error ? rollbackError : new Error("PostgreSQL rollback failed");
           throw new AggregateError([error, rollbackError], "PostgreSQL transaction and rollback failed; connection discarded");
         }
+      }
+      const pgError = error as { readonly code?: string; readonly message?: string; readonly detail?: string } | null;
+      if (pgError?.code === "23514" && pgError.message === "SALES_CREDIT_LIMIT_EXCEEDED") {
+        const detailMatch = /^existing=(-?\d+),unpaid=(-?\d+),limit=(-?\d+)$/.exec(pgError.detail ?? "");
+        throw new SalesCreditLimitExceededError(
+          parseMinorAmount(detailMatch?.[1] ?? "0"),
+          parseMinorAmount(detailMatch?.[2] ?? "0"),
+          parseMinorAmount(detailMatch?.[3] ?? "0"),
+        );
       }
       throw error;
     } finally { client.release(discard); }

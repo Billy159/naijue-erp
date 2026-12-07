@@ -148,33 +148,38 @@ DECLARE
   v_existing_balance numeric;
   v_this_settled numeric;
   v_this_unpaid numeric;
+  v_projected_debt numeric;
 BEGIN
   IF NEW.stock_basis = 'RUNTIME_LEDGER'
     AND (OLD.status = 'APPROVED' OR NEW.status = 'APPROVED')
     AND OLD.status IS DISTINCT FROM NEW.status THEN
     PERFORM pg_advisory_xact_lock(hashtextextended('naijue:customer-credit:' || NEW.customer_id::text, 0));
-    IF NEW.status = 'APPROVED' THEN
-      SELECT c.credit_limit INTO v_credit_limit FROM naijue_erp.customer c WHERE c.id = NEW.customer_id;
-      IF v_credit_limit IS NOT NULL THEN
-        SELECT COALESCE(SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END), 0)
-          INTO v_this_settled
-          FROM naijue_erp.sales_settlement ss
-          WHERE ss.sales_id = NEW.id;
-        v_this_unpaid := NEW.net_due - v_this_settled;
-        IF v_this_unpaid > 0 THEN
-          SELECT COALESCE(SUM(sh.net_due - COALESCE((
-            SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
-            FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
-          ), 0)), 0)
-            INTO v_existing_balance
-            FROM naijue_erp.sales_header sh
-            WHERE sh.customer_id = NEW.customer_id
-              AND sh.id <> NEW.id
-              AND sh.status = 'APPROVED'
-              AND sh.stock_basis = 'RUNTIME_LEDGER';
-          IF v_existing_balance + v_this_unpaid > v_credit_limit THEN
-            RAISE EXCEPTION 'SALES_CREDIT_LIMIT_EXCEEDED' USING ERRCODE = '23514';
-          END IF;
+    SELECT c.credit_limit INTO v_credit_limit FROM naijue_erp.customer c WHERE c.id = NEW.customer_id;
+    IF v_credit_limit IS NOT NULL THEN
+      SELECT COALESCE(SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END), 0)
+        INTO v_this_settled
+        FROM naijue_erp.sales_settlement ss
+        WHERE ss.sales_id = NEW.id;
+      v_this_unpaid := NEW.net_due - v_this_settled;
+      IF (NEW.status = 'APPROVED' AND v_this_unpaid > 0)
+        OR (OLD.status = 'APPROVED' AND NEW.status <> 'APPROVED' AND v_this_unpaid < 0) THEN
+        SELECT COALESCE(SUM(sh.net_due - COALESCE((
+          SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
+          FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
+        ), 0)), 0)
+          INTO v_existing_balance
+          FROM naijue_erp.sales_header sh
+          WHERE sh.customer_id = NEW.customer_id
+            AND sh.id <> NEW.id
+            AND sh.status = 'APPROVED'
+            AND sh.stock_basis = 'RUNTIME_LEDGER';
+        v_projected_debt := CASE WHEN NEW.status = 'APPROVED' THEN v_existing_balance + v_this_unpaid ELSE v_existing_balance END;
+        IF v_projected_debt > v_credit_limit THEN
+          RAISE EXCEPTION 'SALES_CREDIT_LIMIT_EXCEEDED'
+            USING ERRCODE = '23514',
+                  DETAIL = 'existing=' || trunc((v_existing_balance * 100)::numeric)::text
+                    || ',unpaid=' || trunc(((CASE WHEN NEW.status = 'APPROVED' THEN v_this_unpaid ELSE 0 END) * 100)::numeric)::text
+                    || ',limit=' || trunc((v_credit_limit * 100)::numeric)::text;
         END IF;
       END IF;
     END IF;
