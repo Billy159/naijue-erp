@@ -189,7 +189,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     });
   }
 
-  async uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly expectedSha256?: string | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta> {
+  async uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly expectedSha256?: string | null; readonly expectedVersion?: number | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta> {
     const productId = entityId("product", input.productId), fileName = input.fileName.trim();
     requireDomain(fileName.length > 0 && fileName.length <= 255 && /\.btw$/i.test(fileName), "INVALID_UPLOAD", "请上传有效的 .btw 模板文件");
     requireDomain(Buffer.isBuffer(input.bytes) && input.bytes.length > 0 && input.bytes.length <= LABEL_TEMPLATE_MAX_BYTES, "MEDIA_TOO_LARGE", "模板文件不能为空且不能超过 5MB");
@@ -198,9 +198,13 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     requireDomain(detected.warning !== "文件内容不是有效的 BarTender (.btw) 模板", "INVALID_UPLOAD", "文件内容不是有效的 BarTender (.btw) 模板");
     return this.runWrite(actor, true, async (client, auth) => {
       requireDomain((await client.query(`SELECT id FROM naijue_erp.product WHERE id = $1::uuid AND deleted_at IS NULL`, [productId])).rows[0], "NOT_FOUND", "商品不存在或已删除");
-      if (input.expectedSha256) {
-        const cur = (await client.query(`SELECT sha256 FROM naijue_erp.label_template WHERE product_id = $1::uuid AND label_kind = $2::text FOR UPDATE`, [productId, input.labelKind])).rows[0];
-        requireDomain(cur && String(cur.sha256) === input.expectedSha256, "VERSION_CONFLICT", "模板在编辑期间已被其他操作更新，请刷新后重新打开编辑");
+      if (input.expectedSha256 || input.expectedVersion != null) {
+        const cur = (await client.query(`SELECT sha256, version FROM naijue_erp.label_template WHERE product_id = $1::uuid AND label_kind = $2::text FOR UPDATE`, [productId, input.labelKind])).rows[0];
+        requireDomain(
+          cur && (!input.expectedSha256 || String(cur.sha256) === input.expectedSha256) && (input.expectedVersion == null || Number(cur.version) === input.expectedVersion),
+          "VERSION_CONFLICT",
+          "模板在编辑期间已被其他操作更新，请刷新后重新打开编辑",
+        );
       }
       const row = (await client.query(
         `INSERT INTO naijue_erp.label_template (id, product_id, label_kind, file_name, care_width, sha256, byte_size, btw_bytes, detected_fields, version, updated_by_account_id, updated_at)
@@ -298,7 +302,9 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       const skuId = entityId("sku", item.skuId);
       requireDomain(Number.isSafeInteger(item.quantity) && item.quantity >= 1 && item.quantity <= 1_000_000, "INVALID_QUANTITY", "每个规格的打印张数必须为 1 到 1000000 的整数");
       if (!qtyBySku.has(skuId)) orderedSkuIds.push(skuId);
-      qtyBySku.set(skuId, (qtyBySku.get(skuId) ?? 0) + item.quantity);
+      const nextQty = (qtyBySku.get(skuId) ?? 0) + item.quantity;
+      requireDomain(nextQty <= 1_000_000, "INVALID_QUANTITY", "同一规格合并后的打印张数不能超过 1000000");
+      qtyBySku.set(skuId, nextQty);
     }
     return this.runRead(actor, async (client) => {
       const rows = (await client.query(

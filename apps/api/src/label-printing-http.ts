@@ -62,7 +62,10 @@ export function createLabelPrintingHttpPlugin(options: LabelPrintingHttpOptions)
       const careWidth = typeof rawW === "string" && rawW.trim().length > 0 ? decodeURIComponent(rawW).trim() : null;
       const rawExp = req.headers["x-label-expected-sha256"];
       const expectedSha256 = typeof rawExp === "string" && /^[a-f0-9]{64}$/.test(rawExp.trim()) ? rawExp.trim() : null;
-      return reply.send({ template: await store.uploadTemplate(actor, { productId: req.params.productId, labelKind, fileName: decodeHeaderFileName(req.headers["x-label-filename"]), careWidth, expectedSha256, bytes: req.body }) });
+      const rawVer = req.headers["x-label-expected-version"];
+      const parsedVer = typeof rawVer === "string" && /^\d+$/.test(rawVer.trim()) ? Number(rawVer.trim()) : null;
+      const expectedVersion = parsedVer !== null && Number.isSafeInteger(parsedVer) && parsedVer > 0 ? parsedVer : null;
+      return reply.send({ template: await store.uploadTemplate(actor, { productId: req.params.productId, labelKind, fileName: decodeHeaderFileName(req.headers["x-label-filename"]), careWidth, expectedSha256, expectedVersion, bytes: req.body }) });
     });
     app.get<{ Params: { productId: string; labelKind: string } }>("/labels/templates/:productId/:labelKind/file", { exposeHeadRoute: false }, async (req, reply) => {
       assertNoQuery(req.query); const actor = getActor(req), bin = await store.downloadTemplate(actor, req.params.productId, parseLabelKind(req.params.labelKind));

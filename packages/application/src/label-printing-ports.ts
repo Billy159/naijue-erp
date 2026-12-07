@@ -59,7 +59,7 @@ export interface LabelPrintingStorePort {
   searchProducts(actor: ActorContext, input: { readonly search: string; readonly labelKind: LabelKind; readonly page: number; readonly pageSize: number }): Promise<{ readonly items: readonly LabelProductSearchItem[]; readonly total: number }>;
   readProductWorkspace(actor: ActorContext, productId: string, labelKind: LabelKind): Promise<LabelProductWorkspace>;
   listTemplates(actor: ActorContext, input: { readonly labelKind: LabelKind; readonly search: string; readonly status: "ALL" | "READY" | "MISSING"; readonly careWidth: string | null; readonly page: number; readonly pageSize: number }): Promise<LabelTemplateListResult>;
-  uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly expectedSha256?: string | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta>;
+  uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly expectedSha256?: string | null; readonly expectedVersion?: number | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta>;
   downloadTemplate(actor: ActorContext, productId: string, labelKind: LabelKind): Promise<LabelTemplateBinary>;
   deleteTemplate(actor: ActorContext, productId: string, labelKind: LabelKind): Promise<void>;
   readDefaultSizeMappings(actor: ActorContext): Promise<{ readonly groups: readonly LabelSizeDefaultGroup[] }>;
