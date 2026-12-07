@@ -498,7 +498,7 @@ test('TransferScanner locks input immediately on failed scan and resumes only af
       dispose: () => {},
     };
     const draft = { businessDate: '2026-12-03', note: '', from: null, to: null, lines: [{ sku: null, product: { id: 'p1', code: 'P1', name: '测试款', sizeGroupId: 'sg1' }, specification: { color: { id: 'c1', name: '黑色' }, fit: { id: 'f1', name: '常规' }, size: { id: 's1', name: 'M' }, sizeGroup: { id: 'sg1', name: '常规尺码' } }, quantity: '5' }] };
-    const proposalSnapshot = { draft, matrixQuantities: { 'cell-1': { product: { id: 'p1' }, colorId: 'c1', fitId: 'f1', sizeId: 's2', quantity: '2' } } };
+    const proposalSnapshot = { draft, matrixQuantities: { 'cell-1': { product: { id: 'p1' }, colorId: 'c1', fitId: 'f1', sizeId: 's2', quantity: '2' } }, pending: { quantities: { 'sku-p': '3' }, sizeQuantities: {} } };
     const session = {
       canScan: true,
       subscribe: () => () => {},
@@ -521,7 +521,7 @@ test('TransferScanner locks input immediately on failed scan and resumes only af
     const input = dom.window.document.getElementById('transfer-scan-input') as HTMLInputElement;
     assert.ok(input);
     assert.equal(input.disabled, false);
-    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '7', 'TransferScanner total must include unresolved lines and matrix cells');
+    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '10', 'TransferScanner total must include unresolved lines, matrix cells, and pending quantities');
 
     const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
     await actFn!(async () => {
@@ -536,7 +536,7 @@ test('TransferScanner locks input immediately on failed scan and resumes only af
     assert.equal(scanCalls, 1);
     assert.equal(input.disabled, true, 'Failed warehouse scan MUST lock #transfer-scan-input immediately');
     assert.match(dom.window.document.body.textContent ?? '', /扫码失败 · 已暂停/);
-    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '7', 'TransferScanner total must remain visible in error state');
+    assert.equal(dom.window.document.querySelector('[data-scan-total-qty]')?.textContent, '10', 'TransferScanner total must remain visible in error state');
 
     await actFn!(async () => {
       setter.call(input, 'SHOULD-BE-BLOCKED');
