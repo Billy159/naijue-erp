@@ -62,6 +62,7 @@ function OtherPartyRuntime({ config, readOnly, tabs }: { readonly config: OtherP
   const [editing, setEditing] = useState<{ mode: 'CREATE' | 'EDIT'; record: OtherPartyRecord | null; code: string; name: string; category: OtherPartyCategory; enabled: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
+  const pendingRequestRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const load = async (q: typeof applied) => {
     setLoading(true); setError(null);
@@ -81,23 +82,28 @@ function OtherPartyRuntime({ config, readOnly, tabs }: { readonly config: OtherP
     const name = editing.name.trim();
     if (!name) { setFormErr('请输入往来名称'); return; }
     setSaving(true); setFormErr(null);
+    const payload = editing.mode === 'CREATE'
+      ? { action: 'CREATE' as const, code: editing.code.trim() || null, name, category: editing.category, enabled: editing.enabled }
+      : { action: 'EDIT' as const, id: editing.record?.id ?? '', expectedVersion: editing.record?.version ?? 0, name, category: editing.category, enabled: editing.enabled };
+    const fingerprint = JSON.stringify(payload);
+    const requestKey = pendingRequestRef.current?.fingerprint === fingerprint
+      ? pendingRequestRef.current.key
+      : config.newRequestKey();
+    pendingRequestRef.current = { fingerprint, key: requestKey };
     try {
-      if (editing.mode === 'CREATE') {
-        await client.executeOtherPartyCommand({
-          action: 'CREATE', requestKey: config.newRequestKey(),
-          code: editing.code.trim() || null, name, category: editing.category, enabled: editing.enabled,
-        });
+      if (payload.action === 'CREATE') {
+        await client.executeOtherPartyCommand({ ...payload, requestKey });
       } else if (editing.record) {
-        await client.executeOtherPartyCommand({
-          action: 'EDIT', requestKey: config.newRequestKey(),
-          id: editing.record.id, expectedVersion: editing.record.version,
-          name, category: editing.category, enabled: editing.enabled,
-        });
+        await client.executeOtherPartyCommand({ ...payload, requestKey });
       }
+      pendingRequestRef.current = null;
       setEditing(null);
       await load(applied);
     } catch (err) {
       if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) config.onAccessFailure(err.kind);
+      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
+        pendingRequestRef.current = null;
+      }
       setFormErr(err instanceof Error ? err.message : '保存失败');
     } finally { setSaving(false); }
   };

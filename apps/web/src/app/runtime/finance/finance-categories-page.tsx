@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   FinanceHttpError,
   STAT_GROUP_LABELS,
@@ -26,6 +26,7 @@ export function FinanceCategoriesSettingsPage({ client, newRequestKey, onAccessF
   const [editing, setEditing] = useState<{ mode: 'CREATE' | 'EDIT'; record: FinanceCategoryRecord | null; kind: FinanceCategoryKind; code: string; name: string; statGroup: FinanceStatGroup; enabled: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
+  const pendingRequestRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const load = async (q: typeof draft) => {
     setLoading(true); setError(null);
@@ -46,26 +47,45 @@ export function FinanceCategoriesSettingsPage({ client, newRequestKey, onAccessF
       setFormErr('请填写编码与项目名称'); return;
     }
     setSaving(true); setFormErr(null);
+    const payload = editing.mode === 'CREATE'
+      ? {
+          action: 'CREATE' as const,
+          kind: editing.kind,
+          code: editing.code.trim(),
+          name: editing.name.trim(),
+          parentId: null,
+          statGroup: editing.kind === 'INCOME' ? ('INCOME_OTHER' as const) : editing.statGroup,
+          enabled: editing.enabled,
+        }
+      : {
+          action: 'EDIT' as const,
+          id: editing.record?.id ?? '',
+          expectedVersion: editing.record?.version ?? 0,
+          name: editing.name.trim(),
+          statGroup: editing.record?.kind === 'INCOME' ? ('INCOME_OTHER' as const) : editing.statGroup,
+          enabled: editing.enabled,
+        };
+    const fingerprint = JSON.stringify(payload);
+    const requestKey = pendingRequestRef.current?.fingerprint === fingerprint
+      ? pendingRequestRef.current.key
+      : newRequestKey();
+    pendingRequestRef.current = { fingerprint, key: requestKey };
     try {
-      if (editing.mode === 'CREATE') {
-        await client.executeCategoryCommand({
-          action: 'CREATE', requestKey: newRequestKey(),
-          kind: editing.kind, code: editing.code.trim(), name: editing.name.trim(),
-          parentId: null, statGroup: editing.kind === 'INCOME' ? 'INCOME_OTHER' : editing.statGroup, enabled: editing.enabled,
-        });
+      if (payload.action === 'CREATE') {
+        await client.executeCategoryCommand({ ...payload, requestKey });
         notify?.('收支项目已新增。');
       } else if (editing.record) {
-        await client.executeCategoryCommand({
-          action: 'EDIT', requestKey: newRequestKey(),
-          id: editing.record.id, expectedVersion: editing.record.version,
-          name: editing.name.trim(), statGroup: editing.record.kind === 'INCOME' ? 'INCOME_OTHER' : editing.statGroup, enabled: editing.enabled,
-        });
+        await client.executeCategoryCommand({ ...payload, requestKey });
         notify?.('收支项目已更新。');
       }
+      pendingRequestRef.current = null;
       setEditing(null);
       await load(draft);
     } catch (err) {
       if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) onAccessFailure(err.kind);
+      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
+        pendingRequestRef.current = null;
+      }
       setFormErr(err instanceof Error ? err.message : '保存失败');
     } finally { setSaving(false); }
   };

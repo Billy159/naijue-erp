@@ -65,9 +65,13 @@ def to_dec(val: str | None) -> Decimal:
     if not _DECIMAL_RE.match(s):
         raise ValueError(f"Invalid decimal amount value: {val!r}")
     try:
-        return Decimal(s.replace(",", "")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        raw = Decimal(s.replace(",", ""))
     except decimal.InvalidOperation as exc:
         raise ValueError(f"Invalid decimal amount value: {val!r}") from exc
+    q = raw.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if raw != q:
+        raise ValueError(f"Amount has more than 2 decimal places: {val!r}")
+    return q
 
 
 def excel_date_to_iso(val: str | None, fallback: str = "2024-07-01") -> str:
@@ -249,15 +253,22 @@ def build_migration_sql(
     cust_by_name = db_lookup.get("customer_name", {})
     hall_by_name = db_lookup.get("hall_name", {})
     acc_by_name = db_lookup.get("account_name", {})
+    ambiguous_acc_names = set(db_lookup.get("ambiguous_account_name", {}).keys())
     existing_cat_by_key = db_lookup.get("finance_category", {})
     existing_other_by_code = db_lookup.get("other_party_code", {})
     existing_other_by_name = db_lookup.get("other_party_name", {})
     existing_other_code_by_id = {v: k for k, v in existing_other_by_code.items()}
 
-    # Helper: exact name match first, then unique numeric prefix (never silently pick one of multiple colliding prefixes)
+    # Helper: exact name match first, then unique numeric prefix (never silently pick one of multiple colliding names/prefixes)
     acc_by_code: dict[str, str] = {}
     ambiguous_acc_codes: set[str] = set()
+    for dup_name in ambiguous_acc_names:
+        m = re.match(r"^(\d{4,6})", dup_name)
+        if m:
+            ambiguous_acc_codes.add(m.group(1))
     for aname, aid in acc_by_name.items():
+        if aname in ambiguous_acc_names:
+            continue
         m = re.match(r"^(\d{4,6})", aname)
         if m:
             code_prefix = m.group(1)
@@ -272,6 +283,9 @@ def build_migration_sql(
         if not name:
             return None
         s = name.strip()
+        if s in ambiguous_acc_names:
+            stats["ambiguous_accounts"] += 1
+            return None
         if s in acc_by_name:
             return acc_by_name[s]
         m = re.match(r"^(\d{4,6})", s)
@@ -282,6 +296,10 @@ def build_migration_sql(
             if m.group(1) in acc_by_code:
                 return acc_by_code[m.group(1)]
         matches = [aid for aname, aid in acc_by_name.items() if s in aname or aname in s]
+        ambiguous_hits = [aname for aname in ambiguous_acc_names if s in aname or aname in s]
+        if ambiguous_hits:
+            stats["ambiguous_accounts"] += 1
+            return None
         if len(matches) == 1:
             return matches[0]
         if len(matches) > 1:
@@ -969,42 +987,37 @@ def build_migration_sql(
                 cleanup_stale_zz(num, t_idx)
                 refund_settlements = [(str(aid), Decimal(rem)) for aid, rem in inflow_list if Decimal(rem) > ZERO]
                 refund_cash_sum = sum((a for _, a in refund_settlements), ZERO)
-                if default_inc_cat:
+                if not default_inc_cat:
+                    raise ValueError(f"Missing income category to record red-ink expense refund {num}")
+                emit_finance_doc(
+                    doc_key=f"TPLUS_BE:{num}",
+                    number=f"T-{num}",
+                    doc_kind="OTHER_INCOME",
+                    business_date=str(info["date"]),
+                    total_amount=abs_bill,
+                    note=f"[原T+费用退回] {info['note'] or num}",
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    doc_lines=[(default_inc_cat, abs_bill, f"原费用单退回 {num}")],
+                    settlements=refund_settlements,
+                )
+                unreceived = abs_bill - refund_cash_sum
+                if unreceived > ZERO and (pcode or pname):
+                    pkind, pid = resolve_party(pcode, pname, "SUPPLIER")
                     emit_finance_doc(
-                        doc_key=f"TPLUS_BE:{num}",
-                        number=f"T-{num}",
-                        doc_kind="OTHER_INCOME",
+                        doc_key=f"TPLUS_BE_AP:{num}",
+                        number=f"T-{num}-AP",
+                        doc_kind="PARTY_ADJUST",
                         business_date=str(info["date"]),
-                        total_amount=abs_bill,
-                        note=f"[原T+费用退回] {info['note'] or num}",
+                        party_kind=pkind,
+                        party_id=pid,
+                        adjust_direction="RECEIVABLE_UP",
+                        total_amount=unreceived,
+                        note=f"[原T+红字费用单未退挂账] {info['note'] or num}",
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                        doc_lines=[(default_inc_cat, abs_bill, f"原费用单退回 {num}")],
-                        settlements=refund_settlements,
+                        require_parent_synced_number=f"T-{num}",
                     )
-                    unreceived = abs_bill - refund_cash_sum
-                    if unreceived > ZERO and (pcode or pname):
-                        pkind, pid = resolve_party(pcode, pname, "SUPPLIER")
-                        emit_finance_doc(
-                            doc_key=f"TPLUS_BE_AP:{num}",
-                            number=f"T-{num}-AP",
-                            doc_kind="PARTY_ADJUST",
-                            business_date=str(info["date"]),
-                            party_kind=pkind,
-                            party_id=pid,
-                            adjust_direction="RECEIVABLE_UP",
-                            total_amount=unreceived,
-                            note=f"[原T+红字费用单未退挂账] {info['note'] or num}",
-                            source_number=num,
-                            source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                            require_parent_synced_number=f"T-{num}",
-                        )
-                    else:
-                        lines.append(
-                            f"DELETE FROM naijue_erp.finance_document "
-                            f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
-                            f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
-                        )
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
@@ -1891,10 +1904,22 @@ def main() -> int:
             check=True,
         )
         db_lookup = defaultdict(dict)
+        ambiguous_account_names: set[str] = set()
         for line in proc.stdout.splitlines():
             parts = line.split("\t")
             if len(parts) == 3:
-                db_lookup[parts[0]][parts[1].strip()] = parts[2].strip()
+                kind, key, val = parts[0], parts[1].strip(), parts[2].strip()
+                if kind == "account_name":
+                    prev = db_lookup[kind].get(key)
+                    if prev is not None and prev != val:
+                        ambiguous_account_names.add(key)
+                    else:
+                        db_lookup[kind][key] = val
+                else:
+                    db_lookup[kind][key] = val
+        for dup_name in ambiguous_account_names:
+            db_lookup["account_name"].pop(dup_name, None)
+            db_lookup["ambiguous_account_name"][dup_name] = "1"
         if db_lookup.get("has_finance_tables", {}).get("1") in ("t", "true"):
             fin_lookup_sql = (
                 "\\pset format unaligned\n"
