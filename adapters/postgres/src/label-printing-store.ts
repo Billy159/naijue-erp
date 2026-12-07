@@ -37,13 +37,16 @@ const mapDefaultRow = (r: Row): DefaultRec => ({ sizeGroupId: String(r.size_grou
 const mapOverrideRow = (r: Row): OverrideRec => ({ productId: String(r.product_id), fitId: String(r.fit_id), sizeId: String(r.size_id), offlineModel: String(r.offline_model ?? ""), offlineSpec: String(r.offline_spec ?? "") });
 
 function resolveSizeMapping(defaults: readonly DefaultRec[], overrides: readonly OverrideRec[], productId: string, sizeGroupId: string, fitId: string, scope: "TOP" | "BOTTOM", sizeId: string, sizeName: string): { offlineModel: string; offlineSpec: string; mappingSource: LabelSkuCell["mappingSource"]; isOverridden: boolean } {
-  const ov = overrides.find(o => o.productId === productId && o.fitId === fitId && o.sizeId === sizeId);
-  if (ov) return { offlineModel: ov.offlineModel, offlineSpec: ov.offlineSpec, mappingSource: "PRODUCT_OVERRIDE", isOverridden: true };
   const fitMatch = defaults.find(d => d.sizeGroupId === sizeGroupId && d.fitId === fitId && d.garmentScope === scope && d.sizeId === sizeId) ?? defaults.find(d => d.sizeGroupId === sizeGroupId && d.fitId === fitId && d.garmentScope === "ALL" && d.sizeId === sizeId);
-  if (fitMatch) return { offlineModel: fitMatch.offlineModel, offlineSpec: fitMatch.offlineSpec, mappingSource: "GROUP_FIT_DEFAULT", isOverridden: false };
   const grpMatch = defaults.find(d => d.sizeGroupId === sizeGroupId && d.fitId === null && d.garmentScope === scope && d.sizeId === sizeId) ?? defaults.find(d => d.sizeGroupId === sizeGroupId && d.fitId === null && d.garmentScope === "ALL" && d.sizeId === sizeId);
-  if (grpMatch) return { offlineModel: grpMatch.offlineModel, offlineSpec: grpMatch.offlineSpec, mappingSource: "GROUP_DEFAULT", isOverridden: false };
-  return { offlineModel: "", offlineSpec: sizeName, mappingSource: "FALLBACK", isOverridden: false };
+  const base = fitMatch
+    ? { offlineModel: fitMatch.offlineModel, offlineSpec: fitMatch.offlineSpec, mappingSource: "GROUP_FIT_DEFAULT" as const }
+    : grpMatch
+      ? { offlineModel: grpMatch.offlineModel, offlineSpec: grpMatch.offlineSpec, mappingSource: "GROUP_DEFAULT" as const }
+      : { offlineModel: "", offlineSpec: sizeName, mappingSource: "FALLBACK" as const };
+  const ov = overrides.find(o => o.productId === productId && o.fitId === fitId && o.sizeId === sizeId);
+  if (ov) return { offlineModel: ov.offlineModel || base.offlineModel, offlineSpec: ov.offlineSpec || base.offlineSpec, mappingSource: "PRODUCT_OVERRIDE", isOverridden: true };
+  return { ...base, isOverridden: false };
 }
 
 export class PostgresLabelPrintingStore implements LabelPrintingStorePort {

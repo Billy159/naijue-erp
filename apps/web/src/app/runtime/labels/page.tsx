@@ -17,8 +17,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [qtyMap, setQtyMap] = useState<Record<string, string>>({}), [printBatch, setPrintBatch] = useState<LabelPrintBatchResult | null>(null), [resolvingBatch, setResolvingBatch] = useState(false), [wsError, setWsError] = useState<string | null>(null);
   const [overrideModalOpen, setOverrideModalOpen] = useState(false), [overrideFitId, setOverrideFitId] = useState(''), [overrideDraft, setOverrideDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingOverride, setSavingOverride] = useState(false);
   const [uploadCareWidth, setUploadCareWidth] = useState('6.5cm'), [uploadingSingle, setUploadingSingle] = useState(false);
-  const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0), tplSeqRef = useRef(0), labelKindRef = useRef<LabelKind>('PRICE_TAG');
+  const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0), tplSeqRef = useRef(0), labelKindRef = useRef<LabelKind>('PRICE_TAG'), selectedProductIdRef = useRef<string | null>(null);
   labelKindRef.current = labelKind;
+  selectedProductIdRef.current = selectedProductId;
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; careWidth: string | null; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
   const [tplSearch, setTplSearch] = useState(''), [tplStatus, setTplStatus] = useState<'ALL' | 'READY' | 'MISSING'>('ALL'), [tplCareWidth, setTplCareWidth] = useState(''), [tplPage, setTplPage] = useState(1);
   const [tplList, setTplList] = useState<LabelTemplateListResult | null>(null), [tplLoading, setTplLoading] = useState(false), [tplTargetProductId, setTplTargetProductId] = useState<string | null>(null), [batchProgress, setBatchProgress] = useState<string | null>(null);
@@ -120,13 +121,16 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   };
 
   const handleSyncEdited = async () => {
-    if (!editSession?.bytesBase64) return;
+    if (!editSession) return;
     setSyncingEdit(true);
     try {
-      await api.uploadTemplate({ productId: editSession.productId, labelKind: editSession.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(editSession.bytesBase64) });
+      const latest = await pollLabelBarTenderEdit(editSession.editId);
+      const b64 = latest.changed && latest.bytesBase64 ? latest.bytesBase64 : editSession.bytesBase64;
+      if (!b64) { notify('尚未检测到已保存的模板修改'); return; }
+      await api.uploadTemplate({ productId: editSession.productId, labelKind: editSession.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(b64) });
       const { productId: pid, labelKind: kind } = editSession; setEditSession(null); notify('模板修改已同步回 ERP 模板库');
-      if (selectedProductId === pid && labelKind === kind) void loadWorkspace(pid, kind);
-      if (tab === 'templates') void loadTemplates();
+      if (selectedProductIdRef.current === pid && labelKindRef.current === kind) void loadWorkspace(pid, kind);
+      if (tab === 'templates' && labelKindRef.current === kind) void loadTemplates(undefined, kind);
     } catch (err) { notify(err instanceof Error ? err.message : '同步模板失败'); }
     finally { setSyncingEdit(false); }
   };
@@ -137,7 +141,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     try {
       const meta = await api.uploadTemplate({ productId, labelKind: uploadKind, fileName: file.name, careWidth: uploadKind === 'CARE_LABEL' ? careWidth : null, bytes: await file.arrayBuffer() });
       notify(`已上传「${meta.fileName}」(v${meta.version})${meta.detectedFields.warning ? ` · 提示：${meta.detectedFields.warning}` : ''}`);
-      if (selectedProductId === productId && labelKindRef.current === uploadKind) void loadWorkspace(productId, uploadKind);
+      if (selectedProductIdRef.current === productId && labelKindRef.current === uploadKind) void loadWorkspace(productId, uploadKind);
       if (tab === 'templates' && labelKindRef.current === uploadKind) void loadTemplates(undefined, uploadKind);
     } catch (err) { notify(err instanceof Error ? err.message : '上传模板失败'); }
     finally { setUploadingSingle(false); }

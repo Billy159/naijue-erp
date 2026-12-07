@@ -316,7 +316,6 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     }
     $bcOrig=$null
     if($bcCands.Count -eq 1){ foreach($x in $bcCands){ $bcOrig=$x } }
-    elseif($bcCands.Count -gt 1){ $ean=@($bcCands | Where-Object { $_ -match '^69\\d{11}$' }); if($ean.Count -eq 1){ $bcOrig=$ean[0] } }
     $outMs=[System.IO.MemoryStream]::new()
     $i=0; $n=$dec.Length; $patched=$false; $bcPatched=$false
     while($i -lt $n){
@@ -388,6 +387,7 @@ function Invoke-BtPrintBatch($job){
       $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
       if($bc -and (-not $patchRes.barcodePatched) -and (-not $namedBc)){ throw '该价格牌模板无法替换条码（请用 BarTender 10.1 打开另存或添加命名数据源 barcode）' }
       $qty=[Math]::Max(1,[int]$item.quantity)
+      try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
       $doc.PrintSetup.IdenticalCopiesOfLabel=$qty
       $res=$doc.Print('NaijueLabelJob',30000)
       if($res -ne [Seagull.BarTender.Print.Result]::Success){ throw ('BarTender 打印失败: '+[string]$res) }
