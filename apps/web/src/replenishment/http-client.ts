@@ -2,11 +2,25 @@ import type { ReplenishmentConfigDto, ReplenishmentCreateInput, ReplenishmentLis
 import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
 import { resolveSameOriginBase } from '../transport/http-stream.ts';
 
+export class ReplenishmentHttpError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(message: string, status: number, code = 'HTTP_ERROR') {
+    super(message);
+    this.name = 'ReplenishmentHttpError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function parseJson<T>(res: Response): Promise<T> {
   if (res.status === 401) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401);
   if (res.status === 403) throw new HttpQueryError('forbidden', 'FORBIDDEN', 403);
   const text = await res.text(); let data: unknown = null; try { data = text ? JSON.parse(text) : null; } catch {}
-  if (!res.ok) throw new Error((data as { error?: { message?: string } } | null)?.error?.message ?? `请求失败（${res.status}）`);
+  if (!res.ok) {
+    const errObj = (data as { error?: { message?: string; code?: string } } | null)?.error;
+    throw new ReplenishmentHttpError(errObj?.message ?? `请求失败（${res.status}）`, res.status, errObj?.code ?? 'HTTP_ERROR');
+  }
   return data as T;
 }
 
@@ -43,7 +57,10 @@ export function createPublicReplenishmentClient(token: string) {
   const req = async <T>(path: string, init?: RequestInit): Promise<T> => {
     const res = await fetch(`${prefix}${path}`, { mode: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}) }, ...init });
     const text = await res.text(); let data: unknown = null; try { data = text ? JSON.parse(text) : null; } catch {}
-    if (!res.ok) throw new Error((data as { error?: { message?: string } } | null)?.error?.message ?? `请求失败（${res.status}）`);
+    if (!res.ok) {
+      const errObj = (data as { error?: { message?: string; code?: string } } | null)?.error;
+      throw new ReplenishmentHttpError(errObj?.message ?? `请求失败（${res.status}）`, res.status, errObj?.code ?? 'HTTP_ERROR');
+    }
     return data as T;
   };
   return Object.freeze({

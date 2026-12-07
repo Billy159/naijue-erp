@@ -6,7 +6,7 @@ import Select from '@arco-design/web-react/es/Select';
 import Tag from '@arco-design/web-react/es/Tag';
 import type { ReplenishmentConfigDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto, ReplenishmentTrackingResultDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import { StandardOverlay } from '../../../components/standard-overlay.tsx';
-import type { ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
+import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
 import { buildReplenishmentA4PrintHtml, buildReplenishmentMatrixGroups, buildWindowsAutoPrintAgentBat, openReplenishmentPrintWindow } from '../../../replenishment/print-a4.ts';
 
 const inferCarrier = (no: string) => /^SF\d{10,}/.test(no) ? '顺丰速运' : /^(?:ZT|75|78|73|54|37)\d{10,}/.test(no) ? '中通快递' : /^(?:YT|YTO)\d{10,}/.test(no) ? '圆通速递' : /^(?:YD|43|46|31)\d{11,}/.test(no) ? '韵达快递' : /^(?:JD|JDV|JDVA)\d{10,}/.test(no) ? '京东物流' : '快递包裹';
@@ -21,6 +21,7 @@ const TIME_OPTS = Array.from({ length: 36 }, (_, i) => {
 export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; client: ReplenishmentHttpClient; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto, claimedAt: string) => Promise<{ readonly printCount: number; readonly printedAt: string }> }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [live, setLive] = useState<ReplenishmentOrderDetailDto | null>(null), [claimedAt, setClaimedAt] = useState<string | null>(null);
   const claimedRef = useRef<{ orderId: string; claimedAt: string } | null>(null);
+  const mountedRef = useRef(true);
   useEffect(() => {
     const prev = claimedRef.current;
     if (prev && prev.orderId !== p.order?.id) {
@@ -29,33 +30,52 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
     }
     setErr(''); setLive(p.order); setClaimedAt(null);
   }, [p.order?.id, p.client]);
-  useEffect(() => () => {
-    const active = claimedRef.current;
-    if (active) {
-      claimedRef.current = null;
-      void p.client.markPrinted(active.orderId, undefined, 'release', active.claimedAt).catch(() => {});
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const active = claimedRef.current;
+      if (active) {
+        claimedRef.current = null;
+        void p.client.markPrinted(active.orderId, undefined, 'release', active.claimedAt).catch(() => {});
+      }
+    };
   }, [p.client]);
   if (!live) return null;
   const order = live, html = buildReplenishmentA4PrintHtml({ ...order, printCount: order.printCount + 1, printedAt: new Date().toISOString() });
   const closeModal = () => { if (busy) return; const active = claimedRef.current; claimedRef.current = null; if (active) void p.client.markPrinted(active.orderId, undefined, 'release', active.claimedAt).catch(() => {}); setClaimedAt(null); p.onClose(); };
   const triggerPrint = async () => {
     setBusy(true); setErr('');
-    let lease: string | null = null;
+    let newlyAcquiredLease: string | null = null;
     try {
-      const c = await p.client.markPrinted(order.id, undefined, 'claim');
-      lease = c.claimedAt ?? null;
+      let activeLease = claimedRef.current?.orderId === order.id ? claimedRef.current.claimedAt : null;
+      if (!activeLease) {
+        const c = await p.client.markPrinted(order.id, undefined, 'claim');
+        newlyAcquiredLease = c.claimedAt ?? null;
+        activeLease = newlyAcquiredLease;
+        if (!mountedRef.current) {
+          if (newlyAcquiredLease) void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
+          return;
+        }
+      }
       const fresh = (await p.client.getDetail(order.id)).order;
+      if (!mountedRef.current) {
+        if (activeLease) void p.client.markPrinted(order.id, undefined, 'release', activeLease).catch(() => {});
+        claimedRef.current = null;
+        return;
+      }
       const printDoc: ReplenishmentOrderDetailDto = { ...fresh, printCount: fresh.printCount + 1, printedAt: new Date().toISOString() };
-      claimedRef.current = lease ? { orderId: order.id, claimedAt: lease } : null;
-      setLive(fresh); setClaimedAt(lease); openReplenishmentPrintWindow(printDoc);
+      claimedRef.current = activeLease ? { orderId: order.id, claimedAt: activeLease } : null;
+      setLive(fresh); setClaimedAt(activeLease); openReplenishmentPrintWindow(printDoc);
     } catch (e) {
-      claimedRef.current = null;
-      if (lease) void p.client.markPrinted(order.id, undefined, 'release', lease).catch(() => {});
-      setErr(e instanceof Error ? e.message : '补货单已被撤回或自动打印正在出纸中，请稍候');
-    } finally { setBusy(false); }
+      if (newlyAcquiredLease) {
+        if (claimedRef.current?.claimedAt === newlyAcquiredLease) claimedRef.current = null;
+        void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
+      }
+      if (mountedRef.current) setErr(e instanceof Error ? e.message : '补货单已被撤回或自动打印正在出纸中，请稍候');
+    } finally { if (mountedRef.current) setBusy(false); }
   };
-  const markDone = async () => { if (!claimedAt) return; setBusy(true); setErr(''); try { const res = await p.onPrinted(order, claimedAt), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; claimedRef.current = null; setClaimedAt(null); setLive(next); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
+  const markDone = async () => { if (!claimedAt) return; setBusy(true); setErr(''); try { const res = await p.onPrinted(order, claimedAt), next: ReplenishmentOrderDetailDto = { ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt }; claimedRef.current = null; setClaimedAt(null); setLive(next); } catch (e) { if (e instanceof ReplenishmentHttpError && e.status === 409) { claimedRef.current = null; setClaimedAt(null); } setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印'); } finally { setBusy(false); } };
   return (
     <StandardOverlay title={`打印预览 · ${order.number}（${order.storeName}）`} closeLabel="关闭打印预览" close={closeModal} closePlacement="header" width={900} footer={
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
@@ -149,17 +169,18 @@ export function ReplenishmentTransferModal(p: { order: ReplenishmentOrderDetailD
   if (!p.order) return null;
   const order = p.order, groups = buildReplenishmentMatrixGroups(order.lines), activeLines: { skuId: string; quantity: number }[] = [];
   for (const g of groups) for (const r of g.rows) { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`; if (hiddenRows.has(rk)) continue; for (const sz of g.sizes) for (const id of (r.skusBySize[sz] ?? [])) if ((qtyMap[id] ?? 0) > 0) activeLines.push({ skuId: id, quantity: qtyMap[id]! }); }
+  const locked = Boolean(p.pendingLines && p.pendingLines.length > 0);
   const totalQty = activeLines.reduce((a, b) => a + b.quantity, 0);
   const run = async () => { if (!activeLines.length) return; setBusy(true); setErr(''); try { await p.onGenerate(activeLines); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '生成调拨单草稿失败'); } finally { setBusy(false); } };
   return (
     <StandardOverlay title="一键带出调拨单草稿" closeLabel="关闭转调拨弹窗" close={() => { if (!busy) p.onClose(); }} closePlacement="header" width={820} footer={
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
         <span style={{ fontSize: 12, color: '#86909c' }}>当前草稿共 <strong>{totalQty}</strong> 件</span>
-        <div style={{ display: 'flex', gap: 8 }}><Button disabled={busy} onClick={p.onClose}>取消</Button><Button type="primary" loading={busy} disabled={!activeLines.length} onClick={() => void run()}>生成调拨单草稿</Button></div>
+        <div style={{ display: 'flex', gap: 8 }}><Button disabled={busy} onClick={p.onClose}>取消</Button><Button type="primary" loading={busy} disabled={!activeLines.length} onClick={() => void run()}>{locked ? '重试原草稿请求' : '生成调拨单草稿'}</Button></div>
       </div>
     }>
       {err && <Alert type="error" content={err} style={{ marginBottom: 10 }} />}
-      {p.pendingLines && p.pendingLines.length > 0 && <Alert type="info" content="检测到上次生成草稿尚未收到回执，已自动恢复上次提交的数量；直接点击「生成调拨单草稿」将安全重试，不会重复建单。" style={{ marginBottom: 10 }} />}
+      {locked && <Alert type="info" content="检测到上次生成草稿尚未收到回执，已锁定上次提交的数量以防止重复建单；点击「重试原草稿请求」即可安全确认结果。" style={{ marginBottom: 10 }} />}
       <div style={{ fontSize: 12, color: '#86909c', marginBottom: 10 }}>调出仓库：<strong style={{ color: '#1d2129' }}>{order.sourceWarehouseName}</strong>　→　调入门店：<strong style={{ color: '#1d2129' }}>{order.storeName}</strong></div>
       <div style={{ maxHeight: '55vh', overflow: 'auto' }}>
         {groups.map(g => {
@@ -169,7 +190,7 @@ export function ReplenishmentTransferModal(p: { order: ReplenishmentOrderDetailD
             <section key={g.groupKey} className="mx-section" style={{ marginBottom: 10 }}>
               <table className="mx-table" style={{ width: '100%' }}>
                 <thead><tr><th className="mx-product">款号／商品名称</th><th className="tc-color mx-color">颜色</th>{g.sizes.map(sz => <th key={sz} data-size-id={sz} style={{ width: 58, textAlign: 'center' }}>{sz}</th>)}<th className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center' }}>小计</th><th className="ui-action-cell">操作</th></tr></thead>
-                <tbody>{vRows.map(r => { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`, rt = g.sizes.reduce((a, sz) => a + (r.skusBySize[sz] ?? []).reduce((s, id) => s + (qtyMap[id] ?? 0), 0), 0); return <tr key={rk}><td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td><td className="tc-color mx-color">{r.colorLabel}</td>{g.sizes.map(sz => { const ids = r.skusBySize[sz] ?? []; return !ids.length ? <td key={sz} /> : <td key={sz}><div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>{ids.map(id => <input key={id} disabled={busy} className="tc-qty" type="text" inputMode="numeric" value={qtyMap[id] || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyMap(o => ({ ...o, [id]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyMap(o => ({ ...o, [id]: Number(raw) })); }} />)}</div></td>; })}<td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td><td className="ui-action-cell"><button type="button" className="btn tc-link" style={{ color: 'var(--ca-danger, #b42318)' }} disabled={busy} onClick={() => setHiddenRows(o => new Set(o).add(rk))}>删除</button></td></tr>; })}</tbody>
+                <tbody>{vRows.map(r => { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`, rt = g.sizes.reduce((a, sz) => a + (r.skusBySize[sz] ?? []).reduce((s, id) => s + (qtyMap[id] ?? 0), 0), 0); return <tr key={rk}><td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td><td className="tc-color mx-color">{r.colorLabel}</td>{g.sizes.map(sz => { const ids = r.skusBySize[sz] ?? []; return !ids.length ? <td key={sz} /> : <td key={sz}><div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>{ids.map(id => <input key={id} disabled={busy || locked} className="tc-qty" type="text" inputMode="numeric" value={qtyMap[id] || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyMap(o => ({ ...o, [id]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyMap(o => ({ ...o, [id]: Number(raw) })); }} />)}</div></td>; })}<td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td><td className="ui-action-cell"><button type="button" className="btn tc-link" style={{ color: 'var(--ca-danger, #b42318)' }} disabled={busy || locked} onClick={() => setHiddenRows(o => new Set(o).add(rk))}>删除</button></td></tr>; })}</tbody>
               </table>
             </section>
           );
