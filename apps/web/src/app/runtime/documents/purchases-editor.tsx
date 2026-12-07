@@ -183,9 +183,6 @@ export function PurchasesEditor(p: {
   const editedDuringPendingSaveRef = useRef(false);
   const pendingApproveRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
   const pendingVoidRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
-  const syncUnresolved = (inFlight: boolean) => {
-    p.onUnresolvedWriteChange?.(inFlight || pendingSaveKeyRef.current !== null || pendingApproveRef.current !== null || pendingVoidRef.current !== null);
-  };
   const markDirty = () => {
     setDirty(true);
     dirtyRef.current = true;
@@ -239,6 +236,16 @@ export function PurchasesEditor(p: {
   const scanFailedDeltaRef = useRef<bigint>(1n);
   const scanRetryNextRef = useRef<bigint | null>(null);
   const scanDrainingRef = useRef(false);
+  const syncUnresolved = (inFlight: boolean) => {
+    p.onUnresolvedWriteChange?.(
+      inFlight
+      || scanDrainingRef.current
+      || scanQueueRef.current.length > 0
+      || pendingSaveKeyRef.current !== null
+      || pendingApproveRef.current !== null
+      || pendingVoidRef.current !== null,
+    );
+  };
   const [scanMsg, setScanMsg] = useState('');
   const [scanFailedCode, setScanFailedCode] = useState('');
   const [scanLog, setScanLog] = useState<{ key: string; code: string; name: string; spec: string; delta: number; after: string }[]>([]);
@@ -395,6 +402,7 @@ export function PurchasesEditor(p: {
   const drainScanQueue = async () => {
     if (scanDrainingRef.current) return;
     scanDrainingRef.current = true;
+    syncUnresolved(busyRef.current);
     setScanStatus('loading');
     scanStatusRef.current = 'loading';
     setScanMsg('');
@@ -432,8 +440,8 @@ export function PurchasesEditor(p: {
           };
           let idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice && compatible(r));
           if (idx < 0) {
-            const sameSpec = prev.map((r, i) => (r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && compatible(r) ? i : -1)).filter(i => i >= 0);
-            if (sameSpec.length === 1) idx = sameSpec[0]!;
+            const sameSize = prev.map((r, i) => (r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && compatible(r) && Boolean(r.cells[sku.sizeId]?.quantity?.trim()) ? i : -1)).filter(i => i >= 0);
+            if (sameSize.length === 1) idx = sameSize[0]!;
           }
           let afterQty = delta.toString();
           let nextRows: MatrixRow[];
@@ -482,6 +490,7 @@ export function PurchasesEditor(p: {
     } finally {
       scanDrainingRef.current = false;
       setScanQueuedCount(scanQueueRef.current.length);
+      syncUnresolved(busyRef.current);
     }
   };
 
@@ -501,6 +510,7 @@ export function PurchasesEditor(p: {
       scanQueueRef.current.push({ code, delta, enqueuedType: currentType });
     }
     setScanQueuedCount(scanQueueRef.current.length);
+    syncUnresolved(busyRef.current);
     if (!scanDrainingRef.current) void drainScanQueue();
   };
 
@@ -727,6 +737,9 @@ export function PurchasesEditor(p: {
           return;
         }
       }
+      pendingSaveKeyRef.current = null;
+      pendingApproveRef.current = null;
+      pendingVoidRef.current = null;
       markClean(); syncUnresolved(false);
       p.notify(andApprove ? (businessType === 'RETURN' ? '进货退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。') : '进货单草稿已保存。');
       p.onSaved(target.id, andApprove);
@@ -765,6 +778,8 @@ export function PurchasesEditor(p: {
       pendingVoidRef.current = { requestKey: voidKey, targetKey };
       await p.client.transition('VOID', voidKey, target.id, target.version, p.scope.signal);
       pendingVoidRef.current = null;
+      pendingSaveKeyRef.current = null;
+      pendingApproveRef.current = null;
       markClean(); setConfirmVoid(false); syncUnresolved(false);
       p.notify('进货单已作废。');
       p.onVoided();
