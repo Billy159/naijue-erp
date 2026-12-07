@@ -157,7 +157,8 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
         fitId: fit.fitId, fitName: fit.fitName,
         items: sizes.map(sz => {
           const res = resolveSizeMapping(defaults, overrides, productId, sizeGroupId, fit.fitId, garmentScope, sz.sizeId, sz.sizeName);
-          return { sizeId: sz.sizeId, sizeName: sz.sizeName, offlineModel: res.offlineModel, offlineSpec: res.offlineSpec, isOverridden: res.isOverridden, sampleBarcode: sampleBc.get(`${fit.fitId}:${sz.sizeId}`) ?? null };
+          const ov = overrides.find(o => o.productId === productId && o.fitId === fit.fitId && o.sizeId === sz.sizeId);
+          return { sizeId: sz.sizeId, sizeName: sz.sizeName, offlineModel: res.offlineModel, offlineSpec: res.offlineSpec, overrideModel: ov?.offlineModel ?? "", overrideSpec: ov?.offlineSpec ?? "", isOverridden: res.isOverridden, sampleBarcode: sampleBc.get(`${fit.fitId}:${sz.sizeId}`) ?? null };
         }),
       }));
       return { productId, productCode: String(pRow.product_code), productName: String(pRow.product_name), categoryName, garmentScope, sizeGroupId, sizeGroupName: String(pRow.size_group_name), retailPrice: pRow.retail_price === null ? null : String(pRow.retail_price), labelKind, template: mapOptTemplate(pRow), sizes, rows: [...rowMap.values()], fits, fitSizeMappings };

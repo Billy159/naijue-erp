@@ -34,7 +34,7 @@ export interface LabelProductWorkspace {
   readonly fits: readonly { readonly fitId: string; readonly fitName: string }[];
   readonly fitSizeMappings: readonly {
     readonly fitId: string; readonly fitName: string;
-    readonly items: readonly { readonly sizeId: string; readonly sizeName: string; readonly offlineModel: string; readonly offlineSpec: string; readonly isOverridden: boolean; readonly sampleBarcode: string | null }[];
+    readonly items: readonly { readonly sizeId: string; readonly sizeName: string; readonly offlineModel: string; readonly offlineSpec: string; readonly overrideModel: string; readonly overrideSpec: string; readonly isOverridden: boolean; readonly sampleBarcode: string | null }[];
   }[];
 }
 export interface LabelTemplateListItem { readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string; readonly template: LabelTemplateMeta | null; }

@@ -125,9 +125,12 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     setSyncingEdit(true);
     try {
       const latest = await pollLabelBarTenderEdit(editSession.editId);
-      const b64 = latest.changed && latest.bytesBase64 ? latest.bytesBase64 : editSession.bytesBase64;
-      if (!b64) { notify('尚未检测到已保存的模板修改'); return; }
-      await api.uploadTemplate({ productId: editSession.productId, labelKind: editSession.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(b64) });
+      if (!latest.changed || !latest.bytesBase64) {
+        setEditSession(prev => prev && prev.editId === editSession.editId ? { ...prev, changed: false } : prev);
+        notify('当前本地文件与打开时一致，无需同步');
+        return;
+      }
+      await api.uploadTemplate({ productId: editSession.productId, labelKind: editSession.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(latest.bytesBase64) });
       const { productId: pid, labelKind: kind } = editSession; setEditSession(null); notify('模板修改已同步回 ERP 模板库');
       if (selectedProductIdRef.current === pid && labelKindRef.current === kind) void loadWorkspace(pid, kind);
       if (tab === 'templates' && labelKindRef.current === kind) void loadTemplates(undefined, kind);
@@ -173,7 +176,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     setOverrideFitId(fitId);
     const draft: Record<string, { offlineModel: string; offlineSpec: string }> = {};
     for (const item of workspace?.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? []) {
-      draft[item.sizeId] = item.isOverridden ? { offlineModel: item.offlineModel, offlineSpec: item.offlineSpec } : { offlineModel: '', offlineSpec: '' };
+      draft[item.sizeId] = { offlineModel: item.overrideModel, offlineSpec: item.overrideSpec };
     }
     setOverrideDraft(draft);
   };
@@ -427,8 +430,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   return (
                     <tr key={sz.sizeId}>
                       <td><strong>{sz.sizeName}</strong></td>
-                      <td><input type="text" className="lp-input-sm" placeholder={cur && !cur.isOverridden && cur.offlineModel ? `默认：${cur.offlineModel}` : '跟随默认'} value={overrideDraft[sz.sizeId]?.offlineModel ?? ''} onChange={e => setOverrideDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
-                      <td><input type="text" className="lp-input-sm" placeholder={cur && !cur.isOverridden && cur.offlineSpec ? `默认：${cur.offlineSpec}` : `默认：${sz.sizeName}`} value={overrideDraft[sz.sizeId]?.offlineSpec ?? ''} onChange={e => setOverrideDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
+                      <td><input type="text" className="lp-input-sm" placeholder={cur && cur.offlineModel ? `当前生效：${cur.offlineModel}` : '跟随默认'} value={overrideDraft[sz.sizeId]?.offlineModel ?? ''} onChange={e => setOverrideDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
+                      <td><input type="text" className="lp-input-sm" placeholder={cur && cur.offlineSpec ? `当前生效：${cur.offlineSpec}` : `默认：${sz.sizeName}`} value={overrideDraft[sz.sizeId]?.offlineSpec ?? ''} onChange={e => setOverrideDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
                     </tr>
                   );
                 })}</tbody>

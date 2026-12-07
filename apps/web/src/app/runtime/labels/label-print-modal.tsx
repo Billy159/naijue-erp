@@ -99,9 +99,12 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     setSyncingEdit(true); setErrorMsg(null);
     try {
       const latest = await pollLabelBarTenderEdit(editSession.editId);
-      const b64 = latest.changed && latest.bytesBase64 ? latest.bytesBase64 : editSession.bytesBase64;
-      if (!b64) { setErrorMsg('尚未检测到已保存的模板修改'); return; }
-      const updated = await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(b64) });
+      if (!latest.changed || !latest.bytesBase64) {
+        setEditSession(prev => prev && prev.editId === editSession.editId ? { ...prev, changed: false } : prev);
+        setErrorMsg('当前本地文件与打开时一致，无需同步');
+        return;
+      }
+      const updated = await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(latest.bytesBase64) });
       setTemplateOverrides(prev => ({ ...prev, [updated.productId]: updated }));
       setEditSession(null); setSuccessMsg(`已同步新版模板「${updated.fileName}」(v${updated.version})，当前打印窗口已自动切换为新版`); onTemplateSynced?.();
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '回传模板失败'); }

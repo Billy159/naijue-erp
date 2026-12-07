@@ -94,7 +94,7 @@ export function createLabelPrintingHttpPlugin(options: LabelPrintingHttpOptions)
       const actor = getActor(req), b = asObject(req.body); requireDomain(typeof b.productId === "string", "INVALID_ID", "Expected productId");
       await store.resetProductSizeOverrides(actor, b.productId, b.fitId ? String(b.fitId) : null); return reply.send({ reset: true });
     });
-    app.post("/labels/print-batch/resolve", async (req, reply) => {
+    app.post("/labels/print-batch/resolve", { bodyLimit: 512 * 1024 }, async (req, reply) => {
       assertNoQuery(req.query); if (!isJsonContentType(req)) return replyUnsupportedMediaType(reply);
       const actor = getActor(req), b = asObject(req.body);
       requireDomain(Array.isArray(b.items) && b.items.length > 0 && b.items.length <= 2000, "INVALID_HTTP_INPUT", "Expected items array");

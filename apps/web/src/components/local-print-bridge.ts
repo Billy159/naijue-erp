@@ -308,7 +308,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
         if($cl0 -gt 0 -and $en0 -le $dec.Length){
           $s0=[System.Text.Encoding]::Unicode.GetString($dec,$k+$hl0,$cl0*2).Trim()
           if($s0 -match '^(?:barcode|条码)$'){ $hasNamedBc=$true }
-          if($s0 -match '^\\d{10,14}$' -and $s0 -notmatch '^(?:400|800|0\\d{2,3})'){ [void]$bcCands.Add($s0) }
+          if($s0 -match '^\\d{8,18}$'){ [void]$bcCands.Add($s0) }
           $k=$en0; continue
         }
       }
