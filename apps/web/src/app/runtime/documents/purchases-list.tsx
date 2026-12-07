@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import {
-  emptyPurchaseFilter, formatPurchaseMoney, purchaseBusinessTypeLabels, purchaseStatusLabels,
+  emptyPurchaseFilter, purchaseBusinessTypeLabels, purchaseStatusLabels,
   type PurchaseBusinessType, type PurchaseFilterDraft, type PurchaseListPageDto, type PurchaseStatus,
   type PurchaseSummaryDto, type PurchaseSupplierCandidateDto, type PurchaseTotalsDto,
 } from '../../../purchases/contracts.ts';
@@ -9,19 +9,213 @@ import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
 import type { TransferWarehouseReference } from '../../../../../../packages/application/src/transfer-query-ports.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { transferCount, transferUpdatedMinute } from '../../../transfers/format.ts';
+import { candidateQuery, CandidateScrollStatus, useCandidateScroll } from '../common/ui/candidate-scroll.tsx';
+import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import { Pagination } from '../common/ui/pagination.tsx';
 import { documentDateOrderMessage } from './date-order-message.ts';
+import { formatExactCount, formatExactMoney } from './document-list-totals.tsx';
 import { SourceDate, SourceMulti } from './source-controls.tsx';
 
 export interface PurchaseListViewState {
   draft: PurchaseFilterDraft;
   applied: PurchaseFilterDraft;
+  more: boolean;
+  scrollTop: number;
+  scrollLeft: number;
   page: number;
   pageSize: 20 | 50 | 100 | 200;
   reload: boolean;
 }
+
 export function newPurchaseListViewState(): PurchaseListViewState {
-  return { draft: emptyPurchaseFilter(), applied: emptyPurchaseFilter(), page: 1, pageSize: 20, reload: true };
+  return {
+    draft: emptyPurchaseFilter(),
+    applied: emptyPurchaseFilter(),
+    more: false,
+    scrollTop: 0,
+    scrollLeft: 0,
+    page: 1,
+    pageSize: 20,
+    reload: true,
+  };
+}
+
+function SupplierFilter(p: {
+  resetKey: number;
+  scope: ReadScope;
+  client: PurchaseHttpClient;
+  selected: readonly { readonly id: string; readonly name: string }[];
+  change: (items: readonly { readonly id: string; readonly name: string }[]) => void;
+  denied: (error: HttpQueryError) => void;
+}) {
+  const query = useMemo(
+    () => candidateQuery(p.scope, async read => {
+      const res = await p.client.readSuppliers(read.parameters.search, read.parameters.page, 20, read.signal);
+      return { page: read.parameters.page, items: res.items, total: res.total };
+    }),
+    [p.scope, p.client],
+  );
+  const { state, data, run, next, retry } = useCandidateScroll(query);
+  const resetEpoch = useRef(p.resetKey);
+  const selectedRef = useRef(p.selected);
+  resetEpoch.current = p.resetKey;
+  selectedRef.current = p.selected;
+  useEffect(() => { query.cancel(); }, [query, p.resetKey]);
+  useEffect(() => {
+    if (state.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(state.error.kind)) p.denied(state.error);
+  }, [state.error]);
+  const cache = useRef<readonly PurchaseSupplierCandidateDto[]>([]);
+  useEffect(() => {
+    if (data?.items.length) cache.current = [...new Map([...cache.current, ...data.items].map(row => [row.id, row])).values()];
+  }, [data]);
+  const totalCount = data?.total !== undefined && Number.isSafeInteger(data.total) ? data.total : null;
+  const loadAllMatches = async (term: string, abortSignal: AbortSignal, mode: 'select' | 'deselect') => {
+    const epoch = p.resetKey;
+    const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+    const current = () => !signal.aborted && p.scope.active && resetEpoch.current === epoch;
+    const all: PurchaseSupplierCandidateDto[] = [];
+    const mergedIds = new Set(selectedRef.current.map(row => row.id));
+    let total: number | null = null;
+    try {
+      for (let page = 1; ; page++) {
+        if (!current()) throw new DOMException('已取消', 'AbortError');
+        const pageData = await p.client.readSuppliers(term, page, 20, signal);
+        if (!current()) throw new DOMException('已取消', 'AbortError');
+        if (total !== null && total !== pageData.total) throw Error('供应商筛选项已更新，请重新搜索。');
+        total = pageData.total;
+        all.push(...pageData.items);
+        if (mode === 'select') {
+          for (const row of pageData.items) mergedIds.add(row.id);
+          if (mergedIds.size > 100) throw Error('最多100项，当前选择已保留。');
+        }
+        if (page * 20 >= total || pageData.items.length === 0) {
+          cache.current = [...new Map([...cache.current, ...all].map(row => [row.id, row])).values()];
+          return all.map(row => ({ id: row.id, label: row.name }));
+        }
+      }
+    } catch (error) {
+      if (current() && error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) p.denied(error);
+      throw error;
+    }
+  };
+  return (
+    <SourceMulti
+      resetKey={p.resetKey}
+      loadAllMatches={loadAllMatches}
+      totalCount={totalCount}
+      maxSelections={100}
+      allLabel="全部供应商"
+      searchPlaceholder="搜索供应商名称…"
+      countUnit="家供应商"
+      summaryUnit="家"
+      label="供应商"
+      selected={p.selected.map(row => ({ id: row.id, label: row.name }))}
+      items={(data?.items ?? []).map(row => ({ id: row.id, label: row.name }))}
+      change={items => {
+        const known = new Map([...cache.current, ...p.selected, ...(data?.items ?? [])].map(row => [row.id, row.name]));
+        p.change(items.map(item => ({ id: item.id, name: known.get(item.id) ?? item.label })));
+      }}
+      open={() => run()}
+      close={() => query.cancel()}
+      search={search => run(search)}
+      next={next}
+      loading={state.phase === 'loading'}
+      footer={
+        <>
+          {state.phase === 'success' && data?.total === 0 && <div className="inv-filter-empty">没有匹配的供应商</div>}
+          <CandidateScrollStatus hasRows={!!data?.items.length} phase={state.phase} message="候选读取失败" retry={retry} />
+        </>
+      }
+    />
+  );
+}
+
+function WarehouseFilter(p: {
+  resetKey: number;
+  scope: ReadScope;
+  client: PurchaseHttpClient;
+  selected: readonly { readonly id: string; readonly name: string }[];
+  change: (items: readonly { readonly id: string; readonly name: string }[]) => void;
+  denied: (error: HttpQueryError) => void;
+}) {
+  const query = useMemo(
+    () => candidateQuery(p.scope, read => p.client.readWarehouses(read.parameters.search, read.parameters.page, 20, read.signal)),
+    [p.scope, p.client],
+  );
+  const { state, data, run, next, retry } = useCandidateScroll(query);
+  const resetEpoch = useRef(p.resetKey);
+  const selectedRef = useRef(p.selected);
+  resetEpoch.current = p.resetKey;
+  selectedRef.current = p.selected;
+  useEffect(() => { query.cancel(); }, [query, p.resetKey]);
+  useEffect(() => {
+    if (state.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(state.error.kind)) p.denied(state.error);
+  }, [state.error]);
+  const cache = useRef<readonly TransferWarehouseReference[]>([]);
+  useEffect(() => {
+    if (data?.items.length) cache.current = [...new Map([...cache.current, ...data.items].map(row => [row.id, row])).values()];
+  }, [data]);
+  const parsedTotal = data?.exactTotal !== undefined ? Number(data.exactTotal) : null;
+  const totalCount = parsedTotal !== null && Number.isSafeInteger(parsedTotal) ? parsedTotal : null;
+  const loadAllMatches = async (term: string, abortSignal: AbortSignal, mode: 'select' | 'deselect') => {
+    const epoch = p.resetKey;
+    const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+    const current = () => !signal.aborted && p.scope.active && resetEpoch.current === epoch;
+    const all: TransferWarehouseReference[] = [];
+    const mergedIds = new Set(selectedRef.current.map(row => row.id));
+    let total: string | null = null;
+    try {
+      for (let page = 1; ; page++) {
+        if (!current()) throw new DOMException('已取消', 'AbortError');
+        const pageData = await p.client.readWarehouses(term, page, 20, signal);
+        if (!current()) throw new DOMException('已取消', 'AbortError');
+        if (total !== null && total !== pageData.exactTotal) throw Error('仓库筛选项已更新，请重新搜索。');
+        total = pageData.exactTotal;
+        all.push(...pageData.items);
+        if (mode === 'select') {
+          for (const row of pageData.items) mergedIds.add(row.id);
+          if (mergedIds.size > 100) throw Error('最多100项，当前选择已保留。');
+        }
+        if (BigInt(page) * 20n >= BigInt(total) || pageData.items.length === 0) {
+          cache.current = [...new Map([...cache.current, ...all].map(row => [row.id, row])).values()];
+          return all.map(row => ({ id: row.id, label: row.name }));
+        }
+      }
+    } catch (error) {
+      if (current() && error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) p.denied(error);
+      throw error;
+    }
+  };
+  return (
+    <SourceMulti
+      resetKey={p.resetKey}
+      loadAllMatches={loadAllMatches}
+      totalCount={totalCount}
+      maxSelections={100}
+      allLabel="全部仓库"
+      searchPlaceholder="搜索仓库名称…"
+      countUnit="个仓库"
+      summaryUnit="仓"
+      label="仓库"
+      selected={p.selected.map(row => ({ id: row.id, label: row.name }))}
+      items={(data?.items ?? []).map(row => ({ id: row.id, label: row.name }))}
+      change={items => {
+        const known = new Map([...cache.current, ...p.selected, ...(data?.items ?? [])].map(row => [row.id, row.name]));
+        p.change(items.map(item => ({ id: item.id, name: known.get(item.id) ?? item.label })));
+      }}
+      open={() => run()}
+      close={() => query.cancel()}
+      search={search => run(search)}
+      next={next}
+      loading={state.phase === 'loading'}
+      footer={
+        <>
+          {state.phase === 'success' && data?.exactTotal === '0' && <div className="inv-filter-empty">没有匹配的仓库</div>}
+          <CandidateScrollStatus hasRows={!!data?.items.length} phase={state.phase} message="候选读取失败" retry={retry} />
+        </>
+      }
+    />
+  );
 }
 
 export function PurchasesList(p: {
@@ -34,29 +228,22 @@ export function PurchasesList(p: {
 }) {
   const [draft, setDraft] = useState<PurchaseFilterDraft>(() => structuredClone(p.view.draft));
   const [applied, setApplied] = useState<PurchaseFilterDraft>(() => structuredClone(p.view.applied));
+  const [more, setMore] = useState(p.view.more);
   const [resetEpoch, setResetEpoch] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pageData, setPageData] = useState<PurchaseListPageDto | null>(null);
   const [totals, setTotals] = useState<PurchaseTotalsDto | null>(null);
-  const [warehouses, setWarehouses] = useState<readonly TransferWarehouseReference[]>([]);
-  const [suppliers, setSuppliers] = useState<readonly PurchaseSupplierCandidateDto[]>([]);
   const reqCtrl = useRef<AbortController | null>(null);
+  const scroll = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { p.view.draft = draft; }, [draft, p.view]);
-
-  const loadCandidates = (kind: 'supplier' | 'warehouse', search = '') => {
-    const signal = p.scope.signal;
-    if (kind === 'warehouse') {
-      void p.client.readWarehouses(search, 1, 50, signal).then(res => setWarehouses(res.items), err => {
-        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      });
-    } else {
-      void p.client.readSuppliers(search, 1, 50, signal).then(res => setSuppliers(res.items), err => {
-        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      });
+  useEffect(() => { p.view.draft = draft; p.view.more = more; }, [draft, more, p.view]);
+  useLayoutEffect(() => {
+    if (scroll.current) {
+      scroll.current.scrollTop = p.view.scrollTop;
+      scroll.current.scrollLeft = p.view.scrollLeft;
     }
-  };
+  }, []);
 
   const execute = (filter: PurchaseFilterDraft, page: number, pageSize: 20 | 50 | 100 | 200) => {
     const dateErr = documentDateOrderMessage(filter.startDate ?? '', filter.endDate ?? '');
@@ -75,7 +262,7 @@ export function PurchasesList(p: {
       }, err => {
         if (signal.aborted) return;
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-        else setError('进货单列表读取失败，请重试。');
+        else setError('进货单读取失败。');
       }).finally(() => { if (reqCtrl.current === ctrl) { reqCtrl.current = null; setBusy(false); } });
   };
 
@@ -86,9 +273,11 @@ export function PurchasesList(p: {
 
   const set = <K extends keyof PurchaseFilterDraft>(key: K, val: PurchaseFilterDraft[K]) => setDraft(old => ({ ...old, [key]: val }));
   const changed = JSON.stringify(draft) !== JSON.stringify(applied);
+  const moreCount = Number(Boolean(draft.keyword.trim())) + Number(draft.businessTypes.length > 0);
   const onReset = () => {
     const empty = emptyPurchaseFilter();
     setDraft(empty); setResetEpoch(v => v + 1);
+    p.view.scrollTop = 0; p.view.scrollLeft = 0;
     execute(empty, 1, p.view.pageSize);
   };
   const renderQtyCell = (row: PurchaseSummaryDto) => {
@@ -99,50 +288,119 @@ export function PurchasesList(p: {
   };
 
   const totalCount = BigInt(pageData?.exactTotal ?? '0');
-  const summaryNode = totals ? (
-    <span className="purchase-totals-strip">
-      <span>共 <strong>{totals.documentCount}</strong> 张</span>
-      <span>进货 <strong>{transferCount(totals.incomingQuantity)}</strong> 件</span>
-      <span>退货 <strong className={BigInt(totals.returnQuantity) > 0n ? 'purchase-neg' : undefined}>{transferCount(totals.returnQuantity)}</strong> 件</span>
-      <span>净入库 <strong>{totals.netQuantity.startsWith('-') ? '-' + transferCount(totals.netQuantity.slice(1)) : transferCount(totals.netQuantity)}</strong> 件</span>
-      <span>应付净额 <strong className={totals.totalAmount.startsWith('-') ? 'purchase-neg' : undefined}>¥{formatPurchaseMoney(totals.totalAmount)}</strong></span>
-    </span>
-  ) : null;
+  const summaryNode = !totals
+    ? (busy ? '合计计算中…' : null)
+    : BigInt(totals.returnQuantity) > 0n
+      ? `合计：进货 ${formatExactCount(totals.incomingQuantity)} 件，退货 ${formatExactCount(totals.returnQuantity)} 件，净入库 ${formatExactCount(totals.netQuantity)} 件，金额 ${formatExactMoney(totals.totalAmount)}`
+      : `合计：数量 ${formatExactCount(totals.netQuantity)} 件，金额 ${formatExactMoney(totals.totalAmount)}`;
 
   return (
-    <section className="tc-workbench tc-list">
+    <section className="tc-workbench tc-list" data-document-list="purchase">
       <div className="tc-head">
-        <h1>进货单</h1>
-        <button className="btn primary" type="button" onClick={p.create}>新建进货单</button>
+        <h1>进货单列表</h1>
+        <button className="btn primary" type="button" onClick={p.create}>新增进货单</button>
       </div>
-      <div id="purchase-list-filter" className="tc-filters purchase-list-filters" onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}>
-        <label className="tc-date-field"><span>开始日期</span><span className="tc-arco-date-host"><SourceDate label="开始日期" value={draft.startDate ?? ''} change={v => set('startDate', v || null)} /></span></label>
-        <label className="tc-date-field"><span>结束日期</span><span className="tc-arco-date-host"><SourceDate label="结束日期" value={draft.endDate ?? ''} change={v => set('endDate', v || null)} /></span></label>
-        <label><span>业务类型</span><SourceMulti resetKey={resetEpoch} label="业务类型" selected={draft.businessTypes.map(id => ({ id, label: purchaseBusinessTypeLabels[id] }))} items={(['PURCHASE', 'RETURN'] as const).map(id => ({ id, label: purchaseBusinessTypeLabels[id] }))} change={items => set('businessTypes', items.map(i => i.id as PurchaseBusinessType))} /></label>
-        <label><span>状态</span><SourceMulti resetKey={resetEpoch} label="状态" selected={draft.statuses.map(id => ({ id, label: purchaseStatusLabels[id] }))} items={(['DRAFT', 'APPROVED', 'VOID'] as const).map(id => ({ id, label: purchaseStatusLabels[id] }))} change={items => set('statuses', items.map(i => i.id as PurchaseStatus))} /></label>
-        <label><span>供应商</span><SourceMulti resetKey={resetEpoch} allLabel="全部供应商" label="供应商" selected={draft.suppliers.map(s => ({ id: s.id, label: s.name }))} items={suppliers.map(s => ({ id: s.id, label: s.name }))} open={() => loadCandidates('supplier')} search={q => loadCandidates('supplier', q)} change={items => set('suppliers', items.map(i => ({ id: i.id, name: i.label })))} /></label>
-        <label><span>仓库</span><SourceMulti resetKey={resetEpoch} allLabel="全部仓库" label="仓库" selected={draft.warehouses.map(w => ({ id: w.id, label: w.name }))} items={warehouses.map(w => ({ id: w.id, label: w.name }))} open={() => loadCandidates('warehouse')} search={q => loadCandidates('warehouse', q)} change={items => set('warehouses', items.map(i => ({ id: i.id, name: i.label })))} /></label>
-        <label className="purchase-kw-field"><span>单号 / 商品 / 备注</span><input aria-label="单号商品或备注" placeholder="输入单号、款号、商品或备注" value={draft.keyword} onChange={e => set('keyword', e.target.value)} /></label>
-        <div className="purchase-filter-actions">
-          <button type="button" className="btn primary" disabled={busy} onClick={() => execute(draft, 1, p.view.pageSize)}>查询</button>
-          <button type="button" className="btn" disabled={busy} onClick={onReset}>重置</button>
+      <form id="tc-list-filter" className="tc-filters tc-filters-two-row" onSubmit={e => e.preventDefault()}>
+        <div className="tc-filter-row tc-filter-primary">
+          <label className="tc-date-field">
+            <span>开始日期</span>
+            <span className="tc-arco-date-host">
+              <SourceDate label="开始日期" value={draft.startDate ?? ''} change={v => set('startDate', v || null)} />
+            </span>
+          </label>
+          <label className="tc-date-field">
+            <span>结束日期</span>
+            <span className="tc-arco-date-host">
+              <SourceDate label="结束日期" value={draft.endDate ?? ''} change={v => set('endDate', v || null)} />
+            </span>
+          </label>
+          <label className="tc-status-field">
+            <span>状态</span>
+            <SourceMulti
+              resetKey={resetEpoch}
+              label="状态"
+              selected={draft.statuses.map(id => ({ id, label: purchaseStatusLabels[id] }))}
+              items={(['DRAFT', 'APPROVED', 'VOID'] as const).map(id => ({ id, label: purchaseStatusLabels[id] }))}
+              change={items => set('statuses', items.map(i => i.id as PurchaseStatus))}
+            />
+          </label>
+          <label>
+            <span>供应商</span>
+            <SupplierFilter resetKey={resetEpoch} scope={p.scope} client={p.client} selected={draft.suppliers} change={value => set('suppliers', value)} denied={p.denied} />
+          </label>
+          <label>
+            <span>仓库</span>
+            <WarehouseFilter resetKey={resetEpoch} scope={p.scope} client={p.client} selected={draft.warehouses} change={value => set('warehouses', value)} denied={p.denied} />
+          </label>
+          <div className="tc-filter-actions">
+            <button
+              type="button"
+              className="btn tc-filter-toggle"
+              aria-expanded={more}
+              aria-controls="tc-extra-filters"
+              onClick={() => setMore(v => !v)}
+            >
+              <span className="iw-filter-icon" aria-hidden>☷</span>
+              <span>{more ? '收起筛选' : '高级筛选'}</span>
+              {moreCount > 0 && <span className="iw-filter-count">{moreCount}</span>}
+              <ExpandCaret direction={more ? 'up' : 'down'} />
+            </button>
+            <button type="button" className="btn primary" disabled={busy} onClick={() => { p.view.scrollTop = 0; execute(draft, 1, p.view.pageSize); }}>查询</button>
+            <button type="button" className="btn" onClick={onReset}>重置</button>
+          </div>
         </div>
-      </div>
-      <p className="ui-query-note" role="status" data-pending={changed}>{busy ? '正在读取进货单…' : changed ? '条件已修改，点击“查询”更新结果。' : '修改条件后点击“查询”；“重置”恢复全部结果。'}</p>
-      <div className="tc-list-scroll" aria-busy={busy}>
-        {error && <p className="tc-empty" role="alert">{error} <button type="button" className="btn" onClick={() => execute(draft, p.view.page, p.view.pageSize)}>重试</button></p>}
+        {more && (
+          <div className="tc-filter-row tc-filter-secondary" id="tc-extra-filters">
+            <label className="tc-number-field">
+              <span>单号 / 商品 / 备注</span>
+              <input
+                name="q"
+                aria-label="单号商品或备注"
+                autoComplete="off"
+                placeholder="输入单号、款号、商品或备注"
+                value={draft.keyword}
+                onChange={e => set('keyword', e.target.value)}
+              />
+            </label>
+            <label className="tc-status-field">
+              <span>业务类型</span>
+              <SourceMulti
+                resetKey={resetEpoch}
+                allLabel="全部业务类型"
+                label="业务类型"
+                selected={draft.businessTypes.map(id => ({ id, label: purchaseBusinessTypeLabels[id] }))}
+                items={(['PURCHASE', 'RETURN'] as const).map(id => ({ id, label: purchaseBusinessTypeLabels[id] }))}
+                change={items => set('businessTypes', items.map(i => i.id as PurchaseBusinessType))}
+              />
+            </label>
+          </div>
+        )}
+      </form>
+      <p className="ui-query-note" role="status" data-pending={changed}>
+        {busy ? '正在读取进货单…' : changed ? '条件已修改，点击“查询”更新结果。' : '修改条件后点击“查询”；“重置”恢复全部结果。'}
+      </p>
+      <div
+        className="tc-list-scroll"
+        aria-busy={busy}
+        ref={scroll}
+        onScroll={event => {
+          p.view.scrollTop = event.currentTarget.scrollTop;
+          p.view.scrollLeft = event.currentTarget.scrollLeft;
+        }}
+      >
+        {error && (
+          <p className="tc-empty" role="alert">
+            {error} <button type="button" className="btn" onClick={() => execute(draft, p.view.page, p.view.pageSize)}>重试</button>
+          </p>
+        )}
         {pageData ? (
           <>
-            <table className="purchase-list-table">
-              <colgroup>
-                <col style={{ width: 100 }} /><col style={{ width: 162 }} /><col style={{ width: 82 }} /><col style={{ width: 76 }} />
-                <col style={{ width: 138 }} /><col style={{ width: 112 }} /><col style={{ width: 180 }} /><col style={{ width: 108 }} />
-                <col style={{ width: 108 }} /><col style={{ width: 82 }} /><col style={{ width: 126 }} /><col style={{ width: 64 }} />
-              </colgroup>
+            <table>
               <thead>
                 <tr>
-                  <th>日期</th><th>进货单号</th><th>业务类型</th><th>状态</th><th>供应商</th><th>仓库</th>
-                  <th>商品信息</th><th className="tc-num">数量</th><th className="tc-num">应付净额</th><th>负责人</th><th>最后更新</th><th className="ui-action-cell">操作</th>
+                  {['日期', '进货单号', '状态', '业务类型', '供应商', '仓库', '商品信息', '数量', '应付净额', '负责人', '最后更新', '操作'].map(label => (
+                    <th key={label} className={label === '操作' ? 'ui-action-cell' : (label === '数量' || label === '应付净额') ? 'tc-num' : undefined}>{label}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -150,33 +408,47 @@ export function PurchasesList(p: {
                   <tr key={row.id}>
                     <td>{row.businessDate}</td>
                     <td><button type="button" className="btn tc-link" onClick={() => p.open(row)}>{row.number}</button></td>
-                    <td><span className={`purchase-type-pill ${row.businessType === 'RETURN' ? 'is-return' : 'is-purchase'}`}>{purchaseBusinessTypeLabels[row.businessType]}</span></td>
-                    <td><span data-document-status={row.status === 'APPROVED' ? 'effective' : row.status === 'VOID' ? 'void' : 'pending'} className={'tc-state-tag ' + ({ DRAFT: 'tc-state-draft', APPROVED: 'tc-state-audited', VOID: 'tc-state-deleted' }[row.status])}>{purchaseStatusLabels[row.status]}</span></td>
+                    <td>
+                      <span
+                        data-document-status={row.status === 'APPROVED' ? 'effective' : row.status === 'VOID' ? 'void' : 'pending'}
+                        className={'tc-state-tag ' + ({ DRAFT: 'tc-state-draft', APPROVED: 'tc-state-audited', VOID: 'tc-state-deleted' }[row.status])}
+                      >
+                        {purchaseStatusLabels[row.status]}
+                      </span>
+                    </td>
+                    <td>{purchaseBusinessTypeLabels[row.businessType]}</td>
                     <td title={row.supplierName}>{row.supplierName}</td>
                     <td title={row.warehouseName}>{row.warehouseName}</td>
                     <td title={row.productSummary ?? ''}>{row.productSummary ?? '—'}</td>
                     <td className="tc-num">{renderQtyCell(row)}</td>
-                    <td className={'tc-num' + (row.totalAmount.startsWith('-') ? ' purchase-neg' : '')}>¥{formatPurchaseMoney(row.totalAmount)}</td>
+                    <td className={'tc-num' + (row.totalAmount.startsWith('-') ? ' purchase-neg' : '')}>{formatExactMoney(row.totalAmount)}</td>
                     <td title={row.responsibleName ?? ''}>{row.responsibleName ?? '—'}</td>
                     <td>{row.updatedAt ? transferUpdatedMinute(row.updatedAt) : '—'}</td>
-                    <td className="ui-action-cell"><button type="button" className="btn tc-link" onClick={() => p.open(row)}>{row.status === 'DRAFT' ? '编辑' : '查看'}</button></td>
+                    <td className="ui-action-cell"><button type="button" className="btn tc-link" onClick={() => p.open(row)}>查看</button></td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {!pageData.items.length && <div className="tc-empty">暂无符合条件的进货单</div>}
+            {!pageData.items.length && <div className="tc-empty">没有符合条件的进货单</div>}
           </>
         ) : !busy && !error && <div className="tc-empty">列表资料尚未读取</div>}
       </div>
       <div className="tc-foot tc-list-pagination">
         {pageData ? (
           <Pagination
-            documentNavigation documentNavigationLabel="进货单列表分页" unit="张"
-            pageSizes={[20, 50, 100, 200]} selectLabel="每页进货单数量" className="tc-document-pagination"
-            page={pageData.page} size={pageData.pageSize as 20 | 50 | 100 | 200} total={totalCount}
-            busy={busy} summary={summaryNode}
-            change={nextPage => execute(applied, nextPage, p.view.pageSize)}
-            sizeChange={nextSize => execute(applied, 1, nextSize as 20 | 50 | 100 | 200)}
+            documentNavigation
+            documentNavigationLabel="进货单列表分页"
+            unit="张"
+            pageSizes={[20, 50, 100, 200]}
+            selectLabel="每页进货单数量"
+            className="tc-document-pagination"
+            page={pageData.page}
+            size={pageData.pageSize as 20 | 50 | 100 | 200}
+            total={totalCount}
+            busy={busy}
+            summary={summaryNode}
+            change={nextPage => { p.view.scrollTop = 0; execute(applied, nextPage, p.view.pageSize); }}
+            sizeChange={nextSize => { p.view.scrollTop = 0; execute(applied, 1, nextSize as 20 | 50 | 100 | 200); }}
           />
         ) : <span>分页资料尚未读取</span>}
       </div>

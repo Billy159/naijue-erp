@@ -7,6 +7,8 @@ import { createCurrentFormHttpReader } from '../../../current-form/http-reader.t
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
+import { createDocumentProductActivation } from '../products/document-activation.ts';
+import { DocumentDetailBack } from './document-detail-back.tsx';
 import { createResponsibleCapability } from './responsible-capability.ts';
 import { PurchasesDetail } from './purchases-detail.tsx';
 import { PurchasesEditor } from './purchases-editor.tsx';
@@ -22,6 +24,7 @@ function PurchaseDocumentLoader(p: {
   currentEmployee: { readonly id: string; readonly name: string | null };
   newRequestKey: () => string;
   navigate: Navigate;
+  viewProduct?: (product: { id: string; label: string }) => void;
   onDirtyChange: (dirty: boolean) => void;
   onUnresolvedWriteChange: (unresolved: boolean) => void;
   notify: (msg: string) => void;
@@ -43,8 +46,20 @@ function PurchaseDocumentLoader(p: {
     });
   }, [p.id, p.scope, reloadTick]);
 
-  if (error) return <div className="iw-state" role="alert">{error} <button type="button" className="btn" onClick={() => setReloadTick(t => t + 1)}>重试</button></div>;
-  if (!detail) return <p className="iw-state" role="status">正在读取进货单…</p>;
+  if (!detail) {
+    return (
+      <section className="tc-workbench tc-editor">
+        <div className="tc-head">
+          <DocumentDetailBack onBack={() => void p.navigate('purchase')} />
+          <h1>查看进货单</h1>
+        </div>
+        <p role={error ? 'alert' : 'status'}>
+          {error || '正在读取进货单…'}
+          {!!error && <button type="button" className="btn" onClick={() => setReloadTick(t => t + 1)}>重试</button>}
+        </p>
+      </section>
+    );
+  }
   // Drafts always open directly in editable mode without an extra "edit" button.
   if (detail.document.header.status === 'DRAFT') {
     return (
@@ -53,6 +68,7 @@ function PurchaseDocumentLoader(p: {
         scope={p.scope} client={p.client} currentForm={p.currentForm} productReader={p.productReader}
         responsibleStaff={p.responsibleStaff} currentEmployee={p.currentEmployee}
         initialDetail={detail} newRequestKey={p.newRequestKey}
+        {...(p.viewProduct ? { viewProduct: p.viewProduct } : {})}
         back={() => void p.navigate('purchase')}
         onSaved={(id, approved) => { setReloadTick(t => t + 1); if (approved) void p.navigate('purchase/view/' + encodeURIComponent(id)); }}
         onVoided={() => void p.navigate('purchase')}
@@ -63,6 +79,7 @@ function PurchaseDocumentLoader(p: {
   return (
     <PurchasesDetail
       scope={p.scope} client={p.client} detail={detail} newRequestKey={p.newRequestKey}
+      {...(p.viewProduct ? { viewProduct: p.viewProduct } : {})}
       back={() => void p.navigate('purchase')}
       onUnapproved={id => { setReloadTick(t => t + 1); void p.navigate('purchase/edit/' + encodeURIComponent(id)); }}
       notify={p.notify} denied={p.denied}
@@ -95,48 +112,61 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
     const onDirtyChange = (d: boolean) => { dirtyFlag = d; };
     const onUnresolvedWriteChange = (u: boolean) => { unresolvedWriteFlag = u; };
 
-    const container = document.createElement('div');
-    host.replaceChildren(container);
-    const root = createRoot(container);
+    const config = options.routes;
+    const activation = config.transferProductFullPage && config.products && config.productFullPage
+      ? createDocumentProductActivation(session, host, scope)
+      : null;
+    const viewProduct = activation ? (product: { id: string; label: string }) => { void activation.open(product); } : undefined;
 
-    if (route === 'purchase') {
-      root.render(
-        <PurchasesList
-          scope={scope} client={client} view={listView}
-          create={() => void navigate('purchase/new')}
-          open={row => void navigate((row.status === 'DRAFT' ? 'purchase/edit/' : 'purchase/view/') + encodeURIComponent(row.id))}
-          denied={denied}
-        />,
-      );
-    } else if (route === 'purchase/new') {
-      root.render(
-        <PurchasesEditor
-          scope={scope} client={client} currentForm={currentForm} productReader={productReader}
-          responsibleStaff={responsibleStaff} currentEmployee={currentEmployee}
-          initialDetail={null} newRequestKey={options.newRequestKey}
-          back={() => void navigate('purchase')}
-          onSaved={(id, approved) => { listView!.reload = true; void navigate((approved ? 'purchase/view/' : 'purchase/edit/') + encodeURIComponent(id)); }}
-          onVoided={() => void navigate('purchase')}
-          onDirtyChange={onDirtyChange} onUnresolvedWriteChange={onUnresolvedWriteChange} notify={notify} denied={denied}
-        />,
-      );
-    } else if (route.startsWith('purchase/view/') || route.startsWith('purchase/edit/')) {
-      const id = decodeURIComponent(route.replace(/^purchase\/(?:view|edit)\//, ''));
-      root.render(
-        <PurchaseDocumentLoader
-          id={id} scope={scope} client={client} currentForm={currentForm} productReader={productReader}
-          responsibleStaff={responsibleStaff} currentEmployee={currentEmployee}
-          newRequestKey={options.newRequestKey} navigate={navigate}
-          onDirtyChange={onDirtyChange} onUnresolvedWriteChange={onUnresolvedWriteChange} notify={notify} denied={denied}
-        />,
-      );
-    } else {
-      root.unmount();
-      throw new Error('进货单路由不存在。');
+    host.replaceChildren();
+    const root = createRoot(host);
+
+    try {
+      if (route === 'purchase') {
+        root.render(
+          <PurchasesList
+            scope={scope} client={client} view={listView}
+            create={() => void navigate('purchase/new')}
+            open={row => void navigate((row.status === 'DRAFT' ? 'purchase/edit/' : 'purchase/view/') + encodeURIComponent(row.id))}
+            denied={denied}
+          />,
+        );
+      } else if (route === 'purchase/new') {
+        root.render(
+          <PurchasesEditor
+            scope={scope} client={client} currentForm={currentForm} productReader={productReader}
+            responsibleStaff={responsibleStaff} currentEmployee={currentEmployee}
+            initialDetail={null} newRequestKey={options.newRequestKey}
+            {...(viewProduct ? { viewProduct } : {})}
+            back={() => void navigate('purchase')}
+            onSaved={(id, approved) => { listView!.reload = true; void navigate((approved ? 'purchase/view/' : 'purchase/edit/') + encodeURIComponent(id)); }}
+            onVoided={() => void navigate('purchase')}
+            onDirtyChange={onDirtyChange} onUnresolvedWriteChange={onUnresolvedWriteChange} notify={notify} denied={denied}
+          />,
+        );
+      } else if (route.startsWith('purchase/view/') || route.startsWith('purchase/edit/')) {
+        const id = decodeURIComponent(route.replace(/^purchase\/(?:view|edit)\//, ''));
+        root.render(
+          <PurchaseDocumentLoader
+            id={id} scope={scope} client={client} currentForm={currentForm} productReader={productReader}
+            responsibleStaff={responsibleStaff} currentEmployee={currentEmployee}
+            newRequestKey={options.newRequestKey} navigate={navigate}
+            {...(viewProduct ? { viewProduct } : {})}
+            onDirtyChange={onDirtyChange} onUnresolvedWriteChange={onUnresolvedWriteChange} notify={notify} denied={denied}
+          />,
+        );
+      } else {
+        root.unmount();
+        activation?.dispose();
+        throw new Error('进货单路由不存在。');
+      }
+    } catch (error) {
+      activation?.dispose();
+      throw error;
     }
 
     return {
-      dispose() { dirtyFlag = false; unresolvedWriteFlag = false; root.unmount(); container.remove(); },
+      dispose() { activation?.dispose(); dirtyFlag = false; unresolvedWriteFlag = false; root.unmount(); },
       canLeave() { return !dirtyFlag && !unresolvedWriteFlag; },
       canDiscard() { return !unresolvedWriteFlag; },
       discard() { if (unresolvedWriteFlag) return false; dirtyFlag = false; return true; },

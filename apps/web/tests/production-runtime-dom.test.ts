@@ -440,6 +440,8 @@ test('TransferScanner locks input immediately on failed scan and resumes only af
         HTMLInputElement: typeof HTMLInputElement;
         Event: typeof Event;
         KeyboardEvent: typeof KeyboardEvent;
+        MouseEvent: typeof MouseEvent;
+        FocusEvent: typeof FocusEvent;
         close: () => void;
       };
     };
@@ -658,6 +660,8 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
         HTMLInputElement: { prototype: HTMLInputElement };
         Event: typeof Event;
         KeyboardEvent: typeof KeyboardEvent;
+        MouseEvent: typeof MouseEvent;
+        FocusEvent: typeof FocusEvent;
         close: () => void;
       };
     };
@@ -695,7 +699,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
         name: 'stub-shadow-controls',
         setup(b) {
           b.onLoad({ filter: /ui\/source-control\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceControl = () => null; export const SourceEmpty = () => null;' }));
-          b.onLoad({ filter: /documents\/source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate = () => null; export const SourceMulti = () => null;' }));
+          b.onLoad({ filter: /documents\/source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate = () => null; export const SourceMulti = () => null; export const SourceSingle = (p: { label: string; value: string; disabled?: boolean; change?: (v: string) => void }) => <select aria-label={p.label} disabled={p.disabled} value={p.value} onChange={e => p.change?.(e.target.value)} />;' }));
           b.onLoad({ filter: /documents\/responsible-select\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const ResponsibleSelect = () => null;' }));
         },
       }],
@@ -814,8 +818,21 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
             }
             return { items: [{ id: '00000000-0000-4000-8000-000000000972', name: '第101组', sizes: [{ id: '00000000-0000-4000-8000-000000000969', name: 'XL', displayOrder: 1 }] }], total: 101, page: 2, pageSize: 100 };
           },
-          async readProducts() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
-          async readProductSkus() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 }; },
+          async readProducts() {
+            return {
+              items: [{ id: '00000000-0000-4000-8000-000000000801', code: 'P1', name: '外套', sizeGroupId: '00000000-0000-4000-8000-000000000971', retailPrice: '200.00' }],
+              exactTotal: 1n, page: 1, pageSize: 20,
+            };
+          },
+          async readProductSkus() {
+            return {
+              items: [
+                { id: '00000000-0000-4000-8000-000000000701', skuCode: 'P1-M', productId: '00000000-0000-4000-8000-000000000801', productCode: 'P1', productName: '外套', colorId: '00000000-0000-4000-8000-000000000901', colorName: '黑', fitId: '00000000-0000-4000-8000-000000000951', fitName: '标准', sizeId: '00000000-0000-4000-8000-000000000961', sizeName: 'M', sizeGroupId: '00000000-0000-4000-8000-000000000971', standardFit: true },
+                { id: '00000000-0000-4000-8000-000000000702', skuCode: 'P1-L', productId: '00000000-0000-4000-8000-000000000801', productCode: 'P1', productName: '外套', colorId: '00000000-0000-4000-8000-000000000901', colorName: '黑', fitId: '00000000-0000-4000-8000-000000000951', fitName: '标准', sizeId: '00000000-0000-4000-8000-000000000962', sizeName: 'L', sizeGroupId: '00000000-0000-4000-8000-000000000971', standardFit: true },
+              ],
+              exactTotal: 2n, page: 1, pageSize: 20,
+            };
+          },
           async readBarcode(input: { barcode: string }) {
             if (input.barcode === 'BC-UNKNOWN') return { state: 'NOT_FOUND', barcode: 'BC-UNKNOWN' };
             return {
@@ -846,8 +863,62 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       }));
     });
     const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
+    // 2b. Layout parity guards: transfer-aligned header, single-row doc fields, and inline matrix draft row
+    assert.ok(dom.window.document.querySelector('.tc-head > .tc-detail-back'), 'Saved draft editor must use DocumentDetailBack chevron instead of a plain back button before h1');
+    assert.ok(dom.window.document.querySelector('.tc-doc-header > .tc-gold-doc-fields'), 'Purchase editor must reuse .tc-gold-doc-fields header layout');
+    assert.ok(dom.window.document.querySelector('.mx-table tbody tr.mx-draft-row'), 'Purchase editor must render inline tr.mx-draft-row inside the matrix');
+    assert.ok(dom.window.document.getElementById('mx-transfer-search'), 'Inline draft row must reuse #mx-transfer-search product input');
+    assert.ok(dom.window.document.getElementById('mx-transfer-color'), 'Inline draft row must reuse #mx-transfer-color spec picker');
+    assert.ok(dom.window.document.getElementById('mx-transfer-fit'), 'Inline draft row must reuse #mx-transfer-fit spec picker');
+
+    // 2c. Inline draft row guards: invalid decimal quantity must NOT be silently dropped on save, and draft-clear must clear instead of committing on blur
+    defaultsShouldThrow = false;
+    const draftSearch = dom.window.document.getElementById('mx-transfer-search') as HTMLInputElement;
+    await actFn!(async () => {
+      draftSearch.focus();
+      setter.call(draftSearch, 'P1');
+      draftSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 25));
+    });
+    const prodCandidate = dom.window.document.querySelector('[data-transfer-candidate]') as HTMLButtonElement;
+    assert.ok(prodCandidate, 'Inline draft product search should list candidate');
+    await actFn!(async () => {
+      prodCandidate.click();
+      await new Promise(r => setTimeout(r, 25));
+    });
+    const pendingInputs = Array.from(dom.window.document.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]'));
+    assert.equal(pendingInputs.length, 2, 'Selected product with unique color/fit should render inline draft size inputs');
+    await actFn!(async () => {
+      setter.call(pendingInputs[0]!, '2');
+      pendingInputs[0]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      setter.call(pendingInputs[1]!, '1.5');
+      pendingInputs[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    const rowsBeforeInvalidSave = dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length;
+    const saveBtnGuard = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '保存') as HTMLButtonElement;
+    await actFn!(async () => { saveBtnGuard.click(); await new Promise(r => setTimeout(r, 25)); });
+    assert.equal(saveCalls.length, 0, 'Invalid decimal quantity in inline draft row must block SAVE instead of being silently dropped');
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave, 'Invalid draft row must not commit partial rows');
+    assert.match(dom.window.document.body.textContent ?? '', /数量必须为整数/);
+    // Fix invalid cell to empty so draft has valid '2', then click draft-clear -> must clear without committing
+    await actFn!(async () => {
+      setter.call(pendingInputs[1]!, '');
+      pendingInputs[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    const draftClearBtn = dom.window.document.querySelector('button[data-mx="draft-clear"]') as HTMLButtonElement;
+    assert.ok(draftClearBtn, 'Draft clear button must be visible');
+    await actFn!(async () => {
+      draftClearBtn.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      pendingInputs[0]!.dispatchEvent(new dom.window.FocusEvent('blur', { bubbles: true, relatedTarget: draftClearBtn }));
+      draftClearBtn.click();
+      await new Promise(r => setTimeout(r, 15));
+    });
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave, 'Clicking draft-clear after typing a valid quantity must clear the draft instead of committing it');
+    assert.equal(dom.window.document.querySelectorAll('input[data-purchase-pending="true"]').length, 0, 'Draft clear must reset pending product');
+    defaultsShouldThrow = true;
+
     // 3. Default-price failure locks scan input; once defaults succeed, scanning +1 IN then -1 OUT creates TWO distinct rows (never cancels)
-    const rowsBeforeScan = dom.window.document.querySelectorAll('.mx-table tbody tr').length;
+    const rowsBeforeScan = dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length;
     const openScanBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '扫码录入') as HTMLButtonElement;
     await actFn!(async () => { openScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
     const scanInput = dom.window.document.getElementById('purchase-scan-input') as HTMLInputElement;
@@ -860,7 +931,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       await new Promise(r => setTimeout(r, 25));
     });
     assert.equal(scanInput.disabled, true, 'Default-price failure during scan must lock scan input instead of silently inserting 0.00');
-    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr').length, rowsBeforeScan, 'Default-price failure must not insert a new row');
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeScan, 'Default-price failure must not insert a new row');
     // Resume scanner and verify +1 IN and -1 OUT stay separate rows
     defaultsShouldThrow = false;
     const ignoreBtn = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '忽略并继续') as HTMLButtonElement;
@@ -892,7 +963,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       await new Promise(r => setTimeout(r, 35));
     });
-    const inRowInputs = Array.from(dom.window.document.querySelectorAll('.mx-table tbody tr'))[rowsBeforeScan]!.querySelectorAll<HTMLInputElement>('input.purchase-qty-input');
+    const inRowInputs = Array.from(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]'))[rowsBeforeScan]!.querySelectorAll<HTMLInputElement>('input.purchase-qty-input');
     assert.ok(Array.from(inRowInputs).some(el => el.value === '2'), 'Queued scan after failed lookup plus second scan must both accumulate to 2 without dropping');
     // 3c. Large 14-digit int64 quantity increments cleanly during scan instead of tripping 12-digit cap
     const targetQtyInput = Array.from(inRowInputs).find(el => el.value === '2')!;
@@ -924,7 +995,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       scanInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       await new Promise(r => setTimeout(r, 25));
     });
-    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr').length, rowsBeforeScan + 2, 'Scanning +1 IN then -1 OUT on same barcode must keep two distinct rows');
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeScan + 2, 'Scanning +1 IN then -1 OUT on same barcode must keep two distinct rows');
     const closeScanBtn = dom.window.document.querySelector('button[aria-label="关闭扫码抽屉"]') as HTMLButtonElement;
     await actFn!(async () => { closeScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
 
@@ -934,7 +1005,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       setter.call(noteInput, '改备注1');
       noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
-    const approveBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '审核入库') as HTMLButtonElement;
+    const approveBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '审核') as HTMLButtonElement;
     // 422 validation rejection must clear unresolved write immediately so user is never trapped
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
     assert.equal(latestUnresolved, false, 'HTTP 422 rejection must clear unresolved write flag');
@@ -960,8 +1031,8 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.equal(approveCalls[0]!.version, 3);
     assert.match(dom.window.document.body.textContent ?? '', /草稿已保存，但审核失败/);
 
-    // Edit remarks AFTER lost APPROVE response and click 保存草稿 -> receipt shows already APPROVED, so editor warns that new edit was NOT saved instead of silently navigating away!
-    const saveDraftBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '保存草稿') as HTMLButtonElement;
+    // Edit remarks AFTER lost APPROVE response and click 保存 -> receipt shows already APPROVED, so editor warns that new edit was NOT saved instead of silently navigating away!
+    const saveDraftBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '保存') as HTMLButtonElement;
     await actFn!(async () => {
       setter.call(noteInput, '审核后误改的备注');
       noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
