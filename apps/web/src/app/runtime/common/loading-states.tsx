@@ -268,7 +268,8 @@ function el(tag: string, className?: string, style?: string): HTMLElement {
 /** Imperative skeleton renderer for runtime-host route transitions (matches PageLoadingSkeleton 1:1). */
 export function renderRouteLoadingSkeleton(host: HTMLElement, route: string, caption: string, message = '正在加载页面…'): void {
   const variant: PageSkeletonVariant = isDocumentFormRoute(route) ? 'form' : 'table';
-  const titleText = caption.includes(' / ') ? caption.split(' / ').slice(-1)[0]! : caption;
+  const safeCaption = typeof caption === 'string' && caption ? caption : '业务页面';
+  const titleText = safeCaption.includes(' / ') ? safeCaption.split(' / ').slice(-1)[0]! : safeCaption;
   const section = el('section', 'nj-page-skeleton nj-delayed');
   section.setAttribute('aria-busy', 'true');
 

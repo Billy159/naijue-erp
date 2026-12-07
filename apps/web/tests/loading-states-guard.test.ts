@@ -14,6 +14,7 @@ test('global shell and entry loading states use unified skeletons instead of raw
   assert.match(shellCss, /@import\s+["']\.\/shared\/loading-states\.css["']/, 'shell.css must import shared/loading-states.css');
 
   const runtimeHost = readAppFile('runtime/common/runtime-host.tsx');
+  assert.match(runtimeHost, /Object\.hasOwn\(captions,\s*next\)/, 'route caption lookup must check own properties so hashes like #constructor cannot return Object.prototype properties');
   assert.match(runtimeHost, /renderRouteLoadingSkeleton\(/, 'route navigation must render unified page skeleton');
   assert.doesNotMatch(runtimeHost, /status\(['"]正在加载页面…['"]\)/, 'route navigation must not fall back to raw iw-state text bar');
   assert.match(runtimeHost, /<BootLoadingCard\b/, 'auth boot state must render BootLoadingCard');
