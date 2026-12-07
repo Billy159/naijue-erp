@@ -750,24 +750,37 @@ export class PostgresFinanceStore implements FinanceStore {
       if (command.action === "CREATE") {
         await assertFinanceActor(query, actor, true);
         const partyId = randomUUID();
-        let code: string;
+        let code = command.code ?? "";
         if (command.code) {
-          code = command.code;
-        } else {
-          const seqRow = (await query(`SELECT nextval('naijue_erp.other_party_code_sequence')::bigint AS seq`)).rows[0]!;
-          code = `WL-${String(seqRow.seq).padStart(4, "0")}`;
-        }
-        try {
-          await query(
-            `INSERT INTO naijue_erp.other_party (id, code, name, category, enabled, version, created_at, updated_at)
-             VALUES ($1::uuid,$2,$3,$4,$5,1,$6::timestamptz,$6::timestamptz)`,
-            [partyId, code, command.name, command.category, command.enabled, now],
-          );
-        } catch (err) {
-          if ((err as { code?: string }).code === "23505") {
-            throw new DomainError("FINANCE_CONFLICT", "其他往来编码已存在，请换一个编码");
+          try {
+            await query(
+              `INSERT INTO naijue_erp.other_party (id, code, name, category, enabled, version, created_at, updated_at)
+               VALUES ($1::uuid,$2,$3,$4,$5,1,$6::timestamptz,$6::timestamptz)`,
+              [partyId, code, command.name, command.category, command.enabled, now],
+            );
+          } catch (err) {
+            if ((err as { code?: string }).code === "23505") {
+              throw new DomainError("FINANCE_CONFLICT", "其他往来编码已存在，请换一个编码");
+            }
+            throw err;
           }
-          throw err;
+        } else {
+          let inserted = false;
+          for (let attempt = 0; attempt < 10_000; attempt++) {
+            const seqRow = (await query(`SELECT nextval('naijue_erp.other_party_code_sequence')::bigint AS seq`)).rows[0]!;
+            code = `WL-${String(seqRow.seq).padStart(4, "0")}`;
+            const ins = await query(
+              `INSERT INTO naijue_erp.other_party (id, code, name, category, enabled, version, created_at, updated_at)
+               VALUES ($1::uuid,$2,$3,$4,$5,1,$6::timestamptz,$6::timestamptz)
+               ON CONFLICT (code) DO NOTHING RETURNING id`,
+              [partyId, code, command.name, command.category, command.enabled, now],
+            );
+            if (ins.rows.length === 1) {
+              inserted = true;
+              break;
+            }
+          }
+          requireDomain(inserted, "FINANCE_CONFLICT", "无法自动分配可用的其他往来编码，请手工输入");
         }
         const result: OtherPartyCommandResult = { operationId, partyId, code, version: 1 };
         await recordOperation(query, {

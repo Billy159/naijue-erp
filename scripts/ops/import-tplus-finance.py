@@ -1052,26 +1052,30 @@ def build_migration_sql(
             f"OR z.number IN ({sql_str(f'T-{num}-EX')}, {sql_str(f'T-{num}-IN')}, {sql_str(f'T-{num}-ZIN')})))"
         )
 
-    def cleanup_stale_zz(num: str, keep_count: int) -> None:
+    def cleanup_stale_zz(num: str, keep_count: int, xfer_prefix: str) -> None:
+        # Delete ONLY untouched version = 1 transfers whose deterministic UUID proves they came from
+        # this exact source family (never deleting same-numbered transfers from another source table).
+        zz_prefix = f"T-{num}-ZZ"
+        stale_ids: list[str] = []
+        for existing_num, prev_id in existing_doc_meta_by_source.get(num, ()):
+            if existing_num.startswith(zz_prefix):
+                suffix = existing_num[len(zz_prefix):]
+                if suffix.isdigit() and int(suffix) > keep_count:
+                    if prev_id == det_uuid("finance_doc", f"{xfer_prefix}:{num}:{int(suffix)}"):
+                        stale_ids.append(prev_id)
+        if not stale_ids:
+            return
         parent_guard = (
             f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document p "
             f"WHERE p.number = {sql_str(f'T-{num}')} AND p.source_number = {sql_str(num)} AND p.version > 1)"
             f" AND ({no_edited_standalone_companion_guard(num)})"
         )
-        if keep_count <= 0:
-            lines.append(
-                f"DELETE FROM naijue_erp.finance_document "
-                f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
-                f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')} AND ({parent_guard});"
-            )
-        else:
-            kept = ", ".join(sql_str(f"T-{num}-ZZ{i}") for i in range(1, keep_count + 1))
-            lines.append(
-                f"DELETE FROM naijue_erp.finance_document "
-                f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
-                f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')} "
-                f"AND number NOT IN ({kept}) AND ({parent_guard});"
-            )
+        id_arr = ", ".join(sql_str(cid) for cid in sorted(set(stale_ids)))
+        lines.append(
+            f"DELETE FROM naijue_erp.finance_document "
+            f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
+            f"AND source_number = {sql_str(num)} AND id = ANY(ARRAY[{id_arr}]::uuid[]) AND ({parent_guard});"
+        )
 
     # Emit non-supplier purchase adjustments and consolidated multi-account purchase cash settlements
     for pnum, pdate, pkind, pid, payable_amt, pnote, ps_guard in (ps_non_supplier_adjusts if os.path.exists(purchase_xlsx) else []):
@@ -1322,7 +1326,7 @@ def build_migration_sql(
                             where_sql_guard=companion_guard,
                         )
                     n_item[1] = n_rem
-                cleanup_stale_zz(num, t_idx)
+                cleanup_stale_zz(num, t_idx, "TPLUS_BE_XFER")
                 rem_pos = sum((Decimal(item[1]) for item in pos_c if Decimal(item[1]) > ZERO), ZERO)
                 rem_neg = sum((Decimal(item[1]) for item in neg_c if Decimal(item[1]) > ZERO), ZERO)
                 if rem_pos > ZERO or rem_neg > ZERO:
@@ -1374,7 +1378,7 @@ def build_migration_sql(
                         )
                     if o_rem > ZERO:
                         raise ValueError(f"Unsupported net cash outflow ({o_rem}) on red-ink expense refund {num}")
-                cleanup_stale_zz(num, t_idx)
+                cleanup_stale_zz(num, t_idx, "TPLUS_BE_XFER")
                 refund_settlements = [(str(aid), Decimal(rem)) for aid, rem in inflow_list if Decimal(rem) > ZERO]
                 refund_cash_sum = sum((a for _, a in refund_settlements), ZERO)
                 if refund_cash_sum > abs_bill:
@@ -1464,7 +1468,7 @@ def build_migration_sql(
                     )
                 if i_rem > ZERO:
                     extra_inflows.append((str(i_item[0]), i_rem))
-            cleanup_stale_zz(num, t_idx)
+            cleanup_stale_zz(num, t_idx, "TPLUS_BE_XFER")
             settlements = [(str(aid), Decimal(rem)) for aid, rem in out_list if Decimal(rem) > ZERO]
             # Never fabricate or overwrite cash settlements on partially paid or unpaid expenses
             settle_sum = sum((a for _, a in settlements), ZERO)
@@ -1622,7 +1626,7 @@ def build_migration_sql(
                         where_sql_guard=companion_guard,
                     )
                 n_item[1] = n_rem
-            cleanup_stale_zz(num, t_idx)
+            cleanup_stale_zz(num, t_idx, "TPLUS_FK_XFER")
 
             pos_settlements = [(str(aid), Decimal(rem)) for aid, rem in pos_list if Decimal(rem) > ZERO]
             neg_settlements = [(str(aid), Decimal(rem)) for aid, rem in neg_list if Decimal(rem) > ZERO]
@@ -1868,7 +1872,7 @@ def build_migration_sql(
                         where_sql_guard=companion_guard,
                     )
                 n_item[1] = n_rem
-            cleanup_stale_zz(num, t_idx)
+            cleanup_stale_zz(num, t_idx, "TPLUS_SK_XFER")
 
             pos_settlements = [(str(aid), Decimal(rem)) for aid, rem in pos_list if Decimal(rem) > ZERO]
             neg_settlements = [(str(aid), Decimal(rem)) for aid, rem in neg_list if Decimal(rem) > ZERO]
@@ -2110,7 +2114,7 @@ def build_migration_sql(
                     forbid_edited_parent_number=f"T-{num}",
                     where_sql_guard=companion_guard,
                 )
-            cleanup_stale_zz(num, len(mixed_transfers))
+            cleanup_stale_zz(num, len(mixed_transfers), "TPLUS_SR_XFER")
             emitted_sr_companions: set[str] = set()
             if leftover_counter:
                 left_total = sum((a for _, a in leftover_counter), ZERO)
