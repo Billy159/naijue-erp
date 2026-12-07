@@ -269,7 +269,7 @@ $script:BtwEditDir=Join-Path $script:BaseDir 'btw-editing'
 New-Item -ItemType Directory -Force -Path $script:BtwCacheDir,$script:BtwTempDir,$script:BtwEditDir|Out-Null
 $script:EditSessions=@{}
 $script:JobLogFile=Join-Path $script:BaseDir 'completed-label-jobs.log'
-$script:CompletedPrintJobs=@{}; if(Test-Path -LiteralPath $script:JobLogFile){ try{ foreach($ln in [System.IO.File]::ReadAllLines($script:JobLogFile,[System.Text.Encoding]::UTF8)){ $parts=$ln.Split([char]9); if($parts.Length -ge 2 -and $parts[0]){ $script:CompletedPrintJobs[$parts[0]]=[int]$parts[1] } } }catch{} }
+$script:CompletedPrintJobs=@{}; if(Test-Path -LiteralPath $script:JobLogFile){ try{ foreach($ln in [System.IO.File]::ReadAllLines($script:JobLogFile,[System.Text.Encoding]::UTF8)){ $parts=$ln.Split([char]9); if($parts.Length -ge 2 -and $parts[0]){ try{ $k=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[0])); $script:CompletedPrintJobs[$k]=[int]$parts[1] }catch{} } } }catch{} }
 $script:BtEngine=$null
 $script:BtSdkLoaded=$false
 try{ $asm=[System.Reflection.Assembly]::LoadWithPartialName('Seagull.BarTender.Print'); if($null -ne $asm){ $script:BtSdkLoaded=$true } }catch{}
@@ -394,7 +394,7 @@ function Invoke-BtPrintBatch($job){
       Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     }
   }
-  if($jobKey){ $script:CompletedPrintJobs[$jobKey]=$printed; try{ [System.IO.File]::AppendAllText($script:JobLogFile,($jobKey.Replace([char]9,' ').Replace([char]13,'').Replace([char]10,'')+[char]9+[string]$printed+[char]10),[System.Text.Encoding]::UTF8) }catch{} }
+  if($jobKey){ $script:CompletedPrintJobs[$jobKey]=$printed; try{ $b64=[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($jobKey)); [System.IO.File]::AppendAllText($script:JobLogFile,($b64+[char]9+[string]$printed+[char]10),[System.Text.Encoding]::UTF8) }catch{} }
   return $printed
 }
 function Invoke-BtPreview($req){
