@@ -535,6 +535,8 @@ export class PostgresFinanceStore implements FinanceStore {
               pairedDocKind: "PAYMENT",
               nextStatus,
               businessDate: v.businessDate,
+              partyKind: v.partyKind,
+              partyId: v.partyId,
               identity,
               now,
             });
@@ -543,6 +545,8 @@ export class PostgresFinanceStore implements FinanceStore {
               pairedDocKind: "RECEIPT",
               nextStatus,
               businessDate: v.businessDate,
+              partyKind: v.partyKind,
+              partyId: v.partyId,
               identity,
               now,
             });

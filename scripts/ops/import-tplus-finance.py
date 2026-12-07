@@ -61,8 +61,8 @@ def to_dec(val: str | None) -> Decimal:
         return ZERO
     try:
         return Decimal(s).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    except decimal.InvalidOperation:
-        return ZERO
+    except decimal.InvalidOperation as exc:
+        raise ValueError(f"Invalid decimal amount value: {val!r}") from exc
 
 
 def excel_date_to_iso(val: str | None, fallback: str = "2024-07-01") -> str:
@@ -461,8 +461,9 @@ def build_migration_sql(
         bal = to_dec(r.get("余额"))
         aid = find_account_id(acc_name)
         if not aid:
-            stats["unmatched_opening_accounts"] += 1
-            continue
+            if not acc_name.strip() and bal == ZERO:
+                continue
+            raise ValueError(f"Unmatched payment account {acc_name!r} in opening fund balances (balance={bal})")
         lines.append(
             f"INSERT INTO naijue_erp.finance_opening_fund (payment_account_id, opening_date, amount, note) "
             f"VALUES ({sql_str(aid)}::uuid, '2024-06-30'::date, {bal}, 'T+ 现金银行期初余额') "
@@ -658,6 +659,7 @@ def build_migration_sql(
         doc_lines: list[tuple[str, Decimal, str | None]] | None = None,
         settlements: list[tuple[str, Decimal]] | None = None,
         require_parent_synced_number: str | None = None,
+        forbid_edited_parent_number: str | None = None,
     ) -> None:
         if total_amount <= ZERO:
             return
@@ -675,6 +677,12 @@ def build_migration_sql(
                 f"SELECT {values_sql} WHERE EXISTS ("
                 f"SELECT 1 FROM naijue_erp.finance_document p JOIN _tplus_inserted_docs ins ON ins.doc_id = p.id "
                 f"WHERE p.number = {sql_str(require_parent_synced_number)})"
+            )
+        elif forbid_edited_parent_number:
+            src_clause = (
+                f"SELECT {values_sql} WHERE NOT EXISTS ("
+                f"SELECT 1 FROM naijue_erp.finance_document p "
+                f"WHERE p.number = {sql_str(forbid_edited_parent_number)} AND p.version > 1)"
             )
         else:
             src_clause = f"VALUES ({values_sql})"
@@ -746,11 +754,15 @@ def build_migration_sql(
         stats[f"doc_{doc_kind}"] += 1
 
     def cleanup_stale_zz(num: str, keep_count: int) -> None:
+        parent_guard = (
+            f" AND NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document p "
+            f"WHERE p.number = {sql_str(f'T-{num}')} AND p.version > 1)"
+        )
         if keep_count <= 0:
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
-                f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')};"
+                f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')}{parent_guard};"
             )
         else:
             kept = ", ".join(sql_str(f"T-{num}-ZZ{i}") for i in range(1, keep_count + 1))
@@ -758,7 +770,7 @@ def build_migration_sql(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
                 f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')} "
-                f"AND number NOT IN ({kept});"
+                f"AND number NOT IN ({kept}){parent_guard};"
             )
 
     # Emit any multi-account extra purchase cash settlements (both payments and return refunds)
@@ -886,6 +898,7 @@ def build_migration_sql(
                             note=f"[原T+零净额费用单跨户调账] {num}",
                             source_number=num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                            forbid_edited_parent_number=f"T-{num}",
                         )
                     n_item[1] = n_rem
                 cleanup_stale_zz(num, t_idx)
@@ -933,6 +946,7 @@ def build_migration_sql(
                             note=f"[原T+红字费用单跨户调账] {num}",
                             source_number=num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                            forbid_edited_parent_number=f"T-{num}",
                         )
                     if o_rem > ZERO:
                         raise ValueError(f"Unsupported net cash outflow ({o_rem}) on red-ink expense refund {num}")
@@ -1017,6 +1031,7 @@ def build_migration_sql(
                         note=f"[原T+费用单跨户调账] {num}",
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        forbid_edited_parent_number=f"T-{num}",
                     )
                 if i_rem > ZERO:
                     extra_inflows.append((str(i_item[0]), i_rem))
@@ -1162,6 +1177,7 @@ def build_migration_sql(
                         note=f"[原T+付款单跨户结算调账] {num}",
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        forbid_edited_parent_number=f"T-{num}",
                     )
                 n_item[1] = n_rem
             cleanup_stale_zz(num, t_idx)
@@ -1346,6 +1362,7 @@ def build_migration_sql(
                         note=f"[原T+收款单跨户结算调账] {num}",
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        forbid_edited_parent_number=f"T-{num}",
                     )
                 n_item[1] = n_rem
             cleanup_stale_zz(num, t_idx)
@@ -1560,6 +1577,7 @@ def build_migration_sql(
                     note=f"[原T+收入单跨户结算调账] {num}",
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    forbid_edited_parent_number=f"T-{num}",
                 )
             cleanup_stale_zz(num, len(mixed_transfers))
             emitted_sr_companions: set[str] = set()
@@ -1586,6 +1604,7 @@ def build_migration_sql(
                             source_number=num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                             settlements=leftover_counter,
+                            forbid_edited_parent_number=f"T-{num}",
                         )
                     else:
                         raise ValueError(
@@ -1612,6 +1631,7 @@ def build_migration_sql(
                         source_number=num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         settlements=leftover_counter,
+                        forbid_edited_parent_number=f"T-{num}",
                     )
                 else:
                     raise ValueError(
@@ -1641,6 +1661,7 @@ def build_migration_sql(
                             source_number=num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                             settlements=signed_settlements,
+                            forbid_edited_parent_number=f"T-{num}",
                         )
                     else:
                         raise ValueError(
@@ -1763,11 +1784,19 @@ def build_migration_sql(
         bt_rows = rows_as_dicts(next(iter(read_xlsx_sheets(bank_transfers_xlsx).values())), "单据编号")
         for r in bt_rows:
             num = r.get("单据编号", "").strip()
-            from_id = find_account_id(r.get("转出账号") or r.get("转出账户") or r.get("付款账号"))
-            to_id = find_account_id(r.get("转入账号") or r.get("转入账户") or r.get("收款账号"))
+            from_raw = r.get("转出账号") or r.get("转出账户") or r.get("付款账号") or ""
+            to_raw = r.get("转入账号") or r.get("转入账户") or r.get("收款账号") or ""
             amt = to_dec(r.get("金额") or r.get("转账金额"))
-            if not num or not from_id or not to_id or from_id == to_id or amt <= ZERO:
+            if not num or amt == ZERO:
                 continue
+            if amt < ZERO:
+                raise ValueError(f"Negative bank transfer amount ({amt}) on document {num}")
+            from_id = find_account_id(from_raw)
+            to_id = find_account_id(to_raw)
+            if not from_id or not to_id:
+                raise ValueError(f"Unmatched bank transfer account on document {num}: from={from_raw!r}, to={to_raw!r}")
+            if from_id == to_id:
+                raise ValueError(f"Identical source and destination account on bank transfer document {num}: {from_raw!r}")
             emit_finance_doc(
                 doc_key=f"TPLUS_BT:{num}",
                 number=f"T-{num}",
