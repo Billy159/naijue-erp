@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inventorySourceRowVisible } from './display-projection.ts';
-import { yintaiProductRows, yintaiInventoryHeader, yintaiInventoryWorkbookRows } from './yintai-workbook.ts';
-import type { InventoryOutputReader, InventoryProduct, InventoryRow } from './contracts.ts';
+import { inventorySourceRowVisible } from './index.ts';
+import { yintaiProductRows, yintaiInventoryHeader, yintaiInventoryWorkbookRows } from './index.ts';
+import type { InventoryOutputReader, InventoryProduct, InventoryRow } from './index.ts';
 const total=(knownQuantity:string,unknownCells=0)=>({knownQuantity,unknownCells,completeness:unknownCells?'incomplete' as const:'complete' as const});
 const row=(id:string,cells:InventoryRow['cells'],quantity='0',unknown=0):InventoryRow=>({warehouse:{id,label:id},cells,total:total(quantity,unknown)});
 const zero=row('金华',{s:{state:'known',quantity:'0',skuId:'123'}});

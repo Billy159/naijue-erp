@@ -1,17 +1,17 @@
-import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/document-payload-budget.ts";
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/application/src/shared-primitives.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import Fastify from "fastify";
-import type { ActorContext, SalesAuthorization, SalesBusinessRules, SalesDependencies, SalesUnitOfWork } from "../../../packages/application/src/ports.ts";
-import { createSalesActionAuthorization } from "../../../packages/application/src/sales-authorization.ts";
-import { createCandidateSalesBusinessRules } from "../../../packages/application/src/sales-business-rules.ts";
-import { minorAmount } from "../../../packages/domain/src/values.ts";
-import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import type { SalesBusinessType } from "../../../packages/domain/src/documents.ts";
+import type { ActorContext, SalesAuthorization, SalesBusinessRules, SalesDependencies, SalesUnitOfWork } from "../../../packages/application/src/sales-service.ts";
+import { createSalesActionAuthorization } from "../../../packages/application/src/sales-domain-rules.ts";
+import { createCandidateSalesBusinessRules } from "../../../packages/application/src/sales-domain-rules.ts";
+import { minorAmount } from "../../../packages/domain/src/index.ts";
+import { DomainError, requireDomain } from "../../../packages/domain/src/index.ts";
+import type { SalesBusinessType } from "../../../packages/domain/src/index.ts";
 import { actor, fixture, ids, sid, syntheticDraft, syntheticSalesIdentity, SYNTHETIC_RULES } from "../../../tests/support/synthetic-fixtures.ts";
-import { createSalesHttpPlugin, exactJson } from "./sales-http.ts";
-import type { SalesHttpOptions } from "./sales-http.ts";
+import { createSalesHttpPlugin, exactJson } from "./document-http.ts";
+import type { SalesHttpOptions } from "./document-http.ts";
 
 interface WireDraft { header: Record<string, unknown>; lines: Record<string, unknown>[]; settlements: Record<string, unknown>[] }
 function draft(businessType: SalesBusinessType = "SALE"): WireDraft { return JSON.parse(exactJson(syntheticDraft(businessType))) as WireDraft; }

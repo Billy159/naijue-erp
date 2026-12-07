@@ -1,5 +1,5 @@
-import type { InventoryLedgerEntry, InventoryLedgerQuery, InventoryLedgerScopedRead, InventoryLedgerSnapshot, InventoryLedgerSource } from "../../packages/application/src/inventory-ledger-query-contracts.ts";
-import { parseInventoryLedgerQuery } from "../../packages/application/src/inventory-ledger-query-validation.ts";
+import type { InventoryLedgerEntry, InventoryLedgerQuery, InventoryLedgerScopedRead, InventoryLedgerSnapshot, InventoryLedgerSource } from "../../packages/application/src/inventory-services.ts";
+import { parseInventoryLedgerQuery } from "../../packages/application/src/inventory-services.ts";
 import { inventoryActor, inventoryId, inventoryScope } from "./synthetic-inventory-query.ts";
 export { inventoryActor, inventoryId, inventoryScope };
 export const ledgerWarehouse = inventoryScope.warehouses[0]!;

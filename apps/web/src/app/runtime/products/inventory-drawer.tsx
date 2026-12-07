@@ -2,15 +2,15 @@ import { useEffect,useLayoutEffect,useRef,useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Drawer from '@arco-design/web-react/es/Drawer';
 import Tabs from '@arco-design/web-react/es/Tabs';
-import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
-import { ReadScope } from '../../../loading/read-scope.ts';
-import type { ProductReadOnlyReader,ProductBasics,ProductSpecifications } from '../../../inventory/product-contracts.ts';
-import type { Selection } from '../../../inventory/contracts.ts';
-import type { HttpQueryError } from '../../../transport/http-query.ts';
-import { useProductRead,ReadNotice } from './read.tsx';
-import { ProductPhotos } from './photos.tsx';
+import { canViewProductSupplier, canViewProductYear } from '../../../products/index.ts';
+import { ReadScope } from '../../../loading/index.ts';
+import type { ProductReadOnlyReader,ProductBasics,ProductSpecifications } from '../../../inventory/index.ts';
+import type { Selection } from '../../../inventory/index.ts';
+import type { HttpQueryError } from '../../../transport/index.ts';
+import { useProductRead,ReadNotice } from './shared.tsx';
+import { ProductPhotos } from './shared.tsx';
 import { copyProductCode } from '../../../components/copy-product-code.ts';
-import { createDrawerMountFocus } from './drawer-mount-focus.ts';
+import { createDrawerMountFocus } from './shared.tsx';
 
 export interface InventoryProductDrawerOptions {
  readonly parent:ReadScope;readonly product:Selection;readonly reader:ProductReadOnlyReader;

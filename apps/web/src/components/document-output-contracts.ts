@@ -1,8 +1,8 @@
-import { isCurrentPureReturn } from '../sales/sales-return-display.ts';
-import { salesHallLabel, historicalHallFacts } from '../sales/historical-hall.ts';
-import type { SalesDetailDto } from '../sales/contracts.ts';
-import type { TransferDetailDto } from '../transfers/contracts.ts';
-import { transferMatrix } from '../transfers/matrix.ts';
+import { isCurrentPureReturn } from '../sales/index.ts';
+import { salesHallLabel, historicalHallFacts } from '../sales/index.ts';
+import type { SalesDetailDto } from '../sales/index.ts';
+import type { TransferDetailDto } from '../transfers/index.ts';
+import { transferMatrix } from '../transfers/index.ts';
 import { buildSalesSlipPrint, buildTransferSlipPrint, type SlipPrintDocument } from './slip-print.ts';
 
 export interface DocumentOutput {

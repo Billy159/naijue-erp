@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BARCODE_SCHEMES as S, generateSkuBarcode } from "../packages/application/src/barcode-generation.ts";
+import { BARCODE_SCHEMES as S, generateSkuBarcode } from "../packages/application/src/shared-primitives.ts";
 test("2026 uses literal numeric fit and original codes including leading zeros", () => { for (const fit of ["3", "5", "6", "7", "8", "9", "05"])
     assert.equal(generateSkuBarcode({ schemeId: S.y2026, productSegment: "5395661", fitCode: fit, colorCode: "504", sizeCode: "207" }), `5${fit}5395661504207`); for (const fit of ["A", "Y", "5版", null])
     assert.throws(() => generateSkuBarcode({ schemeId: S.y2026, productSegment: "5395661", fitCode: fit, colorCode: "504", sizeCode: "207" }), { code: "PRODUCT_BARCODE_FIT_CODE_REQUIRED" }); });

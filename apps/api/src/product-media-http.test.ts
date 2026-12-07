@@ -1,15 +1,15 @@
-import {CapacityAdmissionRejected} from './capacity-admission.ts';
+import {CapacityAdmissionRejected} from './runtime-ops.ts';
 // Controlled transport-only test lease, no real capacity probe.
 const testCapacity = () => ({async acquire(){return {assertValid(){},release(){}};},close(){}});
 /** Injected byte-provider protocol only; no listener, real session, storage or codec. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
-import { createProductMediaHttpPlugin } from "./product-media-http.ts";
-import { DomainError } from "../../../packages/domain/src/errors.ts";
+import { createProductMediaHttpPlugin } from "./product-http.ts";
+import { DomainError } from "../../../packages/domain/src/index.ts";
 import { actor, sid } from "../../../tests/support/synthetic-fixtures.ts";
-import type { ProductMediaUploadInput } from "../../../adapters/media/src/product-media-stage.ts";
-import type { ProductImageMime } from "../../../packages/application/src/product-query-ports.ts";
+import type { ProductMediaUploadInput } from "../../../adapters/media/src/index.ts";
+import type { ProductImageMime } from "../../../packages/application/src/product-read-services.ts";
 const url = `/products/media/${sid("product", 12001)}/${sid("product", 12002)}/${"a".repeat(64)}/thumbnail`;
 test("W15 media HTTP authenticates every byte request and emits bounded no-store/nosniff bytes only", async t => {
   let auths = 0, deliveries = 0; const app = Fastify({ logger: false }); t.after(() => app.close());

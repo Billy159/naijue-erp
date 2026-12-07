@@ -1,8 +1,8 @@
-import type { SalesDocument, SalesHeaderRow, SalesLineRow, SalesSettlementRow } from "../../packages/domain/src/documents.ts";
-import type { InventoryBalanceRow, InventoryLedgerRow } from "../../packages/domain/src/inventory.ts";
-import { requireDomain } from "../../packages/domain/src/errors.ts";
-import type { EntityId } from "../../packages/domain/src/values.ts";
-import type { OperationReceiptRow, SalesAuditRow, SalesCurrentIdentity, SalesTransaction, SalesUnitOfWork, StoredSales } from "../../packages/application/src/ports.ts";
+import type { SalesDocument, SalesHeaderRow, SalesLineRow, SalesSettlementRow } from "../../packages/domain/src/index.ts";
+import type { InventoryBalanceRow, InventoryLedgerRow } from "../../packages/domain/src/index.ts";
+import { requireDomain } from "../../packages/domain/src/index.ts";
+import type { EntityId } from "../../packages/domain/src/index.ts";
+import type { OperationReceiptRow, SalesAuditRow, SalesCurrentIdentity, SalesTransaction, SalesUnitOfWork, StoredSales } from "../../packages/application/src/sales-service.ts";
 
 interface SyntheticTables {
   identities: Map<EntityId<"account">, SalesCurrentIdentity>;

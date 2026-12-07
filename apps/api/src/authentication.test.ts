@@ -5,22 +5,22 @@ import { scryptSync } from "node:crypto";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import Fastify from "fastify";
-import { createAuthenticationService, AuthenticationError, sessionTokenHash } from "../../../packages/authentication/src/service.ts";
-import type { AuthenticationService } from "../../../packages/authentication/src/service.ts";
-import type { AuthenticationAccount, AuthenticationDependencies, AuthenticationSession, AuthenticationStore, AuthenticationTransaction, PasswordCodec } from "../../../packages/authentication/src/ports.ts";
-import { createSourceAuthenticationPolicy } from "../../../packages/authentication/src/source-policy.ts";
-import { createNodeScryptPasswords } from "../../../packages/authentication/src/passwords.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
+import { createAuthenticationService, AuthenticationError, sessionTokenHash } from "../../../packages/authentication/src/index.ts";
+import type { AuthenticationService } from "../../../packages/authentication/src/index.ts";
+import type { AuthenticationAccount, AuthenticationDependencies, AuthenticationSession, AuthenticationStore, AuthenticationTransaction, PasswordCodec } from "../../../packages/authentication/src/index.ts";
+import { createSourceAuthenticationPolicy } from "../../../packages/authentication/src/index.ts";
+import { createNodeScryptPasswords } from "../../../packages/authentication/src/index.ts";
+import { entityId } from "../../../packages/domain/src/index.ts";
 import { PostgresAuthenticationStore } from "../../../adapters/postgres/src/auth-store.ts";
 import type { PgAuthenticationClient, PgAuthenticationResult } from "../../../adapters/postgres/src/auth-store.ts";
 import { createAuthenticationHttpPlugin, createSalesSessionAuthenticator } from "./authentication.ts";
-import {CapacityAdmissionRejected} from './capacity-admission.ts';
+import {CapacityAdmissionRejected} from './runtime-ops.ts';
 import type { AuthenticationHttpOptions } from "./authentication.ts";
-import { createSalesHttpPlugin, exactJson } from "./sales-http.ts";
+import { createSalesHttpPlugin, exactJson } from "./document-http.ts";
 import { fixture, ids, SYNTHETIC_RULES, sid, syntheticDraft } from "../../../tests/support/synthetic-fixtures.ts";
 
-import { createAuthenticationPasswordWork, createPasswordWorkGate } from "../../../packages/authentication/src/password-work-gate.ts";
-import { createLoginAdmission } from "./login-admission.ts";
+import { createAuthenticationPasswordWork, createPasswordWorkGate } from "../../../packages/authentication/src/index.ts";
+import { createLoginAdmission } from "./runtime-ops.ts";
 const passwordWork = (raw: PasswordCodec) => createAuthenticationPasswordWork(raw, createPasswordWorkGate({maxConcurrent: 8, maxAnonymous: 8, retryAfterSeconds: 1}), {
   supports: value => value === OLD_HASH || value === NEW_HASH, dummyHash: OLD_HASH
 });

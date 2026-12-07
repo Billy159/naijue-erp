@@ -1,4 +1,4 @@
-import type { QueryRead } from '../loading/latest-query.ts';
+import type { QueryRead } from '../loading/index.ts';
 
 export interface RouteStylesheet {
   readonly load: () => Promise<unknown>;

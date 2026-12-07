@@ -88,7 +88,7 @@ test('diagnostic route registry reflects real auth, maintenance, party, and medi
     assert.equal(context.routeTemplate, route);
     assert.equal(context.operation, 'READ');
   }
-  for (const route of ['/auth/password', '/catalogue/categories/commands', '/products/media/uploads', '/sales/prepare-create']) {
+  for (const route of ['/auth/password', '/catalogue/categories/commands', '/products/media/uploads', '/sales/commands']) {
     const context = createRequestDiagnostic({ url: '/api' + route, method: 'POST' } as IncomingMessage);
     assert.equal(context.routeTemplate, route);
     assert.equal(context.operation, 'WRITE');

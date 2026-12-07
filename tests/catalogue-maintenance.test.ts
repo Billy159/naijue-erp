@@ -2,10 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCatalogueMaintenanceService } from "../packages/application/src/catalogue-maintenance-service.ts";
-import type { CatalogueMaintenanceDependencies, CatalogueWriteRecord, CategoryOrderEvidence, CategoryOrderResult, CategoryWriteRecord } from "../packages/application/src/catalogue-maintenance-ports.ts";
-import { checkedCategoryOrderEvidence, checkedCategoryOrderResult, parseCatalogueMaintenanceCommand } from "../packages/application/src/catalogue-maintenance-validation.ts";
-import type { MaintenanceCompletion, MaintenanceReceipt } from "../packages/application/src/maintenance-commit-ports.ts";
-import { requireDomain } from "../packages/domain/src/errors.ts";
+import type { CatalogueMaintenanceDependencies, CatalogueWriteRecord, CategoryOrderEvidence, CategoryOrderResult, CategoryWriteRecord } from "../packages/application/src/catalogue-maintenance-service.ts";
+import { checkedCategoryOrderEvidence, checkedCategoryOrderResult, parseCatalogueMaintenanceCommand } from "../packages/application/src/catalogue-maintenance-service.ts";
+import type { MaintenanceCompletion, MaintenanceReceipt } from "../packages/application/src/shared-primitives.ts";
+import { requireDomain } from "../packages/domain/src/index.ts";
 import { actor, sid } from "./support/synthetic-fixtures.ts";
 const id = (n: number) => sid("category", n);
 function orderFixture(orders = [-7, -7, 90], parentId: string | null = null) {
@@ -149,7 +149,7 @@ test("FIT create uses numeric business codes while existing legacy letter may re
 });
 
 test('legacy FIT CREATE receipt replays before new numeric-only creation guard', async () => {
-  const f=fixture(), {requestHash}=await import('../packages/application/src/request-hash.ts');
+  const f=fixture(), {requestHash}=await import('../packages/application/src/shared-primitives.ts');
   const command={action:'CREATE' as const,requestKey:'old-letter-receipt',values:{name:'Old A',code:'A',enabled:true}};
   const existing={operationId:sid('operation',991),kind:'FIT' as const,targetId:sid('fit',992),version:1};
   f.receipts.set(command.requestKey,{requestHash:requestHash({actorAccountId:actor.accountId,kind:'FIT',command}),action:'CREATE',completedAt:'2026-10-22T08:00:00Z',result:existing});
@@ -158,10 +158,10 @@ test('legacy FIT CREATE receipt replays before new numeric-only creation guard',
 
 // Regression uses actual service-produced stored completion, not a hand-written EDIT DTO.
 test("settings audit preserves stored category REORDER and UNDO_REORDER through safe DTO and browser validation", async () => {
-  const { projectSettingsAuditItem, parseSettingsAuditQuery } = await import("../packages/application/src/settings-audit-validation.ts");
-  const { createSettingsAuditService } = await import("../packages/application/src/settings-audit-service.ts");
-  const web = await import("../apps/web/src/settings/audit/http-reader.ts");
-  const { auditActionLabels } = await import("../apps/web/src/settings/audit/contracts.ts");
+  const { projectSettingsAuditItem, parseSettingsAuditQuery } = await import("../packages/application/src/settings-read-services.ts");
+  const { createSettingsAuditService } = await import("../packages/application/src/settings-read-services.ts");
+  const web = await import("../apps/web/src/settings/audit/index.ts");
+  const { auditActionLabels } = await import("../apps/web/src/settings/audit/index.ts");
   const f = orderFixture();
   const saved = await f.service.execute(actor, "CATEGORY", f.command());
   await f.service.execute(actor, "CATEGORY", { action: "UNDO_REORDER", requestKey: "audit-undo", originalOperationId: saved.operationId, expectedSiblings: f.expected() });

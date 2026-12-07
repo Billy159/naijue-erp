@@ -2,12 +2,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify, { type LightMyRequestResponse } from "fastify";
-import { createProductMaintenanceHttpPlugin } from "./product-maintenance-http.ts";
-import type { ProductAggregate, ProductMaintenanceCommandV2, ProductMaintenanceDependencies, ProductMaintenanceEvidence, ProductWriteValuesV2 } from "../../../packages/application/src/product-maintenance-ports.ts";
-import { CATALOGUE_PRICE_KEYS } from "../../../packages/application/src/catalogue-price-input.ts";
-import { DomainError } from "../../../packages/domain/src/errors.ts";
+import { createProductMaintenanceHttpPlugin } from "./product-http.ts";
+import type { ProductAggregate, ProductMaintenanceCommandV2, ProductMaintenanceDependencies, ProductMaintenanceEvidence, ProductWriteValuesV2 } from "../../../packages/application/src/product-maintenance-service.ts";
+import { CATALOGUE_PRICE_KEYS } from "../../../packages/application/src/shared-primitives.ts";
+import { DomainError } from "../../../packages/domain/src/index.ts";
 import { actor, sid } from "../../../tests/support/synthetic-fixtures.ts";
-import { PostgresProductMaintenanceUnitOfWork } from "../../../adapters/postgres/src/product-maintenance-store.ts";
+import { PostgresProductMaintenanceUnitOfWork } from "../../../adapters/postgres/src/document-command-helpers.ts";
 const id = (n: number) => sid("product", n);
 test("W15 richer images HTTP returns exact F2 metadata and distinguishes real empty, denied, missing and failed", async t => {
   let mode = "image", reads = 0; const unused = async (): Promise<never> => { throw Error("UNEXPECTED_WRITE"); };

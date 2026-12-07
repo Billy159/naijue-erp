@@ -2,16 +2,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { appendProductSkusInTransaction, createProductMaintenanceService } from "../packages/application/src/product-maintenance-service.ts";
-import type { ProductAggregate, ProductAuditObject, ProductBarcodeInput, ProductMaintenanceDependencies, ProductMaintenanceEvidence, ProductMaintenanceTransaction, ProductSkuRecord, ProductSkuInput, ProductWriteValuesV2 } from "../packages/application/src/product-maintenance-ports.ts";
-import { CATALOGUE_PRICE_KEYS } from "../packages/application/src/catalogue-price-input.ts";
-import { requireDomain } from "../packages/domain/src/errors.ts";
+import type { ProductAggregate, ProductAuditObject, ProductBarcodeInput, ProductMaintenanceDependencies, ProductMaintenanceEvidence, ProductMaintenanceTransaction, ProductSkuRecord, ProductSkuInput, ProductWriteValuesV2 } from "../packages/application/src/product-maintenance-service.ts";
+import { CATALOGUE_PRICE_KEYS } from "../packages/application/src/shared-primitives.ts";
+import { requireDomain } from "../packages/domain/src/index.ts";
 import { actor, sid } from "./support/synthetic-fixtures.ts";
-import type { ProductMaintenanceImageSnapshot } from "../packages/application/src/product-maintenance-ports.ts";
-import type { ControlledProductMedia } from "../packages/application/src/product-query-ports.ts";
-import { parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2, orderProductImageWrites, planProductImageWrites } from "../packages/application/src/product-maintenance-validation.ts";
-import { requestHash } from "../packages/application/src/request-hash.ts";
-import { BARCODE_SCHEMES } from "../packages/application/src/barcode-generation.ts";
-import type { DocumentProductSkuAppendInput, ProductImageChange, ProductMaintenanceImageMetadata, ProductMaintenanceMediaCommandV2 } from "../packages/application/src/product-maintenance-ports.ts";
+import type { ProductMaintenanceImageSnapshot } from "../packages/application/src/product-maintenance-service.ts";
+import type { ControlledProductMedia } from "../packages/application/src/product-read-services.ts";
+import { parseProductMaintenanceCommandV2, parseProductMaintenanceMediaCommandV2, orderProductImageWrites, planProductImageWrites } from "../packages/application/src/product-maintenance-service.ts";
+import { requestHash } from "../packages/application/src/shared-primitives.ts";
+import { BARCODE_SCHEMES } from "../packages/application/src/shared-primitives.ts";
+import type { DocumentProductSkuAppendInput, ProductImageChange, ProductMaintenanceImageMetadata, ProductMaintenanceMediaCommandV2 } from "../packages/application/src/product-maintenance-service.ts";
 const gid = (n: number) => sid("product", n);
 function imageService(snapshot: ProductMaintenanceImageSnapshot | null, media: ControlledProductMedia | null = null, denied = false, failed = false, missing = false) {
     let reads = 0;
@@ -26,24 +26,14 @@ const imageSnapshot = (): ProductMaintenanceImageSnapshot => ({ productId: gid(1
             fileRef: "PRIVATE_ORIGINAL_REF", role: null, colorId: null, mime: "image/png", byteSize: 68n, displayOrder: -3, createdAt: "2026-10-22T00:00:00.123456Z", createdByAccountId: null }] });
 test("W15 richer images preserve actual root/image versions, unknown role/creator and only safe optional thumbnail links", async () => {
     const snapshot = imageSnapshot(), f = imageService(snapshot), input = { productId: snapshot.productId }, signal = new AbortController().signal;
-    const result = await f.service.readImages(actor, input, signal);
-    assert.equal(f.reads(), 1);
-    assert.equal(result.version, 7);
-    assert.equal(result.images[0]!.version, 3);
-    assert.equal(result.images[0]!.role, null);
-    assert.equal(result.images[0]!.createdByAccountId, null);
-    assert.equal(result.images[0]!.displayOrder, -3);
-    assert.equal(result.images[0]!.byteSize, "68");
-    assert.equal(result.images[0]!.thumbnailState, "UNAVAILABLE");
-    assert.equal(result.images[0]!.thumbnailUrl, null);
+    const result = await f.service.readImages(actor, input, signal), img = result.images[0]!;
+    assert.deepEqual([f.reads(), result.version, img.version, img.role, img.createdByAccountId, img.displayOrder, img.byteSize, img.thumbnailState, img.thumbnailUrl], [1, 7, 3, null, null, -3, "68", "UNAVAILABLE", null]);
     assert.doesNotMatch(JSON.stringify(result), /fileRef|PRIVATE|productId.*productId/);
     let originalReads = 0, oldBatches = 0;
     const media: ControlledProductMedia = { deliveryOrigin: "https://synthetic.invalid", async resolveThumbnails() { oldBatches++; return []; }, async resolveOriginal() { originalReads++; throw Error("NOT_REQUESTED"); },
         async resolveAvailableThumbnails(read) { return [{ imageId: read.images[0]!.id, variant: "thumbnail", url: `https://synthetic.invalid/api/products/media/${snapshot.productId}/${snapshot.images[0]!.id}/${"a".repeat(64)}/thumbnail` }]; } };
     const ready = await imageService(snapshot, media).service.readImages(actor, input, signal);
-    assert.equal(ready.images[0]!.thumbnailState, "READY");
-    assert.equal(originalReads, 0);
-    assert.equal(oldBatches, 0);
+    assert.deepEqual([ready.images[0]!.thumbnailState, originalReads, oldBatches], ["READY", 0, 0]);
 });
 test("W15 richer images distinguish real empty, unavailable snapshot, failure, forbidden and malformed metadata", async () => {
     const snapshot = imageSnapshot(), input = { productId: snapshot.productId }, signal = new AbortController().signal;
@@ -54,8 +44,7 @@ test("W15 richer images distinguish real empty, unavailable snapshot, failure, f
     const denied = imageService(snapshot, null, true);
     await assert.rejects(denied.service.readImages(actor, input, signal), { code: "FORBIDDEN" });
     assert.equal(denied.reads(), 0);
-    for (const images of [[snapshot.images[0]!, snapshot.images[0]!], [{ ...snapshot.images[0]!, colorId: gid(1) }], [{ ...snapshot.images[0]!, byteSize: 0n }]])
-        await assert.rejects(imageService({ ...snapshot, images }).service.readImages(actor, input, signal));
+    for (const images of [[snapshot.images[0]!, snapshot.images[0]!], [{ ...snapshot.images[0]!, colorId: gid(1) }], [{ ...snapshot.images[0]!, byteSize: 0n }]]) await assert.rejects(imageService({ ...snapshot, images }).service.readImages(actor, input, signal));
     await assert.rejects(imageService(snapshot).service.readImages(actor, { ...input, role: "ADMIN" }, signal), { code: "INVALID_PRODUCT_QUERY" });
 });
 function values(): ProductWriteValuesV2 & { readonly seasonIds: readonly string[] } {
@@ -66,84 +55,56 @@ function values(): ProductWriteValuesV2 & { readonly seasonIds: readonly string[
 function sku(colorId = gid(806)): ProductSkuInput { return { id: null, expectedVersion: null, skuCode: `SKU-${colorId}`, colorId, fitId: gid(807), sizeId: gid(808), enabled: true }; }
 function barcode(item: ProductSkuInput, raw = "000012345 "): ProductBarcodeInput { return { id: null, barcode: raw, colorId: item.colorId, fitId: item.fitId, sizeId: item.sizeId, kind: "MAIN", schemeId: gid(805), enabled: true }; }
 function command(key = "create") { const s = sku(); return { action: "CREATE" as const, requestKey: key, values: values(), skus: [s], barcodes: [barcode(s)] }; }
-function fixture(prepareMode: "ready" | "missing" | "fail" = "ready", seasonMode = true, groupSizes?: readonly string[] | null, barcodeMode: "ready" | "invalid" | "nullsize" | "sample2026" | "missing" | "nullfit" = "ready", historical?: {
-    productSegment: string;
-    colorCode: string;
-    sizeCode: string;
-}) {
-    let capacity = true, globalBarcodes: string[] = [], defaultHistoricalFit: string | null = null;
-    let barcodeWriteFault: "conflict" | "other" | null = null;
-    let selectionReads = 0, barcodeReads = 0;
-    let sequence = 900, product: ProductAggregate | undefined, allow = true, failComplete = false, references = true, deletable = true;
+function fixture(prepareMode: "ready" | "missing" | "fail" = "ready", seasonMode = true, groupSizes?: readonly string[] | null, barcodeMode: "ready" | "invalid" | "nullsize" | "sample2026" | "missing" | "nullfit" = "ready", historical?: { productSegment: string; colorCode: string; sizeCode: string }) {
+    let capacity = true, globalBarcodes: string[] = [], defaultHistoricalFit: string | null = null, barcodeWriteFault: "conflict" | "other" | null = null;
+    let selectionReads = 0, barcodeReads = 0, sequence = 900, product: ProductAggregate | undefined, allow = true, failComplete = false, references = true, deletable = true, writes = 0;
     const receipts = new Map<string, NonNullable<Awaited<ReturnType<ProductMaintenanceEvidence["getReceipt"]>>>>();
-    const audit: {
-        before: ProductAuditObject | null;
-        after: ProductAuditObject;
-    }[] = [];
-    let writes = 0;
+    const audit: { before: ProductAuditObject | null; after: ProductAuditObject }[] = [];
     const dependencies: ProductMaintenanceDependencies = { now: () => "2026-10-22T06:00:00.000Z", newId: kind => sid(kind, sequence++), unitOfWork: {
-            ...(seasonMode ? { seasonContract: "product-season-array-v1" as const } : {}),
-            async transaction(work) {
-                let prepared: Parameters<ProductMaintenanceEvidence["complete"]>[0] | undefined;
-                const before = structuredClone(product), receiptBefore = structuredClone(receipts), auditLength = audit.length, writeCount = writes;
-                const evidence: ProductMaintenanceEvidence = {
-                    async assertAllowed() { requireDomain(allow, "FORBIDDEN", "SYNTHETIC DENIAL"); },
-                    async getReceipt(_actor, key) { return receipts.get(key); },
-                    ...(prepareMode === "missing" ? {} : { async prepare(c: Parameters<ProductMaintenanceEvidence["complete"]>[0]) { if (prepareMode === "fail")
-                            throw Error("SYNTHETIC PREPARE FAILURE"); assert.equal(prepared, undefined); prepared = structuredClone(c); } }),
-                    async complete(c) {
-                        assert.deepEqual(c, prepared);
-                        if (failComplete)
-                            throw Error("SYNTHETIC RECEIPT FAULT");
-                        const result = { operationId: c.operationId, kind: c.kind, targetId: c.targetId, version: c.newVersion };
-                        audit.push({ before: c.beforeValues, after: c.afterValues });
-                        receipts.set(c.requestKey, { requestHash: c.requestHash, action: c.action, result, completedAt: c.completedAt });
-                        return result;
-                    }
-                };
-                const tx: ProductMaintenanceTransaction = { evidence,
-                    async readDefaultHistoricalFit() { return defaultHistoricalFit; },
-                    async readExistingBarcodeValues(values) { return globalBarcodes.filter(x => values.includes(x)); },
-                    async assertPendingCapacity() { requireDomain(capacity, "PRODUCT_EVIDENCE_CAPACITY_EXCEEDED", "SYNTHETIC CAPACITY"); },
-                    ...(barcodeMode === "missing" ? {} : { async readBarcodeGenerationReferences(productId: string, schemeId: string, skus: readonly ProductSkuRecord[]) {
-                            barcodeReads++;
-                            assert.equal(productId, skus[0]!.productId);
-                            const refs = (key: "colorId" | "fitId" | "sizeId", code: (id: string, i: number) => string | null) => [...new Set(skus.map(s => s[key]))].sort().map((id, i) => ({ id, code: code(id, i) }));
-                            return { scheme: { id: schemeId, status: schemeId === BARCODE_SCHEMES.y2026 ? "CURRENT" : "HISTORICAL", codeLength: schemeId === BARCODE_SCHEMES.y2026 ? 15 : null }, ...(historical ? { historical: skus.map(s => ({ skuId: s.id, schemeId, ...historical, evidenceRef: "synthetic-reviewed-source" })) } : {}), colors: refs("colorId", (_id, i) => barcodeMode === "invalid" ? "X1" : barcodeMode === "sample2026" ? "504" : String(101 + i)).map(r => ({ ...r, code: r.code! })),
-                                fits: refs("fitId", (_id, i) => barcodeMode === "nullfit" ? null : "56"[i]!), sizes: refs("sizeId", (id, i) => barcodeMode === "nullsize" && id === gid(808) ? null : barcodeMode === "sample2026" ? "207" : id === gid(808) ? "202" : id === gid(809) ? "203" : id === gid(810) ? "204" : String(202 + i)) };
-                        } }),
-                    ...(groupSizes === null ? {} : { async readSkuSelectionSizes(_productId: string, groupId: string) { selectionReads++; assert.equal(groupId, gid(804)); return groupSizes ?? [gid(808)]; } }),
-                    async load(id) { return product?.product.id === id ? structuredClone(product) : undefined; },
-                    async readReferences(p) {
-                        return { ...(Object.hasOwn(p, "seasonIds") ? { seasons: (p.seasonIds ?? []).map(id => ({ id, name: `SYNTHETIC ${id}` })) } : {}), categoryPath: [{ id: p.categoryId, name: "SYNTHETIC CATEGORY" }], sizeGroup: { id: p.sizeGroupId, name: "SYNTHETIC GROUP" },
-                            supplier: p.supplierId === null ? null : { id: p.supplierId, name: "SYNTHETIC SUPPLIER", enabled: true }, season: p.seasonId === null ? null : { id: p.seasonId, name: "SYNTHETIC SEASON" },
-                            defaultBarcodeScheme: p.defaultBarcodeSchemeId === null ? null : { id: p.defaultBarcodeSchemeId, name: "SYNTHETIC SCHEME", ruleVersion: "1", status: "CURRENT" } };
-                    },
-                    async readCandidates(q) { return { ...q, total: 0, items: [] }; },
-                    async validateReferences() { requireDomain(references, "PRODUCT_SIZE_GROUP_MISMATCH", "SYNTHETIC MISMATCH"); },
-                    async assertCanDelete() { requireDomain(deletable, "PRODUCT_DELETE_NOT_READY", "SYNTHETIC UNKNOWN STOCK"); },
-                    async putProduct(next, previous) { assert.ok(prepared, "audit must precede business mutation"); requireDomain(!previous || product?.product.version === previous.version, "VERSION_CONFLICT", "fixture CAS"); writes++; product = { product: structuredClone(next), skus: product?.skus ?? [], barcodes: product?.barcodes ?? [] }; },
-                    async putSku(next) { writes++; if (!product)
-                        throw Error("Missing root"); product = { ...product, skus: [...product.skus.filter(s => s.id !== next.id), structuredClone(next)] }; },
-                    async putBarcode(next) { if (barcodeWriteFault === "conflict")
-                        requireDomain(false, "BARCODE_CONFLICT", "SYNTHETIC UNIQUE CONFLICT"); if (barcodeWriteFault === "other")
-                        throw Error("SYNTHETIC UNRELATED FAILURE"); writes++; if (!product)
-                        throw Error("Missing root"); product = { ...product, barcodes: [...product.barcodes.filter(b => b.id !== next.id), structuredClone(next)] }; }
-                };
-                try {
-                    return await work(tx);
+        ...(seasonMode ? { seasonContract: "product-season-array-v1" as const } : {}),
+        async transaction(work) {
+            let prepared: Parameters<ProductMaintenanceEvidence["complete"]>[0] | undefined;
+            const before = structuredClone(product), receiptBefore = structuredClone(receipts), auditLength = audit.length, writeCount = writes;
+            const evidence: ProductMaintenanceEvidence = {
+                async assertAllowed() { requireDomain(allow, "FORBIDDEN", "SYNTHETIC DENIAL"); },
+                async getReceipt(_actor, key) { return receipts.get(key); },
+                ...(prepareMode === "missing" ? {} : { async prepare(c: Parameters<ProductMaintenanceEvidence["complete"]>[0]) { if (prepareMode === "fail") throw Error("SYNTHETIC PREPARE FAILURE"); assert.equal(prepared, undefined); prepared = structuredClone(c); } }),
+                async complete(c) {
+                    assert.deepEqual(c, prepared);
+                    if (failComplete) throw Error("SYNTHETIC RECEIPT FAULT");
+                    const result = { operationId: c.operationId, kind: c.kind, targetId: c.targetId, version: c.newVersion };
+                    audit.push({ before: c.beforeValues, after: c.afterValues });
+                    receipts.set(c.requestKey, { requestHash: c.requestHash, action: c.action, result, completedAt: c.completedAt });
+                    return result;
                 }
-                catch (error) {
-                    product = before;
-                    receipts.clear();
-                    for (const [k, v] of receiptBefore)
-                        receipts.set(k, v);
-                    audit.length = auditLength;
-                    writes = writeCount;
-                    throw error;
-                }
-            }
-        } };
+            };
+            const tx: ProductMaintenanceTransaction = { evidence,
+                async readDefaultHistoricalFit() { return defaultHistoricalFit; },
+                async readExistingBarcodeValues(values) { return globalBarcodes.filter(x => values.includes(x)); },
+                async assertPendingCapacity() { requireDomain(capacity, "PRODUCT_EVIDENCE_CAPACITY_EXCEEDED", "SYNTHETIC CAPACITY"); },
+                ...(barcodeMode === "missing" ? {} : { async readBarcodeGenerationReferences(productId: string, schemeId: string, skus: readonly ProductSkuRecord[]) {
+                    barcodeReads++; assert.equal(productId, skus[0]!.productId);
+                    const refs = (key: "colorId" | "fitId" | "sizeId", code: (id: string, i: number) => string | null) => [...new Set(skus.map(s => s[key]))].sort().map((id, i) => ({ id, code: code(id, i) }));
+                    return { scheme: { id: schemeId, status: schemeId === BARCODE_SCHEMES.y2026 ? "CURRENT" : "HISTORICAL", codeLength: schemeId === BARCODE_SCHEMES.y2026 ? 15 : null }, ...(historical ? { historical: skus.map(s => ({ skuId: s.id, schemeId, ...historical, evidenceRef: "synthetic-reviewed-source" })) } : {}), colors: refs("colorId", (_id, i) => barcodeMode === "invalid" ? "X1" : barcodeMode === "sample2026" ? "504" : String(101 + i)).map(r => ({ ...r, code: r.code! })),
+                        fits: refs("fitId", (_id, i) => barcodeMode === "nullfit" ? null : "56"[i]!), sizes: refs("sizeId", (id, i) => barcodeMode === "nullsize" && id === gid(808) ? null : barcodeMode === "sample2026" ? "207" : id === gid(808) ? "202" : id === gid(809) ? "203" : id === gid(810) ? "204" : String(202 + i)) };
+                } }),
+                ...(groupSizes === null ? {} : { async readSkuSelectionSizes(_productId: string, groupId: string) { selectionReads++; assert.equal(groupId, gid(804)); return groupSizes ?? [gid(808)]; } }),
+                async load(id) { return product?.product.id === id ? structuredClone(product) : undefined; },
+                async readReferences(p) {
+                    return { ...(Object.hasOwn(p, "seasonIds") ? { seasons: (p.seasonIds ?? []).map(id => ({ id, name: `SYNTHETIC ${id}` })) } : {}), categoryPath: [{ id: p.categoryId, name: "SYNTHETIC CATEGORY" }], sizeGroup: { id: p.sizeGroupId, name: "SYNTHETIC GROUP" },
+                        supplier: p.supplierId === null ? null : { id: p.supplierId, name: "SYNTHETIC SUPPLIER", enabled: true }, season: p.seasonId === null ? null : { id: p.seasonId, name: "SYNTHETIC SEASON" },
+                        defaultBarcodeScheme: p.defaultBarcodeSchemeId === null ? null : { id: p.defaultBarcodeSchemeId, name: "SYNTHETIC SCHEME", ruleVersion: "1", status: "CURRENT" } };
+                },
+                async readCandidates(q) { return { ...q, total: 0, items: [] }; },
+                async validateReferences() { requireDomain(references, "PRODUCT_SIZE_GROUP_MISMATCH", "SYNTHETIC MISMATCH"); },
+                async assertCanDelete() { requireDomain(deletable, "PRODUCT_DELETE_NOT_READY", "SYNTHETIC UNKNOWN STOCK"); },
+                async putProduct(next, previous) { assert.ok(prepared, "audit must precede business mutation"); requireDomain(!previous || product?.product.version === previous.version, "VERSION_CONFLICT", "fixture CAS"); writes++; product = { product: structuredClone(next), skus: product?.skus ?? [], barcodes: product?.barcodes ?? [] }; },
+                async putSku(next) { writes++; if (!product) throw Error("Missing root"); product = { ...product, skus: [...product.skus.filter(s => s.id !== next.id), structuredClone(next)] }; },
+                async putBarcode(next) { if (barcodeWriteFault === "conflict") requireDomain(false, "BARCODE_CONFLICT", "SYNTHETIC UNIQUE CONFLICT"); if (barcodeWriteFault === "other") throw Error("SYNTHETIC UNRELATED FAILURE"); writes++; if (!product) throw Error("Missing root"); product = { ...product, barcodes: [...product.barcodes.filter(b => b.id !== next.id), structuredClone(next)] }; }
+            };
+            try { return await work(tx); } catch (error) { product = before; receipts.clear(); for (const [k, v] of receiptBefore) receipts.set(k, v); audit.length = auditLength; writes = writeCount; throw error; }
+        }
+    } };
     return { dependencies, service: createProductMaintenanceService(dependencies), state: () => structuredClone(product), receipts, audit, writes: () => writes, selectionReads: () => selectionReads, barcodeReads: () => barcodeReads,
         setBarcodeWriteFault: (value: "conflict" | "other") => { barcodeWriteFault = value; }, setDefaultHistoricalFit: (id: string | null) => { defaultHistoricalFit = id; }, setGlobalBarcodes: (values: string[]) => { globalBarcodes = values; }, fullCapacity: () => { capacity = false; }, activate: () => Object.defineProperty(dependencies.unitOfWork, "seasonContract", { value: "product-season-array-v1" }), seed: (value: ProductAggregate) => { product = structuredClone(value); }, revoke: () => { allow = false; }, fault: (value: boolean) => { failComplete = value; }, badReferences: () => { references = false; }, unknownStock: () => { deletable = false; } };
 }
@@ -151,89 +112,56 @@ test("prepared product: root and SKU/barcode writes require prepared exact evide
     for (const mode of ["missing", "fail"] as const) {
         const f = fixture(mode);
         await assert.rejects(f.service.executeV2(actor, command()), mode === "missing" ? { code: "MAINTENANCE_PREPARE_NOT_READY" } : /SYNTHETIC PREPARE FAILURE/);
-        assert.equal(f.writes(), 0);
-        assert.equal(f.state(), undefined);
-        assert.equal(f.receipts.size, 0);
+        assert.deepEqual([f.writes(), f.state(), f.receipts.size], [0, undefined, 0]);
     }
     const f = fixture(), c = command(), saved = await f.service.executeV2(actor, c);
     assert.deepEqual(await f.service.executeV2(actor, c), saved);
-    assert.equal(f.audit.length, 1);
-    assert.equal(f.writes(), 3);
+    assert.deepEqual([f.audit.length, f.writes()], [1, 3]);
 });
 test("product write: exact nine-price/actual SKU/raw barcode save, creation proof and original-key replay", async () => {
     const f = fixture(), c = command(), other = sku(gid(809));
-    c.skus.push(other);
-    c.barcodes.push(barcode(other, "00009999"));
+    c.skus.push(other); c.barcodes.push(barcode(other, "00009999"));
     const saved = await f.service.executeV2(actor, c), state = f.state()!;
-    assert.equal(saved.version, 1);
-    assert.equal(state.skus.length, 2);
-    assert.equal(state.barcodes.length, 2);
-    assert.equal(state.product.prices.purchase_price, null);
-    assert.equal(state.product.prices.retail_price, "0.00");
-    assert.equal(state.barcodes[0]!.barcode, "000012345 ");
+    assert.deepEqual([saved.version, state.skus.length, state.barcodes.length, state.product.prices.purchase_price, state.product.prices.retail_price, state.barcodes[0]!.barcode], [1, 2, 2, null, "0.00", "000012345 "]);
     assert.ok(state.skus.every(s => s.createdOperationId === saved.operationId));
-    const afterSkus = f.audit[0]!.after.skus as readonly ProductAuditObject[];
-    assert.ok(afterSkus.every(s => s.product_id === saved.targetId && s.created_operation_id === saved.operationId));
+    assert.ok((f.audit[0]!.after.skus as readonly ProductAuditObject[]).every(s => s.product_id === saved.targetId && s.created_operation_id === saved.operationId));
     const writes = f.writes();
     assert.deepEqual(await f.service.executeV2(actor, c), saved);
-    assert.equal(f.writes(), writes);
-    assert.equal(f.receipts.size, 1);
+    assert.deepEqual([f.writes(), f.receipts.size], [writes, 1]);
     assert.deepEqual((await f.service.receipt(actor, c.requestKey)).result, saved);
 });
 test("product write: root edit/sparse audit and default-scheme changes never rewrite existing barcode provenance", async () => {
     const f = fixture(), saved = await f.service.executeV2(actor, command()), prior = f.state()!;
     const nextValues = { ...values(), name: "EDITED", defaultBarcodeSchemeId: gid(811), prices: { ...values().prices, retail_price: null } };
-    const edited = await f.service.executeV2(actor, { action: "EDIT", requestKey: "edit", id: saved.targetId, expectedVersion: 1,
-        values: nextValues, skus: [], barcodes: [] });
-    assert.equal(edited.version, 2);
-    assert.equal(f.state()!.product.prices.retail_price, null);
-    assert.deepEqual(f.state()!.barcodes, prior.barcodes);
-    assert.deepEqual(f.state()!.skus, prior.skus);
-    assert.equal(f.audit[1]!.before!.retail_price, "0.00");
-    assert.equal(f.audit[1]!.after.retail_price, null);
-    assert.equal(f.audit[1]!.after.default_barcode_scheme_id, gid(811));
+    const edited = await f.service.executeV2(actor, { action: "EDIT", requestKey: "edit", id: saved.targetId, expectedVersion: 1, values: nextValues, skus: [], barcodes: [] });
+    assert.deepEqual([edited.version, f.state()!.product.prices.retail_price, f.audit[1]!.before!.retail_price, f.audit[1]!.after.retail_price, f.audit[1]!.after.default_barcode_scheme_id], [2, null, "0.00", null, gid(811)]);
+    assert.deepEqual([f.state()!.barcodes, f.state()!.skus], [prior.barcodes, prior.skus]);
     assert.ok(!Object.hasOwn(f.audit[1]!.after, "barcodes"));
-    await assert.rejects(f.service.executeV2(actor, { action: "EDIT", requestKey: "no-change", id: saved.targetId, expectedVersion: 2,
-        values: nextValues, skus: [], barcodes: [] }), { code: "NO_PRODUCT_CHANGE" });
+    await assert.rejects(f.service.executeV2(actor, { action: "EDIT", requestKey: "no-change", id: saved.targetId, expectedVersion: 2, values: nextValues, skus: [], barcodes: [] }), { code: "NO_PRODUCT_CHANGE" });
 });
 test("compatible old code: exact retained SKU append preserves main and disabled bindings; original key replay and failed receipt are atomic", async () => {
-    const f = fixture(), created = await f.service.executeV2(actor, command()), baseline = f.state()!;
-    const spec = baseline.skus[0]!;
-    const old: ProductBarcodeInput = { id: null, barcode: "0000-compatible raw ", colorId: spec.colorId, fitId: spec.fitId, sizeId: spec.sizeId,
-        kind: "CONFIRMED_OLD", schemeId: null, enabled: false };
+    const f = fixture(), created = await f.service.executeV2(actor, command()), baseline = f.state()!, spec = baseline.skus[0]!;
+    const old: ProductBarcodeInput = { id: null, barcode: "0000-compatible raw ", colorId: spec.colorId, fitId: spec.fitId, sizeId: spec.sizeId, kind: "CONFIRMED_OLD", schemeId: null, enabled: false };
     const edit = { action: "EDIT" as const, requestKey: "append-compatible-old", id: created.targetId, expectedVersion: 1, values: values(), skus: [], barcodes: [old] };
-    const result = await f.service.executeV2(actor, edit), next = f.state()!;
+    const result = await f.service.executeV2(actor, edit), next = f.state()!, added = next.barcodes.find(b => b.barcode === old.barcode)!;
     assert.equal(next.barcodes.length, baseline.barcodes.length + 1);
-    assert.deepEqual(next.barcodes[0], baseline.barcodes[0]);
-    const added = next.barcodes.find(b => b.barcode === old.barcode)!;
-    assert.equal(added.skuId, spec.id);
-    assert.equal(added.kind, "CONFIRMED_OLD");
-    assert.equal(added.enabled, false);
-    assert.equal(added.schemeId, null);
-    assert.deepEqual(next.skus, baseline.skus);
-    assert.equal(next.product.version, 2);
+    assert.deepEqual([next.barcodes[0], next.skus, next.product.version], [baseline.barcodes[0], baseline.skus, 2]);
+    assert.deepEqual([added.skuId, added.kind, added.enabled, added.schemeId], [spec.id, "CONFIRMED_OLD", false, null]);
     const n = f.writes();
     assert.deepEqual(await f.service.executeV2(actor, edit), result);
     assert.equal(f.writes(), n);
-    await assert.rejects(f.service.executeV2(actor, { ...edit, requestKey: "wrong-compatible-coordinate", expectedVersion: 2,
-        barcodes: [{ ...old, barcode: "another-old", sizeId: gid(9999) }] }), { code: "PRODUCT_SPEC_NOT_FOUND" });
+    await assert.rejects(f.service.executeV2(actor, { ...edit, requestKey: "wrong-compatible-coordinate", expectedVersion: 2, barcodes: [{ ...old, barcode: "another-old", sizeId: gid(9999) }] }), { code: "PRODUCT_SPEC_NOT_FOUND" });
     assert.deepEqual(f.state(), next);
     f.fault(true);
-    await assert.rejects(f.service.executeV2(actor, { ...edit, requestKey: "compatible-failed-completion", expectedVersion: 2,
-        barcodes: [{ ...old, barcode: "failed-old" }] }), /SYNTHETIC RECEIPT FAULT/);
+    await assert.rejects(f.service.executeV2(actor, { ...edit, requestKey: "compatible-failed-completion", expectedVersion: 2, barcodes: [{ ...old, barcode: "failed-old" }] }), /SYNTHETIC RECEIPT FAULT/);
     assert.deepEqual(f.state(), next);
     assert.equal(f.receipts.has("compatible-failed-completion"), false);
 });
 test("product write: invalid explicit price/identity inputs fail before persistence", async () => {
-    for (const c of [
-        { ...command(), actor }, { ...command(), values: { ...values(), prices: { retail_price: "0.00" } } },
-        { ...command(), skus: [] },
-        { ...command(), skus: [sku(), sku()] }, { ...command(), values: { ...values(), prices: { ...values().prices, retail_price: "0.001" } } }
-    ]) {
+    for (const c of [{ ...command(), actor }, { ...command(), values: { ...values(), prices: { retail_price: "0.00" } } }, { ...command(), skus: [] }, { ...command(), skus: [sku(), sku()] }, { ...command(), values: { ...values(), prices: { ...values().prices, retail_price: "0.001" } } }]) {
         const f = fixture();
         await assert.rejects(f.service.executeV2(actor, c));
-        assert.equal(f.state(), undefined);
-        assert.equal(f.receipts.size, 0);
+        assert.deepEqual([f.state(), f.receipts.size], [undefined, 0]);
     }
 });
 test("product write: CAS, original-code/coordinate/binding conflicts and current denial preserve native facts", async () => {
@@ -250,18 +178,15 @@ test("product write: CAS, original-code/coordinate/binding conflicts and current
     await assert.rejects(f.service.receipt(actor, c.requestKey), { code: "FORBIDDEN" });
 });
 test("product write: reference/receipt faults roll back root plus all children; unknown stock cannot authorize delete", async () => {
-    const f = fixture();
-    f.fault(true);
+    const f = fixture(); f.fault(true);
     await assert.rejects(f.service.executeV2(actor, command()));
-    assert.equal(f.state(), undefined);
-    assert.equal(f.receipts.size, 0);
+    assert.deepEqual([f.state(), f.receipts.size], [undefined, 0]);
     f.fault(false);
     const saved = await f.service.executeV2(actor, command()), prior = f.state()!;
     f.unknownStock();
     await assert.rejects(f.service.executeV2(actor, { action: "DELETE", requestKey: "delete", id: saved.targetId, expectedVersion: 1 }), { code: "PRODUCT_DELETE_NOT_READY" });
     assert.deepEqual(f.state(), prior);
-    const g = fixture();
-    g.badReferences();
+    const g = fixture(); g.badReferences();
     await assert.rejects(g.service.executeV2(actor, command()), { code: "PRODUCT_SIZE_GROUP_MISMATCH" });
     assert.equal(g.writes(), 0);
 });

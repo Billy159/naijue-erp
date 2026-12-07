@@ -1,8 +1,8 @@
-import type { ReadScope } from '../../../loading/read-scope.ts';
-import type { CatalogueCommandSession } from './session.ts';
-import type { CatalogueMaintenanceCommand } from '../../../product-settings/catalogue-maintenance-http-client.ts';
-import { snapshotQueryParameters } from '../../../loading/query-parameters.ts';
-import type {ReadyPageOptions,MountedReplicaPage,Navigate,PrepareRoute} from '../common/feature-contracts.ts';
+import type { ReadScope } from '../../../loading/index.ts';
+import type { CatalogueCommandSession } from './pages.tsx';
+import type { CatalogueMaintenanceCommand } from '../../../product-settings/index.ts';
+import { snapshotQueryParameters } from '../../../loading/index.ts';
+import type {ReadyPageOptions,MountedReplicaPage,Navigate,PrepareRoute} from '../common/core.ts';
 export function createCatalogueFeature(options:ReadyPageOptions){
   const {session}=options;
   const access=(kind:'unauthenticated'|'forbidden')=>session.onAccessFailure({kind});
@@ -16,7 +16,7 @@ export function createCatalogueFeature(options:ReadyPageOptions){
     const flags = options.routes.maintenance;
     if (![flags?.categories, flags?.colors, flags?.fits].some(flag => enabled(flag)())) return undefined;
     if (catalogue?.scope.active) return catalogue;
-    const module = await import('./session.ts');
+    const module = await import('./pages.tsx');
     if (!page.active || session.auth.getSnapshot().principal?.accountId !== page.identity.accountId) return undefined;
     const identity = Object.freeze({ ...page.identity });
     catalogue = module.createCatalogueCommandSession(session, flags, options.newRequestKey, (kind, command) => {
@@ -29,7 +29,7 @@ export function createCatalogueFeature(options:ReadyPageOptions){
     if (!principal || principal.accountId !== scope.identity.accountId || !scope.active) throw new Error('当前登录身份尚未确认。');
     const http = session.http, config = options.routes, flags = config.maintenance;
     if ((route === 'product-categories' && config.productCategories) || (route === 'product-settings' && config.productSettings) || (route === 'barcode-schemes' && config.barcodeSchemes)) {
-      const [module, helpers] = await Promise.all([import('./entry.tsx'), import('../common/source-helpers.tsx')]);
+      const [module, helpers] = await Promise.all([import('./pages.tsx'), import('../common/ui.tsx')]);
       if (!scope.active) return { dispose: () => {}, canLeave: () => true };
       const catalogueSession = route === 'barcode-schemes' ? undefined : await catalogueCommands(scope);
       if (!scope.active) return { dispose: () => {}, canLeave: () => true };
@@ -45,6 +45,6 @@ export function createCatalogueFeature(options:ReadyPageOptions){
     }
     throw new Error('此页面尚未接入当前版本。');
   }
-  const prepare=(route:string)=>Promise.all([import('./entry.tsx'),route==='product-categories'?import('./category-page.tsx'):route==='product-settings'?import('./dictionary-page.tsx'):import('./scheme-page.tsx')]);
+  const prepare=(route:string)=>Promise.all([import('./pages.tsx'),route==='product-categories'?import('./pages.tsx'):route==='product-settings'?import('./pages.tsx'):import('./pages.tsx')]);
   return {prepare,mount,commands:catalogueCommands,hasUnresolvedWrite:()=>!!catalogue?.hasUnresolvedWrite(),retainedCommands:()=>[...catalogueRecovery.values()],dispose(){catalogue?.dispose();catalogue=undefined;}};
 }

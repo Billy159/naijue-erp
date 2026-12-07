@@ -1,7 +1,7 @@
-import { entityId } from "../../packages/domain/src/values.ts";
-import type { EntityKind } from "../../packages/domain/src/values.ts";
-import type { ActorContext } from "../../packages/application/src/ports.ts";
-import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryColorFit, InventoryQueryPage, InventoryQueryProduct, InventoryReadScope, InventoryReadSnapshot, InventoryScopedRead, InventoryStockTotal, TrustedInventorySnapshotReader, InventoryOutputFrame } from "../../packages/application/src/inventory-query-contracts.ts";
+import { entityId } from "../../packages/domain/src/index.ts";
+import type { EntityKind } from "../../packages/domain/src/index.ts";
+import type { ActorContext } from "../../packages/application/src/sales-service.ts";
+import type { InventoryCandidatePage, InventoryCandidateQuery, InventoryQuery, InventoryQueryColorFit, InventoryQueryPage, InventoryQueryProduct, InventoryReadScope, InventoryReadSnapshot, InventoryScopedRead, InventoryStockTotal, TrustedInventorySnapshotReader, InventoryOutputFrame } from "../../packages/application/src/inventory-services.ts";
 
 /** Deterministic finite TEST DOUBLE only. Never imported by application/composition code. */
 export const inventoryId = <K extends EntityKind>(kind: K, n: number) => entityId(kind, `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`);

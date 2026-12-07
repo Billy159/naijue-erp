@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { InventoryPage, StockCell } from '../contracts.ts';
-import { assertInventoryPage } from '../model.ts';
-import { emptyInventoryFilter } from '../contracts.ts';
-import { InventoryWindowModel, MAX_INVENTORY_OVERSCAN, inventoryColorFitKey, inventorySectionKey } from './model.ts';
-import { syntheticPage, testAddress, testLayout, testViewport } from './fixtures.ts';
+import type { InventoryPage, StockCell } from '../index.ts';
+import { assertInventoryPage } from '../index.ts';
+import { emptyInventoryFilter } from '../index.ts';
+import { InventoryWindowModel, MAX_INVENTORY_OVERSCAN, inventoryColorFitKey, inventorySectionKey } from './index.ts';
+import { syntheticPage, testAddress, testLayout, testViewport } from '../../../../../tests/support/windowing-fixtures.ts';
 
 test('canonical rows/section order and exact source totals survive windowing without cell traversal', () => {
   let cellReads = 0;

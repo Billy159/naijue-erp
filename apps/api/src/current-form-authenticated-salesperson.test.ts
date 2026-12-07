@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
-import { PostgresCurrentFormReader } from '../../../adapters/postgres/src/current-form-reader.ts';
-import { entityId } from '../../../packages/domain/src/values.ts';
-import { DomainError } from '../../../packages/domain/src/errors.ts';
-import { createCurrentFormHttpPlugin } from './current-form-http.ts';
-import { createCurrentFormHttpReader } from '../../web/src/current-form/http-reader.ts';
+import { PostgresCurrentFormReader } from '../../../adapters/postgres/src/document-query-readers.ts';
+import { entityId } from '../../../packages/domain/src/index.ts';
+import { DomainError } from '../../../packages/domain/src/index.ts';
+import { createCurrentFormHttpPlugin } from './document-http.ts';
+import { createCurrentFormHttpReader } from '../../web/src/current-form/shared.ts';
 
 const principal = entityId('account','00000000-0000-4000-8000-000000000001');
 const self = entityId('staff','00000000-0000-4000-8000-000000000002');

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
-import { createCurrentFormHttpPlugin } from './current-form-http.ts';
-import { createCurrentFormHttpReader } from '../../web/src/current-form/http-reader.ts';
-import { entityId } from '../../../packages/domain/src/values.ts';
+import { createCurrentFormHttpPlugin } from './document-http.ts';
+import { createCurrentFormHttpReader } from '../../web/src/current-form/shared.ts';
+import { entityId } from '../../../packages/domain/src/index.ts';
 import type { CurrentFormReader, CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
 
 const uid = (n:number) => '00000000-0000-4000-8000-'+String(n).padStart(12,'0');

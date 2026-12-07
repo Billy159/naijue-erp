@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReadContext } from '../loading/read-scope.ts';
-import { createPartyWorkspace } from './controller.ts';
-import { PartyClientError, type PartyClient, type PartyCommand, type PartyKind, type PartyReceipt, type PartyRecord, type PartyResult } from './contracts.ts';
+import { ReadContext } from '../loading/index.ts';
+import { createPartyWorkspace } from './index.ts';
+import { PartyClientError, type PartyClient, type PartyCommand, type PartyKind, type PartyReceipt, type PartyRecord, type PartyResult } from './index.ts';
 
 const id = '00000000-0000-4000-8000-000000000101';
 const operationId = '00000000-0000-4000-8000-000000000102';

@@ -1,4 +1,4 @@
-import { InventoryOutputBudget } from '../../../inventory/output-budget.ts';
+import { InventoryOutputBudget } from '../../../inventory/index.ts';
 import JSZip from 'jszip';
 const XML_RE=/[&<>"'\x00-\x08\x0B\x0C\x0E-\x1F]/,UTF8=new TextEncoder();
 const xml=(v:unknown)=>{if(v===''||v==null)return '';const s=typeof v==='string'?v:String(v);return XML_RE.test(s)?s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!)).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,''):s;};
