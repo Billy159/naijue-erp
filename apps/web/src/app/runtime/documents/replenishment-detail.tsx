@@ -84,20 +84,36 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
   useEffect(() => { void p.client.listStores(p.scope.signal).then(r => { if (!p.scope.signal.aborted) { setStores(r.stores); if (!hallId && r.stores[0]) setHallId(r.stores[0].hallId); } }, () => {}); }, [p.scope]);
   useEffect(() => {
     if (!p.initialPrefill?.lines.length) return;
-    const init: Record<string, number> = {}; for (const l of p.initialPrefill.lines) init[l.skuId] = (init[l.skuId] ?? 0) + l.quantity; setQtyBySku(init);
+    const init: Record<string, number> = {}, baseMap = new Map<string, EditorRow>();
+    for (const l of p.initialPrefill.lines) {
+      init[l.skuId] = (init[l.skuId] ?? 0) + l.quantity;
+      const k = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
+      if (!baseMap.has(k)) baseMap.set(k, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, sizes: [] });
+      const row = baseMap.get(k)!;
+      if (!row.sizes.some(s => s.skuId === l.skuId)) baseMap.set(k, { ...row, sizes: [...row.sizes, { skuId: l.skuId, sizeName: l.sizeName, stock: l.sourceStock ?? 0 }] });
+    }
+    setQtyBySku(init); setRows([...baseMap.values()]);
     const codes = [...new Set(p.initialPrefill.lines.map(l => l.productCode))];
-    void Promise.all(codes.map(c => p.client.searchProductStock(c, p.scope.signal))).then(rs => {
-      const next: EditorRow[] = [];
-      for (const r of rs) for (const pr of r.items) if (codes.includes(pr.productCode)) for (const col of pr.colors) if (col.sizes.some(sz => (init[sz.skuId] ?? 0) > 0) && !next.some(x => x.productId === pr.productId && x.colorName === col.colorName && x.fitName === col.fitName)) next.push({ productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock })) });
-      setRows(next);
-    }, () => {});
+    void Promise.allSettled(codes.map(c => p.client.searchProductStock(c, p.scope.signal))).then(rs => {
+      if (p.scope.signal.aborted) return;
+      const merged = new Map(baseMap);
+      for (const r of rs) if (r.status === 'fulfilled') for (const pr of r.value.items) if (codes.includes(pr.productCode)) for (const col of pr.colors) {
+        const k = `${pr.productId}|${col.colorName}|${col.fitName ?? ''}`, prev = merged.get(k);
+        if (!prev) continue;
+        const sizes = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
+        for (const ps of prev.sizes) if (!sizes.some(s => s.skuId === ps.skuId)) sizes.push(ps);
+        merged.set(k, { ...prev, sizes });
+      }
+      setRows([...merged.values()]);
+    });
   }, [p.initialPrefill]);
 
   const onSearch = (v: string) => { setSearch(v); window.clearTimeout(timer.current); const q = v.trim(); if (!q) { setSuggestions([]); return; } timer.current = window.setTimeout(() => { void p.client.searchProductStock(q, p.scope.signal).then(r => setSuggestions(r.items), () => {}); }, 180); };
   const addProd = (pr: ReplenishmentProductStockDto) => { setSuggestions([]); setSearch(''); setRows(old => { const next = [...old]; for (const col of pr.colors) if (!next.some(r => r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName)) next.push({ productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock })) }); return next; }); };
-  const storeName = stores.find(s => s.hallId === hallId)?.hallName ?? '', totalQty = Object.values(qtyBySku).reduce((a, b) => a + b, 0);
+  const visibleSkus = new Set(rows.flatMap(r => r.sizes.map(s => s.skuId)));
+  const storeName = stores.find(s => s.hallId === hallId)?.hallName ?? '', totalQty = Object.entries(qtyBySku).reduce((a, [id, q]) => a + (visibleSkus.has(id) ? q : 0), 0);
   const submit = async () => {
-    const items = Object.entries(qtyBySku).filter(([, q]) => q > 0).map(([skuId, quantity]) => ({ skuId, quantity }));
+    const items = Object.entries(qtyBySku).filter(([id, q]) => visibleSkus.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity }));
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
     setSubmitting(true);
