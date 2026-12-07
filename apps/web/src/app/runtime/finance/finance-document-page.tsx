@@ -405,7 +405,7 @@ export function FinanceBookkeepingPage(props: {
       settlements: validSettlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: null, amount: Number(s.amount).toFixed(2) })),
     };
 
-    const keySlot = `${action}:${editor.id ?? 'new'}`;
+    const keySlot = `${action}:${editor.id ?? 'new'}:${JSON.stringify(values)}`;
     const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
     pendingWriteKeys.set(keySlot, requestKey);
     setSaving(true);
@@ -424,7 +424,10 @@ export function FinanceBookkeepingPage(props: {
       await loadRefs();
       await loadList();
     } catch (err) {
-      if (!(err instanceof FinanceHttpError && err.kind === 'network')) pendingWriteKeys.delete(keySlot);
+      const isClientReject =
+        err instanceof FinanceHttpError &&
+        (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
+      if (isClientReject) pendingWriteKeys.delete(keySlot);
       handleErr(err);
     } finally {
       setSaving(false);
@@ -441,7 +444,23 @@ export function FinanceBookkeepingPage(props: {
     if (trFromId === trToId) { setError('转出账户和转入账户不能相同'); return; }
     if (!Number.isFinite(amt) || amt <= 0) { setError('转账金额必须大于 0'); return; }
 
-    const keySlot = `TRANSFER:${trEditing?.id ?? 'new'}`;
+    const transferPayload = {
+      docKind: 'ACCOUNT_TRANSFER' as const,
+      businessDate: trDate,
+      partyKind: null,
+      partyId: null,
+      adjustDirection: null,
+      scopeKind: null,
+      hallId: null,
+      fromAccountId: trFromId,
+      toAccountId: trToId,
+      totalAmount: amt.toFixed(2),
+      discountAmount: '0.00',
+      note: trNote.trim() || null,
+      lines: [],
+      settlements: [],
+    };
+    const keySlot = `TRANSFER:${trEditing?.id ?? 'new'}:${JSON.stringify(transferPayload)}`;
     const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
     pendingWriteKeys.set(keySlot, requestKey);
     setSaving(true);
@@ -452,22 +471,7 @@ export function FinanceBookkeepingPage(props: {
         requestKey,
         id: trEditing?.id ?? null,
         expectedVersion: trEditing?.version ?? null,
-        values: {
-          docKind: 'ACCOUNT_TRANSFER',
-          businessDate: trDate,
-          partyKind: null,
-          partyId: null,
-          adjustDirection: null,
-          scopeKind: null,
-          hallId: null,
-          fromAccountId: trFromId,
-          toAccountId: trToId,
-          totalAmount: amt.toFixed(2),
-          discountAmount: '0.00',
-          note: trNote.trim() || null,
-          lines: [],
-          settlements: [],
-        },
+        values: transferPayload,
       });
       pendingWriteKeys.delete(keySlot);
       notify(`已保存转账 ${res.number}`);
@@ -484,7 +488,10 @@ export function FinanceBookkeepingPage(props: {
       await loadRefs();
       await loadList();
     } catch (err) {
-      if (!(err instanceof FinanceHttpError && err.kind === 'network')) pendingWriteKeys.delete(keySlot);
+      const isClientReject =
+        err instanceof FinanceHttpError &&
+        (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
+      if (isClientReject) pendingWriteKeys.delete(keySlot);
       handleErr(err);
     } finally {
       setSaving(false);
@@ -551,11 +558,18 @@ export function FinanceBookkeepingPage(props: {
     const updateLine = (key: string, patch: Partial<LineDraft>) => {
       setEditor(prev => {
         if (!prev) return prev;
+        const prevLineSum = sumNums(prev.lines);
         const nextLines = prev.lines.map(l => l.key === key ? { ...l, ...patch } : l);
         let nextSettlements = prev.settlements;
         if (!prev.unpaidCredit && prev.settlements.length === 1 && patch.amount !== undefined) {
-          const sum = sumNums(nextLines);
-          nextSettlements = [{ ...prev.settlements[0]!, amount: sum !== 0 ? sum.toFixed(2) : '' }];
+          const curStr = prev.settlements[0]!.amount.trim();
+          const curVal = Number(curStr);
+          // Only auto-sync settlement to full total if it was empty or previously matched the full line total (never overwrite partial-paid cash!)
+          const tracksFullTotal = curStr === '' || (Number.isFinite(curVal) && Math.abs(curVal - prevLineSum) < 0.005);
+          if (tracksFullTotal) {
+            const sum = sumNums(nextLines);
+            nextSettlements = [{ ...prev.settlements[0]!, amount: sum !== 0 ? sum.toFixed(2) : '' }];
+          }
         }
         return { ...prev, lines: nextLines, settlements: nextSettlements };
       });
@@ -568,9 +582,12 @@ export function FinanceBookkeepingPage(props: {
         : editor.settlements.filter(s => s.paymentAccountId).map(s => refs?.accounts.find(a => a.id === s.paymentAccountId)?.name ?? '账户').join('、') || '付款账户';
       if (editor.docKind === 'EXPENSE') {
         const unitLabel = editor.scopeValue === 'HQ' ? '总部公摊' : editor.scopeValue === 'WAREHOUSE' ? '多立方总仓' : (refs?.halls.find(h => `HALL:${h.id}` === editor.scopeValue)?.name ?? '营业厅');
+        const unpaidRemainder = Math.round((effectiveTotal - settleSum) * 100) / 100;
         const cashPart = editor.unpaidCredit
           ? `挂账到「${selectedParty?.name ?? '往来单位'}」应付 ${effectiveTotal >= 0 ? '+' : ''}¥${formatMoney(effectiveTotal)}`
-          : `${accNames} ${effectiveTotal >= 0 ? '-' : '+'}¥${formatMoney(Math.abs(effectiveTotal))}`;
+          : Math.abs(unpaidRemainder) >= 0.005
+            ? `${accNames} ${settleSum >= 0 ? '-' : '+'}¥${formatMoney(Math.abs(settleSum))}，余款挂账「${selectedParty?.name ?? '往来单位'}」${unpaidRemainder >= 0 ? '+' : ''}¥${formatMoney(unpaidRemainder)}`
+            : `${accNames} ${effectiveTotal >= 0 ? '-' : '+'}¥${formatMoney(Math.abs(effectiveTotal))}`;
         return `保存后：${cashPart} ｜ ${unitLabel}营业费用 ${effectiveTotal >= 0 ? '+' : ''}¥${formatMoney(effectiveTotal)}`;
       }
       if (editor.docKind === 'PAYMENT') {

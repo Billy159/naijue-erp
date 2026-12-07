@@ -661,7 +661,12 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                   OR ($1::date IS NULL AND pm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR pm.business_date <= ft.first_tx_date))
                 )
               ), 0)::numeric(18,2) AS opening_net,
-              COALESCE(SUM(pm.net_delta) FILTER (WHERE pm.source_kind <> 'OPENING' AND ($1::date IS NULL OR pm.business_date >= $1::date) AND ($2::date IS NULL OR pm.business_date <= $2::date)), 0)::numeric(18,2) AS period_net,
+              COALESCE(SUM(pm.net_delta) FILTER (WHERE
+                ($2::date IS NULL OR pm.business_date <= $2::date) AND NOT (
+                  ($1::date IS NOT NULL AND (pm.business_date < $1::date OR (pm.source_kind = 'OPENING' AND pm.business_date = $1::date)))
+                  OR ($1::date IS NULL AND pm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR pm.business_date <= ft.first_tx_date))
+                )
+              ), 0)::numeric(18,2) AS period_net,
               COALESCE(SUM(pm.net_delta) FILTER (WHERE $2::date IS NULL OR pm.business_date <= $2::date), 0)::numeric(18,2) AS closing_net,
               MAX(pm.business_date) FILTER (WHERE $2::date IS NULL OR pm.business_date <= $2::date) AS last_date
             FROM party_movements pm

@@ -568,7 +568,11 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       if (selectedParty) await loadStatement(selectedParty);
       if (debtListOpen) await loadDebtList();
     } catch (err) {
-      if (!(err instanceof FinanceHttpError && err.kind === 'network')) clearPendingDebtKey(payloadSig);
+      // Only discard idempotency key on deterministic client rejections; keep on network, aborted, or 5xx/502/504 gateway timeouts so retries never double-post
+      const isClientReject =
+        err instanceof FinanceHttpError &&
+        (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
+      if (isClientReject) clearPendingDebtKey(payloadSig);
       handleErr(err);
     } finally {
       setDebtBusy(false);
