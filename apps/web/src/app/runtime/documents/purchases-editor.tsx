@@ -1888,8 +1888,8 @@ export function PurchasesEditor(p: {
                 lines={rows.flatMap<DocumentLabelLineInput>(r =>
                   Object.entries(r.cells).flatMap(([sizeKey, cell]) => {
                     const skuId = cell.skuId ?? r.skuBySize[sizeKey];
-                    const q = Math.abs(Number(cell.quantity)) || 0;
-                    if (!skuId || q <= 0) return [];
+                    const rawQ = cell.quantity.trim().replace(/^-/, '');
+                    if (!skuId || !rawQ || rawQ === '0') return [];
                     return [{
                       skuId,
                       productCode: r.productCode,
@@ -1897,7 +1897,7 @@ export function PurchasesEditor(p: {
                       colorName: r.colorName,
                       fitName: r.fitName,
                       sizeName: sizeKey,
-                      quantity: q,
+                      quantity: cell.quantity,
                     }];
                   }),
                 )}

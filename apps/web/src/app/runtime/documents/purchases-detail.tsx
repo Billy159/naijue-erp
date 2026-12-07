@@ -110,8 +110,7 @@ export function PurchasesDetail(p: {
         gRows.set(rKey, row);
       }
       row.qtyBySize.set(sizeKey, (row.qtyBySize.get(sizeKey) ?? 0n) + q);
-      const absQty = Math.abs(Number(ln.quantity)) || 0;
-      if (absQty > 0) {
+      if (q !== 0n) {
         row.labelLines.push({
           skuId: ln.skuId,
           productCode: row.code,
@@ -119,7 +118,7 @@ export function PurchasesDetail(p: {
           colorName: row.color,
           fitName: row.fit,
           sizeName: sizeLabel,
-          quantity: absQty,
+          quantity: ln.quantity,
         });
       }
       row.netQty += q;
@@ -212,8 +211,8 @@ export function PurchasesDetail(p: {
                 colorName: ln.snapshot.colorName ?? '',
                 fitName: ln.snapshot.fitName ?? '',
                 sizeName: ln.snapshot.sizeName ?? '',
-                quantity: Math.abs(Number(ln.quantity)) || 0,
-              })).filter(x => x.quantity > 0)}
+                quantity: ln.quantity,
+              }))}
             />
           )}
           {header.status === 'APPROVED' && (

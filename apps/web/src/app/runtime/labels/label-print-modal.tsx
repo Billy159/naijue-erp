@@ -102,7 +102,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   };
 
   const handleSyncEditedTemplate = async () => {
-    if (!editSession) return;
+    if (!editSession || printing) return;
     setSyncingEdit(true); setErrorMsg(null);
     try {
       const latest = await pollLabelBarTenderEdit(editSession.editId);
@@ -140,7 +140,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
 
   const handlePrint = async () => {
     const pending = visibleItems.filter(it => !printedKeys.has(it.skuId));
-    if (pending.length === 0) return;
+    if (pending.length === 0 || syncingEdit || refreshingStale) return;
     if (!bridgeReady) { setErrorMsg('本机打印小助手未连接或未检测到 BarTender 10.1，请先安装/启动最新版 Windows 小助手'); return; }
     if (!printerName) { setErrorMsg('请先选择标签打印机'); return; }
     setPrinting(true); setErrorMsg(null); setSuccessMsg(null); setStaleDetected(false);
@@ -208,7 +208,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         {curBatch.missingTemplates.length > 0 && <div className="lp-alert lp-alert-warn" role="status"><strong>待补模板/失效规格（以下 {curBatch.missingTemplates.length} 项未参与本次打印）：</strong><span>{curBatch.missingTemplates.map(m => `${m.productCode} ${m.productName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
         {curBatch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {curBatch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{curBatch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
         {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请逐组换带打印：</span>{widthGroups.map(g => <button key={g.width} type="button" disabled={printing} className={`lp-chip ${selectedWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
-        {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
+        {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit || printing}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
         {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
         {successMsg && <div className="lp-alert lp-alert-ok" role="status">{successMsg}</div>}
         <div className="lp-modal-body">
@@ -250,7 +250,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         <div className="lp-modal-foot">
           {printProgress && <span className="lp-muted" style={{ marginRight: 'auto' }}>{printProgress}</span>}
           <button type="button" className="btn" onClick={onClose} disabled={printing}>关闭</button>
-          <button type="button" className="btn primary" onClick={() => void handlePrint()} disabled={printing || remainingItems.length === 0 || !bridgeReady}>{printing ? '正在打印…' : remainingItems.length === 0 ? '全部已发送打印' : `确认打印 ${totalQty} 张${kindLabel}`}</button>
+          <button type="button" className="btn primary" onClick={() => void handlePrint()} disabled={printing || syncingEdit || refreshingStale || remainingItems.length === 0 || !bridgeReady}>{printing ? '正在打印…' : remainingItems.length === 0 ? '全部已发送打印' : `确认打印 ${totalQty} 张${kindLabel}`}</button>
         </div>
       </div>
     </div>
