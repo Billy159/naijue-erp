@@ -406,6 +406,13 @@ export class PostgresFinanceStore implements FinanceStore {
           requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "单据已被其他人修改，请刷新后再试");
           await assertNotPairedHistoricalCompanion(query, existing);
           existingOriginKind = String(existing.origin_kind);
+          if (existingOriginKind === "TPLUS_HISTORY" && String(existing.number).endsWith("-CASH")) {
+            requireDomain(
+              v.partyKind === existing.party_kind && v.partyId === existing.party_id,
+              "INVALID_FINANCE_INPUT",
+              "历史进货单现结单不可更改往来单位（须与原进货单保持一致）",
+            );
+          }
           if (v.docKind === "EXPENSE" || v.docKind === "OTHER_INCOME") {
             const totalMinor = parsePositiveMoney(v.totalAmount);
             const settleMinor = v.settlements.reduce((acc, s) => acc + parsePositiveMoney(s.amount), 0n);

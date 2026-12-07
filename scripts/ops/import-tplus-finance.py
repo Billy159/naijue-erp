@@ -644,8 +644,11 @@ def build_migration_sql(
             if delta == ZERO:
                 opening_party_net[(pkind, pid)] = (prev_date, prev_val)
             else:
-                next_date = odate if prev_date is None else min(prev_date, odate)
-                opening_party_net[(pkind, pid)] = (next_date, prev_val + delta)
+                if prev_date is not None and prev_date != odate:
+                    raise ValueError(
+                        f"Conflicting non-zero opening dates ({prev_date} vs {odate}) for counterparty {pkind}:{code or name}"
+                    )
+                opening_party_net[(pkind, pid)] = (odate, prev_val + delta)
 
     lines.append("CREATE TEMP TABLE _tplus_opening_parties (party_kind text NOT NULL, party_id uuid NOT NULL, PRIMARY KEY (party_kind, party_id)) ON COMMIT DROP;")
     for (pkind, pid), (odate, net_val) in opening_party_net.items():
@@ -947,11 +950,11 @@ def build_migration_sql(
             where_sql_guard=ps_guard,
         )
     for pnum, pdate, pkind, pid, cash_rows, sql_guard in (ps_cash_docs if os.path.exists(purchase_xlsx) else []):
-        # Guard against any legacy split T-{pnum}#CASH% row already edited by an operator (version > 1), regardless of party_kind
+        # Guard against any edited legacy T-{pnum}#CASH% or standalone T-{pnum}-CASH-ZZ% transfer (version > 1)
         no_edited_legacy_cash = (
             f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
             f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
-            f"AND d.number LIKE {sql_str(f'T-{pnum}#CASH%')})"
+            f"AND (d.number LIKE {sql_str(f'T-{pnum}#CASH%')} OR d.number LIKE {sql_str(f'T-{pnum}-CASH-ZZ%')}))"
         )
         cash_emit_guard = f"({sql_guard}) AND ({no_edited_legacy_cash})" if sql_guard else no_edited_legacy_cash
         # Clean up any untouched version = 1 legacy split T-{pnum}#CASH% rows when safe to consolidate
