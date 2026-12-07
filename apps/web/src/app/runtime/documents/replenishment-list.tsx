@@ -114,18 +114,18 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
         {error && <p className="tc-empty" role="alert" style={{ textAlign: 'center', padding: '32px 12px' }}>{error} <button type="button" className="btn" onClick={() => loadList(applied, p.view.page, p.view.pageSize)}>重试</button></p>}
         {pageData ? (
           <>
-            <table style={{ minWidth: isSales ? 980 : 1170 }}>
+            <table style={{ minWidth: isSales ? 980 : 1204 }}>
               <colgroup>
                 {!isSales && <col style={{ width: 40 }} />}
-                <col style={{ width: 92 }} />
-                <col style={{ width: 142 }} />
-                <col style={{ width: 124 }} />
-                {!isSales && <col style={{ width: 154 }} />}
-                <col style={{ width: isSales ? 310 : 210 }} />
-                <col style={{ width: 54 }} />
-                <col style={{ width: 70 }} />
-                <col style={{ width: 186 }} />
-                <col style={{ width: isSales ? 104 : 130 }} />
+                <col style={{ width: 90 }} />
+                <col style={{ width: 138 }} />
+                <col style={{ width: 134 }} />
+                {!isSales && <col style={{ width: 150 }} />}
+                <col style={{ width: isSales ? 320 : 230 }} />
+                <col style={{ width: 52 }} />
+                <col style={{ width: 64 }} />
+                <col style={{ width: 162 }} />
+                <col style={{ width: isSales ? 110 : 144 }} />
               </colgroup>
               <thead>
                 <tr>
@@ -156,7 +156,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
                       </td>
                       <td className="tc-num">{o.totalQuantity}</td>
                       <td title={o.authorName}>{o.authorName}</td>
-                      <td style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.trackings.length ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%' }}><button type="button" className="btn tc-link" style={{ fontFamily: 'monospace', padding: 0, justifyContent: 'flex-start', textAlign: 'left', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} onClick={() => setLogisticsOrder(o)}>{o.trackings[0]!.no}</button>{o.trackings.length > 1 && <Tag size="small" style={{ flexShrink: 0 }}>{o.trackings.length}箱</Tag>}</span> : '—'}</td>
+                      <td style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.trackings.length ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%' }}><button type="button" className="btn tc-link" style={{ fontFamily: 'monospace', fontSize: 12, padding: 0, justifyContent: 'flex-start', textAlign: 'left', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} onClick={() => setLogisticsOrder(o)}>{o.trackings[0]!.no}</button>{o.trackings.length > 1 && <Tag size="small" style={{ flexShrink: 0 }}>{o.trackings.length}箱</Tag>}</span> : '—'}</td>
                       <td className="ui-action-cell">
                         <span style={{ display: 'inline-flex', gap: 6 }}>
                           <button type="button" className="btn tc-link" onClick={() => p.openDetail(o.id)}>查看</button>
