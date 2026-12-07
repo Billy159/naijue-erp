@@ -46,10 +46,10 @@ const serverCodes: Readonly<Record<number, readonly string[]>> = {
 function statusError(status: number, code?: string): HttpQueryError {
   const kinds: Readonly<Record<number, HttpQueryErrorKind>> = { 400: 'invalid-request', 401: 'unauthenticated',
     403: 'forbidden', 404: 'not-found', 408: 'aborted', 409: 'conflict', 413: 'too-large', 415: 'invalid-request',
-    501: 'not-implemented', 503: 'unavailable' };
+    422: 'invalid-request', 501: 'not-implemented', 503: 'unavailable' };
   const fallback: Readonly<Record<number, string>> = { 400: 'INVALID_QUERY', 401: 'UNAUTHENTICATED', 403: 'FORBIDDEN',
     404: 'NOT_FOUND', 408: 'READ_ABORTED', 409: 'CONFLICT', 413: 'READ_TOO_LARGE', 415: 'UNSUPPORTED_MEDIA_TYPE',
-    500: 'INTERNAL_ERROR', 501: 'NOT_IMPLEMENTED', 503: 'SERVICE_UNAVAILABLE' };
+    422: 'UNPROCESSABLE_ENTITY', 500: 'INTERNAL_ERROR', 501: 'NOT_IMPLEMENTED', 503: 'SERVICE_UNAVAILABLE' };
   return new HttpQueryError(kinds[status] ?? 'http', code ?? fallback[status] ?? 'HTTP_ERROR', status);
 }
 export interface HttpJsonQuery {
@@ -57,7 +57,7 @@ export interface HttpJsonQuery {
 }
 /** Construction is inert. One explicit call makes at most one structured JSON POST.
  * An endpoint may explicitly pass its shared server request budget; defaults stay 64 KiB. */
-export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetBytes?: number): HttpJsonQuery {
+export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetBytes?: number, extraServerCodes?: Readonly<Record<number, readonly string[]>>): HttpJsonQuery {
   if (typeof options?.fetch !== 'function') throw new TypeError('An injected fetch implementation is required.');
   const fetch = options.fetch;
   const base = resolveSameOriginBase(options.origin, options.basePath, {
@@ -112,7 +112,7 @@ export function createHttpJsonQuery(options: HttpQueryOptions, requestBudgetByte
             const error = data.error;
             if (error && typeof error === 'object' && !Array.isArray(error) && Object.keys(error).length === 2
               && 'code' in error && typeof error.code === 'string' && 'message' in error && typeof error.message === 'string'
-              && serverCodes[response.status]?.includes(error.code)) code = error.code;
+              && (serverCodes[response.status]?.includes(error.code) || extraServerCodes?.[response.status]?.includes(error.code))) code = error.code;
           }
         } catch { ensureActive(); /* Status remains authoritative for malformed error bodies. */ }
         throw statusError(response.status, code);

@@ -562,7 +562,7 @@ export class TransferProposalSession {
       try { if (!/^[1-9]\d{0,18}$/.test(row.quantity) || quantity(row.quantity) <= 0n) throw Error(); }
       catch { errors.push(`${transferProposalLineIdentity(row).productCode} / ${transferProposalLineIdentity(row).colorName} / ${transferProposalLineIdentity(row).fitName} / ${transferProposalLineIdentity(row).sizeName}：数量须为范围内的正整数。`); }
     }
-    this.#publish({ errors, notice: errors.length ? '草稿未通过校验，未发送业务命令。' : '本地草稿校验通过；尚未保存。仍需可信准备服务提供已批准编号及原生快照事实。' });
+    this.#publish({ errors, notice: errors.length ? '草稿未通过校验，未发送业务命令。' : null });
     return errors.length ? null : draft;
   }
   reset(discardConfirmed = false): boolean {

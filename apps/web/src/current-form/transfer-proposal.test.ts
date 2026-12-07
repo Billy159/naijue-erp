@@ -44,7 +44,8 @@ test('proposal is inert; real candidate selections preserve full SKU and unavail
     assert.equal('number' in draft, false);
     assert.equal('id' in draft, false);
     assert.ok(Object.isFrozen(draft.lines));
-    assert.match(session.getSnapshot().notice!, /尚未保存/);
+    assert.equal(session.getSnapshot().notice, null);
+    assert.deepEqual(session.getSnapshot().errors, []);
     assert.equal(session.getSnapshot().dirty, true);
     assert.deepEqual(calls, ['FROM', 'TO', 'product', 'sku']);
 });
