@@ -246,7 +246,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       }
       let customerPricing: SalesDetailCustomerPricing | undefined;
       if (row.customer_price_tier !== undefined) {
-        const balanceRows = (await query(`/* sales-detail:customer-balance */ SELECT COALESCE(SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)), 0)::numeric(18,2)::text AS customer_balance FROM naijue_erp.sales_header sh WHERE sh.customer_id = $1::uuid AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER'`, [header.customerId])).rows;
+        const balanceRows = (await query(`/* sales-detail:customer-balance */ SELECT ROUND(COALESCE(SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)), 0)::numeric, 2)::text AS customer_balance FROM naijue_erp.sales_header sh WHERE sh.customer_id = $1::uuid AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER'`, [header.customerId])).rows;
         const balanceVal = balanceRows[0]?.customer_balance;
         customerPricing = {
           priceTier: isCustomerPriceTier(row.customer_price_tier) ? row.customer_price_tier : DEFAULT_CUSTOMER_PRICE_TIER,

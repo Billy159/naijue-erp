@@ -110,10 +110,10 @@ export class PostgresNativeSalesFacts {
       // Serialize concurrent approvals for the same credit-limited customer so two
       // simultaneous orders cannot both observe the same pre-commit balance and exceed credit_limit.
       await this.query("/* native-sales-facts:credit-lock */ SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:customer-credit:${h.customerId}`]);
-      const balanceRow = (await this.query(`/* native-sales-facts:credit-balance */ SELECT COALESCE(SUM(sh.net_due - COALESCE((
+      const balanceRow = (await this.query(`/* native-sales-facts:credit-balance */ SELECT ROUND(COALESCE(SUM(sh.net_due - COALESCE((
         SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
         FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
-      ), 0)), 0)::numeric(18,2)::text AS balance FROM naijue_erp.sales_header sh
+      ), 0)), 0)::numeric, 2)::text AS balance FROM naijue_erp.sales_header sh
         WHERE sh.customer_id = $1::uuid AND sh.id <> $2::uuid AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER'`, [h.customerId, h.id])).rows[0];
       existingBalance = moneyFromSql(balanceRow?.balance ?? "0.00");
     }
