@@ -15,7 +15,7 @@ const parseItems = (raw: unknown) => !Array.isArray(raw) ? [] : raw.flatMap(x =>
 const parseTrackings = (raw: unknown) => {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>(), out: { readonly no: string; readonly carrier: string }[] = [];
-  for (const e of raw) { const no = (typeof e === "string" ? e : e && typeof e === "object" ? String((e as { no?: unknown }).no ?? "") : "").trim().toUpperCase(); if (!no || no.length > 64 || seen.has(no)) continue; seen.add(no); out.push({ no, carrier: inferCourierCarrier(no).name }); }
+  for (const e of raw) { const no = (typeof e === "string" ? e : e && typeof e === "object" ? String((e as { no?: unknown }).no ?? "") : "").trim().toUpperCase(); if (!no) continue; if (no.length > 64) throw new ReplenishmentError("INVALID_TRACKING", "物流单号长度不能超过 64 位", 400); if (seen.has(no)) continue; seen.add(no); out.push({ no, carrier: inferCourierCarrier(no).name }); }
   return out;
 };
 const pubConfig = (cfg: Awaited<ReturnType<ReplenishmentStorePort["getConfig"]>>) => ({ publicPath: cfg.publicPath, printWindowStart: cfg.printWindowStart, printWindowEnd: cfg.printWindowEnd, bufferMinutes: cfg.bufferMinutes, sfSenderPhoneLast4: cfg.sfSenderPhoneLast4, sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, printerName: cfg.printerName, printerStatus: cfg.printerStatus, printerErrorMessage: cfg.printerErrorMessage, printerHeartbeatAt: cfg.printerHeartbeatAt, printToken: cfg.printToken });
@@ -66,6 +66,6 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
     app.post("/replenishment/public/:token/orders/:id/withdraw", async (req, reply) => { if (!(await reqPub(req, reply, true))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>, h = String(b.hallId ?? "").trim(); if (!h) throw new ReplenishmentError("INVALID_STORE", "缺少所属营业厅信息，无法撤回"); return { order: await store.withdrawOrder(String((req.params as { id?: string }).id ?? ""), h, "WECHAT") }; });
     app.get("/replenishment/public/:token/tracking/:trackingNo", async (req, reply) => { if (!(await reqPub(req, reply))) return; return resolveTracking(String((req.params as { trackingNo?: string }).trackingNo ?? "")); });
     app.post("/replenishment/print-agent/poll", async (req, reply) => { if (!(await reqPrint(req, reply))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; return store.pollForPrintAgent({ printerName: typeof b.printerName === "string" ? b.printerName.slice(0, 200) : null, printerStatus: b.printerStatus === "ERROR" ? "ERROR" : "ONLINE", errorMessage: typeof b.errorMessage === "string" ? b.errorMessage.slice(0, 500) : null }); });
-    app.post("/replenishment/print-agent/:id/ack", async (req, reply) => { if (!(await reqPrint(req, reply))) return; return store.markPrinted(String((req.params as { id?: string }).id ?? "")); });
+    app.post("/replenishment/print-agent/:id/ack", async (req, reply) => { if (!(await reqPrint(req, reply))) return; return store.markPrinted(String((req.params as { id?: string }).id ?? ""), true); });
   };
 }

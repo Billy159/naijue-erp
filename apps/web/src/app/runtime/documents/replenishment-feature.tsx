@@ -24,7 +24,7 @@ export function createReplenishmentFeature(options: ReadyPageOptions, navigate: 
       const initial = prefillOrder; prefillOrder = null;
       root.render(<ReplenishmentEditor role={role} defaultHallId={principal.hallId} defaultAuthorName={principal.staffName ?? principal.loginName} initialPrefill={initial} scope={scope} client={client} back={() => void navigate('replenish')} onCreated={() => void navigate('replenish')} notify={notify} />);
     } else if (route.startsWith('replenish/view/')) {
-      root.render(<ReplenishmentDetail id={decodeURIComponent(route.slice('replenish/view/'.length))} role={role} scope={scope} httpOptions={session.http} client={client} newRequestKey={options.newRequestKey} back={() => void navigate('replenish')} openTransferEdit={tid => void navigate(`transfer/edit/${encodeURIComponent(tid)}`)} onWithdrawnToEdit={openWithdrawnEditor} notify={notify} denied={denied} />);
+      root.render(<ReplenishmentDetail id={decodeURIComponent(route.slice('replenish/view/'.length))} role={role} scope={scope} httpOptions={session.http} client={client} newRequestKey={options.newRequestKey} back={() => void navigate('replenish')} openTransferEdit={tid => void navigate(`transfer/view/${encodeURIComponent(tid)}`)} onWithdrawnToEdit={openWithdrawnEditor} notify={notify} denied={denied} />);
     } else void navigate('replenish');
     return { canLeave: () => true, dispose() { root.unmount(); host.replaceChildren(); } };
   }

@@ -52,8 +52,12 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     if (!hallId) { showToast('请选择所属门店'); return; }
     if (!items.length && !note.trim()) { showToast('请先轻点尺码选货，或在备注栏填写需求'); return; }
     setBusy(true);
-    try { const r = await client.createOrder({ hallId, authorName, note, items }); setCart({}); setNote(''); setActiveProduct(null); setSearch(''); setOrders((await client.listOrders(hallId)).items); setSubTab('list'); showToast(`已提交 ${r.order.number}！10 分钟内可撤回`); }
-    catch (e) { showToast(e instanceof Error ? e.message : '提交失败'); } finally { setBusy(false); }
+    try {
+      const r = await client.createOrder({ hallId, authorName, note, items });
+      setCart({}); setNote(''); setActiveProduct(null); setSearch(''); setSubTab('list');
+      showToast(`已提交 ${r.order.number}！10 分钟内可撤回`);
+      try { setOrders((await client.listOrders(hallId)).items); } catch {}
+    } catch (e) { showToast(e instanceof Error ? e.message : '提交失败'); } finally { setBusy(false); }
   };
   const withdraw = async (id: string) => {
     try {
@@ -126,7 +130,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
                 <div style={{ color: '#86909c', marginBottom: 6 }}>{formatBeijingTime(o.createdAt)} · {o.authorName} · 共 {o.totalQuantity} 件</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{o.categories.length ? o.categories.map(c => <span key={c.categoryName} style={{ background: '#f2f3f5', color: '#4e5969', padding: '2px 7px', borderRadius: 4 }}>{c.categoryName} {c.quantity}</span>) : <span style={{ color: '#86909c' }}>仅备注</span>}</div>
                 {o.note && <div style={{ color: '#86909c', marginTop: 6 }}>备注：{o.note}</div>}
-                {o.canWithdraw && <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f2f3f5', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ background: '#e8f3ff', color: '#165dff', padding: '2px 8px', borderRadius: 4 }}>10分钟缓冲中</span><button type="button" onClick={() => void withdraw(o.id)} style={{ border: 0, background: 'transparent', color: '#165dff', fontWeight: 500, cursor: 'pointer' }}>撤回</button></div>}
+                {o.canWithdraw && o.source === 'WECHAT' && <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f2f3f5', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ background: '#e8f3ff', color: '#165dff', padding: '2px 8px', borderRadius: 4 }}>10分钟缓冲中</span><button type="button" onClick={() => void withdraw(o.id)} style={{ border: 0, background: 'transparent', color: '#165dff', fontWeight: 500, cursor: 'pointer' }}>撤回</button></div>}
                 {isDone && o.trackings.map((tk, idx) => { const tr = tracksByNo[tk.no]; return <div key={tk.no} style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f2f3f5' }}><div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}><span style={{ fontFamily: 'monospace', fontWeight: 500 }}>{o.trackings.length > 1 ? `箱${idx + 1} · ` : ''}{tk.carrier} {tk.no}</span><button type="button" onClick={() => { void navigator.clipboard?.writeText(tk.no).catch(() => {}); showToast(`已复制 ${tk.no}`); }} style={{ border: 0, background: 'transparent', color: '#165dff', cursor: 'pointer' }}>复制</button></div>{tr?.tracks.length ? <div style={{ background: '#f7f8fa', borderRadius: 8, padding: 8, color: '#4e5969' }}>{tr.tracks[0]!.time} {tr.tracks[0]!.description}</div> : <div style={{ background: '#f7f8fa', borderRadius: 8, padding: '6px 8px', display: 'flex', justifyContent: 'space-between', color: '#86909c' }}><span>点击直查完整物流</span><a href={tr?.queryUrl ?? `https://www.kuaidi100.com/chaxun?nu=${encodeURIComponent(tk.no)}`} target="_blank" rel="noopener noreferrer" style={{ color: '#165dff', textDecoration: 'none' }}>查轨迹 →</a></div>}</div>; })}
                 {isDone && !o.trackings.length && <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f2f3f5', color: '#86909c' }}>已完成（无单号 / 自送）</div>}
               </div>
