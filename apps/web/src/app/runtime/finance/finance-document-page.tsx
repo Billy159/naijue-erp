@@ -952,29 +952,29 @@ export function FinanceBookkeepingPage(props: {
     <section className="fin-workbench">
       <div className="fin-tabs-bar">
         <div className="fin-tabs">
-          <button type="button" className={`fin-tab ${tab === 'expenses' ? 'active' : ''}`} disabled={uncertainTransfer} onClick={() => switchTab('expenses')}>
+          <button type="button" className={`fin-tab ${tab === 'expenses' ? 'active' : ''}`} disabled={saving || uncertainTransfer} onClick={() => switchTab('expenses')}>
             支出单 <span className="fin-tab-cnt">{pageData?.tabCounts.expense ?? 0}</span>
           </button>
-          <button type="button" className={`fin-tab ${tab === 'receipts' ? 'active' : ''}`} disabled={uncertainTransfer} onClick={() => switchTab('receipts')}>
+          <button type="button" className={`fin-tab ${tab === 'receipts' ? 'active' : ''}`} disabled={saving || uncertainTransfer} onClick={() => switchTab('receipts')}>
             收款单 <span className="fin-tab-cnt">{pageData?.tabCounts.receipt ?? 0}</span>
           </button>
-          <button type="button" className={`fin-tab ${tab === 'transfers' ? 'active' : ''}`} disabled={uncertainTransfer} onClick={() => switchTab('transfers')}>
+          <button type="button" className={`fin-tab ${tab === 'transfers' ? 'active' : ''}`} disabled={saving || uncertainTransfer} onClick={() => switchTab('transfers')}>
             账户转账 <span className="fin-tab-cnt">{pageData?.tabCounts.transfer ?? 0}</span>
           </button>
         </div>
         <div className="fin-actions">
-          <button type="button" className="btn" onClick={() => void exportList()}>导出列表</button>
+          <button type="button" className="btn" disabled={saving || uncertainTransfer} onClick={() => void exportList()}>导出列表</button>
           {tab === 'expenses' && (
-            <button type="button" className="btn primary" onClick={() => setEditor(makeBlankEditor(subFilter === 'SECONDARY' ? 'PAYMENT' : 'EXPENSE', refs))}>+ 新建支出单</button>
+            <button type="button" className="btn primary" disabled={saving || uncertainTransfer} onClick={() => setEditor(makeBlankEditor(subFilter === 'SECONDARY' ? 'PAYMENT' : 'EXPENSE', refs))}>+ 新建支出单</button>
           )}
           {tab === 'receipts' && (
-            <button type="button" className="btn primary" onClick={() => setEditor(makeBlankEditor(subFilter === 'SECONDARY' ? 'OTHER_INCOME' : 'RECEIPT', refs))}>+ 新建收款单</button>
+            <button type="button" className="btn primary" disabled={saving || uncertainTransfer} onClick={() => setEditor(makeBlankEditor(subFilter === 'SECONDARY' ? 'OTHER_INCOME' : 'RECEIPT', refs))}>+ 新建收款单</button>
           )}
         </div>
       </div>
 
       {error && <div className="fin-impact-bar error" style={{ margin: '10px 16px 0' }}>{error}</div>}
-      {tab === 'transfers' && uncertainTransfer && (
+      {uncertainTransfer && (
         <div className="fin-impact-bar error" style={{ margin: '8px 16px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <span>上次转账提交结果待确认：请直接重试以防重复扣款；若已在列表中确认到账，可清除待确认状态。</span>
           <button
