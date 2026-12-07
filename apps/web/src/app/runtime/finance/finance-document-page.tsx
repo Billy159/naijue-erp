@@ -66,6 +66,8 @@ export interface FinanceDocumentPageProps {
   readonly initialDocId: string | null;
   readonly client: FinanceHttpClient;
   readonly newRequestKey: () => string;
+  readonly pendingWriteKeys?: Map<string, string>;
+  readonly onUnresolvedWriteChange?: (unresolved: boolean) => void;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   readonly onOpenDocument: (docKind: FinanceDocKind, id: string | null) => void;
   readonly notify?: ((message: string) => void) | undefined;
@@ -146,7 +148,7 @@ function sumDraftAmounts(items: readonly { amount: string }[]): number {
 }
 
 export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
-  const { docKind, client, newRequestKey, onAccessFailure, onOpenDocument, notify } = props;
+  const { docKind, client, newRequestKey, pendingWriteKeys, onUnresolvedWriteChange, onAccessFailure, onOpenDocument, notify } = props;
   const label = DOC_KIND_LABELS[docKind];
 
   const [refs, setRefs] = useState<FinanceReferencesResult | null>(null);
@@ -175,12 +177,18 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
   const [detailMeta, setDetailMeta] = useState<FinanceDocumentDetail | null>(null);
   const [editorLoading, setEditorLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [hasUnresolvedWrite, setHasUnresolvedWrite] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [catKeyword, setCatKeyword] = useState('');
   const [partyKeyword, setPartyKeyword] = useState('');
   const [confirmAction, setConfirmAction] = useState<'UNAPPROVE' | 'VOID' | null>(null);
   // Preserve stable requestKey across retries of identical payload so lost responses never create duplicate documents
   const pendingRequestRef = useRef<{ fingerprint: string; key: string } | null>(null);
+
+  const updateUnresolvedWrite = (busy: boolean) => {
+    setHasUnresolvedWrite(busy);
+    onUnresolvedWriteChange?.(busy);
+  };
 
   const handleError = (err: unknown, setter: (msg: string) => void) => {
     if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) {
@@ -362,12 +370,14 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
   const saveDocument = async (action: 'SAVE_DRAFT' | 'SAVE_AND_APPROVE') => {
     if (!draft || saving) return;
     setSaving(true);
+    updateUnresolvedWrite(true);
     setEditorError(null);
     const values = buildPayloadValues(draft);
     const fingerprint = JSON.stringify({ action, id: draft.id, expectedVersion: draft.version, values });
-    const requestKey = pendingRequestRef.current?.fingerprint === fingerprint
-      ? pendingRequestRef.current.key
-      : newRequestKey();
+    const cachedKey = pendingWriteKeys?.get(fingerprint)
+      ?? (pendingRequestRef.current?.fingerprint === fingerprint ? pendingRequestRef.current.key : undefined);
+    const requestKey = cachedKey ?? newRequestKey();
+    pendingWriteKeys?.set(fingerprint, requestKey);
     pendingRequestRef.current = { fingerprint, key: requestKey };
     try {
       const res = await client.executeDocumentCommand({
@@ -377,15 +387,21 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
         expectedVersion: draft.version,
         values,
       });
+      pendingWriteKeys?.delete(fingerprint);
       pendingRequestRef.current = null;
+      updateUnresolvedWrite(false);
       notify?.(action === 'SAVE_AND_APPROVE' ? `${label} ${res.number} 已保存并审核，余额已实时更新。` : `${label} ${res.number} 草稿已保存。`);
       await Promise.all([loadRefs(), openDetail(res.documentId)]);
       onOpenDocument(docKind, res.documentId);
     } catch (err) {
-      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden')) {
+      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
+        pendingWriteKeys?.delete(fingerprint);
         pendingRequestRef.current = null;
+        updateUnresolvedWrite(false);
+        handleError(err, setEditorError);
+      } else {
+        handleError(err, msg => setEditorError(`${msg}（单据可能已提交，请直接重试以防重复记账）`));
       }
-      handleError(err, setEditorError);
     } finally {
       setSaving(false);
     }
@@ -395,27 +411,40 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
     if (!draft?.id || !draft.version || saving) return;
     setConfirmAction(null);
     setSaving(true);
+    updateUnresolvedWrite(true);
     setEditorError(null);
+    const fingerprint = JSON.stringify({ action, id: draft.id, expectedVersion: draft.version });
+    const requestKey = pendingWriteKeys?.get(fingerprint) ?? newRequestKey();
+    pendingWriteKeys?.set(fingerprint, requestKey);
     try {
       const res = await client.executeDocumentCommand({
         action,
-        requestKey: newRequestKey(),
+        requestKey,
         id: draft.id,
         expectedVersion: draft.version,
       });
+      pendingWriteKeys?.delete(fingerprint);
+      updateUnresolvedWrite(false);
       const msg = action === 'APPROVE' ? `单据 ${res.number} 已审核生效。`
         : action === 'UNAPPROVE' ? `单据 ${res.number} 已弃审恢复草稿，现在可直接修改后重新审核。`
         : `单据 ${res.number} 已作废。`;
       notify?.(msg);
       await Promise.all([loadRefs(), openDetail(res.documentId)]);
     } catch (err) {
-      handleError(err, setEditorError);
+      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
+        pendingWriteKeys?.delete(fingerprint);
+        updateUnresolvedWrite(false);
+        handleError(err, setEditorError);
+      } else {
+        handleError(err, msg => setEditorError(`${msg}（操作结果未确认，请直接重试或刷新核对）`));
+      }
     } finally {
       setSaving(false);
     }
   };
 
   const backToList = () => {
+    if (saving || hasUnresolvedWrite) return;
     setMode('list');
     setDraft(null);
     setDetailMeta(null);
@@ -437,7 +466,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
             <div className="fin-sub">{DOC_SUBTITLES[docKind]}</div>
           </div>
           <div className="fin-actions">
-            <button className="btn" type="button" onClick={backToList} disabled={saving}>返回列表</button>
+            <button className="btn" type="button" onClick={backToList} disabled={saving || hasUnresolvedWrite}>返回列表</button>
             {editable && (
               <>
                 <button className="btn" type="button" onClick={() => void saveDocument('SAVE_DRAFT')} disabled={saving}>保存草稿</button>

@@ -53,14 +53,19 @@ def sql_str(val: str | None) -> str:
     return "'" + val.replace("'", "''") + "'"
 
 
+_DECIMAL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
 def to_dec(val: str | None) -> Decimal:
     if not val:
         return ZERO
-    s = str(val).strip().replace(",", "")
+    s = str(val).strip()
     if not s:
         return ZERO
+    if not _DECIMAL_RE.match(s):
+        raise ValueError(f"Invalid decimal amount value: {val!r}")
     try:
-        return Decimal(s).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return Decimal(s.replace(",", "")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     except decimal.InvalidOperation as exc:
         raise ValueError(f"Invalid decimal amount value: {val!r}") from exc
 
@@ -249,12 +254,19 @@ def build_migration_sql(
     existing_other_by_name = db_lookup.get("other_party_name", {})
     existing_other_code_by_id = {v: k for k, v in existing_other_by_code.items()}
 
-    # Helper: fuzzy/prefix match account name
+    # Helper: exact name match first, then unique numeric prefix (never silently pick one of multiple colliding prefixes)
     acc_by_code: dict[str, str] = {}
+    ambiguous_acc_codes: set[str] = set()
     for aname, aid in acc_by_name.items():
         m = re.match(r"^(\d{4,6})", aname)
         if m:
-            acc_by_code[m.group(1)] = aid
+            code_prefix = m.group(1)
+            if code_prefix in acc_by_code and acc_by_code[code_prefix] != aid:
+                ambiguous_acc_codes.add(code_prefix)
+            else:
+                acc_by_code[code_prefix] = aid
+    for dup_code in ambiguous_acc_codes:
+        acc_by_code.pop(dup_code, None)
 
     def find_account_id(name: str | None) -> str | None:
         if not name:
@@ -263,8 +275,12 @@ def build_migration_sql(
         if s in acc_by_name:
             return acc_by_name[s]
         m = re.match(r"^(\d{4,6})", s)
-        if m and m.group(1) in acc_by_code:
-            return acc_by_code[m.group(1)]
+        if m:
+            if m.group(1) in ambiguous_acc_codes:
+                stats["ambiguous_accounts"] += 1
+                return None
+            if m.group(1) in acc_by_code:
+                return acc_by_code[m.group(1)]
         matches = [aid for aname, aid in acc_by_name.items() if s in aname or aname in s]
         if len(matches) == 1:
             return matches[0]
@@ -1842,7 +1858,11 @@ def main() -> int:
     parser.add_argument("--archive-dir", default=DEFAULT_ARCHIVE_DIR, help="Path to T+ export folder")
     parser.add_argument("--bank-transfers-xlsx", default=None, help="Optional T+ 银行存取款单列表.xlsx")
     parser.add_argument("--other-receivables-xlsx", default=None, help="Optional T+ 其他应收单列表.xlsx")
-    parser.add_argument("--psql-cmd", default=None, help="Shell command prefix to invoke psql (e.g. 'ssh ... docker exec -i ... psql -U ... -d ...')")
+    parser.add_argument(
+        "--psql-cmd",
+        required=True,
+        help="Required shell command prefix to invoke psql for live ERP reference lookup (and SQL execution unless --dry-run is set)",
+    )
     parser.add_argument("--sql-out", default=None, help="Write generated SQL to file")
     parser.add_argument("--dry-run", action="store_true", help="Parse and summarize without executing SQL")
     args = parser.parse_args()

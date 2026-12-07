@@ -35,6 +35,8 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
   const { session } = options;
   const client = createFinanceHttpClient(session.http);
   const access = (kind: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind });
+  const pendingWriteKeys = new Map<string, string>();
+  let unresolvedWrite = false;
 
   const prepare = (route: string): Promise<unknown> => {
     if (route === 'settings/finance-categories') return import('./finance-categories-page.tsx');
@@ -67,15 +69,18 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
           initialDocId={docRoute.id}
           client={client}
           newRequestKey={options.newRequestKey}
+          pendingWriteKeys={pendingWriteKeys}
+          onUnresolvedWriteChange={busy => { unresolvedWrite = busy; }}
           onAccessFailure={access}
           onOpenDocument={(kind, id) => {
+            if (unresolvedWrite) return;
             const base = DOC_KIND_ROUTES[kind];
             void navigate(id ? `${base}/${encodeURIComponent(id)}` : base);
           }}
           notify={options.notify}
         />,
       );
-      return { dispose, canLeave: () => true };
+      return { dispose, canLeave: () => !unresolvedWrite };
     }
 
     if (route === 'finance/reconciliation' || route === 'finance/accounts' || route === 'finance/expense-stats') {
@@ -114,5 +119,13 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
     throw new Error('未找到对应的财务页面。');
   }
 
-  return { prepare, mount, hasUnresolvedWrite: () => false, dispose() {} };
+  return {
+    prepare,
+    mount,
+    hasUnresolvedWrite: () => unresolvedWrite,
+    dispose() {
+      unresolvedWrite = false;
+      pendingWriteKeys.clear();
+    },
+  };
 }
