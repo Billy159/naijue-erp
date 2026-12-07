@@ -900,6 +900,14 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.equal(saveCalls.length, 0, 'Invalid decimal quantity in inline draft row must block SAVE instead of being silently dropped');
     assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave, 'Invalid draft row must not commit partial rows');
     assert.match(dom.window.document.body.textContent ?? '', /数量必须为整数/);
+    // Pressing Enter in search box while draft row has invalid decimal must NOT open picker or discard valid cell '2'
+    await actFn!(async () => {
+      draftSearch.focus();
+      draftSearch.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 20));
+    });
+    assert.equal(draftSearch.getAttribute('aria-expanded'), 'false', 'Enter in search box must be blocked while draft row contains invalid decimal');
+    assert.equal(pendingInputs[0]!.value, '2', 'Blocked Enter must keep valid pending cell value intact');
     // Fix invalid cell to empty so draft has valid '2', then click draft-clear -> must clear without committing
     await actFn!(async () => {
       setter.call(pendingInputs[1]!, '');

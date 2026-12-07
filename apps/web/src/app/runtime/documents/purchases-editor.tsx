@@ -472,7 +472,21 @@ export function PurchasesEditor(p: {
       });
   };
 
+  const guardPendingBeforeSwitch = (): boolean => {
+    const cur = pendingProdRef.current;
+    if (!cur) return true;
+    const nonEmpty = Object.values(cur.quantities).map(v => v.trim()).filter(Boolean);
+    if (!nonEmpty.length) return true;
+    if (nonEmpty.some(raw => normalizeCellQty(raw, businessTypeRef.current) === null)) {
+      setError(`「${cur.product.code}」待录入行数量必须为整数，请先修正或点击删除后再切换商品。`);
+      return false;
+    }
+    if (cur.colorId && cur.fitId) commitPendingDraft();
+    return true;
+  };
+
   const openProductPicker = (q = prodQuery) => {
+    if (!guardPendingBeforeSwitch()) return;
     setAnchor('PRODUCT');
     searchProducts(q, 1);
   };
@@ -525,6 +539,7 @@ export function PurchasesEditor(p: {
   };
 
   const selectProduct = async (prod: CurrentFormProduct) => {
+    if (!guardPendingBeforeSwitch()) return;
     const seq = ++selectSeqRef.current;
     const isStale = () => selectSeqRef.current !== seq || p.scope.signal.aborted;
     setAnchor(null);
@@ -1547,17 +1562,7 @@ export function PurchasesEditor(p: {
               value={prodQuery}
               onChange={event => {
                 const nextVal = event.target.value;
-                if (pendingProdRef.current) {
-                  const pendingRaws = Object.values(pendingProdRef.current.quantities).map(v => v.trim()).filter(Boolean);
-                  const hasInvalidPending = pendingRaws.some(raw => normalizeCellQty(raw, businessTypeRef.current) === null);
-                  if (hasInvalidPending) {
-                    setError(`「${pendingProdRef.current.product.code}」待录入行数量必须为整数，请先修正或点击删除后再搜索下一款。`);
-                    return;
-                  }
-                  if (pendingRaws.length > 0 && pendingProdRef.current.colorId && pendingProdRef.current.fitId) {
-                    commitPendingDraft();
-                  }
-                }
+                if (!guardPendingBeforeSwitch()) return;
                 dismissedQueryRef.current = null;
                 selectSeqRef.current++;
                 pendingProdRef.current = null;
