@@ -20,14 +20,14 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
   );
 }
 
-export function ReplenishmentShipModal(p: { targets: readonly ReplenishmentOrderSummaryDto[]; onClose: () => void; onConfirm: (orderIds: readonly string[], trackings: readonly string[]) => Promise<void> }) {
+export function ReplenishmentShipModal(p: { targets: readonly ReplenishmentOrderSummaryDto[]; onClose: () => void; onConfirm: (orderIds: readonly string[], trackings: readonly string[], expectedStatus: 'PENDING' | 'COMPLETED') => Promise<void> }) {
   const isEdit = p.targets.length === 1 && p.targets[0]!.status === 'COMPLETED';
   const [tags, setTags] = useState<string[]>(() => (isEdit ? p.targets[0]!.trackings.map(t => t.no) : []));
   const [input, setInput] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { if (p.targets.length) { setTags(isEdit ? p.targets[0]!.trackings.map(t => t.no) : []); setInput(''); setErr(''); setTimeout(() => ref.current?.focus(), 60); } }, [p.targets, isEdit]);
   if (!p.targets.length) return null;
   const ids = p.targets.map(t => t.id);
-  const commit = async (list: readonly string[]) => { setBusy(true); setErr(''); try { await p.onConfirm(ids, list); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '保存发货信息失败'); } finally { setBusy(false); } };
+  const commit = async (list: readonly string[]) => { setBusy(true); setErr(''); try { await p.onConfirm(ids, list, isEdit ? 'COMPLETED' : 'PENDING'); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '保存发货信息失败'); } finally { setBusy(false); } };
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return; e.preventDefault(); const v = input.trim().toUpperCase();
     if (!v) { if (tags.length && !busy) void commit(tags); return; }

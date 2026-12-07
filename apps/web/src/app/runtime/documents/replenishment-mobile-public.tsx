@@ -20,7 +20,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   const stopCamera = () => { setScanning(false); streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; };
 
   useEffect(() => { void client.listStores().then(r => { setStores(r.stores); if ((!hallId || !r.stores.some(s => s.hallId === hallId)) && r.stores[0]) setHallId(r.stores[0].hallId); }, e => setLinkError(e instanceof Error ? e.message : '补货表链接无效')); return () => stopCamera(); }, [client]);
-  useEffect(() => { if (!hallId) return; try { localStorage.setItem(LS_HALL, hallId); } catch {} void client.listOrders(hallId).then(r => setOrders(r.items), () => {}); }, [hallId, client]);
+  useEffect(() => { if (!hallId) return; let cancelled = false; try { localStorage.setItem(LS_HALL, hallId); } catch {} void client.listOrders(hallId).then(r => { if (!cancelled) setOrders(r.items); }, () => {}); return () => { cancelled = true; }; }, [hallId, client]);
   useEffect(() => { try { localStorage.setItem(LS_AUTHOR, authorName); } catch {} }, [authorName]);
   useEffect(() => { if (subTab !== 'list') return; for (const o of orders) if (o.status === 'COMPLETED') for (const tk of o.trackings) if (!tracksByNo[tk.no]) void client.queryTracking(tk.no).then(r => setTracksByNo(old => ({ ...old, [tk.no]: r })), () => {}); }, [subTab, orders, client]);
 
