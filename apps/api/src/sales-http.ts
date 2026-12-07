@@ -69,7 +69,7 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       domainErrorExtra: error => error instanceof SalesSettlementMismatchError
         ? { settlement: { netDue: error.netDue.toString(), settled: error.settled.toString(), difference: error.difference.toString() } }
         : error instanceof SalesCreditLimitExceededError
-          ? { creditLimit: { existingBalance: error.existingBalance.toString(), thisUnpaid: error.thisUnpaid.toString(), projectedDebt: error.projectedDebt.toString(), creditLimit: error.creditLimit.toString() } }
+          ? { creditLimit: { creditLimit: error.creditLimit.toString() } }
           : undefined,
       internalErrorMessage: "The request could not be completed",
     });

@@ -33,13 +33,14 @@ export function validatedSettlementDiagnostic(value: unknown): SalesSettlementDi
   if (BigInt(netDue) - BigInt(settled) !== BigInt(difference) || difference === '0') return null;
   return Object.freeze({ netDue, settled, difference });
 }
-export interface SalesCreditLimitDiagnostic { readonly existingBalance: string; readonly thisUnpaid: string; readonly projectedDebt: string; readonly creditLimit: string }
+export interface SalesCreditLimitDiagnostic { readonly creditLimit: string }
 export function validatedCreditLimitDiagnostic(value: unknown): SalesCreditLimitDiagnostic | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
-  const keys = ['existingBalance', 'thisUnpaid', 'projectedDebt', 'creditLimit'] as const;
-  if (Object.keys(row).length !== 4 || !keys.every(key => Object.hasOwn(row, key) && typeof row[key] === 'string' && /^-?(0|[1-9][0-9]{0,39})$/.test(row[key] as string) && row[key] !== '-0')) return null;
-  return Object.freeze({ existingBalance: row.existingBalance as string, thisUnpaid: row.thisUnpaid as string, projectedDebt: row.projectedDebt as string, creditLimit: row.creditLimit as string });
+  if (Object.keys(row).length !== 1 || !Object.hasOwn(row, 'creditLimit')) return null;
+  const raw = row.creditLimit;
+  if (typeof raw !== 'string' || !/^-?(0|[1-9][0-9]{0,39})$/.test(raw) || raw === '-0') return null;
+  return Object.freeze({ creditLimit: raw });
 }
 export class SalesCommandError extends Error {
   readonly kind: SalesCommandErrorKind; readonly code: string; readonly outcome: SalesCommandOutcome; readonly status: number | null; readonly settlement: SalesSettlementDiagnostic | null; readonly creditLimit: SalesCreditLimitDiagnostic | null;

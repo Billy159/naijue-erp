@@ -238,9 +238,10 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         case "customer": {
           values.push(parameters.hallId); from = "FROM naijue_erp.customer r JOIN naijue_erp.hall selected_hall ON selected_hall.id=$2::uuid AND selected_hall.enabled"; order = `is_recommended DESC, ${order}`; where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})`
             + (this.excludeHistoricalCustomers ? " AND NOT naijue_erp.is_exact_historical_customer_only(r.id)" : "");
-          const balanceScope = hallPredicate("sh.hall_id", grant, values);
+          let balanceScope = "TRUE";
+          if (grant.kind !== "all") { orderValues.push(grant.hallIds); balanceScope = `sh.hall_id = ANY($${values.length + orderValues.length}::uuid[])`; }
           let balanceNative = "TRUE";
-          if (identity.role === "SALESPERSON") { values.push(identity.hallId); balanceNative = `sh.hall_id = $${values.length}::uuid`; }
+          if (identity.role === "SALESPERSON") { orderValues.push(identity.hallId); balanceNative = `sh.hall_id = $${values.length + orderValues.length}::uuid`; }
           columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit, ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`; break;
         }
         case "salesperson":

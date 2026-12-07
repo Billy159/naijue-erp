@@ -273,5 +273,5 @@ function creditLimitNotice(error: SalesCommandError): string {
   const facts = error.creditLimit;
   if (!facts) return '预计总欠款超出客户销售信用额度，请先收款或调高信用额度后再审核。';
   const money = (value: string): string => { const amount = BigInt(value); const abs = amount < 0n ? -amount : amount; return `${amount < 0n ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`; };
-  return `预计总欠款 ¥${money(facts.projectedDebt)} 超出客户销售信用额度（¥${money(facts.creditLimit)}），请先收款或调高信用额度后再审核。`;
+  return `本单审核后将超出客户销售信用额度（¥${money(facts.creditLimit)}），请先收款或联系管理员调高信用额度后再审核。`;
 }

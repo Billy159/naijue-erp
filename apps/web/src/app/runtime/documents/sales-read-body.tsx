@@ -1,4 +1,3 @@
-import { customerPriceTierShortLabel } from '../../../../../../packages/application/src/customer-pricing.ts';
 import {DocumentDetailFooter,DocumentDetailSummary} from './document-detail-footer.tsx';
 import { isCurrentPureReturn } from '../../../sales/sales-return-display.ts';
 import { salesHallLabel } from '../../../sales/historical-hall.ts';
@@ -23,7 +22,7 @@ export function SalesReadBody(p:{detail:SalesDetailDto;deferHistoricalHall?:bool
  const settled=d.settlements.reduce((sum,row)=>sum+(row.direction==='RECEIVE'?1n:-1n)*BigInt(row.amount),0n),difference=BigInt(h.netDue)-settled;
  const paymentSummary=p.detail.stockBasis==='CUTOFF_HISTORY'&&!d.settlements.length?'收退款资料缺失':salesPaymentSummary({grossMinor:h.grossAmount,netDueMinor:h.netDue,orderDiscountMinor:h.orderDiscount,settledMinor:String(settled),differenceMinor:String(difference),balanced:difference===0n});
  const cp=p.detail.customerPricing;
- const refPriceLabel=customerPriceTierShortLabel(cp?.priceTier);
+ const refPriceLabel='参考价';
  const balanceNum=cp?Number(cp.balance):0;
  const showBalance=!!cp&&(cp.priceTier!=='retail_price'||balanceNum!==0);
  const balanceText=cp?(balanceNum>0?'欠款 ¥'+cp.balance:balanceNum<0?'预存 ¥'+cp.balance.slice(1):'¥0.00'):'';
