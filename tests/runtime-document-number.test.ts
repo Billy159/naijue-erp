@@ -12,19 +12,30 @@ import type { SalesDependencies } from "../packages/application/src/ports.ts";
 import type { TransferDependencies } from "../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../packages/domain/src/errors.ts";
 
-test("database numbers preserve twelve-digit padding and every bigint suffix digit", () => {
-  for (const [kind, prefix] of [["SALES", "V2-XS-"], ["TRANSFER", "V2-DB-"]] as const) {
-    for (const n of [1n, 999999999999n, 1000000000000n, 9007199254740993n, 9223372036854775807n]) {
-      const value = prefix + n.toString().padStart(12, "0"); assert.equal(checkedAllocatedDocumentNumber(kind, value), value);
+test("database numbers enforce legacy monthly YYYY-MM-NNNN format with minimum four-digit padding", () => {
+  for (const [kind, prefix] of [["SALES", "SA-"], ["TRANSFER", "AL-"], ["PURCHASE", "PS-"]] as const) {
+    for (const n of [1n, 108n, 9999n, 10000n, 9007199254740993n, 9223372036854775807n]) {
+      const value = `${prefix}2026-12-${n.toString().padStart(4, "0")}`;
+      assert.equal(checkedAllocatedDocumentNumber(kind, value), value);
     }
-    for (const suffix of ["000000000000", "00000001", "0000000000001", "9223372036854775808", "1.0", "-00000000001"]) assert.throws(() => checkedAllocatedDocumentNumber(kind, prefix + suffix), { code: "INVALID_DOCUMENT_NUMBER" });
+    for (const bad of [
+      `${prefix}2026-12-0000`,
+      `${prefix}2026-12-001`,
+      `${prefix}2026-12-00001`,
+      `${prefix}2026-13-0001`,
+      `${prefix}2026-00-0001`,
+      `${prefix}2026-12-9223372036854775808`,
+      `${prefix}2026-12-1.0`,
+      `${prefix}2026-12--001`,
+    ]) assert.throws(() => checkedAllocatedDocumentNumber(kind, bad), { code: "INVALID_DOCUMENT_NUMBER" });
   }
-  assert.throws(() => checkedAllocatedDocumentNumber("SALES", "V2-DB-000000000001"), { code: "INVALID_DOCUMENT_NUMBER" });
+  assert.throws(() => checkedAllocatedDocumentNumber("SALES", "AL-2026-12-0001"), { code: "INVALID_DOCUMENT_NUMBER" });
+  assert.throws(() => checkedAllocatedDocumentNumber("TRANSFER", "V2-DB-000000000001"), { code: "INVALID_DOCUMENT_NUMBER" });
 });
 
 test("new sales SAVE requires mapping after business validation; original-key replay retains it", async () => {
   const store = new SyntheticStore(); let sequence = 8000, permitted = false, validations = 0;
-  const draft = syntheticDraft(); const number = "V2-XS-000000000001";
+  const draft = syntheticDraft(); const number = "SA-2026-10-0001";
   const dependencies: SalesDependencies = { rules: SYNTHETIC_RULES, now: () => "2026-10-22T00:00:00Z", newId: kind => sid(kind, sequence++),
     authorization: { async assertAllowed() {} }, unitOfWork: { transaction(work) { return store.transaction(tx => work({ ...tx,
       async assertRuntimeDocumentNumber(input) { validations++; assert.equal(input.documentId, draft.header.id); assert.equal(input.actorAccountId, actor.accountId);
@@ -35,13 +46,13 @@ test("new sales SAVE requires mapping after business validation; original-key re
   await assert.rejects(service.execute(command), { code: "DOCUMENT_NUMBER_MISMATCH" }); assert.deepEqual(store.snapshot(), before);
   permitted = true; const saved = await service.execute(command), committed = store.snapshot();
   assert.deepEqual(await service.execute(command), saved); assert.deepEqual(store.snapshot(), committed); assert.equal(validations, 2);
-  await assert.rejects(service.execute({ ...command, requestKey: "number-change", expectedVersion: saved.version, draft: { ...command.draft, header: { ...command.draft.header, number: "V2-XS-000000000002" } } }), { code: "DOCUMENT_NUMBER_MISMATCH" });
+  await assert.rejects(service.execute({ ...command, requestKey: "number-change", expectedVersion: saved.version, draft: { ...command.draft, header: { ...command.draft.header, number: "SA-2026-10-0002" } } }), { code: "DOCUMENT_NUMBER_MISMATCH" });
   assert.deepEqual(store.snapshot(), committed);
 });
 
 test("transfer preparation reserves only after references; SAVE failure/retry preserves that assigned number", async () => {
   const f = transferFixture(); let referencesReady = false, referencesAllowed = true, reserves = 0, mapped: string | undefined, validates = 0;
-  const number = "V2-DB-000000000001";
+  const number = "AL-2026-10-0001";
   const dependencies: TransferDependencies = { ...f.dependencies, references: { async assertValid(...args) {
     if (!referencesAllowed) throw new DomainError("FORBIDDEN", "SYNTHETIC references revoked");
     await f.dependencies.references.assertValid(...args); referencesReady = true;
@@ -58,6 +69,6 @@ test("transfer preparation reserves only after references; SAVE failure/retry pr
   referencesAllowed = false; await assert.rejects(service.execute(command), { code: "FORBIDDEN" }); assert.deepEqual(f.store.snapshot(), before); assert.equal(mapped, number);
   referencesAllowed = true; const saved = await service.execute(command), committed = f.store.snapshot();
   assert.deepEqual(await service.execute(command), saved); assert.deepEqual(f.store.snapshot(), committed); assert.equal(reserves, 1); assert.equal(validates, 1);
-  await assert.rejects(service.execute({ ...command, requestKey: "number-change", expectedVersion: saved.version, draft: { ...draft, header: { ...draft.header, number: "V2-DB-000000000002" } } }), { code: "DOCUMENT_NUMBER_MISMATCH" });
+  await assert.rejects(service.execute({ ...command, requestKey: "number-change", expectedVersion: saved.version, draft: { ...draft, header: { ...draft.header, number: "AL-2026-10-0002" } } }), { code: "DOCUMENT_NUMBER_MISMATCH" });
   assert.deepEqual(f.store.snapshot(), committed);
 });

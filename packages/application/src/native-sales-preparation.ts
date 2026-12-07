@@ -165,7 +165,7 @@ export function createNativeSalesPreparation(dependencies: SalesDependencies) {
         lines: priced.map((row, index) => ({ ...row, allocatedDiscount: allocations[index]! })), settlements };
       await assertPreparedDraft(dependencies, undefined, draft, tx);
       const prepared: SalesDraft = tx.reserveRuntimeDocumentNumber ? { ...draft, header: { ...draft.header,
-        number: await tx.reserveRuntimeDocumentNumber({ kind: "SALES", documentId: id, actorAccountId: actor.accountId }) } } : draft;
+        number: await tx.reserveRuntimeDocumentNumber({ kind: "SALES", documentId: id, actorAccountId: actor.accountId, businessDate: header.businessDate }) } } : draft;
       requireDomain(documentPreparedDraftFitsSaveBudget(prepared),
         "SALES_PAYLOAD_TOO_LARGE", "Prepared draft exceeds SAVE request budget");
       return structuredClone(prepared);
@@ -357,7 +357,7 @@ export async function prepareNativeSalesOnTransaction(dependencies:SalesDependen
   requireDomain(grossAmount>=-999999999999999999n&&grossAmount<=999999999999999999n&&priced.every(l=>l.lineAmount>=-999999999999999999n&&l.lineAmount<=999999999999999999n),'MONEY_STORAGE_OVERFLOW','Actual amounts must fit storage');
   const draft:SalesDraft={header:{...header,grossAmount,netDue:minorAmount((grossAmount-header.orderDiscount).toString())},settlements,lines:priced.map((l,i)=>({...l,allocatedDiscount:previous && isHistoricalSignedSale(previous,stored?.stockBasis,tx)?(previous.lines.find(old=>old.id===l.id)?.allocatedDiscount??(previous.lines.some(old=>old.id===l.id&&old.allocatedDiscount===null)?null:zero)):allocations[i]!}))};
   await assertPreparedDraft(dependencies, previous, draft, tx, stored?.stockBasis);
-  const result=!previous&&tx.reserveRuntimeDocumentNumber?{...draft,header:{...draft.header,number:await tx.reserveRuntimeDocumentNumber({kind:'SALES',documentId:header.id,actorAccountId:actor.accountId})}}:draft;
+  const result=!previous&&tx.reserveRuntimeDocumentNumber?{...draft,header:{...draft.header,number:await tx.reserveRuntimeDocumentNumber({kind:'SALES',documentId:header.id,actorAccountId:actor.accountId,businessDate:header.businessDate})}}:draft;
   requireDomain(documentPreparedDraftFitsSaveBudget(result),'SALES_PAYLOAD_TOO_LARGE','Prepared SAVE exceeds original budget');return result;
 }
 

@@ -76,7 +76,7 @@ export async function prepareNativeTransferOnTransaction(dependencies:TransferDe
   const freshLines=lines.filter(l=>fresh.has(l.id));const snapshots=freshLines.length?await tx.getCurrentTransferSnapshots(freshLines.map(l=>l.skuId)):new Map();
   const draft={header,lines:lines.map(l=>{if(!fresh.has(l.id))return l;const snapshot=snapshots.get(l.skuId);requireDomain(snapshot,'NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE','Actual selected snapshot required');return {...l,snapshot:{...snapshot}};})};
   await dependencies.references.assertValid(tx,actor,'SAVE',previous,draft);
-  const result=!previous&&tx.reserveRuntimeDocumentNumber?{...draft,header:{...header,number:await tx.reserveRuntimeDocumentNumber({kind:'TRANSFER',documentId:header.id,actorAccountId:actor.accountId})}}:draft;
+  const result=!previous&&tx.reserveRuntimeDocumentNumber?{...draft,header:{...header,number:await tx.reserveRuntimeDocumentNumber({kind:'TRANSFER',documentId:header.id,actorAccountId:actor.accountId,businessDate:header.businessDate})}}:draft;
   requireDomain(documentPreparedDraftFitsSaveBudget(result),'TRANSFER_PAYLOAD_TOO_LARGE','Prepared SAVE exceeds original budget');return result;
 }
 const snapshotFields = ["productCode", "productName", "colorName", "fitName", "sizeName", "barcode"] as const;
@@ -152,7 +152,7 @@ export function createNativeTransferPreparation(dependencies: TransferDependenci
       }) };
       await dependencies.references.assertValid(tx, actor, "SAVE", undefined, draft);
       const prepared: TransferDraft = tx.reserveRuntimeDocumentNumber ? { ...draft, header: { ...draft.header,
-        number: await tx.reserveRuntimeDocumentNumber({ kind: "TRANSFER", documentId: id, actorAccountId: actor.accountId }) } } : draft;
+        number: await tx.reserveRuntimeDocumentNumber({ kind: "TRANSFER", documentId: id, actorAccountId: actor.accountId, businessDate: header.businessDate }) } } : draft;
       requireDomain(documentPreparedDraftFitsSaveBudget(prepared), "TRANSFER_PAYLOAD_TOO_LARGE",
         "Prepared transfer exceeds the bounded SAVE payload budget");
       return structuredClone(prepared);
