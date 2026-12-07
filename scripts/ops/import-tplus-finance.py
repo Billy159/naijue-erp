@@ -863,6 +863,8 @@ def build_migration_sql(
             stats["purchase_bridge"] += 1
 
     # Helper to emit a TPLUS_HISTORY finance_document (only overwrites if version = 1!)
+    emitted_doc_numbers: dict[str, str] = {}
+
     def emit_finance_doc(
         *,
         doc_key: str,
@@ -889,6 +891,12 @@ def build_migration_sql(
     ) -> None:
         if total_amount <= ZERO:
             return
+        if number in emitted_doc_numbers:
+            raise ValueError(
+                f"Duplicate finance document number {number!r} emitted by {doc_key!r} "
+                f"(already emitted by {emitted_doc_numbers[number]!r})"
+            )
+        emitted_doc_numbers[number] = doc_key
         did = det_uuid("finance_doc", doc_key)
         values_sql = (
             f"{sql_str(did)}::uuid, {sql_str(number)}, {sql_str(doc_kind)}, {sql_str(business_date)}::date, 'APPROVED', "
@@ -2243,8 +2251,8 @@ def build_migration_sql(
             num = r.get("单据编号", "").strip()
             from_raw = r.get("转出账号") or r.get("转出账户") or r.get("付款账号") or ""
             to_raw = r.get("转入账号") or r.get("转入账户") or r.get("收款账号") or ""
-            raw_amt = r.get("金额") if "金额" in r else r.get("转账金额")
-            has_amt = raw_amt is not None and bool(str(raw_amt).strip())
+            raw_amt = r.get("金额", "").strip() or r.get("转账金额", "").strip()
+            has_amt = bool(raw_amt)
             if not num:
                 if has_amt and to_dec(raw_amt) != ZERO:
                     raise ValueError(
@@ -2297,8 +2305,8 @@ def build_migration_sql(
             num = r.get("单据编号", "").strip()
             pcode = r.get("往来单位编码") or r.get("客户编码") or ""
             pname = r.get("往来单位") or r.get("客户") or ""
-            raw_amt = r.get("金额") if "金额" in r else r.get("应收金额")
-            has_amt = raw_amt is not None and bool(str(raw_amt).strip())
+            raw_amt = r.get("金额", "").strip() or r.get("应收金额", "").strip()
+            has_amt = bool(raw_amt)
             if not num:
                 if has_amt and to_dec(raw_amt) != ZERO:
                     raise ValueError(
@@ -2349,8 +2357,10 @@ def main() -> int:
     parser.add_argument("--sql-out", default=None, help="Write generated SQL to file")
     parser.add_argument("--dry-run", action="store_true", help="Parse and summarize without executing SQL")
     args = parser.parse_args()
+    if not args.psql_cmd or not args.psql_cmd.strip():
+        parser.error("--psql-cmd must be a non-empty command string")
 
-    psql_argv = ["sh", "-c", args.psql_cmd] if args.psql_cmd else None
+    psql_argv = ["sh", "-c", args.psql_cmd]
     db_lookup: dict[str, dict[str, str]] = {}
     if psql_argv:
         # Query live lookup tables via psql meta-commands (works cleanly through SSH wrappers)
