@@ -12138,7 +12138,7 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_document (
   created_by_account_id uuid REFERENCES naijue_erp.user_account(id), created_by_staff_id uuid REFERENCES naijue_erp.staff(id),
   approved_by_account_id uuid REFERENCES naijue_erp.user_account(id), approved_by_staff_id uuid REFERENCES naijue_erp.staff(id),
   created_at timestamp with time zone NOT NULL DEFAULT now(), updated_at timestamp with time zone NOT NULL DEFAULT now(),
-  approved_at timestamp with time zone, version integer NOT NULL CHECK (version > 0),
+  approved_at timestamp with time zone, version integer NOT NULL CHECK (version > 0), importer_version integer NOT NULL DEFAULT 1 CHECK (importer_version > 0),
   CONSTRAINT finance_document_party_check CHECK ((doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST') AND party_kind IS NOT NULL AND party_id IS NOT NULL) OR (doc_kind = 'EXPENSE' AND ((party_kind IS NULL AND party_id IS NULL) OR (party_kind IS NOT NULL AND party_id IS NOT NULL))) OR (doc_kind IN ('OTHER_INCOME', 'ACCOUNT_TRANSFER') AND party_kind IS NULL AND party_id IS NULL)),
   CONSTRAINT finance_document_adjust_check CHECK ((doc_kind = 'PARTY_ADJUST' AND adjust_direction IS NOT NULL AND total_amount > 0) OR (doc_kind <> 'PARTY_ADJUST' AND adjust_direction IS NULL)),
   CONSTRAINT finance_document_transfer_check CHECK ((doc_kind = 'ACCOUNT_TRANSFER' AND from_account_id IS NOT NULL AND to_account_id IS NOT NULL AND from_account_id <> to_account_id AND total_amount > 0) OR (doc_kind <> 'ACCOUNT_TRANSFER' AND from_account_id IS NULL AND to_account_id IS NULL)),

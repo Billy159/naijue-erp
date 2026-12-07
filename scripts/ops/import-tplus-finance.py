@@ -9,7 +9,7 @@ Design principles (finalized):
     RECEIPT / INCOME   -> SK-YYYY-MM-NNNN
     ACCOUNT_TRANSFER   -> ZZ-YYYY-MM-NNNN
     PARTY_ADJUST       -> QZ-YYYY-MM-NNNN
-- Re-import preserves existing assigned numbers and never overwrites manually edited docs (version > 1).
+- Re-import preserves existing assigned numbers, bumps optimistic-lock version on updates, and never overwrites manually edited docs (version != importer_version).
 - NO other_party table: uses ONLY existing supplier and customer tables.
 - Exact 12.7 deduplication:
     * 付款单.xlsx: imports 直接付款 (+ non-outlier 预付款); skips 100% of 普通付款 (verified mirror of 216 往来费用现结 + 8 进货现结).
@@ -392,11 +392,11 @@ class FinanceImporter:
         self.categories_by_code: dict[tuple[str, str], str] = {}
         self.categories_by_name: dict[tuple[str, str], list[str]] = defaultdict(list)
         self.category_name_by_id: dict[str, tuple[str, str]] = {}
-        self.existing_by_source: dict[str, tuple[str, str, int]] = {}
+        self.existing_by_source: dict[str, tuple[str, str, bool]] = {}
         self.legacy_qtyf305_meta: tuple[str, str, Decimal, str] | None = None
         self.legacy_qtyf305_claimed = False
-        self.legacy_companions_by_base: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
-        self.legacy_po_cash_by_num: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
+        self.legacy_companions_by_base: dict[str, list[tuple[str, str, bool]]] = defaultdict(list)
+        self.legacy_po_cash_by_num: dict[str, list[tuple[str, str, bool]]] = defaultdict(list)
         self.sales_docs_by_number: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self.sales_docs_by_sig: dict[tuple[str, str, tuple[tuple[str, int, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.expense_cash_docs_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -448,9 +448,9 @@ class FinanceImporter:
                     self.categories_by_name[(kind, cname)].append(cid_s)
                 self.category_name_by_id[cid_s] = (kind, cname)
 
-            cur.execute("SELECT id, number, doc_kind, version, source_number, party_kind, party_id, total_amount, business_date FROM naijue_erp.finance_document WHERE source_number IS NOT NULL OR origin_kind = 'TPLUS_HISTORY'")
-            for did, num, dkind, ver, src, pkind, pid, tot, bdt in cur.fetchall():
-                did_s, num_s, ver_i = str(did), str(num), int(ver)
+            cur.execute("SELECT id, number, doc_kind, version, importer_version, source_number, party_kind, party_id, total_amount, business_date FROM naijue_erp.finance_document WHERE source_number IS NOT NULL OR origin_kind = 'TPLUS_HISTORY'")
+            for did, num, dkind, ver, imp_ver, src, pkind, pid, tot, bdt in cur.fetchall():
+                did_s, num_s, is_manual = str(did), str(num), int(ver) != int(imp_ver)
                 is_companion_num = bool(re.search(r"-(?:AP|RF|DR|ZZ\d*|EX|IN|ZIN)$", num_s))
                 if src is not None:
                     src_s = str(src)
@@ -458,19 +458,19 @@ class FinanceImporter:
                         self.legacy_qtyf305_meta = (str(pkind), str(pid), to_dec(tot), str(bdt)[:10])
                     if "#legacy:" in src_s or is_companion_num:
                         base_src = src_s.split("#legacy:", 1)[0]
-                        self.legacy_companions_by_base[base_src].append((did_s, num_s, ver_i))
+                        self.legacy_companions_by_base[base_src].append((did_s, num_s, is_manual))
                     else:
-                        self.existing_by_source[src_s] = (did_s, num_s, ver_i)
+                        self.existing_by_source[src_s] = (did_s, num_s, is_manual)
                     m_ps = re.match(r"^(?:PO_CASH|PO|PS|CG):(.+?)(?:#legacy:.+)?$", src_s)
                     if m_ps and dkind in ("PAYMENT", "RECEIPT", "PARTY_ADJUST", "ACCOUNT_TRANSFER"):
                         po_num = m_ps.group(1)
                         if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
-                            self.legacy_po_cash_by_num[po_num].append((did_s, num_s, ver_i))
+                            self.legacy_po_cash_by_num[po_num].append((did_s, num_s, is_manual))
                 m_cash = re.match(r"^T-(.+?)(?:-|#)CASH\d*(?:-ZZ\d*)?$|^T-(.+?)-PS(?:-ZZ\d*)?$", num_s)
                 if m_cash and dkind in ("PAYMENT", "RECEIPT", "PARTY_ADJUST", "ACCOUNT_TRANSFER"):
                     po_num = m_cash.group(1) or m_cash.group(2)
                     if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
-                        self.legacy_po_cash_by_num[po_num].append((did_s, num_s, ver_i))
+                        self.legacy_po_cash_by_num[po_num].append((did_s, num_s, is_manual))
 
             # Load optional T+ 销货单*.xlsx creation timestamps so causal dedup matches T+ 创建时间 even when DB created_at is import time
             sales_ts_by_num: dict[str, float] = {}
@@ -848,7 +848,7 @@ class FinanceImporter:
                 self.stats["opening_party"] += 1
 
     def reconcile_legacy_companions(self, base_keys: tuple[str, ...], *, supplier_id: str | None = None, po_num: str | None = None) -> None:
-        companions: list[tuple[str, str, int]] = []
+        companions: list[tuple[str, str, bool]] = []
         seen_ids: set[str] = set()
         for bk in base_keys:
             for item in self.legacy_companions_by_base.get(bk, []):
@@ -857,7 +857,7 @@ class FinanceImporter:
                     companions.append(item)
         if not companions:
             return
-        ids = [did for did, _num, _ver in companions]
+        ids = [did for did, _num, _manual in companions]
         other_supplier_po_exists = (
             po_num is not None
             and supplier_id is not None
@@ -866,12 +866,12 @@ class FinanceImporter:
         retired_ids: set[str] = set()
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT id::text, number, version, status, party_kind, party_id::text FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
+                "SELECT id::text, number, version, importer_version, status, party_kind, party_id::text FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
                 (ids,),
             )
             locked = cur.fetchall()
             scoped = []
-            for did, num, ver, st, pkind, pid in locked:
+            for did, num, ver, imp_ver, st, pkind, pid in locked:
                 if po_num is not None:
                     if supplier_id is None:
                         continue
@@ -895,13 +895,13 @@ class FinanceImporter:
                                 f"进货单 {po_num} 存在多供应商重号且含无往来方的旧版伴生单 {num}，无法唯一判定归属，中止重导并保留记录"
                             )
                         continue
-                scoped.append((did, num, ver, st))
-            edited = [str(num) for _did, num, ver, st in scoped if int(ver) > 1 and str(st) != "VOID"]
+                scoped.append((did, num, int(ver), int(imp_ver), st))
+            edited = [str(num) for _did, num, ver, imp_ver, st in scoped if ver != imp_ver and str(st) != "VOID"]
             if edited:
                 raise ValueError(f"单据 {base_keys[0]} 存在人工修改过的旧版伴生单 {edited}，无法自动合并重导，请人工核查后处理")
-            for did, _num, ver, _st in scoped:
-                if int(ver) == 1:
-                    cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (did,))
+            for did, _num, ver, imp_ver, _st in scoped:
+                if ver == imp_ver:
+                    cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = importer_version", (did,))
                     self.stats["retired_legacy_companions"] += cur.rowcount
                     retired_ids.add(did)
         if po_num is None:
@@ -924,16 +924,16 @@ class FinanceImporter:
         if not legacy_cash_docs:
             return
         other_supplier_po_exists = any(pnum == po_num and psup != supplier_id for pnum, psup in self.all_po_keys)
-        ids = [ldid for ldid, _lnum, _lver in legacy_cash_docs]
+        ids = [ldid for ldid, _lnum, _lmanual in legacy_cash_docs]
         retired_ids: set[str] = set()
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT id::text, number, version, status, party_kind, party_id::text FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
+                "SELECT id::text, number, version, importer_version, status, party_kind, party_id::text FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
                 (ids,),
             )
             locked = cur.fetchall()
             scoped = []
-            for ldid, lnum, lver, lst, pkind, pid in locked:
+            for ldid, lnum, lver, limp_ver, lst, pkind, pid in locked:
                 if pid is not None and pkind == "SUPPLIER" and pid != supplier_id:
                     if (po_num, pid) in self.all_po_keys:
                         continue
@@ -954,13 +954,13 @@ class FinanceImporter:
                             f"进货单 {po_num} 存在多供应商重号且含无往来方的旧版关联单据 {lnum}，无法唯一判定归属，中止重导并保留记录"
                         )
                     continue
-                scoped.append((ldid, lnum, lver, lst))
-            edited = [str(lnum) for _ldid, lnum, lver, lst in scoped if int(lver) > 1 and str(lst) != "VOID"]
+                scoped.append((ldid, lnum, int(lver), int(limp_ver), lst))
+            edited = [str(lnum) for _ldid, lnum, lver, limp_ver, lst in scoped if lver != limp_ver and str(lst) != "VOID"]
             if edited:
                 raise ValueError(f"进货单 {po_num} 存在人工修改过的旧版关联单据 {edited}，无法安全重导采购桥接")
-            for ldid, _lnum, lver, _lst in scoped:
-                if int(lver) == 1:
-                    cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (ldid,))
+            for ldid, _lnum, lver, limp_ver, _lst in scoped:
+                if lver == limp_ver:
+                    cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = importer_version", (ldid,))
                     self.stats["retired_legacy_po_cash_docs"] += cur.rowcount
                     retired_ids.add(ldid)
         if retired_ids:
@@ -979,27 +979,27 @@ class FinanceImporter:
         fail_if_active_manual_edit: bool = False,
     ) -> bool:
         all_keys = (source_number, *legacy_aliases)
-        found_primaries: list[tuple[str, str, int]] = []
+        found_primaries: list[tuple[str, str, bool]] = []
         for k in all_keys:
             if k in self.existing_by_source:
-                old_id, _old_num, old_ver = self.existing_by_source[k]
-                found_primaries.append((k, old_id, old_ver))
+                old_id, _old_num, old_manual = self.existing_by_source[k]
+                found_primaries.append((k, old_id, old_manual))
         with self.conn.cursor() as cur:
             # Lock every primary row FOR UPDATE before checking version/status or retiring companions so concurrent edits cannot split a doc from its companion
             deletable_primaries: list[tuple[str, str]] = []
             had_void_manual = False
-            for k, old_id, _old_ver in found_primaries:
-                cur.execute("SELECT version, status FROM naijue_erp.finance_document WHERE id = %s::uuid FOR UPDATE", (old_id,))
+            for k, old_id, _old_manual in found_primaries:
+                cur.execute("SELECT version, importer_version, status FROM naijue_erp.finance_document WHERE id = %s::uuid FOR UPDATE", (old_id,))
                 row = cur.fetchone()
                 if row is None:
                     continue
-                if int(row[0]) != 1:
-                    if fail_if_active_manual_edit and str(row[1]) != "VOID":
+                if int(row[0]) != int(row[1]):
+                    if fail_if_active_manual_edit and str(row[2]) != "VOID":
                         raise ValueError(
-                            f"去重单据 {k} 已被人工修改 (version={row[0]}, status={row[1]})，继续重导将与源单现结重复记账，请先人工核查或删除该单据"
+                            f"去重单据 {k} 已被人工修改 (version={row[0]}, importer_version={row[1]}, status={row[2]})，继续重导将与源单现结重复记账，请先人工核查或删除该单据"
                         )
-                    if str(row[1]) == "VOID":
-                        # Primary was manually voided; keep it untouched but still delete any active version=1 alias rows and retire legacy companions
+                    if str(row[2]) == "VOID":
+                        # Primary was manually voided; keep it untouched but still delete any active unmodified alias rows and retire legacy companions
                         had_void_manual = True
                         continue
                     self.stats["skipped_manual_edits"] += 1
@@ -1007,7 +1007,7 @@ class FinanceImporter:
                 deletable_primaries.append((k, old_id))
             self.reconcile_legacy_companions(all_keys)
             for k, old_id in deletable_primaries:
-                cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (old_id,))
+                cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = importer_version", (old_id,))
                 if cur.rowcount > 0:
                     del self.existing_by_source[k]
                     self.stats[stat_key] += 1
@@ -1050,28 +1050,28 @@ class FinanceImporter:
     def allocate_doc_id_and_number(
         self, doc_kind: str, business_date: str, source_number: str, legacy_aliases: tuple[str, ...] = ()
     ) -> tuple[str, str] | None:
-        matches: list[tuple[str, str, str, int]] = []
+        matches: list[tuple[str, str, str, bool]] = []
         seen_ids: set[str] = set()
         for key in (source_number, *legacy_aliases):
             if key in self.existing_by_source:
-                did, num, ver = self.existing_by_source[key]
+                did, num, is_manual = self.existing_by_source[key]
                 if did not in seen_ids:
                     seen_ids.add(did)
-                    matches.append((key, did, num, ver))
+                    matches.append((key, did, num, is_manual))
         if matches:
-            # If both canonical and legacy alias rows coexist in DB, keep the canonical/highest-version primary and schedule duplicates for companion retirement
-            matches.sort(key=lambda m: (m[3], 1 if m[0] == source_number else 0), reverse=True)
-            primary_key, did, num, ver = matches[0]
-            for extra_key, extra_id, extra_num, extra_ver in matches[1:]:
-                self.legacy_companions_by_base[source_number].append((extra_id, extra_num, extra_ver))
+            # If both canonical and legacy alias rows coexist in DB, keep the manually edited / canonical primary and schedule duplicates for companion retirement
+            matches.sort(key=lambda m: (1 if m[3] else 0, 1 if m[0] == source_number else 0), reverse=True)
+            primary_key, did, num, is_manual = matches[0]
+            for extra_key, extra_id, extra_num, extra_manual in matches[1:]:
+                self.legacy_companions_by_base[source_number].append((extra_id, extra_num, extra_manual))
                 self.existing_by_source.pop(extra_key, None)
-            if ver > 1:
+            if is_manual:
                 if matches[1:]:
                     raise ValueError(f"单据 {source_number} 同时存在人工修改过的主单与重复旧键单据，请人工核查清理")
                 self.stats["skipped_manual_edits"] += 1
                 return None
             if primary_key != source_number:
-                self.existing_by_source[source_number] = (did, num, ver)
+                self.existing_by_source[source_number] = (did, num, is_manual)
                 self.existing_by_source.pop(primary_key, None)
             return (did, num)
         prefix = {"EXPENSE": "ZC", "PAYMENT": "ZC", "RECEIPT": "SK", "OTHER_INCOME": "SK", "ACCOUNT_TRANSFER": "ZZ", "PARTY_ADJUST": "QZ"}[doc_kind]
@@ -1080,7 +1080,7 @@ class FinanceImporter:
             seq = int(cur.fetchone()[0])
         did = det_uuid("finance_document", source_number)
         num = f"{prefix}-{business_date[:7]}-{seq:04d}"
-        self.existing_by_source[source_number] = (did, num, 1)
+        self.existing_by_source[source_number] = (did, num, False)
         return (did, num)
 
     def upsert_document(
@@ -1118,9 +1118,9 @@ class FinanceImporter:
 
         with self.conn.cursor() as cur:
             # Lock primary doc FOR UPDATE before checking version and retiring legacy companions to eliminate TOCTOU race with concurrent online edits
-            cur.execute("SELECT version FROM naijue_erp.finance_document WHERE id = %s::uuid FOR UPDATE", (doc_id,))
+            cur.execute("SELECT version, importer_version FROM naijue_erp.finance_document WHERE id = %s::uuid FOR UPDATE", (doc_id,))
             existing_row = cur.fetchone()
-            if existing_row is not None and int(existing_row[0]) > 1:
+            if existing_row is not None and int(existing_row[0]) != int(existing_row[1]):
                 self.stats["skipped_manual_edits"] += 1
                 return False
             self.reconcile_legacy_companions((source_number, *legacy_aliases))
@@ -1129,11 +1129,11 @@ class FinanceImporter:
                      id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
                      scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
                      exclude_from_profit, note, origin_kind, source_number, source_creator_name,
-                     approved_at, version
+                     approved_at, version, importer_version
                    ) VALUES (
                      %s::uuid,%s,%s,%s::date,'APPROVED',%s,%s::uuid,%s,
                      %s,%s::uuid,%s::uuid,%s::uuid,%s::numeric,%s::numeric,
-                     %s,%s,'TPLUS_HISTORY',%s,%s,now(),1
+                     %s,%s,'TPLUS_HISTORY',%s,%s,now(),1,1
                    )
                    ON CONFLICT (id) DO UPDATE SET
                      doc_kind = EXCLUDED.doc_kind,
@@ -1150,8 +1150,11 @@ class FinanceImporter:
                      exclude_from_profit = EXCLUDED.exclude_from_profit,
                      note = EXCLUDED.note,
                      source_number = EXCLUDED.source_number,
-                     updated_at = now()
-                   WHERE naijue_erp.finance_document.version = 1
+                     source_creator_name = EXCLUDED.source_creator_name,
+                     updated_at = now(),
+                     version = naijue_erp.finance_document.version + 1,
+                     importer_version = naijue_erp.finance_document.version + 1
+                   WHERE naijue_erp.finance_document.version = naijue_erp.finance_document.importer_version
                    RETURNING id""",
                 (
                     doc_id, doc_number, doc_kind, business_date, party_kind, party_id, adjust_direction,
@@ -1160,7 +1163,7 @@ class FinanceImporter:
                 ),
             )
             if cur.fetchone() is None:
-                # Document was concurrently edited (version > 1); never touch its lines or settlements
+                # Document was concurrently edited (version != importer_version); never touch its lines or settlements
                 self.stats["skipped_manual_edits"] += 1
                 return False
             cur.execute("DELETE FROM naijue_erp.finance_document_line WHERE document_id = %s::uuid", (doc_id,))
@@ -1317,7 +1320,7 @@ class FinanceImporter:
                         self.expense_cash_docs_by_num[num].append(entry)
                         self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
                 elif not did_write:
-                    # Expense was manually modified (version > 1): read its ACTUAL live DB cash settlements before allowing payment dedup
+                    # Expense was manually modified (version != importer_version): read its ACTUAL live DB cash settlements before allowing payment dedup
                     existing_info = self.existing_by_source.get(src_key) or self.existing_by_source.get(f"BE:{num}")
                     if existing_info is not None:
                         ex_id = existing_info[0]
@@ -1665,7 +1668,7 @@ class FinanceImporter:
                         )
                         if not disc_wrote:
                             raise ValueError(
-                                f"付款单 {num} 配套折让单 {src_key}:DISC 已被人工修改(version > 1)，继续重导将导致主单与折让脱节，请先人工核查后再重导"
+                                f"付款单 {num} 配套折让单 {src_key}:DISC 已被人工修改，继续重导将导致主单与折让脱节，请先人工核查后再重导"
                             )
                     else:
                         self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
@@ -1778,8 +1781,7 @@ class FinanceImporter:
         pass1_rcpt_docs = sorted(
             [
                 doc for doc in parsed_docs
-                if sum((s[1] for s in doc["settlements"]), Decimal("0.00")) != 0
-                and doc["btype"] == "普通收款"
+                if doc["btype"] == "普通收款"
                 and doc["party"][0] == "CUSTOMER"
                 and doc["disc_raw"] == 0
                 and len(doc["explicit_refs"]) == 1
@@ -1790,8 +1792,7 @@ class FinanceImporter:
         pass2_rcpt_docs = sorted(
             [
                 doc for doc in parsed_docs
-                if sum((s[1] for s in doc["settlements"]), Decimal("0.00")) != 0
-                and not doc["explicit_refs"]
+                if not doc["explicit_refs"]
                 and doc["btype"] == "普通收款"
                 and doc["btype_code"] == "33"
                 and doc["created_ts"] is not None
@@ -1844,6 +1845,11 @@ class FinanceImporter:
             num, src_key, head, bdate, party, settlements, disc_raw, sk_note = (
                 doc["num"], doc["src_key"], doc["head"], doc["bdate"], doc["party"], doc["settlements"], doc["disc_raw"], doc["sk_note"]
             )
+            if num in deduped_nums:
+                self.delete_stale_if_unmodified(src_key, "removed_stale_dedup_sales_receipt", fail_if_active_manual_edit=True)
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
+                self.stats["skipped_dedup_sales_receipt"] += 1
+                continue
             total = sum((s[1] for s in settlements), Decimal("0.00"))
             if total == 0:
                 if self._try_import_net_zero_transfer(
@@ -1857,11 +1863,6 @@ class FinanceImporter:
                     creator=clean_str(pick(head, "制单人")) or None,
                 ):
                     self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
-                continue
-            if num in deduped_nums:
-                self.delete_stale_if_unmodified(src_key, "removed_stale_dedup_sales_receipt", fail_if_active_manual_edit=True)
-                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
-                self.stats["skipped_dedup_sales_receipt"] += 1
                 continue
 
             sk_creator = clean_str(pick(head, "制单人")) or None
@@ -1905,7 +1906,7 @@ class FinanceImporter:
                         )
                         if not disc_wrote:
                             raise ValueError(
-                                f"收款单 {num} 配套折让单 {src_key}:DISC 已被人工修改(version > 1)，继续重导将导致主单与折让脱节，请先人工核查后再重导"
+                                f"收款单 {num} 配套折让单 {src_key}:DISC 已被人工修改，继续重导将导致主单与折让脱节，请先人工核查后再重导"
                             )
                     else:
                         self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
@@ -2241,6 +2242,8 @@ class FinanceImporter:
                     cash_paid += amt
                 if len(distinct_accs) > 1:
                     raise ValueError(f"进货单 {num} 现结页存在多个不同资金账户，桥接表无法单账户入账，请核查原单")
+                if len({1 if a > 0 else -1 for _, a in po_cash_legs}) > 1:
+                    raise ValueError(f"进货单 {num} 现结页同时存在正向付款与反向退款流水，桥接表无法单笔净额无损记录双向流水，请核查拆分")
                 acc_id = next(iter(distinct_accs), None)
             else:
                 cash_paid = to_dec(pick(head, "现结金额", "付款金额", "实付金额"))
@@ -2273,6 +2276,25 @@ class FinanceImporter:
                         raise ValueError(
                             f"进货单 {num} 归零重导缺少可识别的供应商，但采购桥接表中已存在历史记录 ({existing_sups[0]})，拒绝静默保留旧欠款/现付"
                         )
+                    legacy_ids = [did for did, _lnum, _lmanual in self.legacy_po_cash_by_num.get(num, [])]
+                    for bk in (f"PS:{num}", f"PO:{num}", f"PO_CASH:{num}", f"CG:{num}"):
+                        for did, _lnum, _lmanual in self.legacy_companions_by_base.get(bk, []):
+                            if did not in legacy_ids:
+                                legacy_ids.append(did)
+                        if bk in self.existing_by_source:
+                            edid = self.existing_by_source[bk][0]
+                            if edid not in legacy_ids:
+                                legacy_ids.append(edid)
+                    if legacy_ids:
+                        cur.execute(
+                            "SELECT number FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) AND status <> 'VOID' FOR UPDATE",
+                            (legacy_ids,),
+                        )
+                        active_legacy = [str(r[0]) for r in cur.fetchall()]
+                        if active_legacy:
+                            raise ValueError(
+                                f"进货单 {num} 归零重导缺少可识别的供应商，但存在未作废的旧版现结/伴生单据 {active_legacy}，拒绝静默保留旧现付"
+                            )
 
             # If already in live purchase_header for the same supplier AND has NO T+ cash settlement, purchase_header covers AP completely;
             # if it HAS T+ cash_paid != 0, keep the bridge row so cash outflow & net AP remain exact!
