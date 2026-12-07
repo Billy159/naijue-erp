@@ -26,6 +26,7 @@ export interface LabelBridgePrintRequest {
 }
 export interface LabelBridgePreviewRequest {
   readonly sha256: string;
+  readonly printerName?: string;
   readonly barcode: string | null;
   readonly sizeText: string;
   readonly colorText: string;
@@ -400,7 +401,8 @@ function Invoke-BtPreview($req){
   New-Item -ItemType Directory -Force -Path $prevDir | Out-Null
   $doc=$null
   try{
-    $doc=$eng.Documents.Open($tmp)
+    $printer=[string]$req.printerName
+    $doc=if($printer){ $eng.Documents.Open($tmp,$printer) }else{ $eng.Documents.Open($tmp) }
     $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
     if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
     try{ $doc.PrintSetup.UseDatabase=$false }catch{}

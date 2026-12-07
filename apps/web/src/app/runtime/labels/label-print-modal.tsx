@@ -69,13 +69,13 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       try {
         const shaMap = await syncTemplatesToLocalBridge(api, [selectedItem.template], ctrl.signal);
         const actualSha = shaMap.get(labelTemplateCacheKey(selectedItem.template)) ?? selectedItem.template.sha256;
-        const res = await previewLabelViaBridge({ sha256: actualSha, barcode: isPrice ? selectedItem.mainBarcode : null, sizeText: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName), colorText: selectedItem.colorName, fitText: selectedItem.fitName }, ctrl.signal);
+        const res = await previewLabelViaBridge({ sha256: actualSha, ...(printerName ? { printerName } : {}), barcode: isPrice ? selectedItem.mainBarcode : null, sizeText: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName), colorText: selectedItem.colorName, fitText: selectedItem.fitName }, ctrl.signal);
         if (!cancelled) setPreviewPng(res.pngDataUrl);
       } catch (err) { if (!cancelled) setPreviewError(err instanceof Error ? err.message : '样张预览生成失败'); }
       finally { if (!cancelled) setPreviewLoading(false); }
     })();
     return () => { cancelled = true; ctrl.abort(); };
-  }, [api, selectedItem, bridgeReady]);
+  }, [api, selectedItem, bridgeReady, printerName]);
 
   useEffect(() => {
     if (!editSession || editSession.changed) return;
