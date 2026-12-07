@@ -169,6 +169,12 @@ export function ReplenishmentTransferModal(p: { order: ReplenishmentOrderDetailD
     }
     setQtyMap(init); setHiddenRows(new Set()); setErr('');
   }, [p.order?.id]);
+  useEffect(() => {
+    if (!p.pendingLines || !p.pendingLines.length) return;
+    const next: Record<string, number> = {};
+    for (const l of p.pendingLines) next[l.skuId] = (next[l.skuId] ?? 0) + l.quantity;
+    setQtyMap(next); setHiddenRows(new Set());
+  }, [p.pendingLines]);
   if (!p.order) return null;
   const order = p.order, groups = buildReplenishmentMatrixGroups(order.lines), activeLines: { skuId: string; quantity: number }[] = [];
   for (const g of groups) for (const r of g.rows) { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`; if (hiddenRows.has(rk)) continue; for (const sz of g.sizes) for (const id of (r.skusBySize[sz] ?? [])) if ((qtyMap[id] ?? 0) > 0) activeLines.push({ skuId: id, quantity: qtyMap[id]! }); }

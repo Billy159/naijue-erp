@@ -36,7 +36,9 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
   const isSales = p.role === 'SALESPERSON';
   const [order, setOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [error, setError] = useState(''), [tick, setTick] = useState(0);
   const [shipOpen, setShipOpen] = useState(false), [printOpen, setPrintOpen] = useState(false), [logisticsOpen, setLogisticsOpen] = useState(false), [transferOpen, setTransferOpen] = useState(false);
-  const transferKeyRef = useRef<PendingTransferDraftReq | null>(null);
+  const [pendingTransfer, setPendingTransfer] = useState<PendingTransferDraftReq | null>(() => loadTransferReqKey(p.accountId, p.id));
+  const transferKeyRef = useRef<PendingTransferDraftReq | null>(pendingTransfer);
+  useEffect(() => { const loaded = loadTransferReqKey(p.accountId, p.id); transferKeyRef.current = loaded; setPendingTransfer(loaded); }, [p.accountId, p.id]);
 
   useEffect(() => {
     setError(''); const signal = p.scope.signal;
@@ -74,10 +76,12 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
         entry = { sig, key: p.newRequestKey(), businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: lines.map(l => ({ skuId: l.skuId, quantity: l.quantity })) };
       }
       transferKeyRef.current = entry;
+      setPendingTransfer(entry);
       saveTransferReqKey(p.accountId, order.id, entry);
       try {
         const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: entry.key, expectedVersion: null, proposal: { transferId: null, businessDate: entry.businessDate, fromWarehouseId: entry.fromWarehouseId, toWarehouseId: entry.toWarehouseId, note: entry.note, lines: entry.lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
         transferKeyRef.current = null;
+        setPendingTransfer(null);
         saveTransferReqKey(p.accountId, order.id, null);
         p.notify('已生成调拨单草稿'); p.onWritingChange?.(false); p.openTransferEdit(res.transferId);
       } catch (err) {
@@ -85,6 +89,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
           || (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429);
         if (definitelyNotCommitted) {
           transferKeyRef.current = null;
+          setPendingTransfer(null);
           saveTransferReqKey(p.accountId, order.id, null);
         }
         throw err;
@@ -203,7 +208,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
       <ReplenishmentShipModal targets={shipOpen ? [order] : []} onClose={() => setShipOpen(false)} onConfirm={async (ids, tks, exp) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal); p.notify('发货信息已保存'); setTick(v => v + 1); }} />
       <ReplenishmentPrintModal order={printOpen ? order : null} client={p.client} onClose={() => setPrintOpen(false)} onPrinted={async (ord, claimedAt) => { const r = await p.client.markPrinted(ord.id, undefined, 'confirm', claimedAt); p.notify(`已标记 ${ord.number} 打印`); setTick(v => v + 1); return r; }} />
       <ReplenishmentLogisticsModal order={logisticsOpen ? order : null} client={p.client} onClose={() => setLogisticsOpen(false)} notify={p.notify} />
-      <ReplenishmentTransferModal order={transferOpen ? order : null} pendingLines={transferOpen ? ((transferKeyRef.current ?? loadTransferReqKey(p.accountId, order.id))?.lines ?? null) : null} onClose={() => setTransferOpen(false)} onGenerate={handleGenTransfer} />
+      <ReplenishmentTransferModal order={transferOpen ? order : null} pendingLines={transferOpen ? (pendingTransfer?.lines ?? null) : null} onClose={() => setTransferOpen(false)} onGenerate={handleGenTransfer} />
     </section>
   );
 }
