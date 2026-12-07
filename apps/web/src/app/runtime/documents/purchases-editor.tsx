@@ -386,6 +386,7 @@ export function PurchasesEditor(p: {
   const [scanSuccess, setScanSuccess] = useState<{
     readonly rowKey: string;
     readonly sizeId: string;
+    readonly delta: bigint;
     readonly before: string | null;
     readonly after: string;
     readonly code: string;
@@ -869,7 +870,7 @@ export function PurchasesEditor(p: {
           markDirty();
           setScanMsg(`${sku.productCode} ${sku.productName} · ${sku.colorName}/${sku.fitName}/${sku.sizeName}（当前 ${afterQty} 件）`);
           setScanSuccess({
-            rowKey: scannedRowKey, sizeId: sku.sizeId, before: beforeQty, after: afterQty,
+            rowKey: scannedRowKey, sizeId: sku.sizeId, delta, before: beforeQty, after: afterQty,
             code: sku.productCode, name: sku.productName, color: sku.colorName, fit: sku.fitName, size: sku.sizeName,
           });
         } catch (err) {
@@ -2240,7 +2241,7 @@ export function PurchasesEditor(p: {
               ) : scanStatus === 'success' && scanSuccess ? (
                 <>
                   <div className="tsd-feedback-top">
-                    <strong><span aria-hidden>✓</span> {scanSuccess.before === null ? '新增成功' : businessType === 'RETURN' ? '数量 -1' : '数量 +1'}</strong>
+                    <strong><span aria-hidden>✓</span> {scanSuccess.before === null ? '新增成功' : scanSuccess.delta < 0n ? '数量 -1' : '数量 +1'}</strong>
                     <b>{scanSuccess.before === null ? `当前 ${scanSuccess.after} 件` : `${scanSuccess.before} → ${scanSuccess.after}`}</b>
                   </div>
                   <p className="tsd-feedback-product"><b>{scanSuccess.code}</b> {scanSuccess.name}</p>

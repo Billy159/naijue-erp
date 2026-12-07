@@ -1093,6 +1093,19 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.ok(dom.window.document.getElementById('tsd-scan-hint'), 'Purchase scan drawer must include #tsd-scan-hint below barcode input');
     const firstScanRow = dom.window.document.querySelector('#transfer-scan-drawer .tsd-list .tsd-row');
     assert.equal(firstScanRow?.children.length, 6, 'Each purchase scan drawer row must have 6 grid cells matching .tsd-grid-head');
+    // Switching business type after a +1 scan must NOT retroactively flip the previous scan feedback label to 数量 -1
+    const scanFeedbackTopBefore = dom.window.document.querySelector('#transfer-scan-drawer .tsd-feedback-top strong')?.textContent ?? '';
+    assert.match(scanFeedbackTopBefore, /数量 \+1/);
+    const bizSelectGuard = dom.window.document.querySelector('select[aria-label="业务类型"]') as HTMLSelectElement;
+    await actFn!(async () => {
+      bizSelectGuard.value = 'RETURN';
+      bizSelectGuard.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    assert.match(dom.window.document.querySelector('#transfer-scan-drawer .tsd-feedback-top strong')?.textContent ?? '', /数量 \+1/, 'Switching business type must keep prior scan delta direction (+1)');
+    await actFn!(async () => {
+      bizSelectGuard.value = 'PURCHASE';
+      bizSelectGuard.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
     assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeScan + 1);
     const closeScanBtn = dom.window.document.querySelector('button[aria-label="关闭扫码抽屉"]') as HTMLButtonElement;
     await actFn!(async () => { closeScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });

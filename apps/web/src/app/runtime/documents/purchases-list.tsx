@@ -233,9 +233,11 @@ export function PurchasesList(p: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pageData, setPageData] = useState<PurchaseListPageDto | null>(null);
-  const [totalsEntry, setTotalsEntry] = useState<{ readonly key: string; readonly phase: 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null } | null>(null);
+  const [totalsByKey, setTotalsByKey] = useState<Record<string, { readonly phase: 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null }>>({});
   const reqCtrl = useRef<AbortController | null>(null);
   const totalsCtrl = useRef<AbortController | null>(null);
+  const appliedKeyRef = useRef<string>(JSON.stringify(p.view.applied));
+  appliedKeyRef.current = JSON.stringify(applied);
   const lastAttemptRef = useRef<{ filter: PurchaseFilterDraft; page: number; pageSize: 20 | 50 | 100 | 200 }>({
     filter: structuredClone(p.view.applied), page: p.view.page, pageSize: p.view.pageSize,
   });
@@ -255,14 +257,20 @@ export function PurchasesList(p: {
     const tCtrl = new AbortController();
     totalsCtrl.current = tCtrl;
     const tSignal = AbortSignal.any([p.scope.signal, tCtrl.signal]);
-    setTotalsEntry({ key, phase: 'loading', data: null });
+    setTotalsByKey(prev => {
+      const keepApplied = prev[appliedKeyRef.current];
+      return {
+        ...(keepApplied && appliedKeyRef.current !== key ? { [appliedKeyRef.current]: keepApplied } : {}),
+        [key]: { phase: 'loading', data: prev[key]?.data ?? null },
+      };
+    });
     void p.client.readTotals(snap, tSignal).then(totRes => {
       if (tSignal.aborted) return;
-      setTotalsEntry({ key, phase: 'ready', data: totRes });
+      setTotalsByKey(prev => ({ ...prev, [key]: { phase: 'ready', data: totRes } }));
     }, err => {
       if (tSignal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else setTotalsEntry({ key, phase: 'error', data: null });
+      else setTotalsByKey(prev => ({ ...prev, [key]: { phase: 'error', data: null } }));
     });
   };
 
@@ -315,7 +323,7 @@ export function PurchasesList(p: {
 
   const totalCount = BigInt(pageData?.exactTotal ?? '0');
   const appliedKey = JSON.stringify(applied);
-  const matchedTotals = totalsEntry && totalsEntry.key === appliedKey ? totalsEntry : null;
+  const matchedTotals = totalsByKey[appliedKey] ?? null;
   const summaryNode = matchedTotals?.phase === 'error'
     ? <>合计暂不可用 <button type="button" className="btn tc-link" disabled={busy} onClick={() => fetchTotals(applied)}>重试</button></>
     : matchedTotals?.phase === 'ready' && matchedTotals.data
