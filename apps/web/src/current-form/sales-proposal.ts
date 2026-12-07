@@ -1028,7 +1028,7 @@ export class SalesProposalSession {
       for (const entry of Object.values(this.#state.entries).flat()) {
         if (entry.product) map.set(entry.product.id, entry.product);
       }
-      if (this.#state.lineEdit && (recalculatePrices || !this.#state.lineEdit.original.sourceLine || this.#state.lineEdit.product.id !== this.#state.lineEdit.original.product.id)) {
+      if (this.#state.lineEdit && (recalculatePrices || !this.#state.lineEdit.original.sourceLine || this.#state.lineEdit.sku?.id !== this.#state.lineEdit.original.sourceLine.skuId)) {
         map.set(this.#state.lineEdit.product.id, this.#state.lineEdit.product);
       }
       return map;
@@ -1080,7 +1080,7 @@ export class SalesProposalSession {
         OUT: this.#state.entries.OUT.map(e => e.product ? keepPriceWithNewRef({ ...e, product: e.product }) : e),
       };
       const currentEdit = this.#state.lineEdit;
-      const keepEditBase = currentEdit && (!currentEdit.original.sourceLine || currentEdit.product.id !== currentEdit.original.product.id) ? keepPriceWithNewRef(currentEdit) : currentEdit;
+      const keepEditBase = currentEdit && (!currentEdit.original.sourceLine || currentEdit.sku?.id !== currentEdit.original.sourceLine.skuId) ? keepPriceWithNewRef(currentEdit) : currentEdit;
       const keepMappedOriginal = keepEditBase ? lineMap.get(keepEditBase.key) : undefined;
       const nextLineEdit = keepEditBase && keepMappedOriginal
         ? { ...keepEditBase, key: keepMappedOriginal.key, original: keepMappedOriginal }
@@ -1120,7 +1120,7 @@ export class SalesProposalSession {
       OUT: this.#state.entries.OUT.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
     };
     const currentEdit = this.#state.lineEdit;
-    const retainEditHistorical = !!currentEdit && this.#savedSignedSale && !!currentEdit.original.sourceLine && currentEdit.product.id === currentEdit.original.product.id;
+    const retainEditHistorical = !!currentEdit && this.#savedSignedSale && !!currentEdit.original.sourceLine && currentEdit.sku?.id === currentEdit.original.sourceLine.skuId;
     const recalcEditUpdated = currentEdit ? updateProductPrice(currentEdit) : null;
     const recalcEditBase = recalcEditUpdated && retainEditHistorical ? { ...recalcEditUpdated, product: currentEdit!.original.product } : recalcEditUpdated;
     const recalcMappedOriginal = recalcEditBase ? lineMap.get(recalcEditBase.key) : undefined;
