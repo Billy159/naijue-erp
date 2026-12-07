@@ -830,11 +830,12 @@ def build_migration_sql(
             # Always resolve exact code across ALL 3 party tables before any name fallback
             pkind, pid = resolve_party(sup_code, sup_name, "SUPPLIER")
             pid_sql = sql_party_id_expr(pkind, pid)
+            ps_src = f"PS:{num}"
             # Unified party-consistency guard: never move purchase debt onto a counterparty that differs from
             # an already-edited T-{num}-CASH / T-{num}#CASH% / T-{num}-PS document.
             edited_other_party_guard = (
                 f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
-                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.source_number = {sql_str(num)} "
+                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.source_number = {sql_str(ps_src)} "
                 f"AND (d.number = {sql_str(f'T-{num}-PS')} OR d.number = {sql_str(f'T-{num}-CASH')} OR d.number LIKE {sql_str(f'T-{num}#CASH%')}) "
                 f"AND (d.party_kind IS DISTINCT FROM {sql_str(pkind)} OR d.party_id IS DISTINCT FROM {pid_sql}))"
             )
@@ -846,7 +847,7 @@ def build_migration_sql(
             edited_fallback_guard = (
                 f"({edited_other_party_guard}) AND NOT EXISTS ("
                 f"SELECT 1 FROM naijue_erp.finance_document d "
-                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.source_number = {sql_str(num)} "
+                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.source_number = {sql_str(ps_src)} "
                 f"AND (d.number = {sql_str(f'T-{num}-PS')} OR d.number = {sql_str(f'T-{num}-CASH')} "
                 f"OR d.number LIKE {sql_str(f'T-{num}#CASH%')} OR d.number LIKE {sql_str(f'T-{num}-CASH-ZZ%')}))"
             )
@@ -867,7 +868,7 @@ def build_migration_sql(
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-PS')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-PS')} AND source_number = {sql_str(ps_src)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_fallback_guard};"
                     )
                 ps_cash_docs.append((num, str(info["date"]), pkind, pid, cash_rows, edited_fallback_guard))
@@ -876,7 +877,7 @@ def build_migration_sql(
             sup_id = pid
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
-                f"WHERE number = {sql_str(f'T-{num}-PS')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                f"WHERE number = {sql_str(f'T-{num}-PS')} AND source_number = {sql_str(ps_src)} AND origin_kind = 'TPLUS_HISTORY' "
                 f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_fallback_guard};"
             )
             # Bridge holds ONLY payable_amount (cash_paid_amount = 0); ALL purchase cash settlements live in one
@@ -961,12 +962,12 @@ def build_migration_sql(
         if require_parent_synced_number:
             predicates.append(
                 f"EXISTS (SELECT 1 FROM naijue_erp.finance_document p JOIN _tplus_inserted_docs ins ON ins.doc_id = p.id "
-                f"WHERE p.number = {sql_str(require_parent_synced_number)})"
+                f"WHERE p.number = {sql_str(require_parent_synced_number)} AND p.source_number IS NOT DISTINCT FROM {sql_str(source_number)})"
             )
         if forbid_edited_parent_number:
             predicates.append(
                 f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document p "
-                f"WHERE p.number = {sql_str(forbid_edited_parent_number)} AND p.version > 1)"
+                f"WHERE p.number = {sql_str(forbid_edited_parent_number)} AND p.source_number IS NOT DISTINCT FROM {sql_str(source_number)} AND p.version > 1)"
             )
         if where_sql_guard:
             predicates.append(f"({where_sql_guard})")
@@ -1040,24 +1041,24 @@ def build_migration_sql(
                 )
         stats[f"doc_{doc_kind}"] += 1
 
-    def no_edited_standalone_companion_guard(num: str) -> str:
+    def no_edited_standalone_companion_guard(num: str, src_num: str) -> str:
         # If an operator edited any standalone T-{num}-ZZ% / -EX / -IN / -ZIN companion (version > 1),
         # freeze the entire T-{num} family on rerun so corrected exports cannot insert a new parent T-{num}
         # or sibling documents that double-count cash or counterparty balances.
         return (
             f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document z "
             f"WHERE z.origin_kind = 'TPLUS_HISTORY' AND z.version > 1 "
-            f"AND z.source_number = {sql_str(num)} AND ("
+            f"AND z.source_number = {sql_str(src_num)} AND ("
             f"z.number LIKE {sql_str(f'T-{num}-ZZ%')} "
             f"OR z.number IN ({sql_str(f'T-{num}-EX')}, {sql_str(f'T-{num}-IN')}, {sql_str(f'T-{num}-ZIN')})))"
         )
 
-    def cleanup_stale_zz(num: str, keep_count: int, xfer_prefix: str) -> None:
+    def cleanup_stale_zz(num: str, keep_count: int, xfer_prefix: str, src_num: str) -> None:
         # Delete ONLY untouched version = 1 transfers whose deterministic UUID proves they came from
         # this exact source family (never deleting same-numbered transfers from another source table).
         zz_prefix = f"T-{num}-ZZ"
         stale_ids: list[str] = []
-        for existing_num, prev_id in existing_doc_meta_by_source.get(num, ()):
+        for existing_num, prev_id in existing_doc_meta_by_source.get(src_num, ()):
             if existing_num.startswith(zz_prefix):
                 suffix = existing_num[len(zz_prefix):]
                 if suffix.isdigit() and int(suffix) > keep_count:
@@ -1067,14 +1068,14 @@ def build_migration_sql(
             return
         parent_guard = (
             f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document p "
-            f"WHERE p.number = {sql_str(f'T-{num}')} AND p.source_number = {sql_str(num)} AND p.version > 1)"
-            f" AND ({no_edited_standalone_companion_guard(num)})"
+            f"WHERE p.number = {sql_str(f'T-{num}')} AND p.source_number = {sql_str(src_num)} AND p.version > 1)"
+            f" AND ({no_edited_standalone_companion_guard(num, src_num)})"
         )
         id_arr = ", ".join(sql_str(cid) for cid in sorted(set(stale_ids)))
         lines.append(
             f"DELETE FROM naijue_erp.finance_document "
             f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
-            f"AND source_number = {sql_str(num)} AND id = ANY(ARRAY[{id_arr}]::uuid[]) AND ({parent_guard});"
+            f"AND source_number = {sql_str(src_num)} AND id = ANY(ARRAY[{id_arr}]::uuid[]) AND ({parent_guard});"
         )
 
     # Emit non-supplier purchase adjustments and consolidated multi-account purchase cash settlements
@@ -1089,21 +1090,22 @@ def build_migration_sql(
             adjust_direction="PAYABLE_UP" if payable_amt > ZERO else "PAYABLE_DOWN",
             total_amount=abs(payable_amt),
             note=f"[原T+非供应商进货单挂账] {pnote or pnum}",
-            source_number=pnum,
+            source_number=f"PS:{pnum}",
             where_sql_guard=ps_guard,
         )
     for pnum, pdate, pkind, pid, cash_rows, sql_guard in (ps_cash_docs if os.path.exists(purchase_xlsx) else []):
+        ps_src = f"PS:{pnum}"
         # Guard against any edited legacy T-{pnum}#CASH% or standalone T-{pnum}-CASH-ZZ% transfer (version > 1)
         no_edited_legacy_cash = (
             f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
-            f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.source_number = {sql_str(pnum)} "
+            f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.source_number = {sql_str(ps_src)} "
             f"AND (d.number LIKE {sql_str(f'T-{pnum}#CASH%')} OR d.number LIKE {sql_str(f'T-{pnum}-CASH-ZZ%')}))"
         )
         cash_emit_guard = f"({sql_guard}) AND ({no_edited_legacy_cash})" if sql_guard else no_edited_legacy_cash
         # Clean up any untouched version = 1 legacy split T-{pnum}#CASH% rows when safe to consolidate
         lines.append(
             f"DELETE FROM naijue_erp.finance_document "
-            f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(pnum)} "
+            f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(ps_src)} "
             f"AND number LIKE {sql_str(f'T-{pnum}#CASH%')} AND ({cash_emit_guard});"
         )
         acc_net: dict[str, Decimal] = {}
@@ -1115,7 +1117,7 @@ def build_migration_sql(
         t_idx = 0
         cash_doc_num = f"T-{pnum}-CASH"
         cash_parent_guard = (
-            f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document p WHERE p.number = {sql_str(cash_doc_num)} AND p.source_number = {sql_str(pnum)} AND p.version > 1)"
+            f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document p WHERE p.number = {sql_str(cash_doc_num)} AND p.source_number = {sql_str(ps_src)} AND p.version > 1)"
             f" AND ({cash_emit_guard})"
         )
         for n_item in neg_list:
@@ -1139,7 +1141,7 @@ def build_migration_sql(
                     to_account_id=str(n_item[0]),
                     total_amount=take,
                     note=f"[原T+进货单现结跨户调账] {pnum}",
-                    source_number=pnum,
+                    source_number=ps_src,
                     where_sql_guard=cash_parent_guard,
                 )
             n_item[1] = n_rem
@@ -1147,14 +1149,14 @@ def build_migration_sql(
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
-                f"AND source_number = {sql_str(pnum)} AND number LIKE {sql_str(f'{cash_doc_num}-ZZ%')} AND ({cash_parent_guard});"
+                f"AND source_number = {sql_str(ps_src)} AND number LIKE {sql_str(f'{cash_doc_num}-ZZ%')} AND ({cash_parent_guard});"
             )
         else:
             kept = ", ".join(sql_str(f"{cash_doc_num}-ZZ{i}") for i in range(1, t_idx + 1))
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
-                f"AND source_number = {sql_str(pnum)} AND number LIKE {sql_str(f'{cash_doc_num}-ZZ%')} "
+                f"AND source_number = {sql_str(ps_src)} AND number LIKE {sql_str(f'{cash_doc_num}-ZZ%')} "
                 f"AND number NOT IN ({kept}) AND ({cash_parent_guard});"
             )
         pos_settlements = [(str(aid), Decimal(rem)) for aid, rem in pos_list if Decimal(rem) > ZERO]
@@ -1170,7 +1172,7 @@ def build_migration_sql(
                 party_id=pid,
                 total_amount=net_cash,
                 note=f"T+ 进货单现结付款 ({pnum})",
-                source_number=pnum,
+                source_number=ps_src,
                 settlements=pos_settlements,
                 where_sql_guard=cash_emit_guard,
             )
@@ -1184,14 +1186,14 @@ def build_migration_sql(
                 party_id=pid,
                 total_amount=-net_cash,
                 note=f"T+ 采购退货现结退款 ({pnum})",
-                source_number=pnum,
+                source_number=ps_src,
                 settlements=neg_settlements,
                 where_sql_guard=cash_emit_guard,
             )
         else:
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
-                f"WHERE number = {sql_str(cash_doc_num)} AND source_number = {sql_str(pnum)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 AND ({cash_emit_guard});"
+                f"WHERE number = {sql_str(cash_doc_num)} AND source_number = {sql_str(ps_src)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 AND ({cash_emit_guard});"
             )
 
     # 6. Expenses (单据/费用单.xlsx: 费用单 + 现结)
@@ -1285,7 +1287,8 @@ def build_migration_sql(
         if orphan_be_cash:
             raise ValueError(f"Orphan expense cash settlement rows without matching expense header: {orphan_be_cash[:5]}")
         for num, info in be_grouped.items():
-            companion_guard = no_edited_standalone_companion_guard(num)
+            src_num = f"BE:{num}"
+            companion_guard = no_edited_standalone_companion_guard(num, src_num)
             net_bill, cat_lines = net_same_sign_category_lines(num, info["raw_lines"])  # type: ignore[arg-type]
             raw_cash = be_cash_by_num.get(num, [])
             acc_net: dict[str, Decimal] = {}
@@ -1320,13 +1323,13 @@ def build_migration_sql(
                             to_account_id=str(n_item[0]),
                             total_amount=take,
                             note=f"[原T+零净额费用单跨户调账] {num}",
-                            source_number=num,
+                            source_number=src_num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                             forbid_edited_parent_number=f"T-{num}",
                             where_sql_guard=companion_guard,
                         )
                     n_item[1] = n_rem
-                cleanup_stale_zz(num, t_idx, "TPLUS_BE_XFER")
+                cleanup_stale_zz(num, t_idx, "TPLUS_BE_XFER", src_num)
                 rem_pos = sum((Decimal(item[1]) for item in pos_c if Decimal(item[1]) > ZERO), ZERO)
                 rem_neg = sum((Decimal(item[1]) for item in neg_c if Decimal(item[1]) > ZERO), ZERO)
                 if rem_pos > ZERO or rem_neg > ZERO:
@@ -1334,11 +1337,11 @@ def build_migration_sql(
                         f"Unsupported unmatched cash movement (outflow={rem_pos}, inflow={rem_neg}) "
                         f"on zero-net expense document {num}"
                     )
-                claim_doc_number(f"T-{num}", f"TPLUS_BE:{num}")
+                claim_doc_number(f"T-{num}", f"TPLUS_BE:{num}", src_num)
                 for stale_sfx in ("", "-AP", "-RF"):
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                         f"AND ({companion_guard});"
                     )
                 continue
@@ -1371,14 +1374,14 @@ def build_migration_sql(
                             to_account_id=str(i_item[0]),
                             total_amount=take,
                             note=f"[原T+红字费用单跨户调账] {num}",
-                            source_number=num,
+                            source_number=src_num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                             forbid_edited_parent_number=f"T-{num}",
                             where_sql_guard=companion_guard,
                         )
                     if o_rem > ZERO:
                         raise ValueError(f"Unsupported net cash outflow ({o_rem}) on red-ink expense refund {num}")
-                cleanup_stale_zz(num, t_idx, "TPLUS_BE_XFER")
+                cleanup_stale_zz(num, t_idx, "TPLUS_BE_XFER", src_num)
                 refund_settlements = [(str(aid), Decimal(rem)) for aid, rem in inflow_list if Decimal(rem) > ZERO]
                 refund_cash_sum = sum((a for _, a in refund_settlements), ZERO)
                 if refund_cash_sum > abs_bill:
@@ -1394,7 +1397,7 @@ def build_migration_sql(
                     business_date=str(info["date"]),
                     total_amount=abs_bill,
                     note=f"[原T+费用退回] {info['note'] or num}",
-                    source_number=num,
+                    source_number=src_num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     doc_lines=[(default_inc_cat, abs_bill, f"原费用单退回 {num}")],
                     settlements=refund_settlements,
@@ -1417,19 +1420,19 @@ def build_migration_sql(
                         adjust_direction="RECEIVABLE_UP",
                         total_amount=unreceived,
                         note=f"[原T+红字费用单未退挂账] {info['note'] or num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         require_parent_synced_number=f"T-{num}",
                     )
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'RECEIPT' AND version = 1 AND ({companion_guard});"
                 )
                 continue
@@ -1461,14 +1464,14 @@ def build_migration_sql(
                         to_account_id=str(i_item[0]),
                         total_amount=take,
                         note=f"[原T+费用单跨户调账] {num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         forbid_edited_parent_number=f"T-{num}",
                         where_sql_guard=companion_guard,
                     )
                 if i_rem > ZERO:
                     extra_inflows.append((str(i_item[0]), i_rem))
-            cleanup_stale_zz(num, t_idx, "TPLUS_BE_XFER")
+            cleanup_stale_zz(num, t_idx, "TPLUS_BE_XFER", src_num)
             settlements = [(str(aid), Decimal(rem)) for aid, rem in out_list if Decimal(rem) > ZERO]
             # Never fabricate or overwrite cash settlements on partially paid or unpaid expenses
             settle_sum = sum((a for _, a in settlements), ZERO)
@@ -1484,7 +1487,7 @@ def build_migration_sql(
                 hall_id=info["hall_id"] if isinstance(info["hall_id"], str) else None,
                 total_amount=total,
                 note=info["note"] if isinstance(info["note"], str) else None,
-                source_number=num,
+                source_number=src_num,
                 source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                 doc_lines=cat_lines,
                 settlements=settlements,
@@ -1503,7 +1506,7 @@ def build_migration_sql(
                         party_id=pid,
                         total_amount=inflow_tot,
                         note=f"[原T+费用单负数现结退款] {info['note'] or num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         settlements=extra_inflows,
                         require_parent_synced_number=f"T-{num}",
@@ -1515,7 +1518,7 @@ def build_migration_sql(
             else:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'RECEIPT' AND version = 1 AND ({companion_guard});"
                 )
             # If the expense has an unpaid remainder, require a counterparty and record AP via PARTY_ADJUST
@@ -1536,14 +1539,14 @@ def build_migration_sql(
                     adjust_direction="PAYABLE_UP",
                     total_amount=unpaid,
                     note=f"[原T+费用单未付挂账] {info['note'] or num}",
-                    source_number=num,
+                    source_number=src_num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     require_parent_synced_number=f"T-{num}",
                 )
             else:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                 )
 
@@ -1589,7 +1592,8 @@ def build_migration_sql(
                     fk_grouped[num]["has_unmatched_account"] = True
 
         for num, info in fk_grouped.items():
-            companion_guard = no_edited_standalone_companion_guard(num)
+            src_num = f"FK:{num}"
+            companion_guard = no_edited_standalone_companion_guard(num, src_num)
             if info["has_unmatched_account"]:
                 raise ValueError(f"Unmatched payment account on payment document {num}; aborting to avoid stale ledger rows")
             raw_settlements: list[tuple[str, Decimal]] = info["settlements"]  # type: ignore[assignment]
@@ -1620,13 +1624,13 @@ def build_migration_sql(
                         to_account_id=str(n_item[0]),
                         total_amount=take,
                         note=f"[原T+付款单跨户结算调账] {num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         forbid_edited_parent_number=f"T-{num}",
                         where_sql_guard=companion_guard,
                     )
                 n_item[1] = n_rem
-            cleanup_stale_zz(num, t_idx, "TPLUS_FK_XFER")
+            cleanup_stale_zz(num, t_idx, "TPLUS_FK_XFER", src_num)
 
             pos_settlements = [(str(aid), Decimal(rem)) for aid, rem in pos_list if Decimal(rem) > ZERO]
             neg_settlements = [(str(aid), Decimal(rem)) for aid, rem in neg_list if Decimal(rem) > ZERO]
@@ -1650,7 +1654,7 @@ def build_migration_sql(
                     total_amount=net_cash,
                     discount_amount=disc if disc > ZERO else ZERO,
                     note=base_note,
-                    source_number=num,
+                    source_number=src_num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     settlements=pos_settlements,
                     where_sql_guard=companion_guard,
@@ -1666,14 +1670,14 @@ def build_migration_sql(
                         adjust_direction="PAYABLE_UP",
                         total_amount=-disc,
                         note=f"[原T+付款单负折让调账] {base_note or num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         require_parent_synced_number=f"T-{num}",
                     )
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             elif net_cash < ZERO:
@@ -1687,7 +1691,7 @@ def build_migration_sql(
                     total_amount=-net_cash,
                     discount_amount=-disc if disc < ZERO else ZERO,
                     note=f"[原T+红字付款单退款] {base_note or num}",
-                    source_number=num,
+                    source_number=src_num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     settlements=neg_settlements,
                     where_sql_guard=companion_guard,
@@ -1703,20 +1707,20 @@ def build_migration_sql(
                         adjust_direction="PAYABLE_DOWN",
                         total_amount=disc,
                         note=f"[原T+红字付款单折让调账] {base_note or num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         require_parent_synced_number=f"T-{num}",
                     )
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             else:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                 )
                 if disc != ZERO:
@@ -1730,15 +1734,15 @@ def build_migration_sql(
                         adjust_direction="PAYABLE_DOWN" if disc > ZERO else "PAYABLE_UP",
                         total_amount=abs(disc),
                         note=f"[原T+付款单纯折让] {base_note or num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         where_sql_guard=companion_guard,
                     )
                 else:
-                    claim_doc_number(f"T-{num}", f"TPLUS_FK:{num}")
+                    claim_doc_number(f"T-{num}", f"TPLUS_FK:{num}", src_num)
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                        f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                         f"AND ({companion_guard});"
                     )
 
@@ -1800,6 +1804,7 @@ def build_migration_sql(
             # proves they originated from 收入/收款单 (TPLUS_SK), never touching same-numbered TPLUS_FK transfers.
             retail_cleanup_ids: list[str] = []
             for rnum in sorted(retail_sk_nums):
+                rsrc = f"SK:{rnum}"
                 parent_num = f"T-{rnum}"
                 if parent_num in emitted_doc_numbers:
                     raise ValueError(
@@ -1809,15 +1814,15 @@ def build_migration_sql(
                 expected_parent_id = det_uuid("finance_doc", f"TPLUS_SK:{rnum}")
                 if parent_num in existing_doc_meta_by_number:
                     prev_id, prev_src = existing_doc_meta_by_number[parent_num]
-                    if prev_id == expected_parent_id and prev_src == rnum:
+                    if prev_id == expected_parent_id and prev_src == rsrc:
                         retail_cleanup_ids.append(prev_id)
                 dr_num = f"T-{rnum}-DR"
                 if dr_num in existing_doc_meta_by_number:
                     prev_id, prev_src = existing_doc_meta_by_number[dr_num]
-                    if prev_id == det_uuid("finance_doc", f"TPLUS_SK_DR:{rnum}") and prev_src == rnum:
+                    if prev_id == det_uuid("finance_doc", f"TPLUS_SK_DR:{rnum}") and prev_src == rsrc:
                         retail_cleanup_ids.append(prev_id)
                 zz_prefix = f"T-{rnum}-ZZ"
-                for existing_num, prev_id in existing_doc_meta_by_source.get(rnum, ()):
+                for existing_num, prev_id in existing_doc_meta_by_source.get(rsrc, ()):
                     if existing_num.startswith(zz_prefix):
                         suffix = existing_num[len(zz_prefix):]
                         if suffix.isdigit() and prev_id == det_uuid("finance_doc", f"TPLUS_SK_XFER:{rnum}:{int(suffix)}"):
@@ -1835,7 +1840,8 @@ def build_migration_sql(
                 )
 
         for num, info in sk_grouped.items():
-            companion_guard = no_edited_standalone_companion_guard(num)
+            src_num = f"SK:{num}"
+            companion_guard = no_edited_standalone_companion_guard(num, src_num)
             if info["has_unmatched_account"]:
                 raise ValueError(f"Unmatched payment account on receipt document {num}; aborting to avoid stale ledger rows")
             raw_settlements = info["settlements"]  # type: ignore[assignment]
@@ -1866,13 +1872,13 @@ def build_migration_sql(
                         to_account_id=str(p_item[0]),
                         total_amount=take,
                         note=f"[原T+收款单跨户结算调账] {num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         forbid_edited_parent_number=f"T-{num}",
                         where_sql_guard=companion_guard,
                     )
                 n_item[1] = n_rem
-            cleanup_stale_zz(num, t_idx, "TPLUS_SK_XFER")
+            cleanup_stale_zz(num, t_idx, "TPLUS_SK_XFER", src_num)
 
             pos_settlements = [(str(aid), Decimal(rem)) for aid, rem in pos_list if Decimal(rem) > ZERO]
             neg_settlements = [(str(aid), Decimal(rem)) for aid, rem in neg_list if Decimal(rem) > ZERO]
@@ -1896,7 +1902,7 @@ def build_migration_sql(
                     total_amount=net_cash,
                     discount_amount=disc if disc > ZERO else ZERO,
                     note=base_note,
-                    source_number=num,
+                    source_number=src_num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     settlements=pos_settlements,
                     where_sql_guard=companion_guard,
@@ -1912,14 +1918,14 @@ def build_migration_sql(
                         adjust_direction="RECEIVABLE_UP",
                         total_amount=-disc,
                         note=f"[原T+收款单负折让调账] {base_note or num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         require_parent_synced_number=f"T-{num}",
                     )
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             elif net_cash < ZERO:
@@ -1933,7 +1939,7 @@ def build_migration_sql(
                     total_amount=-net_cash,
                     discount_amount=-disc if disc < ZERO else ZERO,
                     note=f"[原T+红字收款单退款] {base_note or num}",
-                    source_number=num,
+                    source_number=src_num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     settlements=neg_settlements,
                     where_sql_guard=companion_guard,
@@ -1949,20 +1955,20 @@ def build_migration_sql(
                         adjust_direction="RECEIVABLE_DOWN",
                         total_amount=disc,
                         note=f"[原T+红字收款单折让调账] {base_note or num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         require_parent_synced_number=f"T-{num}",
                     )
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             else:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                 )
                 if disc != ZERO:
@@ -1976,15 +1982,15 @@ def build_migration_sql(
                         adjust_direction="RECEIVABLE_DOWN" if disc > ZERO else "RECEIVABLE_UP",
                         total_amount=abs(disc),
                         note=f"[原T+收款单纯折让] {base_note or num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         where_sql_guard=companion_guard,
                     )
                 else:
-                    claim_doc_number(f"T-{num}", f"TPLUS_SK:{num}")
+                    claim_doc_number(f"T-{num}", f"TPLUS_SK:{num}", src_num)
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                        f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                         f"AND ({companion_guard});"
                     )
 
@@ -2047,7 +2053,8 @@ def build_migration_sql(
         if orphan_sr_cash:
             raise ValueError(f"Orphan income cash settlement rows without matching income header: {orphan_sr_cash[:5]}")
         for num, info in sr_grouped.items():
-            companion_guard = no_edited_standalone_companion_guard(num)
+            src_num = f"SR:{num}"
+            companion_guard = no_edited_standalone_companion_guard(num, src_num)
             raw_lines: list[tuple[str, str, Decimal]] = info["lines"]  # type: ignore[assignment]
             net_total = sum((a for _, _, a in raw_lines), ZERO)
             note_text = str(info["note"] or "")
@@ -2109,12 +2116,12 @@ def build_migration_sql(
                     to_account_id=to_acc,
                     total_amount=t_amt,
                     note=f"[原T+收入单跨户结算调账] {num}",
-                    source_number=num,
+                    source_number=src_num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     forbid_edited_parent_number=f"T-{num}",
                     where_sql_guard=companion_guard,
                 )
-            cleanup_stale_zz(num, len(mixed_transfers), "TPLUS_SR_XFER")
+            cleanup_stale_zz(num, len(mixed_transfers), "TPLUS_SR_XFER", src_num)
             emitted_sr_companions: set[str] = set()
             if leftover_counter:
                 left_total = sum((a for _, a in leftover_counter), ZERO)
@@ -2136,7 +2143,7 @@ def build_migration_sql(
                             party_id=pid,
                             total_amount=left_total,
                             note=f"[原T+资金收入单超额退款] {num}",
-                            source_number=num,
+                            source_number=src_num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                             settlements=leftover_counter,
                             forbid_edited_parent_number=f"T-{num}",
@@ -2164,7 +2171,7 @@ def build_migration_sql(
                         party_id=pid,
                         total_amount=left_total,
                         note=f"[原T+资金收入单混合结算超额收款] {num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         settlements=leftover_counter,
                         forbid_edited_parent_number=f"T-{num}",
@@ -2195,7 +2202,7 @@ def build_migration_sql(
                             party_id=pid,
                             total_amount=settle_sum,
                             note=f"[原T+零净额资金单净收款] {num}",
-                            source_number=num,
+                            source_number=src_num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                             settlements=signed_settlements,
                             forbid_edited_parent_number=f"T-{num}",
@@ -2205,12 +2212,12 @@ def build_migration_sql(
                         raise ValueError(
                             f"Unsupported non-zero net cash inflow ({settle_sum}) on zero-net non-capital income document {num}"
                         )
-                claim_doc_number(f"T-{num}", f"TPLUS_SR:{num}")
+                claim_doc_number(f"T-{num}", f"TPLUS_SR:{num}", src_num)
                 for stale_sfx in ("", "-AP", "-EX", "-IN", "-ZIN"):
                     if stale_sfx not in emitted_sr_companions:
                         lines.append(
                             f"DELETE FROM naijue_erp.finance_document "
-                            f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                            f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                             f"AND ({companion_guard});"
                         )
                 continue
@@ -2219,7 +2226,7 @@ def build_migration_sql(
                 if stale_sfx not in emitted_sr_companions:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
+                        f"WHERE number = {sql_str(f'T-{num}{stale_sfx}')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 "
                         f"AND ({companion_guard});"
                     )
 
@@ -2245,7 +2252,7 @@ def build_migration_sql(
                         adjust_direction="PAYABLE_UP" if net_total > ZERO else "PAYABLE_DOWN",
                         total_amount=abs_amt,
                         note=f"[原T+未现结{label_prefix}单] {info['note'] or info['iname']}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         where_sql_guard=companion_guard,
                     )
@@ -2264,14 +2271,14 @@ def build_migration_sql(
                         party_id=pid,
                         total_amount=abs_amt,
                         note=f"[原T+{label_prefix}收入单] {info['note'] or info['iname']}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         settlements=signed_settlements,
                         where_sql_guard=companion_guard,
                     )
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                 )
             elif net_total > ZERO:
@@ -2308,7 +2315,7 @@ def build_migration_sql(
                     business_date=str(info["date"]),
                     total_amount=inc_total,
                     note=info["note"] if isinstance(info["note"], str) else None,
-                    source_number=num,
+                    source_number=src_num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                     doc_lines=doc_inc_lines,
                     settlements=signed_settlements,
@@ -2334,14 +2341,14 @@ def build_migration_sql(
                         adjust_direction="RECEIVABLE_UP",
                         total_amount=unreceived,
                         note=f"[原T+收入单未收挂账] {info['note'] or num}",
-                        source_number=num,
+                        source_number=src_num,
                         source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         require_parent_synced_number=f"T-{num}",
                     )
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
-                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND source_number = {sql_str(src_num)} AND origin_kind = 'TPLUS_HISTORY' "
                         f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND ({companion_guard});"
                     )
             elif net_total < ZERO:
@@ -2394,11 +2401,12 @@ def build_migration_sql(
             if not has_amt:
                 continue
             amt = to_dec(raw_amt)
+            bt_src = f"BT:{num}"
             if amt == ZERO:
-                claim_doc_number(f"T-{num}", f"TPLUS_BT:{num}")
+                claim_doc_number(f"T-{num}", f"TPLUS_BT:{num}", bt_src)
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(bt_src)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1;"
                 )
                 continue
@@ -2419,7 +2427,7 @@ def build_migration_sql(
                 to_account_id=to_id,
                 total_amount=amt,
                 note=r.get("备注", "").strip() or None,
-                source_number=num,
+                source_number=bt_src,
             )
 
     # 13. Optional top-up: 其他应收单列表.xlsx -> PARTY_ADJUST (RECEIVABLE_UP)
@@ -2449,11 +2457,12 @@ def build_migration_sql(
             if not has_amt:
                 continue
             amt = to_dec(raw_amt)
+            or_src = f"OR:{num}"
             if amt == ZERO:
-                claim_doc_number(f"T-{num}", f"TPLUS_OR:{num}")
+                claim_doc_number(f"T-{num}", f"TPLUS_OR:{num}", or_src)
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
-                    f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(num)} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"WHERE number = {sql_str(f'T-{num}')} AND source_number = {sql_str(or_src)} AND origin_kind = 'TPLUS_HISTORY' "
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
                 )
                 continue
@@ -2470,7 +2479,7 @@ def build_migration_sql(
                 adjust_direction="RECEIVABLE_UP" if amt > ZERO else "RECEIVABLE_DOWN",
                 total_amount=abs(amt),
                 note=r.get("备注", "").strip() or None,
-                source_number=num,
+                source_number=or_src,
             )
 
     lines.append("COMMIT;")
