@@ -57,6 +57,7 @@ export interface SalesProposalSnapshot {
   readonly entries: Readonly<Record<'IN' | 'OUT', readonly SalesProposalEntry[]>>;
   readonly lineEdit: Pick<SalesProposalLine, 'quantity' | 'dealPrice' | 'pricingRule' | 'discount' | 'isGift' | 'zeroConfirmed'> & { readonly key: string; readonly original: SalesProposalLine; readonly product: CurrentFormProduct; readonly sku: CurrentFormSku | null; readonly color: SalesSpecChoice | null; readonly fit: SalesSpecChoice | null; readonly size: SalesSpecChoice | null; readonly sizeGroup: SalesSpecChoice | null; readonly skuPage: number } | null;
   readonly sizeGroups: { readonly phase: 'unavailable' | 'ready'; readonly groups: readonly DictionarySizeGroup[] };
+  readonly customerRefreshing?: boolean;
   readonly picker: { readonly kind: SalesProposalPicker; readonly search: string; readonly page: number;
     readonly product: CurrentFormProduct | null; readonly method: CurrentSalesReferenceItem | null;
     readonly phase: 'loading' | 'ready' | 'error'; readonly result: CurrentFormPage<Candidate> | null; readonly specSkus?: readonly CurrentFormSku[]; readonly appendingCandidates?: true } | null;
@@ -768,8 +769,8 @@ export class SalesProposalSession {
     const draft = this.#state.draft;
     if (kind === 'salesperson') this.#salespersonDefaultClosed = true;
     if (kind === 'paymentMethod' || kind === 'paymentAccount') { if (paymentKey && paymentKey === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null; this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, settlements: draft.settlements.map(row => row.key === paymentKey ? { ...row, account: null, ...(kind === 'paymentMethod' ? { method: null } : {}) } : row) }); }
-    if (kind === 'hall') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, hall: null, salesperson: null, customer: null, warehouse: null, settlements: draft.settlements.map(row => ({ ...row, method: null, account: null })) }); }
-    if (kind === 'customer') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('customer'); }
+    if (kind === 'hall') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); this.#publish({ customerRefreshing: false }); return this.#edit({ ...draft, hall: null, salesperson: null, customer: null, warehouse: null, settlements: draft.settlements.map(row => ({ ...row, method: null, account: null })) }); }
+    if (kind === 'customer') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('customer'); this.#publish({ customerRefreshing: false }); }
     if (kind === 'warehouse') this.#touchedDefaults.add(kind);
     return this.#edit({ ...draft, [kind]: null });
   }
@@ -1015,7 +1016,7 @@ export class SalesProposalSession {
       this.#revision++;
       const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(draft.businessType));
       const synced = this.#syncAutoSettlements({ ...draft, businessType, customer: nextCustomer, settlements }, this.#state.entries, this.#state.lineEdit);
-      this.#publish({ draft: synced, dirty: true, errors: [], notice: null, totals: null });
+      this.#publish({ draft: synced, dirty: true, errors: [], notice: null, totals: null, customerRefreshing: false });
       return true;
     }
     const customerId = entityId('customer', nextCustomer.id);
@@ -1035,6 +1036,7 @@ export class SalesProposalSession {
     };
     const refreshed = new Map<string, CurrentFormProduct>();
     this.#customerRefreshing = true;
+    this.#publish({ customerRefreshing: true });
     try {
       for (let pass = 0; pass < 3; pass++) {
         const targets = collectTargetProducts();
@@ -1054,7 +1056,10 @@ export class SalesProposalSession {
         if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
       }
     } finally {
-      if (refreshSeq === this.#customerRefreshSeq) this.#customerRefreshing = false;
+      if (refreshSeq === this.#customerRefreshSeq) {
+        this.#customerRefreshing = false;
+        if (!this.#state.disposed) this.#publish({ customerRefreshing: false });
+      }
     }
     const finalTargets = collectTargetProducts();
     for (const pid of finalTargets.keys()) {

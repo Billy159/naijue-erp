@@ -362,7 +362,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         ${this.runtime27Ordinary ? 'TRUE' : `NOT EXISTS (SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
           WHERE ib.status<>'IMPORTED' AND src.entity_type='PRODUCT' AND src.field_provenance->>'native_product_id'=p.id::text)`} AND
         (strpos(lower(p.product_code), lower($1::text)) > 0 OR strpos(lower(p.name), lower($1::text)) > 0${codes})`,
-        `p.id, p.product_code, p.name, p.retail_price::text${tierColSql}, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name`, `p.product_code COLLATE "C", p.id`, [parameters.search], row => product(row, customerTier));
+        `p.id, p.product_code, p.name, p.retail_price::text${tierColSql}, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name`, `(lower(p.product_code) = lower($1::text)) DESC, p.product_code COLLATE "C", p.id`, [parameters.search], row => product(row, customerTier));
     });
   }
   readProductSkus(actor: ActorContext, input: CurrentFormProductSkuQuery, signal: AbortSignal, includeStandardFit = false): Promise<CurrentFormPage<CurrentFormSku>> {
