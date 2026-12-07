@@ -17,10 +17,10 @@ export function createReplenishmentFeature(options: ReadyPageOptions, navigate: 
     const client = createReplenishmentHttpClient(session.http), role = principal.role as 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON';
     const notify = (msg: string) => options.notify?.(msg), denied = session.onAccessFailure;
     const container = document.createElement('div'); host.replaceChildren(container); const root = createRoot(container);
-    const openWithdrawnEditor = (ord: ReplenishmentOrderDetailDto) => { prefillOrder = ord; void navigate('replenish/new'); };
+    const openWithdrawnEditor = (ord: ReplenishmentOrderDetailDto) => { writing = false; prefillOrder = ord; void navigate('replenish/new'); };
     if (route === 'replenish') {
       prefillOrder = null;
-      root.render(<ReplenishmentList scope={scope} role={role} client={client} view={listView} create={() => { prefillOrder = null; void navigate('replenish/new'); }} openDetail={id => void navigate(`replenish/view/${encodeURIComponent(id)}`)} onWithdrawnToEdit={openWithdrawnEditor} notify={notify} denied={denied} />);
+      root.render(<ReplenishmentList scope={scope} role={role} client={client} view={listView} onWritingChange={v => { writing = v; }} create={() => { if (!writing) { prefillOrder = null; void navigate('replenish/new'); } }} openDetail={id => { if (!writing) void navigate(`replenish/view/${encodeURIComponent(id)}`); }} onWithdrawnToEdit={openWithdrawnEditor} notify={notify} denied={denied} />);
     } else if (route === 'replenish/new') {
       const initial = prefillOrder; prefillOrder = null;
       root.render(<ReplenishmentEditor role={role} defaultHallId={principal.hallId} defaultAuthorName={principal.staffName ?? principal.loginName} initialPrefill={initial} scope={scope} client={client} onWritingChange={v => { writing = v; }} back={() => { if (!writing) void navigate('replenish'); }} onCreated={() => { writing = false; void navigate('replenish'); }} notify={notify} />);

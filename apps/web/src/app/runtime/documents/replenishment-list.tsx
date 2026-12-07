@@ -15,7 +15,7 @@ export function newReplenishmentListViewState(): ReplenishmentListViewState {
   return { draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20 };
 }
 
-export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; client: ReplenishmentHttpClient; view: ReplenishmentListViewState; create: () => void; openDetail: (id: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
+export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; client: ReplenishmentHttpClient; view: ReplenishmentListViewState; onWritingChange?: (writing: boolean) => void; create: () => void; openDetail: (id: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
   const isSales = p.role === 'SALESPERSON';
   const [draft, setDraft] = useState<ReplenishmentListFilter>(() => ({ ...p.view.draft })), [applied, setApplied] = useState<ReplenishmentListFilter>(() => ({ ...p.view.applied }));
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [pageData, setPageData] = useState<ReplenishmentListPageDto | null>(null);
@@ -58,7 +58,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
   const sameStorePending = lockHallId ? items.filter(o => o.hallId === lockHallId && o.status === 'PENDING') : [];
   const handleReset = () => { const e: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' }; setDraft(e); loadList(e, 1, p.view.pageSize); };
   const handleOpenPrint = async (id: string) => { try { setPrintOrder((await p.client.getDetail(id, p.scope.signal)).order); } catch (err) { p.notify(err instanceof Error ? err.message : '读取打印数据失败'); } };
-  const handleWithdraw = async (id: string) => { try { const r = await p.client.withdrawOrder(id, p.scope.signal); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWithdrawnToEdit(r.order); } catch (err) { p.notify(err instanceof Error ? err.message : '撤回失败'); loadList(applied, p.view.page, p.view.pageSize); } };
+  const handleWithdraw = async (id: string) => { p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { p.notify(err instanceof Error ? err.message : '撤回失败'); loadList(applied, p.view.page, p.view.pageSize); } finally { p.onWritingChange?.(false); } };
 
   return (
     <section className="tc-workbench tc-list">

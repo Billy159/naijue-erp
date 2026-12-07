@@ -22,14 +22,15 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
   if (!order) return <p className="iw-state" role="status">正在读取补货单…</p>;
   const isDone = order.status === 'COMPLETED', groups = buildReplenishmentMatrixGroups(order.lines);
   const handleRevert = async () => { try { await p.client.revertOrder(order.id, p.scope.signal); p.notify(`${order.number} 已退回待处理`); setTick(v => v + 1); } catch (e) { p.notify(e instanceof Error ? e.message : '退回失败'); } };
-  const handleWithdraw = async () => { try { const r = await p.client.withdrawOrder(order.id, p.scope.signal); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWithdrawnToEdit(r.order); } catch (e) { p.notify(e instanceof Error ? e.message : '撤回失败'); setTick(v => v + 1); } };
+  const handleWithdraw = async () => { p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { p.notify(e instanceof Error ? e.message : '撤回失败'); setTick(v => v + 1); } finally { p.onWritingChange?.(false); } };
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     if (!order.sourceWarehouseId || !order.targetWarehouseId) { p.notify('缺少多立方总仓或营业厅默认仓库配置'); return; }
     const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
     if (!transferKeyRef.current || transferKeyRef.current.sig !== sig) transferKeyRef.current = { sig, key: p.newRequestKey() };
     p.onWritingChange?.(true);
     try {
-      const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: transferKeyRef.current.key, expectedVersion: null, proposal: { transferId: null, businessDate: order.businessDate, fromWarehouseId: order.sourceWarehouseId, toWarehouseId: order.targetWarehouseId, note: `由补货单 ${order.number} 生成${order.note ? `；${order.note}` : ''}`, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
+      const noteText = `由补货单 ${order.number} 生成${order.note ? `；${order.note}` : ''}`.slice(0, 200);
+      const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: transferKeyRef.current.key, expectedVersion: null, proposal: { transferId: null, businessDate: order.businessDate, fromWarehouseId: order.sourceWarehouseId, toWarehouseId: order.targetWarehouseId, note: noteText, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
       transferKeyRef.current = null;
       p.notify('已生成调拨单草稿'); p.onWritingChange?.(false); p.openTransferEdit(res.transferId);
     } finally { p.onWritingChange?.(false); }
