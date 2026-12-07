@@ -762,7 +762,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.deepEqual(mixedSameSku.map(r => r.cells['00000000-0000-4000-8000-000000000961']?.quantity).sort(), ['-3', '5']);
 
     // 2. Uncertain SAVE + edit -> retry queries readReceipt, adopts committed draft id/version, and updates THAT draft (no duplicate, sync onDirtyChange(false) before onSaved)
-    const saveCalls: Array<{ requestKey: string; purchaseId: string | null; expectedVersion: number | null }> = [];
+    const saveCalls: Array<{ requestKey: string; purchaseId: string | null; expectedVersion: number | null; lines: Array<{ lineId?: string; skuId?: string; quantity: string; unitPrice: string }> }> = [];
     const approveCalls: Array<{ requestKey: string; id: string; version: number }> = [];
     const receiptCalls: string[] = [];
     const committedReceipts = new Map<string, { operationId: string; purchaseId: string; version: number; status: 'DRAFT' | 'APPROVED'; ledgerEntryIds: string[] }>();
@@ -792,8 +792,8 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
             receiptCalls.push(rk);
             return committedReceipts.get(rk) ?? null;
           },
-          async save(rk: string, input: { purchaseId: string | null; expectedVersion: number | null }) {
-            saveCalls.push({ requestKey: rk, purchaseId: input.purchaseId, expectedVersion: input.expectedVersion });
+          async save(rk: string, input: { purchaseId: string | null; expectedVersion: number | null; lines: Array<{ lineId?: string; skuId?: string; quantity: string; unitPrice: string }> }) {
+            saveCalls.push({ requestKey: rk, purchaseId: input.purchaseId, expectedVersion: input.expectedVersion, lines: input.lines });
             if (rejectWith422Once) {
               rejectWith422Once = false;
               throw new mod.HttpQueryError('http', 'EMPTY_DOCUMENT', 422);
@@ -983,6 +983,32 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     // Clear the preserved draft row so subsequent scan tests start from clean initial rows
     const clearAfterDeleteBtn = dom.window.document.querySelector('button[data-mx="draft-clear"]') as HTMLButtonElement;
     await actFn!(async () => { clearAfterDeleteBtn.click(); await new Promise(r => setTimeout(r, 10)); });
+    // Regression guard: clearing a saved line's cell then re-entering via pending draft with matching price must preserve the original lineId on merge
+    const firstRowMInput = dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]')[0]!.querySelector<HTMLInputElement>('input[data-purchase-size="00000000-0000-4000-8000-000000000961"]')!;
+    assert.equal(firstRowMInput.value, '1');
+    await actFn!(async () => {
+      setter.call(firstRowMInput, '');
+      firstRowMInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      draftSearch.focus();
+      setter.call(draftSearch, 'P1');
+      draftSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 25));
+    });
+    const prodCandidate4 = dom.window.document.querySelector('[data-transfer-candidate]') as HTMLButtonElement;
+    await actFn!(async () => { prodCandidate4.click(); await new Promise(r => setTimeout(r, 25)); });
+    const pendingPrice4 = dom.window.document.querySelector<HTMLInputElement>('input[data-purchase-pending-price="true"]')!;
+    const pendingM4 = dom.window.document.querySelector<HTMLInputElement>('input[data-purchase-pending="true"][data-purchase-size="00000000-0000-4000-8000-000000000961"]')!;
+    await actFn!(async () => {
+      setter.call(pendingPrice4, '100.00');
+      pendingPrice4.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      pendingM4.focus();
+      setter.call(pendingM4, '2');
+      pendingM4.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      pendingM4.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true, relatedTarget: draftSearch }));
+      await new Promise(r => setTimeout(r, 15));
+    });
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave, 'Re-entering cleared saved cell via draft must merge back into existing row');
+    assert.equal(firstRowMInput.value, '2', 'Merged cell must hold newly entered quantity');
     defaultsShouldThrow = true;
 
     // 3. Default-price failure locks scan input; once defaults succeed, scanning +1 IN then -1 OUT creates TWO distinct rows (never cancels)
@@ -1079,6 +1105,9 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.equal(latestUnresolved, false, 'HTTP 422 rejection must clear unresolved write flag');
     assert.equal(saveCalls.length, 1);
     assert.ok(saveCalls[0]!.purchaseId, 'SAVE must always pin a non-null purchaseId');
+    const mergedSavedLine = saveCalls[0]!.lines.find(l => l.skuId === '00000000-0000-4000-8000-000000000701');
+    assert.equal(mergedSavedLine?.lineId, '00000000-0000-4000-8000-000000000601', 'Merging pending draft into cleared saved cell must preserve original lineId');
+    assert.equal(mergedSavedLine?.quantity, '2');
 
     // Next click: commits SAVE (v1->v2) on server but loses response -> unresolved stays true
     await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });

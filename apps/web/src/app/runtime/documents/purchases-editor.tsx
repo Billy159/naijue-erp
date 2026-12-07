@@ -637,7 +637,11 @@ export function PurchasesEditor(p: {
       committedKey = target.key;
       const mergedCells = { ...target.cells };
       for (const e of activeEntries) {
-        mergedCells[e.sizeId] = { ...(skuBySize[e.sizeId] ? { skuId: skuBySize[e.sizeId] } : {}), quantity: e.raw };
+        mergedCells[e.sizeId] = {
+          ...(target.cells[e.sizeId] ?? {}),
+          ...(skuBySize[e.sizeId] ? { skuId: skuBySize[e.sizeId] } : {}),
+          quantity: e.raw,
+        };
       }
       nextRows = [...prev];
       nextRows[existingIdx] = { ...target, skuBySize: { ...target.skuBySize, ...skuBySize }, cells: mergedCells };
