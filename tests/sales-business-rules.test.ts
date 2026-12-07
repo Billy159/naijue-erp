@@ -144,12 +144,12 @@ test("candidate adapter / synthetic: mixed receive/refund uses signed net, not s
   const mixed = { ...value, settlements: [{ ...value.settlements[0]!, amount: money(60) }, { ...value.settlements[0]!, id: sid("settlement", 501), lineNo: 2, direction: "REFUND" as const, amount: money(10) }] };
   await f.service.execute(save(mixed)); await f.service.execute(approve()); assert.equal(f.balance(), -1n);
 });
-test("candidate adapter / synthetic: unbalanced saved refund is allowed but approval needs exact equality", async () => {
+test("candidate adapter / synthetic: unbalanced saved refund approves cleanly to offset customer balance", async () => {
   const f = fixture({ rules: rules() }); const value = draft("RETURN", [line(0, "-2", 40), line(1, "-1", 30)]);
   const mismatch = { ...value, settlements: value.settlements.map(row => ({ ...row, amount: money(49) })) };
   await f.service.execute(save(mismatch));
-  await assert.rejects(() => f.service.execute(approve()), { code: "SETTLEMENT_MISMATCH" });
-  assert.equal(f.balance(), 0n); assert.equal(f.document().header.status, "DRAFT");
+  await f.service.execute(approve());
+  assert.equal(f.balance(), 2n); assert.equal(f.document().header.status, "APPROVED");
 });
 test("candidate adapter / synthetic: absolute zero RECEIVE or REFUND adapts to signed zero with valid references", async () => {
   for (const direction of ["RECEIVE", "REFUND"] as const) {

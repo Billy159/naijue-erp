@@ -1,3 +1,4 @@
+import type { CustomerPriceTier } from "./customer-pricing.ts";
 import type { HistoricalSalesHallEvidence } from './historical-sales-hall-evidence.ts';
 import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinarySalesTotalsQuery, OrdinaryDocumentTotals, OrdinarySalesTotals } from './ordinary-document-query.ts';
 import type { ActorContext, SalesAction } from "./ports.ts";
@@ -84,11 +85,17 @@ export interface SalesSettlementNames {
 export interface SalesHistoricalOrigin {
   readonly kind:'SIGNED_SALE'; readonly originalOrderDiscount:MinorAmount;
 }
+export interface SalesDetailCustomerPricing {
+  readonly priceTier: CustomerPriceTier;
+  readonly creditLimit: string | null;
+  readonly balance: string;
+}
 export interface SalesDetail {
   readonly historicalHallEvidence?: HistoricalSalesHallEvidence;
   readonly historicalHallDiffersFromCurrent?: boolean;
   readonly historicalSaleOrigin?:SalesHistoricalOrigin;
   readonly productSummary?: DocumentProductSummary; readonly categorySummary?: DocumentCategorySummary;
+  readonly customerPricing?: SalesDetailCustomerPricing;
   readonly document: SalesDocument; readonly stockBasis: "RUNTIME_LEDGER" | "CUTOFF_HISTORY";
   readonly referenceNames: Pick<SalesSummary, "hallName" | "salespersonName" | "customerName" | "warehouseName" | "responsibleName" | "createdByName">;
   readonly settlementNames: readonly SalesSettlementNames[];

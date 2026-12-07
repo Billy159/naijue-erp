@@ -1,5 +1,6 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId, version } from "../../domain/src/values.ts";
+import { parseCustomerCreditLimit, parseCustomerPriceTier } from "./customer-pricing.ts";
 import type { PartyActor, PartyCommand, PartyKind, PartySearch } from "./party-maintenance-ports.ts";
 import { checkedNonBlankName, checkedRequestKey, checkedRoleActor, plainRecord } from "./validation-primitives.ts";
 
@@ -18,16 +19,26 @@ export function checkedPartyActor(input: PartyActor): PartyActor {
 }
 export function parsePartyCommand(input: unknown, actor: PartyActor, kind: PartyKind): PartyCommand {
   if (!input || typeof input !== "object" || Array.isArray(input)) invalid();
-  const action = (input as Record<string, unknown>).action;
+  const raw = input as Record<string, unknown>;
+  const action = raw.action;
   if (!["CREATE", "EDIT", "DISABLE", "RESTORE"].includes(action as string)) invalid();
-  const keys = action === "CREATE" ? ["action", "requestKey", "name"] : action === "EDIT" ? ["action", "requestKey", "id", "expectedVersion", "name", "enabled"] : ["action", "requestKey", "id", "expectedVersion"];
-  const row = partyObject(input, keys); const requestKey = partyRequestKey(row.requestKey);
-  if (action === "CREATE") return { kind, actor, action, requestKey, name: partyName(row.name) };
+  const baseKeys = action === "CREATE" ? ["action", "requestKey", "name"] : action === "EDIT" ? ["action", "requestKey", "id", "expectedVersion", "name", "enabled"] : ["action", "requestKey", "id", "expectedVersion"];
+  const extraKeys: string[] = [];
+  if (kind === "CUSTOMER" && (action === "CREATE" || action === "EDIT")) {
+    if (Object.hasOwn(raw, "priceTier")) extraKeys.push("priceTier");
+    if (Object.hasOwn(raw, "creditLimit")) extraKeys.push("creditLimit");
+  }
+  const row = partyObject(input, [...baseKeys, ...extraKeys]); const requestKey = partyRequestKey(row.requestKey);
+  const customerExtras = kind === "CUSTOMER" && (action === "CREATE" || action === "EDIT") ? {
+    ...(Object.hasOwn(row, "priceTier") ? { priceTier: parseCustomerPriceTier(row.priceTier, invalid) } : {}),
+    ...(Object.hasOwn(row, "creditLimit") ? { creditLimit: parseCustomerCreditLimit(row.creditLimit, invalid) } : {}),
+  } : {};
+  if (action === "CREATE") return { kind, actor, action, requestKey, name: partyName(row.name), ...customerExtras };
   if (typeof row.id !== "string" || typeof row.expectedVersion !== "number" || row.expectedVersion > 2147483647) invalid();
   const id = entityId(kind === "CUSTOMER" ? "customer" : "supplier", row.id); const expectedVersion = version(row.expectedVersion);
   if (action === "EDIT") {
     if (typeof row.enabled !== "boolean") invalid();
-    return { kind, actor, action, requestKey, id, expectedVersion, name: partyName(row.name), enabled: row.enabled };
+    return { kind, actor, action, requestKey, id, expectedVersion, name: partyName(row.name), enabled: row.enabled, ...customerExtras };
   }
   return { kind, actor, action: action as "DISABLE" | "RESTORE", requestKey, id, expectedVersion };
 }

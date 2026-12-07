@@ -20,6 +20,7 @@ function amount(value: unknown) {
   if (value === null) return null; const result = moneyFromSql(value);
   requireDomain(result >= 0n, "INVALID_DATABASE_VALUE", "Native product price is negative"); return result;
 }
+import { DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier } from "../../../packages/application/src/customer-pricing.ts";
 import { CATALOGUE_PRICE_KEYS } from "../../../packages/application/src/catalogue-price-input.ts";
 const PRICE_COLUMNS = CATALOGUE_PRICE_KEYS.map(field => `${field}::text`).join(", ");
 function one(rows: readonly Record<string, unknown>[]): Record<string, unknown> {
@@ -100,7 +101,19 @@ export class PostgresNativeSalesFacts {
     requireDomain(schema.installed === true, "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Current native sales schema including the original-method snapshot has not been installed");
     const hall = h.hallId === null ? null : one((await this.query("/* native-sales-facts:hall */ SELECT id, enabled FROM naijue_erp.hall WHERE id = $1::uuid FOR SHARE", [h.hallId])).rows);
     const warehouse = one((await this.query("/* native-sales-facts:warehouse */ SELECT id, hall_id, enabled FROM naijue_erp.warehouse WHERE id = $1::uuid FOR SHARE", [h.warehouseId])).rows);
-    const customer = one((await this.query(`/* native-sales-facts:customer */ SELECT id, enabled FROM naijue_erp.customer WHERE id = $1::uuid${this.excludeHistoricalCustomers ? " AND NOT naijue_erp.is_exact_historical_customer_only(customer.id)" : ""} FOR SHARE`, [h.customerId])).rows);
+    const customer = one((await this.query(`/* native-sales-facts:customer */ SELECT id, enabled, price_tier, credit_limit::text AS credit_limit FROM naijue_erp.customer WHERE id = $1::uuid${this.excludeHistoricalCustomers ? " AND NOT naijue_erp.is_exact_historical_customer_only(customer.id)" : ""} FOR SHARE`, [h.customerId])).rows);
+    const customerTier = customer.price_tier === undefined ? DEFAULT_CUSTOMER_PRICE_TIER : customer.price_tier;
+    requireDomain(isCustomerPriceTier(customerTier), "INVALID_DATABASE_VALUE", "Invalid customer price_tier");
+    const customerCreditLimit = customer.credit_limit === undefined || customer.credit_limit === null ? null : amount(customer.credit_limit);
+    let existingBalance = amount("0.00")!;
+    if (customerCreditLimit !== null) {
+      const balanceRow = (await this.query(`/* native-sales-facts:credit-balance */ SELECT COALESCE(SUM(sh.net_due - COALESCE((
+        SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
+        FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
+      ), 0)), 0)::numeric(18,2)::text AS balance FROM naijue_erp.sales_header sh
+        WHERE sh.customer_id = $1::uuid AND sh.id <> $2::uuid AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER'`, [h.customerId, h.id])).rows[0];
+      existingBalance = moneyFromSql(balanceRow?.balance ?? "0.00");
+    }
     let salesperson: NativeSalesReferenceFacts["salesperson"] = null;
     if (h.salespersonId !== null) {
       const row = one((await this.query("/* native-sales-facts:staff */ SELECT id, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [h.salespersonId])).rows);
@@ -154,7 +167,9 @@ export class PostgresNativeSalesFacts {
     await this.verifier(Object.freeze({ productIds: Object.freeze([...productIds]), query: this.query })); this.checkScope(h.id);
     const productFacts = [...products].map(([productId, row]) => {
       for (const field of CATALOGUE_PRICE_KEYS) amount(row[field]);
-      return Object.freeze({ id: productId, enabled: booleanValue(row.enabled), referencePrice: amount(row.retail_price), minimumPrice: amount(row.minimum_price) });
+      const tierPrice = customerTier !== "retail_price" ? amount(row[customerTier]) : null;
+      const referencePrice = tierPrice !== null ? tierPrice : amount(row.retail_price);
+      return Object.freeze({ id: productId, enabled: booleanValue(row.enabled), referencePrice, minimumPrice: amount(row.minimum_price) });
     });
     const rawCodes = unique(current.flatMap(line => line.snapshot.barcode === null ? [] : [stringValue(line.snapshot.barcode)]));
     const barcodes: NativeSalesReferenceFacts["barcodes"][number][] = [];
@@ -173,7 +188,7 @@ export class PostgresNativeSalesFacts {
     return Object.freeze({ salesId: h.id,
       hall: hall === null ? null : Object.freeze({ id: id("hall", hall.id), enabled: booleanValue(hall.enabled) }),
       warehouse: Object.freeze({ id: id("warehouse", warehouse.id), hallId: id("hall", warehouse.hall_id), enabled: booleanValue(warehouse.enabled) }),
-      customer: Object.freeze({ id: id("customer", customer.id), enabled: booleanValue(customer.enabled) }), salesperson,
+      customer: Object.freeze({ id: id("customer", customer.id), enabled: booleanValue(customer.enabled), priceTier: customerTier, creditLimit: customerCreditLimit, existingBalance }), salesperson,
       paymentAccounts: Object.freeze([...accountRows].map(([accountId, row]) => { const methodId = id("paymentMethod", row.payment_method_id); return Object.freeze({ id: accountId,
         enabled: booleanValue(row.enabled), methodId, methodEnabled: booleanValue(methods.get(methodId)!.enabled) }); })),
       skus: Object.freeze([...skuRows].map(([skuId, row]) => { const productId = id("product", row.product_id), product = products.get(productId)!;

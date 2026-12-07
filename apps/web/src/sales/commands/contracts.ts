@@ -33,12 +33,22 @@ export function validatedSettlementDiagnostic(value: unknown): SalesSettlementDi
   if (BigInt(netDue) - BigInt(settled) !== BigInt(difference) || difference === '0') return null;
   return Object.freeze({ netDue, settled, difference });
 }
+export interface SalesCreditLimitDiagnostic { readonly existingBalance: string; readonly thisUnpaid: string; readonly projectedDebt: string; readonly creditLimit: string }
+export function validatedCreditLimitDiagnostic(value: unknown): SalesCreditLimitDiagnostic | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const keys = ['existingBalance', 'thisUnpaid', 'projectedDebt', 'creditLimit'] as const;
+  if (Object.keys(row).length !== 4 || !keys.every(key => Object.hasOwn(row, key) && typeof row[key] === 'string' && /^-?(0|[1-9][0-9]{0,39})$/.test(row[key] as string) && row[key] !== '-0')) return null;
+  return Object.freeze({ existingBalance: row.existingBalance as string, thisUnpaid: row.thisUnpaid as string, projectedDebt: row.projectedDebt as string, creditLimit: row.creditLimit as string });
+}
 export class SalesCommandError extends Error {
-  readonly kind: SalesCommandErrorKind; readonly code: string; readonly outcome: SalesCommandOutcome; readonly status: number | null; readonly settlement: SalesSettlementDiagnostic | null;
-  constructor(kind: SalesCommandErrorKind, code: string, outcome: SalesCommandOutcome, status: number | null = null, settlement: unknown = null) {
+  readonly kind: SalesCommandErrorKind; readonly code: string; readonly outcome: SalesCommandOutcome; readonly status: number | null; readonly settlement: SalesSettlementDiagnostic | null; readonly creditLimit: SalesCreditLimitDiagnostic | null;
+  constructor(kind: SalesCommandErrorKind, code: string, outcome: SalesCommandOutcome, status: number | null = null, settlement: unknown = null, creditLimit: unknown = null) {
     super(({ 'invalid-request': '销货请求未通过校验。', unauthenticated: '登录已失效。', forbidden: '无权执行当前操作。', 'not-found': '未找到单据或操作回执。', conflict: '单据版本或状态已改变。', network: '连接中断。', timeout: '请求超时。', aborted: '已停止等待请求。', 'malformed-response': '服务器返回无效。', server: '服务器暂未完成请求。' } as const)[kind]);
     this.name = kind === 'aborted' ? 'AbortError' : 'SalesCommandError';
-    this.kind = kind; this.code = code; this.outcome = outcome; this.status = status; this.settlement = code === 'SETTLEMENT_MISMATCH' ? validatedSettlementDiagnostic(settlement) : null;
+    this.kind = kind; this.code = code; this.outcome = outcome; this.status = status;
+    this.settlement = code === 'SETTLEMENT_MISMATCH' ? validatedSettlementDiagnostic(settlement) : null;
+    this.creditLimit = code === 'CREDIT_LIMIT_EXCEEDED' ? validatedCreditLimitDiagnostic(creditLimit) : null;
   }
 }
 export interface SalesFormPreparationProvider {

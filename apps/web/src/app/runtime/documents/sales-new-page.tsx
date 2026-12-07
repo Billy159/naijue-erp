@@ -60,8 +60,10 @@ export default function NewDocument(p:Options){
     const targetCust=rec.length===1?rec[0]:customers.items.length===1?customers.items[0]:undefined;
     if(targetCust)session.proposal.applyDefaultReference('customer',targetCust,beforeCust);
    }
+   const currentCust=session.proposal.getSnapshot().draft.customer;
+   const isNonRetailCust=!!currentCust?.priceTier&&currentCust.priceTier!=='retail_price';
    const beforeSettle=session.proposal.getSnapshot().draft;
-   const methods=await session.current.readSalesReferences({kind:'paymentMethod',hallId,search:'',page:1,pageSize:20},signal).catch(()=>null);
+   const methods=isNonRetailCust?null:await session.current.readSalesReferences({kind:'paymentMethod',hallId,search:'',page:1,pageSize:20},signal).catch(()=>null);
    if(!current()||session.proposal.getSnapshot().draft.hall?.id!==hall.id)return;
    if(methods&&session.proposal.getSnapshot().draft.settlements.length===0){
     const recM=methods.recommendationAvailability==='AVAILABLE'?methods.items.filter(row=>row.isRecommended===true):[];

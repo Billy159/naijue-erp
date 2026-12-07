@@ -1,18 +1,22 @@
 import type { HttpQueryOptions } from '../transport/http-query.ts';
+import type { CustomerPriceTier } from '../../../../packages/application/src/customer-pricing.ts';
 
+export type { CustomerPriceTier };
 export type PartyKind = 'CUSTOMER' | 'SUPPLIER';
 export type PartyAction = 'CREATE' | 'EDIT' | 'DISABLE' | 'RESTORE';
 export type PartyPageSize = 20 | 50 | 100;
 export interface PartyRecord {
   readonly id: string; readonly code: string; readonly name: string; readonly enabled: boolean;
   readonly version: number; readonly createdAt: string | null; readonly updatedAt: string | null;
+  readonly priceTier?: CustomerPriceTier;
+  readonly creditLimit?: string | null;
 }
 export interface PartyCandidate { readonly id: string; readonly code: string; readonly name: string }
 export interface PartySearch { readonly search: string; readonly enabled: 'ALL' | 'ENABLED' | 'DISABLED'; readonly page: number; readonly pageSize: PartyPageSize }
 export interface PartyCandidateSearch { readonly search: string; readonly page: number; readonly pageSize: PartyPageSize }
 export interface PartyPage<T> { readonly items: readonly T[]; readonly total: number; readonly page: number; readonly pageSize: PartyPageSize }
-export type PartyCommand = { readonly action: 'CREATE'; readonly requestKey: string; readonly name: string }
-  | { readonly action: 'EDIT'; readonly requestKey: string; readonly id: string; readonly expectedVersion: number; readonly name: string; readonly enabled: boolean }
+export type PartyCommand = { readonly action: 'CREATE'; readonly requestKey: string; readonly name: string; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null }
+  | { readonly action: 'EDIT'; readonly requestKey: string; readonly id: string; readonly expectedVersion: number; readonly name: string; readonly enabled: boolean; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null }
   | { readonly action: 'DISABLE' | 'RESTORE'; readonly requestKey: string; readonly id: string; readonly expectedVersion: number };
 export interface PartyResult { readonly operationId: string; readonly kind: PartyKind; readonly partyId: string; readonly version: number; readonly code: string; readonly enabled: boolean }
 export interface PartyReceipt { readonly requestKey: string; readonly action: PartyAction; readonly status: 'COMMITTED'; readonly completedAt: string; readonly result: PartyResult }

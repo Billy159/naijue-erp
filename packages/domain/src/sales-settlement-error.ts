@@ -11,3 +11,21 @@ export class SalesSettlementMismatchError extends DomainError {
     Object.freeze(this);
   }
 }
+
+export class SalesCreditLimitExceededError extends DomainError {
+  readonly existingBalance: bigint;
+  readonly thisUnpaid: bigint;
+  readonly projectedDebt: bigint;
+  readonly creditLimit: bigint;
+  constructor(existingBalance: bigint, thisUnpaid: bigint, creditLimit: bigint) {
+    super('CREDIT_LIMIT_EXCEEDED', 'Approval would exceed customer sales credit limit');
+    if (typeof existingBalance !== 'bigint' || typeof thisUnpaid !== 'bigint' || typeof creditLimit !== 'bigint') {
+      throw new TypeError('Credit limit facts must be exact minor amounts');
+    }
+    this.existingBalance = existingBalance;
+    this.thisUnpaid = thisUnpaid;
+    this.projectedDebt = existingBalance + thisUnpaid;
+    this.creditLimit = creditLimit;
+    Object.freeze(this);
+  }
+}

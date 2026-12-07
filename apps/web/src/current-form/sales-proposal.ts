@@ -71,6 +71,49 @@ function amount(raw: string): bigint {
   const [whole, fraction = ''] = value.split('.'); const result = BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0'));
   if (result.toString().length > 100) throw Error(); return result;
 }
+function signedAmount(raw: string | null | undefined): bigint {
+  if (!raw) return 0n;
+  const trimmed = raw.trim();
+  const neg = trimmed.startsWith('-');
+  const abs = amount(neg ? trimmed.slice(1) : trimmed);
+  return neg ? -abs : abs;
+}
+export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice'>): string | null {
+  return product.customerPrice !== undefined && product.customerPrice !== null ? product.customerPrice : product.retailPrice;
+}
+export function isNonRetailCustomer(customer: CurrentSalesReferenceItem | null | undefined): boolean {
+  return !!customer?.priceTier && customer.priceTier !== 'retail_price';
+}
+export function isExplicitZeroSettlementRow(row: { readonly method: CurrentSalesReferenceItem | null; readonly account: CurrentSalesReferenceItem | null; readonly amount: string }): boolean {
+  if (row.method || row.account || row.amount.trim() === '') return false;
+  try { return amount(row.amount) === 0n; } catch { return false; }
+}
+export function salesProposalCreditStatus(
+  draft: Pick<SalesProposal, 'customer' | 'businessType'>,
+  money: ReturnType<typeof salesProposalMoney>
+): {
+  readonly showBalance: boolean;
+  readonly balanceMinor: bigint;
+  readonly creditLimitMinor: bigint | null;
+  readonly thisUnpaidMinor: bigint;
+  readonly projectedDebtMinor: bigint;
+  readonly overLimit: boolean;
+  readonly shortfallMinor: bigint;
+} {
+  const customer = draft.customer;
+  const balanceMinor = signedAmount(customer?.balance);
+  const showBalance = !!customer && (isNonRetailCustomer(customer) || balanceMinor !== 0n);
+  const creditLimitMinor = customer?.creditLimit != null ? amount(customer.creditLimit) : null;
+  const thisUnpaidMinor = money?.differenceMinor != null
+    ? BigInt(money.differenceMinor)
+    : money?.netDueMinor != null
+      ? BigInt(money.netDueMinor)
+      : 0n;
+  const projectedDebtMinor = balanceMinor + thisUnpaidMinor;
+  const overLimit = creditLimitMinor !== null && thisUnpaidMinor > 0n && projectedDebtMinor > creditLimitMinor;
+  const shortfallMinor = overLimit ? projectedDebtMinor - creditLimitMinor : 0n;
+  return { showBalance, balanceMinor, creditLimitMinor, thisUnpaidMinor, projectedDebtMinor, overLimit, shortfallMinor };
+}
 export function salesProposalMoneyInputDisplay(raw:string):string {
  try {const value=amount(raw);return `${value/100n}.${(value%100n).toString().padStart(2,'0')}`;}catch{return raw;}
 }
@@ -100,9 +143,10 @@ export function salesProposalMoney(draft: Omit<SalesProposal, 'lines'> & { reado
       if (!row.isGift) {
         if (row.pricingRule === 'UNIT_PRICE' || row.pricingRule === null) price = amount(row.dealPrice);
         else {
-          if (row.product.retailPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim())) throw Error();
+          const refPrice = productReferencePrice(row.product);
+          if (refPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim())) throw Error();
           const [whole, fraction = '0'] = row.discount.trim().split('.');
-          price = discountUnitPrice(minorAmount(amount(row.product.retailPrice).toString()), Number(whole) * 10 + Number(fraction));
+          price = discountUnitPrice(minorAmount(amount(refPrice).toString()), Number(whole) * 10 + Number(fraction));
         }
       }
       return BigInt(row.quantity) * price;
@@ -116,6 +160,8 @@ export function salesProposalMoney(draft: Omit<SalesProposal, 'lines'> & { reado
     try { settled = draft.settlements.reduce((sum, row) => {
       // A wholly unused UI row is not a payment or an assumed zero.
       if (!row.method && !row.account && row.amount.trim() === '' && row.direction === 'RECEIVE') return sum;
+      // Explicit 0 without account/method represents credit/unpaid sales.
+      if (isExplicitZeroSettlementRow(row)) return sum;
       if (!row.method || !row.account || row.account.paymentMethodId !== row.method.id || row.direction !== 'RECEIVE' && row.direction !== 'REFUND') throw Error();
       return sum + (row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount);
     }, 0n); if (draft.settlementFactsMissing && !draft.settlements.length) settled = null; } catch { settled = null; }
@@ -130,13 +176,14 @@ export function salesProposalPriceDisplay(row:SalesProposalPricingLine):{dealPri
  const yuan=(v:bigint)=>`${v/100n}.${String(v%100n).padStart(2,'0')}`;
  if(row.pricingRule==='DISCOUNT'){
   try{
-   if(row.product.retailPrice===null||!/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim()))throw Error();
+   const refPrice=productReferencePrice(row.product);
+   if(refPrice===null||!/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim()))throw Error();
    const [whole,fraction='0']=row.discount.trim().split('.'),tenths=Number(whole)*10+Number(fraction);
-   return {dealPrice:yuan(discountUnitPrice(minorAmount(amount(row.product.retailPrice).toString()),tenths)),discount:row.discount};
+   return {dealPrice:yuan(discountUnitPrice(minorAmount(amount(refPrice).toString()),tenths)),discount:row.discount};
   }catch{return {dealPrice:'',discount:row.discount};}
  }
  let discount='';
- try{const reference=row.product.retailPrice===null?0n:amount(row.product.retailPrice);if(reference>0n){const tenths=(amount(row.dealPrice)*100n+reference/2n)/reference;discount=tenths%10n===0n?String(tenths/10n):`${tenths/10n}.${tenths%10n}`;}}catch{/* Unknown input stays blank. */}
+ try{const refPrice=productReferencePrice(row.product);const reference=refPrice===null?0n:amount(refPrice);if(reference>0n){const tenths=(amount(row.dealPrice)*100n+reference/2n)/reference;discount=tenths%10n===0n?String(tenths/10n):`${tenths/10n}.${tenths%10n}`;}}catch{/* Unknown input stays blank. */}
  return {dealPrice:row.dealPrice,discount};
 }
 /** Confirmation affordance only; minimum-price and SAVE authority stay unchanged. */
@@ -258,6 +305,7 @@ export class SalesProposalSession {
   }
   #syncAutoSettlements(draft: SalesProposal, entries: SalesProposalSnapshot['entries'], lineEdit: SalesProposalSnapshot['lineEdit']): SalesProposal {
     if (!draft.settlements.length) return draft;
+    if (isNonRetailCustomer(draft.customer)) return draft;
     const autoRows = draft.settlements.filter(row => !this.#manualSettlementKeys.has(row.key));
     if (autoRows.length !== 1) return draft;
     const autoRow = autoRows[0]!;
@@ -673,8 +721,20 @@ export class SalesProposalSession {
       return this.#edit({ ...this.#state.draft, settlements: [{ key: nextKey, method: null, account: null,
         direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: raw.startsWith('-') ? raw.slice(1) : raw }] });
     }
-    if (key === null) { if (!this.addSettlement()) return false; key = this.#state.draft.settlements.at(-1)!.key; }
-    return this.updateSettlement(key, { direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: raw.startsWith('-') ? raw.slice(1) : raw });
+    if (key === null) {
+      const nextKey = `local-settlement-${++this.#nextSettlement}`;
+      this.#manualSettlementKeys.add(nextKey);
+      const val = raw.startsWith('-') ? raw.slice(1) : raw;
+      return this.#edit({ ...this.#state.draft, settlements: [...this.#state.draft.settlements, { key: nextKey, method: null, account: null,
+        direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: val }] });
+    }
+    const val = raw.startsWith('-') ? raw.slice(1) : raw;
+    const isZero = val.trim() !== '' && (() => { try { return amount(val) === 0n; } catch { return false; } })();
+    if (isZero) {
+      this.#manualSettlementKeys.add(key);
+      return this.#edit({ ...this.#state.draft, settlements: this.#state.draft.settlements.map(row => row.key === key ? { ...row, method: null, account: null, direction: 'RECEIVE', amount: val } : row) });
+    }
+    return this.updateSettlement(key, { direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: val });
   }
   updateSettlement(key: string, patch: { readonly amount?: string; readonly direction?: 'RECEIVE' | 'REFUND' }): boolean {
     if (!this.#state.draft.settlements.some(row => row.key === key)) return false;
@@ -793,7 +853,10 @@ export class SalesProposalSession {
     try {
       const hallId = hall ? entityId('hall', hall.id) : null;
       let result: CurrentFormPage<Candidate>;
-      if (kind === 'product') result = await this.#reader.readProducts({ context: this.#catalogueContext(), search, page, pageSize: 20 }, signal);
+      if (kind === 'product') {
+        const customerId = this.#state.draft.customer ? entityId('customer', this.#state.draft.customer.id) : undefined;
+        result = await this.#reader.readProducts({ context: this.#catalogueContext(), search, page, pageSize: 20, ...(customerId ? { customerId } : {}) }, signal);
+      }
       else if (kind === 'sku') {
         const query = { context: this.#catalogueContext(), productId: product!.id, page, pageSize: 20 as const };
         this.#specSkus.clear();
@@ -864,16 +927,75 @@ export class SalesProposalSession {
       return true;
     };
   }
+  customerTierChangeRequiresPrompt(id: string): boolean {
+    const { picker, draft, entries, lineEdit } = this.#state;
+    if (picker?.kind !== 'customer') return false;
+    const nextCustomer = picker.result?.items.find(row => row.id === id) as CurrentSalesReferenceItem | undefined;
+    if (!nextCustomer || !draft.customer || nextCustomer.id === draft.customer.id) return false;
+    const oldTier = draft.customer.priceTier ?? 'retail_price';
+    const nextTier = nextCustomer.priceTier ?? 'retail_price';
+    if (oldTier === nextTier) return false;
+    return draft.lines.length > 0 || !!lineEdit || Object.values(entries).flat().some(entry => !!entry.product);
+  }
+  async applyCustomerSelection(id: string, recalculatePrices: boolean): Promise<boolean> {
+    const p = this.#state.picker;
+    if (this.#state.disposed || p?.kind !== 'customer' || (p.phase !== 'ready' && !p.appendingCandidates)) return false;
+    const nextCustomer = p.result?.items.find(row => row.id === id) as CurrentSalesReferenceItem | undefined;
+    if (!nextCustomer) return false;
+    this.#touchedDefaults.add('customer');
+    this.closePicker();
+    let draft = this.#state.draft;
+    let settlements = draft.settlements;
+    if (isNonRetailCustomer(nextCustomer)) {
+      const onlyUntouchedAuto = settlements.length === 1 && !this.#manualSettlementKeys.has(settlements[0]!.key);
+      if (onlyUntouchedAuto) settlements = [];
+    }
+    if (!recalculatePrices) {
+      return this.#edit({ ...draft, customer: nextCustomer, settlements });
+    }
+    const customerId = entityId('customer', nextCustomer.id);
+    const context = this.#catalogueContext();
+    const productsToRefresh = new Map<string, CurrentFormProduct>();
+    for (const line of draft.lines) productsToRefresh.set(line.product.id, line.product);
+    for (const entry of Object.values(this.#state.entries).flat()) if (entry.product) productsToRefresh.set(entry.product.id, entry.product);
+    const refreshed = new Map<string, CurrentFormProduct>();
+    for (const [pid, prod] of productsToRefresh) {
+      try {
+        const res = await this.#reader.readProducts({ context, search: prod.code, page: 1, pageSize: 20, customerId }, this.#scope.signal);
+        const found = res.items.find(item => item.id === pid);
+        if (found) refreshed.set(pid, found);
+      } catch { /* Keep original product if refresh fails */ }
+    }
+    if (this.#state.disposed || !this.#scope.active) return false;
+    const updateProductPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
+      const updated = refreshed.get(row.product.id);
+      if (!updated) return row;
+      if (row.isGift === true) return { ...row, product: updated };
+      const autoDeal = updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? '');
+      return { ...row, product: updated, dealPrice: autoDeal, pricingRule: 'UNIT_PRICE', discount: '' };
+    };
+    const nextLines = this.#state.draft.lines.map(updateProductPrice);
+    const nextEntries = {
+      IN: this.#state.entries.IN.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
+      OUT: this.#state.entries.OUT.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
+    };
+    this.#revision++;
+    const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
+    const synced = this.#syncAutoSettlements({ ...this.#state.draft, businessType, customer: nextCustomer, lines: nextLines, settlements }, nextEntries, this.#state.lineEdit);
+    this.#publish({ draft: synced, entries: nextEntries, dirty: true, errors: [], notice: null, totals: null });
+    return true;
+  }
   async select(id: string, initialQuantity: '1' | '-1' = '1'): Promise<boolean> {
     const p = this.#state.picker; if (this.#state.disposed || !p || (p.phase !== 'ready' && !p.appendingCandidates)) return false;
     const item = p.result?.items.find(row => row.id === id); if (!item) return false;
     if (p.kind === 'product' && (this.#entryTarget || this.#state.lineEdit)) {
       const product = item as CurrentFormProduct, target = this.#entryTarget;
-      if (this.#state.lineEdit) this.#publish({ lineEdit: { ...this.#state.lineEdit, product, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1 } });
+      const autoDealPrice = product.priceFallbackToRetail ? '' : (product.customerPrice ?? product.retailPrice ?? '');
+      if (this.#state.lineEdit) this.#publish({ lineEdit: { ...this.#state.lineEdit, product, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, dealPrice: this.#state.lineEdit.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE', discount: '' } });
       else if (target) {
         const entry = this.#entry(target.direction, target.key); if (!entry) return false;
         if (this.#state.draft.lines.length + Object.values(this.#state.entries).flat().filter(row => row.product || row.query.trim()).length > 200) { this.#publish({ notice: '已达 200 行上限。请修改现有行。' }); return false; }
-        this.#replaceEntry(target.direction, { ...entry, product, query: product.code, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1 });
+        this.#replaceEntry(target.direction, { ...entry, product, query: product.code, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1, dealPrice: entry.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE', discount: '' });
       }
       this.closePicker();
       return true;
@@ -916,8 +1038,11 @@ export class SalesProposalSession {
     if (p.kind === 'hall' && this.hallChangeRequiresReset(id)) {
       this.#publish({ notice: '切换营业厅会改变候选范围。请先确认重置草稿，再选择新厅。' }); return false;
     }
+    if (p.kind === 'customer') {
+      return this.applyCustomerSelection(id, false);
+    }
     if (p.kind === 'salesperson') this.#salespersonDefaultClosed = true;
-    if (p.kind === 'hall' || p.kind === 'customer' || p.kind === 'warehouse') this.#touchedDefaults.add(p.kind);
+    if (p.kind === 'hall' || p.kind === 'warehouse') this.#touchedDefaults.add(p.kind);
     this.closePicker(); return this.#edit({ ...draft, [p.kind]: item });
   }
   get hasSpecificationInputs(): boolean {
@@ -935,7 +1060,12 @@ export class SalesProposalSession {
     return lines;
   }
   #settlementErrors(allowRetainedMethod: ReadonlySet<string> = new Set()): string[] {
-    return this.#state.draft.settlements.flatMap((row, index) => {
+    const settlements = this.#state.draft.settlements;
+    if (isNonRetailCustomer(this.#state.draft.customer) && (settlements.length === 0 || settlements.every(row => row.amount.trim() === ''))) {
+      return ['请填写收款金额；若本单挂账请填 0。'];
+    }
+    return settlements.flatMap((row, index) => {
+      if (isExplicitZeroSettlementRow(row)) return [];
       const direction = row.direction === 'REFUND' ? '退款' : row.direction === 'RECEIVE' ? '收款' : '收退款';
       const label = `第 ${index + 1} 笔${direction}`;
       const missingMethod = !row.method && !allowRetainedMethod.has(row.key);
@@ -974,7 +1104,8 @@ export class SalesProposalSession {
           return { quantity: row.quantity, dealPrice: `${value / 100n}.${(value % 100n).toString().padStart(2, '0')}`, pricingRule: row.pricingRule,
             discountTenths: row.pricingRule === 'DISCOUNT' ? tenths(row.discount) : null, isGift: row.isGift, zeroConfirmed: row.zeroConfirmed };
         }
-        const value = row.isGift ? 0n : row.pricingRule === 'UNIT_PRICE' ? amount(row.dealPrice) : row.product.retailPrice === null ? null : discountUnitPrice(minorAmount(amount(row.product.retailPrice).toString()), tenths(row.discount));
+        const refPrice = productReferencePrice(row.product);
+        const value = row.isGift ? 0n : row.pricingRule === 'UNIT_PRICE' ? amount(row.dealPrice) : refPrice === null ? null : discountUnitPrice(minorAmount(amount(refPrice).toString()), tenths(row.discount));
         if (value === null || value === 0n && !row.isGift && !row.zeroConfirmed) throw Error();
         return { quantity: row.quantity, dealPrice: row.isGift ? row.pricingRule === 'DISCOUNT' ? null : '0.00' : `${value / 100n}.${(value % 100n).toString().padStart(2, '0')}`, pricingRule: row.pricingRule,
           discountTenths: row.pricingRule === 'DISCOUNT' ? tenths(row.discount) : null, isGift: row.isGift, zeroConfirmed: row.zeroConfirmed };
@@ -994,7 +1125,7 @@ export class SalesProposalSession {
       if (!salesProposalMoney({ ...draft, businessType, lines: pricing })) throw Error();
       const proposal = parseNativeSalesSaveProposal({ ...(draft.responsible ? { responsibleStaffId: draft.responsible.id } : draft.responsible === null ? { responsibleStaffId: null } : {}), salesId, businessType, businessDate: draft.businessDate, note: draft.note === '' ? null : draft.note,
         hallId: draft.hall.id, customerId: draft.customer.id, salespersonId: draft.salesperson?.id ?? null, warehouseId: draft.warehouse.id, orderDiscount: yuan(draft.orderDiscount), lines,
-        settlements: draft.settlements.map(row => { if (!row.account || (!row.method && !originalSettlements.has(row.key)) || row.account.paymentMethodId !== (row.method?.id ?? null)) throw Error(); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null,
+        settlements: draft.settlements.filter(row => !isExplicitZeroSettlementRow(row)).map(row => { if (!row.account || (!row.method && !originalSettlements.has(row.key)) || row.account.paymentMethodId !== (row.method?.id ?? null)) throw Error(); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null,
           paymentAccountId: row.account.id, paymentMethodId: row.method?.id ?? null, direction: row.direction, amount: yuan(row.amount) }; }) });
       this.#publish({ errors: [], notice: null }); return freeze(proposal);
     } catch { this.#publish({ errors: ['请完成当前商品组内的规格、数量、价格及收退款资料；普通零价须确认。'], notice: '保存资料未通过校验，原输入已保留，未发送保存。' }); return null; }
@@ -1017,9 +1148,10 @@ export class SalesProposalSession {
         if (row.isGift) price = 0n;
         else if (row.pricingRule === 'UNIT_PRICE') price = amount(row.dealPrice);
         else {
-          if (row.pricingRule !== 'DISCOUNT' || row.product.retailPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim())) throw Error();
+          const refPrice = productReferencePrice(row.product);
+          if (row.pricingRule !== 'DISCOUNT' || refPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim())) throw Error();
           const [whole, fraction = '0'] = row.discount.trim().split('.');
-          price = discountUnitPrice(minorAmount(amount(row.product.retailPrice).toString()), Number(whole) * 10 + Number(fraction));
+          price = discountUnitPrice(minorAmount(amount(refPrice).toString()), Number(whole) * 10 + Number(fraction));
         }
         if (price === 0n && !row.isGift && !row.zeroConfirmed) throw Error(); gross.push(q * price);
       } catch { errors.push(`${row.sku?.skuCode ?? row.product.code}：请核对非零带符号整数数量、非负两位单价或有明确参考价的 0～10 折；普通零价须确认。`); }
@@ -1032,7 +1164,10 @@ export class SalesProposalSession {
     catch { errors.push(mixed && !this.#savedSignedSale ? mixedSalesDiscountNotice : draft.businessType === 'SALE' ? '整单优惠须为非负两位金额，且不超过商品金额。' : '独立退货／换货整单优惠必须为零。'); }
     const settlementErrors = this.#settlementErrors();
     errors.push(...settlementErrors);
-    if (!settlementErrors.length) for (const row of draft.settlements) settled += (row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount);
+    if (!settlementErrors.length) for (const row of draft.settlements) {
+      if (isExplicitZeroSettlementRow(row)) continue;
+      settled += (row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount);
+    }
     const total = gross.reduce((sum, value) => sum + value, 0n), net = total - discount;
     this.#publish({ errors, totals: errors.length ? null : { grossMinor: total.toString(), netDueMinor: net.toString(), settledMinor: settled.toString(), balanced: net === settled },
       notice: errors.length ? '请先修正标红提示后再保存。' : null });

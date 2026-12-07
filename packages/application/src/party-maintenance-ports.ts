@@ -1,21 +1,22 @@
 import type { EntityId, EntityKind, Version } from "../../domain/src/values.ts";
 import type { ActorContext } from "./ports.ts";
+import type { CustomerPriceTier } from "./customer-pricing.ts";
 
 export type PartyKind = "CUSTOMER" | "SUPPLIER";
 export type PartyAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE";
 export type PartyRole = "ADMIN" | "WAREHOUSE" | "SALESPERSON";
 export interface PartyActor extends ActorContext { readonly role: PartyRole }
-export interface CustomerRecord { readonly id: EntityId<"customer">; readonly code: string; readonly name: string; readonly enabled: boolean; readonly version: Version; readonly createdAt: string | null; readonly updatedAt: string | null }
+export interface CustomerRecord { readonly id: EntityId<"customer">; readonly code: string; readonly name: string; readonly enabled: boolean; readonly version: Version; readonly createdAt: string | null; readonly updatedAt: string | null; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null }
 export interface SupplierRecord { readonly id: EntityId<"supplier">; readonly code: string; readonly name: string; readonly enabled: boolean; readonly version: Version; readonly createdAt: string | null; readonly updatedAt: string | null }
 export type PartyRecord = CustomerRecord | SupplierRecord;
 export type PartyCommand = { readonly kind: PartyKind; readonly actor: PartyActor; readonly requestKey: string } & (
-  { readonly action: "CREATE"; readonly name: string }
-  | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: Version; readonly name: string; readonly enabled: boolean }
+  { readonly action: "CREATE"; readonly name: string; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null }
+  | { readonly action: "EDIT"; readonly id: string; readonly expectedVersion: Version; readonly name: string; readonly enabled: boolean; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null }
   | { readonly action: "DISABLE" | "RESTORE"; readonly id: string; readonly expectedVersion: Version }
 );
 export interface PartyResult { readonly operationId: EntityId<"operation">; readonly kind: PartyKind; readonly partyId: string; readonly version: Version; readonly code: string; readonly enabled: boolean }
 export interface PartyReceipt { readonly id: EntityId<"operation">; readonly actorAccountId: EntityId<"account">; readonly requestKey: string; readonly requestHash: string; readonly kind: PartyKind; readonly action: PartyAction; readonly targetId: string; readonly result: PartyResult; readonly completedAt: string }
-export interface PartyAuditValues { readonly version: Version; readonly code?: string; readonly name?: string; readonly enabled?: boolean }
+export interface PartyAuditValues { readonly version: Version; readonly code?: string; readonly name?: string; readonly enabled?: boolean; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null }
 export interface PartyAudit { readonly id: EntityId<"audit">; readonly operationId: EntityId<"operation">; readonly actorAccountId: EntityId<"account">; readonly kind: PartyKind; readonly targetId: string; readonly action: PartyAction; readonly before: PartyAuditValues | null; readonly after: PartyAuditValues; readonly occurredAt: string }
 export interface PartySearch { readonly search: string; readonly enabled: "ALL" | "ENABLED" | "DISABLED"; readonly page: number; readonly pageSize: 20 | 50 | 100 }
 export interface PartyPage<T> { readonly items: readonly T[]; readonly total: number; readonly page: number; readonly pageSize: 20 | 50 | 100 }

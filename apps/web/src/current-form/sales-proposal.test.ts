@@ -468,7 +468,7 @@ test('payment display ignores only unused blank rows, preserves exact paid/refun
     assert.equal(money().settledMinor, null);
     assert.equal(h.session.getSnapshot().draft.settlements.at(-1)!.amount, 'oops');
     h.session.updateSettlement(blank.key, { amount: '0' });
-    assert.equal(money().settledMinor, null, 'an explicit unbound zero is not an unused row');
+    assert.equal(money().settledMinor, '10000', 'an explicit unbound zero is treated as zero credit/unpaid row');
     h.session.updateSignedSettlement(blank.key, '-');
     assert.equal(money().settledMinor, null, 'incomplete negative input is not silently zero');
     h.session.removeSettlement(blank.key);
@@ -1007,7 +1007,7 @@ test('cancelLineEdit re-syncs auto-settlement back to original draft net due', a
     assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '100.00');
     session.dispose();
 });
-test('selectProductWithAutoSpecs auto-selects unique color/fit/size while keeping dealPrice empty', async () => {
+test('selectProductWithAutoSpecs auto-selects unique color/fit/size and fills default dealPrice', async () => {
     const { session } = setup();
     await session.openPicker('hall');
     await session.select(hall.id);
@@ -1020,6 +1020,6 @@ test('selectProductWithAutoSpecs auto-selects unique color/fit/size while keepin
     assert.equal(entry.fit?.id, sku.fitId);
     assert.equal(entry.size?.id, sku.sizeId);
     assert.equal(entry.sku?.id, sku.id);
-    assert.equal(entry.dealPrice, '');
+    assert.equal(entry.dealPrice, product.retailPrice);
     session.dispose();
 });

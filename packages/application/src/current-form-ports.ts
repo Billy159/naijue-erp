@@ -1,5 +1,6 @@
 import type { ActorContext } from "./ports.ts";
 import type { EntityId } from "../../domain/src/values.ts";
+import type { CustomerPriceTier } from "./customer-pricing.ts";
 
 export interface CurrentFormPage<T> {
   readonly page: number; readonly pageSize: 20; readonly exactTotal: bigint; readonly items: readonly T[];
@@ -21,17 +22,22 @@ export interface CurrentSalesReferenceItem {
   readonly hallId: EntityId<"hall"> | null; readonly hallName: string | null;
   readonly paymentMethodId: EntityId<"paymentMethod"> | null; readonly paymentMethodName: string | null;
   readonly isRecommended?: boolean;
+  readonly priceTier?: CustomerPriceTier;
+  readonly creditLimit?: string | null;
+  readonly balance?: string;
 }
 export interface CurrentTransferWarehouseQuery extends CurrentFormSearch { readonly direction: "FROM" | "TO" }
 export interface CurrentTransferWarehouse {
   readonly id: EntityId<"warehouse">; readonly name: string; readonly hallId: EntityId<"hall">; readonly hallName: string;
   readonly enabled: boolean; readonly hallEnabled: boolean; readonly hasNonzeroInventory: boolean;
 }
-export interface CurrentFormProductQuery extends CurrentFormSearch { readonly context: CurrentFormLineContext }
+export interface CurrentFormProductQuery extends CurrentFormSearch { readonly context: CurrentFormLineContext; readonly customerId?: EntityId<"customer"> }
 export interface CurrentFormProduct {
   readonly id: EntityId<"product">; readonly code: string; readonly name: string;
   readonly sizeGroupId?: EntityId<"sizeGroup">;
   readonly retailPrice: string | null; readonly minimumPriceAvailability: "UNAVAILABLE";
+  readonly customerPrice?: string | null;
+  readonly priceFallbackToRetail?: boolean;
   readonly category?: { readonly id: EntityId<"category">; readonly label: string | null };
 }
 export interface CurrentFormProductSkuQuery {

@@ -28,7 +28,7 @@ export function salesPreparationIntent(proposal: SalesProposal): NativeSalesCrea
     orderDiscount: yuan(proposal.orderDiscount), lines: proposal.lines.map(row => { if (row.pricingRule === null || row.isGift === null || row.zeroConfirmed === null) throw new TypeError('Read-only create preparation requires explicit pricing facts; incomplete drafts use native SAVE.'); if (!row.sku) throw new TypeError('Local specifications use the original SAVE proposal, never read-only preparation.'); return ({ skuId: row.sku.id, quantity: row.quantity,
       dealPrice: row.pricingRule === 'DISCOUNT' ? null : row.isGift ? '0.00' : yuan(row.dealPrice), pricingRule: row.pricingRule,
       discountTenths: row.pricingRule === 'DISCOUNT' ? tenths(row.discount) : null, isGift: row.isGift, zeroConfirmed: row.zeroConfirmed }); }),
-    settlements: proposal.settlements.map(row => { if (!row.method || !row.account || row.account.paymentMethodId !== row.method.id) throw new TypeError('Incomplete settlement selection.'); return { paymentAccountId: row.account.id, paymentMethodId: row.method.id, direction: row.direction, amount: yuan(row.amount) }; }) });
+    settlements: proposal.settlements.filter(row => !(!row.method && !row.account && row.amount.trim() !== '' && moneyMinor(row.amount) === '0')).map(row => { if (!row.method || !row.account || row.account.paymentMethodId !== row.method.id) throw new TypeError('Incomplete settlement selection.'); return { paymentAccountId: row.account.id, paymentMethodId: row.method.id, direction: row.direction, amount: yuan(row.amount) }; }) });
 }
 function keys(value: unknown, expected: readonly string[]): void {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype || Object.keys(value).sort().join() !== expected.toSorted().join()) throw new TypeError('Invalid native sales intent.');
@@ -55,7 +55,7 @@ function checkedIntent(input: NativeSalesCreateProposal): NativeSalesCreatePropo
 const salesPreparationErrorCodes: Readonly<Record<number, readonly string[]>> = {
   409: ['SALES_REFERENCE_UNAVAILABLE', 'SKU_UNAVAILABLE', 'PRODUCT_PRICING_UNAVAILABLE', 'SALES_DISPLAYED_PRICE_CHANGED', 'SALES_SNAPSHOT_MISMATCH', 'RESPONSIBLE_STAFF_UNAVAILABLE'],
   413: ['SALES_PAYLOAD_TOO_LARGE'],
-  422: ['BELOW_MINIMUM_PRICE', 'SETTLEMENT_MISMATCH', 'ZERO_PRICE_NOT_CONFIRMED'],
+  422: ['BELOW_MINIMUM_PRICE', 'SETTLEMENT_MISMATCH', 'CREDIT_LIMIT_EXCEEDED', 'ZERO_PRICE_NOT_CONFIRMED'],
 };
 function salesPreparationNotice(error: unknown): string {
   if (error instanceof HttpQueryError) {
@@ -70,6 +70,7 @@ function salesPreparationNotice(error: unknown): string {
       RESPONSIBLE_STAFF_UNAVAILABLE: '所选负责人已离职或不可用，请重新选择。',
       BELOW_MINIMUM_PRICE: '商品成交价低于最低限价，请调整后再保存。',
       SETTLEMENT_MISMATCH: '收退款金额与应收金额不一致，请核对后再保存。',
+      CREDIT_LIMIT_EXCEEDED: '预计总欠款超出客户销售信用额度，请先收款或调高信用额度后再审核。',
       ZERO_PRICE_NOT_CONFIRMED: '存在未确认的零价商品，请确认后再保存。',
     };
     if (byCode[error.code]) return byCode[error.code]!;

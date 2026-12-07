@@ -1,0 +1,122 @@
+-- Idempotent migration: Customer price tier (客户价格等级), sales credit limit (销售信用额度),
+-- customer balance lookup index, party commit trigger extension, and runtime sales credit/prepay settlement allowance.
+
+BEGIN ISOLATION LEVEL READ COMMITTED;
+
+ALTER TABLE naijue_erp.customer
+  ADD COLUMN IF NOT EXISTS price_tier text NOT NULL DEFAULT 'retail_price'::text;
+
+ALTER TABLE naijue_erp.customer
+  ADD COLUMN IF NOT EXISTS credit_limit numeric(18,2) DEFAULT NULL;
+
+ALTER TABLE naijue_erp.customer DROP CONSTRAINT IF EXISTS customer_price_tier_check;
+ALTER TABLE naijue_erp.customer ADD CONSTRAINT customer_price_tier_check CHECK (
+  price_tier = ANY (ARRAY[
+    'retail_price'::text,
+    'wholesale5_price'::text,
+    'wholesale6_price'::text,
+    'wholesale7_price'::text,
+    'wholesale8_price'::text,
+    'wholesale9_price'::text,
+    'wholesale10_price'::text
+  ])
+);
+
+ALTER TABLE naijue_erp.customer DROP CONSTRAINT IF EXISTS customer_credit_limit_check;
+ALTER TABLE naijue_erp.customer ADD CONSTRAINT customer_credit_limit_check CHECK (
+  credit_limit IS NULL OR credit_limit >= 0::numeric
+);
+
+CREATE INDEX IF NOT EXISTS sales_header_customer_approved_runtime_idx
+  ON naijue_erp.sales_header (customer_id)
+  WHERE status = 'APPROVED'::text AND stock_basis = 'RUNTIME_LEDGER'::text;
+
+-- Update validate_party_native_commit() to include customer price_tier and credit_limit in sparse audit evidence
+-- while preserving 100% backward compatibility for SUPPLIER and unchanged default customer fields.
+CREATE OR REPLACE FUNCTION naijue_erp.validate_party_native_commit() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
+    AS $$
+DECLARE a naijue_erp.audit_change%ROWTYPE; r naijue_erp.operation_receipt%ROWTYPE;
+  kind text; next_values jsonb; prior_values jsonb; expected_after jsonb; expected_before jsonb; final_version integer;
+  new_price_tier text; old_price_tier text; new_credit text; old_credit text;
+BEGIN
+  IF TG_OP = 'INSERT' AND naijue_erp.is_native_party_import_insert(
+    CASE TG_TABLE_NAME WHEN 'customer' THEN 'CUSTOMER' WHEN 'supplier' THEN 'SUPPLIER' END, to_jsonb(NEW)) THEN
+    RETURN NULL;
+  END IF;
+  kind := CASE TG_TABLE_NAME WHEN 'customer' THEN 'CUSTOMER' WHEN 'supplier' THEN 'SUPPLIER' ELSE NULL END;
+  IF kind IS NULL THEN RAISE EXCEPTION 'unknown native party kind' USING ERRCODE = '23514'; END IF;
+  SELECT * INTO STRICT a FROM naijue_erp.audit_change WHERE object_type = kind AND object_id = NEW.id AND new_version = NEW.version;
+  SELECT * INTO STRICT r FROM naijue_erp.operation_receipt WHERE id = a.operation_id;
+  IF r.target_type <> kind OR r.target_id <> NEW.id OR r.actor_account_id <> a.actor_account_id OR r.action <> a.action
+    OR NEW.updated_at IS DISTINCT FROM r.completed_at OR a.occurred_at IS DISTINCT FROM r.completed_at THEN
+    RAISE EXCEPTION 'native party requires coherent actor operation action and action time' USING ERRCODE = '23514';
+  END IF;
+  next_values := naijue_erp.party_key_values(NEW.code, NEW.name, NEW.enabled, NEW.version);
+  IF kind = 'CUSTOMER' THEN
+    new_price_tier := to_jsonb(NEW)->>'price_tier';
+    new_credit := CASE WHEN to_jsonb(NEW)->'credit_limit' IS NULL OR to_jsonb(NEW)->'credit_limit' = 'null'::jsonb THEN NULL ELSE (to_jsonb(NEW)->>'credit_limit')::numeric(18,2)::text END;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF a.action <> 'CREATE' OR a.old_version IS NOT NULL OR a.before_values IS NOT NULL OR NEW.created_at IS DISTINCT FROM r.completed_at THEN
+      RAISE EXCEPTION 'new party requires actual creation evidence' USING ERRCODE = '23514';
+    END IF;
+    IF kind = 'CUSTOMER' THEN
+      IF new_price_tier IS DISTINCT FROM 'retail_price' THEN
+        next_values := next_values || jsonb_build_object('priceTier', new_price_tier);
+      END IF;
+      IF new_credit IS NOT NULL THEN
+        next_values := next_values || jsonb_build_object('creditLimit', new_credit);
+      END IF;
+    END IF;
+    expected_after := next_values;
+  ELSE
+    prior_values := naijue_erp.party_key_values(OLD.code, OLD.name, OLD.enabled, OLD.version);
+    IF kind = 'CUSTOMER' THEN
+      old_price_tier := to_jsonb(OLD)->>'price_tier';
+      old_credit := CASE WHEN to_jsonb(OLD)->'credit_limit' IS NULL OR to_jsonb(OLD)->'credit_limit' = 'null'::jsonb THEN NULL ELSE (to_jsonb(OLD)->>'credit_limit')::numeric(18,2)::text END;
+      IF old_price_tier IS DISTINCT FROM new_price_tier THEN
+        prior_values := prior_values || jsonb_build_object('priceTier', old_price_tier);
+        next_values := next_values || jsonb_build_object('priceTier', new_price_tier);
+      END IF;
+      IF old_credit IS DISTINCT FROM new_credit THEN
+        prior_values := prior_values || jsonb_build_object('creditLimit', old_credit);
+        next_values := next_values || jsonb_build_object('creditLimit', new_credit);
+      END IF;
+    END IF;
+    IF a.old_version IS DISTINCT FROM OLD.version OR a.action NOT IN ('EDIT', 'DISABLE', 'RESTORE')
+      OR (a.action = 'EDIT' AND NEW.name IS NOT DISTINCT FROM OLD.name AND NEW.enabled IS NOT DISTINCT FROM OLD.enabled
+          AND (kind <> 'CUSTOMER' OR (old_price_tier IS NOT DISTINCT FROM new_price_tier AND old_credit IS NOT DISTINCT FROM new_credit)))
+      OR (a.action = 'DISABLE' AND (NOT OLD.enabled OR NEW.enabled OR NEW.name IS DISTINCT FROM OLD.name))
+      OR (a.action = 'RESTORE' AND (OLD.enabled OR NOT NEW.enabled OR NEW.name IS DISTINCT FROM OLD.name)) THEN
+      RAISE EXCEPTION 'party command does not describe native transition' USING ERRCODE = '23514';
+    END IF;
+    SELECT jsonb_object_agg(key, value) INTO expected_before FROM jsonb_each(prior_values) WHERE value IS DISTINCT FROM next_values->key;
+    SELECT jsonb_object_agg(key, value) INTO expected_after FROM jsonb_each(next_values) WHERE value IS DISTINCT FROM prior_values->key;
+    IF a.before_values IS DISTINCT FROM expected_before THEN RAISE EXCEPTION 'party sparse before evidence differs from replaced native values' USING ERRCODE = '23514'; END IF;
+  END IF;
+  IF a.after_values IS DISTINCT FROM expected_after THEN RAISE EXCEPTION 'party sparse after evidence differs from actual changed native values' USING ERRCODE = '23514'; END IF;
+  IF kind = 'CUSTOMER' THEN SELECT version INTO STRICT final_version FROM naijue_erp.customer WHERE id = NEW.id;
+  ELSE SELECT version INTO STRICT final_version FROM naijue_erp.supplier WHERE id = NEW.id; END IF;
+  IF final_version IS DISTINCT FROM NEW.version THEN RAISE EXCEPTION 'one final party version per transaction is required' USING ERRCODE = '23514'; END IF;
+  RETURN NULL;
+END;
+$$;
+ALTER FUNCTION naijue_erp.validate_party_native_commit() OWNER TO erp35_owner_20261110_r3;
+
+-- Update validate_sales_settlement() so RUNTIME_LEDGER sales allow 0/partial/overpayment (credit & prepay),
+-- while preserving all CUTOFF_HISTORY restoration and audit invariants untouched.
+DO $$
+DECLARE
+  fn_def text := pg_get_functiondef('naijue_erp.validate_sales_settlement()'::regprocedure);
+  old_check text := E'IF h.status=''APPROVED'' AND preserve_missing_original IS NOT TRUE AND total IS DISTINCT FROM h.net_due THEN';
+  new_check text := E'IF h.status=''APPROVED'' AND h.stock_basis=''CUTOFF_HISTORY'' AND preserve_missing_original IS NOT TRUE AND total IS DISTINCT FROM h.net_due THEN';
+BEGIN
+  IF position(old_check in fn_def) > 0 THEN
+    EXECUTE replace(fn_def, old_check, new_check);
+    ALTER FUNCTION naijue_erp.validate_sales_settlement() OWNER TO erp35_owner_20261110_r3;
+  END IF;
+END $$;
+
+COMMIT;

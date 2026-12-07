@@ -1,3 +1,4 @@
+import { DEFAULT_CUSTOMER_PRICE_TIER } from "./customer-pricing.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
 import { entityId, nextVersion, version } from "../../domain/src/values.ts";
 import type { CustomerRecord, PartyActor, PartyAuthorization, PartyAuditValues, PartyCommand, PartyDependencies, PartyKind, PartyPage, PartyRecord, PartyResult, PartyTransaction, SupplierRecord } from "./party-maintenance-ports.ts";
@@ -7,9 +8,21 @@ import { requestHash } from "./request-hash.ts";
 function load(tx: PartyTransaction, kind: PartyKind, id: string): Promise<PartyRecord | undefined> {
   return kind === "CUSTOMER" ? tx.getCustomer(entityId("customer", id)) : tx.getSupplier(entityId("supplier", id));
 }
-function auditValues(row: PartyRecord, previous?: PartyRecord): PartyAuditValues {
+function customerTier(row: PartyRecord): NonNullable<CustomerRecord["priceTier"]> {
+  return ("priceTier" in row && row.priceTier !== undefined) ? row.priceTier : DEFAULT_CUSTOMER_PRICE_TIER;
+}
+function customerCredit(row: PartyRecord): string | null {
+  return ("creditLimit" in row && row.creditLimit !== undefined) ? row.creditLimit : null;
+}
+function auditValues(row: PartyRecord, kind: PartyKind, previous?: PartyRecord): PartyAuditValues {
+  const tier = kind === "CUSTOMER" ? customerTier(row) : DEFAULT_CUSTOMER_PRICE_TIER;
+  const prevTier = kind === "CUSTOMER" && previous ? customerTier(previous) : DEFAULT_CUSTOMER_PRICE_TIER;
+  const credit = kind === "CUSTOMER" ? customerCredit(row) : null;
+  const prevCredit = kind === "CUSTOMER" && previous ? customerCredit(previous) : null;
   return { version: row.version, ...(!previous || row.code !== previous.code ? { code: row.code } : {}),
-    ...(!previous || row.name !== previous.name ? { name: row.name } : {}), ...(!previous || row.enabled !== previous.enabled ? { enabled: row.enabled } : {}) };
+    ...(!previous || row.name !== previous.name ? { name: row.name } : {}), ...(!previous || row.enabled !== previous.enabled ? { enabled: row.enabled } : {}),
+    ...(kind === "CUSTOMER" && (!previous ? tier !== DEFAULT_CUSTOMER_PRICE_TIER : tier !== prevTier) ? { priceTier: tier } : {}),
+    ...(kind === "CUSTOMER" && (!previous ? credit !== null : credit !== prevCredit) ? { creditLimit: credit } : {}) };
 }
 export function createPartyMaintenanceService(dependencies: PartyDependencies) {
   const { unitOfWork, authorization, codes, now, newId } = dependencies ?? {};
@@ -39,26 +52,39 @@ export function createPartyMaintenanceService(dependencies: PartyDependencies) {
         requireDomain(!(await load(tx, kind, id)), "VERSION_CONFLICT", "New party identity already exists");
         const code = kind === "CUSTOMER" ? await codes.allocateCustomerCode(tx) : await codes.allocateSupplierCode(tx); assertAllocatedPartyCode(code);
         const values = { code, name: command.name, enabled: true, version: version(1), createdAt: timestamp, updatedAt: timestamp };
-        next = kind === "CUSTOMER" ? { id: entityId("customer", id), ...values } : { id: entityId("supplier", id), ...values };
+        next = kind === "CUSTOMER"
+          ? { id: entityId("customer", id), ...values,
+              ...(command.priceTier !== undefined ? { priceTier: command.priceTier } : {}),
+              ...(command.creditLimit !== undefined ? { creditLimit: command.creditLimit } : {}) }
+          : { id: entityId("supplier", id), ...values };
       } else {
         previous = await load(tx, kind, command.id);
         requireDomain(previous, "PARTY_NOT_FOUND", "Party is unavailable");
         requireDomain(previous.version === command.expectedVersion, "VERSION_CONFLICT", "Expected version does not match");
         requireDomain(previous.version < 2147483647, "VERSION_STORAGE_OVERFLOW", "Version storage exhausted");
-        if (command.action === "EDIT") requireDomain(command.name !== previous.name || command.enabled !== previous.enabled, "NO_PARTY_CHANGE", "No name or enabled-state change supplied");
+        const prevTier = kind === "CUSTOMER" ? customerTier(previous) : DEFAULT_CUSTOMER_PRICE_TIER;
+        const prevCredit = kind === "CUSTOMER" ? customerCredit(previous) : null;
+        const nextTier = kind === "CUSTOMER" && command.action === "EDIT" && command.priceTier !== undefined ? command.priceTier : prevTier;
+        const nextCredit = kind === "CUSTOMER" && command.action === "EDIT" && command.creditLimit !== undefined ? command.creditLimit : prevCredit;
+        if (command.action === "EDIT") requireDomain(command.name !== previous.name || command.enabled !== previous.enabled || (kind === "CUSTOMER" && (nextTier !== prevTier || nextCredit !== prevCredit)), "NO_PARTY_CHANGE", "No party change supplied");
         if (command.action === "DISABLE") {
           requireDomain(previous.enabled, "INVALID_PARTY_STATE", "Party is already disabled");
         }
         if (command.action === "RESTORE") requireDomain(!previous.enabled, "INVALID_PARTY_STATE", "Party is already enabled");
         const enabled = command.action === "EDIT" ? command.enabled : command.action === "DISABLE" ? false : command.action === "RESTORE" ? true : previous.enabled;
         if (kind === "CUSTOMER" && previous.enabled && !enabled) requireDomain(!(await tx.customerIsEnabledHallDefault(entityId("customer", previous.id))), "CUSTOMER_DEFAULT_IN_USE", "An enabled hall still uses this default customer");
-        next = { ...previous, name: command.action === "EDIT" ? command.name : previous.name, enabled,
-          version: nextVersion(previous.version), updatedAt: timestamp };
+        next = kind === "CUSTOMER"
+          ? { ...previous as CustomerRecord, name: command.action === "EDIT" ? command.name : previous.name, enabled,
+              ...(("priceTier" in previous || nextTier !== DEFAULT_CUSTOMER_PRICE_TIER) ? { priceTier: nextTier } : {}),
+              ...(("creditLimit" in previous || nextCredit !== null) ? { creditLimit: nextCredit } : {}),
+              version: nextVersion(previous.version), updatedAt: timestamp }
+          : { ...previous as SupplierRecord, name: command.action === "EDIT" ? command.name : previous.name, enabled,
+              version: nextVersion(previous.version), updatedAt: timestamp };
       }
       if (kind === "CUSTOMER") await tx.putCustomer(next as CustomerRecord); else await tx.putSupplier(next as SupplierRecord);
       const operationId = newId("operation");
       await tx.appendAudit({ id: newId("audit"), operationId, actorAccountId: actor.accountId, kind, targetId: next.id, action: command.action,
-        before: previous ? auditValues(previous, next) : null, after: auditValues(next, previous), occurredAt: timestamp });
+        before: previous ? auditValues(previous, kind, next) : null, after: auditValues(next, kind, previous), occurredAt: timestamp });
       const result: PartyResult = { operationId, kind, partyId: next.id, version: next.version, code: next.code, enabled: next.enabled };
       await tx.insertReceipt({ id: operationId, actorAccountId: actor.accountId, requestKey: command.requestKey, requestHash: fingerprint,
         kind, action: command.action, targetId: next.id, result, completedAt: timestamp });
