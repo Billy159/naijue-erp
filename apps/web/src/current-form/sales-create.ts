@@ -53,22 +53,24 @@ function checkedIntent(input: NativeSalesCreateProposal): NativeSalesCreatePropo
   return frozenSnapshot(value);
 }
 const salesPreparationErrorCodes: Readonly<Record<number, readonly string[]>> = {
-  409: ['WAREHOUSE_UNAVAILABLE', 'SKU_UNAVAILABLE', 'CUSTOMER_UNAVAILABLE', 'SALESPERSON_UNAVAILABLE', 'PAYMENT_ACCOUNT_UNAVAILABLE', 'PAYMENT_METHOD_UNAVAILABLE', 'NATIVE_SALES_SNAPSHOT_UNAVAILABLE', 'SALES_SNAPSHOT_MISMATCH', 'PRICE_MISMATCH', 'BELOW_MINIMUM_PRICE'],
+  409: ['SALES_REFERENCE_UNAVAILABLE', 'SKU_UNAVAILABLE', 'PRODUCT_PRICING_UNAVAILABLE', 'SALES_DISPLAYED_PRICE_CHANGED', 'SALES_SNAPSHOT_MISMATCH', 'RESPONSIBLE_STAFF_UNAVAILABLE'],
   413: ['SALES_PAYLOAD_TOO_LARGE'],
+  422: ['BELOW_MINIMUM_PRICE', 'SETTLEMENT_MISMATCH', 'ZERO_PRICE_NOT_CONFIRMED'],
 };
 function salesPreparationNotice(error: unknown): string {
   if (error instanceof HttpQueryError) {
     if (error.kind === 'network' || error.kind === 'timeout') return '网络连接异常，尚未发送保存，请稍后重试。';
     if (error.kind === 'too-large' || error.code === 'SALES_PAYLOAD_TOO_LARGE') return '销货单明细过多，超出单次保存限制，请分单保存。';
     const byCode: Readonly<Record<string, string>> = {
-      WAREHOUSE_UNAVAILABLE: '所选出库仓已停用或不可用，请重新选择。',
+      SALES_REFERENCE_UNAVAILABLE: '所选客户、仓库、营业员或收款账户已停用或不可用，请核对后重选。',
       SKU_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
-      NATIVE_SALES_SNAPSHOT_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。',
-      CUSTOMER_UNAVAILABLE: '所选客户已停用或不可用，请重新选择。',
-      SALESPERSON_UNAVAILABLE: '所选营业员已离职或不可用，请重新选择。',
-      PAYMENT_ACCOUNT_UNAVAILABLE: '所选收款账户已停用或不可用，请重新选择。',
-      PAYMENT_METHOD_UNAVAILABLE: '所选收款方式已停用或不可用，请重新选择。',
+      PRODUCT_PRICING_UNAVAILABLE: '商品价格资料暂不可用，请核对后重试。',
+      SALES_DISPLAYED_PRICE_CHANGED: '商品参考价刚有变动，请重新核对价格后再保存。',
+      SALES_SNAPSHOT_MISMATCH: '商品规格资料刚有变动，请核对后重试。',
+      RESPONSIBLE_STAFF_UNAVAILABLE: '所选负责人已离职或不可用，请重新选择。',
       BELOW_MINIMUM_PRICE: '商品成交价低于最低限价，请调整后再保存。',
+      SETTLEMENT_MISMATCH: '收退款金额与应收金额不一致，请核对后再保存。',
+      ZERO_PRICE_NOT_CONFIRMED: '存在未确认的零价商品，请确认后再保存。',
     };
     if (byCode[error.code]) return byCode[error.code]!;
   }

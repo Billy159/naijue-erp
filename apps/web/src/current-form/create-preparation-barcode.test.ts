@@ -47,6 +47,9 @@ test('createSalesPreparationHttpClient accepts null barcode and rejects blank ba
 
   const blankClient = createSalesPreparationHttpClient({ origin: 'https://erp.example', basePath: '/api', fetch: async () => jsonResponse(makeDraft('')) });
   await assert.rejects(() => blankClient.prepareCreate(intent, new AbortController().signal), { code: 'INVALID_RESPONSE' });
+
+  const minPriceClient = createSalesPreparationHttpClient({ origin: 'https://erp.example', basePath: '/api', fetch: async () => jsonResponse({ error: { code: 'BELOW_MINIMUM_PRICE', message: 'Sales request rejected' } }, 422) });
+  await assert.rejects(() => minPriceClient.prepareCreate(intent, new AbortController().signal), { code: 'BELOW_MINIMUM_PRICE', status: 422 });
 });
 
 test('TransferNewDocumentSession saves draft with null barcode and surfaces specific server error codes', async () => {
