@@ -31,7 +31,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
   }
   async updateConfig(patch: { readonly printWindowStart?: string; readonly printWindowEnd?: string; readonly bufferMinutes?: number; readonly sfSenderPhoneLast4?: string; readonly logisticsApiUrl?: string | null; readonly logisticsApiKey?: string | null }): Promise<InternalReplenishmentConfig> {
     const cur = await this.getConfig(), s = patch.printWindowStart ?? cur.printWindowStart, e = patch.printWindowEnd ?? cur.printWindowEnd, b = patch.bufferMinutes ?? cur.bufferMinutes, sf4 = (patch.sfSenderPhoneLast4 ?? cur.sfSenderPhoneLast4).trim();
-    if (!/^[0-2][0-9]:[0-5][0-9]$/.test(s) || !/^[0-2][0-9]:[0-5][0-9]$/.test(e)) throw new ReplenishmentError("INVALID_INPUT", "打印时间窗格式须为 HH:MM");
+    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s) || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(e)) throw new ReplenishmentError("INVALID_INPUT", "打印时间窗格式须为 HH:MM（00:00-23:59）");
     if (!Number.isInteger(b) || b < 0 || b > 120) throw new ReplenishmentError("INVALID_INPUT", "缓冲时间须为 0 至 120 分钟的整数");
     if (sf4.length > 0 && !/^\d{4}$/.test(sf4)) throw new ReplenishmentError("INVALID_INPUT", "顺丰寄件手机号后 4 位须为 4 位数字");
     await this.query(`UPDATE naijue_erp.replenishment_config SET print_window_start=$1,print_window_end=$2,buffer_minutes=$3,sf_sender_phone_last4=$4,logistics_api_url=$5,logistics_api_key=$6,updated_at=$7 WHERE id=1`, [s, e, b, sf4, patch.logisticsApiUrl !== undefined ? (patch.logisticsApiUrl?.trim() || null) : cur.logisticsApiUrl, patch.logisticsApiKey !== undefined ? (patch.logisticsApiKey?.trim() || null) : cur.logisticsApiKey, this.now()]);
@@ -183,7 +183,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         }
       }
       if (ids.length > 1 && new Set(cr.rows.map(r => String(r.hall_id))).size > 1) throw new ReplenishmentError("CROSS_STORE_BATCH", "批量合箱发货仅支持同一家门店的补货单", 400);
-      await client.query(`UPDATE naijue_erp.replenishment_order SET status='COMPLETED',trackings=$2::jsonb,completed_at=COALESCE(completed_at,$3),completed_by_account_id=COALESCE(completed_by_account_id,$4),updated_at=GREATEST($3::timestamptz,updated_at + interval '1 millisecond') WHERE id=ANY($1::uuid[])`, [ids, JSON.stringify(trackings), this.now(), actorAccountId]);
+      await client.query(`UPDATE naijue_erp.replenishment_order SET status='COMPLETED',trackings=$2::jsonb,completed_at=COALESCE(completed_at,$3),completed_by_account_id=COALESCE(completed_by_account_id,$4),print_status=CASE WHEN print_claim_source='AGENT' THEN 'PRINTED' ELSE print_status END,print_claimed_at=CASE WHEN print_claim_source='AGENT' THEN NULL ELSE print_claimed_at END,print_claim_source=CASE WHEN print_claim_source='AGENT' THEN NULL ELSE print_claim_source END,updated_at=GREATEST($3::timestamptz,updated_at + interval '1 millisecond') WHERE id=ANY($1::uuid[])`, [ids, JSON.stringify(trackings), this.now(), actorAccountId]);
       await client.query("COMMIT");
       return { updatedCount: ids.length };
     } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
