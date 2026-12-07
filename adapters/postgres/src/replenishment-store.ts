@@ -203,8 +203,19 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       await client.query("COMMIT");
     } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
   }
-  async linkTransferDraft(orderId: string, transferId: string): Promise<void> {
-    await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$2::uuid WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId, transferId]);
+  async linkTransferDraft(orderId: string, opts: { readonly action: "claim" | "bind" | "release"; readonly claimKey: string; readonly transferId?: string }): Promise<void> {
+    const nowIso = this.now();
+    if (opts.action === "claim") {
+      const res = await this.query(`UPDATE naijue_erp.replenishment_order o SET transfer_claim_key=$2,transfer_claim_at=$3::timestamptz,updated_at=GREATEST($3::timestamptz,o.updated_at + interval '1 millisecond') WHERE o.id=$1 AND o.status<>'WITHDRAWN' AND (o.linked_transfer_id IS NULL OR NOT EXISTS (SELECT 1 FROM naijue_erp.transfer_header t WHERE t.id=o.linked_transfer_id AND t.status='DRAFT')) AND NOT EXISTS (SELECT 1 FROM naijue_erp.transfer_header t2 WHERE t2.status='DRAFT' AND (t2.note='由补货单 ' || o.number || ' 生成' OR t2.note LIKE '由补货单 ' || o.number || ' 生成；%')) AND (o.transfer_claim_key IS NULL OR o.transfer_claim_key=$2 OR o.transfer_claim_at<=$3::timestamptz - interval '120 seconds') RETURNING o.id`, [orderId, opts.claimKey, nowIso]);
+      if (!res.rows.length) throw new ReplenishmentError("TRANSFER_BUSY", "本补货单已存在未审核调拨草稿或正在由他人生成，请刷新查看", 409);
+      return;
+    }
+    if (opts.action === "release") {
+      await this.query(`UPDATE naijue_erp.replenishment_order SET transfer_claim_key=NULL,transfer_claim_at=NULL WHERE id=$1 AND transfer_claim_key=$2`, [orderId, opts.claimKey]);
+      return;
+    }
+    if (!opts.transferId) throw new ReplenishmentError("INVALID_INPUT", "缺少调拨单 ID");
+    await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$3::uuid,transfer_claim_key=NULL,transfer_claim_at=NULL WHERE id=$1 AND status<>'WITHDRAWN' AND (transfer_claim_key=$2 OR transfer_claim_key IS NULL)`, [orderId, opts.claimKey, opts.transferId]);
   }
   async markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly mode?: "claim" | "confirm" | "release"; readonly expectedClaimedAt?: string }): Promise<{ readonly printCount: number; readonly printedAt: string; readonly claimedAt?: string }> {
     const nowIso = this.now();

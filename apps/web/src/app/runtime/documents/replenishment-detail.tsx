@@ -129,17 +129,23 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
         transferKeyRef.current = entry;
         setPendingTransfer(entry);
         saveTransferReqKey(p.accountId, order.id, entry);
+        let claimedOnServer = false;
         try {
+          await p.client.linkTransfer(order.id, { action: 'claim', claimKey: entry.key });
+          claimedOnServer = true;
           const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: entry.key, expectedVersion: null, proposal: { transferId: null, businessDate: entry.businessDate, fromWarehouseId: entry.fromWarehouseId, toWarehouseId: entry.toWarehouseId, note: entry.note, lines: entry.lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
-          void p.client.linkTransfer(order.id, res.transferId).catch(() => {});
+          await p.client.linkTransfer(order.id, { action: 'bind', claimKey: entry.key, transferId: res.transferId }).catch(() => {});
           transferKeyRef.current = null;
           setPendingTransfer(null);
           saveTransferReqKey(p.accountId, order.id, { ...entry, transferId: res.transferId, doneAt: Date.now() });
           return { transferId: res.transferId, reused: false };
         } catch (err) {
-          const definitelyNotCommitted = (err instanceof TransferCommandError && (err.outcome === 'rejected' || (!isRetry && err.outcome === 'not-sent')))
-            || (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429);
+          const definitelyNotCommitted = !claimedOnServer
+            ? !isRetry
+            : (err instanceof TransferCommandError && (err.outcome === 'rejected' || (!isRetry && err.outcome === 'not-sent')))
+              || (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429);
           if (definitelyNotCommitted) {
+            if (claimedOnServer) void p.client.linkTransfer(order.id, { action: 'release', claimKey: entry.key }).catch(() => {});
             transferKeyRef.current = null;
             setPendingTransfer(null);
             saveTransferReqKey(p.accountId, order.id, null);

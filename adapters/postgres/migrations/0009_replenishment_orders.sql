@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS naijue_erp.replenishment_order (
   trackings jsonb NOT NULL DEFAULT '[]'::jsonb, completed_at timestamptz,
   completed_by_account_id uuid REFERENCES naijue_erp.user_account(id),
   linked_transfer_id uuid REFERENCES naijue_erp.transfer_header(id),
+  transfer_claim_key text, transfer_claim_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE naijue_erp.replenishment_order OWNER TO erp35_owner_20261110_r3;
