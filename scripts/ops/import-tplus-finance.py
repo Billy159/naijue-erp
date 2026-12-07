@@ -704,9 +704,24 @@ class FinanceImporter:
                 cid = str(row[0])
                 cur.execute(
                     """UPDATE naijue_erp.finance_category
-                       SET name = %s, stat_group = %s, include_in_profit = %s, description = COALESCE(%s, description), enabled = %s
-                       WHERE id = %s::uuid""",
-                    (name, stat_group, include_in_profit, description, enabled, cid),
+                       SET name = %s,
+                           stat_group = %s,
+                           include_in_profit = %s,
+                           description = COALESCE(%s, description),
+                           enabled = %s,
+                           version = version + 1
+                       WHERE id = %s::uuid
+                         AND (
+                           name IS DISTINCT FROM %s
+                           OR stat_group IS DISTINCT FROM %s
+                           OR include_in_profit IS DISTINCT FROM %s
+                           OR description IS DISTINCT FROM COALESCE(%s, description)
+                           OR enabled IS DISTINCT FROM %s
+                         )""",
+                    (
+                        name, stat_group, include_in_profit, description, enabled, cid,
+                        name, stat_group, include_in_profit, description, enabled,
+                    ),
                 )
             else:
                 cid = det_uuid("finance_category", f"{kind}:{code}")
@@ -781,8 +796,11 @@ class FinanceImporter:
                     if raw_amt is None or clean_str(raw_amt) == "":
                         if clean_str(raw_acc):
                             blank_acc = self.resolve_account(raw_acc)
-                            if blank_acc:
-                                blank_fund_accounts.add(blank_acc)
+                            if not blank_acc:
+                                raise ValueError(
+                                    f"资金期初余额存在留空金额且无法识别的账户: {raw_acc!r}，中止重导以防误删更名账户原有期初余额"
+                                )
+                            blank_fund_accounts.add(blank_acc)
                         continue
                     amt = to_dec(raw_amt)
                     raw_bdate = pick(rec, "期初日期", "日期")
@@ -850,12 +868,12 @@ class FinanceImporter:
                 has_ar_cols = any(c in sheet_cols for c in ar_only_cols)
                 has_ap_cols = any(c in sheet_cols for c in ap_only_cols)
                 has_net_cols = "净应收" in sheet_cols
-                if (title_ar and not has_ap_cols) or (not title_ar and not title_ap and has_ar_cols and not has_ap_cols and not has_net_cols):
-                    is_ar_sheet, is_ap_sheet = True, False
-                elif (title_ap and not has_ar_cols) or (not title_ar and not title_ap and has_ap_cols and not has_ar_cols and not has_net_cols):
-                    is_ar_sheet, is_ap_sheet = False, True
-                elif (has_ar_cols and has_ap_cols) or has_net_cols or ("往来" in sheet_name and not title_ar and not title_ap and "期初余额" in sheet_cols):
+                if has_net_cols or (has_ar_cols and has_ap_cols) or ("往来" in sheet_name and not title_ar and not title_ap and "期初余额" in sheet_cols):
                     is_ar_sheet, is_ap_sheet = False, False
+                elif (title_ar and not has_ap_cols) or (not title_ar and not title_ap and has_ar_cols and not has_ap_cols):
+                    is_ar_sheet, is_ap_sheet = True, False
+                elif (title_ap and not has_ar_cols) or (not title_ar and not title_ap and has_ap_cols and not has_ar_cols):
+                    is_ar_sheet, is_ap_sheet = False, True
                 else:
                     raise ValueError(
                         f"往来期初余额工作簿 {party_file.name}[{sheet_name}] 无法从列头与页签名确认应收/应付口径，拒绝导入"
@@ -888,8 +906,11 @@ class FinanceImporter:
                         if not any(v is not None and clean_str(v) != "" for v in bal_cells):
                             if clean_str(code_raw) or clean_str(name_raw):
                                 blank_party = self.resolve_party(code_raw, name_raw, prefer=prefer)
-                                if blank_party:
-                                    blank_parties.add(blank_party)
+                                if not blank_party:
+                                    raise ValueError(
+                                        f"往来期初余额 [{sheet_name}] 存在留空金额且无法识别的往来单位: code={code_raw!r}, name={name_raw!r}，中止重导以防误删更名单位原有期初余额"
+                                    )
+                                blank_parties.add(blank_party)
                             continue
                         bal_raw = pick(rec, "期初余额", "应收余额", "期初应收")
                         if bal_raw is not None and clean_str(bal_raw) != "":
@@ -906,8 +927,11 @@ class FinanceImporter:
                         if not any(v is not None and clean_str(v) != "" for v in bal_cells):
                             if clean_str(code_raw) or clean_str(name_raw):
                                 blank_party = self.resolve_party(code_raw, name_raw, prefer=prefer)
-                                if blank_party:
-                                    blank_parties.add(blank_party)
+                                if not blank_party:
+                                    raise ValueError(
+                                        f"往来期初余额 [{sheet_name}] 存在留空金额且无法识别的往来单位: code={code_raw!r}, name={name_raw!r}，中止重导以防误删更名单位原有期初余额"
+                                    )
+                                blank_parties.add(blank_party)
                             continue
                         bal_raw = pick(rec, "期初余额", "应付余额", "期初应付")
                         if bal_raw is not None and clean_str(bal_raw) != "":
@@ -924,32 +948,46 @@ class FinanceImporter:
                         if not any(v is not None and clean_str(v) != "" for v in bal_cells):
                             if clean_str(code_raw) or clean_str(name_raw):
                                 blank_party = self.resolve_party(code_raw, name_raw, prefer=prefer)
-                                if blank_party:
-                                    blank_parties.add(blank_party)
+                                if not blank_party:
+                                    raise ValueError(
+                                        f"往来期初余额 [{sheet_name}] 存在留空金额且无法识别的往来单位: code={code_raw!r}, name={name_raw!r}，中止重导以防误删更名单位原有期初余额"
+                                    )
+                                blank_parties.add(blank_party)
                             continue
-                        ar_bal = pick(rec, "应收余额", "期初应收")
-                        ar = (
-                            to_dec(ar_bal)
-                            if ar_bal is not None and clean_str(ar_bal) != ""
-                            else (
-                                to_dec(pick(rec, "应收账款"))
-                                + to_dec(pick(rec, "期初收入单"))
-                                + to_dec(pick(rec, "其它应收", "其他应收"))
-                                - to_dec(pick(rec, "预收账款"))
+                        direct_net_raw = pick(rec, "净应收", "期初余额")
+                        has_direct_net = direct_net_raw is not None and clean_str(direct_net_raw) != ""
+                        has_ar_val = any(pick(rec, c) is not None and clean_str(pick(rec, c)) != "" for c in ar_only_cols)
+                        has_ap_val = any(pick(rec, c) is not None and clean_str(pick(rec, c)) != "" for c in ap_only_cols)
+                        if has_ar_cols and has_ap_cols and not has_direct_net and (has_ar_val != has_ap_val):
+                            raise ValueError(
+                                f"往来期初合并表 [{sheet_name}] 存在单侧留空行 (code={code_raw!r}, name={name_raw!r})，拒绝将留空一侧视作 0 覆盖净期初余额，请显式填 0 或补全另一侧金额"
                             )
-                        )
-                        ap_bal = pick(rec, "应付余额", "期初应付")
-                        ap = (
-                            to_dec(ap_bal)
-                            if ap_bal is not None and clean_str(ap_bal) != ""
-                            else (
-                                to_dec(pick(rec, "应付账款"))
-                                + to_dec(pick(rec, "期初费用单"))
-                                + to_dec(pick(rec, "其它应付", "其他应付"))
-                                - to_dec(pick(rec, "预付账款"))
+                        if has_direct_net and not has_ar_val and not has_ap_val:
+                            net_delta = to_dec(direct_net_raw)
+                        else:
+                            ar_bal = pick(rec, "应收余额", "期初应收")
+                            ar = (
+                                to_dec(ar_bal)
+                                if ar_bal is not None and clean_str(ar_bal) != ""
+                                else (
+                                    to_dec(pick(rec, "应收账款"))
+                                    + to_dec(pick(rec, "期初收入单"))
+                                    + to_dec(pick(rec, "其它应收", "其他应收"))
+                                    - to_dec(pick(rec, "预收账款"))
+                                )
                             )
-                        )
-                        net_delta = ar - ap if (ar != 0 or ap != 0) else to_dec(pick(rec, "期初余额", "净应收"))
+                            ap_bal = pick(rec, "应付余额", "期初应付")
+                            ap = (
+                                to_dec(ap_bal)
+                                if ap_bal is not None and clean_str(ap_bal) != ""
+                                else (
+                                    to_dec(pick(rec, "应付账款"))
+                                    + to_dec(pick(rec, "期初费用单"))
+                                    + to_dec(pick(rec, "其它应付", "其他应付"))
+                                    - to_dec(pick(rec, "预付账款"))
+                                )
+                            )
+                            net_delta = ar - ap if (has_ar_val or has_ap_val) else to_dec(direct_net_raw)
                     if not clean_str(code_raw) and not clean_str(name_raw) and net_delta == 0:
                         continue
                     party = self.resolve_party(code_raw, name_raw, prefer=prefer)
@@ -2206,7 +2244,7 @@ class FinanceImporter:
                 elif is_loan_cat:
                     with self.conn.cursor() as cur:
                         cur.execute(
-                            "UPDATE naijue_erp.finance_category SET include_in_profit = false, description = COALESCE(description, '银行贷款借还（自动排除出经营利润表）') WHERE id = %s::uuid AND include_in_profit = true",
+                            "UPDATE naijue_erp.finance_category SET include_in_profit = false, description = COALESCE(description, '银行贷款借还（自动排除出经营利润表）'), version = version + 1 WHERE id = %s::uuid AND include_in_profit = true",
                             (cat_id,),
                         )
                 purpose = clean_str(pick(r, "用途", "明细备注", "摘要")) or None
