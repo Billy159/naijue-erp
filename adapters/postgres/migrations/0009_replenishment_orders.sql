@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS naijue_erp.replenishment_order (
   author_name text NOT NULL, created_by_account_id uuid REFERENCES naijue_erp.user_account(id),
   source text NOT NULL DEFAULT 'ERP' CHECK (source = ANY (ARRAY['ERP'::text,'WECHAT'::text])),
   status text NOT NULL DEFAULT 'PENDING' CHECK (status = ANY (ARRAY['PENDING'::text,'COMPLETED'::text,'WITHDRAWN'::text])),
+  client_request_key text UNIQUE,
   note text, print_ready_at timestamptz NOT NULL,
   print_status text NOT NULL DEFAULT 'PENDING' CHECK (print_status = ANY (ARRAY['PENDING'::text,'PRINTED'::text])),
   print_claimed_at timestamptz,

@@ -72,14 +72,14 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
   );
 }
 
-interface EditorRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly sizes: readonly { readonly skuId: string; readonly sizeName: string; readonly stock: number }[] }
+interface EditorRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly sizes: readonly { readonly skuId: string; readonly sizeName: string; readonly stock: number | null }[] }
 
 export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void }) {
   const isSales = p.role === 'SALESPERSON';
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [hallId, setHallId] = useState(p.initialPrefill?.hallId ?? p.defaultHallId ?? '');
   const [authorName, setAuthorName] = useState(p.initialPrefill?.authorName ?? p.defaultAuthorName), [note, setNote] = useState(p.initialPrefill?.note ?? '');
   const [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [rows, setRows] = useState<EditorRow[]>([]), [qtyBySku, setQtyBySku] = useState<Record<string, number>>({}), [submitting, setSubmitting] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
+  const timer = useRef<number | undefined>(undefined), submitKey = useRef(`erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
 
   useEffect(() => { void p.client.listStores(p.scope.signal).then(r => { if (!p.scope.signal.aborted) { setStores(r.stores); if (!hallId && r.stores[0]) setHallId(r.stores[0].hallId); } }, () => {}); }, [p.scope]);
   useEffect(() => {
@@ -90,7 +90,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
       const k = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
       if (!baseMap.has(k)) baseMap.set(k, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, sizes: [] });
       const row = baseMap.get(k)!;
-      if (!row.sizes.some(s => s.skuId === l.skuId)) baseMap.set(k, { ...row, sizes: [...row.sizes, { skuId: l.skuId, sizeName: l.sizeName, stock: l.sourceStock ?? 0 }] });
+      if (!row.sizes.some(s => s.skuId === l.skuId)) baseMap.set(k, { ...row, sizes: [...row.sizes, { skuId: l.skuId, sizeName: l.sizeName, stock: l.sourceStock ?? null }] });
     }
     setQtyBySku(init); setRows([...baseMap.values()]);
     const codes = [...new Set(p.initialPrefill.lines.map(l => l.productCode))];
@@ -117,7 +117,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
     setSubmitting(true);
-    try { const r = await p.client.createOrder({ hallId, authorName, note, items }, p.scope.signal); p.notify(`已提交补货单 ${r.order.number}`); p.onCreated(r.order); }
+    try { const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items }, p.scope.signal); submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; p.notify(`已提交补货单 ${r.order.number}`); p.onCreated(r.order); }
     catch (e) { p.notify(e instanceof Error ? e.message : '提交补货单失败'); } finally { setSubmitting(false); }
   };
 
@@ -145,7 +145,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
           <div style={{ overflowX: 'auto' }}>
             <table className="data-table" style={{ width: '100%' }}>
               <thead><tr><th style={{ width: 120 }}>款号</th><th>存货名称</th><th style={{ width: 90, textAlign: 'center' }}>颜色</th><th>多立方余量与补货件数</th><th style={{ width: 64, textAlign: 'center' }}>小计</th><th style={{ width: 56, textAlign: 'center' }}>操作</th></tr></thead>
-              <tbody>{rows.map((r, ri) => { const rt = r.sizes.reduce((a, s) => a + (qtyBySku[s.skuId] ?? 0), 0); return <tr key={`${r.productId}-${r.colorName}-${r.fitName ?? ''}`}><td style={{ fontFamily: 'monospace', fontWeight: 600 }}>{r.productCode}</td><td>{r.productName}</td><td style={{ textAlign: 'center' }}>{r.colorName}</td><td><div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{r.sizes.map(sz => { const v = qtyBySku[sz.skuId] ?? 0, over = v > sz.stock; return <div key={sz.skuId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 52 }}><span style={{ fontSize: 11, fontWeight: 600 }}>{sz.sizeName}</span><span style={{ fontSize: 11, color: sz.stock === 0 ? '#f53f3f' : '#86909c' }}>余{sz.stock}</span><input type="number" min={0} value={v || ''} onChange={e => setQtyBySku(o => ({ ...o, [sz.skuId]: Math.max(0, parseInt(e.target.value || '0', 10) || 0) }))} style={{ width: 48, textAlign: 'center', padding: '2px 4px', borderRadius: 4, marginTop: 2, border: `1px solid ${over ? '#ff7d00' : '#c9cdd4'}`, background: over ? '#fff7e8' : '#fff' }} /></div>; })}</div></td><td style={{ textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td><td style={{ textAlign: 'center' }}><button type="button" onClick={() => { const sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) delete n[id]; return n; }); setRows(o => o.filter((_, i) => i !== ri)); }} style={{ border: 0, background: 'transparent', color: '#f53f3f', cursor: 'pointer' }}>删行</button></td></tr>; })}</tbody>
+              <tbody>{rows.map((r, ri) => { const rt = r.sizes.reduce((a, s) => a + (qtyBySku[s.skuId] ?? 0), 0); return <tr key={`${r.productId}-${r.colorName}-${r.fitName ?? ''}`}><td style={{ fontFamily: 'monospace', fontWeight: 600 }}>{r.productCode}</td><td>{r.productName}</td><td style={{ textAlign: 'center' }}>{r.colorName}</td><td><div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{r.sizes.map(sz => { const v = qtyBySku[sz.skuId] ?? 0, over = sz.stock !== null && v > sz.stock; return <div key={sz.skuId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 52 }}><span style={{ fontSize: 11, fontWeight: 600 }}>{sz.sizeName}</span><span style={{ fontSize: 11, color: sz.stock === 0 ? '#f53f3f' : '#86909c' }}>余{sz.stock === null ? '—' : sz.stock}</span><input type="number" min={0} value={v || ''} onChange={e => setQtyBySku(o => ({ ...o, [sz.skuId]: Math.max(0, Math.trunc(Number(e.target.value) || 0)) }))} style={{ width: 48, textAlign: 'center', padding: '2px 4px', borderRadius: 4, marginTop: 2, border: `1px solid ${over ? '#ff7d00' : '#c9cdd4'}`, background: over ? '#fff7e8' : '#fff' }} /></div>; })}</div></td><td style={{ textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td><td style={{ textAlign: 'center' }}><button type="button" onClick={() => { const sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) delete n[id]; return n; }); setRows(o => o.filter((_, i) => i !== ri)); }} style={{ border: 0, background: 'transparent', color: '#f53f3f', cursor: 'pointer' }}>删行</button></td></tr>; })}</tbody>
             </table>
           </div>
         )}
