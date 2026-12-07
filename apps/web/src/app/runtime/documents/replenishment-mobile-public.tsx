@@ -63,8 +63,9 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     try {
       const r = await client.withdrawOrder(id, hallId), next: Record<string, CartItem> = {};
       for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? 0 };
-      setCart(next); setNote(r.order.note); setOrders((await client.listOrders(hallId)).items); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
-    } catch (e) { showToast(e instanceof Error ? e.message : '撤回失败'); setOrders((await client.listOrders(hallId)).items); }
+      setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
+      try { setOrders((await client.listOrders(hallId)).items); } catch {}
+    } catch (e) { showToast(e instanceof Error ? e.message : '撤回失败'); try { setOrders((await client.listOrders(hallId)).items); } catch {} }
   };
 
   if (linkError) return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f4f5f7', padding: 24 }}><div style={{ background: '#fff', borderRadius: 16, padding: 24, textAlign: 'center', maxWidth: 340, width: '100%' }}><div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>补货表链接不可用</div><div style={{ fontSize: 13, color: '#86909c' }}>{linkError}</div></div></div>;
