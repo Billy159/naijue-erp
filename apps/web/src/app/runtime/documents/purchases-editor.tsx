@@ -1732,7 +1732,15 @@ export function PurchasesEditor(p: {
     ? '-' + transferCount((-summary.netQty).toString())
     : transferCount(summary.netQty.toString());
 
-  const showDockHeader = !rows.length || !dockGroupId || dockGroupId !== sections.at(-1)?.id;
+  const lastSectionPadded = sections.length > 0 ? padSizeColumns(sections.at(-1)!.sizes, columns) : null;
+  const dockMatchesLastHeader = Boolean(
+    lastSectionPadded
+    && dockGroupId
+    && dockGroupId === sections.at(-1)?.id
+    && lastSectionPadded.length === paddedDockSizes.length
+    && lastSectionPadded.every((col, idx) => (col?.id ?? null) === (paddedDockSizes[idx]?.id ?? null) && (col?.name ?? null) === (paddedDockSizes[idx]?.name ?? null)),
+  );
+  const showDockHeader = !rows.length || !dockMatchesLastHeader;
 
   return (
     <section ref={rootRef} className="tc-workbench tc-editor transfer-editor transfer-proposal-editor purchase-editor">
