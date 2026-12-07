@@ -57,7 +57,7 @@ export default function EditDocument(p:Options&{id:string}) {
 function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;bannerNotice:string;clearBanner:()=>void;reload:(msg?:string)=>void}){
  const model=useSyncExternalStore(p.model.subscribe,p.model.getSnapshot,p.model.getSnapshot),editor=useSyncExternalStore(p.session.editor.subscribe,p.session.editor.getSnapshot,p.session.editor.getSnapshot);
  const scanPending=useRef(0),[scanPendingCount,setScanPendingCount]=useState(0);
- const pendingScan=(count:number)=>{scanPending.current=count;setScanPendingCount(count);};
+ const pendingScan=(count:number)=>{scanPending.current=count;p.session.presentation.scanPending=count;setScanPendingCount(count);};
  const stopScan=useRef<()=>void>(()=>{});
  const [businessChoice,setBusinessChoice]=useState<'SALE'|'RETURN_EXCHANGE'|null>(salesBusinessMode(p.model.original?.document.header.businessType??'SALE'));
  const [confirmAction,setConfirmAction]=useState<'APPROVE'|'VOID'|null>(null),[actionBusy,setActionBusy]=useState(false),[actionNotice,setActionNotice]=useState(''),[historyOpen,setHistoryOpen]=useState(false),approveAfterSavePending=useRef(false),disposedAction=useRef<'APPROVE'|'VOID'|null>(null);

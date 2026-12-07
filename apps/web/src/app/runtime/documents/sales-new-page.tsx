@@ -11,7 +11,7 @@ import {salesCanLeave} from './sales-session.ts';
 export default function NewDocument(p:Options){
  const session=p.session,created=useSyncExternalStore(session.create.subscribe,session.create.getSnapshot,session.create.getSnapshot),editor=useSyncExternalStore(session.editor.subscribe,session.editor.getSnapshot,session.editor.getSnapshot);
  const scanPending=useRef(0),[scanPendingCount,setScanPendingCount]=useState(0);
- const pendingScan=(count:number)=>{scanPending.current=count;setScanPendingCount(count);};
+ const pendingScan=(count:number)=>{scanPending.current=count;session.presentation.scanPending=count;setScanPendingCount(count);};
  const stopScan=useRef<()=>void>(()=>{});
  const [discard,setDiscard]=useState(false),[notice,setNotice]=useState<string|null>(null),[approving,setApproving]=useState(false),approveAfterSavePending=useRef(false);
  const [businessChoice,setBusinessChoice]=useState(session.presentation.businessChoice??'SALE');const chooseBusiness=(value:'SALE'|'RETURN_EXCHANGE'|null)=>{session.presentation.businessChoice=value;setBusinessChoice(value??'SALE');};
