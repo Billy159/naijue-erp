@@ -1780,14 +1780,20 @@ class FinanceImporter:
                 raise ValueError(
                     f"付款单.xlsx 含「普通付款」记录，必须与 {missing_deps} 同目录联导才能准确执行源单镜像去重，拒绝单独导入以防重复记账"
                 )
-            has_db_expenses = any(k.startswith(("FY:", "BE:")) for k in self.existing_by_source)
-            if has_db_expenses and not self.imported_expense_nums:
+            db_expense_nums = {
+                k.split(":", 1)[1]
+                for k in self.existing_by_source
+                if (k.startswith("FY:") or k.startswith("BE:")) and not k.endswith(":DISC")
+            }
+            missing_exp = sorted(db_expense_nums - self.imported_expense_nums)
+            if missing_exp:
                 raise ValueError(
-                    "费用单.xlsx 未包含任何有效单据记录（空表或仅表头），但库中已存在历史费用单，拒绝导入普通付款以防镜像重复记账"
+                    f"费用单.xlsx 缺少库中已存在的 {len(missing_exp)} 笔历史费用单 (如 {missing_exp[:5]})，拒绝在残缺源表下导入普通付款以防镜像重复记账"
                 )
-            if self.db_po_cash_nums and not self.imported_po_nums:
+            missing_po = sorted(self.db_po_cash_nums - self.imported_po_nums)
+            if missing_po:
                 raise ValueError(
-                    "进货单.xlsx 未包含任何有效单据记录（空表或仅表头），但库中已存在采购桥接现结记录，拒绝导入普通付款以防镜像重复记账"
+                    f"进货单.xlsx 缺少库中已存在现结的 {len(missing_po)} 笔历史进货单 (如 {missing_po[:5]})，拒绝在残缺源表下导入普通付款以防镜像重复记账"
                 )
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in pay_rows:
