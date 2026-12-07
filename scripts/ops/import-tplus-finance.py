@@ -565,7 +565,8 @@ def build_migration_sql(
 
     for sheet_name, raw_rows in party_open_sheets.items():
         is_ap = "应付" in sheet_name
-        parsed = rows_as_dicts(raw_rows, "期初余额", require_header=("应收" in sheet_name or "应付" in sheet_name))
+        req_open = "应收" in sheet_name or "应付" in sheet_name
+        parsed = rows_as_dicts(raw_rows, "期初余额", require_header=req_open, required_all_cols=("期初余额",) if req_open else ())
         for r in parsed:
             code = r.get("供应商编码" if is_ap else "结算客户编码") or r.get("客户编码") or ""
             name = r.get("供应商" if is_ap else "结算客户") or r.get("客户") or ""
@@ -647,8 +648,8 @@ def build_migration_sql(
     purchase_xlsx = os.path.join(docs_dir, "进货单.xlsx")
     if os.path.exists(purchase_xlsx):
         ps_sheets = read_xlsx_sheets(purchase_xlsx)
-        ps_rows = rows_as_dicts(ps_sheets.get("进货单", []), "单据编号")
-        ps_cash_rows = rows_as_dicts(ps_sheets.get("现结", []), "进货单单据编号")
+        ps_rows = rows_as_dicts(ps_sheets.get("进货单", []), "单据编号", require_header=True, required_all_cols=("单据编号", "含税金额"))
+        ps_cash_rows = rows_as_dicts(ps_sheets.get("现结", []), "进货单单据编号", required_all_cols=("所属进货单单据编号", "付款金额"))
         ps_cash_by_num: dict[str, list[tuple[Decimal, str]]] = defaultdict(list)
         ps_unmatched_cash: set[str] = set()
         for cr in ps_cash_rows:
@@ -911,12 +912,18 @@ def build_migration_sql(
             source_number=pnum,
         )
     for pnum, pdate, pkind, pid, cash_rows, sql_guard in (ps_cash_docs if os.path.exists(purchase_xlsx) else []):
-        # Clean up any legacy split T-{pnum}#CASH% rows (version = 1)
-        legacy_guard = f" AND {sql_guard}" if sql_guard else ""
+        # Guard against any legacy split T-{pnum}#CASH% row already edited by an operator (version > 1), regardless of party_kind
+        no_edited_legacy_cash = (
+            f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
+            f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
+            f"AND d.number LIKE {sql_str(f'T-{pnum}#CASH%')})"
+        )
+        cash_emit_guard = f"({sql_guard}) AND ({no_edited_legacy_cash})" if sql_guard else no_edited_legacy_cash
+        # Clean up any untouched version = 1 legacy split T-{pnum}#CASH% rows when safe to consolidate
         lines.append(
             f"DELETE FROM naijue_erp.finance_document "
             f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(pnum)} "
-            f"AND number LIKE {sql_str(f'T-{pnum}#CASH%')}{legacy_guard};"
+            f"AND number LIKE {sql_str(f'T-{pnum}#CASH%')} AND {cash_emit_guard};"
         )
         acc_net: dict[str, Decimal] = {}
         for c_amt, c_acc in cash_rows:
@@ -928,7 +935,7 @@ def build_migration_sql(
         cash_doc_num = f"T-{pnum}-CASH"
         cash_parent_guard = (
             f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document p WHERE p.number = {sql_str(cash_doc_num)} AND p.version > 1)"
-            + (f" AND ({sql_guard})" if sql_guard else "")
+            f" AND ({cash_emit_guard})"
         )
         for n_item in neg_list:
             n_rem = Decimal(n_item[1])
@@ -984,7 +991,7 @@ def build_migration_sql(
                 note=f"T+ 进货单现结付款 ({pnum})",
                 source_number=pnum,
                 settlements=pos_settlements,
-                where_sql_guard=sql_guard,
+                where_sql_guard=cash_emit_guard,
             )
         elif net_cash < ZERO:
             emit_finance_doc(
@@ -998,12 +1005,12 @@ def build_migration_sql(
                 note=f"T+ 采购退货现结退款 ({pnum})",
                 source_number=pnum,
                 settlements=neg_settlements,
-                where_sql_guard=sql_guard,
+                where_sql_guard=cash_emit_guard,
             )
         else:
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
-                f"WHERE number = {sql_str(cash_doc_num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1{legacy_guard};"
+                f"WHERE number = {sql_str(cash_doc_num)} AND origin_kind = 'TPLUS_HISTORY' AND version = 1 AND {cash_emit_guard};"
             )
 
     # 6. Expenses (单据/费用单.xlsx: 费用单 + 现结)
@@ -1011,8 +1018,8 @@ def build_migration_sql(
     be_path = os.path.join(docs_dir, "费用单.xlsx")
     if os.path.exists(be_path):
         be_sheets = read_xlsx_sheets(be_path)
-        be_rows = rows_as_dicts(be_sheets.get("费用单", []), "单据编号")
-        be_cash_rows = rows_as_dicts(be_sheets.get("现结", []), "费用单单据编号")
+        be_rows = rows_as_dicts(be_sheets.get("费用单", []), "单据编号", require_header=True, required_all_cols=("单据编号",), required_any_cols=("含税金额", "金额"))
+        be_cash_rows = rows_as_dicts(be_sheets.get("现结", []), "费用单单据编号", required_all_cols=("所属费用单单据编号", "付款金额"))
         be_cash_by_num: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
         be_unmatched_cash: set[str] = set()
         for cr in be_cash_rows:
@@ -1323,7 +1330,7 @@ def build_migration_sql(
     # 7. Payments (单据/付款单.xlsx) — preserve positive payments, red-ink supplier refunds, mixed-account nets, and signed discounts
     fk_path = os.path.join(docs_dir, "付款单.xlsx")
     if os.path.exists(fk_path):
-        fk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(fk_path).values())), "单据编号")
+        fk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(fk_path).values())), "单据编号", require_header=True, required_all_cols=("单据编号", "付款金额"))
         fk_grouped: dict[str, dict[str, object]] = {}
         for r in fk_rows:
             num = r.get("单据编号", "").strip()
@@ -1504,7 +1511,7 @@ def build_migration_sql(
     # preserve positive receipts, red-ink customer refunds, mixed-account nets, and signed discounts
     sk_path = os.path.join(docs_dir, "收款单.xlsx")
     if os.path.exists(sk_path):
-        sk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(sk_path).values())), "单据编号")
+        sk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(sk_path).values())), "单据编号", require_header=True, required_all_cols=("单据编号", "收款金额"))
         sk_grouped: dict[str, dict[str, object]] = {}
         for r in sk_rows:
             num = r.get("单据编号", "").strip()
@@ -1689,8 +1696,8 @@ def build_migration_sql(
     sr_path = os.path.join(docs_dir, "收入单.xlsx")
     if os.path.exists(sr_path):
         sr_sheets = read_xlsx_sheets(sr_path)
-        sr_rows = rows_as_dicts(sr_sheets.get("收入单", []), "单据编号")
-        sr_cash_rows = rows_as_dicts(sr_sheets.get("现结", []), "收入单单据编号")
+        sr_rows = rows_as_dicts(sr_sheets.get("收入单", []), "单据编号", require_header=True, required_all_cols=("单据编号",), required_any_cols=("含税金额", "金额"))
+        sr_cash_rows = rows_as_dicts(sr_sheets.get("现结", []), "收入单单据编号", required_all_cols=("所属收入单单据编号", "收款金额"))
         sr_cash_by_num: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
         sr_unmatched_cash: set[str] = set()
         for cr in sr_cash_rows:
