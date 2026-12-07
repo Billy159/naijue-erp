@@ -114,18 +114,18 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
         {error && <p className="tc-empty" role="alert" style={{ textAlign: 'center', padding: '32px 12px' }}>{error} <button type="button" className="btn" onClick={() => loadList(applied, p.view.page, p.view.pageSize)}>重试</button></p>}
         {pageData ? (
           <>
-            <table style={{ minWidth: isSales ? 980 : 1140 }}>
+            <table style={{ minWidth: isSales ? 980 : 1170 }}>
               <colgroup>
                 {!isSales && <col style={{ width: 40 }} />}
-                <col style={{ width: 94 }} />
-                <col style={{ width: 148 }} />
-                <col style={{ width: 132 }} />
-                {!isSales && <col style={{ width: 156 }} />}
-                <col style={{ width: isSales ? 300 : 196 }} />
-                <col style={{ width: 58 }} />
-                <col style={{ width: 74 }} />
-                <col style={{ width: 168 }} />
-                <col style={{ width: isSales ? 100 : 122 }} />
+                <col style={{ width: 92 }} />
+                <col style={{ width: 142 }} />
+                <col style={{ width: 124 }} />
+                {!isSales && <col style={{ width: 154 }} />}
+                <col style={{ width: isSales ? 310 : 210 }} />
+                <col style={{ width: 54 }} />
+                <col style={{ width: 70 }} />
+                <col style={{ width: 186 }} />
+                <col style={{ width: isSales ? 104 : 130 }} />
               </colgroup>
               <thead>
                 <tr>
@@ -148,15 +148,15 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
                       </td>
                       {!isSales && <td title={o.storeName}>{o.storeName}</td>}
                       <td title={o.note ? `备注：${o.note}` : undefined}>
-                        <span className="tc-product-tags">
-                          {o.categories.length ? o.categories.slice(0, 2).map(c => <span key={c.categoryName} className="tc-product-tag" style={{ maxWidth: 140 }}>{c.categoryName} {c.quantity}</span>) : <span className="tc-product-tag">仅备注</span>}
-                          {o.categories.length > 2 && <span className="tc-product-tag">+{o.categories.length - 2}</span>}
-                          {o.note && <span style={{ color: '#86909c', fontSize: 12, marginLeft: 4 }}>· 含备注</span>}
+                        <span className="tc-product-tags" style={{ maxWidth: '100%', overflow: 'hidden' }}>
+                          {o.categories.length ? o.categories.slice(0, 2).map(c => <span key={c.categoryName} className="tc-product-tag" style={{ maxWidth: 160, flexShrink: 0 }}>{c.categoryName} {c.quantity}</span>) : <span className="tc-product-tag">仅备注</span>}
+                          {o.categories.length > 2 && <span className="tc-product-tag" style={{ flexShrink: 0 }}>+{o.categories.length - 2}</span>}
+                          {o.note && <span style={{ color: '#86909c', fontSize: 12, marginLeft: 4, flexShrink: 0 }}>· 含备注</span>}
                         </span>
                       </td>
                       <td className="tc-num">{o.totalQuantity}</td>
                       <td title={o.authorName}>{o.authorName}</td>
-                      <td style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.trackings.length ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%' }}><button type="button" className="btn tc-link" style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis' }} onClick={() => setLogisticsOrder(o)}>{o.trackings[0]!.no}</button>{o.trackings.length > 1 && <Tag size="small">{o.trackings.length}箱</Tag>}</span> : '—'}</td>
+                      <td style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.trackings.length ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%' }}><button type="button" className="btn tc-link" style={{ fontFamily: 'monospace', padding: 0, justifyContent: 'flex-start', textAlign: 'left', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} onClick={() => setLogisticsOrder(o)}>{o.trackings[0]!.no}</button>{o.trackings.length > 1 && <Tag size="small" style={{ flexShrink: 0 }}>{o.trackings.length}箱</Tag>}</span> : '—'}</td>
                       <td className="ui-action-cell">
                         <span style={{ display: 'inline-flex', gap: 6 }}>
                           <button type="button" className="btn tc-link" onClick={() => p.openDetail(o.id)}>查看</button>
