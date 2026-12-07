@@ -280,7 +280,7 @@ def read_cash_settlement_sheet(
                         raise ValueError(f"{path.name} [{cash_sheet}] 第 {idx} 行存在非零现结金额 ({amt}) 但缺少所属单据编号")
                     continue
                 grouped[doc_num].append(rec)
-        return (True, grouped)
+        return (bool(grouped), grouped)
     finally:
         wb.close()
 
@@ -773,7 +773,10 @@ class FinanceImporter:
                 parsed_fund_sheets += 1
                 for rec in rows:
                     raw_acc = pick(rec, "账号名称", "账号", "账户名称", "结算账户")
-                    amt = to_dec(pick(rec, "期初余额", "余额", "金额"))
+                    raw_amt = pick(rec, "期初余额", "余额", "金额")
+                    if raw_amt is None or clean_str(raw_amt) == "":
+                        continue
+                    amt = to_dec(raw_amt)
                     raw_bdate = pick(rec, "期初日期", "日期")
                     if not clean_str(raw_acc) and amt == 0:
                         continue
@@ -824,30 +827,43 @@ class FinanceImporter:
             saw_ap_sheet = False
             saw_combined_sheet = False
             parsed_party_sheets = 0
+            ar_only_cols = ("应收余额", "期初应收", "应收账款", "期初收入单", "其它应收", "其他应收", "预收账款")
+            ap_only_cols = ("应付余额", "期初应付", "应付账款", "期初费用单", "其它应付", "其他应付", "预付账款")
             for sheet_name, rows in read_all_sheets(party_file):
                 if not rows:
                     continue
-                is_ar_sheet = "应收" in sheet_name and "应付" not in sheet_name
-                is_ap_sheet = "应付" in sheet_name and "应收" not in sheet_name
+                sheet_cols = set(rows[0].keys())
+                title_ar = "应收" in sheet_name and "应付" not in sheet_name
+                title_ap = "应付" in sheet_name and "应收" not in sheet_name
+                has_ar_cols = any(c in sheet_cols for c in ar_only_cols)
+                has_ap_cols = any(c in sheet_cols for c in ap_only_cols)
+                has_net_cols = "净应收" in sheet_cols
+                if (title_ar and not has_ap_cols) or (not title_ar and not title_ap and has_ar_cols and not has_ap_cols and not has_net_cols):
+                    is_ar_sheet, is_ap_sheet = True, False
+                elif (title_ap and not has_ar_cols) or (not title_ar and not title_ap and has_ap_cols and not has_ar_cols and not has_net_cols):
+                    is_ar_sheet, is_ap_sheet = False, True
+                elif (has_ar_cols and has_ap_cols) or has_net_cols or ("往来" in sheet_name and not title_ar and not title_ap and "期初余额" in sheet_cols):
+                    is_ar_sheet, is_ap_sheet = False, False
+                else:
+                    raise ValueError(
+                        f"往来期初余额工作簿 {party_file.name}[{sheet_name}] 无法从列头与页签名确认应收/应付口径，拒绝导入"
+                    )
                 if is_ar_sheet:
                     assert_has_any_column(
                         rows,
-                        ("期初余额", "应收余额", "期初应收", "应收账款", "期初收入单", "其它应收", "其他应收", "预收账款"),
+                        ("期初余额", *ar_only_cols),
                         f"{party_file.name}[{sheet_name}]",
                     )
                 elif is_ap_sheet:
                     assert_has_any_column(
                         rows,
-                        ("期初余额", "应付余额", "期初应付", "应付账款", "期初费用单", "其它应付", "其他应付", "预付账款"),
+                        ("期初余额", *ap_only_cols),
                         f"{party_file.name}[{sheet_name}]",
                     )
                 else:
                     assert_has_any_column(
                         rows,
-                        (
-                            "期初余额", "净应收", "应收余额", "期初应收", "应收账款", "期初收入单", "其它应收", "其他应收", "预收账款",
-                            "应付余额", "期初应付", "应付账款", "期初费用单", "其它应付", "其他应付", "预付账款",
-                        ),
+                        ("期初余额", "净应收", *ar_only_cols, *ap_only_cols),
                         f"{party_file.name}[{sheet_name}]",
                     )
                 prefer = "SUPPLIER" if is_ap_sheet else "CUSTOMER"
@@ -856,8 +872,11 @@ class FinanceImporter:
                     code_raw = pick(rec, "结算客户编码", "客户编码", "供应商编码", "往来单位编码", "编码")
                     name_raw = pick(rec, "结算客户", "客户", "供应商", "往来单位", "往来单位名称", "名称")
                     if is_ar_sheet:
+                        bal_cells = [pick(rec, c) for c in ("期初余额", *ar_only_cols)]
+                        if not any(v is not None and clean_str(v) != "" for v in bal_cells):
+                            continue
                         bal_raw = pick(rec, "期初余额", "应收余额", "期初应收")
-                        if bal_raw is not None:
+                        if bal_raw is not None and clean_str(bal_raw) != "":
                             net_delta = to_dec(bal_raw)
                         else:
                             net_delta = (
@@ -867,8 +886,11 @@ class FinanceImporter:
                                 - to_dec(pick(rec, "预收账款"))
                             )
                     elif is_ap_sheet:
+                        bal_cells = [pick(rec, c) for c in ("期初余额", *ap_only_cols)]
+                        if not any(v is not None and clean_str(v) != "" for v in bal_cells):
+                            continue
                         bal_raw = pick(rec, "期初余额", "应付余额", "期初应付")
-                        if bal_raw is not None:
+                        if bal_raw is not None and clean_str(bal_raw) != "":
                             net_delta = -to_dec(bal_raw)
                         else:
                             net_delta = -(
@@ -878,10 +900,13 @@ class FinanceImporter:
                                 - to_dec(pick(rec, "预付账款"))
                             )
                     else:
+                        bal_cells = [pick(rec, c) for c in ("期初余额", "净应收", *ar_only_cols, *ap_only_cols)]
+                        if not any(v is not None and clean_str(v) != "" for v in bal_cells):
+                            continue
                         ar_bal = pick(rec, "应收余额", "期初应收")
                         ar = (
                             to_dec(ar_bal)
-                            if ar_bal is not None
+                            if ar_bal is not None and clean_str(ar_bal) != ""
                             else (
                                 to_dec(pick(rec, "应收账款"))
                                 + to_dec(pick(rec, "期初收入单"))
@@ -892,7 +917,7 @@ class FinanceImporter:
                         ap_bal = pick(rec, "应付余额", "期初应付")
                         ap = (
                             to_dec(ap_bal)
-                            if ap_bal is not None
+                            if ap_bal is not None and clean_str(ap_bal) != ""
                             else (
                                 to_dec(pick(rec, "应付账款"))
                                 + to_dec(pick(rec, "期初费用单"))
@@ -942,14 +967,19 @@ class FinanceImporter:
             )
             keep_keys = [f"{pk}:{pid}" for pk, pid in party_totals.keys()]
             if not is_full_party_opening:
-                conflict_notes = ("T+ 期初应付余额", "T+ 期初往来余额") if saw_ar_sheet else ("T+ 期初应收余额", "T+ 期初往来余额")
+                opposite_note = "T+ 期初应付余额" if saw_ar_sheet else "T+ 期初应收余额"
                 with self.conn.cursor() as cur:
+                    cur.execute("SELECT 1 FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初往来余额' LIMIT 1")
+                    if cur.fetchone() is not None:
+                        raise ValueError(
+                            "数据库中已存在全量往来期初余额 (T+ 期初往来余额)，禁止以单边应收/应付表重导覆盖或清理，请提供包含完整应收与应付的往来期初工作簿"
+                        )
                     cur.execute(
                         """SELECT party_kind, party_id::text, note, net_receivable
                            FROM naijue_erp.finance_opening_party
                            WHERE (party_kind || ':' || party_id::text) = ANY(%s::text[])
-                             AND note = ANY(%s::text[])""",
-                        (keep_keys, list(conflict_notes)),
+                             AND note = %s""",
+                        (keep_keys, opposite_note),
                     )
                     conflicts = cur.fetchall()
                 if conflicts:
@@ -968,35 +998,20 @@ class FinanceImporter:
                 self.stats["opening_party"] += 1
             with self.conn.cursor() as cur:
                 if is_full_party_opening:
-                    if keep_keys:
-                        cur.execute(
-                            "DELETE FROM naijue_erp.finance_opening_party WHERE note IN ('T+ 期初往来余额', 'T+ 期初应收余额', 'T+ 期初应付余额') AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
-                            (keep_keys,),
-                        )
-                    else:
-                        cur.execute(
-                            "DELETE FROM naijue_erp.finance_opening_party WHERE note IN ('T+ 期初往来余额', 'T+ 期初应收余额', 'T+ 期初应付余额')"
-                        )
+                    cur.execute(
+                        "DELETE FROM naijue_erp.finance_opening_party WHERE note IN ('T+ 期初往来余额', 'T+ 期初应收余额', 'T+ 期初应付余额') AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
+                        (keep_keys,),
+                    )
                 elif saw_ar_sheet:
-                    if keep_keys:
-                        cur.execute(
-                            "DELETE FROM naijue_erp.finance_opening_party WHERE (note = 'T+ 期初应收余额' OR (note = 'T+ 期初往来余额' AND party_kind = 'CUSTOMER')) AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
-                            (keep_keys,),
-                        )
-                    else:
-                        cur.execute(
-                            "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初应收余额' OR (note = 'T+ 期初往来余额' AND party_kind = 'CUSTOMER')"
-                        )
+                    cur.execute(
+                        "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初应收余额' AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
+                        (keep_keys,),
+                    )
                 elif saw_ap_sheet:
-                    if keep_keys:
-                        cur.execute(
-                            "DELETE FROM naijue_erp.finance_opening_party WHERE (note = 'T+ 期初应付余额' OR (note = 'T+ 期初往来余额' AND party_kind = 'SUPPLIER')) AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
-                            (keep_keys,),
-                        )
-                    else:
-                        cur.execute(
-                            "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初应付余额' OR (note = 'T+ 期初往来余额' AND party_kind = 'SUPPLIER')"
-                        )
+                    cur.execute(
+                        "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初应付余额' AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
+                        (keep_keys,),
+                    )
                 self.stats["deleted_stale_opening_party"] += cur.rowcount
 
     def reconcile_legacy_companions(self, base_keys: tuple[str, ...], *, supplier_id: str | None = None, po_num: str | None = None) -> None:
@@ -1385,7 +1400,7 @@ class FinanceImporter:
                 lines.append((cat_id, amt, clean_str(pick(r, "用途", "明细备注", "摘要")) or None))
             total = sum((l[1] for l in lines), Decimal("0.00"))
             settlements: list[tuple[str, Decimal]] = []
-            if has_cash_sheet:
+            if has_cash_sheet and cash_by_num.get(num):
                 for xj in cash_by_num.get(num, []):
                     paid_amt = to_dec(pick(xj, "付款金额", "现结金额", "实付金额", "金额"))
                     if paid_amt == 0:
@@ -1404,7 +1419,7 @@ class FinanceImporter:
                     raise ValueError(f"费用单 {num} 存在无法识别的资金账户: {raw_acc!r} (现结金额={paid})")
                 if acc_id and paid != 0:
                     settlements.append((acc_id, paid))
-                elif acc_id and not has_paid_col and not party and total != 0:
+                elif not has_cash_sheet and acc_id and not has_paid_col and not party and total != 0:
                     settlements.append((acc_id, total))
 
             paid_sum = sum((s[1] for s in settlements), Decimal("0.00"))
@@ -1462,10 +1477,13 @@ class FinanceImporter:
                                     live_sig = settlement_signature([(ex_row[3], t_amt), (ex_row[4], -t_amt)])
                                     if live_sig:
                                         live_bdate = str(ex_row[2])[:10]
+                                        live_note = clean_str(ex_row[6])
+                                        if live_note == f"费用单 {num}跨户结转":
+                                            live_note = ""
                                         entry = {
                                             "id": f"FY:{num}", "number": num, "bdate": live_bdate,
                                             "party_kind": party[0], "party_id": party[1], "sig": live_sig,
-                                            "dept": dept_val, "has_dept_col": has_dept_col, "note": clean_str(ex_row[6]),
+                                            "dept": dept_val, "has_dept_col": has_dept_col, "note": live_note,
                                             "created_ts": created_ts,
                                         }
                                         self.expense_cash_docs_by_num[num].append(entry)
@@ -1607,7 +1625,7 @@ class FinanceImporter:
             total_amount=transfer_amt,
             from_account_id=from_acc,
             to_account_id=to_acc,
-            note=note or f"{doc_label}跨户结转",
+            note=note,
             creator=creator,
         )
 
@@ -2165,7 +2183,7 @@ class FinanceImporter:
                 lines.append((cat_id, amt, purpose))
             total = sum((l[1] for l in lines), Decimal("0.00"))
             settlements: list[tuple[str, Decimal]] = []
-            if has_cash_sheet:
+            if has_cash_sheet and cash_by_num.get(num):
                 for xj in cash_by_num.get(num, []):
                     cash_amt = to_dec(pick(xj, "收款金额", "现结金额", "实收金额", "金额"))
                     if cash_amt == 0:
@@ -2180,7 +2198,7 @@ class FinanceImporter:
                 acc_id = self.resolve_account(raw_acc)
                 paid_raw = pick(head, "现结金额", "实收金额", "收款金额")
                 has_paid_col = any(k in head for k in ("现结金额", "实收金额", "收款金额"))
-                cash_amt = to_dec(paid_raw) if has_paid_col else total
+                cash_amt = to_dec(paid_raw) if (has_paid_col or has_cash_sheet) else total
                 if cash_amt != 0:
                     if not acc_id:
                         raise ValueError(f"收入单 {num} 存在无法识别的资金账户: {raw_acc!r} (现结金额={cash_amt})")
@@ -2439,7 +2457,7 @@ class FinanceImporter:
             cash_paid = Decimal("0.00")
             acc_id: str | None = None
             po_cash_legs: list[tuple[str, Decimal]] = []
-            if has_cash_sheet:
+            if has_cash_sheet and cash_by_num.get(num):
                 xj_rows = cash_by_num.get(num, [])
                 distinct_accs: set[str] = set()
                 for xj in xj_rows:
