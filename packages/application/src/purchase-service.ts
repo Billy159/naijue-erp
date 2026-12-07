@@ -248,7 +248,8 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
             const currentApproveLines = previous.lines.filter(l => l.isCurrent);
             requireDomain(currentApproveLines.length > 0, "EMPTY_DOCUMENT", "空明细进货单不能审核");
             requireDomain((await tx.getSupplierFact(previous.header.supplierId)) !== undefined, "SUPPLIER_UNAVAILABLE", "所选供应商不可用");
-            requireDomain((await tx.getWarehouseFact(previous.header.warehouseId)) !== undefined, "WAREHOUSE_UNAVAILABLE", "所选仓库不可用");
+            const approveWarehouse = await tx.getWarehouseFact(previous.header.warehouseId);
+            requireDomain(approveWarehouse !== undefined && approveWarehouse.enabled && approveWarehouse.hallEnabled, "WAREHOUSE_UNAVAILABLE", "所选仓库或所属营业厅已停用，无法审核");
             const approveSkuIds = [...new Set(currentApproveLines.map(l => l.skuId))];
             await tx.prefetchSkuFacts?.(approveSkuIds);
             for (const skuId of approveSkuIds) {

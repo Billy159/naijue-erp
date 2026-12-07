@@ -48,6 +48,7 @@ function createMemoryPurchaseUow() {
     [accountSales, { accountId: accountSales, staffId: staffSales, loginEnabled: true, role: "SALESPERSON", employmentStatus: "在职", hallId, hallEnabled: true }],
   ]);
 
+  const warehouseState = { enabled: true, hallEnabled: true };
   const uow: PurchaseUnitOfWork = {
     async transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>): Promise<T> {
       const tx: PurchaseTransaction = {
@@ -86,7 +87,7 @@ function createMemoryPurchaseUow() {
           receipts.set(`${row.actorAccountId}|${row.requestKey}`, structuredClone(row));
         },
         async getWarehouseFact(id) {
-          return id === warehouseId ? { id, enabled: true, hallEnabled: true } : undefined;
+          return id === warehouseId ? { id, enabled: warehouseState.enabled, hallEnabled: warehouseState.hallEnabled } : undefined;
         },
         async getSupplierFact(id) {
           return id === supplierId ? { id, enabled: true } : undefined;
@@ -126,7 +127,7 @@ function createMemoryPurchaseUow() {
   const admin: PurchaseActor = { accountId: accountAdmin, hallId: null, role: "ADMIN" };
   const warehouse: PurchaseActor = { accountId: accountWarehouse, hallId: null, role: "WAREHOUSE" };
   const salesperson: PurchaseActor = { accountId: accountSales, hallId, role: "SALESPERSON" };
-  return { service, admin, warehouse, salesperson, supplierId, warehouseId, skuA, skuB, docs, balances, ledger, audits };
+  return { service, admin, warehouse, salesperson, supplierId, warehouseId, skuA, skuB, docs, balances, ledger, audits, warehouseState };
 }
 
 test("purchase service: mixed in/out netting, approve/unapprove exact stock reversal, idempotent replay, and void", async () => {
@@ -348,6 +349,20 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
   }
   const unapproveRes = await env.service.execute({ actor: env.admin, requestKey: "mixed-extreme-unapprove", action: "UNAPPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(2) });
   assert.equal(env.balances.get(`${env.warehouseId}|${env.skuA}`)?.quantity, 0n);
+
+  // Disabling the warehouse or its hall after saving a draft must block APPROVE
+  env.warehouseState.enabled = false;
+  await assert.rejects(
+    () => env.service.execute({ actor: env.admin, requestKey: "disabled-wh-approve", action: "APPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(3) }),
+    (err: { code?: string }) => err.code === "WAREHOUSE_UNAVAILABLE",
+  );
+  env.warehouseState.enabled = true;
+  env.warehouseState.hallEnabled = false;
+  await assert.rejects(
+    () => env.service.execute({ actor: env.admin, requestKey: "disabled-hall-approve", action: "APPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(3) }),
+    (err: { code?: string }) => err.code === "WAREHOUSE_UNAVAILABLE",
+  );
+  env.warehouseState.hallEnabled = true;
   // Post-lock monotonic timestamp: even with identical clock reading, second posting strictly advances postedAt beyond prior balance updatedAt
   const approveEntry = env.ledger.find(e => e.id === approveRes.ledgerEntryIds[0]);
   const unapproveEntry = env.ledger.find(e => e.id === unapproveRes.ledgerEntryIds[0]);
