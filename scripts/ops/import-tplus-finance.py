@@ -331,9 +331,9 @@ class FinanceImporter:
         self.legacy_po_cash_by_num: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
         self.sales_docs_by_number: dict[str, dict[str, Any]] = {}
         self.sales_docs_by_sig: dict[tuple[str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
-        self.expense_cash_docs_by_num: dict[str, dict[str, Any]] = {}
+        self.expense_cash_docs_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self.expense_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
-        self.purchase_cash_docs_by_num: dict[str, dict[str, Any]] = {}
+        self.purchase_cash_docs_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_totals: dict[tuple[str, str], Decimal] = {}
         self.all_po_keys: set[tuple[str, str]] = set()
@@ -723,16 +723,17 @@ class FinanceImporter:
         ids = [did for did, _num, _ver in companions]
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT id::text, number, version FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
+                "SELECT id::text, number, version, status FROM naijue_erp.finance_document WHERE id = ANY(%s::uuid[]) FOR UPDATE",
                 (ids,),
             )
             locked = cur.fetchall()
-            edited = [str(num) for _did, num, ver in locked if int(ver) > 1]
+            edited = [str(num) for _did, num, ver, st in locked if int(ver) > 1 and str(st) != "VOID"]
             if edited:
                 raise ValueError(f"单据 {base_keys[0]} 存在人工修改过的旧版伴生单 {edited}，无法自动合并重导，请人工核查后处理")
-            for did, _num, _ver in locked:
-                cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (did,))
-                self.stats["retired_legacy_companions"] += cur.rowcount
+            for did, _num, ver, _st in locked:
+                if int(ver) == 1:
+                    cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (did,))
+                    self.stats["retired_legacy_companions"] += cur.rowcount
         for bk in base_keys:
             self.legacy_companions_by_base.pop(bk, None)
 
@@ -772,6 +773,7 @@ class FinanceImporter:
                 found_primaries.append((k, old_id, old_ver))
         with self.conn.cursor() as cur:
             # Lock every primary row FOR UPDATE before checking version/status or retiring companions so concurrent edits cannot split a doc from its companion
+            skip_primary_delete = False
             for k, old_id, _old_ver in found_primaries:
                 cur.execute("SELECT version, status FROM naijue_erp.finance_document WHERE id = %s::uuid FOR UPDATE", (old_id,))
                 row = cur.fetchone()
@@ -780,14 +782,53 @@ class FinanceImporter:
                         raise ValueError(
                             f"去重单据 {k} 已被人工修改 (version={row[0]}, status={row[1]})，继续重导将与源单现结重复记账，请先人工核查或删除该单据"
                         )
+                    if str(row[1]) == "VOID":
+                        # Primary was manually voided; still retire any active legacy companions before skipping primary delete
+                        skip_primary_delete = True
+                        continue
                     self.stats["skipped_manual_edits"] += 1
                     return
             self.reconcile_legacy_companions(all_keys)
+            if skip_primary_delete:
+                self.stats["skipped_manual_edits"] += 1
+                return
             for k, old_id, _old_ver in found_primaries:
                 cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (old_id,))
                 if cur.rowcount > 0:
                     del self.existing_by_source[k]
                     self.stats[stat_key] += 1
+
+    def assert_consistent_group_header(
+        self,
+        *,
+        doc_label: str,
+        rows: list[dict[str, Any]],
+        head_date: str | None,
+        head_party: tuple[str, str] | None = None,
+        party_code_cols: tuple[str, ...] = (),
+        party_name_cols: tuple[str, ...] = (),
+        prefer: str = "CUSTOMER",
+        supplier_only: bool = False,
+    ) -> None:
+        for r in rows[1:]:
+            raw_dt = pick(r, "单据日期")
+            if clean_str(raw_dt):
+                r_date = parse_date(raw_dt)
+                if r_date != head_date:
+                    raise ValueError(f"{doc_label} 多行明细存在单据日期冲突 ({head_date!r} vs {raw_dt!r})，拒绝合并入账")
+            if party_code_cols or party_name_cols:
+                rc = pick(r, *party_code_cols) if party_code_cols else None
+                rn = pick(r, *party_name_cols) if party_name_cols else None
+                if clean_str(rc) or clean_str(rn):
+                    if supplier_only:
+                        sid = self.resolve_supplier(rc, rn)
+                        r_party = ("SUPPLIER", sid) if sid else None
+                    else:
+                        r_party = self.resolve_party(rc, rn, prefer=prefer)
+                    if r_party != head_party:
+                        raise ValueError(
+                            f"{doc_label} 多行明细存在往来单位冲突 ({head_party!r} vs code={rc!r}, name={rn!r})，拒绝合并入账"
+                        )
 
     def allocate_doc_id_and_number(
         self, doc_kind: str, business_date: str, source_number: str, legacy_aliases: tuple[str, ...] = ()
@@ -946,6 +987,15 @@ class FinanceImporter:
             bdate = parse_date(pick(head, "单据日期"))
             scope = self.resolve_scope(pick(head, "部门", "业务部门", "营业厅"))
             party = self.resolve_party(pick(head, "往来单位编码"), pick(head, "往来单位"), prefer="SUPPLIER")
+            self.assert_consistent_group_header(
+                doc_label=f"费用单 {num}",
+                rows=rows,
+                head_date=bdate,
+                head_party=party,
+                party_code_cols=("往来单位编码",),
+                party_name_cols=("往来单位",),
+                prefer="SUPPLIER",
+            )
             note = clean_str(pick(head, "备注", "表头备注")) or None
             creator = clean_str(pick(head, "制单人")) or None
             lines: list[tuple[str, Decimal, str | None]] = []
@@ -1044,7 +1094,7 @@ class FinanceImporter:
                         "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
                         "created_ts": created_ts,
                     }
-                    self.expense_cash_docs_by_num[num] = entry
+                    self.expense_cash_docs_by_num[num].append(entry)
                     self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
                 elif not did_write:
                     # Expense was manually modified (version > 1): read its ACTUAL live DB cash settlements before allowing payment dedup
@@ -1073,7 +1123,7 @@ class FinanceImporter:
                                         "dept": dept_val, "has_dept_col": has_dept_col, "note": live_note,
                                         "created_ts": created_ts,
                                     }
-                                    self.expense_cash_docs_by_num[num] = entry
+                                    self.expense_cash_docs_by_num[num].append(entry)
                                     self.expense_cash_docs_by_sig[(live_bdate, live_pk, live_pid, live_sig)].append(entry)
         if has_cash_sheet:
             orphans = [
@@ -1153,6 +1203,15 @@ class FinanceImporter:
             raw_party_code = pick(head, "供应商编码", "往来单位编码")
             raw_party_name = pick(head, "供应商", "往来单位")
             party = self.resolve_party(raw_party_code, raw_party_name, prefer="SUPPLIER")
+            self.assert_consistent_group_header(
+                doc_label=f"付款单 {num}",
+                rows=rows,
+                head_date=bdate,
+                head_party=party,
+                party_code_cols=("供应商编码", "往来单位编码"),
+                party_name_cols=("供应商", "往来单位"),
+                prefer="SUPPLIER",
+            )
             settlements: list[tuple[str, Decimal]] = []
             for r in rows:
                 amt = to_dec(pick(r, "付款金额", "实付金额", "金额"))
@@ -1165,6 +1224,7 @@ class FinanceImporter:
                 settlements.append((acc_id, amt))
             disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
             if not settlements:
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 if disc_raw == 0:
                     self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
                     self.stats["skipped_zero"] += 1
@@ -1188,11 +1248,20 @@ class FinanceImporter:
                 raise ValueError(f"付款单 {num} 存在非零付款但缺少有效单据日期")
             if not party:
                 raise ValueError(f"付款单 {num} 存在非零付款但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
-            explicit_refs = list(writeoffs_by_num.get(num, []))
-            for ref_col in ("来源单号", "进货单号", "费用单号", "关联单号", "核销单号", "采购订单号"):
+            explicit_ref_map: dict[str, str | None] = {rv: None for rv in writeoffs_by_num.get(num, [])}
+            for ref_col, ref_kind in (
+                ("进货单号", "PO"),
+                ("采购订单号", "PO"),
+                ("费用单号", "FY"),
+                ("来源单号", None),
+                ("关联单号", None),
+                ("核销单号", None),
+            ):
                 rv = clean_str(head.get(ref_col))
-                if rv and rv not in explicit_refs:
-                    explicit_refs.append(rv)
+                if rv:
+                    if rv not in explicit_ref_map or (explicit_ref_map[rv] is None and ref_kind is not None):
+                        explicit_ref_map[rv] = ref_kind
+            explicit_refs: list[tuple[str | None, str]] = [(rk, rv) for rv, rk in explicit_ref_map.items()]
             fk_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
             fk_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
             fk_note = clean_str(pick(head, "备注", "摘要"))
@@ -1223,17 +1292,24 @@ class FinanceImporter:
         for doc in sorted(parsed_docs, key=lambda d: d["num"]):
             if doc["btype"] == "普通付款" and doc["disc_raw"] == 0 and len(doc["explicit_refs"]) == 1:
                 sig = tuple(sorted(doc["settlements"]))
-                cand = self.expense_cash_docs_by_num.get(doc["explicit_refs"][0]) or self.purchase_cash_docs_by_num.get(doc["explicit_refs"][0])
-                if (
-                    cand is not None
-                    and cand["id"] not in consumed_cash_doc_ids
-                    and cand["bdate"] == doc["bdate"]
-                    and cand["party_kind"] == doc["party"][0]
-                    and cand["party_id"] == doc["party"][1]
-                    and cand["sig"] == sig
-                ):
-                    consumed_cash_doc_ids.add(cand["id"])
-                    deduped_nums.add(doc["num"])
+                ref_kind, ref_num = doc["explicit_refs"][0]
+                if ref_kind == "PO":
+                    cands = self.purchase_cash_docs_by_num.get(ref_num, [])
+                elif ref_kind == "FY":
+                    cands = self.expense_cash_docs_by_num.get(ref_num, [])
+                else:
+                    cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
+                for cand in cands:
+                    if (
+                        cand["id"] not in consumed_cash_doc_ids
+                        and cand["bdate"] == doc["bdate"]
+                        and cand["party_kind"] == doc["party"][0]
+                        and cand["party_id"] == doc["party"][1]
+                        and cand["sig"] == sig
+                    ):
+                        consumed_cash_doc_ids.add(cand["id"])
+                        deduped_nums.add(doc["num"])
+                        break
         pass2_pay_docs = sorted(
             [
                 doc for doc in parsed_docs
@@ -1274,10 +1350,12 @@ class FinanceImporter:
             )
             if num in deduped_nums:
                 self.delete_stale_if_unmodified(src_key, "deleted_stale_mirror_payment", fail_if_active_manual_edit=True)
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 self.stats["skipped_mirror_ordinary_payment"] += 1
                 continue
             total = sum((s[1] for s in settlements), Decimal("0.00"))
             if total == 0:
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 self._try_import_net_zero_transfer(
                     src_key=src_key,
                     doc_label=f"付款单 {num}",
@@ -1291,21 +1369,52 @@ class FinanceImporter:
                 continue
             if abs(total) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier:
                 self.delete_stale_if_unmodified(src_key, "deleted_stale_outlier")
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 self.warnings.append(f"Skipped outlier payment {num} amount={total} (pass --include-outlier to force)")
                 self.stats["skipped_outlier_payment"] += 1
                 continue
-            disc = disc_raw if total > 0 else Decimal("0.00")
-            self.upsert_document(
-                source_number=src_key,
-                doc_kind="PAYMENT",
-                business_date=bdate,
-                total_amount=total,
-                discount_amount=max(disc, Decimal("0.00")),
-                party=party,
-                note=clean_str(pick(head, "备注", "摘要")) or None,
-                creator=clean_str(pick(head, "制单人")) or None,
-                settlements=settlements,
-            )
+            fk_note_val = clean_str(pick(head, "备注", "摘要")) or None
+            fk_creator = clean_str(pick(head, "制单人")) or None
+            # Positive payments with non-negative discount store discount natively on PAYMENT;
+            # negative discounts or red-ink payments with non-zero discount preserve exact balance via paired PARTY_ADJUST (src_key:DISC).
+            if total > 0 and disc_raw >= 0:
+                self.upsert_document(
+                    source_number=src_key,
+                    doc_kind="PAYMENT",
+                    business_date=bdate,
+                    total_amount=total,
+                    discount_amount=disc_raw,
+                    party=party,
+                    note=fk_note_val,
+                    creator=fk_creator,
+                    settlements=settlements,
+                )
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+            else:
+                self.upsert_document(
+                    source_number=src_key,
+                    doc_kind="PAYMENT",
+                    business_date=bdate,
+                    total_amount=total,
+                    discount_amount=Decimal("0.00"),
+                    party=party,
+                    note=fk_note_val,
+                    creator=fk_creator,
+                    settlements=settlements,
+                )
+                if disc_raw != 0:
+                    self.upsert_document(
+                        source_number=f"{src_key}:DISC",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=bdate,
+                        total_amount=abs(disc_raw),
+                        party=party,
+                        adjust_direction="PAYABLE_DOWN" if disc_raw > 0 else "PAYABLE_UP",
+                        note=f"{fk_note_val or f'付款单 {num}'}（折让调整）",
+                        creator=fk_creator,
+                    )
+                else:
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
 
     def import_receipts(self) -> None:
         fpath = find_file(self.data_dir, "收款单.xlsx")
@@ -1332,6 +1441,15 @@ class FinanceImporter:
             raw_party_code = pick(head, "结算客户编码", "客户编码", "往来单位编码")
             raw_party_name = pick(head, "结算客户", "客户", "往来单位")
             party = self.resolve_party(raw_party_code, raw_party_name, prefer="CUSTOMER")
+            self.assert_consistent_group_header(
+                doc_label=f"收款单 {num}",
+                rows=rows,
+                head_date=bdate,
+                head_party=party,
+                party_code_cols=("结算客户编码", "客户编码", "往来单位编码"),
+                party_name_cols=("结算客户", "客户", "往来单位"),
+                prefer="CUSTOMER",
+            )
             settlements: list[tuple[str, Decimal]] = []
             for r in rows:
                 amt = to_dec(pick(r, "收款金额", "实收金额", "金额"))
@@ -1344,6 +1462,7 @@ class FinanceImporter:
                 settlements.append((acc_id, amt))
             disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
             if not settlements:
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 if disc_raw == 0:
                     self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
                     self.stats["skipped_zero"] += 1
@@ -1459,6 +1578,7 @@ class FinanceImporter:
             )
             total = sum((s[1] for s in settlements), Decimal("0.00"))
             if total == 0:
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 self._try_import_net_zero_transfer(
                     src_key=src_key,
                     doc_label=f"收款单 {num}",
@@ -1472,21 +1592,49 @@ class FinanceImporter:
                 continue
             if num in deduped_nums:
                 self.delete_stale_if_unmodified(src_key, "removed_stale_dedup_sales_receipt", fail_if_active_manual_edit=True)
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 self.stats["skipped_dedup_sales_receipt"] += 1
                 continue
 
-            disc = disc_raw if total > 0 else Decimal("0.00")
-            self.upsert_document(
-                source_number=src_key,
-                doc_kind="RECEIPT",
-                business_date=bdate,
-                total_amount=total,
-                discount_amount=max(disc, Decimal("0.00")),
-                party=party,
-                note=sk_note or None,
-                creator=clean_str(pick(head, "制单人")) or None,
-                settlements=settlements,
-            )
+            sk_creator = clean_str(pick(head, "制单人")) or None
+            if total > 0 and disc_raw >= 0:
+                self.upsert_document(
+                    source_number=src_key,
+                    doc_kind="RECEIPT",
+                    business_date=bdate,
+                    total_amount=total,
+                    discount_amount=disc_raw,
+                    party=party,
+                    note=sk_note or None,
+                    creator=sk_creator,
+                    settlements=settlements,
+                )
+                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+            else:
+                self.upsert_document(
+                    source_number=src_key,
+                    doc_kind="RECEIPT",
+                    business_date=bdate,
+                    total_amount=total,
+                    discount_amount=Decimal("0.00"),
+                    party=party,
+                    note=sk_note or None,
+                    creator=sk_creator,
+                    settlements=settlements,
+                )
+                if disc_raw != 0:
+                    self.upsert_document(
+                        source_number=f"{src_key}:DISC",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=bdate,
+                        total_amount=abs(disc_raw),
+                        party=party,
+                        adjust_direction="RECEIVABLE_DOWN" if disc_raw > 0 else "RECEIVABLE_UP",
+                        note=f"{sk_note or f'收款单 {num}'}（折让调整）",
+                        creator=sk_creator,
+                    )
+                else:
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
 
     def import_other_incomes(self) -> None:
         fpath = find_file(self.data_dir, "收入单.xlsx")
@@ -1506,6 +1654,7 @@ class FinanceImporter:
             src_key = f"SR:{num}"
             head = rows[0]
             bdate = parse_date(pick(head, "单据日期"))
+            self.assert_consistent_group_header(doc_label=f"收入单 {num}", rows=rows, head_date=bdate)
             note = clean_str(pick(head, "备注", "表头备注")) or None
             lines: list[tuple[str, Decimal, str | None]] = []
             text_blob = note or ""
@@ -1772,6 +1921,15 @@ class FinanceImporter:
             raw_sup_code = pick(head, "供应商编码", "往来单位编码")
             raw_sup_name = pick(head, "供应商", "往来单位")
             supplier_id = self.resolve_supplier(raw_sup_code, raw_sup_name)
+            self.assert_consistent_group_header(
+                doc_label=f"进货单 {num}",
+                rows=rows,
+                head_date=bdate,
+                head_party=("SUPPLIER", supplier_id) if supplier_id else None,
+                party_code_cols=("供应商编码", "往来单位编码"),
+                party_name_cols=("供应商", "往来单位"),
+                supplier_only=True,
+            )
             btype = "PURCHASE_RETURN" if "退" in clean_str(pick(head, "业务类型")) else "PURCHASE"
             line_sum = sum((to_dec(pick(r, "含税金额", "金额", "价税合计")) for r in rows), Decimal("0.00"))
             header_total = to_dec(pick(head, "含税总金额"))
@@ -1814,15 +1972,16 @@ class FinanceImporter:
             if po_key is not None and po_key in self.live_po_totals and cash_paid == 0:
                 self.retire_legacy_po_cash(num)
                 with self.conn.cursor() as cur:
-                    cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s", (num,))
+                    cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
                 continue
             if po_key is not None and po_key in self.live_po_totals and payable == 0:
                 payable = self.live_po_totals[po_key]
 
             if payable == 0 and cash_paid == 0:
                 self.retire_legacy_po_cash(num)
-                with self.conn.cursor() as cur:
-                    cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s", (num,))
+                if supplier_id:
+                    with self.conn.cursor() as cur:
+                        cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
                 self.stats["skipped_zero"] += 1
                 continue
             if not bdate:
@@ -1832,7 +1991,7 @@ class FinanceImporter:
             if abs(payable) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier:
                 self.retire_legacy_po_cash(num)
                 with self.conn.cursor() as cur:
-                    cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s", (num,))
+                    cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
                 self.warnings.append(f"Skipped outlier purchase {num} payable={payable}")
                 continue
             po_note = clean_str(pick(head, "备注")) or None
@@ -1843,17 +2002,16 @@ class FinanceImporter:
                          id, number, business_date, business_type, supplier_id, payable_amount,
                          cash_paid_amount, payment_account_id, warehouse_name, note, status
                        ) VALUES (%s::uuid,%s,%s::date,%s,%s::uuid,%s::numeric,%s::numeric,%s::uuid,%s,%s,'APPROVED')
-                       ON CONFLICT (number) DO UPDATE SET
+                       ON CONFLICT (number, supplier_id) DO UPDATE SET
                          business_date = EXCLUDED.business_date,
                          business_type = EXCLUDED.business_type,
-                         supplier_id = EXCLUDED.supplier_id,
                          payable_amount = EXCLUDED.payable_amount,
                          cash_paid_amount = EXCLUDED.cash_paid_amount,
                          payment_account_id = EXCLUDED.payment_account_id,
                          warehouse_name = EXCLUDED.warehouse_name,
                          note = EXCLUDED.note""",
                     (
-                        det_uuid("po_bridge", num), num, bdate, btype, supplier_id, payable,
+                        det_uuid("po_bridge", f"{num}:{supplier_id}"), num, bdate, btype, supplier_id, payable,
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, po_note,
                     ),
                 )
@@ -1861,12 +2019,12 @@ class FinanceImporter:
                 po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
                 po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
                 entry = {
-                    "id": f"PO:{num}", "number": num, "bdate": bdate,
+                    "id": f"PO:{num}:{supplier_id}", "number": num, "bdate": bdate,
                     "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": ((acc_id, cash_paid),),
                     "dept": po_dept, "has_dept_col": po_has_dept_col, "note": po_note or "",
                     "created_ts": parse_excel_ts(pick(head, "创建时间")),
                 }
-                self.purchase_cash_docs_by_num[num] = entry
+                self.purchase_cash_docs_by_num[num].append(entry)
                 self.purchase_cash_docs_by_sig[(bdate, "SUPPLIER", supplier_id, ((acc_id, cash_paid),))].append(entry)
             self.stats["purchase_bridge"] += 1
         if has_cash_sheet:

@@ -133,7 +133,7 @@ ALTER TABLE naijue_erp.finance_opening_party OWNER TO erp35_owner_20261110_r3;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_purchase_ap_bridge (
   id uuid PRIMARY KEY,
-  number text NOT NULL UNIQUE,
+  number text NOT NULL,
   business_date date NOT NULL,
   business_type text NOT NULL CHECK (business_type IN ('PURCHASE', 'PURCHASE_RETURN')),
   supplier_id uuid NOT NULL REFERENCES naijue_erp.supplier(id),
@@ -142,7 +142,8 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_purchase_ap_bridge (
   payment_account_id uuid REFERENCES naijue_erp.payment_account(id),
   warehouse_name text,
   note text,
-  status text NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('APPROVED', 'VOID'))
+  status text NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('APPROVED', 'VOID')),
+  UNIQUE (number, supplier_id)
 );
 ALTER TABLE naijue_erp.finance_purchase_ap_bridge OWNER TO erp35_owner_20261110_r3;
 
@@ -446,6 +447,13 @@ BEGIN
     ALTER TABLE naijue_erp.finance_opening_party DROP CONSTRAINT finance_opening_party_party_kind_check;
   END IF;
   ALTER TABLE naijue_erp.finance_opening_party ADD CONSTRAINT finance_opening_party_party_kind_check CHECK (party_kind IN ('SUPPLIER', 'CUSTOMER'));
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_purchase_ap_bridge_number_key' AND conrelid = 'naijue_erp.finance_purchase_ap_bridge'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_purchase_ap_bridge DROP CONSTRAINT finance_purchase_ap_bridge_number_key;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_purchase_ap_bridge_number_supplier_id_key' AND conrelid = 'naijue_erp.finance_purchase_ap_bridge'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_purchase_ap_bridge ADD CONSTRAINT finance_purchase_ap_bridge_number_supplier_id_key UNIQUE (number, supplier_id);
+  END IF;
 END $$;
 
 CREATE INDEX IF NOT EXISTS finance_category_kind_code_idx ON naijue_erp.finance_category (kind, code COLLATE "C", id);

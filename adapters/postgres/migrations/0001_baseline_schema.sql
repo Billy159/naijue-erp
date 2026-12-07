@@ -12168,11 +12168,12 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_opening_party (
 );
 ALTER TABLE naijue_erp.finance_opening_party OWNER TO erp35_owner_20261110_r3;
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_purchase_ap_bridge (
-  id uuid PRIMARY KEY, number text NOT NULL UNIQUE, business_date date NOT NULL,
+  id uuid PRIMARY KEY, number text NOT NULL, business_date date NOT NULL,
   business_type text NOT NULL CHECK (business_type IN ('PURCHASE', 'PURCHASE_RETURN')),
   supplier_id uuid NOT NULL REFERENCES naijue_erp.supplier(id), payable_amount numeric(18,2) NOT NULL,
   cash_paid_amount numeric(18,2) NOT NULL DEFAULT 0, payment_account_id uuid REFERENCES naijue_erp.payment_account(id),
-  warehouse_name text, note text, status text NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('APPROVED', 'VOID'))
+  warehouse_name text, note text, status text NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('APPROVED', 'VOID')),
+  UNIQUE (number, supplier_id)
 );
 ALTER TABLE naijue_erp.finance_purchase_ap_bridge OWNER TO erp35_owner_20261110_r3;
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_operation (

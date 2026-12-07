@@ -471,7 +471,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           dateTo: applied.dateTo || null,
           onlyNonZero,
         }),
-        refs ? Promise.resolve(refs) : client.readReferences(),
+        client.readReferences(),
       ]);
       setReport(rep);
       setRefs(rf);
@@ -480,7 +480,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     } finally {
       setLoading(false);
     }
-  }, [client, partyKind, applied, onlyNonZero, refs, handleErr]);
+  }, [client, partyKind, applied, onlyNonZero, handleErr]);
 
   useEffect(() => { void load(); }, [load]);
 
