@@ -249,8 +249,10 @@ def build_migration_sql(
 
     sup_by_code = db_lookup.get("supplier_code", {})
     sup_by_name = db_lookup.get("supplier_name", {})
+    ambiguous_sup_names = set(db_lookup.get("ambiguous_supplier_name", {}).keys())
     cust_by_code = db_lookup.get("customer_code", {})
     cust_by_name = db_lookup.get("customer_name", {})
+    ambiguous_cust_names = set(db_lookup.get("ambiguous_customer_name", {}).keys())
     hall_by_name = db_lookup.get("hall_name", {})
     acc_by_name = db_lookup.get("account_name", {})
     ambiguous_acc_names = set(db_lookup.get("ambiguous_account_name", {}).keys())
@@ -484,6 +486,8 @@ def build_migration_sql(
                 return ("CUSTOMER", cust_by_code[c])
             if c and (c in other_party_by_code or c in existing_other_by_code):
                 return ("OTHER_PARTY", ensure_other_party(c, n or c, party_group_by_code.get(c, "")))
+            if not c and (n in ambiguous_sup_names or n in ambiguous_cust_names):
+                raise ValueError(f"Ambiguous supplier/customer name without code: {n!r}")
             if n in sup_by_name:
                 return ("SUPPLIER", sup_by_name[n])
             if n in cust_by_name:
@@ -495,6 +499,8 @@ def build_migration_sql(
                 return ("SUPPLIER", sup_by_code[c])
             if c and (c in other_party_by_code or c in existing_other_by_code):
                 return ("OTHER_PARTY", ensure_other_party(c, n or c, party_group_by_code.get(c, "")))
+            if not c and (n in ambiguous_cust_names or n in ambiguous_sup_names):
+                raise ValueError(f"Ambiguous customer/supplier name without code: {n!r}")
             if n in cust_by_name:
                 return ("CUSTOMER", cust_by_name[n])
             if n in sup_by_name:
@@ -714,11 +720,11 @@ def build_migration_sql(
                 continue
             sup_id = pid
             # Guard transition from non-supplier fallback docs into purchase_ap_bridge:
-            # if an operator already edited/re-approved T-{num}-PS or ANY T-{num}#CASH* leg (version > 1), do not duplicate into the bridge!
+            # only block when an operator already edited/re-approved a non-supplier fallback doc (T-{num}-PS or non-supplier T-{num}#CASH*)
             edited_fallback_guard = (
                 f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
                 f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
-                f"AND (d.number = {sql_str(f'T-{num}-PS')} OR d.number LIKE {sql_str(f'T-{num}#CASH%')}))"
+                f"AND (d.number = {sql_str(f'T-{num}-PS')} OR (d.number LIKE {sql_str(f'T-{num}#CASH%')} AND d.party_kind <> 'SUPPLIER')))"
             )
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
@@ -979,7 +985,9 @@ def build_migration_sql(
                     "creator": r.get("业务员", "").strip() or None,
                     "raw_lines": [],
                 }
-            if cat_id:
+            if amt != ZERO:
+                if not cat_id:
+                    raise ValueError(f"Missing expense category to record expense document {num}")
                 be_grouped[num]["raw_lines"].append((cat_id, amt, purpose))  # type: ignore[union-attr]
 
         def net_same_sign_category_lines(
@@ -1866,9 +1874,12 @@ def build_migration_sql(
             elif net_total > ZERO:
                 raw_inc_lines: list[tuple[str, Decimal, str | None]] = []
                 for ic, iname, lamt in raw_lines:
+                    if lamt == ZERO:
+                        continue
                     cid = cat_id_by_key.get(("INCOME", ic)) or default_inc_cat
-                    if cid and lamt != ZERO:
-                        raw_inc_lines.append((cid, lamt, info["note"] if isinstance(info["note"], str) else iname))
+                    if not cid:
+                        raise ValueError(f"Missing income category to record operating income document {num}")
+                    raw_inc_lines.append((cid, lamt, info["note"] if isinstance(info["note"], str) else iname))
                 # Net by income category; fail closed on cross-category negative offsets so no category is misstated
                 inc_by_cat: dict[str, tuple[Decimal, str | None]] = {}
                 for cid, lamt, purp in raw_inc_lines:
@@ -1884,7 +1895,7 @@ def build_migration_sql(
                 doc_inc_lines = inc_pos
                 inc_total = sum((amt for _, amt, _ in doc_inc_lines), ZERO)
                 if inc_total <= ZERO:
-                    continue
+                    raise ValueError(f"Missing positive income category total on operating income document {num} ({net_total})")
                 emit_finance_doc(
                     doc_key=f"TPLUS_SR:{num}",
                     number=f"T-{num}",
@@ -2032,22 +2043,23 @@ def main() -> int:
             check=True,
         )
         db_lookup = defaultdict(dict)
-        ambiguous_account_names: set[str] = set()
+        ambiguous_by_kind: dict[str, set[str]] = defaultdict(set)
         for line in proc.stdout.splitlines():
             parts = line.split("\t")
             if len(parts) == 3:
                 kind, key, val = parts[0], parts[1].strip(), parts[2].strip()
-                if kind == "account_name":
+                if kind in ("account_name", "supplier_name", "customer_name"):
                     prev = db_lookup[kind].get(key)
                     if prev is not None and prev != val:
-                        ambiguous_account_names.add(key)
+                        ambiguous_by_kind[kind].add(key)
                     else:
                         db_lookup[kind][key] = val
                 else:
                     db_lookup[kind][key] = val
-        for dup_name in ambiguous_account_names:
-            db_lookup["account_name"].pop(dup_name, None)
-            db_lookup["ambiguous_account_name"][dup_name] = "1"
+        for kind, dup_keys in ambiguous_by_kind.items():
+            for dup_name in dup_keys:
+                db_lookup[kind].pop(dup_name, None)
+                db_lookup[f"ambiguous_{kind}"][dup_name] = "1"
         if db_lookup.get("has_finance_tables", {}).get("1") in ("t", "true"):
             fin_lookup_sql = (
                 "\\pset format unaligned\n"
