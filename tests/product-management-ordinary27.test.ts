@@ -30,7 +30,11 @@ test('ordinary27 list uses verified read lease, native catalogue and complete ex
     assert.match(count.sql, /p\.deleted_at IS NULL/);
     assert.match(count.sql, /p\.season_ids/);
     assert.match(coverage.sql, /naijue_erp\.inventory_balance/);
-    assert.match(f.calls.find(x => x.sql.includes('product-management:stock */'))!.sql, /standard_inventory_key_proof\(warehouse_id, sku_id\)->>'state' = 'EXPLICIT_ZERO'/);
+    const stockSql = f.calls.find(x => x.sql.includes('product-management:stock */'))!.sql;
+    assert.match(stockSql, /standard_inventory_key_proof/);
+    assert.match(stockSql, /PUBLISHED_BASELINE_SCOPE_OR_NATIVE_CREATION/);
+    assert.match(stockSql, /wh_all_scope_ok/);
+    assert.match(stockSql, /EXPLICIT_ZERO/);
     assert.deepEqual(page.values.slice(-2), [100, 100]);
 });
 test('ordinary27 uses maintained inventory key view when installed and ready', async () => {

@@ -166,20 +166,69 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
         LEFT JOIN facts f ON f.product_id = p.id
         ORDER BY p.id` : `/* product-management:stock */
         WITH page_products AS (SELECT id FROM naijue_erp.product WHERE id = ANY($1::uuid[])),
-        product_skus AS (SELECT id, product_id FROM naijue_erp.sku WHERE product_id = ANY($1::uuid[])),
-        all_keys AS (
-          SELECT s.product_id, w.id AS warehouse_id, s.id AS sku_id,
-            b.warehouse_id IS NOT NULL AS balance_present, b.quantity
+        warehouses AS MATERIALIZED (SELECT id FROM naijue_erp.warehouse ORDER BY id),
+        wh_meta AS (SELECT count(*)::integer AS wh_count, (SELECT id FROM warehouses LIMIT 1) AS anchor_wh FROM warehouses),
+        product_skus AS MATERIALIZED (SELECT id, product_id FROM naijue_erp.sku WHERE product_id = ANY($1::uuid[])),
+        sku_bal AS MATERIALIZED (
+          SELECT s.id AS sku_id, s.product_id,
+            count(b.warehouse_id)::integer AS bal_count,
+            coalesce(sum(b.quantity), 0) AS qty_sum
           FROM product_skus s
-          CROSS JOIN naijue_erp.warehouse w
-          LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id = w.id AND b.sku_id = s.id
+          LEFT JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
+          GROUP BY s.id, s.product_id
+        ),
+        sku_scope AS MATERIALIZED (
+          SELECT sb.sku_id, sb.product_id, sb.bal_count, sb.qty_sum,
+            CASE
+              WHEN (SELECT wh_count FROM wh_meta) = 0 OR sb.bal_count = (SELECT wh_count FROM wh_meta) THEN true
+              ELSE coalesce((
+                SELECT naijue_erp.standard_inventory_key_proof(w.id, sb.sku_id)->>'basis' = 'PUBLISHED_BASELINE_SCOPE_OR_NATIVE_CREATION'
+                FROM warehouses w
+                WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.warehouse_id = w.id AND b.sku_id = sb.sku_id)
+                LIMIT 1
+              ), false)
+            END AS scope_ok
+          FROM sku_bal sb
+        ),
+        wh_all_scope_ok AS MATERIALIZED (
+          SELECT CASE
+            WHEN (SELECT wh_count FROM wh_meta) = 0 THEN true
+            WHEN NOT EXISTS (SELECT 1 FROM sku_scope WHERE scope_ok AND bal_count < (SELECT wh_count FROM wh_meta)) THEN false
+            ELSE coalesce((
+              SELECT bool_and(coalesce((
+                SELECT naijue_erp.standard_inventory_key_proof(w.id, ss.sku_id)->>'basis' = 'PUBLISHED_BASELINE_SCOPE_OR_NATIVE_CREATION'
+                FROM sku_scope ss
+                WHERE ss.scope_ok AND ss.bal_count < (SELECT wh_count FROM wh_meta)
+                  AND NOT EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.warehouse_id = w.id AND b.sku_id = ss.sku_id)
+                LIMIT 1
+              ), false))
+              FROM warehouses w
+            ), false)
+          END AS ok
+        ),
+        sku_verified AS (
+          SELECT ss.product_id, ss.qty_sum,
+            CASE
+              WHEN ss.bal_count = (SELECT wh_count FROM wh_meta) THEN true
+              WHEN (SELECT ok FROM wh_all_scope_ok) AND ss.scope_ok THEN true
+              ELSE coalesce((
+                SELECT bool_and(
+                  CASE WHEN b.warehouse_id IS NOT NULL THEN true
+                    ELSE naijue_erp.standard_inventory_key_proof(w.id, ss.sku_id)->>'state' = 'EXPLICIT_ZERO'
+                  END
+                )
+                FROM warehouses w
+                LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id = w.id AND b.sku_id = ss.sku_id
+              ), false)
+            END AS sku_known
+          FROM sku_scope ss
         ),
         facts AS (
-          SELECT product_id,
-            bool_and(CASE WHEN balance_present THEN true ELSE naijue_erp.standard_inventory_key_proof(warehouse_id, sku_id)->>'state' = 'EXPLICIT_ZERO' END) AS all_known,
-            coalesce(sum(quantity) FILTER (WHERE balance_present), 0) AS known_quantity
-          FROM all_keys
-          GROUP BY product_id
+          SELECT sv.product_id,
+            bool_and(sv.sku_known) AS all_known,
+            coalesce(sum(sv.qty_sum), 0) AS known_quantity
+          FROM sku_verified sv
+          GROUP BY sv.product_id
         )
         SELECT p.id,
           CASE WHEN coalesce(f.all_known, true)
