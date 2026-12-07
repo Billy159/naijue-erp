@@ -257,8 +257,16 @@ export function PurchasesEditor(p: {
   const [prodItems, setProdItems] = useState<readonly CurrentFormProduct[]>([]);
   const [prodLoading, setProdLoading] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const [pendingProd, setPendingProd] = useState<{ product: CurrentFormProduct; skus: readonly CurrentFormSku[]; defaultPrice: string; colorId: string; fitId: string } | null>(null);
+  const [pendingProd, setPendingProd] = useState<{
+    product: CurrentFormProduct;
+    skus: readonly CurrentFormSku[];
+    defaultPrice: string;
+    defaultSupplier?: { readonly id: string; readonly name: string } | null;
+    colorId: string;
+    fitId: string;
+  } | null>(null);
   const prodInputRef = useRef<HTMLInputElement>(null);
+  const selectSeqRef = useRef(0);
 
   // Scanner drawer state
   const [scanOpen, setScanOpen] = useState(false);
@@ -303,7 +311,11 @@ export function PurchasesEditor(p: {
       if (signal.aborted) return;
       setWarehouses(res.items);
       if (!initH && res.items.length > 0) {
-        const preferred = res.items.find(w => w.name === '多立方总仓') ?? res.items[0]!;
+        const preferred = res.items.find(w => w.name === '多立方总仓')
+          ?? res.items.find(w => w.name === '杭州多立方总仓')
+          ?? res.items.find(w => w.name.includes('多立方总仓'))
+          ?? res.items.find(w => w.name.includes('总仓'))
+          ?? res.items[0]!;
         setWarehouse(prev => prev ?? { id: preferred.id, name: preferred.name });
       }
     }, err => { if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err); });
@@ -349,13 +361,22 @@ export function PurchasesEditor(p: {
       .finally(() => setProdLoading(false));
   };
 
-  const applyProductDefaults = async (productId: string): Promise<string> => {
+  const readProductDefaultInfo = async (productId: string): Promise<{
+    readonly purchasePrice: string;
+    readonly supplier: { readonly id: string; readonly name: string } | null;
+  }> => {
     const res = await p.client.readProductDefaults([productId], p.scope.signal);
     const item = res.items[0];
-    if (item?.supplierId && item.supplierName && item.supplierEnabled) {
-      setSupplier(prev => prev ?? { id: item.supplierId!, name: item.supplierName! });
-    }
-    return item?.purchasePrice ?? '';
+    const supplier = item?.supplierId && item.supplierName && item.supplierEnabled
+      ? { id: item.supplierId, name: item.supplierName }
+      : null;
+    return { purchasePrice: item?.purchasePrice ?? '', supplier };
+  };
+
+  const applyProductDefaults = async (productId: string): Promise<string> => {
+    const info = await readProductDefaultInfo(productId);
+    if (info.supplier && !p.scope.signal.aborted) setSupplier(prev => prev ?? info.supplier);
+    return info.purchasePrice;
   };
 
   const loadAllProductSkus = async (productId: CurrentFormProduct['id']): Promise<CurrentFormSku[]> => {
@@ -379,23 +400,34 @@ export function PurchasesEditor(p: {
   };
 
   const selectProduct = async (prod: CurrentFormProduct) => {
-    setProdOpen(false); setProdQuery(`${prod.code} ${prod.name}`); setError('');
+    const seq = ++selectSeqRef.current;
+    const isStale = () => selectSeqRef.current !== seq || p.scope.signal.aborted;
+    setProdOpen(false); setPendingProd(null); setProdQuery(`${prod.code} ${prod.name}`); setError('');
     try {
-      const [skus, defaultPrice] = await Promise.all([
+      const [skus, defaults] = await Promise.all([
         loadAllProductSkus(prod.id),
-        applyProductDefaults(prod.id),
+        readProductDefaultInfo(prod.id),
       ]);
+      if (isStale()) return;
+      const defaultPrice = defaults.purchasePrice;
+      if (skus.length === 0) {
+        setError('该商品暂无可用规格，请先在商品信息中维护规格后再录入。');
+        setProdQuery(''); setPendingProd(null);
+        return;
+      }
       const colors = [...new Map(skus.map(s => [s.colorId, s.colorName])).entries()];
       const fits = [...new Map(skus.map(s => [s.fitId, s.fitName])).entries()];
       if (colors.length === 1 && fits.length === 1) {
+        if (defaults.supplier) setSupplier(prev => prev ?? defaults.supplier);
         addColorFitRow(prod, skus, colors[0]![0], colors[0]![1], fits[0]![0], fits[0]![1], defaultPrice);
         setProdQuery(''); setPendingProd(null);
       } else {
         const firstColorId = colors[0]?.[0] ?? '';
         const firstFitId = skus.find(s => s.colorId === firstColorId)?.fitId ?? '';
-        setPendingProd({ product: prod, skus, defaultPrice, colorId: firstColorId, fitId: firstFitId });
+        setPendingProd({ product: prod, skus, defaultPrice, defaultSupplier: defaults.supplier, colorId: firstColorId, fitId: firstFitId });
       }
     } catch (err) {
+      if (isStale()) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setError('商品规格或默认进价读取失败，请重试。');
     }
@@ -1059,7 +1091,7 @@ export function PurchasesEditor(p: {
               <input ref={prodInputRef} className="tc-matrix-product-input" style={{ width: 280 }} aria-label="添加商品" placeholder="输入款号或商品名称添加明细…"
                 value={prodQuery} disabled={busy}
                 onFocus={() => { setProdOpen(true); searchProducts(prodQuery); }}
-                onChange={e => { setProdQuery(e.target.value); setProdOpen(true); searchProducts(e.target.value); }} />
+                onChange={e => { selectSeqRef.current++; setPendingProd(null); setProdQuery(e.target.value); setProdOpen(true); searchProducts(e.target.value); }} />
             </ProposalTrigger>
 
             {pendingProd && (() => {
@@ -1081,12 +1113,14 @@ export function PurchasesEditor(p: {
                   </select>
                   <button type="button" className="btn primary" disabled={!validPair} onClick={() => {
                     if (!validPair) return;
+                    selectSeqRef.current++;
+                    if (pendingProd.defaultSupplier) setSupplier(prev => prev ?? pendingProd.defaultSupplier!);
                     const cname = colors.find(([cid]) => cid === pendingProd.colorId)?.[1] ?? '';
                     const fname = fits.find(([fid]) => fid === pendingProd.fitId)?.[1] ?? '';
                     addColorFitRow(pendingProd.product, pendingProd.skus, pendingProd.colorId, cname, pendingProd.fitId, fname, pendingProd.defaultPrice);
                     setPendingProd(null); setProdQuery('');
                   }}>加入明细</button>
-                  <button type="button" className="btn" onClick={() => { setPendingProd(null); setProdQuery(''); }}>取消</button>
+                  <button type="button" className="btn" onClick={() => { selectSeqRef.current++; setPendingProd(null); setProdQuery(''); }}>取消</button>
                 </>
               );
             })()}

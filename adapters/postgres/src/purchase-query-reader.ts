@@ -283,7 +283,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
       const limitIdx = values.push(params.pageSize);
       const offsetIdx = values.push(String((params.page - 1) * params.pageSize));
       const rows = (await query(`SELECT w.id, w.name, w.hall_id, wh.name AS hall_name, w.enabled, wh.enabled AS hall_enabled ${from}
-        ORDER BY CASE WHEN w.name = '多立方总仓' THEN 0 ELSE 1 END, w.name, w.id LIMIT $${limitIdx} OFFSET $${offsetIdx}::bigint`, values)).rows;
+        ORDER BY CASE WHEN w.name = '多立方总仓' THEN 0 WHEN w.name = '杭州多立方总仓' THEN 1 WHEN strpos(w.name, '多立方总仓') > 0 THEN 2 WHEN strpos(w.name, '总仓') > 0 THEN 3 ELSE 4 END, w.name, w.id LIMIT $${limitIdx} OFFSET $${offsetIdx}::bigint`, values)).rows;
       return {
         page: params.page, pageSize: params.pageSize, exactTotal,
         items: rows.map(r => ({
