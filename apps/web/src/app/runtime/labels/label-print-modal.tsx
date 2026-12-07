@@ -50,12 +50,19 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     }
     try { sessionStorage.setItem(batchStorageKey, JSON.stringify({ id, printed: [...printed], attempted: Object.fromEntries(attemptedJobsRef.current.entries()) })); } catch { /* ignore */ }
   };
-  const resetBatchSession = () => {
+  const [uncertainSkuIds, setUncertainSkuIds] = useState<readonly string[]>([]);
+  const resolveUncertainSession = (markPrinted: boolean) => {
     const id = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    for (const skuId of [...attemptedJobsRef.current.keys()]) { if (!printedKeys.has(skuId)) attemptedJobsRef.current.delete(skuId); }
-    setBatchSessionId(id); persistSession(id, printedKeys); setErrorMsg(null); setUncertainDetected(false);
+    const nextPrinted = new Set(printedKeys);
+    for (const skuId of uncertainSkuIds) {
+      attemptedJobsRef.current.delete(skuId);
+      if (markPrinted) nextPrinted.add(skuId);
+    }
+    if (uncertainSkuIds.length === 0) {
+      for (const skuId of [...attemptedJobsRef.current.keys()]) { if (!nextPrinted.has(skuId)) attemptedJobsRef.current.delete(skuId); }
+    }
+    setBatchSessionId(id); setPrintedKeys(nextPrinted); persistSession(id, nextPrinted); setErrorMsg(null); setUncertainSkuIds([]);
   };
-  const [uncertainDetected, setUncertainDetected] = useState(false);
   const [staleDetected, setStaleDetected] = useState(false);
   const [refreshingStale, setRefreshingStale] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -156,7 +163,11 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     if (entries.length === 0) return printedKeys;
     const status = await checkLabelBridgeCompletedJobs(entries.flatMap(([, keys]) => keys), signal);
     const done = new Set(status.completed), unc = new Set(status.uncertain);
-    if (entries.some(([, keys]) => keys.some(k => unc.has(k)))) throw new Error('检测到部分规格上次打印中途异常中断，无法确认是否已出纸，已阻止自动重打；请核对打印机纸张后关闭本弹窗重新发起');
+    const uncSkus = entries.filter(([, keys]) => keys.some(k => unc.has(k))).map(([skuId]) => skuId);
+    if (uncSkus.length > 0) {
+      setUncertainSkuIds(uncSkus);
+      throw new Error(`检测到 ${uncSkus.length} 个规格上次打印中途异常中断，无法确认是否已出纸，已阻止自动重打；请核对打印机纸张后选择「已出纸跳过」或「未出纸重打」`);
+    }
     const next = new Set(printedKeys);
     for (const [skuId, keys] of entries) { if (keys.some(k => done.has(k))) next.add(skuId); }
     if (next.size !== printedKeys.size) { setPrintedKeys(next); persistSession(batchSessionId, next); }
@@ -173,9 +184,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       setStaleDetected(false);
       setSuccessMsg('已刷新剩余未打印规格的最新状态（已核对小助手回执，已打印规格不会重复打印）');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '刷新剩余规格失败';
-      if (msg.includes('阻止自动重打')) setUncertainDetected(true);
-      setErrorMsg(msg);
+      setErrorMsg(err instanceof Error ? err.message : '刷新剩余规格失败');
     }
     finally { setRefreshingStale(false); }
   };
@@ -214,10 +223,16 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         const jobKey = `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${it.quantity}`;
         const prevKeys = attemptedJobsRef.current.get(it.skuId) ?? [];
         if (!prevKeys.includes(jobKey)) { attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]); persistSession(batchSessionId, runningPrinted); }
-        const res = await printLabelsViaBridge({ jobKey, printerName, labelKind: curBatch.labelKind, items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }] }, ctrl.signal);
-        sentThisRun += res.printedCount;
-        runningPrinted.add(it.skuId);
-        if (!ctrl.signal.aborted) { const snap = new Set(runningPrinted); setPrintedKeys(snap); persistSession(batchSessionId, snap); }
+        try {
+          const res = await printLabelsViaBridge({ jobKey, printerName, labelKind: curBatch.labelKind, items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }] }, ctrl.signal);
+          sentThisRun += res.printedCount;
+          runningPrinted.add(it.skuId);
+          if (!ctrl.signal.aborted) { const snap = new Set(runningPrinted); setPrintedKeys(snap); persistSession(batchSessionId, snap); }
+        } catch (printErr) {
+          const pm = printErr instanceof Error ? printErr.message : '';
+          if (pm.includes('阻止自动重打') || pm.includes('超时')) setUncertainSkuIds([it.skuId]);
+          throw printErr;
+        }
       }
       if (!ctrl.signal.aborted) {
         if (initialRequestedItems.length > 0 && initialRequestedItems.every(it => runningPrinted.has(it.skuId))) {
@@ -227,7 +242,6 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '发送打印失败';
-      if (msg.includes('阻止自动重打')) setUncertainDetected(true);
       if (!ctrl.signal.aborted) setErrorMsg(`${msg}${sentThisRun > 0 ? `（已完成 ${sentThisRun} 张，重试将仅打印剩余规格）` : ''}`);
     } finally { if (printAbortRef.current === ctrl) printAbortRef.current = null; if (!ctrl.signal.aborted) { setPrinting(false); setPrintProgress(null); } }
   };
@@ -254,7 +268,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         {curBatch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {curBatch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{curBatch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
         {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请逐组换带打印：</span>{widthGroups.map(g => <button key={g.width} type="button" disabled={printing} className={`lp-chip ${selectedWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
         {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit || printing}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
-        {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}{uncertainDetected && <button type="button" className="btn" onClick={resetBatchSession} disabled={printing}>我已核对纸张，新开批次</button>}</div>}
+        {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}{uncertainSkuIds.length > 0 && <><button type="button" className="btn" onClick={() => resolveUncertainSession(true)} disabled={printing}>已出纸，跳过续打剩余</button><button type="button" className="btn" onClick={() => resolveUncertainSession(false)} disabled={printing}>未出纸，重新打印</button></>}</div>}
         {successMsg && <div className="lp-alert lp-alert-ok" role="status">{successMsg}</div>}
         <div className="lp-modal-body">
           <div className="lp-pane-left">
