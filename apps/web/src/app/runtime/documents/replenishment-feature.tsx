@@ -1,0 +1,32 @@
+import { createRoot } from 'react-dom/client';
+import type { ReplenishmentOrderDetailDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
+import type { ReadScope } from '../../../loading/read-scope.ts';
+import { createReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
+import type { MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
+import { ReplenishmentDetail, ReplenishmentEditor } from './replenishment-detail.tsx';
+import { newReplenishmentListViewState, ReplenishmentList, type ReplenishmentListViewState } from './replenishment-list.tsx';
+
+export function createReplenishmentFeature(options: ReadyPageOptions, navigate: Navigate) {
+  const { session } = options;
+  let listView: ReplenishmentListViewState | null = null, prefillOrder: ReplenishmentOrderDetailDto | null = null;
+  async function mount(host: HTMLElement, route: string, scope: ReadScope): Promise<MountedReplicaPage> {
+    const principal = session.auth.getSnapshot().principal;
+    if (!principal || principal.accountId !== scope.identity.accountId || !scope.active) throw new Error('当前登录身份尚未确认。');
+    if (!listView) listView = newReplenishmentListViewState();
+    const client = createReplenishmentHttpClient(session.http), role = principal.role as 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON';
+    const notify = (msg: string) => options.notify?.(msg), denied = session.onAccessFailure;
+    const container = document.createElement('div'); host.replaceChildren(container); const root = createRoot(container);
+    const openWithdrawnEditor = (ord: ReplenishmentOrderDetailDto) => { prefillOrder = ord; void navigate('replenish/new'); };
+    if (route === 'replenish') {
+      prefillOrder = null;
+      root.render(<ReplenishmentList scope={scope} role={role} client={client} view={listView} create={() => { prefillOrder = null; void navigate('replenish/new'); }} openDetail={id => void navigate(`replenish/view/${encodeURIComponent(id)}`)} onWithdrawnToEdit={openWithdrawnEditor} notify={notify} denied={denied} />);
+    } else if (route === 'replenish/new') {
+      const initial = prefillOrder; prefillOrder = null;
+      root.render(<ReplenishmentEditor role={role} defaultHallId={principal.hallId} defaultAuthorName={principal.staffName ?? principal.loginName} initialPrefill={initial} scope={scope} client={client} back={() => void navigate('replenish')} onCreated={() => void navigate('replenish')} notify={notify} />);
+    } else if (route.startsWith('replenish/view/')) {
+      root.render(<ReplenishmentDetail id={decodeURIComponent(route.slice('replenish/view/'.length))} role={role} scope={scope} httpOptions={session.http} client={client} newRequestKey={options.newRequestKey} back={() => void navigate('replenish')} openTransferEdit={tid => void navigate(`transfer/edit/${encodeURIComponent(tid)}`)} onWithdrawnToEdit={openWithdrawnEditor} notify={notify} denied={denied} />);
+    } else void navigate('replenish');
+    return { canLeave: () => true, dispose() { root.unmount(); host.replaceChildren(); } };
+  }
+  return { prepare: () => Promise.resolve(), mount, hasUnresolvedWrite: () => false, dispose() { listView = null; prefillOrder = null; } };
+}
