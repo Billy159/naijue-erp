@@ -913,7 +913,7 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   for (const [y, width, height] of [['$y', '$w', '$headH'], ['$y', '$w', '$rowH'], ['$sy', '$sw', '$baseRowH'], ['$sy', '$sw', '$srH']]) {
     assert.ok(winPs1.includes(`$g.DrawLine($pen,$ox,${y}+${height},$ox+${width},${y}+${height})`));
   }
-  assert.match(winPs1, /version=8;paperSize='241x140mm'/);
+  assert.match(winPs1, /version=9;paperSize='241x140mm'/);
   assert.doesNotMatch(winPs1, /\$p\.footer|制单人|审核人|打印人|签收人/);
 
   const origFetch = globalThis.fetch;
@@ -926,7 +926,7 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
       const printers = [{ name: 'EPSON', isDefault: true }];
       globalThis.fetch = async () => Response.json({ ok: true, service: 'naijue-print-helper', version, paperSize, platform: 'win32', printers });
       const status = await probeLocalPrintBridge();
-      assert.deepEqual(status, { connected: current, ...(current ? {} : { outdated: true }), platform: 'win32', printers: current ? printers : [] });
+      assert.deepEqual(status, { connected: current, ...(current ? {} : { outdated: true }), ...(current && Number(version) >= 9 ? { version: Number(version), bartenderReady: false } : {}), platform: 'win32', printers: current ? printers : [] });
     }
   } finally {
     globalThis.fetch = origFetch;
