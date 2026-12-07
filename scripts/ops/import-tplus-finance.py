@@ -183,7 +183,11 @@ def _parse_ws_rows(ws: Any) -> list[dict[str, Any]]:
 def read_sheet_rows(path: Path, sheet_name: str | None = None) -> list[dict[str, Any]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
-        ws = wb[sheet_name] if sheet_name else wb.active
+        if sheet_name:
+            ws = wb[sheet_name]
+        else:
+            primary_names = [n for n in wb.sheetnames if "现结" not in n and "核销" not in n]
+            ws = wb[primary_names[0]] if primary_names else wb.worksheets[0]
         return _parse_ws_rows(ws)
     finally:
         wb.close()
@@ -328,12 +332,21 @@ def settlement_signature(settlements: list[tuple[str, Decimal]]) -> tuple[tuple[
     return tuple(sorted((acc_id, sign, amt) for (acc_id, sign), amt in by_acc_sign.items() if amt != 0))
 
 
-def find_file(root: Path, *patterns: str) -> Path | None:
+def find_file(root: Path, *patterns: str, allow_multiple: bool = False) -> Path | None:
+    hits: list[str] = []
+    seen: set[str] = set()
     for pat in patterns:
-        hits = sorted(glob.glob(str(root / "**" / pat), recursive=True))
-        if hits:
-            return Path(hits[0])
-    return None
+        for h in sorted(glob.glob(str(root / "**" / pat), recursive=True)):
+            if Path(h).name.startswith("~$"):
+                continue
+            if h not in seen:
+                seen.add(h)
+                hits.append(h)
+    if not hits:
+        return None
+    if len(hits) > 1 and not allow_multiple:
+        raise ValueError(f"在目录 {root} 中匹配到多份同类导入工作簿 {hits}，拒绝静默忽略其余文件，请清理重复副本或合并后再导入")
+    return Path(hits[0])
 
 
 def match_max_bipartite(doc_ids: list[str], adj: dict[str, list[str]]) -> dict[str, str]:
@@ -733,17 +746,35 @@ class FinanceImporter:
                     cur.execute(
                         """INSERT INTO naijue_erp.finance_opening_fund (payment_account_id, opening_date, amount, note)
                            VALUES (%s::uuid, %s::date, %s::numeric, 'T+ 期初资金余额')
-                           ON CONFLICT (payment_account_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, amount = EXCLUDED.amount""",
+                           ON CONFLICT (payment_account_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, amount = EXCLUDED.amount, note = EXCLUDED.note""",
                         (acc_id, bdate, amt),
                     )
                 self.stats["opening_fund"] += 1
+            with self.conn.cursor() as cur:
+                if fund_totals:
+                    cur.execute(
+                        "DELETE FROM naijue_erp.finance_opening_fund WHERE note = 'T+ 期初资金余额' AND NOT (payment_account_id = ANY(%s::uuid[]))",
+                        (list(fund_totals.keys()),),
+                    )
+                else:
+                    cur.execute("DELETE FROM naijue_erp.finance_opening_fund WHERE note = 'T+ 期初资金余额'")
+                self.stats["deleted_stale_opening_fund"] += cur.rowcount
 
         party_file = find_file(root, "*往来*期初*.xlsx", "*应收应付期初*.xlsx")
         if party_file:
             party_totals: dict[tuple[str, str], tuple[str, Decimal]] = {}
+            saw_ar_sheet = False
+            saw_ap_sheet = False
+            saw_combined_sheet = False
             for sheet_name, rows in read_all_sheets(party_file):
                 is_ar_sheet = "应收" in sheet_name and "应付" not in sheet_name
                 is_ap_sheet = "应付" in sheet_name and "应收" not in sheet_name
+                if is_ar_sheet:
+                    saw_ar_sheet = True
+                elif is_ap_sheet:
+                    saw_ap_sheet = True
+                else:
+                    saw_combined_sheet = True
                 if is_ar_sheet:
                     assert_has_any_column(
                         rows,
@@ -842,10 +873,31 @@ class FinanceImporter:
                     cur.execute(
                         """INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note)
                            VALUES (%s, %s::uuid, %s::date, %s::numeric, 'T+ 期初往来余额')
-                           ON CONFLICT (party_kind, party_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, net_receivable = EXCLUDED.net_receivable""",
+                           ON CONFLICT (party_kind, party_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, net_receivable = EXCLUDED.net_receivable, note = EXCLUDED.note""",
                         (pkind, pid, bdate, net),
                     )
                 self.stats["opening_party"] += 1
+            prune_kinds: list[str] = []
+            if saw_combined_sheet or (saw_ar_sheet and saw_ap_sheet):
+                prune_kinds = ["CUSTOMER", "SUPPLIER"]
+            elif saw_ar_sheet:
+                prune_kinds = ["CUSTOMER"]
+            elif saw_ap_sheet:
+                prune_kinds = ["SUPPLIER"]
+            if prune_kinds:
+                with self.conn.cursor() as cur:
+                    if party_totals:
+                        keep_keys = [f"{pk}:{pid}" for pk, pid in party_totals.keys()]
+                        cur.execute(
+                            "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初往来余额' AND party_kind = ANY(%s::text[]) AND NOT ((party_kind || ':' || party_id::text) = ANY(%s::text[]))",
+                            (prune_kinds, keep_keys),
+                        )
+                    else:
+                        cur.execute(
+                            "DELETE FROM naijue_erp.finance_opening_party WHERE note = 'T+ 期初往来余额' AND party_kind = ANY(%s::text[])",
+                            (prune_kinds,),
+                        )
+                    self.stats["deleted_stale_opening_party"] += cur.rowcount
 
     def reconcile_legacy_companions(self, base_keys: tuple[str, ...], *, supplier_id: str | None = None, po_num: str | None = None) -> None:
         companions: list[tuple[str, str, bool]] = []
@@ -1991,17 +2043,23 @@ class FinanceImporter:
                 cat_code = clean_str(pick(r, "收入编码", "收入项目编码"))
                 cat_name = clean_str(pick(r, "收入名称", "收入项目"))
                 cat_id = self.resolve_category("INCOME", cat_code, cat_name)
+                is_loan_cat = cat_code == "004" or "贷款" in cat_name
                 if not cat_id:
-                    in_profit = "贷款" not in cat_name and cat_code != "004"
                     cat_id = self.ensure_category(
                         "INCOME",
                         cat_code or cat_name,
                         cat_name or cat_code,
                         "INCOME_OTHER",
-                        in_profit,
-                        None if in_profit else "银行贷款借还（自动排除出经营利润表）",
+                        not is_loan_cat,
+                        None if not is_loan_cat else "银行贷款借还（自动排除出经营利润表）",
                         True,
                     )
+                elif is_loan_cat:
+                    with self.conn.cursor() as cur:
+                        cur.execute(
+                            "UPDATE naijue_erp.finance_category SET include_in_profit = false, description = COALESCE(description, '银行贷款借还（自动排除出经营利润表）') WHERE id = %s::uuid AND include_in_profit = true",
+                            (cat_id,),
+                        )
                 purpose = clean_str(pick(r, "用途", "明细备注", "摘要")) or None
                 text_blob += " " + (purpose or "")
                 lines.append((cat_id, amt, purpose))
@@ -2545,13 +2603,13 @@ def main() -> int:
     data_dir = Path(args.data_dir)
     if not data_dir.is_dir():
         parser.error(f"--data-dir 不存在或不是目录: {data_dir}")
-    if find_file(data_dir, *supported_data_patterns) is None:
+    if find_file(data_dir, *supported_data_patterns, allow_multiple=True) is None:
         parser.error(f"--data-dir 目录下未找到任何受支持的 T+ 财务导入工作簿: {data_dir}")
     opening_dir = Path(args.opening_dir) if args.opening_dir else None
     if opening_dir is not None:
         if not opening_dir.is_dir():
             parser.error(f"--opening-dir 不存在或不是目录: {opening_dir}")
-        if find_file(opening_dir, *supported_opening_patterns) is None:
+        if find_file(opening_dir, *supported_opening_patterns, allow_multiple=True) is None:
             parser.error(f"--opening-dir 目录下未找到任何受支持的 T+ 期初余额工作簿: {opening_dir}")
 
     with psycopg.connect(args.dsn) as conn:

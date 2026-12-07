@@ -400,6 +400,46 @@ test("finance query reader: party statement excludes bad-debt/returns/discounts 
   assert.equal(stmt.closingNetReceivable, "130.00");
 });
 
+test("finance query reader: supplier statement counts EXPENSE and PURCHASE cash paid in periodSettled and gross debt in periodIncreaseDebt", async () => {
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.supplier WHERE id")) {
+            return { rows: [{ id: ID_PARTY, code: "S-001", name: "测试供应商" }] };
+          }
+          if (sql.includes("FROM party_movements")) {
+            return {
+              rows: [
+                // Partially paid expense: total 100, cash paid 40, unpaid 60
+                { business_date: "2026-12-01", source_kind: "EXPENSE", document_id: ID_DOC, number: "ZC-1", summary: "运费", amount: "100.00", discount_amount: "0.00", settled_amount: "40.00", net_delta: "-60.00", sort_rank: 3 },
+                // Partially paid purchase bridge: payable 200, cash paid 50, unpaid 150
+                { business_date: "2026-12-02", source_kind: "PURCHASE", document_id: ID_DOC, number: "PO-1", summary: "采购进货", amount: "200.00", discount_amount: "0.00", settled_amount: "50.00", net_delta: "-150.00", sort_rank: 1 },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const stmt = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31" },
+    new AbortController().signal,
+  );
+  assert.equal(stmt.periodIncreaseDebt, "300.00");
+  assert.equal(stmt.periodSettled, "90.00");
+  assert.equal(stmt.closingNetReceivable, "-210.00");
+});
+
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {
   const root = path.resolve(import.meta.dirname, "..");
   for (const rel of ["adapters/postgres/src/finance-query-reader.ts", "scripts/ops/import-tplus-finance.py"]) {

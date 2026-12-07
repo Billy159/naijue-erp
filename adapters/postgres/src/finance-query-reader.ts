@@ -89,6 +89,7 @@ const PARTY_MOVEMENTS_CTE = `
       NULL::uuid AS document_id, '期初结转'::text AS number,
       COALESCE(op.note, '期初往来结余') AS summary,
       ABS(op.net_receivable)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
+      0::numeric(18,2) AS settled_amount,
       op.net_receivable::numeric(18,2) AS net_delta, 0 AS sort_rank
     FROM naijue_erp.finance_opening_party op
 
@@ -98,6 +99,7 @@ const PARTY_MOVEMENTS_CTE = `
       CASE WHEN b.business_type = 'PURCHASE_RETURN' THEN '采购退货' ELSE '采购进货' END
         || COALESCE(' · ' || b.warehouse_name, '') AS summary,
       b.payable_amount::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
+      b.cash_paid_amount::numeric(18,2) AS settled_amount,
       (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM naijue_erp.finance_purchase_ap_bridge b
     WHERE b.status = 'APPROVED' AND (b.payable_amount - b.cash_paid_amount) <> 0
@@ -109,6 +111,7 @@ const PARTY_MOVEMENTS_CTE = `
       CASE ph.business_type WHEN 'RETURN' THEN '采购退货' ELSE '采购进货' END
         || COALESCE(' · ' || w.name, '') AS summary,
       ABS(ph.total_amount)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
+      (CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END)::numeric(18,2) AS settled_amount,
       (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM (
       SELECT ph.*, b.cash_paid_amount AS bridge_cash,
@@ -134,6 +137,8 @@ const PARTY_MOVEMENTS_CTE = `
       END AS summary,
       ABS(h.net_due)::numeric(18,2) AS amount,
       0::numeric(18,2) AS discount_amount,
+      COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)
+                FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)::numeric(18,2) AS settled_amount,
       (h.net_due
         - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)
                     FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0))::numeric(18,2) AS net_delta,
@@ -159,6 +164,12 @@ const PARTY_MOVEMENTS_CTE = `
         END
       END) AS summary,
       d.total_amount::numeric(18,2) AS amount, d.discount_amount::numeric(18,2) AS discount_amount,
+      (CASE d.doc_kind
+        WHEN 'EXPENSE' THEN COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0)
+        WHEN 'PAYMENT' THEN d.total_amount
+        WHEN 'RECEIPT' THEN d.total_amount
+        ELSE 0
+      END)::numeric(18,2) AS settled_amount,
       (CASE d.doc_kind
         WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount)
         WHEN 'RECEIPT' THEN -(d.total_amount + d.discount_amount)
@@ -768,7 +779,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const res = await query(`
         WITH ${PARTY_MOVEMENTS_CTE}
         SELECT business_date, source_kind, document_id, number, summary,
-               amount::text, discount_amount::text, net_delta::text, sort_rank
+               amount::text, discount_amount::text, settled_amount::text, net_delta::text, sort_rank
         FROM party_movements
         WHERE party_kind = $1 AND party_id = $2::uuid
         ORDER BY business_date ASC, sort_rank ASC, number ASC
@@ -792,6 +803,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const d = isoDate(r.business_date);
         const delta = toMinor(r.net_delta);
         const amt = toMinor(r.amount);
+        const settledAmt = r.settled_amount !== undefined && r.settled_amount !== null ? toMinor(r.settled_amount) : 0n;
         const sk = String(r.source_kind) as PartyStatementEntry["sourceKind"];
         if (q.dateTo && d > q.dateTo) continue;
         const isOpeningBucket = q.dateFrom
@@ -805,17 +817,33 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         running += delta;
         if (sk !== "OPENING") {
           if (q.partyKind === "CUSTOMER") {
-            if ((sk === "SALES" || sk === "PARTY_ADJUST" || sk === "EXPENSE") && delta > 0n) {
+            if (sk === "SALES") {
+              const gross = delta + settledAmt;
+              if (gross > 0n) periodIncreaseDebt += gross;
+              periodSettled += settledAmt;
+            } else if (sk === "EXPENSE") {
+              const gross = delta - settledAmt;
+              if (gross > 0n) periodIncreaseDebt += gross;
+              periodSettled -= settledAmt;
+            } else if (sk === "PARTY_ADJUST" && delta > 0n) {
               periodIncreaseDebt += delta;
+            } else if (sk === "RECEIPT") {
+              periodSettled += amt;
+            } else if (sk === "PAYMENT") {
+              periodSettled -= amt;
             }
-            if (sk === "RECEIPT") periodSettled += amt;
-            else if (sk === "PAYMENT") periodSettled -= amt;
           } else {
-            if ((sk === "PURCHASE" || sk === "EXPENSE" || sk === "PARTY_ADJUST") && delta < 0n) {
+            if (sk === "PURCHASE" || sk === "EXPENSE") {
+              const gross = -(delta - settledAmt);
+              if (gross > 0n) periodIncreaseDebt += gross;
+              periodSettled += settledAmt;
+            } else if (sk === "PARTY_ADJUST" && delta < 0n) {
               periodIncreaseDebt += -delta;
+            } else if (sk === "PAYMENT") {
+              periodSettled += amt;
+            } else if (sk === "RECEIPT") {
+              periodSettled -= amt;
             }
-            if (sk === "PAYMENT") periodSettled += amt;
-            else if (sk === "RECEIPT") periodSettled -= amt;
           }
         }
         entries.push({
