@@ -171,7 +171,13 @@ def read_zip_member_xlsx(zip_path: str, target_substring: str) -> dict[str, list
     raise FileNotFoundError(f"{target_substring} not found in {zip_path}")
 
 
-def rows_as_dicts(raw_rows: list[dict[int, str]], header_match: str, *, require_header: bool = False) -> list[dict[str, str]]:
+def rows_as_dicts(
+    raw_rows: list[dict[int, str]],
+    header_match: str,
+    *,
+    require_header: bool = False,
+    required_any_cols: tuple[str, ...] = (),
+) -> list[dict[str, str]]:
     header_idx = -1
     for i, r in enumerate(raw_rows[:10]):
         if len(r) >= 2 and any(v.lstrip("*").strip() == header_match or (len(v) <= 24 and header_match in v) for v in r.values()):
@@ -182,6 +188,8 @@ def rows_as_dicts(raw_rows: list[dict[int, str]], header_match: str, *, require_
             raise ValueError(f"Unrecognized worksheet format: required header {header_match!r} not found")
         return []
     headers = {idx: name.lstrip("*").strip() for idx, name in raw_rows[header_idx].items()}
+    if required_any_cols and not any(col in headers.values() for col in required_any_cols):
+        raise ValueError(f"Unrecognized worksheet format: none of required columns {required_any_cols!r} found")
     result: list[dict[str, str]] = []
     for r in raw_rows[header_idx + 1:]:
         if not r:
@@ -744,12 +752,22 @@ def build_migration_sql(
             # Remove any stale untouched version=1 extra purchase cash docs if a re-run reduced the split count
             if current_extra_nums:
                 keep_arr = "ARRAY[" + ",".join(sql_str(n) for n in current_extra_nums) + "]::text[]"
+                stale_edited_cash_exists = (
+                    f"EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
+                    f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.source_number = {sql_str(num)} "
+                    f"AND d.number LIKE {sql_str(f'T-{num}#CASH%')} AND NOT (d.number = ANY({keep_arr})))"
+                )
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
                     f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(num)} "
                     f"AND number LIKE {sql_str(f'T-{num}#CASH%')} AND NOT (number = ANY({keep_arr})) AND {edited_fallback_guard};"
                 )
             else:
+                stale_edited_cash_exists = (
+                    f"EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
+                    f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.source_number = {sql_str(num)} "
+                    f"AND d.number LIKE {sql_str(f'T-{num}#CASH%')})"
+                )
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
                     f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(num)} "
@@ -761,11 +779,13 @@ def build_migration_sql(
                 )
                 continue
             bid = det_uuid("purchase_bridge", num)
+            cash_paid_sql = f"CASE WHEN {stale_edited_cash_exists} THEN 0.00::numeric ELSE {cash_paid}::numeric END"
+            cash_acc_sql = f"CASE WHEN {stale_edited_cash_exists} THEN NULL::uuid ELSE {sql_str(cash_acc) + '::uuid' if cash_acc else 'NULL::uuid'} END"
             lines.append(
                 f"INSERT INTO naijue_erp.finance_purchase_ap_bridge "
                 f"(id, number, business_date, business_type, supplier_id, payable_amount, cash_paid_amount, payment_account_id, warehouse_name, note, status) "
                 f"SELECT {sql_str(bid)}::uuid, {sql_str(num)}, {sql_str(str(info['date']))}::date, {sql_str(str(info['btype']))}, "
-                f"{sql_str(sup_id)}::uuid, {payable}, {cash_paid}, {sql_str(cash_acc) + '::uuid' if cash_acc else 'NULL'}, "
+                f"{sql_str(sup_id)}::uuid, {payable}, {cash_paid_sql}, {cash_acc_sql}, "
                 f"{sql_str(info['wh'] if isinstance(info['wh'], str) else None)}, {sql_str(info['note'] if isinstance(info['note'], str) else None)}, 'APPROVED' "
                 f"WHERE {edited_fallback_guard} "
                 f"ON CONFLICT (number) DO UPDATE SET business_date = EXCLUDED.business_date, business_type = EXCLUDED.business_type, "
@@ -1937,14 +1957,20 @@ def build_migration_sql(
     if bank_transfers_xlsx:
         if not os.path.exists(bank_transfers_xlsx):
             raise FileNotFoundError(f"Bank transfers workbook not found: {bank_transfers_xlsx}")
-        bt_rows = rows_as_dicts(next(iter(read_xlsx_sheets(bank_transfers_xlsx).values())), "单据编号", require_header=True)
+        bt_rows = rows_as_dicts(
+            next(iter(read_xlsx_sheets(bank_transfers_xlsx).values())),
+            "单据编号",
+            require_header=True,
+            required_any_cols=("金额", "转账金额"),
+        )
         for r in bt_rows:
             num = r.get("单据编号", "").strip()
             from_raw = r.get("转出账号") or r.get("转出账户") or r.get("付款账号") or ""
             to_raw = r.get("转入账号") or r.get("转入账户") or r.get("收款账号") or ""
-            amt = to_dec(r.get("金额") or r.get("转账金额"))
-            if not num:
+            raw_amt = r.get("金额") if "金额" in r else r.get("转账金额")
+            if not num or raw_amt is None or not str(raw_amt).strip():
                 continue
+            amt = to_dec(raw_amt)
             if amt == ZERO:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
@@ -1976,14 +2002,20 @@ def build_migration_sql(
     if other_receivables_xlsx:
         if not os.path.exists(other_receivables_xlsx):
             raise FileNotFoundError(f"Other receivables workbook not found: {other_receivables_xlsx}")
-        or_rows = rows_as_dicts(next(iter(read_xlsx_sheets(other_receivables_xlsx).values())), "单据编号", require_header=True)
+        or_rows = rows_as_dicts(
+            next(iter(read_xlsx_sheets(other_receivables_xlsx).values())),
+            "单据编号",
+            require_header=True,
+            required_any_cols=("金额", "应收金额"),
+        )
         for r in or_rows:
             num = r.get("单据编号", "").strip()
             pcode = r.get("往来单位编码") or r.get("客户编码") or ""
             pname = r.get("往来单位") or r.get("客户") or ""
-            amt = to_dec(r.get("金额") or r.get("应收金额"))
-            if not num:
+            raw_amt = r.get("金额") if "金额" in r else r.get("应收金额")
+            if not num or raw_amt is None or not str(raw_amt).strip():
                 continue
+            amt = to_dec(raw_amt)
             if amt == ZERO:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
