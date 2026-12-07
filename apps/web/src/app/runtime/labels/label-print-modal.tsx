@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
+import { checkLabelBridgeCompletedJobs, downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
 import { base64ToUint8, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, setLabelPrintActive, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
 
 export interface LabelPrintModalProps {
@@ -21,7 +21,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [batchSessionId] = useState(() => `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  const [printing, setPrinting] = useState(false), printAbortRef = useRef<AbortController | null>(null);
+  const [printing, setPrinting] = useState(false), printAbortRef = useRef<AbortController | null>(null), attemptedJobsRef = useRef<Map<string, string[]>>(new Map());
   useEffect(() => () => { printAbortRef.current?.abort(); p.onPrintingChange?.(false); }, []);
   useEffect(() => { p.onPrintingChange?.(printing); if (!printing) return; setLabelPrintActive(true); const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; }; window.addEventListener('beforeunload', h); return () => { setLabelPrintActive(false); window.removeEventListener('beforeunload', h); }; }, [printing]);
   const [printProgress, setPrintProgress] = useState<string | null>(null);
@@ -122,33 +122,40 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
 
   const initialRequestedItems = useMemo(() => (p.requestedItems && p.requestedItems.length > 0 ? p.requestedItems : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity }))), [p.requestedItems, batch]);
   const hasRemainingRequested = initialRequestedItems.some(it => !printedKeys.has(it.skuId));
+  const reconcileAttemptedJobs = async (signal?: AbortSignal): Promise<ReadonlySet<string>> => {
+    const entries = [...attemptedJobsRef.current.entries()].filter(([skuId, keys]) => !printedKeys.has(skuId) && keys.length > 0);
+    if (entries.length === 0) return printedKeys;
+    const done = new Set(await checkLabelBridgeCompletedJobs(entries.flatMap(([, keys]) => keys), signal));
+    const next = new Set(printedKeys);
+    for (const [skuId, keys] of entries) { if (keys.some(k => done.has(k))) next.add(skuId); }
+    if (next.size !== printedKeys.size) setPrintedKeys(next);
+    return next;
+  };
   const handleRefreshRemaining = async () => {
-    const unprinted = initialRequestedItems.filter(it => !printedKeys.has(it.skuId));
-    if (unprinted.length === 0) return;
     setRefreshingStale(true); setErrorMsg(null);
     try {
+      const confirmedPrinted = await reconcileAttemptedJobs();
+      const unprinted = initialRequestedItems.filter(it => !confirmedPrinted.has(it.skuId));
+      if (unprinted.length === 0) { setStaleDetected(false); setSuccessMsg('经小助手核对，本批剩余规格均已打印完成，无需重打'); return; }
       const fresh = await api.resolvePrintBatch({ labelKind: curBatch.labelKind, items: unprinted });
-      setCurBatch(prev => ({
-        ...prev,
-        readyItems: [...prev.readyItems.filter(it => printedKeys.has(it.skuId)), ...fresh.readyItems],
-        missingTemplates: fresh.missingTemplates,
-        missingBarcodes: fresh.missingBarcodes,
-      }));
+      setCurBatch(prev => ({ ...prev, readyItems: [...prev.readyItems.filter(it => confirmedPrinted.has(it.skuId)), ...fresh.readyItems], missingTemplates: fresh.missingTemplates, missingBarcodes: fresh.missingBarcodes }));
       setStaleDetected(false);
-      setSuccessMsg('已刷新剩余未打印规格的最新状态（已失效规格已移入缺项提示，补齐后可再次刷新恢复，已打印规格不会重复打印）');
+      setSuccessMsg('已刷新剩余未打印规格的最新状态（已核对小助手回执，已打印规格不会重复打印）');
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '刷新剩余规格失败'); }
     finally { setRefreshingStale(false); }
   };
 
   const handlePrint = async () => {
-    const pending = visibleItems.filter(it => !printedKeys.has(it.skuId));
-    if (pending.length === 0 || syncingEdit || refreshingStale) return;
+    if (syncingEdit || refreshingStale) return;
     if (!bridgeReady) { setErrorMsg('本机打印小助手未连接或未检测到 BarTender 10.1，请先安装/启动最新版 Windows 小助手'); return; }
     if (!printerName) { setErrorMsg('请先选择标签打印机'); return; }
     setPrinting(true); setErrorMsg(null); setSuccessMsg(null); setStaleDetected(false);
     const ctrl = new AbortController(); printAbortRef.current = ctrl;
     let sentThisRun = 0;
     try {
+      const confirmedPrinted = await reconcileAttemptedJobs(ctrl.signal);
+      const pending = visibleItems.filter(it => !confirmedPrinted.has(it.skuId));
+      if (pending.length === 0) { setSuccessMsg('经小助手核对，当前列表规格均已打印完成，无需重复出标'); return; }
       savePreferredLabelPrinter(batch.labelKind, printerName);
       for (let i = 0; i < pending.length; i++) {
         if (ctrl.signal.aborted) break;
@@ -157,19 +164,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: it.quantity }] });
         if (ctrl.signal.aborted) break;
         const cur = fresh.readyItems.find(r => r.skuId === it.skuId);
-        if (
-          !cur
-          || cur.template.id !== it.template.id
-          || cur.template.sha256 !== it.template.sha256
-          || cur.template.version !== it.template.version
-          || cur.template.careWidth !== it.template.careWidth
-          || cur.mainBarcode !== it.mainBarcode
-          || cur.offlineModel !== it.offlineModel
-          || cur.offlineSpec !== it.offlineSpec
-          || cur.colorName !== it.colorName
-          || cur.fitName !== it.fitName
-          || cur.sizeName !== it.sizeName
-        ) {
+        if (!cur || cur.template.id !== it.template.id || cur.template.sha256 !== it.template.sha256 || cur.template.version !== it.template.version || cur.template.careWidth !== it.template.careWidth || cur.mainBarcode !== it.mainBarcode || cur.offlineModel !== it.offlineModel || cur.offlineSpec !== it.offlineSpec || cur.colorName !== it.colorName || cur.fitName !== it.fitName || cur.sizeName !== it.sizeName) {
           setStaleDetected(true);
           throw new Error(`规格「${it.productCode} ${it.colorName}/${it.sizeName}」的模板、条码或号型已更新，请点击「刷新剩余规格」核对后再继续打印`);
         }
@@ -178,12 +173,10 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         const actualSha = shaMap.get(labelTemplateCacheKey(it.template)) ?? it.template.sha256;
         const sizeText = formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName);
         const bcVal = isPrice ? it.mainBarcode : null;
-        const res = await printLabelsViaBridge({
-          jobKey: `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${it.quantity}`,
-          printerName,
-          labelKind: curBatch.labelKind,
-          items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }],
-        }, ctrl.signal);
+        const jobKey = `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${it.quantity}`;
+        const prevKeys = attemptedJobsRef.current.get(it.skuId) ?? [];
+        if (!prevKeys.includes(jobKey)) attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]);
+        const res = await printLabelsViaBridge({ jobKey, printerName, labelKind: curBatch.labelKind, items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }] }, ctrl.signal);
         sentThisRun += res.printedCount;
         if (!ctrl.signal.aborted) setPrintedKeys(prev => { const next = new Set(prev); next.add(it.skuId); return next; });
       }
