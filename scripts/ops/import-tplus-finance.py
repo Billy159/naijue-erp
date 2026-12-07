@@ -1268,7 +1268,7 @@ class FinanceImporter:
                     raise ValueError(f"费用单 {num} 存在非零现结流水但缺少有效单据日期")
                 if paid_sum != 0:
                     raise ValueError(f"费用单 {num} 费用净额为零但现结净额非零 ({paid_sum})，无法无损入账，请人工核查")
-                self._try_import_net_zero_transfer(
+                did_write = self._try_import_net_zero_transfer(
                     src_key=src_key,
                     legacy_aliases=(f"BE:{num}",),
                     doc_label=f"费用单 {num}",
@@ -1278,6 +1278,46 @@ class FinanceImporter:
                     note=note,
                     creator=creator,
                 )
+                exp_btype = clean_str(pick(head, "业务类型"))
+                if exp_btype == "往来费用":
+                    dept_val = clean_str(pick(head, "部门", "业务部门", "营业厅"))
+                    has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
+                    created_ts = parse_excel_ts(pick(head, "创建时间"))
+                    if did_write and party and settlements:
+                        sig = settlement_signature(settlements)
+                        if sig:
+                            entry = {
+                                "id": f"FY:{num}", "number": num, "bdate": bdate,
+                                "party_kind": party[0], "party_id": party[1], "sig": sig,
+                                "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
+                                "created_ts": created_ts,
+                            }
+                            self.expense_cash_docs_by_num[num].append(entry)
+                            self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
+                    elif not did_write and party:
+                        # Manually modified net-zero transfer (version != importer_version): read live DB ACCOUNT_TRANSFER legs before allowing payment dedup
+                        existing_info = self.existing_by_source.get(src_key) or self.existing_by_source.get(f"BE:{num}")
+                        if existing_info is not None:
+                            ex_id = existing_info[0]
+                            with self.conn.cursor() as cur:
+                                cur.execute(
+                                    "SELECT status, doc_kind, business_date, from_account_id::text, to_account_id::text, total_amount, COALESCE(note, '') FROM naijue_erp.finance_document WHERE id = %s::uuid",
+                                    (ex_id,),
+                                )
+                                ex_row = cur.fetchone()
+                                if ex_row and ex_row[0] == "APPROVED" and ex_row[1] == "ACCOUNT_TRANSFER" and ex_row[3] and ex_row[4]:
+                                    t_amt = to_dec(ex_row[5])
+                                    live_sig = settlement_signature([(ex_row[3], t_amt), (ex_row[4], -t_amt)])
+                                    if live_sig:
+                                        live_bdate = str(ex_row[2])[:10]
+                                        entry = {
+                                            "id": f"FY:{num}", "number": num, "bdate": live_bdate,
+                                            "party_kind": party[0], "party_id": party[1], "sig": live_sig,
+                                            "dept": dept_val, "has_dept_col": has_dept_col, "note": clean_str(ex_row[6]),
+                                            "created_ts": created_ts,
+                                        }
+                                        self.expense_cash_docs_by_num[num].append(entry)
+                                        self.expense_cash_docs_by_sig[(live_bdate, party[0], party[1], live_sig)].append(entry)
                 continue
 
             if not bdate:
@@ -1952,7 +1992,16 @@ class FinanceImporter:
                 cat_name = clean_str(pick(r, "收入名称", "收入项目"))
                 cat_id = self.resolve_category("INCOME", cat_code, cat_name)
                 if not cat_id:
-                    cat_id = self.ensure_category("INCOME", cat_code or cat_name, cat_name or cat_code, "INCOME_OTHER", "贷款" not in cat_name, None, True)
+                    in_profit = "贷款" not in cat_name and cat_code != "004"
+                    cat_id = self.ensure_category(
+                        "INCOME",
+                        cat_code or cat_name,
+                        cat_name or cat_code,
+                        "INCOME_OTHER",
+                        in_profit,
+                        None if in_profit else "银行贷款借还（自动排除出经营利润表）",
+                        True,
+                    )
                 purpose = clean_str(pick(r, "用途", "明细备注", "摘要")) or None
                 text_blob += " " + (purpose or "")
                 lines.append((cat_id, amt, purpose))
@@ -2486,17 +2535,24 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Roll back transaction after import")
     args = parser.parse_args()
 
+    supported_data_patterns = (
+        "费用.xlsx", "收入.xlsx", "费用单.xlsx", "付款单.xlsx", "收款单.xlsx", "收入单.xlsx", "进货单.xlsx",
+        "*银行存取款*.xlsx", "*其他应收*.xlsx", "*其他应付*.xlsx",
+        "*现金银行*期初*.xlsx", "*账号期初*.xlsx", "*往来*期初*.xlsx", "*应收应付期初*.xlsx",
+    )
+    supported_opening_patterns = ("*现金银行*期初*.xlsx", "*账号期初*.xlsx", "*往来*期初*.xlsx", "*应收应付期初*.xlsx")
+
     data_dir = Path(args.data_dir)
     if not data_dir.is_dir():
         parser.error(f"--data-dir 不存在或不是目录: {data_dir}")
-    if not any(data_dir.rglob("*.xlsx")):
-        parser.error(f"--data-dir 目录下未找到任何 .xlsx 导入文件: {data_dir}")
+    if find_file(data_dir, *supported_data_patterns) is None:
+        parser.error(f"--data-dir 目录下未找到任何受支持的 T+ 财务导入工作簿: {data_dir}")
     opening_dir = Path(args.opening_dir) if args.opening_dir else None
     if opening_dir is not None:
         if not opening_dir.is_dir():
             parser.error(f"--opening-dir 不存在或不是目录: {opening_dir}")
-        if not any(opening_dir.rglob("*.xlsx")):
-            parser.error(f"--opening-dir 目录下未找到任何 .xlsx 期初文件: {opening_dir}")
+        if find_file(opening_dir, *supported_opening_patterns) is None:
+            parser.error(f"--opening-dir 目录下未找到任何受支持的 T+ 期初余额工作簿: {opening_dir}")
 
     with psycopg.connect(args.dsn) as conn:
         imp = FinanceImporter(conn, data_dir, opening_dir, args.include_outlier)
