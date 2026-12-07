@@ -20,6 +20,7 @@ type DefaultRec = { readonly sizeGroupId: string; readonly fitId: string | null;
 type OverrideRec = { readonly productId: string; readonly fitId: string; readonly sizeId: string; readonly offlineModel: string; readonly offlineSpec: string };
 
 const stamp = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+const escapeLike = (raw: string): string => raw.replace(/[\\%_]/g, "\\$&");
 const mapSchemaErr = (e: unknown): unknown => (e && typeof e === "object" && (e as { code?: unknown }).code === "42P01") ? new DomainError("SERVICE_UNAVAILABLE", "标签打印数据表尚未初始化，请联系管理员先执行 0010_label_printing.sql 数据库迁移") : e;
 function checkedPage(raw: number | undefined, fb: number, max: number): number {
   const n = raw === undefined ? fb : raw;
@@ -101,8 +102,9 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       let countWhere = `p.deleted_at IS NULL AND p.enabled = true`, where = countWhere;
       let orderBy = `(lt.id IS NOT NULL) DESC, p.product_code ASC`;
       if (q.length > 0) {
-        countParams.push(`%${q}%`); countWhere += ` AND (p.product_code ILIKE $1 OR p.name ILIKE $1)`;
-        params.push(`%${q}%`, q); where += ` AND (p.product_code ILIKE $2 OR p.name ILIKE $2)`;
+        const pat = `%${escapeLike(q)}%`;
+        countParams.push(pat); countWhere += ` AND (p.product_code ILIKE $1 ESCAPE '\\' OR p.name ILIKE $1 ESCAPE '\\')`;
+        params.push(pat, q); where += ` AND (p.product_code ILIKE $2 ESCAPE '\\' OR p.name ILIKE $2 ESCAPE '\\')`;
         orderBy = `(p.product_code = $3) DESC, (upper(p.product_code) = upper($3)) DESC, (lt.id IS NOT NULL) DESC, p.product_code ASC`;
       }
       const total = Number((await client.query(`/* label:search-count */ SELECT count(*)::int AS total FROM naijue_erp.product p WHERE ${countWhere}`, countParams)).rows[0]?.total ?? 0);
@@ -173,7 +175,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     return this.runRead(actor, async (client) => {
       const params: unknown[] = [input.labelKind];
       let where = `p.deleted_at IS NULL AND p.enabled = true`;
-      if (q.length > 0) { params.push(`%${q}%`); where += ` AND (p.product_code ILIKE $${params.length} OR p.name ILIKE $${params.length} OR coalesce(lt.file_name, '') ILIKE $${params.length})`; }
+      if (q.length > 0) { params.push(`%${escapeLike(q)}%`); where += ` AND (p.product_code ILIKE $${params.length} ESCAPE '\\' OR p.name ILIKE $${params.length} ESCAPE '\\' OR coalesce(lt.file_name, '') ILIKE $${params.length} ESCAPE '\\')`; }
       if (input.status === "READY") where += ` AND lt.id IS NOT NULL`;
       else if (input.status === "MISSING") where += ` AND lt.id IS NULL`;
       if (input.labelKind === "CARE_LABEL" && input.careWidth?.trim()) { params.push(input.careWidth.trim()); where += ` AND lt.care_width = $${params.length}::text`; }
