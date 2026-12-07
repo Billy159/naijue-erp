@@ -171,13 +171,15 @@ def read_zip_member_xlsx(zip_path: str, target_substring: str) -> dict[str, list
     raise FileNotFoundError(f"{target_substring} not found in {zip_path}")
 
 
-def rows_as_dicts(raw_rows: list[dict[int, str]], header_match: str) -> list[dict[str, str]]:
+def rows_as_dicts(raw_rows: list[dict[int, str]], header_match: str, *, require_header: bool = False) -> list[dict[str, str]]:
     header_idx = -1
-    for i, r in enumerate(raw_rows[:5]):
+    for i, r in enumerate(raw_rows[:10]):
         if len(r) >= 2 and any(v.lstrip("*").strip() == header_match or (len(v) <= 24 and header_match in v) for v in r.values()):
             header_idx = i
             break
     if header_idx < 0:
+        if require_header or any(r for r in raw_rows):
+            raise ValueError(f"Unrecognized worksheet format: required header {header_match!r} not found")
         return []
     headers = {idx: name.lstrip("*").strip() for idx, name in raw_rows[header_idx].items()}
     result: list[dict[str, str]] = []
@@ -486,8 +488,8 @@ def build_migration_sql(
                 return ("CUSTOMER", cust_by_code[c])
             if c and (c in other_party_by_code or c in existing_other_by_code):
                 return ("OTHER_PARTY", ensure_other_party(c, n or c, party_group_by_code.get(c, "")))
-            if not c and (n in ambiguous_sup_names or n in ambiguous_cust_names):
-                raise ValueError(f"Ambiguous supplier/customer name without code: {n!r}")
+            if n in ambiguous_sup_names or n in ambiguous_cust_names:
+                raise ValueError(f"Ambiguous supplier/customer name for unmatched code {c!r}: {n!r}")
             if n in sup_by_name:
                 return ("SUPPLIER", sup_by_name[n])
             if n in cust_by_name:
@@ -499,8 +501,8 @@ def build_migration_sql(
                 return ("SUPPLIER", sup_by_code[c])
             if c and (c in other_party_by_code or c in existing_other_by_code):
                 return ("OTHER_PARTY", ensure_other_party(c, n or c, party_group_by_code.get(c, "")))
-            if not c and (n in ambiguous_cust_names or n in ambiguous_sup_names):
-                raise ValueError(f"Ambiguous customer/supplier name without code: {n!r}")
+            if n in ambiguous_cust_names or n in ambiguous_sup_names:
+                raise ValueError(f"Ambiguous customer/supplier name for unmatched code {c!r}: {n!r}")
             if n in cust_by_name:
                 return ("CUSTOMER", cust_by_name[n])
             if n in sup_by_name:
@@ -510,7 +512,7 @@ def build_migration_sql(
 
     # 3. Opening Fund Balances (导出数据3.zip -> 现金银行期初余额.xlsx)
     lines.append("CREATE TEMP TABLE _tplus_opening_funds (payment_account_id uuid PRIMARY KEY) ON COMMIT DROP;")
-    fund_open_rows = rows_as_dicts(next(iter(read_zip_member_xlsx(z3, "现金银行期初余额.xlsx").values())), "账号")
+    fund_open_rows = rows_as_dicts(next(iter(read_zip_member_xlsx(z3, "现金银行期初余额.xlsx").values())), "账号", require_header=True)
     seen_opening_fund_accounts: dict[str, str] = {}
     for r in fund_open_rows:
         acc_name = r.get("账号名称") or r.get("账号") or ""
@@ -545,7 +547,7 @@ def build_migration_sql(
 
     for sheet_name, raw_rows in party_open_sheets.items():
         is_ap = "应付" in sheet_name
-        parsed = rows_as_dicts(raw_rows, "期初余额")
+        parsed = rows_as_dicts(raw_rows, "期初余额", require_header=("应收" in sheet_name or "应付" in sheet_name))
         for r in parsed:
             code = r.get("供应商编码" if is_ap else "结算客户编码") or r.get("客户编码") or ""
             name = r.get("供应商" if is_ap else "结算客户") or r.get("客户") or ""
@@ -1932,8 +1934,10 @@ def build_migration_sql(
         )
 
     # 12. Optional top-up: 银行存取款单列表.xlsx -> ACCOUNT_TRANSFER
-    if bank_transfers_xlsx and os.path.exists(bank_transfers_xlsx):
-        bt_rows = rows_as_dicts(next(iter(read_xlsx_sheets(bank_transfers_xlsx).values())), "单据编号")
+    if bank_transfers_xlsx:
+        if not os.path.exists(bank_transfers_xlsx):
+            raise FileNotFoundError(f"Bank transfers workbook not found: {bank_transfers_xlsx}")
+        bt_rows = rows_as_dicts(next(iter(read_xlsx_sheets(bank_transfers_xlsx).values())), "单据编号", require_header=True)
         for r in bt_rows:
             num = r.get("单据编号", "").strip()
             from_raw = r.get("转出账号") or r.get("转出账户") or r.get("付款账号") or ""
@@ -1969,8 +1973,10 @@ def build_migration_sql(
             )
 
     # 13. Optional top-up: 其他应收单列表.xlsx -> PARTY_ADJUST (RECEIVABLE_UP)
-    if other_receivables_xlsx and os.path.exists(other_receivables_xlsx):
-        or_rows = rows_as_dicts(next(iter(read_xlsx_sheets(other_receivables_xlsx).values())), "单据编号")
+    if other_receivables_xlsx:
+        if not os.path.exists(other_receivables_xlsx):
+            raise FileNotFoundError(f"Other receivables workbook not found: {other_receivables_xlsx}")
+        or_rows = rows_as_dicts(next(iter(read_xlsx_sheets(other_receivables_xlsx).values())), "单据编号", require_header=True)
         for r in or_rows:
             num = r.get("单据编号", "").strip()
             pcode = r.get("往来单位编码") or r.get("客户编码") or ""
