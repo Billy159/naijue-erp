@@ -21,7 +21,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const initialRequestedItems = useMemo(() => (p.requestedItems && p.requestedItems.length > 0 ? p.requestedItems : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity }))), [p.requestedItems, batch]);
-  const batchStorageKey = `naijue_lbl_batch:${curBatch.labelKind}:${p.title ?? 'manual'}:${initialRequestedItems.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
+  const routeScope = typeof window !== 'undefined' ? window.location.hash : '';
+  const batchStorageKey = `naijue_lbl_batch:${routeScope}:${curBatch.labelKind}:${p.title ?? 'manual'}:${initialRequestedItems.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
   const loadSavedSession = () => {
     try {
       const raw = sessionStorage.getItem(batchStorageKey);
@@ -194,11 +195,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         setPrintProgress(`正在复核并打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
         let shaMap: ReadonlyMap<string, string>;
         try { shaMap = await syncTemplatesToLocalBridge(api, [it.template], ctrl.signal); }
-        catch (syncErr) {
-          const sm = syncErr instanceof Error ? syncErr.message : '';
-          if (sm.includes('更新') || sm.includes('校验和') || sm.includes('匹配')) setStaleDetected(true);
-          throw syncErr;
-        }
+        catch (syncErr) { setStaleDetected(true); throw syncErr; }
         if (ctrl.signal.aborted) break;
         const actualSha = shaMap.get(labelTemplateCacheKey(it.template)) ?? it.template.sha256;
         const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: it.quantity }] });
