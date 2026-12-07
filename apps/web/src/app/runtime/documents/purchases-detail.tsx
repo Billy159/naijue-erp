@@ -1,8 +1,8 @@
 import { createPortal } from 'react-dom';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import {
-  formatPurchaseMoney, purchaseBusinessTypeLabels, purchaseStatusLabels,
+  purchaseBusinessTypeLabels, purchaseStatusLabels,
   type PurchaseDetailDto,
 } from '../../../purchases/contracts.ts';
 import { entityId, version as domainVersion } from '../../../../../../packages/domain/src/values.ts';
@@ -12,8 +12,10 @@ import { purchaseDocumentOutput } from '../../../components/document-output-cont
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { transferCount } from '../../../transfers/format.ts';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
-import { DocumentDetailFooter } from './document-detail-footer.tsx';
+import { DocumentDetailBack } from './document-detail-back.tsx';
+import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-footer.tsx';
 import { DocumentHistoryDialog } from './document-history-dialog.tsx';
+import { formatExactMoney } from './document-list-totals.tsx';
 
 function PurchaseScanReadOnly(p: { detail: PurchaseDetailDto; anchor: HTMLButtonElement; close: () => void }) {
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -52,6 +54,7 @@ export function PurchasesDetail(p: {
   client: PurchaseHttpClient;
   detail: PurchaseDetailDto;
   newRequestKey: () => string;
+  viewProduct?: (product: { id: string; label: string }) => void;
   back: () => void;
   onUnapproved: (id: string) => void;
   notify: (msg: string) => void;
@@ -68,7 +71,7 @@ export function PurchasesDetail(p: {
   const sections = useMemo(() => {
     const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(p.detail.catalog.skus.map(s => [s.skuId, s]));
     const groupMap = new Map<string, PurchaseDetailDto['catalog']['sizeGroups'][number]>(p.detail.catalog.sizeGroups.map(g => [g.sizeGroupId, g]));
-    const rowsByGroup = new Map<string, Map<string, { key: string; code: string; name: string; color: string; fit: string; unitPrice: string; qtyBySize: Map<string, bigint>; amount: bigint; netQty: bigint }>>();
+    const rowsByGroup = new Map<string, Map<string, { key: string; productId: string | null; code: string; name: string; color: string; fit: string; unitPrice: string; qtyBySize: Map<string, bigint>; amount: bigint; netQty: bigint }>>();
     const sizeLabelsByGroup = new Map<string, Map<string, string>>();
     for (const ln of lines) {
       const cat = skuMap.get(ln.skuId);
@@ -85,7 +88,18 @@ export function PurchasesDetail(p: {
       const rKey = JSON.stringify([cat?.productId ?? ln.snapshot.productCode, cat?.colorId ?? ln.snapshot.colorName, cat?.fitId ?? ln.snapshot.fitName, ln.unitPrice, sign]);
       let row = gRows.get(rKey);
       if (!row) {
-        row = { key: rKey, code: ln.snapshot.productCode ?? cat?.productCode ?? '—', name: ln.snapshot.productName ?? cat?.productName ?? '—', color: ln.snapshot.colorName ?? cat?.colorName ?? '—', fit: ln.snapshot.fitName ?? cat?.fitName ?? '—', unitPrice: ln.unitPrice, qtyBySize: new Map(), amount: 0n, netQty: 0n };
+        row = {
+          key: rKey,
+          productId: cat?.productId ?? null,
+          code: ln.snapshot.productCode ?? cat?.productCode ?? '—',
+          name: ln.snapshot.productName ?? cat?.productName ?? '—',
+          color: ln.snapshot.colorName ?? cat?.colorName ?? '—',
+          fit: ln.snapshot.fitName ?? cat?.fitName ?? '—',
+          unitPrice: ln.unitPrice,
+          qtyBySize: new Map(),
+          amount: 0n,
+          netQty: 0n,
+        };
         gRows.set(rKey, row);
       }
       row.qtyBySize.set(sizeKey, (row.qtyBySize.get(sizeKey) ?? 0n) + q);
@@ -105,6 +119,8 @@ export function PurchasesDetail(p: {
       return { id: gid, name: group?.name ?? '尺码', members, rows: [...rMap.values()] };
     });
   }, [p.detail]);
+
+  const columns = Math.max(0, ...sections.map(sec => sec.members.length));
 
   const metrics = useMemo(() => {
     let inQty = 0n, retQty = 0n;
@@ -138,92 +154,167 @@ export function PurchasesDetail(p: {
   };
 
   const output = useMemo(() => purchaseDocumentOutput(p.detail), [p.detail]);
+  const readOnlyField = (label: string, value: string | null) => (
+    <div className="tc-gold-field">
+      <span>{label}</span>
+      <strong className="tc-doc-number-value" title={value ?? ''}>{value ?? '—'}</strong>
+    </div>
+  );
+  const netQtyFormatted = metrics.netQty < 0n
+    ? '-' + transferCount((-metrics.netQty).toString())
+    : transferCount(metrics.netQty.toString());
 
   return (
-    <section className="tc-workbench tc-editor transfer-editor purchase-editor is-readonly">
+    <section className="tc-workbench tc-editor transfer-editor purchase-editor">
       <div className="tc-head">
-        <button type="button" className="btn" onClick={p.back}>返回列表</button>
-        <h1>进货单详情</h1>
-        <span className="tc-status" data-document-status={header.status === 'APPROVED' ? 'effective' : 'void'}>{purchaseStatusLabels[header.status]}</span>
-        <span className={`purchase-type-pill ${header.businessType === 'RETURN' ? 'is-return' : 'is-purchase'}`}>{purchaseBusinessTypeLabels[header.businessType]}</span>
+        <DocumentDetailBack onBack={p.back} disabled={busy} />
+        <h1>查看进货单</h1>
+        <span className="tc-status" data-document-status={header.status === 'APPROVED' ? 'effective' : 'void'}>
+          {purchaseStatusLabels[header.status]}
+        </span>
+        {header.status === 'APPROVED' && <span id="tc-save-state">已审核，修改前请先弃审</span>}
         <div className="actions">
-          <button type="button" className="btn" onClick={e => setScanAnchor(e.currentTarget)}>查看扫码记录</button>
-          <button type="button" className="btn" onClick={() => setHistoryOpen(true)}>操作记录</button>
+          {header.status === 'APPROVED' && (
+            <button type="button" className="btn" disabled={busy} onClick={() => setConfirmUnapprove(true)}>弃审</button>
+          )}
           <DocumentOutputActions sourceKey={`purchase:${header.id}:${header.version}`} getDocument={() => output} />
-          {header.status === 'APPROVED' && <button type="button" className="btn" disabled={busy} onClick={() => setConfirmUnapprove(true)}>弃审</button>}
+          <button type="button" className="btn tc-secondary-action" disabled={busy} onClick={() => setHistoryOpen(true)}>操作历史</button>
         </div>
       </div>
-      <div className="purchase-readonly-grid">
-        <div><span>单据编号</span><strong>{header.number}</strong></div>
-        <div><span>单据日期</span><strong>{header.businessDate}</strong></div>
-        <div><span>供应商</span><strong title={p.detail.references.supplierName}>{p.detail.references.supplierName}</strong></div>
-        <div><span>仓库</span><strong title={p.detail.references.warehouseName}>{p.detail.references.warehouseName}</strong></div>
-        <div><span>负责人</span><strong>{p.detail.references.responsibleName ?? '—'}</strong></div>
-        <div><span>制单人</span><strong>{p.detail.references.createdByName ?? '—'}</strong></div>
-        {header.status === 'APPROVED' && <div><span>审核人</span><strong>{p.detail.references.approvedByName ?? '—'}</strong></div>}
-        {header.note && <div><span>备注</span><strong title={header.note}>{header.note}</strong></div>}
+
+      <div className="tc-doc-header">
+        <div className="tc-gold-doc-fields">
+          {readOnlyField('单据日期', header.businessDate)}
+          {readOnlyField('业务类型', purchaseBusinessTypeLabels[header.businessType])}
+          {readOnlyField('供应商', p.detail.references.supplierName)}
+          {readOnlyField('仓库', p.detail.references.warehouseName)}
+          {readOnlyField('单号', header.number)}
+          {readOnlyField('负责人', p.detail.references.responsibleName)}
+          <div className="tc-gold-entry-actions">
+            <button type="button" className="btn primary" aria-haspopup="dialog" aria-expanded={Boolean(scanAnchor)} onClick={e => setScanAnchor(e.currentTarget)}>查看扫码记录</button>
+          </div>
+        </div>
       </div>
-      {error && <div id="tc-error" role="alert">{error}</div>}
+
+      <div id="tc-error" role="alert">{error}</div>
+      {header.status === 'VOID' && <div className="tc-readonly">此单已作废，仅可查看历史。</div>}
+      {Boolean(header.note?.trim()) && (
+        <label className="tc-note-row">
+          <span>备注</span>
+          <span className="tc-note-read">{header.note}</span>
+        </label>
+      )}
+
       <div className="tc-layout mx-transfer-layout">
         <div className="tc-main">
-          <div id="tc-lines" className="mx-results" tabIndex={0} aria-label="进货明细矩阵">
-            {sections.map(sec => (
-              <section key={sec.id} className="mx-section" style={{ '--mx-table-width': `${670 + sec.members.length * 56}px` } as React.CSSProperties}>
-                <table className="mx-table">
-                  <colgroup>
-                    <col style={{ width: 246 }} /><col style={{ width: 68 }} /><col style={{ width: 64 }} />
-                    {sec.members.map(m => <col key={m.sizeId} style={{ width: 56 }} />)}
-                    <col style={{ width: 54 }} /><col style={{ width: 92 }} /><col style={{ width: 100 }} />
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      <th className="mx-product">款号／商品名称</th><th className="mx-color">颜色</th><th className="mx-fit-col">版型</th>
-                      {sec.members.map(m => <th key={m.sizeId}>{m.name}</th>)}
-                      <th className="purchase-col-subtotal">小计</th><th className="purchase-col-price">进货单价</th><th className="purchase-col-amount">金额</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sec.rows.map(row => (
-                      <tr key={row.key}>
-                        <td className="mx-product"><span className="mx-product-line"><strong>{row.code}</strong><span>{row.name}</span></span></td>
-                        <td className="mx-color">{row.color}</td>
-                        <td className="mx-fit-col">{row.fit}</td>
-                        {sec.members.map(m => {
-                          const q = row.qtyBySize.get(m.sizeId) ?? 0n;
-                          return <td key={m.sizeId} className={'tc-num' + (q < 0n ? ' purchase-neg' : '')}>{q === 0n ? '' : q.toString()}</td>;
-                        })}
-                        <td className={'purchase-col-subtotal' + (row.netQty < 0n ? ' purchase-neg' : '')}>{row.netQty.toString()}</td>
-                        <td className="purchase-col-price">¥{formatPurchaseMoney(row.unitPrice)}</td>
-                        <td className={'purchase-col-amount' + (row.amount < 0n ? ' purchase-neg' : '')}>¥{formatPurchaseMoney(row.amount.toString())}</td>
+          <div className="tc-section-head">
+            <strong>进货明细</strong>
+            <span id="tc-lines-hint" />
+          </div>
+          <div id="tc-lines" className="mx-results" tabIndex={0} aria-label="进货数量矩阵，可横向与纵向滚动">
+            {sections.map(sec => {
+              const members = [...sec.members];
+              const noSize = members.length < columns && members.at(-1)?.name === '无尺码' ? members.pop() : undefined;
+              const displayMembers = [
+                ...members,
+                ...Array.from({ length: Math.max(0, columns - sec.members.length) }, () => null),
+                ...(noSize ? [noSize] : []),
+              ];
+              return (
+                <section key={sec.id} className="mx-section" style={{ '--mx-table-width': `${674 + columns * 52}px` } as CSSProperties}>
+                  <table className="mx-table">
+                    <colgroup>
+                      <col style={{ width: 240 }} />
+                      <col style={{ width: 68 }} />
+                      <col style={{ width: 72 }} />
+                      {Array.from({ length: columns }, (_, i) => <col key={i} style={{ width: 52 }} />)}
+                      <col style={{ width: 52 }} />
+                      <col style={{ width: 78 }} />
+                      <col style={{ width: 84 }} />
+                      <col style={{ width: 80 }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th className="mx-product">款号／商品名称</th>
+                        <th className="tc-color mx-color">颜色</th>
+                        <th className="mx-fit-col">版型</th>
+                        {displayMembers.map((m, idx) => (
+                          m ? <th key={m.sizeId} data-size-id={m.sizeId}>{m.name}</th> : <th key={'gap-' + idx} className="mx-size-gap" aria-hidden />
+                        ))}
+                        <th className="tc-subtotal">小计</th>
+                        <th className="purchase-col-price">单价</th>
+                        <th className="purchase-col-amount">金额</th>
+                        <th className="ui-action-cell">操作</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-            ))}
+                    </thead>
+                    <tbody>
+                      {sec.rows.map(row => (
+                        <tr key={row.key} data-mx-row={row.key}>
+                          <td className="mx-product">
+                            <span className="mx-product-line">
+                              <strong title={row.code}>{row.code}</strong>
+                              <span title={row.name}>{row.name}</span>
+                            </span>
+                          </td>
+                          <td className="tc-color mx-color" title={row.color}>{row.color}</td>
+                          <td className="mx-fit-col" title={row.fit}>{row.fit}</td>
+                          {displayMembers.map((m, idx) => {
+                            if (!m) return <td key={'gap-' + idx} className="mx-size-gap" aria-hidden />;
+                            const q = row.qtyBySize.get(m.sizeId) ?? 0n;
+                            return <td key={m.sizeId} className={q < 0n ? 'purchase-neg' : undefined}>{q === 0n ? '' : q.toString()}</td>;
+                          })}
+                          <td className={'tc-subtotal' + (row.netQty < 0n ? ' purchase-neg' : '')}>{row.netQty.toString()}</td>
+                          <td className="purchase-col-price">{formatExactMoney(row.unitPrice)}</td>
+                          <td className={'purchase-col-amount' + (row.amount < 0n ? ' purchase-neg' : '')}>{formatExactMoney(row.amount.toString())}</td>
+                          <td className="ui-action-cell">
+                            <div className="mx-actions">
+                              {p.viewProduct && row.productId && (
+                                <button
+                                  type="button"
+                                  className="btn"
+                                  data-t="detail"
+                                  data-document-product
+                                  onClick={() => p.viewProduct?.({ id: row.productId!, label: `${row.code} ${row.name}` })}
+                                >
+                                  查看
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              );
+            })}
           </div>
           <DocumentDetailFooter id="tc-totals">
-            <div className="purchase-footer-summary">
-              <div className="purchase-footer-metrics">
-                <span>共 <strong>{metrics.styles}</strong> 款</span>
-                <span>进货 <strong>{transferCount(metrics.inQty.toString())}</strong> 件</span>
-                {metrics.retQty > 0n && <span>退货 <strong className="purchase-neg">{transferCount(metrics.retQty.toString())}</strong> 件</span>}
-                <span>净入库 <strong>{metrics.netQty < 0n ? '-' + transferCount((-metrics.netQty).toString()) : transferCount(metrics.netQty.toString())}</strong> 件</span>
-              </div>
-              <span className={'purchase-footer-net' + (header.totalAmount.startsWith('-') ? ' is-neg' : '')}>应付净额：¥{formatPurchaseMoney(header.totalAmount)}</span>
+            <DocumentDetailSummary styles={metrics.styles} quantity={netQtyFormatted}>
+              {metrics.retQty > 0n && (
+                <span>
+                  进货 {transferCount(metrics.inQty.toString())}件 · 退货 <span className="purchase-neg">{transferCount(metrics.retQty.toString())}</span>件
+                </span>
+              )}
+            </DocumentDetailSummary>
+            <div className="sale-summary-primary sale-summary-financial">
+              <strong className={header.totalAmount.startsWith('-') ? 'purchase-neg' : undefined}>
+                应付净额 {formatExactMoney(header.totalAmount)}
+              </strong>
             </div>
           </DocumentDetailFooter>
         </div>
       </div>
+
       {confirmUnapprove && (
-        <ConfirmDialog variant="transfer" title="确认弃审这张进货单？" onCancel={() => setConfirmUnapprove(false)} onConfirm={() => void doUnapprove()} confirmDisabled={busy}>
-          <p>弃审后将按原明细反向回滚「{p.detail.references.warehouseName}」库存，单据恢复为未审核草稿并进入可编辑状态。</p>
+        <ConfirmDialog variant="transfer" title="确认弃审这张进货单吗？" confirmLabel="确认弃审" onCancel={() => setConfirmUnapprove(false)} onConfirm={() => void doUnapprove()} confirmDisabled={busy}>
+          <p>弃审后将按原明细反向回滚「{p.detail.references.warehouseName}」库存，单据恢复为未审核草稿并可直接修改。</p>
         </ConfirmDialog>
       )}
       {scanAnchor && <PurchaseScanReadOnly detail={p.detail} anchor={scanAnchor} close={() => setScanAnchor(null)} />}
       {historyOpen && (
         <DocumentHistoryDialog
-          scope={p.scope} variant="transfer" title="进货单操作记录"
+          scope={p.scope} variant="transfer" title="进货单操作历史"
           readPage={async read => {
             const page = await p.client.readHistory(header.id, read.parameters, 20, read.signal);
             return {
