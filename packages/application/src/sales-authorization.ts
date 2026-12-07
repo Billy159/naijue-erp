@@ -7,7 +7,7 @@ function validId(kind: "account" | "staff" | "hall", value: unknown): boolean {
   try { return typeof value === "string" && entityId(kind, value) === value; } catch { return false; }
 }
 export function assertSalesActionAllowed(actor: ActorContext, action: SalesAction,
-  document: SalesDocument | SalesDraft, identity: SalesCurrentIdentity | undefined): void {
+  document: SalesDocument | SalesDraft, identity: SalesCurrentIdentity | undefined, mode: "COMMAND" | "RECEIPT" = "COMMAND"): void {
   requireDomain(identity && validId("account", actor.accountId) && identity.accountId === actor.accountId
     && validId("staff", identity.staffId) && identity.loginEnabled === true && identity.employmentStatus === "在职"
     && ["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(identity.role)
@@ -19,6 +19,7 @@ export function assertSalesActionAllowed(actor: ActorContext, action: SalesActio
   requireDomain(identity.hallId !== null && document.header.hallId === identity.hallId,
     "FORBIDDEN", "Salesperson actions require their current hall");
   requireDomain(action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove sales");
+  if (mode === "RECEIPT") return;
   if ("status" in document.header) {
     requireDomain(document.header.createdByAccountId === actor.accountId,
       "FORBIDDEN", "Salespeople can only operate on stored documents created by their own account");
@@ -28,9 +29,9 @@ export function assertSalesActionAllowed(actor: ActorContext, action: SalesActio
 }
 
 export function createSalesActionAuthorization(): SalesAuthorization {
-  return Object.freeze<SalesAuthorization>({ async assertAllowed(actor, action, document, tx) {
+  return Object.freeze<SalesAuthorization>({ async assertAllowed(actor, action, document, tx, mode = "COMMAND") {
     requireDomain(tx && typeof tx.getCurrentSalesIdentity === "function", "FORBIDDEN", "Sales action policy requires the command transaction");
     const identity = await tx.getCurrentSalesIdentity(actor.accountId);
-    assertSalesActionAllowed(actor, action, document, identity);
+    assertSalesActionAllowed(actor, action, document, identity, mode);
   } });
 }

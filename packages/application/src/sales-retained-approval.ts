@@ -223,6 +223,7 @@ function checkedReceiveCorrectionOrigin(locked:SalesDocument,draft:SalesDraft,hi
 export async function provesHistoricalReceiveAmountSave(locked:SalesDocument,draft:SalesDraft,tx:SalesTransaction):Promise<boolean> {
   if(locked.header.version<2||!isHistoricalReceiveAmountCorrection(locked,draft,locked.header.version>=3)||!tx.getRetainedSalesApprovalHistory)return false;
   const history=await tx.getRetainedSalesApprovalHistory(locked.header.id,locked.header.version,true);
+  if(history.events.length>=SALES_RETAINED_APPROVAL_MAX_HISTORY)return false;
   return checkedReceiveCorrectionOrigin(locked,draft,history)!==undefined;
 }
 

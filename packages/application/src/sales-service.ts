@@ -90,7 +90,7 @@ export function createSalesService(dependencies: SalesDependencies): {
           requireDomain(prior.requestHash === fingerprint, "IDEMPOTENCY_CONFLICT", "The original key cannot be reused with different content");
           const current = await tx.getSales(prior.targetSalesId);
           requireDomain(current, "DOCUMENT_NOT_FOUND", "Committed operation target is unavailable");
-          await authorization.assertAllowed(submitted.actor, submitted.action, current.document, tx);
+          await authorization.assertAllowed(submitted.actor, submitted.action, current.document, tx, "RECEIPT");
           return prior.result;
         }
         let command:LegacySalesCommand,proposalHandled=false,resolvedStored:StoredSales|undefined,preparedAt:string|undefined,preparedOperationId:EntityId<'operation'>|undefined;
@@ -223,7 +223,7 @@ export function createSalesService(dependencies: SalesDependencies): {
         requireDomain(found, "RECEIPT_NOT_FOUND", "Operation receipt is unavailable");
         const stored = await tx.getSales(found.targetSalesId);
         requireDomain(stored, "DOCUMENT_NOT_FOUND", "Operation target is unavailable");
-        await authorization.assertAllowed(actor, found.action, stored.document, tx);
+        await authorization.assertAllowed(actor, found.action, stored.document, tx, "RECEIPT");
         return { requestKey: found.requestKey, action: found.action, status: found.status, completedAt: found.completedAt, result: found.result };
       });
     },
