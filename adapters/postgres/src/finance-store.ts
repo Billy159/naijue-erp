@@ -23,13 +23,13 @@ import type {
 } from "../../../packages/application/src/finance-ports.ts";
 import type { PgPool, PgQuery } from "./pg-transactions.ts";
 
-export async function assertFinanceActor(query: PgQuery, actor: ActorContext): Promise<FinanceActorIdentity> {
+export async function assertFinanceActor(query: PgQuery, actor: ActorContext, lock = false): Promise<FinanceActorIdentity> {
   const rows = (await query(
     `/* finance:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled, s.name AS staff_name, s.role, s.employment_status, s.hall_id, h.enabled AS hall_enabled
      FROM naijue_erp.user_account a
      JOIN naijue_erp.staff s ON s.id = a.staff_id
      LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id
-     WHERE a.id = $1::uuid LIMIT 2`,
+     WHERE a.id = $1::uuid${lock ? " FOR SHARE OF a, s" : " LIMIT 2"}`,
     [actor.accountId],
   )).rows;
   if (rows.length !== 1) throw new DomainError("FORBIDDEN", "当前账号无权访问财务模块");
@@ -368,6 +368,7 @@ export class PostgresFinanceStore implements FinanceStore {
         let historicalExpenseUnpaidMinor: bigint | null = null;
 
         if (command.id === null) {
+          await assertFinanceActor(query, actor, true);
           docId = randomUUID();
           const seqRow = (await query(`SELECT nextval('naijue_erp.finance_document_number_seq')::bigint AS seq`)).rows[0]!;
           docNumber = formatFinanceDocumentNumber(v.docKind, v.businessDate, BigInt(String(seqRow.seq)));
@@ -397,6 +398,7 @@ export class PostgresFinanceStore implements FinanceStore {
             `SELECT * FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE`,
             [docId],
           )).rows;
+          await assertFinanceActor(query, actor, true);
           requireDomain(existingRows.length === 1, "FINANCE_NOT_FOUND", "单据不存在");
           const existing = existingRows[0]!;
           requireDomain(existing.doc_kind === v.docKind, "INVALID_FINANCE_INPUT", "不能更改已有单据的单据类型");
@@ -479,15 +481,18 @@ export class PostgresFinanceStore implements FinanceStore {
 
         for (let i = 0; i < v.settlements.length; i++) {
           const s = v.settlements[i]!;
-          let methodId = s.paymentMethodId;
-          if (!methodId) {
-            const accRows = (await query(`SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = $1::uuid`, [s.paymentAccountId])).rows;
-            methodId = accRows[0]?.payment_method_id ? String(accRows[0]!.payment_method_id) : null;
-          }
+          const accRows = (await query(`SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = $1::uuid`, [s.paymentAccountId])).rows;
+          requireDomain(accRows.length === 1, "FINANCE_REFERENCE_UNAVAILABLE", "所选资金账户不存在");
+          const accountMethodId = accRows[0]?.payment_method_id ? String(accRows[0]!.payment_method_id) : null;
+          requireDomain(
+            s.paymentMethodId === null || s.paymentMethodId === accountMethodId,
+            "INVALID_FINANCE_INPUT",
+            "所选结算方式与资金账户不匹配",
+          );
           await query(
             `INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount)
              VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6::numeric)`,
-            [randomUUID(), docId, i + 1, s.paymentAccountId, methodId, s.amount],
+            [randomUUID(), docId, i + 1, s.paymentAccountId, accountMethodId, s.amount],
           );
         }
 
@@ -585,6 +590,7 @@ export class PostgresFinanceStore implements FinanceStore {
         `SELECT * FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE`,
         [targetDocId],
       )).rows;
+      await assertFinanceActor(query, actor, true);
       requireDomain(existingRows.length === 1, "FINANCE_NOT_FOUND", "单据不存在");
       const existing = existingRows[0]!;
       const oldVersion = Number(existing.version);
@@ -710,6 +716,7 @@ export class PostgresFinanceStore implements FinanceStore {
 
       const operationId = randomUUID();
       if (command.action === "CREATE") {
+        await assertFinanceActor(query, actor, true);
         const partyId = randomUUID();
         let code: string;
         if (command.code) {
@@ -742,6 +749,7 @@ export class PostgresFinanceStore implements FinanceStore {
       }
 
       const existingRows = (await query(`SELECT * FROM naijue_erp.other_party WHERE id = $1::uuid FOR UPDATE`, [command.id])).rows;
+      await assertFinanceActor(query, actor, true);
       requireDomain(existingRows.length === 1, "FINANCE_NOT_FOUND", "其他往来记录不存在");
       const existing = existingRows[0]!;
       const oldVersion = Number(existing.version);
@@ -778,6 +786,7 @@ export class PostgresFinanceStore implements FinanceStore {
 
       const operationId = randomUUID();
       if (command.action === "CREATE") {
+        await assertFinanceActor(query, actor, true);
         const categoryId = randomUUID();
         if (command.parentId) {
           const pRows = (await query(`SELECT id, kind FROM naijue_erp.finance_category WHERE id = $1::uuid`, [command.parentId])).rows;
@@ -810,6 +819,7 @@ export class PostgresFinanceStore implements FinanceStore {
       }
 
       const existingRows = (await query(`SELECT * FROM naijue_erp.finance_category WHERE id = $1::uuid FOR UPDATE`, [command.id])).rows;
+      await assertFinanceActor(query, actor, true);
       requireDomain(existingRows.length === 1, "FINANCE_NOT_FOUND", "收支项目不存在");
       const existing = existingRows[0]!;
       const oldVersion = Number(existing.version);

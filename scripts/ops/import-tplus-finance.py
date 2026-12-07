@@ -503,6 +503,7 @@ def build_migration_sql(
         return ("OTHER_PARTY", pid)
 
     # 3. Opening Fund Balances (导出数据3.zip -> 现金银行期初余额.xlsx)
+    lines.append("CREATE TEMP TABLE _tplus_opening_funds (payment_account_id uuid PRIMARY KEY) ON COMMIT DROP;")
     fund_open_rows = rows_as_dicts(next(iter(read_zip_member_xlsx(z3, "现金银行期初余额.xlsx").values())), "账号")
     seen_opening_fund_accounts: dict[str, str] = {}
     for r in fund_open_rows:
@@ -519,12 +520,18 @@ def build_migration_sql(
                 f"{seen_opening_fund_accounts[aid]!r} vs {acc_name!r}"
             )
         seen_opening_fund_accounts[aid] = acc_name
+        lines.append(f"INSERT INTO _tplus_opening_funds (payment_account_id) VALUES ({sql_str(aid)}::uuid) ON CONFLICT DO NOTHING;")
         lines.append(
             f"INSERT INTO naijue_erp.finance_opening_fund (payment_account_id, opening_date, amount, note) "
             f"VALUES ({sql_str(aid)}::uuid, '2024-06-30'::date, {bal}, 'T+ 现金银行期初余额') "
             f"ON CONFLICT (payment_account_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, amount = EXCLUDED.amount;"
         )
         stats["opening_funds"] += 1
+    lines.append(
+        "DELETE FROM naijue_erp.finance_opening_fund f "
+        "WHERE f.note = 'T+ 现金银行期初余额' "
+        "AND NOT EXISTS (SELECT 1 FROM _tplus_opening_funds cur WHERE cur.payment_account_id = f.payment_account_id);"
+    )
 
     # 4. Opening Party Balances (导出数据3.zip -> 往来期初余额.xlsx: 应收期初 + 应付期初)
     party_open_sheets = read_zip_member_xlsx(z3, "往来期初余额.xlsx")
@@ -586,6 +593,7 @@ def build_migration_sql(
             prev_date, prev_val = opening_party_net.get((pkind, pid), (odate, ZERO))
             opening_party_net[(pkind, pid)] = (min(prev_date, odate), prev_val + delta)
 
+    lines.append("CREATE TEMP TABLE _tplus_opening_parties (party_kind text NOT NULL, party_id uuid NOT NULL, PRIMARY KEY (party_kind, party_id)) ON COMMIT DROP;")
     for (pkind, pid), (odate, net_val) in opening_party_net.items():
         if net_val == ZERO:
             lines.append(
@@ -593,12 +601,21 @@ def build_migration_sql(
                 f"WHERE party_kind = {sql_str(pkind)} AND party_id = {sql_party_id_expr(pkind, pid)};"
             )
             continue
+        pid_expr = sql_party_id_expr(pkind, pid)
+        lines.append(
+            f"INSERT INTO _tplus_opening_parties (party_kind, party_id) VALUES ({sql_str(pkind)}, {pid_expr}) ON CONFLICT DO NOTHING;"
+        )
         lines.append(
             f"INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note) "
-            f"VALUES ({sql_str(pkind)}, {sql_party_id_expr(pkind, pid)}, {sql_str(odate)}::date, {net_val}, 'T+ 往来期初余额') "
+            f"VALUES ({sql_str(pkind)}, {pid_expr}, {sql_str(odate)}::date, {net_val}, 'T+ 往来期初余额') "
             f"ON CONFLICT (party_kind, party_id) DO UPDATE SET opening_date = EXCLUDED.opening_date, net_receivable = EXCLUDED.net_receivable;"
         )
         stats["opening_parties"] += 1
+    lines.append(
+        "DELETE FROM naijue_erp.finance_opening_party op "
+        "WHERE op.note = 'T+ 往来期初余额' "
+        "AND NOT EXISTS (SELECT 1 FROM _tplus_opening_parties cur WHERE cur.party_kind = op.party_kind AND cur.party_id = op.party_id);"
+    )
 
     # 5. Purchase Orders AP Bridge (单据/进货单.xlsx)
     purchase_xlsx = os.path.join(docs_dir, "进货单.xlsx")
@@ -697,11 +714,11 @@ def build_migration_sql(
                 continue
             sup_id = pid
             # Guard transition from non-supplier fallback docs into purchase_ap_bridge:
-            # if an operator already edited/re-approved T-{num}-PS or T-{num}#CASH1 (version > 1), do not duplicate into the bridge!
+            # if an operator already edited/re-approved T-{num}-PS or ANY T-{num}#CASH* leg (version > 1), do not duplicate into the bridge!
             edited_fallback_guard = (
                 f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
                 f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
-                f"AND d.number IN ({sql_str(f'T-{num}-PS')}, {sql_str(f'T-{num}#CASH1')}))"
+                f"AND (d.number = {sql_str(f'T-{num}-PS')} OR d.number LIKE {sql_str(f'T-{num}#CASH%')}))"
             )
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
