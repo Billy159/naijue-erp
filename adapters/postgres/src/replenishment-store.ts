@@ -12,7 +12,7 @@ const printerState = (raw: string, hb: string | null, nowMs: number): Replenishm
 const sumCats = (lines: readonly { readonly categoryName: string | null; readonly quantity: number }[]): ReplenishmentCategoryTag[] => { const m = new Map<string, number>(); for (const l of lines) { const k = (l.categoryName ?? "").trim() || "未分类"; m.set(k, (m.get(k) ?? 0) + l.quantity); } return [...m.entries()].map(([categoryName, quantity]) => ({ categoryName, quantity })); };
 
 export class PostgresReplenishmentStore implements ReplenishmentStorePort {
-  private readonly pool: PgPool; private readonly now: () => string;
+  private readonly pool: PgPool; private readonly now: () => string; private readonly activeTransferCreates = new Set<string>();
   constructor(pool: PgPool, now: () => string) { this.pool = pool; this.now = now; }
   private async query(sql: string, params?: readonly unknown[]): Promise<{ readonly rows: readonly Record<string, unknown>[] }> {
     const client = await this.pool.connect();
@@ -219,12 +219,20 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     if (!agg.size) throw new ReplenishmentError("INVALID_INPUT", "请至少选择一件商品生成调拨草稿");
     const normLines = [...agg.entries()].map(([skuId, quantity]) => ({ skuId, quantity }));
     const reqSig = normLines.map(l => `${l.skuId}:${l.quantity}`).sort().join(",");
-    const lockClient = await this.pool.connect();
-    let locked = false;
+    if (this.activeTransferCreates.has(orderId)) {
+      throw new ReplenishmentError("TRANSFER_BUSY", "另一操作员正在为本补货单生成调拨草稿，请稍候刷新查看", 409);
+    }
+    this.activeTransferCreates.add(orderId);
+    const nowIso = this.now();
+    let claimed = false;
     try {
-      const lr = await lockClient.query(`SELECT pg_try_advisory_lock(hashtext('naijue:replenish-transfer:' || $1)) AS locked`, [orderId]);
-      locked = Boolean(lr.rows[0]?.locked);
-      if (!locked) throw new ReplenishmentError("TRANSFER_BUSY", "另一操作员正在为本补货单生成调拨草稿，请稍候刷新查看", 409);
+      const claimRes = await this.query(`UPDATE naijue_erp.replenishment_order o SET transfer_claim_key=$2,transfer_claim_at=$3::timestamptz WHERE o.id=$1 AND o.status<>'WITHDRAWN' AND (o.transfer_claim_key IS NULL OR o.transfer_claim_key=$2 OR o.transfer_claim_at<=$3::timestamptz - interval '120 seconds') RETURNING o.id`, [orderId, reqKey, nowIso]);
+      if (!claimRes.rows.length) {
+        const exists = (await this.query(`SELECT id FROM naijue_erp.replenishment_order WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId])).rows.length > 0;
+        if (!exists) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已撤回", 404);
+        throw new ReplenishmentError("TRANSFER_BUSY", "另一操作员正在为本补货单生成调拨草稿，请稍候刷新查看", 409);
+      }
+      claimed = true;
       const fresh = await this.getOrderDetail(orderId, null);
       if (!fresh) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已撤回", 404);
       if (fresh.canWithdraw || (fresh.printStatus === "PENDING" && toMs(fresh.printReadyAt) > new Date(this.now()).getTime())) {
@@ -234,10 +242,11 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       if (!fromWarehouseId || !toWarehouseId) throw new ReplenishmentError("INVALID_STORE", "缺少多立方总仓或营业厅默认仓库配置", 400);
       const draftRow = (await this.query(`SELECT id,number,business_date::text AS business_date,from_warehouse_id,to_warehouse_id FROM naijue_erp.transfer_header WHERE status='DRAFT' AND (id=$1::uuid OR note=$2 OR note LIKE $3) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [fresh.linkedTransferDraftId ?? null, `由补货单 ${fresh.number} 生成`, `由补货单 ${fresh.number} 生成；%`])).rows[0];
       if (draftRow) {
-        const dl = (await this.query(`SELECT sku_id,quantity FROM naijue_erp.transfer_line WHERE transfer_id=$1`, [String(draftRow.id)])).rows;
+        const dl = (await this.query(`SELECT sku_id,quantity FROM naijue_erp.transfer_line WHERE transfer_id=$1 AND is_current=true`, [String(draftRow.id)])).rows;
         const dSig = dl.map(x => `${String(x.sku_id).trim().toLowerCase()}:${Number(x.quantity)}`).sort().join(",");
         if (String(draftRow.business_date) === fresh.businessDate && String(draftRow.from_warehouse_id).toLowerCase() === fromWarehouseId.toLowerCase() && String(draftRow.to_warehouse_id).toLowerCase() === toWarehouseId.toLowerCase() && dSig === reqSig) {
-          await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$2::uuid WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId, String(draftRow.id)]);
+          await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$2::uuid,transfer_claim_key=NULL,transfer_claim_at=NULL WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId, String(draftRow.id)]);
+          claimed = false;
           return { transferId: String(draftRow.id), reused: true };
         }
         throw new ReplenishmentError("TRANSFER_EXISTS", `本补货单已有关联的未审核调拨草稿（${String(draftRow.number)}），请先在调拨单中修改或作废后再重新生成`, 409);
@@ -248,11 +257,12 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       if (String(liveSt ?? "") === "VOID") {
         throw new ReplenishmentError("TRANSFER_VOIDED", "原调拨单草稿已被作废，请重新点击生成", 409);
       }
-      await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$2::uuid WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId, res.transferId]);
+      await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$2::uuid,transfer_claim_key=NULL,transfer_claim_at=NULL WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId, res.transferId]);
+      claimed = false;
       return { transferId: res.transferId, reused: false };
     } finally {
-      if (locked) await lockClient.query(`SELECT pg_advisory_unlock(hashtext('naijue:replenish-transfer:' || $1))`, [orderId]).catch(() => {});
-      lockClient.release();
+      if (claimed) await this.query(`UPDATE naijue_erp.replenishment_order SET transfer_claim_key=NULL,transfer_claim_at=NULL WHERE id=$1 AND transfer_claim_key=$2`, [orderId, reqKey]).catch(() => {});
+      this.activeTransferCreates.delete(orderId);
     }
   }
   async markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly mode?: "claim" | "confirm" | "release"; readonly expectedClaimedAt?: string }): Promise<{ readonly printCount: number; readonly printedAt: string; readonly claimedAt?: string }> {
