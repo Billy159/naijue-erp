@@ -6,10 +6,10 @@ import { ensureLabelPrintingStyles } from './styles.ts';
 
 type PageTab = 'print' | 'templates' | 'defaults';
 const CARE_WIDTH_OPTIONS = ['6.5cm', '5.5cm', '3.5cm', '3.0cm'] as const;
-export interface LabelPrintingPageProps { readonly canManageTemplates: boolean; readonly onToast?: (msg: string) => void; }
+export interface LabelPrintingPageProps { readonly apiBase?: string; readonly canManageTemplates: boolean; readonly onToast?: (msg: string) => void; }
 
 export function LabelPrintingPage(p: LabelPrintingPageProps) {
-  const api = useMemo(() => createLabelApiClient(''), []);
+  const api = useMemo(() => createLabelApiClient(p.apiBase ?? '/api'), [p.apiBase]);
   const [tab, setTab] = useState<PageTab>('print'), [labelKind, setLabelKind] = useState<LabelKind>('PRICE_TAG');
   const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
   const [searchText, setSearchText] = useState(''), [searchOpen, setSearchOpen] = useState(false), [searchResults, setSearchResults] = useState<readonly LabelProductSearchItem[]>([]), [searching, setSearching] = useState(false);
@@ -17,7 +17,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [qtyMap, setQtyMap] = useState<Record<string, string>>({}), [printBatch, setPrintBatch] = useState<LabelPrintBatchResult | null>(null), [resolvingBatch, setResolvingBatch] = useState(false), [wsError, setWsError] = useState<string | null>(null);
   const [overrideModalOpen, setOverrideModalOpen] = useState(false), [overrideFitId, setOverrideFitId] = useState(''), [overrideDraft, setOverrideDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingOverride, setSavingOverride] = useState(false);
   const [uploadCareWidth, setUploadCareWidth] = useState('6.5cm'), [uploadingSingle, setUploadingSingle] = useState(false);
-  const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null);
+  const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0);
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; careWidth: string | null; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
   const [tplSearch, setTplSearch] = useState(''), [tplStatus, setTplStatus] = useState<'ALL' | 'READY' | 'MISSING'>('ALL'), [tplCareWidth, setTplCareWidth] = useState(''), [tplPage, setTplPage] = useState(1);
   const [tplList, setTplList] = useState<LabelTemplateListResult | null>(null), [tplLoading, setTplLoading] = useState(false), [tplTargetProductId, setTplTargetProductId] = useState<string | null>(null), [batchProgress, setBatchProgress] = useState<string | null>(null);
@@ -40,10 +40,16 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   }, [api, searchText, labelKind, tab]);
 
   const loadWorkspace = async (productId: string, kind: LabelKind) => {
-    setWsLoading(true); setWsError(null);
-    try { setWorkspace(await api.readProductWorkspace(productId, kind)); setQtyMap({}); }
-    catch (err) { setWsError(err instanceof Error ? err.message : '加载商品规格失败'); }
-    finally { setWsLoading(false); }
+    const seq = ++wsSeqRef.current;
+    setWsLoading(true); setWsError(null); setWorkspace(null); setQtyMap({});
+    try {
+      const ws = await api.readProductWorkspace(productId, kind);
+      if (wsSeqRef.current === seq) setWorkspace(ws);
+    } catch (err) {
+      if (wsSeqRef.current === seq) setWsError(err instanceof Error ? err.message : '加载商品规格失败');
+    } finally {
+      if (wsSeqRef.current === seq) setWsLoading(false);
+    }
   };
   useEffect(() => { if (selectedProductId) void loadWorkspace(selectedProductId, labelKind); }, [selectedProductId, labelKind]);
 
@@ -141,7 +147,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       const code = m[0].toUpperCase();
       try {
         const res = await api.searchProducts({ search: code, labelKind, page: 1, pageSize: 5 });
-        const exact = res.items.find(it => it.productCode.toUpperCase() === code) ?? (res.items.length === 1 ? res.items[0] : null);
+        const exact = res.items.find(it => it.productCode.toUpperCase() === code) ?? null;
         if (!exact) { skip++; failed.push(`${file.name}(未匹配到商品)`); continue; }
         await api.uploadTemplate({ productId: exact.productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? (tplCareWidth || '6.5cm') : null, bytes: await file.arrayBuffer() });
         ok++;

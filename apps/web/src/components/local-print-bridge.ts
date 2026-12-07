@@ -311,7 +311,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
           $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s
           if($barcode -and $s -match '^\\d{8,18}$'){ $ns=$barcode }
           if($sizeText){
-            if($ns -match '\\b\\d{3}/\\d{2,3}[A-Z]\\b'){ $ns=[regex]::Replace($ns,'\\b\\d{3}/\\d{2,3}[A-Z](?:\\s*\\([^)]*\\))?\\b',{ param($m) $sizeText }) }
+            if($ns -match '\\b\\d{3}/\\d{2,3}[A-Z]\\b'){ $ns=[regex]::Replace($ns,'\\b\\d{3}/\\d{2,3}[A-Z](?:\\s*\\([^)]*\\))?',{ param($m) $sizeText }) }
             elseif($ns -match '^(?:号型|尺码|规格)[:：]'){ $ns=[regex]::Replace($ns,'^((?:号型|尺码|规格)[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$sizeText }) }
           }
           if($colorText -and $ns -match '^(?:颜色)[:：]'){ $ns=[regex]::Replace($ns,'^(颜色[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$colorText }) }

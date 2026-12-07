@@ -54,7 +54,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     (async () => {
       try {
         await syncTemplatesToLocalBridge(api, [selectedItem.template], ctrl.signal);
-        const res = await previewLabelViaBridge({ sha256: selectedItem.template.sha256, barcode: selectedItem.mainBarcode, sizeText: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName), colorText: selectedItem.colorName, fitText: selectedItem.fitName }, ctrl.signal);
+        const res = await previewLabelViaBridge({ sha256: selectedItem.template.sha256, barcode: isPrice ? selectedItem.mainBarcode : null, sizeText: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName), colorText: selectedItem.colorName, fitText: selectedItem.fitName }, ctrl.signal);
         if (!cancelled) setPreviewPng(res.pngDataUrl);
       } catch (err) { if (!cancelled) setPreviewError(err instanceof Error ? err.message : '样张预览生成失败'); }
       finally { if (!cancelled) setPreviewLoading(false); }

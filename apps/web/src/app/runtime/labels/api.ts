@@ -51,7 +51,7 @@ async function parseErrorMessage(response: Response): Promise<string> {
   return `请求失败（HTTP ${response.status}）`;
 }
 
-export function createLabelApiClient(apiBase = ''): LabelApiClient {
+export function createLabelApiClient(apiBase = '/api'): LabelApiClient {
   const base = normalizeBaseUrl(apiBase);
 
   async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {

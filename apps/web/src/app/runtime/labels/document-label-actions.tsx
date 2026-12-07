@@ -8,7 +8,7 @@ export interface DocumentLabelHeaderActionsProps { readonly mode: 'PRICE_ONLY' |
 export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly rowTitle: string; readonly lines: readonly DocumentLabelLineInput[]; }
 
 export function DocumentLabelHeaderActions(p: DocumentLabelHeaderActionsProps) {
-  const api = useMemo(() => createLabelApiClient(''), []);
+  const api = useMemo(() => createLabelApiClient(), []);
   const [loadingKind, setLoadingKind] = useState<LabelKind | null>(null);
   const [batch, setBatch] = useState<LabelPrintBatchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +32,7 @@ export function DocumentLabelHeaderActions(p: DocumentLabelHeaderActionsProps) {
 }
 
 export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
-  const api = useMemo(() => createLabelApiClient(''), []);
+  const api = useMemo(() => createLabelApiClient(), []);
   const [pickKind, setPickKind] = useState<LabelKind | null>(null);
   const [qtys, setQtys] = useState<Record<string, string>>({});
   const [resolving, setResolving] = useState(false);

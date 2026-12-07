@@ -21,6 +21,7 @@ export function createLabelsFeature(options: ReadyPageOptions): FeatureRuntime {
       const root = createRoot(host);
       root.render(
         <LabelPrintingPage
+          apiBase={options.session.http.basePath}
           canManageTemplates={canManageTemplates}
           {...(options.notify ? { onToast: options.notify } : {})}
         />,

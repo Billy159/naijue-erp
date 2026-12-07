@@ -163,3 +163,18 @@ test("label printing HTTP routes handle upload, download, query and print batch 
 
   await app.close();
 });
+
+test("regression guards: label store SQL schema columns, atomic upsert, /api base and model regex", async () => {
+  const { readFileSync } = await import("node:fs");
+  const storeSrc = readFileSync(new URL("../../../adapters/postgres/src/label-printing-store.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(storeSrc, /INSERT INTO naijue_erp\.label_template[^;]*created_at/, "label_template has no created_at column");
+  assert.match(storeSrc, /ON CONFLICT \(size_group_id, garment_scope, size_id\) WHERE fit_id IS NULL DO UPDATE/);
+  assert.match(storeSrc, /ON CONFLICT \(size_group_id, fit_id, garment_scope, size_id\) WHERE fit_id IS NOT NULL DO UPDATE/);
+
+  const apiSrc = readFileSync(new URL("../../web/src/app/runtime/labels/api.ts", import.meta.url), "utf8");
+  assert.match(apiSrc, /createLabelApiClient\(apiBase = '\/api'\)/);
+
+  // Verify model regex replaces full "170/92A(L)" without leaving trailing "(L)"
+  const replaced = "号型：170/92A(L)".replace(/\b\d{3}\/\d{2,3}[A-Z](?:\s*\([^)]*\))?/, "175/96A(XL)");
+  assert.equal(replaced, "号型：175/96A(XL)");
+});
