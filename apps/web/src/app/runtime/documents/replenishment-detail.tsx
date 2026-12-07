@@ -57,7 +57,6 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
   const handleRevert = async () => { try { await p.client.revertOrder(order.id, p.scope.signal); p.notify(`${order.number} 已退回待处理`); setTick(v => v + 1); } catch (e) { p.notify(e instanceof Error ? e.message : '退回失败'); } };
   const handleWithdraw = async () => { p.onWritingChange?.(true); p.onWithdrawFailed?.({ id: order.id, number: order.number }); try { const r = await p.client.withdrawOrder(order.id); p.onWithdrawSucceeded?.(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { if (e instanceof HttpQueryError && e.kind === 'unauthenticated') { p.denied(e); return; } if ((e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) || (e instanceof HttpQueryError && e.kind === 'forbidden')) { p.onWithdrawSucceeded?.(order.id); setTick(v => v + 1); } p.notify(e instanceof Error ? e.message : '撤回失败，可重试或返回列表点击重试恢复'); } finally { p.onWritingChange?.(false); } };
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
-    if (!order.sourceWarehouseId || !order.targetWarehouseId) { p.notify('缺少多立方总仓或营业厅默认仓库配置'); return; }
     p.onWritingChange?.(true);
     try {
       const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');

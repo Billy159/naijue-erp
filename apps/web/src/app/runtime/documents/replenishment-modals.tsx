@@ -95,7 +95,8 @@ export function ReplenishmentShipModal(p: { targets: readonly ReplenishmentOrder
   const [tags, setTags] = useState<string[]>(() => (isEdit ? p.targets[0]!.trackings.map(t => t.no) : []));
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const ref = useRef<HTMLInputElement | null>(null);
-  useEffect(() => { if (p.targets.length) { setTags(isEdit ? p.targets[0]!.trackings.map(t => t.no) : []); setInput(''); setErr(''); setTimeout(() => ref.current?.focus(), 60); } }, [p.targets, isEdit]);
+  const targetKey = p.targets.map(t => `${t.id}:${t.status}`).join(',');
+  useEffect(() => { if (p.targets.length) { setTags(isEdit ? p.targets[0]!.trackings.map(t => t.no) : []); setInput(''); setErr(''); setTimeout(() => ref.current?.focus(), 60); } }, [targetKey]);
   if (!p.targets.length) return null;
   const ids = p.targets.map(t => t.id);
   const commit = async (list: readonly string[]) => { setBusy(true); setErr(''); try { await p.onConfirm(ids, list, isEdit ? 'COMPLETED' : 'PENDING'); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '保存发货信息失败'); } finally { setBusy(false); } };
