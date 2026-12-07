@@ -106,9 +106,12 @@ def parse_date(val: Any) -> str | None:
             return (dt.date(1899, 12, 30) + dt.timedelta(days=int(val))).strftime("%Y-%m-%d")
         return None
     s = str(val).strip()
-    m = re.match(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", s)
+    m = re.match(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", s) or re.match(r"(\d{4})年(\d{1,2})月(\d{1,2})日?", s)
     if m:
-        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+        try:
+            return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).strftime("%Y-%m-%d")
+        except ValueError:
+            return None
     if re.match(r"^\d{5}(\.\d+)?$", s):
         serial = int(float(s))
         if 20000 <= serial <= 80000:
@@ -122,7 +125,8 @@ def parse_excel_ts(val: Any) -> float | None:
     if isinstance(val, (int, float)):
         return float(val) if 20000 <= float(val) <= 80000 else None
     if isinstance(val, dt.datetime):
-        delta = val.replace(tzinfo=None) - dt.datetime(1899, 12, 30)
+        local_dt = val.astimezone(dt.timezone(dt.timedelta(hours=8))).replace(tzinfo=None) if val.tzinfo is not None else val
+        delta = local_dt - dt.datetime(1899, 12, 30)
         return delta.total_seconds() / 86400.0
     if isinstance(val, dt.date):
         return float((val - dt.date(1899, 12, 30)).days)
@@ -285,7 +289,8 @@ class FinanceImporter:
         self.customers_by_name: dict[str, list[str]] = defaultdict(list)
         self.categories: dict[tuple[str, str], str] = {}  # (kind, code or name) -> id
         self.existing_by_source: dict[str, tuple[str, str, int]] = {}
-        self.legacy_qtyf305_meta: tuple[str, str, Decimal] | None = None
+        self.legacy_qtyf305_meta: tuple[str, str, Decimal, str] | None = None
+        self.legacy_qtyf305_claimed = False
         self.legacy_companions_by_base: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
         self.legacy_po_cash_by_num: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
         self.sales_docs_by_number: dict[str, dict[str, Any]] = {}
@@ -295,6 +300,7 @@ class FinanceImporter:
         self.purchase_cash_docs_by_num: dict[str, dict[str, Any]] = {}
         self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_totals: dict[str, Decimal] = {}
+        self.non_approved_po_nums: set[str] = set()
 
     def load_db_context(self) -> None:
         with self.conn.cursor() as cur:
@@ -331,14 +337,14 @@ class FinanceImporter:
                 self.categories[(kind, clean_str(code))] = str(cid)
                 self.categories[(kind, clean_str(name))] = str(cid)
 
-            cur.execute("SELECT id, number, doc_kind, version, source_number, party_kind, party_id, total_amount FROM naijue_erp.finance_document WHERE source_number IS NOT NULL OR origin_kind = 'TPLUS_HISTORY'")
-            for did, num, dkind, ver, src, pkind, pid, tot in cur.fetchall():
+            cur.execute("SELECT id, number, doc_kind, version, source_number, party_kind, party_id, total_amount, business_date FROM naijue_erp.finance_document WHERE source_number IS NOT NULL OR origin_kind = 'TPLUS_HISTORY'")
+            for did, num, dkind, ver, src, pkind, pid, tot, bdt in cur.fetchall():
                 did_s, num_s, ver_i = str(did), str(num), int(ver)
                 is_companion_num = bool(re.search(r"-(?:AP|RF|DR|ZZ\d*|EX|IN|ZIN)$", num_s))
                 if src is not None:
                     src_s = str(src)
                     if src_s == "QTYF-305" and pkind and pid:
-                        self.legacy_qtyf305_meta = (str(pkind), str(pid), to_dec(tot))
+                        self.legacy_qtyf305_meta = (str(pkind), str(pid), to_dec(tot), str(bdt)[:10])
                     if "#legacy:" in src_s or is_companion_num:
                         base_src = src_s.split("#legacy:", 1)[0]
                         self.legacy_companions_by_base[base_src].append((did_s, num_s, ver_i))
@@ -355,12 +361,23 @@ class FinanceImporter:
                     if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
                         self.legacy_po_cash_by_num[po_num].append((did_s, num_s, ver_i))
 
+            # Load optional T+ 销货单*.xlsx creation timestamps so causal dedup matches T+ 创建时间 even when DB created_at is import time
+            sales_ts_by_num: dict[str, float] = {}
+            for sf_str in sorted(glob.glob(str(self.data_dir / "**" / "销货单*.xlsx"), recursive=True)):
+                for srec in read_sheet_rows(Path(sf_str)):
+                    snum = clean_str(pick(srec, "单据编号"))
+                    if not snum or snum in sales_ts_by_num:
+                        continue
+                    sts = parse_excel_ts(pick(srec, "创建时间"))
+                    if sts is not None:
+                        sales_ts_by_num[snum] = sts
+
             # Load whole approved sales documents with settlements for exact document-level dedup.
             # import_record uses target_type='SALES_HEADER' (and status='IMPORTED') for T+-imported sales; restrict dedup to imported sales when present so native ERP sales are never confused with T+ receipts.
             cur.execute("SELECT EXISTS(SELECT 1 FROM naijue_erp.import_record WHERE target_type = 'SALES_HEADER' AND status = 'IMPORTED')")
             has_sales_import_records = bool(cur.fetchone()[0])
             sales_sql = """
-                SELECT h.id, h.number, h.business_date, h.customer_id, h.hall_id, COALESCE(h.note, ''),
+                SELECT h.id, h.number, h.business_date, h.customer_id, h.hall_id, COALESCE(h.note, ''), h.created_at,
                        ss.payment_account_id,
                        CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END AS amt
                 FROM naijue_erp.sales_header h
@@ -372,17 +389,19 @@ class FinanceImporter:
             sales_sql += " ORDER BY h.id, ss.line_no"
             cur.execute(sales_sql)
             sales_grouped: dict[str, dict[str, Any]] = {}
-            for sid, snum, bdate, cid, hid, snote, aid, amt in cur.fetchall():
+            for sid, snum, bdate, cid, hid, snote, screated_at, aid, amt in cur.fetchall():
                 sid_s = str(sid)
                 entry = sales_grouped.get(sid_s)
                 if entry is None:
+                    snum_clean = clean_str(snum)
                     entry = {
                         "id": sid_s,
-                        "number": clean_str(snum),
+                        "number": snum_clean,
                         "business_date": str(bdate)[:10],
                         "customer_id": str(cid),
                         "hall_id": str(hid) if hid else None,
                         "note": clean_str(snote),
+                        "created_ts": sales_ts_by_num.get(snum_clean) if snum_clean in sales_ts_by_num else parse_excel_ts(screated_at),
                         "settlements": [],
                     }
                     sales_grouped[sid_s] = entry
@@ -393,9 +412,13 @@ class FinanceImporter:
                 self.sales_docs_by_number[entry["number"]] = entry
                 self.sales_docs_by_sig[(entry["business_date"], entry["customer_id"], sig)].append(entry)
 
-            cur.execute("SELECT number, total_amount FROM naijue_erp.purchase_header WHERE status = 'APPROVED'")
-            for num, tot in cur.fetchall():
-                self.live_po_totals[clean_str(num)] = to_dec(tot)
+            cur.execute("SELECT number, status, total_amount FROM naijue_erp.purchase_header")
+            for num, st, tot in cur.fetchall():
+                num_s = clean_str(num)
+                if st == "APPROVED":
+                    self.live_po_totals[num_s] = to_dec(tot)
+                else:
+                    self.non_approved_po_nums.add(num_s)
 
     def resolve_account(self, raw: Any) -> str | None:
         s = clean_str(raw)
@@ -537,9 +560,15 @@ class FinanceImporter:
                 for rec in rows:
                     raw_acc = pick(rec, "账号名称", "账号", "账户名称", "结算账户")
                     amt = to_dec(pick(rec, "期初余额", "余额", "金额"))
-                    bdate = parse_date(pick(rec, "期初日期", "日期")) or "2024-07-01"
+                    raw_bdate = pick(rec, "期初日期", "日期")
                     if not clean_str(raw_acc) and amt == 0:
                         continue
+                    if clean_str(raw_bdate):
+                        bdate = parse_date(raw_bdate)
+                        if not bdate:
+                            raise ValueError(f"资金期初余额存在无法解析的期初日期: {raw_bdate!r} (账户={raw_acc!r}, 金额={amt})")
+                    else:
+                        bdate = "2024-07-01"
                     acc_id = self.resolve_account(raw_acc)
                     if not acc_id:
                         if amt != 0:
@@ -606,7 +635,13 @@ class FinanceImporter:
                         if net_delta != 0:
                             raise ValueError(f"往来期初余额 [{sheet_name}] 存在无法识别的往来单位: code={code_raw!r}, name={name_raw!r} (净额={net_delta})")
                         continue
-                    bdate = parse_date(pick(rec, "期初日期", "日期")) or "2024-07-01"
+                    raw_bdate = pick(rec, "期初日期", "日期")
+                    if clean_str(raw_bdate):
+                        bdate = parse_date(raw_bdate)
+                        if not bdate:
+                            raise ValueError(f"往来期初余额 [{sheet_name}] 存在无法解析的期初日期: {raw_bdate!r} (往来={party}, 净额={net_delta})")
+                    else:
+                        bdate = "2024-07-01"
                     if party in party_totals:
                         prev_date, prev_net = party_totals[party]
                         if prev_date != bdate and prev_net != 0 and net_delta != 0:
@@ -753,16 +788,16 @@ class FinanceImporter:
         creator: str | None = None,
         lines: list[tuple[str, Decimal, str | None]] | None = None,
         settlements: list[tuple[str, Decimal]] | None = None,
-    ) -> None:
+    ) -> bool:
         if total_amount == 0:
             self.delete_stale_if_unmodified(source_number, "deleted_zero_source", legacy_aliases=legacy_aliases)
             self.stats["skipped_zero"] += 1
-            return
+            return False
         if total_amount < 0:
             discount_amount = Decimal("0.00")
         alloc = self.allocate_doc_id_and_number(doc_kind, business_date, source_number, legacy_aliases=legacy_aliases)
         if alloc is None:
-            return
+            return False
         doc_id, doc_number = alloc
         party_kind, party_id = party if party else (None, None)
         scope_kind, hall_id = scope if doc_kind == "EXPENSE" else (None, None)
@@ -773,7 +808,7 @@ class FinanceImporter:
             existing_row = cur.fetchone()
             if existing_row is not None and int(existing_row[0]) > 1:
                 self.stats["skipped_manual_edits"] += 1
-                return
+                return False
             self.reconcile_legacy_companions((source_number, *legacy_aliases))
             cur.execute(
                 """INSERT INTO naijue_erp.finance_document (
@@ -813,7 +848,7 @@ class FinanceImporter:
             if cur.fetchone() is None:
                 # Document was concurrently edited (version > 1); never touch its lines or settlements
                 self.stats["skipped_manual_edits"] += 1
-                return
+                return False
             cur.execute("DELETE FROM naijue_erp.finance_document_line WHERE document_id = %s::uuid", (doc_id,))
             cur.execute("DELETE FROM naijue_erp.finance_document_settlement WHERE document_id = %s::uuid", (doc_id,))
             for idx, (cat_id, amt, purpose) in enumerate(lines or [], start=1):
@@ -833,6 +868,7 @@ class FinanceImporter:
                     (det_uuid("settle", f"{source_number}:{idx}"), doc_id, idx, acc_id, amt),
                 )
         self.stats[f"imported_{doc_kind}"] += 1
+        return True
 
     def import_expenses(self) -> None:
         fpath = find_file(self.data_dir, "费用单.xlsx")
@@ -926,21 +962,7 @@ class FinanceImporter:
             if paid_sum != total and not party:
                 raise ValueError(f"费用单 {num} 存在未付/挂账差额 (总额={total}, 实付={paid_sum})，但缺少可识别的往来单位")
 
-            exp_btype = clean_str(pick(head, "业务类型"))
-            if party and settlements and exp_btype == "往来费用":
-                sig = tuple(sorted(settlements))
-                dept_val = clean_str(pick(head, "部门", "业务部门", "营业厅"))
-                has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
-                entry = {
-                    "id": f"FY:{num}", "number": num, "bdate": bdate,
-                    "party_kind": party[0], "party_id": party[1], "sig": sig,
-                    "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
-                    "created_ts": parse_excel_ts(pick(head, "创建时间")),
-                }
-                self.expense_cash_docs_by_num[num] = entry
-                self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
-
-            self.upsert_document(
+            did_write = self.upsert_document(
                 source_number=src_key,
                 legacy_aliases=(f"BE:{num}",),
                 doc_kind="EXPENSE",
@@ -953,6 +975,50 @@ class FinanceImporter:
                 lines=lines,
                 settlements=settlements,
             )
+            exp_btype = clean_str(pick(head, "业务类型"))
+            if exp_btype == "往来费用":
+                dept_val = clean_str(pick(head, "部门", "业务部门", "营业厅"))
+                has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
+                created_ts = parse_excel_ts(pick(head, "创建时间"))
+                if did_write and party and settlements:
+                    sig = tuple(sorted(settlements))
+                    entry = {
+                        "id": f"FY:{num}", "number": num, "bdate": bdate,
+                        "party_kind": party[0], "party_id": party[1], "sig": sig,
+                        "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
+                        "created_ts": created_ts,
+                    }
+                    self.expense_cash_docs_by_num[num] = entry
+                    self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
+                elif not did_write:
+                    # Expense was manually modified (version > 1): read its ACTUAL live DB cash settlements before allowing payment dedup
+                    existing_info = self.existing_by_source.get(src_key) or self.existing_by_source.get(f"BE:{num}")
+                    if existing_info is not None:
+                        ex_id = existing_info[0]
+                        with self.conn.cursor() as cur:
+                            cur.execute(
+                                "SELECT status, doc_kind, business_date, party_kind, party_id, COALESCE(note, '') FROM naijue_erp.finance_document WHERE id = %s::uuid",
+                                (ex_id,),
+                            )
+                            ex_row = cur.fetchone()
+                            if ex_row and ex_row[0] == "APPROVED" and ex_row[1] == "EXPENSE" and ex_row[3] and ex_row[4]:
+                                cur.execute(
+                                    "SELECT payment_account_id, amount FROM naijue_erp.finance_document_settlement WHERE document_id = %s::uuid ORDER BY line_no",
+                                    (ex_id,),
+                                )
+                                live_settlements = [(str(r[0]), to_dec(r[1])) for r in cur.fetchall() if to_dec(r[1]) != 0]
+                                if live_settlements:
+                                    live_bdate = str(ex_row[2])[:10]
+                                    live_pk, live_pid, live_note = str(ex_row[3]), str(ex_row[4]), clean_str(ex_row[5])
+                                    live_sig = tuple(sorted(live_settlements))
+                                    entry = {
+                                        "id": f"FY:{num}", "number": num, "bdate": live_bdate,
+                                        "party_kind": live_pk, "party_id": live_pid, "sig": live_sig,
+                                        "dept": dept_val, "has_dept_col": has_dept_col, "note": live_note,
+                                        "created_ts": created_ts,
+                                    }
+                                    self.expense_cash_docs_by_num[num] = entry
+                                    self.expense_cash_docs_by_sig[(live_bdate, live_pk, live_pid, live_sig)].append(entry)
         if has_cash_sheet:
             orphans = [
                 n for n, xj_rows in cash_by_num.items()
@@ -1287,8 +1353,11 @@ class FinanceImporter:
                 continue
             if doc["btype"] == "普通收款" and doc["btype_code"] == "33" and doc["created_ts"] is not None and doc["party"][0] == "CUSTOMER" and doc["disc_raw"] == 0:
                 sig = tuple(sorted(doc["settlements"]))
+                eligible = []
                 for cand in self.sales_docs_by_sig.get((doc["bdate"], doc["party"][1], sig), []):
                     if cand["id"] in consumed_sales_ids:
+                        continue
+                    if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
                         continue
                     if doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"]:
                         continue
@@ -1296,9 +1365,11 @@ class FinanceImporter:
                         continue
                     if doc["sk_note"] != cand["note"]:
                         continue
-                    consumed_sales_ids.add(cand["id"])
+                    eligible.append(cand)
+                if eligible:
+                    best = min(eligible, key=lambda c: abs(doc["created_ts"] - c["created_ts"]))
+                    consumed_sales_ids.add(best["id"])
                     deduped_nums.add(doc["num"])
-                    break
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw, sk_note = (
@@ -1535,10 +1606,17 @@ class FinanceImporter:
                 raw_acc = pick(rec, "账号名称", "账号", "结算账户", "收款账户")
                 acc_id = self.resolve_account(raw_acc)
                 ap_aliases: list[str] = [f"OP:{num}"]
-                if self.legacy_qtyf305_meta is not None and party is not None and amt != 0:
-                    l_pkind, l_pid, l_tot = self.legacy_qtyf305_meta
-                    if party == (l_pkind, l_pid) and abs(amt) == abs(l_tot):
+                if (
+                    not self.legacy_qtyf305_claimed
+                    and self.legacy_qtyf305_meta is not None
+                    and party is not None
+                    and bdate is not None
+                    and amt != 0
+                ):
+                    l_pkind, l_pid, l_tot, l_bdate = self.legacy_qtyf305_meta
+                    if party == (l_pkind, l_pid) and abs(amt) == abs(l_tot) and bdate == l_bdate:
                         ap_aliases.append("QTYF-305")
+                        self.legacy_qtyf305_claimed = True
                 ap_alias_tuple = tuple(ap_aliases)
                 if amt == 0:
                     self.delete_stale_if_unmodified(src_key, "deleted_zero_source", legacy_aliases=ap_alias_tuple)
@@ -1684,7 +1762,7 @@ class FinanceImporter:
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, po_note,
                     ),
                 )
-            if cash_paid != 0 and acc_id:
+            if cash_paid != 0 and acc_id and num not in self.non_approved_po_nums:
                 po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
                 po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
                 entry = {
@@ -1760,7 +1838,7 @@ class FinanceImporter:
                     WITH pm AS (
                       SELECT party_kind, party_id, net_receivable AS d FROM naijue_erp.finance_opening_party
                       UNION ALL SELECT 'SUPPLIER', b.supplier_id, -(b.payable_amount - b.cash_paid_amount) FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number)
-                      UNION ALL SELECT 'SUPPLIER', ph.supplier_id, -(ph.total_amount - COALESCE(b.cash_paid_amount, 0)) FROM naijue_erp.purchase_header ph LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number=ph.number AND b.status='APPROVED' WHERE ph.status='APPROVED' AND (ph.total_amount - COALESCE(b.cash_paid_amount, 0)) <> 0
+                      UNION ALL SELECT 'SUPPLIER', ph.supplier_id, -(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) FROM (SELECT ph.*, b.cash_paid_amount AS bridge_cash, ROW_NUMBER() OVER (PARTITION BY ph.number ORDER BY CASE WHEN b.supplier_id = ph.supplier_id THEN 0 ELSE 1 END, ph.created_at ASC NULLS LAST, ph.id ASC) AS rn FROM naijue_erp.purchase_header ph LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number=ph.number AND b.status='APPROVED' AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph2 WHERE ph2.number=b.number AND ph2.status<>'APPROVED') WHERE ph.status='APPROVED') ph WHERE (ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) <> 0
                       UNION ALL SELECT 'CUSTOMER', h.customer_id, (CASE WHEN h.business_type='RETURN' THEN -ABS(h.net_due) ELSE h.net_due END) - COALESCE((SELECT SUM(CASE WHEN ss.direction='REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id=h.id),0) FROM naijue_erp.sales_header h WHERE h.status='APPROVED'
                       UNION ALL SELECT d.party_kind, d.party_id, CASE d.doc_kind WHEN 'PAYMENT' THEN d.total_amount+d.discount_amount WHEN 'RECEIPT' THEN -(d.total_amount+d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP','PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id=d.id),0)) ELSE 0 END FROM naijue_erp.finance_document d WHERE d.status='APPROVED' AND d.party_id IS NOT NULL
                     )

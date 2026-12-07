@@ -109,11 +109,21 @@ const PARTY_MOVEMENTS_CTE = `
       CASE ph.business_type WHEN 'RETURN' THEN '采购退货' ELSE '采购进货' END
         || COALESCE(' · ' || w.name, '') AS summary,
       ABS(ph.total_amount)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
-      (-(ph.total_amount - COALESCE(b.cash_paid_amount, 0)))::numeric(18,2) AS net_delta, 1 AS sort_rank
-    FROM naijue_erp.purchase_header ph
+      (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric(18,2) AS net_delta, 1 AS sort_rank
+    FROM (
+      SELECT ph.*, b.cash_paid_amount AS bridge_cash,
+             ROW_NUMBER() OVER (
+               PARTITION BY ph.number
+               ORDER BY CASE WHEN b.supplier_id = ph.supplier_id THEN 0 ELSE 1 END, ph.created_at ASC NULLS LAST, ph.id ASC
+             ) AS rn
+      FROM naijue_erp.purchase_header ph
+      LEFT JOIN naijue_erp.finance_purchase_ap_bridge b
+        ON b.number = ph.number AND b.status = 'APPROVED'
+       AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph2 WHERE ph2.number = b.number AND ph2.status <> 'APPROVED')
+      WHERE ph.status = 'APPROVED'
+    ) ph
     LEFT JOIN naijue_erp.warehouse w ON w.id = ph.warehouse_id
-    LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number = ph.number AND b.status = 'APPROVED'
-    WHERE ph.status = 'APPROVED' AND (ph.total_amount - COALESCE(b.cash_paid_amount, 0)) <> 0
+    WHERE (ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) <> 0
 
     UNION ALL
     SELECT 'CUSTOMER'::text AS party_kind, h.customer_id AS party_id, h.business_date, 'SALES'::text AS source_kind,
