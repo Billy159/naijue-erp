@@ -269,6 +269,8 @@ export function PurchasesEditor(p: {
   const [confirmVoid, setConfirmVoid] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [deletingRow, setDeletingRow] = useState<{ readonly key: string; readonly label: string } | null>(null);
+  const deletingRowRef = useRef<{ readonly key: string; readonly label: string } | null>(deletingRow);
+  deletingRowRef.current = deletingRow;
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const [suppliers, setSuppliers] = useState<readonly PurchaseSupplierCandidateDto[]>([]);
@@ -1665,8 +1667,10 @@ export function PurchasesEditor(p: {
                 markDirty();
               }}
               onBlur={event => {
+                if (deletingRowRef.current) return;
                 const next = event.relatedTarget as HTMLElement | null;
                 if (next?.closest('.mx-draft-row') && next.id !== 'mx-transfer-search') return;
+                if (next?.closest('[data-t="delete-color"], dialog, .erp-confirm')) return;
                 const q = normalizeCellQty(event.currentTarget.value, businessTypeRef.current);
                 if (q !== null && q !== 0n) commitPendingDraft();
               }}
@@ -1696,8 +1700,10 @@ export function PurchasesEditor(p: {
               markDirty();
             }}
             onBlur={event => {
+              if (deletingRowRef.current) return;
               const next = event.relatedTarget as HTMLElement | null;
               if (next?.closest('.mx-draft-row') && next.id !== 'mx-transfer-search') return;
+              if (next?.closest('[data-t="delete-color"], dialog, .erp-confirm')) return;
               commitPendingDraft();
             }}
           />
@@ -2002,7 +2008,12 @@ export function PurchasesEditor(p: {
                             className="btn"
                             data-t="delete-color"
                             disabled={busy}
-                            onClick={() => setDeletingRow({ key: row.key, label: `${row.productCode} / ${row.productName} / ${row.colorName} / ${row.fitName}` })}
+                            onMouseDown={event => event.preventDefault()}
+                            onClick={() => {
+                              const target = { key: row.key, label: `${row.productCode} / ${row.productName} / ${row.colorName} / ${row.fitName}` };
+                              deletingRowRef.current = target;
+                              setDeletingRow(target);
+                            }}
                           >
                             删除
                           </button>
@@ -2036,8 +2047,8 @@ export function PurchasesEditor(p: {
           variant="transfer"
           tone="danger"
           title="删掉这组明细吗？"
-          onCancel={() => setDeletingRow(null)}
-          onConfirm={() => { removeRow(deletingRow.key); setDeletingRow(null); }}
+          onCancel={() => { deletingRowRef.current = null; setDeletingRow(null); }}
+          onConfirm={() => { removeRow(deletingRow.key); deletingRowRef.current = null; setDeletingRow(null); }}
           confirmDisabled={busy}
         >
           <p>{deletingRow.label}：只从这张单里删，不会删除商品资料。</p>
