@@ -187,11 +187,11 @@ function rewindSalesHistory(document:SalesDocument,history:SalesRetainedApproval
 }
 
 /** A historic discrepancy can be closed only by adjusting its original known RECEIVE to the existing net due. */
-export function isHistoricalReceiveAmountCorrection(previous:SalesDocument,next:SalesDraft):boolean {
+export function isHistoricalReceiveAmountCorrection(previous:SalesDocument,next:SalesDraft,allowAlreadyCorrected=false):boolean {
   const original=previous.settlements[0], row=next.settlements[0];
   if(previous.header.businessType!=='SALE'||previous.settlements.length!==1||next.settlements.length!==1
     ||!original||!row||original.direction!=='RECEIVE'||original.paymentMethodId===null
-    ||original.amount===previous.header.netDue||row.amount<0n||row.amount!==previous.header.netDue
+    ||(!allowAlreadyCorrected && original.amount===previous.header.netDue)||row.amount<0n||row.amount!==previous.header.netDue
     ||!sameSalesSettlement(original,{...row,amount:original.amount}))return false;
   const fields=['id','number','businessType','businessDate','hallId','customerId','salespersonId','warehouseId',
     'grossAmount','orderDiscount','netDue'] as const;
@@ -221,7 +221,7 @@ function checkedReceiveCorrectionOrigin(locked:SalesDocument,draft:SalesDraft,hi
 }
 
 export async function provesHistoricalReceiveAmountSave(locked:SalesDocument,draft:SalesDraft,tx:SalesTransaction):Promise<boolean> {
-  if(locked.header.version<2||!isHistoricalReceiveAmountCorrection(locked,draft)||!tx.getRetainedSalesApprovalHistory)return false;
+  if(locked.header.version<2||!isHistoricalReceiveAmountCorrection(locked,draft,locked.header.version>=3)||!tx.getRetainedSalesApprovalHistory)return false;
   const history=await tx.getRetainedSalesApprovalHistory(locked.header.id,locked.header.version,true);
   return checkedReceiveCorrectionOrigin(locked,draft,history)!==undefined;
 }

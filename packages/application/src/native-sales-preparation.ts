@@ -290,7 +290,7 @@ function retainedHistoricalProposal(proposal:NativeSalesSaveProposal|NativeSales
    : {};
  const draft:SalesDraft={header:{id:previous.header.id,number:previous.header.number,grossAmount:previous.header.grossAmount,netDue:previous.header.netDue,businessType:proposal.businessType,businessDate:businessDate(proposal.businessDate),note:proposal.note,hallId:proposal.hallId===null?null:entityId('hall',proposal.hallId),customerId:entityId('customer',proposal.customerId),salespersonId:proposal.salespersonId===null?null:entityId('staff',proposal.salespersonId),warehouseId:entityId('warehouse',proposal.warehouseId),orderDiscount:money(proposal.orderDiscount),...responsible},lines:structuredClone(old),settlements};
  return (signed&&preservesHistoricalSignedSale(previous,draft,stored.stockBasis))
-   ||(firstReversal&&isHistoricalReceiveAmountCorrection(previous,draft))?draft:undefined;
+   ||(firstReversal&&isHistoricalReceiveAmountCorrection(previous,draft,previous.header.version>=3))?draft:undefined;
 }
 
 /** Original pure money rules/current facts on the already-bound outer SAVE transaction. */
