@@ -536,9 +536,9 @@ class FinanceImporter:
                     if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
                         self.legacy_po_cash_by_num[po_num].append((did_s, num_s, is_manual))
 
-            # Load optional T+ 销货单*.xlsx creation timestamps & original 现结 settlements for exact historical dedup
+            # Load optional T+ 销货单*.xlsx creation timestamps & raw 现结 rows (resolved lazily ONLY for sales lacking a sealed MIGRATE_DOCUMENT snapshot)
             sales_ts_by_num: dict[str, float] = {}
-            sales_xlsx_by_num: dict[str, dict[str, Any]] = {}
+            raw_sales_xlsx_by_num: dict[str, dict[str, Any]] = {}
             for sf_str in sorted(glob.glob(str(self.data_dir / "**" / "销货单*.xlsx"), recursive=True)):
                 if Path(sf_str).name.startswith("~$"):
                     continue
@@ -552,33 +552,15 @@ class FinanceImporter:
                         sts = parse_excel_ts(pick(srec, "创建时间"))
                         if sts is not None:
                             sales_ts_by_num[snum] = sts
-                    if has_sa_cash and snum in sa_cash_by_num and snum not in sales_xlsx_by_num:
-                        sa_settlements: list[tuple[str, Decimal]] = []
-                        sa_ok = True
-                        for xj in sa_cash_by_num[snum]:
-                            samt = to_dec(pick(xj, "收款金额", "现结金额", "实收金额", "金额"))
-                            if samt == 0:
-                                continue
-                            sacc = self.resolve_account(pick(xj, "账号名称", "账号", "结算账户", "收款账户"))
-                            if not sacc:
-                                sa_ok = False
-                                break
-                            sa_settlements.append((sacc, samt))
-                        if sa_ok and sa_settlements:
-                            sa_bdate = parse_date(pick(srec, "单据日期"))
-                            sa_party = self.resolve_party(
-                                pick(srec, "结算客户编码", "客户编码"),
-                                pick(srec, "结算客户", "客户"),
-                                prefer="CUSTOMER",
-                            )
-                            sa_scope = self.resolve_scope(pick(srec, "部门", "业务部门", "营业厅"))
-                            sales_xlsx_by_num[snum] = {
-                                "business_date": sa_bdate,
-                                "customer_id": sa_party[1] if sa_party and sa_party[0] == "CUSTOMER" else None,
-                                "hall_id": sa_scope[1] if sa_scope[0] == "HALL" else None,
-                                "note": clean_str(pick(srec, "备注", "表头备注")),
-                                "settlements": sa_settlements,
-                            }
+                    if has_sa_cash and snum in sa_cash_by_num and snum not in raw_sales_xlsx_by_num:
+                        raw_sales_xlsx_by_num[snum] = {
+                            "raw_date": pick(srec, "单据日期"),
+                            "raw_code": pick(srec, "结算客户编码", "客户编码"),
+                            "raw_name": pick(srec, "结算客户", "客户"),
+                            "raw_dept": pick(srec, "部门", "业务部门", "营业厅"),
+                            "raw_note": clean_str(pick(srec, "备注", "表头备注")),
+                            "cash_rows": sa_cash_by_num[snum],
+                        }
 
             # Load whole imported sales documents with immutable original settlements for exact document-level dedup:
             # 1) Prefer sealed MIGRATE_DOCUMENT audit_change snapshot (immune to post-import ERP edits/voids)
@@ -650,16 +632,37 @@ class FinanceImporter:
                 if aid is not None and amt is not None and to_dec(amt) != 0:
                     entry["settlements"].append((str(aid), to_dec(amt)))
             for entry in sales_grouped.values():
-                if not entry["has_sealed"] and entry["number"] in sales_xlsx_by_num:
-                    xinfo = sales_xlsx_by_num[entry["number"]]
-                    if xinfo["business_date"]:
-                        entry["business_date"] = xinfo["business_date"]
-                    if xinfo["customer_id"]:
-                        entry["customer_id"] = xinfo["customer_id"]
-                    if xinfo["hall_id"]:
-                        entry["hall_id"] = xinfo["hall_id"]
-                    entry["note"] = xinfo["note"]
-                    entry["settlements"] = list(xinfo["settlements"])
+                if not entry["has_sealed"] and entry["number"] in raw_sales_xlsx_by_num:
+                    xraw = raw_sales_xlsx_by_num[entry["number"]]
+                    sa_settlements: list[tuple[str, Decimal]] = []
+                    sa_ok = True
+                    for xj in xraw["cash_rows"]:
+                        samt = to_dec(pick(xj, "收款金额", "现结金额", "实收金额", "金额"))
+                        if samt == 0:
+                            continue
+                        sacc = self.resolve_account(pick(xj, "账号名称", "账号", "结算账户", "收款账户"))
+                        if not sacc:
+                            sa_ok = False
+                            break
+                        sa_settlements.append((sacc, samt))
+                    if sa_ok and sa_settlements:
+                        sa_bdate = parse_date(xraw["raw_date"])
+                        if sa_bdate:
+                            entry["business_date"] = sa_bdate
+                        c_code = clean_str(xraw["raw_code"])
+                        c_name = clean_str(xraw["raw_name"])
+                        cid_hit = self.customers_by_code.get(c_code) if c_code else None
+                        if not cid_hit and c_name:
+                            chits = self.customers_by_name.get(c_name, [])
+                            if len(chits) == 1:
+                                cid_hit = chits[0]
+                        if cid_hit:
+                            entry["customer_id"] = cid_hit
+                        sa_scope = self.resolve_scope(xraw["raw_dept"])
+                        if sa_scope[0] == "HALL" and sa_scope[1]:
+                            entry["hall_id"] = sa_scope[1]
+                        entry["note"] = xraw["raw_note"]
+                        entry["settlements"] = sa_settlements
                 sig = settlement_signature(entry["settlements"])
                 if not sig:
                     continue
@@ -1533,6 +1536,53 @@ class FinanceImporter:
     def import_expenses(self) -> None:
         fpath = find_file(self.data_dir, "费用单.xlsx")
         if not fpath:
+            # Payment-only reruns: load already-imported FY:/BE: cash-settled docs from DB so mirror payments stay deduplicated
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    """SELECT d.id, d.source_number, d.business_date, d.party_kind, d.party_id,
+                              COALESCE(d.note, ''), d.scope_kind, d.hall_id::text, d.doc_kind,
+                              fs.payment_account_id, fs.amount
+                       FROM naijue_erp.finance_document d
+                       JOIN naijue_erp.finance_document_settlement fs ON fs.document_id = d.id
+                       WHERE (d.source_number LIKE 'FY:%' OR d.source_number LIKE 'BE:%')
+                         AND d.source_number NOT LIKE '%#legacy:%'
+                         AND d.source_number NOT LIKE '%:DISC'
+                         AND d.party_id IS NOT NULL
+                         AND fs.amount <> 0
+                       ORDER BY d.id, fs.line_no"""
+                )
+                db_exp: dict[str, dict[str, Any]] = {}
+                for did, src, bdt, pk, pid, dnote, skind, hid, dkind, aid, amt in cur.fetchall():
+                    did_s = str(did)
+                    ent = db_exp.get(did_s)
+                    if ent is None:
+                        src_s = str(src)
+                        ex_num = src_s.split(":", 1)[1] if ":" in src_s else src_s
+                        is_exp = str(dkind) == "EXPENSE"
+                        sc_kind = str(skind) if skind else "HQ"
+                        h_id = str(hid) if hid else None
+                        ent = {
+                            "id": f"FY:{ex_num}",
+                            "number": ex_num,
+                            "bdate": str(bdt)[:10],
+                            "party_kind": str(pk),
+                            "party_id": str(pid),
+                            "dept": self.hall_name_by_id.get(h_id, "") if is_exp and sc_kind == "HALL" and h_id else ("多立方总仓" if is_exp and sc_kind == "WAREHOUSE" else ""),
+                            "has_dept_col": is_exp,
+                            "live_scope": (sc_kind, h_id) if is_exp else None,
+                            "note": clean_str(dnote),
+                            "created_ts": None,
+                            "legs": [],
+                        }
+                        db_exp[did_s] = ent
+                    ent["legs"].append((str(aid), to_dec(amt)))
+                for ent in db_exp.values():
+                    sig = settlement_signature(ent.pop("legs"))
+                    if not sig:
+                        continue
+                    ent["sig"] = sig
+                    self.expense_cash_docs_by_num[ent["number"]].append(ent)
+                    self.expense_cash_docs_by_sig[(ent["bdate"], ent["party_kind"], ent["party_id"], sig)].append(ent)
             return
         has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath, ("付款金额", "现结金额", "实付金额", "金额"))
         exp_rows = read_sheet_rows(fpath, required_col_groups=(("单据编号",), ("含税金额", "金额", "费用金额")))
@@ -2527,6 +2577,35 @@ class FinanceImporter:
     def import_purchase_bridge(self) -> None:
         fpath = find_file(self.data_dir, "进货单.xlsx")
         if not fpath:
+            # Payment-only reruns: load already-imported purchase bridge cash settlements from DB so mirror payments stay deduplicated
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    """SELECT number, business_date, supplier_id::text, cash_paid_amount, payment_account_id::text, COALESCE(note, '')
+                       FROM naijue_erp.finance_purchase_ap_bridge
+                       WHERE cash_paid_amount <> 0 AND payment_account_id IS NOT NULL"""
+                )
+                for pnum, bdt, sup_id, cpaid, acc_id, pnote in cur.fetchall():
+                    pnum_s = clean_str(pnum)
+                    cpaid_d = to_dec(cpaid)
+                    if not pnum_s or cpaid_d == 0:
+                        continue
+                    sig = settlement_signature([(str(acc_id), cpaid_d)])
+                    if not sig:
+                        continue
+                    entry = {
+                        "id": f"PO:{pnum_s}:{sup_id}",
+                        "number": pnum_s,
+                        "bdate": str(bdt)[:10],
+                        "party_kind": "SUPPLIER",
+                        "party_id": str(sup_id),
+                        "sig": sig,
+                        "dept": "",
+                        "has_dept_col": False,
+                        "note": clean_str(pnote),
+                        "created_ts": None,
+                    }
+                    self.purchase_cash_docs_by_num[pnum_s].append(entry)
+                    self.purchase_cash_docs_by_sig[(entry["bdate"], "SUPPLIER", str(sup_id), sig)].append(entry)
             return
         has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath, ("付款金额", "现结金额", "实付金额", "金额"))
         po_rows = read_sheet_rows(fpath, required_col_groups=(("单据编号",), ("含税金额", "金额", "价税合计", "含税总金额")))
