@@ -286,10 +286,10 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
   const isSales = p.role === 'SALESPERSON';
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [hallId, setHallId] = useState(p.initialPrefill?.hallId ?? p.defaultHallId ?? '');
   const [authorName, setAuthorName] = useState(p.initialPrefill?.authorName ?? p.defaultAuthorName), [note, setNote] = useState(p.initialPrefill?.note ?? '');
-  const [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [rows, setRows] = useState<EditorRow[]>([]), [qtyBySku, setQtyBySku] = useState<Record<string, number>>({}), [submitting, setSubmitting] = useState(false);
+  const [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [rows, setRows] = useState<EditorRow[]>([]), [qtyBySku, setQtyBySku] = useState<Record<string, number>>({}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(false);
   const timer = useRef<number | undefined>(undefined), submitKey = useRef(`erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
 
-  useEffect(() => { submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku]);
+  useEffect(() => { if (!pendingSubmit) submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingSubmit]);
   useEffect(() => { void p.client.listStores(p.scope.signal).then(r => { if (!p.scope.signal.aborted) { setStores(r.stores); if (!hallId && r.stores[0]) setHallId(r.stores[0].hallId); } }, () => {}); }, [p.scope]);
   useEffect(() => {
     if (!p.initialPrefill?.lines.length) return;
@@ -317,8 +317,9 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
     });
   }, [p.initialPrefill]);
 
-  const onSearch = (v: string) => { setSearch(v); window.clearTimeout(timer.current); const q = v.trim(); if (!q) { setSuggestions([]); return; } timer.current = window.setTimeout(() => { void p.client.searchProductStock(q, p.scope.signal).then(r => setSuggestions(r.items), () => {}); }, 180); };
-  const addProd = (pr: ReplenishmentProductStockDto) => { setSuggestions([]); setSearch(''); setRows(old => { const next = [...old]; for (const col of pr.colors) { const colSkus = new Set(col.sizes.map(s => s.skuId)); const idx = next.findIndex(r => (r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName) || r.sizes.some(s => colSkus.has(s.skuId))); const fresh = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock })); if (idx >= 0) { const prev = next[idx]!; const merged = [...fresh]; for (const ps of prev.sizes) if (!merged.some(s => s.skuId === ps.skuId)) merged.push(ps); next[idx] = { productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: merged }; } else { next.push({ productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: fresh }); } } return next; }); };
+  const formLocked = submitting || pendingSubmit;
+  const onSearch = (v: string) => { if (formLocked) return; setSearch(v); window.clearTimeout(timer.current); const q = v.trim(); if (!q) { setSuggestions([]); return; } timer.current = window.setTimeout(() => { void p.client.searchProductStock(q, p.scope.signal).then(r => setSuggestions(r.items), () => {}); }, 180); };
+  const addProd = (pr: ReplenishmentProductStockDto) => { if (formLocked) return; setSuggestions([]); setSearch(''); setRows(old => { const next = [...old]; for (const col of pr.colors) { const colSkus = new Set(col.sizes.map(s => s.skuId)); const idx = next.findIndex(r => (r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName) || r.sizes.some(s => colSkus.has(s.skuId))); const fresh = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock })); if (idx >= 0) { const prev = next[idx]!; const merged = [...fresh]; for (const ps of prev.sizes) if (!merged.some(s => s.skuId === ps.skuId)) merged.push(ps); next[idx] = { productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: merged }; } else { next.push({ productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: fresh }); } } return next; }); };
   const visibleSkus = new Set(rows.flatMap(r => r.sizes.map(s => s.skuId)));
   const storeName = stores.find(s => s.hallId === hallId)?.hallName ?? '';
   const totalQty = Object.entries(qtyBySku).reduce((a, [id, q]) => a + (visibleSkus.has(id) ? q : 0), 0);
@@ -328,9 +329,18 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
     const items = Object.entries(qtyBySku).filter(([id, q]) => visibleSkus.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity }));
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
-    setSubmitting(true); p.onWritingChange?.(true);
-    try { const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items }, p.scope.signal); submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; p.notify(`已提交补货单 ${r.order.number}`); p.onWritingChange?.(false); p.onCreated(r.order); }
-    catch (e) { p.notify(e instanceof Error ? e.message : '提交补货单失败'); } finally { setSubmitting(false); p.onWritingChange?.(false); }
+    setSubmitting(true); setPendingSubmit(true); p.onWritingChange?.(true);
+    try {
+      const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: submitKey.current, items }, p.scope.signal);
+      setPendingSubmit(false);
+      submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      p.notify(`已提交补货单 ${r.order.number}`); p.onWritingChange?.(false); p.onCreated(r.order);
+    } catch (e) {
+      const definitiveReject = (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429)
+        || (e instanceof HttpQueryError && e.kind === 'forbidden');
+      if (definitiveReject) setPendingSubmit(false);
+      p.notify(e instanceof Error ? e.message : '提交补货单失败');
+    } finally { setSubmitting(false); p.onWritingChange?.(false); }
   };
 
   return (
@@ -339,22 +349,27 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
         <DocumentDetailBack onBack={p.back} disabled={submitting} />
         <h1>新增补货单</h1>
         <span className="tc-status" data-document-status="pending">待处理</span>
-        <span id="tc-save-state">· {submitting ? '正在提交' : rows.length > 0 || note.trim() ? '有未提交内容' : '未提交'}</span>
+        <span id="tc-save-state">· {submitting ? '正在提交' : pendingSubmit ? '待确认提交结果' : rows.length > 0 || note.trim() ? '有未提交内容' : '未提交'}</span>
         <div className="actions">
           <button type="button" className="btn" disabled={submitting} onClick={p.back}>取消</button>
-          <button type="button" className="btn primary" disabled={submitting} onClick={() => void submit()}>{submitting ? '提交中…' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>
+          <button type="button" className="btn primary" disabled={submitting} onClick={() => void submit()}>{submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>
         </div>
       </div>
+      {pendingSubmit && !submitting && (
+        <div role="status" style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 4, background: '#fff7e8', border: '1px solid #ffd591', color: '#ad4e00', fontSize: 12 }}>
+          上次提交未收到服务器确认，已锁定当前明细与请求键；请直接点击「重试确认提交」核实结果，避免重复建单。
+        </div>
+      )}
 
       <div className="tc-doc-header">
         <div className="tc-gold-doc-fields" style={{ gridTemplateColumns: 'minmax(220px, 1.4fr) minmax(160px, 1fr) minmax(160px, 1fr)' }}>
           <label className="tc-gold-field">
             <span className="tc-required-label">申请营业厅<span className="ui-required"> *</span></span>
-            <SourceSingle label="申请营业厅" value={hallId} disabled={isSales || submitting} clearable={false} placeholder="选择申请营业厅" items={stores.map(s => ({ value: s.hallId, label: s.hallName }))} change={v => setHallId(v)} />
+            <SourceSingle label="申请营业厅" value={hallId} disabled={isSales || formLocked} clearable={false} placeholder="选择申请营业厅" items={stores.map(s => ({ value: s.hallId, label: s.hallName }))} change={v => setHallId(v)} />
           </label>
           <label className="tc-gold-field">
             <span>填写人</span>
-            <input type="text" disabled={submitting} value={authorName} placeholder="填写人姓名" onChange={e => setAuthorName(e.target.value)} />
+            <input type="text" disabled={formLocked} value={authorName} placeholder="填写人姓名" onChange={e => setAuthorName(e.target.value)} />
           </label>
           <label className="tc-gold-field tc-gold-meta">
             <span>单号</span>
@@ -365,7 +380,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
 
       <label className="tc-note-row">
         <span>备注</span>
-        <input id="tc-note" aria-label="备注" disabled={submitting} value={note} onChange={e => setNote(e.target.value)} placeholder="备注 / 辅料需求（衣架、手提袋、急件等，仅填备注也可提交）" />
+        <input id="tc-note" aria-label="备注" disabled={formLocked} value={note} onChange={e => setNote(e.target.value)} placeholder="备注 / 辅料需求（衣架、手提袋、急件等，仅填备注也可提交）" />
       </label>
 
       <div className="tc-layout mx-transfer-layout">
@@ -413,7 +428,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
                                     return (
                                       <div key={sz.skuId}>
                                         <div style={{ fontSize: 11, color: '#86909c', lineHeight: 1.2, marginBottom: 2 }}>余{sz.stock === null ? '—' : sz.stock}</div>
-                                        <input className="tc-qty" disabled={submitting} type="text" inputMode="numeric" aria-label={`${r.productCode} ${cl} ${sz.sizeName} 补货数量`} value={v || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} />
+                                        <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" aria-label={`${r.productCode} ${cl} ${sz.sizeName} 补货数量`} value={v || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} />
                                       </div>
                                     );
                                   })}
@@ -424,7 +439,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
                           <td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td>
                           <td className="ui-action-cell">
                             <div className="mx-actions">
-                              <button disabled={submitting} type="button" className="btn" onClick={() => { const remaining = rows.filter((_, i) => i !== ri), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId))), sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) if (!keepSkus.has(id)) delete n[id]; return n; }); setRows(remaining); }}>删除</button>
+                              <button disabled={formLocked} type="button" className="btn" onClick={() => { const remaining = rows.filter((_, i) => i !== ri), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId))), sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) if (!keepSkus.has(id)) delete n[id]; return n; }); setRows(remaining); }}>删除</button>
                             </div>
                           </td>
                         </tr>
@@ -438,7 +453,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
             <section className="mx-section mx-draft-dock" style={{ overflow: 'visible' }}>
               <div style={{ padding: '8px 12px', display: 'flex', alignItems: 'center', gap: 12 }}>
                 <div style={{ position: 'relative', width: 340, maxWidth: '100%' }}>
-                  <input className="tc-matrix-product-input" type="text" disabled={submitting} value={search} onChange={e => onSearch(e.target.value)} placeholder="商品款号 / 名称 / 条码（实时查多立方余量）" aria-label="商品款号 / 名称 / 条码" style={{ width: '100%', paddingRight: 26 }} />
+                  <input className="tc-matrix-product-input" type="text" disabled={formLocked} value={search} onChange={e => onSearch(e.target.value)} placeholder="商品款号 / 名称 / 条码（实时查多立方余量）" aria-label="商品款号 / 名称 / 条码" style={{ width: '100%', paddingRight: 26 }} />
                   {search && <button type="button" onClick={() => { setSearch(''); setSuggestions([]); }} style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 0, background: 'transparent', cursor: 'pointer', color: '#86909c' }}>×</button>}
                   {suggestions.length > 0 && (
                     <div style={{ position: 'absolute', left: 0, right: 0, ...(rows.length > 0 ? { bottom: '100%', marginBottom: 4 } : { top: '100%', marginTop: 4 }), zIndex: 40, background: '#fff', border: '1px solid #e5e6eb', borderRadius: 6, boxShadow: '0 8px 24px rgba(0,0,0,0.12)', maxHeight: 260, overflowY: 'auto' }}>
