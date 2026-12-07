@@ -1380,9 +1380,18 @@ class FinanceImporter:
     ) -> bool:
         if discount_amount != 0:
             raise ValueError(f"{doc_label} 净额为零且存在折让 ({discount_amount})，无法单笔转账无损入账，请人工核查")
+        signs_by_acc: dict[str, set[int]] = defaultdict(set)
         by_acc: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
         for aid, amt in settlements:
+            if amt == 0:
+                continue
+            signs_by_acc[aid].add(1 if amt > 0 else -1)
             by_acc[aid] += amt
+        mixed_accs = [aid for aid, signs in signs_by_acc.items() if len(signs) > 1]
+        if mixed_accs:
+            raise ValueError(
+                f"{doc_label} 净额为零但同一账户存在正负双向资金流水，单笔转账或净额跳过会抹除账户双边发生额，请人工核查拆分"
+            )
         non_zero = [(aid, amt) for aid, amt in by_acc.items() if amt != 0]
         if not non_zero:
             deleted = self.delete_stale_if_unmodified(src_key, "deleted_zero_source", legacy_aliases=legacy_aliases)
@@ -2424,7 +2433,7 @@ class FinanceImporter:
                       SELECT party_kind, party_id, net_receivable AS d FROM naijue_erp.finance_opening_party
                       UNION ALL SELECT 'SUPPLIER', b.supplier_id, -(b.payable_amount - b.cash_paid_amount) FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number AND ph.supplier_id=b.supplier_id)
                       UNION ALL SELECT 'SUPPLIER', ph.supplier_id, -(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) FROM (SELECT ph.*, b.cash_paid_amount AS bridge_cash, ROW_NUMBER() OVER (PARTITION BY ph.number, ph.supplier_id ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC) AS rn FROM naijue_erp.purchase_header ph LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number=ph.number AND b.supplier_id=ph.supplier_id AND b.status='APPROVED' WHERE ph.status='APPROVED') ph WHERE (ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) <> 0
-                      UNION ALL SELECT 'CUSTOMER', h.customer_id, (CASE WHEN h.business_type='RETURN' THEN -ABS(h.net_due) ELSE h.net_due END) - COALESCE((SELECT SUM(CASE WHEN ss.direction='REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id=h.id),0) FROM naijue_erp.sales_header h WHERE h.status='APPROVED'
+                      UNION ALL SELECT 'CUSTOMER', h.customer_id, h.net_due - COALESCE((SELECT SUM(CASE WHEN ss.direction='REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id=h.id),0) FROM naijue_erp.sales_header h WHERE h.status='APPROVED'
                       UNION ALL SELECT d.party_kind, d.party_id, CASE d.doc_kind WHEN 'PAYMENT' THEN d.total_amount+d.discount_amount WHEN 'RECEIPT' THEN -(d.total_amount+d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP','PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id=d.id),0)) ELSE 0 END FROM naijue_erp.finance_document d WHERE d.status='APPROVED' AND d.party_id IS NOT NULL
                     )
                     SELECT party_kind, party_id::text, COALESCE(SUM(d), 0) FROM pm GROUP BY party_kind, party_id

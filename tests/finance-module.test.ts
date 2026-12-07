@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { PostgresFinanceQueryReader, isoDate, toMinor } from "../adapters/postgres/src/finance-query-reader.ts";
 import { PostgresFinanceStore } from "../adapters/postgres/src/finance-store.ts";
 import {
@@ -396,4 +398,16 @@ test("finance query reader: party statement excludes bad-debt/returns/discounts 
   assert.equal(stmt.periodIncreaseDebt, "500.00");
   assert.equal(stmt.periodSettled, "300.00");
   assert.equal(stmt.closingNetReceivable, "130.00");
+});
+
+test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  for (const rel of ["adapters/postgres/src/finance-query-reader.ts", "scripts/ops/import-tplus-finance.py"]) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.equal(
+      /-ABS\(\s*h\.net_due\s*\)/i.test(src),
+      false,
+      `${rel} must use natively signed h.net_due directly (positive-net legacy RETURN exchanges must not be sign-flipped)`,
+    );
+  }
 });

@@ -127,16 +127,20 @@ const PARTY_MOVEMENTS_CTE = `
     UNION ALL
     SELECT 'CUSTOMER'::text AS party_kind, h.customer_id AS party_id, h.business_date, 'SALES'::text AS source_kind,
       h.id AS document_id, h.number,
-      CASE h.business_type WHEN 'RETURN' THEN '销售退货' WHEN 'EXCHANGE' THEN '销售换货' ELSE '销货挂账' END AS summary,
-      ABS(CASE WHEN h.business_type = 'RETURN' THEN -ABS(h.net_due) ELSE h.net_due END)::numeric(18,2) AS amount,
+      CASE
+        WHEN h.business_type = 'RETURN' AND h.net_due < 0 THEN '销售退货'
+        WHEN h.business_type IN ('RETURN', 'EXCHANGE') THEN '销售换货'
+        ELSE '销货挂账'
+      END AS summary,
+      ABS(h.net_due)::numeric(18,2) AS amount,
       0::numeric(18,2) AS discount_amount,
-      ((CASE WHEN h.business_type = 'RETURN' THEN -ABS(h.net_due) ELSE h.net_due END)
+      (h.net_due
         - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)
                     FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0))::numeric(18,2) AS net_delta,
       2 AS sort_rank
     FROM naijue_erp.sales_header h
     WHERE h.status = 'APPROVED'
-      AND ((CASE WHEN h.business_type = 'RETURN' THEN -ABS(h.net_due) ELSE h.net_due END)
+      AND (h.net_due
         - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)
                     FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)) <> 0
 
@@ -1105,7 +1109,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
       const salesRes = await query(`
           SELECT h.hall_id,
-                 COALESCE(SUM(CASE WHEN h.business_type = 'RETURN' THEN -ABS(h.net_due) ELSE h.net_due END), 0)::text AS net_sales
+                 COALESCE(SUM(h.net_due), 0)::text AS net_sales
           FROM naijue_erp.sales_header h
           WHERE h.status = 'APPROVED'
             AND ($1::date IS NULL OR h.business_date >= $1::date)
