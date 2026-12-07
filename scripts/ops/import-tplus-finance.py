@@ -768,7 +768,7 @@ class FinanceImporter:
         fund_file = find_file(root, "*现金银行*期初*.xlsx", "*账号期初*.xlsx")
         if fund_file:
             fund_totals: dict[str, tuple[str, Decimal]] = {}
-            listed_fund_accounts: set[str] = set()
+            blank_fund_accounts: set[str] = set()
             parsed_fund_sheets = 0
             for sheet_name, rows in read_all_sheets(fund_file):
                 if not rows:
@@ -782,7 +782,7 @@ class FinanceImporter:
                         if clean_str(raw_acc):
                             blank_acc = self.resolve_account(raw_acc)
                             if blank_acc:
-                                listed_fund_accounts.add(blank_acc)
+                                blank_fund_accounts.add(blank_acc)
                         continue
                     amt = to_dec(raw_amt)
                     raw_bdate = pick(rec, "期初日期", "日期")
@@ -799,7 +799,6 @@ class FinanceImporter:
                         if amt != 0:
                             raise ValueError(f"资金期初余额存在无法识别的账户: {raw_acc!r} (金额={amt})")
                         continue
-                    listed_fund_accounts.add(acc_id)
                     if acc_id in fund_totals:
                         prev_date, prev_amt = fund_totals[acc_id]
                         if prev_date != bdate and prev_amt != 0 and amt != 0:
@@ -810,6 +809,11 @@ class FinanceImporter:
                         fund_totals[acc_id] = (bdate, amt)
             if parsed_fund_sheets == 0 or not fund_totals:
                 raise ValueError(f"资金期初余额工作簿 {fund_file.name} 未解析出任何有效账户期初余额，拒绝清空已有资金期初余额")
+            ambiguous_fund = set(fund_totals.keys()) & blank_fund_accounts
+            if ambiguous_fund:
+                raise ValueError(
+                    f"资金期初余额工作簿 {fund_file.name} 中同一账户同时存在有效余额行与留空余额行，请补全金额或明确填 0 后再导入"
+                )
             for acc_id, (bdate, amt) in fund_totals.items():
                 with self.conn.cursor() as cur:
                     cur.execute(
@@ -819,7 +823,7 @@ class FinanceImporter:
                         (acc_id, bdate, amt),
                     )
                 self.stats["opening_fund"] += 1
-            keep_fund_ids = list(set(fund_totals.keys()) | listed_fund_accounts)
+            keep_fund_ids = list(set(fund_totals.keys()) | blank_fund_accounts)
             with self.conn.cursor() as cur:
                 cur.execute(
                     "DELETE FROM naijue_erp.finance_opening_fund WHERE note = 'T+ 期初资金余额' AND NOT (payment_account_id = ANY(%s::uuid[]))",
@@ -830,7 +834,7 @@ class FinanceImporter:
         party_file = find_file(root, "*往来*期初*.xlsx", "*应收应付期初*.xlsx")
         if party_file:
             party_totals: dict[tuple[str, str], tuple[str, Decimal]] = {}
-            listed_parties: set[tuple[str, str]] = set()
+            blank_parties: set[tuple[str, str]] = set()
             saw_ar_sheet = False
             saw_ap_sheet = False
             saw_combined_sheet = False
@@ -885,7 +889,7 @@ class FinanceImporter:
                             if clean_str(code_raw) or clean_str(name_raw):
                                 blank_party = self.resolve_party(code_raw, name_raw, prefer=prefer)
                                 if blank_party:
-                                    listed_parties.add(blank_party)
+                                    blank_parties.add(blank_party)
                             continue
                         bal_raw = pick(rec, "期初余额", "应收余额", "期初应收")
                         if bal_raw is not None and clean_str(bal_raw) != "":
@@ -903,7 +907,7 @@ class FinanceImporter:
                             if clean_str(code_raw) or clean_str(name_raw):
                                 blank_party = self.resolve_party(code_raw, name_raw, prefer=prefer)
                                 if blank_party:
-                                    listed_parties.add(blank_party)
+                                    blank_parties.add(blank_party)
                             continue
                         bal_raw = pick(rec, "期初余额", "应付余额", "期初应付")
                         if bal_raw is not None and clean_str(bal_raw) != "":
@@ -921,7 +925,7 @@ class FinanceImporter:
                             if clean_str(code_raw) or clean_str(name_raw):
                                 blank_party = self.resolve_party(code_raw, name_raw, prefer=prefer)
                                 if blank_party:
-                                    listed_parties.add(blank_party)
+                                    blank_parties.add(blank_party)
                             continue
                         ar_bal = pick(rec, "应收余额", "期初应收")
                         ar = (
@@ -979,6 +983,12 @@ class FinanceImporter:
                         saw_combined_sheet = True
             if parsed_party_sheets == 0 or not party_totals:
                 raise ValueError(f"往来期初余额工作簿 {party_file.name} 未解析出任何有效往来单位期初余额，拒绝清空已有往来期初余额")
+            ambiguous_parties = set(party_totals.keys()) & blank_parties
+            if ambiguous_parties:
+                ap0 = next(iter(sorted(ambiguous_parties)))
+                raise ValueError(
+                    f"往来期初余额工作簿 {party_file.name} 中往来单位 {ap0[0]}:{ap0[1]} 同时存在有效余额行与留空余额行（如应收有值而应付留空），拒绝单边覆盖净期初余额，请补全金额或明确填 0 后再导入"
+                )
             is_full_party_opening = saw_combined_sheet or (saw_ar_sheet and saw_ap_sheet)
             opening_note = (
                 "T+ 期初往来余额"
@@ -986,7 +996,7 @@ class FinanceImporter:
                 else ("T+ 期初应收余额" if saw_ar_sheet else "T+ 期初应付余额")
             )
             upsert_keys = [f"{pk}:{pid}" for pk, pid in party_totals.keys()]
-            keep_keys = [f"{pk}:{pid}" for pk, pid in (set(party_totals.keys()) | listed_parties)]
+            keep_keys = [f"{pk}:{pid}" for pk, pid in (set(party_totals.keys()) | blank_parties)]
             if not is_full_party_opening:
                 opposite_note = "T+ 期初应付余额" if saw_ar_sheet else "T+ 期初应收余额"
                 with self.conn.cursor() as cur:
