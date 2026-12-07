@@ -536,37 +536,101 @@ class FinanceImporter:
                     if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
                         self.legacy_po_cash_by_num[po_num].append((did_s, num_s, is_manual))
 
-            # Load optional T+ 销货单*.xlsx creation timestamps so causal dedup matches T+ 创建时间 even when DB created_at is import time
+            # Load optional T+ 销货单*.xlsx creation timestamps & original 现结 settlements for exact historical dedup
             sales_ts_by_num: dict[str, float] = {}
+            sales_xlsx_by_num: dict[str, dict[str, Any]] = {}
             for sf_str in sorted(glob.glob(str(self.data_dir / "**" / "销货单*.xlsx"), recursive=True)):
                 if Path(sf_str).name.startswith("~$"):
                     continue
-                for srec in read_sheet_rows(Path(sf_str), required_col_groups=(("单据编号",),)):
+                sf_path = Path(sf_str)
+                has_sa_cash, sa_cash_by_num = read_cash_settlement_sheet(sf_path, ("收款金额", "现结金额", "实收金额", "金额"))
+                for srec in read_sheet_rows(sf_path, required_col_groups=(("单据编号",),)):
                     snum = clean_str(pick(srec, "单据编号"))
-                    if not snum or snum in sales_ts_by_num:
+                    if not snum:
                         continue
-                    sts = parse_excel_ts(pick(srec, "创建时间"))
-                    if sts is not None:
-                        sales_ts_by_num[snum] = sts
+                    if snum not in sales_ts_by_num:
+                        sts = parse_excel_ts(pick(srec, "创建时间"))
+                        if sts is not None:
+                            sales_ts_by_num[snum] = sts
+                    if has_sa_cash and snum in sa_cash_by_num and snum not in sales_xlsx_by_num:
+                        sa_settlements: list[tuple[str, Decimal]] = []
+                        sa_ok = True
+                        for xj in sa_cash_by_num[snum]:
+                            samt = to_dec(pick(xj, "收款金额", "现结金额", "实收金额", "金额"))
+                            if samt == 0:
+                                continue
+                            sacc = self.resolve_account(pick(xj, "账号名称", "账号", "结算账户", "收款账户"))
+                            if not sacc:
+                                sa_ok = False
+                                break
+                            sa_settlements.append((sacc, samt))
+                        if sa_ok and sa_settlements:
+                            sa_bdate = parse_date(pick(srec, "单据日期"))
+                            sa_party = self.resolve_party(
+                                pick(srec, "结算客户编码", "客户编码"),
+                                pick(srec, "结算客户", "客户"),
+                                prefer="CUSTOMER",
+                            )
+                            sa_scope = self.resolve_scope(pick(srec, "部门", "业务部门", "营业厅"))
+                            sales_xlsx_by_num[snum] = {
+                                "business_date": sa_bdate,
+                                "customer_id": sa_party[1] if sa_party and sa_party[0] == "CUSTOMER" else None,
+                                "hall_id": sa_scope[1] if sa_scope[0] == "HALL" else None,
+                                "note": clean_str(pick(srec, "备注", "表头备注")),
+                                "settlements": sa_settlements,
+                            }
 
-            # Load whole approved sales documents with settlements for exact document-level dedup.
-            # import_record uses target_type='SALES_HEADER' (and status='IMPORTED') for T+-imported sales; restrict dedup to imported sales when present so native ERP sales are never confused with T+ receipts.
+            # Load whole imported sales documents with immutable original settlements for exact document-level dedup:
+            # 1) Prefer sealed MIGRATE_DOCUMENT audit_change snapshot (immune to post-import ERP edits/voids)
+            # 2) Fallback to original T+ 销货单*.xlsx 现结 sheet if no sealed snapshot exists
+            # 3) Fallback to live sales_header + sales_settlement rows
             cur.execute("SELECT EXISTS(SELECT 1 FROM naijue_erp.import_record WHERE target_type = 'SALES_HEADER' AND status = 'IMPORTED')")
             has_sales_import_records = bool(cur.fetchone()[0])
             sales_sql = """
-                SELECT h.id, h.number, h.business_date, h.customer_id, h.hall_id, COALESCE(h.note, ''), h.created_at,
-                       ss.payment_account_id,
-                       CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END AS amt
+                SELECT h.id, h.number,
+                       COALESCE(ac.after_values->'header'->>'business_date', h.business_date::text) AS business_date,
+                       COALESCE(ac.after_values->'header'->>'customer_id', h.customer_id::text) AS customer_id,
+                       CASE WHEN ac.id IS NOT NULL THEN ac.after_values->'header'->>'hall_id' ELSE h.hall_id::text END AS hall_id,
+                       COALESCE(CASE WHEN ac.id IS NOT NULL THEN ac.after_values->'header'->>'note' ELSE h.note END, '') AS note,
+                       h.created_at,
+                       (ac.id IS NOT NULL) AS has_sealed_snapshot,
+                       st.payment_account_id,
+                       st.amt
                 FROM naijue_erp.sales_header h
-                JOIN naijue_erp.sales_settlement ss ON ss.sales_id = h.id
-                WHERE h.status IN ('APPROVED', 'DRAFT', 'VOID') AND ss.amount > 0
+                LEFT JOIN LATERAL (
+                  SELECT ac.id, ac.after_values
+                  FROM naijue_erp.operation_receipt op
+                  JOIN naijue_erp.audit_change ac ON ac.operation_id = op.id
+                  WHERE op.target_type = 'SALES' AND op.target_id = h.id AND op.action = 'MIGRATE_DOCUMENT'
+                  ORDER BY op.id ASC
+                  LIMIT 1
+                ) ac ON true
+                LEFT JOIN LATERAL (
+                  SELECT (s->>'payment_account_id') AS payment_account_id,
+                         CASE WHEN (s->>'direction') = 'REFUND' THEN -((s->>'amount')::numeric) ELSE ((s->>'amount')::numeric) END AS amt,
+                         COALESCE((s->>'line_no')::int, 0) AS line_no
+                  FROM jsonb_array_elements(COALESCE(ac.after_values->'settlements', '[]'::jsonb)) s
+                  WHERE ac.id IS NOT NULL AND ((s->>'amount')::numeric) > 0
+                  UNION ALL
+                  SELECT ss.payment_account_id::text AS payment_account_id,
+                         CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END AS amt,
+                         ss.line_no
+                  FROM naijue_erp.sales_settlement ss
+                  WHERE ac.id IS NULL AND ss.sales_id = h.id AND ss.amount > 0
+                ) st ON true
+                WHERE h.status IN ('APPROVED', 'DRAFT', 'VOID')
             """
             if has_sales_import_records:
                 sales_sql += " AND EXISTS (SELECT 1 FROM naijue_erp.import_record ir WHERE ir.target_type = 'SALES_HEADER' AND ir.status = 'IMPORTED' AND ir.target_id = h.id)"
-            sales_sql += " ORDER BY h.id, ss.line_no"
+            sales_sql += " ORDER BY h.id, st.line_no"
             cur.execute(sales_sql)
             sales_grouped: dict[str, dict[str, Any]] = {}
-            for sid, snum, bdate, cid, hid, snote, screated_at, aid, amt in cur.fetchall():
+            for row in cur.fetchall():
+                sid, snum, bdate, cid, hid, snote, screated_at = row[0], row[1], row[2], row[3], row[4], row[5], row[6]
+                if len(row) >= 10:
+                    has_sealed, aid, amt = bool(row[7]), row[8], row[9]
+                else:
+                    has_sealed, aid, amt = False, row[7], row[8]
                 sid_s = str(sid)
                 entry = sales_grouped.get(sid_s)
                 if entry is None:
@@ -579,11 +643,23 @@ class FinanceImporter:
                         "hall_id": str(hid) if hid else None,
                         "note": clean_str(snote),
                         "created_ts": sales_ts_by_num.get(snum_clean) if snum_clean in sales_ts_by_num else parse_excel_ts(screated_at),
+                        "has_sealed": has_sealed,
                         "settlements": [],
                     }
                     sales_grouped[sid_s] = entry
-                entry["settlements"].append((str(aid), to_dec(amt)))
+                if aid is not None and amt is not None and to_dec(amt) != 0:
+                    entry["settlements"].append((str(aid), to_dec(amt)))
             for entry in sales_grouped.values():
+                if not entry["has_sealed"] and entry["number"] in sales_xlsx_by_num:
+                    xinfo = sales_xlsx_by_num[entry["number"]]
+                    if xinfo["business_date"]:
+                        entry["business_date"] = xinfo["business_date"]
+                    if xinfo["customer_id"]:
+                        entry["customer_id"] = xinfo["customer_id"]
+                    if xinfo["hall_id"]:
+                        entry["hall_id"] = xinfo["hall_id"]
+                    entry["note"] = xinfo["note"]
+                    entry["settlements"] = list(xinfo["settlements"])
                 sig = settlement_signature(entry["settlements"])
                 if not sig:
                     continue
