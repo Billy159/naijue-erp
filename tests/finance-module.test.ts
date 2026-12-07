@@ -344,3 +344,56 @@ test("finance query reader: executes every snapshot query strictly sequentially 
   const profit = await reader.queryProfitReport(actor, { dateFrom: "2026-12-01", dateTo: "2026-12-07", search: "", drillUnitKey: "HQ" }, signal);
   assert.equal(profit.drilldown?.groupSummary.staffPayroll, "501.00");
 });
+
+test("finance query reader: party statement excludes bad-debt/returns/discounts from periodSettled and keeps mid-period OPENING chronological", async () => {
+  const mockPool: PgPool = {
+    async query() { throw new Error("unexpected direct pool.query"); },
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.customer WHERE id = $1::uuid")) {
+            return { rows: [{ id: ID_PARTY, code: "C-001", name: "测试客户" }] };
+          }
+          if (sql.includes("FROM party_movements")) {
+            return {
+              rows: [
+                // 07-10: sales unpaid +500
+                { business_date: "2024-07-10", source_kind: "SALES", document_id: ID_DOC, number: "SA-1", summary: "销货挂账", amount: "500.00", discount_amount: "0.00", net_delta: "500.00", sort_rank: 2 },
+                // 07-15: mid-period opening carry-over +100 (MUST NOT inflate 07-10 running balance)
+                { business_date: "2024-07-15", source_kind: "OPENING", document_id: null, number: "期初结转", summary: "期初往来结余", amount: "100.00", discount_amount: "0.00", net_delta: "100.00", sort_rank: 0 },
+                // 07-18: bad-debt write-off -100 (MUST NOT count as cash periodSettled)
+                { business_date: "2024-07-18", source_kind: "PARTY_ADJUST", document_id: ID_DOC, number: "QZ-1", summary: "坏账核销", amount: "100.00", discount_amount: "0.00", net_delta: "-100.00", sort_rank: 3 },
+                // 07-20: sales return -50 (MUST NOT count as cash periodSettled)
+                { business_date: "2024-07-20", source_kind: "SALES", document_id: ID_DOC, number: "SA-RET", summary: "销售退货", amount: "50.00", discount_amount: "0.00", net_delta: "-50.00", sort_rank: 2 },
+                // 07-25: cash receipt 300 + discount 20 (net_delta = -320, cash periodSettled = 300 only)
+                { business_date: "2024-07-25", source_kind: "RECEIPT", document_id: ID_DOC, number: "SK-1", summary: "回款", amount: "300.00", discount_amount: "20.00", net_delta: "-320.00", sort_rank: 3 },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const stmt = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "CUSTOMER", partyId: ID_PARTY, dateFrom: "2024-07-01", dateTo: "2024-07-31" },
+    new AbortController().signal,
+  );
+  // Mid-period opening on 07-15 MUST NOT be pre-added to 07-01 opening balance
+  assert.equal(stmt.openingNetReceivable, "0.00");
+  assert.equal(stmt.entries[0]?.businessDate, "2024-07-10");
+  assert.equal(stmt.entries[0]?.runningNetReceivable, "500.00");
+  assert.equal(stmt.entries[1]?.sourceKind, "OPENING");
+  assert.equal(stmt.entries[1]?.runningNetReceivable, "600.00");
+  // Cash settled MUST exclude bad-debt (-100), return (-50), and discount (20) -> strictly 300.00
+  assert.equal(stmt.periodIncreaseDebt, "500.00");
+  assert.equal(stmt.periodSettled, "300.00");
+  assert.equal(stmt.closingNetReceivable, "130.00");
+});

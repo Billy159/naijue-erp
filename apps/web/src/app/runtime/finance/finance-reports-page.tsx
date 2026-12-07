@@ -356,6 +356,54 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
   );
 }
 
+const PENDING_DEBT_KEYS_STORAGE = 'naijue.finance.pendingDebtKeys.v1';
+const pendingDebtKeysMemory = new Map<string, string>();
+
+function readPendingDebtKeys(): Map<string, string> {
+  const map = new Map<string, string>(pendingDebtKeysMemory);
+  try {
+    const raw = typeof window !== 'undefined' ? window.sessionStorage?.getItem(PENDING_DEBT_KEYS_STORAGE) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string') {
+            map.set(item[0], item[1]);
+            pendingDebtKeysMemory.set(item[0], item[1]);
+          }
+        }
+      }
+    }
+  } catch { /* ignore storage errors in restricted environments */ }
+  return map;
+}
+
+function writePendingDebtKeys(map: Map<string, string>): void {
+  pendingDebtKeysMemory.clear();
+  const entries = Array.from(map.entries()).slice(-50);
+  for (const [k, v] of entries) pendingDebtKeysMemory.set(k, v);
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(PENDING_DEBT_KEYS_STORAGE, JSON.stringify(entries));
+    }
+  } catch { /* ignore storage errors */ }
+}
+
+function getOrCreatePendingDebtKey(sig: string, newRequestKey: () => string): string {
+  const map = readPendingDebtKeys();
+  const existing = map.get(sig);
+  if (existing) return existing;
+  const created = newRequestKey();
+  map.set(sig, created);
+  writePendingDebtKeys(map);
+  return created;
+}
+
+function clearPendingDebtKey(sig: string): void {
+  const map = readPendingDebtKeys();
+  if (map.delete(sig)) writePendingDebtKeys(map);
+}
+
 /* ============================================================================
  * 2. 往来对账表 (全部 / 供应商 / 客户 + 740px 微信账单式 6 列明细抽屉 + 登记欠账弹窗)
  * ============================================================================ */
@@ -391,7 +439,6 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [debtAmount, setDebtAmount] = useState('');
   const [debtNote, setDebtNote] = useState('');
   const [debtBusy, setDebtBusy] = useState(false);
-  const pendingDebtKeysRef = useRef<Map<string, string>>(new Map());
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) {
@@ -488,11 +535,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (!Number.isFinite(amt) || amt <= 0) { setError('欠款金额必须大于 0'); return; }
     const [pk, pid] = debtPartyKey.split(':');
     const payloadSig = JSON.stringify({ id: debtEditing?.id ?? null, version: debtEditing?.version ?? null, pk, pid, debtDate, debtDirection, amt: amt.toFixed(2), note: debtNote.trim() });
-    let requestKey = pendingDebtKeysRef.current.get(payloadSig);
-    if (!requestKey) {
-      requestKey = newRequestKey();
-      pendingDebtKeysRef.current.set(payloadSig, requestKey);
-    }
+    const requestKey = getOrCreatePendingDebtKey(payloadSig, newRequestKey);
     setDebtBusy(true);
     setError(null);
     try {
@@ -518,14 +561,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           settlements: [],
         },
       });
-      pendingDebtKeysRef.current.delete(payloadSig);
+      clearPendingDebtKey(payloadSig);
       notify(`已保存欠账单 ${res.number}`);
       setDebtModalOpen(false);
       await load();
       if (selectedParty) await loadStatement(selectedParty);
       if (debtListOpen) await loadDebtList();
     } catch (err) {
-      if (!(err instanceof FinanceHttpError && err.kind === 'network')) pendingDebtKeysRef.current.delete(payloadSig);
+      if (!(err instanceof FinanceHttpError && err.kind === 'network')) clearPendingDebtKey(payloadSig);
       handleErr(err);
     } finally {
       setDebtBusy(false);

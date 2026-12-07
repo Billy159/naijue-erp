@@ -167,6 +167,70 @@ ALTER TABLE naijue_erp.finance_operation OWNER TO erp35_owner_20261110_r3;
 -- Upgrade constraints cleanly on DBs that ran an earlier draft of 0003_finance_schema.sql
 DO $$
 BEGIN
+  -- 1) Migrate/clean legacy draft OTHER_PARTY rows before enforcing SUPPLIER/CUSTOMER-only CHECK constraints
+  IF to_regclass('naijue_erp.other_party') IS NOT NULL THEN
+    -- Remap finance_document rows whose legacy other_party.code matches an existing customer or supplier
+    UPDATE naijue_erp.finance_document d
+    SET party_kind = 'CUSTOMER', party_id = c.id
+    FROM naijue_erp.other_party op
+    JOIN naijue_erp.customer c ON c.code = op.code
+    WHERE d.party_kind = 'OTHER_PARTY' AND d.party_id = op.id;
+
+    UPDATE naijue_erp.finance_document d
+    SET party_kind = 'SUPPLIER', party_id = s.id
+    FROM naijue_erp.other_party op
+    JOIN naijue_erp.supplier s ON s.code = op.code
+    WHERE d.party_kind = 'OTHER_PARTY' AND d.party_id = op.id;
+
+    -- Remap finance_opening_party rows whose legacy other_party.code matches an existing customer or supplier
+    INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note)
+    SELECT 'CUSTOMER', c.id, MIN(fop.opening_date), SUM(fop.net_receivable), MAX(fop.note)
+    FROM naijue_erp.finance_opening_party fop
+    JOIN naijue_erp.other_party op ON fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id
+    JOIN naijue_erp.customer c ON c.code = op.code
+    GROUP BY c.id
+    ON CONFLICT (party_kind, party_id) DO UPDATE SET
+      net_receivable = naijue_erp.finance_opening_party.net_receivable + EXCLUDED.net_receivable;
+
+    INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note)
+    SELECT 'SUPPLIER', s.id, MIN(fop.opening_date), SUM(fop.net_receivable), MAX(fop.note)
+    FROM naijue_erp.finance_opening_party fop
+    JOIN naijue_erp.other_party op ON fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id
+    JOIN naijue_erp.supplier s ON s.code = op.code
+    WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.customer c WHERE c.code = op.code)
+    GROUP BY s.id
+    ON CONFLICT (party_kind, party_id) DO UPDATE SET
+      net_receivable = naijue_erp.finance_opening_party.net_receivable + EXCLUDED.net_receivable;
+  END IF;
+
+  DELETE FROM naijue_erp.finance_opening_party WHERE party_kind NOT IN ('SUPPLIER', 'CUSTOMER');
+  DELETE FROM naijue_erp.finance_document WHERE party_kind IS NOT NULL AND party_kind NOT IN ('SUPPLIER', 'CUSTOMER');
+  DROP TABLE IF EXISTS naijue_erp.other_party CASCADE;
+
+  -- 2) Deduplicate legacy companion docs sharing the same source_number before creating unique index
+  DELETE FROM naijue_erp.finance_document d
+  WHERE d.source_number IS NOT NULL
+    AND d.version = 1
+    AND d.number ~ '-(AP|RF|DR|ZZ[0-9]*|EX|IN|ZIN)$'
+    AND EXISTS (
+      SELECT 1 FROM naijue_erp.finance_document p
+      WHERE p.source_number = d.source_number AND p.id <> d.id
+    );
+
+  WITH ranked AS (
+    SELECT id, source_number,
+           ROW_NUMBER() OVER (
+             PARTITION BY source_number
+             ORDER BY version DESC, (number ~ '-(AP|RF|DR|ZZ[0-9]*|EX|IN|ZIN)$') ASC, created_at ASC, id ASC
+           ) AS rn
+    FROM naijue_erp.finance_document
+    WHERE source_number IS NOT NULL
+  )
+  UPDATE naijue_erp.finance_document d
+  SET source_number = d.source_number || '#legacy:' || d.id::text
+  FROM ranked r
+  WHERE d.id = r.id AND r.rn > 1;
+
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_party_kind_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
     ALTER TABLE naijue_erp.finance_document DROP CONSTRAINT finance_document_party_kind_check;
   END IF;
