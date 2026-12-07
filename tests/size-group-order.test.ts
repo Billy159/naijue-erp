@@ -55,6 +55,8 @@ test('sizeGroupRank and sizeGroupLabelRank handle code, name, label, unranked, a
 
   assert.equal(sizeGroupLabelRank('男装上衣尺码'), 1);
   assert.equal(sizeGroupLabelRank('配饰均码'), 4);
+  assert.equal(sizeGroupLabelRank('男装上衣尺码\u3000'), UNRANKED_SIZE_GROUP_RANK);
+  assert.equal(sizeGroupLabelRank('男装上衣尺码 '), UNRANKED_SIZE_GROUP_RANK);
   assert.equal(sizeGroupLabelRank('鞋码'), UNRANKED_SIZE_GROUP_RANK);
   assert.equal(sizeGroupLabelRank(undefined), UNKNOWN_SIZE_GROUP_RANK);
 });
@@ -66,9 +68,9 @@ test('SQL generators produce exact rank order expressions', () => {
   assert.match(withAlias, /WHEN upper\(g\.code\) = 'KIDS' OR g\.name = '童装尺码' THEN 5/);
 
   const labelSql = sizeGroupLabelRankSql('g.name');
-  assert.match(labelSql, /WHEN btrim\(g\.name\) = '男装上衣尺码' THEN 1/);
-  assert.match(labelSql, /WHEN btrim\(g\.name\) = '配饰均码' THEN 4/);
-  assert.match(labelSql, /WHEN btrim\(g\.name\) = '童装尺码' THEN 5/);
+  assert.match(labelSql, /WHEN g\.name = '男装上衣尺码' THEN 1/);
+  assert.match(labelSql, /WHEN g\.name = '配饰均码' THEN 4/);
+  assert.match(labelSql, /WHEN g\.name = '童装尺码' THEN 5/);
 });
 
 test('inventory export and print always order sections by canonical size group rank', () => {

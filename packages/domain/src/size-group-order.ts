@@ -48,10 +48,8 @@ export function sizeGroupRank(input: SizeGroupOrderKey | string | null | undefin
 }
 
 export function sizeGroupLabelRank(label: string | null | undefined): number {
-  if (label == null) return UNKNOWN_SIZE_GROUP_RANK;
-  const trimmed = label.trim();
-  if (!trimmed) return UNKNOWN_SIZE_GROUP_RANK;
-  return RANK_BY_NAME.get(trimmed) ?? UNRANKED_SIZE_GROUP_RANK;
+  if (label == null || label.length === 0) return UNKNOWN_SIZE_GROUP_RANK;
+  return RANK_BY_NAME.get(label) ?? UNRANKED_SIZE_GROUP_RANK;
 }
 
 export function compareSizeGroupRank(
@@ -73,7 +71,7 @@ export function sizeGroupRankSql(alias = ''): string {
 /** Fixed-column SQL CASE expression matching sizeGroupLabelRank() for queries exposing only sizeGroup.label. */
 export function sizeGroupLabelRankSql(nameExpr: string): string {
   const clauses = CANONICAL_SIZE_GROUP_ORDER.map(
-    entry => `WHEN btrim(${nameExpr}) = '${entry.name}' THEN ${entry.rank}`,
+    entry => `WHEN ${nameExpr} = '${entry.name}' THEN ${entry.rank}`,
   ).join(' ');
   return `CASE ${clauses} ELSE ${UNRANKED_SIZE_GROUP_RANK} END`;
 }
