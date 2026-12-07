@@ -68,7 +68,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     setBusy(true);
     try {
       const r = await client.withdrawOrder(id, hallId), next: Record<string, CartItem> = {};
-      for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? 0 };
+      for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: colorLabelOf(l), sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? null };
       setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
       try { setOrders((await client.listOrders(hallId)).items); } catch {}
     } catch (e) { showToast(e instanceof Error ? e.message : '撤回失败'); try { setOrders((await client.listOrders(hallId)).items); } catch {} } finally { setBusy(false); }
