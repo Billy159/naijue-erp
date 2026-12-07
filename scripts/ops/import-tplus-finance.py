@@ -702,6 +702,22 @@ def build_migration_sql(
                 )
         stats[f"doc_{doc_kind}"] += 1
 
+    def cleanup_stale_zz(num: str, keep_count: int) -> None:
+        if keep_count <= 0:
+            lines.append(
+                f"DELETE FROM naijue_erp.finance_document "
+                f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
+                f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')};"
+            )
+        else:
+            kept = ", ".join(sql_str(f"T-{num}-ZZ{i}") for i in range(1, keep_count + 1))
+            lines.append(
+                f"DELETE FROM naijue_erp.finance_document "
+                f"WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1 "
+                f"AND source_number = {sql_str(num)} AND number LIKE {sql_str(f'T-{num}-ZZ%')} "
+                f"AND number NOT IN ({kept});"
+            )
+
     # Emit any multi-account extra purchase cash settlements (both payments and return refunds)
     for cash_key, pdate, sup_id, acc_id, amt in (ps_extra_payments if os.path.exists(purchase_xlsx) else []):
         is_refund = amt < ZERO
@@ -829,6 +845,15 @@ def build_migration_sql(
                             source_number=num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                         )
+                    n_item[1] = n_rem
+                cleanup_stale_zz(num, t_idx)
+                rem_pos = sum((Decimal(item[1]) for item in pos_c if Decimal(item[1]) > ZERO), ZERO)
+                rem_neg = sum((Decimal(item[1]) for item in neg_c if Decimal(item[1]) > ZERO), ZERO)
+                if rem_pos > ZERO or rem_neg > ZERO:
+                    raise ValueError(
+                        f"Unsupported unmatched cash movement (outflow={rem_pos}, inflow={rem_neg}) "
+                        f"on zero-net expense document {num}"
+                    )
                 continue
 
             if net_bill < ZERO:
@@ -864,6 +889,7 @@ def build_migration_sql(
                         )
                     if o_rem > ZERO:
                         raise ValueError(f"Unsupported net cash outflow ({o_rem}) on red-ink expense refund {num}")
+                cleanup_stale_zz(num, t_idx)
                 refund_settlements = [(str(aid), Decimal(rem)) for aid, rem in inflow_list if Decimal(rem) > ZERO]
                 refund_cash_sum = sum((a for _, a in refund_settlements), ZERO)
                 if default_inc_cat:
@@ -895,6 +921,12 @@ def build_migration_sql(
                             source_number=num,
                             source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                             require_parent_synced_number=f"T-{num}",
+                        )
+                    else:
+                        lines.append(
+                            f"DELETE FROM naijue_erp.finance_document "
+                            f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
+                            f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
                         )
                 continue
 
@@ -930,6 +962,7 @@ def build_migration_sql(
                     )
                 if i_rem > ZERO:
                     extra_inflows.append((str(i_item[0]), i_rem))
+            cleanup_stale_zz(num, t_idx)
             settlements = [(str(aid), Decimal(rem)) for aid, rem in out_list if Decimal(rem) > ZERO]
             # Never fabricate or overwrite cash settlements on partially paid or unpaid expenses
             settle_sum = sum((a for _, a in settlements), ZERO)
@@ -1001,7 +1034,7 @@ def build_migration_sql(
                     f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
                 )
 
-    # 7. Payments (单据/付款单.xlsx) — preserve every original payment verbatim; never import truncated partial docs if any account is unmatched
+    # 7. Payments (单据/付款单.xlsx) — preserve positive payments, red-ink supplier refunds, mixed-account nets, and signed discounts
     fk_path = os.path.join(docs_dir, "付款单.xlsx")
     if os.path.exists(fk_path):
         fk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(fk_path).values())), "单据编号")
@@ -1020,13 +1053,19 @@ def build_migration_sql(
                     "date": excel_date_to_iso(r.get("单据日期")),
                     "sup_code": sup_code,
                     "sup_name": sup_name,
-                    "discount": max(ZERO, disc),
+                    "discount": disc,
                     "note": r.get("备注", "").strip() or None,
                     "creator": r.get("业务员", "").strip() or None,
                     "settlements": [],
                     "has_unmatched_account": False,
                 }
-            if amt > ZERO:
+            elif disc != ZERO:
+                prev_disc = Decimal(fk_grouped[num]["discount"])  # type: ignore[arg-type]
+                if prev_disc == ZERO:
+                    fk_grouped[num]["discount"] = disc
+                elif prev_disc != disc:
+                    raise ValueError(f"Conflicting discount amounts ({prev_disc} vs {disc}) on payment document {num}")
+            if amt != ZERO:
                 if acc_id:
                     fk_grouped[num]["settlements"].append((acc_id, amt))  # type: ignore[union-attr]
                 else:
@@ -1036,27 +1075,147 @@ def build_migration_sql(
             if info["has_unmatched_account"]:
                 stats["skipped_unmatched_account_docs"] += 1
                 continue
-            settlements: list[tuple[str, Decimal]] = info["settlements"]  # type: ignore[assignment]
-            total = sum((a for _, a in settlements), ZERO)
-            if total <= ZERO:
-                continue
-            pkind, pid = resolve_party(str(info["sup_code"]), str(info["sup_name"]), "SUPPLIER")
-            emit_finance_doc(
-                doc_key=f"TPLUS_FK:{num}",
-                number=f"T-{num}",
-                doc_kind="PAYMENT",
-                business_date=str(info["date"]),
-                party_kind=pkind,
-                party_id=pid,
-                total_amount=total,
-                discount_amount=Decimal(info["discount"]),  # type: ignore[arg-type]
-                note=info["note"] if isinstance(info["note"], str) else None,
-                source_number=num,
-                source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                settlements=settlements,
-            )
+            raw_settlements: list[tuple[str, Decimal]] = info["settlements"]  # type: ignore[assignment]
+            acc_net: dict[str, Decimal] = {}
+            for aid, a in raw_settlements:
+                acc_net[aid] = acc_net.get(aid, ZERO) + a
+            pos_list = sorted([[aid, v] for aid, v in acc_net.items() if v > ZERO], key=lambda x: x[1], reverse=True)
+            neg_list = sorted([[aid, -v] for aid, v in acc_net.items() if v < ZERO], key=lambda x: x[1], reverse=True)
+            t_idx = 0
+            for n_item in neg_list:
+                n_rem = Decimal(n_item[1])
+                for p_item in pos_list:
+                    if n_rem <= ZERO:
+                        break
+                    p_rem = Decimal(p_item[1])
+                    if p_rem <= ZERO:
+                        continue
+                    take = min(p_rem, n_rem)
+                    p_item[1] = p_rem - take
+                    n_rem = n_rem - take
+                    t_idx += 1
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_FK_XFER:{num}:{t_idx}",
+                        number=f"T-{num}-ZZ{t_idx}",
+                        doc_kind="ACCOUNT_TRANSFER",
+                        business_date=str(info["date"]),
+                        from_account_id=str(p_item[0]),
+                        to_account_id=str(n_item[0]),
+                        total_amount=take,
+                        note=f"[原T+付款单跨户结算调账] {num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    )
+                n_item[1] = n_rem
+            cleanup_stale_zz(num, t_idx)
 
-    # 8. Non-retail Receipts (单据/收款单.xlsx) — exclude AC-05 POS retail auto-receipts already in sales_settlement
+            pos_settlements = [(str(aid), Decimal(rem)) for aid, rem in pos_list if Decimal(rem) > ZERO]
+            neg_settlements = [(str(aid), Decimal(rem)) for aid, rem in neg_list if Decimal(rem) > ZERO]
+            net_cash = sum((a for _, a in pos_settlements), ZERO) - sum((a for _, a in neg_settlements), ZERO)
+            disc = Decimal(info["discount"])  # type: ignore[arg-type]
+            pkind, pid = resolve_party(str(info["sup_code"]), str(info["sup_name"]), "SUPPLIER")
+            base_note = info["note"] if isinstance(info["note"], str) else None
+
+            if net_cash > ZERO:
+                emit_finance_doc(
+                    doc_key=f"TPLUS_FK:{num}",
+                    number=f"T-{num}",
+                    doc_kind="PAYMENT",
+                    business_date=str(info["date"]),
+                    party_kind=pkind,
+                    party_id=pid,
+                    total_amount=net_cash,
+                    discount_amount=disc if disc > ZERO else ZERO,
+                    note=base_note,
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    settlements=pos_settlements,
+                )
+                if disc < ZERO:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_FK_DR:{num}",
+                        number=f"T-{num}-DR",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
+                        adjust_direction="PAYABLE_UP",
+                        total_amount=-disc,
+                        note=f"[原T+付款单负折让调账] {base_note or num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        require_parent_synced_number=f"T-{num}",
+                    )
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                    )
+            elif net_cash < ZERO:
+                emit_finance_doc(
+                    doc_key=f"TPLUS_FK:{num}",
+                    number=f"T-{num}",
+                    doc_kind="RECEIPT",
+                    business_date=str(info["date"]),
+                    party_kind=pkind,
+                    party_id=pid,
+                    total_amount=-net_cash,
+                    discount_amount=-disc if disc < ZERO else ZERO,
+                    note=f"[原T+红字付款单退款] {base_note or num}",
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    settlements=neg_settlements,
+                )
+                if disc > ZERO:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_FK_DR:{num}",
+                        number=f"T-{num}-DR",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
+                        adjust_direction="PAYABLE_DOWN",
+                        total_amount=disc,
+                        note=f"[原T+红字付款单折让调账] {base_note or num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        require_parent_synced_number=f"T-{num}",
+                    )
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                    )
+            else:
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                )
+                if disc != ZERO:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_FK:{num}",
+                        number=f"T-{num}",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
+                        adjust_direction="PAYABLE_DOWN" if disc > ZERO else "PAYABLE_UP",
+                        total_amount=abs(disc),
+                        note=f"[原T+付款单纯折让] {base_note or num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    )
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1;"
+                    )
+
+    # 8. Non-retail Receipts (单据/收款单.xlsx) — exclude AC-05 POS retail auto-receipts already in sales_settlement;
+    # preserve positive receipts, red-ink customer refunds, mixed-account nets, and signed discounts
     sk_path = os.path.join(docs_dir, "收款单.xlsx")
     if os.path.exists(sk_path):
         sk_rows = rows_as_dicts(next(iter(read_xlsx_sheets(sk_path).values())), "单据编号")
@@ -1079,13 +1238,19 @@ def build_migration_sql(
                     "date": excel_date_to_iso(r.get("单据日期")),
                     "ccode": ccode,
                     "cname": cname,
-                    "discount": max(ZERO, disc),
+                    "discount": disc,
                     "note": r.get("备注", "").strip() or None,
                     "creator": r.get("业务员", "").strip() or None,
                     "settlements": [],
                     "has_unmatched_account": False,
                 }
-            if amt > ZERO:
+            elif disc != ZERO:
+                prev_disc = Decimal(sk_grouped[num]["discount"])  # type: ignore[arg-type]
+                if prev_disc == ZERO:
+                    sk_grouped[num]["discount"] = disc
+                elif prev_disc != disc:
+                    raise ValueError(f"Conflicting discount amounts ({prev_disc} vs {disc}) on receipt document {num}")
+            if amt != ZERO:
                 if acc_id:
                     sk_grouped[num]["settlements"].append((acc_id, amt))  # type: ignore[union-attr]
                 else:
@@ -1095,25 +1260,144 @@ def build_migration_sql(
             if info["has_unmatched_account"]:
                 stats["skipped_unmatched_account_docs"] += 1
                 continue
-            settlements = info["settlements"]  # type: ignore[assignment]
-            total = sum((a for _, a in settlements), ZERO)
-            if total <= ZERO:
-                continue
+            raw_settlements = info["settlements"]  # type: ignore[assignment]
+            acc_net = {}
+            for aid, a in raw_settlements:
+                acc_net[aid] = acc_net.get(aid, ZERO) + a
+            pos_list = sorted([[aid, v] for aid, v in acc_net.items() if v > ZERO], key=lambda x: x[1], reverse=True)
+            neg_list = sorted([[aid, -v] for aid, v in acc_net.items() if v < ZERO], key=lambda x: x[1], reverse=True)
+            t_idx = 0
+            for n_item in neg_list:
+                n_rem = Decimal(n_item[1])
+                for p_item in pos_list:
+                    if n_rem <= ZERO:
+                        break
+                    p_rem = Decimal(p_item[1])
+                    if p_rem <= ZERO:
+                        continue
+                    take = min(p_rem, n_rem)
+                    p_item[1] = p_rem - take
+                    n_rem = n_rem - take
+                    t_idx += 1
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SK_XFER:{num}:{t_idx}",
+                        number=f"T-{num}-ZZ{t_idx}",
+                        doc_kind="ACCOUNT_TRANSFER",
+                        business_date=str(info["date"]),
+                        from_account_id=str(n_item[0]),
+                        to_account_id=str(p_item[0]),
+                        total_amount=take,
+                        note=f"[原T+收款单跨户结算调账] {num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    )
+                n_item[1] = n_rem
+            cleanup_stale_zz(num, t_idx)
+
+            pos_settlements = [(str(aid), Decimal(rem)) for aid, rem in pos_list if Decimal(rem) > ZERO]
+            neg_settlements = [(str(aid), Decimal(rem)) for aid, rem in neg_list if Decimal(rem) > ZERO]
+            net_cash = sum((a for _, a in pos_settlements), ZERO) - sum((a for _, a in neg_settlements), ZERO)
+            disc = Decimal(info["discount"])  # type: ignore[arg-type]
             pkind, pid = resolve_party(str(info["ccode"]), str(info["cname"]), "CUSTOMER")
-            emit_finance_doc(
-                doc_key=f"TPLUS_SK:{num}",
-                number=f"T-{num}",
-                doc_kind="RECEIPT",
-                business_date=str(info["date"]),
-                party_kind=pkind,
-                party_id=pid,
-                total_amount=total,
-                discount_amount=Decimal(info["discount"]),  # type: ignore[arg-type]
-                note=info["note"] if isinstance(info["note"], str) else None,
-                source_number=num,
-                source_creator=info["creator"] if isinstance(info["creator"], str) else None,
-                settlements=settlements,
-            )
+            base_note = info["note"] if isinstance(info["note"], str) else None
+
+            if net_cash > ZERO:
+                emit_finance_doc(
+                    doc_key=f"TPLUS_SK:{num}",
+                    number=f"T-{num}",
+                    doc_kind="RECEIPT",
+                    business_date=str(info["date"]),
+                    party_kind=pkind,
+                    party_id=pid,
+                    total_amount=net_cash,
+                    discount_amount=disc if disc > ZERO else ZERO,
+                    note=base_note,
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    settlements=pos_settlements,
+                )
+                if disc < ZERO:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SK_DR:{num}",
+                        number=f"T-{num}-DR",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
+                        adjust_direction="RECEIVABLE_UP",
+                        total_amount=-disc,
+                        note=f"[原T+收款单负折让调账] {base_note or num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        require_parent_synced_number=f"T-{num}",
+                    )
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                    )
+            elif net_cash < ZERO:
+                emit_finance_doc(
+                    doc_key=f"TPLUS_SK:{num}",
+                    number=f"T-{num}",
+                    doc_kind="PAYMENT",
+                    business_date=str(info["date"]),
+                    party_kind=pkind,
+                    party_id=pid,
+                    total_amount=-net_cash,
+                    discount_amount=-disc if disc < ZERO else ZERO,
+                    note=f"[原T+红字收款单退款] {base_note or num}",
+                    source_number=num,
+                    source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    settlements=neg_settlements,
+                )
+                if disc > ZERO:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SK_DR:{num}",
+                        number=f"T-{num}-DR",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
+                        adjust_direction="RECEIVABLE_DOWN",
+                        total_amount=disc,
+                        note=f"[原T+红字收款单折让调账] {base_note or num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                        require_parent_synced_number=f"T-{num}",
+                    )
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                    )
+            else:
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE number = {sql_str(f'T-{num}-DR')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                )
+                if disc != ZERO:
+                    emit_finance_doc(
+                        doc_key=f"TPLUS_SK:{num}",
+                        number=f"T-{num}",
+                        doc_kind="PARTY_ADJUST",
+                        business_date=str(info["date"]),
+                        party_kind=pkind,
+                        party_id=pid,
+                        adjust_direction="RECEIVABLE_DOWN" if disc > ZERO else "RECEIVABLE_UP",
+                        total_amount=abs(disc),
+                        note=f"[原T+收款单纯折让] {base_note or num}",
+                        source_number=num,
+                        source_creator=info["creator"] if isinstance(info["creator"], str) else None,
+                    )
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' AND version = 1;"
+                    )
 
     # 10. Other Income & Bank Loans (单据/收入单.xlsx)
     sr_path = os.path.join(docs_dir, "收入单.xlsx")
@@ -1222,6 +1506,7 @@ def build_migration_sql(
                     source_number=num,
                     source_creator=info["creator"] if isinstance(info["creator"], str) else None,
                 )
+            cleanup_stale_zz(num, len(mixed_transfers))
             if leftover_counter:
                 left_total = sum((a for _, a in leftover_counter), ZERO)
                 if expect_inflow:

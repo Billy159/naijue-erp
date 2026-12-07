@@ -389,3 +389,94 @@ test("finance store: enforces finance_category kind vs stat_group invariant on E
     /其他收入项目只能归入其他收入统计分组/,
   );
 });
+
+test("finance store: syncs paired T-*-AP on TPLUS_HISTORY OTHER_INCOME lifecycle and blocks direct AP edits", async () => {
+  const actor = { accountId: "00000000-0000-4000-8000-000000000001" as never, hallId: null };
+  const pairedApId = "00000000-0000-4000-8000-000000000099";
+  const updates: Array<{ sql: string; params: unknown[] | undefined }> = [];
+
+  const makeStore = (target: "PARENT" | "PAIRED_AP") => new PostgresFinanceStore({
+    async connect() {
+      return {
+        async query(sql: string, params?: unknown[]) {
+          if (sql.includes("finance:identity")) {
+            return {
+              rows: [{
+                account_id: actor.accountId,
+                staff_id: "00000000-0000-4000-8000-000000000002",
+                login_enabled: true,
+                staff_name: "测试财务",
+                role: "FINANCE",
+                employment_status: "在职",
+                hall_id: null,
+                hall_enabled: null,
+              }],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE")) {
+            if (target === "PARENT") {
+              return {
+                rows: [{
+                  id: ID_DOC,
+                  number: "T-BE-2024-11-0047",
+                  doc_kind: "OTHER_INCOME",
+                  origin_kind: "TPLUS_HISTORY",
+                  status: "APPROVED",
+                  total_amount: "3080.00",
+                  version: 1,
+                }],
+              };
+            }
+            return {
+              rows: [{
+                id: pairedApId,
+                number: "T-BE-2024-11-0047-AP",
+                doc_kind: "PARTY_ADJUST",
+                origin_kind: "TPLUS_HISTORY",
+                status: "APPROVED",
+                total_amount: "3080.00",
+                version: 1,
+              }],
+            };
+          }
+          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('EXPENSE', 'OTHER_INCOME')")) {
+            return { rows: [{ id: ID_DOC }] };
+          }
+          if (sql.includes("WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST'")) {
+            return { rows: [{ id: pairedApId, status: "APPROVED", version: 1 }] };
+          }
+          if (sql.includes("UPDATE naijue_erp.finance_document SET")) {
+            updates.push({ sql, params });
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as never);
+
+  // Direct unapprove on paired T-*-AP whose parent is OTHER_INCOME must be blocked
+  await assert.rejects(
+    () => makeStore("PAIRED_AP").executeDocumentCommand(actor, {
+      action: "UNAPPROVE",
+      requestKey: "rk-ap-block",
+      id: pairedApId,
+      expectedVersion: 1,
+    }, "2026-12-07T08:00:00.000Z"),
+    /自动联动生成/,
+  );
+
+  // Unapproving parent TPLUS_HISTORY OTHER_INCOME must sync paired T-*-AP to DRAFT
+  await makeStore("PARENT").executeDocumentCommand(actor, {
+    action: "UNAPPROVE",
+    requestKey: "rk-oi-unapprove",
+    id: ID_DOC,
+    expectedVersion: 1,
+  }, "2026-12-07T08:00:00.000Z");
+
+  assert.equal(updates.length, 2);
+  assert.equal(updates[0]!.params?.[0], ID_DOC);
+  assert.equal(updates[0]!.params?.[1], "DRAFT");
+  assert.equal(updates[1]!.params?.[0], pairedApId);
+  assert.equal(updates[1]!.params?.[1], "DRAFT");
+});
