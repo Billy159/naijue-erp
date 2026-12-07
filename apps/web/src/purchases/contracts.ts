@@ -80,6 +80,7 @@ export interface PurchaseSupplierCandidateDto {
 export interface PurchaseProductDefaultDto {
   readonly productId: string; readonly purchasePrice: string | null;
   readonly supplierId: string | null; readonly supplierName: string | null; readonly supplierEnabled: boolean | null;
+  readonly hasAnySkus?: boolean;
 }
 export interface PurchaseCommandResultDto {
   readonly operationId: string; readonly purchaseId: string; readonly version: number;

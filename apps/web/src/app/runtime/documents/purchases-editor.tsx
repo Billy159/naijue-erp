@@ -311,7 +311,9 @@ export function PurchasesEditor(p: {
       if (signal.aborted) return;
       setWarehouses(res.items);
       if (!initH && res.items.length > 0) {
-        const preferred = res.items.find(w => w.name === '多立方总仓' || w.name.includes('多立方总仓'))
+        const preferred = res.items.find(w => w.name === '多立方总仓')
+          ?? res.items.find(w => w.name === '杭州多立方总仓')
+          ?? res.items.find(w => w.name.includes('多立方总仓'))
           ?? res.items.find(w => w.name.includes('总仓'))
           ?? res.items[0]!;
         setWarehouse(prev => prev ?? { id: preferred.id, name: preferred.name });
@@ -359,14 +361,16 @@ export function PurchasesEditor(p: {
       .finally(() => setProdLoading(false));
   };
 
-  const applyProductDefaults = async (productId: string): Promise<string> => {
+  const readProductDefaultInfo = async (productId: string): Promise<{ readonly purchasePrice: string; readonly hasAnySkus: boolean | undefined }> => {
     const res = await p.client.readProductDefaults([productId], p.scope.signal);
     const item = res.items[0];
     if (item?.supplierId && item.supplierName && item.supplierEnabled) {
       setSupplier(prev => prev ?? { id: item.supplierId!, name: item.supplierName! });
     }
-    return item?.purchasePrice ?? '';
+    return { purchasePrice: item?.purchasePrice ?? '', hasAnySkus: item?.hasAnySkus };
   };
+
+  const applyProductDefaults = async (productId: string): Promise<string> => (await readProductDefaultInfo(productId)).purchasePrice;
 
   const loadAllProductSkus = async (productId: CurrentFormProduct['id']): Promise<CurrentFormSku[]> => {
     const first = await p.currentForm.readProductSkus({ context: { kind: 'TRANSFER' }, productId, page: 1, pageSize: 20 }, p.scope.signal);
@@ -405,11 +409,17 @@ export function PurchasesEditor(p: {
   const selectProduct = async (prod: CurrentFormProduct) => {
     setProdOpen(false); setProdQuery(`${prod.code} ${prod.name}`); setError('');
     try {
-      const [skus, defaultPrice] = await Promise.all([
+      const [skus, defaults] = await Promise.all([
         loadAllProductSkus(prod.id),
-        applyProductDefaults(prod.id),
+        readProductDefaultInfo(prod.id),
       ]);
+      const defaultPrice = defaults.purchasePrice;
       if (skus.length === 0) {
+        if (defaults.hasAnySkus !== false) {
+          setError('该商品现有规格均已停用，请先在商品信息中启用规格后再录入。');
+          setProdQuery(''); setPendingProd(null);
+          return;
+        }
         const [fallbackColors, fallbackFits] = await Promise.all([
           loadEnabledSettings('colors'),
           loadEnabledSettings('fits'),

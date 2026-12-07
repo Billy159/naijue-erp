@@ -283,7 +283,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
       const limitIdx = values.push(params.pageSize);
       const offsetIdx = values.push(String((params.page - 1) * params.pageSize));
       const rows = (await query(`SELECT w.id, w.name, w.hall_id, wh.name AS hall_name, w.enabled, wh.enabled AS hall_enabled ${from}
-        ORDER BY CASE WHEN w.name = '多立方总仓' OR strpos(w.name, '多立方总仓') > 0 THEN 0 WHEN strpos(w.name, '总仓') > 0 THEN 1 ELSE 2 END, w.name, w.id LIMIT $${limitIdx} OFFSET $${offsetIdx}::bigint`, values)).rows;
+        ORDER BY CASE WHEN w.name = '多立方总仓' THEN 0 WHEN w.name = '杭州多立方总仓' THEN 1 WHEN strpos(w.name, '多立方总仓') > 0 THEN 2 WHEN strpos(w.name, '总仓') > 0 THEN 3 ELSE 4 END, w.name, w.id LIMIT $${limitIdx} OFFSET $${offsetIdx}::bigint`, values)).rows;
       return {
         page: params.page, pageSize: params.pageSize, exactTotal,
         items: rows.map(r => ({
@@ -296,7 +296,8 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
   async readProductDefaults(read: PurchaseQueryContext<PurchaseProductDefaultsQuery>): Promise<PurchaseProductDefaultsResult> {
     return this.snapshot(read, async query => {
       const rows = (await query(`SELECT p.id AS product_id, p.purchase_price::text AS purchase_price,
-        p.supplier_id, sp.name AS supplier_name, sp.enabled AS supplier_enabled
+        p.supplier_id, sp.name AS supplier_name, sp.enabled AS supplier_enabled,
+        EXISTS (SELECT 1 FROM naijue_erp.sku s WHERE s.product_id = p.id) AS has_any_skus
         FROM naijue_erp.product p
         LEFT JOIN naijue_erp.supplier sp ON sp.id = p.supplier_id
         WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL`, [[...read.parameters.productIds]])).rows;
@@ -307,6 +308,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
           supplierId: nullableId("supplier", r.supplier_id),
           supplierName: nullableString(r.supplier_name),
           supplierEnabled: r.supplier_enabled === null ? null : booleanValue(r.supplier_enabled),
+          hasAnySkus: booleanValue(r.has_any_skus),
         })),
       };
     });
