@@ -1382,3 +1382,108 @@ test('SalesScanner drawer supports continuous scan, reports dropped queued codes
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('PurchasesList renders category tags matching TransfersList instead of raw product codes, with +N popover', async () => {
+  // @ts-expect-error jsdom has no bundled @types in this repo
+  const { JSDOM } = await import('jsdom') as unknown as {
+    JSDOM: new (html: string, options?: { url?: string; pretendToBeVisual?: boolean }) => {
+      window: Record<string, unknown> & { document: Document; HTMLElement: { prototype: { scrollTo: () => void } }; close: () => void };
+    };
+  };
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://erp.example.test/', pretendToBeVisual: true });
+  dom.window.HTMLElement.prototype.scrollTo = () => {};
+  const restoreGlobals = installDomGlobals(dom.window);
+  const temp = await mkdtemp(path.join(tmpdir(), 'naijue-purchase-list-cat-dom-'));
+  await symlink(path.join(REPO_ROOT, 'node_modules'), path.join(temp, 'node_modules'));
+  let root: { render(node: unknown): void; unmount(): void } | undefined;
+  let actFn: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
+  try {
+    const outfile = path.join(temp, 'purchase-list-entry.mjs');
+    await build({
+      stdin: {
+        contents: `
+          export { createElement, act } from 'react';
+          export { createRoot } from 'react-dom/client';
+          export { PurchasesList } from './apps/web/src/app/runtime/documents/purchases-list.tsx';
+          export { emptyPurchaseFilter } from './apps/web/src/purchases/contracts.ts';
+        `,
+        resolveDir: REPO_ROOT,
+        sourcefile: 'purchase-list-entry.tsx',
+      },
+      outfile, bundle: true, format: 'esm', platform: 'browser', jsx: 'automatic',
+      external: ['react', 'react-dom', 'react-dom/*'],
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+      plugins: [{
+        name: 'stub-list-controls',
+        setup(b) {
+          b.onLoad({ filter: /ui\/source-control\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceControl = () => null;' }));
+          b.onLoad({ filter: /documents\/source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate = () => null; export const SourceMulti = () => null;' }));
+          b.onLoad({ filter: /ui\/pagination\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const Pagination = (p: { summary?: unknown }) => <div data-test-summary>{p.summary as never}</div>;' }));
+        },
+      }],
+      loader: { '.css': 'text' }, logLevel: 'warning',
+    });
+    const mod = await import(pathToFileURL(outfile).href) as {
+      createElement: (type: unknown, props: Record<string, unknown>) => unknown;
+      act: (work: () => Promise<void> | void) => Promise<void>;
+      createRoot: (el: Element) => { render(node: unknown): void; unmount(): void };
+      PurchasesList: unknown;
+      emptyPurchaseFilter: () => Record<string, unknown>;
+    };
+    actFn = mod.act;
+    root = mod.createRoot(dom.window.document.getElementById('root')!);
+    const ac = new AbortController();
+    const scope = { signal: ac.signal, active: true, identity: { accountId: 'a1' }, routeInstanceId: 'r1', dispose: () => ac.abort() };
+    const client = {
+      readList: async () => ({
+        page: 1, pageSize: 20, exactTotal: '1',
+        items: [{
+          id: '00000000-0000-4000-8000-000000000101', number: 'PS-2026-11-0035', businessType: 'PURCHASE',
+          businessDate: '2026-11-29', supplierId: 's1', supplierCode: '510', supplierName: '温州供货商',
+          warehouseId: 'w1', warehouseName: '杭州多立方总仓', status: 'APPROVED', version: 1, totalAmount: '190000',
+          incomingQuantity: '40', returnQuantity: '0', netQuantity: '40',
+          productSummary: '510XK5399661 西裤',
+          categorySummary: {
+            basis: 'CURRENT', metric: 'PRODUCT_COUNT', categoryCount: '4', hasMore: false,
+            items: [
+              { categoryId: 'c1', categoryName: '西裤', value: '2' },
+              { categoryId: 'c2', categoryName: '西服', value: '1' },
+              { categoryId: 'c3', categoryName: '衬衫', value: '3' },
+              { categoryId: 'c4', categoryName: '辅料及其他', value: '1' },
+            ],
+          },
+          note: null, responsibleStaffId: null, responsibleName: '陈春祥',
+          createdByAccountId: null, createdByName: null, approvedByName: null,
+          createdAt: '2026-11-29T02:00:00.000Z', updatedAt: '2026-11-29T02:21:00.000Z',
+        }],
+      }),
+      readTotals: async () => ({ documentCount: '1', incomingQuantity: '40', returnQuantity: '0', netQuantity: '40', totalAmount: '190000' }),
+      readSuppliers: async () => ({ items: [], total: 0 }),
+      readWarehouses: async () => ({ items: [], page: 1, pageSize: 20, exactTotal: '0' }),
+    };
+    const view = { draft: mod.emptyPurchaseFilter(), applied: mod.emptyPurchaseFilter(), page: 1, pageSize: 20 as const, more: false, scrollTop: 0, scrollLeft: 0, reload: false };
+    await actFn(async () => {
+      root!.render(mod.createElement(mod.PurchasesList, {
+        scope, client, view, create: () => {}, open: () => {}, denied: () => {},
+      }));
+      await new Promise(r => setTimeout(r, 30));
+    });
+    const productCell = dom.window.document.querySelector('tbody tr td:nth-child(7)');
+    assert.ok(productCell, 'Product info cell must exist');
+    const tags = Array.from(productCell.querySelectorAll('.tc-product-tag')).map(el => el.textContent?.trim());
+    assert.deepEqual(tags, ['西裤 2', '西服 1', '衬衫 3', '+1 更多'], 'Purchase list 商品信息 must render category tags like TransfersList');
+    assert.ok(!(productCell.textContent ?? '').includes('510XK5399661'), 'Must not render raw product code string in 商品信息 column');
+    const moreBtn = productCell.querySelector<HTMLButtonElement>('button.tc-more-tag');
+    assert.ok(moreBtn, 'Overflow categories must render clickable +1 更多 button');
+    await actFn(async () => { moreBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+    const popover = dom.window.document.querySelector('.tc-more-tags-pop');
+    assert.ok(popover, 'Clicking +1 更多 must open 其余商品信息 popover');
+    assert.match(popover.textContent ?? '', /辅料及其他\s*1/);
+    scope.dispose();
+  } finally {
+    if (root && actFn) await actFn(async () => { root!.unmount(); });
+    dom.window.close();
+    restoreGlobals();
+    await rm(temp, { recursive: true, force: true });
+  }
+});

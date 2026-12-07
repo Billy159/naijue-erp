@@ -1,19 +1,23 @@
 /* Purchase Orders styles layered cleanly on transfer workbench rules */
 
 /* Purchase list: 12-column proportions overriding transfer's 10-column nth-child widths */
-#page [data-document-list="purchase"] .tc-list-scroll table { min-width: 1184px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(1) { width: 94px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(2) { width: 152px; }
+#page [data-document-list="purchase"] .tc-list-scroll table { min-width: 1188px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(1) { width: 88px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(2) { width: 140px; }
 #page [data-document-list="purchase"] .tc-list-scroll th:nth-child(3) { width: 64px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(4) { width: 72px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(5) { width: 122px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(6) { width: 112px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(7) { width: 124px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(8) { width: 94px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(9) { width: 88px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(10) { width: 68px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(11) { width: 134px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(12) { width: 60px; min-width: 60px !important; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(4) { width: 68px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(5) { width: 118px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(6) { width: 108px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(7) { width: 196px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(8) { width: 76px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(9) { width: 86px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(10) { width: 64px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(11) { width: 124px; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(12) { width: 56px; min-width: 56px !important; }
+#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(7),
+#page [data-document-list="purchase"] .tc-list-scroll td:nth-child(7) { min-width: 0; max-width: none; }
+#page [data-document-list="purchase"] .tc-list-scroll td:nth-child(7) .tc-product-tags { overflow: hidden; }
+#page [data-document-list="purchase"] .tc-list-scroll td:nth-child(7) .tc-product-tag { max-width: 78px; }
 #page [data-document-list="purchase"] .tc-list-scroll td:nth-child(11) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* Purchase editor & detail: 6 header fields + scan button on one horizontal row */

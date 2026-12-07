@@ -16,13 +16,20 @@ export interface PurchaseFilterDraft {
 export function emptyPurchaseFilter(): PurchaseFilterDraft {
   return { startDate: null, endDate: null, businessTypes: [], statuses: [], suppliers: [], warehouses: [], responsible: null, keyword: '' };
 }
+export interface PurchaseCategorySummaryDto {
+  readonly categoryCount?: string | null;
+  readonly basis: 'CURRENT' | 'UNKNOWN';
+  readonly metric: 'QUANTITY' | 'PRODUCT_COUNT';
+  readonly items: readonly { readonly categoryId: string | null; readonly categoryName: string | null; readonly value: string }[];
+  readonly hasMore: boolean;
+}
 export interface PurchaseSummaryDto {
   readonly id: string; readonly number: string; readonly businessType: PurchaseBusinessType;
   readonly businessDate: string; readonly supplierId: string; readonly supplierCode: string; readonly supplierName: string;
   readonly warehouseId: string; readonly warehouseName: string;
   readonly status: PurchaseStatus; readonly version: number; readonly totalAmount: string;
   readonly incomingQuantity: string; readonly returnQuantity: string; readonly netQuantity: string;
-  readonly productSummary: string | null; readonly note: string | null;
+  readonly productSummary: string | null; readonly categorySummary?: PurchaseCategorySummaryDto; readonly note: string | null;
   readonly responsibleStaffId: string | null; readonly responsibleName: string | null;
   readonly createdByAccountId: string | null; readonly createdByName: string | null;
   readonly approvedByName: string | null; readonly createdAt: string | null; readonly updatedAt: string | null;
@@ -60,6 +67,7 @@ export interface PurchaseDetailDto {
     readonly responsibleName: string | null; readonly createdByName: string | null; readonly approvedByName: string | null;
   };
   readonly catalog: { readonly skus: readonly TransferCatalogSku[]; readonly sizeGroups: readonly TransferCatalogSizeGroup[] };
+  readonly categorySummary?: PurchaseCategorySummaryDto;
 }
 export interface PurchaseHistoryEntryDto {
   readonly id: string; readonly operationId: string; readonly actorAccountId: string;
