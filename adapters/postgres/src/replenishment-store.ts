@@ -42,7 +42,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
   async searchProductStock(queryText: string, limit = 12): Promise<readonly ReplenishmentProductStockDto[]> {
     const q = queryText.trim(); if (!q) return [];
     const cfg = await this.getConfig(), safeLimit = Math.min(20, Math.max(1, limit));
-    const prodRes = await this.query(`SELECT p.id,p.product_code,p.name,c.name AS category_name FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category c ON c.id=p.category_id WHERE p.enabled=true AND p.deleted_at IS NULL AND (p.product_code ILIKE $1 OR p.name ILIKE $1 OR EXISTS(SELECT 1 FROM naijue_erp.sku s JOIN naijue_erp.sku_barcode sb ON sb.sku_id=s.id AND sb.enabled=true WHERE s.product_id=p.id AND s.enabled=true AND sb.barcode=$2)) ORDER BY CASE WHEN upper(p.product_code)=upper($2) THEN 0 WHEN upper(p.product_code) LIKE upper($2)||'%' THEN 1 ELSE 2 END,p.product_code ASC LIMIT $3`, [`%${q}%`, q, safeLimit]);
+    const prodRes = await this.query(`SELECT p.id,p.product_code,p.name,c.name AS category_name FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category c ON c.id=p.category_id WHERE p.enabled=true AND p.deleted_at IS NULL AND (p.product_code ILIKE $1 OR p.name ILIKE $1 OR EXISTS(SELECT 1 FROM naijue_erp.sku s JOIN naijue_erp.sku_barcode sb ON sb.sku_id=s.id AND sb.enabled=true WHERE s.product_id=p.id AND s.enabled=true AND sb.barcode=$2)) ORDER BY CASE WHEN EXISTS(SELECT 1 FROM naijue_erp.sku s JOIN naijue_erp.sku_barcode sb ON sb.sku_id=s.id AND sb.enabled=true WHERE s.product_id=p.id AND s.enabled=true AND sb.barcode=$2) THEN 0 WHEN upper(p.product_code)=upper($2) THEN 1 WHEN upper(p.product_code) LIKE upper($2)||'%' THEN 2 ELSE 3 END,p.product_code ASC LIMIT $3`, [`%${q}%`, q, safeLimit]);
     if (!prodRes.rows.length) return [];
     const skuRes = await this.query(`SELECT s.id AS sku_id,s.product_id,col.name AS color_name,fit.name AS fit_name,sz.name AS size_name,COALESCE(sgm.display_order,999) AS display_order,ib.quantity AS stock FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id JOIN naijue_erp.color col ON col.id=s.color_id LEFT JOIN naijue_erp.fit fit ON fit.id=s.fit_id JOIN naijue_erp.size sz ON sz.id=s.size_id LEFT JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id=p.size_group_id AND sgm.size_id=s.size_id LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=s.id AND ib.warehouse_id=$2 WHERE s.product_id=ANY($1::uuid[]) AND s.enabled=true ORDER BY col.name ASC,fit.name ASC NULLS FIRST,display_order ASC,sz.name ASC`, [prodRes.rows.map(r => String(r.id)), cfg.sourceWarehouseId]);
     const byP = new Map<string, Map<string, { colorName: string; fitName: string | null; sizes: { skuId: string; sizeName: string; displayOrder: number; stock: number | null }[] }>>();
@@ -54,7 +54,9 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     return prodRes.rows.map(p => {
       const pid = String(p.id), colors: ReplenishmentProductStockColorDto[] = [...(byP.get(pid)?.values() ?? [])];
-      return { productId: pid, productCode: String(p.product_code), productName: String(p.name), categoryName: p.category_name ? String(p.category_name) : null, totalStock: colors.reduce((a, c) => a + c.sizes.reduce((s, sz) => s + (sz.stock ?? 0), 0), 0), colors };
+      const allSizes = colors.flatMap(c => c.sizes);
+      const totalStock = !allSizes.length || allSizes.some(sz => sz.stock === null) ? null : allSizes.reduce((s, sz) => s + (sz.stock ?? 0), 0);
+      return { productId: pid, productCode: String(p.product_code), productName: String(p.name), categoryName: p.category_name ? String(p.category_name) : null, totalStock, colors };
     });
   }
   async createOrder(input: ReplenishmentCreateInput, actorAccountId: string | null): Promise<ReplenishmentOrderDetailDto> {
@@ -67,7 +69,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     const cfg = await this.getConfig(), nowIso = this.now(), bizDate = beijingDate(nowIso), readyAt = new Date(new Date(nowIso).getTime() + cfg.bufferMinutes * 60_000).toISOString();
     const client = await this.pool.connect();
-    let created: ReplenishmentOrderDetailDto | null = null;
+    let created: ReplenishmentOrderDetailDto | null = null, dupKey = false;
     try {
       await client.query("BEGIN");
       const hallRes = await client.query(`SELECT h.id,h.name,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=h.id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS target_warehouse_id FROM naijue_erp.hall h WHERE h.id=$1 AND h.enabled=true`, [input.hallId]);
@@ -94,10 +96,11 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       created = { id: orderId, number, businessDate: bizDate, hallId: input.hallId, storeName, authorName, source: input.source, status: "PENDING", note, totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: "PENDING", printedAt: null, printCount: 0, canWithdraw: cfg.bufferMinutes > 0, trackings: [], createdAt: nowIso, sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId, lines };
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
-      if (reqKey && (err as { code?: string } | null)?.code === "23505") { const ex = (await this.query(`SELECT id FROM naijue_erp.replenishment_order WHERE client_request_key=$1`, [reqKey])).rows[0]; if (ex) { const d = await this.getOrderDetail(String(ex.id), null); if (d) return d; } }
-      throw err;
+      if (reqKey && (err as { code?: string } | null)?.code === "23505") dupKey = true;
+      else throw err;
     } finally { client.release(); }
-    return created;
+    if (dupKey && reqKey) { const ex = (await this.query(`SELECT id FROM naijue_erp.replenishment_order WHERE client_request_key=$1`, [reqKey])).rows[0]; if (ex) { const d = await this.getOrderDetail(String(ex.id), null); if (d) return d; } throw new ReplenishmentError("CONFLICT", "补货单已提交，请刷新列表确认", 409); }
+    return created!;
   }
   async listOrders(filter: ReplenishmentListFilter, restrictHallId: string | null): Promise<ReplenishmentListPageDto> {
     const page = Math.max(1, Math.trunc(filter.page ?? 1)), pageSize = ([20, 50, 100, 200] as const).includes((filter.pageSize ?? 20) as 20 | 50 | 100 | 200) ? (filter.pageSize ?? 20) : 20;
@@ -163,12 +166,12 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
   }
   async markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly claimOnly?: boolean }): Promise<{ readonly printCount: number; readonly printedAt: string | null }> {
     const sql = opts?.claimOnly
-      ? `UPDATE naijue_erp.replenishment_order SET print_claimed_at=$2,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`
+      ? `UPDATE naijue_erp.replenishment_order SET print_claimed_at=$2,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_status='PRINTED' OR print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds') RETURNING print_count,printed_at`
       : opts?.idempotent
         ? `UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=COALESCE(printed_at,$2),print_count=CASE WHEN print_status='PENDING' THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`
         : `UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`;
     const res = await this.query(sql, [orderId, this.now()]);
-    if (!res.rows.length) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已被撤回", 404);
+    if (!res.rows.length) throw new ReplenishmentError(opts?.claimOnly ? "PRINT_BUSY" : "NOT_FOUND", opts?.claimOnly ? "补货单已被撤回或自动打印正在出纸中，请稍候" : "补货单不存在或已被撤回", opts?.claimOnly ? 409 : 404);
     const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: f.printed_at ? new Date(String(f.printed_at)).toISOString() : null };
   }
   async pollForPrintAgent(input: { readonly printerName: string | null; readonly printerStatus: "ONLINE" | "ERROR"; readonly errorMessage: string | null }): Promise<{ readonly orders: readonly ReplenishmentOrderDetailDto[]; readonly inWindow: boolean }> {
