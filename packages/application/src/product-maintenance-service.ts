@@ -21,6 +21,7 @@ async function generateNewSkuMainBarcodes(tx: ProductMaintenanceTransaction, pro
   if (!targets.length || product.defaultBarcodeSchemeId === null || product.systemItemCode === null) return;
   requireDomain(typeof tx.readBarcodeGenerationReferences === "function", "PRODUCT_SPEC_GENERATION_NOT_READY", "Original transaction barcode reference reader required");
   const selectedScheme = product.defaultBarcodeSchemeId;
+  if (selectedScheme !== BARCODE_SCHEMES.y2026 && [...barcodes.values()].some(b => b.kind === "CONFIRMED_OLD" && b.enabled)) return;
   const refs = await tx.readBarcodeGenerationReferences(product.id, selectedScheme, targets);
   requireDomain(refs.scheme.id === selectedScheme, "PRODUCT_REFERENCE_UNAVAILABLE", "所选条码方案不存在");
   const index = (rows: readonly { readonly id: string; readonly code: string | null }[], ids: readonly string[]) => {
@@ -33,8 +34,10 @@ async function generateNewSkuMainBarcodes(tx: ProductMaintenanceTransaction, pro
   const unable = new Set(["PRODUCT_BARCODE_SCHEME_NOT_READY", "PRODUCT_BARCODE_ITEM_CODE_REQUIRED", "PRODUCT_BARCODE_COLOR_CODE_REQUIRED", "PRODUCT_BARCODE_SIZE_CODE_REQUIRED", "PRODUCT_BARCODE_FIT_CODE_REQUIRED", "PRODUCT_BARCODE_TOO_LONG"]);
   for (const sku of targets) {
     const fit = fits.get(sku.fitId) ?? null;
+    const sizeCode = sizes.get(sku.sizeId) ?? null;
+    if (selectedScheme !== BARCODE_SCHEMES.y2026 && sizeCode === "900") continue;
     try {
-      const raw = generateSkuBarcode({ schemeId: selectedScheme, productSegment: product.systemItemCode, fitCode: fit, colorCode: colors.get(sku.colorId) ?? null, sizeCode: sizes.get(sku.sizeId) ?? null });
+      const raw = generateSkuBarcode({ schemeId: selectedScheme, productSegment: product.systemItemCode, fitCode: fit, colorCode: colors.get(sku.colorId) ?? null, sizeCode });
       pending.push({ sku, raw });
     } catch (error) {
       if (!(error instanceof DomainError) || !unable.has(error.code)) throw error;
