@@ -216,7 +216,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const lineRows = (await query(`/* sales-detail:lines */ SELECT l.id, l.sales_id, l.line_no, l.sku_id, l.quantity::text, l.reference_price::text, l.deal_price::text, l.line_amount::text,
         l.allocated_discount::text, l.is_gift, l.pricing_rule, l.discount_tenths, l.zero_confirmed, l.product_code_snapshot, l.product_name_snapshot,
         l.color_name_snapshot, l.fit_name_snapshot, l.size_name_snapshot, l.barcode_snapshot, l.is_current,
-        p.id AS product_id, p.category_id, c.name AS category_name FROM naijue_erp.sales_line l
+        p.id AS product_id, p.category_id, c.name AS category_name, p.retail_price::text AS product_retail_price FROM naijue_erp.sales_line l
         LEFT JOIN naijue_erp.sku sku ON sku.id=l.sku_id LEFT JOIN naijue_erp.product p ON p.id=sku.product_id
         LEFT JOIN naijue_erp.product_category c ON c.id=p.category_id
         WHERE l.sales_id = $1 AND l.is_current ORDER BY l.line_no, l.id LIMIT $2`, [header.id, SALES_DETAIL_MAX_CURRENT_LINES + 1])).rows;
@@ -250,7 +250,6 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         }
       }
       const rawPriceTier = isCustomerPriceTier(row.customer_price_tier) ? row.customer_price_tier : DEFAULT_CUSTOMER_PRICE_TIER;
-      const maskWholesalePricing = isSalespersonReader && rawPriceTier !== DEFAULT_CUSTOMER_PRICE_TIER;
       let customerPricing: SalesDetailCustomerPricing | undefined;
       if (row.customer_price_tier !== undefined) {
         const balanceValues = [...balanceScopeValues, header.customerId];
@@ -259,14 +258,25 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         const balanceVal = balanceRows[0]?.customer_balance;
         const balanceScoped = read.scope.kind !== "all" || balanceScopeValues.length > 1;
         customerPricing = {
-          priceTier: maskWholesalePricing ? DEFAULT_CUSTOMER_PRICE_TIER : rawPriceTier,
+          priceTier: isSalespersonReader ? DEFAULT_CUSTOMER_PRICE_TIER : rawPriceTier,
           creditLimit: row.customer_credit_limit === undefined || row.customer_credit_limit === null ? null : stringValue(row.customer_credit_limit),
           balance: balanceVal === undefined || balanceVal === null ? "0.00" : stringValue(balanceVal),
           ...(balanceScoped ? { balanceScoped: true } : {}),
         };
       }
-      const responseDocument: SalesDocument = maskWholesalePricing
-        ? { ...document, lines: document.lines.map(line => ({ ...line, referencePrice: null })) }
+      const responseDocument: SalesDocument = isSalespersonReader
+        ? {
+            ...document,
+            lines: document.lines.map((line, index) => {
+              if (line.referencePrice === null) return line;
+              const rawRetail = lineRows[index]?.product_retail_price;
+              if (rawRetail === undefined) return line;
+              const productRetailPrice = rawRetail === null ? null : moneyFromSql(rawRetail);
+              return productRetailPrice !== null && line.referencePrice === productRetailPrice
+                ? line
+                : { ...line, referencePrice: null };
+            }),
+          }
         : document;
       return { document: responseDocument, ...decodeHistoricalSalesHallProjection(row), ...(historicalSaleOrigin?{historicalSaleOrigin}:{}), ...(customerPricing ? { customerPricing } : {}), ...salesDetailIdentitySummary(lineRows, row.stock_basis), stockBasis,
         referenceNames: { responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name), hallName: nullableString(row.hall_name), warehouseName: stringValue(row.warehouse_name),
