@@ -173,13 +173,14 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
   async readTotals(read: PurchaseQueryContext<PurchaseTotalsQuery>): Promise<PurchaseTotals> {
     const p = new PurchasePredicate(); p.filter(read.parameters.filter);
     return this.snapshot(read, async query => {
-      const row = (await query(`WITH matched AS (SELECT h.id, h.total_amount ${RELATIONS} WHERE ${p.where()})
-        SELECT COUNT(DISTINCT m.id)::text AS doc_count,
-          COALESCE((SELECT SUM(m2.total_amount::numeric) FROM matched m2), 0)::text AS total_amount,
+      const row = (await query(`WITH matched AS (SELECT h.id, h.status, h.total_amount ${RELATIONS} WHERE ${p.where()}),
+        effective AS (SELECT id, total_amount FROM matched WHERE status <> 'VOID')
+        SELECT (SELECT COUNT(*)::text FROM matched) AS doc_count,
+          COALESCE((SELECT SUM(e.total_amount::numeric) FROM effective e), 0)::text AS total_amount,
           COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity::numeric ELSE 0 END), 0)::text AS in_qty,
           COALESCE(SUM(CASE WHEN l.quantity < 0 THEN -(l.quantity::numeric) ELSE 0 END), 0)::text AS ret_qty,
           COALESCE(SUM(l.quantity::numeric), 0)::text AS net_qty
-        FROM matched m LEFT JOIN naijue_erp.purchase_line l ON l.purchase_id = m.id AND l.is_current`, p.values)).rows[0]!;
+        FROM effective e LEFT JOIN naijue_erp.purchase_line l ON l.purchase_id = e.id AND l.is_current`, p.values)).rows[0]!;
       return {
         documentCount: bigintVal(row.doc_count), incomingQuantity: bigintVal(row.in_qty),
         returnQuantity: bigintVal(row.ret_qty), netQuantity: bigintVal(row.net_qty),

@@ -235,12 +235,14 @@ export function PurchasesEditor(p: {
   const [scanQueuedCount, setScanQueuedCount] = useState(0);
   const scanFailedDeltaRef = useRef<bigint>(1n);
   const scanRetryNextRef = useRef<bigint | null>(null);
+  const [scanRetryPending, setScanRetryPending] = useState(false);
   const scanDrainingRef = useRef(false);
   const syncUnresolved = (inFlight: boolean) => {
     p.onUnresolvedWriteChange?.(
       inFlight
       || scanDrainingRef.current
       || scanStatusRef.current === 'error'
+      || scanRetryNextRef.current !== null
       || scanQueueRef.current.length > 0
       || pendingSaveKeyRef.current !== null
       || pendingApproveRef.current !== null
@@ -440,7 +442,14 @@ export function PurchasesEditor(p: {
             const sign = rowScanSign(r, enqueuedType);
             return sign === wantedSign || sign === 'EMPTY';
           };
-          const sameSize = prev.map((r, i) => (r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && compatible(r) && Boolean(r.cells[sku.sizeId]?.quantity?.trim()) ? i : -1)).filter(i => i >= 0);
+          const cellMatchesSign = (r: MatrixRow) => {
+            const rawCell = r.cells[sku.sizeId]?.quantity?.trim() ?? '';
+            if (!rawCell) return false;
+            const cellQty = normalizeCellQty(rawCell, enqueuedType);
+            if (cellQty === null || cellQty === 0n) return false;
+            return (cellQty < 0n ? 'OUT' : 'IN') === wantedSign;
+          };
+          const sameSize = prev.map((r, i) => (r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && cellMatchesSign(r) ? i : -1)).filter(i => i >= 0);
           let idx = sameSize.length === 1 ? sameSize[0]! : -1;
           if (idx < 0) {
             idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice && compatible(r));
@@ -507,6 +516,7 @@ export function PurchasesEditor(p: {
     const delta = retryDelta !== null ? (currentType === 'RETURN' ? -1n : retryDelta) : ((currentType === 'RETURN' || scanMode === 'OUT') ? -1n : 1n);
     if (retryDelta !== null) {
       scanRetryNextRef.current = null;
+      setScanRetryPending(false);
       scanQueueRef.current.unshift({ code, delta, enqueuedType: currentType });
     } else {
       scanQueueRef.current.push({ code, delta, enqueuedType: currentType });
@@ -604,7 +614,7 @@ export function PurchasesEditor(p: {
 
   const submitSave = async (andApprove: boolean) => {
     if (busyRef.current || scanStatusRef.current === 'loading' || committedTerminal !== null) return;
-    if (scanStatusRef.current === 'error' || scanQueueRef.current.length > 0) {
+    if (scanStatusRef.current === 'error' || scanRetryNextRef.current !== null || scanQueueRef.current.length > 0) {
       setError('扫码抽屉中尚有未处理的失败条码或待处理队列，请先处理后再提交。');
       return;
     }
@@ -753,7 +763,7 @@ export function PurchasesEditor(p: {
 
   const doVoid = async () => {
     let target = savedDocRef.current;
-    if (!target || busyRef.current || scanStatusRef.current === 'loading' || scanStatusRef.current === 'error' || scanQueueRef.current.length > 0 || committedTerminal !== null) return;
+    if (!target || busyRef.current || scanStatusRef.current === 'loading' || scanStatusRef.current === 'error' || scanRetryNextRef.current !== null || scanQueueRef.current.length > 0 || committedTerminal !== null) return;
     setBusy(true); busyRef.current = true; setError(''); syncUnresolved(true);
     try {
       if (pendingApproveRef.current !== null) {
@@ -849,9 +859,9 @@ export function PurchasesEditor(p: {
         <div className="actions">
           {savedDoc && <button type="button" className="btn" onClick={() => setHistoryOpen(true)}>操作记录</button>}
           {savedOutput && !dirty && initH && savedDoc?.version === initH.version && <DocumentOutputActions sourceKey={`purchase:${initH.id}:${initH.version}`} getDocument={() => savedOutput} />}
-          {savedDoc && <button type="button" className="btn danger" disabled={busy || scanStatus === 'loading' || scanStatus === 'error' || scanQueuedCount > 0 || committedTerminal !== null} onClick={() => setConfirmVoid(true)}>作废</button>}
-          <button type="button" className="btn" disabled={busy || scanStatus === 'loading' || scanStatus === 'error' || scanQueuedCount > 0 || committedTerminal !== null} onClick={() => void submitSave(false)}>保存草稿</button>
-          <button type="button" className="btn primary" disabled={busy || scanStatus === 'loading' || scanStatus === 'error' || scanQueuedCount > 0 || committedTerminal !== null} onClick={() => void submitSave(true)}>{businessType === 'RETURN' ? '审核退货' : '审核入库'}</button>
+          {savedDoc && <button type="button" className="btn danger" disabled={busy || scanStatus === 'loading' || scanStatus === 'error' || scanRetryPending || scanQueuedCount > 0 || committedTerminal !== null} onClick={() => setConfirmVoid(true)}>作废</button>}
+          <button type="button" className="btn" disabled={busy || scanStatus === 'loading' || scanStatus === 'error' || scanRetryPending || scanQueuedCount > 0 || committedTerminal !== null} onClick={() => void submitSave(false)}>保存草稿</button>
+          <button type="button" className="btn primary" disabled={busy || scanStatus === 'loading' || scanStatus === 'error' || scanRetryPending || scanQueuedCount > 0 || committedTerminal !== null} onClick={() => void submitSave(true)}>{businessType === 'RETURN' ? '审核退货' : '审核入库'}</button>
         </div>
       </div>
 
@@ -863,7 +873,7 @@ export function PurchasesEditor(p: {
           </label>
           <label className="tc-gold-field">
             <span className="tc-required-label">业务类型<span className="ui-required"> *</span></span>
-            <select aria-label="业务类型" className="purchase-native-select" value={businessType} disabled={busy || scanStatus === 'loading' || scanStatus === 'error' || scanQueuedCount > 0 || committedTerminal !== null} onChange={e => { setBusinessType(e.target.value as PurchaseBusinessType); markDirty(); }}>
+            <select aria-label="业务类型" className="purchase-native-select" value={businessType} disabled={busy || scanStatus === 'loading' || scanStatus === 'error' || scanRetryPending || scanQueuedCount > 0 || committedTerminal !== null} onChange={e => { setBusinessType(e.target.value as PurchaseBusinessType); markDirty(); }}>
               <option value="PURCHASE">{purchaseBusinessTypeLabels.PURCHASE}</option>
               <option value="RETURN">{purchaseBusinessTypeLabels.RETURN}</option>
             </select>
@@ -1086,8 +1096,16 @@ export function PurchasesEditor(p: {
                 <p className="tsd-feedback-reason">{scanMsg}</p>
                 {scanQueuedCount > 0 && <p className="tsd-feedback-reason">队列中还有 {scanQueuedCount} 条已扫条码待继续处理。</p>}
                 <div className="tsd-feedback-actions">
-                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { scanRetryNextRef.current = scanFailedDeltaRef.current; setScanStatus('idle'); scanStatusRef.current = 'idle'; syncUnresolved(busyRef.current); setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
-                  <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = null; setScanStatus('idle'); scanStatusRef.current = 'idle'; syncUnresolved(busyRef.current); setScanRaw(''); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
+                  <button type="button" className="btn" ref={scanRetryRef} onClick={() => { scanRetryNextRef.current = scanFailedDeltaRef.current; setScanRetryPending(true); setScanStatus('idle'); scanStatusRef.current = 'idle'; syncUnresolved(busyRef.current); setScanRaw(scanFailedCode); requestAnimationFrame(() => { scanInputRef.current?.focus(); scanInputRef.current?.select(); }); }}>重新扫码</button>
+                  <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = null; setScanRetryPending(false); setScanStatus('idle'); scanStatusRef.current = 'idle'; syncUnresolved(busyRef.current); setScanRaw(''); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
+                </div>
+              </>
+            ) : scanStatus === 'idle' && scanRetryPending ? (
+              <>
+                <div className="tsd-feedback-top"><strong>待补扫确认</strong><span className="tsd-feedback-code">{scanFailedCode}</span></div>
+                <p>请重新扫描或修改条码并回车，或点击忽略跳过此条。</p>
+                <div className="tsd-feedback-actions">
+                  <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = null; setScanRetryPending(false); setScanRaw(''); syncUnresolved(busyRef.current); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
                 </div>
               </>
             ) : scanStatus === 'success' ? (
