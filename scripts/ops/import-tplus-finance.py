@@ -1879,22 +1879,11 @@ class FinanceImporter:
                     raise ValueError(f"付款单 {num} 存在纯折让 ({disc_raw}) 但缺少有效单据日期")
                 if not party:
                     raise ValueError(f"付款单 {num} 存在纯折让 ({disc_raw}) 但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
-                if self.upsert_document(
-                    source_number=src_key,
-                    doc_kind="PARTY_ADJUST",
-                    business_date=bdate,
-                    total_amount=abs(disc_raw),
-                    party=party,
-                    adjust_direction="PAYABLE_DOWN" if disc_raw > 0 else "PAYABLE_UP",
-                    note=clean_str(pick(head, "备注", "摘要")) or "付款折让",
-                    creator=clean_str(pick(head, "制单人")) or None,
-                ):
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
-                continue
-            if not bdate:
-                raise ValueError(f"付款单 {num} 存在非零付款但缺少有效单据日期")
-            if not party:
-                raise ValueError(f"付款单 {num} 存在非零付款但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
+            else:
+                if not bdate:
+                    raise ValueError(f"付款单 {num} 存在非零付款但缺少有效单据日期")
+                if not party:
+                    raise ValueError(f"付款单 {num} 存在非零付款但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
             raw_explicit_refs: list[tuple[str | None, str]] = list(writeoffs_by_num.get(num, []))
             for ref_col, ref_kind in (
                 ("进货单号", "PO"),
@@ -2017,13 +2006,28 @@ class FinanceImporter:
             match_max_bipartite([d["num"] for d in (*pass1_pay_docs, *pass2_pay_docs)], pay_adj).keys()
         )
         pay_cap_remaining: dict[str, Decimal] = {}
-        pay_cap_items: list[tuple[dict[str, Any], str, Decimal, list[dict[str, Any]]]] = []
-        for doc in pass1_pay_docs:
-            if doc["num"] in deduped_nums:
+        pay_cap_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
+        for doc in parsed_docs:
+            if (
+                doc["num"] in deduped_nums
+                or doc["btype"] != "普通付款"
+                or len(doc["explicit_refs"]) != 1
+                or doc["explicit_refs"][0][0] not in (None, "PO", "FY")
+            ):
                 continue
-            fk_total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
-            if fk_total == 0 or (abs(fk_total) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier):
-                continue
+            fk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
+            disc_raw = doc["disc_raw"]
+            if doc["settlements"]:
+                if fk_cash == 0 or (abs(fk_cash) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier):
+                    continue
+                dir_amt = fk_cash
+                eff = fk_cash + disc_raw
+                need_amt = max(abs(fk_cash), abs(eff)) if ((fk_cash > 0 and eff > 0) or (fk_cash < 0 and eff < 0)) else abs(fk_cash)
+            else:
+                if disc_raw == 0:
+                    continue
+                dir_amt = disc_raw
+                need_amt = abs(disc_raw)
             ref_kind, ref_num = doc["explicit_refs"][0]
             if ref_kind == "PO":
                 ref_cands = self.purchase_cash_docs_by_num.get(ref_num, [])
@@ -2038,8 +2042,8 @@ class FinanceImporter:
                 and cand["party_kind"] == doc["party"][0]
                 and cand["party_id"] == doc["party"][1]
                 and (
-                    (fk_total > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
-                    or (fk_total < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
+                    (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
+                    or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
                 )
             ]
             if not matched_cands or any(c.get("doc_total") is None for c in matched_cands):
@@ -2053,14 +2057,14 @@ class FinanceImporter:
                         pay_cap_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
                     else:
                         pay_cap_remaining[cid] = Decimal("0.00")
-            pay_cap_items.append((doc, ref_num, fk_total, matched_cands))
-        for doc, ref_num, fk_total, matched_cands in sorted(pay_cap_items, key=lambda x: (len(x[3]), x[0]["num"])):
-            need = abs(fk_total)
+            pay_cap_items.append((doc, ref_num, dir_amt, need_amt, matched_cands))
+        for doc, ref_num, dir_amt, need_amt, matched_cands in sorted(pay_cap_items, key=lambda x: (len(x[4]), x[0]["num"])):
+            need = need_amt
             avail = sum((pay_cap_remaining[c["id"]] for c in matched_cands), Decimal("0.00"))
             if need > avail:
                 c0 = matched_cands[0]
                 raise ValueError(
-                    f"付款单 {doc['num']} ({fk_total}) 明确引用了当日同往来方已存在现结 ({c0['cash_total']}) 的源单 {ref_num} (总额 {c0['doc_total']})，累计付款超出源单剩余可付额度 ({avail})，疑似源单现结页残缺或镜像冲突，拒绝入账以防重复付款"
+                    f"付款单 {doc['num']} (冲抵 {need_amt}, 方向 {dir_amt}) 明确引用了当日同往来方已存在现结 ({c0['cash_total']}) 的源单 {ref_num} (总额 {c0['doc_total']})，累计付款超出源单剩余可付额度 ({avail})，疑似源单现结页残缺或镜像冲突，拒绝入账以防重复付款"
                 )
             for cand in sorted(matched_cands, key=lambda c: (-pay_cap_remaining[c["id"]], c["id"])):
                 if need <= 0:
@@ -2077,6 +2081,19 @@ class FinanceImporter:
                 self.delete_stale_if_unmodified(src_key, "deleted_stale_mirror_payment", fail_if_active_manual_edit=True)
                 self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 self.stats["skipped_mirror_ordinary_payment"] += 1
+                continue
+            if not settlements:
+                if self.upsert_document(
+                    source_number=src_key,
+                    doc_kind="PARTY_ADJUST",
+                    business_date=bdate,
+                    total_amount=abs(disc_raw),
+                    party=party,
+                    adjust_direction="PAYABLE_DOWN" if disc_raw > 0 else "PAYABLE_UP",
+                    note=clean_str(pick(head, "备注", "摘要")) or "付款折让",
+                    creator=clean_str(pick(head, "制单人")) or None,
+                ):
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 continue
             total = sum((s[1] for s in settlements), Decimal("0.00"))
             if total == 0:
@@ -2204,22 +2221,11 @@ class FinanceImporter:
                     raise ValueError(f"收款单 {num} 存在纯折让 ({disc_raw}) 但缺少有效单据日期")
                 if not party:
                     raise ValueError(f"收款单 {num} 存在纯折让 ({disc_raw}) 但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
-                if self.upsert_document(
-                    source_number=src_key,
-                    doc_kind="PARTY_ADJUST",
-                    business_date=bdate,
-                    total_amount=abs(disc_raw),
-                    party=party,
-                    adjust_direction="RECEIVABLE_DOWN" if disc_raw > 0 else "RECEIVABLE_UP",
-                    note=clean_str(pick(head, "备注", "摘要")) or "收款折让",
-                    creator=clean_str(pick(head, "制单人")) or None,
-                ):
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
-                continue
-            if not bdate:
-                raise ValueError(f"收款单 {num} 存在非零收款但缺少有效单据日期")
-            if not party:
-                raise ValueError(f"收款单 {num} 存在非零收款但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
+            else:
+                if not bdate:
+                    raise ValueError(f"收款单 {num} 存在非零收款但缺少有效单据日期")
+                if not party:
+                    raise ValueError(f"收款单 {num} 存在非零收款但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
             sk_note = clean_str(pick(head, "备注", "摘要"))
             dept_raw = clean_str(pick(head, "部门", "业务部门", "营业厅"))
             has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
@@ -2315,13 +2321,29 @@ class FinanceImporter:
             match_max_bipartite([d["num"] for d in (*pass1_rcpt_docs, *pass2_rcpt_docs)], rcpt_adj).keys()
         )
         rcpt_cap_remaining: dict[str, Decimal] = {}
-        rcpt_cap_items: list[tuple[dict[str, Any], str, Decimal, list[dict[str, Any]]]] = []
-        for doc in pass1_rcpt_docs:
-            if doc["num"] in deduped_nums:
+        rcpt_cap_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
+        for doc in parsed_docs:
+            if (
+                doc["num"] in deduped_nums
+                or doc["btype"] != "普通收款"
+                or doc["party"][0] != "CUSTOMER"
+                or len(doc["explicit_refs"]) != 1
+                or doc["explicit_refs"][0][0] not in (None, "SA")
+            ):
                 continue
-            sk_total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
-            if sk_total == 0:
-                continue
+            sk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
+            disc_raw = doc["disc_raw"]
+            if doc["settlements"]:
+                if sk_cash == 0:
+                    continue
+                dir_amt = sk_cash
+                eff = sk_cash + disc_raw
+                need_amt = max(abs(sk_cash), abs(eff)) if ((sk_cash > 0 and eff > 0) or (sk_cash < 0 and eff < 0)) else abs(sk_cash)
+            else:
+                if disc_raw == 0:
+                    continue
+                dir_amt = disc_raw
+                need_amt = abs(disc_raw)
             _ref_kind, ref_num = doc["explicit_refs"][0]
             matched_cands = [
                 cand for cand in self.sales_docs_by_number.get(ref_num, [])
@@ -2330,8 +2352,8 @@ class FinanceImporter:
                 and cand["business_date"] == doc["bdate"]
                 and cand["customer_id"] == doc["party"][1]
                 and (
-                    (sk_total > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
-                    or (sk_total < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
+                    (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
+                    or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
                 )
             ]
             if not matched_cands or any(c.get("doc_total") is None for c in matched_cands):
@@ -2345,14 +2367,14 @@ class FinanceImporter:
                         rcpt_cap_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
                     else:
                         rcpt_cap_remaining[cid] = Decimal("0.00")
-            rcpt_cap_items.append((doc, ref_num, sk_total, matched_cands))
-        for doc, ref_num, sk_total, matched_cands in sorted(rcpt_cap_items, key=lambda x: (len(x[3]), x[0]["num"])):
-            need = abs(sk_total)
+            rcpt_cap_items.append((doc, ref_num, dir_amt, need_amt, matched_cands))
+        for doc, ref_num, dir_amt, need_amt, matched_cands in sorted(rcpt_cap_items, key=lambda x: (len(x[4]), x[0]["num"])):
+            need = need_amt
             avail = sum((rcpt_cap_remaining[c["id"]] for c in matched_cands), Decimal("0.00"))
             if need > avail:
                 c0 = matched_cands[0]
                 raise ValueError(
-                    f"收款单 {doc['num']} ({sk_total}) 明确引用了当日同客户已存在现结 ({c0['cash_total']}) 的销货单 {ref_num} (应结 {c0['doc_total']})，累计收款超出销货剩余可收额度 ({avail})，疑似现结数据残缺或镜像冲突，拒绝入账以防重复收款"
+                    f"收款单 {doc['num']} (冲抵 {need_amt}, 方向 {dir_amt}) 明确引用了当日同客户已存在现结 ({c0['cash_total']}) 的销货单 {ref_num} (应结 {c0['doc_total']})，累计收款超出销货剩余可收额度 ({avail})，疑似现结数据残缺或镜像冲突，拒绝入账以防重复收款"
                 )
             for cand in sorted(matched_cands, key=lambda c: (-rcpt_cap_remaining[c["id"]], c["id"])):
                 if need <= 0:
@@ -2369,6 +2391,19 @@ class FinanceImporter:
                 self.delete_stale_if_unmodified(src_key, "removed_stale_dedup_sales_receipt", fail_if_active_manual_edit=True)
                 self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 self.stats["skipped_dedup_sales_receipt"] += 1
+                continue
+            if not settlements:
+                if self.upsert_document(
+                    source_number=src_key,
+                    doc_kind="PARTY_ADJUST",
+                    business_date=bdate,
+                    total_amount=abs(disc_raw),
+                    party=party,
+                    adjust_direction="RECEIVABLE_DOWN" if disc_raw > 0 else "RECEIVABLE_UP",
+                    note=sk_note or "收款折让",
+                    creator=clean_str(pick(head, "制单人")) or None,
+                ):
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust", fail_if_active_manual_edit=True)
                 continue
             total = sum((s[1] for s in settlements), Decimal("0.00"))
             if total == 0:
