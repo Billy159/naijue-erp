@@ -553,7 +553,8 @@ class FinanceImporter:
                        h.created_at,
                        (ac.id IS NOT NULL) AS has_sealed_snapshot,
                        st.payment_account_id,
-                       st.amt
+                       st.amt,
+                       COALESCE((ac.after_values->'header'->>'net_due')::numeric, h.net_due) AS net_due
                 FROM naijue_erp.sales_header h
                 LEFT JOIN LATERAL (
                   SELECT ac.id, ac.after_values
@@ -591,10 +592,12 @@ class FinanceImporter:
             sales_grouped: dict[str, dict[str, Any]] = {}
             for row in cur.fetchall():
                 sid, snum, bdate, cid, hid, snote, screated_at = row[0], row[1], row[2], row[3], row[4], row[5], row[6]
-                if len(row) >= 10:
-                    has_sealed, aid, amt = bool(row[7]), row[8], row[9]
+                if len(row) >= 11:
+                    has_sealed, aid, amt, net_due = bool(row[7]), row[8], row[9], to_dec(row[10]) if row[10] is not None else None
+                elif len(row) >= 10:
+                    has_sealed, aid, amt, net_due = bool(row[7]), row[8], row[9], None
                 else:
-                    has_sealed, aid, amt = False, row[7], row[8]
+                    has_sealed, aid, amt, net_due = False, row[7], row[8], None
                 sid_s = str(sid)
                 entry = sales_grouped.get(sid_s)
                 if entry is None:
@@ -608,16 +611,23 @@ class FinanceImporter:
                         "note": clean_str(snote),
                         "created_ts": parse_excel_ts(screated_at),
                         "has_sealed": has_sealed,
+                        "doc_total": net_due,
                         "settlements": [],
                     }
                     sales_grouped[sid_s] = entry
                 if aid is not None and amt is not None and to_dec(amt) != 0:
                     entry["settlements"].append((str(aid), to_dec(amt)))
 
-            # Load optional T+ 销货单*.xlsx creation timestamps; only inspect 现结 sheets if any loaded sale lacks a sealed snapshot
+            # Load optional T+ 销货单*.xlsx creation timestamps; only inspect 现结 sheets for unique unsealed sales
+            sales_num_counts = Counter(e["number"] for e in sales_grouped.values())
             sales_ts_by_num: dict[str, float] = {}
             raw_sales_xlsx_by_num: dict[str, dict[str, Any]] = {}
-            unsealed_nums = {e["number"] for e in sales_grouped.values() if not e["has_sealed"]}
+            ambiguous_xlsx_sales_nums: set[str] = set()
+            unsealed_nums = {
+                e["number"]
+                for e in sales_grouped.values()
+                if not e["has_sealed"] and sales_num_counts[e["number"]] == 1
+            }
             if sales_grouped:
                 for sf_str in sorted(glob.glob(str(self.data_dir / "**" / "销货单*.xlsx"), recursive=True)):
                     if Path(sf_str).name.startswith("~$"):
@@ -628,6 +638,7 @@ class FinanceImporter:
                         if unsealed_nums
                         else (False, {})
                     )
+                    seen_in_file: set[str] = set()
                     for srec in read_sheet_rows(sf_path, required_col_groups=(("单据编号",),)):
                         snum = clean_str(pick(srec, "单据编号"))
                         if not snum:
@@ -636,20 +647,29 @@ class FinanceImporter:
                             sts = parse_excel_ts(pick(srec, "创建时间"))
                             if sts is not None:
                                 sales_ts_by_num[snum] = sts
-                        if has_sa_cash and snum in unsealed_nums and snum in sa_cash_by_num and snum not in raw_sales_xlsx_by_num:
-                            raw_sales_xlsx_by_num[snum] = {
-                                "raw_date": pick(srec, "单据日期"),
-                                "raw_code": pick(srec, "结算客户编码", "客户编码"),
-                                "raw_name": pick(srec, "结算客户", "客户"),
-                                "raw_dept": pick(srec, "部门", "业务部门", "营业厅"),
-                                "raw_note": clean_str(pick(srec, "备注", "表头备注")),
-                                "cash_rows": sa_cash_by_num[snum],
-                            }
+                        if has_sa_cash and snum in unsealed_nums and snum in sa_cash_by_num and snum not in seen_in_file:
+                            seen_in_file.add(snum)
+                            if snum in raw_sales_xlsx_by_num:
+                                ambiguous_xlsx_sales_nums.add(snum)
+                            else:
+                                raw_sales_xlsx_by_num[snum] = {
+                                    "raw_date": pick(srec, "单据日期"),
+                                    "raw_code": pick(srec, "结算客户编码", "客户编码"),
+                                    "raw_name": pick(srec, "结算客户", "客户"),
+                                    "raw_dept": pick(srec, "部门", "业务部门", "营业厅"),
+                                    "raw_note": clean_str(pick(srec, "备注", "表头备注")),
+                                    "cash_rows": sa_cash_by_num[snum],
+                                }
 
             for entry in sales_grouped.values():
-                if entry["number"] in sales_ts_by_num:
+                if sales_num_counts[entry["number"]] == 1 and entry["number"] in sales_ts_by_num:
                     entry["created_ts"] = sales_ts_by_num[entry["number"]]
-                if not entry["has_sealed"] and entry["number"] in raw_sales_xlsx_by_num:
+                if (
+                    not entry["has_sealed"]
+                    and sales_num_counts[entry["number"]] == 1
+                    and entry["number"] in raw_sales_xlsx_by_num
+                    and entry["number"] not in ambiguous_xlsx_sales_nums
+                ):
                     xraw = raw_sales_xlsx_by_num[entry["number"]]
                     sa_settlements: list[tuple[str, Decimal]] = []
                     sa_ok = True
@@ -684,6 +704,7 @@ class FinanceImporter:
                 if not sig:
                     continue
                 entry["sig"] = sig
+                entry["cash_total"] = sum((s[1] for s in entry["settlements"]), Decimal("0.00"))
                 self.sales_docs_by_number[entry["number"]].append(entry)
                 self.sales_docs_by_sig[(entry["business_date"], entry["customer_id"], sig)].append(entry)
 
@@ -1668,6 +1689,7 @@ class FinanceImporter:
                             "party_kind": party[0], "party_id": party[1], "sig": sig,
                             "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
                             "created_ts": created_ts,
+                            "doc_total": Decimal("0.00"), "cash_total": paid_sum,
                         }
                         self.expense_cash_docs_by_num[num].append(entry)
                         self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
@@ -1709,6 +1731,7 @@ class FinanceImporter:
                         "party_kind": party[0], "party_id": party[1], "sig": sig,
                         "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
                         "created_ts": created_ts,
+                        "doc_total": total, "cash_total": paid_sum,
                     }
                     self.expense_cash_docs_by_num[num].append(entry)
                     self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
@@ -2003,15 +2026,20 @@ class FinanceImporter:
                 ref_cands = self.expense_cash_docs_by_num.get(ref_num, [])
             else:
                 ref_cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
-            if any(
-                cand["bdate"] == doc["bdate"]
-                and cand["party_kind"] == doc["party"][0]
-                and cand["party_id"] == doc["party"][1]
-                for cand in ref_cands
-            ):
-                raise ValueError(
-                    f"付款单 {doc['num']} 明确引用了当日同往来方已存在现结的源单 {ref_num}，但结算账户或金额与源单现结不一致，疑似源单现结页残缺或镜像冲突，拒绝入账以防重复付款"
-                )
+            fk_total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
+            for cand in ref_cands:
+                if (
+                    cand["bdate"] == doc["bdate"]
+                    and cand["party_kind"] == doc["party"][0]
+                    and cand["party_id"] == doc["party"][1]
+                ):
+                    c_tot = cand.get("doc_total")
+                    c_cash = cand.get("cash_total", Decimal("0.00"))
+                    same_dir = (fk_total > 0 and c_cash > 0) or (fk_total < 0 and c_cash < 0)
+                    if c_tot is not None and same_dir and abs(c_cash + fk_total) > abs(c_tot):
+                        raise ValueError(
+                            f"付款单 {doc['num']} ({fk_total}) 明确引用了当日同往来方已存在现结 ({c_cash}) 的源单 {ref_num} (总额 {c_tot})，累计付款超出源单总额，疑似源单现结页残缺或镜像冲突，拒绝入账以防重复付款"
+                        )
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw = (
@@ -2262,14 +2290,16 @@ class FinanceImporter:
             if doc["num"] in deduped_nums:
                 continue
             _ref_kind, ref_num = doc["explicit_refs"][0]
-            if any(
-                cand["business_date"] == doc["bdate"]
-                and cand["customer_id"] == doc["party"][1]
-                for cand in self.sales_docs_by_number.get(ref_num, [])
-            ):
-                raise ValueError(
-                    f"收款单 {doc['num']} 明确引用了当日同客户已存在现结的销货单 {ref_num}，但结算账户或金额与销货现结不一致，疑似现结数据残缺或镜像冲突，拒绝入账以防重复收款"
-                )
+            sk_total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
+            for cand in self.sales_docs_by_number.get(ref_num, []):
+                if cand["business_date"] == doc["bdate"] and cand["customer_id"] == doc["party"][1]:
+                    c_tot = cand.get("doc_total")
+                    c_cash = cand.get("cash_total", Decimal("0.00"))
+                    same_dir = (sk_total > 0 and c_cash > 0) or (sk_total < 0 and c_cash < 0)
+                    if c_tot is not None and same_dir and abs(c_cash + sk_total) > abs(c_tot):
+                        raise ValueError(
+                            f"收款单 {doc['num']} ({sk_total}) 明确引用了当日同客户已存在现结 ({c_cash}) 的销货单 {ref_num} (应结 {c_tot})，累计收款超出销货总额，疑似现结数据残缺或镜像冲突，拒绝入账以防重复收款"
+                        )
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw, sk_note = (
@@ -2679,10 +2709,12 @@ class FinanceImporter:
             if has_cash_sheet and cash_by_num.get(num):
                 xj_rows = cash_by_num.get(num, [])
                 distinct_accs: set[str] = set()
+                raw_xj_cash_sum = Decimal("0.00")
                 for xj in xj_rows:
                     amt = to_dec(pick(xj, "付款金额", "现结金额", "实付金额", "金额"))
                     if amt == 0:
                         continue
+                    raw_xj_cash_sum += amt
                     if abs(amt) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier:
                         self.warnings.append(f"Skipped outlier purchase cash {num} amount={amt}")
                         continue
@@ -2698,9 +2730,9 @@ class FinanceImporter:
                 if len({1 if a > 0 else -1 for _, a in po_cash_legs}) > 1:
                     raise ValueError(f"进货单 {num} 现结页同时存在正向付款与反向退款流水，桥接表无法单笔净额无损记录双向流水，请核查拆分")
                 header_po_cash = pick(head, "现结金额", "付款金额", "实付金额")
-                if header_po_cash is not None and cash_paid != to_dec(header_po_cash):
+                if header_po_cash is not None and raw_xj_cash_sum != to_dec(header_po_cash):
                     raise ValueError(
-                        f"进货单 {num} 主表现结金额 ({to_dec(header_po_cash)}) 与现结页合计 ({cash_paid}) 不一致，疑似现结页残缺，拒绝入账"
+                        f"进货单 {num} 主表现结金额 ({to_dec(header_po_cash)}) 与现结页合计 ({raw_xj_cash_sum}) 不一致，疑似现结页残缺，拒绝入账"
                     )
                 acc_id = next(iter(distinct_accs), None)
             else:
@@ -2813,6 +2845,7 @@ class FinanceImporter:
                         "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": po_sig,
                         "dept": po_dept, "has_dept_col": po_has_dept_col, "note": po_note or "",
                         "created_ts": parse_excel_ts(pick(head, "创建时间")),
+                        "doc_total": payable, "cash_total": cash_paid,
                     }
                     self.purchase_cash_docs_by_num[num].append(entry)
                     self.purchase_cash_docs_by_sig[(bdate, "SUPPLIER", supplier_id, po_sig)].append(entry)
