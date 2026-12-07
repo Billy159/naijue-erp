@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import {ConfirmDialog} from './confirm-dialog.tsx';
+import {AccountMenuSkeleton,BootLoadingCard,InlineLoadingNotice,renderRouteLoadingSkeleton} from './loading-states.tsx';
 import { LoginView } from './login-view.tsx';
 import type { OwnPasswordFields, OwnPasswordErrors } from './account-change-dialog.tsx';
 import { createReadyPageMounts, type ReadyPageOptions, type MountedReplicaPage } from './ready-pages.tsx';
@@ -86,19 +87,19 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
    setErrors({ form: snap.notice === 'uncertain' ? '网络响应较慢，请稍后使用新密码验证登录，无需重复提交。' : snap.error?.message ?? '修改未完成，请稍后重试' });
   }
  };
- if(principal&&!accountViews)return createPortal(<div role={accountLoad?.failed?'alert':'status'}>{accountLoad?.failed?<><span>账号菜单加载失败。</span><button className="btn" onClick={()=>setAccountAttempt(value=>value+1)}>重试账号菜单</button><button className="btn" onClick={logout}>退出登录</button></>:<span>正在加载账号菜单…</span>}</div>,accountHost);
+ if(principal&&!accountViews)return createPortal(accountLoad?.failed?<div role="alert"><span>账号菜单加载失败。</span><button className="btn" onClick={()=>setAccountAttempt(value=>value+1)}>重试账号菜单</button><button className="btn" onClick={logout}>退出登录</button></div>:<AccountMenuSkeleton label="正在加载账号菜单…" />,accountHost);
  if (principal&&accountViews) {
   const {AccountMenuView}=accountViews;
   const ownLoad=passwordOpen&&passwordLoad?.principal===principal?passwordLoad:null;
   const ChangeOwnPasswordDialogView=ownLoad?.view;
   return <>
   {createPortal(<><AccountMenuView employee={{ id: principal.accountId, name: principal.staffName ?? principal.loginName, role: principal.role }} onChangePassword={openPassword} onLogout={logout} />
-   {ownLoad?.phase==='loading'&&<div><span role="status">正在加载修改密码…</span><button type="button" className="btn" onClick={closePassword}>取消加载</button></div>}
+   {ownLoad?.phase==='loading'&&<InlineLoadingNotice label="正在加载修改密码…" onCancel={closePassword} cancelLabel="取消加载" />}
    {ownLoad?.phase==='error'&&<div><span role="alert">修改密码页面加载失败。</span><button type="button" className="btn" onClick={openPassword}>重试</button><button type="button" className="btn" onClick={reloadPassword}>重新加载页面</button><button type="button" className="btn" onClick={closePassword}>取消</button></div>}
   </>, accountHost)}
   {ChangeOwnPasswordDialogView && <ChangeOwnPasswordDialogView visible submitting={passwordBusy} fields={fields} errors={errors} onCancel={closePassword} onSubmit={() => void submitPassword()} onFieldChange={(key, value) => { setFields(old => ({ ...old, [key]: value })); setErrors({}); }} onAfterOpen={() => document.querySelector<HTMLInputElement>('.account-password-modal input[data-account-password="currentPassword"]')?.focus()} />}
  </>;}
- if (state.phase === 'unresolved' || state.phase === 'resolving' || state.phase === 'logging-out') return <section className="login-overlay iw-arco-controls"><div className="login-panel" role="status">正在核对登录状态…</div></section>;
+ if (state.phase === 'unresolved' || state.phase === 'resolving' || state.phase === 'logging-out') return <BootLoadingCard label="正在核对登录状态…" />;
  let remembered = ''; try { remembered = localStorage.getItem('erp-remember-name') ?? ''; } catch { /* Display preference only. */ }
  const message = state.notice === 'password-changed' ? '密码已修改，请使用新密码重新登录' : state.notice === 'uncertain' ? '网络响应较慢，正在自动核对登录状态…' : state.error?.message ?? (state.notice === 'expired' ? '登录已失效，请重新登录' : '');
  return <><LoginView username={remembered} remembered={!!remembered} message={message} passwordVisible={passwordVisible} busy={session.auth.busy} onTogglePassword={() => setPasswordVisible(value => !value)} onSubmit={event => {
@@ -197,12 +198,13 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   }
   if (!canLeave()) { if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
   clearPage(); route = next; presentation.activate(next); const request = serial;
-  breadcrumb.textContent = captions[next] ?? (next.startsWith('transfer/')?'库存管理 / 调拨单':next.startsWith('purchase/')?'库存管理 / 进货单':next.startsWith('sales/')?'销售管理 / 销货单':next.startsWith('products/')?'商品管理 / 商品信息':'业务页面');
+  const pageCaption = (Object.hasOwn(captions, next) ? captions[next] : undefined) ?? (next.startsWith('transfer/')?'库存管理 / 调拨单':next.startsWith('purchase/')?'库存管理 / 进货单':next.startsWith('sales/')?'销售管理 / 销货单':next.startsWith('products/')?'商品管理 / 商品信息':'业务页面');
+  breadcrumb.textContent = pageCaption;
   document.querySelectorAll<HTMLAnchorElement>('.sidebar a[data-route]').forEach(link => { const selected = link.dataset.route === next || (next === 'customers' || next === 'suppliers') && link.dataset.route === 'settings/parties' || next === 'settings/accounts' && link.dataset.route === 'settings/staff' || next.startsWith('transfer/') && link.dataset.route==='transfer' || next.startsWith('purchase/') && link.dataset.route==='purchase' || next.startsWith('sales/') && link.dataset.route==='sales' || next.startsWith('products/') && link.dataset.route==='products'; link.classList.toggle('selected', selected); if (selected) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
   if(replace){currentPosition=routePosition()??currentPosition;history.replaceState({replicaRoutePosition:currentPosition},'','#'+next);}
   else if(location.hash!=='#'+next){currentPosition++;history.pushState({replicaRoutePosition:currentPosition},'','#'+next);}
   else if(routePosition()===null)history.replaceState({replicaRoutePosition:currentPosition},'','#'+next);
-  status('正在加载页面…');
+  renderRouteLoadingSkeleton(page, next, pageCaption, '正在加载页面…');
   try {
    scope = session.reads.createScope('replica-route:' + next + ':' + request); const active = scope;
    active.signal.addEventListener('abort', () => {
