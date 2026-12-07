@@ -165,41 +165,42 @@ async function validateDocumentReferences(query: PgQuery, values: FinanceDocumen
 async function assertNotPairedHistoricalCompanion(query: PgQuery, existing: Record<string, unknown>): Promise<void> {
   if (existing.origin_kind !== "TPLUS_HISTORY") return;
   const num = String(existing.number);
+  const srcNum = existing.source_number ? String(existing.source_number) : null;
   if (existing.doc_kind === "PARTY_ADJUST") {
     if (num.endsWith("-AP")) {
       const parentNumber = num.slice(0, -3);
       const parentRows = (await query(
-        `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('EXPENSE', 'OTHER_INCOME')`,
-        [parentNumber],
+        `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('EXPENSE', 'OTHER_INCOME') AND source_number IS NOT DISTINCT FROM $2`,
+        [parentNumber, srcNum],
       )).rows;
       requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该挂账单由历史单据 ${parentNumber} 自动联动生成，请直接操作原单据`);
     } else if (num.endsWith("-DR")) {
       const parentNumber = num.slice(0, -3);
       const parentRows = (await query(
-        `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT')`,
-        [parentNumber],
+        `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT') AND source_number IS NOT DISTINCT FROM $2`,
+        [parentNumber, srcNum],
       )).rows;
       requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该折让调账单由历史收付款单 ${parentNumber} 自动联动生成，请直接操作原单据`);
     }
   } else if (existing.doc_kind === "RECEIPT" && num.endsWith("-RF")) {
     const parentNumber = num.slice(0, -3);
     const parentRows = (await query(
-      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'EXPENSE'`,
-      [parentNumber],
+      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'EXPENSE' AND source_number IS NOT DISTINCT FROM $2`,
+      [parentNumber, srcNum],
     )).rows;
     requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该退款收款单由历史费用单 ${parentNumber} 自动联动生成，请直接操作原费用单`);
   } else if (existing.doc_kind === "ACCOUNT_TRANSFER" && /^T-.+-ZZ\d+$/.test(num)) {
     const parentNumber = num.replace(/-ZZ\d+$/, "");
     const parentRows = (await query(
-      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT', 'EXPENSE', 'OTHER_INCOME', 'PARTY_ADJUST')`,
-      [parentNumber],
+      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT', 'EXPENSE', 'OTHER_INCOME', 'PARTY_ADJUST') AND source_number IS NOT DISTINCT FROM $2`,
+      [parentNumber, srcNum],
     )).rows;
     requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该跨户调账单由历史单据 ${parentNumber} 自动联动生成，请直接操作原单据`);
   } else if ((existing.doc_kind === "PAYMENT" && num.endsWith("-EX")) || (existing.doc_kind === "RECEIPT" && num.endsWith("-IN"))) {
     const parentNumber = num.slice(0, -3);
     const parentRows = (await query(
-      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT', 'OTHER_INCOME', 'PARTY_ADJUST')`,
-      [parentNumber],
+      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT', 'OTHER_INCOME', 'PARTY_ADJUST') AND source_number IS NOT DISTINCT FROM $2`,
+      [parentNumber, srcNum],
     )).rows;
     requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该关联资金单由历史单据 ${parentNumber} 自动联动生成，请直接操作原单据`);
   }
@@ -209,6 +210,7 @@ async function syncPairedHistoricalTransfers(
   query: PgQuery,
   input: {
     readonly parentNumber: string;
+    readonly sourceNumber?: string | null;
     readonly nextStatus: FinanceDocStatus;
     readonly businessDate?: string;
     readonly identity: FinanceActorIdentity;
@@ -220,8 +222,9 @@ async function syncPairedHistoricalTransfers(
     `SELECT id, status, version FROM naijue_erp.finance_document
      WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER'
        AND left(number, length($1)) = $1 AND substr(number, length($1) + 1) ~ '^[0-9]+$'
+       AND source_number IS NOT DISTINCT FROM $2
      FOR UPDATE`,
-    [prefix],
+    [prefix, input.sourceNumber ?? null],
   )).rows;
   for (const paired of rows) {
     if (paired.status === "VOID") continue;
@@ -256,6 +259,7 @@ async function syncPairedHistoricalCompanion(
   query: PgQuery,
   input: {
     readonly pairedNumber: string;
+    readonly sourceNumber?: string | null;
     readonly pairedDocKind?: "PARTY_ADJUST" | "RECEIPT" | "PAYMENT";
     readonly nextStatus: FinanceDocStatus;
     readonly businessDate?: string;
@@ -269,9 +273,9 @@ async function syncPairedHistoricalCompanion(
   const pairedDocKind = input.pairedDocKind ?? "PARTY_ADJUST";
   const pairedRows = (await query(
     `SELECT id, status, version FROM naijue_erp.finance_document
-     WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2
+     WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2 AND source_number IS NOT DISTINCT FROM $3
      FOR UPDATE`,
-    [input.pairedNumber, pairedDocKind],
+    [input.pairedNumber, pairedDocKind, input.sourceNumber ?? null],
   )).rows;
   if (pairedRows.length !== 1) return;
   const paired = pairedRows[0]!;
@@ -365,6 +369,7 @@ export class PostgresFinanceStore implements FinanceStore {
         let newVersion = 1;
         let beforeValues: unknown = null;
         let existingOriginKind: string | null = null;
+        let existingSourceNumber: string | null = null;
         let historicalExpenseUnpaidMinor: bigint | null = null;
 
         if (command.id === null) {
@@ -406,6 +411,7 @@ export class PostgresFinanceStore implements FinanceStore {
           requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "单据已被其他人修改，请刷新后再试");
           await assertNotPairedHistoricalCompanion(query, existing);
           existingOriginKind = String(existing.origin_kind);
+          existingSourceNumber = existing.source_number ? String(existing.source_number) : null;
           const existingNum = String(existing.number);
           if (
             existingOriginKind === "TPLUS_HISTORY" &&
@@ -426,8 +432,8 @@ export class PostgresFinanceStore implements FinanceStore {
               requireDomain(settleMinor <= totalMinor, "INVALID_FINANCE_INPUT", "历史单据实结账户合计不能超过单据总金额");
               const pairedApRows = (await query(
                 `SELECT id FROM naijue_erp.finance_document
-                 WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST'`,
-                [`${String(existing.number)}-AP`],
+                 WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST' AND source_number IS NOT DISTINCT FROM $2`,
+                [`${String(existing.number)}-AP`, existingSourceNumber],
               )).rows;
               if (pairedApRows.length === 1) {
                 historicalExpenseUnpaidMinor = totalMinor - settleMinor;
@@ -512,6 +518,7 @@ export class PostgresFinanceStore implements FinanceStore {
         if (historicalExpenseUnpaidMinor !== null) {
           await syncPairedHistoricalCompanion(query, {
             pairedNumber: `${docNumber}-AP`,
+            sourceNumber: existingSourceNumber,
             nextStatus,
             businessDate: v.businessDate,
             unpaidMinor: historicalExpenseUnpaidMinor,
@@ -521,6 +528,7 @@ export class PostgresFinanceStore implements FinanceStore {
         } else if (existingOriginKind === "TPLUS_HISTORY" && (v.docKind === "PAYMENT" || v.docKind === "RECEIPT")) {
           await syncPairedHistoricalCompanion(query, {
             pairedNumber: `${docNumber}-DR`,
+            sourceNumber: existingSourceNumber,
             nextStatus,
             businessDate: v.businessDate,
             partyKind: v.partyKind,
@@ -532,6 +540,7 @@ export class PostgresFinanceStore implements FinanceStore {
         if (existingOriginKind === "TPLUS_HISTORY" && v.docKind === "EXPENSE") {
           await syncPairedHistoricalCompanion(query, {
             pairedNumber: `${docNumber}-RF`,
+            sourceNumber: existingSourceNumber,
             pairedDocKind: "RECEIPT",
             nextStatus,
             businessDate: v.businessDate,
@@ -542,6 +551,7 @@ export class PostgresFinanceStore implements FinanceStore {
         if (existingOriginKind === "TPLUS_HISTORY" && (v.docKind === "PAYMENT" || v.docKind === "RECEIPT" || v.docKind === "EXPENSE" || v.docKind === "OTHER_INCOME" || v.docKind === "PARTY_ADJUST")) {
           await syncPairedHistoricalTransfers(query, {
             parentNumber: docNumber,
+            sourceNumber: existingSourceNumber,
             nextStatus,
             businessDate: v.businessDate,
             identity,
@@ -550,6 +560,7 @@ export class PostgresFinanceStore implements FinanceStore {
           if (v.docKind !== "EXPENSE") {
             await syncPairedHistoricalCompanion(query, {
               pairedNumber: `${docNumber}-EX`,
+              sourceNumber: existingSourceNumber,
               pairedDocKind: "PAYMENT",
               nextStatus,
               businessDate: v.businessDate,
@@ -560,6 +571,7 @@ export class PostgresFinanceStore implements FinanceStore {
             });
             await syncPairedHistoricalCompanion(query, {
               pairedNumber: `${docNumber}-IN`,
+              sourceNumber: existingSourceNumber,
               pairedDocKind: "RECEIPT",
               nextStatus,
               businessDate: v.businessDate,
@@ -645,9 +657,11 @@ export class PostgresFinanceStore implements FinanceStore {
         ],
       );
 
+      const targetSourceNumber = existing.source_number ? String(existing.source_number) : null;
       if (existing.origin_kind === "TPLUS_HISTORY" && (existing.doc_kind === "EXPENSE" || existing.doc_kind === "OTHER_INCOME")) {
         await syncPairedHistoricalCompanion(query, {
           pairedNumber: `${String(existing.number)}-AP`,
+          sourceNumber: targetSourceNumber,
           nextStatus,
           identity,
           now,
@@ -655,6 +669,7 @@ export class PostgresFinanceStore implements FinanceStore {
         if (existing.doc_kind === "EXPENSE") {
           await syncPairedHistoricalCompanion(query, {
             pairedNumber: `${String(existing.number)}-RF`,
+            sourceNumber: targetSourceNumber,
             pairedDocKind: "RECEIPT",
             nextStatus,
             identity,
@@ -664,6 +679,7 @@ export class PostgresFinanceStore implements FinanceStore {
       } else if (existing.origin_kind === "TPLUS_HISTORY" && (existing.doc_kind === "PAYMENT" || existing.doc_kind === "RECEIPT")) {
         await syncPairedHistoricalCompanion(query, {
           pairedNumber: `${String(existing.number)}-DR`,
+          sourceNumber: targetSourceNumber,
           nextStatus,
           identity,
           now,
@@ -672,6 +688,7 @@ export class PostgresFinanceStore implements FinanceStore {
       if (existing.origin_kind === "TPLUS_HISTORY" && (existing.doc_kind === "PAYMENT" || existing.doc_kind === "RECEIPT" || existing.doc_kind === "EXPENSE" || existing.doc_kind === "OTHER_INCOME" || existing.doc_kind === "PARTY_ADJUST")) {
         await syncPairedHistoricalTransfers(query, {
           parentNumber: String(existing.number),
+          sourceNumber: targetSourceNumber,
           nextStatus,
           identity,
           now,
@@ -679,6 +696,7 @@ export class PostgresFinanceStore implements FinanceStore {
         if (existing.doc_kind !== "EXPENSE") {
           await syncPairedHistoricalCompanion(query, {
             pairedNumber: `${String(existing.number)}-EX`,
+            sourceNumber: targetSourceNumber,
             pairedDocKind: "PAYMENT",
             nextStatus,
             identity,
@@ -686,6 +704,7 @@ export class PostgresFinanceStore implements FinanceStore {
           });
           await syncPairedHistoricalCompanion(query, {
             pairedNumber: `${String(existing.number)}-IN`,
+            sourceNumber: targetSourceNumber,
             pairedDocKind: "RECEIPT",
             nextStatus,
             identity,

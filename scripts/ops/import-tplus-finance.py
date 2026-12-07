@@ -274,6 +274,7 @@ def build_migration_sql(
     existing_other_by_code = db_lookup.get("other_party_code", {})
     existing_other_by_name = db_lookup.get("other_party_name", {})
     ambiguous_other_party_names = set(db_lookup.get("ambiguous_other_party_name", {}).keys())
+    existing_doc_source_by_number = db_lookup.get("existing_doc_source", {})
     existing_other_code_by_id = {v: k for k, v in existing_other_by_code.items()}
     existing_other_name_by_code = {
         existing_other_code_by_id[pid]: nm
@@ -896,12 +897,19 @@ def build_migration_sql(
     # Helper to emit a TPLUS_HISTORY finance_document (only overwrites if version = 1!)
     emitted_doc_numbers: dict[str, str] = {}
 
-    def claim_doc_number(number: str, doc_key: str) -> None:
+    def claim_doc_number(number: str, doc_key: str, source_number: str | None = None) -> None:
         if number in emitted_doc_numbers:
             raise ValueError(
                 f"Duplicate finance document number {number!r} claimed by {doc_key!r} "
                 f"(already claimed by {emitted_doc_numbers[number]!r})"
             )
+        if source_number is not None and number in existing_doc_source_by_number:
+            prev_src = existing_doc_source_by_number[number]
+            if prev_src != source_number:
+                raise ValueError(
+                    f"Cross-batch document number collision on {number!r}: "
+                    f"existing DB source_number={prev_src!r} vs incoming source_number={source_number!r} ({doc_key})"
+                )
         emitted_doc_numbers[number] = doc_key
 
     def emit_finance_doc(
@@ -930,7 +938,7 @@ def build_migration_sql(
     ) -> None:
         if total_amount <= ZERO:
             return
-        claim_doc_number(number, doc_key)
+        claim_doc_number(number, doc_key, source_number)
         did = det_uuid("finance_doc", doc_key)
         values_sql = (
             f"{sql_str(did)}::uuid, {sql_str(number)}, {sql_str(doc_kind)}, {sql_str(business_date)}::date, 'APPROVED', "
@@ -968,6 +976,7 @@ def build_migration_sql(
             f"from_account_id = EXCLUDED.from_account_id, to_account_id = EXCLUDED.to_account_id, "
             f"total_amount = EXCLUDED.total_amount, discount_amount = EXCLUDED.discount_amount, note = EXCLUDED.note "
             f"WHERE naijue_erp.finance_document.origin_kind = 'TPLUS_HISTORY' AND naijue_erp.finance_document.version = 1 "
+            f"AND naijue_erp.finance_document.source_number IS NOT DISTINCT FROM EXCLUDED.source_number "
             f"RETURNING id"
             f") INSERT INTO _tplus_inserted_docs (doc_id) SELECT id FROM synced ON CONFLICT (doc_id) DO NOTHING;"
         )
@@ -1772,6 +1781,22 @@ def build_migration_sql(
                 else:
                     sk_grouped[num]["has_unmatched_account"] = True
 
+        if retail_sk_nums:
+            # If a receipt was previously imported as non-retail (version = 1) and later corrected to a retail POS
+            # receipt (already covered by sales_settlement), clean up its stale untouched finance rows atomically.
+            retail_arr = ", ".join(sql_str(rnum) for rnum in sorted(retail_sk_nums))
+            lines.append(
+                f"DELETE FROM naijue_erp.finance_document d "
+                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version = 1 "
+                f"AND d.source_number = ANY(ARRAY[{retail_arr}]::text[]) "
+                f"AND (d.number = 'T-' || d.source_number OR d.number = 'T-' || d.source_number || '-DR' "
+                f"OR d.number LIKE 'T-' || d.source_number || '-ZZ%') "
+                f"AND NOT EXISTS ("
+                f"SELECT 1 FROM naijue_erp.finance_document e "
+                f"WHERE e.origin_kind = 'TPLUS_HISTORY' AND e.version > 1 AND e.source_number = d.source_number"
+                f");"
+            )
+
         for num, info in sk_grouped.items():
             companion_guard = no_edited_standalone_companion_guard(num)
             if info["has_unmatched_account"]:
@@ -2445,7 +2470,7 @@ def main() -> int:
             "UNION ALL SELECT 'customer_name', name, id::text FROM naijue_erp.customer "
             "UNION ALL SELECT 'hall_name', name, id::text FROM naijue_erp.hall "
             "UNION ALL SELECT 'account_name', name, id::text FROM naijue_erp.payment_account "
-            "UNION ALL SELECT 'has_finance_tables', '1', (to_regclass('naijue_erp.finance_category') IS NOT NULL AND to_regclass('naijue_erp.other_party') IS NOT NULL)::text;\n"
+            "UNION ALL SELECT 'has_finance_tables', '1', (to_regclass('naijue_erp.finance_category') IS NOT NULL AND to_regclass('naijue_erp.other_party') IS NOT NULL AND to_regclass('naijue_erp.finance_document') IS NOT NULL)::text;\n"
         )
         proc = subprocess.run(
             ["sh", "-c", args.psql_cmd],
@@ -2479,7 +2504,8 @@ def main() -> int:
                 "\\pset fieldsep '\\t'\n"
                 "SELECT 'finance_category', kind || ':' || code, id::text FROM naijue_erp.finance_category "
                 "UNION ALL SELECT 'other_party_code', code, id::text FROM naijue_erp.other_party "
-                "UNION ALL SELECT 'other_party_name', name, id::text FROM naijue_erp.other_party;\n"
+                "UNION ALL SELECT 'other_party_name', name, id::text FROM naijue_erp.other_party "
+                "UNION ALL SELECT 'existing_doc_source', number, COALESCE(source_number, '') FROM naijue_erp.finance_document WHERE origin_kind = 'TPLUS_HISTORY';\n"
             )
             fin_proc = subprocess.run(
                 ["sh", "-c", args.psql_cmd],

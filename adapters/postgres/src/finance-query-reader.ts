@@ -530,12 +530,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           `SELECT number, doc_kind, adjust_direction, total_amount::text AS total_amount, discount_amount::text AS discount_amount
            FROM naijue_erp.finance_document
            WHERE origin_kind = 'TPLUS_HISTORY' AND status <> 'VOID'
+             AND source_number IS NOT DISTINCT FROM $4
              AND (
                (number = $1 AND doc_kind = 'PARTY_ADJUST')
                OR (number = $2 AND doc_kind = 'PAYMENT')
                OR (number = $3 AND doc_kind = 'RECEIPT')
              )`,
-          [`${String(r.number)}-DR`, `${String(r.number)}-EX`, `${String(r.number)}-IN`],
+          [`${String(r.number)}-DR`, `${String(r.number)}-EX`, `${String(r.number)}-IN`, r.source_number ?? null],
         )).rows;
         if (compRows.length > 0) {
           let totalDelta = 0n;
