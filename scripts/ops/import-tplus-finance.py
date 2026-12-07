@@ -760,7 +760,7 @@ def build_migration_sql(
             ps_cash_docs.append((num, str(info["date"]), "SUPPLIER", sup_id, cash_rows, edited_fallback_guard))
             if payable == ZERO:
                 lines.append(
-                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)};"
+                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)} AND {edited_fallback_guard};"
                 )
                 continue
             bid = det_uuid("purchase_bridge", num)
