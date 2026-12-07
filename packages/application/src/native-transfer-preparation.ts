@@ -205,6 +205,7 @@ function existingTransferReadScope(original: TransferTransaction) {
       const identity = await original.getCurrentTransferIdentity(accountId); check(); return identity;
     },
     getWarehouseFact: (id: Parameters<TransferTransaction["getWarehouseFact"]>[0]) => { check(); return original.getWarehouseFact(id); },
+    ...(original.getWarehouseSkuQuantities ? { getWarehouseSkuQuantities: (warehouseId: Parameters<NonNullable<TransferTransaction["getWarehouseSkuQuantities"]>>[0], skuIds: Parameters<NonNullable<TransferTransaction["getWarehouseSkuQuantities"]>>[1]) => { check(); return original.getWarehouseSkuQuantities!(warehouseId, skuIds); } } : {}),
     getSkuFact: (id: Parameters<TransferTransaction["getSkuFact"]>[0]) => { check(); return original.getSkuFact(id); },
     getCurrentTransferSnapshots: (ids: Parameters<NonNullable<TransferTransaction["getCurrentTransferSnapshots"]>>[0]) => {
       check(); requireDomain(original.getCurrentTransferSnapshots, "NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE", "Actual native MAIN snapshot capability required"); return original.getCurrentTransferSnapshots(ids);
