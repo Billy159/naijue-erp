@@ -274,14 +274,56 @@ def build_migration_sql(
     existing_other_by_code = db_lookup.get("other_party_code", {})
     existing_other_by_name = db_lookup.get("other_party_name", {})
     ambiguous_other_party_names = set(db_lookup.get("ambiguous_other_party_name", {}).keys())
+    def infer_legacy_source_number(existing_num: str, doc_id: str, raw_src: str) -> str | None:
+        if not raw_src or ":" in raw_src or raw_src == "QTYF-305":
+            return None
+        for prefix, key in (
+            ("PS", f"TPLUS_PS_NS:{raw_src}"),
+            ("PS", f"TPLUS_PS_CASH:{raw_src}"),
+            ("BE", f"TPLUS_BE:{raw_src}"),
+            ("BE", f"TPLUS_BE_AP:{raw_src}"),
+            ("BE", f"TPLUS_BE_RF:{raw_src}"),
+            ("FK", f"TPLUS_FK:{raw_src}"),
+            ("FK", f"TPLUS_FK_DR:{raw_src}"),
+            ("SK", f"TPLUS_SK:{raw_src}"),
+            ("SK", f"TPLUS_SK_DR:{raw_src}"),
+            ("SR", f"TPLUS_SR:{raw_src}"),
+            ("SR", f"TPLUS_SR_EXOUT:{raw_src}"),
+            ("SR", f"TPLUS_SR_EXIN:{raw_src}"),
+            ("SR", f"TPLUS_SR_ZERO_IN:{raw_src}"),
+            ("SR", f"TPLUS_SR_AP:{raw_src}"),
+            ("BT", f"TPLUS_BT:{raw_src}"),
+            ("OR", f"TPLUS_OR:{raw_src}"),
+        ):
+            if doc_id == det_uuid("finance_doc", key):
+                return f"{prefix}:{raw_src}"
+        m_zz = re.search(r"-ZZ(\d+)$", existing_num)
+        if m_zz:
+            zz_idx = int(m_zz.group(1))
+            for prefix, xfer_key in (
+                ("PS", f"TPLUS_PS_XFER:{raw_src}:{zz_idx}"),
+                ("BE", f"TPLUS_BE_XFER:{raw_src}:{zz_idx}"),
+                ("FK", f"TPLUS_FK_XFER:{raw_src}:{zz_idx}"),
+                ("SK", f"TPLUS_SK_XFER:{raw_src}:{zz_idx}"),
+                ("SR", f"TPLUS_SR_XFER:{raw_src}:{zz_idx}"),
+            ):
+                if doc_id == det_uuid("finance_doc", xfer_key):
+                    return f"{prefix}:{raw_src}"
+        return None
+
     existing_doc_meta_by_number: dict[str, tuple[str, str]] = {}
     existing_doc_meta_by_source: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    legacy_source_upgrades: list[tuple[str, str, str]] = []
     for num_key, meta_val in db_lookup.get("existing_doc_meta", {}).items():
         if "|" in meta_val:
             doc_id_part, src_part = meta_val.split("|", 1)
-            existing_doc_meta_by_number[num_key] = (doc_id_part, src_part)
-            if src_part:
-                existing_doc_meta_by_source[src_part].append((num_key, doc_id_part))
+            inferred_src = infer_legacy_source_number(num_key, doc_id_part, src_part)
+            effective_src = inferred_src or src_part
+            if inferred_src:
+                legacy_source_upgrades.append((doc_id_part, src_part, inferred_src))
+            existing_doc_meta_by_number[num_key] = (doc_id_part, effective_src)
+            if effective_src:
+                existing_doc_meta_by_source[effective_src].append((num_key, doc_id_part))
     existing_other_code_by_id = {v: k for k, v in existing_other_by_code.items()}
     existing_other_name_by_code = {
         existing_other_code_by_id[pid]: nm
@@ -369,6 +411,8 @@ def build_migration_sql(
         "LOCK TABLE naijue_erp.finance_document, naijue_erp.finance_purchase_ap_bridge, naijue_erp.finance_opening_fund, naijue_erp.finance_opening_party, naijue_erp.finance_category, naijue_erp.other_party IN EXCLUSIVE MODE;",
         "CREATE TEMP TABLE _tplus_inserted_docs (doc_id uuid PRIMARY KEY) ON COMMIT DROP;",
     ]
+    preamble_insert_idx = len(lines)
+    incoming_doc_specs: list[tuple[str, str, str | None]] = []
     stats: dict[str, int] = defaultdict(int)
 
     # 1. Categories: 费用.xlsx + 收入.xlsx
@@ -905,6 +949,13 @@ def build_migration_sql(
     # Helper to emit a TPLUS_HISTORY finance_document (only overwrites if version = 1!)
     emitted_doc_numbers: dict[str, str] = {}
 
+    def is_compatible_source_number(prev_src: str | None, incoming_src: str | None) -> bool:
+        if prev_src == incoming_src:
+            return True
+        if incoming_src and ":" in incoming_src and prev_src == incoming_src.split(":", 1)[1]:
+            return True
+        return False
+
     def claim_doc_number(number: str, doc_key: str, source_number: str | None = None) -> None:
         if number in emitted_doc_numbers:
             raise ValueError(
@@ -914,7 +965,9 @@ def build_migration_sql(
         if number in existing_doc_meta_by_number:
             prev_id, prev_src = existing_doc_meta_by_number[number]
             expected_id = det_uuid("finance_doc", doc_key)
-            if (source_number is not None and prev_src != source_number) or prev_id != expected_id:
+            if prev_id != expected_id or (
+                source_number is not None and not is_compatible_source_number(prev_src, source_number)
+            ):
                 raise ValueError(
                     f"Cross-batch document number collision on {number!r}: "
                     f"existing DB (id={prev_id}, source_number={prev_src!r}) vs "
@@ -950,6 +1003,7 @@ def build_migration_sql(
             return
         claim_doc_number(number, doc_key, source_number)
         did = det_uuid("finance_doc", doc_key)
+        incoming_doc_specs.append((number, did, source_number))
         values_sql = (
             f"{sql_str(did)}::uuid, {sql_str(number)}, {sql_str(doc_kind)}, {sql_str(business_date)}::date, 'APPROVED', "
             f"{sql_str(party_kind)}, {sql_party_id_expr(party_kind, party_id)}, {sql_str(adjust_direction)}, "
@@ -2481,6 +2535,72 @@ def build_migration_sql(
                 note=r.get("备注", "").strip() or None,
                 source_number=or_src,
             )
+
+    # Insert post-lock legacy source_number upgrade + atomic cross-batch collision guard right after LOCK TABLE
+    preamble_guard: list[str] = []
+    if legacy_source_upgrades:
+        for i in range(0, len(legacy_source_upgrades), 500):
+            chunk = legacy_source_upgrades[i : i + 500]
+            vals = ", ".join(
+                f"({sql_str(doc_id)}::uuid, {sql_str(old_src)}, {sql_str(new_src)})"
+                for doc_id, old_src, new_src in chunk
+            )
+            preamble_guard.append(
+                f"UPDATE naijue_erp.finance_document d "
+                f"SET source_number = v.new_src "
+                f"FROM (VALUES {vals}) AS v(doc_id, old_src, new_src) "
+                f"WHERE d.id = v.doc_id AND d.origin_kind = 'TPLUS_HISTORY' "
+                f"AND d.source_number IS NOT DISTINCT FROM v.old_src;"
+            )
+    if incoming_doc_specs:
+        preamble_guard.append(
+            "CREATE TEMP TABLE _tplus_incoming_docs (number text PRIMARY KEY, doc_id uuid NOT NULL, source_number text) ON COMMIT DROP;"
+        )
+        for i in range(0, len(incoming_doc_specs), 500):
+            chunk = incoming_doc_specs[i : i + 500]
+            vals = ", ".join(
+                f"({sql_str(num)}, {sql_str(did)}::uuid, {sql_str(src_num)})"
+                for num, did, src_num in chunk
+            )
+            preamble_guard.append(
+                f"INSERT INTO _tplus_incoming_docs (number, doc_id, source_number) VALUES {vals};"
+            )
+        preamble_guard.append(
+            "DO $$\n"
+            "DECLARE\n"
+            "  v_conflict text;\n"
+            "BEGIN\n"
+            "  SELECT d.number || ' (existing id=' || d.id || ', origin=' || d.origin_kind || ', src=' || COALESCE(d.source_number, '') ||\n"
+            "         ' vs incoming id=' || inc.doc_id || ', src=' || COALESCE(inc.source_number, '') || ')'\n"
+            "  INTO v_conflict\n"
+            "  FROM _tplus_incoming_docs inc\n"
+            "  JOIN naijue_erp.finance_document d ON d.number = inc.number\n"
+            "  WHERE d.origin_kind <> 'TPLUS_HISTORY'\n"
+            "     OR d.id <> inc.doc_id\n"
+            "     OR (\n"
+            "       d.source_number IS DISTINCT FROM inc.source_number\n"
+            "       AND NOT (\n"
+            "         inc.source_number LIKE '%:%'\n"
+            "         AND d.source_number IS NOT DISTINCT FROM substr(inc.source_number, strpos(inc.source_number, ':') + 1)\n"
+            "       )\n"
+            "     )\n"
+            "  LIMIT 1;\n"
+            "  IF v_conflict IS NOT NULL THEN\n"
+            "    RAISE EXCEPTION 'Cross-batch finance document number collision inside transaction: %', v_conflict;\n"
+            "  END IF;\n"
+            "  UPDATE naijue_erp.finance_document d\n"
+            "  SET source_number = inc.source_number\n"
+            "  FROM _tplus_incoming_docs inc\n"
+            "  WHERE d.number = inc.number\n"
+            "    AND d.origin_kind = 'TPLUS_HISTORY'\n"
+            "    AND d.id = inc.doc_id\n"
+            "    AND inc.source_number LIKE '%:%'\n"
+            "    AND d.source_number IS DISTINCT FROM inc.source_number\n"
+            "    AND d.source_number IS NOT DISTINCT FROM substr(inc.source_number, strpos(inc.source_number, ':') + 1);\n"
+            "END $$;"
+        )
+    if preamble_guard:
+        lines[preamble_insert_idx:preamble_insert_idx] = preamble_guard
 
     lines.append("COMMIT;")
     return "\n".join(lines) + "\n", dict(stats)
