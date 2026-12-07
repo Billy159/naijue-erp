@@ -64,7 +64,7 @@ test("SKU page: real zero-binding and disabled SKUs remain; bounded summaries ma
   const f = setup([begin(), target(), { sql: /^SELECT count.*FROM naijue_erp.sku s/, rows: [{ total: "2" }] },
     { sql: /^SELECT s.id, s.product_id, s.sku_code/, rows: [nativeSku(), { ...nativeSku(disabledSku), sku_code: "0002", enabled: false, color_label: null }], inspect(sql, values) {
       assert.deepEqual(values, [productId, 20, 0]); assert.match(sql, /LEFT JOIN naijue_erp.color/); assert.doesNotMatch(sql, /sku_barcode|WHERE[^]*enabled/);
-      assert.match(sql, /ORDER BY s.sku_code COLLATE "C" NULLS LAST, s.id LIMIT \$2 OFFSET \$3/);
+      assert.match(sql, /ORDER BY c\.code COLLATE "C" NULLS LAST, c\.name COLLATE "C" NULLS LAST, f\.code COLLATE "C" NULLS LAST, f\.name COLLATE "C" NULLS LAST, m\.display_order ASC NULLS LAST, z\.code COLLATE "C" NULLS LAST, z\.name COLLATE "C" NULLS LAST, s\.id LIMIT \$2 OFFSET \$3/);
     } }, { sql: /^WITH ranked AS/, rows: [{ sku_id: filteredSkuId, binding_count: "4", enabled_main_count: "1", disabled_main_count: "1", confirmed_old_count: "2", enabled_main: summaryBinding(bindings[0]!), first_confirmed_old: summaryBinding(bindings[2]!) }], inspect(sql, values) {
       assert.deepEqual(values, [[filteredSkuId, disabledSku]]); assert.match(sql, /WHERE b.sku_id=ANY\(\$1::uuid\[\]\)/);
       assert.equal((sql.match(/row_number\(\) OVER/g) ?? []).length, 1);

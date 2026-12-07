@@ -81,8 +81,10 @@ export class PostgresProductDetailsQueryReader implements ProductDetailsSnapshot
     const totalSkus = count(counts[0]!.total);
     const rows = (await query(`SELECT s.id, s.product_id, s.sku_code, s.enabled, s.color_id, c.name AS color_label,
       s.fit_id, f.name AS fit_label, s.size_id, z.name AS size_label FROM naijue_erp.sku s
+      JOIN naijue_erp.product p ON p.id=s.product_id
       LEFT JOIN naijue_erp.color c ON c.id=s.color_id LEFT JOIN naijue_erp.fit f ON f.id=s.fit_id LEFT JOIN naijue_erp.size z ON z.id=s.size_id
-      WHERE s.product_id=$1::uuid ORDER BY s.sku_code COLLATE "C" NULLS LAST, s.id LIMIT $2 OFFSET $3`, [p.productId, p.pageSize, (p.page - 1) * p.pageSize])).rows;
+      LEFT JOIN naijue_erp.size_group_member m ON m.size_group_id=p.size_group_id AND m.size_id=s.size_id
+      WHERE s.product_id=$1::uuid ORDER BY c.code COLLATE "C" NULLS LAST, c.name COLLATE "C" NULLS LAST, f.code COLLATE "C" NULLS LAST, f.name COLLATE "C" NULLS LAST, m.display_order ASC NULLS LAST, z.code COLLATE "C" NULLS LAST, z.name COLLATE "C" NULLS LAST, s.id LIMIT $2 OFFSET $3`, [p.productId, p.pageSize, (p.page - 1) * p.pageSize])).rows;
     requireDomain(rows.length === Math.min(p.pageSize, Math.max(0, totalSkus - (p.page - 1) * p.pageSize)), "INVALID_DATABASE_VALUE", "Inconsistent SKU page");
     const skuIds = rows.map(row => {
       requireDomain(row.product_id === p.productId, "INVALID_DATABASE_VALUE", "SKU page contains another product");
