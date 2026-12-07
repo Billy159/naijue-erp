@@ -35,7 +35,7 @@ test("finance HTTP: enforces 401 unauthenticated, 403 for WAREHOUSE/SALESPERSON,
         page: 1,
         pageSize: 20,
         tabCounts: { expense: 0, receipt: 0, transfer: 0, debtAdjust: 0 },
-        summary: { activeCount: 0, draftCount: 0, totalAmount: "0.00", primaryAmount: "0.00", secondaryAmount: "0.00", totalDiscount: "0.00" },
+        summary: { activeCount: 0, draftCount: 0, totalAmount: "0.00", settledAmount: "0.00", primaryAmount: "0.00", secondaryAmount: "0.00", totalDiscount: "0.00" },
       };
     },
     async getDocumentDetail() { throw new DomainError("FINANCE_NOT_FOUND", "单据不存在"); },
