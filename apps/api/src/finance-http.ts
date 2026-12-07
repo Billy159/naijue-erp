@@ -67,14 +67,13 @@ export function createFinanceHttpPlugin(options: FinanceHttpOptions): FastifyPlu
     postJson("/finance/documents/query", (actor, body, signal) => service.listDocuments(actor, body, signal));
     postJson("/finance/documents/detail/query", (actor, body, signal) => service.getDocumentDetail(actor, body, signal));
     postJson("/finance/documents/commands", (actor, body) => service.executeDocumentCommand(actor, body));
-    postJson("/finance/other-parties/query", (actor, body, signal) => service.listOtherParties(actor, body, signal));
-    postJson("/finance/other-parties/commands", (actor, body) => service.executeOtherPartyCommand(actor, body));
     postJson("/finance/categories/query", (actor, body, signal) => service.listCategories(actor, body, signal));
     postJson("/finance/categories/commands", (actor, body) => service.executeCategoryCommand(actor, body));
     postJson("/finance/reports/party-reconciliation/query", (actor, body, signal) => service.queryPartyReconciliation(actor, body, signal));
     postJson("/finance/reports/party-statement/query", (actor, body, signal) => service.queryPartyStatement(actor, body, signal));
     postJson("/finance/reports/fund-accounts/query", (actor, body, signal) => service.queryFundAccountSummary(actor, body, signal));
     postJson("/finance/reports/fund-ledger/query", (actor, body, signal) => service.queryFundAccountLedger(actor, body, signal));
-    postJson("/finance/reports/expense-stats/query", (actor, body, signal) => service.queryExpenseStats(actor, body, signal));
+    postJson("/finance/reports/fund-ledger/sales-day/query", (actor, body, signal) => service.queryFundAccountSalesDay(actor, body, signal));
+    postJson("/finance/reports/profit/query", (actor, body, signal) => service.queryProfitReport(actor, body, signal));
   };
 }

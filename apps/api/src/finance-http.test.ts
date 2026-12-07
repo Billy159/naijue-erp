@@ -11,7 +11,7 @@ const ACC_ID = entityId("account", "00000000-0000-4000-8000-000000000101");
 const PARTY_ID = "00000000-0000-4000-8000-000000000201";
 const FUND_ID = "00000000-0000-4000-8000-000000000301";
 
-test("finance HTTP: enforces 401 unauthenticated, 403 for WAREHOUSE/SALESPERSON, and 200 for ADMIN/FINANCE", async t => {
+test("finance HTTP: enforces 401 unauthenticated, 403 for WAREHOUSE/SALESPERSON, 200 for ADMIN/FINANCE, and signed-amount validation", async t => {
   let actor: (ActorContext & { readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON" }) | null = null;
 
   const assertAllowed = (a: ActorContext) => {
@@ -29,35 +29,43 @@ test("finance HTTP: enforces 401 unauthenticated, 403 for WAREHOUSE/SALESPERSON,
     },
     async listDocuments(a) {
       assertAllowed(a);
-      return { items: [], total: 0, page: 1, pageSize: 20, summary: { approvedCount: 0, draftCount: 0, totalAmount: "0.00", totalDiscount: "0.00" } };
+      return {
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: 20,
+        tabCounts: { expense: 0, receipt: 0, transfer: 0, debtAdjust: 0 },
+        summary: { activeCount: 0, draftCount: 0, totalAmount: "0.00", primaryAmount: "0.00", secondaryAmount: "0.00", totalDiscount: "0.00" },
+      };
     },
     async getDocumentDetail() { throw new DomainError("FINANCE_NOT_FOUND", "单据不存在"); },
-    async listOtherParties(a) { assertAllowed(a); return { items: [], total: 0, page: 1, pageSize: 20 }; },
     async listCategories(a) { assertAllowed(a); return []; },
     async queryPartyReconciliation(a) {
       assertAllowed(a);
-      return { rows: [], summary: { totalSupplierPayable: "0.00", totalReceivable: "0.00", totalOtherNet: "0.00", activePartyCount: 0 } };
+      return { rows: [], summary: { totalSupplierPayable: "0.00", totalCustomerReceivable: "0.00", activePartyCount: 0, debtAdjustCount: 0 } };
     },
     async queryPartyStatement() { throw new DomainError("FINANCE_NOT_FOUND", "not found"); },
     async queryFundAccountSummary(a) {
       assertAllowed(a);
-      return { rows: [], summary: { totalBalance: "0.00", bankPublicBalance: "0.00", wechatAlipayCashBalance: "0.00", mallCounterBalance: "0.00", periodInflow: "0.00", periodOutflow: "0.00" } };
+      return { rows: [], summary: { totalBalance: "0.00", bankPublicBalance: "0.00", wechatAlipayCashBalance: "0.00", mallCounterBalance: "0.00", periodInflow: "0.00", periodOutflow: "0.00", totalAccountCount: 0 } };
     },
     async queryFundAccountLedger() { throw new DomainError("FINANCE_NOT_FOUND", "not found"); },
-    async queryExpenseStats(a) {
+    async queryFundAccountSalesDay(a) { assertAllowed(a); return []; },
+    async queryProfitReport(a) {
       assertAllowed(a);
-      return { rows: [], summary: { totalExpense: "0.00", staffPayroll: "0.00", mallRentComm: "0.00", mallUtilityMisc: "0.00", logisticsWarehouse: "0.00", travelOfficeTax: "0.00", totalOtherIncome: "0.00" }, drilldown: [], drilldownTotal: 0, drilldownTruncated: false };
+      return {
+        rows: [],
+        otherIncomeTotal: "0.00",
+        summary: { netSales: "0.00", refCost: "0.00", grossProfit: "0.00", grossMarginPct: null, operatingExpense: "0.00", otherIncomeTotal: "0.00", netProfit: "0.00", totalSalesLines: 0, pricedSalesLines: 0 },
+        drilldown: null,
+      };
     },
   };
 
   const store: FinanceStore = {
     async executeDocumentCommand(a) {
       assertAllowed(a);
-      return { operationId: "00000000-0000-4000-8000-000000000901", documentId: "00000000-0000-4000-8000-000000000902", number: "FK-2026-12-0001", status: "APPROVED", version: 1 };
-    },
-    async executeOtherPartyCommand(a) {
-      assertAllowed(a);
-      return { operationId: "00000000-0000-4000-8000-000000000903", partyId: PARTY_ID, code: "WL-0001", version: 1 };
+      return { operationId: "00000000-0000-4000-8000-000000000901", documentId: "00000000-0000-4000-8000-000000000902", number: "ZC-2026-12-0001", status: "APPROVED", version: 1 };
     },
     async executeCategoryCommand(a) {
       assertAllowed(a);
@@ -76,16 +84,15 @@ test("finance HTTP: enforces 401 unauthenticated, 403 for WAREHOUSE/SALESPERSON,
   const post = (url: string, body: unknown = {}) =>
     app.inject({ method: "POST", url, headers: { "content-type": "application/json" }, payload: JSON.stringify(body) });
 
-  // Unauthenticated -> 401
   assert.equal((await post("/finance/documents/query")).statusCode, 401);
 
-  // SALESPERSON & WAREHOUSE -> 403 across reads & commands
   for (const deniedRole of ["SALESPERSON", "WAREHOUSE"] as const) {
     actor = { accountId: ACC_ID, hallId: null, role: deniedRole };
     assert.equal((await post("/finance/documents/query")).statusCode, 403);
     assert.equal((await post("/finance/reports/party-reconciliation/query")).statusCode, 403);
     assert.equal((await post("/finance/reports/fund-accounts/query")).statusCode, 403);
-    assert.equal((await post("/finance/other-parties/query")).statusCode, 403);
+    assert.equal((await post("/finance/reports/profit/query")).statusCode, 403);
+    assert.equal((await post("/finance/reports/fund-ledger/sales-day/query", { accountId: FUND_ID, businessDate: "2026-12-07" })).statusCode, 403);
     assert.equal((await post("/finance/documents/commands", {
       action: "SAVE_AND_APPROVE",
       requestKey: "rk-denied",
@@ -102,14 +109,16 @@ test("finance HTTP: enforces 401 unauthenticated, 403 for WAREHOUSE/SALESPERSON,
     })).statusCode, 403);
   }
 
-  // ADMIN & FINANCE -> 200
   for (const okRole of ["ADMIN", "FINANCE"] as const) {
     actor = { accountId: ACC_ID, hallId: null, role: okRole };
     assert.equal((await post("/finance/references/query")).statusCode, 200);
     assert.equal((await post("/finance/documents/query")).statusCode, 200);
     assert.equal((await post("/finance/reports/party-reconciliation/query")).statusCode, 200);
     assert.equal((await post("/finance/reports/fund-accounts/query")).statusCode, 200);
-    assert.equal((await post("/finance/reports/expense-stats/query")).statusCode, 200);
+    assert.equal((await post("/finance/reports/profit/query")).statusCode, 200);
+    assert.equal((await post("/finance/reports/fund-ledger/sales-day/query", { accountId: FUND_ID, businessDate: "2026-12-07" })).statusCode, 200);
+
+    // Negative supplier refund (red-ink) succeeds when discount = 0
     const created = await post("/finance/documents/commands", {
       action: "SAVE_AND_APPROVE",
       requestKey: `rk-ok-${okRole}`,
@@ -120,15 +129,36 @@ test("finance HTTP: enforces 401 unauthenticated, 403 for WAREHOUSE/SALESPERSON,
         businessDate: "2026-12-07",
         partyKind: "SUPPLIER",
         partyId: PARTY_ID,
-        totalAmount: "200.00",
-        settlements: [{ paymentAccountId: FUND_ID, paymentMethodId: null, amount: "200.00" }],
+        totalAmount: "-200.00",
+        discountAmount: "0.00",
+        settlements: [{ paymentAccountId: FUND_ID, paymentMethodId: null, amount: "-200.00" }],
       },
     });
     assert.equal(created.statusCode, 200);
-    assert.equal(created.json().number, "FK-2026-12-0001");
+    assert.equal(created.json().number, "ZC-2026-12-0001");
   }
 
-  // Invalid payload -> 400
+  // Red-ink refund with non-zero discount MUST be rejected with 400
   actor = { accountId: ACC_ID, hallId: null, role: "FINANCE" };
-  assert.equal((await post("/finance/documents/commands", { action: "SAVE_DRAFT", requestKey: "rk-bad", id: null, expectedVersion: null, values: { docKind: "PAYMENT", businessDate: "2026-12-07", totalAmount: "-5.00" } })).statusCode, 400);
+  assert.equal((await post("/finance/documents/commands", {
+    action: "SAVE_AND_APPROVE",
+    requestKey: "rk-bad-disc",
+    id: null,
+    expectedVersion: null,
+    values: {
+      docKind: "PAYMENT",
+      businessDate: "2026-12-07",
+      partyKind: "SUPPLIER",
+      partyId: PARTY_ID,
+      totalAmount: "-200.00",
+      discountAmount: "10.00",
+      settlements: [{ paymentAccountId: FUND_ID, paymentMethodId: null, amount: "-200.00" }],
+    },
+  })).statusCode, 400);
+
+  // Invalid drillUnitKey rejected with 400
+  assert.equal((await post("/finance/reports/profit/query", { drillUnitKey: "HALL:not-a-uuid" })).statusCode, 400);
+
+  // Removed legacy endpoints return 404
+  assert.equal((await post("/finance/other-parties/query")).statusCode, 404);
 });

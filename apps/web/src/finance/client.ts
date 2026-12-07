@@ -1,7 +1,5 @@
 import type { HttpQueryOptions } from '../transport/http-query.ts';
 import type {
-  ExpenseStatsQuery,
-  ExpenseStatsReport,
   FinanceCategoryCommand,
   FinanceCategoryCommandResult,
   FinanceCategoryListQuery,
@@ -14,21 +12,20 @@ import type {
   FinanceReferencesResult,
   FundAccountLedgerQuery,
   FundAccountLedgerReport,
+  FundAccountSalesDayItem,
+  FundAccountSalesDayQuery,
   FundAccountSummaryQuery,
   FundAccountSummaryReport,
-  OtherPartyCommand,
-  OtherPartyCommandResult,
-  OtherPartyListPage,
-  OtherPartyListQuery,
   PartyReconciliationQuery,
   PartyReconciliationReport,
   PartyStatementQuery,
   PartyStatementReport,
+  ProfitReport,
+  ProfitReportQuery,
 } from '../../../../packages/application/src/finance-ports.ts';
 import type {
   FinanceAdjustDirection,
   FinanceDocKind,
-  FinanceDocStatus,
   FinancePartyKind,
   FinanceStatGroup,
   FundAccountGroup,
@@ -48,46 +45,47 @@ export class FinanceHttpError extends Error {
 }
 
 export const DOC_KIND_LABELS: Readonly<Record<FinanceDocKind, string>> = Object.freeze({
-  PAYMENT: '付款单',
-  RECEIPT: '收款单',
-  PARTY_ADJUST: '往来挂账单',
-  EXPENSE: '费用支出单',
-  OTHER_INCOME: '其他收入单',
-  ACCOUNT_TRANSFER: '账户转账单',
-});
-
-export const DOC_STATUS_LABELS: Readonly<Record<FinanceDocStatus, string>> = Object.freeze({
-  DRAFT: '草稿',
-  APPROVED: '已审核',
-  VOID: '已作废',
+  EXPENSE: '日常费用',
+  PAYMENT: '往来付款',
+  RECEIPT: '往来回款',
+  OTHER_INCOME: '其他收入',
+  ACCOUNT_TRANSFER: '账户转账',
+  PARTY_ADJUST: '登记欠账',
 });
 
 export const PARTY_KIND_LABELS: Readonly<Record<FinancePartyKind, string>> = Object.freeze({
   SUPPLIER: '供应商',
-  OTHER_PARTY: '其他往来',
   CUSTOMER: '客户',
 });
 
-export const ADJUST_DIRECTION_META: Readonly<Record<FinanceAdjustDirection, { readonly label: string; readonly hint: string; readonly example: string }>> = Object.freeze({
-  PAYABLE_UP: { label: '应付增加', hint: '公司多欠对方钱', example: '例如：补录欠货款、年终返利/代垫欠款' },
-  RECEIVABLE_UP: { label: '应收增加', hint: '对方多欠公司钱', example: '例如：员工借备用金、商场押金挂账' },
-  PAYABLE_DOWN: { label: '应付减少', hint: '少欠对方钱（免除/折抵）', example: '例如：供应商质量扣款、免除尾款' },
-  RECEIVABLE_DOWN: { label: '应收减少', hint: '对方少欠公司钱（核销/免除）', example: '例如：坏账核销、商场免赔扣减' },
+export const ADJUST_DIRECTION_LABELS: Readonly<Record<FinanceAdjustDirection, string>> = Object.freeze({
+  RECEIVABLE_UP: '应收增加（对方多欠我）',
+  RECEIVABLE_DOWN: '应收减少（坏账/免除）',
+  PAYABLE_UP: '应付增加（我多欠对方）',
+  PAYABLE_DOWN: '应付减少（质量扣款/免除）',
 });
 
 export const STAT_GROUP_LABELS: Readonly<Record<FinanceStatGroup, string>> = Object.freeze({
-  STAFF_PAYROLL: '工资提成社保',
-  MALL_RENT_COMM: '商场房租扣点',
-  MALL_UTILITY_MISC: '物业水电与商场杂费',
-  LOGISTICS_WAREHOUSE: '物流运费与仓储包装',
-  TRAVEL_OFFICE_TAX: '差旅办公税费及其他',
+  STAFF_PAYROLL: '人工工资社保',
+  MALL_RENT_COMM: '房租扣点水电',
+  MALL_UTILITY_MISC: '房租扣点水电',
+  LOGISTICS_WAREHOUSE: '其他经营费用',
+  TRAVEL_OFFICE_TAX: '其他经营费用',
   INCOME_OTHER: '其他收入',
 });
 
+export const STAT_GROUP_OPTIONS: readonly { readonly value: FinanceStatGroup; readonly label: string }[] = Object.freeze([
+  { value: 'STAFF_PAYROLL', label: '人工工资社保' },
+  { value: 'MALL_RENT_COMM', label: '商场房租与扣点' },
+  { value: 'MALL_UTILITY_MISC', label: '物业水电能源费' },
+  { value: 'LOGISTICS_WAREHOUSE', label: '物流快递与仓储' },
+  { value: 'TRAVEL_OFFICE_TAX', label: '差旅办公及其他费用' },
+]);
+
 export const ACCOUNT_GROUP_LABELS: Readonly<Record<FundAccountGroup, string>> = Object.freeze({
-  BANK_PUBLIC: '对公与银行卡',
-  WECHAT_ALIPAY_CASH: '微信支付宝与备用金',
-  MALL_COUNTER: '商场收银台 (9xxxx)',
+  BANK_PUBLIC: '银行账户',
+  WECHAT_ALIPAY_CASH: '微信/现金',
+  MALL_COUNTER: '商场收银台',
 });
 
 export function formatMoney(value: string | number | null | undefined): string {
@@ -96,19 +94,17 @@ export function formatMoney(value: string | number | null | undefined): string {
   return num.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-export function formatSignedBalance(value: string): { readonly label: string; readonly amount: string; readonly tone: 'payable' | 'receivable' | 'zero' } {
+export function formatSignedBalance(value: string): { readonly text: string; readonly shortText: string; readonly tone: 'payable' | 'receivable' | 'zero' } {
   const num = Number(value);
-  if (!Number.isFinite(num) || Math.abs(num) < 0.005) return { label: '已结清', amount: '0.00', tone: 'zero' };
-  if (num < 0) return { label: '应付（我方欠对方）', amount: formatMoney(Math.abs(num)), tone: 'payable' };
-  return { label: '应收（对方欠我方）', amount: formatMoney(num), tone: 'receivable' };
+  if (!Number.isFinite(num) || Math.abs(num) < 0.005) return { text: '已结清', shortText: '已结清', tone: 'zero' };
+  const abs = formatMoney(Math.abs(num));
+  if (num < 0) return { text: `我欠对方 ¥${abs}`, shortText: `我欠 ${abs}`, tone: 'payable' };
+  return { text: `对方欠我 ¥${abs}`, shortText: `对方欠 ${abs}`, tone: 'receivable' };
 }
 
 export function todayIso(): string {
   const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export async function downloadFinanceWorkbook(
@@ -193,10 +189,6 @@ export function createFinanceHttpClient(http: HttpQueryOptions) {
       post<FinanceDocumentDetail>('/finance/documents/detail/query', { id }, signal),
     executeDocumentCommand: (command: FinanceDocumentCommand, signal?: AbortSignal) =>
       post<FinanceDocumentCommandResult>('/finance/documents/commands', command, signal),
-    listOtherParties: (query: Partial<OtherPartyListQuery>, signal?: AbortSignal) =>
-      post<OtherPartyListPage>('/finance/other-parties/query', query, signal),
-    executeOtherPartyCommand: (command: OtherPartyCommand, signal?: AbortSignal) =>
-      post<OtherPartyCommandResult>('/finance/other-parties/commands', command, signal),
     listCategories: (query: Partial<FinanceCategoryListQuery>, signal?: AbortSignal) =>
       post<readonly FinanceCategoryRecord[]>('/finance/categories/query', query, signal),
     executeCategoryCommand: (command: FinanceCategoryCommand, signal?: AbortSignal) =>
@@ -209,8 +201,10 @@ export function createFinanceHttpClient(http: HttpQueryOptions) {
       post<FundAccountSummaryReport>('/finance/reports/fund-accounts/query', query, signal),
     queryFundAccountLedger: (query: FundAccountLedgerQuery, signal?: AbortSignal) =>
       post<FundAccountLedgerReport>('/finance/reports/fund-ledger/query', query, signal),
-    queryExpenseStats: (query: Partial<ExpenseStatsQuery>, signal?: AbortSignal) =>
-      post<ExpenseStatsReport>('/finance/reports/expense-stats/query', query, signal),
+    queryFundAccountSalesDay: (query: FundAccountSalesDayQuery, signal?: AbortSignal) =>
+      post<readonly FundAccountSalesDayItem[]>('/finance/reports/fund-ledger/sales-day/query', query, signal),
+    queryProfitReport: (query: Partial<ProfitReportQuery>, signal?: AbortSignal) =>
+      post<ProfitReport>('/finance/reports/profit/query', query, signal),
   });
 }
 

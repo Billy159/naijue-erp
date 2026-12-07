@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import {
+  FINANCE_DOC_PREFIX,
   formatFinanceDocumentNumber,
   formatMinorMoney,
   parseNonNegativeMoney,
-  parsePositiveMoney,
+  parseNonZeroMoney,
   type FinanceDocKind,
   type FinanceDocStatus,
 } from "../../../packages/domain/src/finance.ts";
@@ -18,8 +19,6 @@ import type {
   FinanceDocumentCommandResult,
   FinanceDocumentDraftValues,
   FinanceStore,
-  OtherPartyCommand,
-  OtherPartyCommandResult,
 } from "../../../packages/application/src/finance-ports.ts";
 import type { PgPool, PgQuery } from "./pg-transactions.ts";
 
@@ -130,7 +129,7 @@ async function recordOperation(
 
 async function validateDocumentReferences(query: PgQuery, values: FinanceDocumentDraftValues): Promise<void> {
   if (values.partyKind && values.partyId) {
-    const table = values.partyKind === "SUPPLIER" ? "supplier" : values.partyKind === "CUSTOMER" ? "customer" : "other_party";
+    const table = values.partyKind === "SUPPLIER" ? "supplier" : "customer";
     const rows = (await query(`SELECT id FROM naijue_erp.${table} WHERE id = $1::uuid`, [values.partyId])).rows;
     requireDomain(rows.length === 1, "FINANCE_REFERENCE_UNAVAILABLE", "所选往来单位不存在");
   }
@@ -162,218 +161,39 @@ async function validateDocumentReferences(query: PgQuery, values: FinanceDocumen
   }
 }
 
-async function assertNotPairedHistoricalCompanion(query: PgQuery, existing: Record<string, unknown>): Promise<void> {
-  if (existing.origin_kind !== "TPLUS_HISTORY") return;
-  const num = String(existing.number);
-  const srcNum = existing.source_number ? String(existing.source_number) : null;
-  if (existing.doc_kind === "PARTY_ADJUST") {
-    if (num.endsWith("-AP")) {
-      const parentNumber = num.slice(0, -3);
-      const parentRows = (await query(
-        `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('EXPENSE', 'OTHER_INCOME') AND source_number IS NOT DISTINCT FROM $2`,
-        [parentNumber, srcNum],
-      )).rows;
-      requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该挂账单由历史单据 ${parentNumber} 自动联动生成，请直接操作原单据`);
-    } else if (num.endsWith("-DR")) {
-      const parentNumber = num.slice(0, -3);
-      const parentRows = (await query(
-        `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT') AND source_number IS NOT DISTINCT FROM $2`,
-        [parentNumber, srcNum],
-      )).rows;
-      requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该折让调账单由历史收付款单 ${parentNumber} 自动联动生成，请直接操作原单据`);
-    }
-  } else if (existing.doc_kind === "RECEIPT" && num.endsWith("-RF")) {
-    const parentNumber = num.slice(0, -3);
-    const parentRows = (await query(
-      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'EXPENSE' AND source_number IS NOT DISTINCT FROM $2`,
-      [parentNumber, srcNum],
-    )).rows;
-    requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该退款收款单由历史费用单 ${parentNumber} 自动联动生成，请直接操作原费用单`);
-  } else if (existing.doc_kind === "ACCOUNT_TRANSFER" && /^T-.+-ZZ\d+$/.test(num)) {
-    const parentNumber = num.replace(/-ZZ\d+$/, "");
-    const parentRows = (await query(
-      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT', 'EXPENSE', 'OTHER_INCOME', 'PARTY_ADJUST') AND source_number IS NOT DISTINCT FROM $2`,
-      [parentNumber, srcNum],
-    )).rows;
-    requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该跨户调账单由历史单据 ${parentNumber} 自动联动生成，请直接操作原单据`);
-  } else if ((existing.doc_kind === "PAYMENT" && num.endsWith("-EX")) || (existing.doc_kind === "RECEIPT" && num.endsWith("-IN"))) {
-    const parentNumber = num.slice(0, -3);
-    const parentRows = (await query(
-      `SELECT id FROM naijue_erp.finance_document WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind IN ('PAYMENT', 'RECEIPT', 'OTHER_INCOME', 'PARTY_ADJUST') AND source_number IS NOT DISTINCT FROM $2`,
-      [parentNumber, srcNum],
-    )).rows;
-    requireDomain(parentRows.length === 0, "FINANCE_STATUS_CONFLICT", `该关联资金单由历史单据 ${parentNumber} 自动联动生成，请直接操作原单据`);
-  }
-}
-
-async function syncPairedHistoricalTransfers(
-  query: PgQuery,
-  input: {
-    readonly parentNumber: string;
-    readonly sourceNumber?: string | null;
-    readonly nextStatus: FinanceDocStatus;
-    readonly businessDate?: string;
-    readonly identity: FinanceActorIdentity;
-    readonly now: string;
-  },
-): Promise<void> {
-  const prefix = `${input.parentNumber}-ZZ`;
-  const rows = (await query(
-    `SELECT id, status, version FROM naijue_erp.finance_document
-     WHERE origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'ACCOUNT_TRANSFER'
-       AND left(number, length($1)) = $1 AND substr(number, length($1) + 1) ~ '^[0-9]+$'
-       AND source_number IS NOT DISTINCT FROM $2
-     FOR UPDATE`,
-    [prefix, input.sourceNumber ?? null],
-  )).rows;
-  for (const paired of rows) {
-    if (paired.status === "VOID") continue;
-    if (!input.businessDate && input.nextStatus === paired.status) continue;
-    const pVersion = Number(paired.version);
-    await query(
-      `UPDATE naijue_erp.finance_document SET
-        business_date = COALESCE($2::date, business_date),
-        status = $3,
-        approved_by_account_id = $4::uuid,
-        approved_by_staff_id = $5::uuid,
-        approved_at = $6::timestamptz,
-        updated_at = $7::timestamptz,
-        version = $8
-       WHERE id = $1::uuid AND version = $9`,
-      [
-        String(paired.id),
-        input.businessDate ?? null,
-        input.nextStatus,
-        input.nextStatus === "APPROVED" ? input.identity.accountId : null,
-        input.nextStatus === "APPROVED" ? input.identity.staffId : null,
-        input.nextStatus === "APPROVED" ? input.now : null,
-        input.now,
-        pVersion + 1,
-        pVersion,
-      ],
-    );
-  }
-}
-
-async function syncPairedHistoricalCompanion(
-  query: PgQuery,
-  input: {
-    readonly pairedNumber: string;
-    readonly sourceNumber?: string | null;
-    readonly pairedDocKind?: "PARTY_ADJUST" | "RECEIPT" | "PAYMENT";
-    readonly nextStatus: FinanceDocStatus;
-    readonly businessDate?: string;
-    readonly partyKind?: string | null;
-    readonly partyId?: string | null;
-    readonly unpaidMinor?: bigint;
-    readonly identity: FinanceActorIdentity;
-    readonly now: string;
-  },
-): Promise<void> {
-  const pairedDocKind = input.pairedDocKind ?? "PARTY_ADJUST";
-  const pairedRows = (await query(
-    `SELECT id, status, version FROM naijue_erp.finance_document
-     WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = $2 AND source_number IS NOT DISTINCT FROM $3
-     FOR UPDATE`,
-    [input.pairedNumber, pairedDocKind, input.sourceNumber ?? null],
-  )).rows;
-  if (pairedRows.length !== 1) return;
-  const paired = pairedRows[0]!;
-  const pVersion = Number(paired.version);
-
-  if (input.unpaidMinor !== undefined) {
-    const targetStatus: FinanceDocStatus = input.unpaidMinor > 0n ? input.nextStatus : "VOID";
-    await query(
-      `UPDATE naijue_erp.finance_document SET
-        business_date = COALESCE($2::date, business_date),
-        total_amount = CASE WHEN $3::numeric > 0 THEN $3::numeric ELSE total_amount END,
-        status = $4,
-        approved_by_account_id = $5::uuid,
-        approved_by_staff_id = $6::uuid,
-        approved_at = $7::timestamptz,
-        updated_at = $8::timestamptz,
-        version = $9
-       WHERE id = $1::uuid AND version = $10`,
-      [
-        String(paired.id),
-        input.businessDate ?? null,
-        formatMinorMoney(input.unpaidMinor),
-        targetStatus,
-        targetStatus === "APPROVED" ? input.identity.accountId : null,
-        targetStatus === "APPROVED" ? input.identity.staffId : null,
-        targetStatus === "APPROVED" ? input.now : null,
-        input.now,
-        pVersion + 1,
-        pVersion,
-      ],
-    );
-    return;
-  }
-
-  if (paired.status === "VOID") return;
-  if (!input.businessDate && input.nextStatus === paired.status) return;
-
-  await query(
-    `UPDATE naijue_erp.finance_document SET
-      business_date = COALESCE($2::date, business_date),
-      party_kind = COALESCE($3, party_kind),
-      party_id = COALESCE($4::uuid, party_id),
-      status = $5,
-      approved_by_account_id = $6::uuid,
-      approved_by_staff_id = $7::uuid,
-      approved_at = $8::timestamptz,
-      updated_at = $9::timestamptz,
-      version = $10
-     WHERE id = $1::uuid AND version = $11`,
-    [
-      String(paired.id),
-      input.businessDate ?? null,
-      input.partyKind ?? null,
-      input.partyId ?? null,
-      input.nextStatus,
-      input.nextStatus === "APPROVED" ? input.identity.accountId : null,
-      input.nextStatus === "APPROVED" ? input.identity.staffId : null,
-      input.nextStatus === "APPROVED" ? input.now : null,
-      input.now,
-      pVersion + 1,
-      pVersion,
-    ],
-  );
-}
-
 export class PostgresFinanceStore implements FinanceStore {
   private readonly pool: PgPool;
   constructor(pool: PgPool) {
     this.pool = pool;
   }
 
-  async executeDocumentCommand(actor: ActorContext, command: FinanceDocumentCommand, now: string): Promise<FinanceDocumentCommandResult> {
+  async executeDocumentCommand(
+    actor: ActorContext,
+    command: FinanceDocumentCommand,
+    now: string,
+  ): Promise<FinanceDocumentCommandResult> {
     const hash = requestHash(command);
     return runTx(this.pool, async query => {
-      const identity = await assertFinanceActor(query, actor);
-      const replay = await checkIdempotency<FinanceDocumentCommandResult>(query, identity.accountId, command.requestKey, hash);
-      if (replay) return replay;
+      const identity = await assertFinanceActor(query, actor, true);
+      const cached = await checkIdempotency<FinanceDocumentCommandResult>(query, identity.accountId, command.requestKey, hash);
+      if (cached) return cached;
 
       const operationId = randomUUID();
 
       if (command.action === "SAVE_DRAFT" || command.action === "SAVE_AND_APPROVE") {
         const v = command.values;
         await validateDocumentReferences(query, v);
-        const total = formatMinorMoney(parsePositiveMoney(v.totalAmount));
-        const discount = formatMinorMoney(parseNonNegativeMoney(v.discountAmount));
-        const nextStatus: FinanceDocStatus = command.action === "SAVE_AND_APPROVE" ? "APPROVED" : "DRAFT";
+        const targetStatus: FinanceDocStatus = command.action === "SAVE_AND_APPROVE" ? "APPROVED" : "DRAFT";
+        const totalStr = formatMinorMoney(parseNonZeroMoney(v.totalAmount));
+        const discountStr = formatMinorMoney(parseNonNegativeMoney(v.discountAmount));
 
-        let docId: string;
-        let docNumber: string;
+        let docId = command.id;
+        let docNumber = "";
         let oldVersion: number | null = null;
         let newVersion = 1;
         let beforeValues: unknown = null;
-        let existingOriginKind: string | null = null;
-        let existingSourceNumber: string | null = null;
-        let historicalExpenseUnpaidMinor: bigint | null = null;
 
-        if (command.id === null) {
-          await assertFinanceActor(query, actor, true);
+        if (docId === null) {
           docId = randomUUID();
           const seqRow = (await query(`SELECT nextval('naijue_erp.finance_document_number_seq')::bigint AS seq`)).rows[0]!;
           docNumber = formatFinanceDocumentNumber(v.docKind, v.businessDate, BigInt(String(seqRow.seq)));
@@ -381,108 +201,75 @@ export class PostgresFinanceStore implements FinanceStore {
             `INSERT INTO naijue_erp.finance_document (
               id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
               scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
-              note, origin_kind, created_by_account_id, created_by_staff_id,
+              exclude_from_profit, note, origin_kind, created_by_account_id, created_by_staff_id,
               approved_by_account_id, approved_by_staff_id, created_at, updated_at, approved_at, version
             ) VALUES (
               $1::uuid,$2,$3,$4::date,$5,$6,$7::uuid,$8,$9,$10::uuid,$11::uuid,$12::uuid,$13::numeric,$14::numeric,
-              $15,'NATIVE',$16::uuid,$17::uuid,$18::uuid,$19::uuid,$20::timestamptz,$20::timestamptz,$21::timestamptz,1
+              $15,$16,'NATIVE',$17::uuid,$18::uuid,$19::uuid,$20::uuid,$21::timestamptz,$21::timestamptz,$22::timestamptz,1
             )`,
             [
-              docId, docNumber, v.docKind, v.businessDate, nextStatus, v.partyKind, v.partyId, v.adjustDirection,
-              v.scopeKind, v.hallId, v.fromAccountId, v.toAccountId, total, discount,
-              v.note, identity.accountId, identity.staffId,
-              nextStatus === "APPROVED" ? identity.accountId : null,
-              nextStatus === "APPROVED" ? identity.staffId : null,
+              docId, docNumber, v.docKind, v.businessDate, targetStatus,
+              v.partyKind, v.partyId, v.adjustDirection,
+              v.scopeKind, v.hallId, v.fromAccountId, v.toAccountId,
+              totalStr, discountStr, Boolean(v.excludeFromProfit), v.note,
+              identity.accountId, identity.staffId,
+              targetStatus === "APPROVED" ? identity.accountId : null,
+              targetStatus === "APPROVED" ? identity.staffId : null,
               now,
-              nextStatus === "APPROVED" ? now : null,
+              targetStatus === "APPROVED" ? now : null,
             ],
           );
         } else {
-          docId = command.id;
           const existingRows = (await query(
             `SELECT * FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE`,
             [docId],
           )).rows;
-          await assertFinanceActor(query, actor, true);
           requireDomain(existingRows.length === 1, "FINANCE_NOT_FOUND", "单据不存在");
           const existing = existingRows[0]!;
-          requireDomain(existing.doc_kind === v.docKind, "INVALID_FINANCE_INPUT", "不能更改已有单据的单据类型");
-          requireDomain(existing.status === "DRAFT", "FINANCE_STATUS_CONFLICT", "仅草稿状态的单据可修改，已审核单据请先弃审");
-          requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "单据已被其他人修改，请刷新后再试");
-          await assertNotPairedHistoricalCompanion(query, existing);
-          existingOriginKind = String(existing.origin_kind);
-          existingSourceNumber = existing.source_number ? String(existing.source_number) : null;
-          const existingNum = String(existing.number);
-          if (
-            existingOriginKind === "TPLUS_HISTORY" &&
-            (existingNum.endsWith("-CASH") || existingNum.endsWith("-PS") || /#CASH\d+$/.test(existingNum))
-          ) {
-            requireDomain(
-              v.partyKind === existing.party_kind && v.partyId === existing.party_id,
-              "INVALID_FINANCE_INPUT",
-              existingNum.endsWith("-PS")
-                ? "历史进货单挂账单不可更改往来单位（须与原进货单保持一致）"
-                : "历史进货单现结单不可更改往来单位（须与原进货单保持一致）",
-            );
+          requireDomain(existing.status !== "VOID", "FINANCE_STATUS_CONFLICT", "已作废单据不能修改");
+          if (targetStatus === "DRAFT") {
+            requireDomain(existing.status === "DRAFT", "FINANCE_STATUS_CONFLICT", "已入账单据不能退回草稿，请直接保存修改");
           }
-          if (v.docKind === "EXPENSE" || v.docKind === "OTHER_INCOME") {
-            const totalMinor = parsePositiveMoney(v.totalAmount);
-            const settleMinor = v.settlements.reduce((acc, s) => acc + parsePositiveMoney(s.amount), 0n);
-            if (existing.origin_kind === "TPLUS_HISTORY") {
-              requireDomain(settleMinor <= totalMinor, "INVALID_FINANCE_INPUT", "历史单据实结账户合计不能超过单据总金额");
-              const pairedApRows = (await query(
-                `SELECT id FROM naijue_erp.finance_document
-                 WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST' AND source_number IS NOT DISTINCT FROM $2`,
-                [`${String(existing.number)}-AP`, existingSourceNumber],
-              )).rows;
-              if (pairedApRows.length === 1) {
-                historicalExpenseUnpaidMinor = totalMinor - settleMinor;
-              } else {
-                const prevSettleRow = (await query(
-                  `SELECT COALESCE(SUM(amount), 0)::text AS settled FROM naijue_erp.finance_document_settlement WHERE document_id = $1::uuid`,
-                  [docId],
-                )).rows[0]!;
-                const prevTotalMinor = parsePositiveMoney(String(existing.total_amount));
-                const prevSettleMinor = parseNonNegativeMoney(String(prevSettleRow.settled));
-                if (prevSettleMinor >= prevTotalMinor) {
-                  requireDomain(
-                    v.settlements.length >= 1 && settleMinor === totalMinor,
-                    "INVALID_FINANCE_INPUT",
-                    v.docKind === "EXPENSE"
-                      ? "原已全额现结的历史费用单修改后实付合计必须等于费用总额"
-                      : "原已全额现结的历史收入单修改后实收合计必须等于收入总额",
-                  );
-                }
-              }
-            } else {
-              requireDomain(
-                v.settlements.length >= 1 && settleMinor === totalMinor,
-                "INVALID_FINANCE_INPUT",
-                v.docKind === "EXPENSE" ? "费用明细合计、付款账户合计必须等于单据总金额" : "收入明细合计、收款账户合计必须等于单据总金额",
-              );
-            }
-          }
+          const existingKind = String(existing.doc_kind) as FinanceDocKind;
+          requireDomain(
+            FINANCE_DOC_PREFIX[existingKind] === FINANCE_DOC_PREFIX[v.docKind],
+            "FINANCE_STATUS_CONFLICT",
+            "不能跨单据大类修改单据类型",
+          );
+          requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "单据已被他人修改，请刷新后重试");
+
           oldVersion = Number(existing.version);
           newVersion = oldVersion + 1;
           docNumber = String(existing.number);
-          beforeValues = existing;
+          const beforeLines = (await query(
+            `SELECT line_no, category_id, amount::text, purpose FROM naijue_erp.finance_document_line WHERE document_id = $1::uuid ORDER BY line_no`,
+            [docId],
+          )).rows;
+          const beforeSettlements = (await query(
+            `SELECT line_no, payment_account_id, payment_method_id, amount::text FROM naijue_erp.finance_document_settlement WHERE document_id = $1::uuid ORDER BY line_no`,
+            [docId],
+          )).rows;
+          beforeValues = { header: existing, lines: beforeLines, settlements: beforeSettlements };
 
           await query(
             `UPDATE naijue_erp.finance_document SET
-              business_date = $2::date, status = $3, party_kind = $4, party_id = $5::uuid, adjust_direction = $6,
-              scope_kind = $7, hall_id = $8::uuid, from_account_id = $9::uuid, to_account_id = $10::uuid,
-              total_amount = $11::numeric, discount_amount = $12::numeric, note = $13,
-              approved_by_account_id = $14::uuid, approved_by_staff_id = $15::uuid,
-              approved_at = $16::timestamptz, updated_at = $17::timestamptz, version = $18
-             WHERE id = $1::uuid AND version = $19`,
+              doc_kind = $2, business_date = $3::date, status = $4,
+              party_kind = $5, party_id = $6::uuid, adjust_direction = $7,
+              scope_kind = $8, hall_id = $9::uuid, from_account_id = $10::uuid, to_account_id = $11::uuid,
+              total_amount = $12::numeric, discount_amount = $13::numeric,
+              exclude_from_profit = $14, note = $15,
+              approved_by_account_id = $16::uuid, approved_by_staff_id = $17::uuid,
+              approved_at = $18::timestamptz, updated_at = $19::timestamptz, version = $20
+            WHERE id = $1::uuid`,
             [
-              docId, v.businessDate, nextStatus, v.partyKind, v.partyId, v.adjustDirection,
+              docId, v.docKind, v.businessDate, targetStatus,
+              v.partyKind, v.partyId, v.adjustDirection,
               v.scopeKind, v.hallId, v.fromAccountId, v.toAccountId,
-              total, discount, v.note,
-              nextStatus === "APPROVED" ? identity.accountId : null,
-              nextStatus === "APPROVED" ? identity.staffId : null,
-              nextStatus === "APPROVED" ? now : null,
-              now, newVersion, oldVersion,
+              totalStr, discountStr, Boolean(v.excludeFromProfit), v.note,
+              targetStatus === "APPROVED" ? identity.accountId : null,
+              targetStatus === "APPROVED" ? identity.staffId : null,
+              targetStatus === "APPROVED" ? now : null,
+              now, newVersion,
             ],
           );
           await query(`DELETE FROM naijue_erp.finance_document_line WHERE document_id = $1::uuid`, [docId]);
@@ -498,88 +285,20 @@ export class PostgresFinanceStore implements FinanceStore {
           );
         }
 
-        for (let i = 0; i < v.settlements.length; i++) {
-          const s = v.settlements[i]!;
-          const accRows = (await query(`SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = $1::uuid`, [s.paymentAccountId])).rows;
-          requireDomain(accRows.length === 1, "FINANCE_REFERENCE_UNAVAILABLE", "所选资金账户不存在");
-          const accountMethodId = accRows[0]?.payment_method_id ? String(accRows[0]!.payment_method_id) : null;
-          requireDomain(
-            s.paymentMethodId === null || s.paymentMethodId === accountMethodId,
-            "INVALID_FINANCE_INPUT",
-            "所选结算方式与资金账户不匹配",
-          );
-          await query(
-            `INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount)
-             VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6::numeric)`,
-            [randomUUID(), docId, i + 1, s.paymentAccountId, accountMethodId, s.amount],
-          );
-        }
-
-        if (historicalExpenseUnpaidMinor !== null) {
-          await syncPairedHistoricalCompanion(query, {
-            pairedNumber: `${docNumber}-AP`,
-            sourceNumber: existingSourceNumber,
-            nextStatus,
-            businessDate: v.businessDate,
-            unpaidMinor: historicalExpenseUnpaidMinor,
-            identity,
-            now,
-          });
-        } else if (existingOriginKind === "TPLUS_HISTORY" && (v.docKind === "PAYMENT" || v.docKind === "RECEIPT")) {
-          await syncPairedHistoricalCompanion(query, {
-            pairedNumber: `${docNumber}-DR`,
-            sourceNumber: existingSourceNumber,
-            nextStatus,
-            businessDate: v.businessDate,
-            partyKind: v.partyKind,
-            partyId: v.partyId,
-            identity,
-            now,
-          });
-        }
-        if (existingOriginKind === "TPLUS_HISTORY" && v.docKind === "EXPENSE") {
-          await syncPairedHistoricalCompanion(query, {
-            pairedNumber: `${docNumber}-RF`,
-            sourceNumber: existingSourceNumber,
-            pairedDocKind: "RECEIPT",
-            nextStatus,
-            businessDate: v.businessDate,
-            identity,
-            now,
-          });
-        }
-        if (existingOriginKind === "TPLUS_HISTORY" && (v.docKind === "PAYMENT" || v.docKind === "RECEIPT" || v.docKind === "EXPENSE" || v.docKind === "OTHER_INCOME" || v.docKind === "PARTY_ADJUST")) {
-          await syncPairedHistoricalTransfers(query, {
-            parentNumber: docNumber,
-            sourceNumber: existingSourceNumber,
-            nextStatus,
-            businessDate: v.businessDate,
-            identity,
-            now,
-          });
-          if (v.docKind !== "EXPENSE") {
-            await syncPairedHistoricalCompanion(query, {
-              pairedNumber: `${docNumber}-EX`,
-              sourceNumber: existingSourceNumber,
-              pairedDocKind: "PAYMENT",
-              nextStatus,
-              businessDate: v.businessDate,
-              partyKind: v.partyKind,
-              partyId: v.partyId,
-              identity,
-              now,
-            });
-            await syncPairedHistoricalCompanion(query, {
-              pairedNumber: `${docNumber}-IN`,
-              sourceNumber: existingSourceNumber,
-              pairedDocKind: "RECEIPT",
-              nextStatus,
-              businessDate: v.businessDate,
-              partyKind: v.partyKind,
-              partyId: v.partyId,
-              identity,
-              now,
-            });
+        if (v.settlements.length > 0) {
+          const accIds = [...new Set(v.settlements.map(s => s.paymentAccountId))];
+          const accMethodRows = (await query(
+            `SELECT id, payment_method_id FROM naijue_erp.payment_account WHERE id = ANY($1::uuid[])`,
+            [accIds],
+          )).rows;
+          const accMethodMap = new Map(accMethodRows.map(r => [String(r.id), r.payment_method_id ? String(r.payment_method_id) : null]));
+          for (let i = 0; i < v.settlements.length; i++) {
+            const s = v.settlements[i]!;
+            await query(
+              `INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount)
+               VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6::numeric)`,
+              [randomUUID(), docId, i + 1, s.paymentAccountId, s.paymentMethodId ?? accMethodMap.get(s.paymentAccountId) ?? null, s.amount],
+            );
           }
         }
 
@@ -587,7 +306,7 @@ export class PostgresFinanceStore implements FinanceStore {
           operationId,
           documentId: docId,
           number: docNumber,
-          status: nextStatus,
+          status: targetStatus,
           version: newVersion,
         };
         await recordOperation(query, {
@@ -601,118 +320,47 @@ export class PostgresFinanceStore implements FinanceStore {
           oldVersion,
           newVersion,
           beforeValues,
-          afterValues: { ...v, status: nextStatus, version: newVersion },
+          afterValues: { number: docNumber, status: targetStatus, values: v },
           resultData: result,
           occurredAt: now,
         });
         return result;
       }
 
-      // Lifecycle transitions: APPROVE, UNAPPROVE, VOID
-      requireDomain(typeof command.id === "string", "INVALID_FINANCE_INPUT", "缺少单据标识");
-      const targetDocId: string = command.id;
-      const existingRows = (await query(
+      // APPROVE (draft -> posted) or VOID (draft or posted -> void)
+      const rows = (await query(
         `SELECT * FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE`,
-        [targetDocId],
+        [command.id],
       )).rows;
-      await assertFinanceActor(query, actor, true);
-      requireDomain(existingRows.length === 1, "FINANCE_NOT_FOUND", "单据不存在");
-      const existing = existingRows[0]!;
-      const oldVersion = Number(existing.version);
-      requireDomain(oldVersion === command.expectedVersion, "VERSION_CONFLICT", "单据版本已变更，请刷新后再试");
-      await assertNotPairedHistoricalCompanion(query, existing);
+      requireDomain(rows.length === 1, "FINANCE_NOT_FOUND", "单据不存在");
+      const existing = rows[0]!;
+      requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "单据版本已变更，请刷新后重试");
 
+      const currentStatus = String(existing.status) as FinanceDocStatus;
       let nextStatus: FinanceDocStatus;
       if (command.action === "APPROVE") {
-        requireDomain(existing.status === "DRAFT", "FINANCE_STATUS_CONFLICT", "仅草稿单据可审核");
+        requireDomain(currentStatus === "DRAFT", "FINANCE_STATUS_CONFLICT", "仅草稿状态可以入账");
         nextStatus = "APPROVED";
-      } else if (command.action === "UNAPPROVE") {
-        // Explicitly allowed for BOTH NATIVE and TPLUS_HISTORY documents!
-        requireDomain(existing.status === "APPROVED", "FINANCE_STATUS_CONFLICT", "仅已审核单据可弃审");
-        nextStatus = "DRAFT";
       } else {
-        requireDomain(existing.status === "DRAFT", "FINANCE_STATUS_CONFLICT", "仅草稿单据可作废，已审核单据请先弃审");
+        requireDomain(currentStatus !== "VOID", "FINANCE_STATUS_CONFLICT", "该单据已作废");
         nextStatus = "VOID";
       }
 
+      const oldVersion = Number(existing.version);
       const newVersion = oldVersion + 1;
       await query(
         `UPDATE naijue_erp.finance_document SET
           status = $2,
-          approved_by_account_id = $3::uuid,
-          approved_by_staff_id = $4::uuid,
-          approved_at = $5::timestamptz,
-          updated_at = $6::timestamptz,
-          version = $7
-         WHERE id = $1::uuid AND version = $8`,
-        [
-          command.id,
-          nextStatus,
-          nextStatus === "APPROVED" ? identity.accountId : null,
-          nextStatus === "APPROVED" ? identity.staffId : null,
-          nextStatus === "APPROVED" ? now : null,
-          now,
-          newVersion,
-          oldVersion,
-        ],
+          approved_by_account_id = CASE WHEN $2 = 'APPROVED' THEN $3::uuid ELSE approved_by_account_id END,
+          approved_by_staff_id = CASE WHEN $2 = 'APPROVED' THEN $4::uuid ELSE approved_by_staff_id END,
+          approved_at = CASE WHEN $2 = 'APPROVED' THEN $5::timestamptz ELSE approved_at END,
+          updated_at = $5::timestamptz,
+          version = $6
+        WHERE id = $1::uuid`,
+        [command.id, nextStatus, identity.accountId, identity.staffId, now, newVersion],
       );
 
-      const targetSourceNumber = existing.source_number ? String(existing.source_number) : null;
-      if (existing.origin_kind === "TPLUS_HISTORY" && (existing.doc_kind === "EXPENSE" || existing.doc_kind === "OTHER_INCOME")) {
-        await syncPairedHistoricalCompanion(query, {
-          pairedNumber: `${String(existing.number)}-AP`,
-          sourceNumber: targetSourceNumber,
-          nextStatus,
-          identity,
-          now,
-        });
-        if (existing.doc_kind === "EXPENSE") {
-          await syncPairedHistoricalCompanion(query, {
-            pairedNumber: `${String(existing.number)}-RF`,
-            sourceNumber: targetSourceNumber,
-            pairedDocKind: "RECEIPT",
-            nextStatus,
-            identity,
-            now,
-          });
-        }
-      } else if (existing.origin_kind === "TPLUS_HISTORY" && (existing.doc_kind === "PAYMENT" || existing.doc_kind === "RECEIPT")) {
-        await syncPairedHistoricalCompanion(query, {
-          pairedNumber: `${String(existing.number)}-DR`,
-          sourceNumber: targetSourceNumber,
-          nextStatus,
-          identity,
-          now,
-        });
-      }
-      if (existing.origin_kind === "TPLUS_HISTORY" && (existing.doc_kind === "PAYMENT" || existing.doc_kind === "RECEIPT" || existing.doc_kind === "EXPENSE" || existing.doc_kind === "OTHER_INCOME" || existing.doc_kind === "PARTY_ADJUST")) {
-        await syncPairedHistoricalTransfers(query, {
-          parentNumber: String(existing.number),
-          sourceNumber: targetSourceNumber,
-          nextStatus,
-          identity,
-          now,
-        });
-        if (existing.doc_kind !== "EXPENSE") {
-          await syncPairedHistoricalCompanion(query, {
-            pairedNumber: `${String(existing.number)}-EX`,
-            sourceNumber: targetSourceNumber,
-            pairedDocKind: "PAYMENT",
-            nextStatus,
-            identity,
-            now,
-          });
-          await syncPairedHistoricalCompanion(query, {
-            pairedNumber: `${String(existing.number)}-IN`,
-            sourceNumber: targetSourceNumber,
-            pairedDocKind: "RECEIPT",
-            nextStatus,
-            identity,
-            now,
-          });
-        }
-      }
-
+      const targetDocId = String(existing.id);
       const result: FinanceDocumentCommandResult = {
         operationId,
         documentId: targetDocId,
@@ -730,8 +378,8 @@ export class PostgresFinanceStore implements FinanceStore {
         targetId: targetDocId,
         oldVersion,
         newVersion,
-        beforeValues: { status: existing.status, originKind: existing.origin_kind, version: oldVersion },
-        afterValues: { status: nextStatus, originKind: existing.origin_kind, version: newVersion },
+        beforeValues: { status: currentStatus, totalAmount: String(existing.total_amount), version: oldVersion },
+        afterValues: { status: nextStatus, version: newVersion },
         resultData: result,
         occurredAt: now,
       });
@@ -739,161 +387,97 @@ export class PostgresFinanceStore implements FinanceStore {
     });
   }
 
-  async executeOtherPartyCommand(actor: ActorContext, command: OtherPartyCommand, now: string): Promise<OtherPartyCommandResult> {
+  async executeCategoryCommand(
+    actor: ActorContext,
+    command: FinanceCategoryCommand,
+    now: string,
+  ): Promise<FinanceCategoryCommandResult> {
     const hash = requestHash(command);
     return runTx(this.pool, async query => {
-      const identity = await assertFinanceActor(query, actor);
-      const replay = await checkIdempotency<OtherPartyCommandResult>(query, identity.accountId, command.requestKey, hash);
-      if (replay) return replay;
-
+      const identity = await assertFinanceActor(query, actor, true);
+      const cached = await checkIdempotency<FinanceCategoryCommandResult>(query, identity.accountId, command.requestKey, hash);
+      if (cached) return cached;
       const operationId = randomUUID();
+
       if (command.action === "CREATE") {
-        await assertFinanceActor(query, actor, true);
-        const partyId = randomUUID();
-        let code = command.code ?? "";
-        if (command.code) {
-          try {
-            await query(
-              `INSERT INTO naijue_erp.other_party (id, code, name, category, enabled, version, created_at, updated_at)
-               VALUES ($1::uuid,$2,$3,$4,$5,1,$6::timestamptz,$6::timestamptz)`,
-              [partyId, code, command.name, command.category, command.enabled, now],
-            );
-          } catch (err) {
-            if ((err as { code?: string }).code === "23505") {
-              throw new DomainError("FINANCE_CONFLICT", "其他往来编码已存在，请换一个编码");
-            }
-            throw err;
-          }
-        } else {
-          let inserted = false;
-          for (let attempt = 0; attempt < 10_000; attempt++) {
-            const seqRow = (await query(`SELECT nextval('naijue_erp.other_party_code_sequence')::bigint AS seq`)).rows[0]!;
-            code = `WL-${String(seqRow.seq).padStart(4, "0")}`;
-            const ins = await query(
-              `INSERT INTO naijue_erp.other_party (id, code, name, category, enabled, version, created_at, updated_at)
-               VALUES ($1::uuid,$2,$3,$4,$5,1,$6::timestamptz,$6::timestamptz)
-               ON CONFLICT (code) DO NOTHING RETURNING id`,
-              [partyId, code, command.name, command.category, command.enabled, now],
-            );
-            if (ins.rows.length === 1) {
-              inserted = true;
-              break;
-            }
-          }
-          requireDomain(inserted, "FINANCE_CONFLICT", "无法自动分配可用的其他往来编码，请手工输入");
-        }
-        const result: OtherPartyCommandResult = { operationId, partyId, code, version: 1 };
-        await recordOperation(query, {
-          operationId, actorAccountId: identity.accountId, requestKey: command.requestKey, hash,
-          action: "CREATE", targetType: "OTHER_PARTY", targetId: partyId,
-          oldVersion: null, newVersion: 1, beforeValues: null,
-          afterValues: { code, name: command.name, category: command.category, enabled: command.enabled, version: 1 },
-          resultData: result, occurredAt: now,
-        });
-        return result;
-      }
-
-      const existingRows = (await query(`SELECT * FROM naijue_erp.other_party WHERE id = $1::uuid FOR UPDATE`, [command.id])).rows;
-      await assertFinanceActor(query, actor, true);
-      requireDomain(existingRows.length === 1, "FINANCE_NOT_FOUND", "其他往来记录不存在");
-      const existing = existingRows[0]!;
-      const oldVersion = Number(existing.version);
-      requireDomain(oldVersion === command.expectedVersion, "VERSION_CONFLICT", "往来记录已被修改，请刷新重试");
-      const newVersion = oldVersion + 1;
-
-      const nextName = command.action === "EDIT" ? command.name : String(existing.name);
-      const nextCategory = command.action === "EDIT" ? command.category : String(existing.category);
-      const nextEnabled = command.action === "EDIT" ? command.enabled : command.action === "RESTORE";
-
-      await query(
-        `UPDATE naijue_erp.other_party SET name = $2, category = $3, enabled = $4, version = $5, updated_at = $6::timestamptz
-         WHERE id = $1::uuid AND version = $7`,
-        [command.id, nextName, nextCategory, nextEnabled, newVersion, now, oldVersion],
-      );
-      const result: OtherPartyCommandResult = { operationId, partyId: command.id, code: String(existing.code), version: newVersion };
-      await recordOperation(query, {
-        operationId, actorAccountId: identity.accountId, requestKey: command.requestKey, hash,
-        action: command.action, targetType: "OTHER_PARTY", targetId: command.id,
-        oldVersion, newVersion, beforeValues: existing,
-        afterValues: { name: nextName, category: nextCategory, enabled: nextEnabled, version: newVersion },
-        resultData: result, occurredAt: now,
-      });
-      return result;
-    });
-  }
-
-  async executeCategoryCommand(actor: ActorContext, command: FinanceCategoryCommand, now: string): Promise<FinanceCategoryCommandResult> {
-    const hash = requestHash(command);
-    return runTx(this.pool, async query => {
-      const identity = await assertFinanceActor(query, actor);
-      const replay = await checkIdempotency<FinanceCategoryCommandResult>(query, identity.accountId, command.requestKey, hash);
-      if (replay) return replay;
-
-      const operationId = randomUUID();
-      if (command.action === "CREATE") {
-        await assertFinanceActor(query, actor, true);
-        const categoryId = randomUUID();
+        const dup = (await query(
+          `SELECT id FROM naijue_erp.finance_category WHERE kind = $1 AND code = $2`,
+          [command.kind, command.code],
+        )).rows;
+        requireDomain(dup.length === 0, "FINANCE_CONFLICT", `编码 ${command.code} 已存在`);
         if (command.parentId) {
-          const pRows = (await query(`SELECT id, kind FROM naijue_erp.finance_category WHERE id = $1::uuid`, [command.parentId])).rows;
-          requireDomain(pRows.length === 1 && pRows[0]!.kind === command.kind, "FINANCE_REFERENCE_UNAVAILABLE", "上级分类不存在或性质不一致");
+          const parent = (await query(`SELECT id, kind FROM naijue_erp.finance_category WHERE id = $1::uuid`, [command.parentId])).rows;
+          requireDomain(parent.length === 1 && parent[0]!.kind === command.kind, "FINANCE_REFERENCE_UNAVAILABLE", "上级分类不存在或性质不匹配");
         }
-        try {
-          await query(
-            `INSERT INTO naijue_erp.finance_category (id, kind, code, name, parent_id, stat_group, is_leaf, enabled, version)
-             VALUES ($1::uuid,$2,$3,$4,$5::uuid,$6,true,$7,1)`,
-            [categoryId, command.kind, command.code, command.name, command.parentId, command.statGroup, command.enabled],
-          );
-          if (command.parentId) {
-            await query(`UPDATE naijue_erp.finance_category SET is_leaf = false WHERE id = $1::uuid`, [command.parentId]);
-          }
-        } catch (err) {
-          if ((err as { code?: string }).code === "23505") {
-            throw new DomainError("FINANCE_CONFLICT", "该项目编码已存在");
-          }
-          throw err;
-        }
+        const categoryId = randomUUID();
+        await query(
+          `INSERT INTO naijue_erp.finance_category (id, kind, code, name, parent_id, stat_group, include_in_profit, description, is_leaf, enabled, version)
+           VALUES ($1::uuid,$2,$3,$4,$5::uuid,$6,$7,$8,true,$9,1)`,
+          [categoryId, command.kind, command.code, command.name, command.parentId, command.statGroup, command.includeInProfit, command.description, command.enabled],
+        );
         const result: FinanceCategoryCommandResult = { operationId, categoryId, version: 1 };
         await recordOperation(query, {
-          operationId, actorAccountId: identity.accountId, requestKey: command.requestKey, hash,
-          action: "CREATE", targetType: "FINANCE_CATEGORY", targetId: categoryId,
-          oldVersion: null, newVersion: 1, beforeValues: null,
-          afterValues: { kind: command.kind, code: command.code, name: command.name, statGroup: command.statGroup, enabled: command.enabled, version: 1 },
-          resultData: result, occurredAt: now,
+          operationId,
+          actorAccountId: identity.accountId,
+          requestKey: command.requestKey,
+          hash,
+          action: "CREATE",
+          targetType: "FINANCE_CATEGORY",
+          targetId: categoryId,
+          oldVersion: null,
+          newVersion: 1,
+          beforeValues: null,
+          afterValues: command,
+          resultData: result,
+          occurredAt: now,
         });
         return result;
       }
 
-      const existingRows = (await query(`SELECT * FROM naijue_erp.finance_category WHERE id = $1::uuid FOR UPDATE`, [command.id])).rows;
-      await assertFinanceActor(query, actor, true);
-      requireDomain(existingRows.length === 1, "FINANCE_NOT_FOUND", "收支项目不存在");
-      const existing = existingRows[0]!;
+      const rows = (await query(`SELECT * FROM naijue_erp.finance_category WHERE id = $1::uuid FOR UPDATE`, [command.id])).rows;
+      requireDomain(rows.length === 1, "FINANCE_NOT_FOUND", "收支项目不存在");
+      const existing = rows[0]!;
+      requireDomain(Number(existing.version) === command.expectedVersion, "VERSION_CONFLICT", "收支项目已被修改，请刷新后重试");
       const oldVersion = Number(existing.version);
-      requireDomain(oldVersion === command.expectedVersion, "VERSION_CONFLICT", "收支项目版本已变更，请刷新重试");
       const newVersion = oldVersion + 1;
+      const existingKind = String(existing.kind);
 
       const nextName = command.action === "EDIT" ? command.name : String(existing.name);
       const nextGroup = command.action === "EDIT" ? command.statGroup : String(existing.stat_group);
+      const nextIncludeInProfit = command.action === "EDIT" ? command.includeInProfit : Boolean(existing.include_in_profit);
+      const nextDescription = command.action === "EDIT" ? command.description : (existing.description ? String(existing.description) : null);
       const nextEnabled = command.action === "EDIT" ? command.enabled : command.action === "RESTORE";
+
       if (command.action === "EDIT") {
-        if (existing.kind === "EXPENSE") {
-          requireDomain(nextGroup !== "INCOME_OTHER", "INVALID_FINANCE_INPUT", "费用支出项目不能归入其他收入统计分组");
-        } else {
-          requireDomain(nextGroup === "INCOME_OTHER", "INVALID_FINANCE_INPUT", "其他收入项目只能归入其他收入统计分组");
-        }
+        requireDomain(
+          (existingKind === "INCOME" && nextGroup === "INCOME_OTHER")
+          || (existingKind === "EXPENSE" && nextGroup !== "INCOME_OTHER"),
+          "INVALID_FINANCE_INPUT",
+          existingKind === "INCOME" ? "收入项目的大类必须为其他收入" : "费用项目不能设为收入大类",
+        );
       }
 
       await query(
-        `UPDATE naijue_erp.finance_category SET name = $2, stat_group = $3, enabled = $4, version = $5
-         WHERE id = $1::uuid AND version = $6`,
-        [command.id, nextName, nextGroup, nextEnabled, newVersion, oldVersion],
+        `UPDATE naijue_erp.finance_category
+         SET name = $2, stat_group = $3, include_in_profit = $4, description = $5, enabled = $6, version = $7
+         WHERE id = $1::uuid`,
+        [command.id, nextName, nextGroup, nextIncludeInProfit, nextDescription, nextEnabled, newVersion],
       );
       const result: FinanceCategoryCommandResult = { operationId, categoryId: command.id, version: newVersion };
       await recordOperation(query, {
-        operationId, actorAccountId: identity.accountId, requestKey: command.requestKey, hash,
-        action: command.action, targetType: "FINANCE_CATEGORY", targetId: command.id,
-        oldVersion, newVersion, beforeValues: existing,
-        afterValues: { name: nextName, statGroup: nextGroup, enabled: nextEnabled, version: newVersion },
-        resultData: result, occurredAt: now,
+        operationId,
+        actorAccountId: identity.accountId,
+        requestKey: command.requestKey,
+        hash,
+        action: command.action,
+        targetType: "FINANCE_CATEGORY",
+        targetId: command.id,
+        oldVersion,
+        newVersion,
+        beforeValues: existing,
+        afterValues: { name: nextName, statGroup: nextGroup, includeInProfit: nextIncludeInProfit, description: nextDescription, enabled: nextEnabled, version: newVersion },
+        resultData: result,
+        occurredAt: now,
       });
       return result;
     });

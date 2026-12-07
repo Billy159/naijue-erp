@@ -20,9 +20,13 @@ const captions: Readonly<Record<string, string>> = {
  inventory: '库存管理 / 库存状况表', 'product-categories': '商品管理 / 商品分类', 'product-settings': '商品管理 / 商品设置', 'barcode-schemes': '商品管理 / 条码方案',
  'settings/stores': '基础设置 / 营业厅与仓库', 'settings/warehouses': '基础设置 / 营业厅与仓库', 'settings/parties': '基础设置 / 往来单位', customers: '基础设置 / 往来单位', suppliers: '基础设置 / 往来单位',
  'settings/staff': '基础设置 / 员工与账号', 'settings/accounts': '基础设置 / 员工与账号', 'settings/payments': '基础设置 / 收款配置', 'settings/fundAccounts': '基础设置 / 收款配置', 'settings/finance-categories': '基础设置 / 费用与收入项目',
- 'finance/payments': '财务管理 / 付款单', 'finance/receipts': '财务管理 / 收款单', 'finance/adjustments': '财务管理 / 往来挂账单',
- 'finance/expenses': '财务管理 / 费用支出单', 'finance/incomes': '财务管理 / 其他收入单', 'finance/transfers': '财务管理 / 账户转账单',
- 'finance/reconciliation': '财务管理 / 往来对账表', 'finance/accounts': '财务管理 / 资金余额与流水', 'finance/expense-stats': '财务管理 / 费用收支统计',
+ 'finance/bookkeeping': '财务管理 / 财务记账',
+ 'finance/bookkeeping/expenses': '财务管理 / 财务记账 · 支出单',
+ 'finance/bookkeeping/receipts': '财务管理 / 财务记账 · 收款单',
+ 'finance/bookkeeping/transfers': '财务管理 / 财务记账 · 账户转账',
+ 'finance/profit': '财务管理 / 经营利润表',
+ 'finance/reconciliation': '财务管理 / 往来对账表',
+ 'finance/accounts': '财务管理 / 资金余额与流水',
 };
 function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { session: ReplicaSession; accountHost: HTMLElement; mayChangeIdentity: () => boolean; notice: (message: string) => void }) {
  const state = useSyncExternalStore(session.auth.subscribe, session.auth.getSnapshot, session.auth.getSnapshot);

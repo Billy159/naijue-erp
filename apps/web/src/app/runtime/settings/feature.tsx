@@ -63,9 +63,8 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
         if (!scope.active) { release(); return { dispose: () => {}, canLeave: () => true }; }
         parties ??= module.createPartyWorkspace({ scope: ownerScope(), client: module.createPartyHttpClient(http), newRequestKey: options.newRequestKey, onAccessFailure: error => access(error.kind === 'unauthenticated' ? 'unauthenticated' : 'forbidden') });
         const workspace = parties;
-        let otherPartyLocked = false;
-        paint(<module.PartiesRuntime initialTab={route === 'suppliers' ? 'SUPPLIER' : 'CUSTOMER'} workspace={workspace} {...(config.parties.readOnly ? { readOnly: true as const } : {})} audit={{ ...audit(), onAccessFailure: access }} otherParty={(principal.role === 'ADMIN' || principal.role === 'FINANCE') ? { http, newRequestKey: options.newRequestKey, onAccessFailure: access } : undefined} onOtherPartyLockChange={locked => { otherPartyLocked = locked; }} />);
-        return { dispose: () => release(), canLeave: () => !otherPartyLocked && workspace.canLeave() && !module.hasPendingPartyReadback(workspace) };
+        paint(<module.PartiesRuntime initialTab={route === 'suppliers' ? 'SUPPLIER' : 'CUSTOMER'} workspace={workspace} {...(config.parties.readOnly ? { readOnly: true as const } : {})} audit={{ ...audit(), onAccessFailure: access }} />);
+        return { dispose: () => release(), canLeave: () => workspace.canLeave() && !module.hasPendingPartyReadback(workspace) };
       }
       if ((route === 'settings/staff' || route === 'settings/accounts') && config.staffSettings) {
         if (principal.role !== 'ADMIN') throw new Error('当前账号无权打开此页面。');

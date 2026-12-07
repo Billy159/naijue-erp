@@ -2,31 +2,31 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { FeatureRuntime, MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
 import { createFinanceHttpClient } from '../../../finance/client.ts';
-import type { FinanceDocKind } from '../../../../../../packages/domain/src/finance.ts';
 import './finance.css';
 
-const ROUTE_DOC_KINDS: Readonly<Record<string, FinanceDocKind>> = Object.freeze({
-  'finance/payments': 'PAYMENT',
-  'finance/receipts': 'RECEIPT',
-  'finance/adjustments': 'PARTY_ADJUST',
-  'finance/expenses': 'EXPENSE',
-  'finance/incomes': 'OTHER_INCOME',
-  'finance/transfers': 'ACCOUNT_TRANSFER',
-});
+export type BookkeepingTab = 'expenses' | 'receipts' | 'transfers';
 
-const DOC_KIND_ROUTES: Readonly<Record<FinanceDocKind, string>> = Object.freeze({
-  PAYMENT: 'finance/payments',
-  RECEIPT: 'finance/receipts',
-  PARTY_ADJUST: 'finance/adjustments',
-  EXPENSE: 'finance/expenses',
-  OTHER_INCOME: 'finance/incomes',
-  ACCOUNT_TRANSFER: 'finance/transfers',
-});
-
-function parseDocRoute(route: string): { readonly docKind: FinanceDocKind; readonly id: string | null } | null {
-  for (const [prefix, kind] of Object.entries(ROUTE_DOC_KINDS)) {
-    if (route === prefix) return { docKind: kind, id: null };
-    if (route.startsWith(`${prefix}/`)) return { docKind: kind, id: decodeURIComponent(route.slice(prefix.length + 1)) || null };
+function parseBookkeepingRoute(route: string): {
+  readonly tab: BookkeepingTab;
+  readonly docId: string | null;
+  readonly createKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME' | null;
+} | null {
+  if (route === 'finance' || route === 'finance/bookkeeping' || route === 'finance/bookkeeping/expenses') {
+    return { tab: 'expenses', docId: null, createKind: null };
+  }
+  if (route === 'finance/bookkeeping/receipts') {
+    return { tab: 'receipts', docId: null, createKind: null };
+  }
+  if (route === 'finance/bookkeeping/transfers') {
+    return { tab: 'transfers', docId: null, createKind: null };
+  }
+  if (route === 'finance/bookkeeping/new/expense') return { tab: 'expenses', docId: null, createKind: 'EXPENSE' };
+  if (route === 'finance/bookkeeping/new/payment') return { tab: 'expenses', docId: null, createKind: 'PAYMENT' };
+  if (route === 'finance/bookkeeping/new/receipt') return { tab: 'receipts', docId: null, createKind: 'RECEIPT' };
+  if (route === 'finance/bookkeeping/new/income') return { tab: 'receipts', docId: null, createKind: 'OTHER_INCOME' };
+  if (route.startsWith('finance/bookkeeping/doc/')) {
+    const id = decodeURIComponent(route.slice('finance/bookkeeping/doc/'.length)) || null;
+    return { tab: 'expenses', docId: id, createKind: null };
   }
   return null;
 }
@@ -35,12 +35,13 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
   const { session } = options;
   const client = createFinanceHttpClient(session.http);
   const access = (kind: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind });
+  const notify = options.notify ?? (() => {});
   const pendingWriteKeys = new Map<string, string>();
   let unresolvedWrite = false;
 
   const prepare = (route: string): Promise<unknown> => {
     if (route === 'settings/finance-categories') return import('./finance-categories-page.tsx');
-    if (route === 'finance/reconciliation' || route === 'finance/accounts' || route === 'finance/expense-stats') {
+    if (route === 'finance/profit' || route === 'finance/reconciliation' || route === 'finance/accounts') {
       return import('./finance-reports-page.tsx');
     }
     return import('./finance-document-page.tsx');
@@ -57,47 +58,47 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
 
     let root: Root | null = null;
     const dispose = () => { root?.unmount(); root = null; };
-    const docRoute = parseDocRoute(route);
+    const workbook = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) =>
+      options.inventory.createWorkbook((async function* () { for (const row of rows) yield row; })(), title, signal ?? new AbortController().signal);
 
-    if (docRoute) {
+    const bk = parseBookkeepingRoute(route);
+    if (bk) {
       const mod = await import('./finance-document-page.tsx');
       if (!scope.active) return { dispose, canLeave: () => true };
       root = createRoot(host);
       root.render(
-        <mod.FinanceDocumentPage
-          docKind={docRoute.docKind}
-          initialDocId={docRoute.id}
+        <mod.FinanceBookkeepingPage
+          initialTab={bk.tab}
+          initialDocId={bk.docId}
+          initialCreateKind={bk.createKind}
           client={client}
+          createWorkbook={workbook}
           newRequestKey={options.newRequestKey}
           pendingWriteKeys={pendingWriteKeys}
           onUnresolvedWriteChange={busy => { unresolvedWrite = busy; }}
           onAccessFailure={access}
-          onOpenDocument={(kind, id) => {
-            if (unresolvedWrite) return;
-            const base = DOC_KIND_ROUTES[kind];
-            void navigate(id ? `${base}/${encodeURIComponent(id)}` : base);
-          }}
-          notify={options.notify}
+          onNavigate={next => void navigate(next)}
+          notify={notify}
         />,
       );
       return { dispose, canLeave: () => !unresolvedWrite };
     }
 
-    if (route === 'finance/reconciliation' || route === 'finance/accounts' || route === 'finance/expense-stats') {
+    if (route === 'finance/profit' || route === 'finance/reconciliation' || route === 'finance/accounts') {
       const mod = await import('./finance-reports-page.tsx');
       if (!scope.active) return { dispose, canLeave: () => true };
-      const workbook = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) =>
-        options.inventory.createWorkbook((async function* () { for (const row of rows) yield row; })(), title, signal ?? new AbortController().signal);
       root = createRoot(host);
       const reportProps = {
         client,
         createWorkbook: workbook,
+        newRequestKey: options.newRequestKey,
         onAccessFailure: access,
         onNavigate: (next: string) => void navigate(next),
+        notify,
       };
-      if (route === 'finance/reconciliation') root.render(<mod.FinanceReconciliationPage {...reportProps} />);
-      else if (route === 'finance/accounts') root.render(<mod.FinanceAccountsPage {...reportProps} />);
-      else root.render(<mod.FinanceExpenseStatsPage {...reportProps} />);
+      if (route === 'finance/profit') root.render(<mod.FinanceProfitPage {...reportProps} />);
+      else if (route === 'finance/reconciliation') root.render(<mod.FinanceReconciliationPage {...reportProps} />);
+      else root.render(<mod.FinanceAccountsPage {...reportProps} />);
       return { dispose, canLeave: () => true };
     }
 
@@ -110,7 +111,7 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
           client={client}
           newRequestKey={options.newRequestKey}
           onAccessFailure={access}
-          notify={options.notify}
+          notify={notify}
         />,
       );
       return { dispose, canLeave: () => true };

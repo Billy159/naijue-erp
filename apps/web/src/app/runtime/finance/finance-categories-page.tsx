@@ -1,216 +1,287 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { FinanceCategoryRecord } from '../../../../../../packages/application/src/finance-ports.ts';
+import type { FinanceCategoryKind, FinanceStatGroup } from '../../../../../../packages/domain/src/finance.ts';
 import {
   FinanceHttpError,
   STAT_GROUP_LABELS,
+  STAT_GROUP_OPTIONS,
   type FinanceHttpClient,
 } from '../../../finance/client.ts';
-import type { FinanceCategoryRecord } from '../../../../../../packages/application/src/finance-ports.ts';
-import {
-  FINANCE_STAT_GROUPS,
-  type FinanceCategoryKind,
-  type FinanceStatGroup,
-} from '../../../../../../packages/domain/src/finance.ts';
 
-export interface FinanceCategoriesPageProps {
+export function FinanceCategoriesSettingsPage(props: {
   readonly client: FinanceHttpClient;
   readonly newRequestKey: () => string;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
-  readonly notify?: ((message: string) => void) | undefined;
-}
-
-export function FinanceCategoriesSettingsPage({ client, newRequestKey, onAccessFailure, notify }: FinanceCategoriesPageProps) {
-  const [draft, setDraft] = useState({ kind: 'EXPENSE' as FinanceCategoryKind | 'ALL', statGroup: 'ALL' as FinanceStatGroup | 'ALL', enabled: 'ALL' as 'ALL' | 'ENABLED' | 'DISABLED', search: '' });
-  const [rows, setRows] = useState<readonly FinanceCategoryRecord[]>([]);
-  const [loading, setLoading] = useState(false);
+  readonly notify: (message: string) => void;
+}) {
+  const { client, newRequestKey, onAccessFailure, notify } = props;
+  const [tab, setTab] = useState<FinanceCategoryKind>('EXPENSE');
+  const [items, setItems] = useState<readonly FinanceCategoryRecord[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ mode: 'CREATE' | 'EDIT'; record: FinanceCategoryRecord | null; kind: FinanceCategoryKind; code: string; name: string; statGroup: FinanceStatGroup; enabled: boolean } | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [formErr, setFormErr] = useState<string | null>(null);
-  const pendingRequestRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const [showDisabled, setShowDisabled] = useState(false);
 
-  const load = async (q: typeof draft) => {
-    setLoading(true); setError(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<FinanceCategoryRecord | null>(null);
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [statGroup, setStatGroup] = useState<FinanceStatGroup>('TRAVEL_OFFICE_TAX');
+  const [includeInProfit, setIncludeInProfit] = useState(true);
+  const [description, setDescription] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleErr = useCallback((err: unknown) => {
+    if (err instanceof FinanceHttpError) {
+      if (err.kind === 'aborted') return;
+      if (err.kind === 'unauthenticated' || err.kind === 'forbidden') {
+        onAccessFailure(err.kind);
+        return;
+      }
+      setError(err.message);
+    } else {
+      setError('加载收支项目失败');
+    }
+  }, [onAccessFailure]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const list = await client.listCategories({ kind: q.kind, statGroup: q.statGroup, enabled: q.enabled, search: q.search.trim() });
-      setRows(list);
+      const list = await client.listCategories({ kind: 'ALL', enabled: 'ALL', search: '' });
+      setItems(list);
     } catch (err) {
-      if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) onAccessFailure(err.kind);
-      setError(err instanceof Error ? err.message : '读取收支项目失败');
-    } finally { setLoading(false); }
+      handleErr(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [client, handleErr]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const expenseEnabled = useMemo(() => items.filter(i => i.kind === 'EXPENSE' && i.enabled), [items]);
+  const expenseDisabled = useMemo(() => items.filter(i => i.kind === 'EXPENSE' && !i.enabled), [items]);
+  const incomeEnabled = useMemo(() => items.filter(i => i.kind === 'INCOME' && i.enabled), [items]);
+  const incomeDisabled = useMemo(() => items.filter(i => i.kind === 'INCOME' && !i.enabled), [items]);
+
+  const activeList = tab === 'EXPENSE' ? expenseEnabled : incomeEnabled;
+  const disabledList = tab === 'EXPENSE' ? expenseDisabled : incomeDisabled;
+
+  const openCreate = () => {
+    setEditing(null);
+    setCode('');
+    setName('');
+    setStatGroup(tab === 'INCOME' ? 'INCOME_OTHER' : 'TRAVEL_OFFICE_TAX');
+    setIncludeInProfit(true);
+    setDescription('');
+    setModalOpen(true);
   };
 
-  useEffect(() => { void load(draft); }, []);
+  const openEdit = (item: FinanceCategoryRecord) => {
+    setEditing(item);
+    setCode(item.code);
+    setName(item.name);
+    setStatGroup(item.statGroup);
+    setIncludeInProfit(item.includeInProfit);
+    setDescription(item.description ?? '');
+    setModalOpen(true);
+  };
 
-  const submitForm = async () => {
-    if (!editing || saving) return;
-    if (!editing.name.trim() || (editing.mode === 'CREATE' && !editing.code.trim())) {
-      setFormErr('请填写编码与项目名称'); return;
-    }
-    setSaving(true); setFormErr(null);
-    const payload = editing.mode === 'CREATE'
-      ? {
-          action: 'CREATE' as const,
-          kind: editing.kind,
-          code: editing.code.trim(),
-          name: editing.name.trim(),
-          parentId: null,
-          statGroup: editing.kind === 'INCOME' ? ('INCOME_OTHER' as const) : editing.statGroup,
-          enabled: editing.enabled,
-        }
-      : {
-          action: 'EDIT' as const,
-          id: editing.record?.id ?? '',
-          expectedVersion: editing.record?.version ?? 0,
-          name: editing.name.trim(),
-          statGroup: editing.record?.kind === 'INCOME' ? ('INCOME_OTHER' as const) : editing.statGroup,
-          enabled: editing.enabled,
-        };
-    const fingerprint = JSON.stringify(payload);
-    const requestKey = pendingRequestRef.current?.fingerprint === fingerprint
-      ? pendingRequestRef.current.key
-      : newRequestKey();
-    pendingRequestRef.current = { fingerprint, key: requestKey };
+  const saveModal = async () => {
+    if (busy) return;
+    if (!name.trim()) { setError('请填写项目名称'); return; }
+    if (!editing && !code.trim()) { setError('请填写项目编码'); return; }
+    setBusy(true);
+    setError(null);
     try {
-      if (payload.action === 'CREATE') {
-        await client.executeCategoryCommand({ ...payload, requestKey });
-        notify?.('收支项目已新增。');
-      } else if (editing.record) {
-        await client.executeCategoryCommand({ ...payload, requestKey });
-        notify?.('收支项目已更新。');
+      if (editing) {
+        await client.executeCategoryCommand({
+          action: 'EDIT',
+          requestKey: newRequestKey(),
+          id: editing.id,
+          expectedVersion: editing.version,
+          name: name.trim(),
+          statGroup: editing.kind === 'INCOME' ? 'INCOME_OTHER' : statGroup,
+          includeInProfit: editing.kind === 'INCOME' ? includeInProfit : true,
+          description: description.trim() || null,
+          enabled: editing.enabled,
+        });
+        notify('已保存修改');
+      } else {
+        await client.executeCategoryCommand({
+          action: 'CREATE',
+          requestKey: newRequestKey(),
+          kind: tab,
+          code: code.trim(),
+          name: name.trim(),
+          parentId: null,
+          statGroup: tab === 'INCOME' ? 'INCOME_OTHER' : statGroup,
+          includeInProfit: tab === 'INCOME' ? includeInProfit : true,
+          description: description.trim() || null,
+          enabled: true,
+        });
+        notify('已新增项目');
       }
-      pendingRequestRef.current = null;
-      setEditing(null);
-      await load(draft);
+      setModalOpen(false);
+      await load();
     } catch (err) {
-      if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) onAccessFailure(err.kind);
-      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated' || err.kind === 'not-found')) {
-        pendingRequestRef.current = null;
-      }
-      setFormErr(err instanceof Error ? err.message : '保存失败');
-    } finally { setSaving(false); }
+      handleErr(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleEnabled = async (item: FinanceCategoryRecord) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.executeCategoryCommand({
+        action: item.enabled ? 'DISABLE' : 'RESTORE',
+        requestKey: newRequestKey(),
+        id: item.id,
+        expectedVersion: item.version,
+      });
+      notify(item.enabled ? `已停用「${item.name}」（保留历史单据）` : `已恢复启用「${item.name}」`);
+      await load();
+    } catch (err) {
+      handleErr(err);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="fin-page" data-finance-view="finance-categories">
-      <div className="fin-head">
-        <div>
-          <h1>费用与收入项目</h1>
-          <div className="fin-sub">保留原 T+ 全部 159 个费用项目与收入项目，支持新增、重命名、调整统计归类或停用</div>
+    <section className="fin-workbench">
+      <div className="fin-tabs-bar">
+        <div className="fin-tabs">
+          <button type="button" className={`fin-tab ${tab === 'EXPENSE' ? 'active' : ''}`} onClick={() => { setTab('EXPENSE'); setShowDisabled(false); }}>
+            费用项目 <span className="fin-tab-cnt">{expenseEnabled.length}</span>
+          </button>
+          <button type="button" className={`fin-tab ${tab === 'INCOME' ? 'active' : ''}`} onClick={() => { setTab('INCOME'); setShowDisabled(false); }}>
+            收入项目 <span className="fin-tab-cnt">{incomeEnabled.length}</span>
+          </button>
         </div>
         <div className="fin-actions">
-          <button className="btn primary" type="button" onClick={() => { setFormErr(null); setEditing({ mode: 'CREATE', record: null, kind: 'EXPENSE', code: '', name: '', statGroup: 'TRAVEL_OFFICE_TAX', enabled: true }); }}>+ 新增收支项目</button>
+          <button type="button" className="btn primary" onClick={openCreate}>+ 新增{tab === 'EXPENSE' ? '费用' : '收入'}项目</button>
         </div>
       </div>
 
-      <div className="fin-card">
-        <div className="fin-tabs">
-          {(['EXPENSE', 'INCOME', 'ALL'] as const).map(k => (
-            <button key={k} type="button" className={`fin-tab ${draft.kind === k ? 'active' : ''}`} onClick={() => { const next = { ...draft, kind: k }; setDraft(next); void load(next); }}>
-              {k === 'EXPENSE' ? '费用项目' : k === 'INCOME' ? '收入项目' : '全部项目'}
+      {error && <div className="fin-impact-bar error" style={{ margin: '10px 16px 0' }}>{error}</div>}
+
+      <div className="fin-table-wrap">
+        <table className="fin-table">
+          <thead>
+            <tr>
+              <th style={{ width: 110 }}>项目编码</th>
+              <th style={{ width: 220 }}>项目名称</th>
+              <th style={{ width: 140 }}>{tab === 'EXPENSE' ? '利润表大类' : '利润表口径'}</th>
+              <th style={{ width: 100 }}>状态</th>
+              <th>说明</th>
+              <th style={{ width: 110 }}>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr><td colSpan={6} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>正在加载…</td></tr>
+            ) : activeList.length === 0 ? (
+              <tr><td colSpan={6} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>暂无启用项目</td></tr>
+            ) : activeList.map(item => (
+              <tr key={item.id}>
+                <td>{item.code}</td>
+                <td><strong>{item.name}</strong></td>
+                <td>
+                  {tab === 'EXPENSE'
+                    ? STAT_GROUP_LABELS[item.statGroup]
+                    : item.includeInProfit
+                      ? <span className="fin-tag green">计入经营利润</span>
+                      : <span className="fin-tag gray">不计经营利润</span>}
+                </td>
+                <td><span className="fin-tag green">启用</span></td>
+                <td className="fin-muted fin-wrap">{item.description ?? '—'}</td>
+                <td>
+                  <button type="button" className="fin-link-btn" onClick={() => openEdit(item)}>编辑</button>
+                  <button type="button" className="fin-link-btn" disabled={busy} onClick={() => void toggleEnabled(item)}>停用</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {disabledList.length > 0 && (
+        <>
+          <div className="fin-collapsed-toggle">
+            <span>已停用的历史旧项共 <strong>{disabledList.length}</strong> 个（仅用于保留历史单据展示，录单下拉框不出现）</span>
+            <button type="button" className="fin-link-btn" onClick={() => setShowDisabled(v => !v)}>
+              {showDisabled ? '收起历史旧项' : `查看已停用的 ${disabledList.length} 个历史旧项`}
             </button>
-          ))}
-        </div>
-        <div className="fin-toolbar">
-          <div className="fin-filters">
-            <div className="fin-field" style={{ minWidth: 220 }}><label>关键词</label><input className="fin-input" placeholder="按编码或名称搜索…" value={draft.search} onChange={e => setDraft(v => ({ ...v, search: e.target.value }))} /></div>
-            <div className="fin-field">
-              <label>报表统计归类</label>
-              <select className="fin-select" value={draft.statGroup} onChange={e => setDraft(v => ({ ...v, statGroup: e.target.value as FinanceStatGroup | 'ALL' }))}>
-                <option value="ALL">全部归类</option>
-                {FINANCE_STAT_GROUPS.map(g => <option key={g} value={g}>{STAT_GROUP_LABELS[g]}</option>)}
-              </select>
-            </div>
-            <div className="fin-field">
-              <label>状态</label>
-              <select className="fin-select" value={draft.enabled} onChange={e => setDraft(v => ({ ...v, enabled: e.target.value as 'ALL' | 'ENABLED' | 'DISABLED' }))}>
-                <option value="ALL">全部</option>
-                <option value="ENABLED">正常</option>
-                <option value="DISABLED">已停用</option>
-              </select>
-            </div>
           </div>
-          <div className="fin-actions">
-            <button className="btn primary" type="button" disabled={loading} onClick={() => void load(draft)}>查询</button>
-            <button className="btn" type="button" disabled={loading} onClick={() => { const blank = { kind: 'EXPENSE' as const, statGroup: 'ALL' as const, enabled: 'ALL' as const, search: '' }; setDraft(blank); void load(blank); }}>重置</button>
-          </div>
-        </div>
-      </div>
-
-      {error && <div className="fin-banner danger" role="alert">{error}</div>}
-
-      <div className="fin-card">
-        <div className="fin-sub" style={{ marginBottom: 8 }}>当前共显示 {rows.length} 个项目</div>
-        <div className="fin-table-wrap">
-          <table className="fin-table">
-            <thead>
-              <tr><th>编码</th><th>项目名称</th><th>性质</th><th>统计大类</th><th>上级分类</th><th>状态</th><th>操作</th></tr>
-            </thead>
-            <tbody>
-              {loading && <tr><td colSpan={7}>正在读取收支项目…</td></tr>}
-              {!loading && rows.length === 0 && <tr><td colSpan={7}>暂无匹配项目。</td></tr>}
-              {!loading && rows.map(row => (
-                <tr key={row.id}>
-                  <td>{row.code}</td>
-                  <td><strong>{row.name}</strong></td>
-                  <td>{row.kind === 'EXPENSE' ? '费用支出' : '其他收入'}</td>
-                  <td>{STAT_GROUP_LABELS[row.statGroup]}</td>
-                  <td>{row.parentName ?? '—'}</td>
-                  <td><span className={`fin-badge ${row.enabled ? 'approved' : 'void'}`}>{row.enabled ? '正常' : '已停用'}</span></td>
-                  <td><button type="button" className="fin-link-btn" onClick={() => { setFormErr(null); setEditing({ mode: 'EDIT', record: row, kind: row.kind, code: row.code, name: row.name, statGroup: row.statGroup, enabled: row.enabled }); }}>编辑</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {editing && (
-        <div className="fin-drawer-backdrop" onClick={() => !saving && setEditing(null)}>
-          <div className="fin-drawer" style={{ width: 'min(480px, 95vw)' }} onClick={e => e.stopPropagation()}>
-            <div className="fin-drawer-head">
-              <strong>{editing.mode === 'CREATE' ? '新增收支项目' : `编辑项目 · ${editing.code}`}</strong>
-              <button className="btn" type="button" onClick={() => setEditing(null)} disabled={saving}>取消</button>
+          {showDisabled && (
+            <div className="fin-table-wrap" style={{ maxHeight: 280, overflowY: 'auto', borderTop: '1px solid var(--ca-line-subtle)' }}>
+              <table className="fin-table">
+                <tbody>
+                  {disabledList.map(item => (
+                    <tr key={item.id}>
+                      <td style={{ width: 110 }} className="fin-muted">{item.code}</td>
+                      <td style={{ width: 220 }} className="fin-muted">{item.name}</td>
+                      <td style={{ width: 140 }} className="fin-muted">{STAT_GROUP_LABELS[item.statGroup]}</td>
+                      <td style={{ width: 100 }}><span className="fin-tag gray">已停用·留历史</span></td>
+                      <td className="fin-muted fin-wrap">{item.description ?? '—'}</td>
+                      <td style={{ width: 110 }}>
+                        <button type="button" className="fin-link-btn" disabled={busy} onClick={() => void toggleEnabled(item)}>恢复</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <div className="fin-drawer-body">
-              {editing.mode === 'CREATE' && (
-                <>
-                  <div className="fin-field">
-                    <label>项目性质 *</label>
-                    <select className="fin-select" value={editing.kind} onChange={e => setEditing(v => v ? { ...v, kind: e.target.value as FinanceCategoryKind, statGroup: e.target.value === 'INCOME' ? 'INCOME_OTHER' : 'TRAVEL_OFFICE_TAX' } : null)}>
-                      <option value="EXPENSE">费用支出</option>
-                      <option value="INCOME">其他收入</option>
-                    </select>
-                  </div>
-                  <div className="fin-field">
-                    <label>项目编码 *</label>
-                    <input className="fin-input" value={editing.code} placeholder="例如 9901" onChange={e => setEditing(v => v ? { ...v, code: e.target.value } : null)} />
-                  </div>
-                </>
-              )}
-              <div className="fin-field">
-                <label>项目名称 *</label>
-                <input className="fin-input" value={editing.name} placeholder="例如：直播推广费" onChange={e => setEditing(v => v ? { ...v, name: e.target.value } : null)} />
-              </div>
-              {editing.kind === 'EXPENSE' && (
+          )}
+        </>
+      )}
+
+      {modalOpen && (
+        <div className="fin-modal-backdrop" onClick={() => !busy && setModalOpen(false)}>
+          <div className="fin-modal" onClick={e => e.stopPropagation()}>
+            <div className="fin-modal-head">
+              <h3>{editing ? '编辑项目' : `新增${tab === 'EXPENSE' ? '费用' : '收入'}项目`}</h3>
+              <button type="button" className="btn" disabled={busy} onClick={() => setModalOpen(false)}>✕</button>
+            </div>
+            <div className="fin-modal-body">
+              <div className="fin-grid-2">
                 <div className="fin-field">
-                  <label>费用报表统计大类 *</label>
-                  <select className="fin-select" value={editing.statGroup} onChange={e => setEditing(v => v ? { ...v, statGroup: e.target.value as FinanceStatGroup } : null)}>
-                    {FINANCE_STAT_GROUPS.filter(g => g !== 'INCOME_OTHER').map(g => <option key={g} value={g}>{STAT_GROUP_LABELS[g]}</option>)}
+                  <label>* 项目编码</label>
+                  <input className="fin-input" value={code} disabled={!!editing} onChange={e => setCode(e.target.value)} placeholder="如 0316" />
+                </div>
+                <div className="fin-field">
+                  <label>* 项目名称</label>
+                  <input className="fin-input" value={name} onChange={e => setName(e.target.value)} placeholder="如 抖音投流推广费" />
+                </div>
+              </div>
+              {(editing ? editing.kind : tab) === 'EXPENSE' ? (
+                <div className="fin-field">
+                  <label>* 利润表大类</label>
+                  <select className="fin-select" value={statGroup} onChange={e => setStatGroup(e.target.value as FinanceStatGroup)}>
+                    {STAT_GROUP_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                   </select>
                 </div>
+              ) : (
+                <label className="fin-check-label">
+                  <input type="checkbox" checked={includeInProfit} onChange={e => setIncludeInProfit(e.target.checked)} />
+                  计入「经营利润表」其他经营收入（如利息、租金；贷款类请取消勾选）
+                </label>
               )}
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                <input type="checkbox" checked={editing.enabled} onChange={e => setEditing(v => v ? { ...v, enabled: e.target.checked } : null)} />启用该项目
-              </label>
-              {formErr && <div className="fin-banner danger">{formErr}</div>}
-              <div className="fin-actions" style={{ marginTop: 8 }}>
-                <button className="btn primary" type="button" disabled={saving} onClick={() => void submitForm()}>保存</button>
-                <button className="btn" type="button" disabled={saving} onClick={() => setEditing(null)}>取消</button>
+              <div className="fin-field">
+                <label>用途说明（选填）</label>
+                <input className="fin-input" value={description} onChange={e => setDescription(e.target.value)} placeholder="帮助财务录单时快速对应" />
               </div>
+            </div>
+            <div className="fin-modal-foot">
+              <button type="button" className="btn" disabled={busy} onClick={() => setModalOpen(false)}>取消</button>
+              <button type="button" className="btn primary" disabled={busy} onClick={() => void saveModal()}>{busy ? '保存中…' : '保存'}</button>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

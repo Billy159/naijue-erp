@@ -1,961 +1,1090 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ConfirmDialog } from '../common/confirm-dialog.tsx';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  FinanceDocumentDetail,
+  FinanceDocumentDraftValues,
+  FinanceDocumentListItem,
+  FinanceDocumentListPage,
+  FinanceReferencesResult,
+} from '../../../../../../packages/application/src/finance-ports.ts';
+import type { FinanceDocKind, FinancePartyKind, FinanceScopeKind } from '../../../../../../packages/domain/src/finance.ts';
 import {
-  ADJUST_DIRECTION_META,
   DOC_KIND_LABELS,
-  DOC_STATUS_LABELS,
   FinanceHttpError,
-  PARTY_KIND_LABELS,
-  STAT_GROUP_LABELS,
+  downloadFinanceWorkbook,
   formatMoney,
   formatSignedBalance,
   todayIso,
   type FinanceHttpClient,
 } from '../../../finance/client.ts';
-import type {
-  FinanceDocumentDetail,
-  FinanceDocumentDraftValues,
-  FinanceDocumentListPage,
-  FinanceReferencesResult,
-} from '../../../../../../packages/application/src/finance-ports.ts';
-import {
-  FINANCE_ADJUST_DIRECTIONS,
-  type FinanceAdjustDirection,
-  type FinanceDocKind,
-  type FinanceDocStatus,
-  type FinanceOriginKind,
-  type FinancePartyKind,
-  type FinanceScopeKind,
-} from '../../../../../../packages/domain/src/finance.ts';
+import { Pagination } from '../common/ui/pagination.tsx';
+import type { BookkeepingTab } from './feature.tsx';
+
+type CreateWorkbookFn = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
 
 interface LineDraft {
-  categoryId: string;
-  amount: string;
-  purpose: string;
+  readonly key: string;
+  readonly categoryId: string;
+  readonly amount: string;
+  readonly purpose: string;
 }
 
 interface SettlementDraft {
-  paymentAccountId: string;
-  amount: string;
+  readonly key: string;
+  readonly paymentAccountId: string;
+  readonly amount: string;
 }
 
-interface EditorDraft {
-  id: string | null;
-  number: string | null;
-  version: number | null;
-  status: FinanceDocStatus;
-  originKind: FinanceOriginKind;
-  sourceNumber: string | null;
-  businessDate: string;
-  partyKind: FinancePartyKind;
-  partyId: string;
-  adjustDirection: FinanceAdjustDirection;
-  scopeKind: FinanceScopeKind;
-  hallId: string;
-  fromAccountId: string;
-  toAccountId: string;
-  totalAmount: string;
-  discountAmount: string;
-  note: string;
-  lines: LineDraft[];
-  settlements: SettlementDraft[];
+interface EditorState {
+  readonly id: string | null;
+  readonly version: number | null;
+  readonly status: 'DRAFT' | 'APPROVED' | 'VOID' | null;
+  readonly number: string | null;
+  readonly sourceNumber: string | null;
+  readonly creatorName: string | null;
+  readonly docKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME';
+  readonly businessDate: string;
+  readonly scopeValue: string; // 'HQ' | 'WAREHOUSE' | 'HALL:<id>'
+  readonly unpaidCredit: boolean;
+  readonly partyKey: string; // '' | 'SUPPLIER:<id>' | 'CUSTOMER:<id>'
+  readonly discountAmount: string;
+  readonly excludeFromProfit: boolean;
+  readonly note: string;
+  readonly lines: readonly LineDraft[];
+  readonly settlements: readonly SettlementDraft[];
 }
 
-export interface FinanceDocumentPageProps {
-  readonly docKind: FinanceDocKind;
-  readonly initialDocId: string | null;
-  readonly client: FinanceHttpClient;
-  readonly newRequestKey: () => string;
-  readonly pendingWriteKeys?: Map<string, string>;
-  readonly onUnresolvedWriteChange?: (unresolved: boolean) => void;
-  readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
-  readonly onOpenDocument: (docKind: FinanceDocKind, id: string | null) => void;
-  readonly notify?: ((message: string) => void) | undefined;
+function nextKey(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-const DOC_SUBTITLES: Readonly<Record<FinanceDocKind, string>> = Object.freeze({
-  PAYMENT: '向供应商付货款、还银行借款或向其他往来付款，自动冲减应付或增加应收（不需手工核销单据）',
-  RECEIPT: '收到客户回款、退回押金或借入银行贷款，自动冲减应收或增加应付',
-  PARTY_ADJUST: '不动资金账户，直接登记或调整往来单位的应收/应付余额（替代原其他应收单与应付单）',
-  EXPENSE: '登记工资、商场扣点、房租水电、快递物流等经营费用；商场扣费直接选 9xxxx 收银台一步完成',
-  OTHER_INCOME: '登记利息收入、房租收入、返利等非销售零星收入并计入资金账户',
-  ACCOUNT_TRANSFER: '资金账户间 1:1 等额划转（如商场 9xxxx 收银台打款到工行对公卡、银行互转、提现）',
-});
+function sumNums(items: readonly { readonly amount: string }[]): number {
+  let total = 0;
+  for (const item of items) {
+    const n = Number(item.amount.trim());
+    if (Number.isFinite(n)) total += n;
+  }
+  return Math.round(total * 100) / 100;
+}
 
-function createBlankDraft(docKind: FinanceDocKind, refs: FinanceReferencesResult | null): EditorDraft {
-  const defaultAccount = refs?.accounts.find(a => a.enabled)?.id ?? '';
-  const defaultSecondAccount = refs?.accounts.find(a => a.enabled && a.id !== defaultAccount)?.id ?? '';
-  const catKind = docKind === 'OTHER_INCOME' ? 'INCOME' : 'EXPENSE';
-  const defaultCategory = refs?.categories.find(c => c.kind === catKind && c.enabled && c.isLeaf)?.id
-    ?? refs?.categories.find(c => c.kind === catKind && c.enabled)?.id
-    ?? '';
+function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME', refs: FinanceReferencesResult | null): EditorState {
+  const firstAccount = refs?.accounts.find(a => a.enabled)?.id ?? '';
+  const firstExpCat = refs?.recentExpenseCategoryIds[0] ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '';
+  const firstIncCat = refs?.categories.find(c => c.kind === 'INCOME' && c.enabled)?.id ?? '';
   return {
     id: null,
-    number: null,
     version: null,
-    status: 'DRAFT',
-    originKind: 'NATIVE',
+    status: null,
+    number: null,
     sourceNumber: null,
+    creatorName: null,
+    docKind: kind,
     businessDate: todayIso(),
-    partyKind: docKind === 'RECEIPT' ? 'CUSTOMER' : 'SUPPLIER',
-    partyId: '',
-    adjustDirection: 'PAYABLE_UP',
-    scopeKind: 'HQ',
-    hallId: '',
-    fromAccountId: defaultAccount,
-    toAccountId: defaultSecondAccount,
-    totalAmount: '',
-    discountAmount: '0.00',
+    scopeValue: 'HQ',
+    unpaidCredit: false,
+    partyKey: '',
+    discountAmount: '',
+    excludeFromProfit: false,
     note: '',
-    lines: docKind === 'EXPENSE' || docKind === 'OTHER_INCOME' ? [{ categoryId: defaultCategory, amount: '', purpose: '' }] : [],
-    settlements: docKind === 'PAYMENT' || docKind === 'RECEIPT' || docKind === 'EXPENSE' || docKind === 'OTHER_INCOME'
-      ? [{ paymentAccountId: defaultAccount, amount: '' }]
-      : [],
+    lines: kind === 'EXPENSE'
+      ? [{ key: nextKey(), categoryId: firstExpCat, amount: '', purpose: '' }]
+      : kind === 'OTHER_INCOME'
+        ? [{ key: nextKey(), categoryId: firstIncCat, amount: '', purpose: '' }]
+        : [],
+    settlements: [{ key: nextKey(), paymentAccountId: firstAccount, amount: '' }],
   };
 }
 
-function detailToDraft(d: FinanceDocumentDetail): EditorDraft {
+function detailToEditor(d: FinanceDocumentDetail): EditorState {
+  const kind = (d.docKind === 'EXPENSE' || d.docKind === 'PAYMENT' || d.docKind === 'RECEIPT' || d.docKind === 'OTHER_INCOME')
+    ? d.docKind
+    : 'EXPENSE';
+  const scopeValue = d.scopeKind === 'HALL' && d.hallId ? `HALL:${d.hallId}` : d.scopeKind === 'WAREHOUSE' ? 'WAREHOUSE' : 'HQ';
   return {
     id: d.id,
-    number: d.number,
     version: d.version,
     status: d.status,
-    originKind: d.originKind,
+    number: d.number,
     sourceNumber: d.sourceNumber,
+    creatorName: d.creatorName,
+    docKind: kind,
     businessDate: d.businessDate,
-    partyKind: d.partyKind ?? 'SUPPLIER',
-    partyId: d.partyId ?? '',
-    adjustDirection: d.adjustDirection ?? 'PAYABLE_UP',
-    scopeKind: d.scopeKind ?? 'HQ',
-    hallId: d.hallId ?? '',
-    fromAccountId: d.fromAccountId ?? '',
-    toAccountId: d.toAccountId ?? '',
-    totalAmount: d.totalAmount,
-    discountAmount: d.discountAmount,
+    scopeValue,
+    unpaidCredit: kind === 'EXPENSE' && d.settlements.length === 0 && !!d.partyId,
+    partyKey: d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '',
+    discountAmount: Number(d.discountAmount) > 0 ? d.discountAmount : '',
+    excludeFromProfit: d.excludeFromProfit,
     note: d.note ?? '',
-    lines: d.lines.map(l => ({ categoryId: l.categoryId, amount: l.amount, purpose: l.purpose ?? '' })),
-    settlements: d.settlements.map(s => ({ paymentAccountId: s.paymentAccountId, amount: s.amount })),
+    lines: d.lines.map(l => ({ key: l.id, categoryId: l.categoryId, amount: l.amount, purpose: l.purpose ?? '' })),
+    settlements: d.settlements.length > 0
+      ? d.settlements.map(s => ({ key: s.id, paymentAccountId: s.paymentAccountId, amount: s.amount }))
+      : [{ key: nextKey(), paymentAccountId: '', amount: '' }],
   };
 }
 
-function sumDraftAmounts(items: readonly { amount: string }[]): number {
-  let sum = 0;
-  for (const row of items) {
-    const v = Number(row.amount);
-    if (Number.isFinite(v) && v > 0) sum += Math.round(v * 100);
+function scopeDisplay(item: FinanceDocumentListItem): string {
+  if (item.docKind === 'EXPENSE') {
+    if (item.scopeKind === 'HALL') return item.hallName ?? '营业厅';
+    if (item.scopeKind === 'WAREHOUSE') return '多立方总仓';
+    return '总部公摊';
   }
-  return sum / 100;
+  if (item.partyName) {
+    return item.partyKind === 'SUPPLIER' ? `${item.partyName}（供应商）` : item.partyName;
+  }
+  return item.categorySummary || '—';
 }
 
-export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
-  const { docKind, client, newRequestKey, pendingWriteKeys, onUnresolvedWriteChange, onAccessFailure, onOpenDocument, notify } = props;
-  const label = DOC_KIND_LABELS[docKind];
+export function FinanceBookkeepingPage(props: {
+  readonly initialTab: BookkeepingTab;
+  readonly initialDocId: string | null;
+  readonly initialCreateKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME' | null;
+  readonly client: FinanceHttpClient;
+  readonly createWorkbook: CreateWorkbookFn;
+  readonly newRequestKey: () => string;
+  readonly pendingWriteKeys: Map<string, string>;
+  readonly onUnresolvedWriteChange: (busy: boolean) => void;
+  readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
+  readonly onNavigate: (route: string) => void;
+  readonly notify: (message: string) => void;
+}) {
+  const {
+    initialTab, initialDocId, initialCreateKind, client, createWorkbook,
+    newRequestKey, pendingWriteKeys, onUnresolvedWriteChange, onAccessFailure, onNavigate, notify,
+  } = props;
 
+  const [tab, setTab] = useState<BookkeepingTab>(initialTab);
   const [refs, setRefs] = useState<FinanceReferencesResult | null>(null);
-  const [mode, setMode] = useState<'list' | 'editor'>(props.initialDocId ? 'editor' : 'list');
-  const [filterDraft, setFilterDraft] = useState({
-    status: 'ALL' as FinanceDocStatus | 'ALL',
-    originKind: 'ALL' as FinanceOriginKind | 'ALL',
-    dateFrom: '',
-    dateTo: '',
-    search: '',
-  });
-  const [appliedFilter, setAppliedFilter] = useState({
-    status: 'ALL' as FinanceDocStatus | 'ALL',
-    originKind: 'ALL' as FinanceOriginKind | 'ALL',
-    dateFrom: '',
-    dateTo: '',
-    search: '',
-    page: 1,
-    pageSize: 20 as 20 | 50 | 100,
-  });
-  const [listPage, setListPage] = useState<FinanceDocumentListPage | null>(null);
-  const [listLoading, setListLoading] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
+  const [pageData, setPageData] = useState<FinanceDocumentListPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const [draft, setDraft] = useState<EditorDraft | null>(null);
-  const [detailMeta, setDetailMeta] = useState<FinanceDocumentDetail | null>(null);
-  const [editorLoading, setEditorLoading] = useState(false);
+  // List filter state
+  const [subFilter, setSubFilter] = useState<'ALL' | 'PRIMARY' | 'SECONDARY'>('ALL');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<20 | 50 | 100>(20);
+
+  // Applied filters (submitted on 查询)
+  const [applied, setApplied] = useState({ dateFrom: '', dateTo: '', accountId: '', search: '' });
+
+  // Editor state (null = list mode)
+  const [editor, setEditor] = useState<EditorState | null>(null);
   const [saving, setSaving] = useState(false);
-  const [hasUnresolvedWrite, setHasUnresolvedWrite] = useState(false);
-  const [unresolvedAction, setUnresolvedAction] = useState<'SAVE_DRAFT' | 'SAVE_AND_APPROVE' | 'APPROVE' | 'UNAPPROVE' | 'VOID' | null>(null);
-  const [editorError, setEditorError] = useState<string | null>(null);
-  const [catKeyword, setCatKeyword] = useState('');
-  const [partyKeyword, setPartyKeyword] = useState('');
-  const [confirmAction, setConfirmAction] = useState<'UNAPPROVE' | 'VOID' | null>(null);
-  // Preserve stable requestKey across retries of identical payload so lost responses never create duplicate documents
-  const pendingRequestRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const [confirmVoid, setConfirmVoid] = useState<FinanceDocumentListItem | EditorState | null>(null);
 
-  const updateUnresolvedWrite = (busy: boolean) => {
-    setHasUnresolvedWrite(busy);
-    onUnresolvedWriteChange?.(busy);
-  };
+  // Transfer quick-entry state
+  const [trDate, setTrDate] = useState(todayIso);
+  const [trFromId, setTrFromId] = useState('');
+  const [trToId, setTrToId] = useState('');
+  const [trAmount, setTrAmount] = useState('');
+  const [trNote, setTrNote] = useState('');
+  const [trEditing, setTrEditing] = useState<{ id: string; version: number; number: string } | null>(null);
+  const trFromRef = useRef<HTMLSelectElement | null>(null);
 
-  const handleError = (err: unknown, setter: (msg: string) => void) => {
-    if (err instanceof FinanceHttpError && (err.kind === 'unauthenticated' || err.kind === 'forbidden')) {
-      onAccessFailure(err.kind);
+  const handleErr = useCallback((err: unknown) => {
+    if (err instanceof FinanceHttpError) {
+      if (err.kind === 'aborted') return;
+      if (err.kind === 'unauthenticated' || err.kind === 'forbidden') {
+        onAccessFailure(err.kind);
+        return;
+      }
+      setError(err.message);
+    } else {
+      setError('请求失败，请稍后重试');
     }
-    setter(err instanceof Error ? err.message : '请求处理失败，请重试');
-  };
+  }, [onAccessFailure]);
 
-  const loadRefs = async () => {
+  const loadRefs = useCallback(async () => {
     try {
       const r = await client.readReferences();
       setRefs(r);
       return r;
     } catch (err) {
-      handleError(err, setListError);
+      handleErr(err);
       return null;
     }
-  };
+  }, [client, handleErr]);
 
-  const loadList = async (q: typeof appliedFilter) => {
-    setListLoading(true);
-    setListError(null);
+  const queryKinds = useMemo((): readonly FinanceDocKind[] => {
+    if (tab === 'expenses') {
+      if (subFilter === 'PRIMARY') return ['EXPENSE'];
+      if (subFilter === 'SECONDARY') return ['PAYMENT'];
+      return ['EXPENSE', 'PAYMENT'];
+    }
+    if (tab === 'receipts') {
+      if (subFilter === 'PRIMARY') return ['RECEIPT'];
+      if (subFilter === 'SECONDARY') return ['OTHER_INCOME'];
+      return ['RECEIPT', 'OTHER_INCOME'];
+    }
+    return ['ACCOUNT_TRANSFER'];
+  }, [tab, subFilter]);
+
+  const loadList = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const page = await client.listDocuments({
-        docKind,
-        status: q.status,
-        originKind: q.originKind,
-        dateFrom: q.dateFrom || null,
-        dateTo: q.dateTo || null,
-        search: q.search.trim(),
-        page: q.page,
-        pageSize: q.pageSize,
+      const data = await client.listDocuments({
+        docKinds: queryKinds,
+        status: 'ALL',
+        dateFrom: applied.dateFrom || null,
+        dateTo: applied.dateTo || null,
+        accountId: applied.accountId || null,
+        search: applied.search,
+        page,
+        pageSize,
       });
-      setListPage(page);
-      setAppliedFilter(q);
+      setPageData(data);
     } catch (err) {
-      handleError(err, setListError);
+      handleErr(err);
     } finally {
-      setListLoading(false);
+      setLoading(false);
     }
-  };
-
-  const openDetail = async (id: string) => {
-    setMode('editor');
-    setEditorLoading(true);
-    setEditorError(null);
-    try {
-      const [d] = await Promise.all([client.getDocumentDetail(id), refs ? Promise.resolve(refs) : loadRefs()]);
-      setDetailMeta(d);
-      setDraft(detailToDraft(d));
-    } catch (err) {
-      handleError(err, setEditorError);
-    } finally {
-      setEditorLoading(false);
-    }
-  };
-
-  const openCreate = async () => {
-    setEditorError(null);
-    setDetailMeta(null);
-    const r = refs ?? await loadRefs();
-    setDraft(createBlankDraft(docKind, r));
-    setMode('editor');
-    onOpenDocument(docKind, null);
-  };
+  }, [client, queryKinds, applied, page, pageSize, handleErr]);
 
   useEffect(() => {
-    void loadRefs();
-    if (props.initialDocId) {
-      void openDetail(props.initialDocId);
-    } else {
-      setMode('list');
-      void loadList(appliedFilter);
-    }
-  }, [docKind, props.initialDocId]);
+    void (async () => {
+      const loadedRefs = await loadRefs();
+      if (initialDocId) {
+        try {
+          const detail = await client.getDocumentDetail(initialDocId);
+          if (detail.docKind === 'ACCOUNT_TRANSFER') {
+            setTab('transfers');
+            setTrEditing({ id: detail.id, version: detail.version, number: detail.number });
+            setTrDate(detail.businessDate);
+            setTrFromId(detail.fromAccountId ?? '');
+            setTrToId(detail.toAccountId ?? '');
+            setTrAmount(detail.totalAmount);
+            setTrNote(detail.note ?? '');
+          } else if (detail.docKind === 'PARTY_ADJUST') {
+            onNavigate('finance/reconciliation');
+          } else {
+            setTab(detail.docKind === 'RECEIPT' || detail.docKind === 'OTHER_INCOME' ? 'receipts' : 'expenses');
+            setEditor(detailToEditor(detail));
+          }
+        } catch (err) {
+          handleErr(err);
+        }
+      } else if (initialCreateKind) {
+        setEditor(makeBlankEditor(initialCreateKind, loadedRefs));
+      }
+    })();
+  }, [initialDocId, initialCreateKind, loadRefs, client, handleErr, onNavigate]);
 
-  const categoryKind = docKind === 'OTHER_INCOME' ? 'INCOME' : 'EXPENSE';
-  const filteredCategories = useMemo(() => {
-    const list = (refs?.categories ?? []).filter(c => c.kind === categoryKind && c.enabled);
-    const kw = catKeyword.trim().toLowerCase();
-    if (!kw) return list;
-    return list.filter(c => c.name.toLowerCase().includes(kw) || c.code.toLowerCase().includes(kw));
-  }, [refs, categoryKind, catKeyword]);
+  useEffect(() => {
+    if (!editor) void loadList();
+  }, [editor, loadList]);
 
-  const quickExpenseCategories = useMemo(() => {
-    if (docKind !== 'EXPENSE' || !refs) return [];
-    const byId = new Map(refs.categories.map(c => [c.id, c]));
-    const picked = refs.recentExpenseCategoryIds.map(id => byId.get(id)).filter((c): c is NonNullable<typeof c> => Boolean(c && c.enabled));
-    if (picked.length >= 6) return picked.slice(0, 8);
-    const defaults = refs.categories.filter(c => c.kind === 'EXPENSE' && c.enabled && /工资|扣点|房租|电费|物业|快递|运费|差旅/.test(c.name));
-    const merged = [...picked];
-    for (const c of defaults) if (!merged.some(m => m.id === c.id)) merged.push(c);
-    return merged.slice(0, 8);
-  }, [refs, docKind]);
-
-  const filteredParties = useMemo(() => {
-    if (!refs || !draft) return [];
-    const kw = partyKeyword.trim().toLowerCase();
-    return refs.parties.filter(p => p.kind === draft.partyKind && (p.enabled || p.id === draft.partyId) && (!kw || p.name.toLowerCase().includes(kw) || p.code.toLowerCase().includes(kw)));
-  }, [refs, draft?.partyKind, draft?.partyId, partyKeyword]);
-
-  const selectedParty = useMemo(() => {
-    if (!refs || !draft || !draft.partyId) return null;
-    return refs.parties.find(p => p.kind === draft.partyKind && p.id === draft.partyId) ?? null;
-  }, [refs, draft?.partyKind, draft?.partyId]);
-
-  const fromAcc = useMemo(() => refs?.accounts.find(a => a.id === draft?.fromAccountId) ?? null, [refs, draft?.fromAccountId]);
-  const toAcc = useMemo(() => refs?.accounts.find(a => a.id === draft?.toAccountId) ?? null, [refs, draft?.toAccountId]);
-
-  const computedTotal = useMemo(() => {
-    if (!draft) return 0;
-    if (docKind === 'EXPENSE' || docKind === 'OTHER_INCOME') return sumDraftAmounts(draft.lines);
-    if (docKind === 'PAYMENT' || docKind === 'RECEIPT') return sumDraftAmounts(draft.settlements);
-    const v = Number(draft.totalAmount);
-    return Number.isFinite(v) && v > 0 ? v : 0;
-  }, [draft, docKind]);
-
-  const companionPartyDelta = useMemo(() => {
-    if (!draft?.id || detailMeta?.id !== draft.id || !detailMeta.companionPartyDelta) return 0;
-    const n = Number(detailMeta.companionPartyDelta);
-    return Number.isFinite(n) ? n : 0;
-  }, [draft?.id, detailMeta]);
-
-  const projectedPartyBalance = useMemo(() => {
-    if (!selectedParty || !draft) return null;
-    const base = Number(selectedParty.netReceivable);
-    const disc = Number(draft.discountAmount || 0);
-    const amt = computedTotal;
-    if (docKind === 'PAYMENT') return base + amt + (Number.isFinite(disc) ? disc : 0) + companionPartyDelta;
-    if (docKind === 'RECEIPT') return base - amt - (Number.isFinite(disc) ? disc : 0) + companionPartyDelta;
-    if (docKind === 'PARTY_ADJUST') {
-      return ((draft.adjustDirection === 'RECEIVABLE_UP' || draft.adjustDirection === 'PAYABLE_DOWN') ? base + amt : base - amt) + companionPartyDelta;
-    }
-    return base;
-  }, [selectedParty, draft, computedTotal, docKind, companionPartyDelta]);
-
-  const buildPayloadValues = (d: EditorDraft): FinanceDocumentDraftValues => {
-    const isLineDoc = docKind === 'EXPENSE' || docKind === 'OTHER_INCOME';
-    const isSettleDoc = docKind === 'PAYMENT' || docKind === 'RECEIPT' || isLineDoc;
-    const totalNum = isLineDoc ? sumDraftAmounts(d.lines) : (docKind === 'PAYMENT' || docKind === 'RECEIPT' ? sumDraftAmounts(d.settlements) : Number(d.totalAmount));
-    const totalStr = isSettleDoc
-      ? (Number.isFinite(totalNum) && totalNum > 0 ? totalNum.toFixed(2) : '0.00')
-      : d.totalAmount.trim();
-
-    // For NATIVE EXPENSE/OTHER_INCOME with a single untouched blank settlement row, auto-sync to line total.
-    // Never silently drop a row with a cleared amount so backend validation catches incomplete edits.
-    const settlements = isSettleDoc
-      ? d.settlements.map(s => {
-          const rawAmt = s.amount.trim();
-          const amount = isLineDoc && d.originKind === 'NATIVE' && d.settlements.length === 1 && rawAmt === ''
-            ? totalStr
-            : rawAmt;
-          return {
-            paymentAccountId: s.paymentAccountId,
-            paymentMethodId: refs?.accounts.find(a => a.id === s.paymentAccountId)?.paymentMethodId ?? null,
-            amount,
-          };
-        })
-      : [];
-
-    return {
-      docKind,
-      businessDate: d.businessDate,
-      partyKind: docKind === 'PAYMENT' || docKind === 'RECEIPT' || docKind === 'PARTY_ADJUST' ? d.partyKind : null,
-      partyId: docKind === 'PAYMENT' || docKind === 'RECEIPT' || docKind === 'PARTY_ADJUST' ? (d.partyId || null) : null,
-      adjustDirection: docKind === 'PARTY_ADJUST' ? d.adjustDirection : null,
-      scopeKind: docKind === 'EXPENSE' ? d.scopeKind : null,
-      hallId: docKind === 'EXPENSE' && d.scopeKind === 'HALL' ? (d.hallId || null) : null,
-      fromAccountId: docKind === 'ACCOUNT_TRANSFER' ? (d.fromAccountId || null) : null,
-      toAccountId: docKind === 'ACCOUNT_TRANSFER' ? (d.toAccountId || null) : null,
-      totalAmount: totalStr,
-      discountAmount: docKind === 'PAYMENT' || docKind === 'RECEIPT' ? (d.discountAmount.trim() || '0.00') : '0.00',
-      note: d.note.trim() || null,
-      lines: isLineDoc ? d.lines.map(l => ({ categoryId: l.categoryId, amount: l.amount.trim(), purpose: l.purpose.trim() || null })) : [],
-      settlements,
-    };
+  const switchTab = (nextTab: BookkeepingTab) => {
+    setTab(nextTab);
+    setSubFilter('ALL');
+    setPage(1);
+    setEditor(null);
+    setTrEditing(null);
+    setError(null);
   };
 
-  const saveDocument = async (action: 'SAVE_DRAFT' | 'SAVE_AND_APPROVE') => {
-    if (!draft || saving) return;
+  const openDocument = async (item: FinanceDocumentListItem) => {
+    setError(null);
+    try {
+      const detail = await client.getDocumentDetail(item.id);
+      if (detail.docKind === 'ACCOUNT_TRANSFER') {
+        setTrEditing({ id: detail.id, version: detail.version, number: detail.number });
+        setTrDate(detail.businessDate);
+        setTrFromId(detail.fromAccountId ?? '');
+        setTrToId(detail.toAccountId ?? '');
+        setTrAmount(detail.totalAmount);
+        setTrNote(detail.note ?? '');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        setEditor(detailToEditor(detail));
+      }
+    } catch (err) {
+      handleErr(err);
+    }
+  };
+
+  const exportList = async () => {
+    if (!pageData) return;
+    const rows: string[][] = tab === 'transfers'
+      ? [
+          ['日期', '单据编号', '转出账户', '转入账户', '转账金额', '备注'],
+          ...pageData.items.map(i => [i.businessDate, i.number, i.fromAccountName ?? '', i.toAccountName ?? '', i.totalAmount, i.note ?? '']),
+        ]
+      : [
+          ['日期', '单据编号', '类型', '对象/归属', '项目/摘要', '账户', '金额', '折让', '备注'],
+          ...pageData.items.map(i => [i.businessDate, i.number, DOC_KIND_LABELS[i.docKind], scopeDisplay(i), i.categorySummary, i.accountSummary, i.totalAmount, i.discountAmount, i.note ?? '']),
+        ];
+    const title = tab === 'expenses' ? '支出单列表' : tab === 'receipts' ? '收款单列表' : '账户转账列表';
+    await downloadFinanceWorkbook(createWorkbook, rows, title, `${title}_${todayIso()}.xlsx`);
+  };
+
+  // Save expense / payment / receipt / other income
+  const submitEditor = async (action: 'SAVE_AND_APPROVE' | 'SAVE_DRAFT') => {
+    if (!editor || saving) return;
+    setError(null);
+
+    const isLineDoc = editor.docKind === 'EXPENSE' || editor.docKind === 'OTHER_INCOME';
+    const validLines = editor.lines.filter(l => l.categoryId && l.amount.trim());
+    const validSettlements = editor.unpaidCredit ? [] : editor.settlements.filter(s => s.paymentAccountId && s.amount.trim());
+
+    let totalNum = isLineDoc ? sumNums(validLines) : sumNums(validSettlements);
+    if (!Number.isFinite(totalNum) || Math.abs(totalNum) < 0.005) {
+      setError('请填写非零金额');
+      return;
+    }
+
+    let partyKind: FinancePartyKind | null = null;
+    let partyId: string | null = null;
+    if (editor.partyKey.includes(':')) {
+      const [pk, pid] = editor.partyKey.split(':');
+      partyKind = pk as FinancePartyKind;
+      partyId = pid ?? null;
+    }
+
+    let scopeKind: FinanceScopeKind | null = null;
+    let hallId: string | null = null;
+    if (editor.docKind === 'EXPENSE') {
+      if (editor.scopeValue.startsWith('HALL:')) {
+        scopeKind = 'HALL';
+        hallId = editor.scopeValue.slice(5);
+      } else if (editor.scopeValue === 'WAREHOUSE') {
+        scopeKind = 'WAREHOUSE';
+      } else {
+        scopeKind = 'HQ';
+      }
+    }
+
+    const discountVal = (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT') && totalNum > 0 && editor.discountAmount.trim()
+      ? editor.discountAmount.trim()
+      : '0.00';
+
+    const values: FinanceDocumentDraftValues = {
+      docKind: editor.docKind,
+      businessDate: editor.businessDate,
+      partyKind: (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || (editor.docKind === 'EXPENSE' && editor.unpaidCredit)) ? partyKind : null,
+      partyId: (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || (editor.docKind === 'EXPENSE' && editor.unpaidCredit)) ? partyId : null,
+      adjustDirection: null,
+      scopeKind,
+      hallId,
+      fromAccountId: null,
+      toAccountId: null,
+      totalAmount: totalNum.toFixed(2),
+      discountAmount: discountVal,
+      excludeFromProfit: editor.docKind === 'OTHER_INCOME' ? editor.excludeFromProfit : false,
+      note: editor.note.trim() || null,
+      lines: isLineDoc ? validLines.map(l => ({ categoryId: l.categoryId, amount: Number(l.amount).toFixed(2), purpose: l.purpose.trim() || null })) : [],
+      settlements: validSettlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: null, amount: Number(s.amount).toFixed(2) })),
+    };
+
+    const keySlot = `${action}:${editor.id ?? 'new'}`;
+    const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
+    pendingWriteKeys.set(keySlot, requestKey);
     setSaving(true);
-    setUnresolvedAction(action);
-    updateUnresolvedWrite(true);
-    setEditorError(null);
-    const values = buildPayloadValues(draft);
-    const fingerprint = JSON.stringify({ action, id: draft.id, expectedVersion: draft.version, values });
-    const cachedKey = pendingWriteKeys?.get(fingerprint)
-      ?? (pendingRequestRef.current?.fingerprint === fingerprint ? pendingRequestRef.current.key : undefined);
-    const requestKey = cachedKey ?? newRequestKey();
-    pendingWriteKeys?.set(fingerprint, requestKey);
-    pendingRequestRef.current = { fingerprint, key: requestKey };
+    onUnresolvedWriteChange(true);
     try {
       const res = await client.executeDocumentCommand({
         action,
         requestKey,
-        id: draft.id,
-        expectedVersion: draft.version,
+        id: editor.id,
+        expectedVersion: editor.version,
         values,
       });
-      pendingWriteKeys?.delete(fingerprint);
-      pendingRequestRef.current = null;
-      setUnresolvedAction(null);
-      updateUnresolvedWrite(false);
-      notify?.(action === 'SAVE_AND_APPROVE' ? `${label} ${res.number} 已保存并审核，余额已实时更新。` : `${label} ${res.number} 草稿已保存。`);
-      await Promise.all([loadRefs(), openDetail(res.documentId)]);
-      onOpenDocument(docKind, res.documentId);
+      pendingWriteKeys.delete(keySlot);
+      notify(action === 'SAVE_DRAFT' ? `已暂存草稿 ${res.number}` : `已保存 ${res.number}`);
+      setEditor(null);
+      await loadRefs();
+      await loadList();
     } catch (err) {
-      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated' || err.kind === 'not-found')) {
-        pendingWriteKeys?.delete(fingerprint);
-        pendingRequestRef.current = null;
-        setUnresolvedAction(null);
-        updateUnresolvedWrite(false);
-        handleError(err, setEditorError);
-      } else {
-        handleError(err, msg => setEditorError(`${msg}（单据可能已提交，已锁定当前内容防重复记账，请点击「重试原提交」）`));
-      }
+      if (!(err instanceof FinanceHttpError && err.kind === 'network')) pendingWriteKeys.delete(keySlot);
+      handleErr(err);
     } finally {
       setSaving(false);
+      onUnresolvedWriteChange(false);
     }
   };
 
-  const runLifecycle = async (action: 'APPROVE' | 'UNAPPROVE' | 'VOID') => {
-    if (!draft?.id || !draft.version || saving) return;
-    setConfirmAction(null);
+  // Save inline account transfer
+  const submitTransfer = async (keepNext: boolean) => {
+    if (saving) return;
+    setError(null);
+    const amt = Number(trAmount.trim());
+    if (!trFromId || !trToId) { setError('请选择转出账户和转入账户'); return; }
+    if (trFromId === trToId) { setError('转出账户和转入账户不能相同'); return; }
+    if (!Number.isFinite(amt) || amt <= 0) { setError('转账金额必须大于 0'); return; }
+
+    const keySlot = `TRANSFER:${trEditing?.id ?? 'new'}`;
+    const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
+    pendingWriteKeys.set(keySlot, requestKey);
     setSaving(true);
-    setUnresolvedAction(action);
-    updateUnresolvedWrite(true);
-    setEditorError(null);
-    const fingerprint = JSON.stringify({ action, id: draft.id, expectedVersion: draft.version });
-    const requestKey = pendingWriteKeys?.get(fingerprint) ?? newRequestKey();
-    pendingWriteKeys?.set(fingerprint, requestKey);
+    onUnresolvedWriteChange(true);
     try {
       const res = await client.executeDocumentCommand({
-        action,
+        action: 'SAVE_AND_APPROVE',
         requestKey,
-        id: draft.id,
-        expectedVersion: draft.version,
+        id: trEditing?.id ?? null,
+        expectedVersion: trEditing?.version ?? null,
+        values: {
+          docKind: 'ACCOUNT_TRANSFER',
+          businessDate: trDate,
+          partyKind: null,
+          partyId: null,
+          adjustDirection: null,
+          scopeKind: null,
+          hallId: null,
+          fromAccountId: trFromId,
+          toAccountId: trToId,
+          totalAmount: amt.toFixed(2),
+          discountAmount: '0.00',
+          note: trNote.trim() || null,
+          lines: [],
+          settlements: [],
+        },
       });
-      pendingWriteKeys?.delete(fingerprint);
-      setUnresolvedAction(null);
-      updateUnresolvedWrite(false);
-      const msg = action === 'APPROVE' ? `单据 ${res.number} 已审核生效。`
-        : action === 'UNAPPROVE' ? `单据 ${res.number} 已弃审恢复草稿，现在可直接修改后重新审核。`
-        : `单据 ${res.number} 已作废。`;
-      notify?.(msg);
-      await Promise.all([loadRefs(), openDetail(res.documentId)]);
-    } catch (err) {
-      if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated' || err.kind === 'not-found')) {
-        pendingWriteKeys?.delete(fingerprint);
-        setUnresolvedAction(null);
-        updateUnresolvedWrite(false);
-        handleError(err, setEditorError);
+      pendingWriteKeys.delete(keySlot);
+      notify(`已保存转账 ${res.number}`);
+      setTrEditing(null);
+      setTrAmount('');
+      setTrNote('');
+      if (keepNext) {
+        setTrFromId('');
+        setTimeout(() => trFromRef.current?.focus(), 40);
       } else {
-        handleError(err, msg => setEditorError(`${msg}（操作结果未确认，请点击「重试原提交」以防重复执行）`));
+        setTrFromId('');
+        setTrToId('');
       }
+      await loadRefs();
+      await loadList();
+    } catch (err) {
+      if (!(err instanceof FinanceHttpError && err.kind === 'network')) pendingWriteKeys.delete(keySlot);
+      handleErr(err);
+    } finally {
+      setSaving(false);
+      onUnresolvedWriteChange(false);
+    }
+  };
+
+  const executeVoid = async () => {
+    if (!confirmVoid || saving) return;
+    const targetId = confirmVoid.id;
+    const targetVersion = confirmVoid.version;
+    if (!targetId || !targetVersion) { setConfirmVoid(null); return; }
+    setSaving(true);
+    setError(null);
+    try {
+      await client.executeDocumentCommand({
+        action: 'VOID',
+        requestKey: newRequestKey(),
+        id: targetId,
+        expectedVersion: targetVersion,
+      });
+      notify(`已删除单据 ${confirmVoid.number ?? ''}`);
+      setConfirmVoid(null);
+      setEditor(null);
+      setTrEditing(null);
+      await loadRefs();
+      await loadList();
+    } catch (err) {
+      handleErr(err);
     } finally {
       setSaving(false);
     }
   };
 
-  const backToList = () => {
-    if (saving || hasUnresolvedWrite) return;
-    setMode('list');
-    setDraft(null);
-    setDetailMeta(null);
-    onOpenDocument(docKind, null);
-    void loadList(appliedFilter);
-  };
+  const availableCategories = useCallback((kind: 'EXPENSE' | 'INCOME', currentIds: readonly string[]) => {
+    if (!refs) return [];
+    const curSet = new Set(currentIds);
+    return refs.categories.filter(c => c.kind === kind && (c.enabled || curSet.has(c.id)));
+  }, [refs]);
 
-  if (mode === 'editor') {
-    const editable = draft !== null && draft.status === 'DRAFT' && !hasUnresolvedWrite;
+  const sortedParties = useMemo(() => {
+    if (!refs) return [];
+    const preferSupplier = editor?.docKind === 'PAYMENT' || editor?.docKind === 'EXPENSE';
+    return [...refs.parties].sort((a, b) => {
+      const rank = (k: FinancePartyKind) => preferSupplier ? (k === 'SUPPLIER' ? 0 : 1) : (k === 'CUSTOMER' ? 0 : 1);
+      if (rank(a.kind) !== rank(b.kind)) return rank(a.kind) - rank(b.kind);
+      return a.name.localeCompare(b.name, 'zh-CN');
+    });
+  }, [refs, editor?.docKind]);
+
+  // Render Editor Mode (支出单 / 收款单)
+  if (editor) {
+    const isExpenseFamily = editor.docKind === 'EXPENSE' || editor.docKind === 'PAYMENT';
+    const isLineDoc = editor.docKind === 'EXPENSE' || editor.docKind === 'OTHER_INCOME';
+    const lineSum = sumNums(editor.lines);
+    const settleSum = editor.unpaidCredit ? 0 : sumNums(editor.settlements);
+    const effectiveTotal = isLineDoc ? lineSum : settleSum;
+    const isNegative = effectiveTotal < 0;
+    const discountNum = !isNegative && (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT') ? Number(editor.discountAmount || 0) : 0;
+    const selectedParty = sortedParties.find(p => `${p.kind}:${p.id}` === editor.partyKey) ?? null;
+    const currentLineCatIds = editor.lines.map(l => l.categoryId);
+    const catList = availableCategories(editor.docKind === 'EXPENSE' ? 'EXPENSE' : 'INCOME', currentLineCatIds);
+
+    const updateLine = (key: string, patch: Partial<LineDraft>) => {
+      setEditor(prev => {
+        if (!prev) return prev;
+        const nextLines = prev.lines.map(l => l.key === key ? { ...l, ...patch } : l);
+        let nextSettlements = prev.settlements;
+        if (!prev.unpaidCredit && prev.settlements.length === 1 && patch.amount !== undefined) {
+          const sum = sumNums(nextLines);
+          nextSettlements = [{ ...prev.settlements[0]!, amount: sum !== 0 ? sum.toFixed(2) : '' }];
+        }
+        return { ...prev, lines: nextLines, settlements: nextSettlements };
+      });
+    };
+
+    const impactText = (() => {
+      if (Math.abs(effectiveTotal) < 0.005) return '填写金额后实时预览账务变化';
+      const accNames = editor.unpaidCredit
+        ? '不动银行账户'
+        : editor.settlements.filter(s => s.paymentAccountId).map(s => refs?.accounts.find(a => a.id === s.paymentAccountId)?.name ?? '账户').join('、') || '付款账户';
+      if (editor.docKind === 'EXPENSE') {
+        const unitLabel = editor.scopeValue === 'HQ' ? '总部公摊' : editor.scopeValue === 'WAREHOUSE' ? '多立方总仓' : (refs?.halls.find(h => `HALL:${h.id}` === editor.scopeValue)?.name ?? '营业厅');
+        const cashPart = editor.unpaidCredit
+          ? `挂账到「${selectedParty?.name ?? '往来单位'}」应付 ${effectiveTotal >= 0 ? '+' : ''}¥${formatMoney(effectiveTotal)}`
+          : `${accNames} ${effectiveTotal >= 0 ? '-' : '+'}¥${formatMoney(Math.abs(effectiveTotal))}`;
+        return `保存后：${cashPart} ｜ ${unitLabel}营业费用 ${effectiveTotal >= 0 ? '+' : ''}¥${formatMoney(effectiveTotal)}`;
+      }
+      if (editor.docKind === 'PAYMENT') {
+        const partyDelta = effectiveTotal + discountNum;
+        return `保存后：${accNames} ${effectiveTotal >= 0 ? '-' : '+'}¥${formatMoney(Math.abs(effectiveTotal))} ｜ 对「${selectedParty?.name ?? '往来单位'}」${partyDelta >= 0 ? '欠款减少' : '退款记账'} ¥${formatMoney(Math.abs(partyDelta))}${discountNum > 0 ? `（含折让 ¥${formatMoney(discountNum)}）` : ''}`;
+      }
+      if (editor.docKind === 'RECEIPT') {
+        const partyDelta = effectiveTotal + discountNum;
+        return `保存后：${accNames} ${effectiveTotal >= 0 ? '+' : '-'}¥${formatMoney(Math.abs(effectiveTotal))} ｜ 「${selectedParty?.name ?? '往来单位'}」${partyDelta >= 0 ? '回款/借入' : '退款'} ¥${formatMoney(Math.abs(partyDelta))}${discountNum > 0 ? `（含折让 ¥${formatMoney(discountNum)}）` : ''}`;
+      }
+      return `保存后：${accNames} ${effectiveTotal >= 0 ? '+' : '-'}¥${formatMoney(Math.abs(effectiveTotal))} ｜ 其他收入 ${effectiveTotal >= 0 ? '+' : ''}¥${formatMoney(effectiveTotal)}`;
+    })();
+
     return (
-      <div className="fin-page" data-finance-view={`${docKind}-editor`}>
+      <section className="fin-workbench">
         <div className="fin-head">
-          <div>
-            <h1>
-              {draft?.number ? `${label} · ${draft.number}` : `新建${label}`}
-              {draft && <span className={`fin-badge ${draft.status.toLowerCase()}`}>{DOC_STATUS_LABELS[draft.status]}</span>}
-              {draft?.originKind === 'TPLUS_HISTORY' && <span className="fin-badge tplus">T+历史迁移</span>}
-            </h1>
-            <div className="fin-sub">{DOC_SUBTITLES[docKind]}</div>
-          </div>
+          <h1>
+            <button type="button" className="btn" disabled={saving} onClick={() => setEditor(null)}>← 返回</button>
+            <span>{editor.id ? `编辑${isExpenseFamily ? '支出单' : '收款单'}` : `新建${isExpenseFamily ? '支出单' : '收款单'}`}</span>
+            <div className="fin-seg">
+              {isExpenseFamily ? (
+                <>
+                  <button type="button" className={`fin-seg-btn ${editor.docKind === 'EXPENSE' ? 'active' : ''}`}
+                    onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'EXPENSE', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }] } : prev)}>
+                    日常费用
+                  </button>
+                  <button type="button" className={`fin-seg-btn ${editor.docKind === 'PAYMENT' ? 'active' : ''}`}
+                    onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'PAYMENT', unpaidCredit: false } : prev)}>
+                    往来付款
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className={`fin-seg-btn ${editor.docKind === 'RECEIPT' ? 'active' : ''}`}
+                    onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'RECEIPT' } : prev)}>
+                    往来回款
+                  </button>
+                  <button type="button" className={`fin-seg-btn ${editor.docKind === 'OTHER_INCOME' ? 'active' : ''}`}
+                    onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'OTHER_INCOME', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'INCOME' && c.enabled)?.id ?? '', amount: '', purpose: '' }] } : prev)}>
+                    其他收入
+                  </button>
+                </>
+              )}
+            </div>
+            {editor.status === 'DRAFT' && <span className="fin-tag amber">草稿</span>}
+            {editor.number && <span className="fin-muted" style={{ fontSize: 13 }}>{editor.number}</span>}
+          </h1>
           <div className="fin-actions">
-            <button className="btn" type="button" onClick={backToList} disabled={saving || hasUnresolvedWrite}>返回列表</button>
-            {hasUnresolvedWrite && unresolvedAction && (
-              <button
-                className="btn primary"
-                type="button"
-                disabled={saving}
-                onClick={() => {
-                  if (unresolvedAction === 'SAVE_DRAFT' || unresolvedAction === 'SAVE_AND_APPROVE') {
-                    void saveDocument(unresolvedAction);
-                  } else {
-                    void runLifecycle(unresolvedAction);
-                  }
-                }}
-              >
-                重试原提交
-              </button>
-            )}
-            {editable && (
-              <>
-                <button className="btn" type="button" onClick={() => void saveDocument('SAVE_DRAFT')} disabled={saving}>保存草稿</button>
-                <button className="btn primary" type="button" onClick={() => void saveDocument('SAVE_AND_APPROVE')} disabled={saving}>保存并审核</button>
-              </>
-            )}
-            {!hasUnresolvedWrite && draft?.id && draft.status === 'DRAFT' && (
-              <button className="btn" type="button" style={{ color: '#d9534f', borderColor: '#ffccc7' }} onClick={() => setConfirmAction('VOID')} disabled={saving}>作废</button>
-            )}
-            {!hasUnresolvedWrite && draft?.id && draft.status === 'APPROVED' && (
-              <button className="btn" type="button" style={{ color: '#d9534f', borderColor: '#ffccc7' }} onClick={() => setConfirmAction('UNAPPROVE')} disabled={saving}>弃审修改</button>
-            )}
+            {editor.id && <button type="button" className="btn" style={{ color: 'var(--ca-critical)' }} disabled={saving} onClick={() => setConfirmVoid(editor)}>删除单据</button>}
+            {(!editor.id || editor.status === 'DRAFT') && <button type="button" className="btn" disabled={saving} onClick={() => void submitEditor('SAVE_DRAFT')}>暂存草稿</button>}
+            <button type="button" className="btn primary" disabled={saving} onClick={() => void submitEditor('SAVE_AND_APPROVE')}>{saving ? '保存中…' : '保存'}</button>
           </div>
         </div>
 
-        {editorLoading && <div className="fin-card">正在读取单据信息…</div>}
-        {editorError && <div className="fin-banner danger" role="alert">{editorError}</div>}
+        <div className="fin-editor-body">
+          {error && <div className="fin-impact-bar error">{error}</div>}
 
-        {!editorLoading && draft && (
-          <>
-            {draft.status === 'APPROVED' && (
-              <div className="fin-banner warn">
-                <span>
-                  {draft.originKind === 'TPLUS_HISTORY'
-                    ? `这是从 T+ 迁移的历史已审核单据${draft.sourceNumber ? `（原单号：${draft.sourceNumber}）` : ''}，如需修正金额、账户或分类，点击右上角「弃审修改」即可解锁编辑。`
-                    : '该单据已审核生效，金额已计入往来余额与资金流水。如需修改，请先点击右上角「弃审修改」。'}
-                </span>
-                <span>制单：{detailMeta?.creatorName ?? '—'} · 审核：{detailMeta?.approverName ?? '—'}</span>
+          {editor.docKind === 'EXPENSE' && (
+            <div className="fin-grid-3">
+              <div className="fin-field">
+                <label>* 单据日期</label>
+                <input type="date" className="fin-input" value={editor.businessDate} onChange={e => setEditor({ ...editor, businessDate: e.target.value })} />
               </div>
-            )}
-
-            <div className="fin-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="fin-grid-3">
-                <div className="fin-field">
-                  <label>业务日期 *</label>
-                  <input className="fin-input" type="date" value={draft.businessDate} disabled={!editable} onChange={e => setDraft(v => v ? { ...v, businessDate: e.target.value } : null)} />
-                </div>
-
-                {(docKind === 'PAYMENT' || docKind === 'RECEIPT' || docKind === 'PARTY_ADJUST') && (
-                  <>
-                    <div className="fin-field">
-                      <label>往来方类型 *</label>
-                      <select className="fin-select" value={draft.partyKind} disabled={!editable} onChange={e => setDraft(v => v ? { ...v, partyKind: e.target.value as FinancePartyKind, partyId: '' } : null)}>
-                        <option value="SUPPLIER">供应商</option>
-                        <option value="OTHER_PARTY">其他往来（个人/借贷/押金）</option>
-                        <option value="CUSTOMER">客户</option>
-                      </select>
-                    </div>
-                    <div className="fin-field">
-                      <label>往来单位 * {editable && <input className="fin-input" style={{ height: 24, marginLeft: 6, width: 120 }} placeholder="筛选单位" value={partyKeyword} onChange={e => setPartyKeyword(e.target.value)} />}</label>
-                      <select className="fin-select" value={draft.partyId} disabled={!editable} onChange={e => setDraft(v => v ? { ...v, partyId: e.target.value } : null)}>
-                        <option value="">请选择往来单位…</option>
-                        {filteredParties.map(p => (
-                          <option key={p.id} value={p.id}>{p.name} ({p.code})</option>
-                        ))}
-                      </select>
-                    </div>
-                  </>
-                )}
-
-                {docKind === 'EXPENSE' && (
-                  <>
-                    <div className="fin-field">
-                      <label>费用归属 *</label>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button type="button" className={`fin-tab ${draft.scopeKind === 'HALL' ? 'active' : ''}`} disabled={!editable} onClick={() => setDraft(v => v ? { ...v, scopeKind: 'HALL' } : null)}>指定营业厅</button>
-                        <button type="button" className={`fin-tab ${draft.scopeKind === 'HQ' ? 'active' : ''}`} disabled={!editable} onClick={() => setDraft(v => v ? { ...v, scopeKind: 'HQ', hallId: '' } : null)}>公司总部 / 公共费用</button>
-                      </div>
-                    </div>
-                    {draft.scopeKind === 'HALL' && (
-                      <div className="fin-field">
-                        <label>归属营业厅 *</label>
-                        <select className="fin-select" value={draft.hallId} disabled={!editable} onChange={e => setDraft(v => v ? { ...v, hallId: e.target.value } : null)}>
-                          <option value="">请选择营业厅…</option>
-                          {(refs?.halls ?? []).filter(h => h.enabled || h.id === draft.hallId).map(h => (
-                            <option key={h.id} value={h.id}>{h.name}</option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </>
-                )}
+              <div className="fin-field">
+                <label>* 费用归属</label>
+                <select className="fin-select" value={editor.scopeValue} onChange={e => setEditor({ ...editor, scopeValue: e.target.value })}>
+                  <option value="HQ">总部公摊</option>
+                  <option value="WAREHOUSE">多立方总仓</option>
+                  {refs?.halls.map(h => <option key={h.id} value={`HALL:${h.id}`}>{h.name}{h.enabled ? '' : '（已撤柜）'}</option>)}
+                </select>
               </div>
-
-              {selectedParty && (docKind === 'PAYMENT' || docKind === 'RECEIPT' || docKind === 'PARTY_ADJUST') && (() => {
-                const cur = formatSignedBalance(selectedParty.netReceivable);
-                const nextBal = projectedPartyBalance !== null ? formatSignedBalance(projectedPartyBalance.toFixed(2)) : null;
-                return (
-                  <div className="fin-banner">
-                    <div>
-                      <strong>{selectedParty.name}</strong> 当前往来总余额：
-                      <strong style={{ marginLeft: 6, color: cur.tone === 'payable' ? '#d9534f' : cur.tone === 'receivable' ? '#165dff' : '#009a29' }}>
-                        {cur.label} ¥{cur.amount}
-                      </strong>
-                    </div>
-                    {editable && nextBal && computedTotal > 0 && (
-                      <div>
-                        本单审核后预计：
-                        <strong style={{ marginLeft: 6, color: nextBal.tone === 'payable' ? '#d9534f' : nextBal.tone === 'receivable' ? '#165dff' : '#009a29' }}>
-                          {nextBal.label} ¥{nextBal.amount}
-                        </strong>
-                        {companionPartyDelta !== 0 && (
-                          <span className="fin-sub" style={{ marginLeft: 6 }}>
-                            （含联动历史折让调账 ¥{formatMoney(Math.abs(companionPartyDelta))}）
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {docKind === 'PARTY_ADJUST' && (
-                <>
-                  <div className="fin-field">
-                    <label>选择挂账方向 *</label>
-                    <div className="fin-dir-grid">
-                      {FINANCE_ADJUST_DIRECTIONS.map(dir => {
-                        const meta = ADJUST_DIRECTION_META[dir];
-                        return (
-                          <button key={dir} type="button" disabled={!editable} className={`fin-dir-card ${draft.adjustDirection === dir ? 'active' : ''}`} onClick={() => setDraft(v => v ? { ...v, adjustDirection: dir } : null)}>
-                            <strong>{meta.label}</strong>
-                            <span>{meta.hint}</span>
-                            <small>{meta.example}</small>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <div className="fin-field" style={{ maxWidth: 280 }}>
-                    <label>挂账金额 (元) *</label>
-                    <input className="fin-input" type="number" step="0.01" min="0.01" value={draft.totalAmount} disabled={!editable} placeholder="0.00" onChange={e => setDraft(v => v ? { ...v, totalAmount: e.target.value } : null)} />
-                  </div>
-                </>
-              )}
-
-              {docKind === 'ACCOUNT_TRANSFER' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div className="fin-transfer-box">
-                    <div className="fin-transfer-side">
-                      <strong>转出账户（钱从哪出）</strong>
-                      <select className="fin-select" value={draft.fromAccountId} disabled={!editable} onChange={e => setDraft(v => v ? { ...v, fromAccountId: e.target.value } : null)}>
-                        <option value="">请选择转出账户…</option>
-                        {(refs?.accounts ?? []).filter(a => a.enabled || a.id === draft.fromAccountId).map(a => (
-                          <option key={a.id} value={a.id}>{a.name}（当前余额 ¥{formatMoney(a.currentBalance)}）</option>
-                        ))}
-                      </select>
-                      {fromAcc && <div className="fin-sub">当前余额：¥{formatMoney(fromAcc.currentBalance)}{editable && computedTotal > 0 ? ` → 转出后预计：¥${formatMoney(Number(fromAcc.currentBalance) - computedTotal)}` : ''}</div>}
-                    </div>
-                    <div className="fin-transfer-arrow">→</div>
-                    <div className="fin-transfer-side">
-                      <strong>转入账户（钱到哪去）</strong>
-                      <select className="fin-select" value={draft.toAccountId} disabled={!editable} onChange={e => setDraft(v => v ? { ...v, toAccountId: e.target.value } : null)}>
-                        <option value="">请选择转入账户…</option>
-                        {(refs?.accounts ?? []).filter(a => a.enabled || a.id === draft.toAccountId).map(a => (
-                          <option key={a.id} value={a.id}>{a.name}（当前余额 ¥{formatMoney(a.currentBalance)}）</option>
-                        ))}
-                      </select>
-                      {toAcc && <div className="fin-sub">当前余额：¥{formatMoney(toAcc.currentBalance)}{editable && computedTotal > 0 ? ` → 转入后预计：¥${formatMoney(Number(toAcc.currentBalance) + computedTotal)}` : ''}</div>}
-                    </div>
-                  </div>
-                  <div className="fin-field" style={{ maxWidth: 280 }}>
-                    <label>划转金额 (元) *</label>
-                    <input className="fin-input" type="number" step="0.01" min="0.01" value={draft.totalAmount} disabled={!editable} placeholder="0.00" onChange={e => setDraft(v => v ? { ...v, totalAmount: e.target.value } : null)} />
-                  </div>
-                </div>
-              )}
-
-              {(docKind === 'EXPENSE' || docKind === 'OTHER_INCOME') && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div className="fin-head">
-                    <strong>{docKind === 'EXPENSE' ? '费用项目明细（保留 T+ 全部 159 个费用项）' : '收入项目明细'}</strong>
-                    {editable && (
-                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <input className="fin-input" style={{ width: 180 }} placeholder="搜索费用/收入项目…" value={catKeyword} onChange={e => setCatKeyword(e.target.value)} />
-                        <button type="button" className="btn" onClick={() => setDraft(v => v ? { ...v, lines: [...v.lines, { categoryId: filteredCategories[0]?.id ?? '', amount: '', purpose: '' }] } : null)}>+ 添加一行</button>
-                      </div>
-                    )}
-                  </div>
-                  {editable && quickExpenseCategories.length > 0 && (
-                    <div className="fin-pills">
-                      <span style={{ fontSize: 12, color: '#86909c', alignSelf: 'center' }}>常用项目：</span>
-                      {quickExpenseCategories.map(cat => (
-                        <button key={cat.id} type="button" className="fin-pill" onClick={() => {
-                          setDraft(v => {
-                            if (!v) return null;
-                            const next = [...v.lines];
-                            const emptyIdx = next.findIndex(l => !l.amount);
-                            if (emptyIdx >= 0) next[emptyIdx] = { ...next[emptyIdx]!, categoryId: cat.id };
-                            else next.push({ categoryId: cat.id, amount: '', purpose: '' });
-                            return { ...v, lines: next };
-                          });
-                        }}>{cat.name}</button>
-                      ))}
-                    </div>
-                  )}
-                  <div className="fin-table-wrap">
-                    <table className="fin-table">
-                      <thead>
-                        <tr><th>项目类别 *</th><th style={{ width: 160 }}>金额 (元) *</th><th>用途说明</th>{editable && <th style={{ width: 64 }}>操作</th>}</tr>
-                      </thead>
-                      <tbody>
-                        {draft.lines.map((line, idx) => (
-                          <tr key={idx}>
-                            <td>
-                              <select className="fin-select" style={{ width: '100%' }} value={line.categoryId} disabled={!editable} onChange={e => setDraft(v => { if (!v) return null; const lines = [...v.lines]; lines[idx] = { ...lines[idx]!, categoryId: e.target.value }; return { ...v, lines }; })}>
-                                <option value="">请选择项目…</option>
-                                {filteredCategories.map(c => (
-                                  <option key={c.id} value={c.id}>{c.code} {c.name}（{STAT_GROUP_LABELS[c.statGroup]}）</option>
-                                ))}
-                              </select>
-                            </td>
-                            <td>
-                              <input className="fin-input" style={{ width: '100%' }} type="number" step="0.01" min="0.01" value={line.amount} disabled={!editable} placeholder="0.00" onChange={e => setDraft(v => { if (!v) return null; const lines = [...v.lines]; lines[idx] = { ...lines[idx]!, amount: e.target.value }; return { ...v, lines }; })} />
-                            </td>
-                            <td>
-                              <input className="fin-input" style={{ width: '100%' }} value={line.purpose} disabled={!editable} placeholder="例如：11月商场扣点、顺丰发货运费" onChange={e => setDraft(v => { if (!v) return null; const lines = [...v.lines]; lines[idx] = { ...lines[idx]!, purpose: e.target.value }; return { ...v, lines }; })} />
-                            </td>
-                            {editable && (
-                              <td>
-                                {draft.lines.length > 1 && <button type="button" className="fin-link-btn danger" onClick={() => setDraft(v => v ? { ...v, lines: v.lines.filter((_, i) => i !== idx) } : null)}>删除</button>}
-                              </td>
-                            )}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {(docKind === 'PAYMENT' || docKind === 'RECEIPT' || docKind === 'EXPENSE' || docKind === 'OTHER_INCOME') && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div className="fin-head">
-                    <strong>
-                      {docKind === 'PAYMENT' || docKind === 'EXPENSE' ? '付款资金账户' : '收款资金账户'}
-                      {docKind === 'EXPENSE' && <span className="fin-sub" style={{ marginLeft: 8 }}>提示：商场从货款里直接扣费时，选对应的 9xxxx 商场收银台账户即可一步扣账</span>}
-                    </strong>
-                    {editable && (
-                      <button type="button" className="btn" onClick={() => setDraft(v => v ? { ...v, settlements: [...v.settlements, { paymentAccountId: refs?.accounts.find(a => a.enabled)?.id ?? '', amount: '' }] } : null)}>+ 拆多账户结算</button>
-                    )}
-                  </div>
-                  <div className="fin-table-wrap">
-                    <table className="fin-table">
-                      <thead>
-                        <tr><th>资金账户 *</th><th style={{ width: 180 }}>本次结算金额 (元) *</th>{editable && <th style={{ width: 64 }}>操作</th>}</tr>
-                      </thead>
-                      <tbody>
-                        {draft.settlements.length === 0 ? (
-                          <tr>
-                            <td colSpan={editable ? 3 : 2} className="fin-empty">
-                              该历史单据原无现结账户流水（未付差额已记入往来挂账单）
-                            </td>
-                          </tr>
-                        ) : draft.settlements.map((s, idx) => (
-                          <tr key={idx}>
-                            <td>
-                              <select className="fin-select" style={{ width: '100%' }} value={s.paymentAccountId} disabled={!editable} onChange={e => setDraft(v => { if (!v) return null; const settlements = [...v.settlements]; settlements[idx] = { ...settlements[idx]!, paymentAccountId: e.target.value }; return { ...v, settlements }; })}>
-                                <option value="">请选择资金账户…</option>
-                                {(refs?.accounts ?? []).filter(a => a.enabled || a.id === s.paymentAccountId).map(a => (
-                                  <option key={a.id} value={a.id}>{a.name}（余额 ¥{formatMoney(a.currentBalance)}）</option>
-                                ))}
-                              </select>
-                            </td>
-                            <td>
-                              <input
-                                className="fin-input"
-                                style={{ width: '100%' }}
-                                type="number"
-                                step="0.01"
-                                min="0.01"
-                                disabled={!editable}
-                                value={draft.originKind === 'NATIVE' && (docKind === 'EXPENSE' || docKind === 'OTHER_INCOME') && draft.settlements.length === 1 && !s.amount ? (computedTotal > 0 ? computedTotal.toFixed(2) : '') : s.amount}
-                                placeholder={computedTotal > 0 ? computedTotal.toFixed(2) : '0.00'}
-                                onChange={e => setDraft(v => { if (!v) return null; const settlements = [...v.settlements]; settlements[idx] = { ...settlements[idx]!, amount: e.target.value }; return { ...v, settlements }; })}
-                              />
-                            </td>
-                            {editable && (
-                              <td>
-                                {(draft.settlements.length > 1 || (draft.originKind === 'TPLUS_HISTORY' && (docKind === 'EXPENSE' || docKind === 'OTHER_INCOME'))) && (
-                                  <button type="button" className="fin-link-btn danger" onClick={() => setDraft(v => v ? { ...v, settlements: v.settlements.filter((_, i) => i !== idx) } : null)}>删除</button>
-                                )}
-                              </td>
-                            )}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              <div className="fin-grid-2">
-                {(docKind === 'PAYMENT' || docKind === 'RECEIPT') && (
-                  <div className="fin-field">
-                    <label>抹零 / 折让金额 (元，可选)</label>
-                    <input className="fin-input" type="number" step="0.01" min="0" value={draft.discountAmount} disabled={!editable} placeholder="0.00" onChange={e => setDraft(v => v ? { ...v, discountAmount: e.target.value } : null)} />
-                  </div>
-                )}
-                <div className="fin-field" style={{ gridColumn: docKind === 'PAYMENT' || docKind === 'RECEIPT' ? undefined : '1 / -1' }}>
-                  <label>摘要备注</label>
-                  <textarea className="fin-textarea" value={draft.note} disabled={!editable} placeholder="可填写打款事由、银行回单备注等…" onChange={e => setDraft(v => v ? { ...v, note: e.target.value } : null)} />
-                </div>
+              <div className="fin-field">
+                <label>备注</label>
+                <input className="fin-input" value={editor.note} onChange={e => setEditor({ ...editor, note: e.target.value })} placeholder="选填，如 11月专柜扣点及水电" />
               </div>
+            </div>
+          )}
 
-              <div className="fin-banner" style={{ background: '#f7f8fa', borderColor: '#e5e6eb' }}>
-                <span>单据合计金额：<strong style={{ fontSize: 16 }}>¥{formatMoney(computedTotal)}</strong></span>
-                {(docKind === 'PAYMENT' || docKind === 'RECEIPT') && Number(draft.discountAmount || 0) > 0 && (
-                  <span>含抹零折让：¥{formatMoney(draft.discountAmount)} · 累计冲减往来：<strong>¥{formatMoney(computedTotal + Number(draft.discountAmount || 0))}</strong></span>
+          {(editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT') && (
+            <div className="fin-grid-4">
+              <div className="fin-field">
+                <label>* 单据日期</label>
+                <input type="date" className="fin-input" value={editor.businessDate} onChange={e => setEditor({ ...editor, businessDate: e.target.value })} />
+              </div>
+              <div className="fin-field">
+                <label>* 往来单位</label>
+                <select className="fin-select" value={editor.partyKey} onChange={e => setEditor({ ...editor, partyKey: e.target.value })}>
+                  <option value="">请选择供应商或客户</option>
+                  {sortedParties.map(p => {
+                    const bal = formatSignedBalance(p.netReceivable);
+                    return <option key={`${p.kind}:${p.id}`} value={`${p.kind}:${p.id}`}>[{p.kind === 'SUPPLIER' ? '供应商' : '客户'}] {p.name}（{bal.shortText}）</option>;
+                  })}
+                </select>
+              </div>
+              <div className="fin-field">
+                <label>抹零折让</label>
+                <input
+                  className="fin-input fin-num"
+                  disabled={isNegative}
+                  value={isNegative ? '0.00' : editor.discountAmount}
+                  onChange={e => setEditor({ ...editor, discountAmount: e.target.value })}
+                  placeholder={isNegative ? '红字退款锁定为 0' : '0.00'}
+                />
+              </div>
+              <div className="fin-field">
+                <label>备注</label>
+                <input className="fin-input" value={editor.note} onChange={e => setEditor({ ...editor, note: e.target.value })} placeholder="选填，如 冬季羽绒服货款" />
+              </div>
+            </div>
+          )}
+
+          {editor.docKind === 'OTHER_INCOME' && (
+            <div className="fin-grid-3">
+              <div className="fin-field">
+                <label>* 单据日期</label>
+                <input type="date" className="fin-input" value={editor.businessDate} onChange={e => setEditor({ ...editor, businessDate: e.target.value })} />
+              </div>
+              <div className="fin-field">
+                <label>备注</label>
+                <input className="fin-input" value={editor.note} onChange={e => setEditor({ ...editor, note: e.target.value })} placeholder="选填，如 季度利息、场地租金" />
+              </div>
+              <div className="fin-field" style={{ justifyContent: 'flex-end' }}>
+                <label className="fin-check-label">
+                  <input type="checkbox" checked={editor.excludeFromProfit} onChange={e => setEditor({ ...editor, excludeFromProfit: e.target.checked })} />
+                  不计入经营利润（如大额存单买赎）
+                </label>
+              </div>
+            </div>
+          )}
+
+          {isLineDoc && (
+            <div>
+              <div className="fin-sec-title">
+                <span>{editor.docKind === 'EXPENSE' ? '费用明细' : '收入明细'}</span>
+                <button type="button" className="btn" onClick={() => setEditor({ ...editor, lines: [...editor.lines, { key: nextKey(), categoryId: catList[0]?.id ?? '', amount: '', purpose: '' }] })}>+ 添加行</button>
+              </div>
+              <table className="fin-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 52 }}>序号</th>
+                    <th style={{ width: 280 }}>* {editor.docKind === 'EXPENSE' ? '费用项目' : '收入项目'}</th>
+                    <th style={{ width: 160 }} className="fin-num">* 金额（退费填负数）</th>
+                    <th>用途说明</th>
+                    <th style={{ width: 60 }}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {editor.lines.map((line, idx) => {
+                    const lineNeg = Number(line.amount) < 0;
+                    return (
+                      <tr key={line.key}>
+                        <td>{idx + 1}</td>
+                        <td>
+                          <select className="fin-select" value={line.categoryId} onChange={e => updateLine(line.key, { categoryId: e.target.value })}>
+                            <option value="">请选择项目</option>
+                            {catList.map(c => <option key={c.id} value={c.id}>{c.code} · {c.name}{c.enabled ? '' : '（历史旧项）'}</option>)}
+                          </select>
+                        </td>
+                        <td>
+                          <input className={`fin-input fin-num ${lineNeg ? 'neg-input' : ''}`} value={line.amount} onChange={e => updateLine(line.key, { amount: e.target.value })} placeholder="0.00" />
+                        </td>
+                        <td>
+                          <input className="fin-input" value={line.purpose} onChange={e => updateLine(line.key, { purpose: e.target.value })} placeholder="选填说明" />
+                        </td>
+                        <td>
+                          {editor.lines.length > 1 && <button type="button" className="fin-link-btn danger" onClick={() => setEditor({ ...editor, lines: editor.lines.filter(l => l.key !== line.key) })}>删</button>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="fin-total-row">
+                    <td colSpan={2}>明细合计</td>
+                    <td className={`fin-num ${lineSum < 0 ? 'fin-neg' : ''}`}>¥{formatMoney(lineSum)}</td>
+                    <td colSpan={2} />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div>
+            <div className="fin-sec-title">
+              <span>{isExpenseFamily ? '付款账户' : '收款账户'}</span>
+              <div className="fin-actions">
+                {editor.docKind === 'EXPENSE' && (
+                  <label className="fin-check-label">
+                    <input type="checkbox" checked={editor.unpaidCredit} onChange={e => setEditor({ ...editor, unpaidCredit: e.target.checked })} />
+                    暂不付款（挂往来账）
+                  </label>
+                )}
+                {!editor.unpaidCredit && (
+                  <button type="button" className="btn" onClick={() => setEditor({ ...editor, settlements: [...editor.settlements, { key: nextKey(), paymentAccountId: '', amount: '' }] })}>+ 添加账户</button>
                 )}
               </div>
             </div>
-          </>
-        )}
 
-        {confirmAction && draft && (
-          <ConfirmDialog
-            tone="danger"
-            title={confirmAction === 'UNAPPROVE' ? '确认弃审这张单据吗？' : '确认作废这张草稿单据吗？'}
-            confirmLabel={confirmAction === 'UNAPPROVE' ? '确认弃审' : '确认作废'}
-            onCancel={() => setConfirmAction(null)}
-            onConfirm={() => void runLifecycle(confirmAction)}
-          >
-            <p>
-              {confirmAction === 'UNAPPROVE'
-                ? `弃审后，单据 ${draft.number} 将撤回对往来余额和资金账户的影响，并恢复为草稿状态供您修改后重新审核。`
-                : `作废后，草稿单据 ${draft.number} 将不可再修改或审核，但会保留记录备查。`}
-            </p>
-          </ConfirmDialog>
+            {editor.docKind === 'EXPENSE' && editor.unpaidCredit ? (
+              <div className="fin-grid-2">
+                <div className="fin-field">
+                  <label>* 挂账往来单位</label>
+                  <select className="fin-select" value={editor.partyKey} onChange={e => setEditor({ ...editor, partyKey: e.target.value })}>
+                    <option value="">请选择挂账单位（供应商/客户）</option>
+                    {sortedParties.map(p => <option key={`${p.kind}:${p.id}`} value={`${p.kind}:${p.id}`}>[{p.kind === 'SUPPLIER' ? '供应商' : '客户'}] {p.name}</option>)}
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <table className="fin-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 52 }}>序号</th>
+                    <th>* {isExpenseFamily ? '付款账户' : '收款账户'}</th>
+                    <th style={{ width: 200 }} className="fin-num">* {isExpenseFamily ? '实付金额' : '实收金额'}</th>
+                    <th style={{ width: 60 }}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {editor.settlements.map((s, idx) => {
+                    const sNeg = Number(s.amount) < 0;
+                    return (
+                      <tr key={s.key}>
+                        <td>{idx + 1}</td>
+                        <td>
+                          <select className="fin-select" value={s.paymentAccountId} onChange={e => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: e.target.value } : x) })}>
+                            <option value="">请选择账户</option>
+                            {refs?.accounts.map(a => <option key={a.id} value={a.id}>{a.name}（余额 ¥{formatMoney(a.currentBalance)}）</option>)}
+                          </select>
+                        </td>
+                        <td>
+                          <input className={`fin-input fin-num ${sNeg ? 'neg-input' : ''}`} value={s.amount} onChange={e => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: e.target.value } : x) })} placeholder="0.00" />
+                        </td>
+                        <td>
+                          {editor.settlements.length > 1 && <button type="button" className="fin-link-btn danger" onClick={() => setEditor({ ...editor, settlements: editor.settlements.filter(x => x.key !== s.key) })}>删</button>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="fin-total-row">
+                    <td colSpan={2}>{isExpenseFamily ? '实付合计' : '实收合计'}</td>
+                    <td className={`fin-num ${settleSum < 0 ? 'fin-neg' : ''}`}>¥{formatMoney(settleSum)}</td>
+                    <td />
+                  </tr>
+                </tbody>
+              </table>
+            )}
+            {(editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT') && (
+              <div className="fin-muted" style={{ fontSize: 12, marginTop: 6 }}>
+                {editor.docKind === 'PAYMENT' ? '往来付款不计入经营利润表费用；供应商退回货款时实付填负数（红字），折让自动锁定为 0。' : '退回客户多汇货款时实收填负数（红字），折让自动锁定为 0。'}
+              </div>
+            )}
+          </div>
+
+          <div className="fin-impact-bar" style={{ marginTop: 'auto' }}>
+            <span>{impactText}</span>
+            <span>合计 <strong>¥{formatMoney(effectiveTotal)}</strong></span>
+          </div>
+          {(editor.sourceNumber || editor.creatorName) && (
+            <div className="fin-muted" style={{ fontSize: 12 }}>
+              {editor.creatorName ? `制单人：${editor.creatorName}` : ''}
+              {editor.sourceNumber ? ` ｜ 原始历史单号：${editor.sourceNumber}` : ''}
+            </div>
+          )}
+        </div>
+
+        {confirmVoid && (
+          <div className="fin-modal-backdrop" onClick={() => !saving && setConfirmVoid(null)}>
+            <div className="fin-modal" onClick={e => e.stopPropagation()}>
+              <div className="fin-modal-head"><h3>删除这张单据吗？</h3></div>
+              <div className="fin-modal-body">
+                <p>删除后将立即撤回单据 <strong>{confirmVoid.number}</strong> 对账户余额、往来欠款和利润表的影响（后台保留操作留痕）。</p>
+              </div>
+              <div className="fin-modal-foot">
+                <button type="button" className="btn" disabled={saving} onClick={() => setConfirmVoid(null)}>取消</button>
+                <button type="button" className="btn primary" style={{ background: 'var(--ca-critical)', borderColor: 'var(--ca-critical)' }} disabled={saving} onClick={() => void executeVoid()}>确认删除</button>
+              </div>
+            </div>
+          </div>
         )}
-      </div>
+      </section>
     );
   }
 
-  const totalPages = Math.max(1, Math.ceil((listPage?.total ?? 0) / appliedFilter.pageSize));
+  // Render List Mode (支出单 / 收款单 / 账户转账)
+  const trFromName = refs?.accounts.find(a => a.id === trFromId)?.name ?? '转出账户';
+  const trToName = refs?.accounts.find(a => a.id === trToId)?.name ?? '转入账户';
+
   return (
-    <div className="fin-page" data-finance-view={`${docKind}-list`}>
-      <div className="fin-head">
-        <div>
-          <h1>{label}</h1>
-          <div className="fin-sub">{DOC_SUBTITLES[docKind]}</div>
+    <section className="fin-workbench">
+      <div className="fin-tabs-bar">
+        <div className="fin-tabs">
+          <button type="button" className={`fin-tab ${tab === 'expenses' ? 'active' : ''}`} onClick={() => switchTab('expenses')}>
+            支出单 <span className="fin-tab-cnt">{pageData?.tabCounts.expense ?? 0}</span>
+          </button>
+          <button type="button" className={`fin-tab ${tab === 'receipts' ? 'active' : ''}`} onClick={() => switchTab('receipts')}>
+            收款单 <span className="fin-tab-cnt">{pageData?.tabCounts.receipt ?? 0}</span>
+          </button>
+          <button type="button" className={`fin-tab ${tab === 'transfers' ? 'active' : ''}`} onClick={() => switchTab('transfers')}>
+            账户转账 <span className="fin-tab-cnt">{pageData?.tabCounts.transfer ?? 0}</span>
+          </button>
         </div>
         <div className="fin-actions">
-          <button className="btn primary" type="button" onClick={() => void openCreate()}>+ 新建{label}</button>
-        </div>
-      </div>
-
-      <div className="fin-kpi-grid">
-        <div className="fin-kpi">
-          <span className="fin-kpi-label">筛选范围内单据数</span>
-          <span className="fin-kpi-value">{listPage?.total ?? 0} 张</span>
-          <span className="fin-kpi-sub">已审核 {listPage?.summary.approvedCount ?? 0} 张 · 草稿 {listPage?.summary.draftCount ?? 0} 张</span>
-        </div>
-        <div className="fin-kpi">
-          <span className="fin-kpi-label">有效单据总金额</span>
-          <span className="fin-kpi-value">¥{formatMoney(listPage?.summary.totalAmount)}</span>
-          {(docKind === 'PAYMENT' || docKind === 'RECEIPT') && (
-            <span className="fin-kpi-sub">累计抹零折让 ¥{formatMoney(listPage?.summary.totalDiscount)}</span>
+          <button type="button" className="btn" onClick={() => void exportList()}>导出列表</button>
+          {tab === 'expenses' && (
+            <button type="button" className="btn primary" onClick={() => setEditor(makeBlankEditor(subFilter === 'SECONDARY' ? 'PAYMENT' : 'EXPENSE', refs))}>+ 新建支出单</button>
+          )}
+          {tab === 'receipts' && (
+            <button type="button" className="btn primary" onClick={() => setEditor(makeBlankEditor(subFilter === 'SECONDARY' ? 'OTHER_INCOME' : 'RECEIPT', refs))}>+ 新建收款单</button>
           )}
         </div>
       </div>
 
-      <div className="fin-card">
-        <div className="fin-toolbar">
-          <div className="fin-filters">
+      {error && <div className="fin-impact-bar error" style={{ margin: '10px 16px 0' }}>{error}</div>}
+
+      {tab === 'transfers' && (
+        <div className="fin-quick-box">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <strong style={{ fontSize: 13 }}>{trEditing ? `编辑转账单 ${trEditing.number}` : '快速记一笔转账'}</strong>
+            <span className="fin-muted" style={{ fontSize: 12 }}>
+              {trEditing
+                ? <button type="button" className="fin-link-btn" onClick={() => { setTrEditing(null); setTrAmount(''); setTrNote(''); }}>取消编辑</button>
+                : '连录多笔商场回款时，日期与转入账户自动保留'}
+            </span>
+          </div>
+          <div className="fin-grid-5">
             <div className="fin-field">
-              <label>开始日期</label>
-              <input className="fin-input" type="date" value={filterDraft.dateFrom} onChange={e => setFilterDraft(v => ({ ...v, dateFrom: e.target.value }))} />
+              <label>* 转账日期</label>
+              <input type="date" className="fin-input" value={trDate} onChange={e => setTrDate(e.target.value)} />
             </div>
             <div className="fin-field">
-              <label>结束日期</label>
-              <input className="fin-input" type="date" value={filterDraft.dateTo} onChange={e => setFilterDraft(v => ({ ...v, dateTo: e.target.value }))} />
-            </div>
-            <div className="fin-field">
-              <label>单据状态</label>
-              <select className="fin-select" value={filterDraft.status} onChange={e => setFilterDraft(v => ({ ...v, status: e.target.value as FinanceDocStatus | 'ALL' }))}>
-                <option value="ALL">全部状态</option>
-                <option value="APPROVED">已审核</option>
-                <option value="DRAFT">草稿</option>
-                <option value="VOID">已作废</option>
+              <label>* 转出账户</label>
+              <select ref={trFromRef} className="fin-select" value={trFromId} onChange={e => setTrFromId(e.target.value)}>
+                <option value="">请选择转出账户</option>
+                {refs?.accounts.map(a => <option key={a.id} value={a.id}>{a.name}（余额 ¥{formatMoney(a.currentBalance)}）</option>)}
               </select>
             </div>
             <div className="fin-field">
-              <label>单据来源</label>
-              <select className="fin-select" value={filterDraft.originKind} onChange={e => setFilterDraft(v => ({ ...v, originKind: e.target.value as FinanceOriginKind | 'ALL' }))}>
-                <option value="ALL">全部来源</option>
-                <option value="NATIVE">本系统新建</option>
-                <option value="TPLUS_HISTORY">T+ 历史迁移</option>
+              <label>* 转入账户</label>
+              <select className="fin-select" value={trToId} onChange={e => setTrToId(e.target.value)}>
+                <option value="">请选择转入账户</option>
+                {refs?.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </div>
-            <div className="fin-field" style={{ minWidth: 200 }}>
-              <label>关键词</label>
-              <input className="fin-input" placeholder="单号 / 往来单位 / 费用项 / 备注" value={filterDraft.search} onChange={e => setFilterDraft(v => ({ ...v, search: e.target.value }))} />
+            <div className="fin-field">
+              <label>* 转账金额</label>
+              <input className="fin-input fin-num" value={trAmount} onChange={e => setTrAmount(e.target.value)} placeholder="0.00" />
+            </div>
+            <div className="fin-field">
+              <label>备注</label>
+              <input className="fin-input" value={trNote} onChange={e => setTrNote(e.target.value)} placeholder="如 11月商场回款归集" />
             </div>
           </div>
-          <div className="fin-actions">
-            <button className="btn primary" type="button" onClick={() => void loadList({ ...filterDraft, page: 1, pageSize: appliedFilter.pageSize })} disabled={listLoading}>查询</button>
-            <button className="btn" type="button" onClick={() => {
-              const blank = { status: 'ALL' as const, originKind: 'ALL' as const, dateFrom: '', dateTo: '', search: '' };
-              setFilterDraft(blank);
-              void loadList({ ...blank, page: 1, pageSize: appliedFilter.pageSize });
-            }} disabled={listLoading}>重置</button>
+          <div className="fin-impact-bar" style={{ padding: '8px 12px' }}>
+            <span>
+              {Number(trAmount) > 0
+                ? <>保存后：{trFromName} <strong className="fin-neg">-¥{formatMoney(trAmount)}</strong> → {trToName} <strong className="fin-pos">+¥{formatMoney(trAmount)}</strong>（全公司总资金不变）</>
+                : '输入转账账户与金额后直接保存生效'}
+            </span>
+            <div className="fin-actions">
+              <button type="button" className="btn" disabled={saving} onClick={() => void submitTransfer(false)}>保存</button>
+              {!trEditing && <button type="button" className="btn primary" disabled={saving} onClick={() => void submitTransfer(true)}>保存并继续录下一笔</button>}
+            </div>
           </div>
+        </div>
+      )}
+
+      <div className="fin-filters" style={tab === 'transfers' ? { marginTop: 12, borderTop: '1px solid var(--ca-line-subtle)' } : undefined}>
+        {tab !== 'transfers' && (
+          <div className="fin-field" style={{ minWidth: 'auto' }}>
+            <label>{tab === 'expenses' ? '支出类型' : '收款类型'}</label>
+            <div className="fin-seg">
+              <button type="button" className={`fin-seg-btn ${subFilter === 'ALL' ? 'active' : ''}`} onClick={() => { setSubFilter('ALL'); setPage(1); }}>
+                {tab === 'expenses' ? '全部支出' : '全部收款'}
+              </button>
+              <button type="button" className={`fin-seg-btn ${subFilter === 'PRIMARY' ? 'active' : ''}`} onClick={() => { setSubFilter('PRIMARY'); setPage(1); }}>
+                {tab === 'expenses' ? '日常费用' : '往来回款'}
+              </button>
+              <button type="button" className={`fin-seg-btn ${subFilter === 'SECONDARY' ? 'active' : ''}`} onClick={() => { setSubFilter('SECONDARY'); setPage(1); }}>
+                {tab === 'expenses' ? '往来付款' : '其他收入'}
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="fin-field">
+          <label>开始日期</label>
+          <input type="date" className="fin-input" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+        </div>
+        <div className="fin-field">
+          <label>结束日期</label>
+          <input type="date" className="fin-input" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+        </div>
+        <div className="fin-field" style={{ minWidth: 135 }}>
+          <label>{tab === 'transfers' ? '涉及账户' : tab === 'expenses' ? '付款账户' : '收款账户'}</label>
+          <select className="fin-select" value={accountId} onChange={e => setAccountId(e.target.value)}>
+            <option value="">全部账户</option>
+            {refs?.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
+        <div className="fin-field grow">
+          <label>单号 / 对象 / 备注</label>
+          <input className="fin-input" value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { setApplied({ dateFrom, dateTo, accountId, search }); setPage(1); } }} placeholder="输入单号、往来单位、项目或备注" />
+        </div>
+        <div className="fin-filter-actions">
+          <button type="button" className="btn primary" onClick={() => { setApplied({ dateFrom, dateTo, accountId, search }); setPage(1); }}>查询</button>
+          <button type="button" className="btn" onClick={() => { setDateFrom(''); setDateTo(''); setAccountId(''); setSearch(''); setApplied({ dateFrom: '', dateTo: '', accountId: '', search: '' }); setPage(1); }}>重置</button>
         </div>
       </div>
 
-      {listError && <div className="fin-banner danger" role="alert">{listError}</div>}
-
-      <div className="fin-card">
-        <div className="fin-table-wrap">
-          <table className="fin-table">
-            <thead>
+      <div className="fin-table-wrap">
+        <table className="fin-table">
+          <thead>
+            {tab === 'expenses' && (
               <tr>
-                <th>单据编号</th>
-                <th>业务日期</th>
-                {(docKind === 'PAYMENT' || docKind === 'RECEIPT' || docKind === 'PARTY_ADJUST') && <th>往来单位</th>}
-                {docKind === 'PARTY_ADJUST' && <th>挂账方向</th>}
-                {docKind === 'EXPENSE' && <th>费用归属</th>}
-                {(docKind === 'EXPENSE' || docKind === 'OTHER_INCOME') && <th>收支项目</th>}
-                {docKind !== 'PARTY_ADJUST' && <th>{docKind === 'ACCOUNT_TRANSFER' ? '转出 → 转入账户' : '资金账户'}</th>}
-                <th className="fin-num">金额 (元)</th>
-                {(docKind === 'PAYMENT' || docKind === 'RECEIPT') && <th className="fin-num">抹零折让</th>}
-                <th>状态</th>
-                <th>备注</th>
-                <th>操作</th>
+                <th>日期</th><th>单据编号</th><th>类型</th><th>归属 / 往来单位</th><th>费用项目 / 摘要</th><th>付款账户</th><th className="fin-num">实付金额</th><th>操作</th>
               </tr>
-            </thead>
-            <tbody>
-              {listLoading && <tr><td colSpan={10}>正在加载单据…</td></tr>}
-              {!listLoading && (listPage?.items.length ?? 0) === 0 && <tr><td colSpan={10}>暂无符合条件的{label}，点击右上角「+ 新建{label}」开始记账。</td></tr>}
-              {!listLoading && (listPage?.items ?? []).map(item => (
+            )}
+            {tab === 'receipts' && (
+              <tr>
+                <th>日期</th><th>单据编号</th><th>类型</th><th>对象 / 收入项目</th><th>收款账户</th><th className="fin-num">实收金额</th><th>备注</th><th>操作</th>
+              </tr>
+            )}
+            {tab === 'transfers' && (
+              <tr>
+                <th>日期</th><th>单据编号</th><th>转出账户</th><th>转入账户</th><th className="fin-num">转账金额</th><th>备注</th><th>操作</th>
+              </tr>
+            )}
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr><td colSpan={8} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>正在加载…</td></tr>
+            ) : !pageData || pageData.items.length === 0 ? (
+              <tr><td colSpan={8} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>暂无符合条件的单据</td></tr>
+            ) : pageData.items.map(item => {
+              const neg = Number(item.totalAmount) < 0;
+              const hasDiscount = Number(item.discountAmount) > 0;
+              if (tab === 'transfers') {
+                return (
+                  <tr key={item.id}>
+                    <td>{item.businessDate}</td>
+                    <td><button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>{item.number}</button></td>
+                    <td>{item.fromAccountName ?? '—'}</td>
+                    <td>{item.toAccountName ?? '—'}</td>
+                    <td className="fin-num"><strong>¥{formatMoney(item.totalAmount)}</strong></td>
+                    <td className="fin-wrap fin-muted">{item.note ?? '—'}</td>
+                    <td>
+                      <button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>编辑</button>
+                      <button type="button" className="fin-link-btn danger" onClick={() => setConfirmVoid(item)}>删除</button>
+                    </td>
+                  </tr>
+                );
+              }
+              if (tab === 'receipts') {
+                return (
+                  <tr key={item.id}>
+                    <td>{item.businessDate}</td>
+                    <td>
+                      <button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>{item.number}</button>
+                      {item.status === 'DRAFT' && <span className="fin-tag amber" style={{ marginLeft: 6 }}>草稿</span>}
+                    </td>
+                    <td><span className={`fin-tag ${item.docKind === 'RECEIPT' ? 'green' : 'blue'}`}>{DOC_KIND_LABELS[item.docKind]}</span></td>
+                    <td>{scopeDisplay(item)}</td>
+                    <td>{item.accountSummary}</td>
+                    <td className={`fin-num ${neg ? 'fin-neg' : 'fin-pos'}`}>
+                      {neg ? `-¥${formatMoney(Math.abs(Number(item.totalAmount)))}` : `¥${formatMoney(item.totalAmount)}`}
+                      {hasDiscount && <span className="fin-sub-note">折让{formatMoney(item.discountAmount)}</span>}
+                    </td>
+                    <td className="fin-wrap fin-muted">{item.note ?? '—'}</td>
+                    <td><button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>编辑</button></td>
+                  </tr>
+                );
+              }
+              return (
                 <tr key={item.id}>
-                  <td>
-                    <button type="button" className="fin-link-btn" onClick={() => { onOpenDocument(docKind, item.id); void openDetail(item.id); }}>{item.number}</button>
-                    {item.originKind === 'TPLUS_HISTORY' && <span className="fin-badge tplus">T+历史</span>}
-                  </td>
                   <td>{item.businessDate}</td>
-                  {(docKind === 'PAYMENT' || docKind === 'RECEIPT' || docKind === 'PARTY_ADJUST') && (
-                    <td>{item.partyName ?? '—'}{item.partyKind ? <span className="fin-sub" style={{ marginLeft: 4 }}>({PARTY_KIND_LABELS[item.partyKind]})</span> : null}</td>
-                  )}
-                  {docKind === 'PARTY_ADJUST' && <td>{item.adjustDirection ? ADJUST_DIRECTION_META[item.adjustDirection].label : '—'}</td>}
-                  {docKind === 'EXPENSE' && <td>{item.scopeKind === 'HQ' ? '公司总部 / 公共费用' : (item.hallName ?? '营业厅')}</td>}
-                  {(docKind === 'EXPENSE' || docKind === 'OTHER_INCOME') && <td className="fin-wrap">{item.categorySummary || '—'}</td>}
-                  {docKind !== 'PARTY_ADJUST' && <td className="fin-wrap">{item.accountSummary || '—'}</td>}
-                  <td className="fin-num"><strong>¥{formatMoney(item.totalAmount)}</strong></td>
-                  {(docKind === 'PAYMENT' || docKind === 'RECEIPT') && <td className="fin-num">{Number(item.discountAmount) > 0 ? `¥${formatMoney(item.discountAmount)}` : '—'}</td>}
-                  <td><span className={`fin-badge ${item.status.toLowerCase()}`}>{DOC_STATUS_LABELS[item.status]}</span></td>
-                  <td className="fin-wrap">{item.note || '—'}</td>
                   <td>
-                    <button type="button" className="fin-link-btn" onClick={() => { onOpenDocument(docKind, item.id); void openDetail(item.id); }}>
-                      {item.status === 'DRAFT' ? '编辑' : '查看 / 弃审'}
-                    </button>
+                    <button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>{item.number}</button>
+                    {item.status === 'DRAFT' && <span className="fin-tag amber" style={{ marginLeft: 6 }}>草稿</span>}
                   </td>
+                  <td><span className={`fin-tag ${item.docKind === 'EXPENSE' ? 'blue' : 'amber'}`}>{DOC_KIND_LABELS[item.docKind]}</span></td>
+                  <td>{scopeDisplay(item)}</td>
+                  <td className="fin-wrap">{item.docKind === 'EXPENSE' ? (item.categorySummary || item.note || '—') : (item.note || '—')}</td>
+                  <td>{item.accountSummary}</td>
+                  <td className={`fin-num ${neg ? 'fin-neg' : ''}`}>
+                    <strong>{neg ? `-¥${formatMoney(Math.abs(Number(item.totalAmount)))}` : `¥${formatMoney(item.totalAmount)}`}</strong>
+                    {hasDiscount && <span className="fin-sub-note">折让{formatMoney(item.discountAmount)}</span>}
+                  </td>
+                  <td><button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>编辑</button></td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {pageData && (
+        <div className="fin-foot">
+          <div className="fin-totals">
+            {tab === 'expenses' && (
+              <>
+                <span>净支出 <strong>¥{formatMoney(pageData.summary.totalAmount)}</strong></span>
+                <span>日常费用 <strong>¥{formatMoney(pageData.summary.primaryAmount)}</strong></span>
+                <span>往来付款 <strong>¥{formatMoney(pageData.summary.secondaryAmount)}</strong></span>
+              </>
+            )}
+            {tab === 'receipts' && (
+              <>
+                <span>净收款 <strong className="fin-pos">¥{formatMoney(pageData.summary.totalAmount)}</strong></span>
+                <span>往来回款 <strong>¥{formatMoney(pageData.summary.primaryAmount)}</strong></span>
+                <span>其他收入 <strong>¥{formatMoney(pageData.summary.secondaryAmount)}</strong></span>
+              </>
+            )}
+            {tab === 'transfers' && (
+              <span>本期转账总额 <strong>¥{formatMoney(pageData.summary.totalAmount)}</strong></span>
+            )}
+          </div>
+          <Pagination
+            page={pageData.page}
+            size={pageData.pageSize}
+            total={pageData.total}
+            unit="张"
+            pageSizes={[20, 50, 100]}
+            selectLabel="每页单据数"
+            change={setPage}
+            sizeChange={next => { setPageSize(next as 20 | 50 | 100); setPage(1); }}
+          />
         </div>
-        <div className="fin-pager">
-          <span>共 {listPage?.total ?? 0} 条 · 第 {appliedFilter.page} / {totalPages} 页</span>
-          <div className="fin-actions">
-            <button className="btn" type="button" disabled={listLoading || appliedFilter.page <= 1} onClick={() => void loadList({ ...appliedFilter, page: appliedFilter.page - 1 })}>上一页</button>
-            <button className="btn" type="button" disabled={listLoading || appliedFilter.page >= totalPages} onClick={() => void loadList({ ...appliedFilter, page: appliedFilter.page + 1 })}>下一页</button>
+      )}
+
+      {confirmVoid && (
+        <div className="fin-modal-backdrop" onClick={() => !saving && setConfirmVoid(null)}>
+          <div className="fin-modal" onClick={e => e.stopPropagation()}>
+            <div className="fin-modal-head"><h3>删除这张单据吗？</h3></div>
+            <div className="fin-modal-body">
+              <p>删除后将立即撤回单据 <strong>{confirmVoid.number}</strong> 对账户余额、往来欠款和利润表的影响。</p>
+            </div>
+            <div className="fin-modal-foot">
+              <button type="button" className="btn" disabled={saving} onClick={() => setConfirmVoid(null)}>取消</button>
+              <button type="button" className="btn primary" style={{ background: 'var(--ca-critical)', borderColor: 'var(--ca-critical)' }} disabled={saving} onClick={() => void executeVoid()}>确认删除</button>
+            </div>
           </div>
         </div>
-      </div>
-    </div>
+      )}
+    </section>
   );
 }

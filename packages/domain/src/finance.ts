@@ -14,7 +14,7 @@ export type FinanceDocKind = typeof FINANCE_DOC_KINDS[number];
 export const FINANCE_DOC_STATUSES = ["DRAFT", "APPROVED", "VOID"] as const;
 export type FinanceDocStatus = typeof FINANCE_DOC_STATUSES[number];
 
-export const FINANCE_PARTY_KINDS = ["SUPPLIER", "CUSTOMER", "OTHER_PARTY"] as const;
+export const FINANCE_PARTY_KINDS = ["SUPPLIER", "CUSTOMER"] as const;
 export type FinancePartyKind = typeof FINANCE_PARTY_KINDS[number];
 
 export const FINANCE_ADJUST_DIRECTIONS = [
@@ -25,14 +25,11 @@ export const FINANCE_ADJUST_DIRECTIONS = [
 ] as const;
 export type FinanceAdjustDirection = typeof FINANCE_ADJUST_DIRECTIONS[number];
 
-export const FINANCE_SCOPE_KINDS = ["HALL", "HQ"] as const;
+export const FINANCE_SCOPE_KINDS = ["HALL", "WAREHOUSE", "HQ"] as const;
 export type FinanceScopeKind = typeof FINANCE_SCOPE_KINDS[number];
 
 export const FINANCE_ORIGIN_KINDS = ["NATIVE", "TPLUS_HISTORY"] as const;
 export type FinanceOriginKind = typeof FINANCE_ORIGIN_KINDS[number];
-
-export const OTHER_PARTY_CATEGORIES = ["个人及内部", "银行借贷", "押金及其他"] as const;
-export type OtherPartyCategory = typeof OTHER_PARTY_CATEGORIES[number];
 
 export const FINANCE_CATEGORY_KINDS = ["EXPENSE", "INCOME"] as const;
 export type FinanceCategoryKind = typeof FINANCE_CATEGORY_KINDS[number];
@@ -50,21 +47,33 @@ export type FinanceStatGroup = typeof FINANCE_STAT_GROUPS[number];
 export const FUND_ACCOUNT_GROUPS = ["BANK_PUBLIC", "WECHAT_ALIPAY_CASH", "MALL_COUNTER"] as const;
 export type FundAccountGroup = typeof FUND_ACCOUNT_GROUPS[number];
 
+/**
+ * Option A unified document numbering:
+ * - 支出单 (日常费用 EXPENSE + 往来付款 PAYMENT) => ZC-YYYY-MM-NNNN
+ * - 收款单 (往来回款 RECEIPT + 其他收入 OTHER_INCOME) => SK-YYYY-MM-NNNN
+ * - 账户转账 (ACCOUNT_TRANSFER) => ZZ-YYYY-MM-NNNN
+ * - 登记欠账 (PARTY_ADJUST) => QZ-YYYY-MM-NNNN
+ */
 export const FINANCE_DOC_PREFIX: Readonly<Record<FinanceDocKind, string>> = Object.freeze({
-  PAYMENT: "FK",
+  EXPENSE: "ZC",
+  PAYMENT: "ZC",
   RECEIPT: "SK",
-  PARTY_ADJUST: "WL",
-  EXPENSE: "FY",
-  OTHER_INCOME: "SR",
+  OTHER_INCOME: "SK",
   ACCOUNT_TRANSFER: "ZZ",
+  PARTY_ADJUST: "QZ",
 });
 
 const MAX_ABS_MINOR = 999_999_999_999_999n;
 
 export function parseSignedMoney(value: unknown, label = "金额"): MinorAmount {
   requireDomain(typeof value === "string" && value.trim().length > 0, "INVALID_FINANCE_AMOUNT", `${label}必须是合法的金额数字`);
-  const normalized = value.trim();
-  return decimalToMinor(normalized, { scale: 2, maxAbsMinor: MAX_ABS_MINOR });
+  return decimalToMinor(value.trim(), { scale: 2, maxAbsMinor: MAX_ABS_MINOR });
+}
+
+export function parseNonZeroMoney(value: unknown, label = "金额"): MinorAmount {
+  const minor = parseSignedMoney(value, label);
+  requireDomain(minor !== 0n, "INVALID_FINANCE_AMOUNT", `${label}不能为 0`);
+  return minor;
 }
 
 export function parsePositiveMoney(value: unknown, label = "金额"): MinorAmount {
@@ -95,14 +104,22 @@ export function sumMinor(values: readonly bigint[]): bigint {
 
 /**
  * Unified net-receivable sign convention:
- *   > 0 : party owes company (应收)
- *   < 0 : company owes party (应付)
+ *   > 0 : party owes company (对方欠我 / 应收)
+ *   < 0 : company owes party (我欠对方 / 应付)
+ *
+ * Supports signed amounts natively:
+ * - PAYMENT > 0 (paying supplier/deposit): increases net receivable (reduces AP)
+ * - PAYMENT < 0 (supplier refunding us, discount locked to 0): decreases net receivable
+ * - RECEIPT > 0 (collecting from customer / borrowing from supplier): decreases net receivable
+ * - RECEIPT < 0 (refunding customer overpayment, discount locked to 0): increases net receivable
+ * - EXPENSE with party (unpaid portion = total - settled): decreases net receivable (increases AP)
  */
 export function partyNetReceivableDelta(
   docKind: FinanceDocKind,
   adjustDirection: FinanceAdjustDirection | null,
   totalMinor: bigint,
   discountMinor: bigint,
+  settledMinor = totalMinor,
 ): bigint {
   if (docKind === "PAYMENT") return totalMinor + discountMinor;
   if (docKind === "RECEIPT") return -(totalMinor + discountMinor);
@@ -110,9 +127,17 @@ export function partyNetReceivableDelta(
     if (adjustDirection === "RECEIVABLE_UP" || adjustDirection === "PAYABLE_DOWN") return totalMinor;
     if (adjustDirection === "PAYABLE_UP" || adjustDirection === "RECEIVABLE_DOWN") return -totalMinor;
   }
+  if (docKind === "EXPENSE") {
+    return -(totalMinor - settledMinor);
+  }
   return 0n;
 }
 
+/**
+ * Fund account cash delta (signed settlements supported natively):
+ * - RECEIPT / OTHER_INCOME: +settlementMinor (negative refund/loan repayment reduces balance)
+ * - PAYMENT / EXPENSE: -settlementMinor (negative refund increases balance)
+ */
 export function fundAccountDeltaForDoc(docKind: FinanceDocKind, settlementMinor: bigint): bigint {
   if (docKind === "RECEIPT" || docKind === "OTHER_INCOME") return settlementMinor;
   if (docKind === "PAYMENT" || docKind === "EXPENSE") return -settlementMinor;

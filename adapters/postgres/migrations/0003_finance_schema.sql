@@ -1,25 +1,9 @@
--- Finance module schema migration (idempotent, safe for live test/prod DBs)
+-- Finance module schema migration (idempotent, safe for fresh and previously migrated live test/prod DBs)
 BEGIN;
-
-CREATE SEQUENCE IF NOT EXISTS naijue_erp.other_party_code_sequence
-  START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
-ALTER SEQUENCE naijue_erp.other_party_code_sequence OWNER TO erp35_owner_20261110_r3;
 
 CREATE SEQUENCE IF NOT EXISTS naijue_erp.finance_document_number_seq
   START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
 ALTER SEQUENCE naijue_erp.finance_document_number_seq OWNER TO erp35_owner_20261110_r3;
-
-CREATE TABLE IF NOT EXISTS naijue_erp.other_party (
-  id uuid PRIMARY KEY,
-  code text NOT NULL UNIQUE,
-  name text NOT NULL,
-  category text NOT NULL DEFAULT '个人及内部' CHECK (category IN ('个人及内部', '银行借贷', '押金及其他')),
-  enabled boolean NOT NULL DEFAULT true,
-  version integer NOT NULL CHECK (version > 0),
-  created_at timestamp with time zone NOT NULL DEFAULT now(),
-  updated_at timestamp with time zone NOT NULL DEFAULT now()
-);
-ALTER TABLE naijue_erp.other_party OWNER TO erp35_owner_20261110_r3;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_category (
   id uuid PRIMARY KEY,
@@ -31,6 +15,8 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_category (
     'STAFF_PAYROLL', 'MALL_RENT_COMM', 'MALL_UTILITY_MISC',
     'LOGISTICS_WAREHOUSE', 'TRAVEL_OFFICE_TAX', 'INCOME_OTHER'
   )),
+  include_in_profit boolean NOT NULL DEFAULT true,
+  description text,
   is_leaf boolean NOT NULL DEFAULT true,
   enabled boolean NOT NULL DEFAULT true,
   version integer NOT NULL CHECK (version > 0),
@@ -42,20 +28,9 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_category (
 );
 ALTER TABLE naijue_erp.finance_category OWNER TO erp35_owner_20261110_r3;
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conname = 'finance_category_kind_stat_group_chk'
-      AND conrelid = 'naijue_erp.finance_category'::regclass
-  ) THEN
-    ALTER TABLE naijue_erp.finance_category
-      ADD CONSTRAINT finance_category_kind_stat_group_chk CHECK (
-        (kind = 'INCOME' AND stat_group = 'INCOME_OTHER')
-        OR (kind = 'EXPENSE' AND stat_group <> 'INCOME_OTHER')
-      );
-  END IF;
-END $$;
+ALTER TABLE naijue_erp.finance_category
+  ADD COLUMN IF NOT EXISTS include_in_profit boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS description text;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_document (
   id uuid PRIMARY KEY,
@@ -65,17 +40,18 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_document (
   )),
   business_date date NOT NULL,
   status text NOT NULL CHECK (status IN ('DRAFT', 'APPROVED', 'VOID')),
-  party_kind text CHECK (party_kind IN ('SUPPLIER', 'CUSTOMER', 'OTHER_PARTY')),
+  party_kind text CHECK (party_kind IN ('SUPPLIER', 'CUSTOMER')),
   party_id uuid,
   adjust_direction text CHECK (adjust_direction IN (
     'RECEIVABLE_UP', 'PAYABLE_UP', 'RECEIVABLE_DOWN', 'PAYABLE_DOWN'
   )),
-  scope_kind text CHECK (scope_kind IN ('HALL', 'HQ')),
+  scope_kind text CHECK (scope_kind IN ('HALL', 'WAREHOUSE', 'HQ')),
   hall_id uuid REFERENCES naijue_erp.hall(id),
   from_account_id uuid REFERENCES naijue_erp.payment_account(id),
   to_account_id uuid REFERENCES naijue_erp.payment_account(id),
-  total_amount numeric(18,2) NOT NULL CHECK (total_amount > 0),
+  total_amount numeric(18,2) NOT NULL CHECK (total_amount <> 0),
   discount_amount numeric(18,2) NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
+  exclude_from_profit boolean NOT NULL DEFAULT false,
   note text,
   origin_kind text NOT NULL DEFAULT 'NATIVE' CHECK (origin_kind IN ('NATIVE', 'TPLUS_HISTORY')),
   source_number text,
@@ -91,29 +67,36 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_document (
   version integer NOT NULL CHECK (version > 0),
   CONSTRAINT finance_document_party_check CHECK (
     (doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST') AND party_kind IS NOT NULL AND party_id IS NOT NULL)
-    OR (doc_kind NOT IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST') AND party_kind IS NULL AND party_id IS NULL)
+    OR (doc_kind = 'EXPENSE' AND ((party_kind IS NULL AND party_id IS NULL) OR (party_kind IS NOT NULL AND party_id IS NOT NULL)))
+    OR (doc_kind IN ('OTHER_INCOME', 'ACCOUNT_TRANSFER') AND party_kind IS NULL AND party_id IS NULL)
   ),
   CONSTRAINT finance_document_adjust_check CHECK (
-    (doc_kind = 'PARTY_ADJUST' AND adjust_direction IS NOT NULL)
+    (doc_kind = 'PARTY_ADJUST' AND adjust_direction IS NOT NULL AND total_amount > 0)
     OR (doc_kind <> 'PARTY_ADJUST' AND adjust_direction IS NULL)
   ),
   CONSTRAINT finance_document_transfer_check CHECK (
-    (doc_kind = 'ACCOUNT_TRANSFER' AND from_account_id IS NOT NULL AND to_account_id IS NOT NULL AND from_account_id <> to_account_id)
+    (doc_kind = 'ACCOUNT_TRANSFER' AND from_account_id IS NOT NULL AND to_account_id IS NOT NULL AND from_account_id <> to_account_id AND total_amount > 0)
     OR (doc_kind <> 'ACCOUNT_TRANSFER' AND from_account_id IS NULL AND to_account_id IS NULL)
   ),
   CONSTRAINT finance_document_expense_scope_check CHECK (
-    (doc_kind = 'EXPENSE' AND scope_kind IS NOT NULL AND ((scope_kind = 'HALL' AND hall_id IS NOT NULL) OR (scope_kind = 'HQ' AND hall_id IS NULL)))
-    OR (doc_kind <> 'EXPENSE')
+    (doc_kind = 'EXPENSE' AND scope_kind IS NOT NULL AND ((scope_kind = 'HALL' AND hall_id IS NOT NULL) OR (scope_kind IN ('WAREHOUSE', 'HQ') AND hall_id IS NULL)))
+    OR (doc_kind <> 'EXPENSE' AND scope_kind IS NULL AND hall_id IS NULL)
+  ),
+  CONSTRAINT finance_document_discount_sign_check CHECK (
+    discount_amount = 0 OR (doc_kind IN ('PAYMENT', 'RECEIPT') AND total_amount > 0)
   )
 );
 ALTER TABLE naijue_erp.finance_document OWNER TO erp35_owner_20261110_r3;
+
+ALTER TABLE naijue_erp.finance_document
+  ADD COLUMN IF NOT EXISTS exclude_from_profit boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_document_line (
   id uuid PRIMARY KEY,
   document_id uuid NOT NULL REFERENCES naijue_erp.finance_document(id) ON DELETE CASCADE,
   line_no integer NOT NULL CHECK (line_no > 0),
   category_id uuid NOT NULL REFERENCES naijue_erp.finance_category(id),
-  amount numeric(18,2) NOT NULL CHECK (amount > 0),
+  amount numeric(18,2) NOT NULL CHECK (amount <> 0),
   purpose text,
   UNIQUE (document_id, line_no)
 );
@@ -125,7 +108,7 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_document_settlement (
   line_no integer NOT NULL CHECK (line_no > 0),
   payment_account_id uuid NOT NULL REFERENCES naijue_erp.payment_account(id),
   payment_method_id uuid REFERENCES naijue_erp.payment_method(id),
-  amount numeric(18,2) NOT NULL CHECK (amount > 0),
+  amount numeric(18,2) NOT NULL CHECK (amount <> 0),
   UNIQUE (document_id, line_no)
 );
 ALTER TABLE naijue_erp.finance_document_settlement OWNER TO erp35_owner_20261110_r3;
@@ -139,7 +122,7 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_opening_fund (
 ALTER TABLE naijue_erp.finance_opening_fund OWNER TO erp35_owner_20261110_r3;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_opening_party (
-  party_kind text NOT NULL CHECK (party_kind IN ('SUPPLIER', 'CUSTOMER', 'OTHER_PARTY')),
+  party_kind text NOT NULL CHECK (party_kind IN ('SUPPLIER', 'CUSTOMER')),
   party_id uuid NOT NULL,
   opening_date date NOT NULL,
   net_receivable numeric(18,2) NOT NULL,
@@ -181,10 +164,83 @@ CREATE TABLE IF NOT EXISTS naijue_erp.finance_operation (
 );
 ALTER TABLE naijue_erp.finance_operation OWNER TO erp35_owner_20261110_r3;
 
-CREATE INDEX IF NOT EXISTS other_party_name_idx ON naijue_erp.other_party (name COLLATE "C", id);
+-- Upgrade constraints cleanly on DBs that ran an earlier draft of 0003_finance_schema.sql
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_party_kind_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document DROP CONSTRAINT finance_document_party_kind_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_document ADD CONSTRAINT finance_document_party_kind_check CHECK (party_kind IN ('SUPPLIER', 'CUSTOMER'));
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_scope_kind_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document DROP CONSTRAINT finance_document_scope_kind_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_document ADD CONSTRAINT finance_document_scope_kind_check CHECK (scope_kind IN ('HALL', 'WAREHOUSE', 'HQ'));
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_total_amount_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document DROP CONSTRAINT finance_document_total_amount_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_document ADD CONSTRAINT finance_document_total_amount_check CHECK (total_amount <> 0);
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_party_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document DROP CONSTRAINT finance_document_party_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_document ADD CONSTRAINT finance_document_party_check CHECK (
+    (doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST') AND party_kind IS NOT NULL AND party_id IS NOT NULL)
+    OR (doc_kind = 'EXPENSE' AND ((party_kind IS NULL AND party_id IS NULL) OR (party_kind IS NOT NULL AND party_id IS NOT NULL)))
+    OR (doc_kind IN ('OTHER_INCOME', 'ACCOUNT_TRANSFER') AND party_kind IS NULL AND party_id IS NULL)
+  );
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_adjust_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document DROP CONSTRAINT finance_document_adjust_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_document ADD CONSTRAINT finance_document_adjust_check CHECK (
+    (doc_kind = 'PARTY_ADJUST' AND adjust_direction IS NOT NULL AND total_amount > 0)
+    OR (doc_kind <> 'PARTY_ADJUST' AND adjust_direction IS NULL)
+  );
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_transfer_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document DROP CONSTRAINT finance_document_transfer_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_document ADD CONSTRAINT finance_document_transfer_check CHECK (
+    (doc_kind = 'ACCOUNT_TRANSFER' AND from_account_id IS NOT NULL AND to_account_id IS NOT NULL AND from_account_id <> to_account_id AND total_amount > 0)
+    OR (doc_kind <> 'ACCOUNT_TRANSFER' AND from_account_id IS NULL AND to_account_id IS NULL)
+  );
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_expense_scope_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document DROP CONSTRAINT finance_document_expense_scope_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_document ADD CONSTRAINT finance_document_expense_scope_check CHECK (
+    (doc_kind = 'EXPENSE' AND scope_kind IS NOT NULL AND ((scope_kind = 'HALL' AND hall_id IS NOT NULL) OR (scope_kind IN ('WAREHOUSE', 'HQ') AND hall_id IS NULL)))
+    OR (doc_kind <> 'EXPENSE' AND scope_kind IS NULL AND hall_id IS NULL)
+  );
+
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_discount_sign_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document ADD CONSTRAINT finance_document_discount_sign_check CHECK (
+      discount_amount = 0 OR (doc_kind IN ('PAYMENT', 'RECEIPT') AND total_amount > 0)
+    );
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_line_amount_check' AND conrelid = 'naijue_erp.finance_document_line'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document_line DROP CONSTRAINT finance_document_line_amount_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_document_line ADD CONSTRAINT finance_document_line_amount_check CHECK (amount <> 0);
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_settlement_amount_check' AND conrelid = 'naijue_erp.finance_document_settlement'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_document_settlement DROP CONSTRAINT finance_document_settlement_amount_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_document_settlement ADD CONSTRAINT finance_document_settlement_amount_check CHECK (amount <> 0);
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_opening_party_party_kind_check' AND conrelid = 'naijue_erp.finance_opening_party'::regclass) THEN
+    ALTER TABLE naijue_erp.finance_opening_party DROP CONSTRAINT finance_opening_party_party_kind_check;
+  END IF;
+  ALTER TABLE naijue_erp.finance_opening_party ADD CONSTRAINT finance_opening_party_party_kind_check CHECK (party_kind IN ('SUPPLIER', 'CUSTOMER'));
+END $$;
+
 CREATE INDEX IF NOT EXISTS finance_category_kind_code_idx ON naijue_erp.finance_category (kind, code COLLATE "C", id);
 CREATE INDEX IF NOT EXISTS finance_document_kind_date_idx ON naijue_erp.finance_document (doc_kind, business_date DESC, id);
-CREATE INDEX IF NOT EXISTS finance_document_party_approved_idx ON naijue_erp.finance_document (party_kind, party_id, business_date, id) WHERE status = 'APPROVED';
+CREATE UNIQUE INDEX IF NOT EXISTS finance_document_source_number_uidx ON naijue_erp.finance_document (source_number) WHERE source_number IS NOT NULL;
+CREATE INDEX IF NOT EXISTS finance_document_party_approved_idx ON naijue_erp.finance_document (party_kind, party_id, business_date, id) WHERE status = 'APPROVED' AND party_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS finance_document_expense_approved_idx ON naijue_erp.finance_document (business_date, scope_kind, hall_id) WHERE doc_kind IN ('EXPENSE', 'OTHER_INCOME') AND status = 'APPROVED';
 CREATE INDEX IF NOT EXISTS finance_document_transfer_from_idx ON naijue_erp.finance_document (from_account_id, business_date, id) WHERE doc_kind = 'ACCOUNT_TRANSFER' AND status = 'APPROVED';
 CREATE INDEX IF NOT EXISTS finance_document_transfer_to_idx ON naijue_erp.finance_document (to_account_id, business_date, id) WHERE doc_kind = 'ACCOUNT_TRANSFER' AND status = 'APPROVED';
@@ -200,7 +256,7 @@ DO $$
 DECLARE tbl text;
 BEGIN
   FOREACH tbl IN ARRAY ARRAY[
-    'other_party', 'finance_category', 'finance_document', 'finance_document_line',
+    'finance_category', 'finance_document', 'finance_document_line',
     'finance_document_settlement', 'finance_opening_fund', 'finance_opening_party',
     'finance_purchase_ap_bridge', 'finance_operation'
   ] LOOP
@@ -218,10 +274,9 @@ BEGIN
   END LOOP;
 END $$;
 
-GRANT USAGE, SELECT, UPDATE ON SEQUENCE naijue_erp.other_party_code_sequence TO erp_unified27_runtime_2393dbc6db9581c2;
 GRANT USAGE, SELECT, UPDATE ON SEQUENCE naijue_erp.finance_document_number_seq TO erp_unified27_runtime_2393dbc6db9581c2;
 
--- Enable FINANCE role in staff/account maintenance & payment maintenance DB triggers
+-- Enable FINANCE role in staff/account maintenance & payment/party maintenance DB triggers
 DO $$
 DECLARE fn_def text; next_def text;
 BEGIN

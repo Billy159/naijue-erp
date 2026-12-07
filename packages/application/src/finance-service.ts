@@ -5,30 +5,26 @@ import {
   FINANCE_CATEGORY_KINDS,
   FINANCE_DOC_KINDS,
   FINANCE_DOC_STATUSES,
-  FINANCE_ORIGIN_KINDS,
   FINANCE_PARTY_KINDS,
   FINANCE_SCOPE_KINDS,
   FINANCE_STAT_GROUPS,
   FUND_ACCOUNT_GROUPS,
-  OTHER_PARTY_CATEGORIES,
   formatMinorMoney,
   parseNonNegativeMoney,
+  parseNonZeroMoney,
   parsePositiveMoney,
   sumMinor,
   type FinanceAdjustDirection,
   type FinanceCategoryKind,
   type FinanceDocKind,
   type FinanceDocStatus,
-  type FinanceOriginKind,
   type FinancePartyKind,
   type FinanceScopeKind,
   type FinanceStatGroup,
   type FundAccountGroup,
-  type OtherPartyCategory,
 } from "../../domain/src/finance.ts";
 import type { ActorContext } from "./ports.ts";
 import type {
-  ExpenseStatsQuery,
   FinanceCategoryCommand,
   FinanceCategoryListQuery,
   FinanceDocumentCommand,
@@ -39,11 +35,11 @@ import type {
   FinanceQueryReader,
   FinanceStore,
   FundAccountLedgerQuery,
+  FundAccountSalesDayQuery,
   FundAccountSummaryQuery,
-  OtherPartyCommand,
-  OtherPartyListQuery,
   PartyReconciliationQuery,
   PartyStatementQuery,
+  ProfitReportQuery,
 } from "./finance-ports.ts";
 
 function bad(message: string): never {
@@ -121,24 +117,25 @@ function parsePage(r: Record<string, unknown>): { page: number; pageSize: 20 | 5
   return { page, pageSize };
 }
 
-export function parseFinanceDocumentValues(
-  input: unknown,
-  options?: { readonly allowHistoricalPartialSettlement?: boolean },
-): FinanceDocumentDraftValues {
+export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraftValues {
   const r = asObj(input, "单据内容");
   const docKind = checkEnum<FinanceDocKind>(r.docKind, FINANCE_DOC_KINDS, "单据类型");
   const businessDateVal = reqDate(r.businessDate);
   const partyKind = optEnum<FinancePartyKind>(r.partyKind, FINANCE_PARTY_KINDS, "往来方类型");
   const partyId = optUuid(r.partyId, "往来单位");
-  const adjustDirection = optEnum<FinanceAdjustDirection>(r.adjustDirection, FINANCE_ADJUST_DIRECTIONS, "挂账方向");
+  const adjustDirection = optEnum<FinanceAdjustDirection>(r.adjustDirection, FINANCE_ADJUST_DIRECTIONS, "欠款方向");
   const scopeKind = optEnum<FinanceScopeKind>(r.scopeKind, FINANCE_SCOPE_KINDS, "费用归属");
   const hallId = optUuid(r.hallId, "归属营业厅");
   const fromAccountId = optUuid(r.fromAccountId, "转出账户");
   const toAccountId = optUuid(r.toAccountId, "转入账户");
-  const totalMinor = parsePositiveMoney(r.totalAmount, "单据金额");
+
+  const totalMinor = (docKind === "ACCOUNT_TRANSFER" || docKind === "PARTY_ADJUST")
+    ? parsePositiveMoney(r.totalAmount, "单据金额")
+    : parseNonZeroMoney(r.totalAmount, "单据金额");
   const discountMinor = r.discountAmount === undefined || r.discountAmount === "" || r.discountAmount === null
     ? 0n
     : parseNonNegativeMoney(r.discountAmount, "抹零/折让金额");
+  const excludeFromProfit = Boolean(r.excludeFromProfit);
   const note = optText(r.note, 2000);
 
   const rawLines = Array.isArray(r.lines) ? r.lines : [];
@@ -149,7 +146,7 @@ export function parseFinanceDocumentValues(
     const row = asObj(item, `第 ${idx + 1} 行项目`);
     return {
       categoryId: reqUuid(row.categoryId, `第 ${idx + 1} 行项目类别`),
-      amount: formatMinorMoney(parsePositiveMoney(row.amount, `第 ${idx + 1} 行金额`)),
+      amount: formatMinorMoney(parseNonZeroMoney(row.amount, `第 ${idx + 1} 行金额`)),
       purpose: optText(row.purpose, 500),
     };
   });
@@ -159,53 +156,51 @@ export function parseFinanceDocumentValues(
     return {
       paymentAccountId: reqUuid(row.paymentAccountId, `第 ${idx + 1} 行结算账户`),
       paymentMethodId: optUuid(row.paymentMethodId, `第 ${idx + 1} 行结算方式`),
-      amount: formatMinorMoney(parsePositiveMoney(row.amount, `第 ${idx + 1} 行结算金额`)),
+      amount: formatMinorMoney(parseNonZeroMoney(row.amount, `第 ${idx + 1} 行结算金额`)),
     };
   });
 
-  const lineSum = sumMinor(lines.map(l => parsePositiveMoney(l.amount)));
-  const settleSum = sumMinor(settlements.map(s => parsePositiveMoney(s.amount)));
+  const lineSum = sumMinor(lines.map(l => parseNonZeroMoney(l.amount)));
+  const settleSum = sumMinor(settlements.map(s => parseNonZeroMoney(s.amount)));
 
   if (docKind === "PAYMENT" || docKind === "RECEIPT") {
     requireDomain(partyKind !== null && partyId !== null, "INVALID_FINANCE_INPUT", "请选择往来单位");
-    requireDomain(adjustDirection === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "单据字段与类型不匹配");
-    requireDomain(lines.length === 0, "INVALID_FINANCE_INPUT", "收付款单不需要费用项目明细");
-    requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请至少选择一个结算资金账户");
-    requireDomain(settleSum === totalMinor, "INVALID_FINANCE_INPUT", "多账户结算金额合计必须等于单据总金额");
+    requireDomain(adjustDirection === null && scopeKind === null && hallId === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "单据字段与类型不匹配");
+    requireDomain(lines.length === 0, "INVALID_FINANCE_INPUT", "往来收付款不需要项目明细");
+    requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请至少选择一个资金账户");
+    requireDomain(settleSum === totalMinor, "INVALID_FINANCE_INPUT", "账户金额合计必须等于单据总金额");
+    if (totalMinor < 0n) {
+      requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "红字退款不能填写抹零折让");
+    }
   } else if (docKind === "PARTY_ADJUST") {
-    requireDomain(partyKind !== null && partyId !== null && adjustDirection !== null, "INVALID_FINANCE_INPUT", "请选择往来单位和挂账方向");
-    requireDomain(lines.length === 0 && settlements.length === 0 && discountMinor === 0n, "INVALID_FINANCE_INPUT", "往来挂账单不涉及资金账户或折让");
-    requireDomain(fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "往来挂账单不涉及转账账户");
+    requireDomain(partyKind !== null && partyId !== null && adjustDirection !== null, "INVALID_FINANCE_INPUT", "请选择往来单位和欠款方向");
+    requireDomain(lines.length === 0 && settlements.length === 0 && discountMinor === 0n, "INVALID_FINANCE_INPUT", "登记欠账不涉及资金账户或折让");
+    requireDomain(scopeKind === null && hallId === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "登记欠账字段不匹配");
   } else if (docKind === "EXPENSE") {
-    requireDomain(partyKind === null && partyId === null && adjustDirection === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "费用支出单不需要往来单位或转账账户");
-    requireDomain(scopeKind !== null, "INVALID_FINANCE_INPUT", "请选择费用归属（指定营业厅或公司总部）");
-    requireDomain(scopeKind === "HALL" ? hallId !== null : hallId === null, "INVALID_FINANCE_INPUT", scopeKind === "HALL" ? "请选择归属营业厅" : "公司总部公共费用不能再指定营业厅");
-    requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "费用支出单不设置折让金额");
-    requireDomain(lines.length >= 1, "INVALID_FINANCE_INPUT", "请至少添加一行费用项目");
+    requireDomain((partyKind === null) === (partyId === null), "INVALID_FINANCE_INPUT", "往来单位信息不完整");
+    requireDomain(adjustDirection === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "日常费用不需要转账账户或欠款方向");
+    requireDomain(scopeKind !== null, "INVALID_FINANCE_INPUT", "请选择费用归属（营业厅、多立方总仓或总部公摊）");
+    requireDomain(scopeKind === "HALL" ? hallId !== null : hallId === null, "INVALID_FINANCE_INPUT", scopeKind === "HALL" ? "请选择归属营业厅" : "总仓或总部公摊费用不能再指定营业厅");
+    requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "日常费用不设置折让金额");
+    requireDomain(lines.length >= 1, "INVALID_FINANCE_INPUT", "请至少添加一行费用明细");
     requireDomain(lineSum === totalMinor, "INVALID_FINANCE_INPUT", "费用明细合计必须等于单据总金额");
-    if (options?.allowHistoricalPartialSettlement) {
-      requireDomain(settleSum <= totalMinor, "INVALID_FINANCE_INPUT", "历史费用单实付账户合计不能超过单据总金额");
+    if (settlements.length === 0) {
+      requireDomain(partyKind !== null && partyId !== null, "INVALID_FINANCE_INPUT", "未选择付款账户时，请填写挂账往来单位");
     } else {
-      requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请选择付款资金账户");
-      requireDomain(settleSum === totalMinor, "INVALID_FINANCE_INPUT", "费用明细合计、付款账户合计必须等于单据总金额");
+      requireDomain(settleSum === totalMinor || (partyKind !== null && partyId !== null), "INVALID_FINANCE_INPUT", "付款账户合计必须等于费用明细合计");
     }
   } else if (docKind === "OTHER_INCOME") {
-    requireDomain(partyKind === null && partyId === null && adjustDirection === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "其他收入单不需要往来单位或转账账户");
-    requireDomain(scopeKind === null && hallId === null, "INVALID_FINANCE_INPUT", "其他收入单统一归口公司总部，不指定营业厅");
-    requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "其他收入单不设置折让金额");
+    requireDomain(partyKind === null && partyId === null && adjustDirection === null && scopeKind === null && hallId === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "其他收入不需要往来单位、门店或转账账户");
+    requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "其他收入不设置折让金额");
     requireDomain(lines.length >= 1, "INVALID_FINANCE_INPUT", "请至少添加一行收入项目");
     requireDomain(lineSum === totalMinor, "INVALID_FINANCE_INPUT", "收入明细合计必须等于单据总金额");
-    if (options?.allowHistoricalPartialSettlement) {
-      requireDomain(settleSum <= totalMinor, "INVALID_FINANCE_INPUT", "历史收入单实收账户合计不能超过单据总金额");
-    } else {
-      requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请选择收款资金账户");
-      requireDomain(settleSum === totalMinor, "INVALID_FINANCE_INPUT", "收入明细合计、收款账户合计必须等于单据总金额");
-    }
+    requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请选择收款账户");
+    requireDomain(settleSum === totalMinor, "INVALID_FINANCE_INPUT", "收款账户合计必须等于收入明细合计");
   } else if (docKind === "ACCOUNT_TRANSFER") {
-    requireDomain(partyKind === null && partyId === null && adjustDirection === null, "INVALID_FINANCE_INPUT", "账户转账单不涉及往来单位");
+    requireDomain(partyKind === null && partyId === null && adjustDirection === null && scopeKind === null && hallId === null, "INVALID_FINANCE_INPUT", "账户转账不涉及往来单位或门店");
     requireDomain(fromAccountId !== null && toAccountId !== null, "INVALID_FINANCE_INPUT", "请选择转出账户和转入账户");
     requireDomain(fromAccountId !== toAccountId, "INVALID_FINANCE_INPUT", "转出账户和转入账户不能相同");
-    requireDomain(lines.length === 0 && settlements.length === 0 && discountMinor === 0n, "INVALID_FINANCE_INPUT", "账户转账单为等额互转，无明细或折让");
+    requireDomain(lines.length === 0 && settlements.length === 0 && discountMinor === 0n, "INVALID_FINANCE_INPUT", "账户转账为等额互转，无明细或折让");
   }
 
   return {
@@ -214,12 +209,13 @@ export function parseFinanceDocumentValues(
     partyKind,
     partyId,
     adjustDirection,
-    scopeKind: docKind === "EXPENSE" ? scopeKind : (scopeKind ?? null),
-    hallId: docKind === "EXPENSE" ? (scopeKind === "HALL" ? hallId : null) : hallId,
+    scopeKind: docKind === "EXPENSE" ? scopeKind : null,
+    hallId: docKind === "EXPENSE" && scopeKind === "HALL" ? hallId : null,
     fromAccountId,
     toAccountId,
     totalAmount: formatMinorMoney(totalMinor),
     discountAmount: formatMinorMoney(discountMinor),
+    excludeFromProfit: docKind === "OTHER_INCOME" ? excludeFromProfit : false,
     note,
     lines,
     settlements,
@@ -228,48 +224,22 @@ export function parseFinanceDocumentValues(
 
 export function parseFinanceDocumentCommand(input: unknown): FinanceDocumentCommand {
   const r = asObj(input);
-  const action = checkEnum(r.action, ["SAVE_DRAFT", "SAVE_AND_APPROVE", "APPROVE", "UNAPPROVE", "VOID"] as const, "操作类型");
+  const action = checkEnum(r.action, ["SAVE_DRAFT", "SAVE_AND_APPROVE", "APPROVE", "VOID"] as const, "操作类型");
   const requestKey = reqKey(r.requestKey);
   if (action === "SAVE_DRAFT" || action === "SAVE_AND_APPROVE") {
     const id = optUuid(r.id, "单据ID");
     const expectedVersion = id === null ? null : reqVersion(r.expectedVersion);
-    return {
-      action,
-      requestKey,
-      id,
-      expectedVersion,
-      values: parseFinanceDocumentValues(r.values, { allowHistoricalPartialSettlement: id !== null }),
-    };
+    const values = parseFinanceDocumentValues(r.values);
+    if (action === "SAVE_DRAFT") {
+      requireDomain(
+        values.docKind !== "ACCOUNT_TRANSFER" && values.docKind !== "PARTY_ADJUST",
+        "INVALID_FINANCE_INPUT",
+        "账户转账和登记欠账不支持暂存草稿，请直接保存",
+      );
+    }
+    return { action, requestKey, id, expectedVersion, values };
   }
   return { action, requestKey, id: reqUuid(r.id, "单据ID"), expectedVersion: reqVersion(r.expectedVersion) };
-}
-
-export function parseOtherPartyCommand(input: unknown): OtherPartyCommand {
-  const r = asObj(input);
-  const action = checkEnum(r.action, ["CREATE", "EDIT", "DISABLE", "RESTORE"] as const, "操作类型");
-  const requestKey = reqKey(r.requestKey);
-  if (action === "CREATE") {
-    return {
-      action,
-      requestKey,
-      code: optText(r.code, 64),
-      name: reqText(r.name, "往来单位名称", 200),
-      category: checkEnum<OtherPartyCategory>(r.category ?? "个人及内部", OTHER_PARTY_CATEGORIES, "往来分类"),
-      enabled: r.enabled === undefined ? true : Boolean(r.enabled),
-    };
-  }
-  if (action === "EDIT") {
-    return {
-      action,
-      requestKey,
-      id: reqUuid(r.id, "其他往来ID"),
-      expectedVersion: reqVersion(r.expectedVersion),
-      name: reqText(r.name, "往来单位名称", 200),
-      category: checkEnum<OtherPartyCategory>(r.category, OTHER_PARTY_CATEGORIES, "往来分类"),
-      enabled: Boolean(r.enabled),
-    };
-  }
-  return { action, requestKey, id: reqUuid(r.id, "其他往来ID"), expectedVersion: reqVersion(r.expectedVersion) };
 }
 
 export function parseFinanceCategoryCommand(input: unknown): FinanceCategoryCommand {
@@ -280,7 +250,7 @@ export function parseFinanceCategoryCommand(input: unknown): FinanceCategoryComm
     const kind = checkEnum<FinanceCategoryKind>(r.kind, FINANCE_CATEGORY_KINDS, "项目性质");
     const statGroup = kind === "INCOME"
       ? "INCOME_OTHER"
-      : checkEnum<FinanceStatGroup>(r.statGroup, FINANCE_STAT_GROUPS.filter(g => g !== "INCOME_OTHER"), "统计归类");
+      : checkEnum<FinanceStatGroup>(r.statGroup, FINANCE_STAT_GROUPS.filter(g => g !== "INCOME_OTHER"), "利润表大类");
     return {
       action,
       requestKey,
@@ -289,6 +259,8 @@ export function parseFinanceCategoryCommand(input: unknown): FinanceCategoryComm
       name: reqText(r.name, "项目名称", 200),
       parentId: optUuid(r.parentId, "上级分类"),
       statGroup,
+      includeInProfit: r.includeInProfit === undefined ? true : Boolean(r.includeInProfit),
+      description: optText(r.description, 300),
       enabled: r.enabled === undefined ? true : Boolean(r.enabled),
     };
   }
@@ -299,7 +271,9 @@ export function parseFinanceCategoryCommand(input: unknown): FinanceCategoryComm
       id: reqUuid(r.id, "项目ID"),
       expectedVersion: reqVersion(r.expectedVersion),
       name: reqText(r.name, "项目名称", 200),
-      statGroup: checkEnum<FinanceStatGroup>(r.statGroup, FINANCE_STAT_GROUPS, "统计归类"),
+      statGroup: checkEnum<FinanceStatGroup>(r.statGroup, FINANCE_STAT_GROUPS, "利润表大类"),
+      includeInProfit: r.includeInProfit === undefined ? true : Boolean(r.includeInProfit),
+      description: optText(r.description, 300),
       enabled: Boolean(r.enabled),
     };
   }
@@ -312,10 +286,14 @@ export function parseFinanceDocumentListQuery(input: unknown): FinanceDocumentLi
   const dateFrom = optDate(r.dateFrom, "开始");
   const dateTo = optDate(r.dateTo, "结束");
   if (dateFrom && dateTo && dateFrom > dateTo) bad("开始日期不能晚于结束日期");
+  let docKinds: readonly FinanceDocKind[] | null = null;
+  if (Array.isArray(r.docKinds) && r.docKinds.length > 0) {
+    docKinds = r.docKinds.map(k => checkEnum<FinanceDocKind>(k, FINANCE_DOC_KINDS, "单据类型"));
+  }
   return {
     docKind: r.docKind === undefined || r.docKind === "ALL" ? "ALL" : checkEnum<FinanceDocKind>(r.docKind, FINANCE_DOC_KINDS, "单据类型"),
+    docKinds,
     status: r.status === undefined || r.status === "ALL" ? "ALL" : checkEnum<FinanceDocStatus>(r.status, FINANCE_DOC_STATUSES, "状态"),
-    originKind: r.originKind === undefined || r.originKind === "ALL" ? "ALL" : checkEnum<FinanceOriginKind>(r.originKind, FINANCE_ORIGIN_KINDS, "单据来源"),
     dateFrom,
     dateTo,
     partyKind: optEnum<FinancePartyKind>(r.partyKind, FINANCE_PARTY_KINDS, "往来类型"),
@@ -329,23 +307,10 @@ export function parseFinanceDocumentListQuery(input: unknown): FinanceDocumentLi
   };
 }
 
-export function parseOtherPartyListQuery(input: unknown): OtherPartyListQuery {
-  const r = asObj(input ?? {});
-  const { page, pageSize } = parsePage(r);
-  return {
-    search: typeof r.search === "string" ? r.search.trim().slice(0, 200) : "",
-    category: r.category === undefined || r.category === "ALL" ? "ALL" : checkEnum<OtherPartyCategory>(r.category, OTHER_PARTY_CATEGORIES, "往来分类"),
-    enabled: r.enabled === undefined ? "ENABLED" : checkEnum(r.enabled, ["ALL", "ENABLED", "DISABLED"] as const, "启用状态"),
-    page,
-    pageSize,
-  };
-}
-
 export function parseFinanceCategoryListQuery(input: unknown): FinanceCategoryListQuery {
   const r = asObj(input ?? {});
   return {
     kind: r.kind === undefined || r.kind === "ALL" ? "ALL" : checkEnum<FinanceCategoryKind>(r.kind, FINANCE_CATEGORY_KINDS, "项目性质"),
-    statGroup: r.statGroup === undefined || r.statGroup === "ALL" ? "ALL" : checkEnum<FinanceStatGroup>(r.statGroup, FINANCE_STAT_GROUPS, "统计归类"),
     enabled: r.enabled === undefined ? "ALL" : checkEnum(r.enabled, ["ALL", "ENABLED", "DISABLED"] as const, "启用状态"),
     search: typeof r.search === "string" ? r.search.trim().slice(0, 200) : "",
   };
@@ -388,7 +353,7 @@ export function parseFundAccountSummaryQuery(input: unknown): FundAccountSummary
     search: typeof r.search === "string" ? r.search.trim().slice(0, 200) : "",
     dateFrom,
     dateTo,
-    onlyNonZero: r.onlyNonZero === undefined ? false : Boolean(r.onlyNonZero),
+    onlyNonZero: r.onlyNonZero === undefined ? true : Boolean(r.onlyNonZero),
   };
 }
 
@@ -397,20 +362,43 @@ export function parseFundAccountLedgerQuery(input: unknown): FundAccountLedgerQu
   const dateFrom = optDate(r.dateFrom, "开始");
   const dateTo = optDate(r.dateTo, "结束");
   if (dateFrom && dateTo && dateFrom > dateTo) bad("开始日期不能晚于结束日期");
-  return { accountId: reqUuid(r.accountId, "资金账户"), dateFrom, dateTo };
+  return {
+    accountId: reqUuid(r.accountId, "资金账户"),
+    dateFrom,
+    dateTo,
+    collapseDailySales: r.collapseDailySales === undefined ? true : Boolean(r.collapseDailySales),
+  };
 }
 
-export function parseExpenseStatsQuery(input: unknown): ExpenseStatsQuery {
+export function parseFundAccountSalesDayQuery(input: unknown): FundAccountSalesDayQuery {
+  const r = asObj(input);
+  return {
+    accountId: reqUuid(r.accountId, "资金账户"),
+    businessDate: reqDate(r.businessDate, "业务日期"),
+  };
+}
+
+export function parseProfitReportQuery(input: unknown): ProfitReportQuery {
   const r = asObj(input ?? {});
   const dateFrom = optDate(r.dateFrom, "开始");
   const dateTo = optDate(r.dateTo, "结束");
   if (dateFrom && dateTo && dateFrom > dateTo) bad("开始日期不能晚于结束日期");
+  let drillUnitKey: string | null = null;
+  if (typeof r.drillUnitKey === "string" && r.drillUnitKey.trim().length > 0) {
+    const rawKey = r.drillUnitKey.trim();
+    if (rawKey === "WAREHOUSE" || rawKey === "HQ" || rawKey === "OTHER_INCOME") {
+      drillUnitKey = rawKey;
+    } else if (rawKey.startsWith("HALL:")) {
+      drillUnitKey = `HALL:${reqUuid(rawKey.slice(5), "营业厅")}`;
+    } else {
+      bad("穿透单元标识无效");
+    }
+  }
   return {
     dateFrom,
     dateTo,
-    scopeKind: r.scopeKind === undefined || r.scopeKind === "ALL" ? "ALL" : checkEnum<FinanceScopeKind>(r.scopeKind, FINANCE_SCOPE_KINDS, "费用归属"),
-    hallId: optUuid(r.hallId, "营业厅"),
-    drillStatGroup: optEnum<FinanceStatGroup>(r.drillStatGroup, FINANCE_STAT_GROUPS, "费用分类"),
+    search: typeof r.search === "string" ? r.search.trim().slice(0, 200) : "",
+    drillUnitKey,
   };
 }
 
@@ -431,10 +419,6 @@ export function createFinanceService(deps: FinanceServiceDependencies) {
     },
     executeDocumentCommand: (actor: ActorContext, input: unknown) =>
       deps.store.executeDocumentCommand(actor, parseFinanceDocumentCommand(input), deps.now()),
-    listOtherParties: (actor: ActorContext, input: unknown, signal: AbortSignal) =>
-      deps.reader.listOtherParties(actor, parseOtherPartyListQuery(input), signal),
-    executeOtherPartyCommand: (actor: ActorContext, input: unknown) =>
-      deps.store.executeOtherPartyCommand(actor, parseOtherPartyCommand(input), deps.now()),
     listCategories: (actor: ActorContext, input: unknown, signal: AbortSignal) =>
       deps.reader.listCategories(actor, parseFinanceCategoryListQuery(input), signal),
     executeCategoryCommand: (actor: ActorContext, input: unknown) =>
@@ -447,8 +431,10 @@ export function createFinanceService(deps: FinanceServiceDependencies) {
       deps.reader.queryFundAccountSummary(actor, parseFundAccountSummaryQuery(input), signal),
     queryFundAccountLedger: (actor: ActorContext, input: unknown, signal: AbortSignal) =>
       deps.reader.queryFundAccountLedger(actor, parseFundAccountLedgerQuery(input), signal),
-    queryExpenseStats: (actor: ActorContext, input: unknown, signal: AbortSignal) =>
-      deps.reader.queryExpenseStats(actor, parseExpenseStatsQuery(input), signal),
+    queryFundAccountSalesDay: (actor: ActorContext, input: unknown, signal: AbortSignal) =>
+      deps.reader.queryFundAccountSalesDay(actor, parseFundAccountSalesDayQuery(input), signal),
+    queryProfitReport: (actor: ActorContext, input: unknown, signal: AbortSignal) =>
+      deps.reader.queryProfitReport(actor, parseProfitReportQuery(input), signal),
   });
 }
 
