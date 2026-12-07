@@ -704,7 +704,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
         name: 'stub-shadow-controls',
         setup(b) {
           b.onLoad({ filter: /ui\/source-control\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceControl = () => null; export const SourceEmpty = () => null;' }));
-          b.onLoad({ filter: /documents\/source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate = () => null; export const SourceMulti = () => null; export const SourceSingle = (p: { label: string; value: string; disabled?: boolean; change?: (v: string) => void }) => <select aria-label={p.label} disabled={p.disabled} value={p.value} onChange={e => p.change?.(e.target.value)} />;' }));
+          b.onLoad({ filter: /documents\/source-controls\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const SourceDate = () => null; export const SourceMulti = () => null; export const SourceSingle = (p: { label: string; value: string; items?: readonly { value: string; label: string }[]; disabled?: boolean; change?: (v: string) => void }) => <select aria-label={p.label} disabled={p.disabled} value={p.value} onChange={e => p.change?.(e.target.value)}>{p.items?.map(it => <option key={it.value} value={it.value}>{it.label}</option>)}</select>;' }));
           b.onLoad({ filter: /documents\/responsible-select\.tsx$/ }, () => ({ loader: 'tsx', contents: 'export const ResponsibleSelect = () => null;' }));
         },
       }],
@@ -887,6 +887,10 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     });
     const prodCandidate = dom.window.document.querySelector('[data-transfer-candidate]') as HTMLButtonElement;
     assert.ok(prodCandidate, 'Inline draft product search should list candidate');
+    const finderEl = dom.window.document.getElementById('transfer-product-finder') as HTMLElement | null;
+    assert.ok(finderEl, 'Product finder dialog must render');
+    const pfListWidth = parseInt(finderEl.style.getPropertyValue('--pf-list-width'), 10);
+    assert.ok(pfListWidth >= 300, `Product finder --pf-list-width (${pfListWidth}px) must stay >= 300px so 商品名称 never wraps or truncates to 1 char`);
     await actFn!(async () => {
       prodCandidate.click();
       await new Promise(r => setTimeout(r, 25));
@@ -1085,6 +1089,32 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       targetQtyInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     assert.equal(dom.window.document.querySelector('.purchase-scan-mode'), null, 'Purchase scan drawer must not render IN/OUT direction toggle buttons');
+    assert.equal(dom.window.document.querySelectorAll('#transfer-scan-drawer .tsd-grid-head > span').length, 7, 'Purchase scan drawer must render 7-column header including 单价');
+    assert.ok(dom.window.document.getElementById('tsd-scan-hint'), 'Purchase scan drawer must include #tsd-scan-hint below barcode input');
+    const scanDrawerRowsDom = Array.from(dom.window.document.querySelectorAll<HTMLElement>('#transfer-scan-drawer .tsd-list .tsd-row'));
+    assert.equal(scanDrawerRowsDom[0]?.children.length, 7, 'Each purchase scan drawer row must have 7 grid cells matching .tsd-grid-head');
+    // Same SKU/size rows with distinct unit prices must display distinct prices, titles, and delete aria-labels in scan drawer
+    const priceLabelsInDrawer = scanDrawerRowsDom.map(r => r.querySelector('[data-purchase-scan-price]')?.textContent);
+    assert.ok(priceLabelsInDrawer.includes('¥100.00') && priceLabelsInDrawer.includes('¥120.00'), 'Scan drawer must show distinct unit prices for split-price rows');
+    const deleteLabelsInDrawer = scanDrawerRowsDom.map(r => r.querySelector('button.tsd-delete')?.getAttribute('aria-label') ?? '');
+    assert.ok(deleteLabelsInDrawer.some(l => l.includes('¥100.00')) && deleteLabelsInDrawer.some(l => l.includes('¥120.00')), 'Scan drawer delete buttons must include unit price in aria-label');
+    assert.ok(scanDrawerRowsDom.every(r => (r.getAttribute('title') ?? '').includes('单价 ¥')), 'Scan drawer rows must include unit price in tooltip title');
+    // Switching business type after a +1 scan must NOT retroactively flip the previous scan feedback label to 数量 -1
+    const scanFeedbackTopBefore = dom.window.document.querySelector('#transfer-scan-drawer .tsd-feedback-top strong')?.textContent ?? '';
+    assert.match(scanFeedbackTopBefore, /数量 \+1/);
+    const selectSetter = Object.getOwnPropertyDescriptor((dom.window as unknown as { HTMLSelectElement: typeof HTMLSelectElement }).HTMLSelectElement.prototype, 'value')!.set!;
+    const bizSelectGuard = dom.window.document.querySelector('select[aria-label="业务类型"]') as HTMLSelectElement;
+    await actFn!(async () => {
+      selectSetter.call(bizSelectGuard, 'RETURN');
+      bizSelectGuard.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    assert.equal(bizSelectGuard.value, 'RETURN', 'Business type selector must switch to RETURN');
+    assert.match(dom.window.document.querySelector('#transfer-scan-drawer .tsd-feedback-top strong')?.textContent ?? '', /数量 \+1/, 'Switching business type must keep prior scan delta direction (+1)');
+    await actFn!(async () => {
+      selectSetter.call(bizSelectGuard, 'PURCHASE');
+      bizSelectGuard.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    assert.equal(bizSelectGuard.value, 'PURCHASE', 'Business type selector must switch back to PURCHASE');
     assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeScan + 1);
     const closeScanBtn = dom.window.document.querySelector('button[aria-label="关闭扫码抽屉"]') as HTMLButtonElement;
     await actFn!(async () => { closeScanBtn.click(); await new Promise(r => setTimeout(r, 15)); });
@@ -1096,8 +1126,14 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     const approveBtn = () => Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '审核') as HTMLButtonElement;
+    const clickApproveAndConfirm = async () => {
+      await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 10)); });
+      const confirmApproveBtn = dom.window.document.querySelector<HTMLButtonElement>('button[data-confirm-action]');
+      assert.ok(confirmApproveBtn, 'Clicking 审核 on a saved purchase draft must open ConfirmDialog before posting');
+      await actFn!(async () => { confirmApproveBtn.click(); await new Promise(r => setTimeout(r, 25)); });
+    };
     // 422 validation rejection must clear unresolved write immediately so user is never trapped
-    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    await clickApproveAndConfirm();
     assert.equal(latestUnresolved, false, 'HTTP 422 rejection must clear unresolved write flag');
     assert.equal(saveCalls.length, 1);
     assert.ok(saveCalls[0]!.purchaseId, 'SAVE must always pin a non-null purchaseId');
@@ -1106,7 +1142,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.equal(mergedSavedLine?.quantity, '2');
 
     // Next click: commits SAVE (v1->v2) on server but loses response -> unresolved stays true
-    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    await clickApproveAndConfirm();
     assert.equal(saveCalls.length, 2);
     assert.equal(approveCalls.length, 0);
     assert.equal(latestUnresolved, true, 'Uncertain transport error must keep unresolved write guarded');
@@ -1116,7 +1152,7 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
       setter.call(noteInput, '改备注2');
       noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
-    await actFn!(async () => { approveBtn().click(); await new Promise(r => setTimeout(r, 25)); });
+    await clickApproveAndConfirm();
     assert.equal(receiptCalls.length, 1, 'Retry after uncertain SAVE must check server receipt first');
     assert.equal(saveCalls.length, 3);
     assert.equal(saveCalls[2]!.expectedVersion, 2, 'After recovering committed v2 receipt, edited retry must update v2 -> v3');

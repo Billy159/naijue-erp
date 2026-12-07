@@ -152,3 +152,31 @@
   color: var(--ca-ink);
   font-variant-numeric: tabular-nums;
 }
+
+/* Purchase scan drawer: include unit price column so same-SKU distinct-price rows are unambiguous */
+#transfer-scan-drawer[data-purchase-scanner] :is(.tsd-grid-head, .tsd-row) {
+  grid-template-columns: minmax(136px, 2fr) minmax(40px, .58fr) minmax(54px, .72fr) minmax(46px, .62fr) minmax(66px, .78fr) 64px 38px;
+}
+#transfer-scan-drawer[data-purchase-scanner][data-read-only] :is(.tsd-grid-head, .tsd-row) {
+  grid-template-columns: minmax(0, 2fr) minmax(0, .58fr) minmax(0, .72fr) minmax(0, .62fr) minmax(0, .78fr) minmax(0, .72fr);
+}
+#transfer-scan-drawer[data-purchase-scanner] .tsd-grid-head > span:nth-child(5),
+#transfer-scan-drawer[data-purchase-scanner] .tsd-price {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#transfer-scan-drawer[data-purchase-scanner] .tsd-price {
+  font-size: 13px;
+  color: var(--ca-ink-2);
+}
+@media (max-width: 680px) {
+  #transfer-scan-drawer[data-purchase-scanner] :is(.tsd-grid-head, .tsd-row) {
+    grid-template-columns: minmax(72px, 1.8fr) minmax(32px, .55fr) minmax(38px, .65fr) minmax(34px, .55fr) minmax(52px, .75fr) 50px 30px;
+    gap: 4px;
+    padding-left: 12px;
+    padding-right: 10px;
+  }
+  #transfer-scan-drawer[data-purchase-scanner][data-read-only] :is(.tsd-grid-head, .tsd-row) {
+    grid-template-columns: minmax(0, 1.8fr) minmax(0, .55fr) minmax(0, .65fr) minmax(0, .55fr) minmax(0, .75fr) minmax(0, .65fr);
+  }
+}
