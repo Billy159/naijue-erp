@@ -30,7 +30,7 @@ export function createReplenishmentHttpClient(options: HttpQueryOptions) {
     withdrawOrder: (id: string, signal?: AbortSignal) => post<{ readonly order: ReplenishmentOrderDetailDto }>(`/replenishment/${encodeURIComponent(id)}/withdraw`, {}, signal),
     shipOrders: (orderIds: readonly string[], trackings: readonly string[], expectedStatus?: 'PENDING' | 'COMPLETED', signal?: AbortSignal) => post<{ readonly updatedCount: number }>('/replenishment/ship', { orderIds, trackings, ...(expectedStatus ? { expectedStatus } : {}) }, signal),
     revertOrder: (id: string, signal?: AbortSignal) => post<{ readonly ok: boolean }>(`/replenishment/${encodeURIComponent(id)}/revert`, {}, signal),
-    markPrinted: (id: string, signal?: AbortSignal, claimOnly = false) => post<{ readonly printCount: number; readonly printedAt: string | null }>(`/replenishment/${encodeURIComponent(id)}/mark-printed`, claimOnly ? { claimOnly: true } : {}, signal),
+    markPrinted: (id: string, signal?: AbortSignal) => post<{ readonly printCount: number; readonly printedAt: string }>(`/replenishment/${encodeURIComponent(id)}/mark-printed`, {}, signal),
     queryTracking: (no: string, signal?: AbortSignal) => get<ReplenishmentTrackingResultDto>(`/replenishment/tracking/${encodeURIComponent(no)}`, signal),
     getConfig: (signal?: AbortSignal) => get<{ readonly config: ReplenishmentConfigDto }>('/replenishment/config', signal),
     updateConfig: (patch: { readonly printWindowStart?: string; readonly printWindowEnd?: string; readonly bufferMinutes?: number; readonly sfSenderPhoneLast4?: string }, signal?: AbortSignal) => post<{ readonly config: ReplenishmentConfigDto }>('/replenishment/config', patch, signal),
