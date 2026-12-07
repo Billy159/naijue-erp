@@ -469,6 +469,9 @@ class FinanceImporter:
         self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, int, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_totals: dict[tuple[str, str], Decimal] = {}
         self.all_po_keys: set[tuple[str, str]] = set()
+        self.imported_expense_nums: set[str] = set()
+        self.imported_po_nums: set[str] = set()
+        self.db_po_cash_nums: set[str] = set()
 
     def load_db_context(self) -> None:
         with self.conn.cursor() as cur:
@@ -536,12 +539,11 @@ class FinanceImporter:
                     if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
                         self.legacy_po_cash_by_num[po_num].append((did_s, num_s, is_manual))
 
-            # Load whole imported sales documents with immutable original settlements for exact document-level dedup:
+            # Load whole imported/historical sales documents with immutable original settlements for exact document-level dedup:
             # 1) Prefer sealed MIGRATE_DOCUMENT audit_change snapshot (immune to post-import ERP edits/voids)
             # 2) Fallback to original T+ 销货单*.xlsx 现结 sheet ONLY for sales lacking a sealed snapshot
             # 3) Fallback to live sales_header + sales_settlement rows
-            cur.execute("SELECT EXISTS(SELECT 1 FROM naijue_erp.import_record WHERE target_type = 'SALES_HEADER' AND status = 'IMPORTED')")
-            has_sales_import_records = bool(cur.fetchone()[0])
+            # Strictly exclude native RUNTIME_LEDGER sales (import_batch_id IS NULL and no IMPORTED import_record) so native sales can NEVER suppress historical T+ receipts.
             sales_sql = """
                 SELECT h.id, h.number,
                        COALESCE(ac.after_values->'header'->>'business_date', h.business_date::text) AS business_date,
@@ -575,10 +577,16 @@ class FinanceImporter:
                   WHERE ac.id IS NULL AND ss.sales_id = h.id AND ss.amount > 0
                 ) st ON true
                 WHERE h.status IN ('APPROVED', 'DRAFT', 'VOID')
+                  AND (
+                    EXISTS (
+                      SELECT 1 FROM naijue_erp.import_record ir
+                      WHERE ir.target_type = 'SALES_HEADER' AND ir.status = 'IMPORTED' AND ir.target_id = h.id
+                    )
+                    OR h.stock_basis = 'CUTOFF_HISTORY'
+                    OR h.import_batch_id IS NOT NULL
+                  )
+                ORDER BY h.id, st.line_no
             """
-            if has_sales_import_records:
-                sales_sql += " AND EXISTS (SELECT 1 FROM naijue_erp.import_record ir WHERE ir.target_type = 'SALES_HEADER' AND ir.status = 'IMPORTED' AND ir.target_id = h.id)"
-            sales_sql += " ORDER BY h.id, st.line_no"
             cur.execute(sales_sql)
             sales_grouped: dict[str, dict[str, Any]] = {}
             for row in cur.fetchall():
@@ -685,6 +693,12 @@ class FinanceImporter:
                 self.all_po_keys.add(key)
                 if st == "APPROVED":
                     self.live_po_totals[key] = to_dec(tot)
+
+            cur.execute("SELECT DISTINCT number FROM naijue_erp.finance_purchase_ap_bridge WHERE cash_paid_amount <> 0")
+            for (pnum,) in cur.fetchall():
+                pn = clean_str(pnum)
+                if pn:
+                    self.db_po_cash_nums.add(pn)
 
     def resolve_account(self, raw: Any) -> str | None:
         s = clean_str(raw)
@@ -1559,6 +1573,7 @@ class FinanceImporter:
                 continue
             grouped[num].append(rec)
         for num, rows in grouped.items():
+            self.imported_expense_nums.add(num)
             src_key = f"FY:{num}"
             head = rows[0]
             bdate = parse_date(pick(head, "单据日期"))
@@ -1765,6 +1780,15 @@ class FinanceImporter:
                 raise ValueError(
                     f"付款单.xlsx 含「普通付款」记录，必须与 {missing_deps} 同目录联导才能准确执行源单镜像去重，拒绝单独导入以防重复记账"
                 )
+            has_db_expenses = any(k.startswith(("FY:", "BE:")) for k in self.existing_by_source)
+            if has_db_expenses and not self.imported_expense_nums:
+                raise ValueError(
+                    "费用单.xlsx 未包含任何有效单据记录（空表或仅表头），但库中已存在历史费用单，拒绝导入普通付款以防镜像重复记账"
+                )
+            if self.db_po_cash_nums and not self.imported_po_nums:
+                raise ValueError(
+                    "进货单.xlsx 未包含任何有效单据记录（空表或仅表头），但库中已存在采购桥接现结记录，拒绝导入普通付款以防镜像重复记账"
+                )
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in pay_rows:
             num = clean_str(pick(rec, "单据编号"))
@@ -1903,6 +1927,16 @@ class FinanceImporter:
         for doc in pass1_pay_docs:
             sig = settlement_signature(doc["settlements"])
             ref_kind, ref_num = doc["explicit_refs"][0]
+            if ref_kind in ("FY", None) and ref_num not in self.imported_expense_nums and (
+                f"FY:{ref_num}" in self.existing_by_source or f"BE:{ref_num}" in self.existing_by_source
+            ):
+                raise ValueError(
+                    f"付款单 {doc['num']} 明确引用了库中已存在的费用单 {ref_num}，但本次费用单.xlsx 缺少该单据，拒绝导入以防镜像重复记账"
+                )
+            if ref_kind in ("PO", None) and ref_num not in self.imported_po_nums and ref_num in self.db_po_cash_nums:
+                raise ValueError(
+                    f"付款单 {doc['num']} 明确引用了库中已存在现结的进货单 {ref_num}，但本次进货单.xlsx 缺少该单据，拒绝导入以防镜像重复记账"
+                )
             if ref_kind == "PO":
                 cands = self.purchase_cash_docs_by_num.get(ref_num, [])
             elif ref_kind == "FY":
@@ -2564,6 +2598,7 @@ class FinanceImporter:
                 continue
             grouped[num].append(rec)
         for num, rows in grouped.items():
+            self.imported_po_nums.add(num)
             head = rows[0]
             bdate = parse_date(pick(head, "单据日期"))
             raw_sup_code = pick(head, "供应商编码", "往来单位编码")
