@@ -8,7 +8,7 @@ import type { NativeTransferSaveProposal } from './native-transfer-preparation.t
 import type { DocumentSpecificationResolution } from './document-specification.ts';
 
 export type TransferAction = "SAVE" | "APPROVE" | "UNAPPROVE" | "VOID";
-export type TransferRole = "ADMIN" | "WAREHOUSE" | "SALESPERSON";
+export type TransferRole = "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
 export interface TransferActor extends ActorContext { readonly role: TransferRole }
 export interface RuntimeTransferHeader extends TransferHeaderRow {
   readonly responsibleStaffId: EntityId<"staff"> | null;

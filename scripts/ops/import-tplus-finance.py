@@ -75,14 +75,12 @@ def to_dec(val: str | None) -> Decimal:
 
 
 def excel_date_to_iso(val: str | None, fallback: str = "2024-07-01") -> str:
-    if not val:
+    if val is None or not str(val).strip():
         return fallback
     s = str(val).strip()
-    if re.match(r"^\d{4}-\d{2}-\d{2}", s):
-        return s[:10]
-    if re.match(r"^\d{4}/\d{1,2}/\d{1,2}", s):
-        parts = s.split()[0].split("/")
-        return f"{int(parts[0]):04d}-{int(parts[1]):02d}-{int(parts[2]):02d}"
+    m = re.match(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$", s)
+    if m:
+        return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
     try:
         serial = float(s)
         if 20000 <= serial <= 80000:
@@ -90,7 +88,7 @@ def excel_date_to_iso(val: str | None, fallback: str = "2024-07-01") -> str:
             return (base + dt.timedelta(days=int(serial))).isoformat()
     except ValueError:
         pass
-    return fallback
+    raise ValueError(f"Unrecognized business date value: {val!r}")
 
 
 def col_idx(ref: str) -> int:
@@ -427,12 +425,31 @@ def build_migration_sql(
         cat_id_by_key[("INCOME", code)] = cid
         cat_key_by_id[cid] = ("INCOME", code)
         enabled = r.get("停用", "0") != "1"
+        is_leaf = ("INCOME", code) not in parent_codes_used
         lines.append(
             f"INSERT INTO naijue_erp.finance_category (id, kind, code, name, parent_id, stat_group, is_leaf, enabled, version) "
-            f"VALUES ({sql_str(cid)}::uuid, 'INCOME', {sql_str(code)}, {sql_str(name)}, NULL, 'INCOME_OTHER', true, {'true' if enabled else 'false'}, 1) "
+            f"VALUES ({sql_str(cid)}::uuid, 'INCOME', {sql_str(code)}, {sql_str(name)}, NULL, 'INCOME_OTHER', {'true' if is_leaf else 'false'}, {'true' if enabled else 'false'}, 1) "
             f"ON CONFLICT (kind, code) DO UPDATE SET name = EXCLUDED.name WHERE naijue_erp.finance_category.version = 1;"
         )
         stats["income_categories"] += 1
+
+    for r in inc_cat_rows:
+        code = r.get("收入编码", "").strip()
+        pcode = r.get("上级收入编码", "").strip()
+        if code and pcode and ("INCOME", pcode) in cat_id_by_key:
+            lines.append(
+                f"UPDATE naijue_erp.finance_category c "
+                f"SET parent_id = p.id "
+                f"FROM naijue_erp.finance_category p "
+                f"WHERE c.kind = 'INCOME' AND c.code = {sql_str(code)} AND c.version = 1 "
+                f"AND p.kind = 'INCOME' AND p.code = {sql_str(pcode)};"
+            )
+        elif code and not pcode:
+            lines.append(
+                f"UPDATE naijue_erp.finance_category "
+                f"SET parent_id = NULL "
+                f"WHERE kind = 'INCOME' AND code = {sql_str(code)} AND version = 1 AND parent_id IS NOT NULL;"
+            )
 
     # Recompute is_leaf truthfully AFTER all parent_id moves/inserts so both app-added children and
     # moved children keep every category's is_leaf flag consistent with live parent_id references.

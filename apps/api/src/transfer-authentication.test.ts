@@ -4,7 +4,8 @@ import test from "node:test";
 import type { AuthenticationPrincipal } from "../../../packages/authentication/src/ports.ts";
 import type { AuthenticationService } from "../../../packages/authentication/src/service.ts";
 import { createSourceConfirmedTransferQueryAuthorization } from "../../../packages/application/src/transfer-query-service.ts";
-import type { TransferQueryAuthenticationInput } from "./transfer-query-http.ts";
+import { createTransferQueryHttpPlugin, type TransferQueryAuthenticationInput } from "./transfer-query-http.ts";
+import Fastify from "fastify";
 import { createTransferSessionAuthenticator } from "./transfer-authentication.ts";
 import { ids, sid } from "../../../tests/support/synthetic-fixtures.ts";
 
@@ -72,4 +73,48 @@ test("SYNTHETIC transfer session: caller mutation cannot replace captured HTTPS 
   assert.equal(await authenticate(fixture().input({ origin: "http://other.invalid" })), null);
   assert.deepEqual(await authenticate(fixture().input()), { accountId: ids.account, hallId: ids.hall, role: "SALESPERSON" });
   assert.equal(originalCalls, 1); assert.equal(replacedCalls, 0);
+});
+test("SYNTHETIC transfer session: valid FINANCE session authenticates cleanly and is denied with HTTP 403 by transfer authorization", async t => {
+  const f = fixture();
+  f.setPrincipal({ ...identity(), role: "FINANCE", hallId: null });
+  const financeActor = await f.authenticate(f.input());
+  assert.deepEqual(financeActor, { accountId: ids.account, hallId: null, role: "FINANCE" });
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  await app.register(createTransferQueryHttpPlugin({
+    authenticate: f.authenticate,
+    dependencies: {
+      authorization: createSourceConfirmedTransferQueryAuthorization(),
+      reader: {
+        async readTotals() { throw new Error("unused"); },
+        async readHistory() { throw new Error("unused"); },
+        async readList() { throw new Error("unused"); },
+        async readDetail() { throw new Error("unused"); },
+        async readWarehouses() { throw new Error("unused"); },
+      },
+    },
+  }));
+  const res = await app.inject({
+    method: "POST",
+    url: "/transfers/query",
+    headers: {
+      cookie: `__Host-naijue_session=${TOKEN}`,
+      origin: ORIGIN,
+      "content-type": "application/json",
+    },
+    payload: JSON.stringify({
+      filter: {
+        startDate: null,
+        endDate: null,
+        statuses: [],
+        fromWarehouseIds: [],
+        toWarehouseIds: [],
+        number: null,
+      },
+      page: 1,
+      pageSize: 20,
+    }),
+  });
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.json().error.code, "FORBIDDEN");
 });
