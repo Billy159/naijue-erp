@@ -21,23 +21,35 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const batchStorageKey = `naijue_lbl_batch:${curBatch.labelKind}:${p.title ?? 'manual'}`;
-  const [batchSessionId, setBatchSessionId] = useState(() => {
-    try { const saved = sessionStorage.getItem(batchStorageKey); if (saved) return saved; } catch { /* ignore */ }
-    const id = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    try { sessionStorage.setItem(batchStorageKey, id); } catch { /* ignore */ }
-    return id;
-  });
-  const resetBatchSession = () => {
-    const id = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    try { sessionStorage.setItem(batchStorageKey, id); } catch { /* ignore */ }
-    attemptedJobsRef.current.clear(); setBatchSessionId(id); setErrorMsg(null); setUncertainDetected(false);
+  const loadSavedSession = () => {
+    try {
+      const raw = sessionStorage.getItem(batchStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { id?: string; printed?: string[]; attempted?: Record<string, string[]> };
+        if (typeof parsed.id === 'string' && parsed.id) return { id: parsed.id, printed: Array.isArray(parsed.printed) ? parsed.printed : [], attempted: parsed.attempted && typeof parsed.attempted === 'object' ? parsed.attempted : {} };
+      }
+    } catch { /* ignore */ }
+    const fresh = { id: `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, printed: [] as string[], attempted: {} as Record<string, string[]> };
+    try { sessionStorage.setItem(batchStorageKey, JSON.stringify(fresh)); } catch { /* ignore */ }
+    return fresh;
   };
-  const [uncertainDetected, setUncertainDetected] = useState(false);
-  const [printing, setPrinting] = useState(false), printAbortRef = useRef<AbortController | null>(null), attemptedJobsRef = useRef<Map<string, string[]>>(new Map());
+  const [savedInit] = useState(loadSavedSession);
+  const [batchSessionId, setBatchSessionId] = useState(savedInit.id);
+  const [printing, setPrinting] = useState(false), printAbortRef = useRef<AbortController | null>(null);
   useEffect(() => () => { printAbortRef.current?.abort(); p.onPrintingChange?.(false); }, []);
   useEffect(() => { p.onPrintingChange?.(printing); if (!printing) return; setLabelPrintActive(true); const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; }; window.addEventListener('beforeunload', h); return () => { setLabelPrintActive(false); window.removeEventListener('beforeunload', h); }; }, [printing]);
+  const attemptedJobsRef = useRef<Map<string, string[]>>(new Map(Object.entries(savedInit.attempted)));
   const [printProgress, setPrintProgress] = useState<string | null>(null);
-  const [printedKeys, setPrintedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [printedKeys, setPrintedKeys] = useState<ReadonlySet<string>>(() => new Set(savedInit.printed));
+  const persistSession = (id: string, printed: ReadonlySet<string>) => {
+    try { sessionStorage.setItem(batchStorageKey, JSON.stringify({ id, printed: [...printed], attempted: Object.fromEntries(attemptedJobsRef.current.entries()) })); } catch { /* ignore */ }
+  };
+  const resetBatchSession = () => {
+    const id = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    attemptedJobsRef.current.clear(); const empty = new Set<string>();
+    setBatchSessionId(id); setPrintedKeys(empty); persistSession(id, empty); setErrorMsg(null); setUncertainDetected(false);
+  };
+  const [uncertainDetected, setUncertainDetected] = useState(false);
   const [staleDetected, setStaleDetected] = useState(false);
   const [refreshingStale, setRefreshingStale] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -142,7 +154,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     if (entries.some(([, keys]) => keys.some(k => unc.has(k)))) throw new Error('检测到部分规格上次打印中途异常中断，无法确认是否已出纸，已阻止自动重打；请核对打印机纸张后关闭本弹窗重新发起');
     const next = new Set(printedKeys);
     for (const [skuId, keys] of entries) { if (keys.some(k => done.has(k))) next.add(skuId); }
-    if (next.size !== printedKeys.size) setPrintedKeys(next);
+    if (next.size !== printedKeys.size) { setPrintedKeys(next); persistSession(batchSessionId, next); }
     return next;
   };
   const handleRefreshRemaining = async () => {
@@ -171,11 +183,18 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       const pending = visibleItems.filter(it => !confirmedPrinted.has(it.skuId));
       if (pending.length === 0) { setSuccessMsg('经小助手核对，当前列表规格均已打印完成，无需重复出标'); return; }
       savePreferredLabelPrinter(batch.labelKind, printerName);
+      const runningPrinted = new Set(confirmedPrinted);
       for (let i = 0; i < pending.length; i++) {
         if (ctrl.signal.aborted) break;
         const it = pending[i]!;
         setPrintProgress(`正在复核并打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
-        const shaMap = await syncTemplatesToLocalBridge(api, [it.template], ctrl.signal);
+        let shaMap: ReadonlyMap<string, string>;
+        try { shaMap = await syncTemplatesToLocalBridge(api, [it.template], ctrl.signal); }
+        catch (syncErr) {
+          const sm = syncErr instanceof Error ? syncErr.message : '';
+          if (sm.includes('更新') || sm.includes('校验和') || sm.includes('匹配')) setStaleDetected(true);
+          throw syncErr;
+        }
         if (ctrl.signal.aborted) break;
         const actualSha = shaMap.get(labelTemplateCacheKey(it.template)) ?? it.template.sha256;
         const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: it.quantity }] });
@@ -189,13 +208,16 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         const bcVal = isPrice ? it.mainBarcode : null;
         const jobKey = `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${it.quantity}`;
         const prevKeys = attemptedJobsRef.current.get(it.skuId) ?? [];
-        if (!prevKeys.includes(jobKey)) attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]);
+        if (!prevKeys.includes(jobKey)) { attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]); persistSession(batchSessionId, runningPrinted); }
         const res = await printLabelsViaBridge({ jobKey, printerName, labelKind: curBatch.labelKind, items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }] }, ctrl.signal);
         sentThisRun += res.printedCount;
-        if (!ctrl.signal.aborted) setPrintedKeys(prev => { const next = new Set(prev); next.add(it.skuId); return next; });
+        runningPrinted.add(it.skuId);
+        if (!ctrl.signal.aborted) { const snap = new Set(runningPrinted); setPrintedKeys(snap); persistSession(batchSessionId, snap); }
       }
       if (!ctrl.signal.aborted) {
-        try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
+        if (initialRequestedItems.length > 0 && initialRequestedItems.every(it => runningPrinted.has(it.skuId))) {
+          try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
+        }
         setSuccessMsg(`已发送 ${sentThisRun} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(sentThisRun);
       }
     } catch (err) {
