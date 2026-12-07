@@ -251,6 +251,7 @@ export interface FinanceDocumentDetail {
   readonly partyId: string | null;
   readonly partyName: string | null;
   readonly partyCurrentNetReceivable: string | null;
+  readonly companionPartyDelta?: string | null;
   readonly adjustDirection: FinanceAdjustDirection | null;
   readonly scopeKind: FinanceScopeKind | null;
   readonly hallId: string | null;

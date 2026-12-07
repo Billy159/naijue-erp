@@ -511,6 +511,24 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         partyCurrentNetReceivable = formatMinorMoney(toMinor(balRes.bal));
       }
 
+      let companionPartyDelta: string | null = null;
+      if (r.origin_kind === "TPLUS_HISTORY" && (r.doc_kind === "PAYMENT" || r.doc_kind === "RECEIPT")) {
+        const drRows = (await query(
+          `SELECT adjust_direction, total_amount::text AS total_amount
+           FROM naijue_erp.finance_document
+           WHERE number = $1 AND origin_kind = 'TPLUS_HISTORY' AND doc_kind = 'PARTY_ADJUST' AND status <> 'VOID'`,
+          [`${String(r.number)}-DR`],
+        )).rows;
+        if (drRows.length === 1) {
+          const dr = drRows[0]!;
+          const drMinor = toMinor(dr.total_amount);
+          const signed = (dr.adjust_direction === "RECEIVABLE_UP" || dr.adjust_direction === "PAYABLE_DOWN")
+            ? drMinor
+            : -drMinor;
+          companionPartyDelta = formatMinorMoney(signed);
+        }
+      }
+
       return {
         id: String(r.id),
         number: String(r.number),
@@ -523,6 +541,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         partyId: r.party_id ? String(r.party_id) : null,
         partyName: r.party_name ? String(r.party_name) : null,
         partyCurrentNetReceivable,
+        companionPartyDelta,
         adjustDirection: r.adjust_direction ? (r.adjust_direction as FinanceAdjustDirection) : null,
         scopeKind: r.scope_kind ? (r.scope_kind as FinanceScopeKind) : null,
         hallId: r.hall_id ? String(r.hall_id) : null,

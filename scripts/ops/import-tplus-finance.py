@@ -631,7 +631,9 @@ def build_migration_sql(
                 f"VALUES ({sql_str(bid)}::uuid, {sql_str(num)}, {sql_str(str(info['date']))}::date, {sql_str(str(info['btype']))}, "
                 f"{sql_str(sup_id)}::uuid, {payable}, {cash_paid}, {sql_str(cash_acc) + '::uuid' if cash_acc else 'NULL'}, "
                 f"{sql_str(info['wh'] if isinstance(info['wh'], str) else None)}, {sql_str(info['note'] if isinstance(info['note'], str) else None)}, 'APPROVED') "
-                f"ON CONFLICT (number) DO UPDATE SET payable_amount = EXCLUDED.payable_amount, cash_paid_amount = EXCLUDED.cash_paid_amount, payment_account_id = EXCLUDED.payment_account_id;"
+                f"ON CONFLICT (number) DO UPDATE SET business_date = EXCLUDED.business_date, business_type = EXCLUDED.business_type, "
+                f"supplier_id = EXCLUDED.supplier_id, payable_amount = EXCLUDED.payable_amount, cash_paid_amount = EXCLUDED.cash_paid_amount, "
+                f"payment_account_id = EXCLUDED.payment_account_id, warehouse_name = EXCLUDED.warehouse_name, note = EXCLUDED.note;"
             )
             stats["purchase_bridge"] += 1
 
@@ -975,6 +977,17 @@ def build_migration_sql(
                             f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
                             f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
                         )
+                else:
+                    lines.append(
+                        f"DELETE FROM naijue_erp.finance_document "
+                        f"WHERE number = {sql_str(f'T-{num}-AP')} AND origin_kind = 'TPLUS_HISTORY' "
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                    )
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE number = {sql_str(f'T-{num}-RF')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"AND doc_kind = 'RECEIPT' AND version = 1;"
+                )
                 continue
 
             total = net_bill

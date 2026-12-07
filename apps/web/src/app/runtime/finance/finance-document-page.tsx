@@ -298,18 +298,24 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
     return Number.isFinite(v) && v > 0 ? v : 0;
   }, [draft, docKind]);
 
+  const companionPartyDelta = useMemo(() => {
+    if (!draft?.id || detailMeta?.id !== draft.id || !detailMeta.companionPartyDelta) return 0;
+    const n = Number(detailMeta.companionPartyDelta);
+    return Number.isFinite(n) ? n : 0;
+  }, [draft?.id, detailMeta]);
+
   const projectedPartyBalance = useMemo(() => {
     if (!selectedParty || !draft) return null;
     const base = Number(selectedParty.netReceivable);
     const disc = Number(draft.discountAmount || 0);
     const amt = computedTotal;
-    if (docKind === 'PAYMENT') return base + amt + (Number.isFinite(disc) ? disc : 0);
-    if (docKind === 'RECEIPT') return base - amt - (Number.isFinite(disc) ? disc : 0);
+    if (docKind === 'PAYMENT') return base + amt + (Number.isFinite(disc) ? disc : 0) + companionPartyDelta;
+    if (docKind === 'RECEIPT') return base - amt - (Number.isFinite(disc) ? disc : 0) + companionPartyDelta;
     if (docKind === 'PARTY_ADJUST') {
       return (draft.adjustDirection === 'RECEIVABLE_UP' || draft.adjustDirection === 'PAYABLE_DOWN') ? base + amt : base - amt;
     }
     return base;
-  }, [selectedParty, draft, computedTotal, docKind]);
+  }, [selectedParty, draft, computedTotal, docKind, companionPartyDelta]);
 
   const buildPayloadValues = (d: EditorDraft): FinanceDocumentDraftValues => {
     const isLineDoc = docKind === 'EXPENSE' || docKind === 'OTHER_INCOME';
@@ -534,6 +540,11 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
                         <strong style={{ marginLeft: 6, color: nextBal.tone === 'payable' ? '#d9534f' : nextBal.tone === 'receivable' ? '#165dff' : '#009a29' }}>
                           {nextBal.label} ¥{nextBal.amount}
                         </strong>
+                        {companionPartyDelta !== 0 && (
+                          <span className="fin-sub" style={{ marginLeft: 6 }}>
+                            （含联动历史折让调账 ¥{formatMoney(Math.abs(companionPartyDelta))}）
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
