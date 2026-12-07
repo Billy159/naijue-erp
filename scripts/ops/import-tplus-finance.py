@@ -193,7 +193,19 @@ def _has_known_tplus_headers(rows: list[dict[str, Any]]) -> bool:
     )
 
 
-def read_sheet_rows(path: Path, sheet_name: str | None = None) -> list[dict[str, Any]]:
+def _matches_col_groups(rows: list[dict[str, Any]], col_groups: tuple[tuple[str, ...], ...]) -> bool:
+    if not rows:
+        return False
+    cols = set(rows[0].keys())
+    return all(any(c in cols for c in grp) for grp in col_groups)
+
+
+def read_sheet_rows(
+    path: Path,
+    sheet_name: str | None = None,
+    *,
+    required_col_groups: tuple[tuple[str, ...], ...] = (),
+) -> list[dict[str, Any]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         if sheet_name:
@@ -212,7 +224,10 @@ def read_sheet_rows(path: Path, sheet_name: str | None = None) -> list[dict[str,
             rows = _parse_ws_rows(wb[name])
             if not rows:
                 continue
-            if _has_known_tplus_headers(rows):
+            if required_col_groups:
+                if _matches_col_groups(rows, required_col_groups):
+                    return rows
+            elif _has_known_tplus_headers(rows):
                 return rows
             if fallback_rows is None:
                 fallback_rows = rows
@@ -516,7 +531,9 @@ class FinanceImporter:
             # Load optional T+ 销货单*.xlsx creation timestamps so causal dedup matches T+ 创建时间 even when DB created_at is import time
             sales_ts_by_num: dict[str, float] = {}
             for sf_str in sorted(glob.glob(str(self.data_dir / "**" / "销货单*.xlsx"), recursive=True)):
-                for srec in read_sheet_rows(Path(sf_str)):
+                if Path(sf_str).name.startswith("~$"):
+                    continue
+                for srec in read_sheet_rows(Path(sf_str), required_col_groups=(("单据编号",),)):
                     snum = clean_str(pick(srec, "单据编号"))
                     if not snum or snum in sales_ts_by_num:
                         continue
@@ -715,7 +732,10 @@ class FinanceImporter:
         # 2) Import T+ 费用.xlsx (legacy codes enabled=false unless canonical)
         exp_file = find_file(self.data_dir, "费用.xlsx")
         if exp_file:
-            for rec in read_sheet_rows(exp_file):
+            exp_cat_rows = read_sheet_rows(exp_file, required_col_groups=(("编码", "费用编码"), ("名称", "费用名称")))
+            assert_has_any_column(exp_cat_rows, ("编码", "费用编码"), exp_file.name)
+            assert_has_any_column(exp_cat_rows, ("名称", "费用名称"), exp_file.name)
+            for rec in exp_cat_rows:
                 code = clean_str(pick(rec, "编码", "费用编码"))
                 name = clean_str(pick(rec, "名称", "费用名称"))
                 if not code or not name:
@@ -728,7 +748,10 @@ class FinanceImporter:
         # 3) Import T+ 收入.xlsx (all 5 enabled; 004 贷款 include_in_profit=false)
         inc_file = find_file(self.data_dir, "收入.xlsx")
         if inc_file:
-            for rec in read_sheet_rows(inc_file):
+            inc_cat_rows = read_sheet_rows(inc_file, required_col_groups=(("编码", "收入编码"), ("名称", "收入名称")))
+            assert_has_any_column(inc_cat_rows, ("编码", "收入编码"), inc_file.name)
+            assert_has_any_column(inc_cat_rows, ("名称", "收入名称"), inc_file.name)
+            for rec in inc_cat_rows:
                 code = clean_str(pick(rec, "编码", "收入编码"))
                 name = clean_str(pick(rec, "名称", "收入名称"))
                 if not code or not name:
@@ -773,8 +796,8 @@ class FinanceImporter:
                         fund_totals[acc_id] = (eff_date, prev_amt + amt)
                     else:
                         fund_totals[acc_id] = (bdate, amt)
-            if parsed_fund_sheets == 0:
-                raise ValueError(f"资金期初余额工作簿 {fund_file.name} 未包含任何有效数据行，拒绝清空已有资金期初余额")
+            if parsed_fund_sheets == 0 or not fund_totals:
+                raise ValueError(f"资金期初余额工作簿 {fund_file.name} 未解析出任何有效账户期初余额，拒绝清空已有资金期初余额")
             for acc_id, (bdate, amt) in fund_totals.items():
                 with self.conn.cursor() as cur:
                     cur.execute(
@@ -807,13 +830,6 @@ class FinanceImporter:
                 is_ar_sheet = "应收" in sheet_name and "应付" not in sheet_name
                 is_ap_sheet = "应付" in sheet_name and "应收" not in sheet_name
                 if is_ar_sheet:
-                    saw_ar_sheet = True
-                elif is_ap_sheet:
-                    saw_ap_sheet = True
-                else:
-                    saw_combined_sheet = True
-                parsed_party_sheets += 1
-                if is_ar_sheet:
                     assert_has_any_column(
                         rows,
                         ("期初余额", "应收余额", "期初应收", "应收账款", "期初收入单", "其它应收", "其他应收", "预收账款"),
@@ -835,6 +851,7 @@ class FinanceImporter:
                         f"{party_file.name}[{sheet_name}]",
                     )
                 prefer = "SUPPLIER" if is_ap_sheet else "CUSTOMER"
+                sheet_valid_rows = 0
                 for rec in rows:
                     code_raw = pick(rec, "结算客户编码", "客户编码", "供应商编码", "往来单位编码", "编码")
                     name_raw = pick(rec, "结算客户", "客户", "供应商", "往来单位", "往来单位名称", "名称")
@@ -906,14 +923,40 @@ class FinanceImporter:
                         party_totals[party] = (eff_date, prev_net + net_delta)
                     else:
                         party_totals[party] = (bdate, net_delta)
-            if parsed_party_sheets == 0:
-                raise ValueError(f"往来期初余额工作簿 {party_file.name} 未包含任何有效数据行，拒绝清空已有往来期初余额")
+                    sheet_valid_rows += 1
+                if sheet_valid_rows > 0:
+                    parsed_party_sheets += 1
+                    if is_ar_sheet:
+                        saw_ar_sheet = True
+                    elif is_ap_sheet:
+                        saw_ap_sheet = True
+                    else:
+                        saw_combined_sheet = True
+            if parsed_party_sheets == 0 or not party_totals:
+                raise ValueError(f"往来期初余额工作簿 {party_file.name} 未解析出任何有效往来单位期初余额，拒绝清空已有往来期初余额")
             is_full_party_opening = saw_combined_sheet or (saw_ar_sheet and saw_ap_sheet)
             opening_note = (
                 "T+ 期初往来余额"
                 if is_full_party_opening
                 else ("T+ 期初应收余额" if saw_ar_sheet else "T+ 期初应付余额")
             )
+            keep_keys = [f"{pk}:{pid}" for pk, pid in party_totals.keys()]
+            if not is_full_party_opening:
+                conflict_notes = ("T+ 期初应付余额", "T+ 期初往来余额") if saw_ar_sheet else ("T+ 期初应收余额", "T+ 期初往来余额")
+                with self.conn.cursor() as cur:
+                    cur.execute(
+                        """SELECT party_kind, party_id::text, note, net_receivable
+                           FROM naijue_erp.finance_opening_party
+                           WHERE (party_kind || ':' || party_id::text) = ANY(%s::text[])
+                             AND note = ANY(%s::text[])""",
+                        (keep_keys, list(conflict_notes)),
+                    )
+                    conflicts = cur.fetchall()
+                if conflicts:
+                    c0 = conflicts[0]
+                    raise ValueError(
+                        f"往来期初单边导入冲突: 往来单位 {c0[0]}:{c0[1]} 已存在 {c0[2]!r} ({c0[3]})，单边重导会覆盖另一侧余额；请将应收与应付合并在同一份往来期初工作簿后再导入"
+                    )
             for (pkind, pid), (bdate, net) in party_totals.items():
                 with self.conn.cursor() as cur:
                     cur.execute(
@@ -923,7 +966,6 @@ class FinanceImporter:
                         (pkind, pid, bdate, net, opening_note),
                     )
                 self.stats["opening_party"] += 1
-            keep_keys = [f"{pk}:{pid}" for pk, pid in party_totals.keys()]
             with self.conn.cursor() as cur:
                 if is_full_party_opening:
                     if keep_keys:
@@ -1302,7 +1344,7 @@ class FinanceImporter:
         if not fpath:
             return
         has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath, ("付款金额", "现结金额", "实付金额", "金额"))
-        exp_rows = read_sheet_rows(fpath)
+        exp_rows = read_sheet_rows(fpath, required_col_groups=(("单据编号",), ("含税金额", "金额", "费用金额")))
         assert_has_any_column(exp_rows, ("含税金额", "金额", "费用金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in exp_rows:
@@ -1574,7 +1616,7 @@ class FinanceImporter:
         if not fpath:
             return
         writeoffs_by_num = read_writeoff_sheet(fpath)
-        pay_rows = read_sheet_rows(fpath)
+        pay_rows = read_sheet_rows(fpath, required_col_groups=(("单据编号",), ("付款金额", "实付金额", "金额")))
         assert_has_any_column(pay_rows, ("付款金额", "实付金额", "金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in pay_rows:
@@ -1837,7 +1879,7 @@ class FinanceImporter:
         if not fpath:
             return
         writeoffs_by_num = read_writeoff_sheet(fpath)
-        rcpt_rows = read_sheet_rows(fpath)
+        rcpt_rows = read_sheet_rows(fpath, required_col_groups=(("单据编号",), ("收款金额", "实收金额", "金额")))
         assert_has_any_column(rcpt_rows, ("收款金额", "实收金额", "金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in rcpt_rows:
@@ -2075,7 +2117,7 @@ class FinanceImporter:
         if not fpath:
             return
         has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath, ("收款金额", "现结金额", "实收金额", "金额"))
-        inc_rows = read_sheet_rows(fpath)
+        inc_rows = read_sheet_rows(fpath, required_col_groups=(("单据编号",), ("含税金额", "金额", "收入金额")))
         assert_has_any_column(inc_rows, ("含税金额", "金额", "收入金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in inc_rows:
@@ -2197,7 +2239,7 @@ class FinanceImporter:
         # 1) 银行存取款单 -> ACCOUNT_TRANSFER (ZZ-)
         tr_file = find_file(self.data_dir, "*银行存取款*.xlsx")
         if tr_file:
-            tr_rows = read_sheet_rows(tr_file)
+            tr_rows = read_sheet_rows(tr_file, required_col_groups=(("单据编号",), ("金额", "转账金额")))
             assert_has_any_column(tr_rows, ("金额", "转账金额"), tr_file.name)
             seen_tr_nums: set[str] = set()
             for rec in tr_rows:
@@ -2242,7 +2284,7 @@ class FinanceImporter:
         # 2) 其他应收单 -> PARTY_ADJUST (QZ-)
         ar_file = find_file(self.data_dir, "*其他应收*.xlsx")
         if ar_file:
-            ar_rows = read_sheet_rows(ar_file)
+            ar_rows = read_sheet_rows(ar_file, required_col_groups=(("单据编号",), ("金额", "应收金额", "总金额")))
             assert_has_any_column(ar_rows, ("金额", "应收金额", "总金额"), ar_file.name)
             seen_ar_nums: set[str] = set()
             for rec in ar_rows:
@@ -2284,7 +2326,7 @@ class FinanceImporter:
         # 3) 其他应付单 -> RECEIPT (SK-) if bank account present (e.g. 305程杨借入), else PARTY_ADJUST (QZ-)
         ap_file = find_file(self.data_dir, "*其他应付*.xlsx")
         if ap_file:
-            ap_rows = read_sheet_rows(ap_file)
+            ap_rows = read_sheet_rows(ap_file, required_col_groups=(("单据编号",), ("金额", "应付金额", "总金额")))
             assert_has_any_column(ap_rows, ("金额", "应付金额", "总金额"), ap_file.name)
             seen_ap_nums: set[str] = set()
             for rec in ap_rows:
@@ -2358,7 +2400,7 @@ class FinanceImporter:
         if not fpath:
             return
         has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath, ("付款金额", "现结金额", "实付金额", "金额"))
-        po_rows = read_sheet_rows(fpath)
+        po_rows = read_sheet_rows(fpath, required_col_groups=(("单据编号",), ("含税金额", "金额", "价税合计", "含税总金额")))
         assert_has_any_column(po_rows, ("含税金额", "金额", "价税合计", "含税总金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         last_num = ""
