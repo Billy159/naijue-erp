@@ -561,7 +561,7 @@ def build_migration_sql(
 
     # 4. Opening Party Balances (导出数据3.zip -> 往来期初余额.xlsx: 应收期初 + 应付期初)
     party_open_sheets = read_zip_member_xlsx(z3, "往来期初余额.xlsx")
-    opening_party_net: dict[tuple[str, str], tuple[str, Decimal]] = {}
+    opening_party_net: dict[tuple[str, str], tuple[str | None, Decimal]] = {}
 
     for sheet_name, raw_rows in party_open_sheets.items():
         is_ap = "应付" in sheet_name
@@ -617,12 +617,16 @@ def build_migration_sql(
             # Convention: net_receivable > 0 means party owes company; < 0 means company owes party.
             # In T+ 应收期初, positive = party owes us (+bal); in T+ 应付期初, positive = we owe supplier (-bal).
             delta = -bal if is_ap else bal
-            prev_date, prev_val = opening_party_net.get((pkind, pid), (odate, ZERO))
-            opening_party_net[(pkind, pid)] = (min(prev_date, odate), prev_val + delta)
+            prev_date, prev_val = opening_party_net.get((pkind, pid), (None, ZERO))
+            if delta == ZERO:
+                opening_party_net[(pkind, pid)] = (prev_date, prev_val)
+            else:
+                next_date = odate if prev_date is None else min(prev_date, odate)
+                opening_party_net[(pkind, pid)] = (next_date, prev_val + delta)
 
     lines.append("CREATE TEMP TABLE _tplus_opening_parties (party_kind text NOT NULL, party_id uuid NOT NULL, PRIMARY KEY (party_kind, party_id)) ON COMMIT DROP;")
     for (pkind, pid), (odate, net_val) in opening_party_net.items():
-        if net_val == ZERO:
+        if net_val == ZERO or odate is None:
             lines.append(
                 f"DELETE FROM naijue_erp.finance_opening_party "
                 f"WHERE party_kind = {sql_str(pkind)} AND party_id = {sql_party_id_expr(pkind, pid)};"
@@ -684,8 +688,11 @@ def build_migration_sql(
             else:
                 ps_grouped[num]["payable"] = Decimal(ps_grouped[num]["payable"]) + amt  # type: ignore[arg-type]
 
+        orphan_ps_cash = sorted(set(ps_cash_by_num) - set(ps_grouped))
+        if orphan_ps_cash:
+            raise ValueError(f"Orphan purchase cash settlement rows without matching purchase header: {orphan_ps_cash[:5]}")
         ps_cash_docs: list[tuple[str, str, str, str, list[tuple[Decimal, str]], str | None]] = []
-        ps_non_supplier_adjusts: list[tuple[str, str, str, str, Decimal, str | None]] = []
+        ps_non_supplier_adjusts: list[tuple[str, str, str, str, Decimal, str | None, str | None]] = []
         for num, info in ps_grouped.items():
             if num in ps_unmatched_cash:
                 raise ValueError(f"Unmatched payment account on purchase document {num}; aborting to avoid stale bridge/ledger rows")
@@ -698,10 +705,15 @@ def build_migration_sql(
             payable = Decimal(info["payable"])  # type: ignore[arg-type]
             cash_rows = ps_cash_by_num.get(num, [])
             if pkind != "SUPPLIER":
-                # Counterparty is not in naijue_erp.supplier (e.g. non-supplier vendor or retail return):
-                # clear any stale bridge row and record payable + consolidated cash doc via finance_document.
+                # Counterparty is not in naijue_erp.supplier: symmetric guard ensures we never split an edited
+                # supplier T-{num}-CASH/#CASH% payment from its supplier purchase bridge.
+                edited_supplier_cash_guard = (
+                    f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
+                    f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 AND d.party_kind = 'SUPPLIER' "
+                    f"AND (d.number = {sql_str(f'T-{num}-CASH')} OR d.number LIKE {sql_str(f'T-{num}#CASH%')}))"
+                )
                 lines.append(
-                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)};"
+                    f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)} AND {edited_supplier_cash_guard};"
                 )
                 if payable != ZERO:
                     ps_non_supplier_adjusts.append((
@@ -711,14 +723,15 @@ def build_migration_sql(
                         pid,
                         payable,
                         info["note"] if isinstance(info["note"], str) else None,
+                        edited_supplier_cash_guard,
                     ))
                 else:
                     lines.append(
                         f"DELETE FROM naijue_erp.finance_document "
                         f"WHERE number = {sql_str(f'T-{num}-PS')} AND origin_kind = 'TPLUS_HISTORY' "
-                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                        f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_supplier_cash_guard};"
                     )
-                ps_cash_docs.append((num, str(info["date"]), pkind, pid, cash_rows, None))
+                ps_cash_docs.append((num, str(info["date"]), pkind, pid, cash_rows, edited_supplier_cash_guard))
                 stats["non_supplier_purchase_docs"] += 1
                 continue
             sup_id = pid
@@ -898,7 +911,7 @@ def build_migration_sql(
             )
 
     # Emit non-supplier purchase adjustments and consolidated multi-account purchase cash settlements
-    for pnum, pdate, pkind, pid, payable_amt, pnote in (ps_non_supplier_adjusts if os.path.exists(purchase_xlsx) else []):
+    for pnum, pdate, pkind, pid, payable_amt, pnote, ps_guard in (ps_non_supplier_adjusts if os.path.exists(purchase_xlsx) else []):
         emit_finance_doc(
             doc_key=f"TPLUS_PS_NS:{pnum}",
             number=f"T-{pnum}-PS",
@@ -910,6 +923,7 @@ def build_migration_sql(
             total_amount=abs(payable_amt),
             note=f"[原T+非供应商进货单挂账] {pnote or pnum}",
             source_number=pnum,
+            where_sql_guard=ps_guard,
         )
     for pnum, pdate, pkind, pid, cash_rows, sql_guard in (ps_cash_docs if os.path.exists(purchase_xlsx) else []):
         # Guard against any legacy split T-{pnum}#CASH% row already edited by an operator (version > 1), regardless of party_kind
@@ -1084,6 +1098,9 @@ def build_migration_sql(
                 return -sum((a for _, a, _ in neg), ZERO), neg
             return ZERO, []
 
+        orphan_be_cash = sorted(set(be_cash_by_num) - set(be_grouped))
+        if orphan_be_cash:
+            raise ValueError(f"Orphan expense cash settlement rows without matching expense header: {orphan_be_cash[:5]}")
         for num, info in be_grouped.items():
             if num in be_unmatched_cash:
                 raise ValueError(f"Unmatched payment account on expense document {num}; aborting to avoid stale ledger rows")
@@ -1731,6 +1748,9 @@ def build_migration_sql(
                 }
             sr_grouped[num]["lines"].append((icode, iname, amt))  # type: ignore[union-attr]
 
+        orphan_sr_cash = sorted(set(sr_cash_by_num) - set(sr_grouped))
+        if orphan_sr_cash:
+            raise ValueError(f"Orphan income cash settlement rows without matching income header: {orphan_sr_cash[:5]}")
         for num, info in sr_grouped.items():
             if num in sr_unmatched_cash:
                 raise ValueError(f"Unmatched payment account on income document {num}; aborting to avoid stale ledger rows")
