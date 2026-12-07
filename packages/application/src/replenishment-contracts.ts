@@ -27,7 +27,7 @@ export interface ReplenishmentStorePort {
   createOrder(input: ReplenishmentCreateInput, actorAccountId: string | null): Promise<ReplenishmentOrderDetailDto>;
   listOrders(filter: ReplenishmentListFilter, restrictHallId: string | null): Promise<ReplenishmentListPageDto>;
   getOrderDetail(orderId: string, restrictHallId: string | null): Promise<ReplenishmentOrderDetailDto | null>;
-  withdrawOrder(orderId: string, restrictHallId: string | null): Promise<ReplenishmentOrderDetailDto>;
+  withdrawOrder(orderId: string, restrictHallId: string | null, requireSource?: ReplenishmentSource): Promise<ReplenishmentOrderDetailDto>;
   shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string): Promise<{ readonly updatedCount: number }>;
   revertToPending(orderId: string): Promise<void>;
   markPrinted(orderId: string): Promise<{ readonly printCount: number; readonly printedAt: string }>;

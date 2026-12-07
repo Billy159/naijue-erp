@@ -47,13 +47,20 @@ function Find-TargetPrinter { $l=Get-CimInstance Win32_Printer -ErrorAction Sile
 function Get-PrinterHealth($p) { if(-not $p){return @{status='ERROR';msg='未找到 HP 1106 打印机'}}; if($p.WorkOffline -or $p.PrinterStatus -eq 7){return @{status='ERROR';msg='打印机脱机'}}; if($p.DetectedErrorState -in @(4,5,6,8,9)){return @{status='ERROR';msg='打印机缺纸或卡纸'}}; return @{status='ONLINE';msg=''} }
 function Print-ReplenishmentOrder($pn,$o) {
   $doc=[System.Drawing.Printing.PrintDocument]::new(); $doc.PrinterSettings.PrinterName=$pn; $doc.DocumentName="Naijue-BH-$($o.number)"
-  $doc.add_PrintPage({ param($s,$e); $g=$e.Graphics; $ox=45; $y=40; $w=700; $pen=[System.Drawing.Pen]::new([System.Drawing.Color]::Black,0.8); $br=[System.Drawing.Brushes]::Black; $sfC=[System.Drawing.StringFormat]::new(); $sfC.Alignment='Center'; $sfC.LineAlignment='Center'
+  $script:grps=@($o.lines|Group-Object{"$($_.productCode)|$($_.colorName)|$($_.fitName)"}); $script:szs=@($o.lines|ForEach-Object{$_.sizeName}|Select-Object -Unique); $script:ri=0; $script:pg=1
+  $doc.add_PrintPage({ param($s,$e); $g=$e.Graphics; $ox=45; $y=40; $w=700; $maxY=$e.MarginBounds.Bottom-20; if($maxY -lt 900){$maxY=1040}; $pen=[System.Drawing.Pen]::new([System.Drawing.Color]::Black,0.8); $br=[System.Drawing.Brushes]::Black; $sfC=[System.Drawing.StringFormat]::new(); $sfC.Alignment='Center'; $sfC.LineAlignment='Center'
     $fT=[System.Drawing.Font]::new('SimSun',16,[System.Drawing.FontStyle]::Bold); $fS=[System.Drawing.Font]::new('SimSun',18,[System.Drawing.FontStyle]::Bold); $fM=[System.Drawing.Font]::new('SimSun',10); $fB=[System.Drawing.Font]::new('SimSun',10,[System.Drawing.FontStyle]::Bold)
-    $g.DrawString('奈爵服饰 · 补货配货单',$fT,$br,$ox,$y); $g.DrawString("出货仓：$($o.sourceWarehouseName)",$fM,$br,$ox,$y+26); $g.DrawRectangle($pen,$ox+$w-210,$y,210,40); $g.DrawString([string]$o.storeName,$fS,$br,[System.Drawing.RectangleF]::new($ox+$w-210,$y,210,40),$sfC)
+    $g.DrawString("奈爵服饰 · 补货配货单（第$($script:pg)页）",$fT,$br,$ox,$y); $g.DrawString("出货仓：$($o.sourceWarehouseName)",$fM,$br,$ox,$y+26); $g.DrawRectangle($pen,$ox+$w-210,$y,210,40); $g.DrawString([string]$o.storeName,$fS,$br,[System.Drawing.RectangleF]::new($ox+$w-210,$y,210,40),$sfC)
     $y+=50; $g.DrawLine($pen,$ox,$y,$ox+$w,$y); $y+=10; $g.DrawString("单据编号：$($o.number)  提交日期：$($o.businessDate)  营业员：$($o.authorName)  总数：$($o.totalQuantity)件",$fM,$br,$ox,$y); $y+=24
-    $grps=@($o.lines|Group-Object{"$($_.productCode)|$($_.colorName)"}); $szs=@($o.lines|ForEach-Object{$_.sizeName}|Select-Object -Unique); $cols=@('序','存货名称','款号','颜色')+$szs+@('数量'); $cw=@(32,160,100,64)+@($szs|ForEach-Object{[math]::Floor(290/[math]::Max(1,$szs.Count))})+@(54)
-    $cx=$ox; for($i=0;$i -lt $cols.Count;$i++){$g.DrawRectangle($pen,$cx,$y,$cw[$i],24);$g.DrawString([string]$cols[$i],$fB,$br,[System.Drawing.RectangleF]::new($cx,$y,$cw[$i],24),$sfC);$cx+=$cw[$i]}; $y+=24; $seq=1
-    foreach($grp in $grps){ $f=$grp.Group[0]; $rt=($grp.Group|Measure-Object -Property quantity -Sum).Sum; $vals=@([string]$seq,[string]$f.productName,[string]$f.productCode,[string]$f.colorName); foreach($sz in $szs){$q=($grp.Group|Where-Object{$_.sizeName -eq $sz}|Measure-Object -Property quantity -Sum).Sum;$vals+=$(if($q -gt 0){[string]$q}else{''})}; $vals+=[string]$rt; $cx=$ox; for($i=0;$i -lt $vals.Count;$i++){$g.DrawRectangle($pen,$cx,$y,$cw[$i],24);$g.DrawString($vals[$i],$fM,$br,[System.Drawing.RectangleF]::new($cx,$y,$cw[$i],24),$sfC);$cx+=$cw[$i]}; $y+=24; $seq++ }
+    $cols=@('序','存货名称','款号','颜色/版型')+$script:szs+@('数量'); $cw=@(32,148,96,80)+@($script:szs|ForEach-Object{[math]::Floor(290/[math]::Max(1,$script:szs.Count))})+@(54)
+    $cx=$ox; for($i=0;$i -lt $cols.Count;$i++){$g.DrawRectangle($pen,$cx,$y,$cw[$i],24);$g.DrawString([string]$cols[$i],$fB,$br,[System.Drawing.RectangleF]::new($cx,$y,$cw[$i],24),$sfC);$cx+=$cw[$i]}; $y+=24
+    while($script:ri -lt $script:grps.Count){
+      if($y+24 -gt $maxY-110){ $script:pg++; $e.HasMorePages=$true; return }
+      $grp=$script:grps[$script:ri]; $f=$grp.Group[0]; $rt=($grp.Group|Measure-Object -Property quantity -Sum).Sum
+      $cl=[string]$f.colorName; if($f.fitName -and $f.fitName -ne '均码' -and $f.fitName -ne '标准'){$cl="$cl/$($f.fitName)"}
+      $vals=@([string]($script:ri+1),[string]$f.productName,[string]$f.productCode,$cl); foreach($sz in $script:szs){$q=($grp.Group|Where-Object{$_.sizeName -eq $sz}|Measure-Object -Property quantity -Sum).Sum;$vals+=$(if($q -gt 0){[string]$q}else{''})}; $vals+=[string]$rt
+      $cx=$ox; for($i=0;$i -lt $vals.Count;$i++){$g.DrawRectangle($pen,$cx,$y,$cw[$i],24);$g.DrawString($vals[$i],$fM,$br,[System.Drawing.RectangleF]::new($cx,$y,$cw[$i],24),$sfC);$cx+=$cw[$i]}; $y+=24; $script:ri++
+    }
     $y+=12; $g.DrawRectangle($pen,$ox,$y,$w,42); $g.DrawString("门店备注：$($o.note)",$fM,$br,$ox+8,$y+10); $y+=64; $g.DrawString('配货人：__________________  复核/打包：__________________  快递单号：__________________',$fM,$br,$ox,$y); $e.HasMorePages=$false })
   $doc.Print()
 }

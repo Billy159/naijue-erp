@@ -49,7 +49,9 @@ ALTER TABLE naijue_erp.replenishment_tracking_cache OWNER TO erp35_owner_2026111
 CREATE SEQUENCE IF NOT EXISTS naijue_erp.replenishment_order_number_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
 ALTER SEQUENCE naijue_erp.replenishment_order_number_seq OWNER TO erp35_owner_20261110_r3;
 INSERT INTO naijue_erp.replenishment_config (id, public_token, print_token, source_warehouse_id, print_window_start, print_window_end, buffer_minutes, sf_sender_phone_last4)
-SELECT 1, encode(gen_random_bytes(12),'hex'), encode(gen_random_bytes(18),'hex'),
+SELECT 1,
+  substr(md5(random()::text || clock_timestamp()::text || pg_backend_pid()::text), 1, 24),
+  substr(md5(random()::text || clock_timestamp()::text || 'p1') || md5(random()::text || clock_timestamp()::text || 'p2'), 1, 36),
   (SELECT w.id FROM naijue_erp.warehouse w WHERE w.enabled = true AND w.name LIKE '%多立方%' ORDER BY w.name ASC LIMIT 1), '08:30', '20:30', 10, '1881'
 WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.replenishment_config WHERE id = 1);
 ALTER TABLE naijue_erp.replenishment_config ENABLE ROW LEVEL SECURITY;
