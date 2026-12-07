@@ -241,7 +241,10 @@ export class SalesProposalSession {
   }
   applyDefaultReference(kind: 'hall' | 'customer' | 'warehouse', candidate: CurrentSalesReferenceItem, expectedDraft: SalesProposal): boolean {
     if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#touchedDefaults.has(kind) || this.#state.draft !== expectedDraft || this.#state.draft[kind] !== null) return false;
-    if (kind === 'customer') this.#lastCustomerTier = candidate.priceTier ?? 'retail_price';
+    if (kind === 'customer') {
+      this.#lastCustomerTier = candidate.priceTier ?? 'retail_price';
+      if (this.#state.picker?.kind === 'product') this.closePicker();
+    }
     this.#publish({ draft: { ...this.#state.draft, [kind]: structuredClone(candidate) }, errors: [], notice: null, totals: null });
     return true;
   }
@@ -281,7 +284,7 @@ export class SalesProposalSession {
     for (const row of draft.settlements) {
       if (row.key !== 'local-settlement-saved-zero') this.#savedSettlementKeys.add(row.key);
     }
-    const singleBalancedSaved = draft.settlements.length === 1 && !draft.settlementFactsMissing && !this.#savedSignedSale && (() => {
+    const singleBalancedSaved = draft.settlements.length === 1 && !draft.settlementFactsMissing && !this.#savedSignedSale && !isNonRetailCustomer(draft.customer) && (() => {
       try {
         const netDue = this.#computeNetDue(draft, emptyEntries(), null);
         if (netDue === null) return false;
@@ -1009,10 +1012,13 @@ export class SalesProposalSession {
       if (missing.length === 0) break;
       for (const [pid, prod] of missing) {
         try {
-          const res = await this.#reader.readProducts({ context, search: prod.code, page: 1, pageSize: 20, customerId }, this.#scope.signal);
-          if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
-          const found = res.items.find(item => item.id === pid);
-          if (found) refreshed.set(pid, found);
+          for (let page = 1; page <= 50; page++) {
+            const res = await this.#reader.readProducts({ context, search: prod.code, page, pageSize: 20, customerId }, this.#scope.signal);
+            if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
+            const found = res.items.find(item => item.id === pid);
+            if (found) { refreshed.set(pid, found); break; }
+            if (res.items.length < 20 || BigInt(page * 20) >= res.exactTotal) break;
+          }
         } catch { /* Handled below when any target product is missing from refreshed */ }
       }
       if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
