@@ -366,9 +366,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       if (q.partyId) conds.push(`d.party_id = ${add(q.partyId)}::uuid`);
       if (q.scopeKind) conds.push(`d.scope_kind = ${add(q.scopeKind)}`);
       if (q.hallId) conds.push(`d.hall_id = ${add(q.hallId)}::uuid`);
+      let accountParam: string | null = null;
       if (q.accountId) {
-        const p = add(q.accountId);
-        conds.push(`(d.from_account_id = ${p}::uuid OR d.to_account_id = ${p}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id AND fs.payment_account_id = ${p}::uuid))`);
+        accountParam = add(q.accountId);
+        conds.push(`(d.from_account_id = ${accountParam}::uuid OR d.to_account_id = ${accountParam}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id AND fs.payment_account_id = ${accountParam}::uuid))`);
       }
       if (q.search) {
         const p = add(`%${q.search}%`);
@@ -394,14 +395,19 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         LEFT JOIN naijue_erp.staff cs ON cs.id = d.created_by_staff_id
       `;
 
+      const settledExpr = accountParam
+        ? `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id AND fs.payment_account_id = ${accountParam}::uuid), 0) END`
+        : `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0) END`;
+
       const summaryRes = await query(`
           SELECT
             COUNT(*)::int AS total,
             COUNT(*) FILTER (WHERE d.status = 'APPROVED')::int AS active_count,
             COUNT(*) FILTER (WHERE d.status = 'DRAFT')::int AS draft_count,
             COALESCE(SUM(d.total_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_amount,
-            COALESCE(SUM(d.total_amount) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('EXPENSE', 'RECEIPT')), 0)::text AS primary_amount,
-            COALESCE(SUM(d.total_amount) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('PAYMENT', 'OTHER_INCOME')), 0)::text AS secondary_amount,
+            COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS settled_amount,
+            COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('EXPENSE', 'RECEIPT')), 0)::text AS primary_amount,
+            COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('PAYMENT', 'OTHER_INCOME')), 0)::text AS secondary_amount,
             COALESCE(SUM(d.discount_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_discount
           ${fromSql} ${whereSql}
         `, params);
@@ -423,7 +429,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                d.party_kind, d.party_id, COALESCE(sup.name, cust.name) AS party_name,
                d.adjust_direction, d.scope_kind, d.hall_id, hl.name AS hall_name,
                fa.name AS from_account_name, ta.name AS to_account_name,
-               d.total_amount::text, d.discount_amount::text, d.note,
+               d.total_amount::text, (${settledExpr})::text AS settled_amount, d.discount_amount::text, d.note,
                COALESCE(cs.name, d.source_creator_name) AS creator_name, d.version,
                CASE
                  WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN COALESCE(fa.name, '') || ' → ' || COALESCE(ta.name, '')
@@ -470,6 +476,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         accountSummary: String(r.account_summary ?? ""),
         categorySummary: String(r.category_summary ?? ""),
         totalAmount: formatMinorMoney(toMinor(r.total_amount)),
+        settledAmount: formatMinorMoney(toMinor(r.settled_amount ?? r.total_amount)),
         discountAmount: formatMinorMoney(toMinor(r.discount_amount)),
         note: r.note ? String(r.note) : null,
         creatorName: r.creator_name ? String(r.creator_name) : null,
@@ -491,6 +498,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           activeCount: Number(sumRow.active_count),
           draftCount: Number(sumRow.draft_count),
           totalAmount: formatMinorMoney(toMinor(sumRow.total_amount)),
+          settledAmount: formatMinorMoney(toMinor(sumRow.settled_amount ?? sumRow.total_amount)),
           primaryAmount: formatMinorMoney(toMinor(sumRow.primary_amount)),
           secondaryAmount: formatMinorMoney(toMinor(sumRow.secondary_amount)),
           totalDiscount: formatMinorMoney(toMinor(sumRow.total_discount)),

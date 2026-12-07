@@ -184,6 +184,7 @@ export interface FinanceDocumentListItem {
   readonly accountSummary: string;
   readonly categorySummary: string;
   readonly totalAmount: string;
+  readonly settledAmount: string;
   readonly discountAmount: string;
   readonly note: string | null;
   readonly creatorName: string | null;
@@ -205,6 +206,7 @@ export interface FinanceDocumentListPage {
     readonly activeCount: number;
     readonly draftCount: number;
     readonly totalAmount: string;
+    readonly settledAmount: string;
     readonly primaryAmount: string;
     readonly secondaryAmount: string;
     readonly totalDiscount: string;

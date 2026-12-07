@@ -299,7 +299,7 @@ test("finance query reader: executes every snapshot query strictly sequentially 
               return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
             }
             if (sql.includes("COUNT(*)::int AS total")) {
-              return { rows: [{ total: 0, active_count: 0, draft_count: 0, total_amount: "0.00", primary_amount: "0.00", secondary_amount: "0.00", total_discount: "0.00" }] };
+              return { rows: [{ total: 0, active_count: 0, draft_count: 0, total_amount: "0.00", settled_amount: "0.00", primary_amount: "0.00", secondary_amount: "0.00", total_discount: "0.00" }] };
             }
             if (sql.includes("AS expense_cnt")) {
               return { rows: [{ expense_cnt: 0, receipt_cnt: 0, transfer_cnt: 0, adjust_cnt: 0 }] };

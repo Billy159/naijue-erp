@@ -308,10 +308,10 @@ class FinanceImporter:
                     else:
                         self.existing_by_source[src_s] = (did_s, num_s, ver_i)
                     m_ps = re.match(r"^(?:PO_CASH|PO|PS|CG):(.+?)(?:#legacy:.+)?$", src_s)
-                    if m_ps and dkind == "PAYMENT":
+                    if m_ps and dkind in ("PAYMENT", "RECEIPT"):
                         self.legacy_po_cash_by_num[m_ps.group(1)].append((did_s, num_s, ver_i))
                 m_cash = re.match(r"^T-(.+)-CASH$", num_s)
-                if m_cash and dkind == "PAYMENT":
+                if m_cash and dkind in ("PAYMENT", "RECEIPT"):
                     po_num = m_cash.group(1)
                     if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
                         self.legacy_po_cash_by_num[po_num].append((did_s, num_s, ver_i))
@@ -752,12 +752,6 @@ class FinanceImporter:
                     cat_id = self.ensure_category("EXPENSE", cat_code or cat_name, cat_name or cat_code, guess_stat_group(cat_name), True, "导入自动补建", False)
                 lines.append((cat_id, amt, clean_str(pick(r, "用途", "明细备注", "摘要")) or None))
             total = sum((l[1] for l in lines), Decimal("0.00"))
-            if total == 0:
-                self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
-                self.delete_stale_if_unmodified(f"BE:{num}", "deleted_zero_source")
-                self.stats["skipped_zero"] += 1
-                continue
-
             settlements: list[tuple[str, Decimal]] = []
             if has_cash_sheet:
                 for xj in cash_by_num.get(num, []):
@@ -778,10 +772,30 @@ class FinanceImporter:
                     raise ValueError(f"费用单 {num} 存在无法识别的资金账户: {raw_acc!r} (现结金额={paid})")
                 if acc_id and paid != 0:
                     settlements.append((acc_id, paid))
-                elif acc_id and not has_paid_col and not party:
+                elif acc_id and not has_paid_col and not party and total != 0:
                     settlements.append((acc_id, total))
 
             paid_sum = sum((s[1] for s in settlements), Decimal("0.00"))
+            if total == 0:
+                if not settlements:
+                    self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
+                    self.delete_stale_if_unmodified(f"BE:{num}", "deleted_zero_source")
+                    self.stats["skipped_zero"] += 1
+                    continue
+                if paid_sum != 0:
+                    raise ValueError(f"费用单 {num} 费用净额为零但现结净额非零 ({paid_sum})，无法无损入账，请人工核查")
+                self._try_import_net_zero_transfer(
+                    src_key=src_key,
+                    legacy_aliases=(f"BE:{num}",),
+                    doc_label=f"费用单 {num}",
+                    bdate=bdate,
+                    settlements=settlements,
+                    is_receipt=False,
+                    note=note,
+                    creator=creator,
+                )
+                continue
+
             if paid_sum != 0:
                 same_sign = (total > 0 and paid_sum > 0) or (total < 0 and paid_sum < 0)
                 if not same_sign or abs(paid_sum) > abs(total):
@@ -820,6 +834,7 @@ class FinanceImporter:
         self,
         *,
         src_key: str,
+        legacy_aliases: tuple[str, ...] = (),
         doc_label: str,
         bdate: str,
         settlements: list[tuple[str, Decimal]],
@@ -835,7 +850,8 @@ class FinanceImporter:
             by_acc[aid] += amt
         non_zero = [(aid, amt) for aid, amt in by_acc.items() if amt != 0]
         if not non_zero:
-            self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
+            for k in (src_key, *legacy_aliases):
+                self.delete_stale_if_unmodified(k, "deleted_zero_source")
             self.stats["skipped_zero"] += 1
             return
         if len(non_zero) != 2:
@@ -845,11 +861,12 @@ class FinanceImporter:
             raise ValueError(f"{doc_label} 跨户净额不守恒: {amt_a} + {amt_b} != 0")
         pos_acc, neg_acc = (acc_a, acc_b) if amt_a > 0 else (acc_b, acc_a)
         transfer_amt = abs(amt_a)
-        # PAYMENT: +amount is cash OUT (from_account), -amount is cash IN (to_account)
-        # RECEIPT: +amount is cash IN (to_account), -amount is cash OUT (from_account)
+        # PAYMENT/EXPENSE: +amount is cash OUT (from_account), -amount is cash IN (to_account)
+        # RECEIPT/INCOME: +amount is cash IN (to_account), -amount is cash OUT (from_account)
         from_acc, to_acc = (neg_acc, pos_acc) if is_receipt else (pos_acc, neg_acc)
         self.upsert_document(
             source_number=src_key,
+            legacy_aliases=legacy_aliases,
             doc_kind="ACCOUNT_TRANSFER",
             business_date=bdate,
             total_amount=transfer_amt,
@@ -869,7 +886,8 @@ class FinanceImporter:
             num = clean_str(pick(rec, "单据编号"))
             if num:
                 grouped[num].append(rec)
-        consumed_cash_doc_ids: set[str] = set()
+
+        parsed_docs: list[dict[str, Any]] = []
         for num, rows in grouped.items():
             src_key = f"FK:{num}"
             head = rows[0]
@@ -899,32 +917,52 @@ class FinanceImporter:
                 rv = clean_str(head.get(ref_col))
                 if rv and rv not in explicit_refs:
                     explicit_refs.append(rv)
+            parsed_docs.append({
+                "num": num,
+                "src_key": src_key,
+                "head": head,
+                "btype": btype,
+                "bdate": bdate,
+                "party": party,
+                "settlements": settlements,
+                "disc_raw": disc_raw,
+                "explicit_refs": explicit_refs,
+            })
 
-            # Deduplicate 普通付款 ONLY when matched 1:1 against an unconsumed cash-settled expense or purchase;
-            # honors explicit source references so payments settling older unpaid purchases/expenses are never discarded.
-            matched_cash_doc_id: str | None = None
-            if btype == "普通付款" and disc_raw == 0:
-                sig = tuple(sorted(settlements))
-                if explicit_refs:
-                    if len(explicit_refs) == 1:
-                        cand = self.expense_cash_docs_by_num.get(explicit_refs[0]) or self.purchase_cash_docs_by_num.get(explicit_refs[0])
-                        if (
-                            cand is not None
-                            and cand["id"] not in consumed_cash_doc_ids
-                            and cand["bdate"] == bdate
-                            and cand["party_kind"] == party[0]
-                            and cand["party_id"] == party[1]
-                            and cand["sig"] == sig
-                        ):
-                            matched_cash_doc_id = cand["id"]
-                else:
-                    sig_key = (bdate, party[0], party[1], sig)
-                    for cand in (*self.expense_cash_docs_by_sig.get(sig_key, []), *self.purchase_cash_docs_by_sig.get(sig_key, [])):
-                        if cand["id"] not in consumed_cash_doc_ids:
-                            matched_cash_doc_id = cand["id"]
-                            break
-            if matched_cash_doc_id is not None:
-                consumed_cash_doc_ids.add(matched_cash_doc_id)
+        # Two-pass order-independent dedup: explicit references ALWAYS match first so unreferenced rows cannot steal a mirrored cash doc
+        consumed_cash_doc_ids: set[str] = set()
+        deduped_nums: set[str] = set()
+        for doc in parsed_docs:
+            if doc["btype"] == "普通付款" and doc["disc_raw"] == 0 and len(doc["explicit_refs"]) == 1:
+                sig = tuple(sorted(doc["settlements"]))
+                cand = self.expense_cash_docs_by_num.get(doc["explicit_refs"][0]) or self.purchase_cash_docs_by_num.get(doc["explicit_refs"][0])
+                if (
+                    cand is not None
+                    and cand["id"] not in consumed_cash_doc_ids
+                    and cand["bdate"] == doc["bdate"]
+                    and cand["party_kind"] == doc["party"][0]
+                    and cand["party_id"] == doc["party"][1]
+                    and cand["sig"] == sig
+                ):
+                    consumed_cash_doc_ids.add(cand["id"])
+                    deduped_nums.add(doc["num"])
+        for doc in parsed_docs:
+            if doc["num"] in deduped_nums or doc["explicit_refs"]:
+                continue
+            if doc["btype"] == "普通付款" and doc["disc_raw"] == 0:
+                sig = tuple(sorted(doc["settlements"]))
+                sig_key = (doc["bdate"], doc["party"][0], doc["party"][1], sig)
+                for cand in (*self.expense_cash_docs_by_sig.get(sig_key, []), *self.purchase_cash_docs_by_sig.get(sig_key, [])):
+                    if cand["id"] not in consumed_cash_doc_ids:
+                        consumed_cash_doc_ids.add(cand["id"])
+                        deduped_nums.add(doc["num"])
+                        break
+
+        for doc in parsed_docs:
+            num, src_key, head, bdate, party, settlements, disc_raw = (
+                doc["num"], doc["src_key"], doc["head"], doc["bdate"], doc["party"], doc["settlements"], doc["disc_raw"]
+            )
+            if num in deduped_nums:
                 self.delete_stale_if_unmodified(src_key, "deleted_stale_mirror_payment")
                 self.stats["skipped_mirror_ordinary_payment"] += 1
                 continue
@@ -969,7 +1007,8 @@ class FinanceImporter:
             num = clean_str(pick(rec, "单据编号"))
             if num:
                 grouped[num].append(rec)
-        consumed_sales_ids: set[str] = set()
+
+        parsed_docs: list[dict[str, Any]] = []
         for num, rows in grouped.items():
             src_key = f"SK:{num}"
             head = rows[0]
@@ -992,28 +1031,10 @@ class FinanceImporter:
                 if not acc_id:
                     raise ValueError(f"收款单 {num} 存在无法识别的资金账户: {raw_acc!r} (金额={amt})")
                 settlements.append((acc_id, amt))
-            total = sum((s[1] for s in settlements), Decimal("0.00"))
             if not settlements:
                 self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
                 self.stats["skipped_zero"] += 1
                 continue
-            if total == 0:
-                self._try_import_net_zero_transfer(
-                    src_key=src_key,
-                    doc_label=f"收款单 {num}",
-                    bdate=bdate,
-                    settlements=settlements,
-                    discount_amount=to_dec(pick(head, "折让", "折让金额", "抹零金额")),
-                    is_receipt=True,
-                    note=clean_str(pick(head, "备注", "摘要")) or None,
-                    creator=clean_str(pick(head, "制单人")) or None,
-                )
-                continue
-
-            # Document-level dedup for 普通收款 against approved sales_header cash settlements:
-            # 1) Requires discount == 0 and exact full settlement tuple match on a single unconsumed sales_header.
-            # 2) Honors explicit sales reference (来源单号/销货单号/关联单号/核销明细) when present: if it references a different/older invoice, NEVER dedup.
-            # 3) Requires matching hall (when present) and compatible note so independent debt collections on the same day are preserved.
             disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
             sk_note = clean_str(pick(head, "备注", "摘要"))
             dept_raw = clean_str(pick(head, "部门", "业务部门", "营业厅"))
@@ -1025,38 +1046,77 @@ class FinanceImporter:
             header_ref = clean_str(pick(head, "来源单号", "销货单号", "关联单号", "核销单号"))
             if header_ref and header_ref not in explicit_refs:
                 explicit_refs.append(header_ref)
+            parsed_docs.append({
+                "num": num,
+                "src_key": src_key,
+                "head": head,
+                "btype": btype,
+                "bdate": bdate,
+                "party": party,
+                "settlements": settlements,
+                "disc_raw": disc_raw,
+                "sk_note": sk_note,
+                "has_dept_col": has_dept_col,
+                "sk_hall_id": sk_hall_id,
+                "explicit_refs": explicit_refs,
+            })
 
-            matched_sales_id: str | None = None
-            if btype == "普通收款" and party[0] == "CUSTOMER" and disc_raw == 0:
-                sig = tuple(sorted(settlements))
-                if explicit_refs:
-                    # Only deduplicate if the explicit single referenced sales doc is an unconsumed same-day cash-settled sale with exact matching settlements
-                    if len(explicit_refs) == 1:
-                        cand = self.sales_docs_by_number.get(explicit_refs[0])
-                        if (
-                            cand is not None
-                            and cand["id"] not in consumed_sales_ids
-                            and cand["business_date"] == bdate
-                            and cand["customer_id"] == party[1]
-                            and cand["sig"] == sig
-                        ):
-                            matched_sales_id = cand["id"]
-                else:
-                    cands = self.sales_docs_by_sig.get((bdate, party[1], sig), [])
-                    for cand in cands:
-                        if cand["id"] in consumed_sales_ids:
-                            continue
-                        if sk_hall_id is not None and cand["hall_id"] != sk_hall_id:
-                            continue
-                        if sk_hall_id is None and cand["hall_id"] is not None and has_dept_col:
-                            continue
-                        if sk_note and sk_note != cand["note"]:
-                            continue
-                        matched_sales_id = cand["id"]
-                        break
+        # Two-pass order-independent dedup: explicit references ALWAYS match first
+        consumed_sales_ids: set[str] = set()
+        deduped_nums: set[str] = set()
+        for doc in parsed_docs:
+            total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
+            if total == 0:
+                continue
+            if doc["btype"] == "普通收款" and doc["party"][0] == "CUSTOMER" and doc["disc_raw"] == 0 and len(doc["explicit_refs"]) == 1:
+                sig = tuple(sorted(doc["settlements"]))
+                cand = self.sales_docs_by_number.get(doc["explicit_refs"][0])
+                if (
+                    cand is not None
+                    and cand["id"] not in consumed_sales_ids
+                    and cand["business_date"] == doc["bdate"]
+                    and cand["customer_id"] == doc["party"][1]
+                    and cand["sig"] == sig
+                ):
+                    consumed_sales_ids.add(cand["id"])
+                    deduped_nums.add(doc["num"])
+        for doc in parsed_docs:
+            total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
+            if total == 0 or doc["num"] in deduped_nums or doc["explicit_refs"]:
+                continue
+            if doc["btype"] == "普通收款" and doc["party"][0] == "CUSTOMER" and doc["disc_raw"] == 0:
+                sig = tuple(sorted(doc["settlements"]))
+                for cand in self.sales_docs_by_sig.get((doc["bdate"], doc["party"][1], sig), []):
+                    if cand["id"] in consumed_sales_ids:
+                        continue
+                    if doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"]:
+                        continue
+                    if doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"]:
+                        continue
+                    if doc["sk_note"] and doc["sk_note"] != cand["note"]:
+                        continue
+                    consumed_sales_ids.add(cand["id"])
+                    deduped_nums.add(doc["num"])
+                    break
 
-            if matched_sales_id is not None:
-                consumed_sales_ids.add(matched_sales_id)
+        for doc in parsed_docs:
+            num, src_key, head, bdate, party, settlements, disc_raw, sk_note = (
+                doc["num"], doc["src_key"], doc["head"], doc["bdate"], doc["party"], doc["settlements"], doc["disc_raw"], doc["sk_note"]
+            )
+            total = sum((s[1] for s in settlements), Decimal("0.00"))
+            if total == 0:
+                self._try_import_net_zero_transfer(
+                    src_key=src_key,
+                    doc_label=f"收款单 {num}",
+                    bdate=bdate,
+                    settlements=settlements,
+                    discount_amount=disc_raw,
+                    is_receipt=True,
+                    note=sk_note or None,
+                    creator=clean_str(pick(head, "制单人")) or None,
+                )
+                continue
+            if num in deduped_nums:
                 self.delete_stale_if_unmodified(src_key, "removed_stale_dedup_sales_receipt")
                 self.stats["skipped_dedup_sales_receipt"] += 1
                 continue
@@ -1106,11 +1166,6 @@ class FinanceImporter:
                 text_blob += " " + (purpose or "")
                 lines.append((cat_id, amt, purpose))
             total = sum((l[1] for l in lines), Decimal("0.00"))
-            if total == 0:
-                self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
-                self.stats["skipped_zero"] += 1
-                continue
-
             settlements: list[tuple[str, Decimal]] = []
             if has_cash_sheet:
                 for xj in cash_by_num.get(num, []):
@@ -1134,6 +1189,24 @@ class FinanceImporter:
                     settlements.append((acc_id, cash_amt))
 
             cash_sum = sum((s[1] for s in settlements), Decimal("0.00"))
+            if total == 0:
+                if not settlements:
+                    self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
+                    self.stats["skipped_zero"] += 1
+                    continue
+                if cash_sum != 0:
+                    raise ValueError(f"收入单 {num} 收入净额为零但现结净额非零 ({cash_sum})，无法无损入账，请人工核查")
+                self._try_import_net_zero_transfer(
+                    src_key=src_key,
+                    doc_label=f"收入单 {num}",
+                    bdate=bdate,
+                    settlements=settlements,
+                    is_receipt=True,
+                    note=note,
+                    creator=clean_str(pick(head, "制单人")) or None,
+                )
+                continue
+
             if cash_sum != total:
                 raise ValueError(f"收入单 {num} 存在部分现结或未现结 (总额={total}, 现结={cash_sum})，无法无损入账，请核查原单")
             exclude_profit = any(k in text_blob for k in ("大额存单", "存单", "定期存款", "理财本金"))

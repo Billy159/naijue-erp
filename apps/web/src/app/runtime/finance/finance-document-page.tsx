@@ -172,6 +172,7 @@ export function FinanceBookkeepingPage(props: {
   // Editor state (null = list mode)
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [saving, setSaving] = useState(false);
+  const [uncertainAction, setUncertainAction] = useState<'SAVE_AND_APPROVE' | 'SAVE_DRAFT' | null>(null);
   const [confirmVoid, setConfirmVoid] = useState<FinanceDocumentListItem | EditorState | null>(null);
 
   // Transfer quick-entry state
@@ -313,8 +314,8 @@ export function FinanceBookkeepingPage(props: {
           ...pageData.items.map(i => [i.businessDate, i.number, i.fromAccountName ?? '', i.toAccountName ?? '', i.totalAmount, i.note ?? '']),
         ]
       : [
-          ['日期', '单据编号', '类型', '对象/归属', '项目/摘要', '账户', '金额', '折让', '备注'],
-          ...pageData.items.map(i => [i.businessDate, i.number, DOC_KIND_LABELS[i.docKind], scopeDisplay(i), i.categorySummary, i.accountSummary, i.totalAmount, i.discountAmount, i.note ?? '']),
+          ['日期', '单据编号', '类型', '对象/归属', '项目/摘要', '账户', tab === 'expenses' ? '实付金额' : '实收金额', '单据总额', '折让', '备注'],
+          ...pageData.items.map(i => [i.businessDate, i.number, DOC_KIND_LABELS[i.docKind], scopeDisplay(i), i.categorySummary, i.accountSummary, i.settledAmount, i.totalAmount, i.discountAmount, i.note ?? '']),
         ];
     const title = tab === 'expenses' ? '支出单列表' : tab === 'receipts' ? '收款单列表' : '账户转账列表';
     await downloadFinanceWorkbook(createWorkbook, rows, title, `${title}_${todayIso()}.xlsx`);
@@ -405,7 +406,8 @@ export function FinanceBookkeepingPage(props: {
       settlements: validSettlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: null, amount: Number(s.amount).toFixed(2) })),
     };
 
-    const keySlot = `${action}:${editor.id ?? 'new'}`;
+    // Single shared idempotency slot across SAVE_DRAFT and SAVE_AND_APPROVE per open editor session
+    const keySlot = `DOC:${editor.id ?? 'new'}`;
     const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
     pendingWriteKeys.set(keySlot, requestKey);
     setSaving(true);
@@ -420,6 +422,7 @@ export function FinanceBookkeepingPage(props: {
         values,
       });
       pendingWriteKeys.delete(keySlot);
+      setUncertainAction(null);
       settled = true;
       notify(action === 'SAVE_DRAFT' ? `已暂存草稿 ${res.number}` : `已保存 ${res.number}`);
       setEditor(null);
@@ -432,7 +435,10 @@ export function FinanceBookkeepingPage(props: {
         (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
       if (isClientReject) {
         pendingWriteKeys.delete(keySlot);
+        setUncertainAction(null);
         settled = true;
+      } else {
+        setUncertainAction(prev => prev ?? action);
       }
       handleErr(err);
     } finally {
@@ -617,7 +623,7 @@ export function FinanceBookkeepingPage(props: {
       <section className="fin-workbench">
         <div className="fin-head">
           <h1>
-            <button type="button" className="btn" disabled={saving} onClick={() => setEditor(null)}>← 返回</button>
+            <button type="button" className="btn" disabled={saving} onClick={() => { setUncertainAction(null); setEditor(null); }}>← 返回</button>
             <span>{editor.id ? `编辑${isExpenseFamily ? '支出单' : '收款单'}` : `新建${isExpenseFamily ? '支出单' : '收款单'}`}</span>
             <div className="fin-seg">
               {isExpenseFamily ? (
@@ -649,8 +655,24 @@ export function FinanceBookkeepingPage(props: {
           </h1>
           <div className="fin-actions">
             {editor.id && <button type="button" className="btn" style={{ color: 'var(--ca-critical)' }} disabled={saving} onClick={() => setConfirmVoid(editor)}>删除单据</button>}
-            {(!editor.id || editor.status === 'DRAFT') && <button type="button" className="btn" disabled={saving} onClick={() => void submitEditor('SAVE_DRAFT')}>暂存草稿</button>}
-            <button type="button" className="btn primary" disabled={saving} onClick={() => void submitEditor('SAVE_AND_APPROVE')}>{saving ? '保存中…' : '保存'}</button>
+            {(!editor.id || editor.status === 'DRAFT') && (
+              <button
+                type="button"
+                className="btn"
+                disabled={saving || (uncertainAction !== null && uncertainAction !== 'SAVE_DRAFT')}
+                onClick={() => void submitEditor('SAVE_DRAFT')}
+              >
+                暂存草稿
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn primary"
+              disabled={saving || (uncertainAction !== null && uncertainAction !== 'SAVE_AND_APPROVE')}
+              onClick={() => void submitEditor('SAVE_AND_APPROVE')}
+            >
+              {saving ? '保存中…' : '保存'}
+            </button>
           </div>
         </div>
 
@@ -1041,7 +1063,10 @@ export function FinanceBookkeepingPage(props: {
             ) : !pageData || pageData.items.length === 0 ? (
               <tr><td colSpan={8} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>暂无符合条件的单据</td></tr>
             ) : pageData.items.map(item => {
-              const neg = Number(item.totalAmount) < 0;
+              const settledNum = Number(item.settledAmount);
+              const totalNum = Number(item.totalAmount);
+              const neg = settledNum < 0;
+              const hasDiffTotal = Math.abs(settledNum - totalNum) >= 0.005;
               const hasDiscount = Number(item.discountAmount) > 0;
               if (tab === 'transfers') {
                 return (
@@ -1071,7 +1096,8 @@ export function FinanceBookkeepingPage(props: {
                     <td>{scopeDisplay(item)}</td>
                     <td>{item.accountSummary}</td>
                     <td className={`fin-num ${neg ? 'fin-neg' : 'fin-pos'}`}>
-                      {neg ? `-¥${formatMoney(Math.abs(Number(item.totalAmount)))}` : `¥${formatMoney(item.totalAmount)}`}
+                      {neg ? `-¥${formatMoney(Math.abs(settledNum))}` : `¥${formatMoney(item.settledAmount)}`}
+                      {hasDiffTotal && <span className="fin-sub-note">总额 {formatMoney(item.totalAmount)}</span>}
                       {hasDiscount && <span className="fin-sub-note">折让{formatMoney(item.discountAmount)}</span>}
                     </td>
                     <td className="fin-wrap fin-muted">{item.note ?? '—'}</td>
@@ -1091,7 +1117,8 @@ export function FinanceBookkeepingPage(props: {
                   <td className="fin-wrap">{item.docKind === 'EXPENSE' ? (item.categorySummary || item.note || '—') : (item.note || '—')}</td>
                   <td>{item.accountSummary}</td>
                   <td className={`fin-num ${neg ? 'fin-neg' : ''}`}>
-                    <strong>{neg ? `-¥${formatMoney(Math.abs(Number(item.totalAmount)))}` : `¥${formatMoney(item.totalAmount)}`}</strong>
+                    <strong>{neg ? `-¥${formatMoney(Math.abs(settledNum))}` : `¥${formatMoney(item.settledAmount)}`}</strong>
+                    {hasDiffTotal && <span className="fin-sub-note">{settledNum === 0 ? `挂账 ${formatMoney(item.totalAmount)}` : `总额 ${formatMoney(item.totalAmount)}`}</span>}
                     {hasDiscount && <span className="fin-sub-note">折让{formatMoney(item.discountAmount)}</span>}
                   </td>
                   <td><button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>编辑</button></td>
@@ -1107,14 +1134,14 @@ export function FinanceBookkeepingPage(props: {
           <div className="fin-totals">
             {tab === 'expenses' && (
               <>
-                <span>净支出 <strong>¥{formatMoney(pageData.summary.totalAmount)}</strong></span>
+                <span>实付净支出 <strong>¥{formatMoney(pageData.summary.settledAmount)}</strong></span>
                 <span>日常费用 <strong>¥{formatMoney(pageData.summary.primaryAmount)}</strong></span>
                 <span>往来付款 <strong>¥{formatMoney(pageData.summary.secondaryAmount)}</strong></span>
               </>
             )}
             {tab === 'receipts' && (
               <>
-                <span>净收款 <strong className="fin-pos">¥{formatMoney(pageData.summary.totalAmount)}</strong></span>
+                <span>实收净收款 <strong className="fin-pos">¥{formatMoney(pageData.summary.settledAmount)}</strong></span>
                 <span>往来回款 <strong>¥{formatMoney(pageData.summary.primaryAmount)}</strong></span>
                 <span>其他收入 <strong>¥{formatMoney(pageData.summary.secondaryAmount)}</strong></span>
               </>
