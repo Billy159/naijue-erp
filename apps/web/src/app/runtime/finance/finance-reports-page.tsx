@@ -439,6 +439,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [debtAmount, setDebtAmount] = useState('');
   const [debtNote, setDebtNote] = useState('');
   const [debtBusy, setDebtBusy] = useState(false);
+  const [uncertainDebt, setUncertainDebt] = useState(false);
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) {
@@ -562,6 +563,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
         },
       });
       clearPendingDebtKey(debtSlot);
+      setUncertainDebt(false);
       notify(`已保存欠账单 ${res.number}`);
       setDebtModalOpen(false);
       await load();
@@ -573,7 +575,12 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
         err instanceof FinanceHttpError &&
         err.code !== 'IDEMPOTENCY_CONFLICT' &&
         (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
-      if (isClientReject) clearPendingDebtKey(debtSlot);
+      if (isClientReject) {
+        clearPendingDebtKey(debtSlot);
+        setUncertainDebt(false);
+      } else {
+        setUncertainDebt(true);
+      }
       handleErr(err);
     } finally {
       setDebtBusy(false);
@@ -850,13 +857,34 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
 
       {/* 独立居中「登记欠账」弹窗 */}
       {debtModalOpen && (
-        <div className="fin-modal-backdrop" onClick={() => !debtBusy && setDebtModalOpen(false)}>
+        <div className="fin-modal-backdrop" onClick={() => !debtBusy && !uncertainDebt && setDebtModalOpen(false)}>
           <div className="fin-modal" onClick={e => e.stopPropagation()}>
             <div className="fin-modal-head">
               <h3>{debtEditing ? `编辑欠账单 ${debtEditing.number}` : '登记欠账'} <span className="fin-tag gray">不动银行账户</span></h3>
-              <button type="button" className="btn" disabled={debtBusy} onClick={() => setDebtModalOpen(false)}>✕</button>
+              <button type="button" className="btn" disabled={debtBusy || uncertainDebt} onClick={() => setDebtModalOpen(false)}>✕</button>
             </div>
             <div className="fin-modal-body">
+              {uncertainDebt && (
+                <div className="fin-impact-bar error" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <span>上次提交结果待确认：表单已锁定为原内容，请点击「重试保存」取回结果；若确认已入账可放弃关闭。</span>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={debtBusy}
+                    onClick={() => {
+                      const slot = debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create:debt';
+                      clearPendingDebtKey(slot);
+                      setUncertainDebt(false);
+                      setError(null);
+                      setDebtModalOpen(false);
+                      void load();
+                    }}
+                  >
+                    放弃并刷新
+                  </button>
+                </div>
+              )}
+              <fieldset disabled={debtBusy || uncertainDebt} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
               <div className="fin-grid-2">
                 <div className="fin-field">
                   <label>* 往来单位</label>
@@ -896,6 +924,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                 <label>备注说明</label>
                 <input className="fin-input" value={debtNote} onChange={e => setDebtNote(e.target.value)} placeholder="如 代缴社保、坏账免除、质量扣款" />
               </div>
+              </fieldset>
               <div className="fin-impact-bar">
                 <span>
                   {debtPreviewAfter
@@ -906,10 +935,10 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
             </div>
             <div className="fin-modal-foot">
               {debtEditing && (
-                <button type="button" className="btn" style={{ color: 'var(--ca-critical)', marginRight: 'auto' }} disabled={debtBusy} onClick={() => void deleteDebt()}>删除</button>
+                <button type="button" className="btn" style={{ color: 'var(--ca-critical)', marginRight: 'auto' }} disabled={debtBusy || uncertainDebt} onClick={() => void deleteDebt()}>删除</button>
               )}
-              <button type="button" className="btn" disabled={debtBusy} onClick={() => setDebtModalOpen(false)}>取消</button>
-              <button type="button" className="btn primary" disabled={debtBusy} onClick={() => void submitDebt()}>{debtBusy ? '保存中…' : '保存'}</button>
+              <button type="button" className="btn" disabled={debtBusy || uncertainDebt} onClick={() => setDebtModalOpen(false)}>取消</button>
+              <button type="button" className="btn primary" disabled={debtBusy} onClick={() => void submitDebt()}>{debtBusy ? '保存中…' : uncertainDebt ? '重试保存' : '保存'}</button>
             </div>
           </div>
         </div>

@@ -634,10 +634,12 @@ export function FinanceBookkeepingPage(props: {
               {isExpenseFamily ? (
                 <>
                   <button type="button" className={`fin-seg-btn ${editor.docKind === 'EXPENSE' ? 'active' : ''}`}
+                    disabled={saving || uncertainAction !== null}
                     onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'EXPENSE', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }] } : prev)}>
                     日常费用
                   </button>
                   <button type="button" className={`fin-seg-btn ${editor.docKind === 'PAYMENT' ? 'active' : ''}`}
+                    disabled={saving || uncertainAction !== null}
                     onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'PAYMENT', unpaidCredit: false } : prev)}>
                     往来付款
                   </button>
@@ -645,10 +647,12 @@ export function FinanceBookkeepingPage(props: {
               ) : (
                 <>
                   <button type="button" className={`fin-seg-btn ${editor.docKind === 'RECEIPT' ? 'active' : ''}`}
+                    disabled={saving || uncertainAction !== null}
                     onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'RECEIPT' } : prev)}>
                     往来回款
                   </button>
                   <button type="button" className={`fin-seg-btn ${editor.docKind === 'OTHER_INCOME' ? 'active' : ''}`}
+                    disabled={saving || uncertainAction !== null}
                     onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'OTHER_INCOME', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'INCOME' && c.enabled)?.id ?? '', amount: '', purpose: '' }] } : prev)}>
                     其他收入
                   </button>
@@ -659,7 +663,7 @@ export function FinanceBookkeepingPage(props: {
             {editor.number && <span className="fin-muted" style={{ fontSize: 13 }}>{editor.number}</span>}
           </h1>
           <div className="fin-actions">
-            {editor.id && <button type="button" className="btn" style={{ color: 'var(--ca-critical)' }} disabled={saving} onClick={() => setConfirmVoid(editor)}>删除单据</button>}
+            {editor.id && <button type="button" className="btn" style={{ color: 'var(--ca-critical)' }} disabled={saving || uncertainAction !== null} onClick={() => setConfirmVoid(editor)}>删除单据</button>}
             {(!editor.id || editor.status === 'DRAFT') && (
               <button
                 type="button"
@@ -667,7 +671,7 @@ export function FinanceBookkeepingPage(props: {
                 disabled={saving || (uncertainAction !== null && uncertainAction !== 'SAVE_DRAFT')}
                 onClick={() => void submitEditor('SAVE_DRAFT')}
               >
-                暂存草稿
+                {uncertainAction === 'SAVE_DRAFT' ? '重试暂存' : '暂存草稿'}
               </button>
             )}
             <button
@@ -676,7 +680,7 @@ export function FinanceBookkeepingPage(props: {
               disabled={saving || (uncertainAction !== null && uncertainAction !== 'SAVE_AND_APPROVE')}
               onClick={() => void submitEditor('SAVE_AND_APPROVE')}
             >
-              {saving ? '保存中…' : '保存'}
+              {saving ? '保存中…' : uncertainAction === 'SAVE_AND_APPROVE' ? '重试保存' : '保存'}
             </button>
           </div>
         </div>
@@ -685,7 +689,7 @@ export function FinanceBookkeepingPage(props: {
           {error && <div className="fin-impact-bar error">{error}</div>}
           {uncertainAction && (
             <div className="fin-impact-bar error" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <span>上次提交结果待确认：请点击原保存按钮重试（相同请求键防重复记账）；若已确认单据入账，可放弃本次编辑并返回列表。</span>
+              <span>上次提交结果待确认：表单已锁定为原提交内容，请点击原保存按钮重试取回结果（防重复记账）；若已确认入账，可放弃并返回列表。</span>
               <button
                 type="button"
                 className="btn"
@@ -704,6 +708,7 @@ export function FinanceBookkeepingPage(props: {
             </div>
           )}
 
+          <fieldset disabled={saving || uncertainAction !== null} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
           {editor.docKind === 'EXPENSE' && (
             <div className={editor.partyKey && !editor.unpaidCredit ? 'fin-grid-4' : 'fin-grid-3'}>
               <div className="fin-field">
@@ -907,6 +912,7 @@ export function FinanceBookkeepingPage(props: {
               </div>
             )}
           </div>
+          </fieldset>
 
           <div className="fin-impact-bar" style={{ marginTop: 'auto' }}>
             <span>{impactText}</span>
@@ -946,13 +952,13 @@ export function FinanceBookkeepingPage(props: {
     <section className="fin-workbench">
       <div className="fin-tabs-bar">
         <div className="fin-tabs">
-          <button type="button" className={`fin-tab ${tab === 'expenses' ? 'active' : ''}`} onClick={() => switchTab('expenses')}>
+          <button type="button" className={`fin-tab ${tab === 'expenses' ? 'active' : ''}`} disabled={uncertainTransfer} onClick={() => switchTab('expenses')}>
             支出单 <span className="fin-tab-cnt">{pageData?.tabCounts.expense ?? 0}</span>
           </button>
-          <button type="button" className={`fin-tab ${tab === 'receipts' ? 'active' : ''}`} onClick={() => switchTab('receipts')}>
+          <button type="button" className={`fin-tab ${tab === 'receipts' ? 'active' : ''}`} disabled={uncertainTransfer} onClick={() => switchTab('receipts')}>
             收款单 <span className="fin-tab-cnt">{pageData?.tabCounts.receipt ?? 0}</span>
           </button>
-          <button type="button" className={`fin-tab ${tab === 'transfers' ? 'active' : ''}`} onClick={() => switchTab('transfers')}>
+          <button type="button" className={`fin-tab ${tab === 'transfers' ? 'active' : ''}`} disabled={uncertainTransfer} onClick={() => switchTab('transfers')}>
             账户转账 <span className="fin-tab-cnt">{pageData?.tabCounts.transfer ?? 0}</span>
           </button>
         </div>
@@ -994,10 +1000,11 @@ export function FinanceBookkeepingPage(props: {
             <strong style={{ fontSize: 13 }}>{trEditing ? `编辑转账单 ${trEditing.number}` : '快速记一笔转账'}</strong>
             <span className="fin-muted" style={{ fontSize: 12 }}>
               {trEditing
-                ? <button type="button" className="fin-link-btn" onClick={() => { setTrEditing(null); setTrAmount(''); setTrNote(''); }}>取消编辑</button>
+                ? <button type="button" className="fin-link-btn" disabled={saving || uncertainTransfer} onClick={() => { setTrEditing(null); setTrAmount(''); setTrNote(''); }}>取消编辑</button>
                 : '连录多笔商场回款时，日期与转入账户自动保留'}
             </span>
           </div>
+          <fieldset disabled={saving || uncertainTransfer} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
           <div className="fin-grid-5">
             <div className="fin-field">
               <label>* 转账日期</label>
@@ -1026,6 +1033,7 @@ export function FinanceBookkeepingPage(props: {
               <input className="fin-input" value={trNote} onChange={e => setTrNote(e.target.value)} placeholder="如 11月商场回款归集" />
             </div>
           </div>
+          </fieldset>
           <div className="fin-impact-bar" style={{ padding: '8px 12px' }}>
             <span>
               {Number(trAmount) > 0
@@ -1033,8 +1041,8 @@ export function FinanceBookkeepingPage(props: {
                 : '输入转账账户与金额后直接保存生效'}
             </span>
             <div className="fin-actions">
-              <button type="button" className="btn" disabled={saving} onClick={() => void submitTransfer(false)}>保存</button>
-              {!trEditing && <button type="button" className="btn primary" disabled={saving} onClick={() => void submitTransfer(true)}>保存并继续录下一笔</button>}
+              <button type="button" className="btn" disabled={saving} onClick={() => void submitTransfer(false)}>{uncertainTransfer ? '重试保存' : '保存'}</button>
+              {!trEditing && <button type="button" className="btn primary" disabled={saving || uncertainTransfer} onClick={() => void submitTransfer(true)}>保存并继续录下一笔</button>}
             </div>
           </div>
         </div>
