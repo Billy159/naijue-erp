@@ -31,6 +31,8 @@ test("database numbers enforce legacy monthly YYYY-MM-NNNN format with minimum f
   }
   assert.throws(() => checkedAllocatedDocumentNumber("SALES", "AL-2026-12-0001"), { code: "INVALID_DOCUMENT_NUMBER" });
   assert.throws(() => checkedAllocatedDocumentNumber("TRANSFER", "V2-DB-000000000001"), { code: "INVALID_DOCUMENT_NUMBER" });
+  assert.equal(checkedAllocatedDocumentNumber("TRANSFER", "V2-DB-000000000001", { allowLegacyV2: true }), "V2-DB-000000000001");
+  assert.throws(() => checkedAllocatedDocumentNumber("SALES", "V2-DB-000000000001", { allowLegacyV2: true }), { code: "INVALID_DOCUMENT_NUMBER" });
 });
 
 test("new sales SAVE requires mapping after business validation; original-key replay retains it", async () => {
