@@ -3,6 +3,7 @@ import type { MaintenanceCompletion } from "../../../packages/application/src/ma
 import { COMPLETE_SCOPE_DECISION } from "./codec.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { BARCODE_SCHEMES } from "../../../packages/application/src/barcode-generation.ts";
 import { CATALOGUE_PRICE_KEYS } from "../../../packages/application/src/catalogue-price-input.ts";
@@ -362,7 +363,11 @@ class ProductTransaction implements ProductMaintenanceTransaction {
       ) s(id, name, code)) m`, where: "true", id: "m.id", name: "m.name", code: "m.code", parent: "NULL::text", version: "NULL::integer" }
     };
     const d = definitions[q.kind];
-    const order = q.kind === "years" ? 'name::integer DESC,id COLLATE "C"' : 'name COLLATE "C",id COLLATE "C"';
+    const order = q.kind === "years"
+      ? 'name::integer DESC,id COLLATE "C"'
+      : q.kind === "size-groups"
+        ? `${sizeGroupRankSql()},name COLLATE "C",id COLLATE "C"`
+        : 'name COLLATE "C",id COLLATE "C"';
     const rows = (await this.query(`WITH matched AS (SELECT ${d.id} AS id,${d.name} AS name,${d.code} AS code,${d.parent} AS parent_id,${d.version} AS version
       FROM ${d.from} WHERE ${d.where} AND (strpos(lower(${d.name}),lower($1::text))>0 OR strpos(lower(COALESCE(${d.code},'')),lower($1::text))>0)),
       page AS (SELECT * FROM matched ORDER BY ${order} LIMIT $2 OFFSET $3)

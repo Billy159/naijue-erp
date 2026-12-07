@@ -1,4 +1,5 @@
 import type { TransferDetailDto } from './contracts.ts';
+import { compareSizeGroupRank } from '../../../../packages/domain/src/size-group-order.ts';
 
 export type TransferLineDto = TransferDetailDto['document']['lines'][number];
 export type TransferCatalogSkuDto = TransferDetailDto['catalog']['skus'][number];
@@ -45,7 +46,8 @@ export function transferMatrix(data: TransferDetailDto): readonly TransferMatrix
     if (!rows) { rows = []; sections.set(source.current.sizeGroupId, rows); }
     rows.push({ key, current: source.current, skus: tupleSkus.get(key)!, lines: source.lines, quantities, total });
   }
-  const output = data.catalog.sizeGroups.flatMap(group => {
+  const orderedSizeGroups = [...data.catalog.sizeGroups].sort((a, b) => compareSizeGroupRank(a, b));
+  const output = orderedSizeGroups.flatMap(group => {
     const rows = sections.get(group.sizeGroupId); return rows ? [{ group, rows }] : [];
   });
   if (output.length !== sections.size) throw new TypeError('Missing canonical transfer size group.');

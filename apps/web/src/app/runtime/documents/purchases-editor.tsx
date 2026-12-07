@@ -7,6 +7,7 @@ import type { CurrentFormProduct, CurrentFormSku } from '../../../../../../packa
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import type { TransferWarehouseReference } from '../../../../../../packages/application/src/transfer-query-ports.ts';
 import { entityId, version as domainVersion } from '../../../../../../packages/domain/src/values.ts';
+import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import type { DocumentResponsibleStaffCapability } from '../../../application/contracts.ts';
 import { DocumentOutputActions } from '../../../components/document-output.tsx';
 import { purchaseDocumentOutput } from '../../../components/document-output-contracts.ts';
@@ -1289,7 +1290,10 @@ export function PurchasesEditor(p: {
         }
       }
       return { id: gid, name: group?.name ?? '尺码', sizes: baseSizes, rows: secRows };
-    });
+    }).sort((a, b) => compareSizeGroupRank(
+      sizeGroups.get(a.id) ?? (a.id === 'other' ? null : a.name),
+      sizeGroups.get(b.id) ?? (b.id === 'other' ? null : b.name),
+    ));
   }, [rows, sizeGroups, sizeNames]);
 
   const initialDisplay = !pendingProd && !rows.length;

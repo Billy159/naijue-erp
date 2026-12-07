@@ -1,4 +1,5 @@
 import { inventorySourceRowVisible } from "../display-projection.ts";
+import { compareSizeGroupRank } from '../../../../../packages/domain/src/size-group-order.ts';
 import type { InventoryCellTarget, InventoryColorFit, InventoryPageView, InventoryProduct, InventoryRow, InventorySize, StockCell } from '../contracts.ts';
 
 export interface InventoryWindowLayout {
@@ -153,7 +154,8 @@ export class InventoryWindowModel {
       rows.push(Object.freeze({ ...row, index: rows.length, sectionIndex, top, height }) as InventoryWindowRow);
       offsets.push(bottom);
     };
-    for (const [key, products] of grouped) {
+    const orderedGroups = [...grouped.entries()].sort((a, b) => compareSizeGroupRank(a[1][0]?.sizeGroup, b[1][0]?.sizeGroup));
+    for (const [key, products] of orderedGroups) {
       const index = sectionIndices.length;
       const startRow = rows.length;
       const top = offsets[offsets.length - 1]!;

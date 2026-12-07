@@ -16,6 +16,7 @@ import type {DocumentResponsibleStaffCapability} from '../../../application/cont
 import type {ReadScope} from '../../../loading/read-scope.ts';
 import {HttpQueryError} from '../../../transport/http-query.ts';
 import {quantity} from '../../../../../../packages/domain/src/values.ts';
+import {compareSizeGroupRank} from '../../../../../../packages/domain/src/size-group-order.ts';
 import { SourceControl } from '../common/ui/source-control.tsx';
 import { singleCss } from '../common/ui/control-css.ts';
 import {ProductCandidatePreview} from '../products/preview.tsx';
@@ -52,7 +53,7 @@ export function TransferProposalForm(p:{session:TransferProposalSession;scope:Re
  type DisplayIdentity=Omit<ReturnType<typeof transferProposalLineIdentity>,'productCode'|'productName'|'colorName'|'fitName'>&{readonly productCode:string|null;readonly productName:string|null;readonly colorName:string|null;readonly fitName:string|null};
  const rows=new Map<string,{key:string;identity:DisplayIdentity;lines:typeof draft.lines}>();
  for(const line of draft.lines){const actual=transferProposalLineIdentity(line),identity=line.sourceSnapshot?{...actual,productCode:line.sourceSnapshot.productCode??actual.productCode,productName:line.sourceSnapshot.productName??actual.productName,colorName:line.sourceSnapshot.colorName,fitName:line.sourceSnapshot.fitName}:actual,key=transferProposalRowKey(identity),prior=rows.get(key);rows.set(key,{key,identity,lines:[...(prior?.lines??[]),line]});}
- const sections=[...new Set([...rows.values()].map(row=>row.identity.sizeGroupId))].map(id=>({id,group:groups.get(id),rows:[...rows.values()].filter(row=>row.identity.sizeGroupId===id)}));
+ const sections=[...new Set([...rows.values()].map(row=>row.identity.sizeGroupId))].map(id=>({id,group:groups.get(id),rows:[...rows.values()].filter(row=>row.identity.sizeGroupId===id)})).sort((a,b)=>compareSizeGroupRank(a.group,b.group));
  const initialDisplay=!pending.product&&!draft.lines.length;
  const sourceEmptySizes=['160/XS','165/S','170/M','175/L','180/XL','185/2XL','190/3XL','195/4XL','200/5XL','205/6XL'];
  const pendingGroup=pending.product?.sizeGroupId?groups.get(pending.product.sizeGroupId):undefined,dockGroup=pendingGroup??(!pending.product?sections.at(-1)?.group:undefined),columns=Math.max(initialDisplay?sourceEmptySizes.length:0,...sections.map(section=>section.group?.sizes.length??0),pendingGroup?.sizes.length??0);

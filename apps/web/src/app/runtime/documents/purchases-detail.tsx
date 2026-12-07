@@ -6,6 +6,7 @@ import {
   type PurchaseDetailDto,
 } from '../../../purchases/contracts.ts';
 import { entityId, version as domainVersion } from '../../../../../../packages/domain/src/values.ts';
+import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
 import { DocumentOutputActions } from '../../../components/document-output.tsx';
 import { purchaseDocumentOutput } from '../../../components/document-output-contracts.ts';
@@ -117,7 +118,10 @@ export function PurchasesDetail(p: {
         }
       }
       return { id: gid, name: group?.name ?? '尺码', members, rows: [...rMap.values()] };
-    });
+    }).sort((a, b) => compareSizeGroupRank(
+      groupMap.get(a.id) ?? (a.id === 'other' ? null : a.name),
+      groupMap.get(b.id) ?? (b.id === 'other' ? null : b.name),
+    ));
   }, [p.detail]);
 
   const columns = Math.max(0, ...sections.map(sec => sec.members.length));

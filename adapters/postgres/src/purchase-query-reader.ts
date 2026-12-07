@@ -8,6 +8,7 @@ import { activePurchaseRead } from "../../../packages/application/src/purchase-s
 import type { TransferCatalogSizeGroup, TransferCatalogSku, TransferWarehousePage, TransferWarehouseQuery } from "../../../packages/application/src/transfer-query-ports.ts";
 import type { PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
 import { businessDate, decimalToMinor, entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import { booleanValue, integerValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
@@ -83,7 +84,7 @@ async function readPurchaseCatalog(query: Query, lines: readonly PurchaseLineRow
     m.size_id, z.code AS size_code, z.name AS size_name, m.display_order
     FROM naijue_erp.size_group g JOIN naijue_erp.size_group_member m ON m.size_group_id = g.id
     JOIN naijue_erp.size z ON z.id = m.size_id WHERE g.id = ANY($1::uuid[])
-    ORDER BY g.id, m.display_order, z.id LIMIT 20001`, [groupIds])).rows;
+    ORDER BY ${sizeGroupRankSql("g")}, g.code COLLATE "C", g.id, m.display_order, z.id LIMIT 20001`, [groupIds])).rows;
   const groups = new Map<EntityId<"sizeGroup">, { sizeGroupId: EntityId<"sizeGroup">; code: string; name: string; members: { sizeId: EntityId<"size">; code: string | null; name: string; displayOrder: number }[] }>();
   for (const r of members) {
     const gid = id("sizeGroup", r.size_group_id);
