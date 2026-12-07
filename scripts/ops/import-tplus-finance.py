@@ -522,25 +522,41 @@ def build_migration_sql(
                 return ("CUSTOMER", cust_by_code[c])
             if c and (c in other_party_by_code or c in existing_other_by_code):
                 return ("OTHER_PARTY", ensure_other_party(c, n, party_group_by_code.get(c, "")))
-            if n in ambiguous_sup_names or n in ambiguous_cust_names:
-                raise ValueError(f"Ambiguous supplier/customer name for unmatched code {c!r}: {n!r}")
-            if n in sup_by_name:
-                return ("SUPPLIER", sup_by_name[n])
-            if n in cust_by_name:
-                return ("CUSTOMER", cust_by_name[n])
-        else:
+        elif prefer == "CUSTOMER":
             if c in cust_by_code:
                 return ("CUSTOMER", cust_by_code[c])
             if c in sup_by_code:
                 return ("SUPPLIER", sup_by_code[c])
             if c and (c in other_party_by_code or c in existing_other_by_code):
                 return ("OTHER_PARTY", ensure_other_party(c, n, party_group_by_code.get(c, "")))
-            if n in ambiguous_cust_names or n in ambiguous_sup_names:
-                raise ValueError(f"Ambiguous customer/supplier name for unmatched code {c!r}: {n!r}")
-            if n in cust_by_name:
-                return ("CUSTOMER", cust_by_name[n])
-            if n in sup_by_name:
-                return ("SUPPLIER", sup_by_name[n])
+        else:
+            if c and (c in other_party_by_code or c in existing_other_by_code):
+                return ("OTHER_PARTY", ensure_other_party(c, n, party_group_by_code.get(c, "")))
+            if c in cust_by_code:
+                return ("CUSTOMER", cust_by_code[c])
+            if c in sup_by_code:
+                return ("SUPPLIER", sup_by_code[c])
+
+        # Name fallback: fail closed if the name is ambiguous within any table OR collides across party kinds
+        if n in ambiguous_sup_names or n in ambiguous_cust_names or n in ambiguous_other_party_names:
+            raise ValueError(f"Ambiguous counterparty name for unmatched code {c!r}: {n!r}")
+        name_hits: list[tuple[str, str]] = []
+        if n in sup_by_name:
+            name_hits.append(("SUPPLIER", sup_by_name[n]))
+        if n in cust_by_name:
+            name_hits.append(("CUSTOMER", cust_by_name[n]))
+        if n and (n in other_party_by_name or n in existing_other_by_name):
+            name_hits.append(("OTHER_PARTY", other_party_by_name.get(n) or existing_other_by_name[n]))
+        if len(name_hits) > 1:
+            raise ValueError(
+                f"Ambiguous counterparty name {n!r} (code={c!r}): matches multiple party kinds "
+                f"{[k for k, _ in name_hits]}; provide an exact party code"
+            )
+        if len(name_hits) == 1:
+            hit_kind, hit_id = name_hits[0]
+            if hit_kind == "OTHER_PARTY":
+                return ("OTHER_PARTY", ensure_other_party(c, n, party_group_by_code.get(c, "")))
+            return (hit_kind, hit_id)
         pid = ensure_other_party(c, n, party_group_by_code.get(c, ""))
         return ("OTHER_PARTY", pid)
 
@@ -688,7 +704,9 @@ def build_migration_sql(
     if os.path.exists(purchase_xlsx):
         ps_sheets = read_xlsx_sheets(purchase_xlsx)
         ps_rows = rows_as_dicts(ps_sheets.get("进货单", []), "单据编号", require_header=True, required_all_cols=("单据编号", "含税金额"))
-        ps_cash_rows = rows_as_dicts(ps_sheets.get("现结", []), "进货单单据编号", required_all_cols=("所属进货单单据编号", "付款金额"))
+        if "现结" not in ps_sheets:
+            raise ValueError("Missing required '现结' sheet in 进货单.xlsx")
+        ps_cash_rows = rows_as_dicts(ps_sheets["现结"], "进货单单据编号", require_header=True, required_all_cols=("所属进货单单据编号", "付款金额"))
         ps_cash_by_num: dict[str, list[tuple[Decimal, str]]] = defaultdict(list)
         for cr in ps_cash_rows:
             num = cr.get("所属进货单单据编号", "").strip()
@@ -706,9 +724,11 @@ def build_migration_sql(
         ps_grouped: dict[str, dict[str, object]] = {}
         for r in ps_rows:
             num = r.get("单据编号", "").strip()
-            if not num:
-                continue
             amt = to_dec(r.get("含税金额"))
+            if not num:
+                if amt != ZERO:
+                    raise ValueError(f"Purchase row with non-zero amount ({amt}) is missing document number")
+                continue
             if num not in ps_grouped:
                 btype = "PURCHASE_RETURN" if "退" in r.get("业务类型", "") else "PURCHASE"
                 ps_grouped[num] = {
@@ -1080,7 +1100,9 @@ def build_migration_sql(
     if os.path.exists(be_path):
         be_sheets = read_xlsx_sheets(be_path)
         be_rows = rows_as_dicts(be_sheets.get("费用单", []), "单据编号", require_header=True, required_all_cols=("单据编号",), required_any_cols=("含税金额", "金额"))
-        be_cash_rows = rows_as_dicts(be_sheets.get("现结", []), "费用单单据编号", required_all_cols=("所属费用单单据编号", "付款金额"))
+        if "现结" not in be_sheets:
+            raise ValueError("Missing required '现结' sheet in 费用单.xlsx")
+        be_cash_rows = rows_as_dicts(be_sheets["现结"], "费用单单据编号", require_header=True, required_all_cols=("所属费用单单据编号", "付款金额"))
         be_cash_by_num: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
         for cr in be_cash_rows:
             num = cr.get("所属费用单单据编号", "").strip()
@@ -1098,11 +1120,13 @@ def build_migration_sql(
         be_grouped: dict[str, dict[str, object]] = {}
         for r in be_rows:
             num = r.get("单据编号", "").strip()
+            amt = to_dec(r.get("含税金额") or r.get("金额"))
             if not num:
+                if amt != ZERO:
+                    raise ValueError(f"Expense row with non-zero amount ({amt}) is missing document number")
                 continue
             cat_code = r.get("费用编码", "").strip()
             cat_id = cat_id_by_key.get(("EXPENSE", cat_code)) or default_exp_cat
-            amt = to_dec(r.get("含税金额") or r.get("金额"))
             purpose = r.get("用途", "").strip() or None
             if num not in be_grouped:
                 dept_code = r.get("部门编码", "").strip()
@@ -1411,13 +1435,15 @@ def build_migration_sql(
         fk_grouped: dict[str, dict[str, object]] = {}
         for r in fk_rows:
             num = r.get("单据编号", "").strip()
+            amt = to_dec(r.get("付款金额"))
+            disc = to_dec(r.get("折让"))
             if not num:
+                if amt != ZERO or disc != ZERO:
+                    raise ValueError(f"Payment row with non-zero amount/discount ({amt}/{disc}) is missing document number")
                 continue
             sup_code = r.get("供应商编码", "").strip()
             sup_name = r.get("供应商", "").strip()
             acc_id = find_account_id(r.get("账号名称"))
-            amt = to_dec(r.get("付款金额"))
-            disc = to_dec(r.get("折让"))
             if num not in fk_grouped:
                 fk_grouped[num] = {
                     "date": excel_date_to_iso(r.get("单据日期")),
@@ -1600,15 +1626,17 @@ def build_migration_sql(
             num = r.get("单据编号", "").strip()
             ccode = r.get("结算客户编码", "").strip()
             cname = r.get("结算客户", "").strip()
+            amt = to_dec(r.get("收款金额"))
+            disc = to_dec(r.get("折让"))
             if not num:
+                if amt != ZERO or disc != ZERO:
+                    raise ValueError(f"Receipt row with non-zero amount/discount ({amt}/{disc}) is missing document number")
                 continue
             # Skip retail POS auto-receipts (AC-05-* / 零售客户) which already exist in sales_settlement
             if ccode.startswith("AC-05") or "零售客户" in cname:
                 stats["skipped_retail_sk"] += 1
                 continue
             acc_id = find_account_id(r.get("账号名称"))
-            amt = to_dec(r.get("收款金额"))
-            disc = to_dec(r.get("折让"))
             if num not in sk_grouped:
                 sk_grouped[num] = {
                     "date": excel_date_to_iso(r.get("单据日期")),
@@ -1786,7 +1814,9 @@ def build_migration_sql(
     if os.path.exists(sr_path):
         sr_sheets = read_xlsx_sheets(sr_path)
         sr_rows = rows_as_dicts(sr_sheets.get("收入单", []), "单据编号", require_header=True, required_all_cols=("单据编号",), required_any_cols=("含税金额", "金额"))
-        sr_cash_rows = rows_as_dicts(sr_sheets.get("现结", []), "收入单单据编号", required_all_cols=("所属收入单单据编号", "收款金额"))
+        if "现结" not in sr_sheets:
+            raise ValueError("Missing required '现结' sheet in 收入单.xlsx")
+        sr_cash_rows = rows_as_dicts(sr_sheets["现结"], "收入单单据编号", require_header=True, required_all_cols=("所属收入单单据编号", "收款金额"))
         sr_cash_by_num: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
         for cr in sr_cash_rows:
             num = cr.get("所属收入单单据编号", "").strip()
@@ -1804,11 +1834,13 @@ def build_migration_sql(
         sr_grouped: dict[str, dict[str, object]] = {}
         for r in sr_rows:
             num = r.get("单据编号", "").strip()
+            amt = to_dec(r.get("含税金额") or r.get("金额"))
             if not num:
+                if amt != ZERO:
+                    raise ValueError(f"Income row with non-zero amount ({amt}) is missing document number")
                 continue
             icode = r.get("收入编码", "").strip()
             iname = r.get("收入名称", "").strip()
-            amt = to_dec(r.get("含税金额") or r.get("金额"))
             if num not in sr_grouped:
                 sr_grouped[num] = {
                     "date": excel_date_to_iso(r.get("单据日期")),
