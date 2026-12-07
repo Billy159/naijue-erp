@@ -183,7 +183,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         }
       }
       if (ids.length > 1 && new Set(cr.rows.map(r => String(r.hall_id))).size > 1) throw new ReplenishmentError("CROSS_STORE_BATCH", "批量合箱发货仅支持同一家门店的补货单", 400);
-      await client.query(`UPDATE naijue_erp.replenishment_order SET status='COMPLETED',trackings=$2::jsonb,completed_at=COALESCE(completed_at,$3),completed_by_account_id=COALESCE(completed_by_account_id,$4),print_status=CASE WHEN print_claim_source='AGENT' THEN 'PRINTED' ELSE print_status END,print_claimed_at=CASE WHEN print_claim_source='AGENT' THEN NULL ELSE print_claimed_at END,print_claim_source=CASE WHEN print_claim_source='AGENT' THEN NULL ELSE print_claim_source END,updated_at=GREATEST($3::timestamptz,updated_at + interval '1 millisecond') WHERE id=ANY($1::uuid[])`, [ids, JSON.stringify(trackings), this.now(), actorAccountId]);
+      await client.query(`UPDATE naijue_erp.replenishment_order SET status='COMPLETED',trackings=$2::jsonb,completed_at=COALESCE(completed_at,$3),completed_by_account_id=COALESCE(completed_by_account_id,$4),updated_at=GREATEST($3::timestamptz,updated_at + interval '1 millisecond') WHERE id=ANY($1::uuid[])`, [ids, JSON.stringify(trackings), this.now(), actorAccountId]);
       await client.query("COMMIT");
       return { updatedCount: ids.length };
     } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
@@ -288,7 +288,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       const takeLevel = st === "ERROR" ? 2 : st === "OFFLINE" ? 1 : 0;
       const res = opts.expectedClaimedAt
         ? await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz WHERE id=$1 AND status<>'WITHDRAWN' AND print_claim_source='MANUAL:' || $4::text RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,substring(print_claim_source from 8) AS claim_token`, [orderId, nowIso, manualLeaseUntil, opts.expectedClaimedAt])
-        : await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,print_claim_source='MANUAL:' || $3::text WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR (COALESCE(print_claim_source,'')<>'AGENT' AND print_claimed_at<=$2::timestamptz - interval '120 seconds') OR (print_claim_source='AGENT' AND ($4::int=2 OR (($4::int=1 OR status<>'PENDING' OR print_status<>'PENDING') AND print_claimed_at<=$2::timestamptz - interval '180 seconds')))) RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,substring(print_claim_source from 8) AS claim_token`, [orderId, nowIso, manualLeaseUntil, takeLevel]);
+        : await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$3::timestamptz,print_claim_source='MANUAL:' || $3::text WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR print_claim_source='AGENT_INTERRUPTED' OR (COALESCE(print_claim_source,'')<>'AGENT' AND print_claimed_at<=$2::timestamptz - interval '120 seconds') OR (print_claim_source='AGENT' AND ($4::int=2 OR (($4::int=1 OR status<>'PENDING' OR print_status<>'PENDING') AND print_claimed_at<=$2::timestamptz - interval '180 seconds')))) RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,substring(print_claim_source from 8) AS claim_token`, [orderId, nowIso, manualLeaseUntil, takeLevel]);
       if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或正由打印任务占用中，请待出纸回执或确认打印机离线后再试", 409);
       const f = res.rows[0]!;
       return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at), ...(f.claim_token ? { claimedAt: String(f.claim_token) } : {}) };
@@ -307,10 +307,13 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     }
     throw new ReplenishmentError("PRINT_BUSY", "本次打印占用已过期或已被其他打印接管，请重新点击「打印」", 409);
   }
-  async pollForPrintAgent(input: { readonly printerName: string | null; readonly printerStatus: "ONLINE" | "ERROR"; readonly errorMessage: string | null; readonly pendingAckIds?: readonly string[] }): Promise<{ readonly orders: readonly ReplenishmentOrderDetailDto[]; readonly inWindow: boolean; readonly resolvedAckIds: readonly string[] }> {
-    const nowIso = this.now(), pendingAckIds = [...(input.pendingAckIds ?? [])];
+  async pollForPrintAgent(input: { readonly printerName: string | null; readonly printerStatus: "ONLINE" | "ERROR"; readonly errorMessage: string | null; readonly pendingAckIds?: readonly string[]; readonly interruptedIds?: readonly string[] }): Promise<{ readonly orders: readonly ReplenishmentOrderDetailDto[]; readonly inWindow: boolean; readonly resolvedAckIds: readonly string[] }> {
+    const nowIso = this.now(), pendingAckIds = [...(input.pendingAckIds ?? [])], interruptedIds = [...(input.interruptedIds ?? [])];
     await this.query(`UPDATE naijue_erp.replenishment_config SET printer_name=COALESCE($1,printer_name),printer_status=$2,printer_error_message=$3,printer_heartbeat_at=$4,updated_at=$4 WHERE id=1`, [input.printerName, input.printerStatus, input.printerStatus === "ERROR" ? (input.errorMessage ?? "打印机异常") : null, nowIso]);
-    await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=NULL,print_claim_source=NULL WHERE print_claim_source='AGENT' AND print_claimed_at<=$1::timestamptz - interval '120 seconds' AND NOT (id::text = ANY($2::text[]))`, [nowIso, pendingAckIds]);
+    if (interruptedIds.length) {
+      await this.query(`UPDATE naijue_erp.replenishment_order SET print_claim_source='AGENT_INTERRUPTED' WHERE id::text = ANY($1::text[]) AND print_claim_source='AGENT'`, [interruptedIds]);
+    }
+    await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=NULL,print_claim_source=NULL WHERE print_claim_source IN ('AGENT','AGENT_INTERRUPTED') AND print_claimed_at<=$1::timestamptz - interval '120 seconds' AND NOT (id::text = ANY($2::text[]))`, [nowIso, pendingAckIds]);
     const resolvedAckIds = pendingAckIds.length ? (await this.query(`SELECT id::text AS id FROM naijue_erp.replenishment_order WHERE id::text = ANY($1::text[]) AND (print_status='PRINTED' OR status='WITHDRAWN')`, [pendingAckIds])).rows.map(r => String(r.id)) : [];
     const cfg = await this.getConfig(), okWin = inWindow(nowIso, cfg.printWindowStart, cfg.printWindowEnd);
     if (input.printerStatus !== "ONLINE" || !okWin) return { orders: [], inWindow: okWin, resolvedAckIds };
