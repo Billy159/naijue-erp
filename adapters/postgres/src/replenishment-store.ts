@@ -71,7 +71,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       if (!ex) return null;
       const exActor = ex.created_by_account_id ? String(ex.created_by_account_id) : null;
       if (String(ex.hall_id).toLowerCase() !== input.hallId.trim().toLowerCase() || String(ex.source) !== input.source || exActor !== actorAccountId) throw new ReplenishmentError("CONFLICT", "请求标识冲突，请刷新后重试", 409);
-      return this.getOrderDetail(String(ex.id), input.hallId, true);
+      return this.getOrderDetail(String(ex.id), String(ex.hall_id), true);
     };
     const existing = await lookupIdempotent();
     if (existing) return existing;
@@ -136,7 +136,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
   async getOrderDetail(orderId: string, restrictHallId: string | null, includeWithdrawn = false): Promise<ReplenishmentOrderDetailDto | null> {
     const cfg = await this.getConfig();
     const res = await this.query(`SELECT o.id,o.number,o.business_date::text AS business_date,o.hall_id,o.store_name_snapshot,o.author_name,o.source,o.status,o.note,o.print_ready_at,o.print_status,o.print_claimed_at,o.printed_at,o.print_count,o.trackings,o.created_at,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=o.hall_id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS target_warehouse_id FROM naijue_erp.replenishment_order o LEFT JOIN naijue_erp.hall h ON h.id=o.hall_id WHERE o.id=$1${includeWithdrawn ? "" : " AND o.status<>'WITHDRAWN'"}`, [orderId]);
-    const r = res.rows[0]; if (!r || (restrictHallId && String(r.hall_id) !== restrictHallId)) return null;
+    const r = res.rows[0]; if (!r || (restrictHallId && String(r.hall_id).toLowerCase() !== restrictHallId.trim().toLowerCase())) return null;
     const lr = await this.query(`SELECT l.id,l.line_no,l.sku_id,l.product_id,l.quantity,l.product_code_snapshot,l.product_name_snapshot,l.category_name_snapshot,l.color_name_snapshot,l.fit_name_snapshot,l.size_name_snapshot,CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid,l.sku_id)->>'state'='EXPLICIT_ZERO' THEN 0 ELSE NULL END AS source_stock FROM naijue_erp.replenishment_line l LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=l.sku_id AND ib.warehouse_id=$2 WHERE l.order_id=$1 ORDER BY l.line_no ASC`, [orderId, cfg.sourceWarehouseId]);
     const lines: ReplenishmentLineDto[] = lr.rows.map(l => ({ id: String(l.id), lineNo: Number(l.line_no), skuId: String(l.sku_id), productId: String(l.product_id), quantity: Number(l.quantity), productCode: String(l.product_code_snapshot), productName: String(l.product_name_snapshot), categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null, colorName: String(l.color_name_snapshot), fitName: l.fit_name_snapshot ? String(l.fit_name_snapshot) : null, sizeName: String(l.size_name_snapshot), sourceStock: l.source_stock === null || l.source_stock === undefined ? null : String(l.source_stock) }));
     const st = String(r.status) as ReplenishmentOrderDetailDto["status"], ps = String(r.print_status) as ReplenishmentOrderDetailDto["printStatus"], readyAt = toIso(r.print_ready_at), nowMs = new Date(this.now()).getTime();
