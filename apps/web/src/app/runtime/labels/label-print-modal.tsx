@@ -128,10 +128,11 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     let sentThisRun = 0;
     try {
       savePreferredLabelPrinter(batch.labelKind, printerName);
-      const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: pending.map(it => ({ skuId: it.skuId, quantity: it.quantity })) });
-      const freshBySku = new Map(fresh.readyItems.map(r => [r.skuId, r]));
-      for (const it of pending) {
-        const cur = freshBySku.get(it.skuId);
+      for (let i = 0; i < pending.length; i++) {
+        const it = pending[i]!;
+        setPrintProgress(`正在复核并打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
+        const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: it.quantity }] });
+        const cur = fresh.readyItems.find(r => r.skuId === it.skuId);
         if (
           !cur
           || cur.template.id !== it.template.id
@@ -147,12 +148,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         ) {
           throw new Error(`规格「${it.productCode} ${it.colorName}/${it.sizeName}」的模板、条码或号型已更新，请关闭并重新打开打印预览核对后再打印`);
         }
-      }
-      const shaMap = await syncTemplatesToLocalBridge(api, pending.map(it => it.template));
-      for (let i = 0; i < pending.length; i++) {
-        const it = pending[i]!;
+        const shaMap = await syncTemplatesToLocalBridge(api, [it.template]);
         const actualSha = shaMap.get(labelTemplateCacheKey(it.template)) ?? it.template.sha256;
-        setPrintProgress(`正在打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
         const res = await printLabelsViaBridge({
           jobKey: `${batchSessionId}:${it.skuId}`,
           printerName,

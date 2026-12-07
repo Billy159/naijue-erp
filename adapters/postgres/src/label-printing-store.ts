@@ -98,13 +98,14 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     return this.runRead(actor, async (client) => {
       const countParams: unknown[] = [], params: unknown[] = [input.labelKind];
       let countWhere = `p.deleted_at IS NULL AND p.enabled = true`, where = countWhere;
+      let orderBy = `(lt.id IS NOT NULL) DESC, p.product_code ASC`;
       if (q.length > 0) {
         countParams.push(`%${q}%`); countWhere += ` AND (p.product_code ILIKE $1 OR p.name ILIKE $1)`;
-        params.push(`%${q}%`); where += ` AND (p.product_code ILIKE $2 OR p.name ILIKE $2)`;
+        params.push(`%${q}%`, q); where += ` AND (p.product_code ILIKE $2 OR p.name ILIKE $2)`;
+        orderBy = `(upper(p.product_code) = upper($3)) DESC, (lt.id IS NOT NULL) DESC, p.product_code ASC`;
       }
       const total = Number((await client.query(`/* label:search-count */ SELECT count(*)::int AS total FROM naijue_erp.product p WHERE ${countWhere}`, countParams)).rows[0]?.total ?? 0);
       params.push(pageSize, (page - 1) * pageSize);
-      const orderBy = q.length > 0 ? `(upper(p.product_code) = upper($2)) DESC, (lt.id IS NOT NULL) DESC, p.product_code ASC` : `(lt.id IS NOT NULL) DESC, p.product_code ASC`;
       const rows = (await client.query(
         `/* label:search-products */ SELECT p.id AS product_id, p.product_code, p.name AS product_name, coalesce(pc.name, '') AS category_name,
          CASE WHEN p.retail_price IS NULL THEN NULL ELSE p.retail_price::text END AS retail_price,
@@ -312,7 +313,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     }
     return this.runRead(actor, async (client) => {
       const rows = (await client.query(
-        `/* label:resolve-batch */ SELECT s.id AS sku_id, s.product_id, p.product_code, p.name AS product_name, p.deleted_at, p.size_group_id, coalesce(pc.name, '') AS category_name,
+        `/* label:resolve-batch */ SELECT s.id AS sku_id, s.enabled AS sku_enabled, s.product_id, p.product_code, p.name AS product_name, p.enabled AS product_enabled, p.deleted_at, p.size_group_id, coalesce(pc.name, '') AS category_name,
          c.name AS color_name, s.fit_id, f.name AS fit_name, s.size_id, z.name AS size_name,
          (SELECT sb.barcode FROM naijue_erp.sku_barcode sb WHERE sb.sku_id = s.id AND sb.barcode_kind = 'MAIN' AND sb.enabled = true ORDER BY sb.barcode ASC LIMIT 1) AS main_barcode,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
@@ -335,8 +336,9 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
           continue;
         }
         const productId = String(r.product_id), productCode = String(r.product_code), productName = String(r.product_name), template = mapOptTemplate(r);
-        if (r.deleted_at !== null) {
-          if (!missingTemplates.has(productId)) missingTemplates.set(productId, { productId, productCode, productName, reason: "商品已删除，无法打印" });
+        if (r.deleted_at !== null || r.product_enabled !== true || r.sku_enabled !== true) {
+          const key = r.deleted_at !== null || r.product_enabled !== true ? productId : `disabled-sku:${skuId}`;
+          if (!missingTemplates.has(key)) missingTemplates.set(key, { productId, productCode, productName, reason: "商品或规格已停用或删除，无法打印" });
           continue;
         }
         if (!template) {
