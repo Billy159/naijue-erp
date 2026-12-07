@@ -13,6 +13,7 @@ import { purchaseDocumentOutput } from '../../../components/document-output-cont
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { transferCount } from '../../../transfers/format.ts';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
+import { FullCategoryTags } from './category-tags.tsx';
 import { DocumentDetailBack } from './document-detail-back.tsx';
 import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-footer.tsx';
 import { DocumentHistoryDialog } from './document-history-dialog.tsx';
@@ -27,19 +28,20 @@ function PurchaseScanReadOnly(p: { detail: PurchaseDetailDto; anchor: HTMLButton
   const { header, lines } = p.detail.document;
   const hint = header.status === 'APPROVED' ? '已审核，仅查看录入记录（如需修改请先弃审）' : '此单已作废，仅查看录入记录';
   return createPortal(
-    <aside id="transfer-scan-drawer" role="dialog" aria-label="查看扫码记录" data-read-only="" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); p.close(); } }}>
+    <aside id="transfer-scan-drawer" data-purchase-scanner="" role="dialog" aria-label="查看扫码记录" data-read-only="" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); p.close(); } }}>
       <header className="tsd-header"><h2>查看扫码记录</h2><span className="tsd-doc">{header.number}</span><button type="button" className="tsd-close" aria-label="关闭扫码记录" ref={closeBtn} onClick={p.close}>×</button></header>
       <p className="hint" style={{ margin: '0 0 8px' }}>{hint}</p>
       <div className="tsd-list-title"><h3>录入明细</h3><span>{lines.length} 条明细</span></div>
       <div className="tsd-read-table" role="table" aria-label="进货扫码录入明细">
-        <div className="tsd-grid-head" role="row">{['款号／商品名称', '颜色', '版型', '尺码', '数量'].map(l => <span role="columnheader" key={l}>{l}</span>)}</div>
+        <div className="tsd-grid-head" role="row">{['款号／商品名称', '颜色', '版型', '尺码', '单价', '数量'].map(l => <span role="columnheader" key={l}>{l}</span>)}</div>
         <div className="tsd-list" role="rowgroup">
           {lines.map(ln => (
-            <div className="tsd-row" role="row" key={ln.id}>
+            <div className="tsd-row" role="row" key={ln.id} title={[ln.snapshot.productCode ?? '—', ln.snapshot.productName ?? '—', ln.snapshot.colorName ?? '—', ln.snapshot.fitName ?? '—', ln.snapshot.sizeName ?? '—', '单价 ' + formatExactMoney(ln.unitPrice)].join(' / ')}>
               <span className="tsd-product" role="cell"><strong>{ln.snapshot.productCode ?? '—'}</strong><span>{ln.snapshot.productName ?? '—'}</span></span>
               <span role="cell">{ln.snapshot.colorName ?? '—'}</span>
               <span role="cell">{ln.snapshot.fitName ?? '—'}</span>
               <span className="tsd-size" role="cell">{ln.snapshot.sizeName ?? '—'}</span>
+              <span className="tsd-price" role="cell">{formatExactMoney(ln.unitPrice)}</span>
               <span className={'tsd-read-quantity' + (ln.quantity.startsWith('-') ? ' purchase-neg' : '')} role="cell">{ln.quantity}</span>
             </div>
           ))}
@@ -67,7 +69,9 @@ export function PurchasesDetail(p: {
   const [confirmUnapprove, setConfirmUnapprove] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [scanAnchor, setScanAnchor] = useState<HTMLButtonElement | null>(null);
+  const [rowPage, setRowPage] = useState(1);
   const pendingUnapproveRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
+  useEffect(() => { setRowPage(1); }, [header.id]);
 
   const sections = useMemo(() => {
     const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(p.detail.catalog.skus.map(s => [s.skuId, s]));
@@ -125,6 +129,11 @@ export function PurchasesDetail(p: {
   }, [p.detail]);
 
   const columns = Math.max(0, ...sections.map(sec => sec.members.length));
+  const allRows = useMemo(() => sections.flatMap(sec => sec.rows.map(row => ({ secId: sec.id, row }))), [sections]);
+  const visibleRowKeys = useMemo(
+    () => new Set(allRows.slice((rowPage - 1) * 60, rowPage * 60).map(item => `${item.secId}:${item.row.key}`)),
+    [allRows, rowPage],
+  );
 
   const metrics = useMemo(() => {
     let inQty = 0n, retQty = 0n;
@@ -217,6 +226,8 @@ export function PurchasesDetail(p: {
           </div>
           <div id="tc-lines" className="mx-results" tabIndex={0} aria-label="进货数量矩阵，可横向与纵向滚动">
             {sections.map(sec => {
+              const secRows = sec.rows.filter(row => visibleRowKeys.has(`${sec.id}:${row.key}`));
+              if (!secRows.length) return null;
               const members = [...sec.members];
               const noSize = members.length < columns && members.at(-1)?.name === '无尺码' ? members.pop() : undefined;
               const displayMembers = [
@@ -252,7 +263,7 @@ export function PurchasesDetail(p: {
                       </tr>
                     </thead>
                     <tbody>
-                      {sec.rows.map(row => (
+                      {secRows.map(row => (
                         <tr key={row.key} data-mx-row={row.key}>
                           <td className="mx-product">
                             <span className="mx-product-line">
@@ -293,8 +304,20 @@ export function PurchasesDetail(p: {
               );
             })}
           </div>
-          <DocumentDetailFooter id="tc-totals">
+          <DocumentDetailFooter
+            id="tc-totals"
+            pagination={allRows.length > 60 && (
+              <nav aria-label="进货明细分页">
+                <button type="button" className="btn" disabled={rowPage <= 1} onClick={() => setRowPage(rowPage - 1)}>上一页</button>
+                <span>第 {rowPage} / {Math.ceil(allRows.length / 60)} 页</span>
+                <button type="button" className="btn" disabled={rowPage * 60 >= allRows.length} onClick={() => setRowPage(rowPage + 1)}>下一页</button>
+              </nav>
+            )}
+          >
             <DocumentDetailSummary styles={metrics.styles} quantity={netQtyFormatted}>
+              {p.detail.categorySummary && p.detail.categorySummary.items.length > 0 && (
+                <FullCategoryTags summary={p.detail.categorySummary} />
+              )}
               {metrics.retQty > 0n && (
                 <span>
                   进货 {transferCount(metrics.inQty.toString())}件 · 退货 <span className="purchase-neg">{transferCount(metrics.retQty.toString())}</span>件

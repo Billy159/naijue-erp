@@ -10,10 +10,10 @@
   },
   "packageManager": "npm@11.9.0",
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json && tsc --noEmit -p apps/web/src/app/tsconfig.json",
+    "typecheck": "node scripts/run-check-parallel.mjs --typecheck-only tsconfig.json apps/web/tsconfig.json apps/web/src/app/tsconfig.json",
     "build": "tsc -p tsconfig.build.json",
     "test": "node --test tests/*.test.ts packages/application/src/*.test.ts packages/authentication/src/*.test.ts apps/api/src/*.test.ts apps/web/tests/*.test.ts apps/web/src/loading/*.test.ts apps/web/src/components/*.test.ts apps/web/src/inventory/*.test.ts apps/web/src/inventory/windowing/*.test.ts apps/web/src/transport/*.test.ts apps/web/src/authentication/*.test.ts apps/web/src/sales/*.test.ts apps/web/src/sales/commands/*.test.ts apps/web/src/parties/*.test.ts apps/web/src/transfers/commands/*.test.ts apps/web/src/current-form/*.test.ts apps/web/src/production-host/*.test.ts apps/web/src/account-settings/*.test.ts apps/web/src/payment-settings/*.test.ts apps/web/src/staff-settings/*.test.ts apps/web/src/product-categories/*.test.ts apps/web/src/product-settings/colors/*.test.ts apps/web/src/product-settings/size-groups/*.test.ts apps/web/src/products/*.test.ts apps/web/src/settings/stores/*.test.ts",
-    "check": "npm run check:dependencies && npm run typecheck && npm run build && npm run smoke:build && npm test",
+    "check": "node scripts/run-check-parallel.mjs tsconfig.json apps/web/tsconfig.json apps/web/src/app/tsconfig.json",
     "check:dependencies": "node scripts/verify-dependencies.mjs",
     "smoke:build": "node scripts/smoke-build.mjs",
     "typecheck:web": "tsc --noEmit -p apps/web/tsconfig.json && tsc --noEmit -p apps/web/src/app/tsconfig.json",

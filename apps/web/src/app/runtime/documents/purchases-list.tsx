@@ -12,6 +12,7 @@ import { transferCount, transferUpdatedMinute } from '../../../transfers/format.
 import { candidateQuery, CandidateScrollStatus, useCandidateScroll } from '../common/ui/candidate-scroll.tsx';
 import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import { Pagination } from '../common/ui/pagination.tsx';
+import { FullCategoryTags } from './category-tags.tsx';
 import { documentDateOrderMessage } from './date-order-message.ts';
 import { formatExactCount, formatExactMoney } from './document-list-totals.tsx';
 import { SourceDate, SourceMulti } from './source-controls.tsx';
@@ -233,8 +234,13 @@ export function PurchasesList(p: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pageData, setPageData] = useState<PurchaseListPageDto | null>(null);
-  const [totals, setTotals] = useState<PurchaseTotalsDto | null>(null);
+  const [listSeq, setListSeq] = useState(0);
+  const [totalsState, setTotalsState] = useState<{ readonly seq: number; readonly phase: 'idle' | 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null }>({ seq: 0, phase: 'idle', data: null });
+  const [totalsRetryTick, setTotalsRetryTick] = useState(0);
   const reqCtrl = useRef<AbortController | null>(null);
+  const lastAttemptRef = useRef<{ filter: PurchaseFilterDraft; page: number; pageSize: 20 | 50 | 100 | 200 }>({
+    filter: structuredClone(p.view.applied), page: p.view.page, pageSize: p.view.pageSize,
+  });
   const scroll = useRef<HTMLDivElement>(null);
 
   useEffect(() => { p.view.draft = draft; p.view.more = more; }, [draft, more, p.view]);
@@ -245,6 +251,23 @@ export function PurchasesList(p: {
     }
   }, []);
 
+  useEffect(() => {
+    if (listSeq === 0 || !pageData || pageData.exactTotal === '0') return;
+    const seq = listSeq;
+    const tCtrl = new AbortController();
+    const tSignal = AbortSignal.any([p.scope.signal, tCtrl.signal]);
+    setTotalsState({ seq, phase: 'loading', data: null });
+    void p.client.readTotals(applied, tSignal).then(totRes => {
+      if (tSignal.aborted) return;
+      setTotalsState({ seq, phase: 'ready', data: totRes });
+    }, err => {
+      if (tSignal.aborted) return;
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      else setTotalsState({ seq, phase: 'error', data: null });
+    });
+    return () => { tCtrl.abort(); };
+  }, [applied, listSeq, totalsRetryTick, p.scope, p.client]);
+
   const execute = (filter: PurchaseFilterDraft, page: number, pageSize: 20 | 50 | 100 | 200) => {
     const dateErr = documentDateOrderMessage(filter.startDate ?? '', filter.endDate ?? '');
     if (dateErr) { setError(dateErr); return; }
@@ -254,11 +277,12 @@ export function PurchasesList(p: {
     const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
     setBusy(true); setError('');
     const snap = structuredClone(filter);
-    void Promise.all([p.client.readList(snap, page, pageSize, signal), p.client.readTotals(snap, signal)])
-      .then(([listRes, totRes]) => {
+    lastAttemptRef.current = { filter: snap, page, pageSize };
+    void p.client.readList(snap, page, pageSize, signal)
+      .then(listRes => {
         if (signal.aborted) return;
         p.view.applied = snap; p.view.page = page; p.view.pageSize = pageSize; p.view.reload = false;
-        setApplied(snap); setPageData(listRes); setTotals(totRes);
+        setApplied(snap); setPageData(listRes); setListSeq(s => s + 1);
       }, err => {
         if (signal.aborted) return;
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -288,11 +312,20 @@ export function PurchasesList(p: {
   };
 
   const totalCount = BigInt(pageData?.exactTotal ?? '0');
-  const summaryNode = !totals
-    ? (busy ? '合计计算中…' : null)
-    : BigInt(totals.returnQuantity) > 0n
-      ? `合计：进货 ${formatExactCount(totals.incomingQuantity)} 件，退货 ${formatExactCount(totals.returnQuantity)} 件，净入库 ${formatExactCount(totals.netQuantity)} 件，金额 ${formatExactMoney(totals.totalAmount)}`
-      : `合计：数量 ${formatExactCount(totals.netQuantity)} 件，金额 ${formatExactMoney(totals.totalAmount)}`;
+  const activeTotals = listSeq === 0 || !pageData
+    ? { phase: 'idle' as const, data: null }
+    : pageData.exactTotal === '0'
+      ? { phase: 'ready' as const, data: { documentCount: '0', incomingQuantity: '0', returnQuantity: '0', netQuantity: '0', totalAmount: '0' } }
+      : totalsState.seq === listSeq
+        ? totalsState
+        : { phase: 'loading' as const, data: null };
+  const summaryNode = activeTotals.phase === 'error'
+    ? <>合计暂不可用 <button type="button" className="btn tc-link" disabled={busy} onClick={() => setTotalsRetryTick(n => n + 1)}>重试</button></>
+    : activeTotals.phase === 'ready' && activeTotals.data
+      ? BigInt(activeTotals.data.returnQuantity) > 0n
+        ? `合计：进货 ${formatExactCount(activeTotals.data.incomingQuantity)} 件，退货 ${formatExactCount(activeTotals.data.returnQuantity)} 件，净入库 ${formatExactCount(activeTotals.data.netQuantity)} 件，金额 ${formatExactMoney(activeTotals.data.totalAmount)}`
+        : `合计：数量 ${formatExactCount(activeTotals.data.netQuantity)} 件，金额 ${formatExactMoney(activeTotals.data.totalAmount)}`
+      : (busy || activeTotals.phase === 'loading' ? '合计计算中…' : null);
 
   return (
     <section className="tc-workbench tc-list" data-document-list="purchase">
@@ -390,7 +423,7 @@ export function PurchasesList(p: {
       >
         {error && (
           <p className="tc-empty" role="alert">
-            {error} <button type="button" className="btn" onClick={() => execute(draft, p.view.page, p.view.pageSize)}>重试</button>
+            {error} <button type="button" className="btn" onClick={() => execute(lastAttemptRef.current.filter, lastAttemptRef.current.page, lastAttemptRef.current.pageSize)}>重试</button>
           </p>
         )}
         {pageData ? (
@@ -419,7 +452,7 @@ export function PurchasesList(p: {
                     <td>{purchaseBusinessTypeLabels[row.businessType]}</td>
                     <td title={row.supplierName}>{row.supplierName}</td>
                     <td title={row.warehouseName}>{row.warehouseName}</td>
-                    <td title={row.productSummary ?? ''}>{row.productSummary ?? '—'}</td>
+                    <td>{row.categorySummary && row.categorySummary.items.length > 0 ? <FullCategoryTags summary={row.categorySummary} /> : '—'}</td>
                     <td className="tc-num">{renderQtyCell(row)}</td>
                     <td className={'tc-num' + (row.totalAmount.startsWith('-') ? ' purchase-neg' : '')}>{formatExactMoney(row.totalAmount)}</td>
                     <td title={row.responsibleName ?? ''}>{row.responsibleName ?? '—'}</td>
