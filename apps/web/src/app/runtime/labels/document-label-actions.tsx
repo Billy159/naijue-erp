@@ -21,14 +21,15 @@ function mergeDocumentLabelLines(lines: readonly DocumentLabelLineInput[]): read
 export function DocumentLabelHeaderActions(p: DocumentLabelHeaderActionsProps) {
   const api = useMemo(() => createLabelApiClient(), []);
   const [loadingKind, setLoadingKind] = useState<LabelKind | null>(null);
-  const [batch, setBatch] = useState<LabelPrintBatchResult | null>(null);
+  const [batch, setBatch] = useState<{ res: LabelPrintBatchResult; items: readonly { skuId: string; quantity: number }[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { ensureLabelPrintingStyles(); }, []);
   const printableLines = useMemo(() => mergeDocumentLabelLines(p.lines), [p.lines]);
   const openWholeDoc = async (kind: LabelKind) => {
     if (printableLines.length === 0) return;
     setLoadingKind(kind); setError(null);
-    try { setBatch(await api.resolvePrintBatch({ labelKind: kind, items: printableLines.map(ln => ({ skuId: ln.skuId, quantity: Math.max(1, Math.round(ln.quantity)) })) })); }
+    const items = printableLines.map(ln => ({ skuId: ln.skuId, quantity: Math.max(1, Math.round(ln.quantity)) }));
+    try { setBatch({ res: await api.resolvePrintBatch({ labelKind: kind, items }), items }); }
     catch (err) { setError(err instanceof Error ? err.message : '加载标签打印数据失败'); }
     finally { setLoadingKind(null); }
   };
@@ -37,7 +38,7 @@ export function DocumentLabelHeaderActions(p: DocumentLabelHeaderActionsProps) {
       <button type="button" className="btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('PRICE_TAG')}>{loadingKind === 'PRICE_TAG' ? '准备中…' : '整单打印价格牌'}</button>
       {p.mode === 'BOTH' && <button type="button" className="btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('CARE_LABEL')}>{loadingKind === 'CARE_LABEL' ? '准备中…' : '整单打印洗水唛'}</button>}
       {error && <span className="lp-badge lp-badge-danger" role="alert">{error}</span>}
-      {batch && <LabelPrintModal api={api} batch={batch} title={`${p.documentNumber} · 整单打印${batch.labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`} onClose={() => setBatch(null)} />}
+      {batch && <LabelPrintModal api={api} batch={batch.res} requestedItems={batch.items} title={`${p.documentNumber} · 整单打印${batch.res.labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`} onClose={() => setBatch(null)} />}
     </span>
   );
 }
@@ -49,7 +50,7 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
   const [qtys, setQtys] = useState<Record<string, string>>({});
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [batch, setBatch] = useState<LabelPrintBatchResult | null>(null);
+  const [batch, setBatch] = useState<{ res: LabelPrintBatchResult; items: readonly { skuId: string; quantity: number }[] } | null>(null);
   useEffect(() => { ensureLabelPrintingStyles(); }, []);
   const openPicker = (kind: LabelKind) => {
     const init: Record<string, string> = {};
@@ -59,7 +60,7 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
   const resolveItems = async (kind: LabelKind, items: readonly { skuId: string; quantity: number }[]) => {
     if (items.length === 0) { setError('请至少填写一个尺码的打印张数'); return; }
     setResolving(true); setError(null);
-    try { const res = await api.resolvePrintBatch({ labelKind: kind, items }); setPickKind(null); setBatch(res); }
+    try { const res = await api.resolvePrintBatch({ labelKind: kind, items }); setPickKind(null); setBatch({ res, items }); }
     catch (err) { setError(err instanceof Error ? err.message : '加载标签打印数据失败'); }
     finally { setResolving(false); }
   };
@@ -93,7 +94,7 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
           </div>
         </div>
       )}
-      {batch && <LabelPrintModal api={api} batch={batch} title={`${p.rowTitle} · 打印${batch.labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`} onClose={() => setBatch(null)} />}
+      {batch && <LabelPrintModal api={api} batch={batch.res} requestedItems={batch.items} title={`${p.rowTitle} · 打印${batch.res.labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`} onClose={() => setBatch(null)} />}
     </>
   );
 }

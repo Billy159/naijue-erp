@@ -3,7 +3,7 @@ import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit,
 import { base64ToUint8, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
 
 export interface LabelPrintModalProps {
-  readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly title?: string;
+  readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly requestedItems?: readonly { readonly skuId: string; readonly quantity: number }[]; readonly title?: string;
   readonly canManageTemplates?: boolean; readonly onClose: () => void;
   readonly onPrinted?: (printedCount: number) => void; readonly onTemplateSynced?: () => void;
 }
@@ -118,7 +118,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     finally { setSyncingEdit(false); }
   };
 
-  const initialRequestedItems = useMemo(() => batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity })), [batch]);
+  const initialRequestedItems = useMemo(() => (p.requestedItems && p.requestedItems.length > 0 ? p.requestedItems : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity }))), [p.requestedItems, batch]);
   const hasRemainingRequested = initialRequestedItems.some(it => !printedKeys.has(it.skuId));
   const handleRefreshRemaining = async () => {
     const unprinted = initialRequestedItems.filter(it => !printedKeys.has(it.skuId));
@@ -129,8 +129,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       setCurBatch(prev => ({
         ...prev,
         readyItems: [...prev.readyItems.filter(it => printedKeys.has(it.skuId)), ...fresh.readyItems],
-        missingTemplates: [...batch.missingTemplates.filter(m => !fresh.readyItems.some(r => r.productId === m.productId) && !fresh.missingTemplates.some(n => n.productId === m.productId)), ...fresh.missingTemplates],
-        missingBarcodes: [...batch.missingBarcodes.filter(m => !fresh.readyItems.some(r => r.skuId === m.skuId) && !fresh.missingBarcodes.some(n => n.skuId === m.skuId)), ...fresh.missingBarcodes],
+        missingTemplates: fresh.missingTemplates,
+        missingBarcodes: fresh.missingBarcodes,
       }));
       setStaleDetected(false);
       setSuccessMsg('已刷新剩余未打印规格的最新状态（已失效规格已移入缺项提示，补齐后可再次刷新恢复，已打印规格不会重复打印）');

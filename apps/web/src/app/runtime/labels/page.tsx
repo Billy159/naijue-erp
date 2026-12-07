@@ -14,7 +14,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
   const [searchText, setSearchText] = useState(''), [searchOpen, setSearchOpen] = useState(false), [searchResults, setSearchResults] = useState<readonly LabelProductSearchItem[]>([]), [searching, setSearching] = useState(false);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null), [workspace, setWorkspace] = useState<LabelProductWorkspace | null>(null), [wsLoading, setWsLoading] = useState(false);
-  const [qtyMap, setQtyMap] = useState<Record<string, string>>({}), [printBatch, setPrintBatch] = useState<LabelPrintBatchResult | null>(null), [resolvingBatch, setResolvingBatch] = useState(false), [wsError, setWsError] = useState<string | null>(null);
+  const [qtyMap, setQtyMap] = useState<Record<string, string>>({}), [printBatch, setPrintBatch] = useState<{ res: LabelPrintBatchResult; items: readonly { skuId: string; quantity: number }[] } | null>(null), [resolvingBatch, setResolvingBatch] = useState(false), [wsError, setWsError] = useState<string | null>(null);
   const [overrideModalOpen, setOverrideModalOpen] = useState(false), [overrideFitId, setOverrideFitId] = useState(''), [overrideDraft, setOverrideDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingOverride, setSavingOverride] = useState(false);
   const [uploadCareWidth, setUploadCareWidth] = useState(''), [uploadingSingle, setUploadingSingle] = useState(false);
   const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0), tplSeqRef = useRef(0), labelKindRef = useRef<LabelKind>('PRICE_TAG'), selectedProductIdRef = useRef<string | null>(null);
@@ -109,7 +109,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const handleResolveAndOpenModal = async (items: readonly { skuId: string; quantity: number }[]) => {
     if (items.length === 0) { notify('请先填写至少一个尺码的打印张数'); return; }
     setResolvingBatch(true); setWsError(null);
-    try { setPrintBatch(await api.resolvePrintBatch({ labelKind, items })); }
+    try { setPrintBatch({ res: await api.resolvePrintBatch({ labelKind, items }), items }); }
     catch (err) { setWsError(err instanceof Error ? err.message : '准备打印数据失败'); }
     finally { setResolvingBatch(false); }
   };
@@ -417,7 +417,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
         </div>
       )}
 
-      {printBatch && <LabelPrintModal api={api} batch={printBatch} canManageTemplates={p.canManageTemplates} onClose={() => setPrintBatch(null)} onPrinted={cnt => notify(`已发送 ${cnt} 张标签到打印机`)} onTemplateSynced={() => { if (selectedProductId) void loadWorkspace(selectedProductId, labelKind); }} />}
+      {printBatch && <LabelPrintModal api={api} batch={printBatch.res} requestedItems={printBatch.items} canManageTemplates={p.canManageTemplates} onClose={() => setPrintBatch(null)} onPrinted={cnt => notify(`已发送 ${cnt} 张标签到打印机`)} onTemplateSynced={() => { if (selectedProductId) void loadWorkspace(selectedProductId, labelKind); }} />}
 
       {overrideModalOpen && workspace && (
         <div className="lp-modal-backdrop" role="dialog" aria-modal="true" aria-label="本款号型特例">
