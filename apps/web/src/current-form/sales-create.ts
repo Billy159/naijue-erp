@@ -150,8 +150,9 @@ export class SalesNewDocumentSession {
       if (request.signal.aborted || sequence !== this.#sequence || this.#state.disposed || !this.#scope.active || this.proposal.getSnapshot().draft !== proposal) return false;
       const draft = checkedPreparation(prepared, intent);
       proposal.lines.forEach((row, index) => { if (!row.isGift && row.pricingRule === 'DISCOUNT') {
-        if (row.product.retailPrice === null || draft.lines[index]!.referencePrice !== moneyMinor(row.product.retailPrice)
-          || draft.lines[index]!.dealPrice !== discountUnitPrice(minorAmount(moneyMinor(row.product.retailPrice)), tenths(row.discount)).toString()) throw new TypeError('Current reference price changed.');
+        const refPrice = row.product.customerPrice ?? row.product.retailPrice;
+        if (refPrice === null || draft.lines[index]!.referencePrice !== moneyMinor(refPrice)
+          || draft.lines[index]!.dealPrice !== discountUnitPrice(minorAmount(moneyMinor(refPrice)), tenths(row.discount)).toString()) throw new TypeError('Current reference price changed.');
       } });
       if (!this.editor.openPreparedCreate(draft)) { this.#publish({ notice: '已有未解决单据，未发送新的保存命令。' }); return false; }
       this.#publish({ preparing: false, notice: null, nativeHandoff: true }); return await this.editor.save();

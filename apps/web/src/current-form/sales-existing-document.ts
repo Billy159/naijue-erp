@@ -134,7 +134,7 @@ export class SalesExistingDocumentSession {
     if (!totals || draft.header.grossAmount !== totals.grossMinor || draft.header.orderDiscount !== totals.orderDiscountMinor || draft.header.netDue !== totals.netDueMinor) throw new DisplayedPriceChanged();
     const originals = new Map<string, SalesDetailDto['document']['lines'][number]>(this.#original!.document.lines.map(row => [row.id, row]));
     proposal.lines.forEach((row, index) => {
-      const prepared = draft.lines[index]!, reference = row.product.retailPrice === null ? null : yuanMinor(row.product.retailPrice);
+      const prepared = draft.lines[index]!, refPrice = row.product.customerPrice ?? row.product.retailPrice, reference = refPrice === null ? null : yuanMinor(refPrice);
       const [whole, fraction = '0'] = row.discount.trim().split('.');
       const price = row.isGift ? '0' : row.pricingRule === 'UNIT_PRICE' ? yuanMinor(row.dealPrice) : reference === null ? null : discountUnitPrice(minorAmount(reference), Number(whole) * 10 + Number(fraction)).toString();
       if (!row.sku || price === null || prepared.dealPrice !== price || prepared.lineAmount !== (BigInt(row.quantity) * BigInt(price)).toString()
