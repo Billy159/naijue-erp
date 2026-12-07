@@ -770,6 +770,7 @@ export function PurchasesEditor(p: {
     let target = savedDocRef.current;
     if (!target || busyRef.current || scanStatusRef.current === 'loading' || scanStatusRef.current === 'error' || scanRetryNextRef.current !== null || scanQueueRef.current.length > 0 || committedTerminal !== null) return;
     setBusy(true); busyRef.current = true; setError(''); syncUnresolved(true);
+    let unconfirmedSaveKey: string | null = null;
     try {
       if (pendingApproveRef.current !== null) {
         const rec = await p.client.readReceipt(pendingApproveRef.current.requestKey, p.scope.signal);
@@ -780,12 +781,15 @@ export function PurchasesEditor(p: {
         pendingApproveRef.current = null;
       }
       if (pendingSaveKeyRef.current !== null) {
-        const rec = await p.client.readReceipt(pendingSaveKeyRef.current, p.scope.signal);
-        pendingSaveKeyRef.current = null;
+        const prevSaveKey = pendingSaveKeyRef.current;
+        const rec = await p.client.readReceipt(prevSaveKey, p.scope.signal);
         if (rec !== null) {
+          pendingSaveKeyRef.current = null;
           target = { id: rec.purchaseId, version: rec.version };
           savedDocRef.current = target;
           setSavedDoc(target);
+        } else {
+          unconfirmedSaveKey = prevSaveKey;
         }
       }
       const targetKey = `${target.id}:${target.version}`;
@@ -817,15 +821,32 @@ export function PurchasesEditor(p: {
           handleTerminalRecovered(existing.document.header.id, existing.document.header.status);
           return;
         }
-        if (existing?.document.header.status === 'DRAFT' && existing.document.header.version !== target.version) {
-          const updated = { id: existing.document.header.id, version: existing.document.header.version };
-          savedDocRef.current = updated;
-          setSavedDoc(updated);
-          pendingVoidRef.current = null;
-          pendingSaveKeyRef.current = null;
-          setError('草稿版本已在服务端更新，请再次点击确认作废。');
-          return;
+        if (unconfirmedSaveKey !== null) {
+          let lateSave: Awaited<ReturnType<typeof p.client.readReceipt>> = null;
+          try { lateSave = await p.client.readReceipt(unconfirmedSaveKey, p.scope.signal); } catch { lateSave = null; }
+          if (lateSave !== null) {
+            pendingSaveKeyRef.current = null;
+            pendingVoidRef.current = null;
+            if (!editedDuringPendingSaveRef.current) {
+              const adopted = { id: lateSave.purchaseId, version: lateSave.version };
+              savedDocRef.current = adopted;
+              setSavedDoc(adopted);
+              const retryVoidKey = p.newRequestKey();
+              pendingVoidRef.current = { requestKey: retryVoidKey, targetKey: `${adopted.id}:${adopted.version}` };
+              await p.client.transition('VOID', retryVoidKey, adopted.id, adopted.version, p.scope.signal);
+              pendingVoidRef.current = null;
+              pendingApproveRef.current = null;
+              markClean(); setConfirmVoid(false); syncUnresolved(false);
+              p.notify('进货单已作废。');
+              p.onVoided();
+              return;
+            }
+          }
         }
+        pendingVoidRef.current = null;
+        setConfirmVoid(false);
+        setError('该进货单草稿已在其他窗口更新，请返回列表重新打开核对最新明细后再操作。');
+        return;
       }
       if (isDefiniteNonCommit(err)) pendingVoidRef.current = null;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
