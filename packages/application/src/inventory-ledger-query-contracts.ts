@@ -5,7 +5,7 @@ import type { InventoryLedgerBalanceTransition } from "./inventory-ledger-balanc
 
 export const INVENTORY_LEDGER_MAX_PAGE_SIZE = 200;
 export interface InventoryLedgerCursor { readonly postedAt: string; readonly entryId: EntityId<"ledger"> }
-export const INVENTORY_LEDGER_BUSINESS_TYPES = ["BASELINE", "TRANSFER_IN", "TRANSFER_OUT", "SALE", "RETURN", "EXCHANGE", "UNAPPROVE", "UNKNOWN"] as const;
+export const INVENTORY_LEDGER_BUSINESS_TYPES = ["BASELINE", "TRANSFER_IN", "TRANSFER_OUT", "SALE", "RETURN", "EXCHANGE", "PURCHASE_IN", "PURCHASE_RETURN", "UNAPPROVE", "UNKNOWN"] as const;
 export type InventoryLedgerBusinessType = typeof INVENTORY_LEDGER_BUSINESS_TYPES[number];
 export interface InventoryLedgerFilter {
   readonly dateFrom: string | null; readonly dateTo: string | null;
@@ -26,6 +26,7 @@ export interface InventoryLedgerSku {
 export type InventoryLedgerSource =
   | { readonly kind: "SALES"; readonly salesId: EntityId<"sales"> | null; readonly salesLineId: EntityId<"salesLine"> | null; readonly endpoint: "SALES_WAREHOUSE" }
   | { readonly kind: "TRANSFER"; readonly transferId: EntityId<"transfer"> | null; readonly transferLineId: EntityId<"transferLine"> | null; readonly endpoint: "FROM" | "TO" }
+  | { readonly kind: "PURCHASE"; readonly purchaseId: EntityId<"purchase"> | null; readonly purchaseLineId: EntityId<"purchaseLine"> | null; readonly endpoint: "PURCHASE_WAREHOUSE" }
   | { readonly kind: "HISTORY_REVISION"; readonly documentKind: "SALES"; readonly revisionId: EntityId<"operation"> | null; readonly salesId: EntityId<"sales"> | null; readonly salesLineId: EntityId<"salesLine"> | null; readonly endpoint: "SALES_WAREHOUSE" }
   | { readonly kind: "HISTORY_REVISION"; readonly documentKind: "TRANSFER"; readonly revisionId: EntityId<"operation"> | null; readonly transferId: EntityId<"transfer"> | null; readonly transferLineId: EntityId<"transferLine"> | null; readonly endpoint: "FROM" | "TO" }
   | { readonly kind: "CUTOFF_BASELINE"; readonly importBatchId: string; readonly endpoint: "IMPORT_BASELINE" };

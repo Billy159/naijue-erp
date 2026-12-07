@@ -186,7 +186,7 @@ export class PostgresPostingBalances {
   prepareLiveAppend(input: InventoryLedgerRow): PreparedLiveLedgerAppend {
     const row = structuredClone(input);
     requireDomain((row.eventKind === "APPROVE" || row.eventKind === "UNAPPROVE")
-      && (row.source.kind === "SALES" || row.source.kind === "TRANSFER")
+      && (row.source.kind === "SALES" || row.source.kind === "TRANSFER" || row.source.kind === "PURCHASE")
       && ((row.eventKind === "UNAPPROVE" && ((row.reversesEntryId !== null) !== (row.baselineAnchorOperationId != null)))
         || (row.eventKind === "APPROVE" && row.reversesEntryId === null && row.baselineAnchorOperationId == null))
       && row.quantityDelta !== 0n, "TRANSACTION_SCOPE", "Only exact native live effects may prepare recorded balances");

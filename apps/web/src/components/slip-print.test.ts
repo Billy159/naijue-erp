@@ -1048,6 +1048,6 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   assert.match(tsx, /需要 v7/);
   assert.match(tsx, /v7 打印小助手/);
   assert.doesNotMatch(tsx, /制单人|审核人|打印人|签收人/);
-  assert.match(tsx, /isTransfer \? '4\. 单据抬头' : '4\. 单据抬头与底部地址'/);
-  assert.match(tsx, /\{!isTransfer && <label className="slip-check-card">/);
+  assert.match(tsx, /isTransfer \|\| isPurchase \? '4\. 单据抬头' : '4\. 单据抬头与底部地址'/);
+  assert.match(tsx, /\{!isTransfer && !isPurchase && <label className="slip-check-card">/);
 });

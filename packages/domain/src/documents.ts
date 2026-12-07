@@ -50,3 +50,19 @@ export interface TransferLineRow {
   readonly id: EntityId<"transferLine">; readonly transferId: EntityId<"transfer">; readonly lineNo: number;
   readonly skuId: EntityId<"sku">; readonly quantity: Quantity; readonly snapshot: SkuSnapshot; readonly isCurrent: boolean;
 }
+export type PurchaseBusinessType = "PURCHASE" | "RETURN";
+export interface PurchaseHeaderRow {
+  readonly id: EntityId<"purchase">; readonly number: string; readonly businessType: PurchaseBusinessType;
+  readonly businessDate: BusinessDate; readonly supplierId: EntityId<"supplier">; readonly warehouseId: EntityId<"warehouse">;
+  readonly status: DocumentStatus; readonly version: Version; readonly totalAmount: MinorAmount;
+  readonly responsibleStaffId: EntityId<"staff"> | null; readonly note: string | null;
+  readonly createdByAccountId: EntityId<"account"> | null; readonly createdByStaffId?: EntityId<"staff"> | null;
+  readonly approvedByStaffId?: EntityId<"staff"> | null; readonly createdHallId: EntityId<"hall"> | null;
+  readonly createdAt: string | null; readonly updatedAt: string | null;
+  readonly approvedByAccountId: EntityId<"account"> | null; readonly approvedAt: string | null;
+}
+export interface PurchaseLineRow {
+  readonly id: EntityId<"purchaseLine">; readonly purchaseId: EntityId<"purchase">; readonly lineNo: number;
+  readonly skuId: EntityId<"sku">; readonly quantity: Quantity; readonly unitPrice: MinorAmount; readonly lineAmount: MinorAmount;
+  readonly snapshot: SkuSnapshot; readonly isCurrent: boolean;
+}

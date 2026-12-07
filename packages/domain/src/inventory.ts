@@ -10,7 +10,8 @@ export interface InventoryBalanceRow {
 export type InventoryRead = { readonly state: "KNOWN"; readonly balance: InventoryBalanceRow }
   | { readonly state: "NOT_READY" } | { readonly state: "NO_SUCH_SKU" } | { readonly state: "FAILED"; readonly reason: string };
 export type InventorySource = { readonly kind: "SALES"; readonly salesId: EntityId<"sales">; readonly salesLineId: EntityId<"salesLine">; readonly endpoint: "SALES_WAREHOUSE" }
-  | { readonly kind: "TRANSFER"; readonly transferId: EntityId<"transfer">; readonly transferLineId: EntityId<"transferLine">; readonly endpoint: "FROM" | "TO" };
+  | { readonly kind: "TRANSFER"; readonly transferId: EntityId<"transfer">; readonly transferLineId: EntityId<"transferLine">; readonly endpoint: "FROM" | "TO" }
+  | { readonly kind: "PURCHASE"; readonly purchaseId: EntityId<"purchase">; readonly purchaseLineId: EntityId<"purchaseLine">; readonly endpoint: "PURCHASE_WAREHOUSE" };
 export interface InventoryLedgerRow {
   readonly id: EntityId<"ledger">; readonly operationId: EntityId<"operation">; readonly eventKind: "APPROVE" | "UNAPPROVE";
   readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; readonly quantityDelta: Quantity;

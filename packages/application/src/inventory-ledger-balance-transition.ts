@@ -6,7 +6,7 @@ export type InventoryLedgerBalanceTransition =
   | { readonly state: "KNOWN"; readonly before: string; readonly after: string; readonly reason: "RECORDED_BALANCE_TRANSITION" };
 export interface InventoryLedgerBalanceContext {
   readonly eventKind: "APPROVE" | "UNAPPROVE" | "CUTOFF_BASELINE" | "HISTORY_REVISION";
-  readonly sourceKind: "SALES" | "TRANSFER" | "CUTOFF_BASELINE" | "HISTORY_REVISION";
+  readonly sourceKind: "SALES" | "TRANSFER" | "PURCHASE" | "CUTOFF_BASELINE" | "HISTORY_REVISION";
   readonly quantityDelta: string;
 }
 type Reject = () => never;
@@ -31,7 +31,7 @@ export function checkedInventoryLedgerBalanceTransition(value: unknown, context:
   if (row.state !== "KNOWN" || row.reason !== "RECORDED_BALANCE_TRANSITION"
     || typeof row.before !== "string" || typeof row.after !== "string"
     || (context.eventKind !== "APPROVE" && context.eventKind !== "UNAPPROVE")
-    || (context.sourceKind !== "SALES" && context.sourceKind !== "TRANSFER")) reject();
+    || (context.sourceKind !== "SALES" && context.sourceKind !== "TRANSFER" && context.sourceKind !== "PURCHASE")) reject();
   try {
     if (quantity(row.before) + change !== quantity(row.after)) reject();
   } catch { return reject(); }

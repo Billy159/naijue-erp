@@ -3,10 +3,11 @@ import { salesHallLabel, historicalHallFacts } from '../sales/historical-hall.ts
 import type { SalesDetailDto } from '../sales/contracts.ts';
 import type { TransferDetailDto } from '../transfers/contracts.ts';
 import { transferMatrix } from '../transfers/matrix.ts';
-import { buildSalesSlipPrint, buildTransferSlipPrint, type SlipPrintDocument } from './slip-print.ts';
+import type { PurchaseDetailDto } from '../purchases/contracts.ts';
+import { buildPurchaseSlipPrint, buildSalesSlipPrint, buildTransferSlipPrint, type SlipPrintDocument } from './slip-print.ts';
 
 export interface DocumentOutput {
-  readonly kind: 'sales' | 'transfer'; readonly id: string; readonly version: number;
+  readonly kind: 'sales' | 'transfer' | 'purchase'; readonly id: string; readonly version: number;
   readonly title: string; readonly number: string;
   readonly metadata: readonly (readonly [string, string | null])[];
   readonly sections: readonly DocumentOutputSection[];
@@ -87,5 +88,26 @@ export function transferDocumentOutput(data: TransferDetailDto): DocumentOutput 
     slipPrint: buildTransferSlipPrint(data),
     totals: [['数量', lines.reduce((sum, row) => sum + BigInt(row.quantity), 0n).toString()]],
     notes: ['打印矩阵按当前规范规格展示；导出逐行保留原保存名称、规格和条码。仓库与人员名称为当前资料。', '数量为本单数量，不代表实时库存。', ...(data.stockBasis === 'CUTOFF_HISTORY' ? ['历史导入记录。'] : [])],
+  };
+}
+export function purchaseDocumentOutput(data: PurchaseDetailDto): DocumentOutput {
+  const { header: h, lines } = data.document;
+  const inQty = lines.reduce((sum, r) => BigInt(r.quantity) > 0n ? sum + BigInt(r.quantity) : sum, 0n);
+  const retQty = lines.reduce((sum, r) => BigInt(r.quantity) < 0n ? sum - BigInt(r.quantity) : sum, 0n);
+  const netQty = inQty - retQty;
+  return {
+    kind: 'purchase', id: h.id, version: h.version, title: '奈爵服饰 · 进货单', number: h.number,
+    metadata: [['单据日期', h.businessDate], ['单据编号', h.number], ['业务类型', h.businessType === 'RETURN' ? '采购退货' : '普通采购'], ['状态', statuses[h.status]], ['版本', String(h.version)],
+      ['供应商', data.references.supplierName], ['仓库', data.references.warehouseName], ['负责人', data.references.responsibleName],
+      ['制单人', data.references.createdByName], ['审核人', data.references.approvedByName], ['备注', h.note]],
+    sections: [{
+      title: '进货明细',
+      columns: ['款号', '商品名称', '颜色', '版型', '尺码', '数量', '进货单价', '金额', '条码'],
+      rows: lines.map(row => [row.snapshot.productCode ?? '', row.snapshot.productName ?? '', row.snapshot.colorName ?? '', row.snapshot.fitName ?? '', row.snapshot.sizeName ?? '',
+        row.quantity === '0' ? '' : row.quantity, money(row.unitPrice), money(row.lineAmount), row.snapshot.barcode ?? '']),
+    }],
+    slipPrint: buildPurchaseSlipPrint(data),
+    totals: [['进货件数', inQty.toString()], ['退货件数', retQty.toString()], ['净入库件数', netQty.toString()], ['应付净额', money(h.totalAmount)]],
+    notes: ['金额单位：元；供应商、仓库与人员名称为当前资料。', ...(h.status === 'VOID' ? ['本单已作废，不计入有效进货。'] : [])],
   };
 }

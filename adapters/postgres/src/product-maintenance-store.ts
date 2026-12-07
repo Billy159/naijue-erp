@@ -527,6 +527,7 @@ class ProductTransaction implements ProductMaintenanceTransaction {
             EXISTS(SELECT 1 FROM naijue_erp.sku_barcode sb WHERE sb.sku_id=s.id)
             OR EXISTS(SELECT 1 FROM naijue_erp.sales_line l WHERE l.sku_id=s.id)
             OR EXISTS(SELECT 1 FROM naijue_erp.transfer_line l WHERE l.sku_id=s.id)
+            OR EXISTS(SELECT 1 FROM naijue_erp.purchase_line l WHERE l.sku_id=s.id)
             OR EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger il WHERE il.sku_id=s.id)
             OR EXISTS(SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.sku_id=s.id AND b.quantity<>0)
           )) AS referenced`, [previous.product.id])).rows;
@@ -538,7 +539,7 @@ class ProductTransaction implements ProductMaintenanceTransaction {
     }
     requireDomain(this.deletion !== null, "PRODUCT_DELETE_NOT_READY", "Trusted product deletion proof is unavailable");
     const rows = (await this.query(`SELECT EXISTS(SELECT 1 FROM naijue_erp.sku s WHERE s.product_id=$1::uuid AND (
-      EXISTS(SELECT 1 FROM naijue_erp.sales_line l WHERE l.sku_id=s.id) OR EXISTS(SELECT 1 FROM naijue_erp.transfer_line l WHERE l.sku_id=s.id)
+      EXISTS(SELECT 1 FROM naijue_erp.sales_line l WHERE l.sku_id=s.id) OR EXISTS(SELECT 1 FROM naijue_erp.transfer_line l WHERE l.sku_id=s.id) OR EXISTS(SELECT 1 FROM naijue_erp.purchase_line l WHERE l.sku_id=s.id)
       OR EXISTS(SELECT 1 FROM naijue_erp.history_sales_line l WHERE l.sku_id=s.id) OR EXISTS(SELECT 1 FROM naijue_erp.history_transfer_line l WHERE l.sku_id=s.id))) AS referenced`, [previous.product.id])).rows;
     requireDomain(rows.length === 1 && rows[0]!.referenced === false, "PRODUCT_IN_USE", "Product has retained business references");
     await this.deletion.assertCanDelete(this.context, previous);

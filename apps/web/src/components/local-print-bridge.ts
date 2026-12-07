@@ -39,7 +39,7 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
   } catch { return { connected: false, printers: [] }; } finally { clearTimeout(timer); }
 }
 export function buildLocalPrintBridgeRequest(slip: SlipPrintDocument, pages: readonly SlipRenderedPage[], config: SlipPrintConfig, printerName: string): LocalPrintBridgeRequest {
-  const cfg = clampSlipConfig(config), title = resolveSlipTitle(slip, cfg), voidNotice = slipVoidNotice(slip) ?? '', showPrice = slip.kind === 'sales' && !cfg.hideSalesPrice;
+  const cfg = clampSlipConfig(config), title = resolveSlipTitle(slip, cfg), voidNotice = slipVoidNotice(slip) ?? '', showPrice = (slip.kind === 'sales' && !cfg.hideSalesPrice) || (slip.kind === 'purchase' && !cfg.hidePurchasePrice);
   const widthsRatio = slipColumnWidths(showPrice).map(width => width / SLIP_PRINTABLE_WIDTH_MM);
   const meta = slipMetadata(slip);
   const alignments = widthsRatio.map(() => 'center' as const);
@@ -59,7 +59,8 @@ export function buildLocalPrintBridgeRequest(slip: SlipPrintDocument, pages: rea
       title, voidNotice, pageLabel: `第 ${page.pageIndex + 1} / ${page.totalPages} 页`, isGoodsPage: page.isGoodsPage, meta, columns, alignments, widthsRatio, rows,
       settlements: page.settlements.map(s => ({ seq: String(s.seq), method: s.methodName, account: s.accountName, amount: s.amountText })),
       amountSummary: page.isLastPage && showPrice && slip.sales ? [`整单商品金额：${slip.sales.grossAmountText}`, `抹零优惠：${slip.sales.orderDiscountText}  应结金额：${slip.sales.netDueText}`] : [],
-      transferSummary: page.isLastPage && slip.kind === 'transfer' && slip.transfer ? [slip.transfer.summaryText ? `商品汇总：${slip.transfer.summaryText}` : '', `整单调拨总数：${slip.totalQuantity} 件`] : null,
+      transferSummary: page.isLastPage && slip.kind === 'transfer' && slip.transfer ? [slip.transfer.summaryText ? `商品汇总：${slip.transfer.summaryText}` : '', `整单调拨总数：${slip.totalQuantity} 件`]
+        : page.isLastPage && slip.kind === 'purchase' && slip.purchase ? [`数量汇总：${slip.purchase.qtySummaryText}`, showPrice ? `应付净额：¥${slip.purchase.totalAmountText}` : ''] : null,
       address: slip.kind === 'sales' && cfg.showAddress ? cfg.addressText.trim() : '',
       bodyFontPt: slipBodyFontPt(slip, page),
     };
