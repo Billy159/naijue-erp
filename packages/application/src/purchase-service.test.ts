@@ -27,6 +27,13 @@ function createMemoryPurchaseUow() {
   const staffAdmin = ID("staff", 1);
   const staffWarehouse = ID("staff", 2);
   const staffSales = ID("staff", 3);
+  const staffResignedWarehouse = ID("staff", 4);
+  const staffFacts = new Map([
+    [staffAdmin, { id: staffAdmin, role: "ADMIN", employmentStatus: "在职" }],
+    [staffWarehouse, { id: staffWarehouse, role: "WAREHOUSE", employmentStatus: "在职" }],
+    [staffSales, { id: staffSales, role: "SALESPERSON", employmentStatus: "在职" }],
+    [staffResignedWarehouse, { id: staffResignedWarehouse, role: "WAREHOUSE", employmentStatus: "离职" }],
+  ]);
   const hallId = ID("hall", 10);
   const supplierId = ID("supplier", 20);
   const warehouseId = ID("warehouse", 30);
@@ -92,6 +99,9 @@ function createMemoryPurchaseUow() {
         async getSupplierFact(id) {
           return id === supplierId ? { id, enabled: true } : undefined;
         },
+        async getResponsibleStaffFact(id) {
+          return staffFacts.get(id);
+        },
         async getSkuFact(id) {
           return id === skuA || id === skuB ? { id, enabled: true } : undefined;
         },
@@ -127,7 +137,7 @@ function createMemoryPurchaseUow() {
   const admin: PurchaseActor = { accountId: accountAdmin, hallId: null, role: "ADMIN" };
   const warehouse: PurchaseActor = { accountId: accountWarehouse, hallId: null, role: "WAREHOUSE" };
   const salesperson: PurchaseActor = { accountId: accountSales, hallId, role: "SALESPERSON" };
-  return { service, admin, warehouse, salesperson, supplierId, warehouseId, skuA, skuB, docs, balances, ledger, audits, warehouseState };
+  return { service, admin, warehouse, salesperson, staffAdmin, staffWarehouse, staffSales, staffResignedWarehouse, staffFacts, supplierId, warehouseId, skuA, skuB, docs, balances, ledger, audits, warehouseState };
 }
 
 test("purchase service: mixed in/out netting, approve/unapprove exact stock reversal, idempotent replay, and void", async () => {
@@ -386,4 +396,64 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
   });
   const voidAfterSaveTime = Date.parse(env.docs.get(mixedExtreme.purchaseId)!.document.header.updatedAt!);
   assert.ok(voidAfterSaveTime > savedAfterUnapproveTime, "VOID after SAVE must strictly advance updatedAt");
+});
+
+test("purchase service: responsibleStaffId only allows active ADMIN or WAREHOUSE (rejects SALESPERSON and newly picked resigned staff)", async () => {
+  const env = createMemoryPurchaseUow();
+  // SALESPERSON must be rejected as responsible staff
+  await assert.rejects(
+    () => env.service.execute({
+      actor: env.admin, requestKey: "resp-sales-bad", action: "SAVE", expectedVersion: null,
+      proposal: {
+        purchaseId: null, businessDate: "2026-12-07", businessType: "PURCHASE",
+        supplierId: env.supplierId, warehouseId: env.warehouseId, responsibleStaffId: env.staffSales, note: null,
+        lines: [{ skuId: env.skuA, quantity: "1", unitPrice: "50.00" }],
+      },
+    }),
+    (err: { code?: string }) => err.code === "INVALID_RESPONSIBLE_STAFF",
+  );
+  // Resigned WAREHOUSE cannot be newly assigned
+  await assert.rejects(
+    () => env.service.execute({
+      actor: env.admin, requestKey: "resp-resigned-bad", action: "SAVE", expectedVersion: null,
+      proposal: {
+        purchaseId: null, businessDate: "2026-12-07", businessType: "PURCHASE",
+        supplierId: env.supplierId, warehouseId: env.warehouseId, responsibleStaffId: env.staffResignedWarehouse, note: null,
+        lines: [{ skuId: env.skuA, quantity: "1", unitPrice: "50.00" }],
+      },
+    }),
+    (err: { code?: string }) => err.code === "INVALID_RESPONSIBLE_STAFF",
+  );
+  // Unknown staff ID rejected with RESPONSIBLE_STAFF_UNAVAILABLE
+  await assert.rejects(
+    () => env.service.execute({
+      actor: env.admin, requestKey: "resp-missing-bad", action: "SAVE", expectedVersion: null,
+      proposal: {
+        purchaseId: null, businessDate: "2026-12-07", businessType: "PURCHASE",
+        supplierId: env.supplierId, warehouseId: env.warehouseId, responsibleStaffId: ID("staff", 999), note: null,
+        lines: [{ skuId: env.skuA, quantity: "1", unitPrice: "50.00" }],
+      },
+    }),
+    (err: { code?: string }) => err.code === "RESPONSIBLE_STAFF_UNAVAILABLE",
+  );
+  // Active WAREHOUSE succeeds, and stays retainable if later resigned while editing the same draft
+  const saved = await env.service.execute({
+    actor: env.admin, requestKey: "resp-wh-ok", action: "SAVE", expectedVersion: null,
+    proposal: {
+      purchaseId: null, businessDate: "2026-12-07", businessType: "PURCHASE",
+      supplierId: env.supplierId, warehouseId: env.warehouseId, responsibleStaffId: env.staffWarehouse, note: null,
+      lines: [{ skuId: env.skuA, quantity: "1", unitPrice: "50.00" }],
+    },
+  });
+  assert.equal(env.docs.get(saved.purchaseId)?.document.header.responsibleStaffId, env.staffWarehouse);
+  env.staffFacts.set(env.staffWarehouse, { id: env.staffWarehouse, role: "WAREHOUSE", employmentStatus: "离职" });
+  const edited = await env.service.execute({
+    actor: env.admin, requestKey: "resp-wh-retained-ok", action: "SAVE", expectedVersion: version(1),
+    proposal: {
+      purchaseId: saved.purchaseId, businessDate: "2026-12-07", businessType: "PURCHASE",
+      supplierId: env.supplierId, warehouseId: env.warehouseId, responsibleStaffId: env.staffWarehouse, note: "保留原离职仓管",
+      lines: [{ skuId: env.skuA, quantity: "2", unitPrice: "50.00" }],
+    },
+  });
+  assert.equal(edited.version, 2);
 });

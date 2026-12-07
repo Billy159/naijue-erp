@@ -63,6 +63,7 @@ export interface PurchaseCurrentIdentity {
 export interface PurchaseWarehouseFact { readonly id: EntityId<"warehouse">; readonly enabled: boolean; readonly hallEnabled: boolean }
 export interface PurchaseSupplierFact { readonly id: EntityId<"supplier">; readonly enabled: boolean }
 export interface PurchaseSkuFact { readonly id: EntityId<"sku">; readonly enabled: boolean; readonly inSizeGroup?: boolean }
+export interface PurchaseResponsibleStaffFact { readonly id: EntityId<"staff">; readonly role: string; readonly employmentStatus: string }
 
 export interface PurchaseTransaction extends InventoryPostingTransaction, RuntimeDocumentNumberTransaction {
   resolveDocumentSkus(input: DocumentSpecificationResolution): Promise<readonly EntityId<"sku">[]>;
@@ -74,6 +75,7 @@ export interface PurchaseTransaction extends InventoryPostingTransaction, Runtim
   insertReceipt(row: PurchaseReceiptRow): Promise<void>;
   getWarehouseFact(id: EntityId<"warehouse">): Promise<PurchaseWarehouseFact | undefined>;
   getSupplierFact(id: EntityId<"supplier">): Promise<PurchaseSupplierFact | undefined>;
+  getResponsibleStaffFact(id: EntityId<"staff">): Promise<PurchaseResponsibleStaffFact | undefined>;
   prefetchSkuFacts?(skuIds: readonly EntityId<"sku">[]): Promise<void>;
   getSkuFact(id: EntityId<"sku">): Promise<PurchaseSkuFact | undefined>;
   lockBalances(keys: readonly { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }[]): Promise<void>;
@@ -105,6 +107,12 @@ export interface PurchaseTotalsQuery { readonly filter: PurchaseQueryFilter }
 export interface PurchaseDetailQuery { readonly purchaseId: EntityId<"purchase"> }
 export interface PurchaseHistoryQuery { readonly purchaseId: EntityId<"purchase">; readonly page: number; readonly pageSize: number }
 export interface PurchaseProductDefaultsQuery { readonly productIds: readonly EntityId<"product">[] }
+export interface PurchaseResponsibleStaffQuery { readonly search: string; readonly page: number; readonly pageSize: number }
+export interface PurchaseResponsibleStaffCandidate { readonly id: EntityId<"staff">; readonly name: string }
+export interface PurchaseResponsibleStaffPage {
+  readonly page: number; readonly pageSize: number; readonly exactTotal: bigint;
+  readonly items: readonly PurchaseResponsibleStaffCandidate[];
+}
 export interface PurchaseReferenceNames {
   readonly supplierCode: string; readonly supplierName: string;
   readonly warehouseName: string; readonly hallName: string;
@@ -150,4 +158,5 @@ export interface TrustedPurchaseQueryReader {
   readHistory(read: PurchaseQueryContext<PurchaseHistoryQuery>): Promise<PurchaseHistoryPage>;
   readWarehouses(read: PurchaseQueryContext<TransferWarehouseQuery>): Promise<TransferWarehousePage>;
   readProductDefaults(read: PurchaseQueryContext<PurchaseProductDefaultsQuery>): Promise<PurchaseProductDefaultsResult>;
+  readResponsibleStaff(read: PurchaseQueryContext<PurchaseResponsibleStaffQuery>): Promise<PurchaseResponsibleStaffPage>;
 }
