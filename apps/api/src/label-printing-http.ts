@@ -11,7 +11,7 @@ export interface LabelPrintingHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
   readonly store: LabelPrintingStorePort;
 }
-const statuses: Readonly<Record<string, number>> = { FORBIDDEN: 403, NOT_FOUND: 404, VERSION_CONFLICT: 409, INVALID_HTTP_INPUT: 400, INVALID_ID: 400, INVALID_QUERY: 400, INVALID_QUANTITY: 400, INVALID_UPLOAD: 400, MEDIA_TOO_LARGE: 413, FST_ERR_CTP_BODY_TOO_LARGE: 413 };
+const statuses: Readonly<Record<string, number>> = { FORBIDDEN: 403, NOT_FOUND: 404, VERSION_CONFLICT: 409, SERVICE_UNAVAILABLE: 503, INVALID_HTTP_INPUT: 400, INVALID_ID: 400, INVALID_QUERY: 400, INVALID_QUANTITY: 400, INVALID_UPLOAD: 400, MEDIA_TOO_LARGE: 413, FST_ERR_CTP_BODY_TOO_LARGE: 413 };
 function checkedActor(v: TransferActor): TransferActor {
   if (!v || typeof v !== "object" || !["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(v.role)) throw new Error("Invalid trusted authentication result");
   return Object.freeze({ accountId: entityId("account", v.accountId), hallId: v.hallId === null ? null : entityId("hall", v.hallId), role: v.role });

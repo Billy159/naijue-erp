@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
@@ -20,6 +20,7 @@ type DefaultRec = { readonly sizeGroupId: string; readonly fitId: string | null;
 type OverrideRec = { readonly productId: string; readonly fitId: string; readonly sizeId: string; readonly offlineModel: string; readonly offlineSpec: string };
 
 const stamp = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+const mapSchemaErr = (e: unknown): unknown => (e && typeof e === "object" && (e as { code?: unknown }).code === "42P01") ? new DomainError("SERVICE_UNAVAILABLE", "标签打印数据表尚未初始化，请联系管理员先执行 0009_label_printing.sql 数据库迁移") : e;
 function checkedPage(raw: number | undefined, fb: number, max: number): number {
   const n = raw === undefined ? fb : raw;
   requireDomain(typeof n === "number" && Number.isSafeInteger(n) && n >= 1 && n <= max, "INVALID_QUERY", "分页参数超出有效范围");
@@ -79,7 +80,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       if (this.ordinaryRead) await this.ordinaryRead.assertReady(client, "ORDINARY_DOCUMENT_READ");
       const result = await work(client, await this.resolveActor(client, actor, false));
       await client.query("ROLLBACK"); began = false; return result;
-    } finally { if (began) await client.query("ROLLBACK").catch(() => {}); client.release(began ? true : undefined); }
+    } catch (error) { throw mapSchemaErr(error); } finally { if (began) await client.query("ROLLBACK").catch(() => {}); client.release(began ? true : undefined); }
   }
 
   private async runWrite<T>(actor: ActorContext, requireManage: boolean, work: (client: PgSalesClient, auth: LabelActor) => Promise<T>): Promise<T> {
@@ -89,7 +90,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       const result = await work(client, await this.resolveActor(client, actor, requireManage));
       await client.query("COMMIT"); began = false; return result;
-    } catch (error) { if (began) await client.query("ROLLBACK").catch(() => {}); throw error; }
+    } catch (error) { if (began) await client.query("ROLLBACK").catch(() => {}); throw mapSchemaErr(error); }
     finally { client.release(began ? true : undefined); }
   }
 
