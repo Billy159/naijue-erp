@@ -132,7 +132,7 @@ class CatalogueSqlTransaction implements CatalogueMaintenanceTransaction {
       const duplicate = (await this.query("SELECT EXISTS(SELECT 1 FROM naijue_erp.product_category WHERE id<>$1::uuid AND parent_id IS NOT DISTINCT FROM $2::uuid AND name=$3 AND deleted_at IS NULL) AS duplicate", [next.id, next.parentId, next.name])).rows;
       requireDomain(duplicate.length === 1 && duplicate[0]!.duplicate === false, "CATALOGUE_NAME_CONFLICT", "Sibling category name already exists");
     } else {
-      const duplicate = (await this.query(`SELECT EXISTS(SELECT 1 FROM naijue_erp.${table(next.kind)} WHERE id<>$1::uuid AND (name=$2 OR code=$3)) AS duplicate`, [next.id, next.name, next.code])).rows;
+      const duplicate = (await this.query(`SELECT EXISTS(SELECT 1 FROM naijue_erp.${table(next.kind)} WHERE id<>$1::uuid AND deleted_at IS NULL AND (name=$2 OR code=$3)) AS duplicate`, [next.id, next.name, next.code])).rows;
       requireDomain(duplicate.length === 1 && duplicate[0]!.duplicate === false, "CATALOGUE_NAME_CONFLICT", "Catalogue name/code already belongs to another retained identity");
     }
   }

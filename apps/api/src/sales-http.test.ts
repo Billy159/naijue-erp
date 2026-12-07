@@ -321,16 +321,19 @@ test("SYNTHETIC HTTP native action policy: original SAVE receipt remains accessi
   assert.deepEqual(f.store.snapshot(), before);
 });
 
-test("SYNTHETIC HTTP native action policy: colleague-owned draft can be edited/voided but not approved via selected salesperson", async t => {
+test("SYNTHETIC HTTP native action policy: colleague-owned draft cannot be edited, voided, or approved by another salesperson", async t => {
   const policy = createSalesActionAuthorization(); const f = await setup(t, { authorize: policy.assertAllowed });
   const colleague = { ...actor, accountId: sid("account", 99) }; f.store.seedIdentity(syntheticSalesIdentity(colleague)); f.authenticateAs(colleague);
   assert.equal((await f.post(save())).statusCode, 200);
   f.store.seedIdentity(syntheticSalesIdentity()); f.authenticateAs(actor);
   const changed = draft(); changed.header.salespersonId = sid("staff", 16);
-  assert.equal((await f.post(save(changed, "edit", 1))).statusCode, 200);
-  const before = f.store.snapshot(); const refused = await f.command("APPROVE", 2);
-  assert.equal(refused.statusCode, 403); assert.equal(f.document().header.createdByAccountId, colleague.accountId); assert.deepEqual(f.store.snapshot(), before);
-  assert.equal((await f.command("VOID", 2)).statusCode, 200); assert.equal(f.balance(), 0n);
+  const before = f.store.snapshot();
+  assert.equal((await f.post(save(changed, "edit", 1))).statusCode, 403);
+  assert.equal((await f.command("APPROVE", 1)).statusCode, 403);
+  assert.equal((await f.command("VOID", 1)).statusCode, 403);
+  assert.equal(f.document().header.createdByAccountId, colleague.accountId); assert.deepEqual(f.store.snapshot(), before);
+  f.authenticateAs(colleague);
+  assert.equal((await f.command("VOID", 1)).statusCode, 200); assert.equal(f.balance(), 0n);
 });
 
 test("SYNTHETIC HTTP transaction forwarding: receipt recovery receives the same transaction as its receipt and target reads", async t => {

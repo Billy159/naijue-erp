@@ -41,7 +41,7 @@ export interface SalesProposalEntry {
 const emptyEntry = (direction: 'IN' | 'OUT', key: string): SalesProposalEntry => ({ key, order: null, product: null, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, query: '', quantity: direction === 'IN' ? '-1' : '1', dealPrice: '', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false });
 const emptyEntries = () => ({ IN: [emptyEntry('IN', 'entry-IN-0')], OUT: [emptyEntry('OUT', 'entry-OUT-0')] });
 export interface SalesProposal {
-  readonly responsible?: { readonly id: string; readonly name: string };
+  readonly responsible?: { readonly id: string; readonly name: string } | null;
   readonly settlementFactsMissing?: boolean;
   readonly historicalSaleOrigin?: { readonly kind: 'SIGNED_SALE'; readonly originalOrderDiscount: string };
   readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE'; readonly businessDate: string; readonly note: string; readonly orderDiscount: string;
@@ -224,7 +224,18 @@ export class SalesProposalSession {
     this.#savedDiscount = this.#savedSignedSale ? draft.orderDiscount : null;
     this.#seeded = true; this.#savedWarehouse = draft.hall && draft.warehouse ? { hallId: draft.hall.id, warehouseId: draft.warehouse.id } : null; this.#revision++;
     this.#manualSettlementKeys.clear();
-    for (const row of draft.settlements) this.#manualSettlementKeys.add(row.key);
+    const singleBalancedSaved = draft.settlements.length === 1 && !draft.settlementFactsMissing && !this.#savedSignedSale && (() => {
+      try {
+        const netDue = this.#computeNetDue(draft, emptyEntries(), null);
+        if (netDue === null) return false;
+        const row = draft.settlements[0]!;
+        if (!row.method) return false;
+        return ((row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount)) === netDue;
+      } catch { return false; }
+    })();
+    if (!singleBalancedSaved) {
+      for (const row of draft.settlements) this.#manualSettlementKeys.add(row.key);
+    }
     this.#publish({ draft, dirty, entries: emptyEntries(), lineEdit: null, errors: [], notice: null, totals: null }); return true;
   }
   markUnchanged(reference: SalesProposal): boolean {
@@ -259,7 +270,12 @@ export class SalesProposalSession {
     }
     const remaining = netDue - otherSettled;
     if (remaining === 0n && autoRow.amount === '') return draft;
-    const direction: 'RECEIVE' | 'REFUND' = remaining < 0n ? 'REFUND' : 'RECEIVE';
+    if (draft.settlements.length > 1) {
+      const expectedDirection: 'RECEIVE' | 'REFUND' = netDue < 0n ? 'REFUND' : 'RECEIVE';
+      if (autoRow.direction !== expectedDirection) return draft;
+      if ((remaining < 0n && expectedDirection === 'RECEIVE') || (remaining > 0n && expectedDirection === 'REFUND')) return draft;
+    }
+    const direction: 'RECEIVE' | 'REFUND' = draft.settlements.length > 1 ? autoRow.direction : (remaining < 0n ? 'REFUND' : 'RECEIVE');
     const nextAmount = this.#formatMinor(remaining);
     if (autoRow.direction === direction && autoRow.amount === nextAmount) return draft;
     return { ...draft, settlements: draft.settlements.map(row => row.key === autoRow.key ? { ...row, direction, amount: nextAmount } : row) };
@@ -275,6 +291,10 @@ export class SalesProposalSession {
   selectResponsibleStaff(value: { readonly id: string; readonly name: string }): boolean {
     try { entityId('staff', value.id); if (typeof value.name !== 'string') return false; } catch { return false; }
     return this.#edit({ ...this.#state.draft, responsible: { id: value.id, name: value.name } });
+  }
+  clearResponsibleStaff(): boolean {
+    if (this.#state.disposed) return false;
+    return this.#edit({ ...this.#state.draft, responsible: null });
   }
   setBusinessType(businessType: SalesProposal['businessType']): boolean {
     if (!['SALE', 'RETURN'].includes(businessType) || this.#savedSignedSale && businessType !== 'SALE') return false;
@@ -609,11 +629,17 @@ export class SalesProposalSession {
     try {
       for (const row of draft.settlements) existingSettled += (row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount);
     } catch { this.#publish({ notice: '请先为已有收退款行填写有效金额，再添加下一笔；原输入已保留。' }); return false; }
-    for (const row of draft.settlements) this.#manualSettlementKeys.add(row.key);
     const netDue = this.#computeNetDue(draft, this.#state.entries, this.#state.lineEdit);
     const remaining = netDue === null ? null : netDue - existingSettled;
-    const autoFill = remaining !== null && remaining !== 0n;
+    const expectedDirection: 'RECEIVE' | 'REFUND' = (netDue !== null && netDue < 0n) || draft.businessType === 'RETURN' ? 'REFUND' : 'RECEIVE';
+    const overshot = remaining !== null && ((remaining < 0n && expectedDirection === 'RECEIVE') || (remaining > 0n && expectedDirection === 'REFUND'));
+    const singleAutoBalanced = draft.settlements.length === 1 && !this.#manualSettlementKeys.has(draft.settlements[0]!.key) && remaining === 0n;
+    if (!singleAutoBalanced) {
+      for (const row of draft.settlements) this.#manualSettlementKeys.add(row.key);
+    }
+    const autoFill = remaining !== null && remaining !== 0n && !overshot;
     const key = `local-settlement-${++this.#nextSettlement}`;
+    if (singleAutoBalanced || overshot) this.#manualSettlementKeys.add(key);
     return this.#edit({
       ...draft,
       settlements: [
@@ -966,7 +992,7 @@ export class SalesProposalSession {
       if (businessType === 'RETURN' && lines.some(row => !row.quantity.startsWith('-'))) throw Error();
       if (businessType === 'SALE' && !this.allowsSignedSaleRows && lines.some(row => row.quantity.startsWith('-'))) { this.#publish({ errors: [mixedSalesDiscountNotice], notice: '保存资料未通过校验，原输入已保留，未发送保存。' }); return null; }
       if (!salesProposalMoney({ ...draft, businessType, lines: pricing })) throw Error();
-      const proposal = parseNativeSalesSaveProposal({ salesId, businessType, businessDate: draft.businessDate, note: draft.note === '' ? null : draft.note,
+      const proposal = parseNativeSalesSaveProposal({ ...(draft.responsible ? { responsibleStaffId: draft.responsible.id } : draft.responsible === null ? { responsibleStaffId: null } : {}), salesId, businessType, businessDate: draft.businessDate, note: draft.note === '' ? null : draft.note,
         hallId: draft.hall.id, customerId: draft.customer.id, salespersonId: draft.salesperson?.id ?? null, warehouseId: draft.warehouse.id, orderDiscount: yuan(draft.orderDiscount), lines,
         settlements: draft.settlements.map(row => { if (!row.account || (!row.method && !originalSettlements.has(row.key)) || row.account.paymentMethodId !== (row.method?.id ?? null)) throw Error(); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null,
           paymentAccountId: row.account.id, paymentMethodId: row.method?.id ?? null, direction: row.direction, amount: yuan(row.amount) }; }) });

@@ -82,13 +82,23 @@ function decodeEntry(row: Row, publishedBatchId: string): InventoryLedgerEntry {
     ...(row.baseline_anchor_operation_id != null ? { baselineAnchorOperationId: id("operation", row.baseline_anchor_operation_id) } : {}),
     businessDate: row.business_date as InventoryLedgerEntry["businessDate"], postedAt: stringValue(row.posted_at) };
 }
+function maskLedgerSource(source: InventoryLedgerSource): InventoryLedgerSource {
+  if (source.kind === "SALES") return { kind: "SALES", salesId: null, salesLineId: null, endpoint: source.endpoint };
+  if (source.kind === "TRANSFER") return { kind: "TRANSFER", transferId: null, transferLineId: null, endpoint: source.endpoint };
+  if (source.kind === "HISTORY_REVISION") {
+    return source.documentKind === "SALES"
+      ? { kind: "HISTORY_REVISION", documentKind: "SALES", revisionId: null, salesId: null, salesLineId: null, endpoint: source.endpoint }
+      : { kind: "HISTORY_REVISION", documentKind: "TRANSFER", revisionId: null, transferId: null, transferLineId: null, endpoint: source.endpoint };
+  }
+  return source;
+}
 /** Inert injected driver seam. No pool construction, listener, migrations or database connection on construction. */
-function displayEntry(row: Row, balanceTransition: InventoryLedgerBalanceTransition): NonNullable<InventoryLedgerEntry["display"]> {
+function displayEntry(row: Row, balanceTransition: InventoryLedgerBalanceTransition, maskCrossHall = false): NonNullable<InventoryLedgerEntry["display"]> {
   return {
     date: stringValue(row.display_date), businessType: stringValue(row.display_business_type) as NonNullable<InventoryLedgerEntry["display"]>["businessType"],
-    sourceNumber: row.display_source_number === null ? null : stringValue(row.display_source_number),
-    operator: { accountId: row.display_operator_account_id === null ? null : id("account", row.display_operator_account_id),
-      name: row.display_operator_name === null ? null : stringValue(row.display_operator_name), labelBasis: "CURRENT_REFERENCE" },
+    sourceNumber: maskCrossHall || row.display_source_number === null ? null : stringValue(row.display_source_number),
+    operator: { accountId: maskCrossHall || row.display_operator_account_id === null ? null : id("account", row.display_operator_account_id),
+      name: maskCrossHall || row.display_operator_name === null ? null : stringValue(row.display_operator_name), labelBasis: "CURRENT_REFERENCE" },
     balanceTransition, navigation: "NOT_CHECKED"
   };
 }
@@ -111,7 +121,9 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
     checkedInventoryActor(read.actor); const parameters = parseInventoryLedgerQuery(read.parameters); const supplied = checkedInventoryScope(read.scope);
     const warehouse = supplied.warehouses.find(item => item.id === parameters.warehouseId);
     requireDomain(warehouse, "FORBIDDEN", "Requested warehouse is outside authorized inventory scope");
-    const scope = checkedInventoryScope({ hallIds: [warehouse.hallId], warehouses: [warehouse] });
+    const restrictSalespersonHall = supplied.hideSupplier === true;
+    const maskCrossHall = restrictSalespersonHall && warehouse.hallId !== read.actor.hallId;
+    const scope = checkedInventoryScope({ hallIds: [warehouse.hallId], warehouses: [warehouse], ...(supplied.hideSupplier === true ? { hideSupplier: true as const } : {}) });
     return this.snapshot(read.signal, async (query, client) => {
       if (this.runtime27) { await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"); activeInventoryLedgerRead(read.signal); }
       const warehouses = await query(`/* inventory-ledger:warehouse */ SELECT w.id, w.hall_id, w.name FROM naijue_erp.warehouse w
@@ -142,10 +154,10 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
         l.source_history_revision_id, l.source_history_sales_line_id, l.source_history_transfer_line_id,
         ${this.runtime27 ? `NULL::uuid AS history_revision_id, NULL::text AS history_document_kind, NULL::uuid AS history_revision_operation_id,
         NULL::integer AS history_revision_version, NULL::uuid AS history_revision_sales_id, NULL::uuid AS history_revision_transfer_id,
-        NULL::uuid AS history_sales_id, NULL::uuid AS history_sales_batch_id, NULL::uuid AS history_transfer_id, NULL::uuid AS history_transfer_batch_id` : `
+        NULL::uuid AS history_sales_id, NULL::uuid AS history_sales_batch_id, NULL::uuid AS history_sales_hall_id, NULL::uuid AS history_transfer_id, NULL::uuid AS history_transfer_batch_id` : `
         hr.id AS history_revision_id, hr.document_kind AS history_document_kind, hr.operation_id AS history_revision_operation_id,
         hr.to_version AS history_revision_version, hr.sales_id AS history_revision_sales_id, hr.transfer_id AS history_revision_transfer_id,
-        hsl.header_id AS history_sales_id, hsh.batch_id AS history_sales_batch_id,
+        hsl.header_id AS history_sales_id, hsh.batch_id AS history_sales_batch_id, hsh.hall_id AS history_sales_hall_id,
         htl.header_id AS history_transfer_id, hth.batch_id AS history_transfer_batch_id`},
         l.source_document_version, l.reverses_entry_id, l.baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${stamp("l.posted_at")} AS posted_at`;
       const source = `FROM naijue_erp.inventory_ledger l JOIN naijue_erp.warehouse w ON w.id = l.warehouse_id
@@ -160,19 +172,28 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
       let rows: Row[], filteredTotal: string | undefined;
       if (parameters.page !== undefined) {
         const f = parameters.filter!;
-        // A reversal is a distinct business action. For other entries, keep the original source classification.
-        const displayDate = `CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN to_char(l.business_date,'YYYY-MM-DD')
-            ELSE to_char(l.posted_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') END`;
+        if (maskCrossHall && f.source !== "") {
+          rows = [];
+          filteredTotal = "0";
+        } else {
+        // A reversal is a distinct business action. For other entries, align with document business_date.
+        const displayDate = `CASE WHEN l.event_kind='UNAPPROVE' THEN to_char(l.posted_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')
+            ELSE to_char(l.business_date,'YYYY-MM-DD') END`;
         const displayBusinessType = `CASE WHEN l.event_kind='CUTOFF_BASELINE' THEN 'BASELINE'
             WHEN l.event_kind='UNAPPROVE' THEN 'UNAPPROVE'
             WHEN (tl.id IS NOT NULL ${this.runtime27 ? '' : 'OR htl.id IS NOT NULL'}) AND l.endpoint='TO' THEN 'TRANSFER_IN'
             WHEN (tl.id IS NOT NULL ${this.runtime27 ? '' : 'OR htl.id IS NOT NULL'}) AND l.endpoint='FROM' THEN 'TRANSFER_OUT'
             WHEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'} IN ('SALE','RETURN','EXCHANGE') THEN ${this.runtime27 ? 'sh.business_type' : 'coalesce(sh.business_type,hsh.business_type)'}
             ELSE 'UNKNOWN' END`;
-        const displaySourceNumber = this.runtime27 ? 'coalesce(sh.number,th.number)' : "CASE WHEN l.event_kind='HISTORY_REVISION' THEN coalesce(hsh.number,hth.number) ELSE coalesce(sh.number,th.number) END";
+        const rawSourceNumber = this.runtime27 ? 'coalesce(sh.number,th.number)' : "CASE WHEN l.event_kind='HISTORY_REVISION' THEN coalesce(hsh.number,hth.number) ELSE coalesce(sh.number,th.number) END";
+        const displaySourceNumber = restrictSalespersonHall && !maskCrossHall
+          ? (this.runtime27
+            ? `CASE WHEN sl.id IS NOT NULL AND sh.hall_id IS DISTINCT FROM $2::uuid THEN NULL ELSE ${rawSourceNumber} END`
+            : `CASE WHEN sl.id IS NOT NULL AND sh.hall_id IS DISTINCT FROM $2::uuid THEN NULL WHEN l.event_kind='HISTORY_REVISION' AND hsh.id IS NOT NULL AND hsh.hall_id IS DISTINCT FROM $2::uuid THEN NULL ELSE ${rawSourceNumber} END`)
+          : rawSourceNumber;
         const headers = `LEFT JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id
           LEFT JOIN naijue_erp.transfer_header th ON th.id=tl.transfer_id`;
-        const display = `SELECT ${columns}, ${displayDate} AS display_date, ${displayBusinessType} AS display_business_type,
+        const display = `SELECT ${columns}, sh.hall_id AS source_sales_hall_id, ${displayDate} AS display_date, ${displayBusinessType} AS display_business_type,
           ${displaySourceNumber} AS display_source_number,
           receipt.actor_account_id AS display_operator_account_id, operator_staff.name AS display_operator_name
           ${source} ${headers}
@@ -219,9 +240,10 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
           ORDER BY posted_at DESC, id DESC LIMIT $8 OFFSET $9::bigint`, pageValues)).rows;
         }
         integrity(typeof total === "string" && /^(0|[1-9]\d{0,127})$/.test(total), "Exact filtered inventory ledger total is unavailable"); filteredTotal = total;
+        }
 
       } else {
-        rows = (await query(`/* inventory-ledger:entries */ SELECT ${columns} ${source}
+        rows = (await query(`/* inventory-ledger:entries */ SELECT ${columns}${restrictSalespersonHall ? ", sh.hall_id AS source_sales_hall_id" : ""} ${source}${restrictSalespersonHall ? " LEFT JOIN naijue_erp.sales_header sh ON sh.id = sl.sales_id" : ""}
         WHERE ${exactKey}
           AND ($4::timestamptz IS NULL OR (l.posted_at, l.id) < ($4::timestamptz, $5::uuid))
         ORDER BY l.posted_at DESC, l.id DESC LIMIT $6`, [parameters.warehouseId, warehouse.hallId, parameters.skuId,
@@ -238,7 +260,12 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
         const balanceTransition = decodeInventoryLedgerBalancePair(row.quantity_before, row.quantity_after,
           { eventKind: entry.eventKind, sourceKind: entry.source.kind, quantityDelta: entry.quantityDelta },
           () => { throw new DomainError("INVENTORY_INTEGRITY_FAILED", "Invalid recorded native inventory balance pair"); });
-        return { ...entry, ...(parameters.page !== undefined ? { display: displayEntry(row, balanceTransition) } : {}) };
+        const maskRow = restrictSalespersonHall && (
+          maskCrossHall
+          || (entry.source.kind === "SALES" && (read.actor.hallId === null || row.source_sales_hall_id !== read.actor.hallId))
+          || (entry.source.kind === "HISTORY_REVISION" && entry.source.documentKind === "SALES" && (read.actor.hallId === null || row.history_sales_hall_id !== read.actor.hallId))
+        );
+        return { ...entry, ...(maskRow ? { source: maskLedgerSource(entry.source) } : {}), ...(parameters.page !== undefined ? { display: displayEntry(row, balanceTransition, maskRow) } : {}) };
       });
       const all = checkedInventoryLedgerSnapshot({ readReference: randomUUID(), readiness: "ready", data: {
         pageSize: parameters.page !== undefined ? parameters.pageSize : parameters.pageSize + 1, labelBasis: "CURRENT_REFERENCE", warehouse: { id: w.id, hallId: w.hall_id, label: w.name },

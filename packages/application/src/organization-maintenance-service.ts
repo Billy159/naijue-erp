@@ -39,7 +39,7 @@ export function createOrganizationMaintenanceService(dependencies: OrganizationW
         }
         const { before, after } = diffMaintenanceFacts(previous ? organizationFacts(previous) : null, organizationFacts(next));
         requireDomain(previous === undefined || Object.keys(after).some(k => k !== "version"), "NO_ORGANIZATION_CHANGE", "No actual hall/warehouse changes");
-        await tx.validateChange(previous, next);
+        await tx.validateChange(previous, next, actor);
         const completion = { operationId, actorAccountId: actor.accountId, requestKey: command.requestKey, requestHash: hash, kind, action: command.action, targetId: id, oldVersion: previous?.version ?? null, newVersion: next.version, beforeValues: previous ? before : null, afterValues: after, completedAt: timestamp };
         requireDomain(typeof tx.evidence.prepare === "function", "MAINTENANCE_PREPARE_NOT_READY", "Original audit preparation is unavailable");
         await tx.evidence.prepare(completion); await tx.put(previous, next);

@@ -192,8 +192,9 @@ export function createSourceConfirmedApplicationReadAuthorization(pool: PgReadAu
     productDetails: Object.freeze<ProductDetailsQueryAuthorization>({
       async authorize(actor, intent, signal) {
         allowed(["prices", "barcodes", "stock"].includes(intent.kind));
-        await current(actor, signal);
-        return { kind: intent.kind, productId: entityId("product", intent.parameters.productId) };
+        const role = await current(actor, signal);
+        return { kind: intent.kind, productId: entityId("product", intent.parameters.productId),
+          ...(intent.kind === "prices" && role === "SALESPERSON" ? { hideConfidentialPrices: true as const } : {}) };
       },
     }),
   });

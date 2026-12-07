@@ -707,14 +707,16 @@ BEGIN
   SELECT to_jsonb(x) INTO STRICT h FROM naijue_erp.sales_header x WHERE id=target;
   target_hall:=(h->>'hall_id')::uuid;
   IF actor.role NOT IN ('ADMIN','WAREHOUSE','SALESPERSON') OR (actor.role='SALESPERSON' AND (actor.hall_id IS NULL OR actor.hall_id IS DISTINCT FROM target_hall OR command='UNAPPROVE'
-      OR (command='APPROVE' AND h->>'created_by_account_id' IS DISTINCT FROM account::text))) THEN
+      OR h->>'created_by_account_id' IS DISTINCT FROM account::text)) THEN
    RAISE EXCEPTION 'ordinary sales actor role/hall/unapprove scope denied' USING ERRCODE='42501'; END IF;
  ELSIF kind='TRANSFER' THEN
   SELECT to_jsonb(x),f.hall_id,t.hall_id INTO STRICT h,target_from_hall,target_to_hall
     FROM naijue_erp.transfer_header x JOIN naijue_erp.warehouse f ON f.id=x.from_warehouse_id JOIN naijue_erp.warehouse t ON t.id=x.to_warehouse_id WHERE x.id=target;
-  IF actor.role NOT IN ('ADMIN','WAREHOUSE','SALESPERSON') OR (actor.role='SALESPERSON' AND (actor.hall_id IS NULL OR
-      (actor.hall_id IS DISTINCT FROM target_from_hall AND actor.hall_id IS DISTINCT FROM target_to_hall
-       AND NOT coalesce((h->>'created_role'='SALESPERSON' AND h->>'created_hall_id'=actor.hall_id::text AND h->>'created_by_account_id' IS NOT NULL),false)))) THEN
+  IF actor.role NOT IN ('ADMIN','WAREHOUSE','SALESPERSON') OR (actor.role='SALESPERSON' AND (actor.hall_id IS NULL OR command='UNAPPROVE'
+      OR (actor.hall_id IS DISTINCT FROM target_from_hall AND actor.hall_id IS DISTINCT FROM target_to_hall)
+      OR h->>'created_role' IS DISTINCT FROM 'SALESPERSON'
+      OR h->>'created_hall_id' IS DISTINCT FROM actor.hall_id::text
+      OR h->>'created_by_account_id' IS DISTINCT FROM account::text)) THEN
    RAISE EXCEPTION 'ordinary transfer actor scope denied' USING ERRCODE='42501'; END IF;
  ELSE RAISE EXCEPTION 'ordinary document kind required' USING ERRCODE='23514'; END IF;
  IF command='MIGRATE_DOCUMENT' AND actor.role<>'ADMIN' THEN RAISE EXCEPTION 'document conversion requires current administrator' USING ERRCODE='42501'; END IF;
@@ -2824,7 +2826,7 @@ BEGIN
   IF NOT(OLD.status='DRAFT' AND NEW.status='DRAFT') AND (n-ARRAY['status','version','updated_at','approved_by_account_id','approved_by_staff_id','approved_at'])
        IS DISTINCT FROM (o-ARRAY['status','version','updated_at','approved_by_account_id','approved_by_staff_id','approved_at']) THEN
    RAISE EXCEPTION 'posting actions cannot edit ordinary business facts' USING ERRCODE='23514'; END IF;
-  IF n->'responsible_staff_id' IS DISTINCT FROM o->'responsible_staff_id' AND (OLD.status<>'DRAFT' OR NEW.status<>'DRAFT' OR n->>'responsible_staff_id' IS NULL) THEN
+  IF n->'responsible_staff_id' IS DISTINCT FROM o->'responsible_staff_id' AND (OLD.status<>'DRAFT' OR NEW.status<>'DRAFT') THEN
    RAISE EXCEPTION 'responsibility changes require actual staff on draft SAVE' USING ERRCODE='23514'; END IF;
  END IF;
  IF TG_TABLE_NAME='sales_header' THEN
@@ -3635,7 +3637,7 @@ BEGIN
   IF TG_OP='INSERT' THEN
     IF NEW.responsible_staff_id IS NOT NULL AND NEW.status<>'DRAFT' THEN RAISE EXCEPTION 'Responsible staff is selected only on draft save' USING ERRCODE='23514'; END IF;
   ELSIF TG_OP='UPDATE' AND NEW.responsible_staff_id IS DISTINCT FROM OLD.responsible_staff_id THEN
-    IF OLD.status<>'DRAFT' OR NEW.status<>'DRAFT' OR NEW.responsible_staff_id IS NULL THEN RAISE EXCEPTION 'Responsible change requires draft save and actual staff' USING ERRCODE='23514'; END IF;
+    IF OLD.status<>'DRAFT' OR NEW.status<>'DRAFT' THEN RAISE EXCEPTION 'Responsible change requires draft save and actual staff' USING ERRCODE='23514'; END IF;
   END IF;
   RETURN NEW;
 END;
@@ -4328,7 +4330,7 @@ BEGIN
   IF TG_OP='INSERT' THEN
     IF NEW.responsible_staff_id IS NOT NULL AND NEW.status<>'DRAFT' THEN RAISE EXCEPTION 'Responsible staff is selected only on draft save' USING ERRCODE='23514'; END IF;
   ELSIF TG_OP='UPDATE' AND NEW.responsible_staff_id IS DISTINCT FROM OLD.responsible_staff_id THEN
-    IF OLD.status<>'DRAFT' OR NEW.status<>'DRAFT' OR NEW.responsible_staff_id IS NULL THEN RAISE EXCEPTION 'Responsible change requires draft save and actual staff' USING ERRCODE='23514'; END IF;
+    IF OLD.status<>'DRAFT' OR NEW.status<>'DRAFT' THEN RAISE EXCEPTION 'Responsible change requires draft save and actual staff' USING ERRCODE='23514'; END IF;
   END IF;
   RETURN NEW;
 END;
@@ -11249,15 +11251,11 @@ ALTER TABLE ONLY naijue_erp.auth_session
 ALTER TABLE ONLY naijue_erp.barcode_scheme
     ADD CONSTRAINT barcode_scheme_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY naijue_erp.color
-    ADD CONSTRAINT color_code_key UNIQUE (code);
-ALTER TABLE ONLY naijue_erp.color
     ADD CONSTRAINT color_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY naijue_erp.customer
     ADD CONSTRAINT customer_code_key UNIQUE (code);
 ALTER TABLE ONLY naijue_erp.customer
     ADD CONSTRAINT customer_pkey PRIMARY KEY (id);
-ALTER TABLE ONLY naijue_erp.fit
-    ADD CONSTRAINT fit_code_key UNIQUE (code);
 ALTER TABLE ONLY naijue_erp.fit
     ADD CONSTRAINT fit_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY naijue_erp.hall
@@ -11304,8 +11302,6 @@ ALTER TABLE ONLY naijue_erp.product_image
     ADD CONSTRAINT product_image_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY naijue_erp.product
     ADD CONSTRAINT product_pkey PRIMARY KEY (id);
-ALTER TABLE ONLY naijue_erp.product
-    ADD CONSTRAINT product_product_code_key UNIQUE (product_code);
 ALTER TABLE ONLY naijue_erp.operation_receipt
     ADD CONSTRAINT receipt_kind_identity UNIQUE (id, actor_account_id, target_type, target_id, action);
 ALTER TABLE ONLY naijue_erp.runtime_document_number_allocation
@@ -11440,6 +11436,9 @@ CREATE INDEX inventory_balance_last_operation_id_idx ON naijue_erp.inventory_bal
 CREATE INDEX inventory_ledger_balance_key ON naijue_erp.inventory_ledger USING btree (warehouse_id, sku_id);
 CREATE INDEX inventory_ledger_sales_source ON naijue_erp.inventory_ledger USING btree (source_sales_line_id, source_document_version);
 CREATE INDEX inventory_ledger_transfer_source ON naijue_erp.inventory_ledger USING btree (source_transfer_line_id, source_document_version);
+CREATE UNIQUE INDEX color_code_active_unique ON naijue_erp.color USING btree (code) WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX fit_code_active_unique ON naijue_erp.fit USING btree (code) WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX product_code_active_unique ON naijue_erp.product USING btree (product_code) WHERE (deleted_at IS NULL);
 CREATE UNIQUE INDEX product_color_image_unique ON naijue_erp.product_image USING btree (product_id, color_id) WHERE (image_role = 'COLOR'::text);
 CREATE INDEX product_image_product_order_idx ON naijue_erp.product_image USING btree (product_id, display_order, id);
 CREATE INDEX product_season_ids_gin ON naijue_erp.product USING gin (season_ids);

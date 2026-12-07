@@ -11,7 +11,11 @@ export type ProductDetailsReadIntent =
   | { readonly kind: "prices"; readonly parameters: ProductQuery }
   | { readonly kind: "barcodes"; readonly parameters: ProductBarcodeQuery }
   | { readonly kind: "stock"; readonly parameters: ProductDetailsPageQuery };
-export interface ProductDetailsReadGrant { readonly kind: ProductDetailsReadIntent["kind"]; readonly productId: string }
+export interface ProductDetailsReadGrant {
+  readonly kind: ProductDetailsReadIntent["kind"];
+  readonly productId: string;
+  readonly hideConfidentialPrices?: true;
+}
 export interface ProductDetailsQueryAuthorization {
   authorize(actor: ActorContext, intent: ProductDetailsReadIntent, signal: AbortSignal): Promise<ProductDetailsReadGrant>;
 }

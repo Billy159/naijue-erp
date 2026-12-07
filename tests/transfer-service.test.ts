@@ -84,22 +84,26 @@ test("SYNTHETIC transfer: imported ordinary draft uses the same approval and ret
   await f.service.execute(action("APPROVE",1)); assert.equal(f.balance(ids.fromWarehouse),-2n); assert.equal(f.balance(ids.toWarehouse),2n);
   assert.equal(f.store.snapshot().transfers.get(ids.transfer)?.stockBasis,"CUTOFF_HISTORY"); assert.equal(before.ledger.length,0);
 });
-test("SYNTHETIC transfer policy: salesperson may approve a visible transfer made by another salesperson, but cannot unapprove",async()=>{
+test("SYNTHETIC transfer policy: salesperson cannot edit/void/approve another salesperson's transfer and cannot unapprove",async()=>{
   const f=fixture(); await f.service.execute(save()); const other={...actor,accountId:sid("account",240)};
   f.store.seedIdentity({accountId:other.accountId,staffId:sid("staff",242),loginEnabled:true,role:"SALESPERSON",employmentStatus:"在职",hallId:ids.hall,hallEnabled:true});
-  await f.service.execute({...action("APPROVE",1),actor:other});
+  await assert.rejects(f.service.execute({...action("APPROVE",1,"other-approve"),actor:other}),{code:"FORBIDDEN"});
+  await assert.rejects(f.service.execute({...action("VOID",1,"other-void"),actor:other}),{code:"FORBIDDEN"});
+  await f.service.execute({...action("APPROVE",1,"own-approve"),actor});
   await assert.rejects(f.service.execute({...action("UNAPPROVE",2,"sp-unapprove-own"),actor}),{code:"FORBIDDEN"});
   await assert.rejects(f.service.execute({...action("UNAPPROVE",2,"sp-unapprove-other"),actor:other}),{code:"FORBIDDEN"});
   await f.service.execute(action("UNAPPROVE",2)); assert.equal(f.balance(ids.fromWarehouse),0n);
 });
-test("SYNTHETIC transfer policy: trusted creator hall OR either endpoint hall, not creator current hall or client-selected worker",async()=>{
+test("SYNTHETIC transfer policy: salesperson requires current hall endpoint AND own creator scope",async()=>{
   const f=fixture(); await f.service.execute(save());
   for(const warehouseId of [ids.fromWarehouse,ids.toWarehouse]) f.store.seedWarehouse({id:warehouseId,hallId:ids.otherHall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
-  await f.service.execute(action("APPROVE",1)); // original hall creation remains visible even after both warehouse halls differ
+  await assert.rejects(f.service.execute({...action("APPROVE",1,"sp-detached-hall"),actor}),{code:"FORBIDDEN"});
+  await f.service.execute({...action("APPROVE",1),actor:warehouseActor}); // warehouse/admin can still approve cross-hall
   await f.service.execute(action("UNAPPROVE",2));
   const outsider={...actor,hallId:sid("hall",999)}; await assert.rejects(f.service.execute({...action("APPROVE",3,"outsider-approve"),actor:outsider}),{code:"FORBIDDEN"});
+  // Moving actor to otherHall mismatches createdHallId, so only admin/warehouse can act after hall transfer
   f.store.seedIdentity({...f.store.snapshot().identities.get(actor.accountId)!,hallId:ids.otherHall});
-  await f.service.execute({...action("APPROVE",3,"endpoint-approve"),actor:{...actor,hallId:ids.otherHall}}); // endpoint branch
+  await assert.rejects(f.service.execute({...action("APPROVE",3,"moved-hall-approve"),actor:{...actor,hallId:ids.otherHall}}),{code:"FORBIDDEN"});
 });
 test("SYNTHETIC transfer policy: SAVE checks old and proposed scope, preserving original creator role/hall",async()=>{
   let calls=0; const f=fixture({authorization:{async assertAllowed(_a,_action,document,previous){calls++; if(previous&&document.header.toWarehouseId!==previous.header.toWarehouseId) throw Object.assign(new Error("scope"),{code:"FORBIDDEN"});}}});
@@ -111,8 +115,10 @@ test("SYNTHETIC transfer references: unknown/disabled SKU and disabled destinati
   f.store.seedSku({id:ids.sku,enabled:true}); f.store.seedWarehouse({id:ids.toWarehouse,hallId:ids.hall,enabled:false,hallEnabled:true,hasNonzeroInventory:true});
   await assert.rejects(f.service.execute(save()),{code:"WAREHOUSE_UNAVAILABLE"}); f.store.seedWarehouse({id:ids.toWarehouse,hallId:ids.hall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
   f.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.hall,enabled:false,hallEnabled:true,hasNonzeroInventory:false}); await assert.rejects(f.service.execute(save()),{code:"WAREHOUSE_UNAVAILABLE"});
-  f.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.hall,enabled:false,hallEnabled:true,hasNonzeroInventory:true}); await f.service.execute(save());
-  await f.service.execute(action("APPROVE",1)); f.store.seedSku({id:ids.sku,enabled:false}); await f.service.execute(action("UNAPPROVE",2)); assert.equal(f.balance(ids.fromWarehouse),0n);
+  f.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.hall,enabled:false,hallEnabled:true,hasNonzeroInventory:true});
+  f.store.seedBalance({warehouseId:ids.fromWarehouse,skuId:ids.sku,quantity:quantity("4"),version:version(1),lastOperationId:null,updatedAt:"2026-10-20T00:00:00Z"});
+  await f.service.execute(save());
+  await f.service.execute(action("APPROVE",1)); f.store.seedSku({id:ids.sku,enabled:false}); await f.service.execute(action("UNAPPROVE",2)); assert.equal(f.balance(ids.fromWarehouse),4n);
 });
 test("SYNTHETIC transfer: unapproval rollback preserves complete original posting",async()=>{
   const f=fixture(); await f.service.execute(save()); await f.service.execute(action("APPROVE",1)); const before=f.store.snapshot(); f.store.failNextAt="balance:2";
@@ -144,14 +150,14 @@ test("SYNTHETIC transfer: same account/key/content replay survives trusted role/
   assert.equal(f.store.snapshot().receipts.size,1);assert.equal(f.store.snapshot().audit.length,1);
 });
 
-test("SYNTHETIC transfer references: disabled SKU SAVE may retain/reduce trusted prior aggregate but cannot increase, move endpoints or approve",async()=>{
+test("SYNTHETIC transfer references: disabled SKU SAVE may retain/reduce and APPROVE retained draft, but cannot increase or move endpoints",async()=>{
   const f=fixture();await f.service.execute(save(draft(["5"])));f.store.seedSku({id:ids.sku,enabled:false});
   await f.service.execute(save(draft(["2","3"]),1,"split-retain"));assert.equal(f.document().lines.filter(l=>l.isCurrent).reduce((sum,l)=>sum+l.quantity,0n),5n);
   await assert.rejects(f.service.execute(save(draft(["3","3"]),2,"increase")),{code:"SKU_UNAVAILABLE"});
   const warehouse=sid("warehouse",987);f.store.seedWarehouse({id:warehouse,hallId:ids.hall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
   await assert.rejects(f.service.execute(save({...draft(["2","3"]),header:{...draft().header,toWarehouseId:warehouse}},2,"move")),{code:"SKU_UNAVAILABLE"});
-  await f.service.execute(save(draft(["1","2"]),2,"reduce"));await assert.rejects(f.service.execute(action("APPROVE",3)),{code:"SKU_UNAVAILABLE"});
-  assert.equal(f.balance(ids.fromWarehouse),0n);assert.equal(f.store.snapshot().ledger.length,0);
+  await f.service.execute(save(draft(["1","2"]),2,"reduce"));await f.service.execute(action("APPROVE",3));
+  assert.equal(f.balance(ids.fromWarehouse),-3n);assert.equal(f.balance(ids.toWarehouse),3n);
 });
 
 test("v16 LIVE transfer responsible stays independent from creator and omission preserves same-key behavior", async () => {
