@@ -281,7 +281,8 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           const lineNoById = new Map<string, number>((previous?.lines ?? next.lines).map(l => [l.id, l.lineNo]));
           for (const l of next.lines) lineNoById.set(l.id, l.lineNo);
           const orderedIntents = await orderSafeLedgerIntents(tx, posting.ledgerIntents, lineNoById, submitted.action === "UNAPPROVE");
-          const effects: readonly InventoryLedgerRow[] = orderedIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
+          const ledgerIds = orderedIntents.map(() => newId("ledger")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+          const effects: readonly InventoryLedgerRow[] = orderedIntents.map(({ intentKey: _intentKey, ...intent }, idx) => ({ ...intent, id: ledgerIds[idx]!, postedAt: timestamp }));
           await assertPostingCoverage(tx, effects);
           for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
         }

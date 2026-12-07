@@ -340,8 +340,12 @@ test("purchase service: client-pinned purchaseId on create prevents duplicate dr
       ],
     },
   });
-  await env.service.execute({ actor: env.admin, requestKey: "mixed-extreme-approve", action: "APPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(1) });
+  const approveRes = await env.service.execute({ actor: env.admin, requestKey: "mixed-extreme-approve", action: "APPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(1) });
   assert.equal(env.balances.get(`${env.warehouseId}|${env.skuA}`)?.quantity, 9223372036854775807n);
+  // Ledger IDs within the same operation must be strictly ascending in actual posting order so ORDER BY posted_at DESC, id DESC always shows the latest balance on top
+  for (let i = 1; i < approveRes.ledgerEntryIds.length; i++) {
+    assert.ok(approveRes.ledgerEntryIds[i - 1]! < approveRes.ledgerEntryIds[i]!, "Sequential ledger IDs must be strictly ascending in posting order");
+  }
   await env.service.execute({ actor: env.admin, requestKey: "mixed-extreme-unapprove", action: "UNAPPROVE", purchaseId: mixedExtreme.purchaseId, expectedVersion: version(2) });
   assert.equal(env.balances.get(`${env.warehouseId}|${env.skuA}`)?.quantity, 0n);
 });
