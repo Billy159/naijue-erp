@@ -276,6 +276,11 @@ def build_migration_sql(
     existing_other_by_name = db_lookup.get("other_party_name", {})
     ambiguous_other_party_names = set(db_lookup.get("ambiguous_other_party_name", {}).keys())
     existing_other_code_by_id = {v: k for k, v in existing_other_by_code.items()}
+    existing_other_name_by_code = {
+        existing_other_code_by_id[pid]: nm
+        for nm, pid in existing_other_by_name.items()
+        if pid in existing_other_code_by_id
+    }
 
     # Helper: exact name match first, then unique numeric prefix (never silently pick one of multiple colliding names/prefixes)
     acc_by_code: dict[str, str] = {}
@@ -421,13 +426,15 @@ def build_migration_sql(
 
     def ensure_other_party(code: str, name: str, group_name: str = "") -> str:
         raw_code = (code or "").strip()
-        clean_name = (name or raw_code).strip()
+        explicit_name = (name or "").strip()
         if raw_code:
             # Explicit code always keys strictly by code (never merge distinct codes that share a name)
             clean_code = raw_code
+            clean_name = explicit_name or existing_other_name_by_code.get(clean_code) or clean_code
             if clean_code in other_party_by_code:
                 return other_party_by_code[clean_code]
         else:
+            clean_name = explicit_name or raw_code
             if clean_name in ambiguous_other_party_names:
                 raise ValueError(f"Ambiguous other_party name without code: {clean_name!r}")
             staged_pid = other_party_by_name.get(clean_name)
@@ -458,10 +465,15 @@ def build_migration_sql(
         if clean_code not in other_party_sql_emitted:
             other_party_sql_emitted.add(clean_code)
             cat = classify_other_party_category(clean_code, clean_name, group_name)
+            conflict_sql = (
+                "ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name WHERE naijue_erp.other_party.version = 1;"
+                if explicit_name
+                else "ON CONFLICT (code) DO NOTHING;"
+            )
             lines.append(
                 f"INSERT INTO naijue_erp.other_party (id, code, name, category, enabled, version) "
                 f"VALUES ({sql_str(pid)}::uuid, {sql_str(clean_code)}, {sql_str(clean_name)}, {sql_str(cat)}, true, 1) "
-                f"ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name WHERE naijue_erp.other_party.version = 1;"
+                f"{conflict_sql}"
             )
             stats["other_parties"] += 1
         return pid
@@ -500,7 +512,7 @@ def build_migration_sql(
             if c in cust_by_code:
                 return ("CUSTOMER", cust_by_code[c])
             if c and (c in other_party_by_code or c in existing_other_by_code):
-                return ("OTHER_PARTY", ensure_other_party(c, n or c, party_group_by_code.get(c, "")))
+                return ("OTHER_PARTY", ensure_other_party(c, n, party_group_by_code.get(c, "")))
             if n in ambiguous_sup_names or n in ambiguous_cust_names:
                 raise ValueError(f"Ambiguous supplier/customer name for unmatched code {c!r}: {n!r}")
             if n in sup_by_name:
@@ -513,14 +525,14 @@ def build_migration_sql(
             if c in sup_by_code:
                 return ("SUPPLIER", sup_by_code[c])
             if c and (c in other_party_by_code or c in existing_other_by_code):
-                return ("OTHER_PARTY", ensure_other_party(c, n or c, party_group_by_code.get(c, "")))
+                return ("OTHER_PARTY", ensure_other_party(c, n, party_group_by_code.get(c, "")))
             if n in ambiguous_cust_names or n in ambiguous_sup_names:
                 raise ValueError(f"Ambiguous customer/supplier name for unmatched code {c!r}: {n!r}")
             if n in cust_by_name:
                 return ("CUSTOMER", cust_by_name[n])
             if n in sup_by_name:
                 return ("SUPPLIER", sup_by_name[n])
-        pid = ensure_other_party(c, n or c, party_group_by_code.get(c, ""))
+        pid = ensure_other_party(c, n, party_group_by_code.get(c, ""))
         return ("OTHER_PARTY", pid)
 
     # 3. Opening Fund Balances (导出数据3.zip -> 现金银行期初余额.xlsx)
@@ -562,6 +574,8 @@ def build_migration_sql(
 
     # 4. Opening Party Balances (导出数据3.zip -> 往来期初余额.xlsx: 应收期初 + 应付期初)
     party_open_sheets = read_zip_member_xlsx(z3, "往来期初余额.xlsx")
+    if not any("应收" in sn for sn in party_open_sheets) or not any("应付" in sn for sn in party_open_sheets):
+        raise ValueError(f"Opening party workbook must contain both 应收 and 应付 sheets; found {list(party_open_sheets.keys())!r}")
     opening_party_net: dict[tuple[str, str], tuple[str | None, Decimal]] = {}
 
     for sheet_name, raw_rows in party_open_sheets.items():
@@ -1201,6 +1215,10 @@ def build_migration_sql(
                 cleanup_stale_zz(num, t_idx)
                 refund_settlements = [(str(aid), Decimal(rem)) for aid, rem in inflow_list if Decimal(rem) > ZERO]
                 refund_cash_sum = sum((a for _, a in refund_settlements), ZERO)
+                if refund_cash_sum > abs_bill:
+                    raise ValueError(
+                        f"Red-ink expense refund cash ({refund_cash_sum}) exceeds bill total ({abs_bill}) on {num}"
+                    )
                 if not default_inc_cat:
                     raise ValueError(f"Missing income category to record red-ink expense refund {num}")
                 emit_finance_doc(
@@ -1282,6 +1300,8 @@ def build_migration_sql(
             settlements = [(str(aid), Decimal(rem)) for aid, rem in out_list if Decimal(rem) > ZERO]
             # Never fabricate or overwrite cash settlements on partially paid or unpaid expenses
             settle_sum = sum((a for _, a in settlements), ZERO)
+            if settle_sum > total:
+                raise ValueError(f"Expense cash settlement ({settle_sum}) exceeds bill total ({total}) on {num}")
 
             emit_finance_doc(
                 doc_key=f"TPLUS_BE:{num}",
@@ -1993,6 +2013,8 @@ def build_migration_sql(
                 inc_total = sum((amt for _, amt, _ in doc_inc_lines), ZERO)
                 if inc_total <= ZERO:
                     raise ValueError(f"Missing positive income category total on operating income document {num} ({net_total})")
+                if settle_sum > inc_total:
+                    raise ValueError(f"Income cash settlement ({settle_sum}) exceeds bill total ({inc_total}) on {num}")
                 emit_finance_doc(
                     doc_key=f"TPLUS_SR:{num}",
                     number=f"T-{num}",
