@@ -1045,3 +1045,15 @@ test("explicit existing-SKU main barcode rolls back on a racing uniqueness confl
         assert.equal(f.receipts.has(input.requestKey), false);
     }
 });
+test("legacy schemes skip auto-generating mixed-blood MAIN barcodes when enabled CONFIRMED_OLD hangtags exist", async () => {
+    const f = fixture("ready", true, [gid(808), gid(809)], "ready");
+    const c = { ...commandV2("legacy-old-guard-seed"), values: { ...commandV2().values, defaultBarcodeSchemeId: BARCODE_SCHEMES.y2023, systemItemCode: "5598731" }, skus: [], barcodes: [], skuSelection: { colorIds: [gid(806)], fitIds: [gid(807)] } };
+    const created = await f.service.executeV2(actor, c), original = f.state()!;
+    const oldHangtag = { id: gid(99101), barcode: "95598731501505", skuId: original.skus[0]!.id, kind: "CONFIRMED_OLD" as const, schemeId: null, enabled: true };
+    f.seed({ ...original, barcodes: [oldHangtag] });
+    await f.service.executeV2(actor, {
+        action: "EDIT", id: created.targetId, expectedVersion: 1, requestKey: "legacy-old-guard-refill",
+        values: c.values, skus: [], barcodes: [], generateBarcodeSkuIds: original.skus.map(s => s.id),
+    });
+    assert.deepEqual(f.state()!.barcodes, [oldHangtag]);
+});
