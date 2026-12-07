@@ -19,6 +19,7 @@ export interface LabelBridgePrintItem {
   readonly quantity: number;
 }
 export interface LabelBridgePrintRequest {
+  readonly jobKey?: string;
   readonly printerName: string;
   readonly labelKind: 'PRICE_TAG' | 'CARE_LABEL';
   readonly items: readonly LabelBridgePrintItem[];
@@ -259,6 +260,7 @@ $script:BtwTempDir=Join-Path $script:BaseDir 'btw-temp'
 $script:BtwEditDir=Join-Path $script:BaseDir 'btw-editing'
 New-Item -ItemType Directory -Force -Path $script:BtwCacheDir,$script:BtwTempDir,$script:BtwEditDir|Out-Null
 $script:EditSessions=@{}
+$script:CompletedPrintJobs=@{}
 $script:BtEngine=$null
 $script:BtSdkLoaded=$false
 try{ $asm=[System.Reflection.Assembly]::LoadWithPartialName('Seagull.BarTender.Print'); if($null -ne $asm){ $script:BtSdkLoaded=$true } }catch{}
@@ -283,7 +285,7 @@ function Get-BtwCachePath([string]$sha){
   if(-not (Test-ValidSha256 $sha)){ throw '无效的模板校验码' }
   return (Join-Path $script:BtwCacheDir ($sha+'.btw'))
 }
-function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
+function Patch-BtwTempCopy([string]$srcPath,[string]$sizeText,[string]$colorText,[string]$fitText){
   $raw=[System.IO.File]::ReadAllBytes($srcPath)
   $outPath=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.btw')
   $marker=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82,0x00,0x01)
@@ -293,31 +295,15 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     if($ok){ $zpos=$i+$marker.Length; break }
   }
   if($zpos -lt 0 -or $zpos+2 -ge $raw.Length -or $raw[$zpos] -ne 0x78 -or $raw[$zpos+1] -ne 0x9c){
-    [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false}
+    [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath
   }
   try{
     $inMs=[System.IO.MemoryStream]::new($raw,$zpos+2,$raw.Length-$zpos-2)
     $ds=[System.IO.Compression.DeflateStream]::new($inMs,[System.IO.Compression.CompressionMode]::Decompress)
     $decMs=[System.IO.MemoryStream]::new(); $ds.CopyTo($decMs); $ds.Dispose(); $inMs.Dispose()
     $dec=$decMs.ToArray(); $decMs.Dispose()
-    $hasNamedBc=$false; $bcCands=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    for($k=0;$k -lt $dec.Length;){
-      if($k+4 -le $dec.Length -and $dec[$k] -eq 0xff -and $dec[$k+1] -eq 0xfe -and $dec[$k+2] -eq 0xff){
-        $lb0=$dec[$k+3]; $cl0=if($lb0 -lt 0xff){$lb0}elseif($k+6 -le $dec.Length){[BitConverter]::ToUInt16($dec,$k+4)}else{0}; $hl0=if($lb0 -lt 0xff){4}else{6}
-        $en0=$k+$hl0+($cl0*2)
-        if($cl0 -gt 0 -and $en0 -le $dec.Length){
-          $s0=[System.Text.Encoding]::Unicode.GetString($dec,$k+$hl0,$cl0*2).Trim()
-          if($s0 -match '^(?:barcode|条码)$'){ $hasNamedBc=$true }
-          if($s0 -match '^\\d{8,18}$'){ [void]$bcCands.Add($s0) }
-          $k=$en0; continue
-        }
-      }
-      $k++
-    }
-    $bcOrig=$null
-    if($bcCands.Count -eq 1){ foreach($x in $bcCands){ $bcOrig=$x } }
     $outMs=[System.IO.MemoryStream]::new()
-    $i=0; $n=$dec.Length; $patched=$false; $bcPatched=$false
+    $i=0; $n=$dec.Length; $patched=$false
     while($i -lt $n){
       if($i+4 -le $n -and $dec[$i] -eq 0xff -and $dec[$i+1] -eq 0xfe -and $dec[$i+2] -eq 0xff){
         $lb=$dec[$i+3]; $charLen=0; $hdrLen=4
@@ -325,7 +311,6 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
         $st=$i+$hdrLen; $en=$st+($charLen*2)
         if($charLen -gt 0 -and $en -le $n){
           $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s
-          if($barcode -and (-not $hasNamedBc) -and $bcOrig -and $s.Trim() -eq $bcOrig){ $ns=$barcode; $bcPatched=$true }
           if($sizeText){
             if($ns -match '\\b\\d{3}/\\d{2,3}[A-Z]\\b'){ $ns=[regex]::Replace($ns,'\\b\\d{3}/\\d{2,3}[A-Z](?:\\s*\\([^)]*\\))?',{ param($m) $sizeText }) }
             elseif($ns -match '^(?:号型|尺码|规格)[:：]'){ $ns=[regex]::Replace($ns,'^((?:号型|尺码|规格)[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$sizeText }) }
@@ -343,7 +328,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
       }
       $outMs.WriteByte($dec[$i]); $i++
     }
-    if(-not $patched){ $outMs.Dispose(); [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$bcPatched} }
+    if(-not $patched){ $outMs.Dispose(); [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath }
     $newDec=$outMs.ToArray(); $outMs.Dispose()
     $compMs=[System.IO.MemoryStream]::new()
     $compMs.Write([byte[]]@(0x78,0x9c),0,2)
@@ -357,9 +342,9 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     $finalMs=[System.IO.MemoryStream]::new()
     $finalMs.Write($raw,0,$zpos); $finalMs.Write($compBytes,0,$compBytes.Length)
     [System.IO.File]::WriteAllBytes($outPath,$finalMs.ToArray()); $finalMs.Dispose()
-    return @{path=$outPath;barcodePatched=$bcPatched}
+    return $outPath
   }catch{
-    [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false}
+    [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath
   }
 }
 function Set-BtNamedSubStrings($doc,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
@@ -374,18 +359,19 @@ function Set-BtNamedSubStrings($doc,[string]$barcode,[string]$sizeText,[string]$
   return $bcSet
 }
 function Invoke-BtPrintBatch($job){
+  $jobKey=[string]$job.jobKey
+  if($jobKey -and $script:CompletedPrintJobs.ContainsKey($jobKey)){ return [int]$script:CompletedPrintJobs[$jobKey] }
   $eng=Get-BtEngine; $printer=[string]$job.printerName; $printed=0
   foreach($item in @($job.items)){
     $src=Get-BtwCachePath ([string]$item.sha256)
     if(-not (Test-Path -LiteralPath $src)){ throw ('本机缓存缺少模板: '+[string]$item.sha256) }
     $bc=[string]$item.barcode
-    $patchRes=Patch-BtwTempCopy $src $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
-    $tmp=$patchRes.path
+    $tmp=Patch-BtwTempCopy $src ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
     $doc=$null
     try{
       $doc=if($printer){ $eng.Documents.Open($tmp,$printer) }else{ $eng.Documents.Open($tmp) }
       $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
-      if($bc -and (-not $patchRes.barcodePatched) -and (-not $namedBc)){ throw '该价格牌模板无法替换条码（请用 BarTender 10.1 打开另存或添加命名数据源 barcode）' }
+      if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
       $qty=[Math]::Max(1,[int]$item.quantity)
       try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
       $doc.PrintSetup.IdenticalCopiesOfLabel=$qty
@@ -397,6 +383,7 @@ function Invoke-BtPrintBatch($job){
       Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     }
   }
+  if($jobKey){ $script:CompletedPrintJobs[$jobKey]=$printed }
   return $printed
 }
 function Invoke-BtPreview($req){
@@ -404,14 +391,13 @@ function Invoke-BtPreview($req){
   $src=Get-BtwCachePath ([string]$req.sha256)
   if(-not (Test-Path -LiteralPath $src)){ throw '本机缓存缺少模板' }
   $bc=[string]$req.barcode
-  $patchRes=Patch-BtwTempCopy $src $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
-  $tmp=$patchRes.path
+  $tmp=Patch-BtwTempCopy $src ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
   $png=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.png')
   $doc=$null
   try{
     $doc=$eng.Documents.Open($tmp)
     $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
-    if($bc -and (-not $patchRes.barcodePatched) -and (-not $namedBc)){ throw '该价格牌模板无法替换条码（请用 BarTender 10.1 打开另存或添加命名数据源 barcode）' }
+    if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
     $doc.ExportImageToFile($png,[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[Seagull.BarTender.Print.OverwriteOptions]::Overwrite) | Out-Null
     $bytes=[System.IO.File]::ReadAllBytes($png)
     return [Convert]::ToBase64String($bytes)

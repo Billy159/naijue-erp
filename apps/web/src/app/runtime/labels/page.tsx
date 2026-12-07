@@ -22,7 +22,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   selectedProductIdRef.current = selectedProductId;
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; careWidth: string | null; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
   const [tplSearch, setTplSearch] = useState(''), [tplStatus, setTplStatus] = useState<'ALL' | 'READY' | 'MISSING'>('ALL'), [tplCareWidth, setTplCareWidth] = useState(''), [tplPage, setTplPage] = useState(1);
-  const [tplList, setTplList] = useState<LabelTemplateListResult | null>(null), [tplLoading, setTplLoading] = useState(false), [tplTargetProductId, setTplTargetProductId] = useState<string | null>(null), [batchProgress, setBatchProgress] = useState<string | null>(null);
+  const [tplList, setTplList] = useState<LabelTemplateListResult | null>(null), [tplLoading, setTplLoading] = useState(false), [tplTarget, setTplTarget] = useState<{ productId: string; careWidth: string | null } | null>(null), [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [defaultGroups, setDefaultGroups] = useState<readonly LabelSizeDefaultGroup[]>([]), [defaultsLoading, setDefaultsLoading] = useState(false), [activeGroupId, setActiveGroupId] = useState(''), [activeFitId, setActiveFitId] = useState(''), [activeScope, setActiveScope] = useState<GarmentScope>('ALL');
   const [defaultDraft, setDefaultDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDefaults, setSavingDefaults] = useState(false);
 
@@ -344,7 +344,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
             )}
           </div>
           {batchProgress && <div className="lp-alert lp-alert-ok">{batchProgress}</div>}
-          <input ref={tplRowFileRef} type="file" accept=".btw" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f && tplTargetProductId) void handleUploadForProduct(tplTargetProductId, f, tplCareWidth || '6.5cm'); }} />
+          <input ref={tplRowFileRef} type="file" accept=".btw" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f && tplTarget) void handleUploadForProduct(tplTarget.productId, f, tplTarget.careWidth); }} />
           <table className="lp-table">
             <thead><tr><th>款号 / 商品</th><th>品类</th><th>模板状态</th>{labelKind === 'CARE_LABEL' && <th>宽度</th>}<th>更新时间 / 更新人</th><th className="num">操作</th></tr></thead>
             <tbody>
@@ -359,7 +359,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   <td className="lp-muted">{row.template ? `${row.template.updatedAt.slice(0, 16).replace('T', ' ')} · ${row.template.updatedByName}` : '—'}</td>
                   <td className="num" style={{ whiteSpace: 'nowrap' }}>
                     {row.template && <button type="button" className="lp-link-btn" onClick={() => void handleOpenTemplateInBarTender(row.productId, row.template!.labelKind, row.template!)}>在 BarTender 中打开</button>}
-                    {p.canManageTemplates && <button type="button" className="lp-link-btn" onClick={() => { setTplTargetProductId(row.productId); tplRowFileRef.current?.click(); }}>{row.template ? '替换' : '上传'}</button>}
+                    {p.canManageTemplates && <button type="button" className="lp-link-btn" onClick={() => { setTplTarget({ productId: row.productId, careWidth: row.template?.careWidth ?? (tplCareWidth || '6.5cm') }); tplRowFileRef.current?.click(); }}>{row.template ? '替换' : '上传'}</button>}
                     {row.template && p.canManageTemplates && <button type="button" className="lp-link-btn" style={{ color: '#f53f3f' }} onClick={async () => { const delKind = row.template!.labelKind; if (!window.confirm(`确认删除 ${row.productCode} 的${delKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板吗？`)) return; try { await api.deleteTemplate(row.productId, delKind); notify('已删除模板'); void loadTemplates(undefined, labelKindRef.current); } catch (err) { notify(err instanceof Error ? err.message : '删除失败'); } }}>删除</button>}
                   </td>
                 </tr>

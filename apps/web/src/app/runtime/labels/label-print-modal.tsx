@@ -19,6 +19,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewPng, setPreviewPng] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [batchSessionId] = useState(() => `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [printing, setPrinting] = useState(false);
   const [printProgress, setPrintProgress] = useState<string | null>(null);
   const [printedKeys, setPrintedKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -125,6 +126,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         const it = pending[i]!;
         setPrintProgress(`正在打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
         const res = await printLabelsViaBridge({
+          jobKey: `${batchSessionId}:${it.skuId}`,
           printerName,
           labelKind: batch.labelKind,
           items: [{ sha256: it.template.sha256, barcode: isPrice ? it.mainBarcode : null, sizeText: formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName), colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }],
