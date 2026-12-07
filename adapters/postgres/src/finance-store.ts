@@ -359,6 +359,14 @@ export class PostgresFinanceStore implements FinanceStore {
         WHERE id = $1::uuid`,
         [command.id, nextStatus, identity.accountId, identity.staffId, now, newVersion],
       );
+      if (command.action === "VOID" && existing.source_number && (existing.doc_kind === "PAYMENT" || existing.doc_kind === "RECEIPT")) {
+        await query(
+          `UPDATE naijue_erp.finance_document
+           SET status = 'VOID', updated_at = $2::timestamptz, version = version + 1
+           WHERE source_number = $1 AND doc_kind = 'PARTY_ADJUST' AND status <> 'VOID'`,
+          [`${String(existing.source_number)}:DISC`, now],
+        );
+      }
 
       const targetDocId = String(existing.id);
       const result: FinanceDocumentCommandResult = {

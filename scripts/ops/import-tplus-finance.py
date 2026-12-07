@@ -202,14 +202,17 @@ def assert_has_any_column(rows: list[dict[str, Any]], expected_cols: tuple[str, 
         raise ValueError(f"{doc_label} 缺少可识别的金额列（期望列之一: {list(expected_cols)}），中止导入以防误判零金额删单")
 
 
-def read_cash_settlement_sheet(path: Path) -> tuple[bool, dict[str, list[dict[str, Any]]]]:
+def read_cash_settlement_sheet(
+    path: Path,
+    expected_amount_cols: tuple[str, ...] = ("付款金额", "收款金额", "现结金额", "实付金额", "实收金额", "金额"),
+) -> tuple[bool, dict[str, list[dict[str, Any]]]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         cash_sheet = next((name for name in wb.sheetnames if "现结" in name), None)
         if not cash_sheet:
             return (False, {})
         cash_rows = _parse_ws_rows(wb[cash_sheet])
-        assert_has_any_column(cash_rows, ("付款金额", "收款金额", "现结金额", "实付金额", "实收金额", "金额"), f"{path.name}[{cash_sheet}]")
+        assert_has_any_column(cash_rows, expected_amount_cols, f"{path.name}[{cash_sheet}]")
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for idx, rec in enumerate(cash_rows, start=2):
             doc_num = clean_str(
@@ -223,7 +226,7 @@ def read_cash_settlement_sheet(path: Path) -> tuple[bool, dict[str, list[dict[st
                     "单据编号",
                 )
             )
-            amt = to_dec(pick(rec, "付款金额", "收款金额", "现结金额", "实付金额", "实收金额", "金额"))
+            amt = to_dec(pick(rec, *expected_amount_cols))
             if not doc_num:
                 if amt != 0:
                     raise ValueError(f"{path.name} [{cash_sheet}] 第 {idx} 行存在非零现结金额 ({amt}) 但缺少所属单据编号")
@@ -234,19 +237,43 @@ def read_cash_settlement_sheet(path: Path) -> tuple[bool, dict[str, list[dict[st
         wb.close()
 
 
-def read_writeoff_sheet(path: Path) -> dict[str, list[str]]:
+def read_writeoff_sheet(path: Path) -> dict[str, list[tuple[str | None, str]]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         wo_sheet = next((name for name in wb.sheetnames if "核销" in name), None)
         if not wo_sheet:
             return {}
-        grouped: dict[str, list[str]] = defaultdict(list)
+        grouped: dict[str, dict[str, str | None]] = defaultdict(dict)
         for rec in _parse_ws_rows(wb[wo_sheet]):
             doc_num = clean_str(pick(rec, "所属收款单单据编号", "所属付款单单据编号", "所属单据编号", "单据编号"))
-            target_num = clean_str(pick(rec, "来源单号", "销货单号", "进货单号", "费用单号", "核销单号", "业务单号", "采购订单号", "单据号"))
-            if doc_num and target_num and target_num not in grouped[doc_num]:
-                grouped[doc_num].append(target_num)
-        return grouped
+            if not doc_num:
+                continue
+            src_type = clean_str(pick(rec, "来源单据类型", "来源类型", "单据类型", "业务类型"))
+            inferred_kind: str | None = None
+            if any(k in src_type for k in ("进货", "采购")):
+                inferred_kind = "PO"
+            elif "费用" in src_type:
+                inferred_kind = "FY"
+            elif any(k in src_type for k in ("销货", "销售")):
+                inferred_kind = "SA"
+            typed_cols = (
+                ("进货单号", "PO"),
+                ("采购订单号", "PO"),
+                ("费用单号", "FY"),
+                ("销货单号", "SA"),
+                ("来源单号", inferred_kind),
+                ("核销单号", inferred_kind),
+                ("业务单号", inferred_kind),
+                ("单据号", inferred_kind),
+            )
+            for col, kind in typed_cols:
+                val = clean_str(rec.get(col))
+                if val:
+                    prev = grouped[doc_num].get(val)
+                    if val not in grouped[doc_num] or (prev is None and kind is not None):
+                        grouped[doc_num][val] = kind
+                    break
+        return {doc_num: [(kind, num) for num, kind in ref_map.items()] for doc_num, ref_map in grouped.items()}
     finally:
         wb.close()
 
@@ -988,7 +1015,7 @@ class FinanceImporter:
         fpath = find_file(self.data_dir, "费用单.xlsx")
         if not fpath:
             return
-        has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath)
+        has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath, ("付款金额", "现结金额", "实付金额", "金额"))
         exp_rows = read_sheet_rows(fpath)
         assert_has_any_column(exp_rows, ("含税金额", "金额", "费用金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1164,7 +1191,7 @@ class FinanceImporter:
         is_receipt: bool,
         note: str | None,
         creator: str | None,
-    ) -> None:
+    ) -> bool:
         if discount_amount != 0:
             raise ValueError(f"{doc_label} 净额为零且存在折让 ({discount_amount})，无法单笔转账无损入账，请人工核查")
         by_acc: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
@@ -1172,9 +1199,9 @@ class FinanceImporter:
             by_acc[aid] += amt
         non_zero = [(aid, amt) for aid, amt in by_acc.items() if amt != 0]
         if not non_zero:
-            self.delete_stale_if_unmodified(src_key, "deleted_zero_source", legacy_aliases=legacy_aliases)
+            deleted = self.delete_stale_if_unmodified(src_key, "deleted_zero_source", legacy_aliases=legacy_aliases)
             self.stats["skipped_zero"] += 1
-            return
+            return deleted
         if len(non_zero) != 2:
             raise ValueError(f"{doc_label} 净额为零但涉及 {len(non_zero)} 个账户跨户资金变动，无法单笔转账无损入账，请人工核查拆分")
         (acc_a, amt_a), (acc_b, amt_b) = non_zero
@@ -1185,7 +1212,7 @@ class FinanceImporter:
         # PAYMENT/EXPENSE: +amount is cash OUT (from_account), -amount is cash IN (to_account)
         # RECEIPT/INCOME: +amount is cash IN (to_account), -amount is cash OUT (from_account)
         from_acc, to_acc = (neg_acc, pos_acc) if is_receipt else (pos_acc, neg_acc)
-        self.upsert_document(
+        return self.upsert_document(
             source_number=src_key,
             legacy_aliases=legacy_aliases,
             doc_kind="ACCOUNT_TRANSFER",
@@ -1270,7 +1297,10 @@ class FinanceImporter:
                 raise ValueError(f"付款单 {num} 存在非零付款但缺少有效单据日期")
             if not party:
                 raise ValueError(f"付款单 {num} 存在非零付款但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
-            explicit_ref_map: dict[str, str | None] = {rv: None for rv in writeoffs_by_num.get(num, [])}
+            explicit_ref_map: dict[str, str | None] = {}
+            for rk, rv in writeoffs_by_num.get(num, []):
+                if rv not in explicit_ref_map or (explicit_ref_map[rv] is None and rk is not None):
+                    explicit_ref_map[rv] = rk
             for ref_col, ref_kind in (
                 ("进货单号", "PO"),
                 ("采购订单号", "PO"),
@@ -1377,8 +1407,7 @@ class FinanceImporter:
                 continue
             total = sum((s[1] for s in settlements), Decimal("0.00"))
             if total == 0:
-                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
-                self._try_import_net_zero_transfer(
+                if self._try_import_net_zero_transfer(
                     src_key=src_key,
                     doc_label=f"付款单 {num}",
                     bdate=bdate,
@@ -1387,7 +1416,8 @@ class FinanceImporter:
                     is_receipt=False,
                     note=clean_str(pick(head, "备注", "摘要")) or None,
                     creator=clean_str(pick(head, "制单人")) or None,
-                )
+                ):
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 continue
             if abs(total) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier:
                 if self.delete_stale_if_unmodified(src_key, "deleted_stale_outlier"):
@@ -1519,10 +1549,16 @@ class FinanceImporter:
             scope_kind, sk_hall_id = self.resolve_scope(dept_raw) if dept_raw else (None, None)
             if scope_kind != "HALL":
                 sk_hall_id = None
-            explicit_refs = list(writeoffs_by_num.get(num, []))
-            header_ref = clean_str(pick(head, "来源单号", "销货单号", "关联单号", "核销单号"))
-            if header_ref and header_ref not in explicit_refs:
-                explicit_refs.append(header_ref)
+            sk_ref_map: dict[str, str | None] = {}
+            for rk, rv in writeoffs_by_num.get(num, []):
+                if rv not in sk_ref_map or (sk_ref_map[rv] is None and rk is not None):
+                    sk_ref_map[rv] = rk
+            for ref_col, ref_kind in (("销货单号", "SA"), ("来源单号", None), ("关联单号", None), ("核销单号", None)):
+                rv = clean_str(head.get(ref_col))
+                if rv:
+                    if rv not in sk_ref_map or (sk_ref_map[rv] is None and ref_kind is not None):
+                        sk_ref_map[rv] = ref_kind
+            explicit_refs: list[tuple[str | None, str]] = [(rk, rv) for rv, rk in sk_ref_map.items()]
             sk_btype_code = clean_str(pick(head, "业务类型编码"))
             sk_created_ts = parse_excel_ts(pick(head, "创建时间"))
             parsed_docs.append({
@@ -1551,8 +1587,11 @@ class FinanceImporter:
             if total == 0:
                 continue
             if doc["btype"] == "普通收款" and doc["party"][0] == "CUSTOMER" and doc["disc_raw"] == 0 and len(doc["explicit_refs"]) == 1:
+                ref_kind, ref_num = doc["explicit_refs"][0]
+                if ref_kind not in (None, "SA"):
+                    continue
                 sig = tuple(sorted(doc["settlements"]))
-                cand = self.sales_docs_by_number.get(doc["explicit_refs"][0])
+                cand = self.sales_docs_by_number.get(ref_num)
                 if (
                     cand is not None
                     and cand["id"] not in consumed_sales_ids
@@ -1605,8 +1644,7 @@ class FinanceImporter:
             )
             total = sum((s[1] for s in settlements), Decimal("0.00"))
             if total == 0:
-                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
-                self._try_import_net_zero_transfer(
+                if self._try_import_net_zero_transfer(
                     src_key=src_key,
                     doc_label=f"收款单 {num}",
                     bdate=bdate,
@@ -1615,7 +1653,8 @@ class FinanceImporter:
                     is_receipt=True,
                     note=sk_note or None,
                     creator=clean_str(pick(head, "制单人")) or None,
-                )
+                ):
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 continue
             if num in deduped_nums:
                 self.delete_stale_if_unmodified(src_key, "removed_stale_dedup_sales_receipt", fail_if_active_manual_edit=True)
@@ -1669,7 +1708,7 @@ class FinanceImporter:
         fpath = find_file(self.data_dir, "收入单.xlsx")
         if not fpath:
             return
-        has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath)
+        has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath, ("收款金额", "现结金额", "实收金额", "金额"))
         inc_rows = read_sheet_rows(fpath)
         assert_has_any_column(inc_rows, ("含税金额", "金额", "收入金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1937,7 +1976,7 @@ class FinanceImporter:
         fpath = find_file(self.data_dir, "进货单.xlsx")
         if not fpath:
             return
-        has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath)
+        has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath, ("付款金额", "现结金额", "实付金额", "金额"))
         po_rows = read_sheet_rows(fpath)
         assert_has_any_column(po_rows, ("含税金额", "金额", "价税合计", "含税总金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -2036,6 +2075,15 @@ class FinanceImporter:
             po_note = clean_str(pick(head, "备注")) or None
             self.retire_legacy_po_cash(num)
             with self.conn.cursor() as cur:
+                cur.execute(
+                    "SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id <> %s::uuid",
+                    (num, supplier_id),
+                )
+                other_sups = [str(r[0]) for r in cur.fetchall() if (num, str(r[0])) not in self.all_po_keys]
+                if other_sups:
+                    raise ValueError(
+                        f"进货单 {num} 在采购桥接表中已关联到其他历史供应商 ({other_sups[0]})，与当前供应商 ({supplier_id}) 冲突；请先人工核查并清理旧桥接记录后再重导"
+                    )
                 cur.execute(
                     """INSERT INTO naijue_erp.finance_purchase_ap_bridge (
                          id, number, business_date, business_type, supplier_id, payable_amount,
