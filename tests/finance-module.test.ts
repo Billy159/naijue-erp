@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isoDate, toMinor } from "../adapters/postgres/src/finance-query-reader.ts";
+import { PostgresFinanceQueryReader, isoDate, toMinor } from "../adapters/postgres/src/finance-query-reader.ts";
 import { PostgresFinanceStore } from "../adapters/postgres/src/finance-store.ts";
 import {
   classifyFundAccountGroup,
@@ -269,4 +269,65 @@ test("finance store: supports direct in-place edit on APPROVED documents without
     },
     "2026-12-07T10:01:00.000Z",
   ), /不能跨单据大类修改单据类型/);
+});
+
+test("finance query reader: executes every snapshot query strictly sequentially on a single bounded connection", async () => {
+  const createSequentialPool = (): PgPool => ({
+    async query() { throw new Error("unexpected direct pool.query"); },
+    async connect() {
+      let inFlight = false;
+      return {
+        async query(sql: string) {
+          if (inFlight) throw new Error(`Concurrent query rejected on single connection: ${sql.slice(0, 60)}`);
+          inFlight = true;
+          await new Promise(resolve => setTimeout(resolve, 1));
+          try {
+            if (sql.includes("FROM naijue_erp.user_account")) {
+              return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+            }
+            if (sql.includes("COUNT(*)::int AS total")) {
+              return { rows: [{ total: 0, active_count: 0, draft_count: 0, total_amount: "0.00", primary_amount: "0.00", secondary_amount: "0.00", total_discount: "0.00" }] };
+            }
+            if (sql.includes("AS expense_cnt")) {
+              return { rows: [{ expense_cnt: 0, receipt_cnt: 0, transfer_cnt: 0, adjust_cnt: 0 }] };
+            }
+            if (sql.includes("WHERE d.id = $1::uuid")) {
+              return { rows: [{ id: ID_DOC, number: "ZC-2026-12-0001", doc_kind: "EXPENSE", business_date: "2026-12-07", status: "APPROVED", origin_kind: "NATIVE", source_number: null, party_kind: null, party_id: null, party_name: null, adjust_direction: null, scope_kind: "HQ", hall_id: null, hall_name: null, from_account_id: null, from_account_name: null, to_account_id: null, to_account_name: null, total_amount: "100.00", discount_amount: "0.00", exclude_from_profit: false, note: null, creator_name: "陈春祥", created_at: "2026-12-07T00:00:00Z", updated_at: "2026-12-07T00:00:00Z", version: 1 }] };
+            }
+            if (sql.includes("FROM naijue_erp.payment_account WHERE id = $1::uuid")) {
+              return { rows: [{ id: ID_ACC_A, name: "96110温岭银泰收银台" }] };
+            }
+            if (sql.includes("period_totals AS")) {
+              // Collapsed daily sales net +70 from +100 sale and -30 refund, yet period_inflow=100, period_outflow=30
+              return { rows: [{ opening_bal: "0.00", period_inflow: "100.00", period_outflow: "30.00", business_date: "2026-12-07", source_kind: "SALES_DAILY", document_id: null, number: "销货日合计", summary: "温岭 · 当日零售收银", delta: "70.00", sort_rank: 1, sales_count: 2 }] };
+            }
+            if (sql.includes("AS staff_payroll")) {
+              return { rows: [{ staff_payroll: "501.00", rent_utility: "0.00", other_expense: "0.00", total_amount: "501.00" }] };
+            }
+            return { rows: [] };
+          } finally {
+            inFlight = false;
+          }
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool);
+
+  const reader = new PostgresFinanceQueryReader(createSequentialPool());
+  const actor = { accountId: ID_ACTOR, hallId: null };
+  const signal = new AbortController().signal;
+
+  await reader.readReferences(actor, signal);
+  await reader.listDocuments(actor, { docKind: "ALL", docKinds: ["EXPENSE", "PAYMENT"], status: "ALL", dateFrom: null, dateTo: null, partyKind: null, partyId: null, accountId: null, scopeKind: null, hallId: null, search: "", page: 1, pageSize: 20 }, signal);
+  await reader.getDocumentDetail(actor, ID_DOC, signal);
+  await reader.queryPartyReconciliation(actor, { partyKind: "ALL", search: "", dateFrom: null, dateTo: null, onlyNonZero: true }, signal);
+
+  const ledger = await reader.queryFundAccountLedger(actor, { accountId: ID_ACC_A, dateFrom: "2026-12-01", dateTo: "2026-12-07", collapseDailySales: true }, signal);
+  assert.equal(ledger.periodInflow, "100.00");
+  assert.equal(ledger.periodOutflow, "30.00");
+  assert.equal(ledger.closingBalance, "70.00");
+
+  const profit = await reader.queryProfitReport(actor, { dateFrom: "2026-12-01", dateTo: "2026-12-07", search: "", drillUnitKey: "HQ" }, signal);
+  assert.equal(profit.drilldown?.groupSummary.staffPayroll, "501.00");
 });

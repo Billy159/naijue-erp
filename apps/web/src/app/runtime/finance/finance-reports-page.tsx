@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   FinanceDocumentListItem,
   FinanceReferencesResult,
@@ -391,6 +391,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [debtAmount, setDebtAmount] = useState('');
   const [debtNote, setDebtNote] = useState('');
   const [debtBusy, setDebtBusy] = useState(false);
+  const debtRequestKeyRef = useRef<{ sig: string; key: string } | null>(null);
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) {
@@ -455,6 +456,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   }, [client, handleErr]);
 
   const openDebtModal = (presetParty?: { kind: FinancePartyKind; id: string } | null) => {
+    debtRequestKeyRef.current = null;
     setDebtEditing(null);
     const pk = presetParty ? `${presetParty.kind}:${presetParty.id}` : '';
     setDebtPartyKey(pk);
@@ -466,6 +468,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   };
 
   const openEditDebt = async (docId: string) => {
+    debtRequestKeyRef.current = null;
     try {
       const detail = await client.getDocumentDetail(docId);
       setDebtEditing({ id: detail.id, version: detail.version, number: detail.number });
@@ -486,12 +489,17 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const amt = Number(debtAmount.trim());
     if (!Number.isFinite(amt) || amt <= 0) { setError('欠款金额必须大于 0'); return; }
     const [pk, pid] = debtPartyKey.split(':');
+    const payloadSig = JSON.stringify({ id: debtEditing?.id ?? null, version: debtEditing?.version ?? null, pk, pid, debtDate, debtDirection, amt: amt.toFixed(2), note: debtNote.trim() });
+    if (!debtRequestKeyRef.current || debtRequestKeyRef.current.sig !== payloadSig) {
+      debtRequestKeyRef.current = { sig: payloadSig, key: newRequestKey() };
+    }
+    const requestKey = debtRequestKeyRef.current.key;
     setDebtBusy(true);
     setError(null);
     try {
       const res = await client.executeDocumentCommand({
         action: 'SAVE_AND_APPROVE',
-        requestKey: newRequestKey(),
+        requestKey,
         id: debtEditing?.id ?? null,
         expectedVersion: debtEditing?.version ?? null,
         values: {
@@ -511,12 +519,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           settlements: [],
         },
       });
+      debtRequestKeyRef.current = null;
       notify(`已保存欠账单 ${res.number}`);
       setDebtModalOpen(false);
       await load();
       if (selectedParty) await loadStatement(selectedParty);
       if (debtListOpen) await loadDebtList();
     } catch (err) {
+      if (!(err instanceof FinanceHttpError && err.kind === 'network')) debtRequestKeyRef.current = null;
       handleErr(err);
     } finally {
       setDebtBusy(false);

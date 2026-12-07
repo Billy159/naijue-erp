@@ -75,7 +75,7 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
   });
 
   await mkdir(path.join(stageDir, 'migrations'), { recursive: true });
-  const migrationFiles = ['0003_finance_schema.sql', '0007_purchase_orders.sql'];
+  const migrationFiles = ['0003_finance_schema.sql'];
   for (const name of migrationFiles) {
     await copyFile(
       path.join(ROOT, 'adapters/postgres/migrations', name),

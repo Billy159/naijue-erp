@@ -360,11 +360,12 @@ export function FinanceBookkeepingPage(props: {
       ? editor.discountAmount.trim()
       : '0.00';
 
+    const keepExpenseParty = editor.docKind === 'EXPENSE' && (editor.unpaidCredit || !!editor.partyKey);
     const values: FinanceDocumentDraftValues = {
       docKind: editor.docKind,
       businessDate: editor.businessDate,
-      partyKind: (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || (editor.docKind === 'EXPENSE' && editor.unpaidCredit)) ? partyKind : null,
-      partyId: (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || (editor.docKind === 'EXPENSE' && editor.unpaidCredit)) ? partyId : null,
+      partyKind: (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || keepExpenseParty) ? partyKind : null,
+      partyId: (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || keepExpenseParty) ? partyId : null,
       adjustDirection: null,
       scopeKind,
       hallId,
@@ -602,7 +603,7 @@ export function FinanceBookkeepingPage(props: {
           {error && <div className="fin-impact-bar error">{error}</div>}
 
           {editor.docKind === 'EXPENSE' && (
-            <div className="fin-grid-3">
+            <div className={editor.partyKey && !editor.unpaidCredit ? 'fin-grid-4' : 'fin-grid-3'}>
               <div className="fin-field">
                 <label>* 单据日期</label>
                 <input type="date" className="fin-input" value={editor.businessDate} onChange={e => setEditor({ ...editor, businessDate: e.target.value })} />
@@ -615,6 +616,15 @@ export function FinanceBookkeepingPage(props: {
                   {refs?.halls.map(h => <option key={h.id} value={`HALL:${h.id}`}>{h.name}{h.enabled ? '' : '（已撤柜）'}</option>)}
                 </select>
               </div>
+              {editor.partyKey && !editor.unpaidCredit && (
+                <div className="fin-field">
+                  <label>往来单位（部分挂账）</label>
+                  <select className="fin-select" value={editor.partyKey} onChange={e => setEditor({ ...editor, partyKey: e.target.value })}>
+                    <option value="">无（全额现结）</option>
+                    {sortedParties.map(p => <option key={`${p.kind}:${p.id}`} value={`${p.kind}:${p.id}`}>[{p.kind === 'SUPPLIER' ? '供应商' : '客户'}] {p.name}</option>)}
+                  </select>
+                </div>
+              )}
               <div className="fin-field">
                 <label>备注</label>
                 <input className="fin-input" value={editor.note} onChange={e => setEditor({ ...editor, note: e.target.value })} placeholder="选填，如 11月专柜扣点及水电" />

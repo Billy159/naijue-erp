@@ -249,11 +249,16 @@ class FinanceImporter:
         order = [("SUPPLIER", self.suppliers_by_code, self.suppliers_by_name), ("CUSTOMER", self.customers_by_code, self.customers_by_name)]
         if prefer == "CUSTOMER":
             order.reverse()
-        for kind, by_code, by_name in order:
-            if code and code in by_code:
-                return (kind, by_code[code])
-            if name and name in by_name:
-                return (kind, by_name[name])
+        # Pass 1: exact code match across BOTH tables before any name fallback
+        if code:
+            for kind, by_code, _ in order:
+                if code in by_code:
+                    return (kind, by_code[code])
+        # Pass 2: exact name match (preferred kind first)
+        if name:
+            for kind, _, by_name in order:
+                if name in by_name:
+                    return (kind, by_name[name])
         return None
 
     def resolve_scope(self, dept_raw: Any) -> tuple[str, str | None]:
@@ -423,6 +428,7 @@ class FinanceImporter:
                      %s,%s,'TPLUS_HISTORY',%s,%s,now(),1
                    )
                    ON CONFLICT (id) DO UPDATE SET
+                     doc_kind = EXCLUDED.doc_kind,
                      business_date = EXCLUDED.business_date,
                      party_kind = EXCLUDED.party_kind,
                      party_id = EXCLUDED.party_id,
@@ -436,13 +442,18 @@ class FinanceImporter:
                      exclude_from_profit = EXCLUDED.exclude_from_profit,
                      note = EXCLUDED.note,
                      updated_at = now()
-                   WHERE naijue_erp.finance_document.version = 1""",
+                   WHERE naijue_erp.finance_document.version = 1
+                   RETURNING id""",
                 (
                     doc_id, doc_number, doc_kind, business_date, party_kind, party_id, adjust_direction,
                     scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
                     exclude_from_profit, note, source_number, creator,
                 ),
             )
+            if cur.fetchone() is None:
+                # Document was concurrently edited (version > 1); never touch its lines or settlements
+                self.stats["skipped_manual_edits"] += 1
+                return
             cur.execute("DELETE FROM naijue_erp.finance_document_line WHERE document_id = %s::uuid", (doc_id,))
             cur.execute("DELETE FROM naijue_erp.finance_document_settlement WHERE document_id = %s::uuid", (doc_id,))
             for idx, (cat_id, amt, purpose) in enumerate(lines or [], start=1):
@@ -495,8 +506,11 @@ class FinanceImporter:
             total = sum((l[1] for l in lines), Decimal("0.00"))
             if total == 0:
                 continue
-            acc_id = self.resolve_account(pick(head, "账号", "结算账户", "付款账户"))
+            raw_acc = pick(head, "账号", "结算账户", "付款账户")
+            acc_id = self.resolve_account(raw_acc)
             paid = to_dec(pick(head, "现结金额", "实付金额", "付款金额"))
+            if paid != 0 and not acc_id:
+                raise ValueError(f"费用单 {num} 存在无法识别的资金账户: {raw_acc!r} (现结金额={paid})")
             settlements: list[tuple[str, Decimal]] = []
             if acc_id and paid != 0:
                 settlements.append((acc_id, paid))
@@ -537,10 +551,14 @@ class FinanceImporter:
                 continue
             settlements: list[tuple[str, Decimal]] = []
             for r in rows:
-                acc_id = self.resolve_account(pick(r, "账号", "结算账户", "付款账户"))
                 amt = to_dec(pick(r, "金额", "付款金额", "实付金额"))
-                if acc_id and amt != 0:
-                    settlements.append((acc_id, amt))
+                if amt == 0:
+                    continue
+                raw_acc = pick(r, "账号", "结算账户", "付款账户")
+                acc_id = self.resolve_account(raw_acc)
+                if not acc_id:
+                    raise ValueError(f"付款单 {num} 存在无法识别的资金账户: {raw_acc!r} (金额={amt})")
+                settlements.append((acc_id, amt))
             total = sum((s[1] for s in settlements), Decimal("0.00"))
             if total == 0:
                 continue
@@ -580,18 +598,30 @@ class FinanceImporter:
                 continue
             settlements: list[tuple[str, Decimal]] = []
             for r in rows:
-                acc_id = self.resolve_account(pick(r, "账号", "结算账户", "收款账户"))
                 amt = to_dec(pick(r, "金额", "收款金额", "实收金额"))
-                if acc_id and amt != 0:
-                    settlements.append((acc_id, amt))
+                if amt == 0:
+                    continue
+                raw_acc = pick(r, "账号", "结算账户", "收款账户")
+                acc_id = self.resolve_account(raw_acc)
+                if not acc_id:
+                    raise ValueError(f"收款单 {num} 存在无法识别的资金账户: {raw_acc!r} (金额={amt})")
+                settlements.append((acc_id, amt))
             if not settlements:
                 continue
-            # Exact DB dedup for 普通收款 against sales_settlement
+            # Exact DB dedup for 普通收款 against sales_settlement (multiset-safe + removes stale version=1 import on rerun)
             if btype == "普通收款":
-                all_matched = all(remaining_sales[(bdate, acc_id, amt)] > 0 for acc_id, amt in settlements)
-                if all_matched:
-                    for acc_id, amt in settlements:
-                        remaining_sales[(bdate, acc_id, amt)] -= 1
+                needed = Counter((bdate, acc_id, amt) for acc_id, amt in settlements)
+                if all(remaining_sales[k] >= cnt for k, cnt in needed.items()):
+                    for k, cnt in needed.items():
+                        remaining_sales[k] -= cnt
+                    src_key = f"SK:{num}"
+                    if src_key in self.existing_by_source:
+                        old_id, _old_num, old_ver = self.existing_by_source[src_key]
+                        if old_ver == 1:
+                            with self.conn.cursor() as cur:
+                                cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (old_id,))
+                            del self.existing_by_source[src_key]
+                            self.stats["removed_stale_dedup_sales_receipt"] += 1
                     self.stats["skipped_dedup_sales_receipt"] += 1
                     continue
             total = sum((s[1] for s in settlements), Decimal("0.00"))
@@ -640,9 +670,16 @@ class FinanceImporter:
                 text_blob += " " + (purpose or "")
                 lines.append((cat_id, amt, purpose))
             total = sum((l[1] for l in lines), Decimal("0.00"))
-            acc_id = self.resolve_account(pick(head, "账号", "结算账户", "收款账户"))
-            if total == 0 or not acc_id:
+            raw_acc = pick(head, "账号", "结算账户", "收款账户")
+            acc_id = self.resolve_account(raw_acc)
+            if total == 0:
                 continue
+            paid_raw = pick(head, "现结金额", "实收金额", "收款金额")
+            has_paid_col = any(k in head for k in ("现结金额", "实收金额", "收款金额"))
+            cash_amt = to_dec(paid_raw) if has_paid_col else total
+            if cash_amt != 0 and not acc_id:
+                raise ValueError(f"收入单 {num} 存在无法识别的资金账户: {raw_acc!r} (现结金额={cash_amt})")
+            settlements = [(acc_id, cash_amt)] if (acc_id and cash_amt != 0) else []
             exclude_profit = any(k in text_blob for k in ("大额存单", "存单", "定期存款", "理财本金"))
             self.upsert_document(
                 source_number=f"SR:{num}",
@@ -653,7 +690,7 @@ class FinanceImporter:
                 note=note,
                 creator=clean_str(pick(head, "制单人")) or None,
                 lines=lines,
-                settlements=[(acc_id, total)],
+                settlements=settlements,
             )
 
     def import_supplementary_docs(self) -> None:
