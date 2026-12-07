@@ -1023,3 +1023,91 @@ test('selectProductWithAutoSpecs auto-selects unique color/fit/size and fills de
     assert.equal(entry.dealPrice, product.retailPrice);
     session.dispose();
 });
+test('applyCustomerSelection(keep prices) freezes new DISCOUNT lines to fixed UNIT_PRICE', async () => {
+    const retailCustomer = ref(11, { priceTier: 'retail_price' });
+    const wholesaleCustomer = ref(21, { priceTier: 'wholesale5_price' });
+    const { session } = setup({
+        async readSalesReferences(query) {
+            if (query.kind === 'hall') return page([hall]);
+            if (query.kind === 'warehouse') return page([ref(10, { hallId, hallName: 'TEST hall' })]);
+            if (query.kind === 'customer') return page([retailCustomer, wholesaleCustomer]);
+            return page([ref(11)]);
+        },
+        async readProducts() { return page([{ ...product, retailPrice: '100.00', customerPrice: '100.00' }]); },
+    }, '100.00');
+    await fill(session);
+    session.updateLine(sku.id, { quantity: '1', pricingRule: 'DISCOUNT', discount: '8' });
+    await session.openPicker('customer');
+    assert.equal(await session.applyCustomerSelection(wholesaleCustomer.id, false), true);
+    const line = session.getSnapshot().draft.lines[0]!;
+    assert.equal(line.pricingRule, 'UNIT_PRICE');
+    assert.equal(line.dealPrice, '80.00');
+    assert.equal(line.discount, '');
+    session.dispose();
+});
+test('applyCustomerSelection to wholesale customer preserves saved single full settlement', async () => {
+    const retailCustomer = ref(11, { priceTier: 'retail_price' });
+    const wholesaleCustomer = ref(21, { priceTier: 'wholesale5_price' });
+    const method = ref(12), account = ref(13, { paymentMethodId: uuid(12) });
+    const { session } = setup({
+        async readSalesReferences(query) {
+            if (query.kind === 'customer') return page([retailCustomer, wholesaleCustomer]);
+            return page([ref(11)]);
+        },
+    });
+    assert.equal(session.initializeFromSaved({
+        businessType: 'SALE',
+        businessDate: '2026-10-21',
+        note: '',
+        orderDiscount: '0.00',
+        hall,
+        customer: retailCustomer,
+        salesperson: ref(11),
+        warehouse: ref(10, { hallId, hallName: 'TEST hall' }),
+        lines: [{ key: uuid(50), sku, product: { ...product, retailPrice: '100.00' }, quantity: '1', dealPrice: '100.00', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }],
+        settlements: [{ key: uuid(60), method, account, direction: 'RECEIVE', amount: '100.00' }],
+    }), true);
+    await session.openPicker('customer');
+    assert.equal(await session.applyCustomerSelection(wholesaleCustomer.id, false), true);
+    assert.equal(session.getSnapshot().draft.settlements.length, 1);
+    assert.equal(session.getSnapshot().draft.settlements[0]!.key, uuid(60));
+    assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '100.00');
+    session.dispose();
+});
+test('applyCustomerSelection(recalculate) preserves settlement edits made during async price refresh', async () => {
+    const retailCustomer = ref(11, { priceTier: 'retail_price' });
+    const wholesaleCustomer = ref(21, { priceTier: 'wholesale5_price' });
+    let releaseRefresh!: () => void;
+    let refreshCount = 0;
+    const { session } = setup({
+        async readSalesReferences(query) {
+            if (query.kind === 'hall') return page([hall]);
+            if (query.kind === 'warehouse') return page([ref(10, { hallId, hallName: 'TEST hall' })]);
+            if (query.kind === 'customer') return page([retailCustomer, wholesaleCustomer]);
+            return page([ref(11)]);
+        },
+        async readProducts(query) {
+            refreshCount++;
+            if (query.customerId === wholesaleCustomer.id) {
+                await new Promise<void>(resolve => { releaseRefresh = resolve; });
+                return page([{ ...product, retailPrice: '100.00', customerPrice: '80.00' }]);
+            }
+            return page([{ ...product, retailPrice: '100.00', customerPrice: '100.00' }]);
+        },
+    }, '100.00');
+    await fill(session);
+    session.updateLine(sku.id, { quantity: '1', dealPrice: '100.00' });
+    await session.openPicker('customer');
+    const pending = session.applyCustomerSelection(wholesaleCustomer.id, true);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(refreshCount >= 2);
+    session.addSettlement();
+    const addedKey = session.getSnapshot().draft.settlements[0]!.key;
+    session.updateSettlement(addedKey, { amount: '50.00' });
+    releaseRefresh();
+    assert.equal(await pending, true);
+    assert.equal(session.getSnapshot().draft.lines[0]!.dealPrice, '80.00');
+    assert.equal(session.getSnapshot().draft.settlements.length, 1);
+    assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '50.00');
+    session.dispose();
+});
