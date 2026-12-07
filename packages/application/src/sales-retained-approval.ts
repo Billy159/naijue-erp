@@ -248,10 +248,13 @@ export function isHistoricalSignedSale(document:SalesDocument|undefined,stockBas
   if(proof&&proof.owner===owner){proof.assertCurrent();requireDomain(proof.encoding===canonicalRequestValue(document),'UNKNOWN_PRICING_FACTS','Historical origin must bind the exact locked document');return proof.signed;}
   return document.lines.some(l=>l.isCurrent&&l.quantity<0n);
 }
-export async function loadHistoricalSaleOrigin(document:SalesDocument,stockBasis:'CUTOFF_HISTORY'|'RUNTIME_LEDGER'|undefined,tx:import('./ports.ts').SalesTransaction):Promise<void>{
+export async function loadHistoricalSaleOrigin(document:SalesDocument,stockBasis:'CUTOFF_HISTORY'|'RUNTIME_LEDGER'|undefined,tx:import('./ports.ts').SalesTransaction,action?:'SAVE'|'APPROVE'):Promise<void>{
   if(stockBasis!=='CUTOFF_HISTORY'||document.header.businessType!=='SALE')return;
   requireDomain(tx.getRetainedSalesApprovalHistory,'UNKNOWN_PRICING_FACTS','Historical original discount requires bound audit history');
   const history=await tx.getRetainedSalesApprovalHistory(document.header.id,document.header.version),origin=rewindSalesHistory(document,history);
+  if(action==='SAVE'){
+    requireDomain(history.events.length<SALES_RETAINED_APPROVAL_MAX_HISTORY,'UNKNOWN_PRICING_FACTS','Historical sales draft reached maximum retained audit history; approve without further edits');
+  }
   const signed=origin.header.businessType==='SALE'&&[...origin.lines.values()].some(l=>l.isCurrent===true&&typeof l.quantity==='string'&&/^-?[0-9]+$/.test(l.quantity)&&BigInt(l.quantity)<0n);
   if(signed){
     requireDomain(origin.header.orderDiscount===document.header.orderDiscount.toString(),'HISTORICAL_DISCOUNT_CHANGED','Original historical discount must remain exact');

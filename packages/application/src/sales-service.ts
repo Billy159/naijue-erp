@@ -1,5 +1,5 @@
 import { SalesSettlementMismatchError } from '../../domain/src/sales-settlement-error.ts';
-import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot, type SalesRetainedApprovalHistory } from './sales-retained-approval.ts';
+import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot, SALES_RETAINED_APPROVAL_MAX_HISTORY, type SalesRetainedApprovalHistory } from './sales-retained-approval.ts';
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate } from '../../domain/src/values.ts';
@@ -125,7 +125,7 @@ export function createSalesService(dependencies: SalesDependencies): {
         await authorization.assertAllowed(command.actor, command.action, previous ?? (command.action === "SAVE" ? command.draft : (() => { throw new Error("Document missing"); })()), tx);
         if (previous && command.action === "SAVE") await authorization.assertAllowed(command.actor, "SAVE", command.draft, tx);
         if (command.action !== "SAVE") requireDomain(!isRetiredSalesExchange(previous), "INVALID_BUSINESS_TYPE", "Legacy exchanges are read-only");
-        if(previous && (command.action === "SAVE" || command.action === "APPROVE"))await loadHistoricalSaleOrigin(previous,stored?.stockBasis,tx);
+        if(previous && (command.action === "SAVE" || command.action === "APPROVE"))await loadHistoricalSaleOrigin(previous,stored?.stockBasis,tx,command.action);
         if (command.action === "SAVE") assertActiveSalesWrite(command.draft.header.businessType, command.draft.lines, previous, isHistoricalSignedSale(previous, stored?.stockBasis, tx));
         const timestamp = preparedAt ?? now();
         requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "A real time with timezone is required");
@@ -136,6 +136,9 @@ export function createSalesService(dependencies: SalesDependencies): {
         const entryIds: EntityId<"ledger">[] = [];
         if (command.action === "SAVE") {
           requireDomain(!previous || previous.header.status === "DRAFT", "INVALID_STATE", "Only a draft can be edited; approved documents must first be unapproved");
+          if (previous && (stored?.stockBasis === "CUTOFF_HISTORY" || needsRetainedSalesApproval(previous))) {
+            requireDomain(previous.header.version <= SALES_RETAINED_APPROVAL_MAX_HISTORY, "UNKNOWN_PRICING_FACTS", "Historical sales draft reached maximum retained audit history; approve without further edits");
+          }
           validateDraft(command.draft, previous, true, stored?.stockBasis==='CUTOFF_HISTORY', true);
           await rules.assertDraftChange(previous, command.draft, tx, stored?.stockBasis);
           if (previous) requireDomain(command.draft.header.number === previous.header.number,
