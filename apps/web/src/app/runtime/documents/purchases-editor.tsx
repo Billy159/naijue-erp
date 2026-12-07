@@ -261,6 +261,7 @@ export function PurchasesEditor(p: {
     product: CurrentFormProduct;
     skus: readonly CurrentFormSku[];
     defaultPrice: string;
+    defaultSupplier?: { readonly id: string; readonly name: string } | null;
     colorId: string;
     fitId: string;
     fallbackColors?: ReadonlyArray<readonly [string, string]>;
@@ -443,29 +444,29 @@ export function PurchasesEditor(p: {
           setProdQuery(''); setPendingProd(null);
           return;
         }
-        if (defaults.supplier) setSupplier(prev => prev ?? defaults.supplier);
         if (fallbackColors.length === 1 && fallbackFits.length === 1) {
+          if (defaults.supplier) setSupplier(prev => prev ?? defaults.supplier);
           addColorFitRow(prod, [], fallbackColors[0]![0], fallbackColors[0]![1], fallbackFits[0]![0], fallbackFits[0]![1], defaultPrice);
           setProdQuery(''); setPendingProd(null);
         } else {
           setPendingProd({
-            product: prod, skus: [], defaultPrice,
+            product: prod, skus: [], defaultPrice, defaultSupplier: defaults.supplier,
             colorId: fallbackColors[0]![0], fitId: fallbackFits[0]![0],
             fallbackColors, fallbackFits,
           });
         }
         return;
       }
-      if (defaults.supplier) setSupplier(prev => prev ?? defaults.supplier);
       const colors = [...new Map(skus.map(s => [s.colorId, s.colorName])).entries()];
       const fits = [...new Map(skus.map(s => [s.fitId, s.fitName])).entries()];
       if (colors.length === 1 && fits.length === 1) {
+        if (defaults.supplier) setSupplier(prev => prev ?? defaults.supplier);
         addColorFitRow(prod, skus, colors[0]![0], colors[0]![1], fits[0]![0], fits[0]![1], defaultPrice);
         setProdQuery(''); setPendingProd(null);
       } else {
         const firstColorId = colors[0]?.[0] ?? '';
         const firstFitId = skus.find(s => s.colorId === firstColorId)?.fitId ?? '';
-        setPendingProd({ product: prod, skus, defaultPrice, colorId: firstColorId, fitId: firstFitId });
+        setPendingProd({ product: prod, skus, defaultPrice, defaultSupplier: defaults.supplier, colorId: firstColorId, fitId: firstFitId });
       }
     } catch (err) {
       if (isStale()) return;
@@ -1132,7 +1133,7 @@ export function PurchasesEditor(p: {
               <input ref={prodInputRef} className="tc-matrix-product-input" style={{ width: 280 }} aria-label="添加商品" placeholder="输入款号或商品名称添加明细…"
                 value={prodQuery} disabled={busy}
                 onFocus={() => { setProdOpen(true); searchProducts(prodQuery); }}
-                onChange={e => { selectSeqRef.current++; setProdQuery(e.target.value); setProdOpen(true); searchProducts(e.target.value); }} />
+                onChange={e => { selectSeqRef.current++; setPendingProd(null); setProdQuery(e.target.value); setProdOpen(true); searchProducts(e.target.value); }} />
             </ProposalTrigger>
 
             {pendingProd && (() => {
@@ -1166,6 +1167,7 @@ export function PurchasesEditor(p: {
                   <button type="button" className="btn primary" disabled={!validPair} onClick={() => {
                     if (!validPair) return;
                     selectSeqRef.current++;
+                    if (pendingProd.defaultSupplier) setSupplier(prev => prev ?? pendingProd.defaultSupplier!);
                     const cname = colors.find(([cid]) => cid === pendingProd.colorId)?.[1] ?? '';
                     const fname = fits.find(([fid]) => fid === pendingProd.fitId)?.[1] ?? '';
                     addColorFitRow(pendingProd.product, pendingProd.skus, pendingProd.colorId, cname, pendingProd.fitId, fname, pendingProd.defaultPrice);
