@@ -194,11 +194,11 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
 
   async uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly expectedTemplateId?: string | null; readonly expectedSha256?: string | null; readonly expectedVersion?: number | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta> {
     const productId = entityId("product", input.productId), fileName = input.fileName.trim();
-    requireDomain(fileName.length > 0 && fileName.length <= 255 && /\.btw$/i.test(fileName), "INVALID_UPLOAD", "请上传有效的 .btw 模板文件");
+    requireDomain(fileName.length > 0 && fileName.length <= 255 && !fileName.includes("\u0000") && /\.btw$/i.test(fileName), "INVALID_UPLOAD", "请上传有效的 .btw 模板文件");
     requireDomain(Buffer.isBuffer(input.bytes) && input.bytes.length > 0 && input.bytes.length <= LABEL_TEMPLATE_MAX_BYTES, "MEDIA_TOO_LARGE", "模板文件不能为空且不能超过 5MB");
     const careWidth = input.labelKind === "CARE_LABEL" && input.careWidth?.trim() ? input.careWidth.trim().slice(0, 32) : null;
     const sha256 = computeSha256Hex(input.bytes), detected = inspectBtwTemplateBytes(input.bytes, input.labelKind);
-    requireDomain(detected.warning !== "文件内容不是有效的 BarTender (.btw) 模板", "INVALID_UPLOAD", "文件内容不是有效的 BarTender (.btw) 模板");
+    requireDomain(detected.zlibOk, "INVALID_UPLOAD", detected.warning ?? "文件内容不是有效的 BarTender (.btw) 模板");
     return this.runWrite(actor, true, async (client, auth) => {
       requireDomain((await client.query(`SELECT id FROM naijue_erp.product WHERE id = $1::uuid AND deleted_at IS NULL`, [productId])).rows[0], "NOT_FOUND", "商品不存在或已删除");
       if (input.expectedTemplateId || input.expectedSha256 || input.expectedVersion != null) {

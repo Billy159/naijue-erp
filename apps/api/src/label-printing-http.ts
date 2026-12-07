@@ -24,7 +24,10 @@ const optPage = (v: unknown, fb: number, max: number): number => { if (v === und
 function decodeHeaderFileName(raw: string | string[] | undefined): string {
   const val = Array.isArray(raw) ? raw[0] : raw;
   if (typeof val !== "string" || val.trim().length === 0) throw new DomainError("INVALID_UPLOAD", "缺少上传文件名 (X-Label-Filename)");
-  try { return decodeURIComponent(val).trim(); } catch { return val.trim(); }
+  let decoded: string;
+  try { decoded = decodeURIComponent(val).trim(); } catch { throw new DomainError("INVALID_UPLOAD", "上传文件名请求头编码无效"); }
+  requireDomain(decoded.length > 0 && !decoded.includes("\u0000"), "INVALID_UPLOAD", "上传文件名包含非法控制字符");
+  return decoded;
 }
 
 export function createLabelPrintingHttpPlugin(options: LabelPrintingHttpOptions): FastifyPluginAsync {
