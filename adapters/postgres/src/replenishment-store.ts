@@ -70,7 +70,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       const ex = (await this.query(`SELECT id,hall_id,source,created_by_account_id FROM naijue_erp.replenishment_order WHERE client_request_key=$1`, [reqKey])).rows[0];
       if (!ex) return null;
       const exActor = ex.created_by_account_id ? String(ex.created_by_account_id) : null;
-      if (String(ex.hall_id) !== input.hallId || String(ex.source) !== input.source || exActor !== actorAccountId) throw new ReplenishmentError("CONFLICT", "请求标识冲突，请刷新后重试", 409);
+      if (String(ex.hall_id).toLowerCase() !== input.hallId.trim().toLowerCase() || String(ex.source) !== input.source || exActor !== actorAccountId) throw new ReplenishmentError("CONFLICT", "请求标识冲突，请刷新后重试", 409);
       return this.getOrderDetail(String(ex.id), input.hallId, true);
     };
     const existing = await lookupIdempotent();
@@ -84,11 +84,11 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       if (!hallRes.rows[0]) throw new ReplenishmentError("INVALID_STORE", "所选营业厅不存在或已停用");
       const storeName = String(hallRes.rows[0].name), targetWarehouseId = hallRes.rows[0].target_warehouse_id ? String(hallRes.rows[0].target_warehouse_id) : null;
       const qtyBySku = new Map<string, number>();
-      for (const it of input.items) { const q = Math.trunc(it.quantity), next = (qtyBySku.get(it.skuId) ?? 0) + q; if (!it.skuId || !Number.isFinite(q) || q <= 0 || next > 9999) throw new ReplenishmentError("INVALID_QUANTITY", "单规格补货总数须为 1 至 9999 的正整数"); qtyBySku.set(it.skuId, next); }
+      for (const it of input.items) { const sid = String(it.skuId ?? "").trim().toLowerCase(), q = Math.trunc(it.quantity), next = (qtyBySku.get(sid) ?? 0) + q; if (!sid || !Number.isFinite(q) || q <= 0 || next > 9999) throw new ReplenishmentError("INVALID_QUANTITY", "单规格补货总数须为 1 至 9999 的正整数"); qtyBySku.set(sid, next); }
       const skuIds = [...qtyBySku.keys()], skuMap = new Map<string, Record<string, unknown>>();
       if (skuIds.length) {
         const sr = await client.query(`SELECT s.id AS sku_id,s.product_id,p.product_code,p.name AS product_name,cat.name AS category_name,col.name AS color_name,fit.name AS fit_name,sz.name AS size_name,CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid,s.id)->>'state'='EXPLICIT_ZERO' THEN 0 ELSE NULL END AS source_stock FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id LEFT JOIN naijue_erp.product_category cat ON cat.id=p.category_id JOIN naijue_erp.color col ON col.id=s.color_id LEFT JOIN naijue_erp.fit fit ON fit.id=s.fit_id JOIN naijue_erp.size sz ON sz.id=s.size_id LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=s.id AND ib.warehouse_id=$2 WHERE s.id=ANY($1::uuid[]) AND s.enabled=true AND p.enabled=true AND p.deleted_at IS NULL`, [skuIds, cfg.sourceWarehouseId]);
-        for (const r of sr.rows) skuMap.set(String(r.sku_id), r as Record<string, unknown>);
+        for (const r of sr.rows) skuMap.set(String(r.sku_id).toLowerCase(), r as Record<string, unknown>);
         if (skuMap.size !== skuIds.length) throw new ReplenishmentError("INVALID_SKU", "包含无效或已停用的商品规格");
       }
       const seq = Number((await client.query(`SELECT nextval('naijue_erp.replenishment_order_number_seq') AS seq`)).rows[0]?.seq ?? 0);
