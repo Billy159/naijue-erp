@@ -628,3 +628,21 @@ test("architecture gate: SALESPERSON role is forbidden from UNAPPROVE in backend
   const transferDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/transfer-pages.tsx"), "utf8");
   assert.match(transferDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*\?\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "transfer-pages.tsx must hide 弃审 from SALESPERSON");
 });
+test("architecture gate: every scripts/**/*.mjs and build script relative import resolves and exports named symbols", async () => {
+  const scripts = [...collectFiles(path.join(REPO_ROOT, "scripts"), (_r, n) => n.endsWith(".mjs")), path.join(REPO_ROOT, "apps/web/build-production-host.mjs")];
+  for (const file of scripts) {
+    const sf = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    for (const stmt of sf.statements) {
+      if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || !stmt.moduleSpecifier.text.startsWith(".")) continue;
+      const target = path.resolve(path.dirname(file), stmt.moduleSpecifier.text.split("?")[0]!);
+      assert.ok(fs.existsSync(target), `${path.relative(REPO_ROOT, file)}: broken relative import "${stmt.moduleSpecifier.text}"`);
+      if (target.endsWith(".ts") && stmt.importClause?.namedBindings && ts.isNamedImports(stmt.importClause.namedBindings)) {
+        const mod = await import(target) as Record<string, unknown>;
+        for (const el of stmt.importClause.namedBindings.elements) {
+          const sym = el.propertyName?.text ?? el.name.text;
+          assert.ok(sym in mod, `${path.relative(REPO_ROOT, file)}: "${stmt.moduleSpecifier.text}" does not export "${sym}"`);
+        }
+      }
+    }
+  }
+});

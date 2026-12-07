@@ -556,61 +556,44 @@ test("W17 legacy V2 receipt survives missing media capability; adding empty imag
 });
 test("W17 image create prepares complete actual row facts before one root CAS and receipt; original replay consumes no stage twice", async () => {
     const f = mediaFixture(), c = mediaCreate(), saved = await f.service.executeV2(actor, c), image = f.images()[0]!;
-    assert.notEqual(image.id, (c.imageChanges[0] as {
-        uploadId: string;
-    }).uploadId);
-    assert.equal(image.version, 1);
-    assert.equal(image.createdByAccountId, actor.accountId);
+    assert.notEqual(image.id, (c.imageChanges[0] as { uploadId: string }).uploadId);
+    assert.deepEqual([image.version, image.createdByAccountId], [1, actor.accountId]);
     assert.ok(f.events.indexOf("prepare") < f.events.indexOf("root") && f.events.indexOf("root") < f.events.indexOf("images") && f.events.indexOf("images") < f.events.indexOf("receipt"));
     assert.ok(f.events.indexOf("prepare") < f.events.indexOf("prepared-proof") && f.events.indexOf("prepared-proof") < f.events.indexOf("root"));
     const row = (f.audit[0]!.after.images as readonly Record<string, unknown>[])[0]!;
     assert.deepEqual(Object.keys(row).sort(), ["id", "product_id", "file_ref", "mime", "byte_size", "display_order", "created_at", "created_by_account_id", "version", "image_role", "color_id"].sort());
     assert.equal(row.byte_size, "68");
     assert.deepEqual(await f.service.executeV2(actor, c), saved);
-    assert.equal(f.consumed.length, 1);
-    assert.equal(f.images().length, 1);
+    assert.deepEqual([f.consumed.length, f.images().length], [1, 1]);
     await assert.rejects(f.service.executeV2(actor, { ...c, imageChanges: [] }), { code: "IDEMPOTENCY_CONFLICT" });
 });
 test("W17 replacement/metadata/removal preserve native image provenance and enforce actual image CAS, never delete blobs", async () => {
     const f = mediaFixture(), saved = await f.service.executeV2(actor, mediaCreate()), initial = f.images()[0]!;
     await f.service.executeV2(actor, mediaEdit(saved.targetId, 1, [{ action: "REPLACE", id: initial.id, expectedVersion: 1, uploadId: gid(17002), role: "DETAIL", colorId: null, displayOrder: 5 }]));
     const replaced = f.images()[0]!;
-    assert.equal(replaced.id, initial.id);
-    assert.equal(replaced.version, 2);
-    assert.equal(replaced.createdAt, initial.createdAt);
-    assert.equal(replaced.createdByAccountId, initial.createdByAccountId);
+    assert.deepEqual([replaced.id, replaced.version, replaced.createdAt, replaced.createdByAccountId], [initial.id, 2, initial.createdAt, initial.createdByAccountId]);
     await assert.rejects(f.service.executeV2(actor, mediaEdit(saved.targetId, 2, [{ action: "REMOVE", id: initial.id, expectedVersion: 1 }], "stale-image")), { code: "VERSION_CONFLICT" });
     await f.service.executeV2(actor, mediaEdit(saved.targetId, 2, [{ action: "EDIT_METADATA", id: initial.id, expectedVersion: 2, role: "WHITE_BACKGROUND", colorId: null, displayOrder: 0 }], "metadata"));
-    assert.equal(f.images()[0]!.version, 3);
-    assert.equal(f.consumed.length, 2);
+    assert.deepEqual([f.images()[0]!.version, f.consumed.length], [3, 2]);
     await f.service.executeV2(actor, mediaEdit(saved.targetId, 3, [{ action: "REMOVE", id: initial.id, expectedVersion: 3 }], "remove"));
-    assert.deepEqual(f.images(), []);
-    assert.deepEqual(f.audit.at(-1)!.after.images, []);
-    assert.equal((f.audit.at(-1)!.before!.images as unknown[]).length, 1);
+    assert.deepEqual([f.images(), f.audit.at(-1)!.after.images, (f.audit.at(-1)!.before!.images as unknown[]).length], [[], [], 1]);
 });
 test("W17 media stage/schema/prepare faults fail before mutation and image/receipt faults roll back the original aggregate", async () => {
     for (const options of [{ stage: false }, { guard: false }, { proof: false }, { prepare: "missing" as const }, { prepare: "fail" as const }]) {
         const f = mediaFixture(options);
         await assert.rejects(f.service.executeV2(actor, mediaCreate()));
-        assert.equal(f.writes(), 0);
-        assert.equal(f.images().length, 0);
+        assert.deepEqual([f.writes(), f.images().length], [0, 0]);
     }
     for (const reason of ["scope", "expired", "failure"]) {
-        const f = mediaFixture();
-        f.stageFault(reason);
+        const f = mediaFixture(); f.stageFault(reason);
         await assert.rejects(f.service.executeV2(actor, mediaCreate()));
         assert.equal(f.writes(), 0);
     }
     for (const mode of ["image", "receipt"] as const) {
         const f = mediaFixture();
-        if (mode === "image")
-            f.imageFault();
-        else
-            f.fault(true);
+        if (mode === "image") f.imageFault(); else f.fault(true);
         await assert.rejects(f.service.executeV2(actor, mediaCreate()));
-        assert.equal(f.state(), undefined);
-        assert.deepEqual(f.images(), []);
-        assert.equal(f.audit.length, 0);
+        assert.deepEqual([f.state(), f.images(), f.audit.length], [undefined, [], 0]);
     }
 });
 test("W17 final color uniqueness/membership and legacy unknown role are checked against actual retained images", async () => {
