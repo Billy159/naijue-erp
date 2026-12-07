@@ -5,24 +5,31 @@ import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../r
 import { buildReplenishmentMatrixGroups, formatBeijingTime } from '../../../replenishment/print-a4.ts';
 import { TransferCommandError } from '../../../transfers/commands/contracts.ts';
 import { createTransferCommandHttpClient } from '../../../transfers/commands/http-client.ts';
+import { createTransferHttpReader } from '../../../transfers/http-reader.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { DocumentDetailBack } from './document-detail-back.tsx';
 import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-footer.tsx';
 import { SourceSingle } from './source-controls.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentShipModal, ReplenishmentTransferModal } from './replenishment-modals.tsx';
 
-interface PendingTransferDraftReq { sig: string; key: string; businessDate: string; fromWarehouseId: string; toWarehouseId: string; note: string; lines: readonly { readonly skuId: string; readonly quantity: number }[] }
+interface PendingTransferDraftReq { sig: string; key: string; businessDate: string; fromWarehouseId: string; toWarehouseId: string; note: string; lines: readonly { readonly skuId: string; readonly quantity: number }[]; transferId?: string; doneAt?: number }
 const transferReqStorageKey = (accountId: string, orderId: string) => `naijue.replenish.transfer.req.${accountId}.${orderId}`;
-function loadTransferReqKey(accountId: string, orderId: string): PendingTransferDraftReq | null {
+const canonicalLineSig = (lines: readonly { readonly skuId: string; readonly quantity: number | string }[]) =>
+  [...lines].map(l => `${l.skuId.trim().toLowerCase()}:${Number(l.quantity)}`).sort().join(',');
+function loadRawTransferReq(accountId: string, orderId: string): PendingTransferDraftReq | null {
   try {
     const raw = window.localStorage.getItem(transferReqStorageKey(accountId, orderId));
     if (!raw) return null;
     const p = JSON.parse(raw) as Partial<PendingTransferDraftReq>;
     const validLines = Array.isArray(p.lines) && p.lines.every(l => l && typeof l.skuId === 'string' && typeof l.quantity === 'number' && l.quantity > 0);
     return typeof p.sig === 'string' && typeof p.key === 'string' && p.key && typeof p.businessDate === 'string' && typeof p.fromWarehouseId === 'string' && typeof p.toWarehouseId === 'string' && typeof p.note === 'string' && validLines
-      ? { sig: p.sig, key: p.key, businessDate: p.businessDate, fromWarehouseId: p.fromWarehouseId, toWarehouseId: p.toWarehouseId, note: p.note, lines: p.lines as { skuId: string; quantity: number }[] }
+      ? { sig: p.sig, key: p.key, businessDate: p.businessDate, fromWarehouseId: p.fromWarehouseId, toWarehouseId: p.toWarehouseId, note: p.note, lines: p.lines as { skuId: string; quantity: number }[], ...(typeof p.transferId === 'string' && typeof p.doneAt === 'number' ? { transferId: p.transferId, doneAt: p.doneAt } : {}) }
       : null;
   } catch { return null; }
+}
+function loadTransferReqKey(accountId: string, orderId: string): PendingTransferDraftReq | null {
+  const raw = loadRawTransferReq(accountId, orderId);
+  return raw && !raw.transferId ? raw : null;
 }
 function saveTransferReqKey(accountId: string, orderId: string, val: PendingTransferDraftReq | null) {
   try {
@@ -68,8 +75,8 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     p.onWritingChange?.(true);
     try {
-      const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
-      const runCritical = async (): Promise<string> => {
+      const sig = canonicalLineSig(lines);
+      const runCritical = async (): Promise<{ transferId: string; reused: boolean }> => {
         const existing = transferKeyRef.current ?? loadTransferReqKey(p.accountId, order.id);
         let entry: PendingTransferDraftReq;
         let isRetry = false;
@@ -87,29 +94,47 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
           const fromWarehouseId = fresh.sourceWarehouseId;
           const toWarehouseId = fresh.targetWarehouseId;
           if (!fromWarehouseId || !toWarehouseId) throw new Error('缺少多立方总仓或营业厅默认仓库配置');
-          const raced = loadTransferReqKey(p.accountId, order.id);
-          if (raced) {
-            if (raced.sig !== sig) {
-              transferKeyRef.current = raced;
-              setPendingTransfer(raced);
+          const racedRaw = loadRawTransferReq(p.accountId, order.id);
+          if (racedRaw?.transferId) {
+            try {
+              const live = await createTransferHttpReader(p.httpOptions).readDetail({ identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: racedRaw.transferId, parameters: { transferId: racedRaw.transferId as Parameters<ReturnType<typeof createTransferHttpReader>['readDetail']>[0]['parameters']['transferId'] }, signal: p.scope.signal });
+              const hdr = live.document.header;
+              if (hdr.status === 'DRAFT' && hdr.businessDate === fresh.businessDate && hdr.fromWarehouseId === fromWarehouseId && hdr.toWarehouseId === toWarehouseId && canonicalLineSig(live.document.lines) === sig) {
+                transferKeyRef.current = null;
+                setPendingTransfer(null);
+                return { transferId: racedRaw.transferId, reused: true };
+              }
+              saveTransferReqKey(p.accountId, order.id, null);
+            } catch (e) {
+              if (e instanceof HttpQueryError && e.status === 404) {
+                saveTransferReqKey(p.accountId, order.id, null);
+              } else {
+                throw e;
+              }
+            }
+          } else if (racedRaw && !racedRaw.transferId) {
+            if (racedRaw.sig !== sig) {
+              transferKeyRef.current = racedRaw;
+              setPendingTransfer(racedRaw);
               throw new Error('检测到另一标签页存在未收到回执的调拨草稿请求，已为您同步并锁定原提交数量，请核对后点击「重试原草稿请求」');
             }
-            entry = raced;
+            entry = racedRaw;
             isRetry = true;
-          } else {
+          }
+          if (!isRetry) {
             const note = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ''}`.slice(0, 200);
             entry = { sig, key: p.newRequestKey(), businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: lines.map(l => ({ skuId: l.skuId, quantity: l.quantity })) };
           }
         }
-        transferKeyRef.current = entry;
-        setPendingTransfer(entry);
-        saveTransferReqKey(p.accountId, order.id, entry);
+        transferKeyRef.current = entry!;
+        setPendingTransfer(entry!);
+        saveTransferReqKey(p.accountId, order.id, entry!);
         try {
-          const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: entry.key, expectedVersion: null, proposal: { transferId: null, businessDate: entry.businessDate, fromWarehouseId: entry.fromWarehouseId, toWarehouseId: entry.toWarehouseId, note: entry.note, lines: entry.lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
+          const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: entry!.key, expectedVersion: null, proposal: { transferId: null, businessDate: entry!.businessDate, fromWarehouseId: entry!.fromWarehouseId, toWarehouseId: entry!.toWarehouseId, note: entry!.note, lines: entry!.lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
           transferKeyRef.current = null;
           setPendingTransfer(null);
-          saveTransferReqKey(p.accountId, order.id, null);
-          return res.transferId;
+          saveTransferReqKey(p.accountId, order.id, { ...entry!, transferId: res.transferId, doneAt: Date.now() });
+          return { transferId: res.transferId, reused: false };
         } catch (err) {
           const definitelyNotCommitted = (err instanceof TransferCommandError && (err.outcome === 'rejected' || (!isRetry && err.outcome === 'not-sent')))
             || (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429);
@@ -122,15 +147,15 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
         }
       };
       const locksApi = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: { request: <T>(name: string, opts: { ifAvailable?: boolean }, cb: (lock: unknown) => Promise<T>) => Promise<T> } }).locks : undefined;
-      const transferId = locksApi
+      const out = locksApi
         ? await locksApi.request(`naijue-replenish-transfer-${p.accountId}-${order.id}`, { ifAvailable: true }, async lock => {
             if (!lock) throw new Error('另一标签页正在生成该补货单的调拨草稿，请稍候查看');
             return runCritical();
           })
         : await runCritical();
-      p.notify('已生成调拨单草稿');
+      p.notify(out.reused ? '已打开已生成的调拨单草稿' : '已生成调拨单草稿');
       p.onWritingChange?.(false);
-      p.openTransferEdit(transferId);
+      p.openTransferEdit(out.transferId);
     } finally { p.onWritingChange?.(false); }
   };
 
