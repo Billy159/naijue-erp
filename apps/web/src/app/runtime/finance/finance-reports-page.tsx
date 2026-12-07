@@ -70,18 +70,19 @@ function statementSourceLabel(kind: PartyStatementEntry['sourceKind']): string {
   }
 }
 
-function formatPartyChange(entry: PartyStatementEntry, partyKind: FinancePartyKind): { text: string; cls: string } {
+function formatPartyChange(entry: PartyStatementEntry, partyKind: FinancePartyKind): { text: string; cls: string; discountPrefix?: '另折让' | '含折让' } {
   const delta = Number(entry.netDelta);
-  const abs = formatMoney(Math.abs(delta));
-  if (entry.sourceKind === 'OPENING') return { text: delta >= 0 ? `对方欠 ${abs}` : `我欠 ${abs}`, cls: '' };
+  const absDelta = formatMoney(Math.abs(delta));
+  const absCash = formatMoney(Math.abs(Number(entry.amount)));
+  if (entry.sourceKind === 'OPENING') return { text: delta >= 0 ? `对方欠 ${absDelta}` : `我欠 ${absDelta}`, cls: '' };
   if (partyKind === 'CUSTOMER') {
-    if (entry.sourceKind === 'RECEIPT' && delta < 0) return { text: `已收 ${abs}`, cls: 'fin-pos' };
-    if (delta > 0) return { text: `对方欠 +${abs}`, cls: '' };
-    return { text: `冲减 -${abs}`, cls: 'fin-pos' };
+    if (entry.sourceKind === 'RECEIPT' && delta < 0) return { text: `已收 ${absCash}`, cls: 'fin-pos', discountPrefix: '另折让' };
+    if (delta > 0) return { text: `对方欠 +${absDelta}`, cls: '', discountPrefix: '含折让' };
+    return { text: `冲减 -${absDelta}`, cls: 'fin-pos', discountPrefix: '含折让' };
   }
-  if (entry.sourceKind === 'PAYMENT' && delta > 0) return { text: `已付 ${abs}`, cls: 'fin-pos' };
-  if (delta < 0) return { text: `我欠 +${abs}`, cls: '' };
-  return { text: `冲减 -${abs}`, cls: 'fin-pos' };
+  if (entry.sourceKind === 'PAYMENT' && delta > 0) return { text: `已付 ${absCash}`, cls: 'fin-pos', discountPrefix: '另折让' };
+  if (delta < 0) return { text: `我欠 +${absDelta}`, cls: '', discountPrefix: '含折让' };
+  return { text: `冲减 -${absDelta}`, cls: 'fin-pos', discountPrefix: '含折让' };
 }
 
 function fundSourceLabel(kind: FundAccountLedgerReport['entries'][number]['sourceKind']): string {
@@ -253,7 +254,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                       </td>
                       <td className="fin-num">{Number(row.netSales) !== 0 ? `¥${formatMoney(row.netSales)}` : <span className="fin-muted">—</span>}</td>
                       <td className="fin-num">{Number(row.refCost) !== 0 ? `¥${formatMoney(row.refCost)}` : <span className="fin-muted">—</span>}</td>
-                      <td className="fin-num">{Number(row.netSales) !== 0 ? `¥${formatMoney(row.grossProfit)}` : <span className="fin-muted">—</span>}</td>
+                      <td className="fin-num">{Number(row.netSales) !== 0 || Number(row.grossProfit) !== 0 ? `¥${formatMoney(row.grossProfit)}` : <span className="fin-muted">—</span>}</td>
                       <td className="fin-num">{row.grossMarginPct ?? <span className="fin-muted">—</span>}</td>
                       <td className="fin-num">
                         {exp !== 0 ? (
@@ -826,7 +827,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                               <td className="fin-wrap fin-muted">{entry.summary}</td>
                               <td className={`fin-num ${chg.cls}`}>
                                 {chg.text}
-                                {hasDisc && <span className="fin-sub-note">含折让{formatMoney(entry.discountAmount)}</span>}
+                                {hasDisc && <span className="fin-sub-note">{chg.discountPrefix ?? '含折让'}{formatMoney(entry.discountAmount)}</span>}
                               </td>
                               <td className={`fin-num ${bal.tone === 'payable' ? 'fin-neg' : bal.tone === 'receivable' ? 'fin-blue' : 'fin-muted'}`}>
                                 {bal.shortText}

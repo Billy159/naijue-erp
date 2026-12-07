@@ -2486,8 +2486,20 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Roll back transaction after import")
     args = parser.parse_args()
 
+    data_dir = Path(args.data_dir)
+    if not data_dir.is_dir():
+        parser.error(f"--data-dir 不存在或不是目录: {data_dir}")
+    if not any(data_dir.rglob("*.xlsx")):
+        parser.error(f"--data-dir 目录下未找到任何 .xlsx 导入文件: {data_dir}")
+    opening_dir = Path(args.opening_dir) if args.opening_dir else None
+    if opening_dir is not None:
+        if not opening_dir.is_dir():
+            parser.error(f"--opening-dir 不存在或不是目录: {opening_dir}")
+        if not any(opening_dir.rglob("*.xlsx")):
+            parser.error(f"--opening-dir 目录下未找到任何 .xlsx 期初文件: {opening_dir}")
+
     with psycopg.connect(args.dsn) as conn:
-        imp = FinanceImporter(conn, Path(args.data_dir), Path(args.opening_dir) if args.opening_dir else None, args.include_outlier)
+        imp = FinanceImporter(conn, data_dir, opening_dir, args.include_outlier)
         imp.load_db_context()
         imp.import_categories()
         imp.import_openings()
