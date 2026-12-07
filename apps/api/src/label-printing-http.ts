@@ -59,7 +59,11 @@ export function createLabelPrintingHttpPlugin(options: LabelPrintingHttpOptions)
       assertNoQuery(req.query); const actor = getActor(req), labelKind = parseLabelKind(req.params.labelKind);
       if (!Buffer.isBuffer(req.body)) throw new DomainError("INVALID_UPLOAD", "请以二进制流上传 .btw 文件 (application/octet-stream)");
       const rawW = req.headers["x-label-care-width"];
-      const careWidth = typeof rawW === "string" && rawW.trim().length > 0 ? decodeURIComponent(rawW).trim() : null;
+      let careWidth: string | null = null;
+      if (typeof rawW === "string" && rawW.trim().length > 0) {
+        try { careWidth = decodeURIComponent(rawW).trim(); } catch { throw new DomainError("INVALID_HTTP_INPUT", "洗水唛宽度请求头编码无效"); }
+        requireDomain(!careWidth.includes("\u0000"), "INVALID_HTTP_INPUT", "洗水唛宽度包含非法控制字符");
+      }
       const rawId = req.headers["x-label-expected-id"];
       const expectedTemplateId = typeof rawId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId.trim()) ? rawId.trim().toLowerCase() : null;
       const rawExp = req.headers["x-label-expected-sha256"];
