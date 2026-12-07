@@ -388,7 +388,8 @@ function Invoke-BtPrintBatch($job){
       $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
       if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
       $qty=[Math]::Max(1,[int]$item.quantity)
-      try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}; try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
+      try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}
+      if($doc.PrintSetup.SupportsSerializedLabels){ try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{ throw '该模板的序列化标签数无法锁定为 1，请点击「在 BarTender 中打开」关闭序列化后保存同步' } } else { $serErr=$false; try{ if([int]$doc.PrintSetup.NumberOfSerializedLabels -ne 1){ $serErr=$true } }catch{ foreach($sub in $doc.SubStrings){ try{ if($sub.SerializeBy -and [string]$sub.SerializeBy -ne 'None'){ $serErr=$true; break } }catch{} } }; if($serErr){ throw '该模板启用了序列化张数且由数据源控制，请点击「在 BarTender 中打开」关闭序列化后保存同步' } }
       if(-not $doc.PrintSetup.SupportsIdenticalCopies){ throw '该模板的「相同标签份数」设为由数据源控制，无法按 ERP 指定张数打印；请点击「在 BarTender 中打开」，在打印设置里将份数改为手动输入后保存同步' }
       try{ $doc.PrintSetup.IdenticalCopiesOfLabel=$qty }catch{ throw '该模板不支持设置打印份数，请点击「在 BarTender 中打开」，在打印设置里将份数改为手动输入后保存同步' }
       if($jobKey -and (-not $walWritten)){ Write-JobLog $jobKey 'PENDING'; $script:PendingPrintJobs[$jobKey]=$true; $walWritten=$true }
