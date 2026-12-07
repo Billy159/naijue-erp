@@ -305,6 +305,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$sizeText,[string]$colorText
     $ok=$true; for($j=0;$j -lt $marker.Length;$j++){ if($raw[$i+$j] -ne $marker[$j]){ $ok=$false; break } }
     if($ok){ $zpos=$i+$marker.Length; break }
   }
+  if($zpos -lt 0){ for($i=$raw.Length-2;$i -ge 0;$i--){ if($raw[$i] -eq 0x78 -and $raw[$i+1] -eq 0x9c){ $zpos=$i; break } } }
   if($zpos -lt 0 -or $zpos+2 -ge $raw.Length -or $raw[$zpos] -ne 0x78 -or $raw[$zpos+1] -ne 0x9c){
     [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath
   }
