@@ -30,7 +30,7 @@ export interface ReplenishmentStorePort {
   withdrawOrder(orderId: string, restrictHallId: string | null, requireSource?: ReplenishmentSource): Promise<ReplenishmentOrderDetailDto>;
   shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED"): Promise<{ readonly updatedCount: number }>;
   revertToPending(orderId: string): Promise<void>;
-  markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly mode?: "claim" | "confirm" | "release" }): Promise<{ readonly printCount: number; readonly printedAt: string }>;
+  markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly mode?: "claim" | "confirm" | "release"; readonly expectedClaimedAt?: string }): Promise<{ readonly printCount: number; readonly printedAt: string; readonly claimedAt?: string }>;
   pollForPrintAgent(input: { readonly printerName: string | null; readonly printerStatus: "ONLINE" | "ERROR"; readonly errorMessage: string | null }): Promise<{ readonly orders: readonly ReplenishmentOrderDetailDto[]; readonly inWindow: boolean }>;
   getTrackingCache(trackingNo: string): Promise<{ readonly carrier: string; readonly isSigned: boolean; readonly tracks: readonly ReplenishmentTrackingStep[]; readonly fetchedAt: string } | null>;
   saveTrackingCache(input: { readonly trackingNo: string; readonly carrier: string; readonly phoneLast4: string; readonly isSigned: boolean; readonly tracks: readonly ReplenishmentTrackingStep[] }): Promise<void>;

@@ -23,10 +23,10 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
   useEffect(() => {
     if (!order || order.printStatus !== 'PENDING') return;
     const waitMs = new Date(order.printReadyAt).getTime() - Date.now() + 800;
-    if (waitMs <= 0 || waitMs > 3_600_000) return;
-    const t = window.setTimeout(() => setTick(v => v + 1), waitMs);
+    if (waitMs <= 0) return;
+    const t = window.setTimeout(() => setTick(v => v + 1), Math.min(waitMs, 3_600_000));
     return () => window.clearTimeout(t);
-  }, [order?.id, order?.printStatus, order?.printReadyAt]);
+  }, [order?.id, order?.printStatus, order?.printReadyAt, tick]);
 
   if (error) return <div className="iw-state" role="alert">{error} <button type="button" className="btn" onClick={() => setTick(v => v + 1)}>重试</button></div>;
   if (!order) return <p className="iw-state" role="status">正在读取补货单…</p>;
