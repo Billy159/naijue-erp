@@ -288,7 +288,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     const qtyBySku = new Map<string, number>(), orderedSkuIds: string[] = [];
     for (const item of input.items) {
       const skuId = entityId("sku", item.skuId);
-      requireDomain(Number.isSafeInteger(item.quantity) && item.quantity >= 1 && item.quantity <= 10_000, "INVALID_QUANTITY", "每个规格的打印张数必须为 1 到 10000 的整数");
+      requireDomain(Number.isSafeInteger(item.quantity) && item.quantity >= 1 && item.quantity <= 1_000_000, "INVALID_QUANTITY", "每个规格的打印张数必须为 1 到 1000000 的整数");
       if (!qtyBySku.has(skuId)) orderedSkuIds.push(skuId);
       qtyBySku.set(skuId, (qtyBySku.get(skuId) ?? 0) + item.quantity);
     }

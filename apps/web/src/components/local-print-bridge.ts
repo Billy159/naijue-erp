@@ -300,7 +300,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     $ds=[System.IO.Compression.DeflateStream]::new($inMs,[System.IO.Compression.CompressionMode]::Decompress)
     $decMs=[System.IO.MemoryStream]::new(); $ds.CopyTo($decMs); $ds.Dispose(); $inMs.Dispose()
     $dec=$decMs.ToArray(); $decMs.Dispose()
-    $hasNamedBc=$false; $bcOrig=$null
+    $hasNamedBc=$false; $bcCands=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     for($k=0;$k -lt $dec.Length;){
       if($k+4 -le $dec.Length -and $dec[$k] -eq 0xff -and $dec[$k+1] -eq 0xfe -and $dec[$k+2] -eq 0xff){
         $lb0=$dec[$k+3]; $cl0=if($lb0 -lt 0xff){$lb0}elseif($k+6 -le $dec.Length){[BitConverter]::ToUInt16($dec,$k+4)}else{0}; $hl0=if($lb0 -lt 0xff){4}else{6}
@@ -308,12 +308,15 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
         if($cl0 -gt 0 -and $en0 -le $dec.Length){
           $s0=[System.Text.Encoding]::Unicode.GetString($dec,$k+$hl0,$cl0*2).Trim()
           if($s0 -match '^(?:barcode|条码)$'){ $hasNamedBc=$true }
-          if(-not $bcOrig -and $s0 -match '^\\d{10,14}$' -and $s0 -notmatch '^(?:400|800|0\\d{2,3})'){ $bcOrig=$s0 }
+          if($s0 -match '^\\d{10,14}$' -and $s0 -notmatch '^(?:400|800|0\\d{2,3})'){ [void]$bcCands.Add($s0) }
           $k=$en0; continue
         }
       }
       $k++
     }
+    $bcOrig=$null
+    if($bcCands.Count -eq 1){ foreach($x in $bcCands){ $bcOrig=$x } }
+    elseif($bcCands.Count -gt 1){ $ean=@($bcCands | Where-Object { $_ -match '^69\\d{11}$' }); if($ean.Count -eq 1){ $bcOrig=$ean[0] } }
     $outMs=[System.IO.MemoryStream]::new()
     $i=0; $n=$dec.Length; $patched=$false; $bcPatched=$false
     while($i -lt $n){

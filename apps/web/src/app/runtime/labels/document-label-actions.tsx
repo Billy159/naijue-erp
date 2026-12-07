@@ -7,13 +7,24 @@ export interface DocumentLabelLineInput { readonly skuId: string; readonly produ
 export interface DocumentLabelHeaderActionsProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly documentNumber: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; }
 export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly rowTitle: string; readonly lines: readonly DocumentLabelLineInput[]; }
 
+function mergeDocumentLabelLines(lines: readonly DocumentLabelLineInput[]): readonly DocumentLabelLineInput[] {
+  const bySku = new Map<string, DocumentLabelLineInput>();
+  for (const ln of lines) {
+    if (!Number.isFinite(ln.quantity) || ln.quantity <= 0) continue;
+    const prev = bySku.get(ln.skuId);
+    if (prev) bySku.set(ln.skuId, { ...prev, quantity: prev.quantity + Math.round(ln.quantity) });
+    else bySku.set(ln.skuId, { ...ln, quantity: Math.max(1, Math.round(ln.quantity)) });
+  }
+  return [...bySku.values()];
+}
+
 export function DocumentLabelHeaderActions(p: DocumentLabelHeaderActionsProps) {
   const api = useMemo(() => createLabelApiClient(), []);
   const [loadingKind, setLoadingKind] = useState<LabelKind | null>(null);
   const [batch, setBatch] = useState<LabelPrintBatchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { ensureLabelPrintingStyles(); }, []);
-  const printableLines = useMemo(() => p.lines.filter(ln => Number.isFinite(ln.quantity) && ln.quantity > 0), [p.lines]);
+  const printableLines = useMemo(() => mergeDocumentLabelLines(p.lines), [p.lines]);
   const openWholeDoc = async (kind: LabelKind) => {
     if (printableLines.length === 0) return;
     setLoadingKind(kind); setError(null);
@@ -33,6 +44,7 @@ export function DocumentLabelHeaderActions(p: DocumentLabelHeaderActionsProps) {
 
 export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
   const api = useMemo(() => createLabelApiClient(), []);
+  const mergedLines = useMemo(() => mergeDocumentLabelLines(p.lines), [p.lines]);
   const [pickKind, setPickKind] = useState<LabelKind | null>(null);
   const [qtys, setQtys] = useState<Record<string, string>>({});
   const [resolving, setResolving] = useState(false);
@@ -41,7 +53,7 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
   useEffect(() => { ensureLabelPrintingStyles(); }, []);
   const openPicker = (kind: LabelKind) => {
     const init: Record<string, string> = {};
-    for (const ln of p.lines) init[ln.skuId] = ln.quantity > 0 ? String(Math.round(ln.quantity)) : '';
+    for (const ln of mergedLines) init[ln.skuId] = ln.quantity > 0 ? String(Math.round(ln.quantity)) : '';
     setQtys(init); setError(null); setPickKind(kind);
   };
   const resolveItems = async (kind: LabelKind, items: readonly { skuId: string; quantity: number }[]) => {
@@ -63,10 +75,10 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
               {error && <div className="lp-alert lp-alert-danger" style={{ marginBottom: 10 }}>{error}</div>}
               <table className="lp-table">
                 <thead><tr><th>尺码</th><th>本单数量</th><th>本次打印张数</th><th className="num">快捷操作</th></tr></thead>
-                <tbody>{p.lines.map(ln => (
+                <tbody>{mergedLines.map(ln => (
                   <tr key={ln.skuId}>
                     <td><strong>{ln.sizeName}</strong></td><td>{ln.quantity}</td>
-                    <td><input type="text" inputMode="numeric" className="lp-qty-input" value={qtys[ln.skuId] ?? ''} onChange={e => setQtys(prev => ({ ...prev, [ln.skuId]: e.target.value.replace(/[^\d]/g, '').slice(0, 4) }))} /></td>
+                    <td><input type="text" inputMode="numeric" className="lp-qty-input" value={qtys[ln.skuId] ?? ''} onChange={e => setQtys(prev => ({ ...prev, [ln.skuId]: e.target.value.replace(/[^\d]/g, '').slice(0, 6) }))} /></td>
                     <td className="num"><button type="button" className="lp-link-btn" disabled={resolving} onClick={() => void resolveItems(pickKind, [{ skuId: ln.skuId, quantity: Number(qtys[ln.skuId]) || 1 }])}>只打此码</button></td>
                   </tr>
                 ))}</tbody>
@@ -74,7 +86,7 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
             </div>
             <div className="lp-modal-foot">
               <button type="button" className="btn" onClick={() => setPickKind(null)} disabled={resolving}>取消</button>
-              <button type="button" className="btn primary" disabled={resolving} onClick={() => void resolveItems(pickKind, p.lines.map(ln => ({ skuId: ln.skuId, quantity: Number(qtys[ln.skuId] ?? 0) })).filter(it => Number.isSafeInteger(it.quantity) && it.quantity > 0))}>{resolving ? '准备中…' : '预览并打印选中尺码'}</button>
+              <button type="button" className="btn primary" disabled={resolving} onClick={() => void resolveItems(pickKind, mergedLines.map(ln => ({ skuId: ln.skuId, quantity: Number(qtys[ln.skuId] ?? 0) })).filter(it => Number.isSafeInteger(it.quantity) && it.quantity > 0))}>{resolving ? '准备中…' : '预览并打印选中尺码'}</button>
             </div>
           </div>
         </div>

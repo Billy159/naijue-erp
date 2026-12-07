@@ -17,7 +17,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [qtyMap, setQtyMap] = useState<Record<string, string>>({}), [printBatch, setPrintBatch] = useState<LabelPrintBatchResult | null>(null), [resolvingBatch, setResolvingBatch] = useState(false), [wsError, setWsError] = useState<string | null>(null);
   const [overrideModalOpen, setOverrideModalOpen] = useState(false), [overrideFitId, setOverrideFitId] = useState(''), [overrideDraft, setOverrideDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingOverride, setSavingOverride] = useState(false);
   const [uploadCareWidth, setUploadCareWidth] = useState('6.5cm'), [uploadingSingle, setUploadingSingle] = useState(false);
-  const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0), tplSeqRef = useRef(0);
+  const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0), tplSeqRef = useRef(0), labelKindRef = useRef<LabelKind>('PRICE_TAG');
+  labelKindRef.current = labelKind;
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; careWidth: string | null; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
   const [tplSearch, setTplSearch] = useState(''), [tplStatus, setTplStatus] = useState<'ALL' | 'READY' | 'MISSING'>('ALL'), [tplCareWidth, setTplCareWidth] = useState(''), [tplPage, setTplPage] = useState(1);
   const [tplList, setTplList] = useState<LabelTemplateListResult | null>(null), [tplLoading, setTplLoading] = useState(false), [tplTargetProductId, setTplTargetProductId] = useState<string | null>(null), [batchProgress, setBatchProgress] = useState<string | null>(null);
@@ -63,14 +64,15 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     return () => window.clearInterval(timer);
   }, [editSession]);
 
-  const loadTemplates = async (pageOverride?: number) => {
+  const loadTemplates = async (pageOverride?: number, kindOverride?: LabelKind) => {
     const seq = ++tplSeqRef.current;
+    const reqKind = kindOverride ?? labelKindRef.current;
     setTplLoading(true); setTplList(null);
     try {
-      const res = await api.listTemplates({ labelKind, search: tplSearch.trim(), status: tplStatus, careWidth: labelKind === 'CARE_LABEL' && tplCareWidth ? tplCareWidth : null, page: pageOverride ?? tplPage, pageSize: 50 });
-      if (tplSeqRef.current === seq) setTplList(res);
-    } catch (err) { if (tplSeqRef.current === seq) notify(err instanceof Error ? err.message : '加载模板列表失败'); }
-    finally { if (tplSeqRef.current === seq) setTplLoading(false); }
+      const res = await api.listTemplates({ labelKind: reqKind, search: tplSearch.trim(), status: tplStatus, careWidth: reqKind === 'CARE_LABEL' && tplCareWidth ? tplCareWidth : null, page: pageOverride ?? tplPage, pageSize: 50 });
+      if (tplSeqRef.current === seq && labelKindRef.current === reqKind) setTplList(res);
+    } catch (err) { if (tplSeqRef.current === seq && labelKindRef.current === reqKind) notify(err instanceof Error ? err.message : '加载模板列表失败'); }
+    finally { if (tplSeqRef.current === seq && labelKindRef.current === reqKind) setTplLoading(false); }
   };
   useEffect(() => { if (tab === 'templates') void loadTemplates(); }, [tab, labelKind, tplStatus, tplCareWidth, tplPage]);
 
@@ -130,12 +132,13 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   };
 
   const handleUploadForProduct = async (productId: string, file: File, careWidth: string | null) => {
+    const uploadKind = labelKindRef.current;
     setUploadingSingle(true);
     try {
-      const meta = await api.uploadTemplate({ productId, labelKind, fileName: file.name, careWidth: labelKind === 'CARE_LABEL' ? careWidth : null, bytes: await file.arrayBuffer() });
+      const meta = await api.uploadTemplate({ productId, labelKind: uploadKind, fileName: file.name, careWidth: uploadKind === 'CARE_LABEL' ? careWidth : null, bytes: await file.arrayBuffer() });
       notify(`已上传「${meta.fileName}」(v${meta.version})${meta.detectedFields.warning ? ` · 提示：${meta.detectedFields.warning}` : ''}`);
-      if (selectedProductId === productId) void loadWorkspace(productId, labelKind);
-      if (tab === 'templates') void loadTemplates();
+      if (selectedProductId === productId && labelKindRef.current === uploadKind) void loadWorkspace(productId, uploadKind);
+      if (tab === 'templates' && labelKindRef.current === uploadKind) void loadTemplates(undefined, uploadKind);
     } catch (err) { notify(err instanceof Error ? err.message : '上传模板失败'); }
     finally { setUploadingSingle(false); }
   };
@@ -348,9 +351,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   {labelKind === 'CARE_LABEL' && <td>{row.template?.careWidth || '—'}</td>}
                   <td className="lp-muted">{row.template ? `${row.template.updatedAt.slice(0, 16).replace('T', ' ')} · ${row.template.updatedByName}` : '—'}</td>
                   <td className="num" style={{ whiteSpace: 'nowrap' }}>
-                    {row.template && <button type="button" className="lp-link-btn" onClick={() => void handleOpenTemplateInBarTender(row.productId, labelKind, row.template!)}>在 BarTender 中打开</button>}
+                    {row.template && <button type="button" className="lp-link-btn" onClick={() => void handleOpenTemplateInBarTender(row.productId, row.template!.labelKind, row.template!)}>在 BarTender 中打开</button>}
                     {p.canManageTemplates && <button type="button" className="lp-link-btn" onClick={() => { setTplTargetProductId(row.productId); tplRowFileRef.current?.click(); }}>{row.template ? '替换' : '上传'}</button>}
-                    {row.template && p.canManageTemplates && <button type="button" className="lp-link-btn" style={{ color: '#f53f3f' }} onClick={async () => { if (!window.confirm(`确认删除 ${row.productCode} 的${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板吗？`)) return; try { await api.deleteTemplate(row.productId, labelKind); notify('已删除模板'); void loadTemplates(); } catch (err) { notify(err instanceof Error ? err.message : '删除失败'); } }}>删除</button>}
+                    {row.template && p.canManageTemplates && <button type="button" className="lp-link-btn" style={{ color: '#f53f3f' }} onClick={async () => { const delKind = row.template!.labelKind; if (!window.confirm(`确认删除 ${row.productCode} 的${delKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板吗？`)) return; try { await api.deleteTemplate(row.productId, delKind); notify('已删除模板'); void loadTemplates(undefined, labelKindRef.current); } catch (err) { notify(err instanceof Error ? err.message : '删除失败'); } }}>删除</button>}
                   </td>
                 </tr>
               ))}
