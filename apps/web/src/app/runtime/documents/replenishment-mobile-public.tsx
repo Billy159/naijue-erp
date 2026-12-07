@@ -14,7 +14,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   const [note, setNote] = useState(''), [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]);
   const [activeProduct, setActiveProduct] = useState<ReplenishmentProductStockDto | null>(null), [activeColor, setActiveColor] = useState('');
   const [cart, setCart] = useState<Record<string, CartItem>>({}), [orders, setOrders] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
-  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraw, setRetryWithdraw] = useState<{ id: string; number: string } | null>(null);
+  const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({}), [busy, setBusy] = useState(false), [toast, setToast] = useState(''), [linkError, setLinkError] = useState(''), [ordersErr, setOrdersErr] = useState(''), [scanning, setScanning] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string }[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null), streamRef = useRef<MediaStream | null>(null), timerRef = useRef<number | undefined>(undefined), toastTimer = useRef<number | undefined>(undefined), submitKey = useRef(`wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const showToast = (m: string) => { setToast(m); window.clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(''), 3400); };
   const stopCamera = () => { setScanning(false); streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; };
@@ -69,9 +69,9 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
     try {
       const r = await client.withdrawOrder(id, hallId), next: Record<string, CartItem> = {};
       for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: colorLabelOf(l), sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? null };
-      setRetryWithdraw(null); setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
+      setRetryWithdraws(prev => prev.filter(x => x.id !== id)); setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form'); showToast(`已撤回 ${r.order.number}，内容已恢复到表单`);
       try { setOrders((await client.listOrders(hallId)).items); } catch {}
-    } catch (e) { setRetryWithdraw({ id, number }); showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
+    } catch (e) { setRetryWithdraws(prev => prev.some(x => x.id === id) ? prev : [...prev, { id, number }]); showToast(e instanceof Error ? e.message : '撤回失败，可点击重试恢复原单'); } finally { setBusy(false); }
   };
 
   if (linkError) return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f4f5f7', padding: 24 }}><div style={{ background: '#fff', borderRadius: 16, padding: 24, textAlign: 'center', maxWidth: 340, width: '100%' }}><div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>补货表链接不可用</div><div style={{ fontSize: 13, color: '#86909c' }}>{linkError}</div></div></div>;
@@ -129,12 +129,12 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
         </>
       ) : (
         <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {retryWithdraw && (
-            <div style={{ background: '#fff3e0', color: '#b25e09', borderRadius: 10, padding: '10px 12px', fontSize: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <span>撤回 {retryWithdraw.number} 未收到结果，可重试恢复明细</span>
-              <button type="button" disabled={busy} onClick={() => void withdraw(retryWithdraw.id, retryWithdraw.number)} style={{ border: 0, borderRadius: 6, background: '#b25e09', color: '#fff', padding: '5px 10px', fontSize: 12, fontWeight: 500, cursor: 'pointer', flexShrink: 0 }}>重试恢复</button>
+          {retryWithdraws.map(rw => (
+            <div key={rw.id} style={{ background: '#fff3e0', color: '#b25e09', borderRadius: 10, padding: '10px 12px', fontSize: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>撤回 {rw.number} 未收到结果，可重试恢复明细</span>
+              <button type="button" disabled={busy} onClick={() => void withdraw(rw.id, rw.number)} style={{ border: 0, borderRadius: 6, background: '#b25e09', color: '#fff', padding: '5px 10px', fontSize: 12, fontWeight: 500, cursor: 'pointer', flexShrink: 0 }}>重试恢复</button>
             </div>
-          )}
+          ))}
           {ordersErr ? <div style={{ padding: 28, textAlign: 'center', color: '#b42318', fontSize: 13 }}>{ordersErr}</div> : !orders.length ? <div style={{ padding: 40, textAlign: 'center', color: '#86909c', fontSize: 13 }}>本店暂无补货记录</div> : orders.map(o => {
             const isDone = o.status === 'COMPLETED';
             return (

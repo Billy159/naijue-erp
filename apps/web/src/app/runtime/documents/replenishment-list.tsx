@@ -24,7 +24,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
   const [more, setMore] = useState(p.view.more), [busy, setBusy] = useState(false), [error, setError] = useState(''), [pageData, setPageData] = useState<ReplenishmentListPageDto | null>(null);
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [config, setConfig] = useState<ReplenishmentConfigDto | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set()), [shipTargets, setShipTargets] = useState<readonly ReplenishmentOrderSummaryDto[]>([]);
-  const [printOrder, setPrintOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [logisticsOrder, setLogisticsOrder] = useState<ReplenishmentOrderSummaryDto | null>(null), [settingsOpen, setSettingsOpen] = useState(false), [retryWithdraw, setRetryWithdraw] = useState<{ id: string; number: string } | null>(null);
+  const [printOrder, setPrintOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [logisticsOrder, setLogisticsOrder] = useState<ReplenishmentOrderSummaryDto | null>(null), [settingsOpen, setSettingsOpen] = useState(false), [retryWithdraws, setRetryWithdraws] = useState<readonly { id: string; number: string }[]>([]);
   const reqCtrl = useRef<AbortController | null>(null), withdrawingRef = useRef(false);
 
   const loadList = (f: ReplenishmentListFilter, page: number, pageSize: 20 | 50 | 100 | 200) => {
@@ -66,16 +66,16 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
 
   const handleReset = () => { const e: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' }; setDraft(e); loadList(e, 1, p.view.pageSize); };
   const handleOpenPrint = async (id: string) => { try { setPrintOrder((await p.client.getDetail(id, p.scope.signal)).order); } catch (err) { p.notify(err instanceof Error ? err.message : '读取打印数据失败'); } };
-  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(id); setRetryWithdraw(null); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { setRetryWithdraw({ id, number }); p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
+  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(id); setRetryWithdraws(prev => prev.filter(x => x.id !== id)); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { setRetryWithdraws(prev => prev.some(x => x.id === id) ? prev : [...prev, { id, number }]); p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
 
   return (
     <section className="tc-workbench tc-list" data-document-list="replenishment">
       {!isSales && config?.printerStatus === 'ERROR' && (
         <Alert type="error" style={{ marginBottom: 10 }} content={`打印异常告警：仓库打印机（${config.printerName || 'HP LaserJet P1106'}）${config.printerErrorMessage || '缺纸或脱机'}，已暂停自动拉单。`} />
       )}
-      {retryWithdraw && (
-        <Alert type="warning" style={{ marginBottom: 10 }} content={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}><span>撤回 {retryWithdraw.number} 未收到确认，可重试以恢复原单内容</span><button type="button" className="btn" onClick={() => void handleWithdraw(retryWithdraw.id, retryWithdraw.number)}>重试恢复</button></span>} />
-      )}
+      {retryWithdraws.map(rw => (
+        <Alert key={rw.id} type="warning" style={{ marginBottom: 10 }} content={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}><span>撤回 {rw.number} 未收到确认，可重试以恢复原单内容</span><button type="button" className="btn" onClick={() => void handleWithdraw(rw.id, rw.number)}>重试恢复</button></span>} />
+      ))}
       <div className="tc-head">
         <h1>补货表列表</h1>
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
