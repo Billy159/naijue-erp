@@ -11,11 +11,11 @@
 .pc-workbench .iw-head-actions>.btn.primary:hover:not(:disabled){background:var(--ca-primary-hover);border-color:var(--ca-primary-hover);color:var(--ca-on-primary)}
 main[data-replica-modes~="pc-mode"] #pc-filter.iw-query{flex:none;margin:0 0 4px;padding:0;border:0;background:transparent}
 main[data-replica-modes~="pc-mode"] #pc-filter .pc-filter-row{gap:8px}
-main[data-replica-modes~="pc-mode"] #pc-filter .pc-filter-row>.btn{height:32px;min-height:32px;font-size:13px}
-main[data-replica-modes~="pc-mode"] #pc-filter .pc-filter-row>.pc-more-toggle{display:flex;align-items:center;justify-content:center;gap:4px;padding:0 4px;border:0;background:transparent;color:var(--ca-ink-2);font-weight:400}
-main[data-replica-modes~="pc-mode"] #pc-filter .pc-filter-row>.pc-more-toggle:hover{background:var(--ca-surface-subtle);color:var(--ca-primary-ink)}
-main[data-replica-modes~="pc-mode"] #pc-filter .pc-filter-row>[data-pc="reset-filter"]{border:1px solid var(--ca-control-border);background:var(--ca-surface);color:var(--ca-ink)}
-main[data-replica-modes~="pc-mode"] #pc-filter .pc-filter-row>[data-pc="reset-filter"]:hover{border-color:var(--ca-control-border-hover);background:var(--ca-surface-subtle)}
+main[data-replica-modes~="pc-mode"] #pc-filter :is(.pc-filter-row,.pc-filter-actions)>.btn{height:32px;min-height:32px;font-size:13px}
+main[data-replica-modes~="pc-mode"] #pc-filter :is(.pc-filter-row,.pc-filter-actions)>.pc-more-toggle{display:flex;align-items:center;justify-content:center;gap:4px;padding:0 4px;border:0;background:transparent;color:var(--ca-ink-2);font-weight:400}
+main[data-replica-modes~="pc-mode"] #pc-filter :is(.pc-filter-row,.pc-filter-actions)>.pc-more-toggle:hover{background:var(--ca-surface-subtle);color:var(--ca-primary-ink)}
+main[data-replica-modes~="pc-mode"] #pc-filter :is(.pc-filter-row,.pc-filter-actions)>[data-pc="reset-filter"]{border:1px solid var(--ca-control-border);background:var(--ca-surface);color:var(--ca-ink)}
+main[data-replica-modes~="pc-mode"] #pc-filter :is(.pc-filter-row,.pc-filter-actions)>[data-pc="reset-filter"]:hover{border-color:var(--ca-control-border-hover);background:var(--ca-surface-subtle)}
 .pc-products .ui-filter-hint,.pc-products .pc-filter-hint{min-height:22px;margin:0;color:var(--ca-ink-2);font-size:12px;line-height:22px}
 .pc-workbench :is(.pc-list-table,.pc-settings,.pc-schemes){min-width:0;border:0;border-radius:0;background:transparent}
 .pc-workbench :is(.pc-list-table,.pc-settings-body,.pc-schemes) table{width:100%;border-collapse:separate;border-spacing:0;font:12px var(--ca-font-sans);font-variant-numeric:tabular-nums}
