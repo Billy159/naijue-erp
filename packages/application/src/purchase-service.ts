@@ -395,7 +395,7 @@ function parseFilter(value: unknown): PurchaseQueryFilter {
   const responsibleStaffId = row.responsibleStaffId === null || row.responsibleStaffId === undefined || row.responsibleStaffId === ""
     ? null : entityId("staff", String(row.responsibleStaffId));
   const keyword = row.keyword === null || row.keyword === undefined ? null
-    : (requireDomain(typeof row.keyword === "string" && row.keyword.length <= 120, "INVALID_PURCHASE_QUERY", "关键词过长"), row.keyword.trim() || null);
+    : (requireDomain(typeof row.keyword === "string" && row.keyword.length <= 120 && !row.keyword.includes("\u0000"), "INVALID_PURCHASE_QUERY", "关键词无效"), row.keyword.trim() || null);
   return { startDate, endDate, businessTypes, statuses, supplierIds, warehouseIds, responsibleStaffId, keyword };
 }
 
@@ -429,7 +429,7 @@ export function parsePurchaseProductDefaultsQuery(input: unknown): PurchaseProdu
 export function parsePurchaseResponsibleStaffQuery(input: unknown): PurchaseResponsibleStaffQuery {
   const row = plainObject(input, "INVALID_PURCHASE_QUERY", "负责人查询参数无效");
   const search = row.search === undefined || row.search === null ? ""
-    : (requireDomain(typeof row.search === "string" && row.search.length <= 120, "INVALID_PURCHASE_QUERY", "负责人搜索词过长"), row.search.trim());
+    : (requireDomain(typeof row.search === "string" && row.search.length <= 120 && !row.search.includes("\u0000"), "INVALID_PURCHASE_QUERY", "负责人搜索词无效"), row.search.trim());
   const page = Number(row.page ?? 1), pageSize = Number(row.pageSize ?? 20);
   requireDomain(Number.isSafeInteger(page) && page >= 1 && page <= 100_000 && Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= PURCHASE_QUERY_MAX_PAGE_SIZE,
     "INVALID_PURCHASE_QUERY", "负责人分页参数无效");

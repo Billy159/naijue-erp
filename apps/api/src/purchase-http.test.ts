@@ -79,6 +79,9 @@ test("purchase HTTP enforces 401 unauthenticated, 403 SALESPERSON across all rea
         assert.equal(res.statusCode, 200, `${roleActor.role} must get 200 on ${url}: ${res.body}`);
       }
       assert.equal((await okApp.inject({ method: "POST", url: "/purchases/detail/query", payload: { purchaseId } })).statusCode, 404);
+      const nulRes = await okApp.inject({ method: "POST", url: "/purchases/responsible-staff/query", payload: { search: "张\u0000三", page: 1, pageSize: 20 } });
+      assert.equal(nulRes.statusCode, 400);
+      assert.equal(JSON.parse(nulRes.body).error.code, "INVALID_PURCHASE_QUERY");
     } finally { await okApp.close(); }
   }
 
