@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PostgresSalesQueryReader } from "../adapters/postgres/src/sales-query-reader.ts";
 import { parseCustomerCreditLimit, parseCustomerPriceTier, customerPriceTierShortLabel } from "../packages/application/src/customer-pricing.ts";
 import { createNativeTransactionSalesBusinessRules, type NativeSalesReferenceFacts } from "../packages/application/src/sales-native-facts.ts";
 import { createSalesService } from "../packages/application/src/sales-service.ts";
@@ -72,4 +73,73 @@ test("sales credit limit blocks approval when projected debt exceeds creditLimit
   existingBalance = minorAmount("4000000");
   const approved = await service.execute({ action: "APPROVE", actor, requestKey: "approve-within", expectedVersion: version(1), salesId: ids.sales });
   assert.equal(approved.status, "APPROVED");
+});
+
+test("PostgresSalesQueryReader masks wholesale referencePrice and priceTier for SALESPERSON but keeps them for ADMIN", async () => {
+  const time = "2026-10-20T12:00:00.000000Z";
+  const makePool = (dbRole: "SALESPERSON" | "ADMIN") => ({
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("read-authorization:identity")) {
+            return { rows: [{ account_id: actor.accountId, staff_id: sid("staff", 1), login_enabled: true, role: dbRole, employment_status: "在职", hall_id: actor.hallId, native_hall_id: actor.hallId, hall_enabled: true }], rowCount: 1 };
+          }
+          if (sql.includes("ordinary-detail:ready")) return { rows: [{ business_ready: true }], rowCount: 1 };
+          if (sql.includes("sales-detail:header")) {
+            return {
+              rows: [{
+                responsible_staff_id: null, responsible_name: null, created_by_name: "ADMIN", id: ids.sales, number: "XS-MASK-1",
+                business_type: "SALE", business_date: "2026-10-20", hall_id: ids.hall, customer_id: ids.customer, salesperson_id: null,
+                warehouse_id: ids.warehouse, status: "DRAFT", version: 1, gross_amount: "700.00", order_discount: "0.00", net_due: "700.00",
+                note: null, created_by_account_id: ids.account, created_hall_id: ids.hall, created_at: time, updated_at: time,
+                approved_by_account_id: null, approved_at: null, stock_basis: "RUNTIME_LEDGER",
+                hall_name: "HALL", warehouse_name: "WH", customer_name: "WHOLESALE CUST",
+                customer_price_tier: "wholesale5_price", customer_credit_limit: "50000.00", salesperson_name: null,
+              }],
+              rowCount: 1,
+            };
+          }
+          if (sql.includes("sales-detail:lines")) {
+            return {
+              rows: [{
+                id: sid("salesLine", 1), sales_id: ids.sales, line_no: 1, sku_id: ids.sku, quantity: "2",
+                reference_price: "350.00", deal_price: "350.00", line_amount: "700.00", allocated_discount: "0.00",
+                is_gift: false, pricing_rule: "UNIT_PRICE", discount_tenths: null, zero_confirmed: false,
+                product_code_snapshot: "P001", product_name_snapshot: "外套", color_name_snapshot: "黑",
+                fit_name_snapshot: "常规", size_name_snapshot: "L", barcode_snapshot: null, is_current: true,
+                product_id: sid("product", 1), category_id: null, category_name: null,
+              }],
+              rowCount: 1,
+            };
+          }
+          if (sql.includes("sales-detail:settlements")) return { rows: [], rowCount: 0 };
+          if (sql.includes("sales-detail:customer-balance")) return { rows: [{ customer_balance: "1200.00" }], rowCount: 1 };
+          return { rows: [], rowCount: 0 };
+        },
+        release() {},
+      };
+    },
+  });
+  const opts = {
+    profile: "source-confirmed-unified-native-v1" as const,
+    runtime27: { profile: "EXACT27" as const, contract: "UNIFIED_ORDINARY_RUNTIME27_V1" as const, async assertReady() {} },
+  };
+  const spDetail = await new PostgresSalesQueryReader(makePool("SALESPERSON"), opts).readViewDetail({
+    actor,
+    scope: { kind: "restricted", clauses: [{ hallId: ids.hall }] },
+    parameters: { salesId: ids.sales },
+    signal: new AbortController().signal,
+  });
+  assert.equal(spDetail.document.lines[0]?.referencePrice, null);
+  assert.equal(spDetail.customerPricing?.priceTier, "retail_price");
+  assert.equal(spDetail.customerPricing?.balance, "1200.00");
+
+  const adminDetail = await new PostgresSalesQueryReader(makePool("ADMIN"), opts).readViewDetail({
+    actor,
+    scope: { kind: "all" },
+    parameters: { salesId: ids.sales },
+    signal: new AbortController().signal,
+  });
+  assert.equal(adminDetail.document.lines[0]?.referencePrice, minorAmount("35000"));
+  assert.equal(adminDetail.customerPricing?.priceTier, "wholesale5_price");
 });

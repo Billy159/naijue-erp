@@ -203,7 +203,8 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
     const targetPartIndex = p.parts.length - 1;
     const targetParam = `$${p.values.length}::uuid`;
     return this.snapshot(read.signal, async (query, client) => {
-      await addOrdinaryDetailScopeOn(this.ordinaryDetail, 'sales', read, p, query, client, activeSalesRead, rowOf);
+      const detailIdentity = await addOrdinaryDetailScopeOn(this.ordinaryDetail, 'sales', read, p, query, client, activeSalesRead, rowOf);
+      const isSalespersonReader = (detailIdentity?.role ?? ("role" in read.actor ? read.actor.role : undefined)) === "SALESPERSON";
       const balanceScopeWhere = p.parts.map((part, index) => index === targetPartIndex ? `${targetParam} IS NOT NULL` : part).join(" AND ");
       const balanceScopeValues = [...p.values];
       const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, c.price_tier AS customer_price_tier, c.credit_limit::text AS customer_credit_limit, sp.name AS salesperson_name
@@ -248,6 +249,8 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
           if(!(error instanceof DomainError)||!['UNKNOWN_PRICING_FACTS','HISTORICAL_DISCOUNT_CHANGED'].includes(error.code))throw error;
         }
       }
+      const rawPriceTier = isCustomerPriceTier(row.customer_price_tier) ? row.customer_price_tier : DEFAULT_CUSTOMER_PRICE_TIER;
+      const maskWholesalePricing = isSalespersonReader && rawPriceTier !== DEFAULT_CUSTOMER_PRICE_TIER;
       let customerPricing: SalesDetailCustomerPricing | undefined;
       if (row.customer_price_tier !== undefined) {
         const balanceValues = [...balanceScopeValues, header.customerId];
@@ -256,13 +259,16 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         const balanceVal = balanceRows[0]?.customer_balance;
         const balanceScoped = read.scope.kind !== "all" || balanceScopeValues.length > 1;
         customerPricing = {
-          priceTier: isCustomerPriceTier(row.customer_price_tier) ? row.customer_price_tier : DEFAULT_CUSTOMER_PRICE_TIER,
+          priceTier: maskWholesalePricing ? DEFAULT_CUSTOMER_PRICE_TIER : rawPriceTier,
           creditLimit: row.customer_credit_limit === undefined || row.customer_credit_limit === null ? null : stringValue(row.customer_credit_limit),
           balance: balanceVal === undefined || balanceVal === null ? "0.00" : stringValue(balanceVal),
           ...(balanceScoped ? { balanceScoped: true } : {}),
         };
       }
-      return { document, ...decodeHistoricalSalesHallProjection(row), ...(historicalSaleOrigin?{historicalSaleOrigin}:{}), ...(customerPricing ? { customerPricing } : {}), ...salesDetailIdentitySummary(lineRows, row.stock_basis), stockBasis,
+      const responseDocument: SalesDocument = maskWholesalePricing
+        ? { ...document, lines: document.lines.map(line => ({ ...line, referencePrice: null })) }
+        : document;
+      return { document: responseDocument, ...decodeHistoricalSalesHallProjection(row), ...(historicalSaleOrigin?{historicalSaleOrigin}:{}), ...(customerPricing ? { customerPricing } : {}), ...salesDetailIdentitySummary(lineRows, row.stock_basis), stockBasis,
         referenceNames: { responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name), hallName: nullableString(row.hall_name), warehouseName: stringValue(row.warehouse_name),
           customerName: stringValue(row.customer_name), salespersonName: nullableString(row.salesperson_name) },
         settlementNames: settlementRows.map(settlement => ({ settlementId: id("settlement", settlement.id), paymentAccountId: id("paymentAccount", settlement.payment_account_id),
