@@ -1,18 +1,24 @@
 import type { ReplenishmentLineDto, ReplenishmentOrderDetailDto } from '../../../../packages/application/src/replenishment-contracts.ts';
-export interface ReplenishmentMatrixRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly colorLabel: string; readonly qtyBySize: Readonly<Record<string, number>>; readonly skusBySize: Readonly<Record<string, readonly string[]>>; readonly totalQuantity: number }
+export interface ReplenishmentMatrixRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly colorLabel: string; readonly qtyBySize: Readonly<Record<string, number>>; readonly qtyDisplayBySize: Readonly<Record<string, string>>; readonly skusBySize: Readonly<Record<string, readonly string[]>>; readonly totalQuantity: number }
 export interface ReplenishmentMatrixGroup { readonly groupKey: 'tops' | 'numeric' | 'other'; readonly label: string; readonly sizes: readonly string[]; readonly rows: readonly ReplenishmentMatrixRow[] }
 const ALPHA: Readonly<Record<string, number>> = { XXS: 1, XS: 2, S: 3, M: 4, L: 5, XL: 6, '2XL': 7, XXL: 7, '3XL': 8, XXXL: 8, '4XL': 9, '5XL': 10, '6XL': 11 };
 const classify = (s: string): 'tops' | 'numeric' | 'other' => /^\d{3}\//.test(s.trim()) || /^(?:XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL)$/i.test(s.trim()) ? 'tops' : /^\d{2}$/.test(s.trim()) && parseInt(s, 10) >= 24 && parseInt(s, 10) <= 48 ? 'numeric' : 'other';
 const cmpSize = (a: string, b: string) => a === '无尺码' ? 1 : b === '无尺码' ? -1 : (() => { const na = /^(\d+)/.exec(a.trim()), nb = /^(\d+)/.exec(b.trim()); if (na && nb) { const d = parseInt(na[1]!, 10) - parseInt(nb[1]!, 10); if (d !== 0) return d; } const ra = ALPHA[a.trim().toUpperCase()] ?? 99, rb = ALPHA[b.trim().toUpperCase()] ?? 99; return ra !== rb ? ra - rb : a.localeCompare(b, 'zh-CN'); })();
 export function buildReplenishmentMatrixGroups(lines: readonly ReplenishmentLineDto[]): readonly ReplenishmentMatrixGroup[] {
   const labels = { tops: '常规尺码', numeric: '数字尺码', other: '其他尺码' } as const;
-  const buckets = new Map<'tops' | 'numeric' | 'other', { sizes: Set<string>; rows: Map<string, { productId: string; productCode: string; productName: string; colorName: string; fitName: string | null; colorLabel: string; qtyBySize: Record<string, number>; skusBySize: Record<string, string[]>; totalQuantity: number }> }>();
+  const buckets = new Map<'tops' | 'numeric' | 'other', { sizes: Set<string>; rows: Map<string, { productId: string; productCode: string; productName: string; colorName: string; fitName: string | null; colorLabel: string; qtyBySize: Record<string, number>; qtyDisplayBySize: Record<string, string>; qtyBySku: Record<string, number>; skusBySize: Record<string, string[]>; totalQuantity: number }> }>();
   for (const l of lines) {
     const gk = classify(l.sizeName); if (!buckets.has(gk)) buckets.set(gk, { sizes: new Set(), rows: new Map() });
     const b = buckets.get(gk)!; b.sizes.add(l.sizeName);
     const sf = l.fitName ? l.fitName.split('（')[0]!.trim() : '', colorLabel = sf && sf !== '均码' && sf !== '标准' ? `${l.colorName}/${sf}` : l.colorName, rk = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
-    if (!b.rows.has(rk)) b.rows.set(rk, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, colorLabel, qtyBySize: {}, skusBySize: {}, totalQuantity: 0 });
-    const row = b.rows.get(rk)!; row.qtyBySize[l.sizeName] = (row.qtyBySize[l.sizeName] ?? 0) + l.quantity; const sl = row.skusBySize[l.sizeName] ?? (row.skusBySize[l.sizeName] = []); if (!sl.includes(l.skuId)) sl.push(l.skuId); row.totalQuantity += l.quantity;
+    if (!b.rows.has(rk)) b.rows.set(rk, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, colorLabel, qtyBySize: Object.create(null) as Record<string, number>, qtyDisplayBySize: Object.create(null) as Record<string, string>, qtyBySku: Object.create(null) as Record<string, number>, skusBySize: Object.create(null) as Record<string, string[]>, totalQuantity: 0 });
+    const row = b.rows.get(rk)!;
+    row.qtyBySize[l.sizeName] = (row.qtyBySize[l.sizeName] ?? 0) + l.quantity;
+    row.qtyBySku[l.skuId] = (row.qtyBySku[l.skuId] ?? 0) + l.quantity;
+    const sl = row.skusBySize[l.sizeName] ?? (row.skusBySize[l.sizeName] = []);
+    if (!sl.includes(l.skuId)) sl.push(l.skuId);
+    row.qtyDisplayBySize[l.sizeName] = sl.length > 1 ? sl.map(id => String(row.qtyBySku[id] ?? 0)).join('+') : String(row.qtyBySize[l.sizeName]);
+    row.totalQuantity += l.quantity;
   }
   return (['tops', 'numeric', 'other'] as const).flatMap(gk => { const b = buckets.get(gk); return b && b.rows.size ? [{ groupKey: gk, label: labels[gk], sizes: [...b.sizes].sort(cmpSize), rows: [...b.rows.values()] }] : []; });
 }
@@ -26,7 +32,7 @@ export function buildReplenishmentA4PrintHtml(order: ReplenishmentOrderDetailDto
     groups.forEach((g, gi) => {
       const p = pad(g.sizes);
       if (gi > 0) bodyRows += `<tr class="sub-head"><td colspan="4" style="text-align:left;padding-left:6px;">尺码组切换：${esc(g.label)}</td>${p.map(s => `<td>${esc(s)}</td>`).join('')}<td>小计</td></tr>`;
-      for (const r of g.rows) bodyRows += `<tr><td>${seq++}</td><td>${esc(r.productName)}</td><td style="font-family:monospace;font-weight:700;">${esc(r.productCode)}</td><td>${esc(r.colorLabel)}</td>${p.map(s => `<td style="font-weight:${s && r.qtyBySize[s] ? 700 : 400};">${s && r.qtyBySize[s] ? r.qtyBySize[s] : ''}</td>`).join('')}<td style="font-weight:700;">${r.totalQuantity}</td></tr>`;
+      for (const r of g.rows) bodyRows += `<tr><td>${seq++}</td><td>${esc(r.productName)}</td><td style="font-family:monospace;font-weight:700;">${esc(r.productCode)}</td><td>${esc(r.colorLabel)}</td>${p.map(s => `<td style="font-weight:${s && r.qtyBySize[s] ? 700 : 400};">${s && r.qtyDisplayBySize[s] ? esc(r.qtyDisplayBySize[s]!) : ''}</td>`).join('')}<td style="font-weight:700;">${r.totalQuantity}</td></tr>`;
     });
     bodyRows += `<tr style="font-weight:700;"><td colspan="${4 + maxCols}" style="text-align:right;padding-right:8px;">合 计</td><td>${order.totalQuantity}</td></tr>`;
     tableHtml = `<table><thead><tr><th style="width:32px;">序</th><th>存货名称</th><th style="width:96px;">款号</th><th style="width:68px;">颜色</th>${first.map(s => `<th style="width:44px;">${esc(s)}</th>`).join('')}<th style="width:48px;">数量</th></tr></thead><tbody>${bodyRows}</tbody></table>`;
@@ -59,7 +65,7 @@ function Print-ReplenishmentOrder($pn,$o) {
       if($y+24 -gt $maxY-110){ $script:pg++; $e.HasMorePages=$true; return }
       $grp=$script:grps[$script:ri]; $f=$grp.Group[0]; $rt=($grp.Group|Measure-Object -Property quantity -Sum).Sum
       $cl=[string]$f.colorName; if($f.fitName -and $f.fitName -ne '均码' -and $f.fitName -ne '标准'){$cl="$cl/$($f.fitName)"}
-      $vals=@([string]($script:ri+1),[string]$f.productName,[string]$f.productCode,$cl); foreach($sz in $script:szs){$q=($grp.Group|Where-Object{$_.sizeName -eq $sz}|Measure-Object -Property quantity -Sum).Sum;$vals+=$(if($q -gt 0){[string]$q}else{''})}; $vals+=[string]$rt
+      $vals=@([string]($script:ri+1),[string]$f.productName,[string]$f.productCode,$cl); foreach($sz in $script:szs){$bySku=@($grp.Group|Where-Object{$_.sizeName -eq $sz}|Group-Object skuId|ForEach-Object{($_.Group|Measure-Object -Property quantity -Sum).Sum}|Where-Object{$_ -gt 0});$vals+=$(if($bySku.Count -gt 0){($bySku -join '+')}else{''})}; $vals+=[string]$rt
       $cx=$ox; for($i=0;$i -lt $vals.Count;$i++){$g.DrawRectangle($pen,$cx,$y,$cw[$i],24);$g.DrawString($vals[$i],$fM,$br,[System.Drawing.RectangleF]::new($cx,$y,$cw[$i],24),$sfC);$cx+=$cw[$i]}; $y+=24; $script:ri++
     }
     $y+=12; $g.DrawRectangle($pen,$ox,$y,$w,64); $g.DrawString("门店备注：$($o.note)",$fM,$br,[System.Drawing.RectangleF]::new($ox+8,$y+6,$w-16,52)); $y+=82; $g.DrawString('配货人：__________________  复核/打包：__________________  快递单号：__________________',$fM,$br,$ox,$y); $e.HasMorePages=$false })

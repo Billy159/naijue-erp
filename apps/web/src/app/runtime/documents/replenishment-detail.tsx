@@ -131,7 +131,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
                       <tr key={`${r.productId}-${r.colorLabel}`}>
                         <td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td>
                         <td className="tc-color mx-color">{r.colorLabel}</td>
-                        {g.sizes.map(sz => <td key={sz} style={{ textAlign: 'center', fontWeight: r.qtyBySize[sz] ? 600 : 400 }}>{r.qtyBySize[sz] || ''}</td>)}
+                        {g.sizes.map(sz => <td key={sz} style={{ textAlign: 'center', fontWeight: r.qtyBySize[sz] ? 600 : 400 }}>{r.qtyDisplayBySize[sz] || ''}</td>)}
                         <td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', width: 72, minWidth: 72, maxWidth: 72, fontWeight: 600 }}>{r.totalQuantity}</td>
                       </tr>
                     ))}
@@ -325,7 +325,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
                           <td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td>
                           <td className="ui-action-cell">
                             <div className="mx-actions">
-                              <button disabled={submitting} type="button" className="btn" onClick={() => { const sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) delete n[id]; return n; }); setRows(o => o.filter((_, i) => i !== ri)); }}>删除</button>
+                              <button disabled={submitting} type="button" className="btn" onClick={() => { const remaining = rows.filter((_, i) => i !== ri), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId))), sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) if (!keepSkus.has(id)) delete n[id]; return n; }); setRows(remaining); }}>删除</button>
                             </div>
                           </td>
                         </tr>
