@@ -11,8 +11,8 @@ import { advanceTimestampAfter, applyInventoryEntry, assertPostingCoverage, reso
 import type {
   PurchaseActor, PurchaseAuditValues, PurchaseCommand, PurchaseCurrentIdentity, PurchaseDependencies,
   PurchaseDetailQuery, PurchaseDocument, PurchaseHistoryQuery, PurchaseListQuery, PurchaseProductDefaultsQuery,
-  PurchaseQueryFilter, PurchaseReceiptView, PurchaseResult, PurchaseSaveProposal, PurchaseTotalsQuery,
-  TrustedPurchaseQueryReader,
+  PurchaseQueryFilter, PurchaseReceiptView, PurchaseResponsibleStaffQuery, PurchaseResult, PurchaseSaveProposal,
+  PurchaseTotalsQuery, TrustedPurchaseQueryReader,
 } from "./purchase-ports.ts";
 import { PURCHASE_QUERY_MAX_PAGE_SIZE } from "./purchase-ports.ts";
 import { requestHash } from "./request-hash.ts";
@@ -228,6 +228,13 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
             ? (proposal.responsibleStaffId === null ? null : entityId("staff", proposal.responsibleStaffId))
             : (previous ? previous.header.responsibleStaffId : identity.staffId);
           requireDomain(!(previous && previous.header.responsibleStaffId !== null && responsibleStaffId === null), "INVALID_RESPONSIBLE_STAFF", "已指定负责人的单据不能清空负责人");
+          if (responsibleStaffId !== null) {
+            const responsible = await tx.getResponsibleStaffFact(responsibleStaffId);
+            requireDomain(responsible !== undefined, "RESPONSIBLE_STAFF_UNAVAILABLE", "所选负责人不存在");
+            requireDomain(responsible.role === "ADMIN" || responsible.role === "WAREHOUSE", "INVALID_RESPONSIBLE_STAFF", "进货单负责人只能是管理员或仓库人员");
+            const preserveResponsible = previous !== undefined && previous.header.responsibleStaffId === responsibleStaffId;
+            requireDomain(responsible.employmentStatus === "在职" || preserveResponsible, "INVALID_RESPONSIBLE_STAFF", "所选负责人已离职，请重新选择在职管理员或仓库人员");
+          }
           next = {
             header: {
               id: purchaseId, number, businessType: proposal.businessType, businessDate: businessDate(proposal.businessDate),
@@ -419,6 +426,15 @@ export function parsePurchaseProductDefaultsQuery(input: unknown): PurchaseProdu
   requireDomain(Array.isArray(row.productIds) && row.productIds.length > 0 && row.productIds.length <= 200, "INVALID_PURCHASE_QUERY", "商品数量超限");
   return { productIds: [...new Set(row.productIds.map(id => entityId("product", String(id))))] };
 }
+export function parsePurchaseResponsibleStaffQuery(input: unknown): PurchaseResponsibleStaffQuery {
+  const row = plainObject(input, "INVALID_PURCHASE_QUERY", "负责人查询参数无效");
+  const search = row.search === undefined || row.search === null ? ""
+    : (requireDomain(typeof row.search === "string" && row.search.length <= 120, "INVALID_PURCHASE_QUERY", "负责人搜索词过长"), row.search.trim());
+  const page = Number(row.page ?? 1), pageSize = Number(row.pageSize ?? 20);
+  requireDomain(Number.isSafeInteger(page) && page >= 1 && page <= 100_000 && Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= PURCHASE_QUERY_MAX_PAGE_SIZE,
+    "INVALID_PURCHASE_QUERY", "负责人分页参数无效");
+  return { search, page, pageSize };
+}
 
 export function createPurchaseQueryService(reader: TrustedPurchaseQueryReader) {
   return {
@@ -447,6 +463,10 @@ export function createPurchaseQueryService(reader: TrustedPurchaseQueryReader) {
     async readProductDefaults(actor: PurchaseActor, input: unknown, signal: AbortSignal) {
       assertPurchaseRole(actor); activePurchaseRead(signal);
       return reader.readProductDefaults({ actor, parameters: parsePurchaseProductDefaultsQuery(input), signal });
+    },
+    async readResponsibleStaff(actor: PurchaseActor, input: unknown, signal: AbortSignal) {
+      assertPurchaseRole(actor); activePurchaseRead(signal);
+      return reader.readResponsibleStaff({ actor, parameters: parsePurchaseResponsibleStaffQuery(input), signal });
     },
   };
 }

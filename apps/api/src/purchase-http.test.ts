@@ -19,6 +19,7 @@ const stubReader: TrustedPurchaseQueryReader = {
   async readHistory() { return { purchaseId, page: 1, pageSize: 20, exactTotal: 0n, items: [] }; },
   async readWarehouses() { return { page: 1, pageSize: 20, exactTotal: 0n, items: [] }; },
   async readProductDefaults() { return { items: [] }; },
+  async readResponsibleStaff() { return { page: 1, pageSize: 20, exactTotal: 0n, items: [] }; },
 };
 
 async function buildApp(actor: PurchaseActor | null) {
@@ -46,6 +47,7 @@ test("purchase HTTP enforces 401 unauthenticated, 403 SALESPERSON across all rea
     ["/purchases/history/query", { purchaseId, page: 1, pageSize: 20 }],
     ["/purchases/warehouses/query", { search: "", selectedIds: [], page: 1, pageSize: 20 }],
     ["/purchases/product-defaults/query", { productIds: [entityId("product", "00000000-0000-4000-8000-000000000088")] }],
+    ["/purchases/responsible-staff/query", { search: "", page: 1, pageSize: 20 }],
   ] as const;
 
   const anonApp = await buildApp(null);
@@ -105,6 +107,8 @@ test("purchase HTTP enforces 401 unauthenticated, 403 SALESPERSON across all rea
       },
     });
     assert.equal(res.statusCode, 422);
-    assert.equal(JSON.parse(res.body).error.code, "INVALID_RESPONSIBLE_STAFF");
+    const body = JSON.parse(res.body);
+    assert.equal(body.error.code, "INVALID_RESPONSIBLE_STAFF");
+    assert.equal(body.error.message, "已指定负责人的单据不能清空负责人");
   } finally { await errApp.close(); }
 });

@@ -647,6 +647,9 @@ test('runtime shell places 进货单 right below 调拨单 and blocks SALESPERSO
   assert.match(hostSrc, /kind === 'PURCHASE' && \(!options\.routes\.transfers \|\| principal\.role === 'SALESPERSON'\)/);
   const ledgerSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/inventory/ledger.tsx'), 'utf8');
   assert.match(ledgerSrc, /p\.scope\.identity\.role==='SALESPERSON'&&entry\.source\.kind==='PURCHASE'/);
+  const purchaseFeatureSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/documents/purchases-feature.tsx'), 'utf8');
+  assert.doesNotMatch(purchaseFeatureSrc, /createResponsibleCapability/, 'Purchase feature must use purchase-only ADMIN/WAREHOUSE responsible staff endpoint instead of generic all-staff capability');
+  assert.match(purchaseFeatureSrc, /client\.readResponsibleStaff/);
 });
 
 test('PurchasesEditor preserves distinct per-size unit prices, propagates default-price failure, and retries approve without duplicate draft', async () => {
