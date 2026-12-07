@@ -288,9 +288,9 @@ export function PurchasesEditor(p: {
     void p.client.readWarehouses('', 1, 50, signal).then(res => {
       if (signal.aborted) return;
       setWarehouses(res.items);
-      if (!initH && !warehouse && res.items.length > 0) {
+      if (!initH && res.items.length > 0) {
         const preferred = res.items.find(w => w.name === '多立方总仓') ?? res.items[0]!;
-        setWarehouse({ id: preferred.id, name: preferred.name });
+        setWarehouse(prev => prev ?? { id: preferred.id, name: preferred.name });
       }
     }, err => { if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err); });
     void p.client.readSuppliers('', 1, 50, signal).then(res => { if (!signal.aborted) setSuppliers(res.items); }, () => {});
