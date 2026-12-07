@@ -243,7 +243,13 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           requireDomain(previous, "DOCUMENT_NOT_FOUND", "进货单不存在");
           if (submitted.action === "APPROVE") {
             requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "只有未审核草稿可以审核");
-            requireDomain(previous.lines.some(l => l.isCurrent), "EMPTY_DOCUMENT", "空明细进货单不能审核");
+            const currentApproveLines = previous.lines.filter(l => l.isCurrent);
+            requireDomain(currentApproveLines.length > 0, "EMPTY_DOCUMENT", "空明细进货单不能审核");
+            requireDomain((await tx.getSupplierFact(previous.header.supplierId)) !== undefined, "SUPPLIER_UNAVAILABLE", "所选供应商不可用");
+            requireDomain((await tx.getWarehouseFact(previous.header.warehouseId)) !== undefined, "WAREHOUSE_UNAVAILABLE", "所选仓库不可用");
+            for (const skuId of new Set(currentApproveLines.map(l => l.skuId))) {
+              requireDomain((await tx.getSkuFact(skuId)) !== undefined, "SKU_UNAVAILABLE", "包含已删除或不存在的商品规格");
+            }
           } else if (submitted.action === "UNAPPROVE") {
             requireDomain(previous.header.status === "APPROVED", "INVALID_STATE", "只有已审核进货单可以弃审");
           } else {

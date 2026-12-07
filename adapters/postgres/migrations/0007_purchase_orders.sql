@@ -413,14 +413,16 @@ BEGIN
   SELECT to_jsonb(x) INTO STRICT h FROM naijue_erp.sales_header x WHERE id=target;
   target_hall:=(h->>'hall_id')::uuid;
   IF actor.role NOT IN ('ADMIN','WAREHOUSE','SALESPERSON') OR (actor.role='SALESPERSON' AND (actor.hall_id IS NULL OR actor.hall_id IS DISTINCT FROM target_hall OR command='UNAPPROVE'
-      OR (command='APPROVE' AND h->>'created_by_account_id' IS DISTINCT FROM account::text))) THEN
+      OR h->>'created_by_account_id' IS DISTINCT FROM account::text)) THEN
    RAISE EXCEPTION 'ordinary sales actor role/hall/unapprove scope denied' USING ERRCODE='42501'; END IF;
  ELSIF kind='TRANSFER' THEN
   SELECT to_jsonb(x),f.hall_id,t.hall_id INTO STRICT h,target_from_hall,target_to_hall
     FROM naijue_erp.transfer_header x JOIN naijue_erp.warehouse f ON f.id=x.from_warehouse_id JOIN naijue_erp.warehouse t ON t.id=x.to_warehouse_id WHERE x.id=target;
-  IF actor.role NOT IN ('ADMIN','WAREHOUSE','SALESPERSON') OR (actor.role='SALESPERSON' AND (actor.hall_id IS NULL OR
-      (actor.hall_id IS DISTINCT FROM target_from_hall AND actor.hall_id IS DISTINCT FROM target_to_hall
-       AND NOT coalesce((h->>'created_role'='SALESPERSON' AND h->>'created_hall_id'=actor.hall_id::text AND h->>'created_by_account_id' IS NOT NULL),false)))) THEN
+  IF actor.role NOT IN ('ADMIN','WAREHOUSE','SALESPERSON') OR (actor.role='SALESPERSON' AND (actor.hall_id IS NULL OR command='UNAPPROVE'
+      OR (actor.hall_id IS DISTINCT FROM target_from_hall AND actor.hall_id IS DISTINCT FROM target_to_hall)
+      OR h->>'created_role' IS DISTINCT FROM 'SALESPERSON'
+      OR h->>'created_hall_id' IS DISTINCT FROM actor.hall_id::text
+      OR h->>'created_by_account_id' IS DISTINCT FROM account::text)) THEN
    RAISE EXCEPTION 'ordinary transfer actor scope denied' USING ERRCODE='42501'; END IF;
  ELSIF kind='PURCHASE' THEN
   PERFORM 1 FROM naijue_erp.purchase_header x WHERE x.id=target;
@@ -431,6 +433,8 @@ BEGIN
  IF command='MIGRATE_DOCUMENT' AND actor.role<>'ADMIN' THEN RAISE EXCEPTION 'document conversion requires current administrator' USING ERRCODE='42501'; END IF;
 END $$;
 ALTER FUNCTION naijue_erp.assert_unified_current_actor(account uuid, at_time timestamp with time zone, kind text, target uuid, command text) OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.assert_unified_current_actor(account uuid, at_time timestamp with time zone, kind text, target uuid, command text) FROM PUBLIC;
+GRANT ALL ON FUNCTION naijue_erp.assert_unified_current_actor(account uuid, at_time timestamp with time zone, kind text, target uuid, command text) TO erp_unified27_runtime_2393dbc6db9581c2;
 
 CREATE OR REPLACE FUNCTION naijue_erp.validate_document_specification_commit() RETURNS trigger
     LANGUAGE plpgsql
