@@ -1237,7 +1237,7 @@ export class SalesProposalSession {
       return ['请填写收款金额；若本单挂账请填 0。'];
     }
     return settlements.flatMap((row, index) => {
-      if (isExplicitZeroSettlementRow(row)) return [];
+      if (!this.#state.draft.isCutoffHistory && isExplicitZeroSettlementRow(row)) return [];
       const direction = row.direction === 'REFUND' ? '退款' : row.direction === 'RECEIVE' ? '收款' : '收退款';
       const label = `第 ${index + 1} 笔${direction}`;
       const missingMethod = !row.method && !allowRetainedMethod.has(row.key);
