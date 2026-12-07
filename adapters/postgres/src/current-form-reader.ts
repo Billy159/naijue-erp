@@ -235,10 +235,14 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           where = `r.enabled AND ${scope} AND ${native} AND ${match("r.name")}`;
           columns = `r.id, r.name, NULL::text AS code, r.id AS hall_id, r.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name`; break;
         }
-        case "customer":
+        case "customer": {
           values.push(parameters.hallId); from = "FROM naijue_erp.customer r JOIN naijue_erp.hall selected_hall ON selected_hall.id=$2::uuid AND selected_hall.enabled"; order = `is_recommended DESC, ${order}`; where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})`
             + (this.excludeHistoricalCustomers ? " AND NOT naijue_erp.is_exact_historical_customer_only(r.id)" : "");
-          columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit, ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER'), 0)::numeric, 2)::text AS customer_balance`; break;
+          const balanceScope = hallPredicate("sh.hall_id", grant, values);
+          let balanceNative = "TRUE";
+          if (identity.role === "SALESPERSON") { values.push(identity.hallId); balanceNative = `sh.hall_id = $${values.length}::uuid`; }
+          columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit, ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`; break;
+        }
         case "salesperson":
           from = "FROM naijue_erp.staff r LEFT JOIN naijue_erp.hall h ON h.id = r.hall_id";
           // Native staff has no enabled column: exact current employment status is

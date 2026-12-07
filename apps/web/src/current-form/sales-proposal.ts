@@ -1178,6 +1178,7 @@ export class SalesProposalSession {
       const target = this.#settlementTarget;
       if (target !== null) {
         if (!draft.settlements.some(row => row.key === target)) { this.closePicker(); return false; }
+        if (target === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null;
         this.closePicker();
         return this.#edit({ ...draft, settlements: draft.settlements.map(row => row.key === target ? { ...row, method: p.method!, account: item as CurrentSalesReferenceItem } : row) });
       }
