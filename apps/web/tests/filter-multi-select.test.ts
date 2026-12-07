@@ -303,35 +303,47 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
 
     const shadow = hostEl.querySelector('#warehouse-host > div')!.shadowRoot!;
     const triggerInput = () => shadow.querySelector<HTMLInputElement>('.fms-trigger-input')!;
-    const triggerTagText = () => shadow.querySelector<HTMLElement>('.fms-tag-label')?.textContent?.trim() ?? '';
+    const triggerTags = () => Array.from(shadow.querySelectorAll<HTMLElement>('.fms-tag-label')).map(el => el.textContent?.trim() ?? '');
     const triggerMoreText = () => shadow.querySelector<HTMLElement>('.fms-tag-more')?.textContent?.trim() ?? '';
     const triggerDisplay = () => {
-      const tag = triggerTagText();
-      if (!tag) return triggerInput().placeholder;
+      const tags = triggerTags();
+      if (tags.length === 0) return triggerInput().placeholder;
       const more = triggerMoreText();
-      return more ? `${tag} ${more}` : tag;
+      return more ? `${tags.join(' / ')} ${more}` : tags.join(' / ');
     };
     const clearBtn = () => shadow.querySelector<HTMLButtonElement>('.fms-trigger-clear');
     const toggleBtn = () => shadow.querySelector<HTMLButtonElement>('.fms-trigger-toggle');
     const popup = () => shadow.querySelector<HTMLDivElement>('.fms-popup');
-    const footerActions = () => Array.from(popup()!.querySelectorAll<HTMLButtonElement>('.fms-footer-actions button'));
-    const allBtn = () => popup()!.querySelector<HTMLButtonElement>('.fms-footer > .fms-all-btn')!;
+    const toolbarActions = () => Array.from(popup()!.querySelectorAll<HTMLButtonElement>('.fms-toolbar-actions button'));
 
-    // State 1: Default All — direct combobox input with "全部仓库" placeholder, no tag, no clear X button
+    // State 1: Default All — white pill tag "全部仓库" with close ×, no outer clear X
     assert.equal(triggerDisplay(), '全部仓库');
+    assert.ok(shadow.querySelector('.fms-tag-all .fms-tag-close'), 'Default All tag must have close × button');
     assert.equal(clearBtn(), null);
 
-    // Open dropdown by clicking input field: NO duplicate search box, NO top toolbar, single bottom bar with "全部仓库"
+    // Clicking × on "全部仓库 ×" dismisses the tag, opens popup, and shows search placeholder; closing without selection restores "全部仓库 ×"
+    await actFn!(async () => {
+      shadow.querySelector<HTMLButtonElement>('.fms-tag-all .fms-tag-close')!.click();
+    });
+    assert.ok(popup(), 'Popup should open when dismissing All tag');
+    assert.equal(shadow.querySelector('.fms-tag-all'), null, 'All tag should be dismissed after clicking ×');
+    assert.equal(triggerInput().placeholder, '搜索仓库名称…');
+    assert.equal(popup()!.querySelector('.fms-footer'), null, 'Popup must not contain a bottom footer bar');
+    assert.match(popup()!.querySelector('.fms-toolbar')!.textContent ?? '', /共 56 个仓库.*全选/);
+    await actFn!(async () => {
+      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    assert.equal(popup(), null);
+    assert.equal(triggerDisplay(), '全部仓库', 'Closing with empty selection restores All tag');
+
+    // Open dropdown by clicking input field: NO duplicate search box, NO bottom footer, top-right "全选" text button
     await actFn!(async () => {
       shadow.querySelector<HTMLDivElement>('.fms-trigger-field')!.click();
     });
     assert.ok(popup(), 'Popup should open');
     assert.equal(popup()!.querySelector('.fms-search-input'), null, 'Popup must not contain a duplicate nested search box');
-    assert.equal(popup()!.querySelector('.fms-toolbar'), null, 'Popup must not contain a separate top toolbar');
-    assert.equal(triggerInput().placeholder, '搜索仓库名称…');
-    assert.match(popup()!.querySelector('.fms-footer-meta')!.textContent ?? '', /共 56 个仓库/);
-    assert.equal(allBtn().textContent?.trim(), '全部仓库');
-    assert.equal(allBtn().getAttribute('aria-pressed'), 'true');
+    assert.equal(popup()!.querySelector('.fms-footer'), null, 'Popup must not contain a bottom bar');
+    assert.equal(toolbarActions()[0]!.textContent?.trim(), '全选');
     const options = Array.from(popup()!.querySelectorAll<HTMLButtonElement>('button[role="option"]'));
     assert.equal(options[0]!.textContent?.trim(), '丁桥店XM仓库');
     assert.equal(options[0]!.getAttribute('aria-selected'), 'false');
@@ -343,10 +355,9 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     });
     assert.equal(triggerDisplay(), '义乌银泰ST仓库');
     assert.ok(clearBtn(), 'Clear button should appear when specific warehouse is selected');
-    assert.match(popup()!.querySelector('.fms-footer-meta')!.textContent ?? '', /已选 1 仓/);
-    assert.equal(allBtn().getAttribute('aria-pressed'), 'false');
+    assert.match(popup()!.querySelector('.fms-toolbar')!.textContent ?? '', /已选 1 仓.*全选/);
 
-    // Click "世贸银泰ST仓库" -> 2 selected, white tag + "+1" badge; row order stays stable while open
+    // Click "世贸银泰ST仓库" -> 2 selected; on narrow 184px width shows 1 tag + "+1"; row order stays stable while open
     const shimaoBtn = Array.from(popup()!.querySelectorAll<HTMLButtonElement>('button[role="option"]')).find(b => b.textContent?.includes('世贸银泰ST仓库'))!;
     await actFn!(async () => {
       shimaoBtn.click();
@@ -366,15 +377,15 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     const reopenedOrder = Array.from(popup()!.querySelectorAll<HTMLButtonElement>('button[role="option"]')).map(b => b.textContent?.trim());
     assert.deepEqual(reopenedOrder.slice(0, 2), ['义乌银泰ST仓库', '世贸银泰ST仓库']);
 
-    // Restore-All path 1: click bottom "全部仓库" button -> resets to All AND closes popup
+    // Restore-All path 1: click top-right "全选" text button in idle state -> resets to "全部仓库 ×" AND closes popup
     await actFn!(async () => {
-      allBtn().click();
+      toolbarActions()[0]!.click();
     });
-    assert.equal(popup(), null, 'Clicking bottom All button should close popup cleanly');
+    assert.equal(popup(), null, 'Clicking top-right 全选 in idle state should close popup cleanly');
     assert.equal(triggerDisplay(), '全部仓库');
     assert.equal(clearBtn(), null);
 
-    // State 2: Direct typing in top combobox input searches "银泰", single bottom bar switches to "匹配 4 项" + "全选这 4 项" (no competing "全部仓库" button)
+    // State 2: Direct typing in top combobox input searches "银泰", top bar shows "匹配 4 项" + "全选"
     await actFn!(async () => {
       shadow.querySelector<HTMLDivElement>('.fms-trigger-field')!.click();
     });
@@ -384,35 +395,35 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
       triggerInput().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     const searchOpts = Array.from(popup()!.querySelectorAll<HTMLButtonElement>('button[role="option"]'));
-    assert.match(popup()!.querySelector('.fms-footer')!.textContent ?? '', /匹配 4 项.*全选这 4 项/);
-    assert.equal(popup()!.querySelector('.fms-footer > .fms-all-btn'), null, 'Bottom bar must not show competing All button during search');
+    assert.match(popup()!.querySelector('.fms-toolbar')!.textContent ?? '', /匹配 4 项.*全选/);
+    assert.equal(toolbarActions()[0]!.textContent?.trim(), '全选');
     assert.ok(popup()!.querySelector('.fms-hit'), 'Matched keyword should be highlighted');
 
     // Keyboard Enter selects first highlighted match while keeping search query
     await actFn!(async () => {
       triggerInput().dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    assert.equal(triggerTagText(), searchOpts[0]!.textContent?.trim());
+    assert.equal(triggerTags()[0], searchOpts[0]!.textContent?.trim());
     assert.equal(triggerInput().value, '银泰', 'Top input must retain search query after selecting an item');
 
-    // Click "全选这 4 项" -> calls onLoadAllMatches, selects all 4 Yintai warehouses, and immediately flips label to "取消这 4 项"
+    // Click "全选" -> calls onLoadAllMatches, selects all 4 Yintai warehouses, and immediately flips label to "取消全选"
     await actFn!(async () => {
-      footerActions()[0]!.click();
+      toolbarActions()[0]!.click();
       await Promise.resolve();
     });
-    assert.equal(footerActions()[0]!.textContent?.trim(), '取消这 4 项');
+    assert.equal(toolbarActions()[0]!.textContent?.trim(), '取消全选');
     assert.equal(triggerDisplay(), '世贸银泰ST仓库 +3');
 
-    // Clicking "取消这 4 项" deselects all 4 back to All and flips label back to "全选这 4 项"
+    // Clicking "取消全选" deselects all 4 back to All and flips label back to "全选"
     await actFn!(async () => {
-      footerActions()[0]!.click();
+      toolbarActions()[0]!.click();
     });
-    assert.equal(triggerTagText(), '');
-    assert.equal(footerActions()[0]!.textContent?.trim(), '全选这 4 项');
+    assert.equal(triggerTags().length, 0);
+    assert.equal(toolbarActions()[0]!.textContent?.trim(), '全选');
 
-    // Re-select all 4 so we can verify Escape + outer clear button next
+    // Re-select all 4 so we can verify Escape + up-to-3 tags on wide host + outer clear button next
     await actFn!(async () => {
-      footerActions()[0]!.click();
+      toolbarActions()[0]!.click();
     });
 
     // Escape closes popup, auto-clears temporary search term, and shows selected white tag + "+3"
@@ -424,7 +435,7 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     assert.equal(triggerDisplay(), '世贸银泰ST仓库 +3');
 
     // Regression: reopen paginated search when all 4 are already selected:
-    // "全选这 4 项" strictly merges (never clears), and "取消这 4 项" is immediately available for 1-click deselect
+    // "全选" strictly merges (never clears), and "取消全选" is immediately available for 1-click deselect
     await actFn!(async () => {
       shadow.querySelector<HTMLDivElement>('.fms-trigger-field')!.click();
     });
@@ -432,16 +443,16 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
       nativeSetter.call(triggerInput(), '银泰');
       triggerInput().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
-    const reopenBtns = footerActions();
-    assert.deepEqual(reopenBtns.map(b => b.textContent?.trim()), ['全选这 4 项', '取消这 4 项']);
-    // Clicking "全选这 4 项" must NOT clear the 4 selected warehouses, and resolves footer to single "取消这 4 项"
+    const reopenBtns = toolbarActions();
+    assert.deepEqual(reopenBtns.map(b => b.textContent?.trim()), ['全选', '取消全选']);
+    // Clicking "全选" must NOT clear the 4 selected warehouses, and resolves toolbar to single "取消全选"
     await actFn!(async () => {
       reopenBtns[0]!.click();
       await Promise.resolve();
     });
     assert.equal(triggerDisplay(), '世贸银泰ST仓库 +3');
-    assert.deepEqual(footerActions().map(b => b.textContent?.trim()), ['取消这 4 项']);
-    // Close & reopen again, then verify 1-click "取消这 4 项" clears all 4 immediately
+    assert.deepEqual(toolbarActions().map(b => b.textContent?.trim()), ['取消全选']);
+    // Close & reopen again, then verify 1-click "取消全选" clears all 4 immediately
     await actFn!(async () => {
       dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
@@ -452,16 +463,16 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
       nativeSetter.call(triggerInput(), '银泰');
       triggerInput().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
-    const reopenBtns2 = footerActions();
-    assert.equal(reopenBtns2[1]!.textContent?.trim(), '取消这 4 项');
+    const reopenBtns2 = toolbarActions();
+    assert.equal(reopenBtns2[1]!.textContent?.trim(), '取消全选');
     await actFn!(async () => {
       reopenBtns2[1]!.click();
       await Promise.resolve();
     });
-    assert.equal(triggerTagText(), '');
+    assert.equal(triggerTags().length, 0);
     // Re-select all 4 and close so outer clear-X test below still exercises Restore-All path 2
     await actFn!(async () => {
-      footerActions()[0]!.click();
+      toolbarActions()[0]!.click();
     });
     await actFn!(async () => {
       dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -477,12 +488,42 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     assert.equal(clearBtn(), null);
     assert.ok(toggleBtn(), 'Toggle caret returns when back to All');
 
+    // Wide host check: when host is 440px wide and 4 warehouses are selected, closed trigger shows up to 3 tags + "+1"
+    const origGetRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
+    dom.window.HTMLElement.prototype.getBoundingClientRect = () =>
+      ({ left: 130, top: 80, right: 570, bottom: 112, width: 440, height: 32, x: 130, y: 80, toJSON() {} }) as DOMRect;
+    await actFn!(async () => {
+      root!.render(mod.createElement('div'));
+    });
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.WarehouseHarness));
+    });
+    const wideShadow = hostEl.querySelector('#warehouse-host > div')!.shadowRoot!;
+    await actFn!(async () => {
+      wideShadow.querySelector<HTMLDivElement>('.fms-trigger-field')!.click();
+    });
+    const wideInput = wideShadow.querySelector<HTMLInputElement>('.fms-trigger-input')!;
+    await actFn!(async () => {
+      nativeSetter.call(wideInput, '银泰');
+      wideInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      wideShadow.querySelector<HTMLButtonElement>('.fms-toolbar-actions button')!.click();
+      await Promise.resolve();
+    });
+    await actFn!(async () => {
+      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    assert.equal(wideShadow.querySelectorAll('.fms-tag-label').length, 3, 'Wide trigger should show up to 3 selected tags when closed');
+    assert.equal(wideShadow.querySelector('.fms-tag-more')?.textContent?.trim(), '+1');
+    dom.window.HTMLElement.prototype.getBoundingClientRect = origGetRect;
+
     // Mobile 360px viewport clamping check
     dom.window.innerWidth = 360;
     await actFn!(async () => {
-      shadow.querySelector<HTMLDivElement>('.fms-trigger-field')!.click();
+      wideShadow.querySelector<HTMLDivElement>('.fms-trigger-field')!.click();
     });
-    const mobilePopup = popup()!;
+    const mobilePopup = wideShadow.querySelector<HTMLDivElement>('.fms-popup')!;
     const mobileWidth = Number.parseFloat(mobilePopup.style.width);
     const mobileLeft = Number.parseFloat(mobilePopup.style.left);
     assert.ok(mobileWidth <= 344, `Expected popup width <= 344 on 360px screen, got ${mobileWidth}`);
@@ -511,7 +552,7 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     });
     assert.equal(catDisplay(), '西裤');
 
-    // Regression: searching "西裤" and pressing Enter OR clicking "全选这 1 项" must NOT include hierarchy-only parent "西服"
+    // Regression: searching "西裤" and pressing Enter OR clicking "全选" must NOT include hierarchy-only parent "西服"
     await actFn!(async () => {
       catShadow.querySelector<HTMLButtonElement>('.fms-trigger-clear')!.click();
     });
@@ -526,9 +567,9 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     await actFn!(async () => {
       catShadow.querySelector<HTMLButtonElement>('.fms-tag-close')!.click();
     });
-    assert.match(catPopup.querySelector('.fms-footer')!.textContent ?? '', /匹配 1 项.*全选这 1 项/);
+    assert.match(catPopup.querySelector('.fms-toolbar')!.textContent ?? '', /匹配 1 项.*全选/);
     await actFn!(async () => {
-      catPopup.querySelector<HTMLButtonElement>('.fms-footer-actions button')!.click();
+      catPopup.querySelector<HTMLButtonElement>('.fms-toolbar-actions button')!.click();
     });
     await actFn!(async () => {
       dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -550,7 +591,7 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
       remoteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     assert.equal(remotePopup.querySelectorAll('button[role="option"]').length, 0, 'Stale rows must not be clickable during debounce');
-    assert.equal(remotePopup.querySelector('.fms-footer-actions button'), null, 'Batch select-all must not appear for stale results during debounce');
+    assert.equal(remotePopup.querySelector('.fms-toolbar-actions button'), null, 'Batch select-all must not appear for stale results during debounce');
 
     // Regression: ProductFilter category paginated select-all syncs parentLabel metadata for page 2+ rows
     const metaRows: { id: string; label: string; parentLabel?: string }[] = [];
@@ -568,16 +609,16 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
       prodCatInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
       await new Promise(resolve => setTimeout(resolve, 220));
     });
-    assert.match(prodCatPopup.querySelector('.fms-footer')!.textContent ?? '', /匹配 21 项.*全选这 21 项/);
+    assert.match(prodCatPopup.querySelector('.fms-toolbar')!.textContent ?? '', /匹配 21 项.*全选/);
     await actFn!(async () => {
-      prodCatPopup.querySelector<HTMLButtonElement>('.fms-footer-actions button')!.click();
+      prodCatPopup.querySelector<HTMLButtonElement>('.fms-toolbar-actions button')!.click();
       await new Promise(resolve => setTimeout(resolve, 20));
     });
     const xikuMeta = metaRows.find(r => r.label === '西裤');
     assert.deepEqual(xikuMeta, { id: '00000000-0000-4000-8000-000000000021', label: '西裤', parentLabel: '西服' });
 
     // Regression: when already at 100-item selection cap and matched item is ONLY on page 2,
-    // "取消这 21 项" is still offered and shrinks selection to 99 without throwing SelectionBudgetError
+    // "取消全选" is still offered and shrinks selection to 99 without throwing SelectionBudgetError
     let budgetSelection: { id: string; label: string }[] | null = null;
     const budgetNotices: string[] = [];
     await actFn!(async () => {
@@ -599,8 +640,8 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
       budgetInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
       await new Promise(resolve => setTimeout(resolve, 220));
     });
-    const budgetBtns = Array.from(budgetPopup.querySelectorAll<HTMLButtonElement>('.fms-footer-actions button'));
-    assert.deepEqual(budgetBtns.map(b => b.textContent?.trim()), ['全选这 21 项', '取消这 21 项']);
+    const budgetBtns = Array.from(budgetPopup.querySelectorAll<HTMLButtonElement>('.fms-toolbar-actions button'));
+    assert.deepEqual(budgetBtns.map(b => b.textContent?.trim()), ['全选', '取消全选']);
     await actFn!(async () => {
       budgetBtns[1]!.click();
       await new Promise(resolve => setTimeout(resolve, 20));
@@ -625,9 +666,8 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
       cancelInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     assert.equal(cancelShadow.querySelector<HTMLElement>('.fms-tag-label')?.textContent?.trim(), '世贸银泰ST仓库');
-    // Trigger async paginated select-all and immediately remove the tag before the promise resolves
     await actFn!(async () => {
-      cancelShadow.querySelector<HTMLButtonElement>('.fms-footer-actions button')!.click();
+      cancelShadow.querySelector<HTMLButtonElement>('.fms-toolbar-actions button')!.click();
       cancelShadow.querySelector<HTMLButtonElement>('.fms-tag-close')!.click();
       await Promise.resolve();
       await Promise.resolve();
