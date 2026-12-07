@@ -3,6 +3,7 @@ import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 're
 import type {DocumentScanController} from '../../../components/document-scan-controller.ts';
 import type {SalesProposal,SalesProposalLine,SalesProposalSession} from '../../../current-form/sales-proposal.ts';
 import {salesProposalLineSelection} from '../../../current-form/sales-proposal.ts';
+import {quantity} from '../../../../../../packages/domain/src/values.ts';
 
 function playErrorBeep(){
  try{
@@ -84,7 +85,7 @@ export default function SalesScanner(p:{controller:DocumentScanController;sessio
  if(state.phase==='disposed')return null;
  const qtyPattern=isReturn?/^(?:0|-?[1-9]\d{0,18})$/:/^(?:0|[1-9]\d{0,18})$/;
  const qtyRows=[...rows.map(row=>proposal.lineEdit?.original===row?proposal.lineEdit:row),...Object.values(proposal.entries).flat().filter(entry=>!!entry.product)];
- let totalQty=0n;for(const line of qtyRows)if(/^(?:0|-?[1-9]\d{0,18})$/.test(line.quantity))totalQty+=BigInt(line.quantity);
+ let totalQty=0n;for(const line of qtyRows)if(/^(?:0|-?[1-9]\d{0,18})$/.test(line.quantity)){try{totalQty+=quantity(line.quantity);}catch{/* ignore out-of-range input */}}
  const totalQtyText=totalQty.toString(),totalQtyScale=totalQtyText.length>=8?'sm':totalQtyText.length>=5?'md':undefined;
  return createPortal(<aside id="transfer-scan-drawer" role="dialog" aria-modal="false" aria-label="销货扫码录入" onKeyDown={event=>{if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();dismiss();}}}>
   <header className="tsd-header"><h2>扫码录入</h2><span className="tsd-doc" data-sales-doc>{p.number??'新增销货单（未保存）'}</span><button type="button" className="tsd-close" aria-label="关闭扫码抽屉" onClick={dismiss}>×</button></header>

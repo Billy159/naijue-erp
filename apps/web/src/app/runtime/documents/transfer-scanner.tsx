@@ -3,6 +3,7 @@ import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 're
 import type {DocumentScanController} from '../../../components/document-scan-controller.ts';
 import type {TransferProposal,TransferProposalLine,TransferProposalSession,TransferProposalSnapshot} from '../../../current-form/transfer-proposal.ts';
 import {transferProposalLineIdentity} from '../../../current-form/transfer-proposal.ts';
+import {quantity} from '../../../../../../packages/domain/src/values.ts';
 
 function playErrorBeep(){
  try{
@@ -60,7 +61,7 @@ export default function TransferScanner(p:{controller:DocumentScanController;ses
  if(state.phase==='disposed')return null;
  const replacementReady=!!proposal.replacement&&proposal.pending?.phase==='ready'&&proposal.replacement.originals.every(orig=>proposal.draft.lines.includes(orig)),replacedLines=replacementReady?new Set(proposal.replacement!.originals):null;
  const qtyInputs=[...proposal.draft.lines.filter(line=>!replacedLines?.has(line)).map(line=>line.quantity),...Object.values(proposal.matrixQuantities).map(cell=>cell.quantity),...(!proposal.replacement||replacementReady?[...Object.values(proposal.pending?.quantities??{}),...Object.values(proposal.pending?.sizeQuantities??{}),...(replacementReady?(proposal.pending?.unmapped??[]).map(item=>item.quantity):[])]:[]),...Object.values(proposal.replacement?.previousPending?.quantities??{}),...Object.values(proposal.replacement?.previousPending?.sizeQuantities??{})];
- let totalQty=0n;for(const rawQty of qtyInputs)if(/^(?:0|[1-9]\d{0,18})$/.test(rawQty))totalQty+=BigInt(rawQty);
+ let totalQty=0n;for(const rawQty of qtyInputs)if(/^(?:0|[1-9]\d{0,18})$/.test(rawQty)){try{totalQty+=quantity(rawQty);}catch{/* ignore out-of-range input */}}
  const totalQtyText=totalQty.toString(),totalQtyScale=totalQtyText.length>=8?'sm':totalQtyText.length>=5?'md':undefined;
  return createPortal(<aside id="transfer-scan-drawer" role="dialog" aria-modal="false" aria-label="调拨扫码录入" onKeyDown={event=>{if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();dismiss();}}}>
   <header className="tsd-header"><h2>扫码录入</h2><span className="tsd-doc" data-transfer-doc>{p.number??'新增调拨单（未保存）'}</span><button type="button" className="tsd-close" aria-label="关闭扫码抽屉" onClick={dismiss}>×</button></header>
