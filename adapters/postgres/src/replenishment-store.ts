@@ -246,12 +246,12 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       const fromWarehouseId = fresh.sourceWarehouseId, toWarehouseId = fresh.targetWarehouseId;
       if (!fromWarehouseId || !toWarehouseId) throw new ReplenishmentError("INVALID_STORE", "缺少多立方总仓或营业厅默认仓库配置", 400);
       const savePrefix = `replenish-transfer-${orderId}-%`, saveKey = `replenish-transfer-${orderId}-${reqKey}`.slice(0, 120);
-      const draftRow = (await this.query(`SELECT id,number,status,business_date::text AS business_date,from_warehouse_id,to_warehouse_id FROM naijue_erp.transfer_header WHERE status IN ('DRAFT','APPROVED') AND (id=$1::uuid OR id IN (SELECT target_id FROM naijue_erp.operation_receipt WHERE request_key LIKE $4 AND target_id IS NOT NULL) OR note=$2 OR note LIKE $3) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [storedLinkedId ?? fresh.linkedTransferDraftId ?? null, `由补货单 ${fresh.number} 生成`, `由补货单 ${fresh.number} 生成；%`, savePrefix])).rows[0];
+      const draftRow = (await this.query(`SELECT h.id,h.number,h.status,h.business_date::text AS business_date,h.from_warehouse_id,h.to_warehouse_id,COALESCE((SELECT json_agg(json_build_object('sku_id',l.sku_id,'quantity',l.quantity)) FROM naijue_erp.transfer_line l WHERE l.transfer_id=h.id AND l.is_current=true),'[]'::json) AS lines_json FROM naijue_erp.transfer_header h WHERE h.status IN ('DRAFT','APPROVED') AND (h.id=$1::uuid OR h.id IN (SELECT target_id FROM naijue_erp.operation_receipt WHERE request_key LIKE $4 AND target_id IS NOT NULL) OR h.note=$2 OR h.note LIKE $3) ORDER BY (h.id=$1::uuid) DESC,h.created_at DESC NULLS LAST,h.id DESC LIMIT 1`, [storedLinkedId ?? fresh.linkedTransferDraftId ?? null, `由补货单 ${fresh.number} 生成`, `由补货单 ${fresh.number} 生成；%`, savePrefix])).rows[0];
       if (draftRow) {
         if (String(draftRow.status) === "APPROVED") {
           throw new ReplenishmentError("TRANSFER_APPROVED", `本补货单已生成并审核调拨单（${String(draftRow.number)}），不可重复转调拨单；如需重做请先弃审并作废原调拨单`, 409);
         }
-        const dl = (await this.query(`SELECT sku_id,quantity FROM naijue_erp.transfer_line WHERE transfer_id=$1 AND is_current=true`, [String(draftRow.id)])).rows;
+        const dl = Array.isArray(draftRow.lines_json) ? (draftRow.lines_json as readonly { sku_id?: unknown; quantity?: unknown }[]) : [];
         const dSig = dl.map(x => `${String(x.sku_id).trim().toLowerCase()}:${Number(x.quantity)}`).sort().join(",");
         if (String(draftRow.business_date) === fresh.businessDate && String(draftRow.from_warehouse_id).toLowerCase() === fromWarehouseId.toLowerCase() && String(draftRow.to_warehouse_id).toLowerCase() === toWarehouseId.toLowerCase() && dSig === reqSig) {
           await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$2::uuid,transfer_claim_key=NULL,transfer_claim_at=NULL WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId, String(draftRow.id)]);
