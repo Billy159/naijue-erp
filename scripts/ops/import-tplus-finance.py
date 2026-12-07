@@ -275,10 +275,13 @@ def build_migration_sql(
     existing_other_by_name = db_lookup.get("other_party_name", {})
     ambiguous_other_party_names = set(db_lookup.get("ambiguous_other_party_name", {}).keys())
     existing_doc_meta_by_number: dict[str, tuple[str, str]] = {}
+    existing_doc_meta_by_source: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for num_key, meta_val in db_lookup.get("existing_doc_meta", {}).items():
         if "|" in meta_val:
             doc_id_part, src_part = meta_val.split("|", 1)
             existing_doc_meta_by_number[num_key] = (doc_id_part, src_part)
+            if src_part:
+                existing_doc_meta_by_source[src_part].append((num_key, doc_id_part))
     existing_other_code_by_id = {v: k for k, v in existing_other_by_code.items()}
     existing_other_name_by_code = {
         existing_other_code_by_id[pid]: nm
@@ -1789,23 +1792,43 @@ def build_migration_sql(
                     sk_grouped[num]["has_unmatched_account"] = True
 
         if retail_sk_nums:
-            # Claim each retail receipt number under the TPLUS_SK family so a same-numbered payment/other doc
-            # fails closed instead of being deleted, and clean up any stale untouched TPLUS_SK rows atomically.
-            sorted_retail = sorted(retail_sk_nums)
-            for rnum in sorted_retail:
-                claim_doc_number(f"T-{rnum}", f"TPLUS_SK:{rnum}", rnum)
-            retail_arr = ", ".join(sql_str(rnum) for rnum in sorted_retail)
-            lines.append(
-                f"DELETE FROM naijue_erp.finance_document d "
-                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version = 1 "
-                f"AND d.source_number = ANY(ARRAY[{retail_arr}]::text[]) "
-                f"AND (d.number = 'T-' || d.source_number OR d.number = 'T-' || d.source_number || '-DR' "
-                f"OR d.number LIKE 'T-' || d.source_number || '-ZZ%') "
-                f"AND NOT EXISTS ("
-                f"SELECT 1 FROM naijue_erp.finance_document e "
-                f"WHERE e.origin_kind = 'TPLUS_HISTORY' AND e.version > 1 AND e.source_number = d.source_number"
-                f");"
-            )
+            # Clean up ONLY existing untouched TPLUS_SK* rows (parent / -DR / -ZZ<k>) whose deterministic UUID
+            # proves they originated from 收入/收款单 (TPLUS_SK), never touching same-numbered TPLUS_FK transfers.
+            retail_cleanup_ids: list[str] = []
+            for rnum in sorted(retail_sk_nums):
+                parent_num = f"T-{rnum}"
+                if parent_num in emitted_doc_numbers:
+                    raise ValueError(
+                        f"Duplicate finance document number {parent_num!r} between retail receipt and {emitted_doc_numbers[parent_num]!r}"
+                    )
+                emitted_doc_numbers[parent_num] = f"TPLUS_SK:{rnum}"
+                expected_parent_id = det_uuid("finance_doc", f"TPLUS_SK:{rnum}")
+                if parent_num in existing_doc_meta_by_number:
+                    prev_id, prev_src = existing_doc_meta_by_number[parent_num]
+                    if prev_id == expected_parent_id and prev_src == rnum:
+                        retail_cleanup_ids.append(prev_id)
+                dr_num = f"T-{rnum}-DR"
+                if dr_num in existing_doc_meta_by_number:
+                    prev_id, prev_src = existing_doc_meta_by_number[dr_num]
+                    if prev_id == det_uuid("finance_doc", f"TPLUS_SK_DR:{rnum}") and prev_src == rnum:
+                        retail_cleanup_ids.append(prev_id)
+                zz_prefix = f"T-{rnum}-ZZ"
+                for existing_num, prev_id in existing_doc_meta_by_source.get(rnum, ()):
+                    if existing_num.startswith(zz_prefix):
+                        suffix = existing_num[len(zz_prefix):]
+                        if suffix.isdigit() and prev_id == det_uuid("finance_doc", f"TPLUS_SK_XFER:{rnum}:{int(suffix)}"):
+                            retail_cleanup_ids.append(prev_id)
+            if retail_cleanup_ids:
+                id_arr = ", ".join(sql_str(cid) for cid in sorted(set(retail_cleanup_ids)))
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document d "
+                    f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version = 1 "
+                    f"AND d.id = ANY(ARRAY[{id_arr}]::uuid[]) "
+                    f"AND NOT EXISTS ("
+                    f"SELECT 1 FROM naijue_erp.finance_document e "
+                    f"WHERE e.origin_kind = 'TPLUS_HISTORY' AND e.version > 1 AND e.source_number = d.source_number"
+                    f");"
+                )
 
         for num, info in sk_grouped.items():
             companion_guard = no_edited_standalone_companion_guard(num)
@@ -2209,7 +2232,7 @@ def build_migration_sql(
                 if not signed_settlements:
                     # Unpaid capital adjustment without cash movement -> PARTY_ADJUST (no fake fund movement)
                     emit_finance_doc(
-                        doc_key=f"TPLUS_SR_LOAN:{num}",
+                        doc_key=f"TPLUS_SR:{num}",
                         number=f"T-{num}",
                         doc_kind="PARTY_ADJUST",
                         business_date=str(info["date"]),
@@ -2229,7 +2252,7 @@ def build_migration_sql(
                             f"bill={abs_amt}, settled={settle_sum}"
                         )
                     emit_finance_doc(
-                        doc_key=f"TPLUS_SR_LOAN:{num}",
+                        doc_key=f"TPLUS_SR:{num}",
                         number=f"T-{num}",
                         doc_kind="RECEIPT" if net_total > ZERO else "PAYMENT",
                         business_date=str(info["date"]),
