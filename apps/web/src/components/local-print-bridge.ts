@@ -300,6 +300,20 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     $ds=[System.IO.Compression.DeflateStream]::new($inMs,[System.IO.Compression.CompressionMode]::Decompress)
     $decMs=[System.IO.MemoryStream]::new(); $ds.CopyTo($decMs); $ds.Dispose(); $inMs.Dispose()
     $dec=$decMs.ToArray(); $decMs.Dispose()
+    $hasNamedBc=$false; $bcOrig=$null
+    for($k=0;$k -lt $dec.Length;){
+      if($k+4 -le $dec.Length -and $dec[$k] -eq 0xff -and $dec[$k+1] -eq 0xfe -and $dec[$k+2] -eq 0xff){
+        $lb0=$dec[$k+3]; $cl0=if($lb0 -lt 0xff){$lb0}elseif($k+6 -le $dec.Length){[BitConverter]::ToUInt16($dec,$k+4)}else{0}; $hl0=if($lb0 -lt 0xff){4}else{6}
+        $en0=$k+$hl0+($cl0*2)
+        if($cl0 -gt 0 -and $en0 -le $dec.Length){
+          $s0=[System.Text.Encoding]::Unicode.GetString($dec,$k+$hl0,$cl0*2).Trim()
+          if($s0 -match '^(?:barcode|条码)$'){ $hasNamedBc=$true }
+          if(-not $bcOrig -and $s0 -match '^\\d{10,14}$' -and $s0 -notmatch '^(?:400|800|0\\d{2,3})'){ $bcOrig=$s0 }
+          $k=$en0; continue
+        }
+      }
+      $k++
+    }
     $outMs=[System.IO.MemoryStream]::new()
     $i=0; $n=$dec.Length; $patched=$false
     while($i -lt $n){
@@ -309,7 +323,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
         $st=$i+$hdrLen; $en=$st+($charLen*2)
         if($charLen -gt 0 -and $en -le $n){
           $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s
-          if($barcode -and $s -match '^\\d{8,18}$'){ $ns=$barcode }
+          if($barcode -and (-not $hasNamedBc) -and $bcOrig -and $s.Trim() -eq $bcOrig){ $ns=$barcode }
           if($sizeText){
             if($ns -match '\\b\\d{3}/\\d{2,3}[A-Z]\\b'){ $ns=[regex]::Replace($ns,'\\b\\d{3}/\\d{2,3}[A-Z](?:\\s*\\([^)]*\\))?',{ param($m) $sizeText }) }
             elseif($ns -match '^(?:号型|尺码|规格)[:：]'){ $ns=[regex]::Replace($ns,'^((?:号型|尺码|规格)[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$sizeText }) }

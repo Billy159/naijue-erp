@@ -168,8 +168,7 @@ test("regression guards: label store SQL schema columns, atomic upsert, /api bas
   const { readFileSync } = await import("node:fs");
   const storeSrc = readFileSync(new URL("../../../adapters/postgres/src/label-printing-store.ts", import.meta.url), "utf8");
   assert.doesNotMatch(storeSrc, /INSERT INTO naijue_erp\.label_template[^;]*created_at/, "label_template has no created_at column");
-  assert.match(storeSrc, /ON CONFLICT \(size_group_id, garment_scope, size_id\) WHERE fit_id IS NULL DO UPDATE/);
-  assert.match(storeSrc, /ON CONFLICT \(size_group_id, fit_id, garment_scope, size_id\) WHERE fit_id IS NOT NULL DO UPDATE/);
+  assert.match(storeSrc, /ON CONFLICT \(size_group_id, COALESCE\(fit_id, '00000000-0000-0000-0000-000000000000'::uuid\), garment_scope, size_id\) DO UPDATE/);
 
   const apiSrc = readFileSync(new URL("../../web/src/app/runtime/labels/api.ts", import.meta.url), "utf8");
   assert.match(apiSrc, /createLabelApiClient\(apiBase = '\/api'\)/);

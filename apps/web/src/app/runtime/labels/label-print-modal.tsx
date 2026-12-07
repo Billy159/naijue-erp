@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
-import { base64ToUint8, formatLabelSizeText, pickPreferredLabelPrinter, savePreferredLabelPrinter, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
+import { base64ToUint8, formatLabelSizeText, pickPreferredLabelPrinter, savePreferredLabelPrinter, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult, type LabelTemplateMeta } from './api.ts';
 
 export interface LabelPrintModalProps {
   readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly title?: string;
@@ -20,19 +20,27 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
+  const [printProgress, setPrintProgress] = useState<string | null>(null);
+  const [printedKeys, setPrintedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [templateOverrides, setTemplateOverrides] = useState<Readonly<Record<string, LabelTemplateMeta>>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; fileName: string; careWidth: string | null; changed: boolean; bytesBase64?: string } | null>(null);
   const [syncingEdit, setSyncingEdit] = useState(false);
 
+  const effectiveItems = useMemo(() => batch.readyItems.map(it => {
+    const ov = templateOverrides[it.productId];
+    return ov ? { ...it, template: ov } : it;
+  }), [batch.readyItems, templateOverrides]);
   const widthGroups = useMemo(() => {
     if (isPrice) return [];
     const counts = new Map<string, number>();
-    for (const it of batch.readyItems) { const k = it.template.careWidth || '未标注宽度'; counts.set(k, (counts.get(k) ?? 0) + it.quantity); }
+    for (const it of effectiveItems) { const k = it.template.careWidth || '未标注宽度'; counts.set(k, (counts.get(k) ?? 0) + it.quantity); }
     return [...counts.entries()].map(([width, qty]) => ({ width, qty }));
-  }, [batch.readyItems, isPrice]);
-  const visibleItems = useMemo(() => (isPrice || activeWidthGroup === 'ALL' ? batch.readyItems : batch.readyItems.filter(it => (it.template.careWidth || '未标注宽度') === activeWidthGroup)), [batch.readyItems, isPrice, activeWidthGroup]);
-  const totalQty = useMemo(() => visibleItems.reduce((sum, it) => sum + it.quantity, 0), [visibleItems]);
+  }, [effectiveItems, isPrice]);
+  const visibleItems = useMemo(() => (isPrice || activeWidthGroup === 'ALL' ? effectiveItems : effectiveItems.filter(it => (it.template.careWidth || '未标注宽度') === activeWidthGroup)), [effectiveItems, isPrice, activeWidthGroup]);
+  const remainingItems = useMemo(() => visibleItems.filter((it, idx) => !printedKeys.has(`${it.skuId}:${idx}`)), [visibleItems, printedKeys]);
+  const totalQty = useMemo(() => remainingItems.reduce((sum, it) => sum + it.quantity, 0), [remainingItems]);
   const selectedItem = visibleItems[selectedIdx] ?? visibleItems[0] ?? null;
   const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
 
@@ -48,9 +56,10 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   useEffect(() => { setSelectedIdx(0); }, [activeWidthGroup, batch]);
 
   useEffect(() => {
-    if (!selectedItem || !bridgeReady) { setPreviewPng(null); setPreviewError(null); return; }
+    setPreviewPng(null); setPreviewError(null);
+    if (!selectedItem || !bridgeReady) return;
     let cancelled = false; const ctrl = new AbortController();
-    setPreviewLoading(true); setPreviewError(null);
+    setPreviewLoading(true);
     (async () => {
       try {
         await syncTemplatesToLocalBridge(api, [selectedItem.template], ctrl.signal);
@@ -88,24 +97,38 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     if (!editSession?.bytesBase64) return;
     setSyncingEdit(true); setErrorMsg(null);
     try {
-      await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(editSession.bytesBase64) });
-      setEditSession(null); setSuccessMsg('已将你在 BarTender 修改的模板同步回 ERP 模板库'); onTemplateSynced?.();
+      const updated = await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(editSession.bytesBase64) });
+      setTemplateOverrides(prev => ({ ...prev, [updated.productId]: updated }));
+      setEditSession(null); setSuccessMsg(`已同步新版模板「${updated.fileName}」(v${updated.version})，当前打印窗口已自动切换为新版`); onTemplateSynced?.();
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '回传模板失败'); }
     finally { setSyncingEdit(false); }
   };
 
   const handlePrint = async () => {
-    if (visibleItems.length === 0) return;
+    const pending = visibleItems.map((it, idx) => ({ it, key: `${it.skuId}:${idx}` })).filter(x => !printedKeys.has(x.key));
+    if (pending.length === 0) return;
     if (!bridgeReady) { setErrorMsg('本机打印小助手未连接或未检测到 BarTender 10.1，请先安装/启动最新版 Windows 小助手'); return; }
     if (!printerName) { setErrorMsg('请先选择标签打印机'); return; }
     setPrinting(true); setErrorMsg(null); setSuccessMsg(null);
+    let sentThisRun = 0;
     try {
       savePreferredLabelPrinter(batch.labelKind, printerName);
-      await syncTemplatesToLocalBridge(api, visibleItems.map(it => it.template));
-      const res = await printLabelsViaBridge({ printerName, labelKind: batch.labelKind, items: visibleItems.map(it => ({ sha256: it.template.sha256, barcode: isPrice ? it.mainBarcode : null, sizeText: formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName), colorText: it.colorName, fitText: it.fitName, quantity: it.quantity })) });
-      setSuccessMsg(`已发送 ${res.printedCount} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(res.printedCount);
-    } catch (err) { setErrorMsg(err instanceof Error ? err.message : '发送打印失败'); }
-    finally { setPrinting(false); }
+      await syncTemplatesToLocalBridge(api, pending.map(x => x.it.template));
+      for (let i = 0; i < pending.length; i++) {
+        const { it, key } = pending[i]!;
+        setPrintProgress(`正在打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
+        const res = await printLabelsViaBridge({
+          printerName,
+          labelKind: batch.labelKind,
+          items: [{ sha256: it.template.sha256, barcode: isPrice ? it.mainBarcode : null, sizeText: formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName), colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }],
+        });
+        sentThisRun += res.printedCount;
+        setPrintedKeys(prev => { const next = new Set(prev); next.add(key); return next; });
+      }
+      setSuccessMsg(`已发送 ${sentThisRun} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(sentThisRun);
+    } catch (err) {
+      setErrorMsg(`${err instanceof Error ? err.message : '发送打印失败'}${sentThisRun > 0 ? `（已完成 ${sentThisRun} 张，重试将仅打印剩余规格）` : ''}`);
+    } finally { setPrinting(false); setPrintProgress(null); }
   };
 
   return (
@@ -169,8 +192,9 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
           </div>
         </div>
         <div className="lp-modal-foot">
-          <button type="button" className="btn" onClick={onClose} disabled={printing}>取消</button>
-          <button type="button" className="btn primary" onClick={() => void handlePrint()} disabled={printing || visibleItems.length === 0 || !bridgeReady}>{printing ? '正在打印…' : `确认打印 ${totalQty} 张${kindLabel}`}</button>
+          {printProgress && <span className="lp-muted" style={{ marginRight: 'auto' }}>{printProgress}</span>}
+          <button type="button" className="btn" onClick={onClose} disabled={printing}>关闭</button>
+          <button type="button" className="btn primary" onClick={() => void handlePrint()} disabled={printing || remainingItems.length === 0 || !bridgeReady}>{printing ? '正在打印…' : remainingItems.length === 0 ? '全部已发送打印' : `确认打印 ${totalQty} 张${kindLabel}`}</button>
         </div>
       </div>
     </div>

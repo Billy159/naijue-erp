@@ -161,7 +161,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const switchOverrideFit = (fitId: string) => {
     setOverrideFitId(fitId);
     const draft: Record<string, { offlineModel: string; offlineSpec: string }> = {};
-    for (const item of workspace?.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? []) draft[item.sizeId] = { offlineModel: item.offlineModel, offlineSpec: item.offlineSpec };
+    for (const item of workspace?.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? []) {
+      draft[item.sizeId] = item.isOverridden ? { offlineModel: item.offlineModel, offlineSpec: item.offlineSpec } : { offlineModel: '', offlineSpec: '' };
+    }
     setOverrideDraft(draft);
   };
   const openOverrideModal = () => { if (!workspace || workspace.fits.length === 0) return; switchOverrideFit(workspace.fits[0]!.fitId); setOverrideModalOpen(true); };
@@ -408,14 +410,17 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                 <button type="button" className="btn" onClick={() => void handleResetOverrides()} disabled={savingOverride}>恢复默认对照</button>
               </div>
               <table className="lp-table">
-                <thead><tr><th>尺码</th><th>线下号型</th><th>线下规格</th></tr></thead>
-                <tbody>{workspace.sizes.map(sz => (
-                  <tr key={sz.sizeId}>
-                    <td><strong>{sz.sizeName}</strong></td>
-                    <td><input type="text" className="lp-input-sm" value={overrideDraft[sz.sizeId]?.offlineModel ?? ''} onChange={e => setOverrideDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
-                    <td><input type="text" className="lp-input-sm" value={overrideDraft[sz.sizeId]?.offlineSpec ?? ''} onChange={e => setOverrideDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
-                  </tr>
-                ))}</tbody>
+                <thead><tr><th>尺码</th><th>线下号型（留空跟随默认）</th><th>线下规格（留空跟随默认）</th></tr></thead>
+                <tbody>{workspace.sizes.map(sz => {
+                  const cur = workspace.fitSizeMappings.find(f => f.fitId === overrideFitId)?.items.find(i => i.sizeId === sz.sizeId);
+                  return (
+                    <tr key={sz.sizeId}>
+                      <td><strong>{sz.sizeName}</strong></td>
+                      <td><input type="text" className="lp-input-sm" placeholder={cur && !cur.isOverridden && cur.offlineModel ? `默认：${cur.offlineModel}` : '跟随默认'} value={overrideDraft[sz.sizeId]?.offlineModel ?? ''} onChange={e => setOverrideDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
+                      <td><input type="text" className="lp-input-sm" placeholder={cur && !cur.isOverridden && cur.offlineSpec ? `默认：${cur.offlineSpec}` : `默认：${sz.sizeName}`} value={overrideDraft[sz.sizeId]?.offlineSpec ?? ''} onChange={e => setOverrideDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
+                    </tr>
+                  );
+                })}</tbody>
               </table>
             </div>
             <div className="lp-modal-foot"><button type="button" className="btn" onClick={() => setOverrideModalOpen(false)} disabled={savingOverride}>取消</button><button type="button" className="btn primary" onClick={() => void handleSaveOverrides()} disabled={savingOverride}>{savingOverride ? '保存中…' : '保存本款特例'}</button></div>

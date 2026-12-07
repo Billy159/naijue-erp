@@ -248,23 +248,13 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
           await client.query(`DELETE FROM naijue_erp.label_size_default_mapping WHERE size_group_id = $1::uuid AND fit_id IS NOT DISTINCT FROM $2::uuid AND garment_scope = $3::text AND size_id = $4::uuid`, [sizeGroupId, fitId, input.garmentScope, sizeId]);
           continue;
         }
-        if (fitId === null) {
-          await client.query(
-            `INSERT INTO naijue_erp.label_size_default_mapping (id, size_group_id, fit_id, garment_scope, size_id, offline_model, offline_spec, updated_by_account_id, updated_at)
-             VALUES ($1::uuid, $2::uuid, NULL, $3::text, $4::uuid, $5::text, $6::text, $7::uuid, $8::timestamptz)
-             ON CONFLICT (size_group_id, garment_scope, size_id) WHERE fit_id IS NULL DO UPDATE
-             SET offline_model = EXCLUDED.offline_model, offline_spec = EXCLUDED.offline_spec, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at`,
-            [randomUUID(), sizeGroupId, input.garmentScope, sizeId, model, spec, auth.accountId, nowIso],
-          );
-        } else {
-          await client.query(
-            `INSERT INTO naijue_erp.label_size_default_mapping (id, size_group_id, fit_id, garment_scope, size_id, offline_model, offline_spec, updated_by_account_id, updated_at)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::uuid, $6::text, $7::text, $8::uuid, $9::timestamptz)
-             ON CONFLICT (size_group_id, fit_id, garment_scope, size_id) WHERE fit_id IS NOT NULL DO UPDATE
-             SET offline_model = EXCLUDED.offline_model, offline_spec = EXCLUDED.offline_spec, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at`,
-            [randomUUID(), sizeGroupId, fitId, input.garmentScope, sizeId, model, spec, auth.accountId, nowIso],
-          );
-        }
+        await client.query(
+          `INSERT INTO naijue_erp.label_size_default_mapping (id, size_group_id, fit_id, garment_scope, size_id, offline_model, offline_spec, updated_by_account_id, updated_at)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::uuid, $6::text, $7::text, $8::uuid, $9::timestamptz)
+           ON CONFLICT (size_group_id, COALESCE(fit_id, '00000000-0000-0000-0000-000000000000'::uuid), garment_scope, size_id) DO UPDATE
+           SET offline_model = EXCLUDED.offline_model, offline_spec = EXCLUDED.offline_spec, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at`,
+          [randomUUID(), sizeGroupId, fitId, input.garmentScope, sizeId, model, spec, auth.accountId, nowIso],
+        );
       }
     });
   }
