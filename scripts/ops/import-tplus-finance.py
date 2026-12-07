@@ -351,8 +351,13 @@ def read_writeoff_sheet(path: Path) -> dict[str, list[tuple[str | None, str]]]:
 
 def pick(rec: dict[str, Any], *keys: str) -> Any:
     for k in keys:
-        if k in rec and rec[k] not in (None, ""):
-            return rec[k]
+        if k in rec:
+            v = rec[k]
+            if v is None:
+                continue
+            if isinstance(v, str) and v.strip() == "":
+                continue
+            return v
     return None
 
 
@@ -814,8 +819,10 @@ class FinanceImporter:
                         bdate = "2024-07-01"
                     acc_id = self.resolve_account(raw_acc)
                     if not acc_id:
-                        if amt != 0:
-                            raise ValueError(f"资金期初余额存在无法识别的账户: {raw_acc!r} (金额={amt})")
+                        if clean_str(raw_acc) or amt != 0:
+                            raise ValueError(
+                                f"资金期初余额存在无法识别的账户: {raw_acc!r} (金额={amt})，中止重导以防误删更名账户原有期初余额"
+                            )
                         continue
                     if acc_id in fund_totals:
                         prev_date, prev_amt = fund_totals[acc_id]
@@ -853,6 +860,8 @@ class FinanceImporter:
         if party_file:
             party_totals: dict[tuple[str, str], tuple[str, Decimal]] = {}
             blank_parties: set[tuple[str, str]] = set()
+            combined_sheet_parties: set[tuple[str, str]] = set()
+            detail_sheet_parties: set[tuple[str, str]] = set()
             saw_ar_sheet = False
             saw_ap_sheet = False
             saw_combined_sheet = False
@@ -865,10 +874,11 @@ class FinanceImporter:
                 sheet_cols = set(rows[0].keys())
                 title_ar = "应收" in sheet_name and "应付" not in sheet_name
                 title_ap = "应付" in sheet_name and "应收" not in sheet_name
+                title_combined = "往来" in sheet_name or ("应收" in sheet_name and "应付" in sheet_name)
                 has_ar_cols = any(c in sheet_cols for c in ar_only_cols)
                 has_ap_cols = any(c in sheet_cols for c in ap_only_cols)
                 has_net_cols = "净应收" in sheet_cols
-                if has_net_cols or (has_ar_cols and has_ap_cols) or ("往来" in sheet_name and not title_ar and not title_ap and "期初余额" in sheet_cols):
+                if has_net_cols or (has_ar_cols and has_ap_cols) or (title_combined and not title_ar and not title_ap and "期初余额" in sheet_cols):
                     is_ar_sheet, is_ap_sheet = False, False
                 elif (title_ar and not has_ap_cols) or (not title_ar and not title_ap and has_ar_cols and not has_ap_cols):
                     is_ar_sheet, is_ap_sheet = True, False
@@ -997,9 +1007,15 @@ class FinanceImporter:
                         continue
                     party = self.resolve_party(code_raw, name_raw, prefer=prefer)
                     if not party:
-                        if net_delta != 0:
-                            raise ValueError(f"往来期初余额 [{sheet_name}] 存在无法识别的往来单位: code={code_raw!r}, name={name_raw!r} (净额={net_delta})")
+                        if clean_str(code_raw) or clean_str(name_raw) or net_delta != 0:
+                            raise ValueError(
+                                f"往来期初余额 [{sheet_name}] 存在无法识别的往来单位: code={code_raw!r}, name={name_raw!r} (净额={net_delta})，中止重导以防误删更名单位原有期初余额"
+                            )
                         continue
+                    if is_ar_sheet or is_ap_sheet:
+                        detail_sheet_parties.add(party)
+                    else:
+                        combined_sheet_parties.add(party)
                     raw_bdate = pick(rec, "期初日期", "日期")
                     if clean_str(raw_bdate):
                         bdate = parse_date(raw_bdate)
@@ -1026,6 +1042,12 @@ class FinanceImporter:
                         saw_combined_sheet = True
             if parsed_party_sheets == 0 or not party_totals:
                 raise ValueError(f"往来期初余额工作簿 {party_file.name} 未解析出任何有效往来单位期初余额，拒绝清空已有往来期初余额")
+            overlap_parties = combined_sheet_parties & detail_sheet_parties
+            if overlap_parties:
+                op0 = next(iter(sorted(overlap_parties)))
+                raise ValueError(
+                    f"往来期初余额工作簿 {party_file.name} 中往来单位 {op0[0]}:{op0[1]} 同时出现在合并期初页与应收/应付分项页中，拒绝重复累加，请只保留合并页或分项页之一"
+                )
             ambiguous_parties = set(party_totals.keys()) & blank_parties
             if ambiguous_parties:
                 ap0 = next(iter(sorted(ambiguous_parties)))
