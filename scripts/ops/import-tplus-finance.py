@@ -178,21 +178,40 @@ def rows_as_dicts(
     required_any_cols: tuple[str, ...] = (),
 ) -> list[dict[str, str]]:
     header_idx = -1
+    substring_match_idx = -1
+    fallback_candidate_idx = -1
     for i, r in enumerate(raw_rows[:10]):
-        if len(r) >= 2 and any(v.lstrip("*").strip() == header_match or (len(v) <= 24 and header_match in v) for v in r.values()):
-            header_idx = i
-            break
+        if len(r) < 2:
+            continue
+        exact_hit = any(v.lstrip("*").strip() == header_match for v in r.values())
+        sub_hit = exact_hit or any(len(v) <= 24 and header_match in v for v in r.values())
+        if not sub_hit:
+            continue
+        cand_vals = {name.lstrip("*").strip() for name in r.values()}
+        has_all = all(col in cand_vals for col in required_all_cols)
+        has_any = (not required_any_cols) or any(col in cand_vals for col in required_any_cols)
+        if has_all and has_any:
+            if exact_hit:
+                header_idx = i
+                break
+            if substring_match_idx < 0:
+                substring_match_idx = i
+        elif fallback_candidate_idx < 0:
+            fallback_candidate_idx = i
+    if header_idx < 0 and substring_match_idx >= 0:
+        header_idx = substring_match_idx
     if header_idx < 0:
+        if fallback_candidate_idx >= 0:
+            fb_vals = {name.lstrip("*").strip() for name in raw_rows[fallback_candidate_idx].values()}
+            for col in required_all_cols:
+                if col not in fb_vals:
+                    raise ValueError(f"Unrecognized worksheet format: required column {col!r} not found")
+            if required_any_cols and not any(col in fb_vals for col in required_any_cols):
+                raise ValueError(f"Unrecognized worksheet format: none of required columns {required_any_cols!r} found")
         if require_header or any(r for r in raw_rows):
             raise ValueError(f"Unrecognized worksheet format: required header {header_match!r} not found")
         return []
     headers = {idx: name.lstrip("*").strip() for idx, name in raw_rows[header_idx].items()}
-    header_vals = set(headers.values())
-    for col in required_all_cols:
-        if col not in header_vals:
-            raise ValueError(f"Unrecognized worksheet format: required column {col!r} not found")
-    if required_any_cols and not any(col in header_vals for col in required_any_cols):
-        raise ValueError(f"Unrecognized worksheet format: none of required columns {required_any_cols!r} found")
     result: list[dict[str, str]] = []
     for r in raw_rows[header_idx + 1:]:
         if not r:
@@ -450,6 +469,7 @@ def build_migration_sql(
             f"INSERT INTO naijue_erp.finance_category (id, kind, code, name, parent_id, stat_group, is_leaf, enabled, version) "
             f"VALUES ({sql_str(cid)}::uuid, 'EXPENSE', {sql_str(code)}, {sql_str(name)}, NULL, {sql_str(group)}, {'true' if is_leaf else 'false'}, {'true' if enabled else 'false'}, 1) "
             f"ON CONFLICT (kind, code) DO UPDATE SET name = EXCLUDED.name, stat_group = EXCLUDED.stat_group, "
+            f"enabled = EXCLUDED.enabled, "
             f"is_leaf = (EXCLUDED.is_leaf AND NOT EXISTS (SELECT 1 FROM naijue_erp.finance_category ch WHERE ch.parent_id = naijue_erp.finance_category.id)) "
             f"WHERE naijue_erp.finance_category.version = 1;"
         )
@@ -486,7 +506,7 @@ def build_migration_sql(
         lines.append(
             f"INSERT INTO naijue_erp.finance_category (id, kind, code, name, parent_id, stat_group, is_leaf, enabled, version) "
             f"VALUES ({sql_str(cid)}::uuid, 'INCOME', {sql_str(code)}, {sql_str(name)}, NULL, 'INCOME_OTHER', {'true' if is_leaf else 'false'}, {'true' if enabled else 'false'}, 1) "
-            f"ON CONFLICT (kind, code) DO UPDATE SET name = EXCLUDED.name WHERE naijue_erp.finance_category.version = 1;"
+            f"ON CONFLICT (kind, code) DO UPDATE SET name = EXCLUDED.name, enabled = EXCLUDED.enabled WHERE naijue_erp.finance_category.version = 1;"
         )
         stats["income_categories"] += 1
 
