@@ -389,7 +389,8 @@ function Invoke-BtPrintBatch($job){
       if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
       $qty=[Math]::Max(1,[int]$item.quantity)
       try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}; try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
-      $doc.PrintSetup.IdenticalCopiesOfLabel=$qty
+      if(-not $doc.PrintSetup.SupportsIdenticalCopies){ throw '该模板的「相同标签份数」设为由数据源控制，无法按 ERP 指定张数打印；请点击「在 BarTender 中打开」，在打印设置里将份数改为手动输入后保存同步' }
+      try{ $doc.PrintSetup.IdenticalCopiesOfLabel=$qty }catch{ throw '该模板不支持设置打印份数，请点击「在 BarTender 中打开」，在打印设置里将份数改为手动输入后保存同步' }
       if($jobKey -and (-not $walWritten)){ Write-JobLog $jobKey 'PENDING'; $script:PendingPrintJobs[$jobKey]=$true; $walWritten=$true }
       $res=$doc.Print('NaijueLabelJob',30000)
       if($res -ne [Seagull.BarTender.Print.Result]::Success){ if($walWritten -and $printed -eq 0 -and $res -eq [Seagull.BarTender.Print.Result]::Failure){ try{ Write-JobLog $jobKey 'FAILED'; $script:PendingPrintJobs.Remove($jobKey) }catch{} }; throw ('BarTender 打印失败或超时: '+[string]$res) }
@@ -417,7 +418,7 @@ function Invoke-BtPreview($req){
     $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
     if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
     try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}; try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
-    $doc.PrintSetup.IdenticalCopiesOfLabel=1
+    if($doc.PrintSetup.SupportsIdenticalCopies){ try{ $doc.PrintSetup.IdenticalCopiesOfLabel=1 }catch{} }
     try{ $doc.ExportPrintPreviewToFile($prevDir,'preview_%PageNumber%.png',[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[System.Drawing.Color]::White,[Seagull.BarTender.Print.OverwriteOptions]::Overwrite,$true,$true,[ref]$null) | Out-Null }catch{}
     $pngFile=Get-ChildItem -LiteralPath $prevDir -Filter '*.png' | Sort-Object Name | Select-Object -First 1
     if(-not $pngFile){
