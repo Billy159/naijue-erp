@@ -84,7 +84,7 @@ function PartyPage(props: PartyRuntimeProps & { controller: PartyMaintenanceCont
       {title:'名称',dataIndex:'name'}, {title:'编码',dataIndex:'code'},
       ...(controller.kind==='CUSTOMER'?[
         {title:'客户价格等级',render:(_:unknown,row:PartyRecord)=>customerPriceTierLabel(row.priceTier)},
-        {title:'销售信用额度',align:'right' as const,render:(_:unknown,row:PartyRecord)=>row.creditLimit!=null?'¥'+Number(row.creditLimit).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}):<span className="sale-muted">不限</span>}
+        {title:'销售信用额度',align:'right' as const,render:(_:unknown,row:PartyRecord)=>{if(row.creditLimit==null)return <span className="sale-muted">不限</span>;const [whole='0',frac='00']=row.creditLimit.split('.');return `¥${whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')}.${frac.padEnd(2,'0').slice(0,2)}`;}}
       ]:[]),
       {title:'状态',width:100,render:(_,row)=><Tag className={`iw-status ${row.enabled?'normal':'off'}`}>{row.enabled?'正常':'已停用'}</Tag>}, {title:'操作',width:76,render:(_,row)=><div className="bs-row-actions"><Button type="text" size="small" disabled={blocked||busy} onClick={()=>activate(()=>{void controller.openExisting(row.id,'EDIT');})}>编辑</Button></div>}
     ]}/></div>

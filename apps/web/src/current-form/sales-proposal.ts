@@ -950,15 +950,33 @@ export class SalesProposalSession {
     if (oldTier === nextTier && !(draft.customer === null && nextTier !== 'retail_price')) return false;
     return draft.lines.length > 0 || !!lineEdit || Object.values(entries).flat().some(entry => !!entry.product);
   }
+  prepareCustomerChange(id: string): ((recalculatePrices: boolean) => Promise<boolean>) | null {
+    const p = this.#state.picker;
+    if (this.#state.disposed || !this.#scope.active || p?.kind !== 'customer' || (p.phase !== 'ready' && !p.appendingCandidates)) return null;
+    const nextCustomer = p.result?.items.find(row => row.id === id) as CurrentSalesReferenceItem | undefined;
+    if (!nextCustomer) return null;
+    const expectedHallId = this.#state.draft.hall?.id ?? null;
+    this.closePicker();
+    let consumed = false;
+    return (recalculatePrices: boolean) => {
+      if (consumed || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return Promise.resolve(false);
+      consumed = true;
+      return this.#applyCustomerCandidate(nextCustomer, recalculatePrices);
+    };
+  }
   async applyCustomerSelection(id: string, recalculatePrices: boolean): Promise<boolean> {
     const p = this.#state.picker;
     if (this.#state.disposed || p?.kind !== 'customer' || (p.phase !== 'ready' && !p.appendingCandidates)) return false;
     const nextCustomer = p.result?.items.find(row => row.id === id) as CurrentSalesReferenceItem | undefined;
     if (!nextCustomer) return false;
+    this.closePicker();
+    return this.#applyCustomerCandidate(nextCustomer, recalculatePrices);
+  }
+  async #applyCustomerCandidate(nextCustomer: CurrentSalesReferenceItem, recalculatePrices: boolean): Promise<boolean> {
+    if (this.#state.disposed || !this.#scope.active) return false;
     const refreshSeq = ++this.#customerRefreshSeq;
     this.#customerRefreshing = false;
     this.#touchedDefaults.add('customer');
-    this.closePicker();
     let draft = this.#state.draft;
     const expectedHallId = draft.hall?.id ?? null;
     const oldTier = draft.customer?.priceTier ?? this.#lastCustomerTier ?? 'retail_price';
