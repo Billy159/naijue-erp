@@ -640,25 +640,25 @@ def build_migration_sql(
             else:
                 ps_grouped[num]["payable"] = Decimal(ps_grouped[num]["payable"]) + amt  # type: ignore[arg-type]
 
-        ps_extra_payments: list[tuple[str, str, str, str, str, Decimal]] = []
+        ps_extra_payments: list[tuple[str, str, str, str, str, Decimal, str | None]] = []
         ps_non_supplier_adjusts: list[tuple[str, str, str, str, Decimal, str | None]] = []
         for num, info in ps_grouped.items():
             if num in ps_unmatched_cash:
                 raise ValueError(f"Unmatched payment account on purchase document {num}; aborting to avoid stale bridge/ledger rows")
             sup_code = str(info["sup_code"])
             sup_name = str(info["sup_name"])
-            sup_id = sup_by_code.get(sup_code) or sup_by_name.get(sup_name)
+            if not (sup_code or sup_name):
+                raise ValueError(f"Missing supplier/counterparty on purchase document {num}")
+            # Always resolve exact code across ALL 3 party tables before any name fallback
+            pkind, pid = resolve_party(sup_code, sup_name, "SUPPLIER")
             payable = Decimal(info["payable"])  # type: ignore[arg-type]
             cash_rows = ps_cash_by_num.get(num, [])
-            if not sup_id:
-                if not (sup_code or sup_name):
-                    raise ValueError(f"Missing supplier/counterparty on purchase document {num}")
+            if pkind != "SUPPLIER":
                 # Counterparty is not in naijue_erp.supplier (e.g. non-supplier vendor or retail return):
                 # clear any stale bridge row and record payable + every cash leg via finance_document so zero yuan is lost.
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = {sql_str(num)};"
                 )
-                pkind, pid = resolve_party(sup_code, sup_name, "OTHER_PARTY")
                 if payable != ZERO:
                     ps_non_supplier_adjusts.append((
                         num,
@@ -679,7 +679,7 @@ def build_migration_sql(
                     if c_amt != ZERO:
                         cash_key = f"{num}#CASH{cash_idx}"
                         current_extra_nums.append(f"T-{cash_key}")
-                        ps_extra_payments.append((cash_key, str(info["date"]), pkind, pid, c_acc, c_amt))
+                        ps_extra_payments.append((cash_key, str(info["date"]), pkind, pid, c_acc, c_amt, None))
                 if current_extra_nums:
                     keep_arr = "ARRAY[" + ",".join(sql_str(n) for n in current_extra_nums) + "]::text[]"
                     lines.append(
@@ -695,11 +695,18 @@ def build_migration_sql(
                     )
                 stats["non_supplier_purchase_docs"] += 1
                 continue
-            # Clear any stale non-supplier fallback doc if supplier was later added to naijue_erp.supplier
+            sup_id = pid
+            # Guard transition from non-supplier fallback docs into purchase_ap_bridge:
+            # if an operator already edited/re-approved T-{num}-PS or T-{num}#CASH1 (version > 1), do not duplicate into the bridge!
+            edited_fallback_guard = (
+                f"NOT EXISTS (SELECT 1 FROM naijue_erp.finance_document d "
+                f"WHERE d.origin_kind = 'TPLUS_HISTORY' AND d.version > 1 "
+                f"AND d.number IN ({sql_str(f'T-{num}-PS')}, {sql_str(f'T-{num}#CASH1')}))"
+            )
             lines.append(
                 f"DELETE FROM naijue_erp.finance_document "
                 f"WHERE number = {sql_str(f'T-{num}-PS')} AND origin_kind = 'TPLUS_HISTORY' "
-                f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                f"AND doc_kind = 'PARTY_ADJUST' AND version = 1 AND {edited_fallback_guard};"
             )
             # Keep 1st settlement account on bridge row; preserve 2nd+ accounts (both positive payments & negative return refunds) as separate docs so every account and AP net conserve exactly
             cash_paid, cash_acc = (cash_rows[0] if cash_rows else (ZERO, None))
@@ -708,20 +715,20 @@ def build_migration_sql(
                 if extra_amt != ZERO:
                     cash_key = f"{num}#CASH{extra_idx}"
                     current_extra_nums.append(f"T-{cash_key}")
-                    ps_extra_payments.append((cash_key, str(info["date"]), "SUPPLIER", sup_id, extra_acc, extra_amt))
+                    ps_extra_payments.append((cash_key, str(info["date"]), "SUPPLIER", sup_id, extra_acc, extra_amt, edited_fallback_guard))
             # Remove any stale untouched version=1 extra purchase cash docs if a re-run reduced the split count
             if current_extra_nums:
                 keep_arr = "ARRAY[" + ",".join(sql_str(n) for n in current_extra_nums) + "]::text[]"
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
                     f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(num)} "
-                    f"AND number LIKE {sql_str(f'T-{num}#CASH%')} AND NOT (number = ANY({keep_arr}));"
+                    f"AND number LIKE {sql_str(f'T-{num}#CASH%')} AND NOT (number = ANY({keep_arr})) AND {edited_fallback_guard};"
                 )
             else:
                 lines.append(
                     f"DELETE FROM naijue_erp.finance_document "
                     f"WHERE origin_kind = 'TPLUS_HISTORY' AND version = 1 AND source_number = {sql_str(num)} "
-                    f"AND number LIKE {sql_str(f'T-{num}#CASH%')};"
+                    f"AND number LIKE {sql_str(f'T-{num}#CASH%')} AND {edited_fallback_guard};"
                 )
             if payable == ZERO and cash_paid == ZERO:
                 lines.append(
@@ -732,9 +739,10 @@ def build_migration_sql(
             lines.append(
                 f"INSERT INTO naijue_erp.finance_purchase_ap_bridge "
                 f"(id, number, business_date, business_type, supplier_id, payable_amount, cash_paid_amount, payment_account_id, warehouse_name, note, status) "
-                f"VALUES ({sql_str(bid)}::uuid, {sql_str(num)}, {sql_str(str(info['date']))}::date, {sql_str(str(info['btype']))}, "
+                f"SELECT {sql_str(bid)}::uuid, {sql_str(num)}, {sql_str(str(info['date']))}::date, {sql_str(str(info['btype']))}, "
                 f"{sql_str(sup_id)}::uuid, {payable}, {cash_paid}, {sql_str(cash_acc) + '::uuid' if cash_acc else 'NULL'}, "
-                f"{sql_str(info['wh'] if isinstance(info['wh'], str) else None)}, {sql_str(info['note'] if isinstance(info['note'], str) else None)}, 'APPROVED') "
+                f"{sql_str(info['wh'] if isinstance(info['wh'], str) else None)}, {sql_str(info['note'] if isinstance(info['note'], str) else None)}, 'APPROVED' "
+                f"WHERE {edited_fallback_guard} "
                 f"ON CONFLICT (number) DO UPDATE SET business_date = EXCLUDED.business_date, business_type = EXCLUDED.business_type, "
                 f"supplier_id = EXCLUDED.supplier_id, payable_amount = EXCLUDED.payable_amount, cash_paid_amount = EXCLUDED.cash_paid_amount, "
                 f"payment_account_id = EXCLUDED.payment_account_id, warehouse_name = EXCLUDED.warehouse_name, note = EXCLUDED.note;"
@@ -764,6 +772,7 @@ def build_migration_sql(
         settlements: list[tuple[str, Decimal]] | None = None,
         require_parent_synced_number: str | None = None,
         forbid_edited_parent_number: str | None = None,
+        where_sql_guard: str | None = None,
     ) -> None:
         if total_amount <= ZERO:
             return
@@ -788,6 +797,8 @@ def build_migration_sql(
                 f"SELECT 1 FROM naijue_erp.finance_document p "
                 f"WHERE p.number = {sql_str(forbid_edited_parent_number)} AND p.version > 1)"
             )
+        elif where_sql_guard:
+            src_clause = f"SELECT {values_sql} WHERE {where_sql_guard}"
         else:
             src_clause = f"VALUES ({values_sql})"
         lines.append(
@@ -891,7 +902,7 @@ def build_migration_sql(
             note=f"[原T+非供应商进货单挂账] {pnote or pnum}",
             source_number=pnum,
         )
-    for cash_key, pdate, pkind, pid, acc_id, amt in (ps_extra_payments if os.path.exists(purchase_xlsx) else []):
+    for cash_key, pdate, pkind, pid, acc_id, amt, sql_guard in (ps_extra_payments if os.path.exists(purchase_xlsx) else []):
         is_refund = amt < ZERO
         abs_amt = abs(amt)
         emit_finance_doc(
@@ -905,6 +916,7 @@ def build_migration_sql(
             note="T+ 采购退货多账户现结补充退款" if is_refund else "T+ 进货单多账户现结补充付款",
             source_number=cash_key.split("#")[0],
             settlements=[(acc_id, abs_amt)],
+            where_sql_guard=sql_guard,
         )
 
     # 6. Expenses (单据/费用单.xlsx: 费用单 + 现结)
