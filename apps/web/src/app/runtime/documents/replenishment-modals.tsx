@@ -30,7 +30,7 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
     <StandardOverlay title={`打印预览 · ${order.number}（${order.storeName}）`} closeLabel="关闭打印预览" close={closeModal} closePlacement="header" width={900} footer={
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
         <span style={{ fontSize: 12, color: '#86909c' }}>仅点「确认已出纸」才会标记已打印；未确认直接关闭将释放占用，继续交由自动打印</span>
-        <div style={{ display: 'flex', gap: 8 }}><Button disabled={busy} onClick={closeModal}>关闭</Button><Button loading={busy} onClick={() => void markDone()}>确认已出纸</Button><Button type="primary" loading={busy} onClick={() => void triggerPrint()}>打印</Button></div>
+        <div style={{ display: 'flex', gap: 8 }}><Button disabled={busy} onClick={closeModal}>关闭</Button><Button disabled={!claimed} loading={busy} onClick={() => void markDone()}>确认已出纸</Button><Button type="primary" loading={busy} onClick={() => void triggerPrint()}>打印</Button></div>
       </div>
     }>
       {err && <Alert type="error" content={err} style={{ marginBottom: 10 }} />}

@@ -10,10 +10,17 @@ import { Pagination } from '../common/ui/pagination.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentSettingsModal, ReplenishmentShipModal } from './replenishment-modals.tsx';
 import { SourceDate, SourceSingle } from './source-controls.tsx';
 
+const LS_ERP_RETRY = 'naijue.replenish.erp.retryWithdraws';
+export function readErpRetryWithdraws(): { id: string; number: string }[] {
+  try { const raw = JSON.parse(localStorage.getItem(LS_ERP_RETRY) ?? '[]'); return Array.isArray(raw) ? raw.filter((x): x is { id: string; number: string } => Boolean(x && typeof x.id === 'string' && typeof x.number === 'string')) : []; } catch { return []; }
+}
+export function writeErpRetryWithdraws(items: readonly { id: string; number: string }[]): void {
+  try { localStorage.setItem(LS_ERP_RETRY, JSON.stringify(items)); } catch {}
+}
 export interface ReplenishmentListViewState { draft: ReplenishmentListFilter; applied: ReplenishmentListFilter; page: number; pageSize: 20 | 50 | 100 | 200; more: boolean; retryWithdraws: { id: string; number: string }[] }
 export function newReplenishmentListViewState(): ReplenishmentListViewState {
   const empty: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' };
-  return { draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20, more: false, retryWithdraws: [] };
+  return { draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20, more: false, retryWithdraws: readErpRetryWithdraws() };
 }
 
 const STATUS_OPTS = [{ value: 'PENDING', label: '待处理' }, { value: 'COMPLETED', label: '已完成' }];
@@ -66,7 +73,7 @@ export function ReplenishmentList(p: { scope: ReadScope; role: 'ADMIN' | 'WAREHO
 
   const handleReset = () => { const e: ReplenishmentListFilter = { startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' }; setDraft(e); loadList(e, 1, p.view.pageSize); };
   const handleOpenPrint = async (id: string) => { try { setPrintOrder((await p.client.getDetail(id, p.scope.signal)).order); } catch (err) { p.notify(err instanceof Error ? err.message : '读取打印数据失败'); } };
-  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(id); p.view.retryWithdraws = p.view.retryWithdraws.filter(x => x.id !== id); setRetryWithdraws([...p.view.retryWithdraws]); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { if (!p.view.retryWithdraws.some(x => x.id === id)) p.view.retryWithdraws = [...p.view.retryWithdraws, { id, number }]; setRetryWithdraws([...p.view.retryWithdraws]); p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
+  const handleWithdraw = async (id: string, number: string) => { if (withdrawingRef.current) return; withdrawingRef.current = true; p.onWritingChange?.(true); if (!p.view.retryWithdraws.some(x => x.id === id)) { p.view.retryWithdraws = [...p.view.retryWithdraws, { id, number }]; writeErpRetryWithdraws(p.view.retryWithdraws); setRetryWithdraws([...p.view.retryWithdraws]); } try { const r = await p.client.withdrawOrder(id); p.view.retryWithdraws = p.view.retryWithdraws.filter(x => x.id !== id); writeErpRetryWithdraws(p.view.retryWithdraws); setRetryWithdraws([...p.view.retryWithdraws]); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (err) { p.notify(err instanceof Error ? err.message : '撤回失败，可点击重试恢复原单'); } finally { withdrawingRef.current = false; p.onWritingChange?.(false); } };
 
   return (
     <section className="tc-workbench tc-list" data-document-list="replenishment">

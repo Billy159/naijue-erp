@@ -20,13 +20,20 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
     setError(''); const signal = p.scope.signal;
     void p.client.getDetail(p.id, signal).then(r => { if (!signal.aborted) setOrder(r.order); }, err => { if (signal.aborted) return; if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err); else setError(err instanceof Error ? err.message : '补货单详情读取失败'); });
   }, [p.id, p.scope, tick]);
+  useEffect(() => {
+    if (!order || order.printStatus !== 'PENDING') return;
+    const waitMs = new Date(order.printReadyAt).getTime() - Date.now() + 800;
+    if (waitMs <= 0 || waitMs > 3_600_000) return;
+    const t = window.setTimeout(() => setTick(v => v + 1), waitMs);
+    return () => window.clearTimeout(t);
+  }, [order?.id, order?.printStatus, order?.printReadyAt]);
 
   if (error) return <div className="iw-state" role="alert">{error} <button type="button" className="btn" onClick={() => setTick(v => v + 1)}>重试</button></div>;
   if (!order) return <p className="iw-state" role="status">正在读取补货单…</p>;
   const isDone = order.status === 'COMPLETED', groups = buildReplenishmentMatrixGroups(order.lines);
   const styleCount = new Set(order.lines.map(l => l.productId)).size;
   const handleRevert = async () => { try { await p.client.revertOrder(order.id, p.scope.signal); p.notify(`${order.number} 已退回待处理`); setTick(v => v + 1); } catch (e) { p.notify(e instanceof Error ? e.message : '退回失败'); } };
-  const handleWithdraw = async () => { p.onWritingChange?.(true); try { const r = await p.client.withdrawOrder(order.id); p.onWithdrawSucceeded?.(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { p.onWithdrawFailed?.({ id: order.id, number: order.number }); p.notify(e instanceof Error ? e.message : '撤回失败，可重试或返回列表点击重试恢复'); } finally { p.onWritingChange?.(false); } };
+  const handleWithdraw = async () => { p.onWritingChange?.(true); p.onWithdrawFailed?.({ id: order.id, number: order.number }); try { const r = await p.client.withdrawOrder(order.id); p.onWithdrawSucceeded?.(order.id); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWritingChange?.(false); p.onWithdrawnToEdit(r.order); } catch (e) { p.notify(e instanceof Error ? e.message : '撤回失败，可重试或返回列表点击重试恢复'); } finally { p.onWritingChange?.(false); } };
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     if (!order.sourceWarehouseId || !order.targetWarehouseId) { p.notify('缺少多立方总仓或营业厅默认仓库配置'); return; }
     const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
