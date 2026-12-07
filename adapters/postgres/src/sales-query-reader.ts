@@ -200,8 +200,12 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
     // Hall migration provenance serves archival output, not the ordinary edit form.
     const includeHistoricalEvidence = mode === "FULL" && this.ordinaryDetail !== undefined;
     const parameters = parseSalesDetailQuery(read.parameters); const p = new Predicate(checkedSalesReadScope(read.scope)); p.target(parameters.salesId);
+    const targetPartIndex = p.parts.length - 1;
+    const targetParam = `$${p.values.length}::uuid`;
     return this.snapshot(read.signal, async (query, client) => {
       await addOrdinaryDetailScopeOn(this.ordinaryDetail, 'sales', read, p, query, client, activeSalesRead, rowOf);
+      const balanceScopeWhere = p.parts.map((part, index) => index === targetPartIndex ? `${targetParam} IS NOT NULL` : part).join(" AND ");
+      const balanceScopeValues = [...p.values];
       const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, c.price_tier AS customer_price_tier, c.credit_limit::text AS customer_credit_limit, sp.name AS salesperson_name
         FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.hall hall ON hall.id = h.hall_id
         JOIN naijue_erp.warehouse wh ON wh.id = h.warehouse_id JOIN naijue_erp.customer c ON c.id = h.customer_id
@@ -246,10 +250,9 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       }
       let customerPricing: SalesDetailCustomerPricing | undefined;
       if (row.customer_price_tier !== undefined) {
-        const bp = new Predicate(checkedSalesReadScope(read.scope));
-        bp.values.push(header.customerId);
-        const customerParam = `$${bp.values.length}::uuid`;
-        const balanceRows = (await query(`/* sales-detail:customer-balance */ SELECT ROUND(COALESCE(SUM(h.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)), 0)::numeric, 2)::text AS customer_balance FROM naijue_erp.sales_header h WHERE ${bp.where()} AND h.customer_id = ${customerParam} AND h.status = 'APPROVED' AND h.stock_basis = 'RUNTIME_LEDGER'`, bp.values)).rows;
+        const balanceValues = [...balanceScopeValues, header.customerId];
+        const customerParam = `$${balanceValues.length}::uuid`;
+        const balanceRows = (await query(`/* sales-detail:customer-balance */ SELECT ROUND(COALESCE(SUM(h.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)), 0)::numeric, 2)::text AS customer_balance FROM naijue_erp.sales_header h WHERE ${balanceScopeWhere} AND h.customer_id = ${customerParam} AND h.status = 'APPROVED' AND h.stock_basis = 'RUNTIME_LEDGER'`, balanceValues)).rows;
         const balanceVal = balanceRows[0]?.customer_balance;
         customerPricing = {
           priceTier: isCustomerPriceTier(row.customer_price_tier) ? row.customer_price_tier : DEFAULT_CUSTOMER_PRICE_TIER,
