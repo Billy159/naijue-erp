@@ -26,7 +26,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [templateOverrides, setTemplateOverrides] = useState<Readonly<Record<string, LabelTemplateMeta>>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [editSession, setEditSession] = useState<{ editId: string; productId: string; fileName: string; careWidth: string | null; changed: boolean; bytesBase64?: string } | null>(null);
+  const [editSession, setEditSession] = useState<{ editId: string; productId: string; fileName: string; careWidth: string | null; initialSha256: string; changed: boolean; bytesBase64?: string } | null>(null);
   const [syncingEdit, setSyncingEdit] = useState(false);
 
   const effectiveItems = useMemo(() => batch.readyItems.map(it => {
@@ -98,7 +98,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       const shaMap = await syncTemplatesToLocalBridge(api, [selectedItem.template]);
       const actualSha = shaMap.get(labelTemplateCacheKey(selectedItem.template)) ?? selectedItem.template.sha256;
       const opened = await openLabelInBarTender({ sha256: actualSha, fileName: selectedItem.template.fileName });
-      setEditSession({ editId: opened.editId, productId: selectedItem.productId, fileName: selectedItem.template.fileName, careWidth: selectedItem.template.careWidth, changed: false });
+      setEditSession({ editId: opened.editId, productId: selectedItem.productId, fileName: selectedItem.template.fileName, careWidth: selectedItem.template.careWidth, initialSha256: opened.initialSha256, changed: false });
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '打开 BarTender 失败'); }
   };
 
@@ -112,7 +112,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         setErrorMsg('当前本地文件与打开时一致，无需同步');
         return;
       }
-      const updated = await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, bytes: base64ToUint8(latest.bytesBase64) });
+      const updated = await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: editSession.careWidth, expectedSha256: editSession.initialSha256, bytes: base64ToUint8(latest.bytesBase64) });
       setTemplateOverrides(prev => ({ ...prev, [updated.productId]: updated }));
       setEditSession(null); setSuccessMsg(`已同步新版模板「${updated.fileName}」(v${updated.version})，当前打印窗口已自动切换为新版`); onTemplateSynced?.();
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '回传模板失败'); }

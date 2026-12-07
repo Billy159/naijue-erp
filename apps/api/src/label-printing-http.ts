@@ -11,7 +11,7 @@ export interface LabelPrintingHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
   readonly store: LabelPrintingStorePort;
 }
-const statuses: Readonly<Record<string, number>> = { FORBIDDEN: 403, NOT_FOUND: 404, INVALID_HTTP_INPUT: 400, INVALID_ID: 400, INVALID_QUERY: 400, INVALID_QUANTITY: 400, INVALID_UPLOAD: 400, MEDIA_TOO_LARGE: 413, FST_ERR_CTP_BODY_TOO_LARGE: 413 };
+const statuses: Readonly<Record<string, number>> = { FORBIDDEN: 403, NOT_FOUND: 404, VERSION_CONFLICT: 409, INVALID_HTTP_INPUT: 400, INVALID_ID: 400, INVALID_QUERY: 400, INVALID_QUANTITY: 400, INVALID_UPLOAD: 400, MEDIA_TOO_LARGE: 413, FST_ERR_CTP_BODY_TOO_LARGE: 413 };
 function checkedActor(v: TransferActor): TransferActor {
   if (!v || typeof v !== "object" || !["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(v.role)) throw new Error("Invalid trusted authentication result");
   return Object.freeze({ accountId: entityId("account", v.accountId), hallId: v.hallId === null ? null : entityId("hall", v.hallId), role: v.role });
@@ -60,7 +60,9 @@ export function createLabelPrintingHttpPlugin(options: LabelPrintingHttpOptions)
       if (!Buffer.isBuffer(req.body)) throw new DomainError("INVALID_UPLOAD", "请以二进制流上传 .btw 文件 (application/octet-stream)");
       const rawW = req.headers["x-label-care-width"];
       const careWidth = typeof rawW === "string" && rawW.trim().length > 0 ? decodeURIComponent(rawW).trim() : null;
-      return reply.send({ template: await store.uploadTemplate(actor, { productId: req.params.productId, labelKind, fileName: decodeHeaderFileName(req.headers["x-label-filename"]), careWidth, bytes: req.body }) });
+      const rawExp = req.headers["x-label-expected-sha256"];
+      const expectedSha256 = typeof rawExp === "string" && /^[a-f0-9]{64}$/.test(rawExp.trim()) ? rawExp.trim() : null;
+      return reply.send({ template: await store.uploadTemplate(actor, { productId: req.params.productId, labelKind, fileName: decodeHeaderFileName(req.headers["x-label-filename"]), careWidth, expectedSha256, bytes: req.body }) });
     });
     app.get<{ Params: { productId: string; labelKind: string } }>("/labels/templates/:productId/:labelKind/file", { exposeHeadRoute: false }, async (req, reply) => {
       assertNoQuery(req.query); const actor = getActor(req), bin = await store.downloadTemplate(actor, req.params.productId, parseLabelKind(req.params.labelKind));

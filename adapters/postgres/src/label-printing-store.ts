@@ -189,7 +189,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     });
   }
 
-  async uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta> {
+  async uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly expectedSha256?: string | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta> {
     const productId = entityId("product", input.productId), fileName = input.fileName.trim();
     requireDomain(fileName.length > 0 && fileName.length <= 255 && /\.btw$/i.test(fileName), "INVALID_UPLOAD", "请上传有效的 .btw 模板文件");
     requireDomain(Buffer.isBuffer(input.bytes) && input.bytes.length > 0 && input.bytes.length <= LABEL_TEMPLATE_MAX_BYTES, "MEDIA_TOO_LARGE", "模板文件不能为空且不能超过 5MB");
@@ -198,10 +198,14 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     requireDomain(detected.warning !== "文件内容不是有效的 BarTender (.btw) 模板", "INVALID_UPLOAD", "文件内容不是有效的 BarTender (.btw) 模板");
     return this.runWrite(actor, true, async (client, auth) => {
       requireDomain((await client.query(`SELECT id FROM naijue_erp.product WHERE id = $1::uuid AND deleted_at IS NULL`, [productId])).rows[0], "NOT_FOUND", "商品不存在或已删除");
+      if (input.expectedSha256) {
+        const cur = (await client.query(`SELECT sha256 FROM naijue_erp.label_template WHERE product_id = $1::uuid AND label_kind = $2::text FOR UPDATE`, [productId, input.labelKind])).rows[0];
+        requireDomain(cur && String(cur.sha256) === input.expectedSha256, "VERSION_CONFLICT", "模板在编辑期间已被其他操作更新，请刷新后重新打开编辑");
+      }
       const row = (await client.query(
         `INSERT INTO naijue_erp.label_template (id, product_id, label_kind, file_name, care_width, sha256, byte_size, btw_bytes, detected_fields, version, updated_by_account_id, updated_at)
          VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::integer, $8::bytea, $9::jsonb, 1, $10::uuid, $11::timestamptz)
-         ON CONFLICT (product_id, label_kind) DO UPDATE SET file_name = EXCLUDED.file_name, care_width = EXCLUDED.care_width, sha256 = EXCLUDED.sha256, byte_size = EXCLUDED.byte_size, btw_bytes = EXCLUDED.btw_bytes, detected_fields = EXCLUDED.detected_fields, version = naijue_erp.label_template.version + 1, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at
+         ON CONFLICT (product_id, label_kind) DO UPDATE SET file_name = EXCLUDED.file_name, care_width = COALESCE(EXCLUDED.care_width, naijue_erp.label_template.care_width), sha256 = EXCLUDED.sha256, byte_size = EXCLUDED.byte_size, btw_bytes = EXCLUDED.btw_bytes, detected_fields = EXCLUDED.detected_fields, version = naijue_erp.label_template.version + 1, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at
          RETURNING id AS template_id, product_id, label_kind, file_name, care_width, sha256, byte_size, version, detected_fields, ${stamp("updated_at")} AS updated_at`,
         [randomUUID(), productId, input.labelKind, fileName, careWidth, sha256, input.bytes.length, input.bytes, JSON.stringify(detected), auth.accountId, this.now()],
       )).rows[0]!;

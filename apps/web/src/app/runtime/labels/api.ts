@@ -28,7 +28,7 @@ export interface LabelApiClient {
   searchProducts(input: { search: string; labelKind: LabelKind; page?: number; pageSize?: number }, signal?: AbortSignal): Promise<{ readonly items: readonly LabelProductSearchItem[]; readonly total: number }>;
   readProductWorkspace(productId: string, labelKind: LabelKind, signal?: AbortSignal): Promise<LabelProductWorkspace>;
   listTemplates(input: { labelKind: LabelKind; search?: string; status?: 'ALL' | 'READY' | 'MISSING'; careWidth?: string | null; page?: number; pageSize?: number }, signal?: AbortSignal): Promise<LabelTemplateListResult>;
-  uploadTemplate(input: { productId: string; labelKind: LabelKind; fileName: string; careWidth?: string | null; bytes: ArrayBuffer | Uint8Array }, signal?: AbortSignal): Promise<LabelTemplateMeta>;
+  uploadTemplate(input: { productId: string; labelKind: LabelKind; fileName: string; careWidth?: string | null; expectedSha256?: string | null; bytes: ArrayBuffer | Uint8Array }, signal?: AbortSignal): Promise<LabelTemplateMeta>;
   downloadTemplateBytes(productId: string, labelKind: LabelKind, signal?: AbortSignal): Promise<{ readonly bytes: Uint8Array; readonly sha256: string | null }>;
   deleteTemplate(productId: string, labelKind: LabelKind, signal?: AbortSignal): Promise<void>;
   readDefaultSizeMappings(signal?: AbortSignal): Promise<{ readonly groups: readonly LabelSizeDefaultGroup[] }>;
@@ -87,6 +87,9 @@ export function createLabelApiClient(apiBase?: string): LabelApiClient {
       };
       if (input.careWidth && input.careWidth.trim().length > 0) {
         headers['X-Label-Care-Width'] = encodeURIComponent(input.careWidth.trim());
+      }
+      if (input.expectedSha256) {
+        headers['X-Label-Expected-Sha256'] = input.expectedSha256;
       }
       const res = await fetch(`${base}/labels/templates/${encodeURIComponent(input.productId)}/${encodeURIComponent(input.labelKind)}/upload`, {
         method: 'POST',
@@ -167,6 +170,9 @@ export async function syncTemplatesToLocalBridge(
   for (const [key, meta] of uniqueByProduct.entries()) {
     if (cached.has(meta.sha256)) { resolvedSha.set(key, meta.sha256); continue; }
     const dl = await api.downloadTemplateBytes(meta.productId, meta.labelKind, signal);
+    if (dl.sha256 && dl.sha256 !== meta.sha256) {
+      throw new Error(`模板「${meta.fileName}」已更新为新版本，请关闭并重新打开打印预览核对后再打印`);
+    }
     const actualSha = dl.sha256 || meta.sha256;
     if (!cached.has(actualSha)) {
       await putLabelBridgeCache({ sha256: actualSha, fileName: meta.fileName, bytesBase64: uint8ToBase64(dl.bytes) }, signal);
