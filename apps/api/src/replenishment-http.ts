@@ -21,7 +21,7 @@ const parseTrackings = (raw: unknown) => {
 const pubConfig = (cfg: Awaited<ReturnType<ReplenishmentStorePort["getConfig"]>>) => ({ publicPath: cfg.publicPath, printWindowStart: cfg.printWindowStart, printWindowEnd: cfg.printWindowEnd, bufferMinutes: cfg.bufferMinutes, sfSenderPhoneLast4: cfg.sfSenderPhoneLast4, sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, printerName: cfg.printerName, printerStatus: cfg.printerStatus, printerErrorMessage: cfg.printerErrorMessage, printerHeartbeatAt: cfg.printerHeartbeatAt, printToken: cfg.printToken });
 
 export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions): FastifyPluginAsync {
-  const { authenticate, store, now } = options, allowRead = limiter(120), allowWrite = limiter(20);
+  const { authenticate, store, now } = options, allowRead = limiter(1200), allowWrite = limiter(120);
   async function resolveTracking(trackingNo: string): Promise<ReplenishmentTrackingResultDto> {
     const cleaned = trackingNo.trim().toUpperCase(), queryUrl = buildDirectTrackingUrl(cleaned), nowIso = now(), nowMs = new Date(nowIso).getTime();
     const cached = await store.getTrackingCache(cleaned);
@@ -36,8 +36,10 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
     const reqActor = async (req: FastifyRequest, reply: FastifyReply) => { const a = await authenticate({ headers: req.headers, method: req.method, url: req.url, ip: req.ip ?? "" }); if (!a) { await reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "请先登录系统" } }); return null; } return a; };
     const reqWh = async (req: FastifyRequest, reply: FastifyReply) => { const a = await reqActor(req, reply); if (!a) return null; if (a.role === "SALESPERSON") { await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权执行此操作" } }); return null; } return a; };
     const reqPub = async (req: FastifyRequest, reply: FastifyReply, write = false) => {
-      const ip = req.raw.socket.remoteAddress ?? "unknown";
-      if (!(write ? allowWrite(`w:${ip}`) : allowRead(`r:${ip}`))) { await reply.code(429).send({ error: { code: "RATE_LIMITED", message: "操作过于频繁，请稍后再试" } }); return false; }
+      const qh = String((req.query as { hallId?: string } | undefined)?.hallId ?? "").trim();
+      const bh = req.body && typeof req.body === "object" ? String((req.body as { hallId?: unknown }).hallId ?? "").trim() : "";
+      const bucket = qh || bh || (req.raw.socket.remoteAddress ?? "unknown");
+      if (!(write ? allowWrite(`w:${bucket}`) : allowRead(`r:${bucket}`))) { await reply.code(429).send({ error: { code: "RATE_LIMITED", message: "操作过于频繁，请稍后再试" } }); return false; }
       const t = String((req.params as { token?: string }).token ?? "").trim(), cfg = await store.getConfig();
       if (!t || !eqToken(t, cfg.publicToken)) { await reply.code(404).send({ error: { code: "INVALID_LINK", message: "补货表链接无效或已更新，请联系仓库获取最新链接" } }); return false; }
       return true;
@@ -53,7 +55,7 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
     app.get("/replenishment/detail/:id", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const d = await store.getOrderDetail(String((req.params as { id?: string }).id ?? ""), a.role === "SALESPERSON" ? a.hallId : null); return d ? { order: d } : reply.code(404).send({ error: { code: "NOT_FOUND", message: "补货单不存在" } }); });
     app.post("/replenishment/create", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>, hallId = a.role === "SALESPERSON" ? String(a.hallId) : String(b.hallId ?? "").trim(); if (!hallId) throw new ReplenishmentError("INVALID_STORE", "请选择申请门店"); return reply.code(201).send({ order: await store.createOrder({ hallId, authorName: String(b.authorName ?? "").trim(), note: String(b.note ?? ""), source: "ERP", items: parseItems(b.items) }, a.accountId) }); });
     app.post("/replenishment/:id/withdraw", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; return { order: await store.withdrawOrder(String((req.params as { id?: string }).id ?? ""), a.role === "SALESPERSON" ? a.hallId : null) }; });
-    app.post("/replenishment/ship", async (req, reply) => { const a = await reqWh(req, reply); if (!a) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; return store.shipOrders(Array.isArray(b.orderIds) ? b.orderIds.map(String) : [], parseTrackings(b.trackings), a.accountId); });
+    app.post("/replenishment/ship", async (req, reply) => { const a = await reqWh(req, reply); if (!a) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const exp = b.expectedStatus === "PENDING" || b.expectedStatus === "COMPLETED" ? b.expectedStatus : undefined; return store.shipOrders(Array.isArray(b.orderIds) ? b.orderIds.map(String) : [], parseTrackings(b.trackings), a.accountId, exp); });
     app.post("/replenishment/:id/revert", async (req, reply) => { if (!(await reqWh(req, reply))) return; await store.revertToPending(String((req.params as { id?: string }).id ?? "")); return { ok: true }; });
     app.post("/replenishment/:id/mark-printed", async (req, reply) => { if (!(await reqWh(req, reply))) return; return store.markPrinted(String((req.params as { id?: string }).id ?? "")); });
     app.get("/replenishment/tracking/:trackingNo", async (req, reply) => { if (!(await reqActor(req, reply))) return; return resolveTracking(String((req.params as { trackingNo?: string }).trackingNo ?? "")); });

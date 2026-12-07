@@ -64,7 +64,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
         )}
       </div>
 
-      <ReplenishmentShipModal targets={shipOpen ? [order] : []} onClose={() => setShipOpen(false)} onConfirm={async (ids, tks) => { await p.client.shipOrders(ids, tks, p.scope.signal); p.notify('发货信息已保存'); setTick(v => v + 1); }} />
+      <ReplenishmentShipModal targets={shipOpen ? [order] : []} onClose={() => setShipOpen(false)} onConfirm={async (ids, tks, exp) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal); p.notify('发货信息已保存'); setTick(v => v + 1); }} />
       <ReplenishmentPrintModal order={printOpen ? order : null} onClose={() => setPrintOpen(false)} onPrinted={async ord => { await p.client.markPrinted(ord.id, p.scope.signal); p.notify(`已标记 ${ord.number} 打印`); setTick(v => v + 1); }} />
       <ReplenishmentLogisticsModal order={logisticsOpen ? order : null} client={p.client} onClose={() => setLogisticsOpen(false)} notify={p.notify} />
       <ReplenishmentTransferModal order={transferOpen ? order : null} onClose={() => setTransferOpen(false)} onGenerate={handleGenTransfer} />
@@ -104,7 +104,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
         for (const ps of prev.sizes) if (!sizes.some(s => s.skuId === ps.skuId)) sizes.push(ps);
         merged.set(k, { ...prev, sizes });
       }
-      setRows([...merged.values()]);
+      setRows(cur => cur.map(row => merged.get(`${row.productId}|${row.colorName}|${row.fitName ?? ''}`) ?? row));
     });
   }, [p.initialPrefill]);
 

@@ -44,7 +44,7 @@ export function buildWindowsAutoPrintAgentBat(origin: string, printToken: string
   const ps1 = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing
 $createdNew=$false; $mtx=[System.Threading.Mutex]::new($true,'Local\\NaijueReplenishAutoPrint',[ref]$createdNew); if(-not $createdNew){ exit 0 }
 $apiBase='${origin.replace(/'/g, "''")}/api/replenishment/print-agent'; $token='${printToken.replace(/'/g, "''")}'; $match='${printerMatch.replace(/'/g, "''")}'
-function Find-TargetPrinter { $l=Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue; $p=$l|Where-Object{$_.Name -like "*$match*"}|Select-Object -First 1; if(-not $p){$p=$l|Where-Object{$_.Default -eq $true}|Select-Object -First 1}; return $p }
+function Find-TargetPrinter { $l=Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue; return ($l|Where-Object{$_.Name -like "*$match*"}|Select-Object -First 1) }
 function Get-PrinterHealth($p) { if(-not $p){return @{status='ERROR';msg='未找到 HP 1106 打印机'}}; if($p.WorkOffline -or $p.PrinterStatus -eq 7){return @{status='ERROR';msg='打印机脱机'}}; if($p.DetectedErrorState -in @(4,5,6,8,9)){return @{status='ERROR';msg='打印机缺纸或卡纸'}}; return @{status='ONLINE';msg=''} }
 function Print-ReplenishmentOrder($pn,$o) {
   $doc=[System.Drawing.Printing.PrintDocument]::new(); $doc.PrinterSettings.PrinterName=$pn; $doc.DocumentName="Naijue-BH-$($o.number)"

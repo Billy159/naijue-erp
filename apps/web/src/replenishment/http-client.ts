@@ -28,7 +28,7 @@ export function createReplenishmentHttpClient(options: HttpQueryOptions) {
     getDetail: (id: string, signal?: AbortSignal) => get<{ readonly order: ReplenishmentOrderDetailDto }>(`/replenishment/detail/${encodeURIComponent(id)}`, signal),
     createOrder: (input: Omit<ReplenishmentCreateInput, 'source'>, signal?: AbortSignal) => post<{ readonly order: ReplenishmentOrderDetailDto }>('/replenishment/create', input, signal),
     withdrawOrder: (id: string, signal?: AbortSignal) => post<{ readonly order: ReplenishmentOrderDetailDto }>(`/replenishment/${encodeURIComponent(id)}/withdraw`, {}, signal),
-    shipOrders: (orderIds: readonly string[], trackings: readonly string[], signal?: AbortSignal) => post<{ readonly updatedCount: number }>('/replenishment/ship', { orderIds, trackings }, signal),
+    shipOrders: (orderIds: readonly string[], trackings: readonly string[], expectedStatus?: 'PENDING' | 'COMPLETED', signal?: AbortSignal) => post<{ readonly updatedCount: number }>('/replenishment/ship', { orderIds, trackings, ...(expectedStatus ? { expectedStatus } : {}) }, signal),
     revertOrder: (id: string, signal?: AbortSignal) => post<{ readonly ok: boolean }>(`/replenishment/${encodeURIComponent(id)}/revert`, {}, signal),
     markPrinted: (id: string, signal?: AbortSignal) => post<{ readonly printCount: number; readonly printedAt: string }>(`/replenishment/${encodeURIComponent(id)}/mark-printed`, {}, signal),
     queryTracking: (no: string, signal?: AbortSignal) => get<ReplenishmentTrackingResultDto>(`/replenishment/tracking/${encodeURIComponent(no)}`, signal),
