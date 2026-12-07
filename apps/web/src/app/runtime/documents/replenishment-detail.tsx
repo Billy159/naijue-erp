@@ -156,7 +156,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
   );
 }
 
-interface EditorRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly sizes: readonly { readonly skuId: string; readonly sizeName: string; readonly stock: number | null }[] }
+interface EditorRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly sizes: readonly { readonly skuId: string; readonly sizeName: string; readonly stock: string | null }[] }
 
 const TOP_ORDER = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL', '无尺码'];
 const sizeRank = (name: string): number => {
@@ -306,7 +306,7 @@ export function ReplenishmentEditor(p: { role: 'ADMIN' | 'WAREHOUSE' | 'SALESPER
                           {sec.sizeNames.map(szName => {
                             const sz = r.sizes.find(s => s.sizeName === szName);
                             if (!sz) return <td key={szName} className="mx-size-gap" />;
-                            const v = qtyBySku[sz.skuId] ?? 0, over = sz.stock !== null && v > sz.stock;
+                            const v = qtyBySku[sz.skuId] ?? 0, over = sz.stock !== null && BigInt(v) > BigInt(sz.stock);
                             return (
                               <td key={sz.skuId} style={{ textAlign: 'center', verticalAlign: 'bottom', paddingTop: 4, paddingBottom: 4 }}>
                                 <div style={{ fontSize: 11, color: '#86909c', lineHeight: 1.2, marginBottom: 2 }}>余{sz.stock === null ? '—' : sz.stock}</div>
