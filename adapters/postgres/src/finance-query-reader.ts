@@ -881,9 +881,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
          FROM naijue_erp.payment_account pa
          JOIN naijue_erp.payment_method pm ON pm.id = pa.payment_method_id
          LEFT JOIN agg a ON a.account_id = pa.id
-         WHERE ($3::text = '' OR strpos(lower(pa.name), lower($3)) > 0 OR strpos(lower(pm.name), lower($3)) > 0)
          ORDER BY pa.name COLLATE "C", pa.id`,
-        [q.dateFrom, q.dateTo, q.search],
+        [q.dateFrom, q.dateTo],
       )).rows;
 
       let totalBal = 0n;
@@ -892,10 +891,12 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       let mallBal = 0n;
       let totalIn = 0n;
       let totalOut = 0n;
+      const searchLower = q.search.trim().toLowerCase();
       const out: FundAccountSummaryRow[] = [];
 
       for (const r of rows) {
         const name = String(r.name);
+        const methodName = String(r.method_name);
         const group = classifyFundAccountGroup(name);
         const opening = toMinor(r.opening_bal);
         const inflow = toMinor(r.period_in);
@@ -907,6 +908,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         else if (group === "WECHAT_ALIPAY_CASH") cashBal += closing;
         else mallBal += closing;
 
+        if (searchLower && !name.toLowerCase().includes(searchLower) && !methodName.toLowerCase().includes(searchLower)) continue;
         if (q.group !== "ALL" && group !== q.group) continue;
         if (q.onlyNonZero && opening === 0n && inflow === 0n && outflow === 0n && closing === 0n) continue;
 
@@ -915,7 +917,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         out.push({
           accountId: String(r.id),
           accountName: name,
-          paymentMethodName: String(r.method_name),
+          paymentMethodName: methodName,
           group,
           enabled: Boolean(r.enabled),
           openingBalance: formatMinorMoney(opening),

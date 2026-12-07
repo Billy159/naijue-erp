@@ -393,7 +393,9 @@ def build_migration_sql(
         lines.append(
             f"INSERT INTO naijue_erp.finance_category (id, kind, code, name, parent_id, stat_group, is_leaf, enabled, version) "
             f"VALUES ({sql_str(cid)}::uuid, 'EXPENSE', {sql_str(code)}, {sql_str(name)}, NULL, {sql_str(group)}, {'true' if is_leaf else 'false'}, {'true' if enabled else 'false'}, 1) "
-            f"ON CONFLICT (kind, code) DO UPDATE SET name = EXCLUDED.name, stat_group = EXCLUDED.stat_group, is_leaf = EXCLUDED.is_leaf WHERE naijue_erp.finance_category.version = 1;"
+            f"ON CONFLICT (kind, code) DO UPDATE SET name = EXCLUDED.name, stat_group = EXCLUDED.stat_group, "
+            f"is_leaf = (EXCLUDED.is_leaf AND NOT EXISTS (SELECT 1 FROM naijue_erp.finance_category ch WHERE ch.parent_id = naijue_erp.finance_category.id)) "
+            f"WHERE naijue_erp.finance_category.version = 1;"
         )
         stats["expense_categories"] += 1
 
@@ -425,8 +427,7 @@ def build_migration_sql(
         )
         stats["income_categories"] += 1
 
-    # Fallback default categories if any legacy doc references unknown code
-    default_exp_cat = cat_id_by_key.get(("EXPENSE", "99")) or next((v for (k, _), v in cat_id_by_key.items() if k == "EXPENSE"), None)
+    # Default income category used solely when converting red-ink expense refunds into OTHER_INCOME
     default_inc_cat = cat_id_by_key.get(("INCOME", "001")) or next((v for (k, _), v in cat_id_by_key.items() if k == "INCOME"), None)
 
     # 2. Parties & Other Parties
@@ -1126,7 +1127,7 @@ def build_migration_sql(
                     raise ValueError(f"Expense row with non-zero amount ({amt}) is missing document number")
                 continue
             cat_code = r.get("费用编码", "").strip()
-            cat_id = cat_id_by_key.get(("EXPENSE", cat_code)) or default_exp_cat
+            cat_id = cat_id_by_key.get(("EXPENSE", cat_code))
             purpose = r.get("用途", "").strip() or None
             if num not in be_grouped:
                 dept_code = r.get("部门编码", "").strip()
@@ -1145,7 +1146,7 @@ def build_migration_sql(
                 }
             if amt != ZERO:
                 if not cat_id:
-                    raise ValueError(f"Missing expense category to record expense document {num}")
+                    raise ValueError(f"Unmatched expense category code {cat_code!r} on expense document {num}")
                 be_grouped[num]["raw_lines"].append((cat_id, amt, purpose))  # type: ignore[union-attr]
 
         def net_same_sign_category_lines(
@@ -2080,9 +2081,9 @@ def build_migration_sql(
                 for ic, iname, lamt in raw_lines:
                     if lamt == ZERO:
                         continue
-                    cid = cat_id_by_key.get(("INCOME", ic)) or default_inc_cat
+                    cid = cat_id_by_key.get(("INCOME", ic))
                     if not cid:
-                        raise ValueError(f"Missing income category to record operating income document {num}")
+                        raise ValueError(f"Unmatched income category code {ic!r} on operating income document {num}")
                     raw_inc_lines.append((cid, lamt, info["note"] if isinstance(info["note"], str) else iname))
                 # Net by income category; fail closed on cross-category negative offsets so no category is misstated
                 inc_by_cat: dict[str, tuple[Decimal, str | None]] = {}
