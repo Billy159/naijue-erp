@@ -2016,8 +2016,13 @@ class FinanceImporter:
         deduped_nums: set[str] = set(
             match_max_bipartite([d["num"] for d in (*pass1_pay_docs, *pass2_pay_docs)], pay_adj).keys()
         )
+        pay_cap_remaining: dict[str, Decimal] = {}
+        pay_cap_items: list[tuple[dict[str, Any], str, Decimal, list[dict[str, Any]]]] = []
         for doc in pass1_pay_docs:
             if doc["num"] in deduped_nums:
+                continue
+            fk_total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
+            if fk_total == 0 or (abs(fk_total) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier):
                 continue
             ref_kind, ref_num = doc["explicit_refs"][0]
             if ref_kind == "PO":
@@ -2026,20 +2031,43 @@ class FinanceImporter:
                 ref_cands = self.expense_cash_docs_by_num.get(ref_num, [])
             else:
                 ref_cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
-            fk_total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
-            for cand in ref_cands:
-                if (
-                    cand["bdate"] == doc["bdate"]
-                    and cand["party_kind"] == doc["party"][0]
-                    and cand["party_id"] == doc["party"][1]
-                ):
-                    c_tot = cand.get("doc_total")
-                    c_cash = cand.get("cash_total", Decimal("0.00"))
-                    same_dir = (fk_total > 0 and c_cash > 0) or (fk_total < 0 and c_cash < 0)
-                    if c_tot is not None and same_dir and abs(c_cash + fk_total) > abs(c_tot):
-                        raise ValueError(
-                            f"付款单 {doc['num']} ({fk_total}) 明确引用了当日同往来方已存在现结 ({c_cash}) 的源单 {ref_num} (总额 {c_tot})，累计付款超出源单总额，疑似源单现结页残缺或镜像冲突，拒绝入账以防重复付款"
-                        )
+            matched_cands = [
+                cand for cand in ref_cands
+                if _pay_dept_matches(doc, cand)
+                and cand["bdate"] == doc["bdate"]
+                and cand["party_kind"] == doc["party"][0]
+                and cand["party_id"] == doc["party"][1]
+                and (
+                    (fk_total > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
+                    or (fk_total < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
+                )
+            ]
+            if not matched_cands or any(c.get("doc_total") is None for c in matched_cands):
+                continue
+            for cand in matched_cands:
+                cid = cand["id"]
+                if cid not in pay_cap_remaining:
+                    c_tot = cand["doc_total"]
+                    c_cash = cand["cash_total"]
+                    if (c_tot > 0 and c_cash > 0) or (c_tot < 0 and c_cash < 0):
+                        pay_cap_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
+                    else:
+                        pay_cap_remaining[cid] = Decimal("0.00")
+            pay_cap_items.append((doc, ref_num, fk_total, matched_cands))
+        for doc, ref_num, fk_total, matched_cands in sorted(pay_cap_items, key=lambda x: (len(x[3]), x[0]["num"])):
+            need = abs(fk_total)
+            avail = sum((pay_cap_remaining[c["id"]] for c in matched_cands), Decimal("0.00"))
+            if need > avail:
+                c0 = matched_cands[0]
+                raise ValueError(
+                    f"付款单 {doc['num']} ({fk_total}) 明确引用了当日同往来方已存在现结 ({c0['cash_total']}) 的源单 {ref_num} (总额 {c0['doc_total']})，累计付款超出源单剩余可付额度 ({avail})，疑似源单现结页残缺或镜像冲突，拒绝入账以防重复付款"
+                )
+            for cand in sorted(matched_cands, key=lambda c: (-pay_cap_remaining[c["id"]], c["id"])):
+                if need <= 0:
+                    break
+                take = min(pay_cap_remaining[cand["id"]], need)
+                pay_cap_remaining[cand["id"]] -= take
+                need -= take
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw = (
@@ -2286,20 +2314,52 @@ class FinanceImporter:
         deduped_nums: set[str] = set(
             match_max_bipartite([d["num"] for d in (*pass1_rcpt_docs, *pass2_rcpt_docs)], rcpt_adj).keys()
         )
+        rcpt_cap_remaining: dict[str, Decimal] = {}
+        rcpt_cap_items: list[tuple[dict[str, Any], str, Decimal, list[dict[str, Any]]]] = []
         for doc in pass1_rcpt_docs:
             if doc["num"] in deduped_nums:
                 continue
-            _ref_kind, ref_num = doc["explicit_refs"][0]
             sk_total = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
-            for cand in self.sales_docs_by_number.get(ref_num, []):
-                if cand["business_date"] == doc["bdate"] and cand["customer_id"] == doc["party"][1]:
-                    c_tot = cand.get("doc_total")
-                    c_cash = cand.get("cash_total", Decimal("0.00"))
-                    same_dir = (sk_total > 0 and c_cash > 0) or (sk_total < 0 and c_cash < 0)
-                    if c_tot is not None and same_dir and abs(c_cash + sk_total) > abs(c_tot):
-                        raise ValueError(
-                            f"收款单 {doc['num']} ({sk_total}) 明确引用了当日同客户已存在现结 ({c_cash}) 的销货单 {ref_num} (应结 {c_tot})，累计收款超出销货总额，疑似现结数据残缺或镜像冲突，拒绝入账以防重复收款"
-                        )
+            if sk_total == 0:
+                continue
+            _ref_kind, ref_num = doc["explicit_refs"][0]
+            matched_cands = [
+                cand for cand in self.sales_docs_by_number.get(ref_num, [])
+                if not (doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"])
+                and not (doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"])
+                and cand["business_date"] == doc["bdate"]
+                and cand["customer_id"] == doc["party"][1]
+                and (
+                    (sk_total > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
+                    or (sk_total < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
+                )
+            ]
+            if not matched_cands or any(c.get("doc_total") is None for c in matched_cands):
+                continue
+            for cand in matched_cands:
+                cid = cand["id"]
+                if cid not in rcpt_cap_remaining:
+                    c_tot = cand["doc_total"]
+                    c_cash = cand["cash_total"]
+                    if (c_tot > 0 and c_cash > 0) or (c_tot < 0 and c_cash < 0):
+                        rcpt_cap_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
+                    else:
+                        rcpt_cap_remaining[cid] = Decimal("0.00")
+            rcpt_cap_items.append((doc, ref_num, sk_total, matched_cands))
+        for doc, ref_num, sk_total, matched_cands in sorted(rcpt_cap_items, key=lambda x: (len(x[3]), x[0]["num"])):
+            need = abs(sk_total)
+            avail = sum((rcpt_cap_remaining[c["id"]] for c in matched_cands), Decimal("0.00"))
+            if need > avail:
+                c0 = matched_cands[0]
+                raise ValueError(
+                    f"收款单 {doc['num']} ({sk_total}) 明确引用了当日同客户已存在现结 ({c0['cash_total']}) 的销货单 {ref_num} (应结 {c0['doc_total']})，累计收款超出销货剩余可收额度 ({avail})，疑似现结数据残缺或镜像冲突，拒绝入账以防重复收款"
+                )
+            for cand in sorted(matched_cands, key=lambda c: (-rcpt_cap_remaining[c["id"]], c["id"])):
+                if need <= 0:
+                    break
+                take = min(rcpt_cap_remaining[cand["id"]], need)
+                rcpt_cap_remaining[cand["id"]] -= take
+                need -= take
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw, sk_note = (
