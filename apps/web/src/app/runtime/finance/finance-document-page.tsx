@@ -303,6 +303,15 @@ export function FinanceBookkeepingPage(props: {
     if (!editor) void loadList();
   }, [editor, loadList]);
 
+  const resetTransferForm = () => {
+    setTrEditing(null);
+    setTrDate(todayIso());
+    setTrFromId('');
+    setTrToId('');
+    setTrAmount('');
+    setTrNote('');
+  };
+
   const switchTab = (nextTab: BookkeepingTab) => {
     ++openReqSeqRef.current;
     ++listReqSeqRef.current;
@@ -311,7 +320,7 @@ export function FinanceBookkeepingPage(props: {
     setPage(1);
     setPageData(null);
     setEditor(null);
-    setTrEditing(null);
+    resetTransferForm();
     setError(null);
   };
 
@@ -1063,7 +1072,7 @@ export function FinanceBookkeepingPage(props: {
             <strong style={{ fontSize: 13 }}>{trEditing ? `编辑转账单 ${trEditing.number}` : '快速记一笔转账'}</strong>
             <span className="fin-muted" style={{ fontSize: 12 }}>
               {trEditing
-                ? <button type="button" className="fin-link-btn" disabled={saving || uncertainTransfer} onClick={() => { setTrEditing(null); setTrAmount(''); setTrNote(''); }}>取消编辑</button>
+                ? <button type="button" className="fin-link-btn" disabled={saving || uncertainTransfer} onClick={resetTransferForm}>取消编辑</button>
                 : '连录多笔商场回款时，日期与转入账户自动保留'}
             </span>
           </div>
