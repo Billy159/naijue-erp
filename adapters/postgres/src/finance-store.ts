@@ -316,7 +316,7 @@ export class PostgresFinanceStore implements FinanceStore {
             const s = v.settlements[i]!;
             const boundMethodId = accMethodMap.get(s.paymentAccountId) ?? null;
             if (s.paymentMethodId && boundMethodId && s.paymentMethodId !== boundMethodId) {
-              throw new DomainError("FINANCE_VALIDATION", "结算方式与所选资金账户绑定的收付款方式不一致");
+              throw new DomainError("INVALID_FINANCE_INPUT", "结算方式与所选资金账户绑定的收付款方式不一致");
             }
             await query(
               `INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount)

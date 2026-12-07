@@ -318,6 +318,14 @@ def guess_stat_group(name: str) -> str:
     return "TRAVEL_OFFICE_TAX"
 
 
+def settlement_signature(settlements: list[tuple[str, Decimal]]) -> tuple[tuple[str, Decimal], ...]:
+    """Aggregate settlement legs by account_id so split same-account lines match single-account totals."""
+    by_acc: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
+    for acc_id, amt in settlements:
+        by_acc[acc_id] += amt
+    return tuple(sorted((acc_id, amt) for acc_id, amt in by_acc.items() if amt != 0))
+
+
 def find_file(root: Path, *patterns: str) -> Path | None:
     for pat in patterns:
         hits = sorted(glob.glob(str(root / "**" / pat), recursive=True))
@@ -505,7 +513,9 @@ class FinanceImporter:
                     sales_grouped[sid_s] = entry
                 entry["settlements"].append((str(aid), to_dec(amt)))
             for entry in sales_grouped.values():
-                sig = tuple(sorted(entry["settlements"]))
+                sig = settlement_signature(entry["settlements"])
+                if not sig:
+                    continue
                 entry["sig"] = sig
                 self.sales_docs_by_number[entry["number"]].append(entry)
                 self.sales_docs_by_sig[(entry["business_date"], entry["customer_id"], sig)].append(entry)
@@ -875,6 +885,10 @@ class FinanceImporter:
                             )
                         continue
                     if pid is None and other_supplier_po_exists:
+                        if str(st) != "VOID":
+                            raise ValueError(
+                                f"进货单 {po_num} 存在多供应商重号且含无往来方的旧版伴生单 {num}，无法唯一判定归属，中止重导并保留记录"
+                            )
                         continue
                 scoped.append((did, num, ver, st))
             edited = [str(num) for _did, num, ver, st in scoped if int(ver) > 1 and str(st) != "VOID"]
@@ -930,6 +944,10 @@ class FinanceImporter:
                         )
                     continue
                 if pid is None and other_supplier_po_exists:
+                    if str(lst) != "VOID":
+                        raise ValueError(
+                            f"进货单 {po_num} 存在多供应商重号且含无往来方的旧版关联单据 {lnum}，无法唯一判定归属，中止重导并保留记录"
+                        )
                     continue
                 scoped.append((ldid, lnum, lver, lst))
             edited = [str(lnum) for _ldid, lnum, lver, lst in scoped if int(lver) > 1 and str(lst) != "VOID"]
@@ -1283,15 +1301,16 @@ class FinanceImporter:
                 has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
                 created_ts = parse_excel_ts(pick(head, "创建时间"))
                 if did_write and party and settlements:
-                    sig = tuple(sorted(settlements))
-                    entry = {
-                        "id": f"FY:{num}", "number": num, "bdate": bdate,
-                        "party_kind": party[0], "party_id": party[1], "sig": sig,
-                        "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
-                        "created_ts": created_ts,
-                    }
-                    self.expense_cash_docs_by_num[num].append(entry)
-                    self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
+                    sig = settlement_signature(settlements)
+                    if sig:
+                        entry = {
+                            "id": f"FY:{num}", "number": num, "bdate": bdate,
+                            "party_kind": party[0], "party_id": party[1], "sig": sig,
+                            "dept": dept_val, "has_dept_col": has_dept_col, "note": note or "",
+                            "created_ts": created_ts,
+                        }
+                        self.expense_cash_docs_by_num[num].append(entry)
+                        self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
                 elif not did_write:
                     # Expense was manually modified (version > 1): read its ACTUAL live DB cash settlements before allowing payment dedup
                     existing_info = self.existing_by_source.get(src_key) or self.existing_by_source.get(f"BE:{num}")
@@ -1312,15 +1331,16 @@ class FinanceImporter:
                                 if live_settlements:
                                     live_bdate = str(ex_row[2])[:10]
                                     live_pk, live_pid, live_note = str(ex_row[3]), str(ex_row[4]), clean_str(ex_row[5])
-                                    live_sig = tuple(sorted(live_settlements))
-                                    entry = {
-                                        "id": f"FY:{num}", "number": num, "bdate": live_bdate,
-                                        "party_kind": live_pk, "party_id": live_pid, "sig": live_sig,
-                                        "dept": dept_val, "has_dept_col": has_dept_col, "note": live_note,
-                                        "created_ts": created_ts,
-                                    }
-                                    self.expense_cash_docs_by_num[num].append(entry)
-                                    self.expense_cash_docs_by_sig[(live_bdate, live_pk, live_pid, live_sig)].append(entry)
+                                    live_sig = settlement_signature(live_settlements)
+                                    if live_sig:
+                                        entry = {
+                                            "id": f"FY:{num}", "number": num, "bdate": live_bdate,
+                                            "party_kind": live_pk, "party_id": live_pid, "sig": live_sig,
+                                            "dept": dept_val, "has_dept_col": has_dept_col, "note": live_note,
+                                            "created_ts": created_ts,
+                                        }
+                                        self.expense_cash_docs_by_num[num].append(entry)
+                                        self.expense_cash_docs_by_sig[(live_bdate, live_pk, live_pid, live_sig)].append(entry)
         if has_cash_sheet:
             orphans = [
                 n for n, xj_rows in cash_by_num.items()
@@ -1505,7 +1525,7 @@ class FinanceImporter:
         )
         pay_adj: dict[str, list[str]] = {}
         for doc in pass1_pay_docs:
-            sig = tuple(sorted(doc["settlements"]))
+            sig = settlement_signature(doc["settlements"])
             ref_kind, ref_num = doc["explicit_refs"][0]
             if ref_kind == "PO":
                 cands = self.purchase_cash_docs_by_num.get(ref_num, [])
@@ -1527,7 +1547,7 @@ class FinanceImporter:
             if eligible:
                 pay_adj[doc["num"]] = eligible
         for doc in pass2_pay_docs:
-            sig = tuple(sorted(doc["settlements"]))
+            sig = settlement_signature(doc["settlements"])
             sig_key = (doc["bdate"], doc["party"][0], doc["party"][1], sig)
             eligible = []
             for cand in (*self.expense_cash_docs_by_sig.get(sig_key, []), *self.purchase_cash_docs_by_sig.get(sig_key, [])):
@@ -1756,7 +1776,7 @@ class FinanceImporter:
         rcpt_adj: dict[str, list[str]] = {}
         for doc in pass1_rcpt_docs:
             _ref_kind, ref_num = doc["explicit_refs"][0]
-            sig = tuple(sorted(doc["settlements"]))
+            sig = settlement_signature(doc["settlements"])
             eligible = [
                 cand["id"]
                 for cand in sorted(
@@ -1774,7 +1794,7 @@ class FinanceImporter:
             if eligible:
                 rcpt_adj[doc["num"]] = eligible
         for doc in pass2_rcpt_docs:
-            sig = tuple(sorted(doc["settlements"]))
+            sig = settlement_signature(doc["settlements"])
             eligible = []
             for cand in self.sales_docs_by_sig.get((doc["bdate"], doc["party"][1], sig), []):
                 if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
