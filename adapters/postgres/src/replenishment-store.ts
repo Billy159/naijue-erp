@@ -164,15 +164,13 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const res = await this.query(`UPDATE naijue_erp.replenishment_order SET status='PENDING',trackings='[]'::jsonb,completed_at=NULL,completed_by_account_id=NULL,updated_at=$2 WHERE id=$1 AND status='COMPLETED' RETURNING id`, [orderId, this.now()]);
     if (!res.rows.length) throw new ReplenishmentError("NOT_FOUND", "仅已完成的补货单可退回待处理", 404);
   }
-  async markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly claimOnly?: boolean }): Promise<{ readonly printCount: number; readonly printedAt: string | null }> {
-    const sql = opts?.claimOnly
-      ? `UPDATE naijue_erp.replenishment_order SET print_claimed_at=$2,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_status='PRINTED' OR print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds') RETURNING print_count,printed_at`
-      : opts?.idempotent
-        ? `UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=COALESCE(printed_at,$2),print_count=CASE WHEN print_status='PENDING' THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`
-        : `UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`;
+  async markPrinted(orderId: string, opts?: { readonly idempotent?: boolean }): Promise<{ readonly printCount: number; readonly printedAt: string }> {
+    const sql = opts?.idempotent
+      ? `UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=COALESCE(printed_at,$2),print_count=CASE WHEN print_status='PENDING' THEN print_count+1 ELSE print_count END,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' RETURNING print_count,printed_at`
+      : `UPDATE naijue_erp.replenishment_order SET print_status='PRINTED',print_claimed_at=NULL,printed_at=$2,print_count=print_count+1,updated_at=$2 WHERE id=$1 AND status<>'WITHDRAWN' AND (print_status='PRINTED' OR print_claimed_at IS NULL OR print_claimed_at<=$2::timestamptz - interval '120 seconds') RETURNING print_count,printed_at`;
     const res = await this.query(sql, [orderId, this.now()]);
-    if (!res.rows.length) throw new ReplenishmentError(opts?.claimOnly ? "PRINT_BUSY" : "NOT_FOUND", opts?.claimOnly ? "补货单已被撤回或自动打印正在出纸中，请稍候" : "补货单不存在或已被撤回", opts?.claimOnly ? 409 : 404);
-    const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: f.printed_at ? new Date(String(f.printed_at)).toISOString() : null };
+    if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或自动打印正在出纸中，请稍候", 409);
+    const f = res.rows[0]!; return { printCount: Number(f.print_count), printedAt: new Date(String(f.printed_at)).toISOString() };
   }
   async pollForPrintAgent(input: { readonly printerName: string | null; readonly printerStatus: "ONLINE" | "ERROR"; readonly errorMessage: string | null }): Promise<{ readonly orders: readonly ReplenishmentOrderDetailDto[]; readonly inWindow: boolean }> {
     const nowIso = this.now();
