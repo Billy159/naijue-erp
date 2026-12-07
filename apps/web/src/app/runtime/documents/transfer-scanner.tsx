@@ -58,9 +58,9 @@ export default function TransferScanner(p:{controller:DocumentScanController;ses
  };
  const rows=proposal.draft.lines.flatMap(line=>line.sku?[line]:[]),locked=p.busy,failed=feedback==='error';
  if(state.phase==='disposed')return null;
- const replacedKey=proposal.replacement?.key;
- let totalQty=0n;
- for(const rawQty of [...proposal.draft.lines.filter(line=>!replacedKey||transferProposalRowKey(transferProposalLineIdentity(line))!==replacedKey).map(line=>line.quantity),...Object.values(proposal.matrixQuantities).filter(cell=>!replacedKey||cell.rowKey!==replacedKey).map(cell=>cell.quantity),...Object.values(proposal.pending?.quantities??{}),...Object.values(proposal.pending?.sizeQuantities??{})])if(/^(?:0|[1-9]\d{0,18})$/.test(rawQty))totalQty+=BigInt(rawQty);
+ const replacementReady=!!proposal.replacement&&proposal.pending?.phase==='ready',replacedKey=replacementReady?proposal.replacement!.key:undefined;
+ const qtyInputs=[...proposal.draft.lines.filter(line=>!replacedKey||transferProposalRowKey(transferProposalLineIdentity(line))!==replacedKey).map(line=>line.quantity),...Object.values(proposal.matrixQuantities).filter(cell=>!replacedKey||cell.rowKey!==replacedKey).map(cell=>cell.quantity),...(!proposal.replacement||replacementReady?[...Object.values(proposal.pending?.quantities??{}),...Object.values(proposal.pending?.sizeQuantities??{}),...(replacementReady?(proposal.pending?.unmapped??[]).map(item=>item.quantity):[])]:[])];
+ let totalQty=0n;for(const rawQty of qtyInputs)if(/^(?:0|[1-9]\d{0,18})$/.test(rawQty))totalQty+=BigInt(rawQty);
  const totalQtyText=totalQty.toString(),totalQtyScale=totalQtyText.length>=8?'sm':totalQtyText.length>=5?'md':undefined;
  return createPortal(<aside id="transfer-scan-drawer" role="dialog" aria-modal="false" aria-label="调拨扫码录入" onKeyDown={event=>{if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();dismiss();}}}>
   <header className="tsd-header"><h2>扫码录入</h2><span className="tsd-doc" data-transfer-doc>{p.number??'新增调拨单（未保存）'}</span><button type="button" className="tsd-close" aria-label="关闭扫码抽屉" onClick={dismiss}>×</button></header>
