@@ -49,7 +49,9 @@ test("inspectBtwTemplateBytes detects named fields, model pattern, barcode and r
 
 test("inferGarmentScopeFromCategory distinguishes bottoms and tops", () => {
   assert.equal(inferGarmentScopeFromCategory("休闲裤"), "BOTTOM");
+  assert.equal(inferGarmentScopeFromCategory("牛仔裤"), "BOTTOM");
   assert.equal(inferGarmentScopeFromCategory("西裤"), "BOTTOM");
+  assert.equal(inferGarmentScopeFromCategory("牛仔夹克"), "TOP");
   assert.equal(inferGarmentScopeFromCategory("休闲西服"), "TOP");
   assert.equal(inferGarmentScopeFromCategory("针织衫"), "TOP");
 });

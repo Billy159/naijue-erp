@@ -73,5 +73,5 @@ export function computeSha256Hex(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 export function inferGarmentScopeFromCategory(categoryName: string): "TOP" | "BOTTOM" {
-  return /裤|短裤|中裤|牛仔|西裤|休闲裤|大版裤|松紧裤/.test(categoryName) ? "BOTTOM" : "TOP";
+  return /裤|裙|下装/.test(categoryName) ? "BOTTOM" : "TOP";
 }
