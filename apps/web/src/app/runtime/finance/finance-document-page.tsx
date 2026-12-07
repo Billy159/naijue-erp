@@ -1064,6 +1064,7 @@ export function FinanceBookkeepingPage(props: {
               pendingWriteKeys.delete(`TRANSFER:${trEditing?.id ?? 'new'}`);
               writeLockRef.current = false;
               setUncertainTransfer(false);
+              resetTransferForm();
               setError(null);
               onUnresolvedWriteChange(false);
               void loadList();

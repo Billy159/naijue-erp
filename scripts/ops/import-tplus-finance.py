@@ -868,6 +868,12 @@ class FinanceImporter:
                                 f"进货单 {po_num} 存在关联到其他历史供应商 ({pid}) 的旧版伴生单 {num}，与当前供应商 ({supplier_id}) 冲突，请先人工核查"
                             )
                         continue
+                    if pkind == "CUSTOMER" and other_supplier_po_exists:
+                        if str(st) != "VOID":
+                            raise ValueError(
+                                f"进货单 {po_num} 存在多供应商重号且含归属客户的旧版伴生单 {num}，无法唯一判定归属，中止重导并保留记录"
+                            )
+                        continue
                     if pid is None and other_supplier_po_exists:
                         continue
                 scoped.append((did, num, ver, st))
@@ -915,6 +921,12 @@ class FinanceImporter:
                     if str(lst) != "VOID":
                         raise ValueError(
                             f"进货单 {po_num} 存在关联到其他历史供应商 ({pid}) 的旧版现结单 {lnum}，与当前供应商 ({supplier_id}) 冲突，请先人工核查"
+                        )
+                    continue
+                if pkind == "CUSTOMER" and other_supplier_po_exists:
+                    if str(lst) != "VOID":
+                        raise ValueError(
+                            f"进货单 {po_num} 存在多供应商重号且含归属客户的旧版现结单 {lnum}，无法唯一判定归属，中止重导并保留记录"
                         )
                     continue
                 if pid is None and other_supplier_po_exists:
