@@ -66,6 +66,7 @@ const readRoutes = new Set([
   '/purchases/product-defaults/query',
   '/purchases/query',
   '/purchases/receipts/:requestKey',
+  '/purchases/responsible-staff/query',
   '/purchases/totals/query',
   '/purchases/warehouses/query',
   '/sales/detail/query',

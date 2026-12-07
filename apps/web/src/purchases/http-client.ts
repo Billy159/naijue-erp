@@ -4,8 +4,8 @@ import { createPartyHttpClient } from '../parties/http-client.ts';
 import type { PartyPageSize } from '../parties/contracts.ts';
 import type {
   PurchaseCommandResultDto, PurchaseDetailDto, PurchaseFilterDraft, PurchaseHistoryPageDto,
-  PurchaseListPageDto, PurchaseProductDefaultDto, PurchaseSaveInput, PurchaseSupplierCandidateDto,
-  PurchaseTotalsDto, PurchaseWarehousePageDto,
+  PurchaseListPageDto, PurchaseProductDefaultDto, PurchaseResponsibleStaffPageDto, PurchaseSaveInput,
+  PurchaseSupplierCandidateDto, PurchaseTotalsDto, PurchaseWarehousePageDto,
 } from './contracts.ts';
 
 function serializeFilter(f: PurchaseFilterDraft) {
@@ -41,6 +41,9 @@ export function createPurchaseHttpClient(options: HttpQueryOptions) {
     },
     readWarehouses(search: string, page: number, pageSize: number, signal: AbortSignal): Promise<PurchaseWarehousePageDto> {
       return http.post('/purchases/warehouses/query', { search, selectedIds: [], page, pageSize }, signal, v => v as PurchaseWarehousePageDto);
+    },
+    readResponsibleStaff(search: string, page: number, pageSize: number, signal: AbortSignal): Promise<PurchaseResponsibleStaffPageDto> {
+      return http.post('/purchases/responsible-staff/query', { search, page, pageSize }, signal, v => v as PurchaseResponsibleStaffPageDto);
     },
     async readSuppliers(search: string, page: number, pageSize: number, signal: AbortSignal): Promise<{ readonly items: readonly PurchaseSupplierCandidateDto[]; readonly total: number }> {
       const normalizedSize: PartyPageSize = pageSize >= 100 ? 100 : pageSize >= 50 ? 50 : 20;

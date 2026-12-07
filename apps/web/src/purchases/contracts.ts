@@ -74,6 +74,10 @@ export interface PurchaseWarehousePageDto {
   readonly page: number; readonly pageSize: number; readonly exactTotal: string;
   readonly items: readonly TransferWarehouseReference[];
 }
+export interface PurchaseResponsibleStaffPageDto {
+  readonly page: number; readonly pageSize: number; readonly exactTotal: string;
+  readonly items: readonly { readonly id: string; readonly name: string }[];
+}
 export interface PurchaseSupplierCandidateDto {
   readonly id: string; readonly code: string; readonly name: string; readonly enabled: boolean;
 }

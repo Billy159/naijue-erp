@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { DocumentResponsibleStaffCapability } from '../../../application/contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { PurchaseDetailDto } from '../../../purchases/contracts.ts';
 import { createPurchaseHttpClient } from '../../../purchases/http-client.ts';
@@ -9,10 +10,40 @@ import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
 import { createDocumentProductActivation } from '../products/document-activation.ts';
 import { DocumentDetailBack } from './document-detail-back.tsx';
-import { createResponsibleCapability } from './responsible-capability.ts';
 import { PurchasesDetail } from './purchases-detail.tsx';
 import { PurchasesEditor } from './purchases-editor.tsx';
 import { newPurchaseListViewState, PurchasesList, type PurchaseListViewState } from './purchases-list.tsx';
+
+function createPurchaseResponsibleCapability(
+  session: ReadyPageOptions['session'],
+  parent: ReadScope,
+  client: ReturnType<typeof createPurchaseHttpClient>,
+): DocumentResponsibleStaffCapability {
+  return Object.freeze({
+    allowedRoles: Object.freeze(['ADMIN', 'WAREHOUSE'] as const),
+    async readCandidates(read: Parameters<DocumentResponsibleStaffCapability['readCandidates']>[0]) {
+      const checkRole = () => {
+        const auth = session.auth.getSnapshot();
+        if (read.signal.aborted) throw new HttpQueryError('aborted', 'QUERY_ABORTED');
+        if (auth.phase !== 'authenticated' || !auth.principal) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED');
+        if (!parent.active || read.identity.accountId !== parent.identity.accountId
+          || read.identity.sessionRevision !== parent.identity.sessionRevision
+          || read.identity.permissionRevision !== parent.identity.permissionRevision
+          || auth.principal.accountId !== parent.identity.accountId
+          || !['ADMIN', 'WAREHOUSE'].includes(auth.principal.role)) {
+          throw new HttpQueryError('forbidden', 'FORBIDDEN');
+        }
+        return auth.principal.role;
+      };
+      const before = checkRole();
+      const res = await client.readResponsibleStaff(read.parameters.search, read.parameters.page, 20, read.signal);
+      const total = Number(res.exactTotal);
+      if (!Number.isSafeInteger(total)) throw new TypeError('Employee reference count exceeds the original selector boundary.');
+      if (checkRole() !== before) throw new HttpQueryError('forbidden', 'FORBIDDEN');
+      return { page: res.page, pageSize: 20 as const, total, items: res.items.map(item => ({ id: item.id, name: item.name })) };
+    },
+  });
+}
 
 function PurchaseDocumentLoader(p: {
   id: string;
@@ -20,7 +51,7 @@ function PurchaseDocumentLoader(p: {
   client: ReturnType<typeof createPurchaseHttpClient>;
   currentForm: ReturnType<typeof createCurrentFormHttpReader>;
   productReader: ReturnType<typeof createProductHttpReader>;
-  responsibleStaff: ReturnType<typeof createResponsibleCapability>;
+  responsibleStaff: DocumentResponsibleStaffCapability;
   currentEmployee: { readonly id: string; readonly name: string | null };
   newRequestKey: () => string;
   navigate: Navigate;
@@ -103,7 +134,7 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
     const client = createPurchaseHttpClient(session.http);
     const currentForm = createCurrentFormHttpReader(session.http);
     const productReader = createProductHttpReader(session.http);
-    const responsibleStaff = createResponsibleCapability(session, scope);
+    const responsibleStaff = createPurchaseResponsibleCapability(session, scope, client);
     const currentEmployee = { id: principal.staffId, name: principal.staffName ?? null };
     const notify = (msg: string) => options.notify?.(msg);
     const denied = session.onAccessFailure;

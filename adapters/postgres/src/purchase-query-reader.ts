@@ -1,6 +1,7 @@
 import type {
   PurchaseDetail, PurchaseDetailQuery, PurchaseHistoryPage, PurchaseHistoryQuery, PurchaseListPage, PurchaseListQuery,
-  PurchaseProductDefaultsQuery, PurchaseProductDefaultsResult, PurchaseQueryContext, PurchaseQueryFilter, PurchaseSummary,
+  PurchaseProductDefaultsQuery, PurchaseProductDefaultsResult, PurchaseQueryContext, PurchaseQueryFilter,
+  PurchaseResponsibleStaffPage, PurchaseResponsibleStaffQuery, PurchaseSummary,
   PurchaseTotals, PurchaseTotalsQuery, TrustedPurchaseQueryReader,
 } from "../../../packages/application/src/purchase-ports.ts";
 import { activePurchaseRead } from "../../../packages/application/src/purchase-service.ts";
@@ -308,6 +309,33 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
           supplierName: nullableString(r.supplier_name),
           supplierEnabled: r.supplier_enabled === null ? null : booleanValue(r.supplier_enabled),
         })),
+      };
+    });
+  }
+  async readResponsibleStaff(read: PurchaseQueryContext<PurchaseResponsibleStaffQuery>): Promise<PurchaseResponsibleStaffPage> {
+    const params = read.parameters;
+    return this.snapshot(read, async query => {
+      const values: unknown[] = [];
+      const clauses = ["s.employment_status = '在职'", "s.role IN ('ADMIN', 'WAREHOUSE')"];
+      if (params.search) {
+        values.push(params.search);
+        clauses.push(`strpos(lower(s.name), lower($${values.length}::text)) > 0`);
+      }
+      const from = `FROM naijue_erp.staff s WHERE ${clauses.join(" AND ")}`;
+      const exactTotal = bigintVal((await query(`SELECT COUNT(*)::text AS exact_total ${from}`, values)).rows[0]!.exact_total);
+      const actorIdx = values.push(read.actor.accountId);
+      const limitIdx = values.push(params.pageSize);
+      const offsetIdx = values.push(String((params.page - 1) * params.pageSize));
+      const rows = (await query(`SELECT s.id, s.name ${from}
+        ORDER BY CASE WHEN EXISTS (SELECT 1 FROM naijue_erp.user_account ua WHERE ua.id = $${actorIdx}::uuid AND ua.staff_id = s.id) THEN 0 ELSE 1 END,
+          CASE WHEN s.role = 'ADMIN' THEN 0 ELSE 1 END,
+          s.name ASC, s.id ASC
+        LIMIT $${limitIdx} OFFSET $${offsetIdx}::bigint`, values)).rows;
+      return {
+        page: params.page,
+        pageSize: params.pageSize,
+        exactTotal,
+        items: rows.map(r => ({ id: id("staff", r.id), name: stringValue(r.name) })),
       };
     });
   }

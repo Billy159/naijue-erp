@@ -1,12 +1,13 @@
 import { parseDocumentSkuSelection } from "../../../packages/application/src/document-specification.ts";
 import type { DocumentSpecificationResolution } from "../../../packages/application/src/document-specification.ts";
 import type {
-  PurchaseAuditRow, PurchaseCurrentIdentity, PurchaseDocument, PurchaseReceiptRow, PurchaseResult,
-  PurchaseSkuFact, PurchaseSupplierFact, PurchaseTransaction, PurchaseUnitOfWork, PurchaseWarehouseFact, StoredPurchase,
+  PurchaseAuditRow, PurchaseCurrentIdentity, PurchaseDocument, PurchaseReceiptRow, PurchaseResponsibleStaffFact,
+  PurchaseResult, PurchaseSkuFact, PurchaseSupplierFact, PurchaseTransaction, PurchaseUnitOfWork,
+  PurchaseWarehouseFact, StoredPurchase,
 } from "../../../packages/application/src/purchase-ports.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import type { RuntimeDocumentNumberInput } from "../../../packages/application/src/runtime-document-number.ts";
-import type { PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
+import type { DocumentStatus, PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
@@ -109,6 +110,8 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   private active = true;
   private loaded: {
     readonly id: EntityId<"purchase">; readonly version: Version | null; readonly stockBasis: StoredPurchase["stockBasis"];
+    readonly status?: DocumentStatus;
+    readonly responsibleStaffId?: EntityId<"staff"> | null;
     readonly creation?: Pick<PurchaseHeaderRow, "createdByAccountId" | "createdByStaffId" | "createdHallId" | "createdAt">;
   } | undefined;
   private receiptKey: string | undefined;
@@ -270,7 +273,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     if (!row) { this.loaded = { id: purchaseId, version: null, stockBasis: "RUNTIME_LEDGER" }; return undefined; }
     const header = decodeHeader(row);
     const stockBasis = choice(row.stock_basis, ["RUNTIME_LEDGER", "CUTOFF_HISTORY"] as const);
-    this.loaded = { id: purchaseId, version: header.version, stockBasis, creation: { createdByAccountId: header.createdByAccountId, ...(header.createdByStaffId === undefined ? {} : { createdByStaffId: header.createdByStaffId }), createdHallId: header.createdHallId, createdAt: header.createdAt } };
+    this.loaded = { id: purchaseId, version: header.version, stockBasis, status: header.status, responsibleStaffId: header.responsibleStaffId, creation: { createdByAccountId: header.createdByAccountId, ...(header.createdByStaffId === undefined ? {} : { createdByStaffId: header.createdByStaffId }), createdHallId: header.createdHallId, createdAt: header.createdAt } };
     const lines = (await this.query(`SELECT id, purchase_id, line_no, sku_id, quantity::text, unit_price::text, line_amount::text,
       product_code_snapshot, product_name_snapshot, color_name_snapshot, fit_name_snapshot, size_name_snapshot, barcode_snapshot, is_current
       FROM naijue_erp.purchase_line WHERE purchase_id = $1 ORDER BY line_no, id`, [purchaseId])).rows.map(decodeLine);
@@ -285,6 +288,10 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   async getSupplierFact(supplierId: EntityId<"supplier">): Promise<PurchaseSupplierFact | undefined> {
     const row = (await this.query("SELECT id, enabled FROM naijue_erp.supplier WHERE id = $1::uuid FOR SHARE", [supplierId])).rows[0];
     return row ? { id: id("supplier", row.id), enabled: booleanValue(row.enabled) } : undefined;
+  }
+  async getResponsibleStaffFact(staffId: EntityId<"staff">): Promise<PurchaseResponsibleStaffFact | undefined> {
+    const row = (await this.query("SELECT id, role, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [staffId])).rows[0];
+    return row ? { id: id("staff", row.id), role: stringValue(row.role), employmentStatus: stringValue(row.employment_status) } : undefined;
   }
   async prefetchSkuFacts(skuIds: readonly EntityId<"sku">[]): Promise<void> {
     const missing = [...new Set(skuIds.map(v => entityId("sku", v)))].filter(sid => !this.skuFacts.has(sid)).sort();
@@ -367,8 +374,16 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     requireDomain(loaded?.id === h.id, "TRANSACTION_SCOPE", "Purchase must be read before write");
     requireDomain(h.version === (loaded.version === null ? 1 : loaded.version + 1), "VERSION_CONFLICT", "Purchase version mismatch");
     if (h.responsibleStaffId !== null) {
-      const responsible = await this.query("SELECT id FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [h.responsibleStaffId]);
+      const responsible = await this.query("SELECT id, role, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [h.responsibleStaffId]);
       requireDomain(responsible.rows.length === 1, "RESPONSIBLE_STAFF_UNAVAILABLE", "负责人不存在");
+      if (h.status === "DRAFT" && (loaded.version === null || loaded.status === "DRAFT")) {
+        const role = stringValue(responsible.rows[0]!.role);
+        requireDomain(role === "ADMIN" || role === "WAREHOUSE", "INVALID_RESPONSIBLE_STAFF", "进货单负责人只能是管理员或仓库人员");
+        const isNewOrChanged = loaded.version === null || h.responsibleStaffId !== loaded.responsibleStaffId;
+        if (isNewOrChanged) {
+          requireDomain(stringValue(responsible.rows[0]!.employment_status) === "在职", "INVALID_RESPONSIBLE_STAFF", "所选负责人已离职，请重新选择在职管理员或仓库人员");
+        }
+      }
     }
     const cols = "id, number, business_type, business_date, supplier_id, warehouse_id, status, version, total_amount, note, created_by_account_id, created_hall_id, created_at, updated_at, approved_by_account_id, approved_at, responsible_staff_id";
     const vals: unknown[] = [h.id, h.number, h.businessType, h.businessDate, h.supplierId, h.warehouseId, h.status, versionToSql(h.version),
