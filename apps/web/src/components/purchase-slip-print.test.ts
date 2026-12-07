@@ -116,4 +116,20 @@ test("purchase slip print renders title, supplier/warehouse metadata, hidePurcha
   });
   assert.equal(negOnly.slipPrint?.purchase?.qtySummaryText, "退货共 3 件");
   assert.match(createDocumentPrintHtml(negOnly), /退货共 3 件/);
+
+  // Same-SKU +5 and -5 at the same unitPrice must print as two separate rows (never cancel to blank)
+  const zeroNetBase = samplePurchase("APPROVED");
+  const zeroNet = purchaseDocumentOutput({
+    ...zeroNetBase,
+    document: {
+      ...zeroNetBase.document,
+      header: { ...zeroNetBase.document.header, businessType: "PURCHASE", totalAmount: "0" },
+      lines: [
+        { ...zeroNetBase.document.lines[0]!, quantity: "5", unitPrice: "10000", lineAmount: "50000" },
+        { ...zeroNetBase.document.lines[0]!, id: "00000000-0000-4000-8000-000000000609", lineNo: 2, quantity: "-5", unitPrice: "10000", lineAmount: "-50000" },
+      ],
+    },
+  });
+  assert.equal(zeroNet.slipPrint?.rows.length, 2, "Same-SKU +5 and -5 must stay two separate slip-print rows");
+  assert.deepEqual(zeroNet.slipPrint?.rows.map(r => r.rowQuantity).sort(), ["-5", "5"]);
 });

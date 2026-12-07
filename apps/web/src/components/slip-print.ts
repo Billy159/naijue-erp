@@ -288,7 +288,8 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
     totalQuantity += qty; if (qty > 0n) inQty += qty; else retQty -= qty;
     const size = line.snapshot.sizeName ?? '\0NULL', family = unified ? 'all' : classifySize(size);
     const colorLabel = `${cleanInline(line.snapshot.colorName ?? '未记录')}/${cleanInline(fitLabelOf(line.snapshot.fitName))}`;
-    const key = JSON.stringify([family, line.snapshot.productCode, line.snapshot.productName, line.snapshot.colorName, line.snapshot.fitName, line.unitPrice]);
+    const sign = qty < 0n ? 'OUT' : 'IN';
+    const key = JSON.stringify([family, line.snapshot.productCode, line.snapshot.productName, line.snapshot.colorName, line.snapshot.fitName, line.unitPrice, sign]);
     let entry = grouped.get(key);
     if (!entry) {
       entry = { family, productName: cleanInline(line.snapshot.productName ?? '未记录'), productCode: cleanInline(line.snapshot.productCode ?? '未记录'), colorLabel, unitPrice: formatMinorMoney(line.unitPrice), sizeQty: new Map(), sizeAmount: new Map() };
