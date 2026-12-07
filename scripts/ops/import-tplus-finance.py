@@ -177,7 +177,7 @@ def read_cash_settlement_sheet(path: Path) -> tuple[bool, dict[str, list[dict[st
         if not cash_sheet:
             return (False, {})
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for rec in _parse_ws_rows(wb[cash_sheet]):
+        for idx, rec in enumerate(_parse_ws_rows(wb[cash_sheet]), start=2):
             doc_num = clean_str(
                 pick(
                     rec,
@@ -189,8 +189,12 @@ def read_cash_settlement_sheet(path: Path) -> tuple[bool, dict[str, list[dict[st
                     "单据编号",
                 )
             )
-            if doc_num:
-                grouped[doc_num].append(rec)
+            amt = to_dec(pick(rec, "付款金额", "收款金额", "现结金额", "实付金额", "实收金额", "金额"))
+            if not doc_num:
+                if amt != 0:
+                    raise ValueError(f"{path.name} [{cash_sheet}] 第 {idx} 行存在非零现结金额 ({amt}) 但缺少所属单据编号")
+                continue
+            grouped[doc_num].append(rec)
         return (True, grouped)
     finally:
         wb.close()
@@ -204,8 +208,8 @@ def read_writeoff_sheet(path: Path) -> dict[str, list[str]]:
             return {}
         grouped: dict[str, list[str]] = defaultdict(list)
         for rec in _parse_ws_rows(wb[wo_sheet]):
-            doc_num = clean_str(pick(rec, "所属收款单单据编号", "所属单据编号", "单据编号"))
-            target_num = clean_str(pick(rec, "来源单号", "销货单号", "核销单号", "业务单号", "单据号"))
+            doc_num = clean_str(pick(rec, "所属收款单单据编号", "所属付款单单据编号", "所属单据编号", "单据编号"))
+            target_num = clean_str(pick(rec, "来源单号", "销货单号", "进货单号", "费用单号", "核销单号", "业务单号", "采购订单号", "单据号"))
             if doc_num and target_num:
                 grouped[doc_num].append(target_num)
         return grouped
@@ -257,10 +261,14 @@ class FinanceImporter:
         self.customers_by_name: dict[str, str] = {}
         self.categories: dict[tuple[str, str], str] = {}  # (kind, code or name) -> id
         self.existing_by_source: dict[str, tuple[str, str, int]] = {}
+        self.legacy_companions_by_base: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
+        self.legacy_po_cash_by_num: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
         self.sales_docs_by_number: dict[str, dict[str, Any]] = {}
         self.sales_docs_by_sig: dict[tuple[str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
-        self.expense_cash_sigs: Counter[tuple[str, str, str, tuple[tuple[str, Decimal], ...]]] = Counter()
-        self.purchase_cash_sigs: Counter[tuple[str, str, str, tuple[tuple[str, Decimal], ...]]] = Counter()
+        self.expense_cash_docs_by_num: dict[str, dict[str, Any]] = {}
+        self.expense_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
+        self.purchase_cash_docs_by_num: dict[str, dict[str, Any]] = {}
+        self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_numbers: set[str] = set()
 
     def load_db_context(self) -> None:
@@ -288,9 +296,25 @@ class FinanceImporter:
                 self.categories[(kind, clean_str(code))] = str(cid)
                 self.categories[(kind, clean_str(name))] = str(cid)
 
-            cur.execute("SELECT id, number, version, source_number FROM naijue_erp.finance_document WHERE source_number IS NOT NULL")
-            for did, num, ver, src in cur.fetchall():
-                self.existing_by_source[str(src)] = (str(did), str(num), int(ver))
+            cur.execute("SELECT id, number, doc_kind, version, source_number FROM naijue_erp.finance_document WHERE source_number IS NOT NULL OR origin_kind = 'TPLUS_HISTORY'")
+            for did, num, dkind, ver, src in cur.fetchall():
+                did_s, num_s, ver_i = str(did), str(num), int(ver)
+                is_companion_num = bool(re.search(r"-(?:AP|RF|DR|ZZ\d*|EX|IN|ZIN)$", num_s))
+                if src is not None:
+                    src_s = str(src)
+                    if "#legacy:" in src_s or is_companion_num:
+                        base_src = src_s.split("#legacy:", 1)[0]
+                        self.legacy_companions_by_base[base_src].append((did_s, num_s, ver_i))
+                    else:
+                        self.existing_by_source[src_s] = (did_s, num_s, ver_i)
+                    m_ps = re.match(r"^(?:PO_CASH|PO|PS|CG):(.+?)(?:#legacy:.+)?$", src_s)
+                    if m_ps and dkind == "PAYMENT":
+                        self.legacy_po_cash_by_num[m_ps.group(1)].append((did_s, num_s, ver_i))
+                m_cash = re.match(r"^T-(.+)-CASH$", num_s)
+                if m_cash and dkind == "PAYMENT":
+                    po_num = m_cash.group(1)
+                    if all(existing_id != did_s for existing_id, _, _ in self.legacy_po_cash_by_num[po_num]):
+                        self.legacy_po_cash_by_num[po_num].append((did_s, num_s, ver_i))
 
             # Load whole approved sales documents with settlements for exact document-level dedup.
             # import_record uses target_type='SALES_HEADER' (and status='IMPORTED') for T+-imported sales; restrict dedup to imported sales when present so native ERP sales are never confused with T+ receipts.
@@ -376,15 +400,18 @@ class FinanceImporter:
 
     def resolve_scope(self, dept_raw: Any) -> tuple[str, str | None]:
         dept = clean_str(dept_raw)
-        if not dept or any(k in dept for k in ("财务", "总部", "行政", "公司", "总经办")):
+        if not dept:
+            return ("HQ", None)
+        # Always check exact registered hall match before generic HQ/warehouse keyword heuristics
+        if dept in self.halls:
+            return ("HALL", self.halls[dept])
+        if any(k in dept for k in ("财务", "总部", "行政", "公司", "总经办")):
             return ("HQ", None)
         if any(k in dept for k in ("多立方", "总仓", "仓库")):
             return ("WAREHOUSE", None)
-        if dept in self.halls:
-            return ("HALL", self.halls[dept])
-        for hname, hid in self.halls.items():
-            if dept in hname or hname in dept:
-                return ("HALL", hid)
+        sub_hits = [(hname, hid) for hname, hid in self.halls.items() if dept in hname or hname in dept]
+        if len(sub_hits) == 1:
+            return ("HALL", sub_hits[0][1])
         return ("HQ", None)
 
     def ensure_category(self, kind: str, code: str, name: str, stat_group: str, include_in_profit: bool, description: str | None, enabled: bool) -> str:
@@ -540,7 +567,24 @@ class FinanceImporter:
                     )
                 self.stats["opening_party"] += 1
 
+    def reconcile_legacy_companions(self, base_keys: tuple[str, ...]) -> None:
+        companions: list[tuple[str, str, int]] = []
+        for bk in base_keys:
+            companions.extend(self.legacy_companions_by_base.get(bk, []))
+        if not companions:
+            return
+        edited = [num for _did, num, ver in companions if ver > 1]
+        if edited:
+            raise ValueError(f"单据 {base_keys[0]} 存在人工修改过的旧版伴生单 {edited}，无法自动合并重导，请人工核查后处理")
+        with self.conn.cursor() as cur:
+            for did, _num, _ver in companions:
+                cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (did,))
+                self.stats["retired_legacy_companions"] += cur.rowcount
+        for bk in base_keys:
+            self.legacy_companions_by_base.pop(bk, None)
+
     def delete_stale_if_unmodified(self, source_number: str, stat_key: str = "deleted_stale_unmodified") -> None:
+        self.reconcile_legacy_companions((source_number,))
         if source_number not in self.existing_by_source:
             return
         old_id, _old_num, old_ver = self.existing_by_source[source_number]
@@ -610,6 +654,13 @@ class FinanceImporter:
         scope_kind, hall_id = scope if doc_kind == "EXPENSE" else (None, None)
 
         with self.conn.cursor() as cur:
+            # Verify primary doc is not concurrently edited (version > 1) before retiring legacy companions
+            cur.execute("SELECT version FROM naijue_erp.finance_document WHERE id = %s::uuid", (doc_id,))
+            existing_row = cur.fetchone()
+            if existing_row is not None and int(existing_row[0]) > 1:
+                self.stats["skipped_manual_edits"] += 1
+                return
+            self.reconcile_legacy_companions((source_number, *legacy_aliases))
             cur.execute(
                 """INSERT INTO naijue_erp.finance_document (
                      id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
@@ -739,7 +790,10 @@ class FinanceImporter:
                 raise ValueError(f"费用单 {num} 存在未付/挂账差额 (总额={total}, 实付={paid_sum})，但缺少可识别的往来单位")
 
             if party and settlements:
-                self.expense_cash_sigs[(bdate, party[0], party[1], tuple(sorted(settlements)))] += 1
+                sig = tuple(sorted(settlements))
+                entry = {"id": f"FY:{num}", "number": num, "bdate": bdate, "party_kind": party[0], "party_id": party[1], "sig": sig}
+                self.expense_cash_docs_by_num[num] = entry
+                self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
 
             self.upsert_document(
                 source_number=src_key,
@@ -754,6 +808,13 @@ class FinanceImporter:
                 lines=lines,
                 settlements=settlements,
             )
+        if has_cash_sheet:
+            orphans = [
+                n for n, xj_rows in cash_by_num.items()
+                if n not in grouped and any(to_dec(pick(r, "付款金额", "现结金额", "实付金额", "金额")) != 0 for r in xj_rows)
+            ]
+            if orphans:
+                raise ValueError(f"费用单.xlsx 现结页存在无法匹配主表单据编号的非零付款行: {orphans[:5]}")
 
     def _try_import_net_zero_transfer(
         self,
@@ -802,13 +863,13 @@ class FinanceImporter:
         fpath = find_file(self.data_dir, "付款单.xlsx")
         if not fpath:
             return
+        writeoffs_by_num = read_writeoff_sheet(fpath)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for rec in read_sheet_rows(fpath):
             num = clean_str(pick(rec, "单据编号"))
             if num:
                 grouped[num].append(rec)
-        rem_exp_cash = Counter(self.expense_cash_sigs)
-        rem_po_cash = Counter(self.purchase_cash_sigs)
+        consumed_cash_doc_ids: set[str] = set()
         for num, rows in grouped.items():
             src_key = f"FK:{num}"
             head = rows[0]
@@ -833,20 +894,40 @@ class FinanceImporter:
                 self.stats["skipped_zero"] += 1
                 continue
             disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
-            # Deduplicate 普通付款 ONLY when matched 1:1 against an already-imported expense or purchase cash settlement;
-            # independent 普通付款 settling earlier credit purchases/expenses MUST be imported.
+            explicit_refs = list(writeoffs_by_num.get(num, []))
+            for ref_col in ("来源单号", "进货单号", "费用单号", "关联单号", "核销单号", "采购订单号"):
+                rv = clean_str(head.get(ref_col))
+                if rv and rv not in explicit_refs:
+                    explicit_refs.append(rv)
+
+            # Deduplicate 普通付款 ONLY when matched 1:1 against an unconsumed cash-settled expense or purchase;
+            # honors explicit source references so payments settling older unpaid purchases/expenses are never discarded.
+            matched_cash_doc_id: str | None = None
             if btype == "普通付款" and disc_raw == 0:
-                pay_sig = (bdate, party[0], party[1], tuple(sorted(settlements)))
-                if rem_exp_cash[pay_sig] > 0:
-                    rem_exp_cash[pay_sig] -= 1
-                    self.delete_stale_if_unmodified(src_key, "deleted_stale_mirror_payment")
-                    self.stats["skipped_mirror_ordinary_payment"] += 1
-                    continue
-                if rem_po_cash[pay_sig] > 0:
-                    rem_po_cash[pay_sig] -= 1
-                    self.delete_stale_if_unmodified(src_key, "deleted_stale_mirror_payment")
-                    self.stats["skipped_mirror_ordinary_payment"] += 1
-                    continue
+                sig = tuple(sorted(settlements))
+                if explicit_refs:
+                    if len(explicit_refs) == 1:
+                        cand = self.expense_cash_docs_by_num.get(explicit_refs[0]) or self.purchase_cash_docs_by_num.get(explicit_refs[0])
+                        if (
+                            cand is not None
+                            and cand["id"] not in consumed_cash_doc_ids
+                            and cand["bdate"] == bdate
+                            and cand["party_kind"] == party[0]
+                            and cand["party_id"] == party[1]
+                            and cand["sig"] == sig
+                        ):
+                            matched_cash_doc_id = cand["id"]
+                else:
+                    sig_key = (bdate, party[0], party[1], sig)
+                    for cand in (*self.expense_cash_docs_by_sig.get(sig_key, []), *self.purchase_cash_docs_by_sig.get(sig_key, [])):
+                        if cand["id"] not in consumed_cash_doc_ids:
+                            matched_cash_doc_id = cand["id"]
+                            break
+            if matched_cash_doc_id is not None:
+                consumed_cash_doc_ids.add(matched_cash_doc_id)
+                self.delete_stale_if_unmodified(src_key, "deleted_stale_mirror_payment")
+                self.stats["skipped_mirror_ordinary_payment"] += 1
+                continue
             total = sum((s[1] for s in settlements), Decimal("0.00"))
             if total == 0:
                 self._try_import_net_zero_transfer(
@@ -1067,6 +1148,13 @@ class FinanceImporter:
                 lines=lines,
                 settlements=settlements,
             )
+        if has_cash_sheet:
+            orphans = [
+                n for n, xj_rows in cash_by_num.items()
+                if n not in grouped and any(to_dec(pick(r, "收款金额", "现结金额", "实收金额", "金额")) != 0 for r in xj_rows)
+            ]
+            if orphans:
+                raise ValueError(f"收入单.xlsx 现结页存在无法匹配主表单据编号的非零收款行: {orphans[:5]}")
 
     def import_supplementary_docs(self) -> None:
         # 1) 银行存取款单 -> ACCOUNT_TRANSFER (ZZ-)
@@ -1266,9 +1354,28 @@ class FinanceImporter:
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, clean_str(pick(head, "备注")) or None,
                     ),
                 )
+            legacy_cash_docs = self.legacy_po_cash_by_num.get(num, [])
+            if legacy_cash_docs:
+                edited = [lnum for _ldid, lnum, lver in legacy_cash_docs if lver > 1]
+                if edited:
+                    raise ValueError(f"进货单 {num} 存在人工修改过的旧版现结付款单 {edited}，无法安全重导桥接现结")
+                with self.conn.cursor() as cur:
+                    for ldid, _lnum, _lver in legacy_cash_docs:
+                        cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (ldid,))
+                        self.stats["retired_legacy_po_cash_docs"] += cur.rowcount
+                self.legacy_po_cash_by_num.pop(num, None)
             if cash_paid != 0 and acc_id:
-                self.purchase_cash_sigs[(bdate, "SUPPLIER", party[1], ((acc_id, cash_paid),))] += 1
+                entry = {"id": f"PO:{num}", "number": num, "bdate": bdate, "party_kind": "SUPPLIER", "party_id": party[1], "sig": ((acc_id, cash_paid),)}
+                self.purchase_cash_docs_by_num[num] = entry
+                self.purchase_cash_docs_by_sig[(bdate, "SUPPLIER", party[1], ((acc_id, cash_paid),))].append(entry)
             self.stats["purchase_bridge"] += 1
+        if has_cash_sheet:
+            orphans = [
+                n for n, xj_rows in cash_by_num.items()
+                if n not in grouped and n not in self.live_po_numbers and any(to_dec(pick(r, "付款金额", "现结金额", "实付金额", "金额")) != 0 for r in xj_rows)
+            ]
+            if orphans:
+                raise ValueError(f"进货单.xlsx 现结页存在无法匹配主表单据编号的非零付款行: {orphans[:5]}")
 
     def verify_balances(self) -> int:
         mismatches = 0

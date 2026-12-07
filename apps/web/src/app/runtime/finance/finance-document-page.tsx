@@ -405,11 +405,12 @@ export function FinanceBookkeepingPage(props: {
       settlements: validSettlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: null, amount: Number(s.amount).toFixed(2) })),
     };
 
-    const keySlot = `${action}:${editor.id ?? 'new'}:${JSON.stringify(values)}`;
+    const keySlot = `${action}:${editor.id ?? 'new'}`;
     const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
     pendingWriteKeys.set(keySlot, requestKey);
     setSaving(true);
     onUnresolvedWriteChange(true);
+    let settled = false;
     try {
       const res = await client.executeDocumentCommand({
         action,
@@ -419,6 +420,7 @@ export function FinanceBookkeepingPage(props: {
         values,
       });
       pendingWriteKeys.delete(keySlot);
+      settled = true;
       notify(action === 'SAVE_DRAFT' ? `已暂存草稿 ${res.number}` : `已保存 ${res.number}`);
       setEditor(null);
       await loadRefs();
@@ -426,12 +428,16 @@ export function FinanceBookkeepingPage(props: {
     } catch (err) {
       const isClientReject =
         err instanceof FinanceHttpError &&
+        err.code !== 'IDEMPOTENCY_CONFLICT' &&
         (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
-      if (isClientReject) pendingWriteKeys.delete(keySlot);
+      if (isClientReject) {
+        pendingWriteKeys.delete(keySlot);
+        settled = true;
+      }
       handleErr(err);
     } finally {
       setSaving(false);
-      onUnresolvedWriteChange(false);
+      if (settled) onUnresolvedWriteChange(false);
     }
   };
 
@@ -460,11 +466,12 @@ export function FinanceBookkeepingPage(props: {
       lines: [],
       settlements: [],
     };
-    const keySlot = `TRANSFER:${trEditing?.id ?? 'new'}:${JSON.stringify(transferPayload)}`;
+    const keySlot = `TRANSFER:${trEditing?.id ?? 'new'}`;
     const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
     pendingWriteKeys.set(keySlot, requestKey);
     setSaving(true);
     onUnresolvedWriteChange(true);
+    let settled = false;
     try {
       const res = await client.executeDocumentCommand({
         action: 'SAVE_AND_APPROVE',
@@ -474,6 +481,7 @@ export function FinanceBookkeepingPage(props: {
         values: transferPayload,
       });
       pendingWriteKeys.delete(keySlot);
+      settled = true;
       notify(`已保存转账 ${res.number}`);
       setTrEditing(null);
       setTrAmount('');
@@ -490,12 +498,16 @@ export function FinanceBookkeepingPage(props: {
     } catch (err) {
       const isClientReject =
         err instanceof FinanceHttpError &&
+        err.code !== 'IDEMPOTENCY_CONFLICT' &&
         (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
-      if (isClientReject) pendingWriteKeys.delete(keySlot);
+      if (isClientReject) {
+        pendingWriteKeys.delete(keySlot);
+        settled = true;
+      }
       handleErr(err);
     } finally {
       setSaving(false);
-      onUnresolvedWriteChange(false);
+      if (settled) onUnresolvedWriteChange(false);
     }
   };
 

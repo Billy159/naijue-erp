@@ -534,8 +534,8 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const amt = Number(debtAmount.trim());
     if (!Number.isFinite(amt) || amt <= 0) { setError('欠款金额必须大于 0'); return; }
     const [pk, pid] = debtPartyKey.split(':');
-    const payloadSig = JSON.stringify({ id: debtEditing?.id ?? null, version: debtEditing?.version ?? null, pk, pid, debtDate, debtDirection, amt: amt.toFixed(2), note: debtNote.trim() });
-    const requestKey = getOrCreatePendingDebtKey(payloadSig, newRequestKey);
+    const debtSlot = debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create:debt';
+    const requestKey = getOrCreatePendingDebtKey(debtSlot, newRequestKey);
     setDebtBusy(true);
     setError(null);
     try {
@@ -561,18 +561,19 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           settlements: [],
         },
       });
-      clearPendingDebtKey(payloadSig);
+      clearPendingDebtKey(debtSlot);
       notify(`已保存欠账单 ${res.number}`);
       setDebtModalOpen(false);
       await load();
       if (selectedParty) await loadStatement(selectedParty);
       if (debtListOpen) await loadDebtList();
     } catch (err) {
-      // Only discard idempotency key on deterministic client rejections; keep on network, aborted, or 5xx/502/504 gateway timeouts so retries never double-post
+      // Only discard idempotency key on deterministic non-idempotency client rejections; keep on network, aborted, 5xx/502/504, or IDEMPOTENCY_CONFLICT
       const isClientReject =
         err instanceof FinanceHttpError &&
+        err.code !== 'IDEMPOTENCY_CONFLICT' &&
         (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'not-found' || err.kind === 'unauthenticated' || err.kind === 'forbidden');
-      if (isClientReject) clearPendingDebtKey(payloadSig);
+      if (isClientReject) clearPendingDebtKey(debtSlot);
       handleErr(err);
     } finally {
       setDebtBusy(false);

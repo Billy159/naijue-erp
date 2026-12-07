@@ -182,14 +182,58 @@ BEGIN
     JOIN naijue_erp.supplier s ON s.code = op.code
     WHERE d.party_kind = 'OTHER_PARTY' AND d.party_id = op.id;
 
-    -- 1b) Remap finance_opening_party rows whose legacy other_party.code matches an existing customer or supplier
+    -- 1b) Fail closed if merging OTHER_PARTY openings would shift a non-zero balance onto a different opening_date
+    IF EXISTS (
+      SELECT 1
+      FROM naijue_erp.finance_opening_party fop
+      JOIN naijue_erp.other_party op ON fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id
+      JOIN naijue_erp.customer c ON c.code = op.code
+      JOIN naijue_erp.finance_opening_party existing ON existing.party_kind = 'CUSTOMER' AND existing.party_id = c.id
+      WHERE existing.net_receivable <> 0 AND fop.net_receivable <> 0 AND existing.opening_date <> fop.opening_date
+    ) OR EXISTS (
+      SELECT 1
+      FROM naijue_erp.finance_opening_party fop
+      JOIN naijue_erp.other_party op ON fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id
+      JOIN naijue_erp.supplier s ON s.code = op.code
+      JOIN naijue_erp.finance_opening_party existing ON existing.party_kind = 'SUPPLIER' AND existing.party_id = s.id
+      WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.customer c WHERE c.code = op.code)
+        AND existing.net_receivable <> 0 AND fop.net_receivable <> 0 AND existing.opening_date <> fop.opening_date
+    ) OR EXISTS (
+      SELECT 1
+      FROM naijue_erp.finance_opening_party fop
+      JOIN naijue_erp.other_party op ON fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id
+      JOIN naijue_erp.customer c ON c.code = op.code
+      WHERE fop.net_receivable <> 0
+      GROUP BY c.id
+      HAVING COUNT(DISTINCT fop.opening_date) > 1
+    ) OR EXISTS (
+      SELECT 1
+      FROM naijue_erp.finance_opening_party fop
+      JOIN naijue_erp.other_party op ON fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id
+      JOIN naijue_erp.supplier s ON s.code = op.code
+      WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.customer c WHERE c.code = op.code)
+        AND fop.net_receivable <> 0
+      GROUP BY s.id
+      HAVING COUNT(DISTINCT fop.opening_date) > 1
+    ) THEN
+      RAISE EXCEPTION 'LEGACY_OPENING_DATE_CONFLICT: 历史 OTHER_PARTY 与目标客户/供应商存在不同日期的非零期初余额，中止合并以防串期';
+    END IF;
+
+    -- Remap finance_opening_party rows whose legacy other_party.code matches an existing customer or supplier
     INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note)
-    SELECT 'CUSTOMER', c.id, MIN(fop.opening_date), SUM(fop.net_receivable), MAX(fop.note)
+    SELECT 'CUSTOMER', c.id,
+           COALESCE(MIN(fop.opening_date) FILTER (WHERE fop.net_receivable <> 0), MIN(fop.opening_date)),
+           SUM(fop.net_receivable),
+           MAX(fop.note)
     FROM naijue_erp.finance_opening_party fop
     JOIN naijue_erp.other_party op ON fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id
     JOIN naijue_erp.customer c ON c.code = op.code
     GROUP BY c.id
     ON CONFLICT (party_kind, party_id) DO UPDATE SET
+      opening_date = CASE
+        WHEN naijue_erp.finance_opening_party.net_receivable = 0 THEN EXCLUDED.opening_date
+        ELSE naijue_erp.finance_opening_party.opening_date
+      END,
       net_receivable = naijue_erp.finance_opening_party.net_receivable + EXCLUDED.net_receivable;
 
     DELETE FROM naijue_erp.finance_opening_party fop
@@ -197,67 +241,36 @@ BEGIN
     WHERE fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id AND c.code = op.code;
 
     INSERT INTO naijue_erp.finance_opening_party (party_kind, party_id, opening_date, net_receivable, note)
-    SELECT 'SUPPLIER', s.id, MIN(fop.opening_date), SUM(fop.net_receivable), MAX(fop.note)
+    SELECT 'SUPPLIER', s.id,
+           COALESCE(MIN(fop.opening_date) FILTER (WHERE fop.net_receivable <> 0), MIN(fop.opening_date)),
+           SUM(fop.net_receivable),
+           MAX(fop.note)
     FROM naijue_erp.finance_opening_party fop
     JOIN naijue_erp.other_party op ON fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id
     JOIN naijue_erp.supplier s ON s.code = op.code
     WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.customer c WHERE c.code = op.code)
     GROUP BY s.id
     ON CONFLICT (party_kind, party_id) DO UPDATE SET
+      opening_date = CASE
+        WHEN naijue_erp.finance_opening_party.net_receivable = 0 THEN EXCLUDED.opening_date
+        ELSE naijue_erp.finance_opening_party.opening_date
+      END,
       net_receivable = naijue_erp.finance_opening_party.net_receivable + EXCLUDED.net_receivable;
 
     DELETE FROM naijue_erp.finance_opening_party fop
     USING naijue_erp.other_party op, naijue_erp.supplier s
     WHERE fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id AND s.code = op.code;
-
-    -- 1c) Promote any remaining referenced other_party rows into customer so zero posted documents or openings are ever deleted
-    INSERT INTO naijue_erp.customer (id, code, name, enabled, version, created_at, updated_at)
-    SELECT op.id,
-           CASE
-             WHEN EXISTS (SELECT 1 FROM naijue_erp.customer c WHERE c.code = op.code) THEN 'OP-' || left(op.id::text, 8)
-             ELSE op.code
-           END,
-           op.name,
-           op.enabled,
-           1,
-           now(),
-           now()
-    FROM naijue_erp.other_party op
-    WHERE (
-      EXISTS (SELECT 1 FROM naijue_erp.finance_document d WHERE d.party_kind = 'OTHER_PARTY' AND d.party_id = op.id)
-      OR EXISTS (SELECT 1 FROM naijue_erp.finance_opening_party fop WHERE fop.party_kind = 'OTHER_PARTY' AND fop.party_id = op.id)
-    )
-    AND NOT EXISTS (SELECT 1 FROM naijue_erp.customer c WHERE c.id = op.id);
-
-    UPDATE naijue_erp.finance_document d
-    SET party_kind = 'CUSTOMER'
-    WHERE d.party_kind = 'OTHER_PARTY'
-      AND EXISTS (SELECT 1 FROM naijue_erp.customer c WHERE c.id = d.party_id);
-
-    UPDATE naijue_erp.finance_opening_party fop
-    SET party_kind = 'CUSTOMER'
-    WHERE fop.party_kind = 'OTHER_PARTY'
-      AND EXISTS (SELECT 1 FROM naijue_erp.customer c WHERE c.id = fop.party_id);
-
-    DROP TABLE IF EXISTS naijue_erp.other_party CASCADE;
   END IF;
 
+  -- Fail closed rather than bare-inserting into audited customer table or deleting posted OTHER_PARTY records
   IF EXISTS (SELECT 1 FROM naijue_erp.finance_document WHERE party_kind IS NOT NULL AND party_kind NOT IN ('SUPPLIER', 'CUSTOMER'))
      OR EXISTS (SELECT 1 FROM naijue_erp.finance_opening_party WHERE party_kind NOT IN ('SUPPLIER', 'CUSTOMER')) THEN
-    RAISE EXCEPTION 'UNMAPPED_LEGACY_FINANCE_PARTY_KIND: 存在未映射的历史 OTHER_PARTY 财务记录，中止升级以防数据丢失';
+    RAISE EXCEPTION 'UNMAPPED_LEGACY_FINANCE_PARTY_KIND: 存在未匹配到既有客户或供应商的历史 OTHER_PARTY 财务记录，请先通过正常往来单位维护创建对应编码后再执行升级';
   END IF;
 
-  -- 2) Normalize legacy BE: expense source_number prefix to FY: (without colliding with existing FY: rows)
-  UPDATE naijue_erp.finance_document d
-  SET source_number = 'FY:' || substr(d.source_number, 4)
-  WHERE d.doc_kind = 'EXPENSE'
-    AND d.source_number LIKE 'BE:%'
-    AND NOT EXISTS (
-      SELECT 1 FROM naijue_erp.finance_document e
-      WHERE e.source_number = 'FY:' || substr(d.source_number, 4)
-    );
+  DROP TABLE IF EXISTS naijue_erp.other_party CASCADE;
 
-  -- 3) Losslessly disambiguate duplicate source_number rows (never delete posted companion cash legs)
+  -- 2) Losslessly disambiguate duplicate source_number rows FIRST (never delete posted companion cash legs)
   WITH ranked AS (
     SELECT id, source_number,
            ROW_NUMBER() OVER (
@@ -271,6 +284,17 @@ BEGIN
   SET source_number = d.source_number || '#legacy:' || d.id::text
   FROM ranked r
   WHERE d.id = r.id AND r.rn > 1;
+
+  -- 3) Normalize primary legacy BE: expense source_number prefix to FY: (companions are already tagged #legacy:)
+  UPDATE naijue_erp.finance_document d
+  SET source_number = 'FY:' || substr(d.source_number, 4)
+  WHERE d.doc_kind = 'EXPENSE'
+    AND d.source_number LIKE 'BE:%'
+    AND d.source_number NOT LIKE '%#legacy:%'
+    AND NOT EXISTS (
+      SELECT 1 FROM naijue_erp.finance_document e
+      WHERE e.source_number = 'FY:' || substr(d.source_number, 4)
+    );
 
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_document_party_kind_check' AND conrelid = 'naijue_erp.finance_document'::regclass) THEN
     ALTER TABLE naijue_erp.finance_document DROP CONSTRAINT finance_document_party_kind_check;
