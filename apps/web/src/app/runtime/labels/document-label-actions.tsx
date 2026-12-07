@@ -79,7 +79,7 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
                   <tr key={ln.skuId}>
                     <td><strong>{ln.sizeName}</strong></td><td>{ln.quantity}</td>
                     <td><input type="text" inputMode="numeric" className="lp-qty-input" value={qtys[ln.skuId] ?? ''} onChange={e => { const v = e.target.value.trim(); if (v === '' || (/^[0-9]+$/.test(v) && Number(v) <= 1_000_000)) setQtys(prev => ({ ...prev, [ln.skuId]: v })); }} /></td>
-                    <td className="num"><button type="button" className="lp-link-btn" disabled={resolving} onClick={() => void resolveItems(pickKind, [{ skuId: ln.skuId, quantity: Number(qtys[ln.skuId]) || 1 }])}>只打此码</button></td>
+                    <td className="num"><button type="button" className="lp-link-btn" disabled={resolving} onClick={() => { const raw = (qtys[ln.skuId] ?? '').trim(); if (raw !== '' && Number(raw) <= 0) { setError('请输入大于 0 的打印张数'); return; } void resolveItems(pickKind, [{ skuId: ln.skuId, quantity: raw === '' ? 1 : Number(raw) }]); }}>只打此码</button></td>
                   </tr>
                 ))}</tbody>
               </table>
