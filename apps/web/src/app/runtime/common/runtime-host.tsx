@@ -13,7 +13,7 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { ReplicaSession } from './session.ts';
 import type { InventoryLedgerEntry } from '../../../inventory/ledger-contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import { setDefaultLabelApiBase } from '../labels/api.ts';
+import { isLabelPrintActive, setDefaultLabelApiBase } from '../labels/api.ts';
 
 const emptyPasswords = (): OwnPasswordFields => ({ currentPassword: '', newPassword: '', confirmation: '' });
 const captions: Readonly<Record<string, string>> = {
@@ -157,7 +157,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   }
  }
  const toast = (message: string) => { let node = document.getElementById('toast'); if (!node) { node = document.createElement('div'); node.id = 'toast'; node.setAttribute('role', 'status'); document.body.append(node); } node.textContent = message; node.style.display = 'block'; window.clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { if (node) node.style.display = 'none'; }, 4200); };
- const canLeave = () => !pages.hasUnresolvedWrite() && (current?.canLeave() ?? true);
+ const canLeave = () => !isLabelPrintActive() && !pages.hasUnresolvedWrite() && (current?.canLeave() ?? true);
  const leaveHost=document.createElement('div');leaveHost.dataset.documentLeave='';document.body.append(leaveHost);const leaveRoot=createRoot(leaveHost);
  const routePosition=()=>{const value=history.state?.replicaRoutePosition;return Number.isSafeInteger(value)?value as number:null;};
  let currentPosition=routePosition()??0;
@@ -198,7 +198,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
    if (replace && location.hash !== '#' + next) history.replaceState({ replicaRoutePosition: currentPosition }, '', '#' + next);
    return true;
   }
-  if (!canLeave()) { if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
+  if (!canLeave()) { if(isLabelPrintActive())toast('标签正在打印中，请等待当前批次完成后再离开页面。');else if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
   clearPage(); route = next; presentation.activate(next); const request = serial;
   const pageCaption = (Object.hasOwn(captions, next) ? captions[next] : undefined) ?? (next.startsWith('transfer/')?'库存管理 / 调拨单':next.startsWith('purchase/')?'库存管理 / 进货单':next.startsWith('sales/')?'销售管理 / 销货单':next.startsWith('products/')?'商品管理 / 商品信息':'业务页面');
   breadcrumb.textContent = pageCaption;

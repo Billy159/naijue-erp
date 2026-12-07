@@ -24,6 +24,10 @@ export type {
   LabelTemplateMeta,
 };
 
+let activeLabelPrintCount = 0;
+export function isLabelPrintActive(): boolean { return activeLabelPrintCount > 0; }
+export function setLabelPrintActive(active: boolean): void { activeLabelPrintCount = Math.max(0, activeLabelPrintCount + (active ? 1 : -1)); }
+
 export interface LabelApiClient {
   searchProducts(input: { search: string; labelKind: LabelKind; page?: number; pageSize?: number }, signal?: AbortSignal): Promise<{ readonly items: readonly LabelProductSearchItem[]; readonly total: number }>;
   readProductWorkspace(productId: string, labelKind: LabelKind, signal?: AbortSignal): Promise<LabelProductWorkspace>;
