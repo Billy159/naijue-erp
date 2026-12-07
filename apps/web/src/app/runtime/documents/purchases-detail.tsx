@@ -67,7 +67,9 @@ export function PurchasesDetail(p: {
   const [confirmUnapprove, setConfirmUnapprove] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [scanAnchor, setScanAnchor] = useState<HTMLButtonElement | null>(null);
+  const [rowPage, setRowPage] = useState(1);
   const pendingUnapproveRef = useRef<{ readonly requestKey: string; readonly targetKey: string } | null>(null);
+  useEffect(() => { setRowPage(1); }, [header.id]);
 
   const sections = useMemo(() => {
     const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(p.detail.catalog.skus.map(s => [s.skuId, s]));
@@ -125,6 +127,11 @@ export function PurchasesDetail(p: {
   }, [p.detail]);
 
   const columns = Math.max(0, ...sections.map(sec => sec.members.length));
+  const allRows = useMemo(() => sections.flatMap(sec => sec.rows.map(row => ({ secId: sec.id, row }))), [sections]);
+  const visibleRowKeys = useMemo(
+    () => new Set(allRows.slice((rowPage - 1) * 60, rowPage * 60).map(item => `${item.secId}:${item.row.key}`)),
+    [allRows, rowPage],
+  );
 
   const metrics = useMemo(() => {
     let inQty = 0n, retQty = 0n;
@@ -217,6 +224,8 @@ export function PurchasesDetail(p: {
           </div>
           <div id="tc-lines" className="mx-results" tabIndex={0} aria-label="进货数量矩阵，可横向与纵向滚动">
             {sections.map(sec => {
+              const secRows = sec.rows.filter(row => visibleRowKeys.has(`${sec.id}:${row.key}`));
+              if (!secRows.length) return null;
               const members = [...sec.members];
               const noSize = members.length < columns && members.at(-1)?.name === '无尺码' ? members.pop() : undefined;
               const displayMembers = [
@@ -252,7 +261,7 @@ export function PurchasesDetail(p: {
                       </tr>
                     </thead>
                     <tbody>
-                      {sec.rows.map(row => (
+                      {secRows.map(row => (
                         <tr key={row.key} data-mx-row={row.key}>
                           <td className="mx-product">
                             <span className="mx-product-line">
@@ -293,7 +302,16 @@ export function PurchasesDetail(p: {
               );
             })}
           </div>
-          <DocumentDetailFooter id="tc-totals">
+          <DocumentDetailFooter
+            id="tc-totals"
+            pagination={allRows.length > 60 && (
+              <nav aria-label="进货明细分页">
+                <button type="button" className="btn" disabled={rowPage <= 1} onClick={() => setRowPage(rowPage - 1)}>上一页</button>
+                <span>第 {rowPage} / {Math.ceil(allRows.length / 60)} 页</span>
+                <button type="button" className="btn" disabled={rowPage * 60 >= allRows.length} onClick={() => setRowPage(rowPage + 1)}>下一页</button>
+              </nav>
+            )}
+          >
             <DocumentDetailSummary styles={metrics.styles} quantity={netQtyFormatted}>
               {metrics.retQty > 0n && (
                 <span>

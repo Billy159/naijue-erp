@@ -233,8 +233,12 @@ export function PurchasesList(p: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pageData, setPageData] = useState<PurchaseListPageDto | null>(null);
-  const [totals, setTotals] = useState<PurchaseTotalsDto | null>(null);
+  const [totalsEntry, setTotalsEntry] = useState<{ readonly key: string; readonly phase: 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null } | null>(null);
   const reqCtrl = useRef<AbortController | null>(null);
+  const totalsCtrl = useRef<AbortController | null>(null);
+  const lastAttemptRef = useRef<{ filter: PurchaseFilterDraft; page: number; pageSize: 20 | 50 | 100 | 200 }>({
+    filter: structuredClone(p.view.applied), page: p.view.page, pageSize: p.view.pageSize,
+  });
   const scroll = useRef<HTMLDivElement>(null);
 
   useEffect(() => { p.view.draft = draft; p.view.more = more; }, [draft, more, p.view]);
@@ -245,6 +249,23 @@ export function PurchasesList(p: {
     }
   }, []);
 
+  const fetchTotals = (snap: PurchaseFilterDraft) => {
+    const key = JSON.stringify(snap);
+    totalsCtrl.current?.abort();
+    const tCtrl = new AbortController();
+    totalsCtrl.current = tCtrl;
+    const tSignal = AbortSignal.any([p.scope.signal, tCtrl.signal]);
+    setTotalsEntry({ key, phase: 'loading', data: null });
+    void p.client.readTotals(snap, tSignal).then(totRes => {
+      if (tSignal.aborted) return;
+      setTotalsEntry({ key, phase: 'ready', data: totRes });
+    }, err => {
+      if (tSignal.aborted) return;
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      else setTotalsEntry({ key, phase: 'error', data: null });
+    });
+  };
+
   const execute = (filter: PurchaseFilterDraft, page: number, pageSize: 20 | 50 | 100 | 200) => {
     const dateErr = documentDateOrderMessage(filter.startDate ?? '', filter.endDate ?? '');
     if (dateErr) { setError(dateErr); return; }
@@ -254,11 +275,13 @@ export function PurchasesList(p: {
     const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
     setBusy(true); setError('');
     const snap = structuredClone(filter);
-    void Promise.all([p.client.readList(snap, page, pageSize, signal), p.client.readTotals(snap, signal)])
-      .then(([listRes, totRes]) => {
+    lastAttemptRef.current = { filter: snap, page, pageSize };
+    fetchTotals(snap);
+    void p.client.readList(snap, page, pageSize, signal)
+      .then(listRes => {
         if (signal.aborted) return;
         p.view.applied = snap; p.view.page = page; p.view.pageSize = pageSize; p.view.reload = false;
-        setApplied(snap); setPageData(listRes); setTotals(totRes);
+        setApplied(snap); setPageData(listRes);
       }, err => {
         if (signal.aborted) return;
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -268,7 +291,10 @@ export function PurchasesList(p: {
 
   useEffect(() => {
     execute(p.view.applied, p.view.page, p.view.pageSize);
-    return () => { reqCtrl.current?.abort(); reqCtrl.current = null; };
+    return () => {
+      reqCtrl.current?.abort(); reqCtrl.current = null;
+      totalsCtrl.current?.abort(); totalsCtrl.current = null;
+    };
   }, [p.scope]);
 
   const set = <K extends keyof PurchaseFilterDraft>(key: K, val: PurchaseFilterDraft[K]) => setDraft(old => ({ ...old, [key]: val }));
@@ -288,11 +314,15 @@ export function PurchasesList(p: {
   };
 
   const totalCount = BigInt(pageData?.exactTotal ?? '0');
-  const summaryNode = !totals
-    ? (busy ? '合计计算中…' : null)
-    : BigInt(totals.returnQuantity) > 0n
-      ? `合计：进货 ${formatExactCount(totals.incomingQuantity)} 件，退货 ${formatExactCount(totals.returnQuantity)} 件，净入库 ${formatExactCount(totals.netQuantity)} 件，金额 ${formatExactMoney(totals.totalAmount)}`
-      : `合计：数量 ${formatExactCount(totals.netQuantity)} 件，金额 ${formatExactMoney(totals.totalAmount)}`;
+  const appliedKey = JSON.stringify(applied);
+  const matchedTotals = totalsEntry && totalsEntry.key === appliedKey ? totalsEntry : null;
+  const summaryNode = matchedTotals?.phase === 'error'
+    ? <>合计暂不可用 <button type="button" className="btn tc-link" disabled={busy} onClick={() => fetchTotals(applied)}>重试</button></>
+    : matchedTotals?.phase === 'ready' && matchedTotals.data
+      ? BigInt(matchedTotals.data.returnQuantity) > 0n
+        ? `合计：进货 ${formatExactCount(matchedTotals.data.incomingQuantity)} 件，退货 ${formatExactCount(matchedTotals.data.returnQuantity)} 件，净入库 ${formatExactCount(matchedTotals.data.netQuantity)} 件，金额 ${formatExactMoney(matchedTotals.data.totalAmount)}`
+        : `合计：数量 ${formatExactCount(matchedTotals.data.netQuantity)} 件，金额 ${formatExactMoney(matchedTotals.data.totalAmount)}`
+      : (busy || matchedTotals?.phase === 'loading' ? '合计计算中…' : null);
 
   return (
     <section className="tc-workbench tc-list" data-document-list="purchase">
@@ -390,7 +420,7 @@ export function PurchasesList(p: {
       >
         {error && (
           <p className="tc-empty" role="alert">
-            {error} <button type="button" className="btn" onClick={() => execute(draft, p.view.page, p.view.pageSize)}>重试</button>
+            {error} <button type="button" className="btn" onClick={() => execute(lastAttemptRef.current.filter, lastAttemptRef.current.page, lastAttemptRef.current.pageSize)}>重试</button>
           </p>
         )}
         {pageData ? (

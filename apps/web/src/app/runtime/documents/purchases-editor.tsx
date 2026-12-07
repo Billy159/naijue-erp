@@ -25,7 +25,7 @@ import { HttpQueryError } from '../../../transport/http-query.ts';
 import { transferCount } from '../../../transfers/format.ts';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { unsavedChanges } from '../common/dialog-copy.ts';
-import { CandidateScrollStatus, scrollCandidateEnd } from '../common/ui/candidate-scroll.tsx';
+import { candidateQuery, CandidateScrollStatus, scrollCandidateEnd, useCandidateScroll } from '../common/ui/candidate-scroll.tsx';
 import { singleCss } from '../common/ui/control-css.ts';
 import { SourceControl } from '../common/ui/source-control.tsx';
 import { ProductCandidatePreview } from '../products/preview.tsx';
@@ -268,16 +268,49 @@ export function PurchasesEditor(p: {
   const [error, setError] = useState('');
   const [committedTerminal, setCommittedTerminal] = useState<{ readonly id: string; readonly status: 'APPROVED' | 'VOID' } | null>(null);
   const [confirmVoid, setConfirmVoid] = useState(false);
+  const [confirmApprove, setConfirmApprove] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [deletingRow, setDeletingRow] = useState<{ readonly key: string; readonly label: string } | null>(null);
   const deletingRowRef = useRef<{ readonly key: string; readonly label: string } | null>(deletingRow);
   deletingRowRef.current = deletingRow;
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  const [suppliers, setSuppliers] = useState<readonly PurchaseSupplierCandidateDto[]>([]);
-  const [supplierPhase, setSupplierPhase] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
-  const [warehouses, setWarehouses] = useState<readonly TransferWarehouseReference[]>([]);
-  const [warehousePhase, setWarehousePhase] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const supplierQuery = useMemo(
+    () => candidateQuery(p.scope, async read => {
+      const res = await p.client.readSuppliers(read.parameters.search, read.parameters.page, 20, read.signal);
+      return { page: read.parameters.page, items: res.items, total: res.total };
+    }),
+    [p.scope, p.client],
+  );
+  const supplierScroll = useCandidateScroll(supplierQuery);
+  const supplierCacheRef = useRef<readonly PurchaseSupplierCandidateDto[]>([]);
+  useEffect(() => {
+    if (supplierScroll.data?.items.length) {
+      supplierCacheRef.current = [...new Map([...supplierCacheRef.current, ...supplierScroll.data.items].map(s => [s.id, s])).values()];
+    }
+  }, [supplierScroll.data]);
+  useEffect(() => {
+    if (supplierScroll.state.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(supplierScroll.state.error.kind)) {
+      p.denied(supplierScroll.state.error);
+    }
+  }, [supplierScroll.state.error]);
+
+  const warehouseQuery = useMemo(
+    () => candidateQuery(p.scope, read => p.client.readWarehouses(read.parameters.search, read.parameters.page, 20, read.signal)),
+    [p.scope, p.client],
+  );
+  const warehouseScroll = useCandidateScroll(warehouseQuery);
+  const warehouseCacheRef = useRef<readonly TransferWarehouseReference[]>([]);
+  useEffect(() => {
+    if (warehouseScroll.data?.items.length) {
+      warehouseCacheRef.current = [...new Map([...warehouseCacheRef.current, ...warehouseScroll.data.items].map(w => [w.id, w])).values()];
+    }
+  }, [warehouseScroll.data]);
+  useEffect(() => {
+    if (warehouseScroll.state.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(warehouseScroll.state.error.kind)) {
+      p.denied(warehouseScroll.state.error);
+    }
+  }, [warehouseScroll.state.error]);
   const [sizeGroups, setSizeGroups] = useState<Map<string, DictionarySizeGroup>>(() => {
     const init = new Map<string, DictionarySizeGroup>();
     for (const g of p.initialDetail?.catalog.sizeGroups ?? []) {
@@ -350,51 +383,40 @@ export function PurchasesEditor(p: {
   };
   const [scanMsg, setScanMsg] = useState('');
   const [scanFailedCode, setScanFailedCode] = useState('');
-  const [scanLog, setScanLog] = useState<{ key: string; code: string; name: string; spec: string; delta: number; after: string }[]>([]);
+  const [scanSuccess, setScanSuccess] = useState<{
+    readonly rowKey: string;
+    readonly sizeId: string;
+    readonly before: string | null;
+    readonly after: string;
+    readonly code: string;
+    readonly name: string;
+    readonly color: string;
+    readonly fit: string;
+    readonly size: string;
+  } | null>(null);
+  const [activeScanCellKey, setActiveScanCellKey] = useState<string | null>(null);
   const scanInputRef = useRef<HTMLInputElement>(null);
   const scanRetryRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => { p.onDirtyChange(dirty); }, [dirty, p.onDirtyChange]);
 
-  const loadSuppliers = (q = '') => {
-    setSupplierPhase('loading');
-    void p.client.readSuppliers(q, 1, 50, p.scope.signal).then(res => {
-      if (p.scope.signal.aborted) return;
-      setSuppliers(res.items);
-      setSupplierPhase('success');
-    }, err => {
-      if (p.scope.signal.aborted) return;
-      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else setSupplierPhase('error');
-    });
-  };
-
-  const loadWarehouses = (q = '', autoSelectDefault = false) => {
-    setWarehousePhase('loading');
-    void p.client.readWarehouses(q, 1, 50, p.scope.signal).then(res => {
-      if (p.scope.signal.aborted) return;
-      setWarehouses(res.items);
-      setWarehousePhase('success');
-      if (autoSelectDefault && !initH && res.items.length > 0) {
+  // Initial load: default warehouse on new purchase + size groups
+  useEffect(() => {
+    const signal = p.scope.signal;
+    if (!initH) {
+      void p.client.readWarehouses('', 1, 20, signal).then(res => {
+        if (signal.aborted || res.items.length === 0) return;
+        warehouseCacheRef.current = [...new Map([...warehouseCacheRef.current, ...res.items].map(w => [w.id, w])).values()];
         const preferred = res.items.find(w => w.name === '多立方总仓')
           ?? res.items.find(w => w.name === '杭州多立方总仓')
           ?? res.items.find(w => w.name.includes('多立方总仓'))
           ?? res.items.find(w => w.name.includes('总仓'))
           ?? res.items[0]!;
         setWarehouse(prev => prev ?? { id: preferred.id, name: preferred.name });
-      }
-    }, err => {
-      if (p.scope.signal.aborted) return;
-      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else setWarehousePhase('error');
-    });
-  };
-
-  // Initial load: warehouses (auto-default 多立方总仓), suppliers, size groups
-  useEffect(() => {
-    const signal = p.scope.signal;
-    loadWarehouses('', true);
-    loadSuppliers('');
+      }, err => {
+        if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      });
+    }
     void (async () => {
       try {
         for (let page = 1; ; page++) {
@@ -810,15 +832,19 @@ export function PurchasesEditor(p: {
             idx = prev.findIndex(r => r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && r.unitPrice === defaultPrice && compatible(r));
           }
           let afterQty = delta.toString();
+          let beforeQty: string | null = null;
+          let scannedRowKey = '';
           let nextRows: MatrixRow[];
           if (idx >= 0) {
             const target = prev[idx]!;
+            scannedRowKey = target.key;
             const rawExisting = target.cells[sku.sizeId]?.quantity ?? '';
             const oldVal = normalizeCellQty(rawExisting, enqueuedType);
             if (oldVal === null) {
               lockScanError(code, delta, '当前规格已有非法或超限数量，请先核对主表明细后再扫码。');
               return;
             }
+            beforeQty = rawExisting.trim() ? oldVal.toString() : null;
             const nextVal = oldVal + delta;
             if (nextVal < -MAX_REVERSIBLE_QTY || nextVal > MAX_REVERSIBLE_QTY) {
               lockScanError(code, delta, '扫码后数量超出系统上限，请拆单录入。');
@@ -829,8 +855,9 @@ export function PurchasesEditor(p: {
             nextRows = [...prev];
             nextRows[idx] = { ...target, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: nextCells };
           } else {
+            scannedRowKey = freshRowKey();
             nextRows = [...prev, {
-              key: freshRowKey(),
+              key: scannedRowKey,
               productId: sku.productId, productCode: sku.productCode, productName: sku.productName,
               sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName,
               unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id },
@@ -841,7 +868,10 @@ export function PurchasesEditor(p: {
           setRows(nextRows);
           markDirty();
           setScanMsg(`${sku.productCode} ${sku.productName} · ${sku.colorName}/${sku.fitName}/${sku.sizeName}（当前 ${afterQty} 件）`);
-          setScanLog(oldLog => [{ key: `${Date.now()}-${Math.random()}-${sku.id}`, code: sku.productCode, name: sku.productName, spec: `${sku.colorName}/${sku.fitName}/${sku.sizeName}`, delta: Number(delta), after: afterQty }, ...oldLog].slice(0, 60));
+          setScanSuccess({
+            rowKey: scannedRowKey, sizeId: sku.sizeId, before: beforeQty, after: afterQty,
+            code: sku.productCode, name: sku.productName, color: sku.colorName, fit: sku.fitName, size: sku.sizeName,
+          });
         } catch (err) {
           if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { scanQueueRef.current.length = 0; p.denied(err); return; }
           lockScanError(code, delta, '条码核对失败，已暂停扫码，请重试。');
@@ -1510,7 +1540,8 @@ export function PurchasesEditor(p: {
   };
 
   const anchorWidth = prodInputRef.current?.getBoundingClientRect().width ?? 280;
-  const finderWidth = Math.min(Math.max(anchorWidth + 390, 660), (typeof window !== 'undefined' ? window.innerWidth : 1280) - 16);
+  const listWidth = Math.max(anchorWidth, 300);
+  const finderWidth = Math.min(Math.max(listWidth + 390, 690), (typeof window !== 'undefined' ? window.innerWidth : 1280) - 16);
   const previewProduct = prodItems.find(item => item.id === previewId) ?? prodItems[0] ?? null;
 
   const paddedDockSizes = padSizeColumns(dockSizes, columns);
@@ -1525,7 +1556,7 @@ export function PurchasesEditor(p: {
             <div
               id="transfer-product-finder"
               className="product-finder pf-inventory-style"
-              style={{ position: 'relative', width: '100%', '--pf-list-width': `${Math.min(anchorWidth, finderWidth - 220)}px` } as CSSProperties}
+              style={{ position: 'relative', width: '100%', '--pf-list-width': `${Math.min(listWidth, Math.max(240, finderWidth - 220))}px` } as CSSProperties}
               role="dialog"
               aria-label="商品候选"
               onKeyDown={event => {
@@ -1770,6 +1801,49 @@ export function PurchasesEditor(p: {
   );
   const showDockHeader = !rows.length || !dockMatchesLastHeader;
 
+  const scanDrawerRows = useMemo(() => {
+    const out: Array<{
+      readonly key: string;
+      readonly rowKey: string;
+      readonly sizeId: string;
+      readonly code: string;
+      readonly name: string;
+      readonly color: string;
+      readonly fit: string;
+      readonly size: string;
+      readonly quantity: string;
+    }> = [];
+    for (const r of rows) {
+      const groupSizes = sizeGroups.get(r.sizeGroupId)?.sizes;
+      for (const [sizeId, cell] of Object.entries(r.cells)) {
+        const key = `${r.key}:${sizeId}`;
+        if (cell.quantity.trim() === '' && activeScanCellKey !== key) continue;
+        const sizeLabel = sizeNames[sizeId] ?? groupSizes?.find(s => s.id === sizeId)?.name ?? '尺码';
+        out.push({
+          key,
+          rowKey: r.key,
+          sizeId,
+          code: r.productCode,
+          name: r.productName,
+          color: r.colorName,
+          fit: r.fitName,
+          size: sizeLabel,
+          quantity: cell.quantity,
+        });
+      }
+    }
+    return out;
+  }, [rows, sizeGroups, sizeNames, activeScanCellKey]);
+
+  const supplierRows = supplierScroll.data?.items ?? [];
+  const supplierOptions = supplier && !supplierRows.some(s => s.id === supplier.id)
+    ? [{ id: supplier.id, name: supplier.name, code: '' }, ...supplierRows]
+    : supplierRows;
+  const warehouseRows = warehouseScroll.data?.items ?? [];
+  const warehouseOptions = warehouse && !warehouseRows.some(w => w.id === warehouse.id)
+    ? [{ id: warehouse.id, name: warehouse.name }, ...warehouseRows]
+    : warehouseRows;
+
   return (
     <section ref={rootRef} className="tc-workbench tc-editor transfer-editor transfer-proposal-editor purchase-editor">
       <div className="tc-head">
@@ -1782,7 +1856,7 @@ export function PurchasesEditor(p: {
             <>
               <button type="button" className="btn tc-delete-action" disabled={actionLocked} onClick={() => setConfirmVoid(true)}>作废</button>
               <button type="button" className="btn" disabled={actionLocked} onClick={() => void submitSave(false)}>{savingMode === 'save' ? '保存中…' : '保存'}</button>
-              <button type="button" className="btn primary" disabled={actionLocked} onClick={() => void submitSave(true)}>{savingMode === 'approve' ? '处理中…' : '审核'}</button>
+              <button type="button" className="btn primary" disabled={actionLocked} onClick={() => setConfirmApprove(true)}>{savingMode === 'approve' ? '处理中…' : '审核'}</button>
               <DocumentOutputActions
                 sourceKey={`purchase:${savedDoc.id}:${savedDoc.version}`}
                 {...(savedOutput && !dirty && !actionLocked && initH && savedDoc.version === initH.version ? { getDocument: () => savedOutput } : {})}
@@ -1838,23 +1912,37 @@ export function PurchasesEditor(p: {
                 allowClear
                 onClear={() => { setSupplier(null); markDirty(); }}
                 disabled={busy}
-                loading={supplierPhase === 'loading'}
+                loading={supplierScroll.state.phase === 'loading'}
                 showSearch
                 filterOption={false}
+                onFocus={event => {
+                  const input = event.target;
+                  if (input instanceof HTMLInputElement) {
+                    const view = input.closest<HTMLElement>('[role="combobox"]');
+                    if (view) view.tabIndex = -1;
+                  }
+                }}
                 getPopupContainer={() => portal}
                 triggerProps={{
                   position: 'bl',
                   autoAlignPopupWidth: false,
-                  popupStyle: { width: Math.min(Math.max(host.getBoundingClientRect().width, 280), Math.max(180, innerWidth - host.getBoundingClientRect().left - 12)) },
+                  popupStyle: { width: Math.min(Math.max(host.getBoundingClientRect().width, 300), Math.max(180, innerWidth - host.getBoundingClientRect().left - 12)) },
                 }}
-                onVisibleChange={visible => { if (visible && !suppliers.length) loadSuppliers(''); }}
-                onSearch={q => loadSuppliers(q)}
-                onChange={val => { const found = suppliers.find(s => s.id === val); if (found) { setSupplier({ id: found.id, name: found.name }); markDirty(); } }}
+                onVisibleChange={visible => { if (visible) supplierScroll.run(); else supplierQuery.cancel(); }}
+                onSearch={q => supplierScroll.run(q)}
+                onPopupScroll={target => scrollCandidateEnd(target, supplierScroll.next)}
+                onChange={val => {
+                  const found = [...supplierRows, ...supplierCacheRef.current].find(s => s.id === val);
+                  if (found) { setSupplier({ id: found.id, name: found.name }); markDirty(); }
+                }}
                 renderFormat={() => <span className="ui-single-tag">{supplier?.name ?? ''}</span>}
-                dropdownRender={menu => <>{menu}<CandidateScrollStatus hasRows={suppliers.length > 0} phase={supplierPhase} message="供应商读取失败" retry={() => loadSuppliers('')} /></>}
+                dropdownRender={menu => <>{menu}<CandidateScrollStatus hasRows={supplierRows.length > 0} phase={supplierScroll.state.phase} message="供应商读取失败" retry={supplierScroll.retry} /></>}
               >
-                {(supplier && !suppliers.some(s => s.id === supplier.id) ? [{ id: supplier.id, name: supplier.name, code: '' }, ...suppliers] : suppliers)
-                  .map(s => <Select.Option key={s.id} value={s.id}>{s.name}{s.code ? ` (${s.code})` : ''}</Select.Option>)}
+                {supplierOptions.map(s => (
+                  <Select.Option key={s.id} value={s.id} disabled={!supplierRows.some(row => row.id === s.id)}>
+                    {s.name}{s.code ? ` (${s.code})` : ''}
+                  </Select.Option>
+                ))}
               </FlatSelect>
             )}</SourceControl>
           </label>
@@ -1869,23 +1957,37 @@ export function PurchasesEditor(p: {
                 allowClear
                 onClear={() => { setWarehouse(null); markDirty(); }}
                 disabled={busy}
-                loading={warehousePhase === 'loading'}
+                loading={warehouseScroll.state.phase === 'loading'}
                 showSearch
                 filterOption={false}
+                onFocus={event => {
+                  const input = event.target;
+                  if (input instanceof HTMLInputElement) {
+                    const view = input.closest<HTMLElement>('[role="combobox"]');
+                    if (view) view.tabIndex = -1;
+                  }
+                }}
                 getPopupContainer={() => portal}
                 triggerProps={{
                   position: 'bl',
                   autoAlignPopupWidth: false,
-                  popupStyle: { width: Math.min(Math.max(host.getBoundingClientRect().width, 260), Math.max(180, innerWidth - host.getBoundingClientRect().left - 12)) },
+                  popupStyle: { width: Math.min(Math.max(host.getBoundingClientRect().width, 300), Math.max(180, innerWidth - host.getBoundingClientRect().left - 12)) },
                 }}
-                onVisibleChange={visible => { if (visible && !warehouses.length) loadWarehouses(''); }}
-                onSearch={q => loadWarehouses(q)}
-                onChange={val => { const found = warehouses.find(w => w.id === val); if (found) { setWarehouse({ id: found.id, name: found.name }); markDirty(); } }}
+                onVisibleChange={visible => { if (visible) warehouseScroll.run(); else warehouseQuery.cancel(); }}
+                onSearch={q => warehouseScroll.run(q)}
+                onPopupScroll={target => scrollCandidateEnd(target, warehouseScroll.next)}
+                onChange={val => {
+                  const found = [...warehouseRows, ...warehouseCacheRef.current].find(w => w.id === val);
+                  if (found) { setWarehouse({ id: found.id, name: found.name }); markDirty(); }
+                }}
                 renderFormat={() => <span className="ui-single-tag">{warehouse?.name ?? ''}</span>}
-                dropdownRender={menu => <>{menu}<CandidateScrollStatus hasRows={warehouses.length > 0} phase={warehousePhase} message="仓库读取失败" retry={() => loadWarehouses('')} /></>}
+                dropdownRender={menu => <>{menu}<CandidateScrollStatus hasRows={warehouseRows.length > 0} phase={warehouseScroll.state.phase} message="仓库读取失败" retry={warehouseScroll.retry} /></>}
               >
-                {(warehouse && !warehouses.some(w => w.id === warehouse.id) ? [{ id: warehouse.id, name: warehouse.name }, ...warehouses] : warehouses)
-                  .map(w => <Select.Option key={w.id} value={w.id}>{w.name}</Select.Option>)}
+                {warehouseOptions.map(w => (
+                  <Select.Option key={w.id} value={w.id} disabled={!warehouseRows.some(row => row.id === w.id)}>
+                    {w.name}
+                  </Select.Option>
+                ))}
               </FlatSelect>
             )}</SourceControl>
           </label>
@@ -2073,6 +2175,23 @@ export function PurchasesEditor(p: {
           <p>{unsavedChanges.leaveBody}</p>
         </ConfirmDialog>
       )}
+      {confirmApprove && (
+        <ConfirmDialog
+          variant="transfer"
+          title="审核这张进货单吗？"
+          confirmLabel={dirty ? '保存并审核' : '确认审核'}
+          onCancel={() => setConfirmApprove(false)}
+          onConfirm={() => { setConfirmApprove(false); void submitSave(true); }}
+          confirmDisabled={actionLocked}
+        >
+          <p>
+            {dirty ? '将先保存当前修改，随后' : '审核后，'}
+            {businessType === 'RETURN'
+              ? `「${warehouse?.name ?? '所选仓库'}」库存将按退货明细扣减。`
+              : `「${warehouse?.name ?? '所选仓库'}」库存将按进货明细更新。`}
+          </p>
+        </ConfirmDialog>
+      )}
       {confirmVoid && (
         <ConfirmDialog variant="transfer" tone="danger" title="作废这张单吗？" confirmLabel="确认作废" onCancel={() => setConfirmVoid(false)} onConfirm={() => void doVoid()} confirmDisabled={busy}>
           <p>作废后，单据 {initH?.number ?? ''} 不能再修改或审核，但仍可查看，且不影响当前库存。</p>
@@ -2118,8 +2237,15 @@ export function PurchasesEditor(p: {
                     <button type="button" className="btn" onClick={() => { scanRetryNextRef.current = null; setScanRetryPending(false); setScanRaw(''); syncUnresolved(busyRef.current); if (scanQueueRef.current.length > 0) { void drainScanQueue(); } else { requestAnimationFrame(() => scanInputRef.current?.focus()); } }}>忽略并继续</button>
                   </div>
                 </>
-              ) : scanStatus === 'success' ? (
-                <><div className="tsd-feedback-top"><strong>✓ 扫码成功</strong></div><p className="tsd-feedback-product">{scanMsg}</p></>
+              ) : scanStatus === 'success' && scanSuccess ? (
+                <>
+                  <div className="tsd-feedback-top">
+                    <strong><span aria-hidden>✓</span> {scanSuccess.before === null ? '新增成功' : businessType === 'RETURN' ? '数量 -1' : '数量 +1'}</strong>
+                    <b>{scanSuccess.before === null ? `当前 ${scanSuccess.after} 件` : `${scanSuccess.before} → ${scanSuccess.after}`}</b>
+                  </div>
+                  <p className="tsd-feedback-product"><b>{scanSuccess.code}</b> {scanSuccess.name}</p>
+                  <p className="tsd-feedback-spec">{scanSuccess.color} / {scanSuccess.fit} / {scanSuccess.size}</p>
+                </>
               ) : (
                 <><div className="tsd-feedback-top"><strong>{scanStatus === 'loading' ? '正在核对条码…' : '待扫码'}</strong></div><p>{businessType === 'RETURN' ? '扫描商品条码并回车，按退货（-1）连续录入' : '扫描商品条码并回车，自动累加数量并带出默认进货价'}</p></>
               )}
@@ -2132,20 +2258,59 @@ export function PurchasesEditor(p: {
             <label htmlFor="purchase-scan-input">条码</label>
             <input id="purchase-scan-input" ref={scanInputRef} type="text" autoComplete="off" spellCheck={false}
               placeholder={scanStatus === 'error' ? '扫码已暂停，请先处理失败结果' : '扫描条码，回车自动录入'}
+              aria-describedby="tsd-scan-hint"
               value={scanRaw} disabled={busy || scanStatus === 'error'}
               onChange={e => setScanRaw(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); enqueueScan(e.currentTarget.value); } }} />
+            <p id="tsd-scan-hint">扫描后自动清空，可连续扫描下一件</p>
           </div>
-          <div className="tsd-list-title"><h3>本次扫码记录</h3><span>{scanLog.length} 次</span></div>
+          <div className="tsd-list-title"><h3>录入明细</h3><span data-transfer-count>{scanDrawerRows.length} 条明细</span></div>
+          <div className="tsd-grid-head" aria-hidden>{['款号／商品名称', '颜色', '版型', '尺码', '数量', '操作'].map(label => <span key={label}>{label}</span>)}</div>
           <div className="tsd-list">
-            {scanLog.map(item => (
-              <div className="tsd-row" key={item.key}>
-                <span className="tsd-product"><strong>{item.code}</strong><span>{item.name}</span></span>
-                <span className="tsd-short">{item.spec}</span>
-                <span className={item.delta < 0 ? 'purchase-neg' : undefined}>{item.delta > 0 ? '+1' : '-1'} → {item.after}</span>
-              </div>
-            ))}
-            {!scanLog.length && <div className="tsd-empty">暂无扫码记录，扫描条码后将自动汇总到主表。</div>}
+            {scanDrawerRows.map(item => {
+              const parsed = normalizeCellQty(item.quantity, businessType);
+              const isCurrent = scanSuccess?.rowKey === item.rowKey && scanSuccess?.sizeId === item.sizeId;
+              return (
+                <div className={'tsd-row' + (isCurrent ? ' tsd-row-current' : '')} key={item.key} title={[item.code, item.name, item.color, item.fit, item.size].join(' / ')}>
+                  <span className="tsd-product"><strong>{item.code}</strong><span>{item.name}</span></span>
+                  <span className="tsd-short">{item.color}</span>
+                  <span className="tsd-short">{item.fit}</span>
+                  <span className="tsd-size">{item.size}</span>
+                  <input
+                    data-transfer-qty
+                    inputMode="text"
+                    aria-label={[item.code, item.color, item.size, '数量'].join(' ')}
+                    className={(parsed === null ? 'invalid' : '') + (parsed !== null && parsed < 0n ? ' purchase-neg' : '')}
+                    value={item.quantity}
+                    disabled={busy}
+                    onFocus={() => setActiveScanCellKey(item.key)}
+                    onBlur={() => setActiveScanCellKey(cur => (cur === item.key ? null : cur))}
+                    onChange={e => updateCell(item.rowKey, item.sizeId, e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                        scanInputRef.current?.focus({ preventScroll: true });
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="tsd-delete"
+                    aria-label={'删除 ' + [item.code, item.color, item.size].join(' ')}
+                    disabled={busy}
+                    onClick={() => {
+                      setActiveScanCellKey(cur => (cur === item.key ? null : cur));
+                      setScanSuccess(cur => (cur && cur.rowKey === item.rowKey && cur.sizeId === item.sizeId ? null : cur));
+                      updateCell(item.rowKey, item.sizeId, '');
+                    }}
+                  >
+                    删除
+                  </button>
+                </div>
+              );
+            })}
+            {!scanDrawerRows.length && <div className="tsd-empty">暂无录入明细。扫码后会出现在这里。</div>}
           </div>
         </aside>,
         document.body,
