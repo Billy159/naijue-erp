@@ -47,6 +47,9 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
         const sc = err.code === "FORBIDDEN" || err.code === "DESTINATION_SCOPE_FORBIDDEN" ? 403 : err.code === "DOCUMENT_NOT_FOUND" || err.code === "PRODUCT_NOT_FOUND" ? 404 : err.code === "SAME_WAREHOUSE" || err.code === "EMPTY_DOCUMENT" || err.code === "INVALID_TRANSFER_LINE" || err.code === "INVALID_LINES" || err.code === "INVALID_LINE" ? 422 : 409;
         return reply.code(sc).send({ error: { code: err.code, message: err.message } });
       }
+      if ((err as { code?: unknown }).code === "42P01") {
+        return reply.code(503).send({ error: { code: "SCHEMA_NOT_READY", message: "补货表数据表尚未初始化，请联系管理员执行迁移" } });
+      }
       const sc = typeof (err as { statusCode?: unknown }).statusCode === "number" ? (err as { statusCode: number }).statusCode : 500;
       if (sc >= 400 && sc < 500) {
         const code = typeof (err as { code?: unknown }).code === "string" ? (err as { code: string }).code : "INVALID_REQUEST";

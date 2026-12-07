@@ -169,12 +169,11 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       if (cr.rows.length !== ids.length) throw new ReplenishmentError("NOT_FOUND", "包含不存在或已撤回的补货单", 404);
       const wantStatus = ids.length > 1 ? "PENDING" : expectedStatus;
       if (wantStatus && cr.rows.some(r => String(r.status) !== wantStatus)) throw new ReplenishmentError("STATUS_CONFLICT", "补货单状态已被他人更新，请刷新列表后重试", 409);
-      if (expectedUpdatedAtById) {
-        for (const r of cr.rows) {
-          const expIso = expectedUpdatedAtById[String(r.id)];
-          if (expIso && toMs(r.updated_at) !== new Date(expIso).getTime()) {
-            throw new ReplenishmentError("STATUS_CONFLICT", "补货单状态或发货信息已被他人更新，请刷新后重试", 409);
-          }
+      for (const r of cr.rows) {
+        const expIso = expectedUpdatedAtById?.[String(r.id)];
+        const expMs = expIso ? new Date(expIso).getTime() : Number.NaN;
+        if (!Number.isFinite(expMs) || toMs(r.updated_at) !== expMs) {
+          throw new ReplenishmentError("STATUS_CONFLICT", "补货单状态或发货信息已被他人更新，请刷新后重试", 409);
         }
       }
       if (wantStatus === "COMPLETED" && expectedTrackingNos !== undefined) {
