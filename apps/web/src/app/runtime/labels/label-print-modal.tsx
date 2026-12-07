@@ -20,7 +20,19 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewPng, setPreviewPng] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [batchSessionId] = useState(() => `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const batchStorageKey = `naijue_lbl_batch:${curBatch.labelKind}:${p.title ?? 'manual'}`;
+  const [batchSessionId, setBatchSessionId] = useState(() => {
+    try { const saved = sessionStorage.getItem(batchStorageKey); if (saved) return saved; } catch { /* ignore */ }
+    const id = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    try { sessionStorage.setItem(batchStorageKey, id); } catch { /* ignore */ }
+    return id;
+  });
+  const resetBatchSession = () => {
+    const id = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    try { sessionStorage.setItem(batchStorageKey, id); } catch { /* ignore */ }
+    attemptedJobsRef.current.clear(); setBatchSessionId(id); setErrorMsg(null); setUncertainDetected(false);
+  };
+  const [uncertainDetected, setUncertainDetected] = useState(false);
   const [printing, setPrinting] = useState(false), printAbortRef = useRef<AbortController | null>(null), attemptedJobsRef = useRef<Map<string, string[]>>(new Map());
   useEffect(() => () => { printAbortRef.current?.abort(); p.onPrintingChange?.(false); }, []);
   useEffect(() => { p.onPrintingChange?.(printing); if (!printing) return; setLabelPrintActive(true); const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; }; window.addEventListener('beforeunload', h); return () => { setLabelPrintActive(false); window.removeEventListener('beforeunload', h); }; }, [printing]);
@@ -163,16 +175,16 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         if (ctrl.signal.aborted) break;
         const it = pending[i]!;
         setPrintProgress(`正在复核并打印 (${i + 1}/${pending.length})：${it.productCode} ${it.colorName}/${it.sizeName}`);
-        const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: it.quantity }] });
-        if (ctrl.signal.aborted) break;
-        const cur = fresh.readyItems.find(r => r.skuId === it.skuId);
-        if (!cur || cur.template.id !== it.template.id || cur.template.sha256 !== it.template.sha256 || cur.template.version !== it.template.version || cur.template.careWidth !== it.template.careWidth || cur.mainBarcode !== it.mainBarcode || cur.offlineModel !== it.offlineModel || cur.offlineSpec !== it.offlineSpec || cur.colorName !== it.colorName || cur.fitName !== it.fitName || cur.sizeName !== it.sizeName) {
-          setStaleDetected(true);
-          throw new Error(`规格「${it.productCode} ${it.colorName}/${it.sizeName}」的模板、条码或号型已更新，请点击「刷新剩余规格」核对后再继续打印`);
-        }
         const shaMap = await syncTemplatesToLocalBridge(api, [it.template], ctrl.signal);
         if (ctrl.signal.aborted) break;
         const actualSha = shaMap.get(labelTemplateCacheKey(it.template)) ?? it.template.sha256;
+        const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: it.quantity }] });
+        if (ctrl.signal.aborted) break;
+        const cur = fresh.readyItems.find(r => r.skuId === it.skuId);
+        if (!cur || cur.template.id !== it.template.id || cur.template.sha256 !== actualSha || cur.template.version !== it.template.version || cur.template.careWidth !== it.template.careWidth || cur.mainBarcode !== it.mainBarcode || cur.offlineModel !== it.offlineModel || cur.offlineSpec !== it.offlineSpec || cur.colorName !== it.colorName || cur.fitName !== it.fitName || cur.sizeName !== it.sizeName) {
+          setStaleDetected(true);
+          throw new Error(`规格「${it.productCode} ${it.colorName}/${it.sizeName}」的模板、条码或号型已更新，请点击「刷新剩余规格」核对后再继续打印`);
+        }
         const sizeText = formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName);
         const bcVal = isPrice ? it.mainBarcode : null;
         const jobKey = `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${it.quantity}`;
@@ -182,9 +194,14 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         sentThisRun += res.printedCount;
         if (!ctrl.signal.aborted) setPrintedKeys(prev => { const next = new Set(prev); next.add(it.skuId); return next; });
       }
-      if (!ctrl.signal.aborted) { setSuccessMsg(`已发送 ${sentThisRun} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(sentThisRun); }
+      if (!ctrl.signal.aborted) {
+        try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
+        setSuccessMsg(`已发送 ${sentThisRun} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(sentThisRun);
+      }
     } catch (err) {
-      if (!ctrl.signal.aborted) setErrorMsg(`${err instanceof Error ? err.message : '发送打印失败'}${sentThisRun > 0 ? `（已完成 ${sentThisRun} 张，重试将仅打印剩余规格）` : ''}`);
+      const msg = err instanceof Error ? err.message : '发送打印失败';
+      if (msg.includes('阻止自动重打')) setUncertainDetected(true);
+      if (!ctrl.signal.aborted) setErrorMsg(`${msg}${sentThisRun > 0 ? `（已完成 ${sentThisRun} 张，重试将仅打印剩余规格）` : ''}`);
     } finally { if (printAbortRef.current === ctrl) printAbortRef.current = null; if (!ctrl.signal.aborted) { setPrinting(false); setPrintProgress(null); } }
   };
 
@@ -210,7 +227,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         {curBatch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {curBatch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{curBatch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
         {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请逐组换带打印：</span>{widthGroups.map(g => <button key={g.width} type="button" disabled={printing} className={`lp-chip ${selectedWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
         {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit || printing}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
-        {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
+        {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}{uncertainDetected && <button type="button" className="btn" onClick={resetBatchSession} disabled={printing}>我已核对纸张，新开批次</button>}</div>}
         {successMsg && <div className="lp-alert lp-alert-ok" role="status">{successMsg}</div>}
         <div className="lp-modal-body">
           <div className="lp-pane-left">
