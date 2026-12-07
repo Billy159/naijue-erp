@@ -20,7 +20,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewPng, setPreviewPng] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const batchStorageKey = `naijue_lbl_batch:${curBatch.labelKind}:${p.title ?? 'manual'}`;
+  const initialRequestedItems = useMemo(() => (p.requestedItems && p.requestedItems.length > 0 ? p.requestedItems : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity }))), [p.requestedItems, batch]);
+  const batchStorageKey = `naijue_lbl_batch:${curBatch.labelKind}:${p.title ?? 'manual'}:${initialRequestedItems.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
   const loadSavedSession = () => {
     try {
       const raw = sessionStorage.getItem(batchStorageKey);
@@ -42,12 +43,16 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [printProgress, setPrintProgress] = useState<string | null>(null);
   const [printedKeys, setPrintedKeys] = useState<ReadonlySet<string>>(() => new Set(savedInit.printed));
   const persistSession = (id: string, printed: ReadonlySet<string>) => {
+    if (initialRequestedItems.length > 0 && initialRequestedItems.every(it => printed.has(it.skuId))) {
+      try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
+      return;
+    }
     try { sessionStorage.setItem(batchStorageKey, JSON.stringify({ id, printed: [...printed], attempted: Object.fromEntries(attemptedJobsRef.current.entries()) })); } catch { /* ignore */ }
   };
   const resetBatchSession = () => {
     const id = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    attemptedJobsRef.current.clear(); const empty = new Set<string>();
-    setBatchSessionId(id); setPrintedKeys(empty); persistSession(id, empty); setErrorMsg(null); setUncertainDetected(false);
+    for (const skuId of [...attemptedJobsRef.current.keys()]) { if (!printedKeys.has(skuId)) attemptedJobsRef.current.delete(skuId); }
+    setBatchSessionId(id); persistSession(id, printedKeys); setErrorMsg(null); setUncertainDetected(false);
   };
   const [uncertainDetected, setUncertainDetected] = useState(false);
   const [staleDetected, setStaleDetected] = useState(false);
@@ -144,7 +149,6 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     finally { setSyncingEdit(false); }
   };
 
-  const initialRequestedItems = useMemo(() => (p.requestedItems && p.requestedItems.length > 0 ? p.requestedItems : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity }))), [p.requestedItems, batch]);
   const hasRemainingRequested = initialRequestedItems.some(it => !printedKeys.has(it.skuId));
   const reconcileAttemptedJobs = async (signal?: AbortSignal): Promise<ReadonlySet<string>> => {
     const entries = [...attemptedJobsRef.current.entries()].filter(([skuId, keys]) => !printedKeys.has(skuId) && keys.length > 0);
