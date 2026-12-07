@@ -197,14 +197,21 @@ def read_all_sheets(path: Path) -> list[tuple[str, list[dict[str, Any]]]]:
         wb.close()
 
 
+def assert_has_any_column(rows: list[dict[str, Any]], expected_cols: tuple[str, ...], doc_label: str) -> None:
+    if rows and not any(c in rows[0] for c in expected_cols):
+        raise ValueError(f"{doc_label} 缺少可识别的金额列（期望列之一: {list(expected_cols)}），中止导入以防误判零金额删单")
+
+
 def read_cash_settlement_sheet(path: Path) -> tuple[bool, dict[str, list[dict[str, Any]]]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         cash_sheet = next((name for name in wb.sheetnames if "现结" in name), None)
         if not cash_sheet:
             return (False, {})
+        cash_rows = _parse_ws_rows(wb[cash_sheet])
+        assert_has_any_column(cash_rows, ("付款金额", "收款金额", "现结金额", "实付金额", "实收金额", "金额"), f"{path.name}[{cash_sheet}]")
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for idx, rec in enumerate(_parse_ws_rows(wb[cash_sheet]), start=2):
+        for idx, rec in enumerate(cash_rows, start=2):
             doc_num = clean_str(
                 pick(
                     rec,
@@ -606,7 +613,8 @@ class FinanceImporter:
         fund_file = find_file(root, "*现金银行*期初*.xlsx", "*账号期初*.xlsx")
         if fund_file:
             fund_totals: dict[str, tuple[str, Decimal]] = {}
-            for _sheet_name, rows in read_all_sheets(fund_file):
+            for sheet_name, rows in read_all_sheets(fund_file):
+                assert_has_any_column(rows, ("期初余额", "余额", "金额"), f"{fund_file.name}[{sheet_name}]")
                 for rec in rows:
                     raw_acc = pick(rec, "账号名称", "账号", "账户名称", "结算账户")
                     amt = to_dec(pick(rec, "期初余额", "余额", "金额"))
@@ -646,6 +654,11 @@ class FinanceImporter:
         if party_file:
             party_totals: dict[tuple[str, str], tuple[str, Decimal]] = {}
             for sheet_name, rows in read_all_sheets(party_file):
+                assert_has_any_column(
+                    rows,
+                    ("期初余额", "应收余额", "期初应收", "应收账款", "应付余额", "期初应付", "应付账款", "净应收"),
+                    f"{party_file.name}[{sheet_name}]",
+                )
                 is_ar_sheet = "应收" in sheet_name and "应付" not in sheet_name
                 is_ap_sheet = "应付" in sheet_name and "应收" not in sheet_name
                 prefer = "SUPPLIER" if is_ap_sheet else "CUSTOMER"
@@ -764,7 +777,7 @@ class FinanceImporter:
         *,
         legacy_aliases: tuple[str, ...] = (),
         fail_if_active_manual_edit: bool = False,
-    ) -> None:
+    ) -> bool:
         all_keys = (source_number, *legacy_aliases)
         found_primaries: list[tuple[str, str, int]] = []
         for k in all_keys:
@@ -773,30 +786,34 @@ class FinanceImporter:
                 found_primaries.append((k, old_id, old_ver))
         with self.conn.cursor() as cur:
             # Lock every primary row FOR UPDATE before checking version/status or retiring companions so concurrent edits cannot split a doc from its companion
-            skip_primary_delete = False
+            deletable_primaries: list[tuple[str, str]] = []
+            had_void_manual = False
             for k, old_id, _old_ver in found_primaries:
                 cur.execute("SELECT version, status FROM naijue_erp.finance_document WHERE id = %s::uuid FOR UPDATE", (old_id,))
                 row = cur.fetchone()
-                if row is not None and int(row[0]) != 1:
+                if row is None:
+                    continue
+                if int(row[0]) != 1:
                     if fail_if_active_manual_edit and str(row[1]) != "VOID":
                         raise ValueError(
                             f"去重单据 {k} 已被人工修改 (version={row[0]}, status={row[1]})，继续重导将与源单现结重复记账，请先人工核查或删除该单据"
                         )
                     if str(row[1]) == "VOID":
-                        # Primary was manually voided; still retire any active legacy companions before skipping primary delete
-                        skip_primary_delete = True
+                        # Primary was manually voided; keep it untouched but still delete any active version=1 alias rows and retire legacy companions
+                        had_void_manual = True
                         continue
                     self.stats["skipped_manual_edits"] += 1
-                    return
+                    return False
+                deletable_primaries.append((k, old_id))
             self.reconcile_legacy_companions(all_keys)
-            if skip_primary_delete:
-                self.stats["skipped_manual_edits"] += 1
-                return
-            for k, old_id, _old_ver in found_primaries:
+            for k, old_id in deletable_primaries:
                 cur.execute("DELETE FROM naijue_erp.finance_document WHERE id = %s::uuid AND version = 1", (old_id,))
                 if cur.rowcount > 0:
                     del self.existing_by_source[k]
                     self.stats[stat_key] += 1
+            if had_void_manual:
+                self.stats["skipped_manual_edits"] += 1
+        return not had_void_manual
 
     def assert_consistent_group_header(
         self,
@@ -972,8 +989,10 @@ class FinanceImporter:
         if not fpath:
             return
         has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath)
+        exp_rows = read_sheet_rows(fpath)
+        assert_has_any_column(exp_rows, ("含税金额", "金额", "费用金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for rec in read_sheet_rows(fpath):
+        for rec in exp_rows:
             num = clean_str(pick(rec, "单据编号"))
             if not num:
                 row_amt = to_dec(pick(rec, "含税金额", "金额", "费用金额", "现结金额", "实付金额", "付款金额"))
@@ -1183,8 +1202,10 @@ class FinanceImporter:
         if not fpath:
             return
         writeoffs_by_num = read_writeoff_sheet(fpath)
+        pay_rows = read_sheet_rows(fpath)
+        assert_has_any_column(pay_rows, ("付款金额", "实付金额", "金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for rec in read_sheet_rows(fpath):
+        for rec in pay_rows:
             num = clean_str(pick(rec, "单据编号"))
             if not num:
                 row_amt = to_dec(pick(rec, "付款金额", "实付金额", "金额"))
@@ -1224,16 +1245,16 @@ class FinanceImporter:
                 settlements.append((acc_id, amt))
             disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
             if not settlements:
-                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 if disc_raw == 0:
-                    self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
+                    if self.delete_stale_if_unmodified(src_key, "deleted_zero_source"):
+                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                     self.stats["skipped_zero"] += 1
                     continue
                 if not bdate:
                     raise ValueError(f"付款单 {num} 存在纯折让 ({disc_raw}) 但缺少有效单据日期")
                 if not party:
                     raise ValueError(f"付款单 {num} 存在纯折让 ({disc_raw}) 但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
-                self.upsert_document(
+                if self.upsert_document(
                     source_number=src_key,
                     doc_kind="PARTY_ADJUST",
                     business_date=bdate,
@@ -1242,7 +1263,8 @@ class FinanceImporter:
                     adjust_direction="PAYABLE_DOWN" if disc_raw > 0 else "PAYABLE_UP",
                     note=clean_str(pick(head, "备注", "摘要")) or "付款折让",
                     creator=clean_str(pick(head, "制单人")) or None,
-                )
+                ):
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 continue
             if not bdate:
                 raise ValueError(f"付款单 {num} 存在非零付款但缺少有效单据日期")
@@ -1368,17 +1390,17 @@ class FinanceImporter:
                 )
                 continue
             if abs(total) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier:
-                self.delete_stale_if_unmodified(src_key, "deleted_stale_outlier")
-                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                if self.delete_stale_if_unmodified(src_key, "deleted_stale_outlier"):
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 self.warnings.append(f"Skipped outlier payment {num} amount={total} (pass --include-outlier to force)")
                 self.stats["skipped_outlier_payment"] += 1
                 continue
             fk_note_val = clean_str(pick(head, "备注", "摘要")) or None
             fk_creator = clean_str(pick(head, "制单人")) or None
             # Positive payments with non-negative discount store discount natively on PAYMENT;
-            # negative discounts or red-ink payments with non-zero discount preserve exact balance via paired PARTY_ADJUST (src_key:DISC).
+            # negative discounts or red-ink payments with non-zero discount preserve exact balance via paired PARTY_ADJUST (src_key:DISC) ONLY when primary wrote.
             if total > 0 and disc_raw >= 0:
-                self.upsert_document(
+                did_write = self.upsert_document(
                     source_number=src_key,
                     doc_kind="PAYMENT",
                     business_date=bdate,
@@ -1389,9 +1411,10 @@ class FinanceImporter:
                     creator=fk_creator,
                     settlements=settlements,
                 )
-                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                if did_write:
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
             else:
-                self.upsert_document(
+                did_write = self.upsert_document(
                     source_number=src_key,
                     doc_kind="PAYMENT",
                     business_date=bdate,
@@ -1402,27 +1425,30 @@ class FinanceImporter:
                     creator=fk_creator,
                     settlements=settlements,
                 )
-                if disc_raw != 0:
-                    self.upsert_document(
-                        source_number=f"{src_key}:DISC",
-                        doc_kind="PARTY_ADJUST",
-                        business_date=bdate,
-                        total_amount=abs(disc_raw),
-                        party=party,
-                        adjust_direction="PAYABLE_DOWN" if disc_raw > 0 else "PAYABLE_UP",
-                        note=f"{fk_note_val or f'付款单 {num}'}（折让调整）",
-                        creator=fk_creator,
-                    )
-                else:
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                if did_write:
+                    if disc_raw != 0:
+                        self.upsert_document(
+                            source_number=f"{src_key}:DISC",
+                            doc_kind="PARTY_ADJUST",
+                            business_date=bdate,
+                            total_amount=abs(disc_raw),
+                            party=party,
+                            adjust_direction="PAYABLE_DOWN" if disc_raw > 0 else "PAYABLE_UP",
+                            note=f"{fk_note_val or f'付款单 {num}'}（折让调整）",
+                            creator=fk_creator,
+                        )
+                    else:
+                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
 
     def import_receipts(self) -> None:
         fpath = find_file(self.data_dir, "收款单.xlsx")
         if not fpath:
             return
         writeoffs_by_num = read_writeoff_sheet(fpath)
+        rcpt_rows = read_sheet_rows(fpath)
+        assert_has_any_column(rcpt_rows, ("收款金额", "实收金额", "金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for rec in read_sheet_rows(fpath):
+        for rec in rcpt_rows:
             num = clean_str(pick(rec, "单据编号"))
             if not num:
                 row_amt = to_dec(pick(rec, "收款金额", "实收金额", "金额"))
@@ -1462,16 +1488,16 @@ class FinanceImporter:
                 settlements.append((acc_id, amt))
             disc_raw = to_dec(pick(head, "折让", "折让金额", "抹零金额"))
             if not settlements:
-                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 if disc_raw == 0:
-                    self.delete_stale_if_unmodified(src_key, "deleted_zero_source")
+                    if self.delete_stale_if_unmodified(src_key, "deleted_zero_source"):
+                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                     self.stats["skipped_zero"] += 1
                     continue
                 if not bdate:
                     raise ValueError(f"收款单 {num} 存在纯折让 ({disc_raw}) 但缺少有效单据日期")
                 if not party:
                     raise ValueError(f"收款单 {num} 存在纯折让 ({disc_raw}) 但往来单位无法识别: code={raw_party_code!r}, name={raw_party_name!r}")
-                self.upsert_document(
+                if self.upsert_document(
                     source_number=src_key,
                     doc_kind="PARTY_ADJUST",
                     business_date=bdate,
@@ -1480,7 +1506,8 @@ class FinanceImporter:
                     adjust_direction="RECEIVABLE_DOWN" if disc_raw > 0 else "RECEIVABLE_UP",
                     note=clean_str(pick(head, "备注", "摘要")) or "收款折让",
                     creator=clean_str(pick(head, "制单人")) or None,
-                )
+                ):
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
                 continue
             if not bdate:
                 raise ValueError(f"收款单 {num} 存在非零收款但缺少有效单据日期")
@@ -1598,7 +1625,7 @@ class FinanceImporter:
 
             sk_creator = clean_str(pick(head, "制单人")) or None
             if total > 0 and disc_raw >= 0:
-                self.upsert_document(
+                did_write = self.upsert_document(
                     source_number=src_key,
                     doc_kind="RECEIPT",
                     business_date=bdate,
@@ -1609,9 +1636,10 @@ class FinanceImporter:
                     creator=sk_creator,
                     settlements=settlements,
                 )
-                self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                if did_write:
+                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
             else:
-                self.upsert_document(
+                did_write = self.upsert_document(
                     source_number=src_key,
                     doc_kind="RECEIPT",
                     business_date=bdate,
@@ -1622,27 +1650,30 @@ class FinanceImporter:
                     creator=sk_creator,
                     settlements=settlements,
                 )
-                if disc_raw != 0:
-                    self.upsert_document(
-                        source_number=f"{src_key}:DISC",
-                        doc_kind="PARTY_ADJUST",
-                        business_date=bdate,
-                        total_amount=abs(disc_raw),
-                        party=party,
-                        adjust_direction="RECEIVABLE_DOWN" if disc_raw > 0 else "RECEIVABLE_UP",
-                        note=f"{sk_note or f'收款单 {num}'}（折让调整）",
-                        creator=sk_creator,
-                    )
-                else:
-                    self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
+                if did_write:
+                    if disc_raw != 0:
+                        self.upsert_document(
+                            source_number=f"{src_key}:DISC",
+                            doc_kind="PARTY_ADJUST",
+                            business_date=bdate,
+                            total_amount=abs(disc_raw),
+                            party=party,
+                            adjust_direction="RECEIVABLE_DOWN" if disc_raw > 0 else "RECEIVABLE_UP",
+                            note=f"{sk_note or f'收款单 {num}'}（折让调整）",
+                            creator=sk_creator,
+                        )
+                    else:
+                        self.delete_stale_if_unmodified(f"{src_key}:DISC", "deleted_stale_disc_adjust")
 
     def import_other_incomes(self) -> None:
         fpath = find_file(self.data_dir, "收入单.xlsx")
         if not fpath:
             return
         has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath)
+        inc_rows = read_sheet_rows(fpath)
+        assert_has_any_column(inc_rows, ("含税金额", "金额", "收入金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for rec in read_sheet_rows(fpath):
+        for rec in inc_rows:
             num = clean_str(pick(rec, "单据编号"))
             if not num:
                 row_amt = to_dec(pick(rec, "含税金额", "金额", "收入金额", "现结金额", "实收金额", "收款金额"))
@@ -1746,8 +1777,10 @@ class FinanceImporter:
         # 1) 银行存取款单 -> ACCOUNT_TRANSFER (ZZ-)
         tr_file = find_file(self.data_dir, "*银行存取款*.xlsx")
         if tr_file:
+            tr_rows = read_sheet_rows(tr_file)
+            assert_has_any_column(tr_rows, ("金额", "转账金额"), tr_file.name)
             seen_tr_nums: set[str] = set()
-            for rec in read_sheet_rows(tr_file):
+            for rec in tr_rows:
                 num = clean_str(pick(rec, "单据编号"))
                 if not num:
                     row_amt = to_dec(pick(rec, "金额", "转账金额"))
@@ -1789,8 +1822,10 @@ class FinanceImporter:
         # 2) 其他应收单 -> PARTY_ADJUST (QZ-)
         ar_file = find_file(self.data_dir, "*其他应收*.xlsx")
         if ar_file:
+            ar_rows = read_sheet_rows(ar_file)
+            assert_has_any_column(ar_rows, ("金额", "应收金额", "总金额"), ar_file.name)
             seen_ar_nums: set[str] = set()
-            for rec in read_sheet_rows(ar_file):
+            for rec in ar_rows:
                 num = clean_str(pick(rec, "单据编号"))
                 if not num:
                     row_amt = to_dec(pick(rec, "金额", "应收金额", "总金额"))
@@ -1829,8 +1864,10 @@ class FinanceImporter:
         # 3) 其他应付单 -> RECEIPT (SK-) if bank account present (e.g. 305程杨借入), else PARTY_ADJUST (QZ-)
         ap_file = find_file(self.data_dir, "*其他应付*.xlsx")
         if ap_file:
+            ap_rows = read_sheet_rows(ap_file)
+            assert_has_any_column(ap_rows, ("金额", "应付金额", "总金额"), ap_file.name)
             seen_ap_nums: set[str] = set()
-            for rec in read_sheet_rows(ap_file):
+            for rec in ap_rows:
                 num = clean_str(pick(rec, "单据编号"))
                 if not num:
                     row_amt = to_dec(pick(rec, "金额", "应付金额", "总金额"))
@@ -1901,9 +1938,11 @@ class FinanceImporter:
         if not fpath:
             return
         has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath)
+        po_rows = read_sheet_rows(fpath)
+        assert_has_any_column(po_rows, ("含税金额", "金额", "价税合计", "含税总金额"), fpath.name)
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         last_num = ""
-        for rec in read_sheet_rows(fpath):
+        for rec in po_rows:
             num = clean_str(pick(rec, "单据编号"))
             if num:
                 last_num = num

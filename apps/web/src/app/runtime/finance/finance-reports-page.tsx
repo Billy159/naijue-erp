@@ -113,8 +113,10 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
   const [report, setReport] = useState<ProfitReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const loadReqSeqRef = useRef(0);
 
   const load = useCallback(async () => {
+    const reqSeq = ++loadReqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -124,8 +126,10 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
         search: applied.search,
         drillUnitKey,
       });
+      if (reqSeq !== loadReqSeqRef.current) return;
       setReport(res);
     } catch (err) {
+      if (reqSeq !== loadReqSeqRef.current) return;
       if (err instanceof FinanceHttpError) {
         if (err.kind === 'aborted') return;
         if (err.kind === 'unauthenticated' || err.kind === 'forbidden') { onAccessFailure(err.kind); return; }
@@ -134,7 +138,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
         setError('加载经营利润表失败');
       }
     } finally {
-      setLoading(false);
+      if (reqSeq === loadReqSeqRef.current) setLoading(false);
     }
   }, [client, applied, drillUnitKey, onAccessFailure]);
 
@@ -426,6 +430,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [statement, setStatement] = useState<PartyStatementReport | null>(null);
   const [stmtLoading, setStmtLoading] = useState(false);
   const stmtReqSeqRef = useRef(0);
+  const loadReqSeqRef = useRef(0);
 
   // Debt records drawer (欠账记录)
   const [debtListOpen, setDebtListOpen] = useState(false);
@@ -460,6 +465,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   }, [onAccessFailure]);
 
   const load = useCallback(async () => {
+    const reqSeq = ++loadReqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -473,12 +479,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
         }),
         client.readReferences(),
       ]);
+      if (reqSeq !== loadReqSeqRef.current) return;
       setReport(rep);
       setRefs(rf);
     } catch (err) {
+      if (reqSeq !== loadReqSeqRef.current) return;
       handleErr(err);
     } finally {
-      setLoading(false);
+      if (reqSeq === loadReqSeqRef.current) setLoading(false);
     }
   }, [client, partyKind, applied, onlyNonZero, handleErr]);
 
@@ -998,6 +1006,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [expandedDays, setExpandedDays] = useState<Record<string, readonly FundAccountSalesDayItem[] | 'loading'>>({});
   const ledgerReqSeqRef = useRef(0);
+  const loadReqSeqRef = useRef(0);
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) {
@@ -1010,6 +1019,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
   }, [onAccessFailure]);
 
   const load = useCallback(async () => {
+    const reqSeq = ++loadReqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -1020,11 +1030,13 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
         dateTo: applied.dateTo || null,
         onlyNonZero,
       });
+      if (reqSeq !== loadReqSeqRef.current) return;
       setReport(res);
     } catch (err) {
+      if (reqSeq !== loadReqSeqRef.current) return;
       handleErr(err);
     } finally {
-      setLoading(false);
+      if (reqSeq === loadReqSeqRef.current) setLoading(false);
     }
   }, [client, group, applied, onlyNonZero, handleErr]);
 

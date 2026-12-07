@@ -204,6 +204,7 @@ export function FinanceBookkeepingPage(props: {
   const [uncertainTransfer, setUncertainTransfer] = useState(false);
   const trFromRef = useRef<HTMLSelectElement | null>(null);
   const openReqSeqRef = useRef(0);
+  const listReqSeqRef = useRef(0);
   const writeLockRef = useRef(false);
 
   const handleErr = useCallback((err: unknown) => {
@@ -245,6 +246,7 @@ export function FinanceBookkeepingPage(props: {
   }, [tab, subFilter]);
 
   const loadList = useCallback(async () => {
+    const reqSeq = ++listReqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -258,11 +260,13 @@ export function FinanceBookkeepingPage(props: {
         page,
         pageSize,
       });
+      if (reqSeq !== listReqSeqRef.current) return;
       setPageData(data);
     } catch (err) {
+      if (reqSeq !== listReqSeqRef.current) return;
       handleErr(err);
     } finally {
-      setLoading(false);
+      if (reqSeq === listReqSeqRef.current) setLoading(false);
     }
   }, [client, queryKinds, applied, page, pageSize, handleErr]);
 
@@ -301,9 +305,11 @@ export function FinanceBookkeepingPage(props: {
 
   const switchTab = (nextTab: BookkeepingTab) => {
     ++openReqSeqRef.current;
+    ++listReqSeqRef.current;
     setTab(nextTab);
     setSubFilter('ALL');
     setPage(1);
+    setPageData(null);
     setEditor(null);
     setTrEditing(null);
     setError(null);
