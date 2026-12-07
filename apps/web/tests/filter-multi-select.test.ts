@@ -511,13 +511,20 @@ test('FilterMultiSelect covers default All, 3 restore-All paths, search select-a
     });
     assert.equal(catDisplay(), '西裤');
 
-    // Regression: searching "西裤" and clicking "全选这 1 项" must NOT include hierarchy-only parent "西服"
+    // Regression: searching "西裤" and pressing Enter OR clicking "全选这 1 项" must NOT include hierarchy-only parent "西服"
     await actFn!(async () => {
       catShadow.querySelector<HTMLButtonElement>('.fms-trigger-clear')!.click();
     });
     await actFn!(async () => {
       nativeSetter.call(catInput(), '西裤');
       catInput().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await actFn!(async () => {
+      catInput().dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    assert.equal(catDisplay(), '西裤', 'Pressing Enter on category search must select matched child 西裤, not parent 西服');
+    await actFn!(async () => {
+      catShadow.querySelector<HTMLButtonElement>('.fms-tag-close')!.click();
     });
     assert.match(catPopup.querySelector('.fms-footer')!.textContent ?? '', /匹配 1 项.*全选这 1 项/);
     await actFn!(async () => {

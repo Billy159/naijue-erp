@@ -36,7 +36,7 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
  const cancelBatch=()=>{batchGenRef.current++;batchAbortRef.current?.abort();batchAbortRef.current=null;setBatchBusy(null);};
  const closePopup=(restoreFocus=false)=>{cancelBatch();if(focusFrameRef.current!==null){cancelAnimationFrame(focusFrameRef.current);focusFrameRef.current=null;}setOpen(false);setActiveIdx(-1);if(latest.current.search!=='')latest.current.onSearchChange('');latest.current.onOpenChange?.(false);if(restoreFocus&&inputRef.current){suppressFocusOpenRef.current=true;inputRef.current.focus({preventScroll:true});queueMicrotask(()=>{suppressFocusOpenRef.current=false;});}};
  const openPopup=()=>{if(p.disabled)return;suppressFocusOpenRef.current=false;cancelBatch();setPinnedIds(new Set(p.selected.map(i=>i.id)));setActiveIdx(-1);if(p.treeNodes?.length){const next=new Set<string>();for(const r of p.treeNodes)if(r.children?.some(c=>selectedIds.has(c.value)))next.add(r.key);setExpanded(next);}setBox(computePopupBox(p.host));setOpen(true);p.onOpenChange?.(true);focusFrameRef.current=requestAnimationFrame(()=>{focusFrameRef.current=null;inputRef.current?.focus({preventScroll:true});});};
- useEffect(()=>{if(open&&prevTrimmedRef.current!==''&&trimmed==='')setPinnedIds(new Set(latest.current.selected.map(i=>i.id)));prevTrimmedRef.current=trimmed;setActiveIdx(trimmed?0:-1);},[open,trimmed]);
+ useEffect(()=>{if(open&&prevTrimmedRef.current!==''&&trimmed==='')setPinnedIds(new Set(latest.current.selected.map(i=>i.id)));prevTrimmedRef.current=trimmed;},[open,trimmed]);
  useEffect(()=>{cancelBatch();setResolvedMatches(null);},[trimmed,p.resetEpoch,p.totalCount,open]);
  useEffect(()=>{if(p.resetEpoch!==undefined&&open)closePopup(false);},[p.resetEpoch]);
  useEffect(()=>{if(p.disabled&&open)closePopup(false);},[p.disabled,open]);
@@ -58,6 +58,11 @@ export function FilterMultiSelect(p:FilterMultiSelectProps){
   return out;
  },[p.treeNodes,orderedFlat,trimmed,expanded]);
  const loadedMatches=useMemo<readonly FilterChoice[]>(()=>!trimmed?[]:p.items.filter(i=>!i.disabled),[trimmed,p.items]);
+ const matchedIdSet=useMemo(()=>new Set(loadedMatches.map(i=>i.id)),[loadedMatches]);
+ useEffect(()=>{
+  if(!open||!trimmed){setActiveIdx(-1);return;}
+  setActiveIdx(visibleChoices.findIndex(c=>!c.disabled&&matchedIdSet.has(c.id)));
+ },[open,trimmed,visibleChoices,matchedIdSet]);
  const hasResolved=!!trimmed&&resolvedMatches?.search===trimmed;
  const activeMatches=hasResolved?resolvedMatches!.items:loadedMatches;
  const matchesComplete=!trimmed?true:hasResolved||p.totalCount===null||p.items.length>=p.totalCount||!p.onLoadAllMatches;
