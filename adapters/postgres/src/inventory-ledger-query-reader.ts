@@ -268,12 +268,12 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
         const balanceTransition = decodeInventoryLedgerBalancePair(row.quantity_before, row.quantity_after,
           { eventKind: entry.eventKind, sourceKind: entry.source.kind, quantityDelta: entry.quantityDelta },
           () => { throw new DomainError("INVENTORY_INTEGRITY_FAILED", "Invalid recorded native inventory balance pair"); });
-        const maskRow = restrictSalespersonHall && (
+        const maskPurchaseIdentity = restrictSalespersonHall && entry.source.kind === "PURCHASE";
+        const maskRow = restrictSalespersonHall && !maskPurchaseIdentity && (
           maskCrossHall
           || (entry.source.kind === "SALES" && (read.actor.hallId === null || row.source_sales_hall_id !== read.actor.hallId))
           || (entry.source.kind === "HISTORY_REVISION" && entry.source.documentKind === "SALES" && (read.actor.hallId === null || row.history_sales_hall_id !== read.actor.hallId))
         );
-        const maskPurchaseIdentity = restrictSalespersonHall && entry.source.kind === "PURCHASE";
         return {
           ...entry,
           ...(maskRow || maskPurchaseIdentity ? { source: maskLedgerSource(entry.source) } : {}),

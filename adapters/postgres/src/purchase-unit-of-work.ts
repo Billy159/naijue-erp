@@ -263,6 +263,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   async getSkuFact(skuId: EntityId<"sku">): Promise<PurchaseSkuFact | undefined> {
     const row = (await this.query(`SELECT s.id,
       (p.deleted_at IS NULL AND pc.deleted_at IS NULL AND c.deleted_at IS NULL AND f.deleted_at IS NULL) AS retainable,
+      EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = s.size_id) AS in_size_group,
       (s.enabled AND p.enabled AND c.enabled AND f.enabled
         AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = s.size_id)) AS enabled
       FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id
@@ -270,7 +271,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
       JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
       WHERE s.id = $1::uuid FOR SHARE OF s, p, pc, c, f`, [skuId])).rows[0];
     if (!row || !booleanValue(row.retainable)) return undefined;
-    return { id: id("sku", row.id), enabled: booleanValue(row.enabled) };
+    return { id: id("sku", row.id), enabled: booleanValue(row.enabled), inSizeGroup: booleanValue(row.in_size_group) };
   }
   async lockBalances(keys: readonly { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku"> }[]): Promise<void> {
     requireDomain(this.loaded && !this.balancesLocked && keys.length > 0, "TRANSACTION_SCOPE", "Lock complete posting set once");

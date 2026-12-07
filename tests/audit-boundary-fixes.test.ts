@@ -254,6 +254,41 @@ test('Item 3: product prices mask confidential prices for SALESPERSON and cross-
   assert.equal(ownPurchasePage.data.entries[0]!.display?.operator.accountId, null);
   assert.equal(ownPurchasePage.data.entries[0]!.display?.operator.name, null);
   checkedLedgerPage(JSON.parse(JSON.stringify(ownPurchasePage.data)), { warehouseId: ownWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: '' } });
+
+  // Cross-hall warehouse (e.g. HQ warehouse) PURCHASE ledger entry for SALESPERSON ALSO keeps plain-text number while masking identity/operator
+  const crossPurchaseRow = { ...purchaseRow, warehouse_id: otherWh };
+  const crossPurchasePool = {
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (/^BEGIN|^COMMIT|^ROLLBACK/.test(sql)) return { rows: [], rowCount: 0 };
+          if (sql.includes('inventory-ledger:warehouse')) return { rows: [{ id: otherWh, hall_id: otherHall, name: 'B厅仓' }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:sku')) return { rows: [{ id: skuId, sku_code: 'SKU-1', product_id: productId, product_code: 'P1', product_name: '夹克', color_id: ssid('color', 1), color_name: '黑', fit_id: ssid('fit', 1), fit_code: 'A', fit_name: '修身', size_group_id: ssid('sizeGroup', 1), size_group_name: '标准', size_id: ssid('size', 1), size_code: 'S', size_name: 'S', size_member: true }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:publication')) return { rows: [{ id: batchId, completed: true, final_approval: true, warehouse_published: true, sku_published: true, checkpoint: { sequence: 1, cursor: 1, counts: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 }, expected: { WAREHOUSE: 0, SKU: 0, INVENTORY_LEDGER: 0, IMPORT_BATCH: 1 } } }], rowCount: 1 };
+          if (sql.includes('integrity_guards_present')) return { rows: [{ integrity_guards_present: true }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:filtered-count')) return { rows: [{ total: '1' }], rowCount: 1 };
+          if (sql.includes('inventory-ledger:numbered-entries')) return { rows: [crossPurchaseRow], rowCount: 1 };
+          if (sql.includes('inventory-ledger:entries')) return { rows: [crossPurchaseRow], rowCount: 1 };
+          return { rows: [], rowCount: 0 };
+        },
+        release() {},
+      };
+    },
+  };
+  const crossPurchaseService = createInventoryLedgerQueryService({
+    authorization: { async authorize() { return { hallIds: [otherHall], warehouses: [{ id: otherWh, hallId: otherHall, label: 'B厅仓' }], hideSupplier: true as const }; } },
+    reader: new PostgresInventoryLedgerQueryReader(crossPurchasePool),
+  });
+  const crossPurchasePage = await crossPurchaseService.readLedger(
+    { accountId: salesActor.accountId, hallId: sids.hall },
+    { warehouseId: otherWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: '' } },
+    new AbortController().signal,
+  );
+  assert.deepEqual(crossPurchasePage.data.entries[0]!.source, { kind: 'PURCHASE', purchaseId: null, purchaseLineId: null, endpoint: 'PURCHASE_WAREHOUSE' });
+  assert.equal(crossPurchasePage.data.entries[0]!.display?.sourceNumber, 'V2-JH-000000000001');
+  assert.equal(crossPurchasePage.data.entries[0]!.display?.operator.accountId, null);
+  assert.equal(crossPurchasePage.data.entries[0]!.display?.operator.name, null);
+  checkedLedgerPage(JSON.parse(JSON.stringify(crossPurchasePage.data)), { warehouseId: otherWh, skuId, pageSize: 20, after: null, page: 1, filter: { dateFrom: null, dateTo: null, businessType: null, source: '' } });
 });
 
 test('Item 5b: unapproved ordinary sale can re-approve when unchanged salesperson resigned or customer/SKU disabled', async () => {

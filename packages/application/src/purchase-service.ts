@@ -248,7 +248,8 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
             requireDomain((await tx.getSupplierFact(previous.header.supplierId)) !== undefined, "SUPPLIER_UNAVAILABLE", "所选供应商不可用");
             requireDomain((await tx.getWarehouseFact(previous.header.warehouseId)) !== undefined, "WAREHOUSE_UNAVAILABLE", "所选仓库不可用");
             for (const skuId of new Set(currentApproveLines.map(l => l.skuId))) {
-              requireDomain((await tx.getSkuFact(skuId)) !== undefined, "SKU_UNAVAILABLE", "包含已删除或不存在的商品规格");
+              const fact = await tx.getSkuFact(skuId);
+              requireDomain(fact !== undefined && fact.inSizeGroup !== false, "SKU_UNAVAILABLE", "包含已删除或已移出当前尺码组的商品规格，请移除后再审核");
             }
           } else if (submitted.action === "UNAPPROVE") {
             requireDomain(previous.header.status === "APPROVED", "INVALID_STATE", "只有已审核进货单可以弃审");

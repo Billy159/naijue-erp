@@ -62,7 +62,7 @@ export interface PurchaseCurrentIdentity {
 }
 export interface PurchaseWarehouseFact { readonly id: EntityId<"warehouse">; readonly enabled: boolean; readonly hallEnabled: boolean }
 export interface PurchaseSupplierFact { readonly id: EntityId<"supplier">; readonly enabled: boolean }
-export interface PurchaseSkuFact { readonly id: EntityId<"sku">; readonly enabled: boolean }
+export interface PurchaseSkuFact { readonly id: EntityId<"sku">; readonly enabled: boolean; readonly inSizeGroup?: boolean }
 
 export interface PurchaseTransaction extends InventoryPostingTransaction, RuntimeDocumentNumberTransaction {
   resolveDocumentSkus(input: DocumentSpecificationResolution): Promise<readonly EntityId<"sku">[]>;
