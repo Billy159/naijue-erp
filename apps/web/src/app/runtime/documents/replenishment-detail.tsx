@@ -11,6 +11,7 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
   const isSales = p.role === 'SALESPERSON';
   const [order, setOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [error, setError] = useState(''), [tick, setTick] = useState(0);
   const [shipOpen, setShipOpen] = useState(false), [printOpen, setPrintOpen] = useState(false), [logisticsOpen, setLogisticsOpen] = useState(false), [transferOpen, setTransferOpen] = useState(false);
+  const transferKeyRef = useRef<{ sig: string; key: string } | null>(null);
 
   useEffect(() => {
     setError(''); const signal = p.scope.signal;
@@ -24,7 +25,10 @@ export function ReplenishmentDetail(p: { id: string; role: 'ADMIN' | 'WAREHOUSE'
   const handleWithdraw = async () => { try { const r = await p.client.withdrawOrder(order.id, p.scope.signal); p.notify(`已撤回 ${r.order.number}，原内容已带回表单`); p.onWithdrawnToEdit(r.order); } catch (e) { p.notify(e instanceof Error ? e.message : '撤回失败'); setTick(v => v + 1); } };
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     if (!order.sourceWarehouseId || !order.targetWarehouseId) { p.notify('缺少多立方总仓或营业厅默认仓库配置'); return; }
-    const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: p.newRequestKey(), expectedVersion: null, proposal: { transferId: null, businessDate: order.businessDate, fromWarehouseId: order.sourceWarehouseId, toWarehouseId: order.targetWarehouseId, note: `由补货单 ${order.number} 生成${order.note ? `；${order.note}` : ''}`, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
+    const sig = lines.map(l => `${l.skuId}:${l.quantity}`).join(',');
+    if (!transferKeyRef.current || transferKeyRef.current.sig !== sig) transferKeyRef.current = { sig, key: p.newRequestKey() };
+    const res = await createTransferCommandHttpClient(p.httpOptions).execute({ action: 'SAVE', requestKey: transferKeyRef.current.key, expectedVersion: null, proposal: { transferId: null, businessDate: order.businessDate, fromWarehouseId: order.sourceWarehouseId, toWarehouseId: order.targetWarehouseId, note: `由补货单 ${order.number} 生成${order.note ? `；${order.note}` : ''}`, lines: lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })) } }, p.scope.signal);
+    transferKeyRef.current = null;
     p.notify('已生成调拨单草稿'); p.openTransferEdit(res.transferId);
   };
 
