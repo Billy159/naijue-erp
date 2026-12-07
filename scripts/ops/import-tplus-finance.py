@@ -27,7 +27,7 @@ import os
 import re
 import sys
 import uuid
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -272,23 +272,36 @@ def find_file(root: Path, *patterns: str) -> Path | None:
 
 
 def match_max_bipartite(doc_ids: list[str], adj: dict[str, list[str]]) -> dict[str, str]:
-    """Deterministic, order-independent maximum-cardinality bipartite matching (Kuhn's algorithm)."""
+    """Deterministic, iterative (recursion-free) maximum-cardinality bipartite matching (BFS augmenting paths)."""
     match_to_doc: dict[str, str] = {}
-    for did in doc_ids:
-        visited: set[str] = set()
-
-        def _dfs(u: str) -> bool:
+    for start in doc_ids:
+        parent_doc: dict[str, str | None] = {start: None}
+        parent_edge_cand: dict[str, str] = {}
+        queue: deque[str] = deque([start])
+        found_cand: str | None = None
+        found_doc: str | None = None
+        while queue and found_cand is None:
+            u = queue.popleft()
             for v in adj.get(u, ()):
-                if v in visited:
-                    continue
-                visited.add(v)
                 prev = match_to_doc.get(v)
-                if prev is None or _dfs(prev):
-                    match_to_doc[v] = u
-                    return True
-            return False
-
-        _dfs(did)
+                if prev is None:
+                    found_cand = v
+                    found_doc = u
+                    break
+                if prev not in parent_doc:
+                    parent_doc[prev] = u
+                    parent_edge_cand[prev] = v
+                    queue.append(prev)
+        if found_cand is not None and found_doc is not None:
+            cur_u: str | None = found_doc
+            cur_v = found_cand
+            while cur_u is not None:
+                next_u = parent_doc[cur_u]
+                next_v = parent_edge_cand.get(cur_u)
+                match_to_doc[cur_v] = cur_u
+                cur_u = next_u
+                if next_v is not None:
+                    cur_v = next_v
     return {doc_id: cand_id for cand_id, doc_id in match_to_doc.items()}
 
 
@@ -322,8 +335,8 @@ class FinanceImporter:
         self.expense_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.purchase_cash_docs_by_num: dict[str, dict[str, Any]] = {}
         self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
-        self.live_po_totals: dict[str, Decimal] = {}
-        self.all_po_nums: set[str] = set()
+        self.live_po_totals: dict[tuple[str, str], Decimal] = {}
+        self.all_po_keys: set[tuple[str, str]] = set()
 
     def load_db_context(self) -> None:
         with self.conn.cursor() as cur:
@@ -437,12 +450,12 @@ class FinanceImporter:
                 self.sales_docs_by_number[entry["number"]] = entry
                 self.sales_docs_by_sig[(entry["business_date"], entry["customer_id"], sig)].append(entry)
 
-            cur.execute("SELECT number, status, total_amount FROM naijue_erp.purchase_header")
-            for num, st, tot in cur.fetchall():
-                num_s = clean_str(num)
-                self.all_po_nums.add(num_s)
+            cur.execute("SELECT number, supplier_id, status, total_amount FROM naijue_erp.purchase_header")
+            for num, sup_id, st, tot in cur.fetchall():
+                key = (clean_str(num), str(sup_id))
+                self.all_po_keys.add(key)
                 if st == "APPROVED":
-                    self.live_po_totals[num_s] = to_dec(tot)
+                    self.live_po_totals[key] = to_dec(tot)
 
     def resolve_account(self, raw: Any) -> str | None:
         s = clean_str(raw)
@@ -744,23 +757,29 @@ class FinanceImporter:
         self.legacy_po_cash_by_num.pop(po_num, None)
 
     def delete_stale_if_unmodified(
-        self, source_number: str, stat_key: str = "deleted_stale_unmodified", *, legacy_aliases: tuple[str, ...] = ()
+        self,
+        source_number: str,
+        stat_key: str = "deleted_stale_unmodified",
+        *,
+        legacy_aliases: tuple[str, ...] = (),
+        fail_if_active_manual_edit: bool = False,
     ) -> None:
         all_keys = (source_number, *legacy_aliases)
         found_primaries: list[tuple[str, str, int]] = []
         for k in all_keys:
             if k in self.existing_by_source:
                 old_id, _old_num, old_ver = self.existing_by_source[k]
-                if old_ver != 1:
-                    self.stats["skipped_manual_edits"] += 1
-                    return
                 found_primaries.append((k, old_id, old_ver))
         with self.conn.cursor() as cur:
-            # Lock every primary row FOR UPDATE before checking version or retiring companions so concurrent edits cannot split a doc from its companion
-            for _k, old_id, _old_ver in found_primaries:
-                cur.execute("SELECT version FROM naijue_erp.finance_document WHERE id = %s::uuid FOR UPDATE", (old_id,))
+            # Lock every primary row FOR UPDATE before checking version/status or retiring companions so concurrent edits cannot split a doc from its companion
+            for k, old_id, _old_ver in found_primaries:
+                cur.execute("SELECT version, status FROM naijue_erp.finance_document WHERE id = %s::uuid FOR UPDATE", (old_id,))
                 row = cur.fetchone()
                 if row is not None and int(row[0]) != 1:
+                    if fail_if_active_manual_edit and str(row[1]) != "VOID":
+                        raise ValueError(
+                            f"去重单据 {k} 已被人工修改 (version={row[0]}, status={row[1]})，继续重导将与源单现结重复记账，请先人工核查或删除该单据"
+                        )
                     self.stats["skipped_manual_edits"] += 1
                     return
             self.reconcile_legacy_companions(all_keys)
@@ -1254,7 +1273,7 @@ class FinanceImporter:
                 doc["num"], doc["src_key"], doc["head"], doc["bdate"], doc["party"], doc["settlements"], doc["disc_raw"]
             )
             if num in deduped_nums:
-                self.delete_stale_if_unmodified(src_key, "deleted_stale_mirror_payment")
+                self.delete_stale_if_unmodified(src_key, "deleted_stale_mirror_payment", fail_if_active_manual_edit=True)
                 self.stats["skipped_mirror_ordinary_payment"] += 1
                 continue
             total = sum((s[1] for s in settlements), Decimal("0.00"))
@@ -1452,7 +1471,7 @@ class FinanceImporter:
                 )
                 continue
             if num in deduped_nums:
-                self.delete_stale_if_unmodified(src_key, "removed_stale_dedup_sales_receipt")
+                self.delete_stale_if_unmodified(src_key, "removed_stale_dedup_sales_receipt", fail_if_active_manual_edit=True)
                 self.stats["skipped_dedup_sales_receipt"] += 1
                 continue
 
@@ -1789,15 +1808,16 @@ class FinanceImporter:
                 if cash_paid != 0 and not acc_id:
                     raise ValueError(f"进货单 {num} 现结金额 {cash_paid} 对应的资金账户无法识别: {raw_acc!r}")
 
-            # If already in live purchase_header AND has NO T+ cash settlement, purchase_header covers AP completely;
-            # if it HAS T+ cash_paid != 0, keep the bridge row (PARTY_MOVEMENTS_CTE automatically supersedes purchase_header via NOT EXISTS) so cash outflow & net AP remain exact!
-            if num in self.live_po_totals and cash_paid == 0:
+            # If already in live purchase_header for the same supplier AND has NO T+ cash settlement, purchase_header covers AP completely;
+            # if it HAS T+ cash_paid != 0, keep the bridge row so cash outflow & net AP remain exact!
+            po_key = (num, supplier_id) if supplier_id else None
+            if po_key is not None and po_key in self.live_po_totals and cash_paid == 0:
                 self.retire_legacy_po_cash(num)
                 with self.conn.cursor() as cur:
                     cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s", (num,))
                 continue
-            if num in self.live_po_totals and payable == 0:
-                payable = self.live_po_totals[num]
+            if po_key is not None and po_key in self.live_po_totals and payable == 0:
+                payable = self.live_po_totals[po_key]
 
             if payable == 0 and cash_paid == 0:
                 self.retire_legacy_po_cash(num)
@@ -1837,7 +1857,7 @@ class FinanceImporter:
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, po_note,
                     ),
                 )
-            if cash_paid != 0 and acc_id and (num not in self.all_po_nums or num in self.live_po_totals):
+            if cash_paid != 0 and acc_id and (po_key not in self.all_po_keys or po_key in self.live_po_totals):
                 po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
                 po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
                 entry = {
@@ -1869,7 +1889,7 @@ class FinanceImporter:
                     WITH fm AS (
                       SELECT payment_account_id AS aid, amount AS d FROM naijue_erp.finance_opening_fund
                       UNION ALL SELECT ss.payment_account_id, CASE WHEN ss.direction='REFUND' THEN -ss.amount ELSE ss.amount END FROM naijue_erp.sales_settlement ss JOIN naijue_erp.sales_header h ON h.id=ss.sales_id WHERE h.status='APPROVED' AND ss.amount>0
-                      UNION ALL SELECT b.payment_account_id, -b.cash_paid_amount FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount<>0 AND (NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number) OR EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number AND ph.status='APPROVED'))
+                      UNION ALL SELECT b.payment_account_id, -b.cash_paid_amount FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount<>0 AND (NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number AND ph.supplier_id=b.supplier_id) OR EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number AND ph.supplier_id=b.supplier_id AND ph.status='APPROVED'))
                       UNION ALL SELECT fs.payment_account_id, CASE WHEN d.doc_kind IN ('RECEIPT','OTHER_INCOME') THEN fs.amount ELSE -fs.amount END FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.finance_document d ON d.id=fs.document_id WHERE d.status='APPROVED' AND d.doc_kind IN ('PAYMENT','RECEIPT','EXPENSE','OTHER_INCOME')
                       UNION ALL SELECT from_account_id, -total_amount FROM naijue_erp.finance_document WHERE status='APPROVED' AND doc_kind='ACCOUNT_TRANSFER'
                       UNION ALL SELECT to_account_id, total_amount FROM naijue_erp.finance_document WHERE status='APPROVED' AND doc_kind='ACCOUNT_TRANSFER'
@@ -1912,8 +1932,8 @@ class FinanceImporter:
                 cur.execute("""
                     WITH pm AS (
                       SELECT party_kind, party_id, net_receivable AS d FROM naijue_erp.finance_opening_party
-                      UNION ALL SELECT 'SUPPLIER', b.supplier_id, -(b.payable_amount - b.cash_paid_amount) FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number)
-                      UNION ALL SELECT 'SUPPLIER', ph.supplier_id, -(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) FROM (SELECT ph.*, b.cash_paid_amount AS bridge_cash, ROW_NUMBER() OVER (PARTITION BY ph.number ORDER BY CASE WHEN b.supplier_id = ph.supplier_id THEN 0 ELSE 1 END, ph.created_at ASC NULLS LAST, ph.id ASC) AS rn FROM naijue_erp.purchase_header ph LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number=ph.number AND b.status='APPROVED' WHERE ph.status='APPROVED') ph WHERE (ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) <> 0
+                      UNION ALL SELECT 'SUPPLIER', b.supplier_id, -(b.payable_amount - b.cash_paid_amount) FROM naijue_erp.finance_purchase_ap_bridge b WHERE b.status='APPROVED' AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number=b.number AND ph.supplier_id=b.supplier_id)
+                      UNION ALL SELECT 'SUPPLIER', ph.supplier_id, -(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) FROM (SELECT ph.*, b.cash_paid_amount AS bridge_cash, ROW_NUMBER() OVER (PARTITION BY ph.number, ph.supplier_id ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC) AS rn FROM naijue_erp.purchase_header ph LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number=ph.number AND b.supplier_id=ph.supplier_id AND b.status='APPROVED' WHERE ph.status='APPROVED') ph WHERE (ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END) <> 0
                       UNION ALL SELECT 'CUSTOMER', h.customer_id, (CASE WHEN h.business_type='RETURN' THEN -ABS(h.net_due) ELSE h.net_due END) - COALESCE((SELECT SUM(CASE WHEN ss.direction='REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id=h.id),0) FROM naijue_erp.sales_header h WHERE h.status='APPROVED'
                       UNION ALL SELECT d.party_kind, d.party_id, CASE d.doc_kind WHEN 'PAYMENT' THEN d.total_amount+d.discount_amount WHEN 'RECEIPT' THEN -(d.total_amount+d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP','PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id=d.id),0)) ELSE 0 END FROM naijue_erp.finance_document d WHERE d.status='APPROVED' AND d.party_id IS NOT NULL
                     )

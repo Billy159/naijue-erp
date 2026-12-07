@@ -425,6 +425,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [selectedParty, setSelectedParty] = useState<PartyReconciliationRow | null>(null);
   const [statement, setStatement] = useState<PartyStatementReport | null>(null);
   const [stmtLoading, setStmtLoading] = useState(false);
+  const stmtReqSeqRef = useRef(0);
 
   // Debt records drawer (欠账记录)
   const [debtListOpen, setDebtListOpen] = useState(false);
@@ -432,7 +433,13 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
 
   // Debt adjustment modal (登记欠账)
   const [debtModalOpen, setDebtModalOpen] = useState(false);
-  const [debtEditing, setDebtEditing] = useState<{ id: string; version: number; number: string } | null>(null);
+  const [debtEditing, setDebtEditing] = useState<{
+    id: string;
+    version: number;
+    number: string;
+    origPartyKey: string;
+    origSignedDelta: number;
+  } | null>(null);
   const [debtPartyKey, setDebtPartyKey] = useState('');
   const [debtDate, setDebtDate] = useState(todayIso);
   const [debtDirection, setDebtDirection] = useState<FinanceAdjustDirection>('RECEIVABLE_UP');
@@ -478,7 +485,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   useEffect(() => { void load(); }, [load]);
 
   const loadStatement = useCallback(async (row: PartyReconciliationRow) => {
+    const reqSeq = ++stmtReqSeqRef.current;
     setSelectedParty(row);
+    setStatement(null);
     setStmtLoading(true);
     try {
       const res = await client.queryPartyStatement({
@@ -487,11 +496,13 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
         dateFrom: applied.dateFrom || null,
         dateTo: applied.dateTo || null,
       });
+      if (reqSeq !== stmtReqSeqRef.current) return;
       setStatement(res);
     } catch (err) {
+      if (reqSeq !== stmtReqSeqRef.current) return;
       handleErr(err);
     } finally {
-      setStmtLoading(false);
+      if (reqSeq === stmtReqSeqRef.current) setStmtLoading(false);
     }
   }, [client, applied, handleErr]);
 
@@ -518,9 +529,15 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const openEditDebt = async (docId: string) => {
     try {
       const detail = await client.getDocumentDetail(docId);
-      setDebtEditing({ id: detail.id, version: detail.version, number: detail.number });
-      setDebtPartyKey(detail.partyKind && detail.partyId ? `${detail.partyKind}:${detail.partyId}` : '');
-      setDebtDirection(detail.adjustDirection ?? 'RECEIVABLE_UP');
+      const origPartyKey = detail.partyKind && detail.partyId ? `${detail.partyKind}:${detail.partyId}` : '';
+      const origDir = detail.adjustDirection ?? 'RECEIVABLE_UP';
+      const origAmt = Number(detail.totalAmount);
+      const origSignedDelta = detail.status === 'APPROVED' && Number.isFinite(origAmt)
+        ? ((origDir === 'RECEIVABLE_UP' || origDir === 'PAYABLE_DOWN') ? origAmt : -origAmt)
+        : 0;
+      setDebtEditing({ id: detail.id, version: detail.version, number: detail.number, origPartyKey, origSignedDelta });
+      setDebtPartyKey(origPartyKey);
+      setDebtDirection(origDir);
       setDebtDate(detail.businessDate);
       setDebtAmount(detail.totalAmount);
       setDebtNote(detail.note ?? '');
@@ -639,8 +656,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const debtPreviewAfter = (() => {
     if (!debtPartyObj || !Number.isFinite(debtAmtNum) || debtAmtNum <= 0) return null;
     const cur = Number(debtPartyObj.netReceivable);
+    const prevContribution = debtEditing && debtEditing.origPartyKey === debtPartyKey ? debtEditing.origSignedDelta : 0;
     const delta = (debtDirection === 'RECEIVABLE_UP' || debtDirection === 'PAYABLE_DOWN') ? debtAmtNum : -debtAmtNum;
-    return formatSignedBalance((cur + delta).toFixed(2)).text;
+    return formatSignedBalance((cur - prevContribution + delta).toFixed(2)).text;
   })();
 
   return (
@@ -739,7 +757,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
 
       {/* 740px 微信账单式 6 列往来对账明细抽屉 */}
       {selectedParty && (
-        <div className="fin-drawer-backdrop" onClick={() => setSelectedParty(null)}>
+        <div className="fin-drawer-backdrop" onClick={() => { ++stmtReqSeqRef.current; setSelectedParty(null); setStatement(null); }}>
           <div className="fin-drawer" onClick={e => e.stopPropagation()}>
             <div className="fin-drawer-head">
               <h2>
@@ -753,12 +771,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
               <div className="fin-actions">
                 <button type="button" className="btn primary" onClick={() => openDebtModal({ kind: selectedParty.partyKind, id: selectedParty.partyId })}>+ 登记欠账</button>
                 <button type="button" className="btn" disabled={!statement} onClick={() => void exportStatement()}>导出对账单</button>
-                <button type="button" className="btn" onClick={() => setSelectedParty(null)}>✕</button>
+                <button type="button" className="btn" onClick={() => { ++stmtReqSeqRef.current; setSelectedParty(null); setStatement(null); }}>✕</button>
               </div>
             </div>
             <div className="fin-drawer-body">
-              {stmtLoading || !statement ? (
+              {stmtLoading ? (
                 <div className="fin-muted" style={{ padding: 24, textAlign: 'center' }}>正在加载对账明细…</div>
+              ) : !statement ? (
+                <div className="fin-muted" style={{ padding: 24, textAlign: 'center' }}>对账明细加载失败，请重试</div>
               ) : (
                 <>
                   <div className="fin-info-strip">
@@ -977,6 +997,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
   const [ledger, setLedger] = useState<FundAccountLedgerReport | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [expandedDays, setExpandedDays] = useState<Record<string, readonly FundAccountSalesDayItem[] | 'loading'>>({});
+  const ledgerReqSeqRef = useRef(0);
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) {
@@ -1010,7 +1031,9 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
   useEffect(() => { void load(); }, [load]);
 
   const loadLedger = useCallback(async (accId: string, collapse: boolean) => {
+    const reqSeq = ++ledgerReqSeqRef.current;
     setSelectedAccountId(accId);
+    setLedger(null);
     setLedgerLoading(true);
     setExpandedDays({});
     try {
@@ -1020,16 +1043,19 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
         dateTo: applied.dateTo || null,
         collapseDailySales: collapse,
       });
+      if (reqSeq !== ledgerReqSeqRef.current) return;
       setLedger(res);
     } catch (err) {
+      if (reqSeq !== ledgerReqSeqRef.current) return;
       handleErr(err);
     } finally {
-      setLedgerLoading(false);
+      if (reqSeq === ledgerReqSeqRef.current) setLedgerLoading(false);
     }
   }, [client, applied, handleErr]);
 
   const toggleDay = async (day: string) => {
     if (!selectedAccountId) return;
+    const reqSeq = ledgerReqSeqRef.current;
     if (expandedDays[day]) {
       setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; });
       return;
@@ -1037,8 +1063,10 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
     setExpandedDays(prev => ({ ...prev, [day]: 'loading' }));
     try {
       const items = await client.queryFundAccountSalesDay({ accountId: selectedAccountId, businessDate: day });
+      if (reqSeq !== ledgerReqSeqRef.current) return;
       setExpandedDays(prev => ({ ...prev, [day]: items }));
     } catch (err) {
+      if (reqSeq !== ledgerReqSeqRef.current) return;
       setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; });
       handleErr(err);
     }
@@ -1150,7 +1178,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
 
       {/* 740px 微信账单式 6 列账户流水抽屉 */}
       {selectedAccountId && (
-        <div className="fin-drawer-backdrop" onClick={() => setSelectedAccountId(null)}>
+        <div className="fin-drawer-backdrop" onClick={() => { ++ledgerReqSeqRef.current; setSelectedAccountId(null); setLedger(null); setExpandedDays({}); }}>
           <div className="fin-drawer" onClick={e => e.stopPropagation()}>
             <div className="fin-drawer-head">
               <h2>
@@ -1159,7 +1187,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
               </h2>
               <div className="fin-actions">
                 <button type="button" className="btn" disabled={!ledger} onClick={() => void exportLedger()}>导出流水</button>
-                <button type="button" className="btn" onClick={() => setSelectedAccountId(null)}>✕</button>
+                <button type="button" className="btn" onClick={() => { ++ledgerReqSeqRef.current; setSelectedAccountId(null); setLedger(null); setExpandedDays({}); }}>✕</button>
               </div>
             </div>
             <div className="fin-drawer-body">

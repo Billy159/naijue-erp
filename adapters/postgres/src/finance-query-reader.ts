@@ -101,7 +101,7 @@ const PARTY_MOVEMENTS_CTE = `
       (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM naijue_erp.finance_purchase_ap_bridge b
     WHERE b.status = 'APPROVED' AND (b.payable_amount - b.cash_paid_amount) <> 0
-      AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number)
+      AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id)
 
     UNION ALL
     SELECT 'SUPPLIER'::text AS party_kind, ph.supplier_id AS party_id, ph.business_date, 'PURCHASE'::text AS source_kind,
@@ -113,12 +113,12 @@ const PARTY_MOVEMENTS_CTE = `
     FROM (
       SELECT ph.*, b.cash_paid_amount AS bridge_cash,
              ROW_NUMBER() OVER (
-               PARTITION BY ph.number
-               ORDER BY CASE WHEN b.supplier_id = ph.supplier_id THEN 0 ELSE 1 END, ph.created_at ASC NULLS LAST, ph.id ASC
+               PARTITION BY ph.number, ph.supplier_id
+               ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC
              ) AS rn
       FROM naijue_erp.purchase_header ph
       LEFT JOIN naijue_erp.finance_purchase_ap_bridge b
-        ON b.number = ph.number AND b.status = 'APPROVED'
+        ON b.number = ph.number AND b.supplier_id = ph.supplier_id AND b.status = 'APPROVED'
       WHERE ph.status = 'APPROVED'
     ) ph
     LEFT JOIN naijue_erp.warehouse w ON w.id = ph.warehouse_id
@@ -208,8 +208,8 @@ const FUND_MOVEMENTS_CTE = `
     LEFT JOIN naijue_erp.supplier sup ON sup.id = b.supplier_id
     WHERE b.status = 'APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount <> 0
       AND (
-        NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number)
-        OR EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.status = 'APPROVED')
+        NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id)
+        OR EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id AND ph.status = 'APPROVED')
       )
 
     UNION ALL
