@@ -60,12 +60,14 @@ export function createLabelPrintingHttpPlugin(options: LabelPrintingHttpOptions)
       if (!Buffer.isBuffer(req.body)) throw new DomainError("INVALID_UPLOAD", "请以二进制流上传 .btw 文件 (application/octet-stream)");
       const rawW = req.headers["x-label-care-width"];
       const careWidth = typeof rawW === "string" && rawW.trim().length > 0 ? decodeURIComponent(rawW).trim() : null;
+      const rawId = req.headers["x-label-expected-id"];
+      const expectedTemplateId = typeof rawId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId.trim()) ? rawId.trim().toLowerCase() : null;
       const rawExp = req.headers["x-label-expected-sha256"];
       const expectedSha256 = typeof rawExp === "string" && /^[a-f0-9]{64}$/.test(rawExp.trim()) ? rawExp.trim() : null;
       const rawVer = req.headers["x-label-expected-version"];
       const parsedVer = typeof rawVer === "string" && /^\d+$/.test(rawVer.trim()) ? Number(rawVer.trim()) : null;
       const expectedVersion = parsedVer !== null && Number.isSafeInteger(parsedVer) && parsedVer > 0 ? parsedVer : null;
-      return reply.send({ template: await store.uploadTemplate(actor, { productId: req.params.productId, labelKind, fileName: decodeHeaderFileName(req.headers["x-label-filename"]), careWidth, expectedSha256, expectedVersion, bytes: req.body }) });
+      return reply.send({ template: await store.uploadTemplate(actor, { productId: req.params.productId, labelKind, fileName: decodeHeaderFileName(req.headers["x-label-filename"]), careWidth, expectedTemplateId, expectedSha256, expectedVersion, bytes: req.body }) });
     });
     app.get<{ Params: { productId: string; labelKind: string } }>("/labels/templates/:productId/:labelKind/file", { exposeHeadRoute: false }, async (req, reply) => {
       assertNoQuery(req.query); const actor = getActor(req), bin = await store.downloadTemplate(actor, req.params.productId, parseLabelKind(req.params.labelKind));

@@ -26,7 +26,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [templateOverrides, setTemplateOverrides] = useState<Readonly<Record<string, LabelTemplateMeta>>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [editSession, setEditSession] = useState<{ editId: string; productId: string; fileName: string; initialSha256: string; initialVersion: number; changed: boolean; bytesBase64?: string } | null>(null);
+  const [editSession, setEditSession] = useState<{ editId: string; productId: string; fileName: string; initialTemplateId: string; initialSha256: string; initialVersion: number; changed: boolean; bytesBase64?: string } | null>(null);
   const [syncingEdit, setSyncingEdit] = useState(false);
 
   const effectiveItems = useMemo(() => batch.readyItems.map(it => {
@@ -98,7 +98,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       const shaMap = await syncTemplatesToLocalBridge(api, [selectedItem.template]);
       const actualSha = shaMap.get(labelTemplateCacheKey(selectedItem.template)) ?? selectedItem.template.sha256;
       const opened = await openLabelInBarTender({ sha256: actualSha, fileName: selectedItem.template.fileName });
-      setEditSession({ editId: opened.editId, productId: selectedItem.productId, fileName: selectedItem.template.fileName, initialSha256: opened.initialSha256, initialVersion: selectedItem.template.version, changed: false });
+      setEditSession({ editId: opened.editId, productId: selectedItem.productId, fileName: selectedItem.template.fileName, initialTemplateId: selectedItem.template.id, initialSha256: opened.initialSha256, initialVersion: selectedItem.template.version, changed: false });
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '打开 BarTender 失败'); }
   };
 
@@ -112,7 +112,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         setErrorMsg('当前本地文件与打开时一致，无需同步');
         return;
       }
-      const updated = await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: null, expectedSha256: editSession.initialSha256, expectedVersion: editSession.initialVersion, bytes: base64ToUint8(latest.bytesBase64) });
+      const updated = await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: null, expectedTemplateId: editSession.initialTemplateId, expectedSha256: editSession.initialSha256, expectedVersion: editSession.initialVersion, bytes: base64ToUint8(latest.bytesBase64) });
       setTemplateOverrides(prev => ({ ...prev, [updated.productId]: updated }));
       setEditSession(null); setSuccessMsg(`已同步新版模板「${updated.fileName}」(v${updated.version})，当前打印窗口已自动切换为新版`); onTemplateSynced?.();
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '回传模板失败'); }
@@ -132,8 +132,20 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       const freshBySku = new Map(fresh.readyItems.map(r => [r.skuId, r]));
       for (const it of pending) {
         const cur = freshBySku.get(it.skuId);
-        if (!cur || cur.template.sha256 !== it.template.sha256 || cur.template.version !== it.template.version || cur.template.careWidth !== it.template.careWidth) {
-          throw new Error(`模板「${it.template.fileName}」已更新或被删除，请关闭并重新打开打印预览核对后再打印`);
+        if (
+          !cur
+          || cur.template.id !== it.template.id
+          || cur.template.sha256 !== it.template.sha256
+          || cur.template.version !== it.template.version
+          || cur.template.careWidth !== it.template.careWidth
+          || cur.mainBarcode !== it.mainBarcode
+          || cur.offlineModel !== it.offlineModel
+          || cur.offlineSpec !== it.offlineSpec
+          || cur.colorName !== it.colorName
+          || cur.fitName !== it.fitName
+          || cur.sizeName !== it.sizeName
+        ) {
+          throw new Error(`规格「${it.productCode} ${it.colorName}/${it.sizeName}」的模板、条码或号型已更新，请关闭并重新打开打印预览核对后再打印`);
         }
       }
       const shaMap = await syncTemplatesToLocalBridge(api, pending.map(it => it.template));

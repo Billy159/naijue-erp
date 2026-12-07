@@ -20,7 +20,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const singleFileInputRef = useRef<HTMLInputElement | null>(null), tplRowFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null), wsSeqRef = useRef(0), tplSeqRef = useRef(0), labelKindRef = useRef<LabelKind>('PRICE_TAG'), selectedProductIdRef = useRef<string | null>(null);
   labelKindRef.current = labelKind;
   selectedProductIdRef.current = selectedProductId;
-  const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; initialSha256: string; initialVersion: number; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
+  const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; initialTemplateId: string; initialSha256: string; initialVersion: number; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
   const [tplSearch, setTplSearch] = useState(''), [tplStatus, setTplStatus] = useState<'ALL' | 'READY' | 'MISSING'>('ALL'), [tplCareWidth, setTplCareWidth] = useState(''), [tplPage, setTplPage] = useState(1);
   const [tplList, setTplList] = useState<LabelTemplateListResult | null>(null), [tplLoading, setTplLoading] = useState(false), [tplTarget, setTplTarget] = useState<{ productId: string; careWidth: string | null } | null>(null), [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [defaultGroups, setDefaultGroups] = useState<readonly LabelSizeDefaultGroup[]>([]), [defaultsLoading, setDefaultsLoading] = useState(false), [activeGroupId, setActiveGroupId] = useState(''), [activeFitId, setActiveFitId] = useState(''), [activeScope, setActiveScope] = useState<GarmentScope>('ALL');
@@ -119,7 +119,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       const shaMap = await syncTemplatesToLocalBridge(api, [template]);
       const actualSha = shaMap.get(labelTemplateCacheKey(template)) ?? template.sha256;
       const opened = await openLabelInBarTender({ sha256: actualSha, fileName: template.fileName });
-      setEditSession({ editId: opened.editId, productId, labelKind: kind, fileName: template.fileName, initialSha256: opened.initialSha256, initialVersion: template.version, changed: false });
+      setEditSession({ editId: opened.editId, productId, labelKind: kind, fileName: template.fileName, initialTemplateId: template.id, initialSha256: opened.initialSha256, initialVersion: template.version, changed: false });
       notify(`已在 BarTender 中打开「${template.fileName}」，保存后可一键同步回 ERP`);
     } catch (err) { notify(err instanceof Error ? err.message : '打开 BarTender 失败'); }
   };
@@ -134,7 +134,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
         notify('当前本地文件与打开时一致，无需同步');
         return;
       }
-      await api.uploadTemplate({ productId: editSession.productId, labelKind: editSession.labelKind, fileName: editSession.fileName, careWidth: null, expectedSha256: editSession.initialSha256, expectedVersion: editSession.initialVersion, bytes: base64ToUint8(latest.bytesBase64) });
+      await api.uploadTemplate({ productId: editSession.productId, labelKind: editSession.labelKind, fileName: editSession.fileName, careWidth: null, expectedTemplateId: editSession.initialTemplateId, expectedSha256: editSession.initialSha256, expectedVersion: editSession.initialVersion, bytes: base64ToUint8(latest.bytesBase64) });
       const { productId: pid, labelKind: kind } = editSession; setEditSession(null); notify('模板修改已同步回 ERP 模板库');
       if (selectedProductIdRef.current === pid && labelKindRef.current === kind) void loadWorkspace(pid, kind);
       if (tab === 'templates' && labelKindRef.current === kind) void loadTemplates(undefined, kind);

@@ -104,6 +104,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       }
       const total = Number((await client.query(`/* label:search-count */ SELECT count(*)::int AS total FROM naijue_erp.product p WHERE ${countWhere}`, countParams)).rows[0]?.total ?? 0);
       params.push(pageSize, (page - 1) * pageSize);
+      const orderBy = q.length > 0 ? `(upper(p.product_code) = upper($2)) DESC, (lt.id IS NOT NULL) DESC, p.product_code ASC` : `(lt.id IS NOT NULL) DESC, p.product_code ASC`;
       const rows = (await client.query(
         `/* label:search-products */ SELECT p.id AS product_id, p.product_code, p.name AS product_name, coalesce(pc.name, '') AS category_name,
          CASE WHEN p.retail_price IS NULL THEN NULL ELSE p.retail_price::text END AS retail_price,
@@ -112,7 +113,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
          FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $1::text
          LEFT JOIN naijue_erp.user_account ua ON ua.id = lt.updated_by_account_id LEFT JOIN naijue_erp.staff st ON st.id = ua.staff_id
-         WHERE ${where} ORDER BY (lt.id IS NOT NULL) DESC, p.product_code ASC LIMIT $${params.length - 1} OFFSET $${params.length}`, params,
+         WHERE ${where} ORDER BY ${orderBy} LIMIT $${params.length - 1} OFFSET $${params.length}`, params,
       )).rows;
       return { total, items: rows.map(r => ({ productId: entityId("product", String(r.product_id)), productCode: String(r.product_code), productName: String(r.product_name), categoryName: String(r.category_name ?? ""), retailPrice: r.retail_price === null ? null : String(r.retail_price), template: mapOptTemplate(r) })) };
     });
@@ -189,7 +190,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     });
   }
 
-  async uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly expectedSha256?: string | null; readonly expectedVersion?: number | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta> {
+  async uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly expectedTemplateId?: string | null; readonly expectedSha256?: string | null; readonly expectedVersion?: number | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta> {
     const productId = entityId("product", input.productId), fileName = input.fileName.trim();
     requireDomain(fileName.length > 0 && fileName.length <= 255 && /\.btw$/i.test(fileName), "INVALID_UPLOAD", "请上传有效的 .btw 模板文件");
     requireDomain(Buffer.isBuffer(input.bytes) && input.bytes.length > 0 && input.bytes.length <= LABEL_TEMPLATE_MAX_BYTES, "MEDIA_TOO_LARGE", "模板文件不能为空且不能超过 5MB");
@@ -198,12 +199,15 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     requireDomain(detected.warning !== "文件内容不是有效的 BarTender (.btw) 模板", "INVALID_UPLOAD", "文件内容不是有效的 BarTender (.btw) 模板");
     return this.runWrite(actor, true, async (client, auth) => {
       requireDomain((await client.query(`SELECT id FROM naijue_erp.product WHERE id = $1::uuid AND deleted_at IS NULL`, [productId])).rows[0], "NOT_FOUND", "商品不存在或已删除");
-      if (input.expectedSha256 || input.expectedVersion != null) {
-        const cur = (await client.query(`SELECT sha256, version FROM naijue_erp.label_template WHERE product_id = $1::uuid AND label_kind = $2::text FOR UPDATE`, [productId, input.labelKind])).rows[0];
+      if (input.expectedTemplateId || input.expectedSha256 || input.expectedVersion != null) {
+        const cur = (await client.query(`SELECT id, sha256, version FROM naijue_erp.label_template WHERE product_id = $1::uuid AND label_kind = $2::text FOR UPDATE`, [productId, input.labelKind])).rows[0];
         requireDomain(
-          cur && (!input.expectedSha256 || String(cur.sha256) === input.expectedSha256) && (input.expectedVersion == null || Number(cur.version) === input.expectedVersion),
+          cur
+            && (!input.expectedTemplateId || String(cur.id) === input.expectedTemplateId)
+            && (!input.expectedSha256 || String(cur.sha256) === input.expectedSha256)
+            && (input.expectedVersion == null || Number(cur.version) === input.expectedVersion),
           "VERSION_CONFLICT",
-          "模板在编辑期间已被其他操作更新，请刷新后重新打开编辑",
+          "模板在编辑期间已被其他操作更新或重建，请刷新后重新打开编辑",
         );
       }
       const row = (await client.query(
