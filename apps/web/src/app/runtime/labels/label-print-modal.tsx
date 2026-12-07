@@ -172,7 +172,11 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       setCurBatch(prev => ({ ...prev, readyItems: [...prev.readyItems.filter(it => confirmedPrinted.has(it.skuId)), ...fresh.readyItems], missingTemplates: fresh.missingTemplates, missingBarcodes: fresh.missingBarcodes }));
       setStaleDetected(false);
       setSuccessMsg('已刷新剩余未打印规格的最新状态（已核对小助手回执，已打印规格不会重复打印）');
-    } catch (err) { setErrorMsg(err instanceof Error ? err.message : '刷新剩余规格失败'); }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '刷新剩余规格失败';
+      if (msg.includes('阻止自动重打')) setUncertainDetected(true);
+      setErrorMsg(msg);
+    }
     finally { setRefreshingStale(false); }
   };
 

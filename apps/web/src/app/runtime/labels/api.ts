@@ -57,7 +57,7 @@ async function parseErrorMessage(response: Response): Promise<string> {
 
 let defaultLabelApiBase = '/api';
 export function setDefaultLabelApiBase(basePath: string): void {
-  if (typeof basePath === 'string' && basePath.trim().length > 0) defaultLabelApiBase = normalizeBaseUrl(basePath.trim());
+  if (typeof basePath === 'string') defaultLabelApiBase = normalizeBaseUrl(basePath.trim());
 }
 export function createLabelApiClient(apiBase?: string): LabelApiClient {
   const base = normalizeBaseUrl(apiBase ?? defaultLabelApiBase);

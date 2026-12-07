@@ -330,7 +330,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$sizeText,[string]$colorText
           }
           if($colorText -and $ns -match '^(?:颜色)[:：]'){ $ns=[regex]::Replace($ns,'^(颜色[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$colorText }) }
           if($fitText -and $ns -match '^(?:版型)[:：]'){ $ns=[regex]::Replace($ns,'^(版型[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$fitText }) }
-          if($ns -ne $s){
+          if($ns -cne $s){
             $patched=$true; $nb=[System.Text.Encoding]::Unicode.GetBytes($ns); $nl=$ns.Length
             if($nl -lt 255){ $outMs.Write([byte[]]@(0xff,0xfe,0xff,[byte]$nl),0,4) }
             else{ $lb2=[BitConverter]::GetBytes([uint16]$nl); $outMs.Write([byte[]]@(0xff,0xfe,0xff,0xff,$lb2[0],$lb2[1]),0,6) }
