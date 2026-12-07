@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -35,27 +35,78 @@ function parseArgs(argv) {
   return { buildId, outDir, allowDirty, keepReleases };
 }
 
+async function isVerifiedReleaseDir(dirPath, bid) {
+  try {
+    const manifestPath = path.join(dirPath, 'release.json');
+    const manifestInfo = await lstat(manifestPath);
+    if (!manifestInfo.isFile()) return false;
+    const parsed = JSON.parse(await readFile(manifestPath, 'utf8'));
+    return parsed?.schemaVersion === 1 && parsed?.buildId === bid;
+  } catch {
+    return false;
+  }
+}
+
+async function isVerifiedSha256File(shaPath, bid) {
+  try {
+    const content = (await readFile(shaPath, 'utf8')).trim();
+    return new RegExp(`^[0-9a-f]{64}  ${bid}\\.tar\\.gz$`).test(content);
+  } catch {
+    return false;
+  }
+}
+
 export async function pruneOldReleases(outDir, keepReleases, currentBuildId) {
   if (!Number.isInteger(keepReleases) || keepReleases < 1) {
     throw new TypeError(`Invalid keepReleases '${keepReleases}': must be an integer >= 1.`);
   }
   const entries = await readdir(outDir);
-  const groups = new Map();
+  const candidates = new Map();
   for (const name of entries) {
-    const bid = name.endsWith('.tar.gz') || name.endsWith('.sha256') ? name.slice(0, -7) : name;
+    const isTar = name.endsWith('.tar.gz');
+    const isSha = name.endsWith('.sha256');
+    const bid = isTar || isSha ? name.slice(0, -7) : name;
     if (!BUILD_ID_RE.test(bid)) continue;
     const full = path.join(outDir, name);
-    const info = await stat(full);
-    const isReleaseArtifact =
-      (info.isDirectory() && name === bid) ||
-      (info.isFile() && (name === `${bid}.tar.gz` || name === `${bid}.sha256`));
-    if (!isReleaseArtifact) continue;
-    const prev = groups.get(bid) ?? { mtime: 0, paths: [] };
-    prev.mtime = Math.max(prev.mtime, info.mtimeMs);
-    prev.paths.push(full);
-    groups.set(bid, prev);
+    let info;
+    try {
+      info = await lstat(full);
+    } catch {
+      continue;
+    }
+    if (info.isSymbolicLink()) continue;
+
+    const group = candidates.get(bid) ?? { mtime: 0, dir: null, tar: null, sha: null };
+    if (info.isDirectory() && name === bid) {
+      if (await isVerifiedReleaseDir(full, bid)) {
+        group.dir = full;
+        group.mtime = Math.max(group.mtime, info.mtimeMs);
+      }
+    } else if (info.isFile() && isTar) {
+      group.tar = full;
+      group.mtime = Math.max(group.mtime, info.mtimeMs);
+    } else if (info.isFile() && isSha) {
+      if (await isVerifiedSha256File(full, bid)) {
+        group.sha = full;
+        group.mtime = Math.max(group.mtime, info.mtimeMs);
+      }
+    } else {
+      continue;
+    }
+    candidates.set(bid, group);
   }
-  const ordered = [...groups.entries()].sort((a, b) => b[1].mtime - a[1].mtime);
+
+  // Only treat entries as managed release groups when backed by a verified release.json
+  // directory or a verified tarball+sha256 pair produced by build-release.mjs.
+  const groups = [];
+  for (const [bid, g] of candidates.entries()) {
+    const verified = Boolean(g.dir) || Boolean(g.tar && g.sha);
+    if (!verified) continue;
+    const paths = [g.dir, g.tar, g.sha].filter(Boolean);
+    groups.push([bid, { mtime: g.mtime, paths }]);
+  }
+
+  const ordered = groups.sort((a, b) => b[1].mtime - a[1].mtime);
   const removedBuildIds = [];
   for (const [bid, meta] of ordered.slice(keepReleases)) {
     if (bid === currentBuildId) continue;
