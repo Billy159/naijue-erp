@@ -6,15 +6,15 @@ import { buildReplenishmentA4PrintHtml, buildReplenishmentMatrixGroups, buildWin
 
 const inferCarrier = (no: string) => /^SF\d{10,}/.test(no) ? '顺丰速运' : /^(?:ZT|75|78|73|54|37)\d{10,}/.test(no) ? '中通快递' : /^(?:YT|YTO)\d{10,}/.test(no) ? '圆通速递' : /^(?:YD|43|46|31)\d{11,}/.test(no) ? '韵达快递' : /^(?:JD|JDV|JDVA)\d{10,}/.test(no) ? '京东物流' : '快递包裹';
 
-export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto) => Promise<void> }) {
+export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto | null; client: ReplenishmentHttpClient; onClose: () => void; onPrinted: (order: ReplenishmentOrderDetailDto) => Promise<void> }) {
   const [busy, setBusy] = useState(false), [openedPrint, setOpenedPrint] = useState(false), [err, setErr] = useState('');
   useEffect(() => { setOpenedPrint(false); setErr(''); }, [p.order]);
   if (!p.order) return null;
   const order = p.order, html = buildReplenishmentA4PrintHtml(order);
-  const triggerPrint = () => { setErr(''); openReplenishmentPrintWindow(order); setOpenedPrint(true); };
+  const triggerPrint = async () => { setBusy(true); setErr(''); try { const fresh = await p.client.getDetail(order.id); openReplenishmentPrintWindow(fresh.order); setOpenedPrint(true); } catch (e) { setErr(e instanceof Error ? e.message : '补货单已被撤回或无法打印'); } finally { setBusy(false); } };
   const confirmPrinted = async () => { setBusy(true); setErr(''); try { await p.onPrinted(order); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '标记已打印失败'); } finally { setBusy(false); } };
   return (
-    <Modal visible title={`打印预览 · ${order.number}（${order.storeName}）`} onCancel={p.onClose} style={{ width: 880, maxWidth: '95vw' }} footer={<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}><span style={{ fontSize: 12, color: err ? '#f53f3f' : '#86909c' }}>{err || (openedPrint ? '确认已出纸后点「确认已打印」，取消打印请直接关闭（不影响自动队列）' : '')}</span><div style={{ display: 'flex', gap: 8 }}><button type="button" className="btn" onClick={p.onClose}>关闭</button><button type="button" className="btn primary" onClick={triggerPrint}>打印</button>{openedPrint && <button type="button" className="btn" disabled={busy} onClick={() => void confirmPrinted()}>{busy ? '标记中…' : '确认已打印'}</button>}</div></div>}>
+    <Modal visible title={`打印预览 · ${order.number}（${order.storeName}）`} onCancel={p.onClose} style={{ width: 880, maxWidth: '95vw' }} footer={<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}><span style={{ fontSize: 12, color: err ? '#f53f3f' : '#86909c' }}>{err || (openedPrint ? '确认已出纸后点「确认已打印」，取消打印请直接关闭（不影响自动队列）' : '')}</span><div style={{ display: 'flex', gap: 8 }}><button type="button" className="btn" onClick={p.onClose}>关闭</button><button type="button" className="btn primary" disabled={busy} onClick={() => void triggerPrint()}>打印</button>{openedPrint && <button type="button" className="btn" disabled={busy} onClick={() => void confirmPrinted()}>{busy ? '标记中…' : '确认已打印'}</button>}</div></div>}>
       <iframe title="补货配货单打印预览" srcDoc={html} style={{ width: '100%', height: '68vh', border: '1px solid #e5e6eb', borderRadius: 6, background: '#fff' }} />
     </Modal>
   );
@@ -80,7 +80,7 @@ export function ReplenishmentTransferModal(p: { order: ReplenishmentOrderDetailD
   useEffect(() => { if (!p.order) return; const init: Record<string, number> = {}; for (const l of p.order.lines) init[l.skuId] = (init[l.skuId] ?? 0) + l.quantity; setQtyMap(init); setHiddenRows(new Set()); setErr(''); }, [p.order]);
   if (!p.order) return null;
   const order = p.order, groups = buildReplenishmentMatrixGroups(order.lines), activeLines: { skuId: string; quantity: number }[] = [];
-  for (const g of groups) for (const r of g.rows) { const rk = `${r.productId}|${r.colorName}|${r.fitName ?? ''}`; if (hiddenRows.has(rk)) continue; for (const sz of g.sizes) for (const id of (r.skusBySize[sz] ?? [])) if ((qtyMap[id] ?? 0) > 0) activeLines.push({ skuId: id, quantity: qtyMap[id]! }); }
+  for (const g of groups) for (const r of g.rows) { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`; if (hiddenRows.has(rk)) continue; for (const sz of g.sizes) for (const id of (r.skusBySize[sz] ?? [])) if ((qtyMap[id] ?? 0) > 0) activeLines.push({ skuId: id, quantity: qtyMap[id]! }); }
   const totalQty = activeLines.reduce((a, b) => a + b.quantity, 0);
   const run = async () => { if (!activeLines.length) return; setBusy(true); setErr(''); try { await p.onGenerate(activeLines); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '生成调拨单草稿失败'); } finally { setBusy(false); } };
   return (
@@ -89,12 +89,12 @@ export function ReplenishmentTransferModal(p: { order: ReplenishmentOrderDetailD
       <div style={{ fontSize: 12, color: '#86909c', marginBottom: 10 }}>调出仓库：<strong style={{ color: '#1d2129' }}>{order.sourceWarehouseName}</strong>　→　调入门店：<strong style={{ color: '#1d2129' }}>{order.storeName}</strong></div>
       <div style={{ maxHeight: '55vh', overflow: 'auto' }}>
         {groups.map(g => {
-          const vRows = g.rows.filter(r => !hiddenRows.has(`${r.productId}|${r.colorName}|${r.fitName ?? ''}`));
+          const vRows = g.rows.filter(r => !hiddenRows.has(`${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`));
           if (!vRows.length) return null;
           return (
             <table key={g.groupKey} className="data-table" style={{ width: '100%', marginBottom: 10, fontSize: 12 }}>
               <thead><tr><th>款号 / 存货名称</th><th style={{ width: 76, textAlign: 'center' }}>颜色</th>{g.sizes.map(sz => <th key={sz} style={{ width: 58, textAlign: 'center' }}>{sz}</th>)}<th style={{ width: 54, textAlign: 'center' }}>小计</th><th style={{ width: 54, textAlign: 'center' }}>操作</th></tr></thead>
-              <tbody>{vRows.map(r => { const rk = `${r.productId}|${r.colorName}|${r.fitName ?? ''}`, rt = g.sizes.reduce((a, sz) => a + (r.skusBySize[sz] ?? []).reduce((s, id) => s + (qtyMap[id] ?? 0), 0), 0); return <tr key={rk}><td><div style={{ fontFamily: 'monospace', fontWeight: 600 }}>{r.productCode}</div><div style={{ color: '#86909c' }}>{r.productName}</div></td><td style={{ textAlign: 'center' }}>{r.colorLabel}</td>{g.sizes.map(sz => { const ids = r.skusBySize[sz] ?? []; return !ids.length ? <td key={sz} /> : <td key={sz} style={{ textAlign: 'center' }}><div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>{ids.map(id => <input key={id} type="number" min={0} value={qtyMap[id] || ''} onChange={e => setQtyMap(o => ({ ...o, [id]: Math.max(0, parseInt(e.target.value || '0', 10) || 0) }))} style={{ width: 44, textAlign: 'center', padding: '2px 4px', border: '1px solid #c9cdd4', borderRadius: 4 }} />)}</div></td>; })}<td style={{ textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td><td style={{ textAlign: 'center' }}><button type="button" onClick={() => setHiddenRows(o => new Set(o).add(rk))} style={{ border: 0, background: 'transparent', color: '#f53f3f', cursor: 'pointer' }}>删行</button></td></tr>; })}</tbody>
+              <tbody>{vRows.map(r => { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`, rt = g.sizes.reduce((a, sz) => a + (r.skusBySize[sz] ?? []).reduce((s, id) => s + (qtyMap[id] ?? 0), 0), 0); return <tr key={rk}><td><div style={{ fontFamily: 'monospace', fontWeight: 600 }}>{r.productCode}</div><div style={{ color: '#86909c' }}>{r.productName}</div></td><td style={{ textAlign: 'center' }}>{r.colorLabel}</td>{g.sizes.map(sz => { const ids = r.skusBySize[sz] ?? []; return !ids.length ? <td key={sz} /> : <td key={sz} style={{ textAlign: 'center' }}><div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>{ids.map(id => <input key={id} type="number" min={0} value={qtyMap[id] || ''} onChange={e => setQtyMap(o => ({ ...o, [id]: Math.max(0, parseInt(e.target.value || '0', 10) || 0) }))} style={{ width: 44, textAlign: 'center', padding: '2px 4px', border: '1px solid #c9cdd4', borderRadius: 4 }} />)}</div></td>; })}<td style={{ textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td><td style={{ textAlign: 'center' }}><button type="button" onClick={() => setHiddenRows(o => new Set(o).add(rk))} style={{ border: 0, background: 'transparent', color: '#f53f3f', cursor: 'pointer' }}>删行</button></td></tr>; })}</tbody>
             </table>
           );
         })}
