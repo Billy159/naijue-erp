@@ -971,9 +971,9 @@ class FinanceImporter:
                         has_direct_net = direct_net_raw is not None and clean_str(direct_net_raw) != ""
                         has_ar_val = any(pick(rec, c) is not None and clean_str(pick(rec, c)) != "" for c in ar_only_cols)
                         has_ap_val = any(pick(rec, c) is not None and clean_str(pick(rec, c)) != "" for c in ap_only_cols)
-                        if has_ar_cols and has_ap_cols and not has_direct_net and (has_ar_val != has_ap_val):
+                        if not has_direct_net and not (has_ar_val and has_ap_val):
                             raise ValueError(
-                                f"往来期初合并表 [{sheet_name}] 存在单侧留空行 (code={code_raw!r}, name={name_raw!r})，拒绝将留空一侧视作 0 覆盖净期初余额，请显式填 0 或补全另一侧金额"
+                                f"往来期初合并表 [{sheet_name}] 存在缺少净应收且未同时填写应收/应付双侧金额的行 (code={code_raw!r}, name={name_raw!r})，拒绝将缺失或留空一侧视作 0 覆盖净期初余额，请补全净应收或显式填写双侧金额"
                             )
                         ar_bal = pick(rec, "应收余额", "期初应收")
                         ar = (
@@ -1643,7 +1643,7 @@ class FinanceImporter:
                                 (ex_id,),
                             )
                             ex_row = cur.fetchone()
-                            if ex_row and ex_row[0] in ("APPROVED", "VOID") and ex_row[1] == "EXPENSE" and ex_row[3] and ex_row[4]:
+                            if ex_row and ex_row[0] in ("APPROVED", "VOID") and ex_row[1] in ("EXPENSE", "PAYMENT") and ex_row[3] and ex_row[4]:
                                 cur.execute(
                                     "SELECT payment_account_id, amount FROM naijue_erp.finance_document_settlement WHERE document_id = %s::uuid ORDER BY line_no",
                                     (ex_id,),
@@ -1652,19 +1652,21 @@ class FinanceImporter:
                                 if live_settlements:
                                     live_bdate = str(ex_row[2])[:10]
                                     live_pk, live_pid, live_note = str(ex_row[3]), str(ex_row[4]), clean_str(ex_row[5])
+                                    is_live_expense = ex_row[1] == "EXPENSE"
                                     live_scope_kind = str(ex_row[6]) if ex_row[6] else "HQ"
                                     live_hall_id = str(ex_row[7]) if ex_row[7] else None
                                     live_dept = (
                                         self.hall_name_by_id.get(live_hall_id, "")
-                                        if live_scope_kind == "HALL" and live_hall_id
-                                        else ("多立方总仓" if live_scope_kind == "WAREHOUSE" else "")
+                                        if is_live_expense and live_scope_kind == "HALL" and live_hall_id
+                                        else ("多立方总仓" if is_live_expense and live_scope_kind == "WAREHOUSE" else "")
                                     )
                                     live_sig = settlement_signature(live_settlements)
                                     if live_sig:
                                         entry = {
                                             "id": f"FY:{num}", "number": num, "bdate": live_bdate,
                                             "party_kind": live_pk, "party_id": live_pid, "sig": live_sig,
-                                            "dept": live_dept, "has_dept_col": True, "live_scope": (live_scope_kind, live_hall_id),
+                                            "dept": live_dept, "has_dept_col": is_live_expense,
+                                            "live_scope": (live_scope_kind, live_hall_id) if is_live_expense else None,
                                             "note": live_note,
                                             "created_ts": created_ts,
                                         }

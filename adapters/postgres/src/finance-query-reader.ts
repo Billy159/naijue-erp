@@ -886,8 +886,18 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                 OR ($1::date IS NULL AND fm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR fm.business_date <= ft.first_tx_date))
               )
             ), 0)::numeric(18,2) AS opening_bal,
-            COALESCE(SUM(GREATEST(fm.delta, 0)) FILTER (WHERE fm.source_kind <> 'OPENING' AND ($1::date IS NULL OR fm.business_date >= $1::date) AND ($2::date IS NULL OR fm.business_date <= $2::date)), 0)::numeric(18,2) AS period_in,
-            COALESCE(SUM(GREATEST(-fm.delta, 0)) FILTER (WHERE fm.source_kind <> 'OPENING' AND ($1::date IS NULL OR fm.business_date >= $1::date) AND ($2::date IS NULL OR fm.business_date <= $2::date)), 0)::numeric(18,2) AS period_out,
+            COALESCE(SUM(GREATEST(fm.delta, 0)) FILTER (WHERE
+              ($2::date IS NULL OR fm.business_date <= $2::date) AND NOT (
+                ($1::date IS NOT NULL AND (fm.business_date < $1::date OR (fm.source_kind = 'OPENING' AND fm.business_date = $1::date)))
+                OR ($1::date IS NULL AND fm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR fm.business_date <= ft.first_tx_date))
+              )
+            ), 0)::numeric(18,2) AS period_in,
+            COALESCE(SUM(GREATEST(-fm.delta, 0)) FILTER (WHERE
+              ($2::date IS NULL OR fm.business_date <= $2::date) AND NOT (
+                ($1::date IS NOT NULL AND (fm.business_date < $1::date OR (fm.source_kind = 'OPENING' AND fm.business_date = $1::date)))
+                OR ($1::date IS NULL AND fm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR fm.business_date <= ft.first_tx_date))
+              )
+            ), 0)::numeric(18,2) AS period_out,
             COALESCE(SUM(fm.delta) FILTER (WHERE $2::date IS NULL OR fm.business_date <= $2::date), 0)::numeric(18,2) AS closing_bal
           FROM fund_movements fm
           LEFT JOIN first_tx ft ON ft.account_id = fm.account_id
@@ -1005,7 +1015,6 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           SELECT COALESCE(SUM(GREATEST(delta, 0)), 0)::text AS period_inflow,
                  COALESCE(SUM(GREATEST(-delta, 0)), 0)::text AS period_outflow
           FROM in_range
-          WHERE source_kind <> 'OPENING'
         ),
         collapsed AS (
           SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, 1::int AS sales_count
