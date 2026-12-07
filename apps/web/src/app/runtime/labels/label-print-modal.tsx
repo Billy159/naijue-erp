@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
-import { base64ToUint8, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult, type LabelTemplateMeta } from './api.ts';
-type ReadyItem = LabelPrintBatchResult['readyItems'][number];
+import { base64ToUint8, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
 
 export interface LabelPrintModalProps {
   readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly title?: string;
@@ -11,7 +10,8 @@ export interface LabelPrintModalProps {
 
 export function LabelPrintModal(p: LabelPrintModalProps) {
   const { api, batch, onClose, onPrinted, onTemplateSynced } = p;
-  const isPrice = batch.labelKind === 'PRICE_TAG', kindLabel = isPrice ? '价格牌' : '洗水唛';
+  const [curBatch, setCurBatch] = useState<LabelPrintBatchResult>(batch);
+  const isPrice = curBatch.labelKind === 'PRICE_TAG', kindLabel = isPrice ? '价格牌' : '洗水唛';
   const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
   const [probing, setProbing] = useState(true);
   const [printerName, setPrinterName] = useState('');
@@ -24,8 +24,6 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [printing, setPrinting] = useState(false);
   const [printProgress, setPrintProgress] = useState<string | null>(null);
   const [printedKeys, setPrintedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [templateOverrides, setTemplateOverrides] = useState<Readonly<Record<string, LabelTemplateMeta>>>({});
-  const [itemOverrides, setItemOverrides] = useState<Readonly<Record<string, ReadyItem>>>({});
   const [staleDetected, setStaleDetected] = useState(false);
   const [refreshingStale, setRefreshingStale] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -33,11 +31,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; fileName: string; initialTemplateId: string; initialSha256: string; initialVersion: number; changed: boolean; bytesBase64?: string } | null>(null);
   const [syncingEdit, setSyncingEdit] = useState(false);
 
-  const effectiveItems = useMemo(() => batch.readyItems.map(base => {
-    const it = itemOverrides[base.skuId] ?? base;
-    const ov = templateOverrides[it.productId];
-    return ov ? { ...it, template: ov } : it;
-  }), [batch.readyItems, itemOverrides, templateOverrides]);
+  const effectiveItems = curBatch.readyItems;
   const widthGroups = useMemo(() => {
     if (isPrice) return [];
     const counts = new Map<string, number>();
@@ -117,24 +111,27 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         setErrorMsg('当前本地文件与打开时一致，无需同步');
         return;
       }
-      const updated = await api.uploadTemplate({ productId: editSession.productId, labelKind: batch.labelKind, fileName: editSession.fileName, careWidth: null, expectedTemplateId: editSession.initialTemplateId, expectedSha256: editSession.initialSha256, expectedVersion: editSession.initialVersion, bytes: base64ToUint8(latest.bytesBase64) });
-      setTemplateOverrides(prev => ({ ...prev, [updated.productId]: updated }));
+      const updated = await api.uploadTemplate({ productId: editSession.productId, labelKind: curBatch.labelKind, fileName: editSession.fileName, careWidth: null, expectedTemplateId: editSession.initialTemplateId, expectedSha256: editSession.initialSha256, expectedVersion: editSession.initialVersion, bytes: base64ToUint8(latest.bytesBase64) });
+      setCurBatch(prev => ({ ...prev, readyItems: prev.readyItems.map(it => it.productId === updated.productId ? { ...it, template: updated } : it) }));
       setEditSession(null); setSuccessMsg(`已同步新版模板「${updated.fileName}」(v${updated.version})，当前打印窗口已自动切换为新版`); onTemplateSynced?.();
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '回传模板失败'); }
     finally { setSyncingEdit(false); }
   };
 
   const handleRefreshRemaining = async () => {
-    const unprinted = effectiveItems.filter(it => !printedKeys.has(it.skuId));
+    const unprinted = curBatch.readyItems.filter(it => !printedKeys.has(it.skuId));
     if (unprinted.length === 0) return;
     setRefreshingStale(true); setErrorMsg(null);
     try {
-      const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: unprinted.map(it => ({ skuId: it.skuId, quantity: it.quantity })) });
-      const nextOv: Record<string, ReadyItem> = { ...itemOverrides };
-      for (const r of fresh.readyItems) nextOv[r.skuId] = r;
-      setItemOverrides(nextOv);
+      const fresh = await api.resolvePrintBatch({ labelKind: curBatch.labelKind, items: unprinted.map(it => ({ skuId: it.skuId, quantity: it.quantity })) });
+      setCurBatch(prev => ({
+        ...prev,
+        readyItems: [...prev.readyItems.filter(it => printedKeys.has(it.skuId)), ...fresh.readyItems],
+        missingTemplates: [...prev.missingTemplates.filter(m => !fresh.missingTemplates.some(n => n.productId === m.productId)), ...fresh.missingTemplates],
+        missingBarcodes: [...prev.missingBarcodes.filter(m => !fresh.missingBarcodes.some(n => n.skuId === m.skuId)), ...fresh.missingBarcodes],
+      }));
       setStaleDetected(false);
-      setSuccessMsg('已刷新剩余未打印规格的最新模板、条码与号型，请核对后继续打印剩余项（已打印规格不会重复打印）');
+      setSuccessMsg('已刷新剩余未打印规格的最新状态（已失效规格已移入缺项提示，已打印规格不会重复打印）');
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : '刷新剩余规格失败'); }
     finally { setRefreshingStale(false); }
   };
@@ -171,11 +168,13 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         }
         const shaMap = await syncTemplatesToLocalBridge(api, [it.template]);
         const actualSha = shaMap.get(labelTemplateCacheKey(it.template)) ?? it.template.sha256;
+        const sizeText = formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName);
+        const bcVal = isPrice ? it.mainBarcode : null;
         const res = await printLabelsViaBridge({
-          jobKey: `${batchSessionId}:${it.skuId}`,
+          jobKey: `${batchSessionId}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${it.quantity}`,
           printerName,
-          labelKind: batch.labelKind,
-          items: [{ sha256: actualSha, barcode: isPrice ? it.mainBarcode : null, sizeText: formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName), colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }],
+          labelKind: curBatch.labelKind,
+          items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: it.quantity }],
         });
         sentThisRun += res.printedCount;
         setPrintedKeys(prev => { const next = new Set(prev); next.add(it.skuId); return next; });
@@ -192,7 +191,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         <div className="lp-modal-head">
           <div>
             <h3 className="lp-modal-title">{p.title ?? `${kindLabel}打印预览与确认`}</h3>
-            <div className="lp-modal-sub">就绪 <strong>{visibleItems.length}</strong> 个规格，共 <strong>{totalQty}</strong> 张{batch.missingTemplates.length > 0 && <span className="lp-tag-warn">待补模板 {batch.missingTemplates.length} 款</span>}{batch.missingBarcodes.length > 0 && <span className="lp-tag-danger">缺主条码 {batch.missingBarcodes.length} 项</span>}</div>
+            <div className="lp-modal-sub">就绪 <strong>{visibleItems.length}</strong> 个规格，共 <strong>{totalQty}</strong> 张{curBatch.missingTemplates.length > 0 && <span className="lp-tag-warn">待补模板 {curBatch.missingTemplates.length} 款</span>}{curBatch.missingBarcodes.length > 0 && <span className="lp-tag-danger">缺主条码 {curBatch.missingBarcodes.length} 项</span>}</div>
           </div>
           <button type="button" className="btn" onClick={onClose} disabled={printing}>关闭</button>
         </div>
@@ -204,8 +203,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
             <button type="button" className="btn" onClick={() => void refreshBridge()} disabled={probing || printing}>重新检测</button>
           </div>
         </div>
-        {batch.missingTemplates.length > 0 && <div className="lp-alert lp-alert-warn" role="status"><strong>待补模板（以下 {batch.missingTemplates.length} 款未上传{kindLabel} .btw，未参与本次打印）：</strong><span>{batch.missingTemplates.map(m => `${m.productCode} ${m.productName}`).join('、')}</span></div>}
-        {batch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {batch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{batch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span></div>}
+        {curBatch.missingTemplates.length > 0 && <div className="lp-alert lp-alert-warn" role="status"><strong>待补模板/失效规格（以下 {curBatch.missingTemplates.length} 项未参与本次打印）：</strong><span>{curBatch.missingTemplates.map(m => `${m.productCode} ${m.productName}`).join('、')}</span></div>}
+        {curBatch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {curBatch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{curBatch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span></div>}
         {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请逐组换带打印：</span>{widthGroups.map(g => <button key={g.width} type="button" className={`lp-chip ${selectedWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
         {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
         {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
