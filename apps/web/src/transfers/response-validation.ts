@@ -82,7 +82,9 @@ export function transferDetailResponse(value: unknown, parameters: Readonly<Tran
   for (const key of optionalStaffFields) nullableId('staff', h[key]);
   if (h.id !== parameters.transferId) invalid(); nullableText(h.note); nullableId('account', h.createdByAccountId); nullableId('hall', h.createdHallId);
   choice(h.createdRole, [null, 'ADMIN', 'WAREHOUSE', 'SALESPERSON']); nullableStamp(h.createdAt); nullableStamp(h.updatedAt); nullableId('account', h.approvedByAccountId); if (h.approvedAt !== null) stamp(h.approvedAt);
-  const names = record(result.references, referenceFields); references(names);
+  const optionalHallIds = ['fromHallId', 'toHallId'].filter(key => result.references && typeof result.references === 'object' && Object.hasOwn(result.references, key));
+  const names = record(result.references, [...referenceFields, ...optionalHallIds]); references(names);
+  for (const key of optionalHallIds) id('hall', names[key]);
   if (h.approvedByAccountId === null && h.approvedByStaffId == null && names.approvedByName !== null) invalid();
   const lines = array(document.lines, 2000); const lineIds = new Set<string>(); const lineNos = new Set<number>(); const lineSkus = new Set<string>(); let previousLine = 0;
   for (const value of lines) {

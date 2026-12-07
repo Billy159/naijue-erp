@@ -22,7 +22,7 @@ export default function NativeTransfer(p:Options&{id:string}){
  const pendingScan=(count:number)=>{scanPending.current=count;setScanPendingCount(count);};
  const stopScan=useRef<()=>void>(()=>{}),autoEditVersion=useRef<number|null>(null),autoChecked=useRef<string|null>(null),approveAfterSavePending=useRef(false),pendingApproveVersion=useRef<number|null>(null);
  const [query]=useState(()=>new LatestQuery({scope:p.scope,execute:p.session.readViewedDetail,versionOf:detail=>BigInt(detail.document.header.version)})),state=useSyncExternalStore(query.subscribe,query.getSnapshot,query.getSnapshot),workspace=p.session.workspace,writeState=useSyncExternalStore(workspace.subscribe,workspace.getSnapshot,workspace.getSnapshot);
- const [editing,setEditing]=useState(false),[unsupportedEdit,setUnsupportedEdit]=useState(false),[endpointHallCheck,setEndpointHallCheck]=useState<{key:string;touchesHall:boolean}|null>(null),[history,setHistory]=useState(false),[discard,setDiscard]=useState<'document'|'list'|null>(null),[confirm,setConfirm]=useState<'APPROVE'|'UNAPPROVE'|'VOID'|null>(null),[notice,setNotice]=useState(''),[recovery,setRecovery]=useState(true),[preparing,setPreparing]=useState(false);
+ const [editing,setEditing]=useState(false),[unsupportedEdit,setUnsupportedEdit]=useState(false),[history,setHistory]=useState(false),[discard,setDiscard]=useState<'document'|'list'|null>(null),[confirm,setConfirm]=useState<'APPROVE'|'UNAPPROVE'|'VOID'|null>(null),[notice,setNotice]=useState(''),[recovery,setRecovery]=useState(true),[preparing,setPreparing]=useState(false);
  const run=()=>query.run({transferId:entityId('transfer',p.id)});
  useEffect(()=>{autoEditVersion.current=null;setUnsupportedEdit(false);const write=workspace.getSnapshot().write;if(write.phase==='committed'&&write.result?.transferId===p.id)void refresh();else void run();return()=>query.dispose();},[query,p.id]);useEffect(()=>{if(state.error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(state.error.kind))p.denied(state.error);},[state.error]);
  useEffect(()=>{
@@ -112,41 +112,26 @@ export default function NativeTransfer(p:Options&{id:string}){
  const data=state.success?.data;
  const awaitingCurrent=writeState.write.phase==='committed'&&writeState.write.result?.transferId===p.id;
  const loadingBack=<DocumentDetailBack onBack={()=>p.navigate('transfer')}/>;
- const ownsTransferDraft=(header:TransferDetailDto['document']['header'])=>p.principal.role!=='SALESPERSON'||(p.principal.hallId!==null&&header.createdRole==='SALESPERSON'&&header.createdHallId===p.principal.hallId&&header.createdByAccountId===p.principal.accountId);
- const endpointKey=data?`${data.document.header.id}:${data.document.header.version}:${data.document.header.fromWarehouseId}:${data.document.header.toWarehouseId}`:null;
- const draftTouchesHall=p.principal.role!=='SALESPERSON'||(endpointKey!==null&&endpointHallCheck?.key===endpointKey&&endpointHallCheck.touchesHall);
+ const ownsTransferDraft=(detail:TransferDetailDto)=>{
+  if(p.principal.role!=='SALESPERSON')return true;
+  const header=detail.document.header,refs=detail.references;
+  if(p.principal.hallId===null||header.createdRole!=='SALESPERSON'||header.createdHallId!==p.principal.hallId||header.createdByAccountId!==p.principal.accountId)return false;
+  if(refs.fromHallId!==undefined||refs.toHallId!==undefined)return refs.fromHallId===p.principal.hallId||refs.toHallId===p.principal.hallId;
+  return true;
+ };
  useEffect(()=>{
-  if(!data||!p.scope.active||p.principal.role!=='SALESPERSON'||data.document.header.status!=='DRAFT'||!ownsTransferDraft(data.document.header))return;
-  const header=data.document.header,key=`${header.id}:${header.version}:${header.fromWarehouseId}:${header.toWarehouseId}`;
-  if(endpointHallCheck?.key===key)return;
-  const controller=new AbortController(),signal=AbortSignal.any([p.scope.signal,controller.signal]);
-  void p.session.references.readWarehouses({
-   parameters:{search:'',selectedIds:[entityId('warehouse',header.fromWarehouseId),entityId('warehouse',header.toWarehouseId)],page:1,pageSize:20},
-   signal,identity:p.scope.identity,routeInstanceId:p.scope.routeInstanceId,entityId:p.scope.entityId,
-  }).then(page=>{
-   if(signal.aborted||!p.scope.active)return;
-   const touchesHall=page.items.some(w=>(w.id===header.fromWarehouseId||w.id===header.toWarehouseId)&&w.hallId===p.principal.hallId);
-   setEndpointHallCheck({key,touchesHall});
-  }).catch(error=>{
-   if(signal.aborted||!p.scope.active)return;
-   if(error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(error.kind))p.denied(error);
-   else setEndpointHallCheck({key,touchesHall:false});
-  });
-  return()=>controller.abort();
- },[data,p.principal.role,p.principal.hallId,p.principal.accountId,endpointHallCheck?.key]);
- useEffect(()=>{
-  if(!data||!p.scope.active||!p.existingEdit||(!p.session.ordinary&&data.stockBasis!=='RUNTIME_LEDGER')||data.document.header.status!=='DRAFT'||!ownsTransferDraft(data.document.header)||!draftTouchesHall||editing||busy)return;
+  if(!data||!p.scope.active||!p.existingEdit||(!p.session.ordinary&&data.stockBasis!=='RUNTIME_LEDGER')||data.document.header.status!=='DRAFT'||!ownsTransferDraft(data)||editing||busy)return;
   if(autoEditVersion.current===data.document.header.version)return;
   autoEditVersion.current=data.document.header.version;
   p.session.selection.row=null;
   void begin(data);
- },[data,p.id,p.existingEdit,draftTouchesHall,editing,busy]);
+ },[data,p.id,p.existingEdit,editing,busy]);
  if(awaitingCurrent){
   const loading=writeState.editor?.phase==='loading';
   return <section className="tc-workbench tc-editor"><div className="tc-head">{loadingBack}<h1>查看调拨单</h1></div><p role="status">{loading?'原操作已确认，正在读取当前单据…':notice||'原操作已确认，当前单据尚需重新读取。'}</p>{!loading&&<button className="btn" onClick={()=>{const v=pendingApproveVersion.current;if(v!==null){setPreparing(true);void continueSavedApprove(v).finally(()=>{if(p.scope.active)setPreparing(false);});}else void refresh();}}>重新读取单据</button>}</section>;
  }
  if(!data)return <section className="tc-workbench tc-editor"><div className="tc-head">{loadingBack}<h1>查看调拨单</h1></div><p role={state.error?'alert':'status'}>{state.error?'调拨单读取失败。':'正在读取调拨单…'}{!!state.error&&<button className="btn" onClick={()=>void run()}>重试</button>}</p></section>;
- const h=data.document.header,editable=p.existingEdit&&(p.session.ordinary||data.stockBasis==='RUNTIME_LEDGER'),canEditDraft=editable&&ownsTransferDraft(h)&&draftTouchesHall;
+ const h=data.document.header,editable=p.existingEdit&&(p.session.ordinary||data.stockBasis==='RUNTIME_LEDGER'),canEditDraft=editable&&ownsTransferDraft(data);
  const returnToList=()=>{if(editing)leaveEditor('list');else if(!busy&&p.scope.active)p.navigate('transfer');};
  const backAction=<DocumentDetailBack onBack={returnToList} disabled={busy}/>;
  const actions=<>{editing?<><button type="button" className="btn tc-delete-action" disabled={busy} onClick={()=>setConfirm('VOID')}>作废</button><button type="button" className="btn" disabled={busy||scanPendingCount>0} onClick={()=>void save()}>{busy&&!preparing?'保存中…':'保存'}</button><button type="button" className="btn primary" disabled={busy||scanPendingCount>0} onClick={()=>setConfirm('APPROVE')}>{preparing?'处理中…':'审核'}</button></>:canEditDraft&&h.status==='DRAFT'?<><button className="btn tc-delete-action" disabled={busy} onClick={()=>setConfirm('VOID')}>作废</button>{!unsupportedEdit&&<button className="btn" disabled={busy} onClick={()=>{p.session.selection.row=null;void begin(data);}}>{preparing?'正在打开…':'重试编辑'}</button>}<button className="btn primary" disabled={busy} onClick={()=>setConfirm('APPROVE')}>审核</button></>:editable&&h.status==='APPROVED'&&p.principal.role!=='SALESPERSON'?<button className="btn" disabled={busy} onClick={()=>setConfirm('UNAPPROVE')}>弃审</button>:null}<AsyncLeaf load={loadDocumentOutputActions} scope={p.scope} label="输出功能" pending={<><button className="btn tc-secondary-action" disabled>导出</button><button className="btn tc-secondary-action" disabled>打印</button></>}>{DocumentOutputActions=><DocumentOutputActions sourceKey={`${h.id}:${h.version}`} {...(!busy&&state.phase==='success'&&p.scope.active&&!workspace.hasDirtyDraft?{getDocument:()=>transferDocumentOutput(data)}:{})} unavailableReason="请先保存当前修改后再导出或打印"/>}</AsyncLeaf>{p.session.reader.readHistory&&<button className="btn tc-secondary-action" disabled={busy} onClick={()=>setHistory(true)}>操作历史</button>}</>; const full=editing?workspace.existingDocument?.getSnapshot():null,proposal=full?.phase==='ready'?full.proposal:null;
