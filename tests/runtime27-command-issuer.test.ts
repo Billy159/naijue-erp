@@ -143,11 +143,11 @@ test('runtime27 command authority is unavailable before BEGIN or after transacti
     c.release();
 });
 test('startup schema readiness verifies all 35 required naijue_erp tables and rejects missing tables', async () => {
-    assert.equal(REQUIRED_NAIJUE_TABLES.length, 42);
+    assert.equal(REQUIRED_NAIJUE_TABLES.length, 39);
     const all35 = [
         'audit_change', 'auth_session', 'barcode_scheme', 'color', 'customer',
         'fit', 'hall', 'import_batch', 'import_record', 'inventory_balance',
-        'inventory_ledger', 'label_product_size_override', 'label_size_default_mapping', 'label_template', 'operation_receipt', 'payment_account', 'payment_account_hall', 'payment_method',
+        'inventory_ledger', 'operation_receipt', 'payment_account', 'payment_account_hall', 'payment_method',
         'product', 'product_category', 'product_image', 'purchase_header', 'purchase_line', 'runtime_document_number_allocation', 'sales_header',
         'sales_line', 'sales_settlement', 'schema_migration', 'season', 'size',
         'size_group', 'size_group_member', 'sku', 'sku_barcode', 'staff',

@@ -130,14 +130,14 @@ async function postLocalBridgeJson<T>(path: string, payload: unknown, timeoutMs:
       body: JSON.stringify(payload),
       signal: combined,
     });
-    const text = await response.text().catch(() => '');
+    const text = await response.text();
     let parsed: Record<string, unknown> | null = null;
     try { parsed = text ? JSON.parse(text) as Record<string, unknown> : null; } catch { parsed = null; }
-    if (!response.ok || (parsed && parsed.ok === false)) {
-      const msg = typeof parsed?.error === 'string' && parsed.error.length > 0 ? parsed.error : (text || `本机打印小助手返回错误（${response.status}）`);
+    if (!response.ok || !parsed || parsed.ok !== true) {
+      const msg = typeof parsed?.error === 'string' && parsed.error.length > 0 ? parsed.error : (text || `本机打印小助手返回异常（HTTP ${response.status}）`);
       throw new Error(msg);
     }
-    return (parsed ?? {}) as T;
+    return parsed as T;
   } finally { clearTimeout(timer); }
 }
 export async function checkLabelBridgeCache(hashes: readonly string[], signal?: AbortSignal): Promise<readonly string[]> {
@@ -149,8 +149,10 @@ export async function putLabelBridgeCache(input: { readonly sha256: string; read
   await postLocalBridgeJson<{ ok: boolean }>('/label-cache-put', input, 15_000, signal);
 }
 export async function printLabelsViaBridge(req: LabelBridgePrintRequest, signal?: AbortSignal): Promise<{ readonly printedCount: number }> {
-  const res = await postLocalBridgeJson<{ printedCount?: number }>('/print-labels', req, 120_000, signal);
-  return { printedCount: Number(res.printedCount ?? 0) };
+  const res = await postLocalBridgeJson<{ printedCount?: unknown }>('/print-labels', req, 120_000, signal);
+  const cnt = Number(res.printedCount);
+  if (!Number.isSafeInteger(cnt) || cnt < 1) throw new Error('本机打印小助手未返回有效打印张数，请重试确认');
+  return { printedCount: cnt };
 }
 export async function previewLabelViaBridge(req: LabelBridgePreviewRequest, signal?: AbortSignal): Promise<{ readonly pngDataUrl: string }> {
   const res = await postLocalBridgeJson<{ pngBase64?: string }>('/preview-label', req, 30_000, signal);
