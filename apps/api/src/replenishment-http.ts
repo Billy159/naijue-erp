@@ -1,11 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { ReplenishmentError, type ReplenishmentStorePort, type ReplenishmentTrackingResultDto } from "../../../packages/application/src/replenishment-contracts.ts";
-import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
+import type { TransferActor, TransferCommand, TransferResult } from "../../../packages/application/src/transfer-ports.ts";
+import { DomainError } from "../../../packages/domain/src/errors.ts";
 import type { HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { buildDirectTrackingUrl, fetchUpstreamTracking, inferCourierCarrier } from "./replenishment-tracking.ts";
 
-export interface ReplenishmentHttpOptions { readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>; readonly store: ReplenishmentStorePort; readonly now: () => string }
+export interface ReplenishmentHttpOptions { readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>; readonly store: ReplenishmentStorePort; readonly now: () => string; readonly executeTransferCommand?: (command: TransferCommand) => Promise<TransferResult> }
 const eqToken = (a: string, b: string) => { const ba = Buffer.from(a, "utf8"), bb = Buffer.from(b, "utf8"); return ba.length === bb.length && timingSafeEqual(ba, bb); };
 function limiter(max: number) {
   const m = new Map<string, { c: number; r: number }>();
@@ -42,6 +43,10 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
     app.addHook("onRequest", async (_req, reply) => { reply.header("Cache-Control", "no-store").header("Pragma", "no-cache"); });
     app.setErrorHandler((err, _req, reply) => {
       if (err instanceof ReplenishmentError) return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
+      if (err instanceof DomainError) {
+        const sc = err.code === "FORBIDDEN" || err.code === "DESTINATION_SCOPE_FORBIDDEN" ? 403 : err.code === "DOCUMENT_NOT_FOUND" || err.code === "PRODUCT_NOT_FOUND" ? 404 : err.code === "SAME_WAREHOUSE" || err.code === "EMPTY_DOCUMENT" || err.code === "INVALID_TRANSFER_LINE" || err.code === "INVALID_LINES" || err.code === "INVALID_LINE" ? 422 : 409;
+        return reply.code(sc).send({ error: { code: err.code, message: err.message } });
+      }
       const sc = typeof (err as { statusCode?: unknown }).statusCode === "number" ? (err as { statusCode: number }).statusCode : 500;
       if (sc >= 400 && sc < 500) {
         const code = typeof (err as { code?: unknown }).code === "string" ? (err as { code: string }).code : "INVALID_REQUEST";
@@ -74,7 +79,32 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
     app.post("/replenishment/:id/withdraw", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; return { order: await store.withdrawOrder(String((req.params as { id?: string }).id ?? ""), a.role === "SALESPERSON" ? a.hallId : null) }; });
     app.post("/replenishment/ship", async (req, reply) => { const a = await reqWh(req, reply); if (!a) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const exp = b.expectedStatus === "PENDING" || b.expectedStatus === "COMPLETED" ? b.expectedStatus : undefined; const expNos = Array.isArray(b.expectedTrackingNos) ? b.expectedTrackingNos.map(v => String(v ?? "").trim().toUpperCase()).filter(Boolean) : undefined; const expUpd = typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt.trim() ? b.expectedUpdatedAt.trim() : undefined; return store.shipOrders(Array.isArray(b.orderIds) ? b.orderIds.map(String) : [], parseTrackings(b.trackings), a.accountId, exp, expNos, expUpd); });
     app.post("/replenishment/:id/revert", async (req, reply) => { if (!(await reqWh(req, reply))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const expNos = Array.isArray(b.expectedTrackingNos) ? b.expectedTrackingNos.map(v => String(v ?? "").trim().toUpperCase()).filter(Boolean) : undefined; const expUpd = typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt.trim() ? b.expectedUpdatedAt.trim() : undefined; await store.revertToPending(String((req.params as { id?: string }).id ?? ""), expNos, expUpd); return { ok: true }; });
-    app.post("/replenishment/:id/link-transfer", async (req, reply) => { if (!(await reqWh(req, reply))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const action = b.action === "claim" || b.action === "bind" || b.action === "release" ? b.action : "bind"; const claimKey = typeof b.claimKey === "string" ? b.claimKey.trim() : ""; const transferId = typeof b.transferId === "string" && b.transferId.trim() ? b.transferId.trim() : undefined; if (!claimKey) throw new ReplenishmentError("INVALID_INPUT", "缺少请求标识"); await store.linkTransferDraft(String((req.params as { id?: string }).id ?? ""), { action, claimKey, ...(transferId ? { transferId } : {}) }); return { ok: true }; });
+    app.post("/replenishment/:id/create-transfer", async (req, reply) => {
+      const a = await reqWh(req, reply);
+      if (!a) return;
+      if (!options.executeTransferCommand) throw new ReplenishmentError("TRANSFER_UNAVAILABLE", "当前环境未启用调拨单写入服务", 503);
+      const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const requestKey = typeof b.requestKey === "string" ? b.requestKey.trim() : "";
+      const lines = parseItems(b.lines);
+      const exec = options.executeTransferCommand;
+      return store.createTransferFromOrder(String((req.params as { id?: string }).id ?? ""), { requestKey, lines }, async proposal => {
+        const res = await exec({
+          actor: a,
+          action: "SAVE",
+          requestKey: proposal.requestKey,
+          expectedVersion: null,
+          proposal: {
+            transferId: null,
+            businessDate: proposal.businessDate,
+            fromWarehouseId: proposal.fromWarehouseId,
+            toWarehouseId: proposal.toWarehouseId,
+            note: proposal.note,
+            lines: proposal.lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })),
+          },
+        });
+        return { transferId: String(res.transferId) };
+      });
+    });
     app.post("/replenishment/:id/mark-printed", async (req, reply) => { if (!(await reqWh(req, reply))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const mode = b.mode === "claim" || b.mode === "release" || b.mode === "confirm" ? b.mode : undefined; const expectedClaimedAt = typeof b.expectedClaimedAt === "string" && b.expectedClaimedAt.trim() ? b.expectedClaimedAt.trim() : undefined; return store.markPrinted(String((req.params as { id?: string }).id ?? ""), { ...(mode ? { mode } : {}), ...(expectedClaimedAt ? { expectedClaimedAt } : {}) }); });
     app.get("/replenishment/tracking/:trackingNo", async (req, reply) => { if (!(await reqActor(req, reply))) return; return resolveTracking(String((req.params as { trackingNo?: string }).trackingNo ?? "")); });
     app.get("/replenishment/config", async (req, reply) => { if (!(await reqWh(req, reply))) return; return { config: pubConfig(await store.getConfig()) }; });

@@ -128,7 +128,7 @@ const routes = new Set([
   '/products/v2/commands',
   '/purchases/commands',
   '/readyz',
-  '/replenishment/:id/link-transfer',
+  '/replenishment/:id/create-transfer',
   '/replenishment/:id/mark-printed',
   '/replenishment/:id/revert',
   '/replenishment/:id/withdraw',

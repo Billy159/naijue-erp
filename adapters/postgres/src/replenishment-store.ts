@@ -203,19 +203,57 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       await client.query("COMMIT");
     } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
   }
-  async linkTransferDraft(orderId: string, opts: { readonly action: "claim" | "bind" | "release"; readonly claimKey: string; readonly transferId?: string }): Promise<void> {
-    const nowIso = this.now();
-    if (opts.action === "claim") {
-      const res = await this.query(`UPDATE naijue_erp.replenishment_order o SET transfer_claim_key=$2,transfer_claim_at=$3::timestamptz,updated_at=GREATEST($3::timestamptz,o.updated_at + interval '1 millisecond') WHERE o.id=$1 AND o.status<>'WITHDRAWN' AND (o.linked_transfer_id IS NULL OR NOT EXISTS (SELECT 1 FROM naijue_erp.transfer_header t WHERE t.id=o.linked_transfer_id AND t.status='DRAFT')) AND NOT EXISTS (SELECT 1 FROM naijue_erp.transfer_header t2 WHERE t2.status='DRAFT' AND (t2.note='由补货单 ' || o.number || ' 生成' OR t2.note LIKE '由补货单 ' || o.number || ' 生成；%')) AND (o.transfer_claim_key IS NULL OR o.transfer_claim_key=$2 OR o.transfer_claim_at<=$3::timestamptz - interval '120 seconds') RETURNING o.id`, [orderId, opts.claimKey, nowIso]);
-      if (!res.rows.length) throw new ReplenishmentError("TRANSFER_BUSY", "本补货单已存在未审核调拨草稿或正在由他人生成，请刷新查看", 409);
-      return;
+  async createTransferFromOrder(
+    orderId: string,
+    input: { readonly requestKey: string; readonly lines: readonly { readonly skuId: string; readonly quantity: number }[] },
+    executeSave: (proposal: { readonly requestKey: string; readonly businessDate: string; readonly fromWarehouseId: string; readonly toWarehouseId: string; readonly note: string; readonly lines: readonly { readonly skuId: string; readonly quantity: number }[] }) => Promise<{ readonly transferId: string }>,
+  ): Promise<{ readonly transferId: string; readonly reused: boolean }> {
+    const reqKey = input.requestKey.trim();
+    if (!reqKey) throw new ReplenishmentError("INVALID_INPUT", "缺少请求标识");
+    const agg = new Map<string, number>();
+    for (const l of input.lines) {
+      const sid = String(l.skuId ?? "").trim().toLowerCase(), q = Math.trunc(l.quantity);
+      if (!sid || !Number.isFinite(q) || q <= 0 || q > 9999) throw new ReplenishmentError("INVALID_QUANTITY", "调拨数量须为 1 至 9999 的正整数");
+      agg.set(sid, (agg.get(sid) ?? 0) + q);
     }
-    if (opts.action === "release") {
-      await this.query(`UPDATE naijue_erp.replenishment_order SET transfer_claim_key=NULL,transfer_claim_at=NULL WHERE id=$1 AND transfer_claim_key=$2`, [orderId, opts.claimKey]);
-      return;
+    if (!agg.size) throw new ReplenishmentError("INVALID_INPUT", "请至少选择一件商品生成调拨草稿");
+    const normLines = [...agg.entries()].map(([skuId, quantity]) => ({ skuId, quantity }));
+    const reqSig = normLines.map(l => `${l.skuId}:${l.quantity}`).sort().join(",");
+    const lockClient = await this.pool.connect();
+    let locked = false;
+    try {
+      const lr = await lockClient.query(`SELECT pg_try_advisory_lock(hashtext('naijue:replenish-transfer:' || $1)) AS locked`, [orderId]);
+      locked = Boolean(lr.rows[0]?.locked);
+      if (!locked) throw new ReplenishmentError("TRANSFER_BUSY", "另一操作员正在为本补货单生成调拨草稿，请稍候刷新查看", 409);
+      const fresh = await this.getOrderDetail(orderId, null);
+      if (!fresh) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已撤回", 404);
+      if (fresh.canWithdraw || (fresh.printStatus === "PENDING" && toMs(fresh.printReadyAt) > new Date(this.now()).getTime())) {
+        throw new ReplenishmentError("BUFFER_ACTIVE", "该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单", 409);
+      }
+      const fromWarehouseId = fresh.sourceWarehouseId, toWarehouseId = fresh.targetWarehouseId;
+      if (!fromWarehouseId || !toWarehouseId) throw new ReplenishmentError("INVALID_STORE", "缺少多立方总仓或营业厅默认仓库配置", 400);
+      const draftRow = (await this.query(`SELECT id,number,business_date::text AS business_date,from_warehouse_id,to_warehouse_id FROM naijue_erp.transfer_header WHERE status='DRAFT' AND (id=$1::uuid OR note=$2 OR note LIKE $3) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [fresh.linkedTransferDraftId ?? null, `由补货单 ${fresh.number} 生成`, `由补货单 ${fresh.number} 生成；%`])).rows[0];
+      if (draftRow) {
+        const dl = (await this.query(`SELECT sku_id,quantity FROM naijue_erp.transfer_line WHERE transfer_id=$1`, [String(draftRow.id)])).rows;
+        const dSig = dl.map(x => `${String(x.sku_id).trim().toLowerCase()}:${Number(x.quantity)}`).sort().join(",");
+        if (String(draftRow.business_date) === fresh.businessDate && String(draftRow.from_warehouse_id).toLowerCase() === fromWarehouseId.toLowerCase() && String(draftRow.to_warehouse_id).toLowerCase() === toWarehouseId.toLowerCase() && dSig === reqSig) {
+          await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$2::uuid WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId, String(draftRow.id)]);
+          return { transferId: String(draftRow.id), reused: true };
+        }
+        throw new ReplenishmentError("TRANSFER_EXISTS", `本补货单已有关联的未审核调拨草稿（${String(draftRow.number)}），请先在调拨单中修改或作废后再重新生成`, 409);
+      }
+      const note = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ""}`.slice(0, 200);
+      const res = await executeSave({ requestKey: reqKey, businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: normLines });
+      const liveSt = (await this.query(`SELECT status FROM naijue_erp.transfer_header WHERE id=$1`, [res.transferId])).rows[0]?.status;
+      if (String(liveSt ?? "") === "VOID") {
+        throw new ReplenishmentError("TRANSFER_VOIDED", "原调拨单草稿已被作废，请重新点击生成", 409);
+      }
+      await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$2::uuid WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId, res.transferId]);
+      return { transferId: res.transferId, reused: false };
+    } finally {
+      if (locked) await lockClient.query(`SELECT pg_advisory_unlock(hashtext('naijue:replenish-transfer:' || $1))`, [orderId]).catch(() => {});
+      lockClient.release();
     }
-    if (!opts.transferId) throw new ReplenishmentError("INVALID_INPUT", "缺少调拨单 ID");
-    await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$3::uuid,transfer_claim_key=NULL,transfer_claim_at=NULL WHERE id=$1 AND status<>'WITHDRAWN' AND (transfer_claim_key=$2 OR transfer_claim_key IS NULL)`, [orderId, opts.claimKey, opts.transferId]);
   }
   async markPrinted(orderId: string, opts?: { readonly idempotent?: boolean; readonly mode?: "claim" | "confirm" | "release"; readonly expectedClaimedAt?: string }): Promise<{ readonly printCount: number; readonly printedAt: string; readonly claimedAt?: string }> {
     const nowIso = this.now();
