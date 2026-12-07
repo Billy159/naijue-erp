@@ -1546,11 +1546,24 @@ export function PurchasesEditor(p: {
               disabled={busy}
               value={prodQuery}
               onChange={event => {
+                const nextVal = event.target.value;
+                if (pendingProdRef.current) {
+                  const pendingRaws = Object.values(pendingProdRef.current.quantities).map(v => v.trim()).filter(Boolean);
+                  const hasInvalidPending = pendingRaws.some(raw => normalizeCellQty(raw, businessTypeRef.current) === null);
+                  if (hasInvalidPending) {
+                    setError(`「${pendingProdRef.current.product.code}」待录入行数量必须为整数，请先修正或点击删除后再搜索下一款。`);
+                    return;
+                  }
+                  if (pendingRaws.length > 0 && pendingProdRef.current.colorId && pendingProdRef.current.fitId) {
+                    commitPendingDraft();
+                  }
+                }
                 dismissedQueryRef.current = null;
                 selectSeqRef.current++;
+                pendingProdRef.current = null;
                 setPendingProd(null);
-                setProdQuery(event.target.value);
-                openProductPicker(event.target.value);
+                setProdQuery(nextVal);
+                openProductPicker(nextVal);
               }}
               onKeyDown={event => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -1614,7 +1627,7 @@ export function PurchasesEditor(p: {
               }}
               onBlur={event => {
                 const next = event.relatedTarget as HTMLElement | null;
-                if (next?.closest('.mx-draft-row')) return;
+                if (next?.closest('.mx-draft-row') && next.id !== 'mx-transfer-search') return;
                 const q = normalizeCellQty(event.currentTarget.value, businessTypeRef.current);
                 if (q !== null && q !== 0n) commitPendingDraft();
               }}
@@ -1645,7 +1658,7 @@ export function PurchasesEditor(p: {
             }}
             onBlur={event => {
               const next = event.relatedTarget as HTMLElement | null;
-              if (next?.closest('.mx-draft-row')) return;
+              if (next?.closest('.mx-draft-row') && next.id !== 'mx-transfer-search') return;
               commitPendingDraft();
             }}
           />

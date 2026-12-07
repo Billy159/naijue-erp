@@ -923,6 +923,31 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     });
     assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave, 'Clicking draft-clear after typing a valid quantity must clear the draft instead of committing it');
     assert.equal(dom.window.document.querySelectorAll('input[data-purchase-pending="true"]').length, 0, 'Draft clear must reset pending product');
+    // Typing a valid quantity in draft row then focusing #mx-transfer-search to search next product must commit instead of discarding
+    await actFn!(async () => {
+      draftSearch.focus();
+      setter.call(draftSearch, 'P1');
+      draftSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 25));
+    });
+    const prodCandidate2 = dom.window.document.querySelector('[data-transfer-candidate]') as HTMLButtonElement;
+    await actFn!(async () => { prodCandidate2.click(); await new Promise(r => setTimeout(r, 25)); });
+    const pendingInputs2 = Array.from(dom.window.document.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]'));
+    await actFn!(async () => {
+      pendingInputs2[0]!.focus();
+      setter.call(pendingInputs2[0]!, '4');
+      pendingInputs2[0]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      pendingInputs2[0]!.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true, relatedTarget: draftSearch }));
+      await new Promise(r => setTimeout(r, 15));
+    });
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave + 1, 'Focusing search box after entering draft quantity must commit the row instead of losing it');
+    // Remove that extra committed row so subsequent scan tests start from clean initial rows
+    const deleteBtns = Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('tr[data-mx-row] button[data-t="delete-color"]'));
+    await actFn!(async () => { deleteBtns.at(-1)!.click(); await new Promise(r => setTimeout(r, 10)); });
+    const confirmDeleteBtn = dom.window.document.querySelector<HTMLButtonElement>('button[data-confirm-action]');
+    assert.ok(confirmDeleteBtn, 'Confirm dialog button should exist to remove temporary row');
+    await actFn!(async () => { confirmDeleteBtn.click(); await new Promise(r => setTimeout(r, 10)); });
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave);
     defaultsShouldThrow = true;
 
     // 3. Default-price failure locks scan input; once defaults succeed, scanning +1 IN then -1 OUT creates TWO distinct rows (never cancels)
