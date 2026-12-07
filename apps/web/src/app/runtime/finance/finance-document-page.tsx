@@ -178,6 +178,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
   const [editorLoading, setEditorLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [hasUnresolvedWrite, setHasUnresolvedWrite] = useState(false);
+  const [unresolvedAction, setUnresolvedAction] = useState<'SAVE_DRAFT' | 'SAVE_AND_APPROVE' | 'APPROVE' | 'UNAPPROVE' | 'VOID' | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [catKeyword, setCatKeyword] = useState('');
   const [partyKeyword, setPartyKeyword] = useState('');
@@ -370,6 +371,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
   const saveDocument = async (action: 'SAVE_DRAFT' | 'SAVE_AND_APPROVE') => {
     if (!draft || saving) return;
     setSaving(true);
+    setUnresolvedAction(action);
     updateUnresolvedWrite(true);
     setEditorError(null);
     const values = buildPayloadValues(draft);
@@ -389,6 +391,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
       });
       pendingWriteKeys?.delete(fingerprint);
       pendingRequestRef.current = null;
+      setUnresolvedAction(null);
       updateUnresolvedWrite(false);
       notify?.(action === 'SAVE_AND_APPROVE' ? `${label} ${res.number} 已保存并审核，余额已实时更新。` : `${label} ${res.number} 草稿已保存。`);
       await Promise.all([loadRefs(), openDetail(res.documentId)]);
@@ -397,10 +400,11 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
       if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
         pendingWriteKeys?.delete(fingerprint);
         pendingRequestRef.current = null;
+        setUnresolvedAction(null);
         updateUnresolvedWrite(false);
         handleError(err, setEditorError);
       } else {
-        handleError(err, msg => setEditorError(`${msg}（单据可能已提交，请直接重试以防重复记账）`));
+        handleError(err, msg => setEditorError(`${msg}（单据可能已提交，已锁定当前内容防重复记账，请点击「重试原提交」）`));
       }
     } finally {
       setSaving(false);
@@ -411,6 +415,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
     if (!draft?.id || !draft.version || saving) return;
     setConfirmAction(null);
     setSaving(true);
+    setUnresolvedAction(action);
     updateUnresolvedWrite(true);
     setEditorError(null);
     const fingerprint = JSON.stringify({ action, id: draft.id, expectedVersion: draft.version });
@@ -424,6 +429,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
         expectedVersion: draft.version,
       });
       pendingWriteKeys?.delete(fingerprint);
+      setUnresolvedAction(null);
       updateUnresolvedWrite(false);
       const msg = action === 'APPROVE' ? `单据 ${res.number} 已审核生效。`
         : action === 'UNAPPROVE' ? `单据 ${res.number} 已弃审恢复草稿，现在可直接修改后重新审核。`
@@ -433,10 +439,11 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
     } catch (err) {
       if (err instanceof FinanceHttpError && (err.kind === 'invalid' || err.kind === 'conflict' || err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
         pendingWriteKeys?.delete(fingerprint);
+        setUnresolvedAction(null);
         updateUnresolvedWrite(false);
         handleError(err, setEditorError);
       } else {
-        handleError(err, msg => setEditorError(`${msg}（操作结果未确认，请直接重试或刷新核对）`));
+        handleError(err, msg => setEditorError(`${msg}（操作结果未确认，请点击「重试原提交」以防重复执行）`));
       }
     } finally {
       setSaving(false);
@@ -453,7 +460,7 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
   };
 
   if (mode === 'editor') {
-    const editable = draft !== null && draft.status === 'DRAFT';
+    const editable = draft !== null && draft.status === 'DRAFT' && !hasUnresolvedWrite;
     return (
       <div className="fin-page" data-finance-view={`${docKind}-editor`}>
         <div className="fin-head">
@@ -467,16 +474,32 @@ export function FinanceDocumentPage(props: FinanceDocumentPageProps) {
           </div>
           <div className="fin-actions">
             <button className="btn" type="button" onClick={backToList} disabled={saving || hasUnresolvedWrite}>返回列表</button>
+            {hasUnresolvedWrite && unresolvedAction && (
+              <button
+                className="btn primary"
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  if (unresolvedAction === 'SAVE_DRAFT' || unresolvedAction === 'SAVE_AND_APPROVE') {
+                    void saveDocument(unresolvedAction);
+                  } else {
+                    void runLifecycle(unresolvedAction);
+                  }
+                }}
+              >
+                重试原提交
+              </button>
+            )}
             {editable && (
               <>
                 <button className="btn" type="button" onClick={() => void saveDocument('SAVE_DRAFT')} disabled={saving}>保存草稿</button>
                 <button className="btn primary" type="button" onClick={() => void saveDocument('SAVE_AND_APPROVE')} disabled={saving}>保存并审核</button>
               </>
             )}
-            {draft?.id && draft.status === 'DRAFT' && (
+            {!hasUnresolvedWrite && draft?.id && draft.status === 'DRAFT' && (
               <button className="btn" type="button" style={{ color: '#d9534f', borderColor: '#ffccc7' }} onClick={() => setConfirmAction('VOID')} disabled={saving}>作废</button>
             )}
-            {draft?.id && draft.status === 'APPROVED' && (
+            {!hasUnresolvedWrite && draft?.id && draft.status === 'APPROVED' && (
               <button className="btn" type="button" style={{ color: '#d9534f', borderColor: '#ffccc7' }} onClick={() => setConfirmAction('UNAPPROVE')} disabled={saving}>弃审修改</button>
             )}
           </div>

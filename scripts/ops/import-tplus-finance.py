@@ -1816,7 +1816,14 @@ def build_migration_sql(
             from_raw = r.get("转出账号") or r.get("转出账户") or r.get("付款账号") or ""
             to_raw = r.get("转入账号") or r.get("转入账户") or r.get("收款账号") or ""
             amt = to_dec(r.get("金额") or r.get("转账金额"))
-            if not num or amt == ZERO:
+            if not num:
+                continue
+            if amt == ZERO:
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"AND doc_kind = 'ACCOUNT_TRANSFER' AND version = 1;"
+                )
                 continue
             if amt < ZERO:
                 raise ValueError(f"Negative bank transfer amount ({amt}) on document {num}")
@@ -1846,8 +1853,17 @@ def build_migration_sql(
             pcode = r.get("往来单位编码") or r.get("客户编码") or ""
             pname = r.get("往来单位") or r.get("客户") or ""
             amt = to_dec(r.get("金额") or r.get("应收金额"))
-            if not num or not (pcode or pname) or amt == ZERO:
+            if not num:
                 continue
+            if amt == ZERO:
+                lines.append(
+                    f"DELETE FROM naijue_erp.finance_document "
+                    f"WHERE number = {sql_str(f'T-{num}')} AND origin_kind = 'TPLUS_HISTORY' "
+                    f"AND doc_kind = 'PARTY_ADJUST' AND version = 1;"
+                )
+                continue
+            if not (pcode or pname):
+                raise ValueError(f"Missing counterparty on other-receivable document {num}")
             pkind, pid = resolve_party(pcode, pname, "OTHER_PARTY")
             emit_finance_doc(
                 doc_key=f"TPLUS_OR:{num}",
