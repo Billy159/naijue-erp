@@ -177,7 +177,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     const items = rows.map(decode); requireDomain(new Set(items.map(row => row.id)).size === items.length, "INVALID_DATABASE_VALUE", "Repeated native candidate identity");
     return Object.freeze({ page: parameters.page, pageSize: 20, exactTotal: total, items: Object.freeze(items) });
   }
-  private async paymentAccounts(query: Query, parameters: Extract<CurrentSalesReferenceQuery, { kind: "paymentAccount" }>, signal: AbortSignal,
+  private async paymentAccounts(query: Query, parameters: Extract<CurrentSalesReferenceQuery, { kind: "paymentAccount" }>, identity: CurrentFormIdentity, signal: AbortSignal,
     from: string, where: string, columns: string, values: unknown[], decode: (row: Record<string, unknown>) => CurrentSalesReferenceItem): Promise<CurrentFormPage<CurrentSalesReferenceItem>> {
     // Eligibility/count is authoritative and independent of every optional hint.
     const total = count((await query(`/* current-form:count */ SELECT count(*)::text AS total ${from} WHERE ${where}`, values)).rows);
@@ -199,7 +199,8 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       const originalMicros = BigInt(match[1]!) * units[match[2] ?? "ms"]!;
       const budget = originalMicros > 0n && originalMicros < BigInt(this.recommendationTimeoutMillis) * 1000n ? original : `${this.recommendationTimeoutMillis}ms`;
       await query("SELECT set_config('statement_timeout', $1::text, true)", [budget]);
-      const recent = await readCurrentRecentAccount(query, parameters.hallId, parameters.paymentMethodId);
+      const crossHallCreator = identity.role === "SALESPERSON" && parameters.hallId !== identity.hallId ? identity.accountId : undefined;
+      const recent = await readCurrentRecentAccount(query, parameters.hallId, parameters.paymentMethodId, crossHallCreator);
       const pageValues = [...values, parameters.hallId, recent, 20, offset];
       rows = (await query(`/* current-form:page */ SELECT ${columns},
         (EXISTS (SELECT 1 FROM naijue_erp.payment_account_hall ph WHERE ph.payment_account_id = r.id AND ph.hall_id = $3::uuid)
@@ -352,7 +353,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           "INVALID_DATABASE_VALUE", "Unexpected self salesperson identity");
         return this.decodedPage(parameters, BigInt(rows.length), rows, decode);
       }
-      if (parameters.kind === "paymentAccount") return this.paymentAccounts(query, parameters, signal, from, where, columns, values, decode);
+      if (parameters.kind === "paymentAccount") return this.paymentAccounts(query, parameters, identity, signal, from, where, columns, values, decode);
       const result=await this.page(query, parameters, from, where, columns, order, values, decode, orderValues);
       return (parameters.kind==="customer"||parameters.kind==="warehouse")?Object.freeze({...result,recommendationAvailability:parameters.hallId!==null?"AVAILABLE" as const:"UNAVAILABLE" as const}):result;
     });

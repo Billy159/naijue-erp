@@ -61,10 +61,17 @@ SELECT (SELECT ss.payment_account_id FROM valid_documents d
   ((SELECT count(*) > $7 FROM current_lines) OR (SELECT count(*) > $7 FROM active_effects)
     OR EXISTS (SELECT 1 FROM line_counts WHERE line_count > $6)) AS proof_overflow`;
 
+const RECENT_ACCOUNT_SQL_FOR_CREATOR = RECENT_ACCOUNT_SQL.replace(
+  "WHERE h.hall_id = $1::uuid AND h.status = 'APPROVED' AND h.stock_basis = 'RUNTIME_LEDGER'",
+  "WHERE h.hall_id = $1::uuid AND h.created_by_account_id = $8::uuid AND h.status = 'APPROVED' AND h.stock_basis = 'RUNTIME_LEDGER'"
+);
+
 export async function readCurrentRecentAccount(query: Query, hallId: EntityId<"hall">,
-  paymentMethodId: EntityId<"paymentMethod">): Promise<EntityId<"paymentAccount"> | null> {
-  const rows = (await query(RECENT_ACCOUNT_SQL, [hallId, paymentMethodId, CURRENT_ACCOUNT_RECENT_MAX_DOCUMENTS + 1,
-    CURRENT_ACCOUNT_RECENT_MAX_DOCUMENTS, MAX_PROOF_ROWS + 1, CURRENT_ACCOUNT_RECENT_MAX_LINES_PER_DOCUMENT, MAX_PROOF_ROWS])).rows;
+  paymentMethodId: EntityId<"paymentMethod">, createdByAccountId?: EntityId<"account">): Promise<EntityId<"paymentAccount"> | null> {
+  const baseValues: unknown[] = [hallId, paymentMethodId, CURRENT_ACCOUNT_RECENT_MAX_DOCUMENTS + 1,
+    CURRENT_ACCOUNT_RECENT_MAX_DOCUMENTS, MAX_PROOF_ROWS + 1, CURRENT_ACCOUNT_RECENT_MAX_LINES_PER_DOCUMENT, MAX_PROOF_ROWS];
+  const rows = (await query(createdByAccountId ? RECENT_ACCOUNT_SQL_FOR_CREATOR : RECENT_ACCOUNT_SQL,
+    createdByAccountId ? [...baseValues, createdByAccountId] : baseValues)).rows;
   requireDomain(rows.length === 1, "CURRENT_ACCOUNT_RECOMMENDATION_UNAVAILABLE", "Current recommendation proof did not return one bounded result");
   const row = rows[0]!; const overflow = booleanValue(row.candidate_overflow), proofOverflow = booleanValue(row.proof_overflow);
   const recent = row.recent_account_id === null ? null : entityId("paymentAccount", stringValue(row.recent_account_id));
