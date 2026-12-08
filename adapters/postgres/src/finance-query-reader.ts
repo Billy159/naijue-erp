@@ -454,6 +454,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         LEFT JOIN naijue_erp.staff cs ON cs.id = d.created_by_staff_id
       `;
 
+      const settlementScopeCond = accountParam
+        ? ` AND fs.payment_account_id = ${accountParam}::uuid`
+        : methodParam
+          ? ` AND pa.payment_method_id = ${methodParam}::uuid`
+          : "";
       const settledExpr = accountParam
         ? `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id AND fs.payment_account_id = ${accountParam}::uuid), 0) END`
         : methodParam
@@ -497,13 +502,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                  WHEN d.doc_kind = 'PARTY_ADJUST' THEN '不动资金'
                  ELSE COALESCE((
                    SELECT CASE
-                     WHEN COUNT(*) = 0 THEN '挂往来账'
-                     WHEN COUNT(*) = 1 THEN MAX(pa.name)
-                     ELSE MIN(pa.name) || ' 等' || COUNT(*)::text || '户'
+                     WHEN COUNT(DISTINCT pa.id) = 0 THEN '挂往来账'
+                     WHEN COUNT(DISTINCT pa.id) = 1 THEN MAX(pa.name)
+                     ELSE MIN(pa.name) || ' 等' || COUNT(DISTINCT pa.id)::text || '户'
                    END
                    FROM naijue_erp.finance_document_settlement fs
                    JOIN naijue_erp.payment_account pa ON pa.id = fs.payment_account_id
-                   WHERE fs.document_id = d.id
+                   WHERE fs.document_id = d.id${settlementScopeCond}
                  ), '')
                END AS account_summary,
                COALESCE((
