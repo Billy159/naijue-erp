@@ -30,6 +30,33 @@ function nullableNum(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+// 精确比较 PostgreSQL numeric 字符串，避免超大净额转为 JS Number 时丢失排序精度
+function compareDecimalDesc(a: unknown, b: unknown): number {
+  const parse = (v: unknown): { neg: boolean; intPart: string; fracPart: string } => {
+    const raw = String(v ?? "0").trim();
+    const neg = raw.startsWith("-");
+    const unsigned = neg || raw.startsWith("+") ? raw.slice(1) : raw;
+    const [iRaw = "0", fRaw = ""] = unsigned.split(".");
+    const intPart = iRaw.replace(/^0+(?=\d)/, "") || "0";
+    const fracPart = fRaw.replace(/0+$/, "");
+    const isZero = intPart === "0" && fracPart === "";
+    return { neg: isZero ? false : neg, intPart, fracPart };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (pa.neg !== pb.neg) return pa.neg ? 1 : -1;
+  const cmpMag = (() => {
+    if (pa.intPart.length !== pb.intPart.length) return pa.intPart.length - pb.intPart.length;
+    if (pa.intPart !== pb.intPart) return pa.intPart < pb.intPart ? -1 : 1;
+    const len = Math.max(pa.fracPart.length, pb.fracPart.length);
+    const fa = pa.fracPart.padEnd(len, "0");
+    const fb = pb.fracPart.padEnd(len, "0");
+    if (fa !== fb) return fa < fb ? -1 : 1;
+    return 0;
+  })();
+  return pa.neg ? cmpMag : -cmpMag;
+}
+
 function dateStr(v: unknown): string | null {
   if (!v) return null;
   if (v instanceof Date) {
@@ -43,16 +70,17 @@ function dateStr(v: unknown): string | null {
   return s ? s.slice(0, 10) : null;
 }
 
-// 统一计算已审核销货行净额：已分摊行用原值，未分摊行按剩余未分摊整单折让（不重复扣减已分摊部分）按行金额比例分摊
+// 统一计算已审核销货行净额：已分摊行用原值，未分摊正金额销售行按剩余未分摊整单折让按比例分摊（退货负金额行不分配负折让）
 function salesNetLinesCte(daysParam: string): string {
   return `sales_net_lines AS (
     SELECT sh.hall_id, s.product_id, sl.quantity, sl.is_gift,
            sl.line_amount - COALESCE(
              sl.allocated_discount,
              CASE
-               WHEN GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0)) OVER (PARTITION BY sh.id)) > 0
-                AND SUM(CASE WHEN sl.allocated_discount IS NULL THEN sl.line_amount ELSE 0 END) OVER (PARTITION BY sh.id) <> 0
-               THEN (sl.line_amount / SUM(CASE WHEN sl.allocated_discount IS NULL THEN sl.line_amount ELSE 0 END) OVER (PARTITION BY sh.id))
+               WHEN sl.line_amount > 0
+                AND GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0)) OVER (PARTITION BY sh.id)) > 0
+                AND SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) OVER (PARTITION BY sh.id) > 0
+               THEN (sl.line_amount / SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) OVER (PARTITION BY sh.id))
                     * GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0)) OVER (PARTITION BY sh.id))
                ELSE 0
              END
@@ -410,9 +438,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         if (filter.sortBy === "avgPrice") return (nullableNum(b.store_avg_price) ?? -1) - (nullableNum(a.store_avg_price) ?? -1) || tie;
         return num(b.store_sold) - num(a.store_sold) || num(b.store_stock) - num(a.store_stock) || tie;
       }
-      if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || num(b.net_amt) - num(a.net_amt) || tie;
+      if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || compareDecimalDesc(a.net_amt, b.net_amt) || tie;
       if (filter.sortBy === "avgPrice") return (nullableNum(b.avg_price) ?? -1) - (nullableNum(a.avg_price) ?? -1) || num(b.sold) - num(a.sold) || tie;
-      return num(b.net_amt) - num(a.net_amt) || num(b.sold) - num(a.sold) || tie;
+      return compareDecimalDesc(a.net_amt, b.net_amt) || num(b.sold) - num(a.sold) || tie;
     });
 
     const total = filtered.length;
@@ -425,6 +453,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       topSold: DispatchTopStoreDto[];
       topPrice: DispatchTopStoreDto[];
       topPress: DispatchTopStoreDto[];
+      hasUnknownStoreStock: boolean;
     }>();
 
     if (!targetHallId && pageProductIds.length > 0) {
@@ -503,7 +532,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || (a.stock ?? Number.MAX_SAFE_INTEGER) - (b.stock ?? Number.MAX_SAFE_INTEGER)).slice(0, 2);
         const topPrice = [...list].filter(s => s.sold >= 2 && s.avgPrice !== null).sort((a, b) => (b.avgPrice ?? 0) - (a.avgPrice ?? 0) || b.sold - a.sold).slice(0, 2);
         const topPress = [...list].filter(s => s.stock !== null && s.stock > 0).sort((a, b) => (b.stock ?? 0) - (a.stock ?? 0) || a.sold - b.sold).slice(0, 2);
-        topByProduct.set(pid, { topSold, topPrice, topPress });
+        const hasUnknownStoreStock = list.some(s => s.stock === null);
+        topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock });
       }
     }
 
@@ -520,6 +550,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         categoryName: r.category_name ? String(r.category_name) : null,
         whStock: num(r.wh_stock),
         allStoreStock: num(r.all_store_stock),
+        ...(top?.hasUnknownStoreStock ? { allStoreStockPartial: true } : {}),
         sold: num(r.sold),
         soldHalls: num(r.sold_halls),
         purchasePrice: nullableNum(r.purchase_price),
@@ -633,12 +664,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     let totalSold = 0;
     let totalStock = 0;
     let soldHalls = 0;
+    let hasUnknownStock = false;
     const allAvgPrice = hRes.rows[0] ? nullableNum(hRes.rows[0].all_avg_price) : null;
     const stores: DispatchProductHallsDto["stores"][number][] = [];
     for (const r of hRes.rows) {
       const sold = num(r.sold);
       const knownStock = num(r.known_stock);
       const stock = nullableNum(r.stock);
+      if (stock === null) hasUnknownStock = true;
       totalSold += sold;
       totalStock += knownStock;
       if (sold > 0) soldHalls++;
@@ -661,6 +694,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       categoryName: p.category_name ? String(p.category_name) : null,
       whStock: num(p.wh_stock),
       allStoreStock: totalStock,
+      ...(hasUnknownStock ? { allStoreStockPartial: true } : {}),
       sold: totalSold,
       soldHalls,
       purchasePrice: nullableNum(p.purchase_price),

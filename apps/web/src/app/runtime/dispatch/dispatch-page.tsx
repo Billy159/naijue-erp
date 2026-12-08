@@ -1024,7 +1024,7 @@ export function DispatchReferencePage(p: {
                         </td>
                         <td className="num">
                           <div>总仓 <strong>{item.whStock}</strong> 件</div>
-                          <div className="dr-sub">门店共 {item.allStoreStock} 件</div>
+                          <div className="dr-sub">{item.allStoreStockPartial ? `门店已知 ${item.allStoreStock} 件+` : `门店共 ${item.allStoreStock} 件`}</div>
                         </td>
                         <td className="num">
                           <div><strong>{item.sold}</strong> 件</div>
@@ -1209,7 +1209,7 @@ export function DispatchReferencePage(p: {
               {drawerData && (
                 <>
                   <div className="dr-kpi-grid">
-                    <div className="dr-kpi-box"><div className="k">总仓剩 / 门店共剩</div><div className="v">{drawerData.whStock} / {drawerData.allStoreStock} 件</div></div>
+                    <div className="dr-kpi-box"><div className="k">总仓剩 / {drawerData.allStoreStockPartial ? '门店已知剩' : '门店共剩'}</div><div className="v">{drawerData.whStock} / {drawerData.allStoreStock}{drawerData.allStoreStockPartial ? '+ 件' : ' 件'}</div></div>
                     <div className="dr-kpi-box"><div className="k">近{days}天销量（出单店数）</div><div className="v">{drawerData.sold} 件（{drawerData.soldHalls}店）</div></div>
                     <div className="dr-kpi-box"><div className="k">进价 / 全盘平均售价</div><div className="v">{fmtMoney(drawerData.purchasePrice)} → {fmtMoney(drawerData.avgPrice)}</div></div>
                   </div>
