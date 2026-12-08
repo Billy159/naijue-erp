@@ -91,12 +91,11 @@ function inferHallScopeFromAccount(accountId: string, refs: FinanceReferencesRes
   const acc = refs.accounts.find(a => a.id === accountId);
   if (!acc || acc.group !== 'MALL_COUNTER') return null;
   const norm = acc.name.replace(/\s+/g, '').toLowerCase();
-  const enabledHalls = refs.halls.filter(h => h.enabled);
-  const hits = enabledHalls.filter(h => {
+  const hits = refs.halls.filter(h => {
     const hn = h.name.replace(/\s+/g, '').toLowerCase();
     return hn.length >= 2 && norm.includes(hn);
   });
-  return hits.length === 1 ? `HALL:${hits[0]!.id}` : null;
+  return hits.length === 1 && hits[0]!.enabled ? `HALL:${hits[0]!.id}` : null;
 }
 
 function inferHallScopeFromSettlements(
@@ -556,12 +555,17 @@ export function FinanceBookkeepingPage(props: {
       settled = true;
       notify(action === 'SAVE_DRAFT' ? `已暂存草稿 ${res.number}` : `已保存 ${res.number}`);
       if (keepNext && action === 'SAVE_AND_APPROVE' && editor.docKind === 'EXPENSE') {
-        const preservedAccount = editor.settlements[0]?.paymentAccountId ?? '';
         const preservedCats = editor.lines.map(l => l.categoryId).filter(Boolean);
+        const firstAccId = editor.unpaidCredit ? '' : (editor.settlements[0]?.paymentAccountId ?? '');
+        const firstAcc = refs?.accounts.find(a => a.id === firstAccId);
+        const preservedAccount = firstAcc && firstAcc.group !== 'MALL_COUNTER' ? firstAccId : '';
         setEditor({
           ...makeBlankEditor('EXPENSE', refs),
           businessDate: editor.businessDate,
           scopeValue: '',
+          scopeAutoInferred: false,
+          unpaidCredit: editor.unpaidCredit,
+          partyKey: editor.unpaidCredit ? editor.partyKey : '',
           lines: preservedCats.length > 0
             ? preservedCats.map(categoryId => ({ key: nextKey(), categoryId, amount: '', purpose: '' }))
             : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }],
