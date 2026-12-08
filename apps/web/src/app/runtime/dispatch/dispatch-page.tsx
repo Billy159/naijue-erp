@@ -1,4 +1,3 @@
-import './dispatch.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   DispatchDays,

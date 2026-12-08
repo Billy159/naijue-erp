@@ -346,7 +346,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 CASE WHEN COALESCE(sl_all.sold, 0) > 0
                      THEN ROUND(sl_all.net_amt / sl_all.sold, 1)
                      ELSE NULL END AS avg_price,
-                COALESCE(sl_all.net_amt, 0) AS net_amt_rank,
+                CASE WHEN COALESCE(sl_all.sold, 0) > 0
+                     THEN sl_all.net_amt / sl_all.sold
+                     ELSE NULL END AS raw_avg_price,
+                ROUND(COALESCE(sl_all.net_amt, 0), 6) AS net_amt_rank,
                 ls.last_ship_date,
                 CASE WHEN ls.last_ship_date IS NOT NULL
                      THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int
@@ -368,7 +371,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::bigint ELSE NULL END AS store_sold,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
                      THEN ROUND(sl_one.net_amt / sl_one.sold, 1)
-                     ELSE NULL END AS store_avg_price
+                     ELSE NULL END AS store_avg_price,
+                CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
+                     THEN sl_one.net_amt / sl_one.sold
+                     ELSE NULL END AS raw_store_avg_price
          FROM naijue_erp.product p
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN wh_stock ws ON ws.product_id = p.id
@@ -441,11 +447,11 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           const db = nullableNum(b.store_avg_price) !== null && nullableNum(b.avg_price) !== null ? num(b.store_avg_price) - num(b.avg_price) : -999999;
           return db - da || num(b.store_sold) - num(a.store_sold) || tie;
         }
-        if (filter.sortBy === "avgPrice") return (nullableNum(b.store_avg_price) ?? -1) - (nullableNum(a.store_avg_price) ?? -1) || tie;
+        if (filter.sortBy === "avgPrice") return (nullableNum(b.raw_store_avg_price) ?? -1) - (nullableNum(a.raw_store_avg_price) ?? -1) || tie;
         return num(b.store_sold) - num(a.store_sold) || num(b.store_known_stock) - num(a.store_known_stock) || tie;
       }
       if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || tie;
-      if (filter.sortBy === "avgPrice") return (nullableNum(b.avg_price) ?? -1) - (nullableNum(a.avg_price) ?? -1) || num(b.sold) - num(a.sold) || tie;
+      if (filter.sortBy === "avgPrice") return (nullableNum(b.raw_avg_price) ?? -1) - (nullableNum(a.raw_avg_price) ?? -1) || num(b.sold) - num(a.sold) || tie;
       return compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || num(b.sold) - num(a.sold) || tie;
     });
 
@@ -531,7 +537,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   ) THEN NULL
                   ELSE COALESCE(ss.qty, 0)::bigint
                 END AS stock,
-                CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price
+                CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price,
+                CASE WHEN COALESCE(sl.sold, 0) > 0 THEN sl.net_amt / sl.sold ELSE NULL END AS raw_avg_price
          FROM pairs pr
          JOIN retail_halls rh ON rh.id = pr.hall_id
          LEFT JOIN st_stock ss ON ss.product_id = pr.product_id AND ss.hall_id = pr.hall_id
@@ -541,7 +548,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       );
 
       // 由于 FULL OUTER JOIN 可能在 rh 未匹配时缺失 hall_name，直接改为显式 CROSS/UNION 更安全
-      const byP = new Map<string, (DispatchTopStoreDto & { readonly _knownStock: number })[]>();
+      const byP = new Map<string, (DispatchTopStoreDto & { readonly _knownStock: number; readonly _rawAvgPrice: number | null })[]>();
       for (const r of detailRes.rows) {
         if (!r.hall_id || !r.hall_name) continue;
         const pid = String(r.product_id);
@@ -557,6 +564,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           ...(stock === null && knownStock > 0 ? { knownStock } : {}),
           avgPrice: nullableNum(r.avg_price),
           _knownStock: knownStock,
+          _rawAvgPrice: nullableNum(r.raw_avg_price),
         });
       }
 
@@ -592,9 +600,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
       for (const pid of pageProductIds) {
         const list = byP.get(pid) ?? [];
-        const strip = ({ _knownStock: _, ...dto }: DispatchTopStoreDto & { readonly _knownStock: number }): DispatchTopStoreDto => dto;
+        const strip = ({ _knownStock: _, _rawAvgPrice: __, ...dto }: DispatchTopStoreDto & { readonly _knownStock: number; readonly _rawAvgPrice: number | null }): DispatchTopStoreDto => dto;
         const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || (a.stock ?? Number.MAX_SAFE_INTEGER) - (b.stock ?? Number.MAX_SAFE_INTEGER)).slice(0, 2).map(strip);
-        const topPrice = [...list].filter(s => s.sold >= 2 && s.avgPrice !== null).sort((a, b) => (b.avgPrice ?? 0) - (a.avgPrice ?? 0) || b.sold - a.sold).slice(0, 2).map(strip);
+        const topPrice = [...list].filter(s => s.sold >= 2 && s._rawAvgPrice !== null).sort((a, b) => (b._rawAvgPrice ?? 0) - (a._rawAvgPrice ?? 0) || b.sold - a.sold).slice(0, 2).map(strip);
         const topPress = [...list].filter(s => s._knownStock > 0).sort((a, b) => b._knownStock - a._knownStock || a.sold - b.sold).slice(0, 2).map(strip);
         const hasUnknownStoreStock = unknownByPid.has(pid) || list.some(s => s.stock === null);
         topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock });

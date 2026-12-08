@@ -1,3 +1,6 @@
+const STYLE_ID = 'naijue-dispatch-reference-styles';
+
+const CSS = `
 .dr-page { min-width: 0; }
 .dr-toolbar {
   background: var(--ca-surface); border: 1px solid var(--ca-line); border-radius: var(--ca-radius-card);
@@ -73,7 +76,6 @@
   border-color: color-mix(in srgb, var(--ca-success) 35%, transparent) !important;
 }
 
-/* 右侧滑出抽屉 */
 .dr-drawer-backdrop {
   position: fixed; inset: 0; background: var(--ca-overlay); z-index: 1200;
   display: flex; justify-content: flex-end;
@@ -106,7 +108,6 @@
 .dr-kpi-box .k { font-size: 12px; color: var(--ca-ink-3); }
 .dr-kpi-box .v { font-size: 16px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
 
-/* 配货车：顶部门店标签 + 1:1 调拨单连续矩阵 */
 .dr-cart-tabs {
   display: flex; align-items: center; gap: 6px; padding: 8px 16px;
   border-bottom: 1px solid var(--ca-line); background: var(--ca-surface-subtle); overflow-x: auto;
@@ -146,4 +147,14 @@
 .dr-tc-foot {
   padding: 8px 10px; border-top: 1px solid var(--ca-line); background: var(--ca-surface-subtle);
   font-size: 12px; color: var(--ca-ink-2); display: flex; justify-content: space-between; align-items: center;
+}
+`;
+
+export function ensureDispatchReferenceStyles(): void {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById(STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = CSS;
+  document.head.appendChild(style);
 }

@@ -4,6 +4,7 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
 import { createDispatchReferenceHttpClient } from './api.ts';
 import { DispatchReferencePage } from './dispatch-page.tsx';
+import { ensureDispatchReferenceStyles } from './styles.ts';
 
 export function createDispatchReferenceFeature(options: ReadyPageOptions, navigate: Navigate) {
   const { session } = options;
@@ -18,6 +19,7 @@ export function createDispatchReferenceFeature(options: ReadyPageOptions, naviga
       throw new Error('当前账号无权访问配货参考。');
     }
     const canWriteTransfer = hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE');
+    ensureDispatchReferenceStyles();
     writing = false;
     const client = createDispatchReferenceHttpClient(session.http);
     const notify = (msg: string) => options.notify?.(msg);
