@@ -224,75 +224,44 @@ test("release gate: switch prod enforces origin/main while switch test allows fe
   }
 });
 
-test("migration gate: test allows feature branch migration while prod requires file merged and identical to origin/main", () => {
+test("migration gate: test allows local migration changes while prod requires exact origin/main match", () => {
   const fx = createFixture();
   try {
-    // 1. Test DB allows unmerged feature migration
-    const testRun = runCtl(fx, ["migrate", "test", "adapters/postgres/migrations/0002_feature.sql"]);
+    // 1. Modify a managed migration on the feature branch (not yet merged into origin/main)
+    const migrationPath = path.join(fx.repoDir, "adapters/postgres/migrations/0011_salesperson_cross_hall_retail.sql");
+    fs.writeFileSync(migrationPath, "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 1101;\nCOMMIT;\n");
+
+    // 2. Test DB allows verifying the unmerged feature branch migration
+    const testRun = runCtl(fx, ["migrate", "test"]);
     assert.equal(testRun.status, 0, testRun.stderr);
     let log = fs.readFileSync(fx.sshLogFile, "utf8");
     assert.match(log, /naijue-test-db/);
     assert.match(log, /sha256sum/);
     assert.match(log, /-v ON_ERROR_STOP=1 -f -/);
-    assert.match(log, /STDIN=SELECT 2;/);
+    assert.match(log, /STDIN=BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 1101;/);
 
-    // 2. Prod DB blocks unmerged feature migration
+    // 3. Prod DB blocks migration that differs from origin/main before touching DB
     fs.writeFileSync(fx.sshLogFile, "");
-    const prodBlockedUnmerged = runCtl(fx, ["migrate", "prod", "adapters/postgres/migrations/0002_feature.sql"]);
-    assert.notEqual(prodBlockedUnmerged.status, 0);
-    assert.match(prodBlockedUnmerged.stderr, /NOT merged into origin\/main/);
-    assert.equal(fs.readFileSync(fx.sshLogFile, "utf8"), "", "prod DB must not be touched when migration is unmerged");
-
-    // 3. Prod DB blocks migration modified locally relative to origin/main
-    fs.writeFileSync(path.join(fx.repoDir, "adapters/postgres/migrations/0001_main.sql"), "SELECT 999;\n");
-    const prodBlockedDrift = runCtl(fx, ["migrate", "prod", "adapters/postgres/migrations/0001_main.sql"]);
+    const prodBlockedDrift = runCtl(fx, ["migrate", "prod"]);
     assert.notEqual(prodBlockedDrift.status, 0);
     assert.match(prodBlockedDrift.stderr, /differs from origin\/main/);
+    assert.equal(fs.readFileSync(fx.sshLogFile, "utf8"), "", "prod DB must not be touched when migration differs from origin/main");
+
+    // 4. Reject arbitrary ad-hoc SQL file arguments to prevent replaying superseded migrations
+    const blockedArbitrary = runCtl(fx, ["migrate", "prod", "adapters/postgres/migrations/0001_main.sql"]);
+    assert.notEqual(blockedArbitrary.status, 0);
+    assert.match(blockedArbitrary.stderr, /Usage: naijue-ctl\.sh migrate <test\|prod>/);
     assert.equal(fs.readFileSync(fx.sshLogFile, "utf8"), "");
 
-    // 4. Prod DB blocks files outside adapters/postgres/migrations/
-    fs.writeFileSync(path.join(fx.repoDir, "rogue.sql"), "SELECT 1;\n");
-    const prodBlockedPath = runCtl(fx, ["migrate", "prod", "rogue.sql"]);
-    assert.notEqual(prodBlockedPath.status, 0);
-    assert.match(prodBlockedPath.stderr, /must be directly inside adapters\/postgres\/migrations\//);
-    assert.equal(fs.readFileSync(fx.sshLogFile, "utf8"), "");
-
-    // 5. Reject multi-file batch invocation to preserve strict single-transaction atomicity
-    fs.writeFileSync(path.join(fx.repoDir, "adapters/postgres/migrations/0001_main.sql"), "SELECT 1;\n");
-    const prodBlockedBatch = runCtl(fx, [
-      "migrate",
-      "prod",
-      "adapters/postgres/migrations/0001_main.sql",
-      "adapters/postgres/migrations/0002_feature.sql",
-    ]);
-    assert.notEqual(prodBlockedBatch.status, 0);
-    assert.match(prodBlockedBatch.stderr, /at most one migration file per invocation/);
-    assert.equal(fs.readFileSync(fx.sshLogFile, "utf8"), "", "no SQL may run when multiple files are passed");
-
-    // 6. Exact origin/main content -> Prod DB allows migration
-    const prodAllowed = runCtl(fx, ["migrate", "prod", "adapters/postgres/migrations/0001_main.sql"]);
+    // 5. Restore exact origin/main content -> Prod DB allows migration
+    fs.writeFileSync(migrationPath, "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 11;\nCOMMIT;\n");
+    const prodAllowed = runCtl(fx, ["migrate", "prod"]);
     assert.equal(prodAllowed.status, 0, prodAllowed.stderr);
     log = fs.readFileSync(fx.sshLogFile, "utf8");
     assert.match(log, /naijue-prod-db/);
     assert.match(log, /sha256sum/);
     assert.match(log, /-v ON_ERROR_STOP=1 -f -/);
-    assert.match(log, /STDIN=SELECT 1;/);
-  } finally {
-    fx.cleanup();
-  }
-});
-
-test("migration gate: accepts every existing repository migration file in adapters/postgres/migrations/", () => {
-  const fx = createFixture();
-  try {
-    const realMigrationsDir = path.join(REPO_ROOT, "adapters/postgres/migrations");
-    const files = fs.readdirSync(realMigrationsDir).filter(f => f.endsWith(".sql")).sort();
-    assert.ok(files.length > 0);
-    for (const file of files) {
-      fs.copyFileSync(path.join(realMigrationsDir, file), path.join(fx.repoDir, "adapters/postgres/migrations", file));
-      const res = runCtl(fx, ["migrate", "test", `adapters/postgres/migrations/${file}`]);
-      assert.equal(res.status, 0, `Expected ${file} to be accepted, got stderr: ${res.stderr}`);
-    }
+    assert.match(log, /STDIN=BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 11;/);
   } finally {
     fx.cleanup();
   }
@@ -313,12 +282,17 @@ test("release & migration gates: work in single-branch clones lacking origin/mai
     const promoteRes = runCtl(sbFixture, ["promote"]);
     assert.equal(promoteRes.status, 0, promoteRes.stderr);
 
-    const migrateRes = runCtl(sbFixture, ["migrate", "prod", "adapters/postgres/migrations/0001_main.sql"]);
+    const migrateRes = runCtl(sbFixture, ["migrate", "prod"]);
     assert.equal(migrateRes.status, 0, migrateRes.stderr);
 
-    const blockedMigrateRes = runCtl(sbFixture, ["migrate", "prod", "adapters/postgres/migrations/0002_feature.sql"]);
+    // Local drift in single-branch clone is still blocked for prod
+    fs.writeFileSync(
+      path.join(singleBranchDir, "adapters/postgres/migrations/0011_salesperson_cross_hall_retail.sql"),
+      "BEGIN;\nSELECT 999;\nCOMMIT;\n",
+    );
+    const blockedMigrateRes = runCtl(sbFixture, ["migrate", "prod"]);
     assert.notEqual(blockedMigrateRes.status, 0);
-    assert.match(blockedMigrateRes.stderr, /NOT merged into origin\/main/);
+    assert.match(blockedMigrateRes.stderr, /differs from origin\/main/);
   } finally {
     fx.cleanup();
   }

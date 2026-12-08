@@ -208,32 +208,6 @@ apply_db_migrations() {
   done
 }
 
-run_migration() {
-  local env_name="$1"
-  shift
-  if [[ "$env_name" != "test" && "$env_name" != "prod" ]]; then
-    echo "Usage: naijue-ctl.sh migrate <test|prod> [migration.sql]" >&2
-    exit 1
-  fi
-  if [[ $# -eq 0 ]]; then
-    apply_db_migrations "$env_name"
-    return 0
-  fi
-  if [[ $# -ne 1 ]]; then
-    echo "Usage: naijue-ctl.sh migrate <test|prod> [migration.sql] (pass at most one migration file per invocation)" >&2
-    exit 1
-  fi
-
-  local rel main_sha=""
-  rel="$(resolve_migration_relpath "$1")"
-  if [[ "$env_name" == "prod" ]]; then
-    main_sha="$(fetch_origin_main_sha)"
-    verify_prod_migration_on_main "$rel" "$main_sha"
-    echo "==> Verified migration ${rel} matches origin/main (${main_sha:0:12})."
-  fi
-  apply_one_migration "$env_name" "$rel" "$main_sha"
-}
-
 upload_and_unpack() {
   local build_id="$1"
   validate_build_id "$build_id"
@@ -277,9 +251,11 @@ case "$cmd" in
     remote "promote ${target_build}"
     ;;
   migrate)
-    env_name="${1:?Usage: naijue-ctl.sh migrate <test|prod> [migration.sql]}"
-    shift
-    run_migration "$env_name" "$@"
+    if [[ $# -ne 1 ]]; then
+      echo "Usage: naijue-ctl.sh migrate <test|prod>" >&2
+      exit 1
+    fi
+    apply_db_migrations "$1"
     ;;
   switch)
     env_name="${1:?Usage: naijue-ctl.sh switch <test|prod> <buildId>}"
@@ -315,7 +291,7 @@ Usage: $(basename "$0") <command> [args]
   build <buildId>                Build release tarball + single sha256
   deploy-test <buildId>          Build (if needed), upload, unpack, migrate Test DB, and switch Test (feature branches allowed)
   promote [buildId]              Verify origin/main, migrate Prod DB, and promote verified Test release to Formal Prod
-  migrate <test|prod> [sql]      Apply idempotent default migrations or one SQL file (test allows feature branch; prod requires origin/main)
+  migrate <test|prod>            Apply idempotent schema migrations (test allows feature branch; prod requires origin/main)
   switch <test|prod> <buildId>   Switch target env to an already unpacked release (prod requires origin/main)
   rollback <test|prod>           Rollback target env to its previous release
   sync-test                      Online clone Formal DB + media -> Test (0 Prod downtime)
