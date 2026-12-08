@@ -220,11 +220,15 @@
   white-space: normal !important;
   max-width: 280px;
 }
-.fin-pos {
+.fin-pos,
+.fin-table td.fin-pos,
+.fin-totals strong.fin-pos {
   color: var(--ca-success, #247447);
   font-weight: 600;
 }
-.fin-neg {
+.fin-neg,
+.fin-table td.fin-neg,
+.fin-totals strong.fin-neg {
   color: var(--ca-critical, #b23d42);
   font-weight: 600;
 }
@@ -471,7 +475,69 @@
   font-size: 12.5px;
   color: var(--ca-ink-3, #626d7d);
 }
+.fin-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 16px 4px;
+  background: #fff;
+}
+.fin-kpi-cell {
+  padding: 9px 12px;
+  background: var(--ca-surface-subtle, #f6f7f8);
+  border: 1px solid var(--ca-line-subtle, #eceef1);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fin-kpi-label {
+  font-size: 11.5px;
+  color: var(--ca-ink-3, #626d7d);
+}
+.fin-kpi-val {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ca-ink, #232a36);
+  font-variant-numeric: tabular-nums;
+}
+.fin-kpi-val.fin-pos { color: var(--ca-success, #247447); }
+.fin-kpi-val.fin-neg { color: var(--ca-critical, #b23d42); }
+.fin-kpi-sub {
+  font-size: 11px;
+  color: var(--ca-ink-3, #626d7d);
+}
+.fin-cell-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  margin-right: 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+.fin-cell-badge.warn {
+  background: var(--ca-warning-soft, #fff4de);
+  color: var(--ca-warning, #875a12);
+}
+.fin-cell-badge.gray {
+  background: var(--ca-surface-muted, #f0f1f3);
+  color: var(--ca-ink-3, #626d7d);
+}
+.fin-scope-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fin-scope-inline .fin-select {
+  flex: 1;
+  min-width: 0;
+}
 @media (max-width: 900px) {
+  .fin-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fin-grid-2, .fin-grid-3, .fin-grid-4, .fin-grid-5 { grid-template-columns: 1fr; }
   .fin-drawer { width: 100vw; }
 }

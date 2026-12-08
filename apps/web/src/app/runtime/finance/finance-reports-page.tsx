@@ -157,13 +157,13 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
   const exportReport = async () => {
     if (!report) return;
     const rows: string[][] = [
-      ['营业厅/部门', '销售净额', '参考成本', '参考毛利', '毛利率', '营业费用', '参考净贡献'],
-      ...report.rows.map(r => [r.unitName, r.netSales, r.refCost, r.grossProfit, r.grossMarginPct ?? '—', r.operatingExpense, r.netContribution]),
+      ['营业厅/部门', '销售净额', '货品成本', '参考毛利', '毛利率', '门店支出', '门店利润', '净利率'],
+      ...report.rows.map(r => [r.unitName, r.netSales, r.refCost, r.grossProfit, r.grossMarginPct ?? '—', r.operatingExpense, r.netContribution, r.netMarginPct ?? '—']),
     ];
     if (Number(report.otherIncomeTotal) !== 0) {
-      rows.push(['其他经营收入（利息 / 租金）', '—', '—', '—', '—', '—', report.otherIncomeTotal]);
+      rows.push(['其他经营收入（利息 / 租金）', '—', '—', '—', '—', '—', report.otherIncomeTotal, '—']);
     }
-    rows.push(['全公司合计', report.summary.netSales, report.summary.refCost, report.summary.grossProfit, report.summary.grossMarginPct ?? '—', report.summary.operatingExpense, report.summary.netProfit]);
+    rows.push(['全公司合计', report.summary.netSales, report.summary.refCost, report.summary.grossProfit, report.summary.grossMarginPct ?? '—', report.summary.operatingExpense, report.summary.netProfit, report.summary.netMarginPct ?? '—']);
     await downloadFinanceWorkbook(createWorkbook, rows, '经营利润表', `经营利润表_${applied.dateFrom || '期初'}_${applied.dateTo || todayIso()}.xlsx`);
   };
 
@@ -216,9 +216,43 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
         </div>
       </div>
 
+      {report && (
+        <div className="fin-kpi-strip">
+          <div className="fin-kpi-cell">
+            <span className="fin-kpi-label">销售净额</span>
+            <span className="fin-kpi-val">¥{formatMoney(report.summary.netSales)}</span>
+            <span className="fin-kpi-sub">已审销货单净额</span>
+          </div>
+          <div className="fin-kpi-cell">
+            <span className="fin-kpi-label">参考毛利</span>
+            <span className="fin-kpi-val">¥{formatMoney(report.summary.grossProfit)}</span>
+            <span className="fin-kpi-sub">毛利率 {report.summary.grossMarginPct ?? '—'}（标准进价）</span>
+          </div>
+          <div className="fin-kpi-cell">
+            <span className="fin-kpi-label">总支出</span>
+            <span className="fin-kpi-val fin-neg">{Number(report.summary.operatingExpense) > 0 ? `-¥${formatMoney(report.summary.operatingExpense)}` : `¥${formatMoney(report.summary.operatingExpense)}`}</span>
+            <span className="fin-kpi-sub">已排除贷款、存单与非经营项</span>
+          </div>
+          <div className="fin-kpi-cell">
+            <span className="fin-kpi-label">其他经营收入</span>
+            <span className={`fin-kpi-val ${Number(report.summary.otherIncomeTotal) >= 0 ? 'fin-pos' : 'fin-neg'}`}>
+              {Number(report.summary.otherIncomeTotal) >= 0 ? `+¥${formatMoney(report.summary.otherIncomeTotal)}` : `-¥${formatMoney(Math.abs(Number(report.summary.otherIncomeTotal)))}`}
+            </span>
+            <span className="fin-kpi-sub">公司级利息、租金收入</span>
+          </div>
+          <div className="fin-kpi-cell">
+            <span className="fin-kpi-label">参考经营净利</span>
+            <span className={`fin-kpi-val ${Number(report.summary.netProfit) >= 0 ? 'fin-pos' : 'fin-neg'}`}>
+              {Number(report.summary.netProfit) >= 0 ? `+¥${formatMoney(report.summary.netProfit)}` : `-¥${formatMoney(Math.abs(Number(report.summary.netProfit)))}`}
+            </span>
+            <span className="fin-kpi-sub">净利率 {report.summary.netMarginPct ?? '—'}</span>
+          </div>
+        </div>
+      )}
+
       <div className="fin-query-note">
         <span>
-          成本按商品标准进价估算{coveragePct ? <>（覆盖 <strong>{coveragePct}%</strong>）</> : ''}，已自动排除贷款与存单本金；点击蓝色费用额可右侧穿透明细。
+          货品成本按商品标准进价估算{coveragePct ? <>（覆盖 <strong>{coveragePct}%</strong>）</> : ''}，已自动排除贷款、存单与非经营项；点击蓝色「门店支出」可右侧穿透明细。
         </span>
       </div>
 
@@ -230,23 +264,25 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
             <tr>
               <th>营业厅 / 部门</th>
               <th className="fin-num">销售净额</th>
-              <th className="fin-num">参考成本</th>
+              <th className="fin-num">货品成本</th>
               <th className="fin-num">参考毛利</th>
               <th className="fin-num">毛利率</th>
-              <th className="fin-num">营业费用</th>
-              <th className="fin-num">参考净贡献</th>
+              <th className="fin-num">门店支出</th>
+              <th className="fin-num">门店利润</th>
+              <th className="fin-num">净利率</th>
             </tr>
           </thead>
           <tbody>
             {loading && !report ? (
-              <tr><td colSpan={7} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>正在计算经营利润…</td></tr>
+              <tr><td colSpan={8} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>正在计算经营利润…</td></tr>
             ) : !report || (report.rows.length === 0 && Number(report.otherIncomeTotal) === 0) ? (
-              <tr><td colSpan={7} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>本期暂无销售与费用数据</td></tr>
+              <tr><td colSpan={8} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>本期暂无销售与费用数据</td></tr>
             ) : (
               <>
                 {report.rows.map(row => {
                   const contrib = Number(row.netContribution);
                   const exp = Number(row.operatingExpense);
+                  const hasSalesNoExpense = row.scopeKind === 'HALL' && Number(row.netSales) > 0 && exp === 0;
                   return (
                     <tr key={row.unitKey} className={drillUnitKey === row.unitKey ? 'fin-selected-row' : ''}>
                       <td>
@@ -254,7 +290,14 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                         {!row.enabled && <span className="fin-tag gray" style={{ marginLeft: 6 }}>已撤柜</span>}
                       </td>
                       <td className="fin-num">{Number(row.netSales) !== 0 ? `¥${formatMoney(row.netSales)}` : <span className="fin-muted">—</span>}</td>
-                      <td className="fin-num">{Number(row.refCost) !== 0 ? `¥${formatMoney(row.refCost)}` : <span className="fin-muted">—</span>}</td>
+                      <td className="fin-num">
+                        {row.missingCostLines > 0 && (
+                          <span className="fin-cell-badge warn" title={`本期有 ${row.missingCostLines} 笔销售商品未设置标准进价，货品成本偏低`}>
+                            缺价{row.missingCostLines}笔
+                          </span>
+                        )}
+                        {Number(row.refCost) !== 0 || row.missingCostLines > 0 ? `¥${formatMoney(row.refCost)}` : <span className="fin-muted">—</span>}
+                      </td>
                       <td className="fin-num">{Number(row.netSales) !== 0 || Number(row.grossProfit) !== 0 ? `¥${formatMoney(row.grossProfit)}` : <span className="fin-muted">—</span>}</td>
                       <td className="fin-num">{row.grossMarginPct ?? <span className="fin-muted">—</span>}</td>
                       <td className="fin-num">
@@ -262,8 +305,12 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                           <button type="button" className="fin-link-btn" onClick={() => setDrillUnitKey(row.unitKey)}>¥{formatMoney(row.operatingExpense)}</button>
                         ) : <span className="fin-muted">—</span>}
                       </td>
-                      <td className={`fin-num ${contrib >= 0 ? 'fin-pos' : 'fin-neg'}`}>
+                      <td className={`fin-num ${hasSalesNoExpense ? 'fin-muted' : contrib >= 0 ? 'fin-pos' : 'fin-neg'}`}>
+                        {hasSalesNoExpense && <span className="fin-cell-badge gray" title="本期暂无该门店支出记录，利润暂等于毛利">未录支出</span>}
                         {contrib >= 0 ? `+¥${formatMoney(contrib)}` : `-¥${formatMoney(Math.abs(contrib))}`}
+                      </td>
+                      <td className={`fin-num ${!row.netMarginPct ? 'fin-muted' : hasSalesNoExpense ? 'fin-muted' : contrib >= 0 ? 'fin-pos' : 'fin-neg'}`}>
+                        {row.netMarginPct ?? '—'}
                       </td>
                     </tr>
                   );
@@ -281,6 +328,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                         {Number(report.otherIncomeTotal) >= 0 ? `+¥${formatMoney(report.otherIncomeTotal)}` : `-¥${formatMoney(Math.abs(Number(report.otherIncomeTotal)))}`}
                       </button>
                     </td>
+                    <td className="fin-num fin-muted">—</td>
                   </tr>
                 )}
                 <tr className="fin-total-row">
@@ -293,6 +341,9 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                   <td className={`fin-num ${Number(report.summary.netProfit) >= 0 ? 'fin-pos' : 'fin-neg'}`}>
                     {Number(report.summary.netProfit) >= 0 ? `+¥${formatMoney(report.summary.netProfit)}` : `-¥${formatMoney(Math.abs(Number(report.summary.netProfit)))}`}
                   </td>
+                  <td className={`fin-num ${!report.summary.netMarginPct ? 'fin-muted' : Number(report.summary.netProfit) >= 0 ? 'fin-pos' : 'fin-neg'}`}>
+                    {report.summary.netMarginPct ?? '—'}
+                  </td>
                 </tr>
               </>
             )}
@@ -304,9 +355,10 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
         <div className="fin-foot">
           <div className="fin-totals">
             <span>销售净额 <strong>¥{formatMoney(report.summary.netSales)}</strong></span>
+            <span>货品成本 <strong>¥{formatMoney(report.summary.refCost)}</strong></span>
             <span>参考毛利 <strong>¥{formatMoney(report.summary.grossProfit)}</strong>{report.summary.grossMarginPct ? `（${report.summary.grossMarginPct}）` : ''}</span>
-            <span>营业费用 <strong>¥{formatMoney(report.summary.operatingExpense)}</strong></span>
-            <span>参考经营净利 <strong className={Number(report.summary.netProfit) >= 0 ? 'fin-pos' : 'fin-neg'}>{Number(report.summary.netProfit) >= 0 ? `+¥${formatMoney(report.summary.netProfit)}` : `-¥${formatMoney(Math.abs(Number(report.summary.netProfit)))}`}</strong></span>
+            <span>总支出 <strong>¥{formatMoney(report.summary.operatingExpense)}</strong></span>
+            <span>参考经营净利 <strong className={Number(report.summary.netProfit) >= 0 ? 'fin-pos' : 'fin-neg'}>{Number(report.summary.netProfit) >= 0 ? `+¥${formatMoney(report.summary.netProfit)}` : `-¥${formatMoney(Math.abs(Number(report.summary.netProfit)))}`}</strong>{report.summary.netMarginPct ? `（${report.summary.netMarginPct}）` : ''}</span>
           </div>
           <span className="fin-muted">按单据日期实时计算</span>
         </div>

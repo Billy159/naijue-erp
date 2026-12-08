@@ -1155,7 +1155,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           SELECT h.hall_id,
                  COALESCE(SUM(COALESCE(p.purchase_price, 0) * sl.quantity), 0)::numeric(18,2)::text AS ref_cost,
                  COUNT(*)::int AS total_lines,
-                 COUNT(*) FILTER (WHERE p.purchase_price IS NOT NULL AND p.purchase_price > 0)::int AS priced_lines
+                 COUNT(*) FILTER (WHERE p.purchase_price IS NOT NULL AND p.purchase_price > 0)::int AS priced_lines,
+                 COUNT(*) FILTER (WHERE p.purchase_price IS NULL OR p.purchase_price <= 0)::int AS missing_lines
           FROM naijue_erp.sales_line sl
           JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
           JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
@@ -1169,7 +1170,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           SELECT d.scope_kind, d.hall_id, COALESCE(SUM(l.amount), 0)::text AS expense_total
           FROM naijue_erp.finance_document_line l
           JOIN naijue_erp.finance_document d ON d.id = l.document_id
+          JOIN naijue_erp.finance_category c ON c.id = l.category_id
           WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE'
+            AND d.exclude_from_profit = false AND c.include_in_profit = true
             AND ($1::date IS NULL OR d.business_date >= $1::date)
             AND ($2::date IS NULL OR d.business_date <= $2::date)
           GROUP BY d.scope_kind, d.hall_id
@@ -1194,6 +1197,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         netSales: bigint;
         refCost: bigint;
         operatingExpense: bigint;
+        missingCostLines: number;
       }>();
 
       const getUnit = (scopeKind: FinanceScopeKind, hallId: string | null) => {
@@ -1209,6 +1213,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             netSales: 0n,
             refCost: 0n,
             operatingExpense: 0n,
+            missingCostLines: 0,
           };
           unitMap.set(key, u);
         }
@@ -1227,6 +1232,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const hallId = r.hall_id ? String(r.hall_id) : null;
         const u = getUnit(hallId ? "HALL" : "HQ", hallId);
         u.refCost += toMinor(r.ref_cost);
+        u.missingCostLines += Number(r.missing_lines);
         totalSalesLines += Number(r.total_lines);
         pricedSalesLines += Number(r.priced_lines);
       }
@@ -1261,6 +1267,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const grossMarginPct = u.netSales > 0n
           ? `${((Number(grossProfit) / Number(u.netSales)) * 100).toFixed(1)}%`
           : null;
+        const netMarginPct = u.netSales > 0n
+          ? `${((Number(netContribution) / Number(u.netSales)) * 100).toFixed(1)}%`
+          : null;
         sumSales += u.netSales;
         sumCost += u.refCost;
         sumExpense += u.operatingExpense;
@@ -1276,6 +1285,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           grossMarginPct,
           operatingExpense: formatMinorMoney(u.operatingExpense),
           netContribution: formatMinorMoney(netContribution),
+          netMarginPct,
+          missingCostLines: u.missingCostLines,
         });
       }
 
@@ -1335,6 +1346,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             JOIN naijue_erp.finance_document d ON d.id = l.document_id
             JOIN naijue_erp.finance_category c ON c.id = l.category_id
             WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE'
+              AND d.exclude_from_profit = false AND c.include_in_profit = true
               AND d.scope_kind = $3
               AND ($4::uuid IS NULL OR d.hall_id = $4::uuid)
               AND ($1::date IS NULL OR d.business_date >= $1::date)
@@ -1349,6 +1361,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             JOIN naijue_erp.finance_document d ON d.id = l.document_id
             JOIN naijue_erp.finance_category c ON c.id = l.category_id
             WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE'
+              AND d.exclude_from_profit = false AND c.include_in_profit = true
               AND d.scope_kind = $3
               AND ($4::uuid IS NULL OR d.hall_id = $4::uuid)
               AND ($1::date IS NULL OR d.business_date >= $1::date)
@@ -1396,6 +1409,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           operatingExpense: formatMinorMoney(sumExpense),
           otherIncomeTotal: formatMinorMoney(effectiveOtherIncome),
           netProfit: formatMinorMoney(sumNetProfit),
+          netMarginPct: sumSales > 0n ? `${((Number(sumNetProfit) / Number(sumSales)) * 100).toFixed(1)}%` : null,
           totalSalesLines,
           pricedSalesLines,
         },

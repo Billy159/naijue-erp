@@ -424,6 +424,8 @@ export interface ProfitReportRow {
   readonly grossMarginPct: string | null;
   readonly operatingExpense: string;
   readonly netContribution: string;
+  readonly netMarginPct: string | null;
+  readonly missingCostLines: number;
 }
 
 export interface ProfitReportDrillItem {
@@ -449,6 +451,7 @@ export interface ProfitReport {
     readonly operatingExpense: string;
     readonly otherIncomeTotal: string;
     readonly netProfit: string;
+    readonly netMarginPct: string | null;
     readonly totalSalesLines: number;
     readonly pricedSalesLines: number;
   };
