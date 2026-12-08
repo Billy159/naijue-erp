@@ -59,7 +59,12 @@ export default function NewDocument(p:Options){
    if(customers){
     const rec=customers.recommendationAvailability==='AVAILABLE'?customers.items.filter(row=>row.isRecommended===true):[];
     const targetCust=rec.length===1?rec[0]:customers.items.length===1?customers.items[0]:undefined;
-    if(targetCust)session.proposal.applyDefaultReference('customer',targetCust,beforeCust);
+    if(targetCust){
+     const latest=session.proposal.getSnapshot().draft;
+     if(!session.proposal.applyDefaultReference('customer',targetCust,beforeCust)&&p.principal.role==='SALESPERSON'&&!latest.customer&&latest.hall?.id===hall.id){
+      session.proposal.applyDefaultReference('customer',targetCust,latest);
+     }
+    }
    }
    const currentCust=session.proposal.getSnapshot().draft.customer;
    const isNonRetailCust=isNonRetailCustomer(currentCust);

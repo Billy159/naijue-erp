@@ -864,14 +864,23 @@ export class SalesProposalSession {
       resolve: async (query, signal) => {
         const result = await this.#reader.readBarcode!(query, signal);
         if (result.state !== 'FOUND' || signal.aborted) return result;
+        const alreadyInDraft = this.#state.draft.lines.some(row => row.sku?.id === result.sku.id && row.quantity.startsWith('-') === (direction === 'IN'));
+        if (alreadyInDraft) return result;
         const expectedCustomerId = this.#state.draft.customer?.id ?? null;
         const customerId = expectedCustomerId ? entityId('customer', expectedCustomerId) : undefined;
+        const local = new AbortController();
+        const onOuterAbort = () => local.abort();
+        signal.addEventListener('abort', onOuterAbort, { once: true });
+        const timer = setTimeout(() => local.abort(), 800);
         try {
-          const res = await this.#reader.readProducts({ context: this.#catalogueContext(), search: result.sku.productCode, page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, signal);
+          const res = await this.#reader.readProducts({ context: this.#catalogueContext(), search: result.sku.productCode, page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, local.signal);
           const found = res.items.find(item => item.id === result.sku.productId);
           if (found) scannedProducts.set(result, { product: found, customerId: expectedCustomerId });
         } catch {
-          // Non-fatal: server-side minimum price enforcement remains authoritative on APPROVE.
+          // Non-fatal: bounded lookup never drops a found barcode; server-side minimum price enforcement remains authoritative on APPROVE.
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', onOuterAbort);
         }
         return result;
       },

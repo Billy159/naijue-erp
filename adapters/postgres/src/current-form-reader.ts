@@ -449,6 +449,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       let customerTier: CustomerPriceTier | undefined;
       let includeWholesale = false;
       const productOrderValues: unknown[] = [];
+      let historyHallScopeSql = "";
       if (parameters.customerId && (parameters.context.kind === "SALES" || parameters.context.kind === "SALES_DRAFT") && identity.role !== "SALESPERSON") {
         const cRows = (await query("/* current-form:customer-tier */ SELECT c.price_tier, EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = c.id) AS is_hall_default FROM naijue_erp.customer c WHERE c.id = $1::uuid AND c.enabled LIMIT 1", [parameters.customerId])).rows;
         const rawTier = cRows[0]?.price_tier;
@@ -456,11 +457,15 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         if (cRows.length === 1 && cRows[0]?.is_hall_default !== true) {
           includeWholesale = true;
           productOrderValues.push(parameters.customerId);
+          if (grant.kind === "halls") {
+            productOrderValues.push(grant.hallIds);
+            historyHallScopeSql = ` AND sh.hall_id = ANY($${1 + productOrderValues.length}::uuid[])`;
+          }
         }
       }
       const tierColSql = customerTier && customerTier !== "retail_price" ? `, p.${customerTier}::text AS tier_price` : "";
       const wholesaleColsSql = includeWholesale
-        ? `, p.wholesale5_price::text, p.wholesale6_price::text, p.wholesale7_price::text, p.wholesale8_price::text, p.wholesale9_price::text, p.wholesale10_price::text, (SELECT l.deal_price::text || '|' || to_char(sh.business_date, 'YYYY-MM-DD') FROM naijue_erp.sales_header sh JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE sh.customer_id = $2::uuid AND sh.status = 'APPROVED' AND ls.product_id = p.id AND l.is_gift IS FALSE AND l.quantity > 0 AND l.deal_price > 0 ORDER BY sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC LIMIT 1) AS last_deal_info`
+        ? `, p.wholesale5_price::text, p.wholesale6_price::text, p.wholesale7_price::text, p.wholesale8_price::text, p.wholesale9_price::text, p.wholesale10_price::text, (SELECT l.deal_price::text || '|' || to_char(sh.business_date, 'YYYY-MM-DD') FROM naijue_erp.sales_header sh JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE sh.customer_id = $2::uuid AND sh.status = 'APPROVED'${historyHallScopeSql} AND ls.product_id = p.id AND l.is_gift IS FALSE AND l.quantity > 0 AND l.deal_price > 0 ORDER BY sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC LIMIT 1) AS last_deal_info`
         : "";
       return this.page(query, parameters, "FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id", `p.enabled AND
         ${this.runtime27Ordinary ? `${PRODUCT_RETAINED27} AND` : ""}
