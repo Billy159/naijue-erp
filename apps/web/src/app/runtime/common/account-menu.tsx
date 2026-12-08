@@ -11,13 +11,15 @@ export interface ReplicaAccountEmployee {
   readonly id: string;
   readonly name: string;
   readonly role: string;
+  readonly roles?: readonly string[];
 }
 
 const roleLabel = (role: string) => ({ ADMIN: '管理员', FINANCE: '财务人员', WAREHOUSE: '仓库人员', SALESPERSON: '营业员' })[role] ?? role;
 
 export function AccountMenuView({ employee, onChangePassword, onLogout }: { readonly employee: ReplicaAccountEmployee; readonly onChangePassword: () => void; readonly onLogout: () => void }) {
   const name = employee.name.trim();
-  const role = roleLabel(employee.role);
+  const roles = employee.roles && employee.roles.length > 0 ? employee.roles : [employee.role];
+  const role = roles.map(roleLabel).join(' / ');
   const menu = <Menu onClickMenuItem={key => {
     if (key === 'password') onChangePassword();
     else if (key === 'logout') onLogout();

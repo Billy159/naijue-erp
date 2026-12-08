@@ -12,6 +12,7 @@ import type { SalesDocument } from "../../../packages/domain/src/documents.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import { businessDate, decimalToMinor, entityId } from "../../../packages/domain/src/values.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier } from "../../../packages/application/src/customer-pricing.ts";
 import type { SalesDetail, SalesDetailCustomerPricing, SalesDetailQuery, SalesFilterReferencePage, SalesFilterReferenceQuery, SalesHistoryPage, SalesHistoryQuery, SalesListPage, SalesListQuery, SalesReadScope, SalesScopedRead, SalesSummary, SalesSummaryQuantities, TrustedSalesSnapshotReader } from "../../../packages/application/src/sales-query-ports.ts";
 import { activeSalesRead, checkedSalesReadScope, parseSalesDetailQuery, parseSalesHistoryQuery, parseSalesListQuery } from "../../../packages/application/src/sales-query-validation.ts";
@@ -206,7 +207,9 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const detailIdentity = await addOrdinaryDetailScopeOn(this.ordinaryDetail, 'sales', read, p, query, client, activeSalesRead, rowOf);
       const readerRole = detailIdentity?.role ?? ("role" in read.actor ? read.actor.role : undefined);
       const isSalespersonReader = readerRole === "SALESPERSON";
-      const canReadFinanceLedger = readerRole === "ADMIN" || (readerRole as string | undefined) === "FINANCE";
+      const canReadFinanceLedger = detailIdentity
+        ? hasAnyStaffRole(detailIdentity, "ADMIN", "FINANCE")
+        : (readerRole === "ADMIN" || (readerRole as string | undefined) === "FINANCE");
       const balanceScopeWhere = p.parts.map((part, index) => index === targetPartIndex ? `${targetParam} IS NOT NULL` : part).join(" AND ");
       const balanceScopeValues = [...p.values];
       const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, c.price_tier AS customer_price_tier, c.credit_limit::text AS customer_credit_limit, EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = c.id) AS customer_is_hall_default, sp.name AS salesperson_name

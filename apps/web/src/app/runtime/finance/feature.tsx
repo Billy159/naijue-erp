@@ -1,4 +1,5 @@
 import { createRoot, type Root } from 'react-dom/client';
+import { hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { FeatureRuntime, MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
 import { createFinanceHttpClient } from '../../../finance/client.ts';
@@ -52,7 +53,7 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
     if (!principal || principal.accountId !== scope.identity.accountId || !scope.active) {
       throw new Error('当前登录身份尚未确认。');
     }
-    if (principal.role !== 'ADMIN' && principal.role !== 'FINANCE') {
+    if (!hasAnyStaffRole(principal, 'ADMIN', 'FINANCE')) {
       throw new Error('当前账号无权访问财务功能。');
     }
 

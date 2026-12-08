@@ -385,7 +385,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
     const params = read.parameters;
     return this.snapshot(read, async query => {
       const values: unknown[] = [];
-      const clauses = ["s.employment_status = '在职'", "s.role IN ('ADMIN', 'WAREHOUSE')"];
+      const clauses = ["s.employment_status = '在职'", "s.roles && ARRAY['ADMIN', 'WAREHOUSE']::text[]"];
       if (params.search) {
         values.push(params.search);
         clauses.push(`strpos(lower(s.name), lower($${values.length}::text)) > 0`);
@@ -397,7 +397,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
       const offsetIdx = values.push(String((params.page - 1) * params.pageSize));
       const rows = (await query(`SELECT s.id, s.name ${from}
         ORDER BY CASE WHEN EXISTS (SELECT 1 FROM naijue_erp.user_account ua WHERE ua.id = $${actorIdx}::uuid AND ua.staff_id = s.id) THEN 0 ELSE 1 END,
-          CASE WHEN s.role = 'ADMIN' THEN 0 ELSE 1 END,
+          CASE WHEN 'ADMIN' = ANY(s.roles) THEN 0 ELSE 1 END,
           s.name ASC, s.id ASC
         LIMIT $${limitIdx} OFFSET $${offsetIdx}::bigint`, values)).rows;
       return {

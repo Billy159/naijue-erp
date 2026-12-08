@@ -49,12 +49,14 @@ export function accountStaffCandidate(row: StaffSettingsRecord): AccountStaffCan
 }
 export function safeAccountRecord(row: AccountSettingsRecord): AccountSettingsRecord {
   return { id: row.id, version: row.version, loginName: row.loginName, loginEnabled: row.loginEnabled, createdAt: row.createdAt, updatedAt: row.updatedAt,
-    staff: { id: row.staff.id, name: row.staff.name, role: row.staff.role, employmentStatus: row.staff.employmentStatus, hallId: row.staff.hallId } };
+    staff: { id: row.staff.id, name: row.staff.name, role: row.staff.role, ...(row.staff.roles ? { roles: [...row.staff.roles] } : {}), employmentStatus: row.staff.employmentStatus, hallId: row.staff.hallId } };
 }
 export function validateAccountReadback(row: AccountSettingsRecord | null, result: AccountCommandResult, staffId: string): AccountSettingsRecord {
   if (!row || row.id !== result.targetId || !version(row.version) || row.version < result.version || row.staff.id !== staffId) throw new TypeError('Invalid account readback');
   return safeAccountRecord(row);
 }
-export function mayEnableLogin(staff: { readonly employmentStatus: string; readonly role: string; readonly hallId: string | null }): boolean {
-  return staff.employmentStatus === '在职' && (staff.role === 'ADMIN' || staff.role === 'FINANCE' || staff.role === 'WAREHOUSE' || staff.role === 'SALESPERSON' && staff.hallId !== null);
+export function mayEnableLogin(staff: { readonly employmentStatus: string; readonly role: string; readonly roles?: readonly string[]; readonly hallId: string | null }): boolean {
+  const roles = staff.roles && staff.roles.length > 0 ? staff.roles : [staff.role];
+  const valid = roles.length > 0 && roles.every(r => r === 'ADMIN' || r === 'FINANCE' || r === 'WAREHOUSE' || r === 'SALESPERSON');
+  return staff.employmentStatus === '在职' && valid && (!roles.includes('SALESPERSON') || staff.hallId !== null);
 }

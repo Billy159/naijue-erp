@@ -94,8 +94,8 @@ test("staff-role v1 binds each existing role in matched before count/page and ke
     assert.deepEqual(page.items[0], raw);
     const call = f.calls.find(c => c.sql.startsWith("WITH matched"))!;
     assert.deepEqual(call.values, [search, "normal", id(1), 20, 20, null, role]);
-    assert.match(call.sql, /AND \(\$7::text='' OR m\.role=\$7::text\)/);
-    assert.ok(call.sql.indexOf("m.role=$7::text") < call.sql.indexOf("page AS"));
+    assert.match(call.sql, /AND \(\$7::text='' OR \$7::text = ANY\(m\.roles\)\)/);
+    assert.ok(call.sql.indexOf("$7::text = ANY(m.roles)") < call.sql.indexOf("page AS"));
     assert.match(call.sql, /SELECT count\(\*\)::text FROM matched/);
     assert.match(call.sql, /ORDER BY display_name COLLATE "C",id LIMIT \$4 OFFSET \$5/);
     assert.equal(f.calls.filter(c => c.sql.startsWith("WITH matched")).length, 1);

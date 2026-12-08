@@ -1,5 +1,6 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
+import { tryNormalizeStaffRoles } from "../../domain/src/roles.ts";
 import type { OrganizationListQuery, OrganizationReadListQuery, StaffRoleFilter, StaffLoginStatusFilter, OrganizationMaintenanceKind, OrganizationMaintenanceRecord, OrganizationReference, OrganizationWriteKind, OrganizationWriteCommand, HallWriteValues, WarehouseWriteValues } from "./organization-maintenance-ports.ts";
 import { checkedNonBlankName, checkedRequestKey, plainRecord } from "./validation-primitives.ts";
 const kinds: readonly string[] = ["HALL", "WAREHOUSE", "STAFF", "ACCOUNT", "PAYMENT_METHOD", "PAYMENT_ACCOUNT"];
@@ -76,13 +77,23 @@ export function projectOrganizationRecord(input: unknown, kind: OrganizationMain
       const departureDate = r.departureDate === undefined ? null : r.departureDate;
       requireDomain(departureDate === null || validateCalendarDate(departureDate), "INVALID_DATABASE_VALUE", "Invalid staff departure date");
       requireDomain(r.contact === null || typeof r.contact === "string", "INVALID_DATABASE_VALUE", "Invalid staff contact");
-      return { ...base, kind, name: text(r.name), hall: r.hall === null ? null : ref(r.hall), role: text(r.role), contact: r.contact as string | null, employmentStatus: text(r.employmentStatus), ...(Object.hasOwn(r,"departureDate") ? {departureDate: departureDate as string | null} : {}),
+      const role = text(r.role);
+      const hasRoles = Object.hasOwn(r, "roles");
+      const rawRoles = hasRoles && Array.isArray(r.roles) && r.roles.every(v => typeof v === "string" && v.trim().length > 0) ? r.roles as string[] : null;
+      const roles = hasRoles ? (tryNormalizeStaffRoles(r.roles) ?? (rawRoles && rawRoles.length === 1 && rawRoles[0] === role ? Object.freeze([role]) : null)) : tryNormalizeStaffRoles([role]);
+      requireDomain(!hasRoles || roles !== null, "INVALID_DATABASE_VALUE", "Invalid staff roles");
+      return { ...base, kind, name: text(r.name), hall: r.hall === null ? null : ref(r.hall), role, ...(hasRoles && roles ? { roles } : {}), contact: r.contact as string | null, employmentStatus: text(r.employmentStatus), ...(Object.hasOwn(r,"departureDate") ? {departureDate: departureDate as string | null} : {}),
         account: a === null ? null : { id: uuid(a.id), loginName: text(a.loginName), loginEnabled: bool(a.loginEnabled), authVersion: version(a.authVersion), version: version(a.version) } };
     }
     case "ACCOUNT": {
       const s = bag(r.staff); requireDomain(base.createdAt !== null && base.updatedAt !== null, "INVALID_DATABASE_VALUE", "Actual account timestamps required");
+      const role = text(s.role);
+      const hasRoles = Object.hasOwn(s, "roles");
+      const rawRoles = hasRoles && Array.isArray(s.roles) && s.roles.every(v => typeof v === "string" && v.trim().length > 0) ? s.roles as string[] : null;
+      const roles = hasRoles ? (tryNormalizeStaffRoles(s.roles) ?? (rawRoles && rawRoles.length === 1 && rawRoles[0] === role ? Object.freeze([role]) : null)) : tryNormalizeStaffRoles([role]);
+      requireDomain(!hasRoles || roles !== null, "INVALID_DATABASE_VALUE", "Invalid account staff roles");
       return { ...base, kind, loginName: text(r.loginName), loginEnabled: bool(r.loginEnabled), authVersion: version(r.authVersion), staff: {
-        id: uuid(s.id), name: text(s.name), role: text(s.role), employmentStatus: text(s.employmentStatus), hallId: s.hallId === null ? null : uuid(s.hallId) } };
+        id: uuid(s.id), name: text(s.name), role, ...(hasRoles && roles ? { roles } : {}), employmentStatus: text(s.employmentStatus), hallId: s.hallId === null ? null : uuid(s.hallId) } };
     }
     case "PAYMENT_METHOD": return { ...base, kind, name: text(r.name), enabled: bool(r.enabled) };
     case "PAYMENT_ACCOUNT": {
