@@ -164,6 +164,18 @@ BEGIN
   FOR proc_oid IN
     SELECT p.oid FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'naijue_erp' AND p.proname = 'assert_standard_import_operation'
+  LOOP
+    SELECT pg_catalog.pg_get_functiondef(proc_oid) INTO fn_def;
+    IF fn_def IS NOT NULL AND position('canonical_staff_roles' IN fn_def) = 0 THEN
+      next_def := replace(fn_def, 'IF actual IS DISTINCT FROM expected THEN', 'IF kind=''STAFF'' AND expected->''roles''=''null''::jsonb AND expected->>''role'' IS NOT NULL THEN expected:=expected || jsonb_build_object(''roles'',to_jsonb(naijue_erp.canonical_staff_roles(ARRAY[expected->>''role'']))); END IF; IF actual IS DISTINCT FROM expected THEN');
+      EXECUTE next_def;
+    END IF;
+  END LOOP;
+
+  FOR proc_oid IN
+    SELECT p.oid FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'naijue_erp' AND p.proname = 'standard_admin_provision_proof_v1'
   LOOP
     SELECT pg_catalog.pg_get_functiondef(proc_oid) INTO fn_def;
