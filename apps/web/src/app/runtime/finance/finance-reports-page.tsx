@@ -277,6 +277,8 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     } catch (err) { if (reqSeq === loadReqSeqRef.current) handleErr(err); }
     finally { if (reqSeq === loadReqSeqRef.current) setLoading(false); }
   }, [client, partyKind, applied, onlyNonZero, handleErr]);
+  const latestLoadRef = useRef(load);
+  latestLoadRef.current = load;
   useEffect(() => { void load(); }, [load]);
 
   const loadStatement = useCallback(async (target: SelectedPartyTarget, opts?: { dateFrom?: string; dateTo?: string; hideCashSettled?: boolean; page?: number; pageSize?: 50 | 100 | 200 }) => {
@@ -389,7 +391,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       notify(`已保存欠账单 ${res.number}`);
       const stmtSeqAtCommit = stmtReqSeqRef.current, partyAtCommit = selectedPartyRef.current;
       setDebtModalOpen(false);
-      await load();
+      await latestLoadRef.current();
       if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) {
         await latestLoadStatementRef.current(partyAtCommit, lastStmtQueryRef.current ?? undefined);
       }
@@ -409,7 +411,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       notify(`已删除欠账单 ${debtEditing.number}`);
       const stmtSeqAtCommit = stmtReqSeqRef.current, partyAtCommit = selectedPartyRef.current;
       setDebtModalOpen(false);
-      await load();
+      await latestLoadRef.current();
       if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) {
         await latestLoadStatementRef.current(partyAtCommit, lastStmtQueryRef.current ?? undefined);
       }
@@ -628,7 +630,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           <div className="fin-modal" onClick={e => e.stopPropagation()}>
             <div className="fin-modal-head"><h3>{debtEditing ? `编辑欠账单 ${debtEditing.number}` : '登记欠账'} <span className="fin-tag gray">不动银行账户</span></h3><button type="button" className="btn" disabled={debtBusy || uncertainDebt} onClick={() => setDebtModalOpen(false)}>✕</button></div>
             <div className="fin-modal-body">
-              {uncertainDebt && <div className="fin-impact-bar error"><span>上次提交结果待确认：表单已锁定为原内容，请点击「重试保存」取回结果；若确认已入账可放弃关闭。</span><button type="button" className="btn" disabled={debtBusy} onClick={() => { if (activeDebtSlotRef.current) { clearPendingDebtKey(activeDebtSlotRef.current); activeDebtSlotRef.current = null; } setUncertainDebt(false); setError(null); setDebtModalOpen(false); void load(); }}>放弃并刷新</button></div>}
+              {uncertainDebt && <div className="fin-impact-bar error"><span>上次提交结果待确认：表单已锁定为原内容，请点击「重试保存」取回结果；若确认已入账可放弃关闭。</span><button type="button" className="btn" disabled={debtBusy} onClick={() => { if (activeDebtSlotRef.current) { clearPendingDebtKey(activeDebtSlotRef.current); activeDebtSlotRef.current = null; } setUncertainDebt(false); setError(null); setDebtModalOpen(false); void latestLoadRef.current(); }}>放弃并刷新</button></div>}
               <fieldset disabled={debtBusy || uncertainDebt} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
                 <div className="fin-grid-2">
                   <div className="fin-field"><label>往来单位<span className="fin-req">*</span></label><FinanceSingleSelect options={allPartyModalOptions} value={debtPartyKey} onChange={next => { setDebtPartyKey(next); if (!debtEditing && next) setDebtDirection(next.startsWith('SUPPLIER:') ? 'PAYABLE_UP' : 'RECEIVABLE_UP'); }} placeholder="搜索往来单位…" variant="white" width="100%" popupMinWidth={360} disabled={debtBusy || uncertainDebt} ariaLabel="欠账往来单位" /></div>
