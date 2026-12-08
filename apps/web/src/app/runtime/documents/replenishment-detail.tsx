@@ -709,7 +709,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
                     <span style={{ fontSize: 10, color: '#a9aeb8', lineHeight: '11px' }}>余{sz.stock === null ? '—' : sz.stock}</span>
                     <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-pending="true" data-replenish-sku={sz.skuId} aria-label={`${pendingProd?.productCode ?? ''} ${pendingColor} ${pendingFit ?? ''} ${szName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, true)} onBlur={e => {
                       const next = e.relatedTarget as HTMLElement | null;
-                      if (next?.id === 'mx-transfer-search' || next?.closest('.mx-draft-row') || next?.closest('[data-replenish-spec]')) return;
+                      if (next?.id === 'mx-transfer-search' || next?.closest('.mx-draft-row') || next?.closest('[data-replenish-spec]') || next?.closest('[data-replenish-row-delete]')) return;
                       if (Object.values(pendingQty).some(q => q > 0)) commitPending();
                     }} onChange={e => {
                       const raw = e.target.value.trim();
@@ -803,7 +803,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         <td className="ui-action-cell">
           <div className="mx-actions">
             {p.viewProduct && <button type="button" className="btn" data-t="detail" data-document-product disabled={formLocked} onClick={() => p.viewProduct?.({ id: r.productId, label: `${r.productCode} ${r.productName}` })}>查看</button>}
-            <button disabled={formLocked} type="button" className="btn" onClick={() => { const remaining = rows.filter((_, i) => i !== ri), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId))), sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) if (!keepSkus.has(id)) delete n[id]; return n; }); setRows(remaining); }}>删除</button>
+            <button disabled={formLocked} type="button" className="btn" data-replenish-row-delete="true" onClick={() => { const remaining = rows.filter((_, i) => i !== ri), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId))), sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) if (!keepSkus.has(id)) delete n[id]; return n; }); setRows(remaining); }}>删除</button>
           </div>
         </td>
       </tr>
