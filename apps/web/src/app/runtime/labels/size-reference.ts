@@ -131,7 +131,7 @@ export function lookupExcelStandardSize(
   if (grp.includes('裤') && garmentScope === 'TOP') return null;
   const isWomenGroup = grp.includes('女装') || (grp.includes('女') && (grp.includes('上衣') || grp.includes('裤') || grp.includes('西服') || grp.includes('衬衫')));
   const isMenPantsGroup = !isWomenGroup && grp.includes('裤');
-  const isMenTopGroup = !isWomenGroup && !isMenPantsGroup && (grp.includes('男装') || grp.includes('上衣') || grp.includes('西服') || grp.includes('衬衫') || grp.includes('通用'));
+  const isMenTopGroup = !isWomenGroup && !isMenPantsGroup && (grp.includes('男装') || grp.includes('上衣') || grp.includes('西服') || grp.includes('衬衫'));
   if (!isWomenGroup && !isMenPantsGroup && !isMenTopGroup) return null;
 
   const grade = detectFitGrade(fitName);
