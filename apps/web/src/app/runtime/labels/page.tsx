@@ -9,6 +9,7 @@ type PageView = 'print' | 'detail' | 'defaults';
 interface RecentProduct { readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string; }
 const RECENT_STORAGE_KEY = 'naijue_label_recent_products_v1';
 const CARE_WIDTH_OPTIONS = ['6.5cm', '5.5cm', '3.5cm', '3.0cm'] as const;
+const MAX_PRINT_BATCH_SKUS = 2000;
 
 function loadRecentProducts(): readonly RecentProduct[] {
   try {
@@ -221,10 +222,20 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     const t = v.trim(); if (!/^[0-9]+$/.test(t)) return s;
     const n = Number(t); return Number.isSafeInteger(n) && n > 0 && n <= 1_000_000 ? s + n : s;
   }, 0), [qtyMap, activeSkuSet]);
+  const selectedSkuCount = useMemo(() => Object.entries(qtyMap).filter(([id, v]) => {
+    if (!activeSkuSet.has(id)) return false;
+    const t = v.trim(); if (!/^[0-9]+$/.test(t)) return false;
+    const n = Number(t); return Number.isSafeInteger(n) && n > 0 && n <= 1_000_000;
+  }).length, [qtyMap, activeSkuSet]);
+  const exceedsBatchLimit = selectedSkuCount > MAX_PRINT_BATCH_SKUS;
   const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
 
   const handleBumpAllPlus2 = () => {
     if (!workspace) return;
+    if (activeSkuSet.size > MAX_PRINT_BATCH_SKUS) {
+      notify(`该商品可打印规格（${activeSkuSet.size} 个）超过单次打印上限 ${MAX_PRINT_BATCH_SKUS} 个，请分批填写`);
+      return;
+    }
     setQtyMap(prev => {
       const next = { ...prev };
       for (const row of workspace.rows) {
@@ -627,11 +638,12 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   <button type="button" className="btn" onClick={handleBumpAllPlus2} disabled={resolvingBatch || workspace.rows.length === 0}>全尺码 +2</button>
                   <button type="button" className="btn" onClick={() => setQtyMap({})} disabled={resolvingBatch || Object.values(qtyMap).every(v => v.trim() === '')}>清空</button>
                   {hasInvalidQty && <span style={{ color: '#cb2634', fontSize: 12 }}>存在无效或超限数量（需为 0~1,000,000 整数）</span>}
+                  {exceedsBatchLimit && <span style={{ color: '#cb2634', fontSize: 12 }}>单次最多打印 {MAX_PRINT_BATCH_SKUS} 个规格（当前 {selectedSkuCount} 个），请分批填数</span>}
                 </div>
                 <button
                   type="button"
                   className="btn primary"
-                  disabled={hasInvalidQty || totalSelectedQty === 0 || !activeTemplate || resolvingBatch}
+                  disabled={hasInvalidQty || exceedsBatchLimit || totalSelectedQty === 0 || !activeTemplate || resolvingBatch}
                   onClick={() => {
                     if (hasInvalidQty) { setWsError('存在无效或超限打印张数，请修正后再打印'); return; }
                     const items = Object.entries(qtyMap)
