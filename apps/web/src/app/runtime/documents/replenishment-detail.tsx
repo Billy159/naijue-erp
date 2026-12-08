@@ -363,16 +363,35 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
 
   const submit = async () => {
     if (submitting || specSwitchingRef.current) return;
-    let finalRows = rows, finalQty = qtyBySku;
+    let finalRows = rows, finalQty = qtyBySku, hasDraftMerge = false;
     if (pendingProd && activePendingCol && Object.values(pendingQty).some(q => q > 0)) {
       const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
       if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再提交'); return; }
-      finalRows = merged.rows; finalQty = merged.qtyBySku; setRows(finalRows); setQtyBySku(finalQty); clearPending();
+      finalRows = merged.rows; finalQty = merged.qtyBySku; hasDraftMerge = true;
     }
     const finalVisible = new Set(finalRows.flatMap(r => r.sizes.map(s => s.skuId))), items = Object.entries(finalQty).filter(([id, q]) => finalVisible.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity }));
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
-    setSubmitting(true); setPendingSubmit(true); p.onWritingChange?.(true);
+    setSubmitting(true);
+    if (!pendingSubmit && items.length) {
+      const activeIds = new Set(items.map(i => i.skuId)), codes = [...new Set(finalRows.filter(r => r.sizes.some(s => activeIds.has(s.skuId))).map(r => r.productCode))];
+      try {
+        const rs = await Promise.all(codes.map(c => p.client.searchProductStock(c, p.scope.signal)));
+        if (p.scope.signal.aborted) return;
+        const liveMap = new Map<string, { productId: string; colorName: string; fitName: string | null; sizeName: string }>();
+        for (const r of rs) for (const pr of r.items) { productCacheRef.current.set(pr.productId, pr); for (const c of pr.colors) for (const ls of c.sizes) liveMap.set(ls.skuId, { productId: pr.productId, colorName: c.colorName, fitName: c.fitName, sizeName: ls.sizeName }); }
+        for (const r of finalRows) for (const s of r.sizes) if (activeIds.has(s.skuId)) {
+          const l = liveMap.get(s.skuId);
+          if (!l || l.productId !== r.productId || l.colorName !== r.colorName || l.fitName !== r.fitName || l.sizeName !== s.sizeName) { p.notify(`商品 ${r.productCode}（${r.colorName}${r.fitName ? ` / ${r.fitName}` : ''} ${s.sizeName}）已停用或规格已变更，请删行重选后再提交`); setSubmitting(false); return; }
+        }
+      } catch (e) {
+        setSubmitting(false);
+        if (e instanceof HttpQueryError && e.kind === 'unauthenticated') { p.denied(e); return; }
+        p.notify('校验最新商品规格失败，请重试'); return;
+      }
+    }
+    if (hasDraftMerge) { setRows(finalRows); setQtyBySku(finalQty); clearPending(); }
+    setPendingSubmit(true); p.onWritingChange?.(true);
     const reqKey = submitKey.current; saveErpPendingCreate(p.accountId, { key: reqKey, hallId, authorName, note, rows: finalRows, qtyBySku: finalQty });
     let stillPending = true;
     try {
