@@ -128,17 +128,17 @@ export function lookupExcelStandardSize(
 ): SizeReferenceEntry | null {
   const grp = sizeGroupName.trim();
   if (/[鞋童配饰包帽袜带巾伞表镜]/.test(grp)) return null;
-  const hasBottomWord = /(裤|下装|裙)/.test(grp);
-  const hasTopWord = /(上衣|上装|西服|衬衫|外套|夹克|大衣|毛衣|针织衫|T恤|卫衣|马甲)/.test(grp);
-  const isExplicitBottomGroup = hasBottomWord && !/(上衣|上装)/.test(grp);
-  const isExplicitTopGroup = hasTopWord && !hasBottomWord;
-  if (isExplicitBottomGroup && garmentScope === 'TOP') return null;
-  if (isExplicitTopGroup && garmentScope === 'BOTTOM') return null;
-  if (!isExplicitTopGroup && !isExplicitBottomGroup && garmentScope === 'ALL') return null;
-  const isWomenGroup = grp.includes('女装') || (grp.includes('女') && (hasTopWord || hasBottomWord));
-  const isMenPantsGroup = !isWomenGroup && isExplicitBottomGroup;
-  const isMenTopGroup = !isWomenGroup && !isMenPantsGroup && (grp.includes('男装') || hasTopWord);
-  if (!isWomenGroup && !isMenPantsGroup && !isMenTopGroup) return null;
+  const hasMen = grp.includes('男');
+  const hasWomen = grp.includes('女');
+  if (hasMen === hasWomen) return null;
+  const hasBottom = /(裤|下装|裙)/.test(grp);
+  const hasTop = /(上衣|上装|西服|衬衫|外套|夹克|大衣|毛衣|针织衫|T恤|卫衣|马甲)/.test(grp);
+  if (hasTop && hasBottom) return null;
+  if (hasBottom && garmentScope === 'TOP') return null;
+  if (hasTop && garmentScope === 'BOTTOM') return null;
+  if (!hasTop && !hasBottom && garmentScope === 'ALL') return null;
+  const isWomenGroup = hasWomen;
+  const isMenPantsGroup = hasMen && hasBottom;
 
   const grade = detectFitGrade(fitName);
   const tok = normalizeSizeToken(sizeName);
