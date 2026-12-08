@@ -91,6 +91,8 @@ export interface DispatchProductHallRowDto {
   readonly avgPrice: number | null;
   readonly rawAvgPrice?: number | null;
   readonly priceRank?: number | null;
+  readonly soldRank?: number | null;
+  readonly stockRank?: number | null;
 }
 
 export interface DispatchProductHallsDto {
@@ -149,6 +151,7 @@ export interface DispatchReplenishmentHintDto {
   readonly productId: string;
   readonly storeSold: number;
   readonly storeStock: number | null;
+  readonly storeHasPosSku?: boolean;
   readonly storeAvgPrice: number | null;
   readonly allAvgPrice: number | null;
   readonly lastShipDate: string | null;

@@ -825,11 +825,11 @@ export function DispatchReferencePage(p: {
 
   const sortedDrawerStores = useMemo(() => {
     if (!drawerData) return [];
-    const effStock = (s: { readonly stock: number | null; readonly knownStock?: number }) => s.stock ?? s.knownStock ?? -1;
+    const rankNum = (v: number | null | undefined) => v ?? Number.MAX_SAFE_INTEGER;
     return [...drawerData.stores].sort((a, b) => {
-      if (drawerSort === 'price') return (a.priceRank ?? Number.MAX_SAFE_INTEGER) - (b.priceRank ?? Number.MAX_SAFE_INTEGER) || b.sold - a.sold;
-      if (drawerSort === 'stock') return effStock(b) - effStock(a) || a.sold - b.sold;
-      return b.sold - a.sold || effStock(b) - effStock(a);
+      if (drawerSort === 'price') return rankNum(a.priceRank) - rankNum(b.priceRank) || rankNum(a.soldRank) - rankNum(b.soldRank);
+      if (drawerSort === 'stock') return rankNum(a.stockRank) - rankNum(b.stockRank) || rankNum(b.soldRank) - rankNum(a.soldRank);
+      return rankNum(a.soldRank) - rankNum(b.soldRank) || rankNum(a.stockRank) - rankNum(b.stockRank);
     });
   }, [drawerData, drawerSort]);
 

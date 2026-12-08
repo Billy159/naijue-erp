@@ -1129,7 +1129,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       });
     }
 
-    // 用精确有理数预计算 28 店均价名次（同价同排名），避免前端转 Number 丢失精度
+    // 用精确有理数/小数字符串预计算 28 店均价、销量与库存名次（同值同排名），避免前端转 Number 丢失精度
     const pricedEntries = hRes.rows
       .map(r => ({ hallId: String(r.hall_id), rat: makeAvgRational(r.net_amt, r.sold) }))
       .filter((x): x is { hallId: string; rat: Rational } => x.rat !== null)
@@ -1142,9 +1142,40 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       }
       priceRankByHall.set(pricedEntries[i]!.hallId, curRank);
     }
+
+    const soldEntries = hRes.rows
+      .map(r => ({ hallId: String(r.hall_id), rawSold: r.sold }))
+      .sort((a, b) => compareDecimalDesc(a.rawSold, b.rawSold));
+    const soldRankByHall = new Map<string, number>();
+    let curSoldRank = 0;
+    for (let i = 0; i < soldEntries.length; i += 1) {
+      if (i > 0 && compareDecimalDesc(soldEntries[i - 1]!.rawSold, soldEntries[i]!.rawSold) !== 0) {
+        curSoldRank = i;
+      }
+      soldRankByHall.set(soldEntries[i]!.hallId, curSoldRank);
+    }
+
+    const effStockRaw = (r: Record<string, unknown>) =>
+      r.stock !== null && r.stock !== undefined && r.stock !== ""
+        ? r.stock
+        : (r.known_stock !== null && r.known_stock !== undefined && r.known_stock !== "" ? r.known_stock : "-1");
+    const stockEntries = hRes.rows
+      .map(r => ({ hallId: String(r.hall_id), rawStock: effStockRaw(r) }))
+      .sort((a, b) => compareDecimalDesc(a.rawStock, b.rawStock));
+    const stockRankByHall = new Map<string, number>();
+    let curStockRank = 0;
+    for (let i = 0; i < stockEntries.length; i += 1) {
+      if (i > 0 && compareDecimalDesc(stockEntries[i - 1]!.rawStock, stockEntries[i]!.rawStock) !== 0) {
+        curStockRank = i;
+      }
+      stockRankByHall.set(stockEntries[i]!.hallId, curStockRank);
+    }
+
     const rankedStores = stores.map(s => ({
       ...s,
       priceRank: priceRankByHall.get(s.hallId) ?? null,
+      soldRank: soldRankByHall.get(s.hallId) ?? null,
+      stockRank: stockRankByHall.get(s.hallId) ?? null,
     }));
 
     return {
@@ -1328,7 +1359,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
        ),
        st_stock AS (
-         SELECT s.product_id, SUM(ib.quantity)::numeric AS qty
+         SELECT s.product_id, SUM(ib.quantity)::numeric AS qty, BOOL_OR(ib.quantity > 0) AS has_pos_sku
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true AND w.hall_id = $2::uuid
          JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
@@ -1382,6 +1413,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 ) THEN NULL
                 ELSE COALESCE(ss.qty, 0)::numeric
               END AS store_stock,
+              COALESCE(ss.has_pos_sku, false) AS store_has_pos_sku,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 12) / sl.sold, 1) ELSE NULL END AS store_avg_price,
               CASE WHEN COALESCE(asl.sold, 0) > 0 THEN ROUND(ROUND(asl.net_amt, 12) / asl.sold, 1) ELSE NULL END AS all_avg_price,
               ls.last_ship_date,
@@ -1398,6 +1430,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       productId: String(r.product_id),
       storeSold: num(r.store_sold),
       storeStock: nullableNum(r.store_stock),
+      storeHasPosSku: Boolean(r.store_has_pos_sku),
       storeAvgPrice: nullableNum(r.store_avg_price),
       allAvgPrice: nullableNum(r.all_avg_price),
       lastShipDate: dateStr(r.last_ship_date),

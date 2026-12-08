@@ -145,7 +145,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
                       {!isSales && hintsByProduct[r.productId] && (() => {
                         const h = hintsByProduct[r.productId]!;
                         const isPress = h.storeStock !== null && h.storeStock >= 10 && h.storeSold === 0 && (h.daysSinceShip === null || h.daysSinceShip >= 30);
-                        const isOut = h.storeStock === 0 && h.storeSold > 0;
+                        const isOut = h.storeStock === 0 && !h.storeHasPosSku && h.storeSold > 0;
                         const priceText = h.storeAvgPrice !== null ? ` · 均价 ¥${Number.isInteger(h.storeAvgPrice) ? h.storeAvgPrice : h.storeAvgPrice.toFixed(1)}` : '';
                         const stockText = h.storeStock === null ? '现存未知' : `现存 ${h.storeStock} 件${isOut ? '（断货）' : ''}`;
                         const text = isPress
