@@ -278,8 +278,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
           const qtyBySku = new Map<string, number>();
           for (const l of lines) qtyBySku.set(l.skuId, (qtyBySku.get(l.skuId) ?? 0) + l.quantity);
           for (const [skuId, totalQty] of qtyBySku.entries()) {
-            const avail = liveStocks[skuId] ?? 0;
-            if (totalQty > avail) {
+            const avail = skuId in liveStocks ? liveStocks[skuId] : 0;
+            if (avail !== null && avail !== undefined && totalQty > avail) {
               if (isRetry) {
                 throw new DispatchReferenceError("INSUFFICIENT_STOCK_RETRY", "部分规格总仓现存已不足，请点击「核对并解锁」调整数量后再提交", 409);
               }

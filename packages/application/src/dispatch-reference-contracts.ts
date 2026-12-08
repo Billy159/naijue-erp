@@ -105,7 +105,7 @@ export interface DispatchSkuSizeCellDto {
   readonly sizeId: string;
   readonly sizeName: string;
   readonly displayOrder: number;
-  readonly whStock: number;
+  readonly whStock: number | null;
   readonly storeStock: number;
 }
 
@@ -158,7 +158,7 @@ export interface DispatchReferenceStorePort {
   } | null>;
   hasOperationReceipt?(actorAccountId: string, requestKey: string): Promise<boolean>;
   findTransferReceipt?(actorAccountId: string, requestKey: string): Promise<string | null>;
-  getWarehouseSkuStocks?(warehouseId: string, skuIds: readonly string[]): Promise<Readonly<Record<string, number>>>;
+  getWarehouseSkuStocks?(warehouseId: string, skuIds: readonly string[]): Promise<Readonly<Record<string, number | null>>>;
 }
 
 export class DispatchReferenceError extends Error {

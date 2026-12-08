@@ -43,6 +43,29 @@ function dateStr(v: unknown): string | null {
   return s ? s.slice(0, 10) : null;
 }
 
+// 统一计算已审核销货行净额：已分摊行用原值，未分摊行按剩余未分摊整单折让（不重复扣减已分摊部分）按行金额比例分摊
+function salesNetLinesCte(daysParam: string): string {
+  return `sales_net_lines AS (
+    SELECT sh.hall_id, s.product_id, sl.quantity, sl.is_gift,
+           sl.line_amount - COALESCE(
+             sl.allocated_discount,
+             CASE
+               WHEN GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0)) OVER (PARTITION BY sh.id)) > 0
+                AND SUM(CASE WHEN sl.allocated_discount IS NULL THEN sl.line_amount ELSE 0 END) OVER (PARTITION BY sh.id) <> 0
+               THEN (sl.line_amount / SUM(CASE WHEN sl.allocated_discount IS NULL THEN sl.line_amount ELSE 0 END) OVER (PARTITION BY sh.id))
+                    * GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0)) OVER (PARTITION BY sh.id))
+               ELSE 0
+             END
+           ) AS net_line_amt
+    FROM naijue_erp.sales_header sh
+    JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
+    JOIN naijue_erp.sku s ON s.id = sl.sku_id
+    WHERE sh.status = 'APPROVED'
+      AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - (${daysParam}::int - 1))
+      AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
+  )`;
+}
+
 interface SourceWarehouseInfo {
   readonly warehouseId: string | null;
   readonly warehouseName: string;
@@ -199,19 +222,24 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
   }
 
-  async getWarehouseSkuStocks(warehouseId: string, skuIds: readonly string[]): Promise<Readonly<Record<string, number>>> {
+  async getWarehouseSkuStocks(warehouseId: string, skuIds: readonly string[]): Promise<Readonly<Record<string, number | null>>> {
     if (!UUID_RE.test(warehouseId) || !skuIds.length) return {};
     const validSkus = [...new Set(skuIds.filter(id => UUID_RE.test(id)))];
     if (!validSkus.length) return {};
     const res = await this.query(
-      `SELECT ib.sku_id, ib.quantity::bigint AS qty
-       FROM naijue_erp.inventory_balance ib
-       JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
-       WHERE ib.warehouse_id = $1::uuid AND ib.sku_id = ANY($2::uuid[])`,
+      `SELECT s.id AS sku_id,
+              CASE
+                WHEN ib.quantity IS NOT NULL THEN ib.quantity::bigint
+                WHEN naijue_erp.standard_inventory_key_proof($1::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::bigint
+                ELSE NULL
+              END AS qty
+       FROM naijue_erp.sku s
+       LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id = $1::uuid AND ib.sku_id = s.id
+       WHERE s.enabled = true AND s.id = ANY($2::uuid[])`,
       [warehouseId, validSkus],
     );
-    const out: Record<string, number> = {};
-    for (const r of res.rows) out[String(r.sku_id)] = num(r.qty);
+    const out: Record<string, number | null> = {};
+    for (const r of res.rows) out[String(r.sku_id)] = nullableNum(r.qty);
     return out;
   }
 
@@ -251,19 +279,15 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
          GROUP BY s.product_id, w.hall_id
        ),
+       ${salesNetLinesCte("$3")},
        store_sales_by_hall AS (
-         SELECT s.product_id, sh.hall_id,
-                SUM(sl.quantity)::bigint AS sold,
-                SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
-         FROM naijue_erp.sales_header sh
-         JOIN retail_halls rh ON rh.id = sh.hall_id
-         JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
-         JOIN naijue_erp.sku s ON s.id = sl.sku_id
-         WHERE sh.status = 'APPROVED'
-           AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($3::int - 1))
-           AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
-           AND COALESCE(sl.is_gift, false) = false
-         GROUP BY s.product_id, sh.hall_id
+         SELECT sn.product_id, sn.hall_id,
+                SUM(sn.quantity)::bigint AS sold,
+                SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+         FROM sales_net_lines sn
+         JOIN retail_halls rh ON rh.id = sn.hall_id
+         WHERE COALESCE(sn.is_gift, false) = false
+         GROUP BY sn.product_id, sn.hall_id
        ),
        last_ship AS (
          SELECT s.product_id, MAX(th.business_date) AS last_ship_date
@@ -405,20 +429,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
            WHERE s.product_id = ANY($2::uuid[])
            GROUP BY s.product_id, w.hall_id
          ),
+         ${salesNetLinesCte("$3")},
          st_sales AS (
-           SELECT s.product_id, sh.hall_id,
-                  SUM(sl.quantity)::bigint AS sold,
-                  SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
-           FROM naijue_erp.sales_header sh
-           JOIN retail_halls rh ON rh.id = sh.hall_id
-           JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
-           JOIN naijue_erp.sku s ON s.id = sl.sku_id
-           WHERE sh.status = 'APPROVED'
-             AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($3::int - 1))
-             AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
-             AND COALESCE(sl.is_gift, false) = false
-             AND s.product_id = ANY($2::uuid[])
-           GROUP BY s.product_id, sh.hall_id
+           SELECT sn.product_id, sn.hall_id,
+                  SUM(sn.quantity)::bigint AS sold,
+                  SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+           FROM sales_net_lines sn
+           JOIN retail_halls rh ON rh.id = sn.hall_id
+           WHERE COALESCE(sn.is_gift, false) = false
+             AND sn.product_id = ANY($2::uuid[])
+           GROUP BY sn.product_id, sn.hall_id
          ),
          pairs AS (
            SELECT product_id, hall_id FROM st_stock
@@ -547,20 +567,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE s.product_id = $2::uuid
          GROUP BY w.hall_id
        ),
+       ${salesNetLinesCte("$3")},
        st_sales AS (
-         SELECT sh.hall_id,
-                SUM(sl.quantity)::bigint AS sold,
-                SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
-         FROM naijue_erp.sales_header sh
-         JOIN retail_halls rh ON rh.id = sh.hall_id
-         JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
-         JOIN naijue_erp.sku s ON s.id = sl.sku_id
-         WHERE sh.status = 'APPROVED'
-           AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($3::int - 1))
-           AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
-           AND COALESCE(sl.is_gift, false) = false
-           AND s.product_id = $2::uuid
-         GROUP BY sh.hall_id
+         SELECT sn.hall_id,
+                SUM(sn.quantity)::bigint AS sold,
+                SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+         FROM sales_net_lines sn
+         JOIN retail_halls rh ON rh.id = sn.hall_id
+         WHERE COALESCE(sn.is_gift, false) = false
+           AND sn.product_id = $2::uuid
+         GROUP BY sn.hall_id
        )
        SELECT rh.id AS hall_id, rh.name AS hall_name, rh.default_warehouse_id,
               COALESCE(sl.sold, 0)::bigint AS sold,
@@ -658,7 +674,11 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               s.id AS sku_id, s.color_id, col.name AS color_name, s.fit_id, fit.name AS fit_name,
               sz.id AS size_id, sz.name AS size_name,
               COALESCE(sgm.display_order, 999)::int AS display_order,
-              COALESCE(ib_wh.quantity, 0)::bigint AS wh_stock,
+              CASE
+                WHEN ib_wh.quantity IS NOT NULL THEN ib_wh.quantity::bigint
+                WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::bigint
+                ELSE NULL
+              END AS wh_stock,
               COALESCE(st.qty, 0)::bigint AS store_stock
        FROM naijue_erp.sku s
        JOIN naijue_erp.product p ON p.id = s.product_id
@@ -680,7 +700,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       productName: string;
       sizeGroupId: string;
       sizeOrder: Map<string, { sizeName: string; order: number }>;
-      rows: Map<string, { colorId: string; colorName: string; fitId: string | null; fitName: string | null; sizes: { skuId: string; sizeId: string; sizeName: string; displayOrder: number; whStock: number; storeStock: number }[] }>;
+      rows: Map<string, { colorId: string; colorName: string; fitId: string | null; fitName: string | null; sizes: { skuId: string; sizeId: string; sizeName: string; displayOrder: number; whStock: number | null; storeStock: number }[] }>;
     }>();
 
     for (const r of res.rows) {
@@ -719,7 +739,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         sizeId: szId,
         sizeName: szName,
         displayOrder: ord,
-        whStock: num(r.wh_stock),
+        whStock: nullableNum(r.wh_stock),
         storeStock: num(r.store_stock),
       });
     }
@@ -771,35 +791,26 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE s.product_id = ANY($3::uuid[])
          GROUP BY s.product_id
        ),
+       ${salesNetLinesCte("$4")},
        st_sales AS (
-         SELECT s.product_id,
-                SUM(sl.quantity)::bigint AS sold,
-                SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
-         FROM naijue_erp.sales_header sh
-         JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
-         JOIN naijue_erp.sku s ON s.id = sl.sku_id
-         WHERE sh.status = 'APPROVED'
-           AND sh.hall_id = $2::uuid
-           AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($4::int - 1))
-           AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
-           AND COALESCE(sl.is_gift, false) = false
-           AND s.product_id = ANY($3::uuid[])
-         GROUP BY s.product_id
+         SELECT sn.product_id,
+                SUM(sn.quantity)::bigint AS sold,
+                SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+         FROM sales_net_lines sn
+         WHERE sn.hall_id = $2::uuid
+           AND COALESCE(sn.is_gift, false) = false
+           AND sn.product_id = ANY($3::uuid[])
+         GROUP BY sn.product_id
        ),
        all_sales AS (
-         SELECT s.product_id,
-                SUM(sl.quantity)::bigint AS sold,
-                SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
-         FROM naijue_erp.sales_header sh
-         JOIN retail_halls rh ON rh.id = sh.hall_id
-         JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
-         JOIN naijue_erp.sku s ON s.id = sl.sku_id
-         WHERE sh.status = 'APPROVED'
-           AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($4::int - 1))
-           AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
-           AND COALESCE(sl.is_gift, false) = false
-           AND s.product_id = ANY($3::uuid[])
-         GROUP BY s.product_id
+         SELECT sn.product_id,
+                SUM(sn.quantity)::bigint AS sold,
+                SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+         FROM sales_net_lines sn
+         JOIN retail_halls rh ON rh.id = sn.hall_id
+         WHERE COALESCE(sn.is_gift, false) = false
+           AND sn.product_id = ANY($3::uuid[])
+         GROUP BY sn.product_id
        ),
        last_ship AS (
          SELECT s.product_id, MAX(th.business_date) AS last_ship_date

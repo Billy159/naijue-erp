@@ -508,10 +508,11 @@ export function DispatchReferencePage(p: {
     });
   };
 
-  const setSkuQty = (targetHallId: string, productId: string, skuId: string, raw: string, maxWh: number) => {
+  const setSkuQty = (targetHallId: string, productId: string, skuId: string, raw: string, maxWh: number | null) => {
     const trimmed = raw.trim();
     if (trimmed !== '' && !/^\d+$/.test(trimmed)) return;
-    const n = trimmed === '' ? 0 : Math.min(maxWh, MAX_SKU_QTY, Math.max(0, Number.parseInt(trimmed, 10) || 0));
+    const cap = maxWh === null ? MAX_SKU_QTY : Math.min(maxWh, MAX_SKU_QTY);
+    const n = trimmed === '' ? 0 : Math.min(cap, Math.max(0, Number.parseInt(trimmed, 10) || 0));
     mutateCartHall(targetHallId, cur => {
       if (!cur || cur.pendingTransfer || !cur.productIds.includes(productId)) return cur;
       const nextProdMap = { ...(cur.qtyByProduct[productId] ?? {}) };
@@ -634,7 +635,7 @@ export function DispatchReferencePage(p: {
           p.notify('配货车内款号已更新，正在刷新最新 SKU 库存，请稍候再点生成');
           return;
         }
-        const liveStockBySku = new Map<string, number>();
+        const liveStockBySku = new Map<string, number | null>();
         for (const prod of skuMatrix.products) {
           for (const row of prod.rows) {
             for (const sz of row.sizes) liveStockBySku.set(sz.skuId, sz.whStock);
@@ -642,8 +643,9 @@ export function DispatchReferencePage(p: {
         }
         const rawLines = collectEntryLines(entry);
         const hasOverStock = rawLines.some(l => {
-          const avail = liveStockBySku.get(l.skuId) ?? 0;
-          return l.quantity > avail || l.quantity > MAX_SKU_QTY;
+          if (!liveStockBySku.has(l.skuId)) return true;
+          const avail = liveStockBySku.get(l.skuId);
+          return (avail !== null && avail !== undefined && l.quantity > avail) || l.quantity > MAX_SKU_QTY;
         });
         if (hasOverStock) {
           p.notify('部分规格配货件数超出当前总仓现存（已标红），请核对调整后再生成调拨单');
@@ -779,7 +781,7 @@ export function DispatchReferencePage(p: {
         colorName: string;
         fitId: string | null;
         fitName: string | null;
-        cellBySizeId: Map<string, { skuId: string; whStock: number; storeStock: number }>;
+        cellBySizeId: Map<string, { skuId: string; whStock: number | null; storeStock: number }>;
       }[];
     }>();
     for (const prod of skuMatrix.products) {
@@ -801,7 +803,7 @@ export function DispatchReferencePage(p: {
         }
       }
       for (const r of prod.rows) {
-        const cellBySizeId = new Map<string, { skuId: string; whStock: number; storeStock: number }>();
+        const cellBySizeId = new Map<string, { skuId: string; whStock: number | null; storeStock: number }>();
         for (const s of r.sizes) cellBySizeId.set(s.sizeId, { skuId: s.skuId, whStock: s.whStock, storeStock: s.storeStock });
         sec.rows.push({
           productId: prod.productId,
@@ -1382,16 +1384,18 @@ export function DispatchReferencePage(p: {
                                   const cell = r.cellBySizeId.get(col.sizeId);
                                   if (!cell) return <td key={col.sizeId} className="sz-cell muted">—</td>;
                                   const val = prodQtyMap[cell.skuId] ?? 0;
+                                  const isOverStock = cell.whStock !== null && val > cell.whStock;
+                                  const isKnownZero = cell.whStock !== null && cell.whStock <= 0;
                                   return (
                                     <td key={col.sizeId} className="sz-cell">
-                                      <div className="dr-micro">仓{cell.whStock}/店{cell.storeStock}</div>
+                                      <div className="dr-micro">仓{cell.whStock === null ? '未知' : cell.whStock}/店{cell.storeStock}</div>
                                       <input
                                         className="dr-tc-qty"
                                         inputMode="numeric"
                                         value={val > 0 ? String(val) : ''}
-                                        placeholder={cell.whStock <= 0 ? '—' : ''}
-                                        style={val > cell.whStock ? { borderColor: '#dc2626', color: '#dc2626' } : undefined}
-                                        disabled={(cell.whStock <= 0 && val <= 0) || !!submittingHall || !!activeCartEntry.pendingTransfer}
+                                        placeholder={isKnownZero ? '—' : ''}
+                                        style={isOverStock ? { borderColor: '#dc2626', color: '#dc2626' } : undefined}
+                                        disabled={(isKnownZero && val <= 0) || !!submittingHall || !!activeCartEntry.pendingTransfer}
                                         aria-label={`${r.productCode} ${r.colorName} ${col.sizeName} 配货件数`}
                                         onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value, cell.whStock)}
                                       />
