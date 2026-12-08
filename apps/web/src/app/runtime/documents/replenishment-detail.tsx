@@ -327,7 +327,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const [authorName, setAuthorName] = useState(savedPending?.authorName ?? p.initialPrefill?.authorName ?? p.defaultAuthorName), [note, setNote] = useState(savedPending?.note ?? p.initialPrefill?.note ?? '');
   const [search, setSearch] = useState(''), [loadedQuery, setLoadedQuery] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [searchLoading, setSearchLoading] = useState(false), [previewId, setPreviewId] = useState<string | null>(null);
   const [anchor, setAnchor] = useState<'PRODUCT' | 'color' | 'fit' | null>(null);
-  const [pendingProd, setPendingProd] = useState<ReplenishmentProductStockDto | null>(null), [pendingColor, setPendingColor] = useState(''), [pendingFit, setPendingFit] = useState<string | null>(null), [pendingQty, setPendingQty] = useState<Record<string, number>>({});
+  const [pendingProd, setPendingProd] = useState<ReplenishmentProductStockDto | null>(null), [pendingColor, setPendingColor] = useState(''), [pendingFit, setPendingFit] = useState<string | null | undefined>(undefined), [pendingQty, setPendingQty] = useState<Record<string, number>>({});
   const [editSpec, setEditSpec] = useState<{ rowKey: string; kind: 'color' | 'fit' } | null>(null);
   const [cacheTick, setCacheTick] = useState(0);
   const [rows, setRows] = useState<EditorRow[]>(() => savedPending?.rows ?? []), [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
@@ -422,8 +422,8 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       }, () => { if (!p.scope.signal.aborted && seq === searchSeq.current) setSearchLoading(false); });
     }, 160);
   };
-  const activePendingCol: ReplenishmentProductStockColorDto | null = pendingProd
-    ? (pendingProd.colors.find(c => c.colorName === pendingColor && c.fitName === pendingFit) ?? pendingProd.colors.find(c => c.colorName === pendingColor) ?? pendingProd.colors[0] ?? null)
+  const activePendingCol: ReplenishmentProductStockColorDto | null = pendingProd && pendingColor && pendingFit !== undefined
+    ? (pendingProd.colors.find(c => c.colorName === pendingColor && c.fitName === pendingFit) ?? null)
     : null;
   const flushPendingToRows = (): boolean => {
     if (!pendingProd || !activePendingCol || !Object.values(pendingQty).some(q => q > 0)) return true;
@@ -438,7 +438,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (formLocked) return;
     if (pendingProd) {
       if (!flushPendingToRows()) return;
-      setPendingProd(null); setPendingColor(''); setPendingFit(null);
+      setPendingProd(null); setPendingColor(''); setPendingFit(undefined);
     }
     setSearch(v);
     setEditSpec(null);
@@ -449,18 +449,22 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (pendingProd && !flushPendingToRows()) return;
     productCacheRef.current.set(pr.productId, pr);
     const first = pr.colors[0];
+    const firstColorName = first?.colorName ?? '';
+    const firstColorFits = pr.colors.filter(c => c.colorName === firstColorName);
     setPendingProd(pr);
-    setPendingColor(first?.colorName ?? '');
-    setPendingFit(first?.fitName ?? null);
+    setPendingColor(firstColorName);
+    setPendingFit(firstColorFits.length === 1 ? firstColorFits[0]!.fitName : undefined);
     setPendingQty({});
     setSearch(pr.productCode);
     setAnchor(null);
     requestAnimationFrame(() => {
-      const target = rootRef.current?.querySelector<HTMLElement>('[data-replenish-pending="true"]') ?? rootRef.current?.querySelector<HTMLElement>('[data-replenish-spec="color"]');
+      const target = firstColorFits.length === 1
+        ? (rootRef.current?.querySelector<HTMLElement>('[data-replenish-pending="true"]') ?? rootRef.current?.querySelector<HTMLElement>('[data-replenish-spec="color"]'))
+        : rootRef.current?.querySelector<HTMLElement>('[data-replenish-spec="fit"]');
       target?.focus({ preventScroll: true });
     });
   };
-  const clearPending = () => { setPendingProd(null); setPendingColor(''); setPendingFit(null); setPendingQty({}); setSearch(''); setAnchor(null); };
+  const clearPending = () => { setPendingProd(null); setPendingColor(''); setPendingFit(undefined); setPendingQty({}); setSearch(''); setAnchor(null); };
   const commitPending = (nextFocusSkuId?: string, restoreFocus = true) => {
     if (!pendingProd || !activePendingCol) return false;
     const hasPositive = Object.values(pendingQty).some(q => q > 0);
@@ -642,7 +646,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const renderSpecPicker = (kind: 'color' | 'fit') => {
     const opts = kind === 'color' ? pendingColorOptions : pendingFitOptions;
     const currentVal = kind === 'color' ? pendingColor : (pendingFit ?? '');
-    const displayVal = kind === 'color' ? (pendingColor || '颜色') : (pendingProd ? (pendingFit || '默认') : '版型');
+    const displayVal = kind === 'color' ? (pendingColor || '颜色') : (pendingProd && pendingFit !== undefined ? (pendingFit || '默认') : '版型');
     return (
       <ProposalTrigger spec visible={anchor === kind} close={() => setAnchor(null)} popup={() => (
         <div className="mx-spec-menu" style={{ position: 'relative', width: '100%' }} aria-label={`选择${kind === 'color' ? '颜色' : '版型'}`}>
@@ -657,8 +661,9 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
                     if (cn !== pendingColor) {
                       if (!flushPendingToRows()) { setAnchor(null); return; }
                       setPendingColor(cn);
-                      const firstFit = pendingProd?.colors.find(c => c.colorName === cn)?.fitName ?? null;
-                      setPendingFit(firstFit);
+                      const sameColor = pendingProd?.colors.filter(c => c.colorName === cn) ?? [];
+                      const keepFit = pendingFit !== undefined && sameColor.some(c => c.fitName === pendingFit);
+                      setPendingFit(keepFit ? pendingFit : sameColor.length === 1 ? sameColor[0]!.fitName : undefined);
                     }
                   } else if (v !== pendingFit) {
                     if (!flushPendingToRows()) { setAnchor(null); return; }
