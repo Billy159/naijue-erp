@@ -277,8 +277,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   async resolveTransferWarehouses(hallId: string): Promise<{ readonly fromWarehouseId: string; readonly toWarehouseId: string; readonly hallName: string } | null> {
     if (!UUID_RE.test(hallId)) return null;
+    const normHallId = hallId.toLowerCase();
     const src = await this.resolveSourceWarehouse();
-    if (!src.warehouseId || (src.hallId && hallId === src.hallId)) return null;
+    if (!src.warehouseId || (src.hallId && normHallId === src.hallId.toLowerCase())) return null;
     const res = await this.query(
       `SELECT h.name AS hall_name, dw.id AS target_warehouse_id
        FROM naijue_erp.hall h
@@ -306,6 +307,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     if (!UUID_RE.test(hallId) || !UUID_RE.test(fromWarehouseId) || !UUID_RE.test(toWarehouseId)) {
       throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
     }
+    hallId = hallId.toLowerCase();
+    fromWarehouseId = fromWarehouseId.toLowerCase();
+    toWarehouseId = toWarehouseId.toLowerCase();
     // 严格按 replenishment_config -> warehouse(ORDER BY id) -> hall 顺序仅加 FOR SHARE 锁：
     // 与仓库维护(warehouse FOR UPDATE -> hall FOR SHARE)同序，与营业厅维护(hall FOR UPDATE -> warehouse FOR SHARE)在 warehouse 上共享兼容，绝不死锁
     const reg = await client.query(`SELECT to_regclass('naijue_erp.replenishment_config') IS NOT NULL AS exists`);
@@ -422,8 +426,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   }
 
   async queryList(filter: DispatchReferenceListFilter): Promise<DispatchReferenceListDto> {
-    const targetHallId = filter.hallId && UUID_RE.test(filter.hallId) ? filter.hallId : null;
-    const catId = filter.categoryId && UUID_RE.test(filter.categoryId) ? filter.categoryId : null;
+    const targetHallId = filter.hallId && UUID_RE.test(filter.hallId) ? filter.hallId.toLowerCase() : null;
+    const catId = filter.categoryId && UUID_RE.test(filter.categoryId) ? filter.categoryId.toLowerCase() : null;
     const kw = (filter.keyword ?? "").trim();
     const days = filter.days;
     const page = Math.max(1, Math.trunc(filter.page || 1));
@@ -433,7 +437,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const src = await this.resolveSourceWarehouse(q);
     let targetHallName: string | null = null;
     if (targetHallId) {
-      if (src.hallId && targetHallId === src.hallId) {
+      if (src.hallId && targetHallId === src.hallId.toLowerCase()) {
         throw new DispatchReferenceError("INVALID_HALL", "总仓所属营业厅不支持作为零售门店查询", 400);
       }
       const hr = await q(`SELECT name FROM naijue_erp.hall WHERE id = $1::uuid AND enabled = true`, [targetHallId]);
@@ -1064,9 +1068,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   async getSkuMatrix(hallId: string, productIds: readonly string[]): Promise<DispatchSkuMatrixResultDto | null> {
     if (!UUID_RE.test(hallId)) return null;
-    const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 200);
+    hallId = hallId.toLowerCase();
+    const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)).map(id => id.toLowerCase()))].slice(0, 200);
     const src = await this.resolveSourceWarehouse();
-    if (src.hallId && hallId === src.hallId) return null;
+    if (src.hallId && hallId === src.hallId.toLowerCase()) return null;
     const hallRes = await this.query(
       `SELECT h.id, h.name, dw.id AS target_warehouse_id
        FROM naijue_erp.hall h
