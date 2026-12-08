@@ -71,6 +71,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const labelKindRef = useRef<LabelKind>(labelKind); labelKindRef.current = labelKind;
   const selectedProductIdRef = useRef<string | null>(selectedProductId); selectedProductIdRef.current = selectedProductId;
   const detailFitIdRef = useRef<string>(detailFitId); detailFitIdRef.current = detailFitId;
+  const detailProductIdRef = useRef<string | null>(null); detailProductIdRef.current = detailPriceWs?.productId ?? detailCareWs?.productId ?? null;
   const viewRef = useRef<PageView>(view); viewRef.current = view;
 
   const notify = (msg: string) => p.onToast?.(msg);
@@ -125,8 +126,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const loadProductDetail = async (productId: string, keepFitId?: string, preserveDraft = false, syncCareWidth = false) => {
     const seq = ++detailSeqRef.current;
     setDetailLoading(true);
-    const sameProduct = (detailPriceWs?.productId ?? detailCareWs?.productId) === productId;
+    const sameProduct = detailProductIdRef.current === productId;
     if (!sameProduct) {
+      detailProductIdRef.current = null;
       setDetailPriceWs(null);
       setDetailCareWs(null);
       setDetailFitId('');
@@ -138,6 +140,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
         api.readProductWorkspace(productId, 'CARE_LABEL'),
       ]);
       if (detailSeqRef.current !== seq) return;
+      detailProductIdRef.current = priceWs.productId;
       setDetailPriceWs(priceWs);
       setDetailCareWs(careWs);
       if (!sameProduct || syncCareWidth) {
