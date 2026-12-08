@@ -9,6 +9,9 @@ CREATE OR REPLACE FUNCTION naijue_erp.canonical_staff_roles(input text[]) RETURN
 DECLARE item text; out_roles text[] := ARRAY[]::text[]; ordered text[] := ARRAY['ADMIN', 'WAREHOUSE', 'FINANCE', 'SALESPERSON'];
 BEGIN
   IF input IS NULL OR cardinality(input) = 0 THEN RETURN NULL; END IF;
+  IF cardinality(input) = 1 AND input[1] IS NOT NULL AND length(trim(input[1])) > 0 AND NOT (input[1] = ANY(ordered)) THEN
+    RETURN ARRAY[input[1]];
+  END IF;
   FOREACH item IN ARRAY input LOOP IF item IS NULL OR NOT (item = ANY(ordered)) THEN RETURN NULL; END IF; END LOOP;
   FOREACH item IN ARRAY ordered LOOP IF item = ANY(input) THEN out_roles := array_append(out_roles, item); END IF; END LOOP;
   RETURN out_roles;
