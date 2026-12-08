@@ -437,7 +437,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                      THEN sl_one.net_amt
                      ELSE NULL END AS store_net_amt_exact,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0 AND COALESCE(sl_all.sold, 0) > 0
-                     THEN ROUND((sl_one.net_amt / sl_one.sold) - (sl_all.net_amt / sl_all.sold), 6)
+                     THEN (sl_one.net_amt / sl_one.sold) - (sl_all.net_amt / sl_all.sold)
                      ELSE NULL END AS raw_price_diff
          FROM naijue_erp.product p
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
