@@ -773,7 +773,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       <td className="ui-action-cell">
         {pendingProd && (
           <div className="mx-actions">
-            {p.viewProduct && <button type="button" className="btn" data-t="detail" data-document-product disabled={formLocked} onClick={() => p.viewProduct?.({ id: pendingProd.productId, label: `${pendingProd.productCode} ${pendingProd.productName}` })}>查看</button>}
+            {p.viewProduct && <button type="button" className="btn" data-t="detail" data-document-product disabled={formLocked} onMouseDown={e => e.preventDefault()} onClick={() => p.viewProduct?.({ id: pendingProd.productId, label: `${pendingProd.productCode} ${pendingProd.productName}` })}>查看</button>}
             <button type="button" className="btn" disabled={formLocked} onMouseDown={e => e.preventDefault()} onClick={() => { clearPending(); focusProduct(); }}>删除</button>
           </div>
         )}
