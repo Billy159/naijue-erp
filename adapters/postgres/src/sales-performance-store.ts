@@ -210,10 +210,11 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const input = rawInput as Partial<PushWecomPerformanceInput>, period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now()), triggerKind = input.triggerKind === "TEST" ? "TEST" : "MANUAL";
     const { report, snapshotAt, accountId } = await this.#snapshot(undefined, async query => { const verified = await assertPerformanceActor(query, actor, true), cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period); return { report: computed.report, snapshotAt: computed.snapshotAt, accountId: verified.accountId }; });
     const { logId, webhookUrl } = await runTx(this.#pool, async query => {
+      const verified = await assertPerformanceActor(query, actor, true);
       const cfg = await this.#readRawWecomConfig(query, true);
       requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "企业微信群机器人地址已清空，请重新配置后再推送");
       const id = randomUUID();
-      await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, 'SENDING', NULL, $5::uuid, now())`, [id, triggerKind, period.mode, period.periodKey, accountId]);
+      await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, 'SENDING', NULL, $5::uuid, now())`, [id, triggerKind, period.mode, period.periodKey, verified.accountId]);
       return { logId: id, webhookUrl: cfg.webhookUrl! };
     });
     const hhmm = this.#beijingHhmm(snapshotAt), sendRes = await this.#sender(webhookUrl, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
@@ -226,7 +227,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const readyAndUnclaimed = await this.#snapshot(undefined, async query => {
       const readyRes = await query(`SELECT naijue_erp.standard_business_ready() AS ready`);
       if (readyRes.rows[0]?.ready !== true) return false;
-      const claimedRes = await query(`SELECT 1 FROM naijue_erp.sales_performance_wecom_log WHERE trigger_kind = 'SCHEDULED' AND period_kind = $1 AND period_key = $2 LIMIT 1`, [period.mode, period.periodKey]);
+      const claimedRes = await query(`SELECT 1 FROM naijue_erp.sales_performance_wecom_log WHERE trigger_kind = 'SCHEDULED' AND period_kind = $1 AND period_key = $2 AND (status <> 'SENDING' OR created_at >= now() - interval '2 minutes') LIMIT 1`, [period.mode, period.periodKey]);
       return claimedRes.rows.length === 0;
     });
     if (!readyAndUnclaimed) return false;
@@ -239,6 +240,8 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       const cfg = await this.#readRawWecomConfig(query, true);
       const stillEnabled = period.mode === "DAY" ? cfg.dailyEnabled : period.mode === "WEEK" ? cfg.weeklyEnabled : cfg.monthlyEnabled;
       if (!cfg.webhookUrl || !stillEnabled || cfg.pushTime !== expectedPushTime) return null;
+      const reclaimed = await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = 'SENDING', error_message = NULL, created_at = now() WHERE trigger_kind = 'SCHEDULED' AND period_kind = $1 AND period_key = $2 AND status = 'SENDING' AND created_at < now() - interval '2 minutes' RETURNING id`, [period.mode, period.periodKey]);
+      if (reclaimed.rows.length === 1) return { id: String(reclaimed.rows[0]!.id), webhookUrl: cfg.webhookUrl };
       const ins = await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, 'SCHEDULED', $2, $3, 'SENDING', NULL, NULL, now()) ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' DO NOTHING RETURNING id`, [randomUUID(), period.mode, period.periodKey]);
       return ins.rows.length === 1 ? { id: String(ins.rows[0]!.id), webhookUrl: cfg.webhookUrl } : null;
     });
