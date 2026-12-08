@@ -1062,7 +1062,7 @@ export function DispatchReferencePage(p: {
                         </td>
                         <td className="num">
                           <div>总仓 {item.whStock} 件</div>
-                          <div className="dr-danger">门店压 {item.allStoreStock} 件</div>
+                          <div className="dr-danger">{item.allStoreStockPartial ? `门店已知压 ${item.allStoreStock} 件+` : `门店压 ${item.allStoreStock} 件`}</div>
                         </td>
                         <td className="num"><strong>{item.sold}</strong> 件</td>
                         <td className="num muted">{fmtMoney(item.purchasePrice)}</td>

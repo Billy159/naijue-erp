@@ -429,14 +429,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         return num(b.all_store_stock) - num(a.all_store_stock) || num(a.sold) - num(b.sold) || tie;
       }
       if (targetHallId && filter.tab === "existing") {
-        if (filter.sortBy === "storeStock") return num(b.store_stock) - num(a.store_stock) || num(b.store_sold) - num(a.store_sold) || tie;
+        if (filter.sortBy === "storeStock") return num(b.store_known_stock) - num(a.store_known_stock) || num(b.store_sold) - num(a.store_sold) || tie;
         if (filter.sortBy === "priceDiff") {
           const da = nullableNum(a.store_avg_price) !== null && nullableNum(a.avg_price) !== null ? num(a.store_avg_price) - num(a.avg_price) : -999999;
           const db = nullableNum(b.store_avg_price) !== null && nullableNum(b.avg_price) !== null ? num(b.store_avg_price) - num(b.avg_price) : -999999;
           return db - da || num(b.store_sold) - num(a.store_sold) || tie;
         }
         if (filter.sortBy === "avgPrice") return (nullableNum(b.store_avg_price) ?? -1) - (nullableNum(a.store_avg_price) ?? -1) || tie;
-        return num(b.store_sold) - num(a.store_sold) || num(b.store_stock) - num(a.store_stock) || tie;
+        return num(b.store_sold) - num(a.store_sold) || num(b.store_known_stock) - num(a.store_known_stock) || tie;
       }
       if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || compareDecimalDesc(a.net_amt, b.net_amt) || tie;
       if (filter.sortBy === "avgPrice") return (nullableNum(b.avg_price) ?? -1) - (nullableNum(a.avg_price) ?? -1) || num(b.sold) - num(a.sold) || tie;
@@ -527,12 +527,42 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         });
       }
 
+      // 对当前页商品独立检查全部启用门店的库存覆盖完整性（包含无销量且无余额记录的门店）
+      const covRes = await this.query(
+        `WITH retail_halls AS (
+           SELECT id FROM naijue_erp.hall
+           WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
+         )
+         SELECT pid AS product_id,
+                (
+                  EXISTS (
+                    SELECT 1 FROM retail_halls rh
+                    WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh.id AND w2.enabled = true)
+                  )
+                  OR EXISTS (
+                    SELECT 1
+                    FROM retail_halls rh
+                    JOIN naijue_erp.warehouse w2 ON w2.hall_id = rh.id AND w2.enabled = true
+                    JOIN naijue_erp.sku s2 ON s2.product_id = pid AND s2.enabled = true
+                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
+                    WHERE ib2.sku_id IS NULL
+                      AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                  )
+                ) AS has_unknown
+         FROM unnest($2::uuid[]) AS pid`,
+        [src.hallId, pageProductIds],
+      );
+      const unknownByPid = new Set<string>();
+      for (const r of covRes.rows) {
+        if (r.has_unknown) unknownByPid.add(String(r.product_id));
+      }
+
       for (const pid of pageProductIds) {
         const list = byP.get(pid) ?? [];
         const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || (a.stock ?? Number.MAX_SAFE_INTEGER) - (b.stock ?? Number.MAX_SAFE_INTEGER)).slice(0, 2);
         const topPrice = [...list].filter(s => s.sold >= 2 && s.avgPrice !== null).sort((a, b) => (b.avgPrice ?? 0) - (a.avgPrice ?? 0) || b.sold - a.sold).slice(0, 2);
         const topPress = [...list].filter(s => s.stock !== null && s.stock > 0).sort((a, b) => (b.stock ?? 0) - (a.stock ?? 0) || a.sold - b.sold).slice(0, 2);
-        const hasUnknownStoreStock = list.some(s => s.stock === null);
+        const hasUnknownStoreStock = unknownByPid.has(pid) || list.some(s => s.stock === null);
         topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock });
       }
     }
@@ -652,7 +682,22 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price,
               CASE WHEN SUM(COALESCE(sl.sold, 0)) OVER () > 0
                    THEN ROUND(SUM(COALESCE(sl.net_amt, 0)) OVER () / SUM(COALESCE(sl.sold, 0)) OVER (), 1)
-                   ELSE NULL END AS all_avg_price
+                   ELSE NULL END AS all_avg_price,
+              (
+                EXISTS (
+                  SELECT 1 FROM retail_halls rh2
+                  WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh2.id AND w2.enabled = true)
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM retail_halls rh2
+                  JOIN naijue_erp.warehouse w2 ON w2.hall_id = rh2.id AND w2.enabled = true
+                  JOIN naijue_erp.sku s2 ON s2.product_id = $2::uuid AND s2.enabled = true
+                  LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
+                  WHERE ib2.sku_id IS NULL
+                    AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                )
+              ) AS any_retail_unknown
        FROM retail_halls rh
        LEFT JOIN st_stock ss ON ss.hall_id = rh.id
        LEFT JOIN st_sales sl ON sl.hall_id = rh.id
@@ -664,7 +709,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     let totalSold = 0;
     let totalStock = 0;
     let soldHalls = 0;
-    let hasUnknownStock = false;
+    let hasUnknownStock = Boolean(hRes.rows[0]?.any_retail_unknown);
     const allAvgPrice = hRes.rows[0] ? nullableNum(hRes.rows[0].all_avg_price) : null;
     const stores: DispatchProductHallsDto["stores"][number][] = [];
     for (const r of hRes.rows) {
