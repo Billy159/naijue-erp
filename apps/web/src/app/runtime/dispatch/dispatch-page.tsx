@@ -583,6 +583,28 @@ export function DispatchReferencePage(p: {
     });
   };
 
+  const clearRowSkus = (targetHallId: string, productId: string, skuIds: readonly string[]) => {
+    if (!skuIds.length) return;
+    mutateCartHall(targetHallId, cur => {
+      if (!cur || cur.pendingTransfer || !cur.productIds.includes(productId)) return cur;
+      const prevProdMap = cur.qtyByProduct[productId];
+      if (!prevProdMap) return cur;
+      const nextProdMap = { ...prevProdMap };
+      let changed = false;
+      for (const sid of skuIds) {
+        if (sid in nextProdMap) {
+          delete nextProdMap[sid];
+          changed = true;
+        }
+      }
+      if (!changed) return cur;
+      const nextQty = { ...cur.qtyByProduct };
+      if (Object.keys(nextProdMap).length === 0) delete nextQty[productId];
+      else nextQty[productId] = nextProdMap;
+      return { ...cur, qtyByProduct: nextQty };
+    });
+  };
+
   const clearCart = () => {
     void (async () => {
       const disk = loadCart(p.accountId);
@@ -1438,58 +1460,93 @@ export function DispatchReferencePage(p: {
                           </tr>
                         </thead>
                         <tbody>
-                          {sec.rows.map(r => {
-                            const prodQtyMap = activeCartEntry.qtyByProduct[r.productId] ?? {};
-                            let rSum = 0;
-                            for (const col of sec.sizeColumns) {
-                              const cell = r.cellBySizeId.get(col.sizeId);
-                              if (cell) rSum += prodQtyMap[cell.skuId] ?? 0;
-                            }
-                            return (
-                              <tr key={`${r.productId}-${r.colorId}-${r.fitId ?? ''}`}>
-                                <td className="left">
-                                  <strong>{r.productCode}</strong>
-                                  <div className="dr-sub">{r.productName}</div>
-                                </td>
-                                <td className="left">{r.colorName}</td>
-                                <td className="left muted">{r.fitName ?? '—'}</td>
-                                {sec.sizeColumns.map(col => {
-                                  const cell = r.cellBySizeId.get(col.sizeId);
-                                  if (!cell) return <td key={col.sizeId} className="sz-cell muted">—</td>;
-                                  const val = prodQtyMap[cell.skuId] ?? 0;
-                                  const isOverStock = val > MAX_SKU_QTY || (val > 0 && (cell.whStock === null || val > cell.whStock));
-                                  const isUnavailable = cell.whStock === null || cell.whStock <= 0;
-                                  return (
-                                    <td key={col.sizeId} className="sz-cell">
-                                      <div className="dr-micro">仓{cell.whStock === null ? '未知' : (cell.whStockText ?? cell.whStock)}/店{cell.storeStock === null ? '未知' : (cell.storeStockText ?? cell.storeStock)}</div>
-                                      <input
-                                        className="dr-tc-qty"
-                                        inputMode="numeric"
-                                        value={val > 0 ? String(val) : ''}
-                                        placeholder={isUnavailable ? '—' : ''}
-                                        style={isOverStock ? { borderColor: '#dc2626', color: '#dc2626' } : undefined}
-                                        disabled={(isUnavailable && val <= 0) || !!submittingHall || !!activeCartEntry.pendingTransfer}
-                                        aria-label={`${r.productCode} ${r.colorName} ${col.sizeName} 配货件数`}
-                                        onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value)}
-                                      />
-                                    </td>
-                                  );
-                                })}
-                                <td className="sub-cell">{rSum > 0 ? rSum : ''}</td>
-                                <td className="act-cell">
-                                  <button
-                                    type="button"
-                                    className="btn ghost"
-                                    style={{ height: 24, minHeight: 24, padding: '0 4px', fontSize: 12 }}
-                                    disabled={!!submittingHall || !!activeCartEntry.pendingTransfer}
-                                    onClick={() => removeProductFromCart(activeCartHallId, r.productId)}
-                                  >
-                                    删除
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
+                          {(() => {
+                            const rowCountByProd = new Map<string, number>();
+                            for (const row of sec.rows) rowCountByProd.set(row.productId, (rowCountByProd.get(row.productId) ?? 0) + 1);
+                            const seenProd = new Set<string>();
+                            return sec.rows.map(r => {
+                              const prodQtyMap = activeCartEntry.qtyByProduct[r.productId] ?? {};
+                              let rSum = 0;
+                              const rowSkuIds: string[] = [];
+                              for (const col of sec.sizeColumns) {
+                                const cell = r.cellBySizeId.get(col.sizeId);
+                                if (cell) {
+                                  rowSkuIds.push(cell.skuId);
+                                  rSum += prodQtyMap[cell.skuId] ?? 0;
+                                }
+                              }
+                              const isMultiRow = (rowCountByProd.get(r.productId) ?? 1) > 1;
+                              const isFirstOfProd = !seenProd.has(r.productId);
+                              seenProd.add(r.productId);
+                              return (
+                                <tr key={`${r.productId}-${r.colorId}-${r.fitId ?? ''}`}>
+                                  <td className="left">
+                                    <strong>{r.productCode}</strong>
+                                    <div className="dr-sub">{r.productName}</div>
+                                    {isMultiRow && isFirstOfProd && (
+                                      <button
+                                        type="button"
+                                        className="link"
+                                        style={{ fontSize: 11, color: 'var(--ca-ink-3)', marginTop: 2 }}
+                                        disabled={!!submittingHall || !!activeCartEntry.pendingTransfer}
+                                        onClick={() => removeProductFromCart(activeCartHallId, r.productId)}
+                                      >
+                                        移出整款
+                                      </button>
+                                    )}
+                                  </td>
+                                  <td className="left">{r.colorName}</td>
+                                  <td className="left muted">{r.fitName ?? '—'}</td>
+                                  {sec.sizeColumns.map(col => {
+                                    const cell = r.cellBySizeId.get(col.sizeId);
+                                    if (!cell) return <td key={col.sizeId} className="sz-cell muted">—</td>;
+                                    const val = prodQtyMap[cell.skuId] ?? 0;
+                                    const isOverStock = val > MAX_SKU_QTY || (val > 0 && (cell.whStock === null || val > cell.whStock));
+                                    const isUnavailable = cell.whStock === null || cell.whStock <= 0;
+                                    return (
+                                      <td key={col.sizeId} className="sz-cell">
+                                        <div className="dr-micro">仓{cell.whStock === null ? '未知' : (cell.whStockText ?? cell.whStock)}/店{cell.storeStock === null ? '未知' : (cell.storeStockText ?? cell.storeStock)}</div>
+                                        <input
+                                          className="dr-tc-qty"
+                                          inputMode="numeric"
+                                          value={val > 0 ? String(val) : ''}
+                                          placeholder={isUnavailable ? '—' : ''}
+                                          style={isOverStock ? { borderColor: '#dc2626', color: '#dc2626' } : undefined}
+                                          disabled={(isUnavailable && val <= 0) || !!submittingHall || !!activeCartEntry.pendingTransfer}
+                                          aria-label={`${r.productCode} ${r.colorName} ${col.sizeName} 配货件数`}
+                                          onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value)}
+                                        />
+                                      </td>
+                                    );
+                                  })}
+                                  <td className="sub-cell">{rSum > 0 ? rSum : ''}</td>
+                                  <td className="act-cell">
+                                    {isMultiRow ? (
+                                      <button
+                                        type="button"
+                                        className="btn ghost"
+                                        style={{ height: 24, minHeight: 24, padding: '0 4px', fontSize: 12 }}
+                                        disabled={rSum <= 0 || !!submittingHall || !!activeCartEntry.pendingTransfer}
+                                        onClick={() => clearRowSkus(activeCartHallId, r.productId, rowSkuIds)}
+                                      >
+                                        清行
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="btn ghost"
+                                        style={{ height: 24, minHeight: 24, padding: '0 4px', fontSize: 12 }}
+                                        disabled={!!submittingHall || !!activeCartEntry.pendingTransfer}
+                                        onClick={() => removeProductFromCart(activeCartHallId, r.productId)}
+                                      >
+                                        删除
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            });
+                          })()}
                         </tbody>
                       </table>
                       <div className="dr-tc-foot">
