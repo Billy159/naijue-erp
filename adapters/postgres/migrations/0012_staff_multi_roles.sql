@@ -115,11 +115,36 @@ BEGIN
     EXECUTE next_def;
   END IF;
 
-  SELECT pg_catalog.pg_get_functiondef('naijue_erp.standard_import_row_intent(text,jsonb)'::regprocedure) INTO fn_def;
-  IF fn_def IS NOT NULL AND position('canonical_staff_roles' IN fn_def) = 0 THEN
-    next_def := replace(fn_def, 'IF expected=native_row THEN', 'IF kind=''STAFF'' AND expected->''roles''=''null''::jsonb AND expected->>''role'' IS NOT NULL THEN expected:=expected || jsonb_build_object(''roles'',to_jsonb(naijue_erp.canonical_staff_roles(ARRAY[expected->>''role'']))); END IF; IF expected=native_row THEN');
+  SELECT pg_catalog.pg_get_functiondef('naijue_erp.guard_native_creation_identity()'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('s.roles' IN fn_def) = 0 THEN
+    next_def := replace(fn_def, 's.role IN (''ADMIN'',''WAREHOUSE'')', '(''ADMIN''=ANY(s.roles) OR ''WAREHOUSE''=ANY(s.roles))');
+    next_def := replace(next_def, 's.role=''SALESPERSON''', '''SALESPERSON''=ANY(s.roles)');
     EXECUTE next_def;
   END IF;
+
+  SELECT pg_catalog.pg_get_functiondef('naijue_erp.standard_import_row_intent(text,jsonb)'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('RETURN expected=native_row;' IN fn_def) > 0 AND position('canonical_staff_roles' IN split_part(fn_def, 'RETURN expected=native_row;', 1)) = 0 THEN
+    next_def := replace(fn_def, 'RETURN expected=native_row;', 'IF kind=''STAFF'' AND expected->''roles''=''null''::jsonb AND expected->>''role'' IS NOT NULL THEN expected:=expected || jsonb_build_object(''roles'',to_jsonb(naijue_erp.canonical_staff_roles(ARRAY[expected->>''role'']))); END IF; RETURN expected=native_row;');
+    next_def := replace(next_def, 'IF expected=native_row THEN', 'IF kind=''STAFF'' AND expected->''roles''=''null''::jsonb AND expected->>''role'' IS NOT NULL THEN expected:=expected || jsonb_build_object(''roles'',to_jsonb(naijue_erp.canonical_staff_roles(ARRAY[expected->>''role'']))); END IF; IF expected=native_row THEN');
+    EXECUTE next_def;
+  END IF;
+END $$;
+
+DO $$
+DECLARE proc_oid oid; fn_def text; next_def text;
+BEGIN
+  FOR proc_oid IN
+    SELECT p.oid FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'naijue_erp' AND p.proname IN ('standard_whole_package_command_v2', 'standard_import_master_chunk')
+  LOOP
+    SELECT pg_catalog.pg_get_functiondef(proc_oid) INTO fn_def;
+    IF fn_def IS NOT NULL AND position('attname=''roles''' IN fn_def) = 0 THEN
+      next_def := replace(fn_def, 'AND attgenerated=''''', 'AND attgenerated='''' AND NOT(kind=''STAFF'' AND attname=''roles'' AND NOT(fields ? ''roles''))');
+      next_def := replace(next_def, 'IF actual IS NOT NULL THEN', 'IF kind=''STAFF'' AND expected->''roles''=''null''::jsonb AND expected->>''role'' IS NOT NULL THEN expected:=expected || jsonb_build_object(''roles'',to_jsonb(naijue_erp.canonical_staff_roles(ARRAY[expected->>''role'']))); END IF; IF actual IS NOT NULL THEN');
+      EXECUTE next_def;
+    END IF;
+  END LOOP;
 END $$;
 
 COMMIT;
