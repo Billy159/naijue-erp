@@ -331,6 +331,8 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       if (ambiguousSizes.length) { p.notify(`尺码 ${ambiguousSizes.join('、')} 对应多个规格，无法自动映射，请先删行后重新选择`); return; }
       const oldSkus = new Set(r.sizes.map(s => s.skuId)), remaining = curRows.filter((_, i) => i !== rowIndex), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId)));
       if (r.sizes.some(s => (curQty[s.skuId] ?? 0) > 0 && keepSkus.has(s.skuId))) { p.notify('该行包含与其他行重复的商品规格，无法直接切换，请先删行后重新选择'); return; }
+      const targetSkuIds = new Set(targetCol.sizes.map(ns => ns.skuId));
+      for (const er of remaining) if ((er.productId === pr.productId && er.colorName === targetCol.colorName && er.fitName === targetCol.fitName) || er.sizes.some(s => targetSkuIds.has(s.skuId))) for (const es of er.sizes) { const l = liveSkuInfo.get(es.skuId); if ((curQty[es.skuId] ?? 0) > 0 && (!l || l.sizeName !== es.sizeName || l.colorName !== er.colorName || l.fitName !== er.fitName)) { p.notify('目标规格行包含已停用或规格已变更的商品，请先删行后重新选择'); return; } }
       const cleanedQty: Record<string, number> = { ...curQty }; for (const sid of oldSkus) if (!keepSkus.has(sid)) delete cleanedQty[sid];
       const mappedAdd: Record<string, number> = {};
       for (const ns of targetCol.sizes) { const q = qtyBySizeName.get(ns.sizeName) ?? 0; if (q > 0 && mappedAdd[ns.skuId] === undefined) { mappedAdd[ns.skuId] = q; qtyBySizeName.delete(ns.sizeName); } }
