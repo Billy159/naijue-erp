@@ -95,17 +95,27 @@ function detectFitGrade(fitName: string): FitGrade {
   return 'A';
 }
 
-function normalizeSizeToken(sizeName: string): { readonly height: string | null; readonly alpha: string | null; readonly num: string | null } {
+function normalizeSizeToken(sizeName: string): { readonly height: string | null; readonly alpha: string | null; readonly num: string | null } | null {
   const raw = sizeName.trim().toUpperCase();
-  if (!raw || raw.includes('无尺码') || raw === '均码') return { height: null, alpha: null, num: null };
-  const parts = raw.split('/').map(s => s.trim()).filter(Boolean);
+  if (!raw || raw.includes('无尺码') || raw === '均码') return null;
+  const parts = raw.split('/').map(s => s.trim());
+  if (parts.length === 0 || parts.some(p => !p)) return null;
   let height: string | null = null;
   let alpha: string | null = null;
   let num: string | null = null;
   for (const part of parts) {
-    if (/^(150|155|160|165|170|175|180|185|190|195|200|205)$/.test(part)) height = part;
-    else if (/^(XS|S|M|L|XL|2XL|3XL|4XL|5XL|6XL)$/.test(part)) alpha = part;
-    else if (/^\d{2}$/.test(part)) num = part;
+    if (/^(150|155|160|165|170|175|180|185|190|195|200|205)$/.test(part)) {
+      if (height !== null) return null;
+      height = part;
+    } else if (/^(XS|S|M|L|XL|2XL|3XL|4XL|5XL|6XL)$/.test(part)) {
+      if (alpha !== null) return null;
+      alpha = part;
+    } else if (/^\d{2}$/.test(part)) {
+      if (num !== null) return null;
+      num = part;
+    } else {
+      return null;
+    }
   }
   return { height, alpha, num };
 }
@@ -117,16 +127,16 @@ export function lookupExcelStandardSize(
   sizeName: string,
 ): SizeReferenceEntry | null {
   const grp = sizeGroupName.trim();
-  if (grp.includes('鞋') || grp.includes('童') || grp.includes('配饰')) return null;
+  if (grp.includes('鞋') || grp.includes('童') || grp.includes('配饰') || grp.includes('包')) return null;
   if (grp.includes('裤') && garmentScope === 'TOP') return null;
-  const isWomenGroup = grp.includes('女');
+  const isWomenGroup = grp.includes('女装') || (grp.includes('女') && (grp.includes('上衣') || grp.includes('裤') || grp.includes('西服') || grp.includes('衬衫')));
   const isMenPantsGroup = !isWomenGroup && grp.includes('裤');
-  const isMenTopGroup = !isWomenGroup && !isMenPantsGroup && (grp.includes('男') || grp.includes('上衣') || grp.includes('西服') || grp.includes('衬衫') || grp.includes('通用'));
+  const isMenTopGroup = !isWomenGroup && !isMenPantsGroup && (grp.includes('男装') || grp.includes('上衣') || grp.includes('西服') || grp.includes('衬衫') || grp.includes('通用'));
   if (!isWomenGroup && !isMenPantsGroup && !isMenTopGroup) return null;
 
   const grade = detectFitGrade(fitName);
   const tok = normalizeSizeToken(sizeName);
-  if (!tok.height && !tok.alpha && !tok.num) return null;
+  if (!tok) return null;
 
   // 1. 女装（上装胸围与下装腰围不同，仅支持 A/B/C 版且需明确选择上装或下装）
   if (isWomenGroup) {
