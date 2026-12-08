@@ -65,13 +65,19 @@ export class PostgresTransferUnitOfWork implements TransferUnitOfWork {
       this.runtime27 = checkedRuntime27CommandCapability(options.runtime27);
     }
   }
-  async transaction<T>(work: (tx: TransferTransaction) => Promise<T>): Promise<T> {
+  withBeforeWork(beforeWork: (client: PgSalesClient) => Promise<void>): TransferUnitOfWork {
+    return {
+      transaction: <T>(work: (tx: TransferTransaction) => Promise<T>) => this.transaction(work, beforeWork),
+    };
+  }
+  async transaction<T>(work: (tx: TransferTransaction) => Promise<T>, beforeWork?: (client: PgSalesClient) => Promise<void>): Promise<T> {
     const client = await this.pool.connect(); let tx: PostgresTransferTransaction | undefined;
     let began = false; let commitAttempted = false; let discard: Error | undefined;
     try {
       tx = new PostgresTransferTransaction(client, this.pool, this.runtime27, this.anchorProfile);
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
       if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
+      if (beforeWork) await beforeWork(client);
       const value = await work(tx);
       tx.assertPostingComplete();
       tx.close();
