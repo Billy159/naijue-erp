@@ -3145,11 +3145,39 @@ class FinanceImporter:
                 if cash_paid != 0 and acc_id:
                     po_cash_legs.append((acc_id, cash_paid))
 
-            # Guard against conflicting bridge rows under another supplier (or unattributed zero-reset) BEFORE any zero/live/outlier skip or delete
+            # Serialize with sync_finance_purchase_bridge_supplier trigger on the same PO number
+            # so concurrent purchase_header supplier edits cannot race with bridge writes.
             allowed_other_sups = suppliers_for_num_in_wb.get(num, set())
             bridge_supplier_id = supplier_id
             with self.conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(hashtextextended('naijue:finance-po-bridge:' || %s, 0))", (num,))
+                cur.execute("SELECT supplier_id::text, status, total_amount FROM naijue_erp.purchase_header WHERE number = %s", (num,))
+                live_rows = cur.fetchall()
+                for stale_key in [k for k in self.all_po_keys if k[0] == num]:
+                    self.all_po_keys.discard(stale_key)
+                    self.live_po_totals.pop(stale_key, None)
+                for psup, pst, ptot in live_rows:
+                    pkey = (num, str(psup))
+                    self.all_po_keys.add(pkey)
+                    if pst == "APPROVED":
+                        self.live_po_totals[pkey] = to_dec(ptot)
                 if supplier_id:
+                    cur.execute(
+                        """
+                        SELECT DISTINCT ph.supplier_id::text
+                        FROM naijue_erp.purchase_header ph
+                        JOIN naijue_erp.audit_change ac
+                          ON ac.object_type = 'PURCHASE' AND ac.object_id = ph.id
+                        WHERE ph.number = %s
+                          AND COALESCE(ac.before_values->>'supplierId', ac.before_values->'header'->>'supplierId') = %s
+                          AND ph.supplier_id::text <> %s
+                        """,
+                        (num, supplier_id, supplier_id),
+                    )
+                    for (cur_sup,) in cur.fetchall():
+                        cs = clean_str(cur_sup)
+                        if cs:
+                            self.reassigned_po_targets[(num, supplier_id)].add(cs)
                     cur.execute(
                         "SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id <> %s::uuid",
                         (num, supplier_id),
@@ -3172,6 +3200,11 @@ class FinanceImporter:
                                     f"进货单 {num} 已由供应商 ({supplier_id}) 改派给 ({target_sup})，但本次工作簿同时包含 ({target_sup}) 的同号独立进货单，无法唯一合并，请人工核查"
                                 )
                             bridge_supplier_id = target_sup
+                            # Remove any stale bridge left under the former supplier (e.g. edited before trigger install)
+                            cur.execute(
+                                "DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid",
+                                (num, supplier_id),
+                            )
                         else:
                             raise ValueError(
                                 f"进货单 {num} 存在多个历史改派目标供应商 ({sorted(audit_targets)})，无法唯一归属采购桥接"
