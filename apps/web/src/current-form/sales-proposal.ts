@@ -79,11 +79,7 @@ function signedAmount(raw: string | null | undefined): bigint {
   const abs = amount(neg ? trimmed.slice(1) : trimmed);
   return neg ? -abs : abs;
 }
-// Business rule: reference column & discount basis always use retailPrice ("参考零售价"),
-// falling back to customerPrice only when a product has no retailPrice at all.
-export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice'>): string | null {
-  return product.retailPrice !== null ? product.retailPrice : (product.customerPrice ?? null);
-}
+export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice'>): string | null { return product.retailPrice !== null ? product.retailPrice : (product.customerPrice ?? null); }
 export function effectiveLineEditProduct(edit: NonNullable<SalesProposalSnapshot['lineEdit']>): CurrentFormProduct {
   return edit.original.sourceLine && edit.sku?.id === edit.original.sourceLine.skuId ? edit.original.product : edit.product;
 }
@@ -903,19 +899,7 @@ export class SalesProposalSession {
           // before inserting the row so no background draft mutation can interrupt save/lineEdit.
           const hydrated = scannedProducts.get(result);
           const sameCustomer = !!hydrated && hydrated.customerId === (draft.customer?.id ?? null);
-          const product: CurrentFormProduct = {
-            id: result.sku.productId,
-            code: result.sku.productCode,
-            name: result.sku.productName,
-            retailPrice: hydrated?.product.retailPrice ?? null,
-            minimumPriceAvailability: 'UNAVAILABLE',
-            ...(hydrated?.product.minimumPrice !== undefined ? { minimumPrice: hydrated.product.minimumPrice } : {}),
-            ...(sameCustomer && hydrated.product.customerPrice !== undefined ? { customerPrice: hydrated.product.customerPrice } : {}),
-            ...(sameCustomer && hydrated.product.priceFallbackToRetail !== undefined ? { priceFallbackToRetail: hydrated.product.priceFallbackToRetail } : {}),
-            ...(sameCustomer && hydrated.product.wholesalePrices !== undefined ? { wholesalePrices: hydrated.product.wholesalePrices } : {}),
-            ...(sameCustomer && hydrated.product.lastDealPrice !== undefined ? { lastDealPrice: hydrated.product.lastDealPrice } : {}),
-            ...(sameCustomer && hydrated.product.lastDealDate !== undefined ? { lastDealDate: hydrated.product.lastDealDate } : {}),
-          };
+          const product: CurrentFormProduct = { id: result.sku.productId, code: result.sku.productCode, name: result.sku.productName, retailPrice: hydrated?.product.retailPrice ?? null, minimumPriceAvailability: 'UNAVAILABLE', ...(hydrated?.product.minimumPrice !== undefined ? { minimumPrice: hydrated.product.minimumPrice } : {}), ...(sameCustomer && hydrated.product.customerPrice !== undefined ? { customerPrice: hydrated.product.customerPrice } : {}), ...(sameCustomer && hydrated.product.priceFallbackToRetail !== undefined ? { priceFallbackToRetail: hydrated.product.priceFallbackToRetail } : {}), ...(sameCustomer && hydrated.product.wholesalePrices !== undefined ? { wholesalePrices: hydrated.product.wholesalePrices } : {}), ...(sameCustomer && hydrated.product.lastDealPrice !== undefined ? { lastDealPrice: hydrated.product.lastDealPrice } : {}), ...(sameCustomer && hydrated.product.lastDealDate !== undefined ? { lastDealDate: hydrated.product.lastDealDate } : {}) };
           const lineKey = `local-line-${++this.#nextLine}`;
           const autoDealPrice = defaultDealPriceForProduct(product, draft.customer, this.#scope.identity.role === 'SALESPERSON');
           const ok = this.#edit({ ...draft, lines: existing ? draft.lines.map(row => row === existing ? { ...row, quantity: next } : row)

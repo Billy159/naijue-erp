@@ -57,23 +57,8 @@ export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScop
  const warehouseRead=useRef(0),warehouseBusy=useRef(p.busy);warehouseBusy.current=p.busy;
  useEffect(()=>()=>{warehouseRead.current++;},[session]);
  const [paymentNotice,setPaymentNotice]=useState(''),[hallSyncNotice,setHallSyncNotice]=useState(''),[focusedDiscount,setFocusedDiscount]=useState(false),[priceMenu,setPriceMenu]=useState<{key:string;top?:number;bottom?:number;left:number;maxHeight:number}|null>(null);
- const openPriceMenu=(key:string,el:HTMLInputElement)=>{
-  const rect=el.getBoundingClientRect();
-  const width=224;
-  const left=Math.max(8,Math.min(rect.right-width,window.innerWidth-width-8));
-  const spaceBelow=Math.max(0,window.innerHeight-rect.bottom-12);
-  const spaceAbove=Math.max(0,rect.top-12);
-  const openUp=spaceBelow<300&&spaceAbove>spaceBelow;
-  const maxHeight=Math.max(120,Math.min(320,openUp?spaceAbove:spaceBelow));
-  setPriceMenu(openUp?{key,bottom:window.innerHeight-rect.top+4,left,maxHeight}:{key,top:rect.bottom+4,left,maxHeight});
- };
- useEffect(()=>{
-  if(!priceMenu)return;
-  const dismiss=(e:Event)=>{if(e.type==='scroll'&&e.target instanceof HTMLElement&&e.target.closest('.sale-price-popover'))return;setPriceMenu(null);};
-  window.addEventListener('scroll',dismiss,true);
-  window.addEventListener('resize',dismiss);
-  return()=>{window.removeEventListener('scroll',dismiss,true);window.removeEventListener('resize',dismiss);};
- },[priceMenu]);
+ const openPriceMenu=(key:string,el:HTMLInputElement)=>{const rect=el.getBoundingClientRect(),left=Math.max(8,Math.min(rect.right-224,window.innerWidth-232)),below=Math.max(0,window.innerHeight-rect.bottom-12),above=Math.max(0,rect.top-12),up=below<300&&above>below,maxHeight=Math.max(120,Math.min(320,up?above:below));setPriceMenu(up?{key,bottom:window.innerHeight-rect.top+4,left,maxHeight}:{key,top:rect.bottom+4,left,maxHeight});};
+ useEffect(()=>{if(!priceMenu)return;const dismiss=(e:Event)=>{if(e.type==='scroll'&&e.target instanceof HTMLElement&&e.target.closest('.sale-price-popover'))return;setPriceMenu(null);};window.addEventListener('scroll',dismiss,true);window.addEventListener('resize',dismiss);return()=>{window.removeEventListener('scroll',dismiss,true);window.removeEventListener('resize',dismiss);};},[priceMenu]);
  const [lineQuery,setLineQuery]=useState<{key:string;value:string}|null>(null);
  const [confirm,setConfirm]=useState<{text:string;title:string;confirmLabel?:string;secondaryLabel?:string;apply:()=>void;onSecondary?:()=>void}|null>(null);
  const [undoLine,setUndoLine]=useState<{line:SalesProposalLine;index:number;expectedDraft:SalesProposalSnapshot['draft'];label:string}|null>(null);
