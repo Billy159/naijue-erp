@@ -1169,11 +1169,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
     const stockEntries = hRes.rows
       .map(r => {
-        const hasComparableStock =
-          (r.stock !== null && r.stock !== undefined && r.stock !== "") || Boolean(r.has_known_stock);
-        if (!hasComparableStock) return null;
-        const rawStock =
-          r.stock !== null && r.stock !== undefined && r.stock !== "" ? r.stock : r.known_stock;
+        const hasExactStock = r.stock !== null && r.stock !== undefined && r.stock !== "";
+        const hasPositivePartial = Boolean(r.has_known_stock) && compareDecimalDesc(r.known_stock, "0") < 0;
+        if (!hasExactStock && !hasPositivePartial) return null;
+        const rawStock = hasExactStock ? r.stock : r.known_stock;
         return { hallId: String(r.hall_id), rawStock };
       })
       .filter((x): x is { hallId: string; rawStock: unknown } => x !== null)
