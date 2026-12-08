@@ -631,6 +631,27 @@ test('DOC01 staff, customer and warehouse are selectable before hall; picking wa
     assert.equal(h.session.saveProposal(null), null, 'incomplete lines never bypass ordinary save requirements');
     h.context.clear();
 });
+test('selecting a wholesale customer before hall recalculates existing product prices without aborting on null hall', async () => {
+    const wholesaleCust = ref(21, { code: 'C021', priceTier: 'wholesale7_price' });
+    const h = setup({
+        readSalesReferences: async (query) => page(query.kind === 'customer' ? [wholesaleCust] : [hall]),
+        readProducts: async (query) => page([{
+            ...product,
+            ...(query.customerId === wholesaleCust.id ? { customerPrice: '6.50', priceFallbackToRetail: false } : {}),
+        }]),
+    });
+    const entryKey = h.session.getSnapshot().entries.OUT[0]!.key;
+    await h.session.openEntryPicker('OUT', 'product', entryKey);
+    assert.equal(await h.session.select(product.id), true);
+    assert.equal(h.session.getSnapshot().draft.hall, null);
+    await h.session.openPicker('customer');
+    const apply = h.session.prepareCustomerChange(wholesaleCust.id);
+    assert.ok(apply);
+    assert.equal(await apply(true), true);
+    assert.equal(h.session.getSnapshot().draft.customer?.id, wholesaleCust.id);
+    assert.equal(h.session.getSnapshot().entries.OUT[0]?.dealPrice, '6.50');
+    h.context.clear();
+});
 test('DOC01 nullable-hall staff reads preserve cancellation, superseding search and identity invalidation', async () => {
     const pending: {
         signal: AbortSignal;

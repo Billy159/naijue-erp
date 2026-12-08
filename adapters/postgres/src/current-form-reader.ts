@@ -258,8 +258,8 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
             baseColumns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit`;
           } else if (isSalesperson) {
             const scope = hallPredicate("h.id", grant, values);
-            from = `FROM naijue_erp.customer r JOIN LATERAL (SELECT h.id, h.name, COUNT(*) OVER () AS hall_count FROM naijue_erp.hall h WHERE h.enabled AND ${scope} AND h.default_customer_id = r.id ORDER BY h.name COLLATE "C", h.id LIMIT 1) h ON TRUE`;
-            where = `r.enabled AND (${match("r.name")} OR ${match("r.code")} OR ${match("h.name")})${historicalFilter}`;
+            from = `FROM naijue_erp.customer r JOIN LATERAL (SELECT (array_agg(h.id ORDER BY h.name COLLATE "C", h.id))[1] AS id, (array_agg(h.name ORDER BY h.name COLLATE "C", h.id))[1] AS name, COUNT(*) AS hall_count, BOOL_OR(${match("h.name")}) AS hall_matched FROM naijue_erp.hall h WHERE h.enabled AND ${scope} AND h.default_customer_id = r.id) h ON h.hall_count > 0`;
+            where = `r.enabled AND (${match("r.name")} OR ${match("r.code")} OR h.hall_matched)${historicalFilter}`;
             baseColumns = `r.id, r.name, r.code, CASE WHEN h.hall_count = 1 THEN h.id ELSE NULL::uuid END AS hall_id, CASE WHEN h.hall_count = 1 THEN h.name ELSE NULL::text END AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit`;
           } else {
             from = "FROM naijue_erp.customer r";

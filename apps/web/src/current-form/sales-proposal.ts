@@ -966,7 +966,7 @@ export class SalesProposalSession {
     this.closePicker();
     let consumed = false;
     return (recalculatePrices: boolean) => {
-      if (consumed || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return Promise.resolve(false);
+      if (consumed || this.#state.disposed || !this.#scope.active || (this.#state.draft.hall?.id ?? null) !== expectedHallId) return Promise.resolve(false);
       consumed = true;
       return this.#applyCustomerCandidate(nextCustomer, recalculatePrices);
     };
@@ -1053,14 +1053,14 @@ export class SalesProposalSession {
           try {
             for (let page = 1; page <= 50; page++) {
               const res = await this.#reader.readProducts({ context, search: prod.code, page, pageSize: 20, customerId }, this.#scope.signal);
-              if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
+              if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || (this.#state.draft.hall?.id ?? null) !== expectedHallId) return false;
               const found = res.items.find(item => item.id === pid);
               if (found) { refreshed.set(pid, found); break; }
               if (res.items.length < 20 || BigInt(page * 20) >= res.exactTotal) break;
             }
           } catch { /* Handled below when any target product is missing from refreshed */ }
         }
-        if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
+        if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || (this.#state.draft.hall?.id ?? null) !== expectedHallId) return false;
       }
     } finally {
       if (refreshSeq === this.#customerRefreshSeq) {
