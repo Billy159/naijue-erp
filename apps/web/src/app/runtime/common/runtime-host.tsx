@@ -3,6 +3,7 @@ import {createRoutePresentationOwner} from './route-presentation.ts';
 import {prepareRouteResources} from './route-resources.ts';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import { hasAnyStaffRole, subjectRoles, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import { createPortal } from 'react-dom';
 import {ConfirmDialog} from './confirm-dialog.tsx';
 import {AccountMenuSkeleton,BootLoadingCard,InlineLoadingNotice,renderRouteLoadingSkeleton} from './loading-states.tsx';
@@ -101,7 +102,7 @@ function SessionChrome({ session, accountHost, mayChangeIdentity, notice }: { se
   const ownLoad=passwordOpen&&passwordLoad?.principal===principal?passwordLoad:null;
   const ChangeOwnPasswordDialogView=ownLoad?.view;
   return <>
-  {createPortal(<><AccountMenuView employee={{ id: principal.accountId, name: principal.staffName ?? principal.loginName, role: principal.role }} onChangePassword={openPassword} onLogout={logout} />
+  {createPortal(<><AccountMenuView employee={{ id: principal.accountId, name: principal.staffName ?? principal.loginName, role: principal.role, ...(principal.roles ? { roles: principal.roles } : {}) }} onChangePassword={openPassword} onLogout={logout} />
    {ownLoad?.phase==='loading'&&<InlineLoadingNotice label="正在加载修改密码…" onCancel={closePassword} cancelLabel="取消加载" />}
    {ownLoad?.phase==='error'&&<div><span role="alert">修改密码页面加载失败。</span><button type="button" className="btn" onClick={openPassword}>重试</button><button type="button" className="btn" onClick={reloadPassword}>重新加载页面</button><button type="button" className="btn" onClick={closePassword}>取消</button></div>}
   </>, accountHost)}
@@ -141,7 +142,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   const dialog = options.inventory.ledgerDialog;
   const kind = entry.source.kind === 'HISTORY_REVISION' ? entry.source.documentKind : entry.source.kind;
   if (!activeScope?.active || !activePage || route !== 'inventory' || !dialog.open || !principal
-    || kind === 'SALES' && !options.routes.sales || kind === 'TRANSFER' && !options.routes.transfers || kind === 'PURCHASE' && (!options.routes.transfers || principal.role === 'SALESPERSON') || kind === 'CUTOFF_BASELINE') return false;
+    || kind === 'SALES' && !options.routes.sales || kind === 'TRANSFER' && !options.routes.transfers || kind === 'PURCHASE' && (!options.routes.transfers || !hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE')) || kind === 'CUTOFF_BASELINE') return false;
   sourceNavigation?.abort();
   const controller = new AbortController(); sourceNavigation = controller;
   const active = () => !disposed && !controller.signal.aborted && activeScope.active && scope === activeScope
@@ -177,7 +178,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
  };
  const clearPage = () => { sourceNavigation?.abort(); sourceNavigation = null; dismissLeave();serial++; current?.dispose(); current = null; scope?.dispose(); scope = null; presentation.clear(); page.replaceChildren(); };
  const status = (message: string, retry?: () => void, retryLabel = '重试加载资料') => { page.replaceChildren(); const box = document.createElement('div'); box.className = 'iw-state'; box.setAttribute('role', retry ? 'alert' : 'status'); box.textContent = message; if (retry) { const button = document.createElement('button'); button.className = 'btn'; button.textContent = retryLabel; button.onclick = retry; box.append(' ', button); } page.append(box); };
- const canAccessRoute = (target: string, role: string): boolean => {
+ const canAccessRouteForRole = (target: string, role: string): boolean => {
   if (role === 'SALESPERSON') return !target.startsWith('finance/') && !target.startsWith('settings/') && target !== 'customers' && target !== 'suppliers' && target !== 'purchase' && !target.startsWith('purchase/');
   if (role === 'WAREHOUSE') return !target.startsWith('finance/') && target !== 'settings/finance-categories' && target !== 'settings/staff' && target !== 'settings/accounts';
   if (role === 'FINANCE') {
@@ -194,11 +195,15 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   }
   return true;
  };
- const syncSidebarVisibility = (role: string | null) => {
+ const canAccessRoute = (target: string, subject: RoleSubject): boolean => {
+  const roles = subjectRoles(subject);
+  return roles.length > 0 && roles.some(role => canAccessRouteForRole(target, role));
+ };
+ const syncSidebarVisibility = (subject: RoleSubject | null) => {
   const nav = document.querySelector<HTMLElement>('.sidebar nav');
   if (!nav) return;
   const links = Array.from(nav.querySelectorAll<HTMLAnchorElement>('a[data-route]'));
-  for (const link of links) link.hidden = !!role && !canAccessRoute(link.dataset.route ?? '', role);
+  for (const link of links) link.hidden = !!subject && !canAccessRoute(link.dataset.route ?? '', subject);
   const parents = Array.from(nav.querySelectorAll<HTMLElement>('.nav.parent'));
   for (const parent of parents) {
    let cursor = parent.nextElementSibling, hasVisible = false;
@@ -212,7 +217,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
  async function navigate(next: string, replace = false, historyDelta:number|null=null): Promise<boolean> {
   const principal = session.auth.getSnapshot().principal;
   if (disposed || !principal) return false;
-  if (!canAccessRoute(next, principal.role)) { next = 'inventory'; replace = true; }
+  if (!canAccessRoute(next, principal)) { next = 'inventory'; replace = true; }
   if (next === route && current && scope?.active) {
    if (replace && location.hash !== '#' + next) history.replaceState({ replicaRoutePosition: currentPosition }, '', '#' + next);
    return true;
@@ -263,7 +268,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
  const authChanged = () => {
   const state = session.auth.getSnapshot(), principal = state.principal;
   app.inert = !principal;
-  syncSidebarVisibility(principal?.role ?? null);
+  syncSidebarVisibility(principal ?? null);
   if (!principal) { identity = null; clearPage(); route = ''; return; }
   if (identity !== principal) { identity = principal; clearPage(); route = ''; void navigate(location.hash.slice(1) || 'inventory', true); }
  };

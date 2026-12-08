@@ -3,6 +3,7 @@ import type { AuthenticationAccount, AuthenticationSession, AuthenticationLoginS
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { resolveStaffRoles } from "../../../packages/domain/src/roles.ts";
 import {PostgresCommitNotDispatched} from "./bounded-pool.ts";
 import { booleanValue, integerValue, nullableString, stringValue } from "./codec.ts";
 
@@ -17,7 +18,7 @@ const pgPoolCompatibility: PgPoolCompatibility = true;
 void pgPoolCompatibility;
 const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 const ACCOUNT = `SELECT a.id AS account_id, a.staff_id, a.login_name, a.password_hash, a.login_enabled, a.auth_version,
-  s.role, s.employment_status, s.hall_id, s.name AS staff_name
+  s.role, s.roles, s.employment_status, s.hall_id, s.name AS staff_name
   FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id`;
 const LOGIN_SNAPSHOT = `/* auth:login-snapshot */ SELECT id AS account_id,login_name,password_hash,auth_version
       FROM naijue_erp.user_account WHERE login_name=$1`;
@@ -26,9 +27,12 @@ const decodeLoginSnapshot = (row: Record<string, unknown>): AuthenticationLoginS
 function decodeIdentity(row: Record<string, unknown>): Omit<AuthenticationAccount, 'passwordHash'> {
   const staffName = Object.hasOwn(row, "staff_name") ? stringValue(row.staff_name) : undefined;
   requireDomain(staffName === undefined || staffName.trim().length > 0 && !staffName.includes("\0"), "INVALID_DATABASE_VALUE", "Trusted employee display name must be nonblank text");
+  const role = stringValue(row.role);
+  const rawRoles = Array.isArray(row.roles) ? row.roles.map(stringValue) : undefined;
+  const roles = rawRoles ? resolveStaffRoles(role, rawRoles) : undefined;
   return { accountId: entityId("account", stringValue(row.account_id)), staffId: entityId("staff", stringValue(row.staff_id)),
     loginName: stringValue(row.login_name), loginEnabled: booleanValue(row.login_enabled),
-    authVersion: integerValue(row.auth_version), role: stringValue(row.role), employmentStatus: stringValue(row.employment_status),
+    authVersion: integerValue(row.auth_version), role, ...(roles ? { roles } : {}), employmentStatus: stringValue(row.employment_status),
     hallId: row.hall_id === null ? null : entityId("hall", stringValue(row.hall_id)), hallEnabled: row.hall_enabled === null ? null : booleanValue(row.hall_enabled),
     ...(staffName === undefined ? {} : { staffName }) };
 }
@@ -60,7 +64,7 @@ export class PostgresAuthenticationStore implements AuthenticationStore {
   }
   readPasswordChangeSnapshot(tokenHash: string): Promise<AuthenticationPasswordChangeSnapshot | undefined> {
     return this.snapshot(`/* auth:password-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.password_hash,a.login_enabled,a.auth_version,
-      s.role,s.employment_status,s.hall_id,s.name AS staff_name,h.enabled AS hall_enabled,
+      s.role,s.roles,s.employment_status,s.hall_id,s.name AS staff_name,h.enabled AS hall_enabled,
       se.token_hash,se.account_id AS session_account_id,se.auth_version AS session_auth_version,
       ${stamp('se.created_at')} AS created_at,${stamp('se.expires_at')} AS expires_at,${stamp('se.revoked_at')} AS revoked_at
       FROM naijue_erp.auth_session se JOIN naijue_erp.user_account a ON a.id=se.account_id

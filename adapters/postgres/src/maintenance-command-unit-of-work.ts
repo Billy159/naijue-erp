@@ -3,6 +3,7 @@ import type { MaintenanceCompletion, MaintenanceEvidenceSession, MaintenanceKind
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasStaffRole, tryNormalizeStaffRoles, type StaffRole } from "../../../packages/domain/src/roles.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import { canonicalValuesEqual } from "../../../packages/application/src/validation-primitives.ts";
 import { checkedCategoryOrderEvidence, checkedCategoryOrderResult } from "../../../packages/application/src/catalogue-maintenance-validation.ts";
@@ -54,7 +55,7 @@ export function assertMaintenanceProductImagesPrepared(context: object, pool: Pg
   maintenanceContextClient(context, pool);
   ownedContexts.get(context)!.evidence.assertProductImagesPrepared(completion);
 }
-type Identity = { readonly accountId: string; readonly hallId: string | null; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON" };
+type Identity = { readonly accountId: string; readonly hallId: string | null; readonly role: StaffRole; readonly roles: readonly StaffRole[] };
 const uuid = (value: string): string => entityId("product", value);
 function kind(value: MaintenanceKind): void { requireDomain(maintenanceKinds.includes(value), "FORBIDDEN", "Unknown maintenance family"); }
 function key(value: string): string {
@@ -160,18 +161,19 @@ class Evidence implements MaintenanceEvidenceSession {
   private async current(actor: string, lockRows = true): Promise<Identity> {
     this.assertActive();
     this.bind(actor); if (this.identity) return this.identity;
-    const rows = (await this.query(`/* maintenance:identity */ SELECT a.id AS account_id,a.login_enabled,s.id AS staff_id,s.role,s.employment_status,s.hall_id
+    const rows = (await this.query(`/* maintenance:identity */ SELECT a.id AS account_id,a.login_enabled,s.id AS staff_id,s.role,s.roles,s.employment_status,s.hall_id
       FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id=a.staff_id WHERE a.id=$1::uuid${lockRows ? " FOR SHARE OF a,s" : ""}`, [actor])).rows;
     requireDomain(rows.length === 1, "FORBIDDEN", "Current maintenance identity unavailable"); const row = rows[0]!;
+    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
     requireDomain(row.account_id === actor && typeof row.staff_id === "string" && row.login_enabled === true && row.employment_status === "在职"
-      && (row.role === "ADMIN" || row.role === "FINANCE" || row.role === "WAREHOUSE" || row.role === "SALESPERSON"), "FORBIDDEN", "Current maintenance identity unavailable"); uuid(row.staff_id);
+      && roles !== null, "FORBIDDEN", "Current maintenance identity unavailable"); uuid(row.staff_id);
     const hallId = row.hall_id === null ? null : typeof row.hall_id === "string" ? uuid(row.hall_id) : undefined;
-    requireDomain(hallId !== undefined && (row.role !== "SALESPERSON" || hallId !== null), "FORBIDDEN", "Current maintenance hall unavailable");
+    requireDomain(hallId !== undefined && (!roles!.includes("SALESPERSON") || hallId !== null), "FORBIDDEN", "Current maintenance hall unavailable");
     if (hallId !== null) {
       const halls = (await this.query(`/* maintenance:hall */ SELECT id,enabled FROM naijue_erp.hall WHERE id=$1::uuid${lockRows ? " FOR SHARE" : ""}`, [hallId])).rows;
       requireDomain(halls.length === 1 && halls[0]!.id === hallId && halls[0]!.enabled === true, "FORBIDDEN", "Current maintenance hall unavailable");
     }
-    return this.identity = Object.freeze({ accountId: actor, hallId, role: row.role });
+    return this.identity = Object.freeze({ accountId: actor, hallId, role: roles![0]!, roles: roles! });
   }
   private role(identity: Identity, family: MaintenanceKind, write = true): void {
     if (this.document) {
@@ -179,9 +181,9 @@ class Evidence implements MaintenanceEvidenceSession {
       requireDomain(family === 'PRODUCT' && identity.accountId === actor.accountId && identity.hallId === actor.hallId,
         'FORBIDDEN', 'Delegated append retains the original current document actor'); return;
     }
-    kind(family); requireDomain(identity.role === "ADMIN"
-      || (identity.role === "WAREHOUSE" && family !== "STAFF" && family !== "ACCOUNT")
-      || (identity.role === "FINANCE" && (family === "PAYMENT_METHOD" || family === "PAYMENT_ACCOUNT" || (!write && family === "HALL"))),
+    kind(family); requireDomain(hasStaffRole(identity, "ADMIN")
+      || (hasStaffRole(identity, "WAREHOUSE") && family !== "STAFF" && family !== "ACCOUNT")
+      || (hasStaffRole(identity, "FINANCE") && (family === "PAYMENT_METHOD" || family === "PAYMENT_ACCOUNT" || (!write && family === "HALL"))),
       "FORBIDDEN", "Current role cannot maintain this family");
   }
   async assertAllowed(actor: ActorContext, family: MaintenanceKind, action: string): Promise<void> {

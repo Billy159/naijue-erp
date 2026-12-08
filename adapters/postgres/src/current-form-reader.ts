@@ -12,6 +12,7 @@ import { activeCurrentFormRead, checkedCurrentFormActor, checkedCurrentFormGrant
   parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentSalesReferenceQuery,
   parseCurrentTransferWarehouseQuery, parseCurrentFormBarcodeQuery } from "../../../packages/application/src/current-form-validation.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { effectiveOperationalRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import { runRepeatableReadSnapshot, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
@@ -155,17 +156,19 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
   }
   private async identity(query: Query, actor: ActorContext): Promise<CurrentFormIdentity> {
     const rows = (await query(`/* current-form:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
-      s.role, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
+      s.role, s.roles, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
       FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
       LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid LIMIT 2`, [actor.accountId])).rows;
     if (rows.length !== 1) denied(); const row = rows[0]!;
+    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
+    const opRole = roles ? effectiveOperationalRole({ role: String(row.role), roles }) : null;
     if (row.account_id !== actor.accountId || row.login_enabled !== true || row.employment_status !== "在职"
-      || (row.role !== "ADMIN" && row.role !== "WAREHOUSE" && row.role !== "SALESPERSON")) denied();
+      || (opRole !== "ADMIN" && opRole !== "WAREHOUSE" && opRole !== "SALESPERSON")) denied();
     const hallId = row.hall_id === null ? null : id("hall", row.hall_id);
-    if (hallId !== actor.hallId || (row.role === "SALESPERSON" && hallId === null)
+    if (hallId !== actor.hallId || (roles!.includes("SALESPERSON") && hallId === null)
       || (hallId === null && (row.native_hall_id !== null || row.hall_enabled !== null))
       || (hallId !== null && (row.native_hall_id !== hallId || row.hall_enabled !== true))) denied();
-    return Object.freeze({ accountId: id("account", row.account_id), staffId: id("staff", row.staff_id), role: row.role, hallId });
+    return Object.freeze({ accountId: id("account", row.account_id), staffId: id("staff", row.staff_id), role: opRole, hallId });
   }
   private snapshot<T>(actor: ActorContext, intent: CurrentFormIntent, signal: AbortSignal,
     work: (query: Query, identity: CurrentFormIdentity, grant: CurrentFormReadGrant) => Promise<T>): Promise<T> {

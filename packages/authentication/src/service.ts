@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { entityId } from "../../domain/src/values.ts";
+import { primaryStaffRole, tryNormalizeStaffRoles } from "../../domain/src/roles.ts";
 import type { AuthenticationAccount, AuthenticationDependencies, AuthenticationLoginSnapshot, AuthenticationPrincipal, AuthenticationSession, AuthenticationTransaction, AuthenticationLoginTransaction } from "./ports.ts";
 import { assertAuthenticationActive } from './password-work-gate.ts';
 
@@ -95,16 +96,27 @@ function authenticationRules(dependencies: Pick<AuthenticationDependencies, "now
   };
   function principal(account: Omit<AuthenticationAccount, 'passwordHash'>): AuthenticationPrincipal | null {
     if (account.loginEnabled !== true || !employmentStatuses.has(account.employmentStatus) || !Number.isSafeInteger(account.authVersion) || account.authVersion < 1) return null;
-    const scope = roleHallScopes.get(account.role);
-    if (!scope || (scope === "REQUIRED_HALL" && account.hallId === null)
+    const rawRoles = Array.isArray(account.roles) && account.roles.length > 0 ? account.roles : [account.role];
+    const normalized = tryNormalizeStaffRoles(rawRoles);
+    const roles: readonly string[] = normalized ?? (rawRoles.length > 0 && rawRoles.every(r => typeof r === "string" && r.length > 0) ? Object.freeze([...new Set(rawRoles)]) : []);
+    if (roles.length === 0) return null;
+    let requiresHall = false;
+    for (const r of roles) {
+      const scope = roleHallScopes.get(r);
+      if (!scope) return null;
+      if (scope === "REQUIRED_HALL") requiresHall = true;
+    }
+    if ((requiresHall && account.hallId === null)
       || (account.hallId !== null && account.hallEnabled !== true)
       || (account.hallId === null && account.hallEnabled !== null)) return null;
     try {
       if (typeof account.loginName !== "string" || !account.loginName) return null;
       const hasStaffName = Object.hasOwn(account, "staffName"), staffName = account.staffName;
       if (hasStaffName && (typeof staffName !== "string" || !staffName.trim() || staffName.includes("\0"))) return null;
+      const hasRoles = Object.hasOwn(account, "roles") && Array.isArray(account.roles);
+      const primary = normalized ? primaryStaffRole(normalized) : account.role;
       return Object.freeze({ accountId: entityId("account", account.accountId), staffId: entityId("staff", account.staffId), loginName: account.loginName,
-        role: account.role, hallId: account.hallId === null ? null : entityId("hall", account.hallId), authVersion: account.authVersion,
+        role: primary, ...(hasRoles ? { roles } : {}), hallId: account.hallId === null ? null : entityId("hall", account.hallId), authVersion: account.authVersion,
         ...(hasStaffName && typeof staffName === "string" ? { staffName } : {}) });
     } catch { return null; }
   }

@@ -1,12 +1,13 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
+import { primaryStaffRole, requiresHallForRoles, sameStaffRoles, tryNormalizeStaffRoles, type StaffRole } from "../../domain/src/roles.ts";
 import { requestHash } from "./request-hash.ts";
 import { assertMaintenanceResultMatches, diffMaintenanceFacts, readAuthorizedMaintenanceReceipt } from "./maintenance-helpers.ts";
 import { checkedActionTimestamp, checkedActor, checkedNonBlankName, checkedRequestKey, plainRecord } from "./validation-primitives.ts";
 import type { ActorContext } from "./ports.ts";
 import type { MaintenanceEvidenceSession, MaintenanceJsonObject, MaintenanceResult } from "./maintenance-commit-ports.ts";
 import { accountLoginName, accountMaintenanceFacts, accountPassword, type AccountMaintenanceCredentials, type AccountMaintenanceRecord } from "./account-maintenance-service.ts";
-function facts(row: StaffMaintenanceRecord): MaintenanceJsonObject { return { id: row.id, name: row.name, hall_id: row.hallId, role: row.role, contact: row.contact, employment_status: row.employmentStatus, version: row.version }; }
+function facts(row: StaffMaintenanceRecord): MaintenanceJsonObject { return { id: row.id, name: row.name, hall_id: row.hallId, role: row.role, roles: [...row.roles], contact: row.contact, employment_status: row.employmentStatus, version: row.version }; }
 function timestamp(value: string): string { return checkedActionTimestamp(value, true); }
 export function createStaffMaintenanceService(dependencies: StaffMaintenanceDependencies): StaffMaintenanceService {
   if (typeof dependencies?.unitOfWork?.transaction !== "function" || typeof dependencies?.now !== "function" || typeof dependencies?.newId !== "function" || !Object.hasOwn(dependencies, "credentials")) throw new TypeError("Staff writes require explicit providers");
@@ -58,7 +59,7 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
         }
         if (command.action === "LEAVE" || command.action === "REINSTATE") { if (account) account = { ...account, loginEnabled: false }; }
         requireDomain(staff.employmentStatus === "在职" || account?.loginEnabled !== true, "INVALID_STAFF_ACCOUNT_STATE", "Departed staff cannot sign in");
-        const accessChanged = previous !== undefined && (previous.staff.role !== staff.role || previous.staff.hallId !== staff.hallId || previous.staff.employmentStatus !== staff.employmentStatus);
+        const accessChanged = previous !== undefined && (previous.staff.role !== staff.role || !sameStaffRoles(previous.staff.roles, staff.roles) || previous.staff.hallId !== staff.hallId || previous.staff.employmentStatus !== staff.employmentStatus);
         const accountChanged = account !== null && (oldAccount === null || account.loginName !== oldAccount.loginName || account.loginEnabled !== oldAccount.loginEnabled || password !== null || accessChanged);
         if (accountChanged && oldAccount) {
           requireDomain(oldAccount.version < 2147483647 && oldAccount.authVersion < 2147483647, "VERSION_STORAGE_OVERFLOW", "Account version exhausted");
@@ -87,8 +88,8 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
   } satisfies StaffMaintenanceService);
 }
 
-export interface StaffWriteValues { readonly name: string; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON"; readonly hallId: string | null; readonly contact: string | null }
-export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly version: number }
+export interface StaffWriteValues { readonly name: string; readonly role: StaffRole; readonly roles: readonly StaffRole[]; readonly hallId: string | null; readonly contact: string | null }
+export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly roles: readonly StaffRole[]; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly version: number }
 export interface StaffMaintenanceAggregate { readonly staff: StaffMaintenanceRecord; readonly account: AccountMaintenanceRecord | null }
 export interface StaffAccountInput { readonly id: string | null; readonly expectedVersion: number | null; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string | null }
 export type StaffMaintenanceCommand = { readonly requestKey: string } & (
@@ -125,11 +126,19 @@ export function parseStaffMaintenanceCommand(input: unknown): StaffMaintenanceCo
   const full = action === "CREATE" || action === "EDIT", r = object(input, ["action", "requestKey", ...(action === "CREATE" ? [] : ["id", "expectedVersion"]), ...(full ? ["values", "account"] : [])]), requestKey = checkedRequestKey(r.requestKey);
   const target = action === "CREATE" ? null : id(r.id), expected = action === "CREATE" ? null : version(r.expectedVersion);
   if (!full) return { action, requestKey, id: target!, expectedVersion: expected! };
-  const v = object(r.values, ["name", "role", "hallId", "contact"]);
-  if (v.role !== "ADMIN" && v.role !== "FINANCE" && v.role !== "WAREHOUSE" && v.role !== "SALESPERSON") invalid();
+  const rawValues = r.values;
+  if (!rawValues || typeof rawValues !== "object" || Array.isArray(rawValues)) invalid();
+  const hasRole = Object.hasOwn(rawValues, "role");
+  const hasRoles = Object.hasOwn(rawValues, "roles");
+  if (!hasRole && !hasRoles) invalid();
+  const v = object(rawValues, ["name", ...(hasRole ? ["role"] : []), ...(hasRoles ? ["roles"] : []), "hallId", "contact"]);
+  const normalizedRoles = hasRoles ? tryNormalizeStaffRoles(v.roles) : tryNormalizeStaffRoles([v.role]);
+  if (!normalizedRoles) invalid();
+  const primaryRole = primaryStaffRole(normalizedRoles);
+  if (hasRole && typeof v.role === "string" && !normalizedRoles.includes(v.role as StaffRole)) invalid();
   if (v.contact !== null && (typeof v.contact !== "string" || v.contact.includes("\0") || v.contact.length > 2048)) invalid();
-  const values: StaffWriteValues = { name: checkedNonBlankName(v.name), role: v.role, hallId: v.hallId === null ? null : id(v.hallId), contact: v.contact };
-  if (values.role === "SALESPERSON" && values.hallId === null) invalid();
+  const values: StaffWriteValues = { name: checkedNonBlankName(v.name), role: primaryRole, roles: normalizedRoles, hallId: v.hallId === null ? null : id(v.hallId), contact: v.contact };
+  if (requiresHallForRoles(values.roles) && values.hallId === null) invalid();
   let account: StaffAccountInput | null = null;
   if (r.account !== null) {
     const a = object(r.account, ["id", "expectedVersion", "loginName", "loginEnabled", "password"]); if (typeof a.loginEnabled !== "boolean") invalid();

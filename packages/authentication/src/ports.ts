@@ -9,6 +9,7 @@ export interface AuthenticationAccount {
   readonly loginEnabled: boolean;
   readonly authVersion: number;
   readonly role: string;
+  readonly roles?: readonly string[];
   readonly employmentStatus: string;
   readonly hallId: EntityId<"hall"> | null;
   readonly hallEnabled: boolean | null;
@@ -76,6 +77,7 @@ export interface AuthenticationPrincipal {
   readonly loginName: string;
   readonly staffName?: string;
   readonly role: string;
+  readonly roles?: readonly string[];
   readonly hallId: EntityId<"hall"> | null;
   readonly authVersion: number;
 }

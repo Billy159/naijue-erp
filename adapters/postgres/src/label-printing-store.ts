@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { effectiveOperationalRole, hasAnyStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
@@ -62,16 +63,18 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
   }
 
   private async resolveActor(client: PgSalesClient, actor: ActorContext, requireManage: boolean): Promise<LabelActor> {
-    const row = (await client.query(`/* label:actor */ SELECT a.id, a.login_enabled, s.name AS staff_name, s.role, s.employment_status, s.hall_id FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id WHERE a.id = $1::uuid`, [actor.accountId])).rows[0];
+    const row = (await client.query(`/* label:actor */ SELECT a.id, a.login_enabled, s.name AS staff_name, s.role, s.roles, s.employment_status, s.hall_id FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id WHERE a.id = $1::uuid`, [actor.accountId])).rows[0];
     requireDomain(row && row.login_enabled === true && row.employment_status === "在职", "FORBIDDEN", "当前账号无权使用标签打印");
-    const role = String(row.role) as LabelActor["role"];
-    requireDomain(role === "ADMIN" || role === "WAREHOUSE" || role === "SALESPERSON", "FORBIDDEN", "当前角色无权使用标签打印");
-    if (requireManage) requireDomain(role === "ADMIN" || role === "WAREHOUSE", "FORBIDDEN", "仅管理员和仓库人员可维护标签模板与号型对照");
+    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
+    const subject = { role: String(row.role), roles: roles ?? undefined };
+    const opRole = effectiveOperationalRole(subject);
+    requireDomain(opRole === "ADMIN" || opRole === "WAREHOUSE" || opRole === "SALESPERSON", "FORBIDDEN", "当前角色无权使用标签打印");
+    if (requireManage) requireDomain(hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "仅管理员和仓库人员可维护标签模板与号型对照");
     if (row.hall_id !== null) {
       const h = (await client.query(`SELECT enabled FROM naijue_erp.hall WHERE id = $1::uuid`, [String(row.hall_id)])).rows[0];
       requireDomain(h && h.enabled === true, "FORBIDDEN", "所属营业厅已停用，无权操作");
     }
-    return { accountId: String(row.id), staffName: String(row.staff_name ?? ""), role };
+    return { accountId: String(row.id), staffName: String(row.staff_name ?? ""), role: opRole as LabelActor["role"] };
   }
 
   private async runRead<T>(actor: ActorContext, work: (client: PgSalesClient, auth: LabelActor) => Promise<T>): Promise<T> {

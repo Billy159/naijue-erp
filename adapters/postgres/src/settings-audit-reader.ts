@@ -1,4 +1,5 @@
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole, hasStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
 import { maintenanceKinds } from "../../../packages/application/src/maintenance-commit-ports.ts";
 import type { MaintenanceKind } from "../../../packages/application/src/maintenance-commit-ports.ts";
@@ -100,10 +101,12 @@ export class PostgresSettingsAuditUnitOfWork implements SettingsAuditReader {
     const result = await this.driver.transaction(async context => {
       const { client, evidence } = context;
       await evidence.assertAllowed(actor, "HALL", "LIST"); activeSettingsAudit(signal);
-      const roles = (await client.query(`/* settings-audit:role */ SELECT a.id AS account_id,s.role
+      const roles = (await client.query(`/* settings-audit:role */ SELECT a.id AS account_id,s.role,s.roles
         FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id=a.staff_id WHERE a.id=$1::uuid`, [actor.accountId])).rows;
-      requireDomain(roles.length === 1 && roles[0]!.account_id === actor.accountId && (roles[0]!.role === "ADMIN" || roles[0]!.role === "FINANCE" || roles[0]!.role === "WAREHOUSE"), "FORBIDDEN", "Current log identity unavailable");
-      const role = roles[0]!.role as "ADMIN" | "FINANCE" | "WAREHOUSE";
+      const parsedRoles = roles.length === 1 ? (tryNormalizeStaffRoles(roles[0]!.roles) ?? tryNormalizeStaffRoles([roles[0]!.role])) : null;
+      const subject = roles.length === 1 ? { role: String(roles[0]!.role), roles: parsedRoles ?? undefined } : null;
+      requireDomain(roles.length === 1 && roles[0]!.account_id === actor.accountId && hasAnyStaffRole(subject, "ADMIN", "FINANCE", "WAREHOUSE"), "FORBIDDEN", "Current log identity unavailable");
+      const role: "ADMIN" | "FINANCE" | "WAREHOUSE" = hasStaffRole(subject, "ADMIN") ? "ADMIN" : hasStaffRole(subject, "WAREHOUSE") ? "WAREHOUSE" : "FINANCE";
       let modules = settingsAuditModulesFor(role, query); let memberIds: readonly string[][] = [];
       if (this.core !== undefined) {
         requireDomain(query.module === "ALL" || query.module === "HALL" || query.module === "WAREHOUSE", "FORBIDDEN", "Committed CORE logs are limited to native stores and warehouses");

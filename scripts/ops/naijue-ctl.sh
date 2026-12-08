@@ -20,6 +20,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0009_sales_credit_and_customer_pricing.sql"
   "adapters/postgres/migrations/0010_sales_ar_balance_and_history_index.sql"
   "adapters/postgres/migrations/0011_salesperson_cross_hall_retail.sql"
+  "adapters/postgres/migrations/0012_staff_multi_roles.sql"
 )
 
 remote() {
