@@ -1009,8 +1009,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 12) / sl.sold, 1) ELSE NULL END AS avg_price,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN sl.net_amt / sl.sold ELSE NULL END AS raw_avg_price,
               CASE WHEN SUM(COALESCE(sl.sold, 0)) OVER () > 0
-                   THEN ROUND(ROUND(SUM(COALESCE(sl.net_amt, 0)) OVER (), 12) / SUM(COALESCE(sl.sold, 0)) OVER (), 1)
+                   THEN ROUND(SUM(COALESCE(sl.net_amt, 0)) OVER () / SUM(COALESCE(sl.sold, 0)) OVER (), 1)
                    ELSE NULL END AS all_avg_price,
+              SUM(COALESCE(sl.sold, 0)) OVER () AS total_sold,
+              SUM(COALESCE(ss.qty, 0)) OVER () AS total_stock,
               (
                 EXISTS (
                   SELECT 1 FROM retail_halls rh2
@@ -1033,8 +1035,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       [src.hallId, productId, days],
     );
 
-    let totalSold = 0;
-    let totalStock = 0;
+    const totalSold = hRes.rows[0] ? num(hRes.rows[0].total_sold) : 0;
+    const totalStock = hRes.rows[0] ? num(hRes.rows[0].total_stock) : 0;
     let soldHalls = 0;
     let hasUnknownStock = Boolean(p.any_retail_unknown || hRes.rows[0]?.any_retail_unknown);
     const allAvgPrice = hRes.rows[0] ? nullableNum(hRes.rows[0].all_avg_price) : null;
@@ -1044,8 +1046,6 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const knownStock = num(r.known_stock);
       const stock = nullableNum(r.stock);
       if (stock === null) hasUnknownStock = true;
-      totalSold += sold;
-      totalStock += knownStock;
       if (sold > 0) soldHalls++;
       stores.push({
         hallId: String(r.hall_id),
