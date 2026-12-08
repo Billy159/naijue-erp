@@ -26,6 +26,7 @@ export interface DispatchTopStoreDto {
   readonly hallName: string;
   readonly sold: number;
   readonly stock: number | null;
+  readonly knownStock?: number;
   readonly avgPrice: number | null;
 }
 

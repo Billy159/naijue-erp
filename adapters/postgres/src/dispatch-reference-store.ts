@@ -70,27 +70,34 @@ function dateStr(v: unknown): string | null {
   return s ? s.slice(0, 10) : null;
 }
 
-// 统一计算已审核销货行净额：已分摊行用原值，未分摊正金额销售行按剩余未分摊整单折让按比例分摊（退货负金额行不分配负折让）
+// 统一计算已审核销货净额：先按 (sales_id, product_id) 合并同行金额，再对未分摊正金额按剩余整单折让先乘后除分摊，消除同单同款 1/3 循环小数尾差
 function salesNetLinesCte(daysParam: string): string {
-  return `sales_net_lines AS (
-    SELECT sh.hall_id, s.product_id, sl.quantity, sl.is_gift,
-           sl.line_amount - COALESCE(
-             sl.allocated_discount,
-             CASE
-               WHEN sl.line_amount > 0
-                AND GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0)) OVER (PARTITION BY sh.id)) > 0
-                AND SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) OVER (PARTITION BY sh.id) > 0
-               THEN (sl.line_amount / SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) OVER (PARTITION BY sh.id))
-                    * GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0)) OVER (PARTITION BY sh.id))
-               ELSE 0
-             END
-           ) AS net_line_amt
+  return `sales_order_totals AS (
+    SELECT sh.id AS sales_id, sh.hall_id,
+           GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0))) AS unalloc_discount,
+           SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) AS unalloc_pos_sum
     FROM naijue_erp.sales_header sh
     JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
-    JOIN naijue_erp.sku s ON s.id = sl.sku_id
     WHERE sh.status = 'APPROVED'
       AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - (${daysParam}::int - 1))
       AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
+    GROUP BY sh.id, sh.hall_id, sh.order_discount
+  ),
+  sales_net_lines AS (
+    SELECT ot.hall_id, s.product_id,
+           SUM(sl.quantity)::bigint AS quantity,
+           false AS is_gift,
+           SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))
+           - CASE
+               WHEN ot.unalloc_discount > 0 AND ot.unalloc_pos_sum > 0
+               THEN (SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) * ot.unalloc_discount) / ot.unalloc_pos_sum
+               ELSE 0
+             END AS net_line_amt
+    FROM sales_order_totals ot
+    JOIN naijue_erp.sales_line sl ON sl.sales_id = ot.sales_id AND sl.is_current = true
+    JOIN naijue_erp.sku s ON s.id = sl.sku_id
+    WHERE COALESCE(sl.is_gift, false) = false
+    GROUP BY ot.sales_id, ot.hall_id, ot.unalloc_discount, ot.unalloc_pos_sum, s.product_id
   )`;
 }
 
@@ -490,6 +497,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          SELECT pr.product_id,
                 rh.id AS hall_id, rh.name AS hall_name,
                 COALESCE(sl.sold, 0)::bigint AS sold,
+                COALESCE(ss.qty, 0)::bigint AS known_stock,
                 CASE
                   WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh.id AND w2.enabled = true) THEN NULL
                   WHEN EXISTS (
@@ -512,18 +520,22 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       );
 
       // 由于 FULL OUTER JOIN 可能在 rh 未匹配时缺失 hall_name，直接改为显式 CROSS/UNION 更安全
-      const byP = new Map<string, DispatchTopStoreDto[]>();
+      const byP = new Map<string, (DispatchTopStoreDto & { readonly _knownStock: number })[]>();
       for (const r of detailRes.rows) {
         if (!r.hall_id || !r.hall_name) continue;
         const pid = String(r.product_id);
         let arr = byP.get(pid);
         if (!arr) { arr = []; byP.set(pid, arr); }
+        const stock = nullableNum(r.stock);
+        const knownStock = num(r.known_stock);
         arr.push({
           hallId: String(r.hall_id),
           hallName: String(r.hall_name),
           sold: num(r.sold),
-          stock: nullableNum(r.stock),
+          stock,
+          ...(stock === null && knownStock > 0 ? { knownStock } : {}),
           avgPrice: nullableNum(r.avg_price),
+          _knownStock: knownStock,
         });
       }
 
@@ -559,9 +571,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
       for (const pid of pageProductIds) {
         const list = byP.get(pid) ?? [];
-        const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || (a.stock ?? Number.MAX_SAFE_INTEGER) - (b.stock ?? Number.MAX_SAFE_INTEGER)).slice(0, 2);
-        const topPrice = [...list].filter(s => s.sold >= 2 && s.avgPrice !== null).sort((a, b) => (b.avgPrice ?? 0) - (a.avgPrice ?? 0) || b.sold - a.sold).slice(0, 2);
-        const topPress = [...list].filter(s => s.stock !== null && s.stock > 0).sort((a, b) => (b.stock ?? 0) - (a.stock ?? 0) || a.sold - b.sold).slice(0, 2);
+        const strip = ({ _knownStock: _, ...dto }: DispatchTopStoreDto & { readonly _knownStock: number }): DispatchTopStoreDto => dto;
+        const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || (a.stock ?? Number.MAX_SAFE_INTEGER) - (b.stock ?? Number.MAX_SAFE_INTEGER)).slice(0, 2).map(strip);
+        const topPrice = [...list].filter(s => s.sold >= 2 && s.avgPrice !== null).sort((a, b) => (b.avgPrice ?? 0) - (a.avgPrice ?? 0) || b.sold - a.sold).slice(0, 2).map(strip);
+        const topPress = [...list].filter(s => s._knownStock > 0).sort((a, b) => b._knownStock - a._knownStock || a.sold - b.sold).slice(0, 2).map(strip);
         const hasUnknownStoreStock = unknownByPid.has(pid) || list.some(s => s.stock === null);
         topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock });
       }
@@ -622,11 +635,28 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 FROM naijue_erp.inventory_balance ib
                 JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
                 WHERE s.product_id = p.id AND $2::uuid IS NOT NULL AND ib.warehouse_id = $2::uuid
-              ), 0) AS wh_stock
+              ), 0) AS wh_stock,
+              (
+                EXISTS (
+                  SELECT 1 FROM naijue_erp.hall rh2
+                  WHERE rh2.enabled = true AND ($3::uuid IS NULL OR rh2.id <> $3::uuid)
+                    AND NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh2.id AND w2.enabled = true)
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM naijue_erp.hall rh2
+                  JOIN naijue_erp.warehouse w2 ON w2.hall_id = rh2.id AND w2.enabled = true
+                  JOIN naijue_erp.sku s2 ON s2.product_id = p.id AND s2.enabled = true
+                  LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
+                  WHERE rh2.enabled = true AND ($3::uuid IS NULL OR rh2.id <> $3::uuid)
+                    AND ib2.sku_id IS NULL
+                    AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                )
+              ) AS any_retail_unknown
        FROM naijue_erp.product p
        LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
        WHERE p.id = $1::uuid AND p.deleted_at IS NULL`,
-      [productId, src.warehouseId],
+      [productId, src.warehouseId, src.hallId],
     );
     const p = pRes.rows[0];
     if (!p) return null;
@@ -709,7 +739,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     let totalSold = 0;
     let totalStock = 0;
     let soldHalls = 0;
-    let hasUnknownStock = Boolean(hRes.rows[0]?.any_retail_unknown);
+    let hasUnknownStock = Boolean(p.any_retail_unknown || hRes.rows[0]?.any_retail_unknown);
     const allAvgPrice = hRes.rows[0] ? nullableNum(hRes.rows[0].all_avg_price) : null;
     const stores: DispatchProductHallsDto["stores"][number][] = [];
     for (const r of hRes.rows) {

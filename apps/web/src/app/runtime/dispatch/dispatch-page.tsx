@@ -768,7 +768,7 @@ export function DispatchReferencePage(p: {
 
   // 按尺码组把配货车当前门店的 SKU 矩阵合并成连续的调拨单风格表格（按 colorId/fitId/sizeId 严格对齐，防同名覆盖）
   const skuSections = useMemo(() => {
-    if (!skuMatrix) return [];
+    if (!skuMatrix || skuMatrix.hallId !== activeCartHallId) return [];
     const byGroup = new Map<string, {
       sizeGroupId: string;
       sizeColumns: { sizeId: string; sizeName: string }[];
@@ -818,7 +818,7 @@ export function DispatchReferencePage(p: {
       }
     }
     return [...byGroup.values()];
-  }, [skuMatrix]);
+  }, [skuMatrix, activeCartHallId]);
 
   const sortBtn = (label: string, key: DispatchSortKey) => {
     const active = sortBy === key;
@@ -1073,7 +1073,7 @@ export function DispatchReferencePage(p: {
                         </td>
                         <td>
                           {item.topPressStores.length ? item.topPressStores.map(s => (
-                            <div key={s.hallId}><strong>{s.hallName}</strong> 压{s.stock}件（卖{s.sold}）</div>
+                            <div key={s.hallId}><strong>{s.hallName}</strong> 压{s.stock === null ? `${s.knownStock ?? 0}+` : s.stock}件（卖{s.sold}）</div>
                           )) : <span className="muted">—</span>}
                         </td>
                         <td>
@@ -1427,7 +1427,7 @@ export function DispatchReferencePage(p: {
                     </div>
                   ))}
 
-                  {skuMatrix && !skuLoading && !skuError && (() => {
+                  {skuMatrix && skuMatrix.hallId === activeCartHallId && !skuLoading && !skuError && (() => {
                     const queriedSet = new Set(skuMatrixQueriedIds);
                     const liveProdSet = new Set(skuMatrix.products.map(pr => pr.productId));
                     const liveSkuSet = new Set<string>();
