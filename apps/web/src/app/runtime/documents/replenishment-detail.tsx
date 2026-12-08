@@ -369,7 +369,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
           if (hit) {
             const k = `${hit.pr.productId}|${hit.col.colorName}|${hit.col.fitName ?? ''}`;
             const prev = rebuilt.get(k), nextSizes = prev ? [...prev.sizes] : [];
-            for (const s of hit.col.sizes) if (!nextSizes.some(x => x.skuId === s.skuId)) nextSizes.push({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock });
+            for (const s of hit.col.sizes) if ((!initialSkuSet.has(s.skuId) || curSkus.has(s.skuId)) && !nextSizes.some(x => x.skuId === s.skuId)) nextSizes.push({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock });
             rebuilt.set(k, { productId: hit.pr.productId, productCode: hit.pr.productCode, productName: hit.pr.productName, colorName: hit.col.colorName, fitName: hit.col.fitName, sizes: nextSizes });
           } else {
             const k = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
