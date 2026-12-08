@@ -3164,19 +3164,23 @@ class FinanceImporter:
                         raise ValueError(
                             f"进货单 {num} 在采购桥接表中已关联到其他历史供应商 ({other_sups[0]})，与当前供应商 ({supplier_id}) 冲突；请先人工核查并清理旧桥接记录后再重导"
                         )
-                    has_moved_live_bridge = any(
-                        s not in allowed_other_sups and (num, s) in self.all_po_keys for s in bridge_other_sups
-                    )
-                    audit_targets = getattr(self, "reassigned_po_targets", {}).get((num, supplier_id), set()) - allowed_other_sups
-                    if (num, supplier_id) not in self.all_po_keys:
-                        if has_moved_live_bridge or (audit_targets and cash_paid == 0):
+                    audit_targets = getattr(self, "reassigned_po_targets", {}).get((num, supplier_id), set())
+                    if (num, supplier_id) not in self.all_po_keys and audit_targets:
+                        if cash_paid == 0:
                             reassigned_live_po = True
-                        elif len(audit_targets) == 1 and cash_paid != 0:
-                            # PO supplier was edited A -> B before the first finance import; record historical cash under B.
-                            bridge_supplier_id = next(iter(audit_targets))
-                        elif len(audit_targets) > 1 and cash_paid != 0:
+                        elif len(audit_targets) == 1:
+                            target_sup = next(iter(audit_targets))
+                            if target_sup in allowed_other_sups:
+                                raise ValueError(
+                                    f"进货单 {num} 已由供应商 ({supplier_id}) 改派给 ({target_sup})，但本次工作簿同时包含 ({target_sup}) 的同号独立进货单，无法唯一合并现付 ({cash_paid})，请人工核查"
+                                )
+                            if target_sup in bridge_other_sups:
+                                reassigned_live_po = True
+                            else:
+                                bridge_supplier_id = target_sup
+                        else:
                             raise ValueError(
-                                f"进货单 {num} 存在多个历史改派目标供应商 ({sorted(audit_targets)})，无法唯一归属首导采购现付 ({cash_paid})"
+                                f"进货单 {num} 存在多个历史改派目标供应商 ({sorted(audit_targets)})，无法唯一归属采购现付 ({cash_paid})"
                             )
             if reassigned_live_po:
                 # Live ERP purchase_header already moved this PO number to another supplier (and trigger moved its bridge row).
