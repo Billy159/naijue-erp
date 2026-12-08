@@ -35,6 +35,7 @@ async function generateNewSkuMainBarcodes(tx: ProductMaintenanceTransaction, pro
   for (const sku of targets) {
     const fit = fits.get(sku.fitId) ?? null;
     const sizeCode = sizes.get(sku.sizeId) ?? null;
+    if (selectedScheme !== BARCODE_SCHEMES.y2026 && sizeCode === "900") continue;
     try {
       const raw = generateSkuBarcode({ schemeId: selectedScheme, productSegment: product.systemItemCode, fitCode: fit, colorCode: colors.get(sku.colorId) ?? null, sizeCode });
       pending.push({ sku, raw });
