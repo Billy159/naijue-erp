@@ -132,19 +132,20 @@ export function lookupExcelStandardSize(
     return { offlineModel: `${h}/${base + step}${letter}`, offlineSpec: a };
   }
 
-  // 2. 男装裤子（29–40 / 42 数字码）
-  if (tok.num && MEN_PANTS_NUMERIC[tok.num] && (grp.includes('裤') || garmentScope === 'BOTTOM')) {
-    return { offlineModel: MEN_PANTS_NUMERIC[tok.num]!, offlineSpec: tok.num };
+  // 2. 男装裤子（29–40 / 42 数字码）与按身高档下装（旧西裤 801–830）；裤装未命中时不回退男装上衣胸围
+  if (grp.includes('裤') || garmentScope === 'BOTTOM') {
+    if (tok.num && MEN_PANTS_NUMERIC[tok.num]) {
+      return { offlineModel: MEN_PANTS_NUMERIC[tok.num]!, offlineSpec: tok.num };
+    }
+    if (tok.height) {
+      const table = grade === 'C' || grade === 'D' ? MEN_BOTTOM_BY_HEIGHT_C : grade === 'B' ? MEN_BOTTOM_BY_HEIGHT_B : MEN_BOTTOM_BY_HEIGHT_A;
+      const hit = table[tok.height];
+      if (hit) return { offlineModel: hit[0], offlineSpec: hit[1] };
+    }
+    return null;
   }
 
-  // 3. 男装按身高档下装（旧西裤 801–830）
-  if (garmentScope === 'BOTTOM' && tok.height) {
-    const table = grade === 'C' || grade === 'D' ? MEN_BOTTOM_BY_HEIGHT_C : grade === 'B' ? MEN_BOTTOM_BY_HEIGHT_B : MEN_BOTTOM_BY_HEIGHT_A;
-    const hit = table[tok.height];
-    if (hit) return { offlineModel: hit[0], offlineSpec: hit[1] };
-  }
-
-  // 4. 男装上衣（160/XS–205/6XL 或 44–62，按 A/B/C/D 版型胸围 +4cm 递增）
+  // 3. 男装上衣（160/XS–205/6XL 或 44–62，按 A/B/C/D 版型胸围 +4cm 递增）
   const row = MEN_TOP_HEIGHTS.find(([h, a, eu]) => (tok.height && h === tok.height) || (tok.alpha && a === tok.alpha) || (tok.num && eu === tok.num));
   if (row) {
     const [h, , eu, chestA] = row;

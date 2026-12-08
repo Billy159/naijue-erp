@@ -120,6 +120,12 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const loadProductDetail = async (productId: string, keepFitId?: string) => {
     const seq = ++detailSeqRef.current;
     setDetailLoading(true);
+    if ((detailPriceWs?.productId ?? detailCareWs?.productId) !== productId) {
+      setDetailPriceWs(null);
+      setDetailCareWs(null);
+      setDetailFitId('');
+      setDetailDraft({});
+    }
     try {
       const [priceWs, careWs] = await Promise.all([
         api.readProductWorkspace(productId, 'PRICE_TAG'),
@@ -375,7 +381,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     finally { setSavingDefaults(false); }
   };
 
-  const detailBaseWs = detailPriceWs ?? detailCareWs;
+  const rawDetailBaseWs = detailPriceWs ?? detailCareWs;
+  const detailBaseWs = rawDetailBaseWs && rawDetailBaseWs.productId === selectedProductId ? rawDetailBaseWs : null;
   const detailFitName = detailBaseWs?.fits.find(f => f.fitId === detailFitId)?.fitName ?? '';
 
   return (

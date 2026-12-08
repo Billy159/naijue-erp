@@ -916,7 +916,8 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   assert.match(winPs1, /version=10;paperSize='241x140mm'/);
   assert.ok(winPs1.includes("if($req.method -eq 'POST' -and $req.path -eq '/printer-preferences')"));
   assert.ok(winPs1.includes("if([string]$n -ceq $want){$matched=[string]$n; break}"));
-  assert.ok(winPs1.includes("Start-Process -FilePath $rundll -ArgumentList @('printui.dll,PrintUIEntry','/e','/n',$matched)"));
+  assert.ok(winPs1.includes("Join-Path $env:WINDIR 'System32\\rundll32.exe'"));
+  assert.ok(winPs1.includes("Start-Process -FilePath $rundll -ArgumentList ('printui.dll,PrintUIEntry /e /n ' + $quotedPrinter)"));
   assert.doesNotMatch(winPs1, /\$p\.footer|制单人|审核人|打印人|签收人/);
 
   const origFetch = globalThis.fetch;
