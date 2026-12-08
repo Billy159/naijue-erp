@@ -33,6 +33,17 @@ const formatPlainSigned = (num: number) => Math.abs(num) < 0.005 ? '0.00' : num 
 const isZeroDecimal = (s: string | undefined | null) => !s || /^-?0+(?:\.0+)?$/.test(s.trim());
 const absDecimal = (s: string) => { const t = s.trim(); return t.startsWith('-') ? t.slice(1) : t; };
 const negateDecimal = (s: string) => { const t = s.trim(); return isZeroDecimal(t) ? '0.00' : t.startsWith('-') ? t.slice(1) : `-${t}`; };
+const toMinorBig = (s: string | undefined | null): bigint => {
+  const m = /^\s*(-)?(\d+)(?:\.(\d{1,2}))?\s*$/.exec(s ?? '0');
+  if (!m) return 0n;
+  const v = BigInt(m[2]!) * 100n + BigInt((m[3] ?? '').padEnd(2, '0'));
+  return m[1] ? -v : v;
+};
+const formatExactMoney = (minor: bigint): string => {
+  const neg = minor < 0n, abs = neg ? -minor : minor;
+  const intPart = (abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${neg ? '-' : ''}${intPart}.${String(abs % 100n).padStart(2, '0')}`;
+};
 
 /* 1. 经营利润表 */
 export function FinanceProfitPage(props: FinanceReportCommonProps) {
@@ -421,7 +432,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   })();
 
   const partyKindOptions: readonly FinanceSelectOption[] = [{ value: 'SUPPLIER', label: '供应商' }, { value: 'CUSTOMER', label: '客户' }];
-  const totalReceivableAll = report ? (Number(report.summary.totalCustomerReceivable) + Number(report.summary.totalSupplierReceivable ?? 0)).toFixed(2) : '0.00';
+  const totalReceivableAllText = report ? formatExactMoney(toMinorBig(report.summary.totalCustomerReceivable) + toMinorBig(report.summary.totalSupplierReceivable)) : '0.00';
 
   const renderLedgerView = () => {
     if (!selectedParty) return null;
@@ -577,7 +588,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
               <span>共 <strong>{report.rows.length}</strong> 户（<strong>{report.summary.activePartyCount}</strong> 户有余额）</span>
               <span>我欠供应商 <strong className="fin-neg">¥{formatMoney(report.summary.totalSupplierPayable)}</strong></span>
               {Number(report.summary.totalCustomerPayable ?? 0) > 0 && <span>我欠客户/往来 <strong className="fin-neg">¥{formatMoney(report.summary.totalCustomerPayable)}</strong></span>}
-              <span>对方欠我 <strong className="fin-blue">¥{formatMoney(totalReceivableAll)}</strong></span>
+              <span>对方欠我 <strong className="fin-blue">¥{totalReceivableAllText}</strong></span>
             </div></div>
           )}
         </>
