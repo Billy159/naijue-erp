@@ -1277,7 +1277,15 @@ export class SalesProposalSession {
       const retainHistoricalIdentity = this.#savedSignedSale && !!row.sourceLine;
       const { sourceLine: _oldSource, ...rest } = row;
       const base = retainHistoricalIdentity ? row : { ...rest, key: `local-line-${++this.#nextLine}` };
-      const nextProduct = retainHistoricalIdentity ? row.product : updated;
+      const nextProduct: CurrentFormProduct = retainHistoricalIdentity
+        ? {
+            ...row.product,
+            ...(updated.minimumPrice !== undefined ? { minimumPrice: updated.minimumPrice } : {}),
+            wholesalePrices: updated.wholesalePrices ?? [],
+            lastDealPrice: updated.lastDealPrice ?? null,
+            lastDealDate: updated.lastDealDate ?? null,
+          }
+        : updated;
       const nextRow = row.isGift === true
         ? { ...base, product: nextProduct }
         : { ...base, product: nextProduct, dealPrice: recalcDealPriceForProduct(updated), pricingRule: 'UNIT_PRICE' as const, discount: '' };
@@ -1291,7 +1299,18 @@ export class SalesProposalSession {
     const currentEdit = this.#state.lineEdit;
     const retainEditHistorical = !!currentEdit && this.#savedSignedSale && !!currentEdit.original.sourceLine && currentEdit.sku?.id === currentEdit.original.sourceLine.skuId;
     const recalcEditUpdated = currentEdit ? updateProductPrice(currentEdit) : null;
-    const recalcEditBase = recalcEditUpdated && retainEditHistorical ? { ...recalcEditUpdated, product: currentEdit!.original.product } : recalcEditUpdated;
+    const recalcEditBase = recalcEditUpdated && retainEditHistorical
+      ? {
+          ...recalcEditUpdated,
+          product: {
+            ...currentEdit!.original.product,
+            ...(recalcEditUpdated.product.minimumPrice !== undefined ? { minimumPrice: recalcEditUpdated.product.minimumPrice } : {}),
+            wholesalePrices: recalcEditUpdated.product.wholesalePrices ?? [],
+            lastDealPrice: recalcEditUpdated.product.lastDealPrice ?? null,
+            lastDealDate: recalcEditUpdated.product.lastDealDate ?? null,
+          },
+        }
+      : recalcEditUpdated;
     const recalcMappedOriginal = recalcEditBase ? lineMap.get(recalcEditBase.key) : undefined;
     const nextLineEdit = recalcEditBase && recalcMappedOriginal
       ? { ...recalcEditBase, key: recalcMappedOriginal.key, original: recalcMappedOriginal }
