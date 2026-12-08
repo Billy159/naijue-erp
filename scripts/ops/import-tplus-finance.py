@@ -1034,7 +1034,7 @@ class FinanceImporter:
                     """UPDATE naijue_erp.finance_category
                        SET name = %s,
                            stat_group = %s,
-                           include_in_profit = %s,
+                           include_in_profit = CASE WHEN %s = false THEN false ELSE include_in_profit END,
                            description = COALESCE(%s, description),
                            enabled = %s,
                            version = version + 1
@@ -1042,7 +1042,7 @@ class FinanceImporter:
                          AND (
                            name IS DISTINCT FROM %s
                            OR stat_group IS DISTINCT FROM %s
-                           OR include_in_profit IS DISTINCT FROM %s
+                           OR (%s = false AND include_in_profit IS DISTINCT FROM false)
                            OR description IS DISTINCT FROM COALESCE(%s, description)
                            OR enabled IS DISTINCT FROM %s
                          )""",
