@@ -128,8 +128,9 @@ export class StaffSettingsController {
     const accountChanged = record?.account ? draft.loginName !== record.account.loginName || draft.loginEnabled !== record.account.loginEnabled || password !== '' : draft.loginEnabled;
     const account = accountChanged ? { id: record?.account?.id ?? null, expectedVersion: record?.account?.version ?? null, loginName: draft.loginName, loginEnabled: draft.loginEnabled, password: password || null } : null;
     const normalized = tryNormalizeStaffRoles(draft.roles) ?? tryNormalizeStaffRoles([draft.role]);
+    const includeRoles = !!normalized && (normalized.length > 1 || (record?.roles?.length ?? 0) > 1);
     const values = { name: draft.name, role: normalized ? primaryStaffRole(normalized) : draft.role,
-      ...(normalized && normalized.length > 1 ? { roles: [...normalized] } : {}), hallId: draft.hall?.id ?? null,
+      ...(includeRoles ? { roles: [...normalized] } : {}), hallId: draft.hall?.id ?? null,
       contact: record && draft.contact === this.#baseline?.contact ? record.contact : draft.contact === '' ? null : draft.contact };
     return validateStaffCommand(record ? { action: 'EDIT', requestKey, id: record.id, expectedVersion: record.version, values, account } : { action: 'CREATE', requestKey, values, account });
   }

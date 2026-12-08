@@ -113,10 +113,10 @@ function authenticationRules(dependencies: Pick<AuthenticationDependencies, "now
       if (typeof account.loginName !== "string" || !account.loginName) return null;
       const hasStaffName = Object.hasOwn(account, "staffName"), staffName = account.staffName;
       if (hasStaffName && (typeof staffName !== "string" || !staffName.trim() || staffName.includes("\0"))) return null;
-      const hasRoles = Object.hasOwn(account, "roles") && Array.isArray(account.roles);
+      const hasMultiRoles = roles.length > 1;
       const primary = normalized ? primaryStaffRole(normalized) : account.role;
       return Object.freeze({ accountId: entityId("account", account.accountId), staffId: entityId("staff", account.staffId), loginName: account.loginName,
-        role: primary, ...(hasRoles ? { roles } : {}), hallId: account.hallId === null ? null : entityId("hall", account.hallId), authVersion: account.authVersion,
+        role: primary, ...(hasMultiRoles ? { roles } : {}), hallId: account.hallId === null ? null : entityId("hall", account.hallId), authVersion: account.authVersion,
         ...(hasStaffName && typeof staffName === "string" ? { staffName } : {}) });
     } catch { return null; }
   }

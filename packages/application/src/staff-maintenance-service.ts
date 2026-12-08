@@ -16,9 +16,11 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
   return Object.freeze({
     async execute(actorInput, input) {
       const actor = checkedActor(actorInput), command = parseStaffMaintenanceCommand(input), full = command.action === "CREATE" || command.action === "EDIT", accountInput = full ? command.account : null, password = accountInput?.password ?? null;
-      const hashValues = full && command.values.roles.length === 1
-        ? { name: command.values.name, role: command.values.role, hallId: command.values.hallId, contact: command.values.contact }
-        : full ? command.values : undefined;
+      const hashValues = full
+        ? (command.values.roles.length === 1 && !command.values.explicitRoles
+          ? { name: command.values.name, role: command.values.role, hallId: command.values.hallId, contact: command.values.contact }
+          : { name: command.values.name, role: command.values.role, roles: command.values.roles, hallId: command.values.hallId, contact: command.values.contact })
+        : undefined;
       let fingerprint: unknown = full ? { ...command, values: hashValues } : command;
       if (password !== null) {
         requireDomain(credentials !== null, "ACCOUNT_CREDENTIALS_NOT_READY", "Trusted credential providers unavailable"); const tag = credentials.credentialRequestTag(password); requireDomain(/^[0-9a-f]{64}$/.test(tag), "INVALID_CREDENTIAL_PROVIDER", "Private stable credential tag required");
@@ -52,7 +54,13 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
         const completedAt = timestamp(dependencies.now()), operationId = entityId("operation", dependencies.newId("operation"));
         let staff: StaffMaintenanceRecord;
         if (command.action === "CREATE") staff = { ...command.values, id, employmentStatus: "在职", version: 1 };
-        else if (command.action === "EDIT") staff = { ...previous!.staff, ...command.values, version: previous!.staff.version + 1 };
+        else if (command.action === "EDIT") {
+          const preservedMulti = !command.values.explicitRoles && previous!.staff.roles.length > 1 && command.values.role === previous!.staff.role;
+          staff = { ...previous!.staff, name: command.values.name, hallId: command.values.hallId, contact: command.values.contact,
+            role: preservedMulti ? previous!.staff.role : command.values.role,
+            roles: preservedMulti ? previous!.staff.roles : command.values.roles,
+            version: previous!.staff.version + 1 };
+        }
         else { requireDomain(previous!.staff.employmentStatus === (command.action === "LEAVE" ? "在职" : "离职"), "INVALID_STAFF_STATE", "Employment state already applied or unknown"); staff = { ...previous!.staff, employmentStatus: command.action === "LEAVE" ? "离职" : "在职", version: previous!.staff.version + 1 }; }
         const oldAccount = previous?.account ?? null; let account: AccountMaintenanceRecord | null = oldAccount;
         if (accountInput) {
@@ -91,7 +99,7 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
   } satisfies StaffMaintenanceService);
 }
 
-export interface StaffWriteValues { readonly name: string; readonly role: StaffRole; readonly roles: readonly StaffRole[]; readonly hallId: string | null; readonly contact: string | null }
+export interface StaffWriteValues { readonly name: string; readonly role: StaffRole; readonly roles: readonly StaffRole[]; readonly explicitRoles?: boolean; readonly hallId: string | null; readonly contact: string | null }
 export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly roles: readonly string[]; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly version: number }
 export interface StaffMaintenanceAggregate { readonly staff: StaffMaintenanceRecord; readonly account: AccountMaintenanceRecord | null }
 export interface StaffAccountInput { readonly id: string | null; readonly expectedVersion: number | null; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string | null }
@@ -140,7 +148,7 @@ export function parseStaffMaintenanceCommand(input: unknown): StaffMaintenanceCo
   const primaryRole = primaryStaffRole(normalizedRoles);
   if (hasRole && typeof v.role === "string" && !normalizedRoles.includes(v.role as StaffRole)) invalid();
   if (v.contact !== null && (typeof v.contact !== "string" || v.contact.includes("\0") || v.contact.length > 2048)) invalid();
-  const values: StaffWriteValues = { name: checkedNonBlankName(v.name), role: primaryRole, roles: normalizedRoles, hallId: v.hallId === null ? null : id(v.hallId), contact: v.contact };
+  const values: StaffWriteValues = { name: checkedNonBlankName(v.name), role: primaryRole, roles: normalizedRoles, ...(hasRoles ? { explicitRoles: true } : {}), hallId: v.hallId === null ? null : id(v.hallId), contact: v.contact };
   if (requiresHallForRoles(values.roles) && values.hallId === null) invalid();
   let account: StaffAccountInput | null = null;
   if (r.account !== null) {
