@@ -797,9 +797,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
             <div className="gold-head iw-head pc-page-head">
               <h1>尺码组默认号型</h1>
               <div className="actions iw-head-actions">
-                <button type="button" className="btn" disabled={savingDetail || uploadingKind !== null} onClick={() => setView('print')}>返回打标</button>
-                {p.canManageTemplates && activeGroup && <button type="button" className="btn" onClick={handleFillExcelReference}>填入国标参考</button>}
-                {p.canManageTemplates && activeGroup && <button type="button" className="btn primary" disabled={savingDefaults} onClick={() => void handleSaveDefaults()}>{savingDefaults ? '保存中…' : '保存'}</button>}
+                <button type="button" className="btn" disabled={savingDefaults} onClick={() => setView('print')}>返回打标</button>
+                {p.canManageTemplates && activeGroup && <button type="button" className="btn" disabled={savingDefaults || defaultsLoading} onClick={handleFillExcelReference}>填入国标参考</button>}
+                {p.canManageTemplates && activeGroup && <button type="button" className="btn primary" disabled={savingDefaults || defaultsLoading} onClick={() => void handleSaveDefaults()}>{savingDefaults ? '保存中…' : '保存'}</button>}
               </div>
             </div>
           </div>
@@ -809,7 +809,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
               <div className="lp-group-list">
                 {defaultsLoading && <div className="lp-empty" style={{ border: 0 }}>加载中…</div>}
                 {!defaultsLoading && defaultGroups.map(g => (
-                  <button key={g.sizeGroupId} type="button" className={`lp-group-item ${g.sizeGroupId === activeGroupId ? 'active' : ''}`} onClick={() => { setActiveGroupId(g.sizeGroupId); setActiveFitId(''); setActiveScope('ALL'); }}>
+                  <button key={g.sizeGroupId} type="button" className={`lp-group-item ${g.sizeGroupId === activeGroupId ? 'active' : ''}`} disabled={savingDefaults} onClick={() => { setActiveGroupId(g.sizeGroupId); setActiveFitId(''); setActiveScope('ALL'); }}>
                     <span>{g.sizeGroupName}</span><span className="lp-muted">{g.sizes.length} 码</span>
                   </button>
                 ))}
@@ -819,8 +819,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   <>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
                       <strong style={{ fontSize: 14 }}>{activeGroup.sizeGroupName}</strong>
-                      <select className="lp-inline-select" value={activeFitId} onChange={e => setActiveFitId(e.target.value)}><option value="">通用版型（默认）</option>{activeGroup.fits.map(f => <option key={f.fitId} value={f.fitId}>版型：{f.fitName}</option>)}</select>
-                      <select className="lp-inline-select" value={activeScope} onChange={e => setActiveScope(e.target.value as GarmentScope)}><option value="ALL">通用上下装</option><option value="TOP">仅上装</option><option value="BOTTOM">仅裤装</option></select>
+                      <select className="lp-inline-select" disabled={savingDefaults || defaultsLoading} value={activeFitId} onChange={e => setActiveFitId(e.target.value)}><option value="">通用版型（默认）</option>{activeGroup.fits.map(f => <option key={f.fitId} value={f.fitId}>版型：{f.fitName}</option>)}</select>
+                      <select className="lp-inline-select" disabled={savingDefaults || defaultsLoading} value={activeScope} onChange={e => setActiveScope(e.target.value as GarmentScope)}><option value="ALL">通用上下装</option><option value="TOP">仅上装</option><option value="BOTTOM">仅裤装</option></select>
                       <span className="lp-muted">优先级：单款版型特例 &gt; 尺码组+版型 &gt; 尺码组通用</span>
                     </div>
                     <div className="pc-detail-table">
@@ -833,8 +833,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                             return (
                               <tr key={sz.sizeId}>
                                 <td style={{ fontWeight: 600 }}>{sz.sizeName}</td>
-                                <td><input type="text" className="lp-inline-input" disabled={!p.canManageTemplates} placeholder="如 175/92A" value={m} onChange={e => setDefaultDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
-                                <td><input type="text" className="lp-inline-input" style={{ width: 110 }} disabled={!p.canManageTemplates} placeholder={sz.sizeName} value={sp} onChange={e => setDefaultDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
+                                <td><input type="text" className="lp-inline-input" disabled={!p.canManageTemplates || savingDefaults || defaultsLoading} placeholder="如 175/92A" value={m} onChange={e => setDefaultDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
+                                <td><input type="text" className="lp-inline-input" style={{ width: 110 }} disabled={!p.canManageTemplates || savingDefaults || defaultsLoading} placeholder={sz.sizeName} value={sp} onChange={e => setDefaultDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
                                 <td className="lp-mono" style={{ color: 'var(--ca-ink-2)' }}>{formatLabelSizeText(m, sp, sz.sizeName)}</td>
                               </tr>
                             );
