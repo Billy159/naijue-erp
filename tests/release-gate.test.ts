@@ -227,13 +227,13 @@ test("release gate: switch prod enforces origin/main while switch test allows fe
 test("migration gate: test allows feature branch migration while prod requires file merged and identical to origin/main", () => {
   const fx = createFixture();
   try {
-    // 1. Test DB allows unmerged feature migration in a single transaction
+    // 1. Test DB allows unmerged feature migration
     const testRun = runCtl(fx, ["migrate", "test", "adapters/postgres/migrations/0002_feature.sql"]);
     assert.equal(testRun.status, 0, testRun.stderr);
     let log = fs.readFileSync(fx.sshLogFile, "utf8");
     assert.match(log, /naijue-test-db/);
     assert.match(log, /sha256sum/);
-    assert.match(log, /--single-transaction -v ON_ERROR_STOP=1 -f -/);
+    assert.match(log, /-v ON_ERROR_STOP=1 -f -/);
     assert.match(log, /STDIN=SELECT 2;/);
 
     // 2. Prod DB blocks unmerged feature migration
@@ -269,37 +269,14 @@ test("migration gate: test allows feature branch migration while prod requires f
     assert.match(prodBlockedBatch.stderr, /at most one migration file per invocation/);
     assert.equal(fs.readFileSync(fx.sshLogFile, "utf8"), "", "no SQL may run when multiple files are passed");
 
-    // 6. Exact origin/main content -> Prod DB allows migration in a single transaction
+    // 6. Exact origin/main content -> Prod DB allows migration
     const prodAllowed = runCtl(fx, ["migrate", "prod", "adapters/postgres/migrations/0001_main.sql"]);
     assert.equal(prodAllowed.status, 0, prodAllowed.stderr);
     log = fs.readFileSync(fx.sshLogFile, "utf8");
     assert.match(log, /naijue-prod-db/);
     assert.match(log, /sha256sum/);
-    assert.match(log, /--single-transaction -v ON_ERROR_STOP=1 -f -/);
-    assert.match(log, /STDIN=SELECT 1;/);
-
-    // 7. Migration with explicit BEGIN ... COMMIT preserves its own transaction block without --single-transaction
-    fs.writeFileSync(fx.sshLogFile, "");
-    fs.writeFileSync(
-      path.join(fx.repoDir, "adapters/postgres/migrations/0005_explicit_tx.sql"),
-      "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 5;\nCOMMIT;\n",
-    );
-    const explicitTxRun = runCtl(fx, ["migrate", "test", "adapters/postgres/migrations/0005_explicit_tx.sql"]);
-    assert.equal(explicitTxRun.status, 0, explicitTxRun.stderr);
-    log = fs.readFileSync(fx.sshLogFile, "utf8");
-    assert.doesNotMatch(log, /--single-transaction/);
     assert.match(log, /-v ON_ERROR_STOP=1 -f -/);
-
-    // 8. Migration with unmatched COMMIT is rejected before touching any DB
-    fs.writeFileSync(fx.sshLogFile, "");
-    fs.writeFileSync(
-      path.join(fx.repoDir, "adapters/postgres/migrations/0006_unmatched_tx.sql"),
-      "SELECT 1; COMMIT;\n",
-    );
-    const unmatchedTxRun = runCtl(fx, ["migrate", "test", "adapters/postgres/migrations/0006_unmatched_tx.sql"]);
-    assert.notEqual(unmatchedTxRun.status, 0);
-    assert.match(unmatchedTxRun.stderr, /unmatched top-level COMMIT/);
-    assert.equal(fs.readFileSync(fx.sshLogFile, "utf8"), "");
+    assert.match(log, /STDIN=SELECT 1;/);
   } finally {
     fx.cleanup();
   }

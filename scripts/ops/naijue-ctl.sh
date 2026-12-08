@@ -158,7 +158,7 @@ apply_one_migration() {
     db_port="5433"
   fi
 
-  local sql_tmp sql_meta sql_sha tx_flag
+  local sql_tmp sql_sha
   sql_tmp="$(mktemp)"
   trap 'rm -f "${sql_tmp:-}"' RETURN
   if [[ "$env_name" == "prod" ]]; then
@@ -167,109 +167,15 @@ apply_one_migration() {
     cp "${ROOT}/${rel}" "$sql_tmp"
   fi
 
-  sql_meta="$(node -e '
+  sql_sha="$(node -e '
 const crypto = require("node:crypto");
 const fs = require("node:fs");
-const buf = fs.readFileSync(process.argv[1]);
-const sha = crypto.createHash("sha256").update(buf).digest("hex");
-const src = buf.toString("utf8");
-
-const stmts = [];
-let cur = "";
-for (let i = 0; i < src.length; ) {
-  const ch = src[i];
-  const next = src[i + 1] ?? "";
-  if (ch === "-" && next === "-") {
-    i += 2;
-    while (i < src.length && src[i] !== "\n") i++;
-    cur += " ";
-  } else if (ch === "/" && next === "*") {
-    let depth = 1;
-    i += 2;
-    while (i < src.length && depth > 0) {
-      if (src[i] === "/" && src[i + 1] === "*") { depth++; i += 2; }
-      else if (src[i] === "*" && src[i + 1] === "/") { depth--; i += 2; }
-      else i++;
-    }
-    cur += " ";
-  } else if (ch === "\x27" || ch === "\"") {
-    const q = ch;
-    cur += ch;
-    i++;
-    while (i < src.length) {
-      cur += src[i];
-      if (src[i] === q) {
-        if (src[i + 1] === q) { cur += src[i + 1]; i += 2; continue; }
-        i++;
-        break;
-      }
-      i++;
-    }
-  } else if (ch === "$") {
-    const m = src.slice(i).match(/^\$([A-Za-z_][A-Za-z0-9_]*)?\$/);
-    if (m) {
-      const tag = m[0];
-      const end = src.indexOf(tag, i + tag.length);
-      if (end === -1) { cur += src.slice(i); i = src.length; }
-      else { cur += src.slice(i, end + tag.length); i = end + tag.length; }
-    } else {
-      cur += ch;
-      i++;
-    }
-  } else if (ch === ";") {
-    const trimmed = cur.trim();
-    if (trimmed) stmts.push(trimmed);
-    cur = "";
-    i++;
-  } else {
-    cur += ch;
-    i++;
-  }
-}
-if (cur.trim()) stmts.push(cur.trim());
-
-const isBegin = s => /^(?:BEGIN|START\s+TRANSACTION)\b/i.test(s);
-const isCommit = s => /^(?:COMMIT|END)\b/i.test(s);
-const isRollback = s => /^ROLLBACK\b(?!\s+TO\b)/i.test(s);
-
-let inTx = false;
-let txCount = 0;
-for (const s of stmts) {
-  if (isBegin(s)) {
-    if (inTx) {
-      console.error("ERROR: Migration SQL contains nested top-level BEGIN without closing COMMIT.");
-      process.exit(1);
-    }
-    inTx = true;
-    txCount++;
-  } else if (isCommit(s)) {
-    if (!inTx) {
-      console.error("ERROR: Migration SQL contains unmatched top-level COMMIT.");
-      process.exit(1);
-    }
-    inTx = false;
-  } else if (isRollback(s)) {
-    console.error("ERROR: Migration SQL must not contain top-level ROLLBACK.");
-    process.exit(1);
-  }
-}
-if (inTx) {
-  console.error("ERROR: Migration SQL has an unclosed top-level BEGIN block.");
-  process.exit(1);
-}
-const mode = txCount > 0 ? "own" : "wrap";
-process.stdout.write(`${sha} ${mode}`);
+process.stdout.write(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"));
 ' "$sql_tmp")"
-  sql_sha="${sql_meta%% *}"
-  if [[ "${sql_meta##* }" == "own" ]]; then
-    tx_flag=""
-  else
-    tx_flag="--single-transaction "
-  fi
 
   echo "==> Applying ${rel} to ${env_name} DB (${db_container}:${db_port}, sha256=${sql_sha:0:12})..."
   "$SSH_BIN" "${SSH_OPTS[@]}" "$SSH_HOST" \
-    "tmp_sql=\$(mktemp /tmp/naijue-migrate.XXXXXX.sql); trap 'rm -f \"\$tmp_sql\"' EXIT; cat > \"\$tmp_sql\"; actual=\$(sha256sum \"\$tmp_sql\" | awk '{print \$1}'); if [ \"\$actual\" != \"${sql_sha}\" ]; then echo \"ERROR: Migration transfer checksum mismatch: expected=${sql_sha} actual=\$actual\" >&2; exit 1; fi; sudo -n docker exec -i -u 61035:61035 -e LD_LIBRARY_PATH=${PG_LD} ${db_container} ${PG_BIN}/psql -h /run/postgresql -p ${db_port} -U erp35_admin_20261110_r3 -d erp_fresh35_20261110_r3 ${tx_flag}-v ON_ERROR_STOP=1 -f - < \"\$tmp_sql\"" \
+    "tmp_sql=\$(mktemp /tmp/naijue-migrate.XXXXXX.sql); trap 'rm -f \"\$tmp_sql\"' EXIT; cat > \"\$tmp_sql\"; actual=\$(sha256sum \"\$tmp_sql\" | awk '{print \$1}'); if [ \"\$actual\" != \"${sql_sha}\" ]; then echo \"ERROR: Migration transfer checksum mismatch: expected=${sql_sha} actual=\$actual\" >&2; exit 1; fi; sudo -n docker exec -i -u 61035:61035 -e LD_LIBRARY_PATH=${PG_LD} ${db_container} ${PG_BIN}/psql -h /run/postgresql -p ${db_port} -U erp35_admin_20261110_r3 -d erp_fresh35_20261110_r3 -v ON_ERROR_STOP=1 -f - < \"\$tmp_sql\"" \
     < "$sql_tmp"
 }
 
