@@ -204,14 +204,16 @@ const FUND_MOVEMENTS_CTE = `
     SELECT f.payment_account_id AS account_id, f.opening_date AS business_date, 'OPENING'::text AS source_kind,
       NULL::uuid AS document_id, '期初结转'::text AS number,
       COALESCE(f.note, '期初资金余额') AS summary,
-      f.amount::numeric(18,2) AS delta, 0 AS sort_rank
+      f.amount::numeric(18,2) AS delta, 0 AS sort_rank,
+      '0:' || f.payment_account_id::text AS tie_key
     FROM naijue_erp.finance_opening_fund f
 
     UNION ALL
     SELECT ss.payment_account_id AS account_id, h.business_date, 'SALES'::text AS source_kind,
       h.id AS document_id, h.number,
       COALESCE(hl.name, c.name, '零售') || CASE WHEN ss.direction = 'REFUND' THEN ' · 销售退款' ELSE ' · 销售收银' END AS summary,
-      CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END::numeric(18,2) AS delta, 1 AS sort_rank
+      CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END::numeric(18,2) AS delta, 1 AS sort_rank,
+      '1:' || LPAD(ss.line_no::text, 6, '0') || ':' || ss.id::text AS tie_key
     FROM naijue_erp.sales_settlement ss
     JOIN naijue_erp.sales_header h ON h.id = ss.sales_id
     LEFT JOIN naijue_erp.hall hl ON hl.id = h.hall_id
@@ -222,7 +224,8 @@ const FUND_MOVEMENTS_CTE = `
     SELECT b.payment_account_id AS account_id, b.business_date, 'PURCHASE'::text AS source_kind,
       b.id AS document_id, b.number,
       COALESCE(sup.name, '供应商') || ' · 采购现付' AS summary,
-      (-b.cash_paid_amount)::numeric(18,2) AS delta, 2 AS sort_rank
+      (-b.cash_paid_amount)::numeric(18,2) AS delta, 2 AS sort_rank,
+      '2:' || b.id::text AS tie_key
     FROM naijue_erp.finance_purchase_ap_bridge b
     LEFT JOIN naijue_erp.supplier sup ON sup.id = b.supplier_id
     WHERE b.status = 'APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount <> 0
@@ -253,7 +256,8 @@ const FUND_MOVEMENTS_CTE = `
         d.doc_kind
       ) || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
       CASE WHEN d.doc_kind IN ('RECEIPT', 'OTHER_INCOME') THEN fs.amount ELSE -fs.amount END::numeric(18,2) AS delta,
-      3 AS sort_rank
+      3 AS sort_rank,
+      '3:' || LPAD(fs.line_no::text, 6, '0') || ':' || fs.id::text AS tie_key
     FROM naijue_erp.finance_document_settlement fs
     JOIN naijue_erp.finance_document d ON d.id = fs.document_id
     LEFT JOIN naijue_erp.hall hl ON hl.id = d.hall_id
@@ -265,7 +269,8 @@ const FUND_MOVEMENTS_CTE = `
     SELECT d.from_account_id AS account_id, d.business_date, 'ACCOUNT_TRANSFER'::text AS source_kind,
       d.id AS document_id, d.number,
       '转出至 ' || COALESCE(to_acc.name, '目标账户') || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
-      (-d.total_amount)::numeric(18,2) AS delta, 4 AS sort_rank
+      (-d.total_amount)::numeric(18,2) AS delta, 4 AS sort_rank,
+      '4:' || d.id::text || ':out' AS tie_key
     FROM naijue_erp.finance_document d
     LEFT JOIN naijue_erp.payment_account to_acc ON to_acc.id = d.to_account_id
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'ACCOUNT_TRANSFER'
@@ -274,7 +279,8 @@ const FUND_MOVEMENTS_CTE = `
     SELECT d.to_account_id AS account_id, d.business_date, 'ACCOUNT_TRANSFER'::text AS source_kind,
       d.id AS document_id, d.number,
       '自 ' || COALESCE(from_acc.name, '来源账户') || ' 转入' || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
-      d.total_amount::numeric(18,2) AS delta, 4 AS sort_rank
+      d.total_amount::numeric(18,2) AS delta, 4 AS sort_rank,
+      '4:' || d.id::text || ':in' AS tie_key
     FROM naijue_erp.finance_document d
     LEFT JOIN naijue_erp.payment_account from_acc ON from_acc.id = d.from_account_id
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'ACCOUNT_TRANSFER'
@@ -815,7 +821,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                amount::text, discount_amount::text, settled_amount::text, net_delta::text, sort_rank
         FROM party_movements
         WHERE party_kind = $1 AND party_id = $2::uuid
-        ORDER BY business_date ASC, sort_rank ASC, number ASC
+        ORDER BY business_date ASC, sort_rank ASC, number ASC, document_id ASC NULLS FIRST
       `, [q.partyKind, q.partyId]);
 
       let earliestNonOpeningDate: string | null = null;
@@ -931,8 +937,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         });
       }
 
-      const page = q.page ?? 1;
       const pageSize = q.pageSize ?? 200;
+      const requestedPage = q.page ?? 1;
+      const maxPage = pageSize === 0 ? 1 : Math.max(1, Math.ceil(allEntries.length / pageSize));
+      const page = pageSize === 0 ? 1 : Math.min(requestedPage, maxPage);
       const entries = pageSize === 0
         ? allEntries
         : allEntries.slice((page - 1) * pageSize, page * pageSize);
@@ -1069,7 +1077,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const res = await query(`
         WITH ${FUND_MOVEMENTS_CTE},
         scoped AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank
+          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, tie_key
           FROM fund_movements
           WHERE account_id = $1::uuid
         ),
@@ -1095,7 +1103,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           WHERE is_opening
         ),
         in_range AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank
+          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, tie_key
           FROM classified
           WHERE NOT is_opening
             AND ($2::date IS NULL OR business_date >= $2::date)
@@ -1107,7 +1115,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           FROM in_range
         ),
         collapsed AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, 1::int AS sales_count
+          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, tie_key, 1::int AS sales_count
           FROM in_range
           WHERE NOT $4::boolean OR source_kind <> 'SALES'
           UNION ALL
@@ -1118,7 +1126,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                      THEN COALESCE(NULLIF(SPLIT_PART(MIN(summary), ' · ', 1), ''), '门店') || ' · 当日零售收银'
                    ELSE '多门店 · 当日零售收银'
                  END AS summary,
-                 SUM(delta)::numeric(18,2) AS delta, 1 AS sort_rank, COUNT(DISTINCT document_id)::int AS sales_count
+                 SUM(delta)::numeric(18,2) AS delta, 1 AS sort_rank, '1:daily:' || business_date::text AS tie_key, COUNT(DISTINCT document_id)::int AS sales_count
           FROM in_range
           WHERE $4::boolean AND source_kind = 'SALES'
           GROUP BY business_date
@@ -1128,7 +1136,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                (SELECT period_outflow FROM period_totals) AS period_outflow,
                business_date, source_kind, document_id, number, summary, delta::text, sort_rank, sales_count
         FROM collapsed
-        ORDER BY business_date ASC, sort_rank ASC, number ASC
+        ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC
       `, [q.accountId, q.dateFrom, q.dateTo, q.collapseDailySales]);
 
       let opening = 0n;
@@ -1176,8 +1184,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         });
       }
 
-      const page = q.page ?? 1;
       const pageSize = q.pageSize ?? 200;
+      const requestedPage = q.page ?? 1;
+      const maxPage = pageSize === 0 ? 1 : Math.max(1, Math.ceil(entries.length / pageSize));
+      const page = pageSize === 0 ? 1 : Math.min(requestedPage, maxPage);
       const pagedEntries = pageSize === 0
         ? entries
         : entries.slice((page - 1) * pageSize, page * pageSize);

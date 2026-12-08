@@ -455,6 +455,55 @@ test("finance query reader: supplier statement counts EXPENSE and PURCHASE cash 
   assert.equal(filtered.periodDueTotal, "300.00");
   assert.equal(filtered.periodPaidTotal, "90.00");
   assert.equal(filtered.closingNetReceivable, "-210.00");
+
+  // Out-of-bounds page (e.g. after deleting the last entry on page 2) clamps back to last non-empty page
+  const clamped = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31", hideCashSettled: true, page: 3, pageSize: 50 },
+    new AbortController().signal,
+  );
+  assert.equal(clamped.page, 1);
+  assert.equal(clamped.entries.length, 2);
+});
+
+test("finance query reader: fund account ledger clamps out-of-range page and orders deterministically by tie_key", async () => {
+  let capturedSql = "";
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.payment_account WHERE id")) {
+            return { rows: [{ id: ID_PARTY, name: "30101工行奈爵对公6385" }] };
+          }
+          if (sql.includes("FROM collapsed")) {
+            capturedSql = sql;
+            return {
+              rows: [
+                { opening_bal: "100.00", period_inflow: "50.00", period_outflow: "0.00", business_date: "2026-12-01", source_kind: "RECEIPT", document_id: ID_DOC, number: "SK-1", summary: "收款", delta: "50.00", sort_rank: 3, sales_count: 1 },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const ledger = await reader.queryFundAccountLedger(
+    { accountId: ID_ACTOR, hallId: null },
+    { accountId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31", collapseDailySales: true, page: 2, pageSize: 50 },
+    new AbortController().signal,
+  );
+  assert.equal(ledger.page, 1);
+  assert.equal(ledger.totalEntries, 1);
+  assert.equal(ledger.entries.length, 1);
+  assert.ok(capturedSql.includes("ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC"), "fund ledger query must include tie_key in ORDER BY");
 });
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {
