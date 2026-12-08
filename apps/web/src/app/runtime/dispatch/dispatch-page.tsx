@@ -714,10 +714,10 @@ export function DispatchReferencePage(p: {
         const hasOverStock = allPositiveLines.some(l => {
           if (!liveStockBySku.has(l.skuId)) return true;
           const avail = liveStockBySku.get(l.skuId);
-          return (avail !== null && avail !== undefined && l.quantity > avail) || l.quantity > MAX_SKU_QTY;
+          return avail === null || avail === undefined || l.quantity > avail || l.quantity > MAX_SKU_QTY;
         });
         if (hasOverStock) {
-          p.notify('部分规格配货件数超出当前总仓现存或单行上限（已标红），请核对调整后再生成调拨单');
+          p.notify('部分规格总仓库存未知、不足或超出单行上限（已标红），请核对调整后再生成调拨单');
           return;
         }
         lines = allPositiveLines.slice(0, 200);
@@ -1457,8 +1457,8 @@ export function DispatchReferencePage(p: {
                                   const cell = r.cellBySizeId.get(col.sizeId);
                                   if (!cell) return <td key={col.sizeId} className="sz-cell muted">—</td>;
                                   const val = prodQtyMap[cell.skuId] ?? 0;
-                                  const isOverStock = val > MAX_SKU_QTY || (cell.whStock !== null && val > cell.whStock);
-                                  const isKnownZero = cell.whStock !== null && cell.whStock <= 0;
+                                  const isOverStock = val > MAX_SKU_QTY || (val > 0 && (cell.whStock === null || val > cell.whStock));
+                                  const isUnavailable = cell.whStock === null || cell.whStock <= 0;
                                   return (
                                     <td key={col.sizeId} className="sz-cell">
                                       <div className="dr-micro">仓{cell.whStock === null ? '未知' : (cell.whStockText ?? cell.whStock)}/店{cell.storeStock === null ? '未知' : (cell.storeStockText ?? cell.storeStock)}</div>
@@ -1466,9 +1466,9 @@ export function DispatchReferencePage(p: {
                                         className="dr-tc-qty"
                                         inputMode="numeric"
                                         value={val > 0 ? String(val) : ''}
-                                        placeholder={isKnownZero ? '—' : ''}
+                                        placeholder={isUnavailable ? '—' : ''}
                                         style={isOverStock ? { borderColor: '#dc2626', color: '#dc2626' } : undefined}
-                                        disabled={(isKnownZero && val <= 0) || !!submittingHall || !!activeCartEntry.pendingTransfer}
+                                        disabled={(isUnavailable && val <= 0) || !!submittingHall || !!activeCartEntry.pendingTransfer}
                                         aria-label={`${r.productCode} ${r.colorName} ${col.sizeName} 配货件数`}
                                         onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value)}
                                       />

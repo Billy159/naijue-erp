@@ -473,7 +473,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         }
         for (const [skuId, totalQty] of qtyBySku.entries()) {
           const avail = availBySku.has(skuId) ? availBySku.get(skuId) : 0;
-          if (avail !== null && avail !== undefined && totalQty > avail) {
+          if (avail === null || avail === undefined) {
+            throw new DispatchReferenceError(
+              isRetry ? "INVENTORY_NOT_READY_RETRY" : "INVENTORY_NOT_READY",
+              isRetry
+                ? "部分规格总仓库存尚未核准（未知），请点击「核对并解锁」调整后再提交"
+                : "部分规格总仓库存尚未核准（未知），暂不可生成调拨单，请先核对库存",
+              isRetry ? 409 : 422,
+            );
+          }
+          if (totalQty > avail) {
             throw new DispatchReferenceError(
               isRetry ? "INSUFFICIENT_STOCK_RETRY" : "INSUFFICIENT_STOCK",
               isRetry

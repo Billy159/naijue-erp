@@ -316,7 +316,13 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
           const liveStocks = await store.getWarehouseSkuStocks(fromWarehouseId, lines.map(l => l.skuId));
           for (const [skuId, totalQty] of qtyBySku.entries()) {
             const avail = skuId in liveStocks ? liveStocks[skuId] : 0;
-            if (avail !== null && avail !== undefined && totalQty > avail) {
+            if (avail === null || avail === undefined) {
+              if (isRetry) {
+                throw new DispatchReferenceError("INVENTORY_NOT_READY_RETRY", "部分规格总仓库存尚未核准（未知），请点击「核对并解锁」调整后再提交", 409);
+              }
+              throw new DispatchReferenceError("INVENTORY_NOT_READY", "部分规格总仓库存尚未核准（未知），暂不可生成调拨单，请先核对库存", 422);
+            }
+            if (totalQty > avail) {
               if (isRetry) {
                 throw new DispatchReferenceError("INSUFFICIENT_STOCK_RETRY", "部分规格总仓现存已不足，请点击「核对并解锁」调整数量后再提交", 409);
               }
