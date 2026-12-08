@@ -296,13 +296,16 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const handleUpdateCareWidth = async () => {
     const tpl = detailCareWs?.template;
     if (!detailCareWs || !tpl || !p.canManageTemplates || !detailCareWidth.trim()) return;
+    const pid = detailCareWs.productId;
     setUploadingKind('CARE_LABEL');
     try {
-      const dl = await api.downloadTemplateBytes(detailCareWs.productId, 'CARE_LABEL');
-      await api.uploadTemplate({ productId: detailCareWs.productId, labelKind: 'CARE_LABEL', fileName: tpl.fileName, careWidth: detailCareWidth.trim(), expectedTemplateId: tpl.id, expectedSha256: dl.sha256 ?? tpl.sha256, expectedVersion: tpl.version, bytes: dl.bytes });
+      const dl = await api.downloadTemplateBytes(pid, 'CARE_LABEL');
+      await api.uploadTemplate({ productId: pid, labelKind: 'CARE_LABEL', fileName: tpl.fileName, careWidth: detailCareWidth.trim(), expectedTemplateId: tpl.id, expectedSha256: dl.sha256 ?? tpl.sha256, expectedVersion: tpl.version, bytes: dl.bytes });
       notify(`洗水唛宽度已更新为 ${detailCareWidth.trim()}`);
-      void loadProductDetail(detailCareWs.productId, detailFitId);
-      if (selectedProductIdRef.current === detailCareWs.productId) void loadWorkspace(detailCareWs.productId, labelKindRef.current, false);
+      if (selectedProductIdRef.current === pid) {
+        void loadProductDetail(pid, detailFitId);
+        void loadWorkspace(pid, labelKindRef.current, false);
+      }
     } catch (err) { notify(err instanceof Error ? err.message : '更新宽度失败'); }
     finally { setUploadingKind(null); }
   };
@@ -344,12 +347,15 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const handleSaveDetailOverrides = async () => {
     const baseWs = detailPriceWs ?? detailCareWs;
     if (!baseWs || !detailFitId) return;
+    const pid = baseWs.productId;
     setSavingDetail(true);
     try {
-      await api.saveProductSizeOverrides({ productId: baseWs.productId, fitId: detailFitId, items: baseWs.sizes.map(sz => ({ sizeId: sz.sizeId, offlineModel: detailDraft[sz.sizeId]?.offlineModel ?? '', offlineSpec: detailDraft[sz.sizeId]?.offlineSpec ?? '' })) });
+      await api.saveProductSizeOverrides({ productId: pid, fitId: detailFitId, items: baseWs.sizes.map(sz => ({ sizeId: sz.sizeId, offlineModel: detailDraft[sz.sizeId]?.offlineModel ?? '', offlineSpec: detailDraft[sz.sizeId]?.offlineSpec ?? '' })) });
       notify('已保存本款号型配置');
-      void loadProductDetail(baseWs.productId, detailFitId);
-      if (selectedProductIdRef.current === baseWs.productId) void loadWorkspace(baseWs.productId, labelKindRef.current, false);
+      if (selectedProductIdRef.current === pid) {
+        void loadProductDetail(pid, detailFitId);
+        void loadWorkspace(pid, labelKindRef.current, false);
+      }
     } catch (err) { notify(err instanceof Error ? err.message : '保存本款号型失败'); }
     finally { setSavingDetail(false); }
   };
@@ -357,12 +363,15 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const handleResetDetailOverrides = async () => {
     const baseWs = detailPriceWs ?? detailCareWs;
     if (!baseWs || !detailFitId) return;
+    const pid = baseWs.productId;
     setSavingDetail(true);
     try {
-      await api.resetProductSizeOverrides(baseWs.productId, detailFitId);
+      await api.resetProductSizeOverrides(pid, detailFitId);
       notify('已恢复当前版型的尺码组默认号型');
-      void loadProductDetail(baseWs.productId, detailFitId);
-      if (selectedProductIdRef.current === baseWs.productId) void loadWorkspace(baseWs.productId, labelKindRef.current, false);
+      if (selectedProductIdRef.current === pid) {
+        void loadProductDetail(pid, detailFitId);
+        void loadWorkspace(pid, labelKindRef.current, false);
+      }
     } catch (err) { notify(err instanceof Error ? err.message : '恢复默认失败'); }
     finally { setSavingDetail(false); }
   };
@@ -395,6 +404,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const rawDetailBaseWs = detailPriceWs ?? detailCareWs;
   const detailBaseWs = rawDetailBaseWs && rawDetailBaseWs.productId === selectedProductId ? rawDetailBaseWs : null;
   const detailFitName = detailBaseWs?.fits.find(f => f.fitId === detailFitId)?.fitName ?? '';
+  const activeTemplate = !wsLoading && workspace?.template?.labelKind === labelKind ? workspace.template : null;
 
   return (
     <div className="lp-page">
@@ -512,10 +522,12 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                 <div className="lp-stats">
                   <span className="lp-code">{workspace.productCode}</span>
                   <strong>{workspace.productName}</strong>
-                  {workspace.template ? (
+                  {wsLoading ? (
+                    <span className="lp-stats-meta">正在切换{labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板…</span>
+                  ) : activeTemplate ? (
                     <>
-                      <span className="lp-badge lp-badge-ok">已上传{labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'} .btw{workspace.template.careWidth ? ` · ${workspace.template.careWidth}` : ''}</span>
-                      <span className="lp-stats-meta">{workspace.template.fileName} · {workspace.template.updatedAt.slice(0, 16).replace('T', ' ')}（{workspace.template.updatedByName}）</span>
+                      <span className="lp-badge lp-badge-ok">已上传{labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'} .btw{activeTemplate.careWidth ? ` · ${activeTemplate.careWidth}` : ''}</span>
+                      <span className="lp-stats-meta">{activeTemplate.fileName} · {activeTemplate.updatedAt.slice(0, 16).replace('T', ' ')}（{activeTemplate.updatedByName}）</span>
                     </>
                   ) : (
                     <>
@@ -525,12 +537,12 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   )}
                 </div>
                 <div className="lp-result-actions">
-                  {workspace.template && <button type="button" className="lp-plain-action" onClick={() => void handleOpenTemplateInBarTender(workspace.productId, labelKind, workspace.template!)}>在 BarTender 中打开</button>}
-                  <button type="button" className="lp-plain-action" style={!workspace.template ? { fontWeight: 600 } : undefined} onClick={openProductDetail}>{workspace.template ? '模板与号型' : `上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`}</button>
+                  {activeTemplate && <button type="button" className="lp-plain-action" onClick={() => void handleOpenTemplateInBarTender(workspace.productId, activeTemplate.labelKind, activeTemplate)}>在 BarTender 中打开</button>}
+                  <button type="button" className="lp-plain-action" style={!wsLoading && !activeTemplate ? { fontWeight: 600 } : undefined} onClick={openProductDetail}>{wsLoading || activeTemplate ? '模板与号型' : `上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`}</button>
                 </div>
               </div>
 
-              {workspace.template?.detectedFields.warning && <div className="lp-alert lp-alert-warn">模板检查提示：{workspace.template.detectedFields.warning}</div>}
+              {activeTemplate?.detectedFields.warning && <div className="lp-alert lp-alert-warn">模板检查提示：{activeTemplate.detectedFields.warning}</div>}
 
               {/* 第 4 层：颜色 × 版型 × 尺码矩阵 */}
               <div className="lp-matrix-wrap">
@@ -605,7 +617,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                 <button
                   type="button"
                   className="btn primary"
-                  disabled={hasInvalidQty || totalSelectedQty === 0 || !workspace.template || resolvingBatch}
+                  disabled={hasInvalidQty || totalSelectedQty === 0 || !activeTemplate || resolvingBatch}
                   onClick={() => {
                     if (hasInvalidQty) { setWsError('存在无效或超限打印张数，请修正后再打印'); return; }
                     const items = Object.entries(qtyMap)

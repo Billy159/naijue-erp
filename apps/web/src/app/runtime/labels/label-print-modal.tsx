@@ -223,7 +223,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
 
   const hasRemainingRequested = requestedItemsState.some(it => remQtyFor(it.skuId, it.quantity) > 0);
   const reconcileAttemptedJobs = async (signal?: AbortSignal): Promise<Readonly<Record<string, number>>> => {
-    const entries = [...attemptedJobsRef.current.entries()].filter(([skuId, keys]) => { const req = requestedItemsState.find(x => x.skuId === skuId); return req && remQtyFor(skuId, req.quantity) > 0 && keys.length > 0; });
+    const entries = [...attemptedJobsRef.current.entries()].filter(([, keys]) => keys.length > 0);
     if (entries.length === 0) return printedCounts;
     const status = await checkLabelBridgeCompletedJobs(entries.flatMap(([, keys]) => keys), signal);
     const done = new Set(status.completed), unc = new Set(status.uncertain);
@@ -241,7 +241,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         const tail = Number(doneKey.split(':').at(-1) ?? 0);
         const target = requestedItemsState.find(x => x.skuId === skuId)?.quantity ?? 0;
         const add = Number.isSafeInteger(tail) && tail > 0 ? tail : target;
-        next[skuId] = Math.min(target, (next[skuId] ?? 0) + add);
+        next[skuId] = (next[skuId] ?? 0) + add;
         attemptedJobsRef.current.delete(skuId);
         changed = true;
       }
@@ -373,6 +373,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
                   const rawVal = qtyInputs[it.skuId] ?? String(it.quantity);
                   const valid = isValidRowQty(it.skuId, rawVal);
                   const doneCnt = printedCounts[it.skuId] ?? 0;
+                  const rowPendingReceipt = (attemptedJobsRef.current.get(it.skuId)?.length ?? 0) > 0;
                   return (
                     <tr key={`${it.skuId}-${idx}`} className={idx === selectedIdx ? 'selected' : ''} onClick={() => setSelectedIdx(idx)}>
                       <td><div className="lp-code">{it.productCode}</div><div className="lp-muted">{it.productName}</div></td>
@@ -386,9 +387,9 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
                           aria-label={`${it.productCode} ${it.colorName} ${it.sizeName} 张数`}
                           className={`lp-qty-input ${valid && Number(rawVal.trim()) > 0 ? 'has-qty' : ''}`}
                           style={{ width: 56, height: 26, ...(!valid ? { borderColor: '#f53f3f', color: '#cb2634' } : {}) }}
-                          disabled={qtyEditLocked}
+                          disabled={qtyEditLocked || rowPendingReceipt}
                           value={rawVal}
-                          title={doneCnt > 0 ? `已出纸 ${doneCnt} 张，张数不能小于 ${doneCnt}` : '修改张数将同步回主页面'}
+                          title={rowPendingReceipt ? '该规格存在待核对的打印回执，请先重试或刷新核对' : doneCnt > 0 ? `已出纸 ${doneCnt} 张，张数不能小于 ${doneCnt}` : '修改张数将同步回主页面'}
                           onChange={e => handleRowQtyInput(it.skuId, e.target.value)}
                         />
                       </td>
