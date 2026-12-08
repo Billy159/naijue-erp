@@ -203,6 +203,7 @@ CREATE POLICY standard_published_runtime ON naijue_erp.document_number_monthly_c
 
 REVOKE ALL ON TABLE naijue_erp.document_number_monthly_counter FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE naijue_erp.document_number_monthly_counter TO erp_unified27_runtime_2393dbc6db9581c2;
+GRANT SELECT ON TABLE naijue_erp.stocktake_header, naijue_erp.replenishment_order TO erp35_owner_20261110_r3;
 REVOKE ALL ON FUNCTION naijue_erp.next_monthly_document_number(text, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.next_monthly_document_number(text, date) TO erp_unified27_runtime_2393dbc6db9581c2;
 
