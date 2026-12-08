@@ -539,14 +539,18 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          GROUP BY s.product_id
        ),
        store_stock_by_hall AS (
-         SELECT s.product_id, w.hall_id,
-                SUM(ib.quantity)::numeric AS qty,
-                BOOL_OR(ib.quantity > 0) AS has_pos_sku
-         FROM naijue_erp.inventory_balance ib
-         JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
-         JOIN retail_halls rh ON rh.id = w.hall_id
-         JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
-         GROUP BY s.product_id, w.hall_id
+         SELECT product_id, hall_id,
+                SUM(sku_qty)::numeric AS qty,
+                BOOL_OR(sku_qty > 0) AS has_pos_sku
+         FROM (
+           SELECT s.product_id, w.hall_id, ib.sku_id, SUM(ib.quantity) AS sku_qty
+           FROM naijue_erp.inventory_balance ib
+           JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
+           JOIN retail_halls rh ON rh.id = w.hall_id
+           JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
+           GROUP BY s.product_id, w.hall_id, ib.sku_id
+         ) per_sku
+         GROUP BY product_id, hall_id
        ),
        ${salesNetLinesCte("$3")},
        store_sales_by_hall AS (
@@ -1042,13 +1046,17 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid)
        ),
        st_stock AS (
-         SELECT w.hall_id, SUM(ib.quantity)::numeric AS qty, BOOL_OR(ib.quantity > 0) AS has_pos_sku
-         FROM naijue_erp.inventory_balance ib
-         JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
-         JOIN retail_halls rh ON rh.id = w.hall_id
-         JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
-         WHERE s.product_id = $2::uuid
-         GROUP BY w.hall_id
+         SELECT hall_id, SUM(sku_qty)::numeric AS qty, BOOL_OR(sku_qty > 0) AS has_pos_sku
+         FROM (
+           SELECT w.hall_id, ib.sku_id, SUM(ib.quantity) AS sku_qty
+           FROM naijue_erp.inventory_balance ib
+           JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
+           JOIN retail_halls rh ON rh.id = w.hall_id
+           JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
+           WHERE s.product_id = $2::uuid
+           GROUP BY w.hall_id, ib.sku_id
+         ) per_sku
+         GROUP BY hall_id
        ),
        ${salesNetLinesCte("$3")},
        st_sales AS (
@@ -1064,6 +1072,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        SELECT rh.id AS hall_id, rh.name AS hall_name, rh.default_warehouse_id,
               COALESCE(sl.sold, 0)::numeric AS sold,
               COALESCE(ss.qty, 0)::numeric AS known_stock,
+              (ss.qty IS NOT NULL) AS has_known_stock,
               CASE
                 WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh.id AND w2.enabled = true) THEN NULL
                 WHEN EXISTS (
@@ -1158,12 +1167,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       soldRankByHall.set(soldEntries[i]!.hallId, curSoldRank);
     }
 
-    const effStockRaw = (r: Record<string, unknown>) =>
-      r.stock !== null && r.stock !== undefined && r.stock !== ""
-        ? r.stock
-        : (r.known_stock !== null && r.known_stock !== undefined && r.known_stock !== "" ? r.known_stock : "-1");
     const stockEntries = hRes.rows
-      .map(r => ({ hallId: String(r.hall_id), rawStock: effStockRaw(r) }))
+      .map(r => {
+        const hasComparableStock =
+          (r.stock !== null && r.stock !== undefined && r.stock !== "") || Boolean(r.has_known_stock);
+        if (!hasComparableStock) return null;
+        const rawStock =
+          r.stock !== null && r.stock !== undefined && r.stock !== "" ? r.stock : r.known_stock;
+        return { hallId: String(r.hall_id), rawStock };
+      })
+      .filter((x): x is { hallId: string; rawStock: unknown } => x !== null)
       .sort((a, b) => compareDecimalDesc(a.rawStock, b.rawStock));
     const stockRankByHall = new Map<string, number>();
     let curStockRank = 0;
@@ -1362,12 +1375,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
        ),
        st_stock AS (
-         SELECT s.product_id, SUM(ib.quantity)::numeric AS qty, BOOL_OR(ib.quantity > 0) AS has_pos_sku
-         FROM naijue_erp.inventory_balance ib
-         JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true AND w.hall_id = $2::uuid
-         JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
-         WHERE s.product_id = ANY($3::uuid[])
-         GROUP BY s.product_id
+         SELECT product_id, SUM(sku_qty)::numeric AS qty, BOOL_OR(sku_qty > 0) AS has_pos_sku
+         FROM (
+           SELECT s.product_id, ib.sku_id, SUM(ib.quantity) AS sku_qty
+           FROM naijue_erp.inventory_balance ib
+           JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true AND w.hall_id = $2::uuid
+           JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
+           WHERE s.product_id = ANY($3::uuid[])
+           GROUP BY s.product_id, ib.sku_id
+         ) per_sku
+         GROUP BY product_id
        ),
        ${salesNetLinesCte("$4")},
        st_sales AS (
