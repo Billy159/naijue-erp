@@ -51,6 +51,25 @@ function shiftAnchorDate(mode: PerformancePeriodMode, anchorDate: string, delta:
   return base.add(delta, 'month').startOf('month').format('YYYY-MM-DD');
 }
 
+function parseMinorCents(value: string): bigint {
+  const s = value.trim();
+  if (!s) return 0n;
+  const neg = s.startsWith('-');
+  const abs = neg || s.startsWith('+') ? s.slice(1) : s;
+  const [intPart = '0', fracPart = ''] = abs.split('.');
+  const frac2 = (fracPart + '00').slice(0, 2);
+  const cents = BigInt(intPart || '0') * 100n + BigInt(frac2);
+  return neg ? -cents : cents;
+}
+
+function formatMinorCents(cents: bigint): string {
+  const neg = cents < 0n;
+  const abs = neg ? -cents : cents;
+  const intPart = abs / 100n;
+  const fracPart = String(abs % 100n).padStart(2, '0');
+  return `${neg ? '-' : ''}${intPart.toString()}.${fracPart}`;
+}
+
 function formatLogTime(iso: string): string {
   const d = dayjs(iso);
   return d.isValid() ? d.format('MM-DD HH:mm') : iso.slice(0, 16);
@@ -244,31 +263,31 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
   }, [report, search]);
 
   const filteredSummary = useMemo(() => {
-    let sales = 0;
+    let salesCents = 0n;
     let salesQty = 0;
     let returnQty = 0;
-    let returnAmt = 0;
-    let netSales = 0;
+    let returnCents = 0n;
+    let netSalesCents = 0n;
     let netQty = 0;
     let zeroHalls = 0;
     for (const r of visibleRows) {
-      const s = Number(r.salesAmount);
-      const ret = Number(r.returnAmount);
-      const net = Number(r.netSalesAmount);
-      sales += s;
+      const s = parseMinorCents(r.salesAmount);
+      const ret = parseMinorCents(r.returnAmount);
+      const net = parseMinorCents(r.netSalesAmount);
+      salesCents += s;
       salesQty += r.salesQty;
       returnQty += r.returnQty;
-      returnAmt += ret;
-      netSales += net;
+      returnCents += ret;
+      netSalesCents += net;
       netQty += r.netQty;
-      if (r.salesQty === 0 && r.returnQty === 0 && s === 0 && ret === 0) zeroHalls++;
+      if (r.salesQty === 0 && r.returnQty === 0 && s === 0n && ret === 0n) zeroHalls++;
     }
     return {
-      salesAmount: sales.toFixed(2),
+      salesAmount: formatMinorCents(salesCents),
       salesQty,
       returnQty,
-      returnAmount: returnAmt.toFixed(2),
-      netSalesAmount: netSales.toFixed(2),
+      returnAmount: formatMinorCents(returnCents),
+      netSalesAmount: formatMinorCents(netSalesCents),
       netQty,
       hallCount: visibleRows.length,
       zeroHallCount: zeroHalls,

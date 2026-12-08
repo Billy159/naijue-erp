@@ -243,11 +243,16 @@ export class PostgresSalesPerformanceStore {
       if (!enabled && !hasActivity) return null;
 
       let salesMinor = stats?.salesMinor ?? 0n;
-      const returnMinor = stats?.returnMinor ?? 0n;
+      let returnMinor = stats?.returnMinor ?? 0n;
       const targetNet = headerNet ?? (salesMinor - returnMinor);
       const lineNet = salesMinor - returnMinor;
-      if (targetNet !== lineNet) {
-        salesMinor += targetNet - lineNet;
+      const delta = targetNet - lineNet;
+      if (delta !== 0n) {
+        if (delta < 0n && ((stats?.salesQty ?? 0) === 0 && salesMinor === 0n || salesMinor + delta < 0n)) {
+          returnMinor -= delta;
+        } else {
+          salesMinor += delta;
+        }
       }
       const salesQty = stats?.salesQty ?? 0;
       const returnQty = stats?.returnQty ?? 0;
@@ -504,6 +509,7 @@ export class PostgresSalesPerformanceStore {
     const res = await query(
       `SELECT id, trigger_kind, period_kind, period_key, status, error_message, created_at
        FROM naijue_erp.sales_performance_wecom_log
+       WHERE status IN ('SENT', 'FAILED')
        ORDER BY created_at DESC
        LIMIT 1`,
     );
@@ -636,37 +642,59 @@ export class PostgresSalesPerformanceStore {
   }
 
   async runScheduledPushIfDue(period: PerformancePeriodResolved, webhookUrl: string, pushTime: string): Promise<boolean> {
-    // Check under advisory lock whether already sent for (period.mode, period.periodKey)
-    const alreadySent = await runTx(this.#pool, async query => {
-      await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:wecom:sched:${period.mode}:${period.periodKey}`]);
-      const exists = await query(
-        `SELECT 1 FROM naijue_erp.sales_performance_wecom_log
-         WHERE trigger_kind = 'SCHEDULED' AND period_kind = $1 AND period_key = $2 AND status = 'SENT'
-         LIMIT 1`,
+    // Atomically claim the scheduled slot via partial unique index (status IN ('SENDING', 'SENT')).
+    // Also reap stale SENDING rows older than 5 minutes left by a crashed process.
+    const claimId = await runTx(this.#pool, async query => {
+      await query(
+        `UPDATE naijue_erp.sales_performance_wecom_log
+         SET status = 'FAILED', error_message = COALESCE(error_message, '上次推送任务异常中断，已自动释放重试')
+         WHERE trigger_kind = 'SCHEDULED'
+           AND period_kind = $1
+           AND period_key = $2
+           AND status = 'SENDING'
+           AND created_at < now() - interval '5 minutes'`,
         [period.mode, period.periodKey],
       );
-      return exists.rows.length > 0;
-    });
-    if (alreadySent) return false;
-
-    const report = await this.queryReportSystem(period);
-    const markdown = buildWecomMarkdownMessage(report, {
-      appOrigin: this.#appOrigin,
-      cutoffNote: `定时推送 · 截至 ${pushTime} 已审核数据`,
-    });
-    const sendRes = await this.#sender(webhookUrl, markdown);
-    const status = sendRes.ok ? "SENT" : "FAILED";
-
-    await runTx(this.#pool, async query => {
-      await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:wecom:sched:${period.mode}:${period.periodKey}`]);
-      await query(
+      const inserted = await query(
         `INSERT INTO naijue_erp.sales_performance_wecom_log
           (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at)
-         VALUES ($1::uuid, 'SCHEDULED', $2, $3, $4, $5, NULL, now())
-         ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' AND status = 'SENT' DO NOTHING`,
-        [randomUUID(), period.mode, period.periodKey, status, sendRes.errorMessage],
+         VALUES ($1::uuid, 'SCHEDULED', $2, $3, 'SENDING', NULL, NULL, now())
+         ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' AND status IN ('SENDING', 'SENT') DO NOTHING
+         RETURNING id`,
+        [randomUUID(), period.mode, period.periodKey],
       );
+      return inserted.rows.length === 1 ? String(inserted.rows[0]!.id) : null;
     });
-    return sendRes.ok;
+    if (!claimId) return false;
+
+    try {
+      const report = await this.queryReportSystem(period);
+      const markdown = buildWecomMarkdownMessage(report, {
+        appOrigin: this.#appOrigin,
+        cutoffNote: `定时推送 · 截至 ${pushTime} 已审核数据`,
+      });
+      const sendRes = await this.#sender(webhookUrl, markdown);
+      const finalStatus = sendRes.ok ? "SENT" : "FAILED";
+      await runTx(this.#pool, async query => {
+        await query(
+          `UPDATE naijue_erp.sales_performance_wecom_log
+           SET status = $2, error_message = $3
+           WHERE id = $1::uuid`,
+          [claimId, finalStatus, sendRes.errorMessage],
+        );
+      });
+      return sendRes.ok;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.slice(0, 180) : "定时推送执行异常";
+      await runTx(this.#pool, async query => {
+        await query(
+          `UPDATE naijue_erp.sales_performance_wecom_log
+           SET status = 'FAILED', error_message = $2
+           WHERE id = $1::uuid`,
+          [claimId, msg],
+        );
+      }).catch(() => {});
+      return false;
+    }
   }
 }

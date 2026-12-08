@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   beijingClock,
   buildWecomMarkdownMessage,
+  findDueScheduledPeriods,
   maskWecomWebhookUrl,
   resolvePerformancePeriod,
   validatePushTime,
@@ -46,6 +47,19 @@ test("beijingClock identifies Sunday and last day of month in UTC+8", () => {
   const sunClock = beijingClock(new Date("2026-12-13T14:00:00.000Z"));
   assert.equal(sunClock.dayOfWeek, 0);
   assert.equal(sunClock.isLastDayOfMonth, false);
+
+  // Cross-midnight catch-up: pushTime=23:30, restart at next day 00:10 Beijing (40 min late)
+  const crossMidnightNow = new Date("2026-12-31T16:10:00.000Z"); // 2027-01-01 00:10 Beijing
+  const due = findDueScheduledPeriods(crossMidnightNow, "23:30", {
+    dailyEnabled: true,
+    weeklyEnabled: false,
+    monthlyEnabled: true,
+  }, 120);
+  assert.equal(due.length, 2);
+  assert.equal(due[0]?.mode, "DAY");
+  assert.equal(due[0]?.periodKey, "2026-12-31");
+  assert.equal(due[1]?.mode, "MONTH");
+  assert.equal(due[1]?.periodKey, "2026-12");
 });
 
 test("WeCom webhook validation rejects non-WeCom URLs and masks key", () => {

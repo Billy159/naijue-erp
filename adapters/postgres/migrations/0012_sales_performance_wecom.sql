@@ -22,16 +22,17 @@ CREATE TABLE IF NOT EXISTS naijue_erp.sales_performance_wecom_log (
   trigger_kind text NOT NULL CHECK (trigger_kind IN ('SCHEDULED', 'MANUAL', 'TEST')),
   period_kind text NOT NULL CHECK (period_kind IN ('DAY', 'WEEK', 'MONTH')),
   period_key text NOT NULL CHECK (length(period_key) > 0),
-  status text NOT NULL CHECK (status IN ('SENT', 'FAILED')),
+  status text NOT NULL CHECK (status IN ('SENDING', 'SENT', 'FAILED')),
   error_message text,
   triggered_by_account_id uuid REFERENCES naijue_erp.user_account(id),
   created_at timestamp with time zone NOT NULL DEFAULT now()
 );
 ALTER TABLE naijue_erp.sales_performance_wecom_log OWNER TO erp35_owner_20261110_r3;
 
+DROP INDEX IF EXISTS naijue_erp.sales_performance_wecom_scheduled_uniq;
 CREATE UNIQUE INDEX IF NOT EXISTS sales_performance_wecom_scheduled_uniq
   ON naijue_erp.sales_performance_wecom_log (period_kind, period_key)
-  WHERE trigger_kind = 'SCHEDULED' AND status = 'SENT';
+  WHERE trigger_kind = 'SCHEDULED' AND status IN ('SENDING', 'SENT');
 
 CREATE INDEX IF NOT EXISTS sales_performance_wecom_log_created_idx
   ON naijue_erp.sales_performance_wecom_log (created_at DESC);

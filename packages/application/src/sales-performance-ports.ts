@@ -296,6 +296,45 @@ export function parsePushTimeMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
+export function findDueScheduledPeriods(
+  now: Date,
+  pushTime: string,
+  flags: { readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean },
+  windowMinutes = 120,
+): readonly PerformancePeriodResolved[] {
+  const [hh, mm] = pushTime.split(":").map(Number) as [number, number];
+  const due: PerformancePeriodResolved[] = [];
+  const nowMs = now.getTime();
+  const windowMs = windowMinutes * 60_000;
+
+  // Check both today and yesterday in Beijing time (UTC+8) so cross-midnight catch-up (e.g. 23:30 -> 00:10) works.
+  const bjNow = new Date(nowMs + 8 * 3600 * 1000);
+  for (const dayOffset of [-1, 0]) {
+    const candidateBj = new Date(Date.UTC(bjNow.getUTCFullYear(), bjNow.getUTCMonth(), bjNow.getUTCDate() + dayOffset));
+    const y = candidateBj.getUTCFullYear();
+    const m = candidateBj.getUTCMonth();
+    const d = candidateBj.getUTCDate();
+    const scheduledUtcMs = Date.UTC(y, m, d, hh, mm, 0, 0) - 8 * 3600 * 1000;
+    const elapsedMs = nowMs - scheduledUtcMs;
+    if (elapsedMs < 0 || elapsedMs > windowMs) continue;
+
+    const dateIso = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const dow = candidateBj.getUTCDay();
+    const isLastDayOfMonth = d === new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+
+    if (flags.dailyEnabled) {
+      due.push(resolvePerformancePeriod("DAY", dateIso, now));
+    }
+    if (flags.weeklyEnabled && dow === 0) {
+      due.push(resolvePerformancePeriod("WEEK", dateIso, now));
+    }
+    if (flags.monthlyEnabled && isLastDayOfMonth) {
+      due.push(resolvePerformancePeriod("MONTH", dateIso, now));
+    }
+  }
+  return due;
+}
+
 function formatMoneyText(value: string): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return `¥${value}`;
