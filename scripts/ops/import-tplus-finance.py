@@ -119,21 +119,23 @@ def parse_date(val: Any) -> str | None:
     return None
 
 
-def parse_excel_ts(val: Any) -> float | None:
+def parse_excel_ts(val: Any) -> int | None:
+    """Return exact integer microseconds since 1899-12-30 00:00:00 (UTC+8 local) so timestamp diffs have zero float error."""
     if val is None or val == "":
         return None
     if isinstance(val, (int, float)):
-        return float(val) if 20000 <= float(val) <= 80000 else None
+        fv = float(val)
+        return int(round(fv * 86_400_000_000)) if 20000 <= fv <= 80000 else None
     if isinstance(val, dt.datetime):
         local_dt = val.astimezone(dt.timezone(dt.timedelta(hours=8))).replace(tzinfo=None) if val.tzinfo is not None else val
         delta = local_dt - dt.datetime(1899, 12, 30)
-        return delta.total_seconds() / 86400.0
+        return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
     if isinstance(val, dt.date):
-        return float((val - dt.date(1899, 12, 30)).days)
+        return (val - dt.date(1899, 12, 30)).days * 86_400_000_000
     s = str(val).strip()
     if re.match(r"^\d{5}(\.\d+)?$", s):
-        v = float(s)
-        return v if 20000 <= v <= 80000 else None
+        dv = Decimal(s)
+        return int((dv * Decimal(86_400_000_000)).to_integral_value(rounding=ROUND_HALF_UP)) if 20000 <= dv <= 80000 else None
     iso_s = s.replace("/", "-")
     if iso_s.endswith(("Z", "z")):
         iso_s = iso_s[:-1] + "+00:00"
@@ -141,13 +143,15 @@ def parse_excel_ts(val: Any) -> float | None:
     try:
         d = dt.datetime.fromisoformat(iso_s)
         local_dt = d.astimezone(dt.timezone(dt.timedelta(hours=8))).replace(tzinfo=None) if d.tzinfo is not None else d
-        return (local_dt - dt.datetime(1899, 12, 30)).total_seconds() / 86400.0
+        delta = local_dt - dt.datetime(1899, 12, 30)
+        return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
     except ValueError:
         pass
     for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
         try:
             d = dt.datetime.strptime(iso_s, fmt)
-            return (d - dt.datetime(1899, 12, 30)).total_seconds() / 86400.0
+            delta = d - dt.datetime(1899, 12, 30)
+            return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
         except ValueError:
             continue
     return None
@@ -446,10 +450,9 @@ def match_max_bipartite(doc_ids: list[str], adj: dict[str, list[str]]) -> dict[s
     return {doc_id: cand_id for cand_id, doc_id in match_to_doc.items()}
 
 
-# 10 seconds + 1ms tolerance in Excel serial days (avoids float64 subtraction overshoot at exact 10s intervals)
-MIRROR_TS_WINDOW_DAYS = (10.0 + 1e-3) / 86400.0
-# 1ms backward tolerance in Excel serial days (absorbs float64 subtraction noise without matching earlier docs)
-MIRROR_TS_BACKWARD_TOL_DAYS = 1e-3 / 86400.0
+# Exact integer microsecond thresholds (zero float64 rounding error)
+MIRROR_TS_WINDOW_US = 10_000_000        # 10 seconds
+MIRROR_TS_BACKWARD_TOL_US = 1_000       # 1 millisecond
 
 
 def _cand_matches_dir(cand: dict[str, Any], dir_amt: Decimal) -> bool:
@@ -765,7 +768,7 @@ class FinanceImporter:
 
             # Load optional T+ 销货单*.xlsx creation timestamps; only inspect 现结 sheets for unique unsealed sales
             sales_num_counts = Counter(e["number"] for e in sales_grouped.values())
-            sales_ts_by_num: dict[str, float] = {}
+            sales_ts_by_num: dict[str, int] = {}
             raw_sales_xlsx_by_num: dict[str, dict[str, Any]] = {}
             ambiguous_xlsx_sales_nums: set[str] = set()
             unsealed_nums = {
@@ -834,42 +837,42 @@ class FinanceImporter:
                 ):
                     xraw = raw_sales_xlsx_by_num[entry["number"]]
                     sa_settlements: list[tuple[str, Decimal]] = []
-                    sa_ok = True
                     for xj in xraw["cash_rows"]:
                         samt = to_dec(pick(xj, "收款金额", "现结金额", "实收金额", "金额"))
                         if samt == 0:
                             continue
-                        sacc = self.resolve_account(pick(xj, "账号名称", "账号", "结算账户", "收款账户"))
+                        raw_sacc = pick(xj, "账号名称", "账号", "结算账户", "收款账户")
+                        sacc = self.resolve_account(raw_sacc)
                         if not sacc:
-                            sa_ok = False
-                            break
-                        sa_settlements.append((sacc, samt))
-                    if sa_ok:
-                        header_sa_cash = xraw.get("header_cash")
-                        sa_cash_sum = sum((s[1] for s in sa_settlements), Decimal("0.00"))
-                        if header_sa_cash is not None and clean_str(header_sa_cash) != "" and sa_cash_sum != to_dec(header_sa_cash):
                             raise ValueError(
-                                f"销货单 {entry['number']} 主表现结金额 ({to_dec(header_sa_cash)}) 与现结页合计 ({sa_cash_sum}) 不一致，疑似现结页残缺，拒绝入账"
+                                f"销货单 {entry['number']} 现结页存在无法识别的资金账户: {raw_sacc!r} (收款金额={samt})"
                             )
-                        sa_bdate = parse_date(xraw["raw_date"])
-                        if sa_bdate:
-                            entry["business_date"] = sa_bdate
-                        c_code = clean_str(xraw["raw_code"])
-                        c_name = clean_str(xraw["raw_name"])
-                        cid_hit = self.customers_by_code.get(c_code) if c_code else None
-                        if not cid_hit and c_name:
-                            chits = self.customers_by_name.get(c_name, [])
-                            if len(chits) == 1:
-                                cid_hit = chits[0]
-                        if cid_hit:
-                            entry["customer_id"] = cid_hit
-                        sa_scope = self.resolve_scope(xraw["raw_dept"])
-                        if sa_scope[0] == "HALL" and sa_scope[1]:
-                            entry["hall_id"] = sa_scope[1]
-                        entry["note"] = xraw["raw_note"]
-                        if xraw.get("raw_doc_total") is not None:
-                            entry["doc_total"] = xraw["raw_doc_total"]
-                        entry["settlements"] = sa_settlements
+                        sa_settlements.append((sacc, samt))
+                    header_sa_cash = xraw.get("header_cash")
+                    sa_cash_sum = sum((s[1] for s in sa_settlements), Decimal("0.00"))
+                    if header_sa_cash is not None and clean_str(header_sa_cash) != "" and sa_cash_sum != to_dec(header_sa_cash):
+                        raise ValueError(
+                            f"销货单 {entry['number']} 主表现结金额 ({to_dec(header_sa_cash)}) 与现结页合计 ({sa_cash_sum}) 不一致，疑似现结页残缺，拒绝入账"
+                        )
+                    sa_bdate = parse_date(xraw["raw_date"])
+                    if sa_bdate:
+                        entry["business_date"] = sa_bdate
+                    c_code = clean_str(xraw["raw_code"])
+                    c_name = clean_str(xraw["raw_name"])
+                    cid_hit = self.customers_by_code.get(c_code) if c_code else None
+                    if not cid_hit and c_name:
+                        chits = self.customers_by_name.get(c_name, [])
+                        if len(chits) == 1:
+                            cid_hit = chits[0]
+                    if cid_hit:
+                        entry["customer_id"] = cid_hit
+                    sa_scope = self.resolve_scope(xraw["raw_dept"])
+                    if sa_scope[0] == "HALL" and sa_scope[1]:
+                        entry["hall_id"] = sa_scope[1]
+                    entry["note"] = xraw["raw_note"]
+                    if xraw.get("raw_doc_total") is not None:
+                        entry["doc_total"] = xraw["raw_doc_total"]
+                    entry["settlements"] = sa_settlements
                 sig = settlement_signature(entry["settlements"])
                 entry["sig"] = sig
                 entry["cash_total"] = sum((s[1] for s in entry["settlements"]), Decimal("0.00"))
@@ -2187,7 +2190,7 @@ class FinanceImporter:
         pay_excess_cand_ids = analyze_cap_flow(pay_pre_items, pay_pre_remaining)[1]
 
         def _pay_can_dedup_cand(doc: dict[str, Any], cand: dict[str, Any], *, is_pass1: bool) -> bool:
-            if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_DAYS:
+            if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_US:
                 return False
             fk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
             c_tot = cand.get("doc_total")
@@ -2201,7 +2204,7 @@ class FinanceImporter:
             if (
                 cand["created_ts"] is not None
                 and doc["created_ts"] is not None
-                and -MIRROR_TS_BACKWARD_TOL_DAYS <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
+                and -MIRROR_TS_BACKWARD_TOL_US <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_US
             ):
                 return True
             if is_pass1 and cand["id"] in pay_excess_cand_ids:
@@ -2249,7 +2252,7 @@ class FinanceImporter:
             sig_key = (doc["bdate"], doc["party"][0], doc["party"][1], sig)
             eligible = []
             for cand in (*self.expense_cash_docs_by_sig.get(sig_key, []), *self.purchase_cash_docs_by_sig.get(sig_key, [])):
-                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_DAYS:
+                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_US:
                     continue
                 if doc["fk_note"] != cand["note"]:
                     continue
@@ -2539,7 +2542,7 @@ class FinanceImporter:
         rcpt_excess_cand_ids = analyze_cap_flow(rcpt_pre_items, rcpt_pre_remaining)[1]
 
         def _rcpt_can_dedup_cand(doc: dict[str, Any], cand: dict[str, Any], *, is_pass1: bool) -> bool:
-            if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_DAYS:
+            if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_US:
                 return False
             sk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
             c_tot = cand.get("doc_total")
@@ -2553,7 +2556,7 @@ class FinanceImporter:
             if (
                 cand["created_ts"] is not None
                 and doc["created_ts"] is not None
-                and -MIRROR_TS_BACKWARD_TOL_DAYS <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
+                and -MIRROR_TS_BACKWARD_TOL_US <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_US
             ):
                 return True
             if is_pass1 and cand["id"] in rcpt_excess_cand_ids:
@@ -2585,7 +2588,7 @@ class FinanceImporter:
             sig = settlement_signature(doc["settlements"])
             eligible = []
             for cand in self.sales_docs_by_sig.get((doc["bdate"], doc["party"][1], sig), []):
-                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_DAYS:
+                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_US:
                     continue
                 if doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"]:
                     continue
@@ -3116,8 +3119,8 @@ class FinanceImporter:
                 self.retire_legacy_po_cash(num, supplier_id)
                 with self.conn.cursor() as cur:
                     cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
-                live_tot = self.live_po_totals[po_key]
-                if bdate and supplier_id and live_tot != 0:
+                orig_po_tot = payable if payable != 0 else self.live_po_totals[po_key]
+                if bdate and supplier_id and orig_po_tot != 0:
                     po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
                     po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
                     self.purchase_cash_docs_by_num[num].append({
@@ -3125,7 +3128,7 @@ class FinanceImporter:
                         "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": (),
                         "dept": po_dept, "has_dept_col": po_has_dept_col, "note": clean_str(pick(head, "备注")) or "",
                         "created_ts": parse_excel_ts(pick(head, "创建时间")),
-                        "doc_total": live_tot, "cash_total": Decimal("0.00"),
+                        "doc_total": orig_po_tot, "cash_total": Decimal("0.00"),
                     })
                 continue
             if po_key is not None and po_key in self.live_po_totals and payable == 0:
