@@ -156,6 +156,7 @@ export interface DispatchReferenceStorePort {
     readonly toWarehouseId: string;
     readonly hallName: string;
   } | null>;
+  hasOperationReceipt?(actorAccountId: string, requestKey: string): Promise<boolean>;
 }
 
 export class DispatchReferenceError extends Error {

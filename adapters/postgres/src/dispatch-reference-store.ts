@@ -170,6 +170,17 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     };
   }
 
+  async hasOperationReceipt(actorAccountId: string, requestKey: string): Promise<boolean> {
+    if (!UUID_RE.test(actorAccountId) || !requestKey.trim()) return false;
+    const res = await this.query(
+      `SELECT 1 FROM naijue_erp.operation_receipt
+       WHERE actor_account_id = $1::uuid AND request_key = $2
+       LIMIT 1`,
+      [actorAccountId, requestKey.trim()],
+    );
+    return res.rows.length > 0;
+  }
+
   async queryList(filter: DispatchReferenceListFilter): Promise<DispatchReferenceListDto> {
     const src = await this.resolveSourceWarehouse();
     const targetHallId = filter.hallId && UUID_RE.test(filter.hallId) ? filter.hallId : null;

@@ -335,8 +335,11 @@ export function DispatchReferencePage(p: {
           const cur = prev[activeCartHallId];
           if (!cur || cur.pendingTransfer) return prev;
           let changed = false;
+          // 自动移除已停用/已删除/全部 SKU 停用的失效商品，防止卡在配货车无法单款删除
+          const nextProductIds = cur.productIds.filter(pid => validStockByProd.has(pid));
+          if (nextProductIds.length !== cur.productIds.length) changed = true;
           const nextQtyByProduct: Record<string, Record<string, number>> = {};
-          for (const pid of cur.productIds) {
+          for (const pid of nextProductIds) {
             const curMap = cur.qtyByProduct[pid];
             if (!curMap) continue;
             const liveMap = validStockByProd.get(pid);
@@ -352,7 +355,11 @@ export function DispatchReferencePage(p: {
             else if (Object.keys(curMap).length > 0) changed = true;
           }
           if (!changed) return prev;
-          return { ...prev, [activeCartHallId]: { ...cur, qtyByProduct: nextQtyByProduct } };
+          const next: Record<string, CartStoreEntry> = { ...prev };
+          if (nextProductIds.length === 0) delete next[activeCartHallId];
+          else next[activeCartHallId] = { ...cur, productIds: nextProductIds, qtyByProduct: nextQtyByProduct };
+          cartRef.current = next;
+          return next;
         });
       },
       err => {
@@ -471,41 +478,44 @@ export function DispatchReferencePage(p: {
     p.notify('已清除原提交锁，可重新核对数量后提交');
   };
 
+  const runWithCartLock = async <T,>(targetHallId: string, fn: () => T | Promise<T>): Promise<T> => {
+    const lockName = `naijue-dispatch-submit:${p.accountId}:${targetHallId}`;
+    const locks = (navigator as Navigator & { locks?: { request: <R>(name: string, cb: () => R | Promise<R>) => Promise<R> } }).locks;
+    if (locks && typeof locks.request === 'function') {
+      return locks.request(lockName, fn);
+    }
+    return fn();
+  };
+
   const handleCreateTransferForHall = async (targetHallId: string) => {
     if (!p.canWriteTransfer || submittingHall) return;
-    // 提交前先与本地存储对齐，防止同账号另一标签页已提交或已生成草稿导致重复建单
-    const diskCart = loadCart(p.accountId);
-    const diskEntry = diskCart[targetHallId];
-    if (!diskEntry) {
-      cartRef.current = diskCart;
-      setCart(diskCart);
-      p.notify('该门店配货车已在其他标签页生成调拨单或已清空');
-      return;
-    }
-    const entry = diskEntry.pendingTransfer ? diskEntry : (cartRef.current[targetHallId] ?? diskEntry);
-    const isRetry = Boolean(entry.pendingTransfer);
-
-    let lines: readonly { readonly skuId: string; readonly quantity: number }[];
-    let requestKey: string;
-    let businessDate: string;
-    let fromWarehouseId: string | null;
-    let toWarehouseId: string | null;
-
-    if (entry.pendingTransfer) {
-      // 存在未收到回执的提交时，严格按原载荷与原 requestKey 重试，防止生成第二张草稿
-      if (diskEntry.pendingTransfer) {
+    // 用浏览器跨标签页互斥锁串行化“读取配货车 -> 分配并落盘 requestKey”，防止双标签页并发生成两张草稿
+    const prepared = await runWithCartLock(targetHallId, () => {
+      const diskCart = loadCart(p.accountId);
+      const diskEntry = diskCart[targetHallId];
+      if (!diskEntry) {
         cartRef.current = diskCart;
         setCart(diskCart);
+        return { error: '该门店配货车已在其他标签页生成调拨单或已清空' } as const;
       }
-      lines = entry.pendingTransfer.lines;
-      requestKey = entry.pendingTransfer.requestKey;
-      businessDate = entry.pendingTransfer.businessDate;
-      fromWarehouseId = entry.pendingTransfer.fromWarehouseId;
-      toWarehouseId = entry.pendingTransfer.toWarehouseId;
-    } else {
+      const entry = diskEntry.pendingTransfer ? diskEntry : (cartRef.current[targetHallId] ?? diskEntry);
+      if (entry.pendingTransfer) {
+        if (diskEntry.pendingTransfer) {
+          cartRef.current = diskCart;
+          setCart(diskCart);
+        }
+        return {
+          hallName: entry.hallName,
+          isRetry: true,
+          lines: entry.pendingTransfer.lines,
+          requestKey: entry.pendingTransfer.requestKey,
+          businessDate: entry.pendingTransfer.businessDate,
+          fromWarehouseId: entry.pendingTransfer.fromWarehouseId,
+          toWarehouseId: entry.pendingTransfer.toWarehouseId,
+        } as const;
+      }
       if (!skuMatrix || skuMatrix.hallId !== targetHallId || skuLoading || skuError) {
-        p.notify(skuError ? '当前 SKU 库存读取失败，请先关闭重开后再试' : '正在核对最新 SKU 库存，请稍候再点生成');
-        return;
+        return { error: skuError ? '当前 SKU 库存读取失败，请先关闭重开后再试' : '正在核对最新 SKU 库存，请稍候再点生成' } as const;
       }
       const liveStockBySku = new Map<string, number>();
       for (const prod of skuMatrix.products) {
@@ -513,22 +523,20 @@ export function DispatchReferencePage(p: {
           for (const sz of row.sizes) liveStockBySku.set(sz.skuId, sz.whStock);
         }
       }
-      lines = collectEntryLines(entry)
+      const lines = collectEntryLines(entry)
         .map(l => ({ skuId: l.skuId, quantity: Math.min(l.quantity, liveStockBySku.get(l.skuId) ?? 0, MAX_SKU_QTY) }))
         .filter(l => l.quantity > 0);
       if (!lines.length) {
-        p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件有效配货数量`);
-        return;
+        return { error: `请先在「${entry.hallName}」的尺码矩阵中填写至少一件有效配货数量` } as const;
       }
       if (lines.length > 200) {
-        p.notify(`当前共填写 ${lines.length} 条规格明细，单张调拨单最多支持 200 条，请分批生成`);
-        return;
+        return { error: `当前共填写 ${lines.length} 条规格明细，单张调拨单最多支持 200 条，请分批生成` } as const;
       }
       const sig = canonicalLinesSig(lines);
-      requestKey = p.newRequestKey();
-      businessDate = todayBeijingDate();
-      fromWarehouseId = skuMatrix.sourceWarehouseId;
-      toWarehouseId = skuMatrix.targetWarehouseId;
+      const requestKey = p.newRequestKey();
+      const businessDate = todayBeijingDate();
+      const fromWarehouseId = skuMatrix.sourceWarehouseId;
+      const toWarehouseId = skuMatrix.targetWarehouseId;
       const withPending: DispatchCartState = {
         ...diskCart,
         [targetHallId]: { ...entry, pendingTransfer: { sig, requestKey, businessDate, fromWarehouseId, toWarehouseId, lines } },
@@ -536,7 +544,23 @@ export function DispatchReferencePage(p: {
       cartRef.current = withPending;
       saveCart(p.accountId, withPending);
       setCart(withPending);
+      return {
+        hallName: entry.hallName,
+        isRetry: false,
+        lines,
+        requestKey,
+        businessDate,
+        fromWarehouseId,
+        toWarehouseId,
+      } as const;
+    });
+
+    if ('error' in prepared) {
+      p.notify(prepared.error);
+      return;
     }
+
+    const { hallName: targetHallName, isRetry, lines, requestKey, businessDate, fromWarehouseId, toWarehouseId } = prepared;
     setSubmittingHall(targetHallId);
     p.onWritingChange?.(true);
     try {
@@ -548,13 +572,22 @@ export function DispatchReferencePage(p: {
         isRetry,
         ...(fromWarehouseId ? { fromWarehouseId } : {}),
         ...(toWarehouseId ? { toWarehouseId } : {}),
-        note: `配货参考合单（发往${entry.hallName}）`,
+        note: `配货参考合单（发往${targetHallName}）`,
       }, p.scope.signal);
-      const nextCart: Record<string, CartStoreEntry> = { ...loadCart(p.accountId) };
-      delete nextCart[targetHallId];
-      cartRef.current = nextCart;
-      saveCart(p.accountId, nextCart);
-      setCart(nextCart);
+      // 仅当本地存储中该店仍挂着本次提交的 requestKey 时才清理，防止迟到回执误删新一轮配货
+      await runWithCartLock(targetHallId, () => {
+        const latestCart = loadCart(p.accountId);
+        if (latestCart[targetHallId]?.pendingTransfer?.requestKey === requestKey) {
+          const nextCart: Record<string, CartStoreEntry> = { ...latestCart };
+          delete nextCart[targetHallId];
+          cartRef.current = nextCart;
+          saveCart(p.accountId, nextCart);
+          setCart(nextCart);
+        } else {
+          cartRef.current = latestCart;
+          setCart(latestCart);
+        }
+      });
       p.onWritingChange?.(false);
       setSubmittingHall(null);
       setCartOpen(false);

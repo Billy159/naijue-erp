@@ -181,13 +181,19 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const reqFromWh = typeof b.fromWarehouseId === "string" && uuidRe.test(b.fromWarehouseId.trim()) ? b.fromWarehouseId.trim() : null;
       const reqToWh = typeof b.toWarehouseId === "string" && uuidRe.test(b.toWarehouseId.trim()) ? b.toWarehouseId.trim() : null;
+      const rawReqKey = typeof b.requestKey === "string" && b.requestKey.trim() ? b.requestKey.trim().slice(0, 80) : "";
       const isRetry = b.isRetry === true;
+      const hasExistingReceipt = Boolean(
+        isRetry && rawReqKey && store.hasOperationReceipt && (await store.hasOperationReceipt(String(actor.accountId), rawReqKey)),
+      );
       let fromWarehouseId: string | null;
       let toWarehouseId: string | null;
-      if (isRetry) {
+      if (hasExistingReceipt) {
+        // 已落库回执的重放必须保持原仓库，以命中 transferService 的 requestKey 幂等校验
         fromWarehouseId = reqFromWh ?? wh?.fromWarehouseId ?? null;
         toWarehouseId = reqToWh ?? wh?.toWarehouseId ?? null;
       } else {
+        // 首次提交或首次请求未送达服务端时，一律按当前最新有效仓库配置核对
         if (!wh?.fromWarehouseId || !wh?.toWarehouseId) {
           throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
         }
@@ -203,9 +209,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         throw new DispatchReferenceError("SAME_WAREHOUSE", "调出仓库与调入仓库不能相同", 422);
       }
 
-      const requestKey = typeof b.requestKey === "string" && b.requestKey.trim()
-        ? b.requestKey.trim().slice(0, 80)
-        : `dispatch-ref:${randomUUID()}`;
+      const requestKey = rawReqKey || `dispatch-ref:${randomUUID()}`;
       const rawBizDate = typeof b.businessDate === "string" ? b.businessDate.trim() : "";
       const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) ? rawBizDate : beijingDate(now());
       const note = typeof b.note === "string" && b.note.trim()
