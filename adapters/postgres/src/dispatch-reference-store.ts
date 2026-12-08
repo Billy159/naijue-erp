@@ -122,7 +122,7 @@ function salesNetLinesCte(daysParam: string): string {
   ),
   sales_prod_raw AS (
     SELECT ot.sales_id, ot.hall_id, s.product_id,
-           SUM(CASE WHEN COALESCE(sl.is_gift, false) THEN 0 ELSE sl.quantity END)::bigint AS quantity,
+           SUM(CASE WHEN COALESCE(sl.is_gift, false) THEN 0 ELSE sl.quantity END)::numeric AS quantity,
            SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS base_net_amt,
            ot.unalloc_discount,
            CASE
@@ -412,8 +412,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const res = await this.query(
       `SELECT s.id AS sku_id,
               CASE
-                WHEN ib.quantity IS NOT NULL THEN ib.quantity::bigint
-                WHEN naijue_erp.standard_inventory_key_proof($1::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::bigint
+                WHEN ib.quantity IS NOT NULL THEN ib.quantity::numeric
+                WHEN naijue_erp.standard_inventory_key_proof($1::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::numeric
                 ELSE NULL
               END AS qty
        FROM naijue_erp.sku s
@@ -453,7 +453,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        ),
        wh_stock AS (
          SELECT s.product_id,
-                SUM(ib.quantity)::bigint AS qty,
+                SUM(ib.quantity)::numeric AS qty,
                 BOOL_OR(
                   ib.quantity > 0
                   AND col.enabled = true
@@ -472,7 +472,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          GROUP BY s.product_id
        ),
        store_stock_by_hall AS (
-         SELECT s.product_id, w.hall_id, SUM(ib.quantity)::bigint AS qty
+         SELECT s.product_id, w.hall_id, SUM(ib.quantity)::numeric AS qty
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
          JOIN retail_halls rh ON rh.id = w.hall_id
@@ -482,7 +482,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        ${salesNetLinesCte("$3")},
        store_sales_by_hall AS (
          SELECT sn.product_id, sn.hall_id,
-                SUM(sn.quantity)::bigint AS sold,
+                SUM(sn.quantity)::numeric AS sold,
                 SUM(sn.net_line_amt) AS net_amt,
                 COUNT(*)::int AS sales_events
          FROM sales_net_lines sn
@@ -525,10 +525,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        prod_base AS (
          SELECT p.id AS product_id, p.product_code, p.name AS product_name,
                 pc.name AS category_name, p.purchase_price,
-                COALESCE(ws.qty, 0)::bigint AS wh_stock,
+                COALESCE(ws.qty, 0)::numeric AS wh_stock,
                 COALESCE(ws.has_dispatchable_sku, false) AS wh_can_dispatch,
-                COALESCE(ss_all.all_store_stock, 0)::bigint AS all_store_stock,
-                COALESCE(sl_all.sold, 0)::bigint AS sold,
+                COALESCE(ss_all.all_store_stock, 0)::numeric AS all_store_stock,
+                COALESCE(sl_all.sold, 0)::numeric AS sold,
                 COALESCE(sl_all.sold_halls, 0)::int AS sold_halls,
                 CASE WHEN COALESCE(sl_all.sold, 0) > 0
                      THEN ROUND(sl_all.net_amt / sl_all.sold::numeric, 1)
@@ -539,7 +539,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 CASE WHEN ls.last_ship_date IS NOT NULL
                      THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int
                      ELSE NULL END AS days_since_ship,
-                CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(ss_one.qty, 0)::bigint ELSE NULL END AS store_known_stock,
+                CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(ss_one.qty, 0)::numeric ELSE NULL END AS store_known_stock,
                 CASE
                   WHEN $6::uuid IS NULL THEN NULL
                   WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = $6::uuid AND w2.enabled = true) THEN NULL
@@ -551,9 +551,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                     WHERE s2.product_id = p.id AND s2.enabled = true AND ib2.sku_id IS NULL
                       AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
                   ) THEN NULL
-                  ELSE COALESCE(ss_one.qty, 0)::bigint
+                  ELSE COALESCE(ss_one.qty, 0)::numeric
                 END AS store_stock,
-                CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::bigint ELSE NULL END AS store_sold,
+                CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::numeric ELSE NULL END AS store_sold,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sales_events, 0)::int ELSE NULL END AS store_sales_events,
                 ($6::uuid IS NOT NULL AND ss_ship.product_id IS NOT NULL) AS store_has_shipped,
                 ($6::uuid IS NOT NULL AND ss_ever.product_id IS NOT NULL) AS store_ever_sold,
@@ -570,11 +570,11 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN wh_stock ws ON ws.product_id = p.id
          LEFT JOIN (
-           SELECT product_id, SUM(qty)::bigint AS all_store_stock
+           SELECT product_id, SUM(qty)::numeric AS all_store_stock
            FROM store_stock_by_hall GROUP BY product_id
          ) ss_all ON ss_all.product_id = p.id
          LEFT JOIN (
-           SELECT product_id, SUM(sold)::bigint AS sold, SUM(net_amt) AS net_amt,
+           SELECT product_id, SUM(sold)::numeric AS sold, SUM(net_amt) AS net_amt,
                   COUNT(*) FILTER (WHERE sold > 0)::int AS sold_halls
            FROM store_sales_by_hall GROUP BY product_id
          ) sl_all ON sl_all.product_id = p.id
@@ -737,7 +737,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
            WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
          ),
          st_stock AS (
-           SELECT s.product_id, w.hall_id, SUM(ib.quantity)::bigint AS qty
+           SELECT s.product_id, w.hall_id, SUM(ib.quantity)::numeric AS qty
            FROM naijue_erp.inventory_balance ib
            JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
            JOIN retail_halls rh ON rh.id = w.hall_id
@@ -748,7 +748,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          ${salesNetLinesCte("$3")},
          st_sales AS (
            SELECT sn.product_id, sn.hall_id,
-                  SUM(sn.quantity)::bigint AS sold,
+                  SUM(sn.quantity)::numeric AS sold,
                   SUM(sn.net_line_amt) AS net_amt
            FROM sales_net_lines sn
            JOIN retail_halls rh ON rh.id = sn.hall_id
@@ -763,8 +763,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          )
          SELECT pr.product_id,
                 rh.id AS hall_id, rh.name AS hall_name,
-                COALESCE(sl.sold, 0)::bigint AS sold,
-                COALESCE(ss.qty, 0)::bigint AS known_stock,
+                COALESCE(sl.sold, 0)::numeric AS sold,
+                COALESCE(ss.qty, 0)::numeric AS known_stock,
                 CASE
                   WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh.id AND w2.enabled = true) THEN NULL
                   WHEN EXISTS (
@@ -775,7 +775,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                     WHERE s2.product_id = pr.product_id AND s2.enabled = true AND ib2.sku_id IS NULL
                       AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
                   ) THEN NULL
-                  ELSE COALESCE(ss.qty, 0)::bigint
+                  ELSE COALESCE(ss.qty, 0)::numeric
                 END AS stock,
                 CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold::numeric, 1) ELSE NULL END AS avg_price,
                 sl.net_amt AS net_amt_exact
@@ -874,7 +874,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const pRes = await q(
       `SELECT p.id, p.product_code, p.name, pc.name AS category_name, p.purchase_price,
               COALESCE((
-                SELECT SUM(ib.quantity)::bigint
+                SELECT SUM(ib.quantity)::numeric
                 FROM naijue_erp.inventory_balance ib
                 JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
                 WHERE s.product_id = p.id AND $2::uuid IS NOT NULL AND ib.warehouse_id = $2::uuid
@@ -942,7 +942,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid)
        ),
        st_stock AS (
-         SELECT w.hall_id, SUM(ib.quantity)::bigint AS qty
+         SELECT w.hall_id, SUM(ib.quantity)::numeric AS qty
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
          JOIN retail_halls rh ON rh.id = w.hall_id
@@ -953,7 +953,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        ${salesNetLinesCte("$3")},
        st_sales AS (
          SELECT sn.hall_id,
-                SUM(sn.quantity)::bigint AS sold,
+                SUM(sn.quantity)::numeric AS sold,
                 SUM(sn.net_line_amt) AS net_amt
          FROM sales_net_lines sn
          JOIN retail_halls rh ON rh.id = sn.hall_id
@@ -962,8 +962,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          GROUP BY sn.hall_id
        )
        SELECT rh.id AS hall_id, rh.name AS hall_name, rh.default_warehouse_id,
-              COALESCE(sl.sold, 0)::bigint AS sold,
-              COALESCE(ss.qty, 0)::bigint AS known_stock,
+              COALESCE(sl.sold, 0)::numeric AS sold,
+              COALESCE(ss.qty, 0)::numeric AS known_stock,
               CASE
                 WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh.id AND w2.enabled = true) THEN NULL
                 WHEN EXISTS (
@@ -974,7 +974,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   WHERE s2.product_id = $2::uuid AND s2.enabled = true AND ib2.sku_id IS NULL
                     AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
                 ) THEN NULL
-                ELSE COALESCE(ss.qty, 0)::bigint
+                ELSE COALESCE(ss.qty, 0)::numeric
               END AS stock,
               COALESCE(sl.net_amt, 0) AS net_amt,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 12) / sl.sold, 1) ELSE NULL END AS avg_price,
@@ -1104,7 +1104,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          SELECT s.id AS sku_id,
                 COUNT(tw.id)::int AS wh_count,
                 BOOL_OR(ib.quantity IS NULL AND naijue_erp.standard_inventory_key_proof(tw.id, s.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO') AS has_unknown,
-                COALESCE(SUM(ib.quantity), 0)::bigint AS qty
+                COALESCE(SUM(ib.quantity), 0)::numeric AS qty
          FROM naijue_erp.sku s
          LEFT JOIN target_wh tw ON true
          LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id = tw.id AND ib.sku_id = s.id
@@ -1116,8 +1116,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               sz.id AS size_id, sz.name AS size_name,
               COALESCE(sgm.display_order, 999)::int AS display_order,
               CASE
-                WHEN ib_wh.quantity IS NOT NULL THEN ib_wh.quantity::bigint
-                WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::bigint
+                WHEN ib_wh.quantity IS NOT NULL THEN ib_wh.quantity::numeric
+                WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::numeric
                 ELSE NULL
               END AS wh_stock,
               CASE
@@ -1229,7 +1229,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
        ),
        st_stock AS (
-         SELECT s.product_id, SUM(ib.quantity)::bigint AS qty
+         SELECT s.product_id, SUM(ib.quantity)::numeric AS qty
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true AND w.hall_id = $2::uuid
          JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
@@ -1239,7 +1239,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        ${salesNetLinesCte("$4")},
        st_sales AS (
          SELECT sn.product_id,
-                SUM(sn.quantity)::bigint AS sold,
+                SUM(sn.quantity)::numeric AS sold,
                 SUM(sn.net_line_amt) AS net_amt
          FROM sales_net_lines sn
          WHERE sn.hall_id = $2::uuid
@@ -1249,7 +1249,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        ),
        all_sales AS (
          SELECT sn.product_id,
-                SUM(sn.quantity)::bigint AS sold,
+                SUM(sn.quantity)::numeric AS sold,
                 SUM(sn.net_line_amt) AS net_amt
          FROM sales_net_lines sn
          JOIN retail_halls rh ON rh.id = sn.hall_id
@@ -1270,7 +1270,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          GROUP BY s.product_id
        )
        SELECT pid AS product_id,
-              COALESCE(sl.sold, 0)::bigint AS store_sold,
+              COALESCE(sl.sold, 0)::numeric AS store_sold,
               CASE
                 WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = $2::uuid AND w2.enabled = true) THEN NULL
                 WHEN EXISTS (
@@ -1281,7 +1281,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   WHERE s2.product_id = pid AND s2.enabled = true AND ib2.sku_id IS NULL
                     AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
                 ) THEN NULL
-                ELSE COALESCE(ss.qty, 0)::bigint
+                ELSE COALESCE(ss.qty, 0)::numeric
               END AS store_stock,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 12) / sl.sold, 1) ELSE NULL END AS store_avg_price,
               CASE WHEN COALESCE(asl.sold, 0) > 0 THEN ROUND(ROUND(asl.net_amt, 12) / asl.sold, 1) ELSE NULL END AS all_avg_price,
