@@ -1,6 +1,6 @@
 -- Idempotent migration: Unify document numbering to legacy monthly 4-digit format
--- (SA/AL/PS/PD/BH-YYYY-MM-NNNN) with automatic continuation after imported numbers,
--- monthly reset from 0001, and one-time renumbering of existing V2-* runtime documents.
+-- (SA/AL/PS/PD/BH-YYYY-MM-NNNN) with automatic continuation after imported numbers
+-- and monthly reset from 0001.
 
 BEGIN ISOLATION LEVEL READ COMMITTED;
 
@@ -198,84 +198,5 @@ REVOKE ALL ON TABLE naijue_erp.document_number_monthly_counter FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE naijue_erp.document_number_monthly_counter TO erp_unified27_runtime_2393dbc6db9581c2;
 REVOKE ALL ON FUNCTION naijue_erp.next_monthly_document_number(text, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.next_monthly_document_number(text, date) TO erp_unified27_runtime_2393dbc6db9581c2;
-
-COMMIT;
-
--- Run one-time renumbering in a separate transaction so header tables are locked
--- before runtime_document_number_allocation, matching runtime SAVE lock ordering.
-BEGIN ISOLATION LEVEL READ COMMITTED;
-
--- Idempotent one-time renumbering of already-saved V2-* RUNTIME_LEDGER documents into legacy monthly format.
--- Strictly excludes CUTOFF_HISTORY imported documents and unclaimed in-flight reservations.
-DO $$
-DECLARE
-    rec record;
-    new_num text;
-    has_v2 boolean;
-BEGIN
-    SELECT EXISTS(SELECT 1 FROM naijue_erp.sales_header h JOIN naijue_erp.runtime_document_number_allocation a ON a.document_kind = 'SALES' AND a.document_id = h.id WHERE h.stock_basis = 'RUNTIME_LEDGER' AND h.number LIKE 'V2-XS-%')
-        OR EXISTS(SELECT 1 FROM naijue_erp.transfer_header h JOIN naijue_erp.runtime_document_number_allocation a ON a.document_kind = 'TRANSFER' AND a.document_id = h.id WHERE h.stock_basis = 'RUNTIME_LEDGER' AND h.number LIKE 'V2-DB-%')
-        OR EXISTS(SELECT 1 FROM naijue_erp.purchase_header h JOIN naijue_erp.runtime_document_number_allocation a ON a.document_kind = 'PURCHASE' AND a.document_id = h.id WHERE h.stock_basis = 'RUNTIME_LEDGER' AND h.number LIKE 'V2-JH-%')
-      INTO has_v2;
-
-    IF NOT has_v2 THEN
-        RETURN;
-    END IF;
-
-    ALTER TABLE naijue_erp.sales_header DISABLE TRIGGER USER;
-    ALTER TABLE naijue_erp.transfer_header DISABLE TRIGGER USER;
-    ALTER TABLE naijue_erp.purchase_header DISABLE TRIGGER USER;
-    ALTER TABLE naijue_erp.runtime_document_number_allocation DISABLE TRIGGER USER;
-
-    FOR rec IN
-        SELECT h.id, h.business_date, h.number
-          FROM naijue_erp.sales_header h
-          JOIN naijue_erp.runtime_document_number_allocation a
-            ON a.document_kind = 'SALES' AND a.document_id = h.id
-         WHERE h.stock_basis = 'RUNTIME_LEDGER' AND h.number LIKE 'V2-XS-%'
-         ORDER BY h.created_at ASC, h.number ASC
-    LOOP
-        new_num := naijue_erp.next_monthly_document_number('SALES', rec.business_date);
-        UPDATE naijue_erp.sales_header SET number = new_num WHERE id = rec.id;
-        UPDATE naijue_erp.runtime_document_number_allocation
-           SET number = new_num, business_date = COALESCE(business_date, rec.business_date)
-         WHERE document_kind = 'SALES' AND document_id = rec.id;
-    END LOOP;
-
-    FOR rec IN
-        SELECT h.id, h.business_date, h.number
-          FROM naijue_erp.transfer_header h
-          JOIN naijue_erp.runtime_document_number_allocation a
-            ON a.document_kind = 'TRANSFER' AND a.document_id = h.id
-         WHERE h.stock_basis = 'RUNTIME_LEDGER' AND h.number LIKE 'V2-DB-%'
-         ORDER BY h.created_at ASC, h.number ASC
-    LOOP
-        new_num := naijue_erp.next_monthly_document_number('TRANSFER', rec.business_date);
-        UPDATE naijue_erp.transfer_header SET number = new_num WHERE id = rec.id;
-        UPDATE naijue_erp.runtime_document_number_allocation
-           SET number = new_num, business_date = COALESCE(business_date, rec.business_date)
-         WHERE document_kind = 'TRANSFER' AND document_id = rec.id;
-    END LOOP;
-
-    FOR rec IN
-        SELECT h.id, h.business_date, h.number
-          FROM naijue_erp.purchase_header h
-          JOIN naijue_erp.runtime_document_number_allocation a
-            ON a.document_kind = 'PURCHASE' AND a.document_id = h.id
-         WHERE h.stock_basis = 'RUNTIME_LEDGER' AND h.number LIKE 'V2-JH-%'
-         ORDER BY h.created_at ASC, h.number ASC
-    LOOP
-        new_num := naijue_erp.next_monthly_document_number('PURCHASE', rec.business_date);
-        UPDATE naijue_erp.purchase_header SET number = new_num WHERE id = rec.id;
-        UPDATE naijue_erp.runtime_document_number_allocation
-           SET number = new_num, business_date = COALESCE(business_date, rec.business_date)
-         WHERE document_kind = 'PURCHASE' AND document_id = rec.id;
-    END LOOP;
-
-    ALTER TABLE naijue_erp.sales_header ENABLE TRIGGER USER;
-    ALTER TABLE naijue_erp.transfer_header ENABLE TRIGGER USER;
-    ALTER TABLE naijue_erp.purchase_header ENABLE TRIGGER USER;
-    ALTER TABLE naijue_erp.runtime_document_number_allocation ENABLE TRIGGER USER;
-END $$;
 
 COMMIT;
