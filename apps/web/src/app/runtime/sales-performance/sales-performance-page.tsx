@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DatePicker, Select, Switch } from '@arco-design/web-react';
 import dayjs from 'dayjs';
-import type {
-  PerformancePeriodMode,
-  SalesPerformanceHallDetail,
-  SalesPerformanceReport,
-  WecomPerformanceSettingsView,
+import {
+  formatExactMoney as formatMoney,
+  type PerformancePeriodMode,
+  type SalesPerformanceHallDetail,
+  type SalesPerformanceReport,
+  type WecomPerformanceSettingsView,
 } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { UIButton, UIInput } from '../../../components/standard-controls.tsx';
 import { StandardOverlay } from '../../../components/standard-overlay.tsx';
-import { downloadFinanceWorkbook, formatMoney, todayIso } from '../../../finance/client.ts';
+import { downloadFinanceWorkbook, todayIso } from '../../../finance/client.ts';
 import {
   SalesPerformanceHttpError,
   type SalesPerformanceHttpClient,
@@ -321,7 +322,8 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
   }, [detail, detailType, detailSearch]);
 
   const exportReport = async () => {
-    if (!report) return;
+    if (!report || loading) return;
+    const reportTitle = MODE_LABELS[report.period.mode];
     const rows: string[][] = [
       ['营业厅', '销售额', '件数', '退货件数', '退货金额', '净销售额', '净件数'],
       ...visibleRows.map(r => [
@@ -346,8 +348,8 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
     await downloadFinanceWorkbook(
       createWorkbook,
       rows,
-      MODE_LABELS[mode],
-      `${MODE_LABELS[mode]}_${report.period.periodKey}.xlsx`,
+      reportTitle,
+      `${reportTitle}_${report.period.periodKey}.xlsx`,
     );
   };
 
@@ -397,7 +399,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
               企微推送设置
             </UIButton>
           )}
-          <UIButton disabled={!report} onClick={() => void exportReport()}>
+          <UIButton disabled={!report || loading || Boolean(error)} onClick={() => void exportReport()}>
             导出 Excel
           </UIButton>
         </div>
@@ -760,7 +762,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                         <td className={`fin-num ${l.kind === 'RETURN' ? 'fin-neg' : ''}`}>{l.quantity > 0 ? `+${l.quantity}` : l.quantity}</td>
                         <td className="fin-num">¥{formatMoney(l.dealPrice)}</td>
                         <td className={`fin-num ${l.kind === 'RETURN' ? 'fin-neg' : ''}`}>
-                          {Number(l.netAmount) < 0 ? `-¥${formatMoney(Math.abs(Number(l.netAmount)))}` : `¥${formatMoney(l.netAmount)}`}
+                          {l.netAmount.startsWith('-') ? `-¥${formatMoney(l.netAmount.slice(1))}` : `¥${formatMoney(l.netAmount)}`}
                         </td>
                       </tr>
                     ))}
@@ -785,10 +787,11 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
           footer={(
             <div className="sp-modal-footer">
               <UIButton
-                disabled={wecomPushing || wecomSaving || (!wecomSettings?.webhookConfigured && !draftWebhook.trim())}
+                disabled={wecomPushing || wecomSaving || !wecomSettings?.webhookConfigured || draftClearWebhook || Boolean(draftWebhook.trim())}
+                title={draftWebhook.trim() ? '请先保存新的群机器人地址后再补发' : undefined}
                 onClick={() => void handlePushNow()}
               >
-                {wecomPushing ? '发送中…' : `立即补发当前${mode === 'DAY' ? '日报' : mode === 'WEEK' ? '周报' : '月报'}`}
+                {wecomPushing ? '发送中…' : draftWebhook.trim() ? '请先保存地址再补发' : `立即补发当前${mode === 'DAY' ? '日报' : mode === 'WEEK' ? '周报' : '月报'}`}
               </UIButton>
               <div className="fin-actions">
                 <UIButton disabled={wecomSaving} onClick={() => setWecomOpen(false)}>取消</UIButton>

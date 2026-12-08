@@ -335,10 +335,21 @@ export function findDueScheduledPeriods(
   return due;
 }
 
+export function formatExactMoney(value: string): string {
+  const s = value.trim();
+  if (!s) return "0.00";
+  const neg = s.startsWith("-");
+  const abs = neg || s.startsWith("+") ? s.slice(1) : s;
+  const [intPart = "0", fracPart = ""] = abs.split(".");
+  const normalizedInt = intPart.replace(/^0+(?=\d)/, "") || "0";
+  const grouped = normalizedInt.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const frac2 = (fracPart + "00").slice(0, 2);
+  return `${neg ? "-" : ""}${grouped}.${frac2}`;
+}
+
 function formatMoneyText(value: string): string {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return `¥${value}`;
-  return `¥${n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const formatted = formatExactMoney(value);
+  return formatted.startsWith("-") ? `-¥${formatted.slice(1)}` : `¥${formatted}`;
 }
 
 export function buildWecomMarkdownMessage(

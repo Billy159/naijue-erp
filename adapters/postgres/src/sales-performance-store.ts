@@ -185,9 +185,9 @@ export class PostgresSalesPerformanceStore {
     const linesRes = await query(
       `SELECT h.hall_id,
               COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN sl.quantity ELSE 0 END), 0)::bigint AS sales_qty,
-              COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN (sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0)::numeric(18,2)::text AS sales_amount,
+              COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN (sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0)::text AS sales_amount,
               COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.quantity) ELSE 0 END), 0)::bigint AS return_qty,
-              COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0)::numeric(18,2)::text AS return_amount
+              COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0)::text AS return_amount
        FROM naijue_erp.sales_line sl
        JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
        WHERE h.status = 'APPROVED'
@@ -201,7 +201,7 @@ export class PostgresSalesPerformanceStore {
     // Header net_due reconciliation (handles any historical unallocated header order_discount)
     const headerRes = await query(
       `SELECT h.hall_id,
-              COALESCE(SUM(h.net_due), 0)::numeric(18,2)::text AS net_due
+              COALESCE(SUM(h.net_due), 0)::text AS net_due
        FROM naijue_erp.sales_header h
        WHERE h.status = 'APPROVED'
          AND h.business_date >= $1::date
@@ -365,7 +365,7 @@ export class PostgresSalesPerformanceStore {
                 COALESCE(SUM(CASE WHEN sl.quantity > 0 THEN sl.quantity ELSE 0 END), 0)::bigint AS sales_qty,
                 COALESCE(SUM(CASE WHEN sl.quantity < 0 THEN ABS(sl.quantity) ELSE 0 END), 0)::bigint AS return_qty,
                 COALESCE(SUM(sl.quantity), 0)::bigint AS net_qty,
-                COALESCE(SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)), 0)::numeric(18,2)::text AS net_amount
+                COALESCE(SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)), 0)::text AS net_amount
          FROM naijue_erp.sales_line sl
          JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
          LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
@@ -642,19 +642,9 @@ export class PostgresSalesPerformanceStore {
   }
 
   async runScheduledPushIfDue(period: PerformancePeriodResolved, webhookUrl: string, pushTime: string): Promise<boolean> {
-    // Atomically claim the scheduled slot via partial unique index (status IN ('SENDING', 'SENT')).
-    // Also reap stale SENDING rows older than 5 minutes left by a crashed process.
+    // Strictly at-most-once atomic slot claim via partial unique index (status IN ('SENDING', 'SENT')).
+    // Never auto-reap SENDING rows to avoid duplicate WeCom messages if a process crashes after WeCom accepts.
     const claimId = await runTx(this.#pool, async query => {
-      await query(
-        `UPDATE naijue_erp.sales_performance_wecom_log
-         SET status = 'FAILED', error_message = COALESCE(error_message, '上次推送任务异常中断，已自动释放重试')
-         WHERE trigger_kind = 'SCHEDULED'
-           AND period_kind = $1
-           AND period_key = $2
-           AND status = 'SENDING'
-           AND created_at < now() - interval '5 minutes'`,
-        [period.mode, period.periodKey],
-      );
       const inserted = await query(
         `INSERT INTO naijue_erp.sales_performance_wecom_log
           (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at)
