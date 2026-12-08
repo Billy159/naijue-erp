@@ -245,7 +245,12 @@ CREATE POLICY monthly_number_owner_read ON naijue_erp.replenishment_order FOR SE
 REVOKE ALL ON FUNCTION naijue_erp.next_monthly_document_number(text, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.next_monthly_document_number(text, date) TO erp_unified27_runtime_2393dbc6db9581c2;
 
--- One-time idempotent reconciliation for any existing counter rows created before trigger-based sync.
+COMMIT;
+
+-- Run one-time idempotent reconciliation in a separate transaction so no DDL table lock
+-- is held before acquiring the shared inventory-cutoff lock and monthly advisory locks.
+BEGIN ISOLATION LEVEL READ COMMITTED;
+
 DO $$
 DECLARE
     rec record;
