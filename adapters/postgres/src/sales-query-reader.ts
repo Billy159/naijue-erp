@@ -204,7 +204,9 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
     const targetParam = `$${p.values.length}::uuid`;
     return this.snapshot(read.signal, async (query, client) => {
       const detailIdentity = await addOrdinaryDetailScopeOn(this.ordinaryDetail, 'sales', read, p, query, client, activeSalesRead, rowOf);
-      const isSalespersonReader = (detailIdentity?.role ?? ("role" in read.actor ? read.actor.role : undefined)) === "SALESPERSON";
+      const readerRole = detailIdentity?.role ?? ("role" in read.actor ? read.actor.role : undefined);
+      const isSalespersonReader = readerRole === "SALESPERSON";
+      const canReadFinanceLedger = readerRole === "ADMIN" || (readerRole as string | undefined) === "FINANCE";
       const balanceScopeWhere = p.parts.map((part, index) => index === targetPartIndex ? `${targetParam} IS NOT NULL` : part).join(" AND ");
       const balanceScopeValues = [...p.values];
       const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, c.price_tier AS customer_price_tier, c.credit_limit::text AS customer_credit_limit, EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = c.id) AS customer_is_hall_default, sp.name AS salesperson_name
@@ -255,7 +257,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         const balanceValues = [...balanceScopeValues, header.customerId];
         const customerParam = `$${balanceValues.length}::uuid`;
         const balanceScoped = read.scope.kind !== "all" || balanceScopeValues.length > 1;
-        const financeExtraSql = !balanceScoped
+        const financeExtraSql = !balanceScoped && canReadFinanceLedger
           ? ` + COALESCE((SELECT SUM(op.net_receivable) FROM naijue_erp.finance_opening_party op WHERE op.party_kind = 'CUSTOMER' AND op.party_id = ${customerParam}), 0) + COALESCE((SELECT SUM(CASE d.doc_kind WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount) WHEN 'RECEIPT' THEN -(d.total_amount + d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0)) ELSE 0 END) FROM naijue_erp.finance_document d WHERE d.status = 'APPROVED' AND d.party_kind = 'CUSTOMER' AND d.party_id = ${customerParam} AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')), 0)`
           : "";
         const balanceRows = (await query(`/* sales-detail:customer-balance */ SELECT ROUND((COALESCE((SELECT SUM(h.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)) FROM naijue_erp.sales_header h WHERE ${balanceScopeWhere} AND h.customer_id = ${customerParam} AND h.status = 'APPROVED'), 0)${financeExtraSql})::numeric, 2)::text AS customer_balance`, balanceValues)).rows;

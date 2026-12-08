@@ -862,16 +862,20 @@ export class SalesProposalSession {
           ? { key: `${this.#revision}:${direction}`, context: hall && warehouse ? { kind: 'SALES', hallId: entityId('hall', hall.id), warehouseId: entityId('warehouse', warehouse.id) } : { kind: 'SALES_DRAFT' } } : null;
       },
       resolve: async (query, signal) => {
+        const startedAt = Date.now();
         const result = await this.#reader.readBarcode!(query, signal);
         if (result.state !== 'FOUND' || signal.aborted) return result;
         const alreadyInDraft = this.#state.draft.lines.some(row => row.sku?.id === result.sku.id && row.quantity.startsWith('-') === (direction === 'IN'));
         if (alreadyInDraft) return result;
+        const remainingMs = 2_500 - (Date.now() - startedAt);
+        if (remainingMs <= 150) return result;
+        const lookupBudgetMs = Math.min(800, remainingMs);
         const expectedCustomerId = this.#state.draft.customer?.id ?? null;
         const customerId = expectedCustomerId ? entityId('customer', expectedCustomerId) : undefined;
         const local = new AbortController();
         const onOuterAbort = () => local.abort();
         signal.addEventListener('abort', onOuterAbort, { once: true });
-        const timer = setTimeout(() => local.abort(), 800);
+        const timer = setTimeout(() => local.abort(), lookupBudgetMs);
         try {
           const res = await this.#reader.readProducts({ context: this.#catalogueContext(), search: result.sku.productCode, page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, local.signal);
           const found = res.items.find(item => item.id === result.sku.productId);
