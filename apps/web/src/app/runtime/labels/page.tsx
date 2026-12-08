@@ -136,7 +136,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       if (detailSeqRef.current !== seq) return;
       setDetailPriceWs(priceWs);
       setDetailCareWs(careWs);
-      setDetailCareWidth(careWs.template?.careWidth ?? '');
+      if (!preserveDraft || !sameProduct) {
+        setDetailCareWidth(careWs.template?.careWidth ?? '');
+      }
       const desiredFitId = preserveDraft && sameProduct ? detailFitIdRef.current : keepFitId;
       const fitId = desiredFitId && priceWs.fits.some(f => f.fitId === desiredFitId) ? desiredFitId : (priceWs.fits[0]?.fitId ?? '');
       const keptSameFit = preserveDraft && sameProduct && fitId === detailFitIdRef.current;
@@ -692,11 +694,11 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                               <td style={{ width: 165 }}>
                                 {isCare ? (
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                    <select className="lp-inline-select" disabled={!p.canManageTemplates || uploadingKind !== null} value={detailCareWidth} onChange={e => setDetailCareWidth(e.target.value)}>
+                                    <select className="lp-inline-select" disabled={!p.canManageTemplates || uploadingKind !== null || detailLoading} value={detailCareWidth} onChange={e => setDetailCareWidth(e.target.value)}>
                                       {(!tpl || !tpl.careWidth) && <option value="">未标注</option>}
                                       {CARE_WIDTH_OPTIONS.map(w => <option key={w} value={w}>{w}</option>)}
                                     </select>
-                                    {widthDirty && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null} onClick={() => void handleUpdateCareWidth()}>更新宽度</button>}
+                                    {widthDirty && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading} onClick={() => void handleUpdateCareWidth()}>更新宽度</button>}
                                   </span>
                                 ) : <span className="lp-muted">—</span>}
                               </td>
@@ -837,11 +839,11 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span style={{ color: 'var(--ca-ink-2)' }}>导入类型</span>
                 <div className="lp-seg">
-                  <button type="button" className={batchKind === 'PRICE_TAG' ? 'active' : ''} onClick={() => setBatchKind('PRICE_TAG')}>价格牌模板</button>
-                  <button type="button" className={batchKind === 'CARE_LABEL' ? 'active' : ''} onClick={() => setBatchKind('CARE_LABEL')}>洗水唛模板</button>
+                  <button type="button" disabled={batchProgress !== null} className={batchKind === 'PRICE_TAG' ? 'active' : ''} onClick={() => setBatchKind('PRICE_TAG')}>价格牌模板</button>
+                  <button type="button" disabled={batchProgress !== null} className={batchKind === 'CARE_LABEL' ? 'active' : ''} onClick={() => setBatchKind('CARE_LABEL')}>洗水唛模板</button>
                 </div>
                 {batchKind === 'CARE_LABEL' && (
-                  <select className="lp-inline-select" value={batchCareWidth} onChange={e => setBatchCareWidth(e.target.value)}>
+                  <select className="lp-inline-select" disabled={batchProgress !== null} value={batchCareWidth} onChange={e => setBatchCareWidth(e.target.value)}>
                     <option value="">默认不改宽度</option>
                     {CARE_WIDTH_OPTIONS.map(w => <option key={w} value={w}>统一宽度 {w}</option>)}
                   </select>
