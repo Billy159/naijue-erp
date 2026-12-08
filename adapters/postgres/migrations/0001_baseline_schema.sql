@@ -12242,6 +12242,18 @@ BEGIN
   ) THEN
     RETURN NULL;
   END IF;
+  SELECT * INTO v_new_bridge
+    FROM naijue_erp.finance_purchase_ap_bridge
+   WHERE number = NEW.number AND supplier_id = NEW.supplier_id
+   FOR UPDATE;
+  IF FOUND AND NOT EXISTS (
+    SELECT 1 FROM naijue_erp.purchase_header ph2
+    WHERE ph2.id <> NEW.id AND ph2.number = NEW.number AND ph2.supplier_id = NEW.supplier_id
+  ) THEN
+    RAISE EXCEPTION 'FINANCE_PURCHASE_BRIDGE_SUPPLIER_CONFLICT'
+      USING ERRCODE = '23514',
+            DETAIL = 'number=' || OLD.number;
+  END IF;
   SELECT * INTO v_old_bridge
     FROM naijue_erp.finance_purchase_ap_bridge
    WHERE number = OLD.number AND supplier_id = OLD.supplier_id
@@ -12249,22 +12261,10 @@ BEGIN
   IF NOT FOUND THEN
     RETURN NULL;
   END IF;
-  SELECT * INTO v_new_bridge
-    FROM naijue_erp.finance_purchase_ap_bridge
-   WHERE number = NEW.number AND supplier_id = NEW.supplier_id
-   FOR UPDATE;
-  IF NOT FOUND THEN
+  IF v_new_bridge.id IS NULL THEN
     UPDATE naijue_erp.finance_purchase_ap_bridge
        SET supplier_id = NEW.supplier_id
      WHERE id = v_old_bridge.id;
-  ELSIF v_old_bridge.cash_paid_amount = 0 THEN
-    DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE id = v_old_bridge.id;
-  ELSIF v_new_bridge.cash_paid_amount = 0 THEN
-    UPDATE naijue_erp.finance_purchase_ap_bridge
-       SET cash_paid_amount = v_old_bridge.cash_paid_amount,
-           payment_account_id = v_old_bridge.payment_account_id
-     WHERE id = v_new_bridge.id;
-    DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE id = v_old_bridge.id;
   ELSE
     RAISE EXCEPTION 'FINANCE_PURCHASE_BRIDGE_SUPPLIER_CONFLICT'
       USING ERRCODE = '23514',

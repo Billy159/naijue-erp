@@ -28,7 +28,7 @@ import re
 import sys
 import uuid
 from collections import Counter, defaultdict, deque
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
 
@@ -3022,6 +3022,8 @@ class FinanceImporter:
                 row_sup = self.resolve_supplier(raw_sc, raw_sn)
                 if row_sup is None and (clean_str(raw_sc) or clean_str(raw_sn)):
                     row_sup_key: str | None = f"UNRESOLVED:{clean_str(raw_sc)}|{clean_str(raw_sn)}"
+                elif row_sup is None and last_group_key is not None and last_group_key[0] == num:
+                    row_sup_key = last_group_key[1]
                 else:
                     row_sup_key = row_sup
                 group_key: tuple[str, str | None] = (num, row_sup_key)
@@ -3107,19 +3109,48 @@ class FinanceImporter:
                     po_cash_legs.append((acc_id, cash_paid))
 
             # Guard against conflicting bridge rows under another supplier (or unattributed zero-reset) BEFORE any zero/live/outlier skip or delete
+            allowed_other_sups = suppliers_for_num_in_wb.get(num, set())
+            reassigned_live_po = (
+                bool(supplier_id)
+                and (num, supplier_id) not in self.all_po_keys
+                and any(n == num and s != supplier_id and s not in allowed_other_sups for (n, s) in self.all_po_keys)
+            )
             with self.conn.cursor() as cur:
                 if supplier_id:
                     cur.execute(
                         "SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id <> %s::uuid",
                         (num, supplier_id),
                     )
-                    allowed_other_sups = suppliers_for_num_in_wb.get(num, set())
-                    other_sups = [str(r[0]) for r in cur.fetchall() if str(r[0]) not in allowed_other_sups]
+                    other_sups = [
+                        str(r[0])
+                        for r in cur.fetchall()
+                        if str(r[0]) not in allowed_other_sups and (num, str(r[0])) not in self.all_po_keys
+                    ]
                     if other_sups:
                         raise ValueError(
                             f"进货单 {num} 在采购桥接表中已关联到其他历史供应商 ({other_sups[0]})，与当前供应商 ({supplier_id}) 冲突；请先人工核查并清理旧桥接记录后再重导"
                         )
-                elif payable == 0 and cash_paid == 0:
+            if reassigned_live_po:
+                # Live ERP purchase_header already moved this PO number to another supplier (and trigger moved its bridge row).
+                # Keep the live ERP reassignment untouched while still indexing the original workbook row for mirror dedup.
+                po_sig = settlement_signature(po_cash_legs) if (cash_paid != 0 and acc_id) else ()
+                if bdate and (po_sig or payable != 0):
+                    po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
+                    po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
+                    entry = {
+                        "id": f"PO:{num}:{supplier_id}", "number": num, "bdate": bdate,
+                        "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": po_sig,
+                        "dept": po_dept, "has_dept_col": po_has_dept_col, "note": clean_str(pick(head, "备注")) or "",
+                        "created_ts": parse_excel_ts(pick(head, "创建时间")),
+                        "doc_total": payable, "cash_total": cash_paid,
+                    }
+                    self.purchase_cash_docs_by_num[num].append(entry)
+                    if po_sig:
+                        self.purchase_cash_docs_by_sig[(bdate, "SUPPLIER", supplier_id, po_sig)].append(entry)
+                self.stats["skipped_reassigned_po_bridge"] += 1
+                continue
+            with self.conn.cursor() as cur:
+                if not supplier_id and payable == 0 and cash_paid == 0:
                     cur.execute("SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s", (num,))
                     existing_sups = [str(r[0]) for r in cur.fetchall()]
                     if existing_sups:
