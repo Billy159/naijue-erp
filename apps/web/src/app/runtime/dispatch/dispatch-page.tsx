@@ -38,10 +38,6 @@ function todayBeijingDate(): string {
   return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
-function cartStorageKey(accountId: string) {
-  return `naijue:dispatch-cart:v2:${accountId}`;
-}
-
 function canonicalLinesSig(lines: readonly { readonly skuId: string; readonly quantity: number }[]): string {
   return [...lines].map(l => `${l.skuId.toLowerCase()}:${l.quantity}`).sort().join(',');
 }
@@ -183,27 +179,6 @@ function loadCart(accountId: string): DispatchCartState {
       const entry = loadCartHall(accountId, hallId);
       if (entry) out[hallId] = entry;
     }
-    // 兼容一次性迁移旧版单 key 存储
-    const legacyRaw = localStorage.getItem(cartStorageKey(accountId));
-    if (legacyRaw) {
-      try {
-        const parsed = JSON.parse(legacyRaw) as unknown;
-        if (parsed && typeof parsed === 'object') {
-          for (const [hallId, rawEntry] of Object.entries(parsed as Record<string, unknown>)) {
-            if (out[hallId]) continue;
-            const entry = parseHallEntry(accountId, hallId, rawEntry);
-            if (entry) {
-              out[hallId] = entry;
-              saveCartHall(accountId, hallId, entry);
-              if (entry.pendingTransfer) savePendingTransfer(accountId, hallId, entry.pendingTransfer);
-            }
-          }
-        }
-      } catch {
-        /* ignore legacy parse error */
-      }
-      localStorage.removeItem(cartStorageKey(accountId));
-    }
     return out;
   } catch {
     return {};
@@ -267,21 +242,52 @@ export function DispatchReferencePage(p: {
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerSort, setDrawerSort] = useState<'sold' | 'stock' | 'price'>('sold');
 
-  // 按门店独立 localStorage key 读写，编辑 B 店绝不触碰或覆盖 A 店的配货车及待回执锁
-  const mutateCartHall = (targetHallId: string, updater: (cur: CartStoreEntry | undefined) => CartStoreEntry | null | undefined): boolean => {
-    const cur = loadCartHall(p.accountId, targetHallId) ?? undefined;
-    const updated = updater(cur);
-    let saved = true;
-    if (updated !== cur) {
-      saved = saveCartHall(p.accountId, targetHallId, updated ?? null);
-      if (!saved) {
-        p.notify('浏览器本地存储空间不足，本次配货修改未能保存，请清理缓存后重试');
-      }
+  const runWithCartLock = async <T,>(targetHallId: string, fn: () => T | Promise<T>, ifAvailable = false): Promise<T | 'busy'> => {
+    const lockName = `naijue-dispatch-submit:${p.accountId}:${targetHallId}`;
+    const locks = (navigator as Navigator & {
+      locks?: {
+        request: <R>(
+          name: string,
+          options: { ifAvailable?: boolean },
+          cb: (lock: unknown | null) => R | Promise<R>,
+        ) => Promise<R>;
+      };
+    }).locks;
+    if (locks && typeof locks.request === 'function') {
+      return locks.request(lockName, { ifAvailable }, lock => {
+        if (ifAvailable && !lock) return 'busy' as const;
+        return fn();
+      });
     }
-    const synced = loadCart(p.accountId);
-    cartRef.current = synced;
-    setCart(synced);
-    return saved;
+    return fn();
+  };
+
+  // 按门店独立 localStorage key 并经同店 Web Lock 串行读写，避免跨标签页并发改同店互相覆盖或与建单冲突
+  const mutateCartHall = (
+    targetHallId: string,
+    updater: (cur: CartStoreEntry | undefined) => CartStoreEntry | null | undefined,
+    onDone?: () => void,
+    silentIfBusy = false,
+  ) => {
+    void (async () => {
+      const lockRes = await runWithCartLock(targetHallId, () => {
+        const cur = loadCartHall(p.accountId, targetHallId) ?? undefined;
+        const updated = updater(cur);
+        if (updated !== cur) {
+          const saved = saveCartHall(p.accountId, targetHallId, updated ?? null);
+          if (!saved) {
+            p.notify('浏览器本地存储空间不足，本次配货修改未能保存，请清理缓存后重试');
+          }
+        }
+        const synced = loadCart(p.accountId);
+        cartRef.current = synced;
+        setCart(synced);
+        onDone?.();
+      }, true);
+      if (lockRes === 'busy' && !silentIfBusy) {
+        p.notify('该门店正在提交调拨单，请等待当前请求返回后再修改');
+      }
+    })();
   };
 
   // 跨标签页同步配货车与待回执锁，防止同一账号双标签页重复建单
@@ -467,7 +473,7 @@ export function DispatchReferencePage(p: {
           if (!changed) return cur;
           if (nextProductIds.length === 0) return null;
           return { ...cur, productIds: nextProductIds, qtyByProduct: nextQtyByProduct };
-        });
+        }, undefined, true);
       },
       err => {
         if (signal.aborted) return;
@@ -508,8 +514,7 @@ export function DispatchReferencePage(p: {
         productIds: [...(cur?.productIds ?? []), productId],
         qtyByProduct: cur?.qtyByProduct ?? {},
       };
-    });
-    if (notice) p.notify(notice);
+    }, () => { if (notice) p.notify(notice); });
   };
 
   const removeStoreFromCart = (targetHallId: string) => {
@@ -522,8 +527,7 @@ export function DispatchReferencePage(p: {
       }
       notice = `已移除「${cur.hallName}」整组配货`;
       return null;
-    });
-    if (notice) p.notify(notice);
+    }, () => { if (notice) p.notify(notice); });
   };
 
   const removeProductFromCart = (targetHallId: string, productId: string) => {
@@ -596,26 +600,6 @@ export function DispatchReferencePage(p: {
       else if (res === 'discarded') p.notify('已清除原提交锁，可重新核对数量后提交');
       else p.notify('原提交状态已更新，已同步最新配货车状态');
     })();
-  };
-
-  const runWithCartLock = async <T,>(targetHallId: string, fn: () => T | Promise<T>, ifAvailable = false): Promise<T | 'busy'> => {
-    const lockName = `naijue-dispatch-submit:${p.accountId}:${targetHallId}`;
-    const locks = (navigator as Navigator & {
-      locks?: {
-        request: <R>(
-          name: string,
-          options: { ifAvailable?: boolean },
-          cb: (lock: unknown | null) => R | Promise<R>,
-        ) => Promise<R>;
-      };
-    }).locks;
-    if (locks && typeof locks.request === 'function') {
-      return locks.request(lockName, { ifAvailable }, lock => {
-        if (ifAvailable && !lock) return 'busy' as const;
-        return fn();
-      });
-    }
-    return fn();
   };
 
   const handleCreateTransferForHall = async (targetHallId: string) => {
@@ -705,10 +689,10 @@ export function DispatchReferencePage(p: {
           ...(toWarehouseId ? { toWarehouseId } : {}),
           note: `配货参考合单（发往${entry.hallName}）`,
         }, p.scope.signal);
-        // 仅当本地存储中该店仍挂着本次提交的 requestKey 时才清理，防止迟到回执误删新一轮配货
+        // 先删除门店配货车再删除待回执键，防止两步之间页面中断留下无锁旧车导致重复建单
         if (loadPendingTransfer(p.accountId, targetHallId)?.requestKey === requestKey) {
-          savePendingTransfer(p.accountId, targetHallId, null);
           saveCartHall(p.accountId, targetHallId, null);
+          savePendingTransfer(p.accountId, targetHallId, null);
         }
         const latestCart = loadCart(p.accountId);
         cartRef.current = latestCart;

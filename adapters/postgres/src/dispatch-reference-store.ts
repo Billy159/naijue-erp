@@ -769,6 +769,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          SELECT s.product_id, MAX(th.business_date) AS last_ship_date
          FROM naijue_erp.transfer_header th
          JOIN naijue_erp.warehouse tw ON tw.id = th.to_warehouse_id AND tw.hall_id = $2::uuid
+         JOIN naijue_erp.warehouse fw ON fw.id = th.from_warehouse_id AND fw.hall_id <> $2::uuid
          JOIN naijue_erp.transfer_line tl ON tl.transfer_id = th.id AND tl.is_current = true
          JOIN naijue_erp.sku s ON s.id = tl.sku_id
          WHERE th.status = 'APPROVED'
