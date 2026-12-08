@@ -640,9 +640,16 @@ export function DispatchReferencePage(p: {
             for (const sz of row.sizes) liveStockBySku.set(sz.skuId, sz.whStock);
           }
         }
-        lines = collectEntryLines(entry)
-          .map(l => ({ skuId: l.skuId, quantity: Math.min(l.quantity, liveStockBySku.get(l.skuId) ?? 0, MAX_SKU_QTY) }))
-          .filter(l => l.quantity > 0);
+        const rawLines = collectEntryLines(entry);
+        const hasOverStock = rawLines.some(l => {
+          const avail = liveStockBySku.get(l.skuId) ?? 0;
+          return l.quantity > avail || l.quantity > MAX_SKU_QTY;
+        });
+        if (hasOverStock) {
+          p.notify('部分规格配货件数超出当前总仓现存（已标红），请核对调整后再生成调拨单');
+          return;
+        }
+        lines = rawLines.filter(l => l.quantity > 0);
         if (!lines.length) {
           p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件有效配货数量`);
           return;
@@ -1383,7 +1390,8 @@ export function DispatchReferencePage(p: {
                                         inputMode="numeric"
                                         value={val > 0 ? String(val) : ''}
                                         placeholder={cell.whStock <= 0 ? '—' : ''}
-                                        disabled={cell.whStock <= 0 || !!submittingHall || !!activeCartEntry.pendingTransfer}
+                                        style={val > cell.whStock ? { borderColor: '#dc2626', color: '#dc2626' } : undefined}
+                                        disabled={(cell.whStock <= 0 && val <= 0) || !!submittingHall || !!activeCartEntry.pendingTransfer}
                                         aria-label={`${r.productCode} ${r.colorName} ${col.sizeName} 配货件数`}
                                         onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value, cell.whStock)}
                                       />

@@ -175,15 +175,29 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   }
 
   async findTransferReceipt(actorAccountId: string, requestKey: string): Promise<string | null> {
-    if (!UUID_RE.test(actorAccountId) || !requestKey.trim()) return null;
-    const res = await this.query(
-      `SELECT target_id FROM naijue_erp.operation_receipt
-       WHERE actor_account_id = $1::uuid AND request_key = $2
-       LIMIT 1`,
-      [actorAccountId, requestKey.trim()],
-    );
-    const tid = res.rows[0]?.target_id;
-    return tid ? String(tid) : null;
+    const key = requestKey.trim();
+    if (!UUID_RE.test(actorAccountId) || !key) return null;
+    const lockKey = `naijue:receipt:${JSON.stringify([actorAccountId, key])}`;
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // 与 transfer-unit-of-work 共享同一 (actor, requestKey) 事务级咨询锁，等待在途建单事务落盘后再读回执
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lockKey]);
+      const res = await client.query(
+        `SELECT target_id FROM naijue_erp.operation_receipt
+         WHERE actor_account_id = $1::uuid AND request_key = $2
+         LIMIT 1`,
+        [actorAccountId, key],
+      );
+      await client.query("COMMIT");
+      const tid = (res.rows[0] as Record<string, unknown> | undefined)?.target_id;
+      return tid ? String(tid) : null;
+    } catch (err) {
+      try { await client.query("ROLLBACK"); } catch { /* ignore */ }
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async queryList(filter: DispatchReferenceListFilter): Promise<DispatchReferenceListDto> {
@@ -328,24 +342,25 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       filtered = filter.tab === "unpushed" ? unpushedRows : existingRows;
     }
 
-    // 排序
+    // 排序（所有分支均以 product_id 作为唯一兜底排序键，避免跨页重复或遗漏）
     filtered.sort((a, b) => {
+      const tie = String(a.product_id).localeCompare(String(b.product_id));
       if (!targetHallId && filter.tab === "bad") {
-        return num(b.all_store_stock) - num(a.all_store_stock) || num(a.sold) - num(b.sold);
+        return num(b.all_store_stock) - num(a.all_store_stock) || num(a.sold) - num(b.sold) || tie;
       }
       if (targetHallId && filter.tab === "existing") {
-        if (filter.sortBy === "storeStock") return num(b.store_stock) - num(a.store_stock) || num(b.store_sold) - num(a.store_sold);
+        if (filter.sortBy === "storeStock") return num(b.store_stock) - num(a.store_stock) || num(b.store_sold) - num(a.store_sold) || tie;
         if (filter.sortBy === "priceDiff") {
           const da = nullableNum(a.store_avg_price) !== null && nullableNum(a.avg_price) !== null ? num(a.store_avg_price) - num(a.avg_price) : -999999;
           const db = nullableNum(b.store_avg_price) !== null && nullableNum(b.avg_price) !== null ? num(b.store_avg_price) - num(b.avg_price) : -999999;
-          return db - da || num(b.store_sold) - num(a.store_sold);
+          return db - da || num(b.store_sold) - num(a.store_sold) || tie;
         }
-        if (filter.sortBy === "avgPrice") return (nullableNum(b.store_avg_price) ?? -1) - (nullableNum(a.store_avg_price) ?? -1);
-        return num(b.store_sold) - num(a.store_sold) || num(b.store_stock) - num(a.store_stock);
+        if (filter.sortBy === "avgPrice") return (nullableNum(b.store_avg_price) ?? -1) - (nullableNum(a.store_avg_price) ?? -1) || tie;
+        return num(b.store_sold) - num(a.store_sold) || num(b.store_stock) - num(a.store_stock) || tie;
       }
-      if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || num(b.net_amt) - num(a.net_amt);
-      if (filter.sortBy === "avgPrice") return (nullableNum(b.avg_price) ?? -1) - (nullableNum(a.avg_price) ?? -1) || num(b.sold) - num(a.sold);
-      return num(b.net_amt) - num(a.net_amt) || num(b.sold) - num(a.sold);
+      if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || num(b.net_amt) - num(a.net_amt) || tie;
+      if (filter.sortBy === "avgPrice") return (nullableNum(b.avg_price) ?? -1) - (nullableNum(a.avg_price) ?? -1) || num(b.sold) - num(a.sold) || tie;
+      return num(b.net_amt) - num(a.net_amt) || num(b.sold) - num(a.sold) || tie;
     });
 
     const total = filtered.length;
