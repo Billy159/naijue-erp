@@ -174,9 +174,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!requestKey) throw new DispatchReferenceError("INVALID_REQUEST_KEY", "缺少 requestKey 参数");
       const k = `${String(actor.accountId)}:${requestKey}`;
       markCancelled(k);
-      const pending = inFlightByKey.get(k);
-      if (pending) {
-        try { await pending; } catch { /* ignore */ }
+      while (inFlightByKey.has(k)) {
+        try { await inFlightByKey.get(k); } catch { /* ignore */ }
       }
       const transferId = store.findTransferReceipt
         ? await store.findTransferReceipt(String(actor.accountId), requestKey)
@@ -209,9 +208,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const rawReqKey = typeof b.requestKey === "string" && b.requestKey.trim() ? b.requestKey.trim().slice(0, 80) : "";
       const requestKey = rawReqKey || `dispatch-ref:${randomUUID()}`;
       const flightKey = `${String(actor.accountId)}:${requestKey}`;
-      const prevFlight = inFlightByKey.get(flightKey);
-      if (prevFlight) {
-        try { await prevFlight; } catch { /* ignore */ }
+      while (inFlightByKey.has(flightKey)) {
+        try { await inFlightByKey.get(flightKey); } catch { /* ignore */ }
       }
       if (cancelledKeys.has(flightKey)) {
         const existingId = store.findTransferReceipt
