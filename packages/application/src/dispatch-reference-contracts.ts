@@ -106,7 +106,7 @@ export interface DispatchSkuSizeCellDto {
   readonly sizeName: string;
   readonly displayOrder: number;
   readonly whStock: number | null;
-  readonly storeStock: number;
+  readonly storeStock: number | null;
 }
 
 export interface DispatchSkuColorRowDto {

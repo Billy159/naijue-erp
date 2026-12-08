@@ -317,7 +317,20 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 CASE WHEN ls.last_ship_date IS NOT NULL
                      THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int
                      ELSE NULL END AS days_since_ship,
-                CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(ss_one.qty, 0)::bigint ELSE NULL END AS store_stock,
+                CASE
+                  WHEN $6::uuid IS NULL THEN NULL
+                  WHEN ss_one.qty IS NOT NULL THEN ss_one.qty::bigint
+                  WHEN EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = $6::uuid AND w2.enabled = true)
+                   AND NOT EXISTS (
+                     SELECT 1
+                     FROM naijue_erp.sku s2
+                     JOIN naijue_erp.warehouse w2 ON w2.hall_id = $6::uuid AND w2.enabled = true
+                     LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
+                     WHERE s2.product_id = p.id AND s2.enabled = true AND ib2.sku_id IS NULL
+                       AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                   ) THEN 0::bigint
+                  ELSE NULL
+                END AS store_stock,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::bigint ELSE NULL END AS store_sold,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
                      THEN ROUND(sl_one.net_amt / sl_one.sold, 1)
@@ -330,7 +343,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
            FROM store_stock_by_hall GROUP BY product_id
          ) ss_all ON ss_all.product_id = p.id
          LEFT JOIN (
-           SELECT product_id, SUM(sold)::bigint AS sold, SUM(net_amt)::numeric(18,2) AS net_amt,
+           SELECT product_id, SUM(sold)::bigint AS sold, SUM(net_amt) AS net_amt,
                   COUNT(*) FILTER (WHERE sold > 0)::int AS sold_halls
            FROM store_sales_by_hall GROUP BY product_id
          ) sl_all ON sl_all.product_id = p.id
@@ -355,9 +368,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const dss = nullableNum(r.days_since_ship);
       return press >= 15 && sold <= 3 && (dss === null || dss >= 30);
     };
-    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || num(r.store_stock) > 0;
+    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || (nullableNum(r.store_stock) ?? 0) > 0;
     const isStoreUnpushed = (r: Record<string, unknown>) => {
-      const stStock = num(r.store_stock);
+      const stStock = nullableNum(r.store_stock);
       const stSold = num(r.store_sold);
       const otherSold = num(r.sold) - stSold;
       return stStock === 0 && stSold === 0 && otherSold >= 5;
@@ -664,11 +677,19 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
 
     const res = await this.query(
-      `WITH st_sku_stock AS (
-         SELECT ib.sku_id, SUM(ib.quantity)::bigint AS qty
-         FROM naijue_erp.inventory_balance ib
-         JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true AND w.hall_id = $3::uuid
-         GROUP BY ib.sku_id
+      `WITH target_wh AS (
+         SELECT id FROM naijue_erp.warehouse WHERE enabled = true AND hall_id = $3::uuid
+       ),
+       st_sku_stock AS (
+         SELECT s.id AS sku_id,
+                COUNT(tw.id)::int AS wh_count,
+                BOOL_OR(ib.quantity IS NULL AND naijue_erp.standard_inventory_key_proof(tw.id, s.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO') AS has_unknown,
+                COALESCE(SUM(ib.quantity), 0)::bigint AS qty
+         FROM naijue_erp.sku s
+         LEFT JOIN target_wh tw ON true
+         LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id = tw.id AND ib.sku_id = s.id
+         WHERE s.product_id = ANY($1::uuid[]) AND s.enabled = true
+         GROUP BY s.id
        )
        SELECT p.id AS product_id, p.product_code, p.name AS product_name, p.size_group_id,
               s.id AS sku_id, s.color_id, col.name AS color_name, s.fit_id, fit.name AS fit_name,
@@ -679,7 +700,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::bigint
                 ELSE NULL
               END AS wh_stock,
-              COALESCE(st.qty, 0)::bigint AS store_stock
+              CASE
+                WHEN st.wh_count IS NULL OR st.wh_count = 0 OR COALESCE(st.has_unknown, false) THEN NULL
+                ELSE st.qty
+              END AS store_stock
        FROM naijue_erp.sku s
        JOIN naijue_erp.product p ON p.id = s.product_id
        JOIN naijue_erp.color col ON col.id = s.color_id
@@ -700,7 +724,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       productName: string;
       sizeGroupId: string;
       sizeOrder: Map<string, { sizeName: string; order: number }>;
-      rows: Map<string, { colorId: string; colorName: string; fitId: string | null; fitName: string | null; sizes: { skuId: string; sizeId: string; sizeName: string; displayOrder: number; whStock: number | null; storeStock: number }[] }>;
+      rows: Map<string, { colorId: string; colorName: string; fitId: string | null; fitName: string | null; sizes: { skuId: string; sizeId: string; sizeName: string; displayOrder: number; whStock: number | null; storeStock: number | null }[] }>;
     }>();
 
     for (const r of res.rows) {
@@ -740,7 +764,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         sizeName: szName,
         displayOrder: ord,
         whStock: nullableNum(r.wh_stock),
-        storeStock: num(r.store_stock),
+        storeStock: nullableNum(r.store_stock),
       });
     }
 

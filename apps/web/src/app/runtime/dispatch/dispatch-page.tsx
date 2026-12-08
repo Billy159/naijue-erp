@@ -781,7 +781,7 @@ export function DispatchReferencePage(p: {
         colorName: string;
         fitId: string | null;
         fitName: string | null;
-        cellBySizeId: Map<string, { skuId: string; whStock: number | null; storeStock: number }>;
+        cellBySizeId: Map<string, { skuId: string; whStock: number | null; storeStock: number | null }>;
       }[];
     }>();
     for (const prod of skuMatrix.products) {
@@ -803,7 +803,7 @@ export function DispatchReferencePage(p: {
         }
       }
       for (const r of prod.rows) {
-        const cellBySizeId = new Map<string, { skuId: string; whStock: number | null; storeStock: number }>();
+        const cellBySizeId = new Map<string, { skuId: string; whStock: number | null; storeStock: number | null }>();
         for (const s of r.sizes) cellBySizeId.set(s.sizeId, { skuId: s.skuId, whStock: s.whStock, storeStock: s.storeStock });
         sec.rows.push({
           productId: prod.productId,
@@ -1388,7 +1388,7 @@ export function DispatchReferencePage(p: {
                                   const isKnownZero = cell.whStock !== null && cell.whStock <= 0;
                                   return (
                                     <td key={col.sizeId} className="sz-cell">
-                                      <div className="dr-micro">仓{cell.whStock === null ? '未知' : cell.whStock}/店{cell.storeStock}</div>
+                                      <div className="dr-micro">仓{cell.whStock === null ? '未知' : cell.whStock}/店{cell.storeStock === null ? '未知' : cell.storeStock}</div>
                                       <input
                                         className="dr-tc-qty"
                                         inputMode="numeric"
