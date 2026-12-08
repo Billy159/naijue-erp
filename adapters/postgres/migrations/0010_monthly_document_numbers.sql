@@ -50,7 +50,7 @@ BEGIN
 
     effective_date := COALESCE(p_business_date, (transaction_timestamp() AT TIME ZONE 'Asia/Shanghai')::date);
     ym := to_char(effective_date, 'YYYY-MM');
-    pattern := '^' || prefix || '-' || ym || '-([0-9]{1,18})$';
+    pattern := '^' || prefix || '-' || ym || '-([0-9]{1,19})$';
 
     PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || p_kind || ':' || ym, 0));
 
@@ -62,29 +62,29 @@ BEGIN
     IF NOT FOUND THEN
         IF p_kind = 'SALES' THEN
             SELECT GREATEST(
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.sales_header WHERE number ~ pattern), 0),
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern), 0)
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.sales_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
             ) INTO seeded_seq;
         ELSIF p_kind = 'TRANSFER' THEN
             SELECT GREATEST(
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.transfer_header WHERE number ~ pattern), 0),
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern), 0)
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.transfer_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
             ) INTO seeded_seq;
         ELSIF p_kind = 'PURCHASE' THEN
             SELECT GREATEST(
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.purchase_header WHERE number ~ pattern), 0),
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern), 0)
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.purchase_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
             ) INTO seeded_seq;
         ELSIF p_kind = 'STOCKTAKE' THEN
             SELECT COALESCE(MAX(substring(number FROM pattern)::bigint), 0)
               INTO seeded_seq
               FROM naijue_erp.stocktake_header
-             WHERE number ~ pattern;
+             WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807;
         ELSE
             SELECT COALESCE(MAX(substring(number FROM pattern)::bigint), 0)
               INTO seeded_seq
               FROM naijue_erp.replenishment_order
-             WHERE number ~ pattern;
+             WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807;
         END IF;
 
         current_seq := COALESCE(seeded_seq, 0);
@@ -159,6 +159,29 @@ BEGIN
     RETURN NEW;
 END $$;
 ALTER FUNCTION naijue_erp.assign_runtime_document_number() OWNER TO erp35_owner_20261110_r3;
+
+CREATE OR REPLACE FUNCTION naijue_erp.guard_runtime_document_number() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
+    AS $$
+DECLARE kind text;
+BEGIN
+  IF TG_OP='UPDATE' THEN
+    IF NEW.number IS DISTINCT FROM OLD.number THEN
+      RAISE EXCEPTION 'A saved document number is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.stock_basis<>'RUNTIME_LEDGER' THEN RETURN NEW; END IF;
+  kind:=CASE TG_TABLE_NAME WHEN 'sales_header' THEN 'SALES' WHEN 'transfer_header' THEN 'TRANSFER' WHEN 'purchase_header' THEN 'PURCHASE' END;
+  IF kind IS NULL OR NOT EXISTS(SELECT 1 FROM naijue_erp.runtime_document_number_allocation a
+    WHERE a.document_kind=kind AND a.document_id=NEW.id AND a.number=NEW.number AND a.actor_account_id=NEW.created_by_account_id
+      AND (a.business_date IS NULL OR to_char(a.business_date, 'YYYY-MM') = to_char(NEW.business_date, 'YYYY-MM'))) THEN
+    RAISE EXCEPTION 'New runtime document requires its original database allocation' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $$;
+ALTER FUNCTION naijue_erp.guard_runtime_document_number() OWNER TO erp35_owner_20261110_r3;
 
 ALTER TABLE naijue_erp.document_number_monthly_counter ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.document_number_monthly_counter;

@@ -46,7 +46,10 @@ test("SAVE mapping read binds exact family, UUID, actor and full number on calle
   await assertRuntimeDocumentNumber(async (sql, values) => {
     reads++; assert.ok(sql.includes("FOR SHARE")); assert.deepEqual(values, [input.kind, input.documentId]);
     return { rows: [{ number, actor_account_id: input.actorAccountId }], rowCount: 1 };
-  }, { ...input, number }); assert.equal(reads, 1);
+  }, { ...input, number, businessDate: businessDate("2026-10-22") }); assert.equal(reads, 1);
+  await assert.rejects(assertRuntimeDocumentNumber(async () => {
+    throw new Error("should reject mismatched month before DB read");
+  }, { ...input, number, businessDate: businessDate("2026-11-01") }), { code: "DOCUMENT_NUMBER_MISMATCH" });
 });
 for (const family of ["SALES", "TRANSFER"] as const) test(`adapter: ${family} numbering uses original bound lease and rejects another actor/closed handle`, async () => {
   let connects = 0, releases = 0; const calls: string[] = [];

@@ -107,7 +107,7 @@ export function createTransferService(dependencies: TransferDependencies): {
         if (previous) requireDomain(command.draft.header.number === previous.header.number,
           "DOCUMENT_NUMBER_MISMATCH", "A saved document keeps its original number");
         else if (tx.assertRuntimeDocumentNumber) await tx.assertRuntimeDocumentNumber({ kind: "TRANSFER", documentId: transferId,
-          actorAccountId: command.actor.accountId, number: command.draft.header.number });
+          actorAccountId: command.actor.accountId, number: command.draft.header.number, businessDate: command.draft.header.businessDate });
         const currentIds = new Set(command.draft.lines.map(line => line.id));
         next = { header: { ...command.draft.header, responsibleStaffId: Object.hasOwn(command.draft.header, "responsibleStaffId")
             ? command.draft.header.responsibleStaffId === null ? null : entityId("staff", command.draft.header.responsibleStaffId as string) : previous?.header.responsibleStaffId ?? null, status: "DRAFT", version: previous ? nextVersion(previous.header.version) : version(1),

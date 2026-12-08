@@ -147,7 +147,7 @@ export function createSalesService(dependencies: SalesDependencies): {
           if (previous) requireDomain(command.draft.header.number === previous.header.number,
             "DOCUMENT_NUMBER_MISMATCH", "A saved document keeps its original number");
           else if (tx.assertRuntimeDocumentNumber) await tx.assertRuntimeDocumentNumber({ kind: "SALES", documentId: salesId,
-            actorAccountId: command.actor.accountId, number: command.draft.header.number });
+            actorAccountId: command.actor.accountId, number: command.draft.header.number, businessDate: command.draft.header.businessDate });
           next = {
             header: { ...command.draft.header,
               responsibleStaffId: Object.hasOwn(command.draft.header, "responsibleStaffId")
