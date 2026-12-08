@@ -339,7 +339,6 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          JOIN naijue_erp.transfer_line tl ON tl.transfer_id = th.id AND tl.is_current = true
          JOIN naijue_erp.sku s ON s.id = tl.sku_id
          WHERE th.status = 'APPROVED'
-           AND ($2::uuid IS NULL OR th.from_warehouse_id = $2::uuid)
            AND tl.quantity > 0
          GROUP BY s.product_id
        ),
@@ -353,6 +352,15 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE $6::uuid IS NOT NULL
            AND th.status = 'APPROVED'
            AND tl.quantity > 0
+       ),
+       store_ever_sold AS (
+         SELECT DISTINCT s.product_id
+         FROM naijue_erp.sales_header sh
+         JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
+         JOIN naijue_erp.sku s ON s.id = sl.sku_id
+         WHERE $6::uuid IS NOT NULL
+           AND sh.status = 'APPROVED'
+           AND sh.hall_id = $6::uuid
        ),
        prod_base AS (
          SELECT p.id AS product_id, p.product_code, p.name AS product_name,
@@ -389,6 +397,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::bigint ELSE NULL END AS store_sold,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sales_events, 0)::int ELSE NULL END AS store_sales_events,
                 ($6::uuid IS NOT NULL AND ss_ship.product_id IS NOT NULL) AS store_has_shipped,
+                ($6::uuid IS NOT NULL AND ss_ever.product_id IS NOT NULL) AS store_ever_sold,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
                      THEN ROUND(ROUND(sl_one.net_amt, 12) / sl_one.sold, 1)
                      ELSE NULL END AS store_avg_price,
@@ -411,6 +420,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          LEFT JOIN store_stock_by_hall ss_one ON $6::uuid IS NOT NULL AND ss_one.product_id = p.id AND ss_one.hall_id = $6::uuid
          LEFT JOIN store_sales_by_hall sl_one ON $6::uuid IS NOT NULL AND sl_one.product_id = p.id AND sl_one.hall_id = $6::uuid
          LEFT JOIN store_shipped ss_ship ON $6::uuid IS NOT NULL AND ss_ship.product_id = p.id
+         LEFT JOIN store_ever_sold ss_ever ON $6::uuid IS NOT NULL AND ss_ever.product_id = p.id
          WHERE p.enabled = true AND p.deleted_at IS NULL
            AND ($4::uuid IS NULL OR p.category_id = $4::uuid)
            AND ($5::text = '' OR p.product_code ILIKE '%' || $5::text || '%' OR p.name ILIKE '%' || $5::text || '%')
@@ -435,7 +445,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const stSold = num(r.store_sold);
       const stEvents = num(r.store_sales_events);
       const otherSold = num(r.sold) - stSold;
-      return stStock === 0 && stSold === 0 && stEvents === 0 && !r.store_has_shipped && otherSold >= 5;
+      return stStock === 0 && stSold === 0 && stEvents === 0 && !r.store_has_shipped && !r.store_ever_sold && otherSold >= 5;
     };
 
     let primaryCount = 0;
