@@ -149,8 +149,8 @@ function salesNetLinesCte(daysParam: string): string {
            base_net_amt
            - CASE
                WHEN unalloc_discount > 0 AND alloc_total > 0
-               THEN ROUND((SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) * unalloc_discount) / alloc_total, 2)
-                  - ROUND(((SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) - alloc_weight) * unalloc_discount) / alloc_total, 2)
+               THEN div(SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) / 100.0
+                  - div((SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) - alloc_weight) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) / 100.0
                ELSE 0
              END AS net_line_amt
     FROM sales_prod_raw
@@ -649,8 +649,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   ) THEN NULL
                   ELSE COALESCE(ss.qty, 0)::bigint
                 END AS stock,
-                CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 12) / sl.sold, 1) ELSE NULL END AS avg_price,
-                CASE WHEN COALESCE(sl.sold, 0) > 0 THEN sl.net_amt / sl.sold ELSE NULL END AS raw_avg_price
+                CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold::numeric, 1) ELSE NULL END AS avg_price,
+                sl.net_amt AS net_amt_exact
          FROM pairs pr
          JOIN retail_halls rh ON rh.id = pr.hall_id
          LEFT JOIN st_stock ss ON ss.product_id = pr.product_id AND ss.hall_id = pr.hall_id
@@ -660,7 +660,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       );
 
       // 由于 FULL OUTER JOIN 可能在 rh 未匹配时缺失 hall_name，直接改为显式 CROSS/UNION 更安全
-      const byP = new Map<string, (DispatchTopStoreDto & { readonly _knownStock: number; readonly _rawAvgPrice: number | null })[]>();
+      const byP = new Map<string, (DispatchTopStoreDto & { readonly _knownStock: number; readonly _avgRat: Rational | null })[]>();
       for (const r of detailRes.rows) {
         if (!r.hall_id || !r.hall_name) continue;
         const pid = String(r.product_id);
@@ -676,7 +676,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           ...(stock === null && knownStock > 0 ? { knownStock } : {}),
           avgPrice: nullableNum(r.avg_price),
           _knownStock: knownStock,
-          _rawAvgPrice: nullableNum(r.raw_avg_price),
+          _avgRat: makeAvgRational(r.net_amt_exact, r.sold),
         });
       }
 
@@ -712,9 +712,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
       for (const pid of pageProductIds) {
         const list = byP.get(pid) ?? [];
-        const strip = ({ _knownStock: _, _rawAvgPrice: __, ...dto }: DispatchTopStoreDto & { readonly _knownStock: number; readonly _rawAvgPrice: number | null }): DispatchTopStoreDto => dto;
+        const strip = ({ _knownStock: _, _avgRat: __, ...dto }: DispatchTopStoreDto & { readonly _knownStock: number; readonly _avgRat: Rational | null }): DispatchTopStoreDto => dto;
         const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || (a.stock ?? Number.MAX_SAFE_INTEGER) - (b.stock ?? Number.MAX_SAFE_INTEGER)).slice(0, 2).map(strip);
-        const topPrice = [...list].filter(s => s.sold >= 2 && s._rawAvgPrice !== null).sort((a, b) => (b._rawAvgPrice ?? 0) - (a._rawAvgPrice ?? 0) || b.sold - a.sold).slice(0, 2).map(strip);
+        const topPrice = [...list].filter(s => s.sold >= 2 && s._avgRat !== null).sort((a, b) => compareRationalDesc(a._avgRat, b._avgRat) || b.sold - a.sold).slice(0, 2).map(strip);
         const topPress = [...list].filter(s => s._knownStock > 0).sort((a, b) => b._knownStock - a._knownStock || a.sold - b.sold).slice(0, 2).map(strip);
         const hasUnknownStoreStock = unknownByPid.has(pid) || list.some(s => s.stock === null);
         topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock });
@@ -930,6 +930,24 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       });
     }
 
+    // 用精确有理数预计算 28 店均价名次（同价同排名），避免前端转 Number 丢失精度
+    const pricedEntries = hRes.rows
+      .map(r => ({ hallId: String(r.hall_id), rat: makeAvgRational(r.net_amt, r.sold) }))
+      .filter((x): x is { hallId: string; rat: Rational } => x.rat !== null)
+      .sort((a, b) => compareRationalDesc(a.rat, b.rat));
+    const priceRankByHall = new Map<string, number>();
+    let curRank = 0;
+    for (let i = 0; i < pricedEntries.length; i += 1) {
+      if (i > 0 && compareRationalDesc(pricedEntries[i - 1]!.rat, pricedEntries[i]!.rat) !== 0) {
+        curRank = i;
+      }
+      priceRankByHall.set(pricedEntries[i]!.hallId, curRank);
+    }
+    const rankedStores = stores.map(s => ({
+      ...s,
+      priceRank: priceRankByHall.get(s.hallId) ?? null,
+    }));
+
     return {
       productId: String(p.id),
       productCode: String(p.product_code),
@@ -944,7 +962,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       soldHalls,
       purchasePrice: nullableNum(p.purchase_price),
       avgPrice: allAvgPrice,
-      stores,
+      stores: rankedStores,
     };
   }
 
