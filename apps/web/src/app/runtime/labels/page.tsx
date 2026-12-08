@@ -119,7 +119,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     void loadWorkspace(selectedProductId, labelKind, changedProduct);
   }, [selectedProductId, labelKind]);
 
-  const loadProductDetail = async (productId: string, keepFitId?: string, preserveDraft = false) => {
+  const loadProductDetail = async (productId: string, keepFitId?: string, preserveDraft = false, syncCareWidth = false) => {
     const seq = ++detailSeqRef.current;
     setDetailLoading(true);
     const sameProduct = (detailPriceWs?.productId ?? detailCareWs?.productId) === productId;
@@ -137,7 +137,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       if (detailSeqRef.current !== seq) return;
       setDetailPriceWs(priceWs);
       setDetailCareWs(careWs);
-      if (!preserveDraft || !sameProduct) {
+      if (!sameProduct || syncCareWidth) {
         setDetailCareWidth(careWs.template?.careWidth ?? '');
       }
       const desiredFitId = preserveDraft && sameProduct ? detailFitIdRef.current : keepFitId;
@@ -208,8 +208,10 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const isValidQtyText = (v: string) => { const t = v.trim(); return t === '' || (/^[0-9]+$/.test(t) && Number(t) <= 1_000_000); };
   const activeSkuSet = useMemo(() => {
     const s = new Set<string>();
+    const visibleSizeIds = new Set((workspace?.sizes ?? []).map(sz => sz.sizeId));
     for (const row of workspace?.rows ?? []) {
       for (const c of row.cells) {
+        if (!visibleSizeIds.has(c.sizeId)) continue;
         if (labelKind === 'PRICE_TAG' && !c.mainBarcode) continue;
         s.add(c.skuId);
       }
@@ -238,13 +240,10 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     }
     setQtyMap(prev => {
       const next = { ...prev };
-      for (const row of workspace.rows) {
-        for (const c of row.cells) {
-          if (labelKind === 'PRICE_TAG' && !c.mainBarcode) continue;
-          const cur = (prev[c.skuId] ?? '').trim();
-          const base = /^[0-9]+$/.test(cur) ? Number(cur) : 0;
-          next[c.skuId] = String(Math.min(1_000_000, base + 2));
-        }
+      for (const skuId of activeSkuSet) {
+        const cur = (prev[skuId] ?? '').trim();
+        const base = /^[0-9]+$/.test(cur) ? Number(cur) : 0;
+        next[skuId] = String(Math.min(1_000_000, base + 2));
       }
       return next;
     });
@@ -306,7 +305,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       notify(`已上传「${meta.fileName}」(v${meta.version})${meta.detectedFields.warning ? ` · 提示：${meta.detectedFields.warning}` : ''}`);
       if (selectedProductIdRef.current === productId) {
         void loadWorkspace(productId, labelKindRef.current, false);
-        if (view === 'detail') void loadProductDetail(productId, detailFitId, true);
+        if (view === 'detail') void loadProductDetail(productId, detailFitId, true, kind === 'CARE_LABEL');
       }
     } catch (err) { notify(err instanceof Error ? err.message : '上传模板失败'); }
     finally { setUploadingKind(null); }
@@ -322,7 +321,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       await api.uploadTemplate({ productId: pid, labelKind: 'CARE_LABEL', fileName: tpl.fileName, careWidth: detailCareWidth.trim(), expectedTemplateId: tpl.id, expectedSha256: dl.sha256 ?? tpl.sha256, expectedVersion: tpl.version, bytes: dl.bytes });
       notify(`洗水唛宽度已更新为 ${detailCareWidth.trim()}`);
       if (selectedProductIdRef.current === pid) {
-        void loadProductDetail(pid, detailFitId, true);
+        void loadProductDetail(pid, detailFitId, true, true);
         void loadWorkspace(pid, labelKindRef.current, false);
       }
     } catch (err) { notify(err instanceof Error ? err.message : '更新宽度失败'); }
@@ -336,7 +335,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       notify('已删除模板');
       if (selectedProductIdRef.current === productId) {
         void loadWorkspace(productId, labelKindRef.current, false);
-        if (view === 'detail') void loadProductDetail(productId, detailFitId, true);
+        if (view === 'detail') void loadProductDetail(productId, detailFitId, true, kind === 'CARE_LABEL');
       }
     } catch (err) { notify(err instanceof Error ? err.message : '删除失败'); }
   };
@@ -585,8 +584,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                     ) : workspace.rows.map(row => {
                       const cellBySize = new Map(row.cells.map(c => [c.sizeId, c]));
                       let rowSum = 0;
-                      for (const c of row.cells) {
-                        if (labelKind === 'PRICE_TAG' && !c.mainBarcode) continue;
+                      for (const sz of workspace.sizes) {
+                        const c = cellBySize.get(sz.sizeId);
+                        if (!c || (labelKind === 'PRICE_TAG' && !c.mainBarcode)) continue;
                         const t = (qtyMap[c.skuId] ?? '').trim();
                         if (/^[0-9]+$/.test(t) && Number(t) <= 1_000_000) rowSum += Number(t);
                       }
