@@ -244,7 +244,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     return () => { cancelled = true; };
   }, [p.initialPrefill]);
 
-  const formLocked = submitting || pendingSubmit || specSwitching;
+  const formLocked = submitting || pendingSubmit || specSwitching || prefillLoading;
   const focusProduct = () => requestAnimationFrame(() => { productInputRef.current?.focus({ preventScroll: true }); productInputRef.current?.select(); });
   const runSearch = (q: string) => {
     window.clearTimeout(timer.current); const trimmed = q.trim();
