@@ -339,6 +339,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       );
       if (cfg.rows[0]?.source_warehouse_id) cfgSourceId = String(cfg.rows[0].source_warehouse_id);
     }
+    if (cfgSourceId === null) {
+      // 未显式配置总仓时，先加共享组织拓扑锁（与组织维护的排他拓扑锁同序互斥），阻断并发新增或改名「多立方」仓库
+      await client.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))`, ["naijue:organization-topology"]);
+    }
     const lockedWhRes = await client.query(
       `SELECT id, name, hall_id, enabled
        FROM naijue_erp.warehouse
@@ -535,7 +539,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          GROUP BY s.product_id
        ),
        store_stock_by_hall AS (
-         SELECT s.product_id, w.hall_id, SUM(ib.quantity)::numeric AS qty
+         SELECT s.product_id, w.hall_id,
+                SUM(ib.quantity)::numeric AS qty,
+                BOOL_OR(ib.quantity > 0) AS has_pos_sku
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
          JOIN retail_halls rh ON rh.id = w.hall_id
@@ -618,6 +624,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 END AS store_stock,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::numeric ELSE NULL END AS store_sold,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sales_events, 0)::int ELSE NULL END AS store_sales_events,
+                ($6::uuid IS NOT NULL AND COALESCE(ss_one.has_pos_sku, false)) AS store_has_pos_sku,
                 ($6::uuid IS NOT NULL AND ss_ship.product_id IS NOT NULL) AS store_has_shipped,
                 ($6::uuid IS NOT NULL AND ss_ever.product_id IS NOT NULL) AS store_ever_sold,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
@@ -664,13 +671,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const dss = nullableNum(r.days_since_ship);
       return press >= 15 && sold <= 3 && (dss === null || dss >= 30);
     };
-    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || num(r.store_known_stock) > 0 || num(r.store_sales_events) > 0;
+    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || num(r.store_known_stock) > 0 || Boolean(r.store_has_pos_sku) || num(r.store_sales_events) > 0;
     const isStoreUnpushed = (r: Record<string, unknown>) => {
       const stStock = nullableNum(r.store_stock);
       const stSold = num(r.store_sold);
       const stEvents = num(r.store_sales_events);
       const otherSold = num(r.sold) - stSold;
-      return stStock === 0 && stSold === 0 && stEvents === 0 && !r.store_has_shipped && !r.store_ever_sold && otherSold >= 5;
+      return stStock === 0 && !r.store_has_pos_sku && stSold === 0 && stEvents === 0 && !r.store_has_shipped && !r.store_ever_sold && otherSold >= 5;
     };
 
     let primaryCount = 0;
