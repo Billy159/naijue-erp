@@ -848,7 +848,7 @@ export function DispatchReferencePage(p: {
         colorName: string;
         fitId: string | null;
         fitName: string | null;
-        cellBySizeId: Map<string, { skuId: string; whStock: number | null; storeStock: number | null }>;
+        cellBySizeId: Map<string, { skuId: string; whStock: number | null; whStockText?: string | null | undefined; storeStock: number | null; storeStockText?: string | null | undefined }>;
       }[];
     }>();
     for (const prod of skuMatrix.products) {
@@ -870,8 +870,8 @@ export function DispatchReferencePage(p: {
         }
       }
       for (const r of prod.rows) {
-        const cellBySizeId = new Map<string, { skuId: string; whStock: number | null; storeStock: number | null }>();
-        for (const s of r.sizes) cellBySizeId.set(s.sizeId, { skuId: s.skuId, whStock: s.whStock, storeStock: s.storeStock });
+        const cellBySizeId = new Map<string, { skuId: string; whStock: number | null; whStockText?: string | null | undefined; storeStock: number | null; storeStockText?: string | null | undefined }>();
+        for (const s of r.sizes) cellBySizeId.set(s.sizeId, { skuId: s.skuId, whStock: s.whStock, whStockText: s.whStockText, storeStock: s.storeStock, storeStockText: s.storeStockText });
         sec.rows.push({
           productId: prod.productId,
           productCode: prod.productCode,
@@ -1090,11 +1090,11 @@ export function DispatchReferencePage(p: {
                           <div className="dr-sub">{item.productName}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
                         </td>
                         <td className="num">
-                          <div>{item.whStockPartial ? <>总仓已知 <strong>{item.whStock}</strong> 件+</> : <>总仓 <strong>{item.whStock}</strong> 件</>}</div>
-                          <div className="dr-sub">{item.allStoreStockPartial ? `门店已知 ${item.allStoreStock} 件+` : `门店共 ${item.allStoreStock} 件`}</div>
+                          <div>{item.whStockPartial ? <>总仓已知 <strong>{item.whStockText ?? item.whStock}</strong> 件+</> : <>总仓 <strong>{item.whStockText ?? item.whStock}</strong> 件</>}</div>
+                          <div className="dr-sub">{item.allStoreStockPartial ? `门店已知 ${item.allStoreStockText ?? item.allStoreStock} 件+` : `门店共 ${item.allStoreStockText ?? item.allStoreStock} 件`}</div>
                         </td>
                         <td className="num">
-                          <div><strong>{item.sold}</strong> 件</div>
+                          <div><strong>{item.soldText ?? item.sold}</strong> 件</div>
                           <div className="dr-sub">{item.soldHalls} 店出单</div>
                         </td>
                         <td className="num muted">{fmtPurchasePrice(item.purchasePrice)}</td>
@@ -1102,14 +1102,14 @@ export function DispatchReferencePage(p: {
                         <td>
                           {item.topSoldStores.length ? item.topSoldStores.map(s => (
                             <div key={s.hallId}>
-                              <strong>{s.hallName}</strong> 卖{s.sold}·{s.stock === null ? <span className="muted">未知</span> : s.stock === 0 && !s.hasPosSku ? <span className="dr-danger">断货</span> : `剩${s.stock}`}
+                              <strong>{s.hallName}</strong> 卖{s.soldText ?? s.sold}·{s.stock === null ? <span className="muted">未知</span> : s.stock === 0 && !s.hasPosSku ? <span className="dr-danger">断货</span> : `剩${s.stockText ?? s.stock}`}
                             </div>
                           )) : <span className="muted">—</span>}
                         </td>
                         <td>
                           {item.topPriceStores.length ? item.topPriceStores.map(s => (
                             <div key={s.hallId}>
-                              <strong>{s.hallName}</strong> {fmtMoney(s.avgPrice)} <span className="muted">(卖{s.sold})</span>
+                              <strong>{s.hallName}</strong> {fmtMoney(s.avgPrice)} <span className="muted">(卖{s.soldText ?? s.sold})</span>
                             </div>
                           )) : <span className="muted">—</span>}
                         </td>
@@ -1128,10 +1128,10 @@ export function DispatchReferencePage(p: {
                           <div className="dr-sub">{item.productName}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
                         </td>
                         <td className="num">
-                          <div>{item.whStockPartial ? `总仓已知 ${item.whStock} 件+` : `总仓 ${item.whStock} 件`}</div>
-                          <div className="dr-danger">{item.allStoreStockPartial ? `门店已知压 ${item.allStoreStock} 件+` : `门店压 ${item.allStoreStock} 件`}</div>
+                          <div>{item.whStockPartial ? `总仓已知 ${item.whStockText ?? item.whStock} 件+` : `总仓 ${item.whStockText ?? item.whStock} 件`}</div>
+                          <div className="dr-danger">{item.allStoreStockPartial ? `门店已知压 ${item.allStoreStockText ?? item.allStoreStock} 件+` : `门店压 ${item.allStoreStockText ?? item.allStoreStock} 件`}</div>
                         </td>
-                        <td className="num"><strong>{item.sold}</strong> 件</td>
+                        <td className="num"><strong>{item.soldText ?? item.sold}</strong> 件</td>
                         <td className="num muted">{fmtPurchasePrice(item.purchasePrice)}</td>
                         <td>
                           {item.lastShipDate
@@ -1140,7 +1140,7 @@ export function DispatchReferencePage(p: {
                         </td>
                         <td>
                           {item.topPressStores.length ? item.topPressStores.map(s => (
-                            <div key={s.hallId}><strong>{s.hallName}</strong> 压{s.stock === null ? `${s.knownStock ?? 0}+` : s.stock}件（卖{s.sold}）</div>
+                            <div key={s.hallId}><strong>{s.hallName}</strong> 压{s.stock === null ? `${s.knownStockText ?? s.knownStock ?? 0}+` : (s.stockText ?? s.stock)}件（卖{s.soldText ?? s.sold}）</div>
                           )) : <span className="muted">—</span>}
                         </td>
                         <td>
@@ -1162,12 +1162,12 @@ export function DispatchReferencePage(p: {
                           <div className="dr-sub">{item.productName}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
                         </td>
                         <td className="num">
-                          <div>{item.whStockPartial ? <>总仓已知 <strong>{item.whStock}</strong> 件+</> : <>总仓 <strong>{item.whStock}</strong> 件</>}</div>
+                          <div>{item.whStockPartial ? <>总仓已知 <strong>{item.whStockText ?? item.whStock}</strong> 件+</> : <>总仓 <strong>{item.whStockText ?? item.whStock}</strong> 件</>}</div>
                           <div className={'dr-sub' + (isOut ? ' dr-danger' : '')}>
-                            {selectedStoreName} {stStock === null ? '库存未知' : `${stStock} 件`}{isOut ? '（断货）' : ''}
+                            {selectedStoreName} {stStock === null ? '库存未知' : `${item.storeStockText ?? stStock} 件`}{isOut ? '（断货）' : ''}
                           </div>
                         </td>
-                        <td className="num"><strong>{stSold}</strong> 件</td>
+                        <td className="num"><strong>{item.storeSoldText ?? stSold}</strong> 件</td>
                         <td className="num muted">{fmtPurchasePrice(item.purchasePrice)}</td>
                         <td className="num">
                           {item.storeAvgPrice !== null ? <strong>{fmtMoney(item.storeAvgPrice)}</strong> : <span className="muted">未售出</span>}
@@ -1205,11 +1205,11 @@ export function DispatchReferencePage(p: {
                         <div className="dr-sub">{item.productName}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
                       </td>
                       <td className="num">
-                        <div>{item.whStockPartial ? <>总仓已知 <strong>{item.whStock}</strong> 件+</> : <>总仓 <strong>{item.whStock}</strong> 件</>}</div>
+                        <div>{item.whStockPartial ? <>总仓已知 <strong>{item.whStockText ?? item.whStock}</strong> 件+</> : <>总仓 <strong>{item.whStockText ?? item.whStock}</strong> 件</>}</div>
                         <div className="dr-sub">{selectedStoreName} 0 件</div>
                       </td>
                       <td className="num">
-                        <div><strong>{item.sold}</strong> 件</div>
+                        <div><strong>{item.soldText ?? item.sold}</strong> 件</div>
                         <div className="dr-sub">{item.soldHalls} 店出单</div>
                       </td>
                       <td className="num muted">{fmtPurchasePrice(item.purchasePrice)}</td>
@@ -1276,8 +1276,8 @@ export function DispatchReferencePage(p: {
               {drawerData && (
                 <>
                   <div className="dr-kpi-grid">
-                    <div className="dr-kpi-box"><div className="k">{drawerData.whStockPartial ? '总仓已知剩' : '总仓剩'} / {drawerData.allStoreStockPartial ? '门店已知剩' : '门店共剩'}</div><div className="v">{drawerData.whStock}{drawerData.whStockPartial ? '+' : ''} / {drawerData.allStoreStock}{drawerData.allStoreStockPartial ? '+ 件' : ' 件'}</div></div>
-                    <div className="dr-kpi-box"><div className="k">近{days}天销量（出单店数）</div><div className="v">{drawerData.sold} 件（{drawerData.soldHalls}店）</div></div>
+                    <div className="dr-kpi-box"><div className="k">{drawerData.whStockPartial ? '总仓已知剩' : '总仓剩'} / {drawerData.allStoreStockPartial ? '门店已知剩' : '门店共剩'}</div><div className="v">{drawerData.whStockText ?? drawerData.whStock}{drawerData.whStockPartial ? '+' : ''} / {drawerData.allStoreStockText ?? drawerData.allStoreStock}{drawerData.allStoreStockPartial ? '+ 件' : ' 件'}</div></div>
+                    <div className="dr-kpi-box"><div className="k">近{days}天销量（出单店数）</div><div className="v">{drawerData.soldText ?? drawerData.sold} 件（{drawerData.soldHalls}店）</div></div>
                     <div className="dr-kpi-box"><div className="k">进价 / 全盘平均售价</div><div className="v">{fmtPurchasePrice(drawerData.purchasePrice)} → {fmtMoney(drawerData.avgPrice)}</div></div>
                   </div>
                   <div className="muted" style={{ fontSize: 12 }}>点击表头「销量 / 现存 / 平均售价」排序；点「+ 配货车」加入后进配货车按 SKU 色码填件数</div>
@@ -1309,8 +1309,8 @@ export function DispatchReferencePage(p: {
                                 <strong>{s.hallName}</strong>
                                 {s.stock === 0 && !s.hasPosSku && s.sold > 0 && <span className="dr-danger" style={{ marginLeft: 4 }}>断货</span>}
                               </td>
-                              <td className="num"><strong>{s.sold}</strong> 件</td>
-                              <td className={'num' + ((s.stock ?? s.knownStock ?? 0) >= 15 && s.sold === 0 ? ' dr-danger' : '')}>{s.stock === null ? (s.knownStock ? <span className="muted">已知 {s.knownStock}+ 件</span> : <span className="muted">未知</span>) : `${s.stock} 件`}</td>
+                              <td className="num"><strong>{s.soldText ?? s.sold}</strong> 件</td>
+                              <td className={'num' + ((s.stock ?? s.knownStock ?? 0) >= 15 && s.sold === 0 ? ' dr-danger' : '')}>{s.stock === null ? (s.knownStock ? <span className="muted">已知 {s.knownStockText ?? s.knownStock}+ 件</span> : <span className="muted">未知</span>) : `${s.stockText ?? s.stock} 件`}</td>
                               <td className="num">{s.avgPrice !== null ? <strong>{fmtMoney(s.avgPrice)}</strong> : <span className="muted">—</span>}</td>
                               {p.canWriteTransfer && (
                                 <td>
@@ -1456,7 +1456,7 @@ export function DispatchReferencePage(p: {
                                   const isKnownZero = cell.whStock !== null && cell.whStock <= 0;
                                   return (
                                     <td key={col.sizeId} className="sz-cell">
-                                      <div className="dr-micro">仓{cell.whStock === null ? '未知' : cell.whStock}/店{cell.storeStock === null ? '未知' : cell.storeStock}</div>
+                                      <div className="dr-micro">仓{cell.whStock === null ? '未知' : (cell.whStockText ?? cell.whStock)}/店{cell.storeStock === null ? '未知' : (cell.storeStockText ?? cell.storeStock)}</div>
                                       <input
                                         className="dr-tc-qty"
                                         inputMode="numeric"

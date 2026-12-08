@@ -25,8 +25,11 @@ export interface DispatchTopStoreDto {
   readonly hallId: string;
   readonly hallName: string;
   readonly sold: number;
+  readonly soldText?: string;
   readonly stock: number | null;
+  readonly stockText?: string | null;
   readonly knownStock?: number;
+  readonly knownStockText?: string;
   readonly hasPosSku?: boolean;
   readonly avgPrice: number | null;
 }
@@ -37,11 +40,14 @@ export interface DispatchReferenceItemDto {
   readonly productName: string;
   readonly categoryName: string | null;
   readonly whStock: number;
+  readonly whStockText?: string;
   readonly whStockPartial?: boolean;
   readonly whCanDispatch?: boolean;
   readonly allStoreStock: number;
+  readonly allStoreStockText?: string;
   readonly allStoreStockPartial?: boolean;
   readonly sold: number;
+  readonly soldText?: string;
   readonly soldHalls: number;
   readonly purchasePrice: number | null;
   readonly avgPrice: number | null;
@@ -51,8 +57,10 @@ export interface DispatchReferenceItemDto {
   readonly topPriceStores: readonly DispatchTopStoreDto[];
   readonly topPressStores: readonly DispatchTopStoreDto[];
   readonly storeStock: number | null;
+  readonly storeStockText?: string | null;
   readonly storeHasPosSku?: boolean;
   readonly storeSold: number | null;
+  readonly storeSoldText?: string | null;
   readonly storeAvgPrice: number | null;
   readonly priceDiff: number | null;
 }
@@ -88,8 +96,11 @@ export interface DispatchProductHallRowDto {
   readonly hallName: string;
   readonly defaultWarehouseId: string | null;
   readonly sold: number;
+  readonly soldText?: string;
   readonly stock: number | null;
+  readonly stockText?: string | null;
   readonly knownStock?: number;
+  readonly knownStockText?: string;
   readonly hasPosSku?: boolean;
   readonly avgPrice: number | null;
   readonly rawAvgPrice?: number | null;
@@ -104,11 +115,14 @@ export interface DispatchProductHallsDto {
   readonly productName: string;
   readonly categoryName: string | null;
   readonly whStock: number;
+  readonly whStockText?: string;
   readonly whStockPartial?: boolean;
   readonly whCanDispatch?: boolean;
   readonly allStoreStock: number;
+  readonly allStoreStockText?: string;
   readonly allStoreStockPartial?: boolean;
   readonly sold: number;
+  readonly soldText?: string;
   readonly soldHalls: number;
   readonly purchasePrice: number | null;
   readonly avgPrice: number | null;
@@ -121,7 +135,9 @@ export interface DispatchSkuSizeCellDto {
   readonly sizeName: string;
   readonly displayOrder: number;
   readonly whStock: number | null;
+  readonly whStockText?: string | null;
   readonly storeStock: number | null;
+  readonly storeStockText?: string | null;
 }
 
 export interface DispatchSkuColorRowDto {
@@ -153,7 +169,9 @@ export interface DispatchSkuMatrixResultDto {
 export interface DispatchReplenishmentHintDto {
   readonly productId: string;
   readonly storeSold: number;
+  readonly storeSoldText?: string;
   readonly storeStock: number | null;
+  readonly storeStockText?: string | null;
   readonly storeHasPosSku?: boolean;
   readonly storeAvgPrice: number | null;
   readonly allAvgPrice: number | null;

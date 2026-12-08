@@ -30,6 +30,18 @@ function nullableNum(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function intText(v: unknown): string {
+  const s = String(v ?? "0").trim();
+  if (!s) return "0";
+  const dot = s.indexOf(".");
+  return dot >= 0 ? (s.slice(0, dot) || "0") : s;
+}
+
+function nullableIntText(v: unknown): string | null {
+  if (v === null || v === undefined || v === "") return null;
+  return intText(v);
+}
+
 // 精确比较 PostgreSQL numeric 字符串，避免超大净额转为 JS Number 时丢失排序精度
 function compareDecimalDesc(a: unknown, b: unknown): number {
   const parse = (v: unknown): { neg: boolean; intPart: string; fracPart: string } => {
@@ -885,8 +897,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           hallId: String(r.hall_id),
           hallName: String(r.hall_name),
           sold: num(r.sold),
+          soldText: intText(r.sold),
           stock,
-          ...(stock === null && knownStock > 0 ? { knownStock } : {}),
+          stockText: nullableIntText(r.stock),
+          ...(stock === null && knownStock > 0 ? { knownStock, knownStockText: intText(r.known_stock) } : {}),
           ...(r.has_pos_sku ? { hasPosSku: true } : {}),
           avgPrice: nullableNum(r.avg_price),
           _knownStock: knownStock,
@@ -940,11 +954,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         productName: String(r.product_name),
         categoryName: r.category_name ? String(r.category_name) : null,
         whStock: num(r.wh_stock),
+        whStockText: intText(r.wh_stock),
         ...(whUnknownByPid.has(pid) ? { whStockPartial: true } : {}),
         whCanDispatch: Boolean(r.wh_can_dispatch),
         allStoreStock: num(r.all_store_stock),
+        allStoreStockText: intText(r.all_store_stock),
         ...((top?.hasUnknownStoreStock || unknownStoreByPid.has(pid)) ? { allStoreStockPartial: true } : {}),
         sold: num(r.sold),
+        soldText: intText(r.sold),
         soldHalls: num(r.sold_halls),
         purchasePrice: nullableNum(r.purchase_price),
         avgPrice: avgP,
@@ -954,8 +971,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         topPriceStores: top?.topPrice ?? [],
         topPressStores: top?.topPress ?? [],
         storeStock: nullableNum(r.store_stock),
+        storeStockText: nullableIntText(r.store_stock),
         ...(r.store_has_pos_sku ? { storeHasPosSku: true } : {}),
         storeSold: nullableNum(r.store_sold),
+        storeSoldText: nullableIntText(r.store_sold),
         storeAvgPrice: stAvgP,
         priceDiff,
       };
@@ -1139,8 +1158,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         hallName: String(r.hall_name),
         defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
         sold,
+        soldText: intText(r.sold),
         stock,
-        ...(stock === null && knownStock > 0 ? { knownStock } : {}),
+        stockText: nullableIntText(r.stock),
+        ...(stock === null && knownStock > 0 ? { knownStock, knownStockText: intText(r.known_stock) } : {}),
         ...(r.has_pos_sku ? { hasPosSku: true } : {}),
         avgPrice: nullableNum(r.avg_price),
         rawAvgPrice: nullableNum(r.raw_avg_price),
@@ -1205,11 +1226,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       productName: String(p.name),
       categoryName: p.category_name ? String(p.category_name) : null,
       whStock: num(p.wh_stock),
+      whStockText: intText(p.wh_stock),
       ...(p.wh_has_unknown ? { whStockPartial: true } : {}),
       whCanDispatch: Boolean(p.wh_can_dispatch),
       allStoreStock: totalStock,
+      allStoreStockText: hRes.rows[0] ? intText(hRes.rows[0].total_stock) : "0",
       ...(hasUnknownStock ? { allStoreStockPartial: true } : {}),
       sold: totalSold,
+      soldText: hRes.rows[0] ? intText(hRes.rows[0].total_sold) : "0",
       soldHalls,
       purchasePrice: nullableNum(p.purchase_price),
       avgPrice: allAvgPrice,
@@ -1296,7 +1320,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       productName: string;
       sizeGroupId: string;
       sizeOrder: Map<string, { sizeName: string; order: number }>;
-      rows: Map<string, { colorId: string; colorName: string; fitId: string | null; fitName: string | null; sizes: { skuId: string; sizeId: string; sizeName: string; displayOrder: number; whStock: number | null; storeStock: number | null }[] }>;
+      rows: Map<string, { colorId: string; colorName: string; fitId: string | null; fitName: string | null; sizes: { skuId: string; sizeId: string; sizeName: string; displayOrder: number; whStock: number | null; whStockText: string | null; storeStock: number | null; storeStockText: string | null }[] }>;
     }>();
 
     for (const r of res.rows) {
@@ -1336,7 +1360,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         sizeName: szName,
         displayOrder: ord,
         whStock: nullableNum(r.wh_stock),
+        whStockText: nullableIntText(r.wh_stock),
         storeStock: nullableNum(r.store_stock),
+        storeStockText: nullableIntText(r.store_stock),
       });
     }
 
@@ -1454,7 +1480,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     return res.rows.map(r => ({
       productId: String(r.product_id),
       storeSold: num(r.store_sold),
+      storeSoldText: intText(r.store_sold),
       storeStock: nullableNum(r.store_stock),
+      storeStockText: nullableIntText(r.store_stock),
       storeHasPosSku: Boolean(r.store_has_pos_sku),
       storeAvgPrice: nullableNum(r.store_avg_price),
       allAvgPrice: nullableNum(r.all_avg_price),
