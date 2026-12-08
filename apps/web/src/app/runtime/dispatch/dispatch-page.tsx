@@ -11,7 +11,7 @@ import type {
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
-import type { DispatchReferenceHttpClient } from './api.ts';
+import { DispatchReferenceHttpError, type DispatchReferenceHttpClient } from './api.ts';
 
 interface PendingTransferDraft {
   readonly sig: string;
@@ -32,6 +32,7 @@ interface CartStoreEntry {
 type DispatchCartState = Readonly<Record<string, CartStoreEntry>>;
 
 const MAX_CART_PRODUCTS_PER_STORE = 200;
+const MAX_SKU_QTY = 9999;
 
 function todayBeijingDate(): string {
   return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -318,7 +319,7 @@ export function DispatchReferencePage(p: {
             for (const [sid, qty] of Object.entries(curMap)) {
               const wh = liveMap?.get(sid) ?? 0;
               if (wh <= 0) { changed = true; continue; }
-              const clamped = Math.min(qty, wh);
+              const clamped = Math.min(qty, wh, MAX_SKU_QTY);
               if (clamped !== qty) changed = true;
               if (clamped > 0) cleaned[sid] = clamped;
             }
@@ -344,8 +345,13 @@ export function DispatchReferencePage(p: {
     Boolean(cart[targetHallId]?.productIds.includes(productId));
 
   const toggleCartProduct = (targetHallId: string, targetHallName: string, productId: string, productCode: string) => {
+    if (cart[targetHallId]?.pendingTransfer) {
+      p.notify(`「${targetHallName}」存在未收到回执的调拨单提交，请先打开配货车重试或放弃原提交`);
+      return;
+    }
     setCart(prev => {
       const cur = prev[targetHallId];
+      if (cur?.pendingTransfer) return prev;
       if (cur?.productIds.includes(productId)) {
         const nextIds = cur.productIds.filter(id => id !== productId);
         const nextQty = { ...cur.qtyByProduct };
@@ -368,13 +374,16 @@ export function DispatchReferencePage(p: {
           hallName: targetHallName,
           productIds: nextIds,
           qtyByProduct: cur?.qtyByProduct ?? {},
-          ...(cur?.pendingTransfer ? { pendingTransfer: cur.pendingTransfer } : {}),
         },
       };
     });
   };
 
   const removeStoreFromCart = (targetHallId: string) => {
+    if (cart[targetHallId]?.pendingTransfer) {
+      p.notify('该店存在未收到回执的调拨单提交，请先点击「放弃原提交」再移除门店');
+      return;
+    }
     const name = cart[targetHallId]?.hallName ?? '';
     setCart(prev => {
       const next = { ...prev };
@@ -385,9 +394,10 @@ export function DispatchReferencePage(p: {
   };
 
   const removeProductFromCart = (targetHallId: string, productId: string) => {
+    if (cart[targetHallId]?.pendingTransfer) return;
     setCart(prev => {
       const cur = prev[targetHallId];
-      if (!cur) return prev;
+      if (!cur || cur.pendingTransfer) return prev;
       const nextIds = cur.productIds.filter(id => id !== productId);
       const nextQty = { ...cur.qtyByProduct };
       delete nextQty[productId];
@@ -399,12 +409,13 @@ export function DispatchReferencePage(p: {
   };
 
   const setSkuQty = (targetHallId: string, productId: string, skuId: string, raw: string, maxWh: number) => {
+    if (cart[targetHallId]?.pendingTransfer) return;
     const trimmed = raw.trim();
     if (trimmed !== '' && !/^\d+$/.test(trimmed)) return;
-    const n = trimmed === '' ? 0 : Math.min(maxWh, Math.max(0, Number.parseInt(trimmed, 10) || 0));
+    const n = trimmed === '' ? 0 : Math.min(maxWh, MAX_SKU_QTY, Math.max(0, Number.parseInt(trimmed, 10) || 0));
     setCart(prev => {
       const cur = prev[targetHallId];
-      if (!cur || !cur.productIds.includes(productId)) return prev;
+      if (!cur || cur.pendingTransfer || !cur.productIds.includes(productId)) return prev;
       const nextProdMap = { ...(cur.qtyByProduct[productId] ?? {}) };
       if (n <= 0) delete nextProdMap[skuId];
       else nextProdMap[skuId] = n;
@@ -416,6 +427,10 @@ export function DispatchReferencePage(p: {
   };
 
   const clearCart = () => {
+    if (cartHalls.some(hid => Boolean(cart[hid]?.pendingTransfer))) {
+      p.notify('配货车内存在未收到回执的调拨单提交，请先重试或放弃原提交后再清空');
+      return;
+    }
     setCart({});
     p.notify('已清空配货车');
   };
@@ -461,7 +476,7 @@ export function DispatchReferencePage(p: {
         }
       }
       lines = collectEntryLines(entry)
-        .map(l => ({ skuId: l.skuId, quantity: Math.min(l.quantity, liveStockBySku.get(l.skuId) ?? 0) }))
+        .map(l => ({ skuId: l.skuId, quantity: Math.min(l.quantity, liveStockBySku.get(l.skuId) ?? 0, MAX_SKU_QTY) }))
         .filter(l => l.quantity > 0);
       if (!lines.length) {
         p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件有效配货数量`);
@@ -507,6 +522,16 @@ export function DispatchReferencePage(p: {
     } catch (err) {
       p.onWritingChange?.(false);
       setSubmittingHall(null);
+      if (err instanceof DispatchReferenceHttpError && (err.status === 400 || err.status === 404 || err.status === 422)) {
+        // 明确的参数或业务校验失败，服务端未入库，自动释放待回执锁方便直接修正
+        setCart(prev => {
+          const cur = prev[targetHallId];
+          if (!cur) return prev;
+          const next: DispatchCartState = { ...prev, [targetHallId]: { ...cur, pendingTransfer: null } };
+          saveCart(p.accountId, next);
+          return next;
+        });
+      }
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else p.notify(err instanceof Error ? err.message : '生成调拨单草稿失败，请直接重试（不会重复建单）');
     }
@@ -555,42 +580,54 @@ export function DispatchReferencePage(p: {
     });
   }, [drawerData, drawerSort]);
 
-  // 按尺码组把配货车当前门店的 SKU 矩阵合并成连续的调拨单风格表格
+  // 按尺码组把配货车当前门店的 SKU 矩阵合并成连续的调拨单风格表格（按 colorId/fitId/sizeId 严格对齐，防同名覆盖）
   const skuSections = useMemo(() => {
     if (!skuMatrix) return [];
     const byGroup = new Map<string, {
       sizeGroupId: string;
-      sizeNames: string[];
+      sizeColumns: { sizeId: string; sizeName: string }[];
+      sizeIdSet: Set<string>;
       rows: {
         productId: string;
         productCode: string;
         productName: string;
+        colorId: string;
         colorName: string;
+        fitId: string | null;
         fitName: string | null;
-        allProductSkuIds: string[];
-        cellBySize: Map<string, { skuId: string; whStock: number; storeStock: number }>;
+        cellBySizeId: Map<string, { skuId: string; whStock: number; storeStock: number }>;
       }[];
     }>();
     for (const prod of skuMatrix.products) {
       let sec = byGroup.get(prod.sizeGroupId);
       if (!sec) {
-        sec = { sizeGroupId: prod.sizeGroupId, sizeNames: [...prod.sizeNames], rows: [] };
+        sec = {
+          sizeGroupId: prod.sizeGroupId,
+          sizeColumns: [...prod.sizeColumns],
+          sizeIdSet: new Set(prod.sizeColumns.map(c => c.sizeId)),
+          rows: [],
+        };
         byGroup.set(prod.sizeGroupId, sec);
       } else {
-        for (const sz of prod.sizeNames) if (!sec.sizeNames.includes(sz)) sec.sizeNames.push(sz);
+        for (const col of prod.sizeColumns) {
+          if (!sec.sizeIdSet.has(col.sizeId)) {
+            sec.sizeIdSet.add(col.sizeId);
+            sec.sizeColumns.push(col);
+          }
+        }
       }
-      const allProductSkuIds = prod.rows.flatMap(r => r.sizes.map(s => s.skuId));
       for (const r of prod.rows) {
-        const cellBySize = new Map<string, { skuId: string; whStock: number; storeStock: number }>();
-        for (const s of r.sizes) cellBySize.set(s.sizeName, { skuId: s.skuId, whStock: s.whStock, storeStock: s.storeStock });
+        const cellBySizeId = new Map<string, { skuId: string; whStock: number; storeStock: number }>();
+        for (const s of r.sizes) cellBySizeId.set(s.sizeId, { skuId: s.skuId, whStock: s.whStock, storeStock: s.storeStock });
         sec.rows.push({
           productId: prod.productId,
           productCode: prod.productCode,
           productName: prod.productName,
+          colorId: r.colorId,
           colorName: r.colorName,
+          fitId: r.fitId,
           fitName: r.fitName,
-          allProductSkuIds,
-          cellBySize,
+          cellBySizeId,
         });
       }
     }
@@ -1136,7 +1173,7 @@ export function DispatchReferencePage(p: {
                             <th className="left" style={{ minWidth: 168 }}>款号／商品名称</th>
                             <th className="left" style={{ width: 66 }}>颜色</th>
                             <th className="left" style={{ width: 62 }}>版型</th>
-                            {sec.sizeNames.map(sz => <th key={sz}>{sz}</th>)}
+                            {sec.sizeColumns.map(col => <th key={col.sizeId}>{col.sizeName}</th>)}
                             <th style={{ width: 52 }}>小计</th>
                             <th style={{ width: 56 }}>操作</th>
                           </tr>
@@ -1145,24 +1182,24 @@ export function DispatchReferencePage(p: {
                           {sec.rows.map(r => {
                             const prodQtyMap = activeCartEntry.qtyByProduct[r.productId] ?? {};
                             let rSum = 0;
-                            for (const sz of sec.sizeNames) {
-                              const cell = r.cellBySize.get(sz);
+                            for (const col of sec.sizeColumns) {
+                              const cell = r.cellBySizeId.get(col.sizeId);
                               if (cell) rSum += prodQtyMap[cell.skuId] ?? 0;
                             }
                             return (
-                              <tr key={`${r.productId}-${r.colorName}-${r.fitName ?? ''}`}>
+                              <tr key={`${r.productId}-${r.colorId}-${r.fitId ?? ''}`}>
                                 <td className="left">
                                   <strong>{r.productCode}</strong>
                                   <div className="dr-sub">{r.productName}</div>
                                 </td>
                                 <td className="left">{r.colorName}</td>
                                 <td className="left muted">{r.fitName ?? '—'}</td>
-                                {sec.sizeNames.map(sz => {
-                                  const cell = r.cellBySize.get(sz);
-                                  if (!cell) return <td key={sz} className="sz-cell muted">—</td>;
+                                {sec.sizeColumns.map(col => {
+                                  const cell = r.cellBySizeId.get(col.sizeId);
+                                  if (!cell) return <td key={col.sizeId} className="sz-cell muted">—</td>;
                                   const val = prodQtyMap[cell.skuId] ?? 0;
                                   return (
-                                    <td key={sz} className="sz-cell">
+                                    <td key={col.sizeId} className="sz-cell">
                                       <div className="dr-micro">仓{cell.whStock}/店{cell.storeStock}</div>
                                       <input
                                         className="dr-tc-qty"
@@ -1170,7 +1207,7 @@ export function DispatchReferencePage(p: {
                                         value={val > 0 ? String(val) : ''}
                                         placeholder={cell.whStock <= 0 ? '—' : ''}
                                         disabled={cell.whStock <= 0 || !!submittingHall || !!activeCartEntry.pendingTransfer}
-                                        aria-label={`${r.productCode} ${r.colorName} ${sz} 配货件数`}
+                                        aria-label={`${r.productCode} ${r.colorName} ${col.sizeName} 配货件数`}
                                         onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value, cell.whStock)}
                                       />
                                     </td>

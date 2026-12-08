@@ -209,8 +209,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
          JOIN naijue_erp.sku s ON s.id = sl.sku_id
          WHERE sh.status = 'APPROVED'
-           AND sh.business_date >= CURRENT_DATE - make_interval(days => $3::int)
-           AND sh.business_date <= CURRENT_DATE
+           AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($3::int - 1))
+           AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
            AND COALESCE(sl.is_gift, false) = false
          GROUP BY s.product_id, sh.hall_id
        ),
@@ -237,7 +237,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 COALESCE(sl_all.net_amt, 0)::numeric(18,2) AS net_amt,
                 ls.last_ship_date,
                 CASE WHEN ls.last_ship_date IS NOT NULL
-                     THEN (CURRENT_DATE - ls.last_ship_date)::int
+                     THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int
                      ELSE NULL END AS days_since_ship,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(ss_one.qty, 0)::bigint ELSE NULL END AS store_stock,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::bigint ELSE NULL END AS store_sold,
@@ -359,8 +359,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
            JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
            JOIN naijue_erp.sku s ON s.id = sl.sku_id
            WHERE sh.status = 'APPROVED'
-             AND sh.business_date >= CURRENT_DATE - make_interval(days => $3::int)
-             AND sh.business_date <= CURRENT_DATE
+             AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($3::int - 1))
+             AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
              AND COALESCE(sl.is_gift, false) = false
              AND s.product_id = ANY($2::uuid[])
            GROUP BY s.product_id, sh.hall_id
@@ -501,8 +501,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
          JOIN naijue_erp.sku s ON s.id = sl.sku_id
          WHERE sh.status = 'APPROVED'
-           AND sh.business_date >= CURRENT_DATE - make_interval(days => $3::int)
-           AND sh.business_date <= CURRENT_DATE
+           AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($3::int - 1))
+           AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
            AND COALESCE(sl.is_gift, false) = false
            AND s.product_id = $2::uuid
          GROUP BY sh.hall_id
@@ -596,7 +596,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          GROUP BY ib.sku_id
        )
        SELECT p.id AS product_id, p.product_code, p.name AS product_name, p.size_group_id,
-              s.id AS sku_id, col.name AS color_name, fit.name AS fit_name,
+              s.id AS sku_id, s.color_id, col.name AS color_name, s.fit_id, fit.name AS fit_name,
               sz.id AS size_id, sz.name AS size_name,
               COALESCE(sgm.display_order, 999)::int AS display_order,
               COALESCE(ib_wh.quantity, 0)::bigint AS wh_stock,
@@ -611,7 +611,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        LEFT JOIN st_sku_stock st ON st.sku_id = s.id
        WHERE s.product_id = ANY($1::uuid[])
          AND s.enabled = true AND p.enabled = true AND p.deleted_at IS NULL
-       ORDER BY p.product_code ASC, col.name ASC, fit.name ASC NULLS FIRST, display_order ASC, sz.name ASC`,
+       ORDER BY p.product_code ASC, col.name ASC, s.color_id ASC, fit.name ASC NULLS FIRST, s.fit_id ASC NULLS FIRST, display_order ASC, sz.name ASC, sz.id ASC`,
       [validIds, src.warehouseId, hallId],
     );
 
@@ -620,8 +620,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       productCode: string;
       productName: string;
       sizeGroupId: string;
-      sizeOrder: Map<string, number>;
-      rows: Map<string, { colorName: string; fitName: string | null; sizes: { skuId: string; sizeId: string; sizeName: string; displayOrder: number; whStock: number; storeStock: number }[] }>;
+      sizeOrder: Map<string, { sizeName: string; order: number }>;
+      rows: Map<string, { colorId: string; colorName: string; fitId: string | null; fitName: string | null; sizes: { skuId: string; sizeId: string; sizeName: string; displayOrder: number; whStock: number; storeStock: number }[] }>;
     }>();
 
     for (const r of res.rows) {
@@ -638,22 +638,26 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         };
         byProd.set(pid, entry);
       }
+      const szId = String(r.size_id);
       const szName = String(r.size_name);
       const ord = num(r.display_order);
-      if (!entry.sizeOrder.has(szName) || ord < entry.sizeOrder.get(szName)!) {
-        entry.sizeOrder.set(szName, ord);
+      const existingSz = entry.sizeOrder.get(szId);
+      if (!existingSz || ord < existingSz.order) {
+        entry.sizeOrder.set(szId, { sizeName: szName, order: ord });
       }
+      const cid = String(r.color_id);
       const cn = String(r.color_name);
+      const fid = r.fit_id ? String(r.fit_id) : null;
       const fn = r.fit_name ? String(r.fit_name) : null;
-      const rk = `${cn}||${fn ?? ""}`;
+      const rk = `${cid}||${fid ?? ""}`;
       let row = entry.rows.get(rk);
       if (!row) {
-        row = { colorName: cn, fitName: fn, sizes: [] };
+        row = { colorId: cid, colorName: cn, fitId: fid, fitName: fn, sizes: [] };
         entry.rows.set(rk, row);
       }
       row.sizes.push({
         skuId: String(r.sku_id),
-        sizeId: String(r.size_id),
+        sizeId: szId,
         sizeName: szName,
         displayOrder: ord,
         whStock: num(r.wh_stock),
@@ -665,16 +669,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       .map(id => byProd.get(id))
       .filter((x): x is NonNullable<typeof x> => Boolean(x))
       .map(entry => {
-        const sizeNames = [...entry.sizeOrder.entries()]
-          .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
-          .map(([name]) => name);
+        const sizeColumns = [...entry.sizeOrder.entries()]
+          .sort((a, b) => a[1].order - b[1].order || a[1].sizeName.localeCompare(b[1].sizeName) || a[0].localeCompare(b[0]))
+          .map(([sizeId, info]) => ({ sizeId, sizeName: info.sizeName }));
         const rows: DispatchSkuColorRowDto[] = [...entry.rows.values()];
         return {
           productId: entry.productId,
           productCode: entry.productCode,
           productName: entry.productName,
           sizeGroupId: entry.sizeGroupId,
-          sizeNames,
+          sizeColumns,
           rows,
         };
       });
@@ -717,8 +721,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          JOIN naijue_erp.sku s ON s.id = sl.sku_id
          WHERE sh.status = 'APPROVED'
            AND sh.hall_id = $2::uuid
-           AND sh.business_date >= CURRENT_DATE - make_interval(days => $4::int)
-           AND sh.business_date <= CURRENT_DATE
+           AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($4::int - 1))
+           AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
            AND COALESCE(sl.is_gift, false) = false
            AND s.product_id = ANY($3::uuid[])
          GROUP BY s.product_id
@@ -732,8 +736,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
          JOIN naijue_erp.sku s ON s.id = sl.sku_id
          WHERE sh.status = 'APPROVED'
-           AND sh.business_date >= CURRENT_DATE - make_interval(days => $4::int)
-           AND sh.business_date <= CURRENT_DATE
+           AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ($4::int - 1))
+           AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
            AND COALESCE(sl.is_gift, false) = false
            AND s.product_id = ANY($3::uuid[])
          GROUP BY s.product_id
@@ -755,7 +759,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS store_avg_price,
               CASE WHEN COALESCE(asl.sold, 0) > 0 THEN ROUND(asl.net_amt / asl.sold, 1) ELSE NULL END AS all_avg_price,
               ls.last_ship_date,
-              CASE WHEN ls.last_ship_date IS NOT NULL THEN (CURRENT_DATE - ls.last_ship_date)::int ELSE NULL END AS days_since_ship
+              CASE WHEN ls.last_ship_date IS NOT NULL THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int ELSE NULL END AS days_since_ship
        FROM unnest($3::uuid[]) AS pid
        LEFT JOIN st_stock ss ON ss.product_id = pid
        LEFT JOIN st_sales sl ON sl.product_id = pid

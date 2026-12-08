@@ -110,7 +110,9 @@ export interface DispatchSkuSizeCellDto {
 }
 
 export interface DispatchSkuColorRowDto {
+  readonly colorId: string;
   readonly colorName: string;
+  readonly fitId: string | null;
   readonly fitName: string | null;
   readonly sizes: readonly DispatchSkuSizeCellDto[];
 }
@@ -120,7 +122,7 @@ export interface DispatchProductSkuMatrixDto {
   readonly productCode: string;
   readonly productName: string;
   readonly sizeGroupId: string;
-  readonly sizeNames: readonly string[];
+  readonly sizeColumns: readonly { readonly sizeId: string; readonly sizeName: string }[];
   readonly rows: readonly DispatchSkuColorRowDto[];
 }
 
