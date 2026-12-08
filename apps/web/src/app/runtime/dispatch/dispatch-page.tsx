@@ -232,6 +232,7 @@ export function DispatchReferencePage(p: {
   const [cartOpen, setCartOpen] = useState(false);
   const [activeCartHallId, setActiveCartHallId] = useState<string | null>(null);
   const [skuMatrix, setSkuMatrix] = useState<DispatchSkuMatrixResultDto | null>(null);
+  const [skuMatrixQueriedIds, setSkuMatrixQueriedIds] = useState<readonly string[]>([]);
   const [skuLoading, setSkuLoading] = useState(false);
   const [skuError, setSkuError] = useState('');
   const [submittingHall, setSubmittingHall] = useState<string | null>(null);
@@ -422,63 +423,28 @@ export function DispatchReferencePage(p: {
   useEffect(() => {
     if (!cartOpen || !activeCartHallId || !activeCartProductIdsKey) {
       setSkuMatrix(null);
+      setSkuMatrixQueriedIds([]);
       return;
     }
     const productIds = activeCartProductIdsKey.split(',').filter(Boolean);
     const ac = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ac.signal]);
     setSkuMatrix(null);
+    setSkuMatrixQueriedIds([]);
     setSkuLoading(true);
     setSkuError('');
     void p.client.getSkuMatrix(activeCartHallId, productIds, signal).then(
       res => {
         if (signal.aborted) return;
+        // 被动拉取库存绝不回写 localStorage，避免迟到响应覆盖其他标签页刚保存的数量
         setSkuMatrix(res);
+        setSkuMatrixQueriedIds(productIds);
         setSkuLoading(false);
-        // 同步清理已停用或超过当前总仓库存的旧配货数量（仅清理本次查询覆盖到的款号，不误删并发新增款）
-        const queriedSet = new Set(productIds);
-        const validStockByProd = new Map<string, Map<string, number>>();
-        for (const prod of res.products) {
-          const sm = new Map<string, number>();
-          for (const row of prod.rows) {
-            for (const sz of row.sizes) sm.set(sz.skuId, sz.whStock);
-          }
-          validStockByProd.set(prod.productId, sm);
-        }
-        mutateCartHall(activeCartHallId, cur => {
-          if (!cur || cur.pendingTransfer) return cur;
-          let changed = false;
-          const nextProductIds = cur.productIds.filter(pid => !queriedSet.has(pid) || validStockByProd.has(pid));
-          if (nextProductIds.length !== cur.productIds.length) changed = true;
-          const nextQtyByProduct: Record<string, Record<string, number>> = {};
-          for (const pid of nextProductIds) {
-            const curMap = cur.qtyByProduct[pid];
-            if (!curMap) continue;
-            // 未查到总仓时不按 0 库存清空已填数量，避免总仓暂不可用导致用户配货数丢失
-            if (!queriedSet.has(pid) || !res.sourceWarehouseId) {
-              nextQtyByProduct[pid] = curMap;
-              continue;
-            }
-            const liveMap = validStockByProd.get(pid);
-            const cleaned: Record<string, number> = {};
-            for (const [sid, qty] of Object.entries(curMap)) {
-              const wh = liveMap?.get(sid) ?? 0;
-              if (wh <= 0) { changed = true; continue; }
-              const clamped = Math.min(qty, wh, MAX_SKU_QTY);
-              if (clamped !== qty) changed = true;
-              if (clamped > 0) cleaned[sid] = clamped;
-            }
-            if (Object.keys(cleaned).length > 0) nextQtyByProduct[pid] = cleaned;
-            else if (Object.keys(curMap).length > 0) changed = true;
-          }
-          if (!changed) return cur;
-          if (nextProductIds.length === 0) return null;
-          return { ...cur, productIds: nextProductIds, qtyByProduct: nextQtyByProduct };
-        }, undefined, true);
       },
       err => {
         if (signal.aborted) return;
         setSkuMatrix(null);
+        setSkuMatrixQueriedIds([]);
         setSkuLoading(false);
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
         else setSkuError(err instanceof Error ? err.message : 'SKU 配码库存读取失败');
@@ -583,22 +549,42 @@ export function DispatchReferencePage(p: {
 
   const discardPendingTransfer = (targetHallId: string, expectedRequestKey: string) => {
     void (async () => {
-      const res = await runWithCartLock(targetHallId, () => {
+      const res = await runWithCartLock(targetHallId, async () => {
         const curPending = loadPendingTransfer(p.accountId, targetHallId);
-        if (curPending?.requestKey === expectedRequestKey) {
+        if (curPending?.requestKey !== expectedRequestKey) {
+          const synced = loadCart(p.accountId);
+          cartRef.current = synced;
+          setCart(synced);
+          return { kind: 'stale' as const };
+        }
+        // 放弃前先向服务端确认该 requestKey 是否已经落库建单，防止弱网丢回执后误放弃导致重复建单
+        try {
+          const receipt = await p.client.checkReceipt(expectedRequestKey, p.scope.signal);
+          if (receipt.transferId) {
+            saveCartHall(p.accountId, targetHallId, null);
+            savePendingTransfer(p.accountId, targetHallId, null);
+            const synced = loadCart(p.accountId);
+            cartRef.current = synced;
+            setCart(synced);
+            return { kind: 'exists' as const, transferId: receipt.transferId };
+          }
           savePendingTransfer(p.accountId, targetHallId, null);
           const synced = loadCart(p.accountId);
           cartRef.current = synced;
           setCart(synced);
-          return 'discarded' as const;
+          return { kind: 'discarded' as const };
+        } catch (err) {
+          if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+          return { kind: 'network_error' as const };
         }
-        const synced = loadCart(p.accountId);
-        cartRef.current = synced;
-        setCart(synced);
-        return 'stale' as const;
       }, true);
       if (res === 'busy') p.notify('该门店正在提交调拨单，请等待当前请求返回后再操作');
-      else if (res === 'discarded') p.notify('已清除原提交锁，可重新核对数量后提交');
+      else if (res.kind === 'exists') {
+        setCartOpen(false);
+        p.notify('检测到原提交已成功生成调拨单草稿，正在为您打开');
+        p.openTransferEdit(res.transferId);
+      } else if (res.kind === 'discarded') p.notify('已确认服务端未建单并清除原提交锁，可重新核对数量后提交');
+      else if (res.kind === 'network_error') p.notify('网络异常，无法确认原提交是否已建单，请稍后重试');
       else p.notify('原提交状态已更新，已同步最新配货车状态');
     })();
   };
@@ -641,8 +627,8 @@ export function DispatchReferencePage(p: {
           p.notify('当前总仓或目标门店暂无可用仓库，请先检查仓库配置后再生成调拨单');
           return;
         }
-        const matrixProdIds = new Set(skuMatrix.products.map(pr => pr.productId));
-        if (entry.productIds.some(pid => !matrixProdIds.has(pid))) {
+        const queriedIdSet = new Set(skuMatrixQueriedIds);
+        if (entry.productIds.some(pid => !queriedIdSet.has(pid))) {
           cartRef.current = diskCart;
           setCart(diskCart);
           p.notify('配货车内款号已更新，正在刷新最新 SKU 库存，请稍候再点生成');
@@ -1427,6 +1413,38 @@ export function DispatchReferencePage(p: {
                       </div>
                     </div>
                   ))}
+
+                  {skuMatrix && !skuLoading && !skuError && (() => {
+                    const liveSet = new Set(skuMatrix.products.map(pr => pr.productId));
+                    const missingIds = activeCartEntry.productIds.filter(pid => !liveSet.has(pid));
+                    if (!missingIds.length) return null;
+                    return (
+                      <div className="dr-cart-bar" style={{ marginTop: 10 }}>
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          另有 {missingIds.length} 款商品已停用或无可用规格，生成调拨单时会自动跳过
+                        </span>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          style={{ height: 26, minHeight: 26, fontSize: 12 }}
+                          disabled={!!submittingHall || !!activeCartEntry.pendingTransfer}
+                          onClick={() => {
+                            const drop = new Set(missingIds);
+                            mutateCartHall(activeCartHallId, cur => {
+                              if (!cur || cur.pendingTransfer) return cur;
+                              const nextIds = cur.productIds.filter(pid => !drop.has(pid));
+                              const nextQty = { ...cur.qtyByProduct };
+                              for (const pid of missingIds) delete nextQty[pid];
+                              if (nextIds.length === 0) return null;
+                              return { ...cur, productIds: nextIds, qtyByProduct: nextQty };
+                            });
+                          }}
+                        >
+                          移除失效款
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </>
               )}
             </div>

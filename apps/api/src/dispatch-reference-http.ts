@@ -155,6 +155,18 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       return { hints: await store.getReplenishmentHints(hallId, productIds, days) };
     });
 
+    app.get("/dispatch-reference/receipt", async (req, reply) => {
+      const actor = await requireWriteActor(req, reply);
+      if (!actor) return;
+      const q = (req.query ?? {}) as Record<string, unknown>;
+      const requestKey = typeof q.requestKey === "string" ? q.requestKey.trim().slice(0, 80) : "";
+      if (!requestKey) throw new DispatchReferenceError("INVALID_REQUEST_KEY", "缺少 requestKey 参数");
+      const transferId = store.findTransferReceipt
+        ? await store.findTransferReceipt(String(actor.accountId), requestKey)
+        : null;
+      return { transferId };
+    });
+
     app.post("/dispatch-reference/create-transfer", async (req, reply) => {
       const actor = await requireWriteActor(req, reply);
       if (!actor) return;

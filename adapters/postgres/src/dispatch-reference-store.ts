@@ -171,14 +171,19 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   }
 
   async hasOperationReceipt(actorAccountId: string, requestKey: string): Promise<boolean> {
-    if (!UUID_RE.test(actorAccountId) || !requestKey.trim()) return false;
+    return (await this.findTransferReceipt(actorAccountId, requestKey)) !== null;
+  }
+
+  async findTransferReceipt(actorAccountId: string, requestKey: string): Promise<string | null> {
+    if (!UUID_RE.test(actorAccountId) || !requestKey.trim()) return null;
     const res = await this.query(
-      `SELECT 1 FROM naijue_erp.operation_receipt
+      `SELECT target_id FROM naijue_erp.operation_receipt
        WHERE actor_account_id = $1::uuid AND request_key = $2
        LIMIT 1`,
       [actorAccountId, requestKey.trim()],
     );
-    return res.rows.length > 0;
+    const tid = res.rows[0]?.target_id;
+    return tid ? String(tid) : null;
   }
 
   async queryList(filter: DispatchReferenceListFilter): Promise<DispatchReferenceListDto> {
