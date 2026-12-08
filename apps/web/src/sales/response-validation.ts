@@ -63,14 +63,25 @@ export function salesDetailResponse(value: unknown, parameters: Readonly<SalesDe
   const extended = !!value && typeof value === 'object' && (Object.hasOwn(value, 'categorySummary') || Object.hasOwn(value, 'productSummary'));
   const hasOrigin = !!value && typeof value === 'object' && Object.hasOwn(value, 'historicalSaleOrigin');
   const hasCustomerPricing = !!value && typeof value === 'object' && Object.hasOwn(value, 'customerPricing');
-  const result = record(value, ['document', 'stockBasis', 'referenceNames', 'settlementNames', ...(hasOrigin ? ['historicalSaleOrigin'] : []), ...(hasCustomerPricing ? ['customerPricing'] : []), ...historicalHallFields(value), ...(extended ? ['productSummary', 'categorySummary'] : [])]); choice(result.stockBasis, ['RUNTIME_LEDGER', 'CUTOFF_HISTORY']);
+  const hasLineMinimumPrices = !!value && typeof value === 'object' && Object.hasOwn(value, 'lineMinimumPrices');
+  const result = record(value, ['document', 'stockBasis', 'referenceNames', 'settlementNames', ...(hasOrigin ? ['historicalSaleOrigin'] : []), ...(hasCustomerPricing ? ['customerPricing'] : []), ...(hasLineMinimumPrices ? ['lineMinimumPrices'] : []), ...historicalHallFields(value), ...(extended ? ['productSummary', 'categorySummary'] : [])]); choice(result.stockBasis, ['RUNTIME_LEDGER', 'CUTOFF_HISTORY']);
   if (hasCustomerPricing) {
     const hasScoped = !!result.customerPricing && typeof result.customerPricing === 'object' && Object.hasOwn(result.customerPricing, 'balanceScoped');
-    const cp = record(result.customerPricing, ['priceTier', 'creditLimit', 'balance', ...(hasScoped ? ['balanceScoped'] : [])]);
+    const hasHallDefault = !!result.customerPricing && typeof result.customerPricing === 'object' && Object.hasOwn(result.customerPricing, 'isHallDefaultCustomer');
+    const cp = record(result.customerPricing, ['priceTier', 'creditLimit', 'balance', ...(hasScoped ? ['balanceScoped'] : []), ...(hasHallDefault ? ['isHallDefaultCustomer'] : [])]);
     if (!isCustomerPriceTier(cp.priceTier)) invalid();
     if (cp.creditLimit !== null && (typeof cp.creditLimit !== 'string' || !/^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(cp.creditLimit))) invalid();
     if (typeof cp.balance !== 'string' || !/^-?(?:0|[1-9]\d*)\.\d{2}$/.test(cp.balance)) invalid();
     if (hasScoped && typeof cp.balanceScoped !== 'boolean') invalid();
+    if (hasHallDefault && typeof cp.isHallDefaultCustomer !== 'boolean') invalid();
+  }
+  if (hasLineMinimumPrices) {
+    const lmp = result.lineMinimumPrices;
+    if (!lmp || typeof lmp !== 'object' || Array.isArray(lmp)) invalid();
+    for (const [k, v] of Object.entries(lmp as Record<string, unknown>)) {
+      id('salesLine', k);
+      if (v !== null && (typeof v !== 'string' || !/^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(v))) invalid();
+    }
   }
   const document = record(result.document, ['header', 'lines', 'settlements']);
   const optionalStaffFields = ['createdByStaffId', 'approvedByStaffId'].filter(key => document.header && typeof document.header === 'object' && Object.hasOwn(document.header, key));

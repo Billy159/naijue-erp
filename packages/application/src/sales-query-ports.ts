@@ -90,6 +90,7 @@ export interface SalesDetailCustomerPricing {
   readonly creditLimit: string | null;
   readonly balance: string;
   readonly balanceScoped?: boolean;
+  readonly isHallDefaultCustomer?: boolean;
 }
 export interface SalesDetail {
   readonly historicalHallEvidence?: HistoricalSalesHallEvidence;
@@ -97,6 +98,7 @@ export interface SalesDetail {
   readonly historicalSaleOrigin?:SalesHistoricalOrigin;
   readonly productSummary?: DocumentProductSummary; readonly categorySummary?: DocumentCategorySummary;
   readonly customerPricing?: SalesDetailCustomerPricing;
+  readonly lineMinimumPrices?: Readonly<Record<string, string | null>>;
   readonly document: SalesDocument; readonly stockBasis: "RUNTIME_LEDGER" | "CUTOFF_HISTORY";
   readonly referenceNames: Pick<SalesSummary, "hallName" | "salespersonName" | "customerName" | "warehouseName" | "responsibleName" | "createdByName">;
   readonly settlementNames: readonly SalesSettlementNames[];

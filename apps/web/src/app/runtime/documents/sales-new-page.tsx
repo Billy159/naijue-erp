@@ -3,13 +3,14 @@ import { unsavedChanges } from '../common/dialog-copy.ts';
 import {emptySalesFilter} from '../../../sales/contracts.ts';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { SalesProposalForm, salesPaymentSummary } from './proposal-form.tsx';
+import { isNonRetailCustomer, salesProposalBelowMinimumLines } from '../../../current-form/sales-proposal.ts';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type {Options} from './sales-page-contracts.ts';
 import {WriteRecovery} from './sales-write-recovery.tsx';
 import {salesCanLeave} from './sales-session.ts';
 export default function NewDocument(p:Options){
- const session=p.session,created=useSyncExternalStore(session.create.subscribe,session.create.getSnapshot,session.create.getSnapshot),editor=useSyncExternalStore(session.editor.subscribe,session.editor.getSnapshot,session.editor.getSnapshot);
+ const session=p.session,created=useSyncExternalStore(session.create.subscribe,session.create.getSnapshot,session.create.getSnapshot),editor=useSyncExternalStore(session.editor.subscribe,session.editor.getSnapshot,session.editor.getSnapshot),proposalState=useSyncExternalStore(session.proposal.subscribe,session.proposal.getSnapshot,session.proposal.getSnapshot);
  const scanPending=useRef(0),[scanPendingCount,setScanPendingCount]=useState(0);
  const pendingScan=(count:number)=>{scanPending.current=count;session.presentation.scanPending=count;setScanPendingCount(count);};
  const stopScan=useRef<()=>void>(()=>{});
@@ -61,7 +62,7 @@ export default function NewDocument(p:Options){
     if(targetCust)session.proposal.applyDefaultReference('customer',targetCust,beforeCust);
    }
    const currentCust=session.proposal.getSnapshot().draft.customer;
-   const isNonRetailCust=!!currentCust?.priceTier&&currentCust.priceTier!=='retail_price';
+   const isNonRetailCust=isNonRetailCustomer(currentCust);
    const beforeSettle=session.proposal.getSnapshot().draft;
    const methods=isNonRetailCust?null:await session.current.readSalesReferences({kind:'paymentMethod',hallId,search:'',page:1,pageSize:20},signal).catch(()=>null);
    if(!current()||session.proposal.getSnapshot().draft.hall?.id!==hall.id)return;
@@ -132,5 +133,6 @@ export default function NewDocument(p:Options){
   }catch{approveAfterSavePending.current=false;if(p.scope.active)setNotice('保存尚未完成，已填内容已保留。');}
   finally{if(p.scope.active)setApproving(false);}
  };
- return <>{scanPendingCount>0&&<p role="status">还有{scanPendingCount}次扫码正在核对，请完成后保存。</p>}<SalesProposalForm hideWholesalePrices={p.principal.role==='SALESPERSON'} onScanPendingChange={pendingScan} registerScanCloser={close=>{stopScan.current=close;}} onSalespersonIntent={salespersonIntent} businessChoice={businessChoice} chooseBusiness={chooseBusiness} currentEmployeeId={session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={session.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??salespersonNotice??created.notice??editor.notice??editor.command.notice} actions={<><button className="btn" disabled={busy} onClick={()=>{if(scanPending.current===0&&salesCanLeave(session)){stopScan.current();p.navigate('sales');}else setDiscard(true);}}>返回列表</button><button className="btn" disabled={busy||scanPendingCount>0} onClick={()=>void save(false)}>{busy&&!approving?'保存中…':'保存'}</button><button type="button" className="btn primary" disabled={busy||scanPendingCount>0} onClick={()=>void save(true)}>{approving?'保存并审核中…':'保存并审核'}</button></>}/><WriteRecovery session={session} committed={done}/>{discard&&<ConfirmDialog tone="danger" title={unsavedChanges.leaveTitle} cancelLabel="继续编辑" confirmLabel="放弃并返回" onCancel={()=>setDiscard(false)} onConfirm={()=>{approveAfterSavePending.current=false;stopScan.current();if(session.editor.discardEditor(true)&&session.proposal.reset(true)){setDiscard(false);p.onDiscarded();p.navigate('sales');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
+ const salespersonBelowMin=p.principal.role==='SALESPERSON'&&salesProposalBelowMinimumLines(proposalState.draft,proposalState.entries,proposalState.lineEdit).length>0;
+ return <>{scanPendingCount>0&&<p role="status">还有{scanPendingCount}次扫码正在核对，请完成后保存。</p>}<SalesProposalForm hideWholesalePrices={p.principal.role==='SALESPERSON'} onScanPendingChange={pendingScan} registerScanCloser={close=>{stopScan.current=close;}} onSalespersonIntent={salespersonIntent} businessChoice={businessChoice} chooseBusiness={chooseBusiness} currentEmployeeId={session.currentEmployee.id} {...(p.viewProduct?{viewProduct:p.viewProduct}:{})} session={session.proposal} scope={p.scope} productReader={p.productReader} denied={p.denied} busy={busy} notice={notice??salespersonNotice??created.notice??editor.notice??editor.command.notice} actions={<><button className="btn" disabled={busy} onClick={()=>{if(scanPending.current===0&&salesCanLeave(session)){stopScan.current();p.navigate('sales');}else setDiscard(true);}}>返回列表</button><button className="btn" disabled={busy||scanPendingCount>0} onClick={()=>void save(false)}>{busy&&!approving?'保存中…':'保存'}</button><button type="button" className="btn primary" disabled={busy||scanPendingCount>0||salespersonBelowMin} title={salespersonBelowMin?'有商品成交单价低于最低售价，营业员无法审核，请先保存草稿并联系仓库人员或管理员审核':undefined} onClick={()=>void save(true)}>{approving?'保存并审核中…':'保存并审核'}</button></>}/><WriteRecovery session={session} committed={done}/>{discard&&<ConfirmDialog tone="danger" title={unsavedChanges.leaveTitle} cancelLabel="继续编辑" confirmLabel="放弃并返回" onCancel={()=>setDiscard(false)} onConfirm={()=>{approveAfterSavePending.current=false;stopScan.current();if(session.editor.discardEditor(true)&&session.proposal.reset(true)){setDiscard(false);p.onDiscarded();p.navigate('sales');}}}><p>{unsavedChanges.leaveBody}</p></ConfirmDialog>}</>;
 }

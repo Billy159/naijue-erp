@@ -112,11 +112,25 @@ export class PostgresNativeSalesFacts {
       // Early non-locking balance read for rich application-level CREDIT_LIMIT_EXCEEDED errors.
       // Authoritative serialized enforcement happens in the Postgres BEFORE UPDATE OF status trigger
       // AFTER inventory locks are acquired, keeping lock order identical across APPROVE and UNAPPROVE.
-      const balanceRow = (await this.query(`/* native-sales-facts:credit-balance */ SELECT ROUND(COALESCE(SUM(sh.net_due - COALESCE((
-        SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
-        FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
-      ), 0)), 0)::numeric, 2)::text AS balance FROM naijue_erp.sales_header sh
-        WHERE sh.customer_id = $1::uuid AND sh.id <> $2::uuid AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER'`, [h.customerId, h.id])).rows[0];
+      const balanceRow = (await this.query(`/* native-sales-facts:credit-balance */ SELECT ROUND((
+        COALESCE((SELECT SUM(op.net_receivable) FROM naijue_erp.finance_opening_party op WHERE op.party_kind = 'CUSTOMER' AND op.party_id = $1::uuid), 0)
+        + COALESCE((SELECT SUM(sh.net_due - COALESCE((
+            SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
+            FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
+          ), 0)) FROM naijue_erp.sales_header sh
+          WHERE sh.customer_id = $1::uuid AND sh.id <> $2::uuid AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER'), 0)
+        + COALESCE((SELECT SUM(
+            CASE d.doc_kind
+              WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount)
+              WHEN 'RECEIPT' THEN -(d.total_amount + d.discount_amount)
+              WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END
+              WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0))
+              ELSE 0
+            END
+          ) FROM naijue_erp.finance_document d
+          WHERE d.status = 'APPROVED' AND d.party_kind = 'CUSTOMER' AND d.party_id = $1::uuid
+            AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')), 0)
+      )::numeric, 2)::text AS balance`, [h.customerId, h.id])).rows[0];
       const rawBalance = typeof balanceRow?.balance === "string" ? balanceRow.balance.trim() : "0.00";
       const balMatch = /^(-?)(0|[1-9]\d*)\.(\d{2})$/.exec(rawBalance);
       if (!balMatch) throw new Error("INVALID_CUSTOMER_BALANCE");

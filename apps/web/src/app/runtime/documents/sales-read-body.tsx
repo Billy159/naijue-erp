@@ -26,7 +26,7 @@ export function SalesReadBody(p:{detail:SalesDetailDto;deferHistoricalHall?:bool
  const cp=p.detail.customerPricing;
  const refPriceLabel='参考价';
  const balanceNum=cp?Number(cp.balance):0;
- const showBalance=!!cp&&(cp.priceTier!=='retail_price'||balanceNum!==0);
+ const showBalance=!!cp&&(cp.isHallDefaultCustomer!==undefined?!cp.isHallDefaultCustomer:cp.priceTier!=='retail_price');
  const balanceText=cp?(balanceNum>0?'欠款 ¥'+cp.balance:balanceNum<0?'预存 ¥'+cp.balance.slice(1):'¥0.00'):'';
  const fields:[string,string|null][]=[['单据日期',h.businessDate],['业务类型',h.businessType==='SALE'?'销售':pureReturn?'退货':'退货/换货'],['营业厅',salesHallLabel(n.hallName,h.hallId,p.deferHistoricalHall?undefined:p.detail.historicalHallEvidence,!p.deferHistoricalHall&&p.detail.stockBasis==='CUTOFF_HISTORY',p.detail.historicalHallDiffersFromCurrent)],['营业员',n.salespersonName],['客户',n.customerName],['出库仓',n.warehouseName],['单号',h.number],...(showBalance?[['客户余额',balanceText] as [string,string]]:[])];
  return <section className="tc-workbench tc-editor sale-workbench sale-editor sale-detail-workbench"><div className="tc-head sale-head">{p.backAction}<h1>{p.title??'查看销货单'}</h1><span className="tc-status" data-document-status={h.status==='DRAFT'?'pending':h.status==='APPROVED'?'effective':'void'}>{salesStatusLabels[h.status]}</span><span className="sale-muted">{h.status==='APPROVED'?'已审核，修改前请先弃审':'· 已保存'}</span><div className="actions">{!p.hideLabelActions&&h.status!=='VOID'&&<DocumentLabelHeaderActions mode="PRICE_ONLY" documentNumber={h.number} lines={salesLabelLines}/>}{p.actions}</div></div><div className="tc-doc-header sale-doc-header"><div className="tc-gold-doc-fields sale-doc-fields">{fields.map(([label,value])=>{

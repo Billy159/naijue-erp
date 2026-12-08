@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PostgresSalesQueryReader } from "../adapters/postgres/src/sales-query-reader.ts";
+import { currentCustomerRecommendationWire, currentProductPricingWire } from "../apps/api/src/current-form-http.ts";
+import { defaultDealPriceForProduct, isNonRetailCustomer, salesProposalBelowMinimumLines, salesProposalCreditStatus } from "../apps/web/src/current-form/sales-proposal.ts";
 import { parseCustomerCreditLimit, parseCustomerPriceTier, customerPriceTierShortLabel } from "../packages/application/src/customer-pricing.ts";
 import { createNativeTransactionSalesBusinessRules, type NativeSalesReferenceFacts } from "../packages/application/src/sales-native-facts.ts";
 import { createSalesService } from "../packages/application/src/sales-service.ts";
@@ -142,4 +144,43 @@ test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALE
   });
   assert.equal(adminDetail.document.lines[0]?.referencePrice, minorAmount("35000"));
   assert.equal(adminDetail.customerPricing?.priceTier, "wholesale5_price");
+});
+
+test("retail vs non-retail balance visibility, default deal price priority, minimum price checks, and wire negotiation", () => {
+  const retailCust = { id: ids.customer, name: "银泰零售客户", code: "AC-05-1", hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null, priceTier: "retail_price" as const, creditLimit: null, balance: "500.00", isHallDefaultCustomer: true };
+  const wholesaleNoTier = { id: sid("customer", 2), name: "方钱江", code: "AC-01-0008", hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null, priceTier: "retail_price" as const, creditLimit: "10000.00", balance: "0.00", isHallDefaultCustomer: false };
+  const wholesaleTier = { ...wholesaleNoTier, priceTier: "wholesale7_price" as const };
+
+  assert.equal(isNonRetailCustomer(retailCust), false);
+  assert.equal(isNonRetailCustomer(wholesaleNoTier), true);
+  assert.equal(salesProposalCreditStatus({ customer: retailCust, businessType: "SALE" }, null).showBalance, false);
+  assert.equal(salesProposalCreditStatus({ customer: wholesaleNoTier, businessType: "SALE" }, null).showBalance, true);
+
+  const prod = { retailPrice: "998.00", customerPrice: "235.00", priceFallbackToRetail: false, lastDealPrice: "200.00" };
+  assert.equal(defaultDealPriceForProduct(prod, retailCust, false), "");
+  assert.equal(defaultDealPriceForProduct(prod, wholesaleTier, true), "");
+  assert.equal(defaultDealPriceForProduct(prod, wholesaleNoTier, false), "200.00");
+  assert.equal(defaultDealPriceForProduct({ ...prod, lastDealPrice: null }, wholesaleTier, false), "235.00");
+  assert.equal(defaultDealPriceForProduct({ ...prod, lastDealPrice: null, customerPrice: "998.00" }, wholesaleNoTier, false), "");
+
+  const prodRow = { id: sid("product", 1), code: "P001", name: "外套", retailPrice: "998.00", minimumPrice: "380.00", minimumPriceAvailability: "UNAVAILABLE" as const };
+  const mockSku = { id: ids.sku, skuCode: "S1", productId: prodRow.id, productCode: "P001", productName: "外套", colorId: sid("color", 1), colorName: "黑", fitId: sid("fit", 1), fitName: "常规", sizeGroupId: sid("sizeGroup", 1), sizeId: sid("size", 1), sizeName: "L", barcodeAvailability: "UNAVAILABLE" as const };
+  const below = salesProposalBelowMinimumLines(
+    { lines: [
+      { key: "l1", sku: mockSku, product: prodRow, quantity: "1", dealPrice: "300.00", pricingRule: "UNIT_PRICE", discount: "", isGift: false, zeroConfirmed: false },
+      { key: "l2", sku: mockSku, product: prodRow, quantity: "1", dealPrice: "0.00", pricingRule: "UNIT_PRICE", discount: "", isGift: true, zeroConfirmed: false },
+      { key: "l3", sku: mockSku, product: prodRow, quantity: "-1", dealPrice: "200.00", pricingRule: "UNIT_PRICE", discount: "", isGift: false, zeroConfirmed: false },
+    ] },
+    { IN: [], OUT: [] },
+    null,
+  );
+  assert.equal(below.length, 1);
+  assert.equal(below[0]!.minimumPrice, "380.00");
+
+  const custPayload = { items: [{ id: ids.customer, isRecommended: true, priceTier: "retail_price", creditLimit: null, balance: "0.00", isHallDefaultCustomer: false }], recommendationAvailability: "AVAILABLE" };
+  assert.equal(Object.hasOwn((currentCustomerRecommendationWire(custPayload, "customer", "customer-v3") as { items: Record<string, unknown>[] }).items[0]!, "isHallDefaultCustomer"), true);
+  assert.equal(Object.hasOwn((currentCustomerRecommendationWire(custPayload, "customer", "customer-v2") as { items: Record<string, unknown>[] }).items[0]!, "isHallDefaultCustomer"), false);
+  const prodPayload = { items: [{ id: sid("product", 1), retailPrice: "998.00", minimumPrice: "380.00", wholesalePrices: [], lastDealPrice: "200.00", lastDealDate: "2026-12-01" }] };
+  assert.equal(Object.hasOwn((currentProductPricingWire(prodPayload, "product-pricing-v2") as { items: Record<string, unknown>[] }).items[0]!, "minimumPrice"), true);
+  assert.equal(Object.hasOwn((currentProductPricingWire(prodPayload, undefined) as { items: Record<string, unknown>[] }).items[0]!, "minimumPrice"), false);
 });

@@ -22,6 +22,7 @@ export interface CurrentSalesReferenceItem {
   readonly hallId: EntityId<"hall"> | null; readonly hallName: string | null;
   readonly paymentMethodId: EntityId<"paymentMethod"> | null; readonly paymentMethodName: string | null;
   readonly isRecommended?: boolean;
+  readonly isHallDefaultCustomer?: boolean;
   readonly priceTier?: CustomerPriceTier;
   readonly creditLimit?: string | null;
   readonly balance?: string;
@@ -33,12 +34,21 @@ export interface CurrentTransferWarehouse {
   readonly enabled: boolean; readonly hallEnabled: boolean; readonly hasNonzeroInventory: boolean;
 }
 export interface CurrentFormProductQuery extends CurrentFormSearch { readonly context: CurrentFormLineContext; readonly customerId?: EntityId<"customer"> }
+export interface CurrentFormWholesalePrice {
+  readonly tier: CustomerPriceTier;
+  readonly label: string;
+  readonly price: string;
+}
 export interface CurrentFormProduct {
   readonly id: EntityId<"product">; readonly code: string; readonly name: string;
   readonly sizeGroupId?: EntityId<"sizeGroup">;
   readonly retailPrice: string | null; readonly minimumPriceAvailability: "UNAVAILABLE";
+  readonly minimumPrice?: string | null;
   readonly customerPrice?: string | null;
   readonly priceFallbackToRetail?: boolean;
+  readonly wholesalePrices?: readonly CurrentFormWholesalePrice[];
+  readonly lastDealPrice?: string | null;
+  readonly lastDealDate?: string | null;
   readonly category?: { readonly id: EntityId<"category">; readonly label: string | null };
 }
 export interface CurrentFormProductSkuQuery {

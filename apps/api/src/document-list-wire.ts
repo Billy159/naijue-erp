@@ -32,8 +32,14 @@ export function salesDetailWire(value:unknown,version:unknown,customerPricingVer
  if(!value||typeof value!=='object')return value;
  const raw=value as Record<string,unknown>;
  const withoutSummaries=version==='category-v2'?raw:(()=>{const {productSummary:_,categorySummary:__,...legacy}=raw;return legacy;})();
- if(customerPricingVersion==='customer-pricing-v1'||!('customerPricing'in withoutSummaries))return withoutSummaries;
- const {customerPricing:___,...withoutPricing}=withoutSummaries;return withoutPricing;
+ if(customerPricingVersion==='customer-pricing-v2'||(!('customerPricing'in withoutSummaries)&&!('lineMinimumPrices'in withoutSummaries)))return withoutSummaries;
+ if(customerPricingVersion==='customer-pricing-v1'){
+  const {lineMinimumPrices:_lmp,customerPricing,...rest}=withoutSummaries;
+  if(!customerPricing||typeof customerPricing!=='object')return rest;
+  const {isHallDefaultCustomer:_hd,...v1Pricing}=customerPricing as Record<string,unknown>;
+  return {...rest,customerPricing:v1Pricing};
+ }
+ const {customerPricing:___,lineMinimumPrices:_lmp2,...withoutPricing}=withoutSummaries;return withoutPricing;
 }
 
 function revision(value:unknown):boolean { return typeof value==='string'&&/^[a-f0-9]{64}$/.test(value); }

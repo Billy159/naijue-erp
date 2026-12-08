@@ -37,6 +37,7 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
     && retained.size === facts.retainedLines.length, "INVALID_NATIVE_SALES_FACTS", "Repeated native fact identities are not accepted");
   return {
     sku: id => skus.get(id), productPricing: id => products.get(id),
+    enforceMinimumPriceOnApprove: facts.actorRole === "SALESPERSON" || facts.actorRole === undefined,
     assertDocumentReferences(proposed) {
       const h = proposed.header;
       const retainedHall = retainedHallProof !== undefined && previous !== undefined && h.hallId === previous.header.hallId && h.warehouseId === previous.header.warehouseId;

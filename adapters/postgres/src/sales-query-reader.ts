@@ -207,7 +207,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const isSalespersonReader = (detailIdentity?.role ?? ("role" in read.actor ? read.actor.role : undefined)) === "SALESPERSON";
       const balanceScopeWhere = p.parts.map((part, index) => index === targetPartIndex ? `${targetParam} IS NOT NULL` : part).join(" AND ");
       const balanceScopeValues = [...p.values];
-      const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, c.price_tier AS customer_price_tier, c.credit_limit::text AS customer_credit_limit, sp.name AS salesperson_name
+      const rows = (await query(`/* ${includeHistoricalEvidence?"sales-detail:header-proof":"sales-detail:header"} */ SELECT ${HEADER_COLUMNS}, ${includeHistoricalEvidence?HISTORICAL_SALES_HALL_PROJECTION_SQL+',':''} hall.name AS hall_name, wh.name AS warehouse_name, c.name AS customer_name, c.price_tier AS customer_price_tier, c.credit_limit::text AS customer_credit_limit, EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = c.id) AS customer_is_hall_default, sp.name AS salesperson_name
         FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.hall hall ON hall.id = h.hall_id
         JOIN naijue_erp.warehouse wh ON wh.id = h.warehouse_id JOIN naijue_erp.customer c ON c.id = h.customer_id
         LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.user_account creator_account ON creator_account.id=h.created_by_account_id LEFT JOIN naijue_erp.staff creator ON creator.id=CASE WHEN to_jsonb(h) ? 'created_by_staff_id' THEN (to_jsonb(h)->>'created_by_staff_id')::uuid ELSE creator_account.staff_id END WHERE ${p.where()}`, p.values)).rows;
@@ -216,7 +216,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const lineRows = (await query(`/* sales-detail:lines */ SELECT l.id, l.sales_id, l.line_no, l.sku_id, l.quantity::text, l.reference_price::text, l.deal_price::text, l.line_amount::text,
         l.allocated_discount::text, l.is_gift, l.pricing_rule, l.discount_tenths, l.zero_confirmed, l.product_code_snapshot, l.product_name_snapshot,
         l.color_name_snapshot, l.fit_name_snapshot, l.size_name_snapshot, l.barcode_snapshot, l.is_current,
-        p.id AS product_id, p.category_id, c.name AS category_name FROM naijue_erp.sales_line l
+        p.id AS product_id, p.category_id, c.name AS category_name, p.minimum_price::text AS product_minimum_price FROM naijue_erp.sales_line l
         LEFT JOIN naijue_erp.sku sku ON sku.id=l.sku_id LEFT JOIN naijue_erp.product p ON p.id=sku.product_id
         LEFT JOIN naijue_erp.product_category c ON c.id=p.category_id
         WHERE l.sales_id = $1 AND l.is_current ORDER BY l.line_no, l.id LIMIT $2`, [header.id, SALES_DETAIL_MAX_CURRENT_LINES + 1])).rows;
@@ -254,20 +254,35 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       if (row.customer_price_tier !== undefined) {
         const balanceValues = [...balanceScopeValues, header.customerId];
         const customerParam = `$${balanceValues.length}::uuid`;
-        const balanceRows = (await query(`/* sales-detail:customer-balance */ SELECT ROUND(COALESCE(SUM(h.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)), 0)::numeric, 2)::text AS customer_balance FROM naijue_erp.sales_header h WHERE ${balanceScopeWhere} AND h.customer_id = ${customerParam} AND h.status = 'APPROVED' AND h.stock_basis = 'RUNTIME_LEDGER'`, balanceValues)).rows;
-        const balanceVal = balanceRows[0]?.customer_balance;
         const balanceScoped = read.scope.kind !== "all" || balanceScopeValues.length > 1;
+        const financeExtraSql = !balanceScoped
+          ? ` + COALESCE((SELECT SUM(op.net_receivable) FROM naijue_erp.finance_opening_party op WHERE op.party_kind = 'CUSTOMER' AND op.party_id = ${customerParam}), 0) + COALESCE((SELECT SUM(CASE d.doc_kind WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount) WHEN 'RECEIPT' THEN -(d.total_amount + d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0)) ELSE 0 END) FROM naijue_erp.finance_document d WHERE d.status = 'APPROVED' AND d.party_kind = 'CUSTOMER' AND d.party_id = ${customerParam} AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')), 0)`
+          : "";
+        const balanceRows = (await query(`/* sales-detail:customer-balance */ SELECT ROUND((COALESCE((SELECT SUM(h.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)) FROM naijue_erp.sales_header h WHERE ${balanceScopeWhere} AND h.customer_id = ${customerParam} AND h.status = 'APPROVED' AND h.stock_basis = 'RUNTIME_LEDGER'), 0)${financeExtraSql})::numeric, 2)::text AS customer_balance`, balanceValues)).rows;
+        const balanceVal = balanceRows[0]?.customer_balance;
+        const isHallDefaultCustomer = row.customer_is_hall_default === undefined ? undefined : booleanValue(row.customer_is_hall_default);
         customerPricing = {
           priceTier: isSalespersonReader ? DEFAULT_CUSTOMER_PRICE_TIER : rawPriceTier,
           creditLimit: row.customer_credit_limit === undefined || row.customer_credit_limit === null ? null : stringValue(row.customer_credit_limit),
           balance: balanceVal === undefined || balanceVal === null ? "0.00" : stringValue(balanceVal),
           ...(balanceScoped ? { balanceScoped: true } : {}),
+          ...(isHallDefaultCustomer !== undefined ? { isHallDefaultCustomer } : {}),
         };
+      }
+      let lineMinimumPrices: Readonly<Record<string, string | null>> | undefined;
+      if (lineRows.some(lr => lr.product_minimum_price !== undefined)) {
+        const minMap: Record<string, string | null> = {};
+        for (let i = 0; i < lineRows.length; i++) {
+          const lineId = document.lines[i]!.id;
+          const rawMin = lineRows[i]!.product_minimum_price;
+          minMap[lineId] = rawMin === undefined || rawMin === null ? null : stringValue(rawMin);
+        }
+        lineMinimumPrices = Object.freeze(minMap);
       }
       // Product decision: hall-authorized sales detail preserves persisted line prices
       // (and keeps draft editing consistent), while customerPricing.priceTier stays
       // masked to retail_price for SALESPERSON so customer wholesale tiers are hidden.
-      return { document, ...decodeHistoricalSalesHallProjection(row), ...(historicalSaleOrigin?{historicalSaleOrigin}:{}), ...(customerPricing ? { customerPricing } : {}), ...salesDetailIdentitySummary(lineRows, row.stock_basis), stockBasis,
+      return { document, ...decodeHistoricalSalesHallProjection(row), ...(historicalSaleOrigin?{historicalSaleOrigin}:{}), ...(customerPricing ? { customerPricing } : {}), ...(lineMinimumPrices ? { lineMinimumPrices } : {}), ...salesDetailIdentitySummary(lineRows, row.stock_basis), stockBasis,
         referenceNames: { responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name), hallName: nullableString(row.hall_name), warehouseName: stringValue(row.warehouse_name),
           customerName: stringValue(row.customer_name), salespersonName: nullableString(row.salesperson_name) },
         settlementNames: settlementRows.map(settlement => ({ settlementId: id("settlement", settlement.id), paymentAccountId: id("paymentAccount", settlement.payment_account_id),

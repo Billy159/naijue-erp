@@ -1036,7 +1036,7 @@ test('selectProductWithAutoSpecs auto-selects unique color/fit/size and fills de
     assert.equal(entry.fit?.id, sku.fitId);
     assert.equal(entry.size?.id, sku.sizeId);
     assert.equal(entry.sku?.id, sku.id);
-    assert.equal(entry.dealPrice, product.retailPrice);
+    assert.equal(entry.dealPrice, '');
     session.dispose();
 });
 test('applyCustomerSelection(keep prices) freezes new DISCOUNT lines to fixed UNIT_PRICE', async () => {

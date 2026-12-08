@@ -68,7 +68,7 @@ function salesPreparationNotice(error: unknown): string {
       SALES_DISPLAYED_PRICE_CHANGED: '商品参考价刚有变动，请重新核对价格后再保存。',
       SALES_SNAPSHOT_MISMATCH: '商品规格资料刚有变动，请核对后重试。',
       RESPONSIBLE_STAFF_UNAVAILABLE: '所选负责人已离职或不可用，请重新选择。',
-      BELOW_MINIMUM_PRICE: '商品成交价低于最低限价，请调整后再保存。',
+      BELOW_MINIMUM_PRICE: '有商品成交单价低于最低售价，营业员无法审核，请先保存草稿并联系仓库人员或管理员审核。',
       SETTLEMENT_MISMATCH: '收退款金额与应收金额不一致，请核对后再保存。',
       CREDIT_LIMIT_EXCEEDED: '预计总欠款超出客户销售信用额度，请先收款或调高信用额度后再审核。',
       ZERO_PRICE_NOT_CONFIRMED: '存在未确认的零价商品，请确认后再保存。',

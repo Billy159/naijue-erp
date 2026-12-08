@@ -16,15 +16,32 @@ export function currentCustomerRecommendationWire(value: unknown, kind: unknown,
     return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, ...legacyItem } = item; return legacyItem; }) : items };
   }
   if (kind === "customer") {
-    if (version === "customer-v2") return value;
+    if (version === "customer-v3") return value;
+    if (version === "customer-v2") {
+      const { items, ...rest } = value as Record<string, unknown>;
+      return { ...rest, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isHallDefaultCustomer: _hd, ...v2Item } = item; return v2Item; }) : items };
+    }
     if (version === "customer-v1") {
       const { items, ...rest } = value as Record<string, unknown>;
-      return { ...rest, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { priceTier: _pt, creditLimit: _cl, balance: _b, balanceScoped: _bs, ...v1Item } = item; return v1Item; }) : items };
+      return { ...rest, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { priceTier: _pt, creditLimit: _cl, balance: _b, balanceScoped: _bs, isHallDefaultCustomer: _hd, ...v1Item } = item; return v1Item; }) : items };
     }
     const { recommendationAvailability: _availability, items, ...legacy } = value as Record<string, unknown>;
-    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, priceTier: _pt, creditLimit: _cl, balance: _b, balanceScoped: _bs, ...legacyItem } = item; return legacyItem; }) : items };
+    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, priceTier: _pt, creditLimit: _cl, balance: _b, balanceScoped: _bs, isHallDefaultCustomer: _hd, ...legacyItem } = item; return legacyItem; }) : items };
   }
   return value;
+}
+export function currentProductPricingWire(value: unknown, version: unknown): unknown {
+  if (version === "product-pricing-v2" || !value || typeof value !== "object" || Array.isArray(value)) return value;
+  const { items, ...rest } = value as Record<string, unknown>;
+  if (!Array.isArray(items)) return value;
+  return {
+    ...rest,
+    items: items.map(item => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const { minimumPrice: _mp, wholesalePrices: _wp, lastDealPrice: _lp, lastDealDate: _ld, ...legacyItem } = item as Record<string, unknown>;
+      return legacyItem;
+    }),
+  };
 }
 
 export type CurrentFormAuthenticationInput = HttpAuthenticationInput;
@@ -114,7 +131,10 @@ export function createCurrentFormHttpPlugin(options: CurrentFormHttpOptions): Fa
           ? await sales(actor, parseCurrentSalesReferenceQuery(request.body), controller.signal, "AUTHENTICATED_SELF")
           : await read(actor, request.body, controller.signal);
         activeCurrentFormRead(controller.signal);
-        return reply.type("application/json").send(exactJson(url === "/current-form/sales-references/query" ? currentCustomerRecommendationWire(result, (request.body as { kind?: unknown })?.kind, request.headers["x-naijue-current-form-recommendation"]) : result));
+        return reply.type("application/json").send(exactJson(
+          url === "/current-form/sales-references/query" ? currentCustomerRecommendationWire(result, (request.body as { kind?: unknown })?.kind, request.headers["x-naijue-current-form-recommendation"])
+          : url === "/current-form/products/query" ? currentProductPricingWire(result, request.headers["x-naijue-product-pricing"])
+          : result));
       });
     }
   };

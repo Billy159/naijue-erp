@@ -86,7 +86,74 @@ export function effectiveLineEditProduct(edit: NonNullable<SalesProposalSnapshot
   return edit.original.sourceLine && edit.sku?.id === edit.original.sourceLine.skuId ? edit.original.product : edit.product;
 }
 export function isNonRetailCustomer(customer: CurrentSalesReferenceItem | null | undefined): boolean {
-  return !!customer?.priceTier && customer.priceTier !== 'retail_price';
+  if (!customer) return false;
+  if (customer.isHallDefaultCustomer !== undefined) return !customer.isHallDefaultCustomer;
+  return !!customer.priceTier && customer.priceTier !== 'retail_price';
+}
+export function defaultDealPriceForProduct(
+  product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice' | 'priceFallbackToRetail' | 'lastDealPrice'>,
+  customer: CurrentSalesReferenceItem | null | undefined,
+  isSalesperson = false,
+): string {
+  if (isSalesperson || !isNonRetailCustomer(customer)) return '';
+  if (product.lastDealPrice !== undefined && product.lastDealPrice !== null) return product.lastDealPrice;
+  if (!product.priceFallbackToRetail && customer?.priceTier && customer.priceTier !== 'retail_price' && product.customerPrice) {
+    return product.customerPrice;
+  }
+  return '';
+}
+export interface BelowMinimumPriceLine {
+  readonly lineIndex: number;
+  readonly productLabel: string;
+  readonly dealPrice: string;
+  readonly minimumPrice: string;
+}
+export function salesProposalBelowMinimumLines(
+  draft: Pick<SalesProposal, 'lines'>,
+  entries: SalesProposalSnapshot['entries'],
+  lineEdit: SalesProposalSnapshot['lineEdit'],
+): readonly BelowMinimumPriceLine[] {
+  const result: BelowMinimumPriceLine[] = [];
+  const checkRow = (row: SalesProposalPricingLine, lineIndex: number) => {
+    if (row.isGift === true) return;
+    const minRaw = row.product.minimumPrice;
+    if (minRaw === undefined || minRaw === null) return;
+    let qty: bigint;
+    try { qty = quantity(row.quantity); } catch { return; }
+    if (qty <= 0n) return;
+    let dealMinor: bigint;
+    try {
+      if (row.pricingRule === 'DISCOUNT') {
+        const refPrice = productReferencePrice(row.product);
+        if (refPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim())) return;
+        const [whole, fraction = '0'] = row.discount.trim().split('.');
+        dealMinor = discountUnitPrice(minorAmount(amount(refPrice).toString()), Number(whole) * 10 + Number(fraction));
+      } else {
+        if (row.dealPrice.trim() === '') return;
+        dealMinor = amount(row.dealPrice);
+      }
+    } catch { return; }
+    let minMinor: bigint;
+    try { minMinor = amount(minRaw); } catch { return; }
+    if (dealMinor < minMinor) {
+      result.push({
+        lineIndex,
+        productLabel: `${row.product.code} ${row.product.name}`.trim(),
+        dealPrice: `${dealMinor / 100n}.${(dealMinor % 100n).toString().padStart(2, '0')}`,
+        minimumPrice: minRaw,
+      });
+    }
+  };
+  draft.lines.forEach((row, index) => {
+    const active = lineEdit?.key === row.key ? { ...lineEdit, product: effectiveLineEditProduct(lineEdit) } : row;
+    checkRow(active, index + 1);
+  });
+  let idx = draft.lines.length;
+  for (const entry of Object.values(entries).flat().filter(row => row.product).sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
+    idx++;
+    checkRow({ ...entry, product: entry.product! }, idx);
+  }
+  return result;
 }
 export function isExplicitZeroSettlementRow(row: { readonly amount: string }): boolean {
   if (row.amount.trim() === '') return false;
@@ -106,7 +173,7 @@ export function salesProposalCreditStatus(
 } {
   const customer = draft.customer;
   const balanceMinor = signedAmount(customer?.balance);
-  const showBalance = !!customer && (isNonRetailCustomer(customer) || balanceMinor !== 0n);
+  const showBalance = !!customer && isNonRetailCustomer(customer);
   const creditLimitMinor = customer?.creditLimit != null ? amount(customer.creditLimit) : null;
   const thisUnpaidMinor = money?.differenceMinor != null
     ? BigInt(money.differenceMinor)
@@ -1106,11 +1173,12 @@ export class SalesProposalSession {
       this.#publish({ draft: synced, entries: nextEntries, lineEdit: nextLineEdit, dirty: true, errors: [], notice: null, totals: null });
       return true;
     }
+    const isSp = this.#scope.identity.role === 'SALESPERSON';
     const updateProductPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
       const updated = refreshed.get(row.product.id);
       if (!updated) return row;
       if (row.isGift === true) return { ...row, product: updated };
-      const autoDeal = updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? '');
+      const autoDeal = defaultDealPriceForProduct(updated, nextCustomer, isSp);
       return { ...row, product: updated, dealPrice: autoDeal, pricingRule: 'UNIT_PRICE', discount: '' };
     };
     const lineMap = new Map<string, SalesProposalLine>();
@@ -1123,7 +1191,7 @@ export class SalesProposalSession {
       const nextProduct = retainHistoricalIdentity ? row.product : updated;
       const nextRow = row.isGift === true
         ? { ...base, product: nextProduct }
-        : { ...base, product: nextProduct, dealPrice: updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? ''), pricingRule: 'UNIT_PRICE' as const, discount: '' };
+        : { ...base, product: nextProduct, dealPrice: defaultDealPriceForProduct(updated, nextCustomer, isSp), pricingRule: 'UNIT_PRICE' as const, discount: '' };
       lineMap.set(row.key, nextRow);
       return nextRow;
     });
@@ -1153,7 +1221,7 @@ export class SalesProposalSession {
     const item = p.result?.items.find(row => row.id === id); if (!item) return false;
     if (p.kind === 'product' && (this.#entryTarget || this.#state.lineEdit)) {
       const product = item as CurrentFormProduct, target = this.#entryTarget;
-      const autoDealPrice = product.priceFallbackToRetail ? '' : (product.customerPrice ?? product.retailPrice ?? '');
+      const autoDealPrice = defaultDealPriceForProduct(product, this.#state.draft.customer, this.#scope.identity.role === 'SALESPERSON');
       if (this.#state.lineEdit) {
         const sameProduct = product.id === this.#state.lineEdit.product.id;
         this.#publish({ lineEdit: { ...this.#state.lineEdit, product, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, ...(sameProduct ? {} : { dealPrice: this.#state.lineEdit.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '', zeroConfirmed: false }) } });

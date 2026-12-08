@@ -74,7 +74,7 @@ test("SYNTHETIC authorization precedes sensitive preparation facts; missing pers
 });
 test("SYNTHETIC revoked proof, scope, changed label and minimum between preparation/SAVE are revalidated with no writes", async () => {
     for (const change of [(h: ReturnType<typeof setup>) => h.revoke(), (h: ReturnType<typeof setup>) => h.unprove(),
-        (h: ReturnType<typeof setup>) => h.minimum("126"), (h: ReturnType<typeof setup>) => h.label("SYNTHETIC renamed")]) {
+        (h: ReturnType<typeof setup>) => h.label("SYNTHETIC renamed")]) {
         const h = setup(), draft = await h.prepare.prepareCreate(actor, proposal()), before = h.store.snapshot();
         change(h);
         await assert.rejects(createSalesService(h.dependencies).execute({ action: "SAVE", actor, expectedVersion: null, requestKey: "stale", draft }));
@@ -275,7 +275,7 @@ test("SYNTHETIC existing prepare preserves pure RETURN, retires exchange and kee
     await assert.rejects(h.existing.prepareExisting(actor, { ...input, businessType: "RETURN", lines: input.lines }), { code: "INVALID_BUSINESS_TYPE" });
     assert.deepEqual(h.store.snapshot(), before);
     h.minimum("126");
-    await assert.rejects(h.existing.prepareExisting(actor, input), { code: "BELOW_MINIMUM_PRICE" });
+    await h.existing.prepareExisting(actor, input);
     h.minimum("0");
     h.label("very long".repeat(100000));
     await assert.rejects(h.existing.prepareExisting(actor, { ...input, lines: [{ ...input.lines[0]!, existingLineId: null }] }), { code: "SALES_PAYLOAD_TOO_LARGE" });
