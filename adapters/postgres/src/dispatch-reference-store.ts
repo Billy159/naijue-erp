@@ -344,6 +344,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        FROM naijue_erp.warehouse
        WHERE id IN ($1::uuid, $2::uuid)
           OR ($3::uuid IS NOT NULL AND id = $3::uuid)
+          OR ($3::uuid IS NULL AND name LIKE '%多立方%')
        ORDER BY id ASC
        FOR SHARE`,
       [fromWarehouseId, toWarehouseId, cfgSourceId],
@@ -359,9 +360,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
     const fromWh = whById.get(fromWarehouseId);
     const toWh = whById.get(toWarehouseId);
-    const fromValid = cfgSourceId !== null
-      ? cfgSourceId === fromWarehouseId && Boolean(fromWh?.enabled)
-      : Boolean(fromWh?.enabled && fromWh.name.includes("多立方"));
+    let expectedFromId: string | null = cfgSourceId;
+    if (expectedFromId === null) {
+      const fbFrom = await client.query(
+        `SELECT id FROM naijue_erp.warehouse WHERE enabled = true AND name LIKE '%多立方%' ORDER BY name ASC LIMIT 1`,
+      );
+      expectedFromId = fbFrom.rows[0] ? String(fbFrom.rows[0].id) : null;
+    }
+    const fromValid = expectedFromId === fromWarehouseId && Boolean(fromWh?.enabled);
 
     const hRes = await client.query(
       `SELECT default_sales_warehouse_id
