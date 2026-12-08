@@ -136,7 +136,10 @@ function syncAutoScopeForSettlements(
 }
 
 function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME', refs: FinanceReferencesResult | null): EditorState {
-  const firstAccount = refs?.accounts.find(a => a.enabled)?.id ?? '';
+  const firstAccount = refs?.accounts.find(a => a.enabled && a.group !== 'MALL_COUNTER')?.id
+    ?? refs?.accounts.find(a => a.enabled)?.id
+    ?? '';
+  const initialInferred = kind === 'EXPENSE' ? inferHallScopeFromAccount(firstAccount, refs) : null;
   const firstExpCat = refs?.recentExpenseCategoryIds[0] ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '';
   const firstIncCat = refs?.categories.find(c => c.kind === 'INCOME' && c.enabled)?.id ?? '';
   return {
@@ -148,8 +151,8 @@ function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME
     creatorName: null,
     docKind: kind,
     businessDate: todayIso(),
-    scopeValue: '',
-    scopeAutoInferred: false,
+    scopeValue: initialInferred ?? '',
+    scopeAutoInferred: Boolean(initialInferred),
     unpaidCredit: false,
     partyKey: '',
     discountAmount: '',
@@ -555,8 +558,8 @@ export function FinanceBookkeepingPage(props: {
       settled = true;
       notify(action === 'SAVE_DRAFT' ? `已暂存草稿 ${res.number}` : `已保存 ${res.number}`);
       if (keepNext && action === 'SAVE_AND_APPROVE' && editor.docKind === 'EXPENSE') {
-        const preservedCats = editor.lines.map(l => l.categoryId).filter(Boolean);
-        const firstAccId = editor.unpaidCredit ? '' : (editor.settlements[0]?.paymentAccountId ?? '');
+        const preservedCats = parsedLines.map(l => l.categoryId).filter(Boolean);
+        const firstAccId = editor.unpaidCredit ? '' : (parsedSettlements[0]?.paymentAccountId ?? '');
         const firstAcc = refs?.accounts.find(a => a.id === firstAccId);
         const preservedAccount = firstAcc && firstAcc.group !== 'MALL_COUNTER' ? firstAccId : '';
         setEditor({
