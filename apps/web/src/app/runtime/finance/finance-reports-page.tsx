@@ -683,10 +683,10 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
     try {
       const [res, rf] = await Promise.all([
         client.queryFundAccountSummary({ group, search: '', dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null, onlyNonZero }),
-        client.readReferences(),
+        client.readReferences().catch(() => null),
       ]);
       if (reqSeq !== loadReqSeqRef.current) return;
-      setReport(res); setRefs(rf);
+      setReport(res); if (rf) setRefs(rf);
     } catch (err) { if (reqSeq === loadReqSeqRef.current) handleErr(err); }
     finally { if (reqSeq === loadReqSeqRef.current) setLoading(false); }
   }, [client, group, applied, onlyNonZero, handleErr]);

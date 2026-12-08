@@ -309,7 +309,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const methodsRes = await query(`SELECT id, name, enabled FROM naijue_erp.payment_method ORDER BY enabled DESC, name COLLATE "C"`);
       const accountsRes = await query(`
           WITH ${FUND_MOVEMENTS_CTE},
-          bal AS (SELECT account_id, COALESCE(SUM(delta), 0)::numeric(18,2) AS bal FROM fund_movements GROUP BY account_id)
+          bal AS (SELECT account_id, COALESCE(SUM(delta), 0)::numeric AS bal FROM fund_movements GROUP BY account_id)
           SELECT pa.id, pa.name, pa.enabled, pa.payment_method_id, pm.name AS payment_method_name,
                  COALESCE(bal.bal, 0)::text AS current_balance
           FROM naijue_erp.payment_account pa
@@ -338,7 +338,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           WITH ${PARTY_MOVEMENTS_CTE},
           bal AS (
             SELECT party_kind, party_id,
-                   COALESCE(SUM(net_delta), 0)::numeric(18,2) AS net_receivable,
+                   COALESCE(SUM(net_delta), 0)::numeric AS net_receivable,
                    COUNT(*)::int AS tx_count
             FROM party_movements
             GROUP BY party_kind, party_id
