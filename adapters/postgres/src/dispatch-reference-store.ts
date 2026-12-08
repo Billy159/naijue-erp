@@ -88,6 +88,9 @@ function compareRationalDesc(a: Rational | null, b: Rational | null): number {
   const lhs = a.num * b.den;
   const rhs = b.num * a.den;
   if (lhs === rhs) return 0;
+  // 忽略 PostgreSQL numeric 除法在 16+ 位小数产生的循环小数尾差（< 1e-14），同时保留极小真实均价差（如 2.5e-13）
+  const diff = lhs > rhs ? lhs - rhs : rhs - lhs;
+  if (diff * 100_000_000_000_000n < a.den * b.den) return 0;
   return lhs > rhs ? -1 : 1;
 }
 

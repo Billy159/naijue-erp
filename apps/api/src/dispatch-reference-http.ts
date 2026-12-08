@@ -201,8 +201,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const rawLines = Array.isArray(b.lines) ? b.lines : [];
       const lines = rawLines.map(item => {
         const o = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
-        const skuId = o ? String(o.skuId ?? "").trim() : "";
-        const qty = o ? Number(o.quantity) : 0;
+        const skuId = o && typeof o.skuId === "string" ? o.skuId.trim() : "";
+        const qty = o && typeof o.quantity === "number" ? o.quantity : Number.NaN;
         if (!skuId || !Number.isInteger(qty) || qty <= 0 || qty > 9999) {
           throw new DispatchReferenceError("INVALID_QUANTITY", "配货数量须为 1 至 9999 的正整数");
         }
