@@ -97,8 +97,9 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   }
   async queryHallDetail(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown; readonly hallKey?: unknown }, signal?: AbortSignal): Promise<SalesPerformanceHallDetail> {
     const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now());
-    const hallKey = typeof input.hallKey === "string" ? input.hallKey.trim() : "";
-    requireDomain(hallKey === "UNASSIGNED" || UUID_RE.test(hallKey), "INVALID_PERFORMANCE_INPUT", "营业厅标识无效");
+    const rawHallKey = typeof input.hallKey === "string" ? input.hallKey.trim() : "";
+    requireDomain(rawHallKey === "UNASSIGNED" || UUID_RE.test(rawHallKey), "INVALID_PERFORMANCE_INPUT", "营业厅标识无效");
+    const hallKey = rawHallKey === "UNASSIGNED" ? "UNASSIGNED" : rawHallKey.toLowerCase();
     return this.#snapshot(signal, async query => {
       await assertPerformanceActor(query, actor, false);
       let hallName = "未指定营业厅", enabled = false; const hallId = hallKey === "UNASSIGNED" ? null : hallKey;

@@ -51,12 +51,13 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
   useEffect(() => { void loadWecomSettings(); }, [loadWecomSettings]);
 
   const openHallDetail = useCallback(async (hallKey: string) => {
+    if (!report || loading || error) return;
     setSelectedHallKey(hallKey); setDetailView('style'); setDetailType('all'); setDetailSearch(''); setDetail(null); setDetailError(null); setDetailLoading(true);
     const seq = ++detailSeqRef.current;
-    try { const res = await client.queryHallDetail({ mode, date: anchorDate, hallKey }); if (seq === detailSeqRef.current) setDetail(res); }
+    try { const res = await client.queryHallDetail({ mode: report.period.mode, date: report.period.anchorDate, hallKey }); if (seq === detailSeqRef.current) setDetail(res); }
     catch (err) { if (seq === detailSeqRef.current) handleHttpError(err, '加载营业厅商品明细失败', setDetailError); }
     finally { if (seq === detailSeqRef.current) setDetailLoading(false); }
-  }, [client, mode, anchorDate, handleHttpError]);
+  }, [client, report, loading, error, handleHttpError]);
   const closeDetail = useCallback(() => { ++detailSeqRef.current; setSelectedHallKey(null); setDetail(null); setDetailError(null); }, []);
   const openWecomModal = () => {
     setWecomError(null); setDraftWebhook(''); setDraftClearWebhook(false); setDraftDaily(wecomSettings?.dailyEnabled ?? false);
@@ -106,8 +107,9 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
   };
   const exportDetail = async () => {
     if (!detail) return;
-    if (detailView === 'style') await downloadFinanceWorkbook(createWorkbook, [['款号', '品名', '颜色', '尺码', '销件', '退件', '净件数', '净销售额'], ...filteredStyles.map(s => [s.productCode, s.productName, s.colorName, s.sizeName, String(s.salesQty), String(s.returnQty), String(s.netQty), s.netAmount])], `${detail.hallName}_款式汇总`, `${detail.hallName}_款式汇总_${detail.period.periodKey}.xlsx`);
-    else await downloadFinanceWorkbook(createWorkbook, [['日期', '销货单号', '类型', '款号', '品名', '颜色', '尺码', '件数', '单价', '净额'], ...filteredLines.map(l => [l.businessDate, l.documentNumber, l.kind === 'RETURN' ? '退货' : '销售', l.productCode, l.productName, l.colorName, l.sizeName, String(l.quantity), l.dealPrice, l.netAmount])], `${detail.hallName}_单据明细`, `${detail.hallName}_单据明细_${detail.period.periodKey}.xlsx`);
+    const safeHall = detail.hallName.replace(/[\\/:*?"<>|]/g, '_');
+    if (detailView === 'style') await downloadFinanceWorkbook(createWorkbook, [['款号', '品名', '颜色', '尺码', '销件', '退件', '净件数', '净销售额'], ...filteredStyles.map(s => [s.productCode, s.productName, s.colorName, s.sizeName, String(s.salesQty), String(s.returnQty), String(s.netQty), s.netAmount])], '款式汇总', `${safeHall}_款式汇总_${detail.period.periodKey}.xlsx`);
+    else await downloadFinanceWorkbook(createWorkbook, [['日期', '销货单号', '类型', '款号', '品名', '颜色', '尺码', '件数', '单价', '净额'], ...filteredLines.map(l => [l.businessDate, l.documentNumber, l.kind === 'RETURN' ? '退货' : '销售', l.productCode, l.productName, l.colorName, l.sizeName, String(l.quantity), l.dealPrice, l.netAmount])], '单据明细', `${safeHall}_单据明细_${detail.period.periodKey}.xlsx`);
   };
   const wecomScheduleText = useMemo(() => {
     if (!wecomSettings) return '读取中…'; if (!wecomSettings.webhookConfigured) return '未配置群机器人';
@@ -152,7 +154,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
         {isAdmin && <button type="button" className="fin-link-btn" disabled={!wecomSettings} onClick={openWecomModal}>预览群消息 / 手动补发 ›</button>}
       </div>
       {selectedHallKey && (
-        <StandardOverlay kind="drawer" width={760} closePlacement="header" closeLabel="关闭商品销售明细" close={closeDetail} maskClosable className="sp-detail-drawer" title={<div className="sp-drawer-title"><span>{detail?.hallName ?? '营业厅'} · 商品销售明细</span>{report && <span className="fin-tag gray">{report.period.displayLabel}</span>}</div>}>
+        <StandardOverlay kind="drawer" width={760} closePlacement="header" closeLabel="关闭商品销售明细" close={closeDetail} maskClosable className="sp-detail-drawer" title={<div className="sp-drawer-title"><span>{detail?.hallName ?? '营业厅'} · 商品销售明细</span>{(detail?.period.displayLabel ?? report?.period.displayLabel) && <span className="fin-tag gray">{detail?.period.displayLabel ?? report?.period.displayLabel}</span>}</div>}>
           <div className="sp-drawer-content">
             {detail && <div className="fin-info-strip"><span>销售额 <strong>¥{formatMoney(detail.summary.salesAmount)}</strong>（{detail.summary.salesQty} 件）</span><span>退货 <strong className={parseMinorCents(detail.summary.returnAmount) > 0n ? 'fin-neg' : ''}>¥{formatMoney(detail.summary.returnAmount)}</strong>（{detail.summary.returnQty} 件）</span><span>净销售额 <strong className="fin-blue">¥{formatMoney(detail.summary.netSalesAmount)}</strong>（{detail.summary.netQty} 件）</span><div style={{ marginLeft: 'auto' }}><button type="button" className="btn" disabled={detailLoading} onClick={() => void exportDetail()}>导出明细</button></div></div>}
             <div className="sp-drawer-toolbar">
