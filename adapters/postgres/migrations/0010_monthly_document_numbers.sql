@@ -62,29 +62,29 @@ BEGIN
     IF NOT FOUND THEN
         IF p_kind = 'SALES' THEN
             SELECT GREATEST(
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.sales_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.sales_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0)
             ) INTO seeded_seq;
         ELSIF p_kind = 'TRANSFER' THEN
             SELECT GREATEST(
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.transfer_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.transfer_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0)
             ) INTO seeded_seq;
         ELSIF p_kind = 'PURCHASE' THEN
             SELECT GREATEST(
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.purchase_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
-                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.purchase_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0)
             ) INTO seeded_seq;
         ELSIF p_kind = 'STOCKTAKE' THEN
             SELECT COALESCE(MAX(substring(number FROM pattern)::bigint), 0)
               INTO seeded_seq
               FROM naijue_erp.stocktake_header
-             WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807;
+             WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806;
         ELSE
             SELECT COALESCE(MAX(substring(number FROM pattern)::bigint), 0)
               INTO seeded_seq
               FROM naijue_erp.replenishment_order
-             WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807;
+             WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806;
         END IF;
 
         current_seq := COALESCE(seeded_seq, 0);
@@ -93,7 +93,11 @@ BEGIN
     END IF;
 
     LOOP
-        current_seq := current_seq + 1;
+        IF current_seq >= 9223372036854775807 THEN
+            current_seq := 1;
+        ELSE
+            current_seq := current_seq + 1;
+        END IF;
         candidate := prefix || '-' || ym || '-' || lpad(current_seq::text, greatest(4, length(current_seq::text)), '0');
 
         IF p_kind = 'SALES' THEN
@@ -194,6 +198,12 @@ REVOKE ALL ON TABLE naijue_erp.document_number_monthly_counter FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE naijue_erp.document_number_monthly_counter TO erp_unified27_runtime_2393dbc6db9581c2;
 REVOKE ALL ON FUNCTION naijue_erp.next_monthly_document_number(text, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.next_monthly_document_number(text, date) TO erp_unified27_runtime_2393dbc6db9581c2;
+
+COMMIT;
+
+-- Run one-time renumbering in a separate transaction so header tables are locked
+-- before runtime_document_number_allocation, matching runtime SAVE lock ordering.
+BEGIN ISOLATION LEVEL READ COMMITTED;
 
 -- Idempotent one-time renumbering of already-saved V2-* RUNTIME_LEDGER documents into legacy monthly format.
 -- Strictly excludes CUTOFF_HISTORY imported documents and unclaimed in-flight reservations.
