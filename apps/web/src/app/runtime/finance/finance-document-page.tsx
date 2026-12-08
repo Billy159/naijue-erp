@@ -44,7 +44,6 @@ interface EditorState {
   readonly docKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME';
   readonly businessDate: string;
   readonly scopeValue: string; // '' | 'HQ' | 'WAREHOUSE' | 'HALL:<id>'
-  readonly scopeAutoInferred: boolean;
   readonly unpaidCredit: boolean;
   readonly partyKey: string; // '' | 'SUPPLIER:<id>' | 'CUSTOMER:<id>'
   readonly discountAmount: string;
@@ -86,60 +85,10 @@ function sumNums(items: readonly { readonly amount: string }[]): number {
   return Math.round(total * 100) / 100;
 }
 
-function inferHallScopeFromAccount(accountId: string, refs: FinanceReferencesResult | null): string | null {
-  if (!accountId || !refs) return null;
-  const acc = refs.accounts.find(a => a.id === accountId);
-  if (!acc || acc.group !== 'MALL_COUNTER') return null;
-  const norm = acc.name.replace(/\s+/g, '').toLowerCase();
-  const hits = refs.halls.filter(h => {
-    const hn = h.name.replace(/\s+/g, '').toLowerCase();
-    return hn.length >= 2 && norm.includes(hn);
-  });
-  return hits.length === 1 && hits[0]!.enabled ? `HALL:${hits[0]!.id}` : null;
-}
-
-function inferHallScopeFromSettlements(
-  settlements: readonly SettlementDraft[],
-  refs: FinanceReferencesResult | null,
-): string | null {
-  if (!refs) return null;
-  const matched = new Set<string>();
-  for (const s of settlements) {
-    if (!s.paymentAccountId) continue;
-    const acc = refs.accounts.find(a => a.id === s.paymentAccountId);
-    if (!acc || acc.group !== 'MALL_COUNTER') continue;
-    const scope = inferHallScopeFromAccount(s.paymentAccountId, refs);
-    if (!scope) return null;
-    matched.add(scope);
-  }
-  return matched.size === 1 ? [...matched][0]! : null;
-}
-
-function syncAutoScopeForSettlements(
-  prev: EditorState,
-  nextSettlements: readonly SettlementDraft[],
-  nextUnpaidCredit: boolean,
-  refs: FinanceReferencesResult | null,
-): { scopeValue: string; scopeAutoInferred: boolean } {
-  if (prev.docKind !== 'EXPENSE' || (prev.scopeValue && !prev.scopeAutoInferred)) {
-    return { scopeValue: prev.scopeValue, scopeAutoInferred: prev.scopeAutoInferred };
-  }
-  if (nextUnpaidCredit) {
-    return prev.scopeAutoInferred
-      ? { scopeValue: '', scopeAutoInferred: false }
-      : { scopeValue: prev.scopeValue, scopeAutoInferred: false };
-  }
-  const inferred = inferHallScopeFromSettlements(nextSettlements, refs);
-  if (inferred) return { scopeValue: inferred, scopeAutoInferred: true };
-  if (prev.scopeAutoInferred) return { scopeValue: '', scopeAutoInferred: false };
-  return { scopeValue: prev.scopeValue, scopeAutoInferred: false };
-}
-
 function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME', refs: FinanceReferencesResult | null): EditorState {
   const firstAccount = refs?.accounts.find(a => a.enabled && a.group !== 'MALL_COUNTER')?.id
     ?? refs?.accounts.find(a => a.enabled)?.id
     ?? '';
-  const initialInferred = kind === 'EXPENSE' ? inferHallScopeFromAccount(firstAccount, refs) : null;
   const firstExpCat = refs?.recentExpenseCategoryIds[0] ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '';
   const firstIncCat = refs?.categories.find(c => c.kind === 'INCOME' && c.enabled)?.id ?? '';
   return {
@@ -151,8 +100,7 @@ function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME
     creatorName: null,
     docKind: kind,
     businessDate: todayIso(),
-    scopeValue: initialInferred ?? '',
-    scopeAutoInferred: Boolean(initialInferred),
+    scopeValue: '',
     unpaidCredit: false,
     partyKey: '',
     discountAmount: '',
@@ -182,7 +130,6 @@ function detailToEditor(d: FinanceDocumentDetail): EditorState {
     docKind: kind,
     businessDate: d.businessDate,
     scopeValue,
-    scopeAutoInferred: false,
     unpaidCredit: kind === 'EXPENSE' && d.settlements.length === 0 && !!d.partyId,
     partyKey: d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '',
     discountAmount: Number(d.discountAmount) > 0 ? d.discountAmount : '',
@@ -566,7 +513,6 @@ export function FinanceBookkeepingPage(props: {
           ...makeBlankEditor('EXPENSE', refs),
           businessDate: editor.businessDate,
           scopeValue: '',
-          scopeAutoInferred: false,
           unpaidCredit: editor.unpaidCredit,
           partyKey: editor.unpaidCredit ? editor.partyKey : '',
           lines: preservedCats.length > 0
@@ -804,16 +750,7 @@ export function FinanceBookkeepingPage(props: {
                 <>
                   <button type="button" className={`fin-seg-btn ${editor.docKind === 'EXPENSE' ? 'active' : ''}`}
                     disabled={saving || uncertainAction !== null}
-                    onClick={() => setEditor(prev => {
-                      if (!prev) return prev;
-                      const nextBase: EditorState = {
-                        ...prev,
-                        docKind: 'EXPENSE',
-                        lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }],
-                      };
-                      const synced = syncAutoScopeForSettlements(nextBase, nextBase.settlements, nextBase.unpaidCredit, refs);
-                      return { ...nextBase, ...synced };
-                    })}>
+                    onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'EXPENSE', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }] } : prev)}>
                     日常费用
                   </button>
                   <button type="button" className={`fin-seg-btn ${editor.docKind === 'PAYMENT' ? 'active' : ''}`}
@@ -912,7 +849,7 @@ export function FinanceBookkeepingPage(props: {
                     className="fin-select"
                     disabled={editor.scopeValue === 'HQ'}
                     value={editor.scopeValue === 'HQ' ? '' : editor.scopeValue}
-                    onChange={e => setEditor({ ...editor, scopeValue: e.target.value, scopeAutoInferred: false })}
+                    onChange={e => setEditor({ ...editor, scopeValue: e.target.value })}
                   >
                     <option value="">{editor.scopeValue === 'HQ' ? '已勾选总部公摊' : '请选择具体门店或总仓'}</option>
                     <optgroup label="营业厅 / 门店">
@@ -926,7 +863,7 @@ export function FinanceBookkeepingPage(props: {
                     <input
                       type="checkbox"
                       checked={editor.scopeValue === 'HQ'}
-                      onChange={e => setEditor({ ...editor, scopeValue: e.target.checked ? 'HQ' : '', scopeAutoInferred: false })}
+                      onChange={e => setEditor({ ...editor, scopeValue: e.target.checked ? 'HQ' : '' })}
                     />
                     总部公摊
                   </label>
@@ -1079,18 +1016,7 @@ export function FinanceBookkeepingPage(props: {
               <div className="fin-actions">
                 {editor.docKind === 'EXPENSE' && (
                   <label className="fin-check-label">
-                    <input
-                      type="checkbox"
-                      checked={editor.unpaidCredit}
-                      onChange={e => {
-                        const checked = e.target.checked;
-                        setEditor(prev => {
-                          if (!prev) return prev;
-                          const synced = syncAutoScopeForSettlements(prev, prev.settlements, checked, refs);
-                          return { ...prev, unpaidCredit: checked, ...synced };
-                        });
-                      }}
-                    />
+                    <input type="checkbox" checked={editor.unpaidCredit} onChange={e => setEditor({ ...editor, unpaidCredit: e.target.checked })} />
                     暂不付款（挂往来账）
                   </label>
                 )}
@@ -1132,16 +1058,7 @@ export function FinanceBookkeepingPage(props: {
                             value={s.paymentAccountId}
                             onChange={e => {
                               const nextAccId = e.target.value;
-                              setEditor(prev => {
-                                if (!prev) return prev;
-                                const nextSettlements = prev.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: nextAccId } : x);
-                                const synced = syncAutoScopeForSettlements(prev, nextSettlements, prev.unpaidCredit, refs);
-                                return {
-                                  ...prev,
-                                  ...synced,
-                                  settlements: nextSettlements,
-                                };
-                              });
+                              setEditor(prev => prev ? { ...prev, settlements: prev.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: nextAccId } : x) } : prev);
                             }}
                           >
                             <option value="">请选择账户</option>
@@ -1152,20 +1069,7 @@ export function FinanceBookkeepingPage(props: {
                           <input className={`fin-input fin-num ${sNeg ? 'neg-input' : ''}`} value={s.amount} onChange={e => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: e.target.value } : x) })} placeholder="0.00" />
                         </td>
                         <td>
-                          {editor.settlements.length > 1 && (
-                            <button
-                              type="button"
-                              className="fin-link-btn danger"
-                              onClick={() => setEditor(prev => {
-                                if (!prev) return prev;
-                                const nextSettlements = prev.settlements.filter(x => x.key !== s.key);
-                                const synced = syncAutoScopeForSettlements(prev, nextSettlements, prev.unpaidCredit, refs);
-                                return { ...prev, ...synced, settlements: nextSettlements };
-                              })}
-                            >
-                              删
-                            </button>
-                          )}
+                          {editor.settlements.length > 1 && <button type="button" className="fin-link-btn danger" onClick={() => setEditor({ ...editor, settlements: editor.settlements.filter(x => x.key !== s.key) })}>删</button>}
                         </td>
                       </tr>
                     );
