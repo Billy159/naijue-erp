@@ -601,6 +601,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                                       className={`lp-qty-input ${valid && Number(val.trim()) > 0 ? 'has-qty' : ''}`}
                                       style={!valid ? { borderColor: '#f53f3f', color: '#cb2634' } : undefined}
                                       placeholder="0"
+                                      disabled={resolvingBatch}
                                       value={val}
                                       onChange={e => setQtyMap(prev => ({ ...prev, [cell.skuId]: e.target.value }))}
                                     />
@@ -621,8 +622,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
               <div className="lp-foot">
                 <div className="lp-foot-left">
                   <span className="lp-total">合计：<strong>{totalSelectedQty}</strong> 张</span>
-                  <button type="button" className="btn" onClick={handleBumpAllPlus2} disabled={workspace.rows.length === 0}>全尺码 +2</button>
-                  <button type="button" className="btn" onClick={() => setQtyMap({})} disabled={Object.values(qtyMap).every(v => v.trim() === '')}>清空</button>
+                  <button type="button" className="btn" onClick={handleBumpAllPlus2} disabled={resolvingBatch || workspace.rows.length === 0}>全尺码 +2</button>
+                  <button type="button" className="btn" onClick={() => setQtyMap({})} disabled={resolvingBatch || Object.values(qtyMap).every(v => v.trim() === '')}>清空</button>
                   {hasInvalidQty && <span style={{ color: '#cb2634', fontSize: 12 }}>存在无效或超限数量（需为 0~1,000,000 整数）</span>}
                 </div>
                 <button
