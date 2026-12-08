@@ -1,0 +1,1046 @@
+import './dispatch.css';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  DispatchDays,
+  DispatchProductHallsDto,
+  DispatchReferenceListDto,
+  DispatchReferenceMetaDto,
+  DispatchSkuMatrixResultDto,
+  DispatchSortKey,
+} from '../../../../../../packages/application/src/dispatch-reference-contracts.ts';
+import type { ReadScope } from '../../../loading/read-scope.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
+import { Pagination } from '../common/ui/pagination.tsx';
+import type { DispatchReferenceHttpClient } from './api.ts';
+
+interface CartStoreEntry {
+  readonly hallName: string;
+  readonly productIds: readonly string[];
+  readonly qtyBySku: Readonly<Record<string, number>>;
+}
+
+type DispatchCartState = Readonly<Record<string, CartStoreEntry>>;
+
+function cartStorageKey(accountId: string) {
+  return `naijue:dispatch-cart:v1:${accountId}`;
+}
+
+function loadCart(accountId: string): DispatchCartState {
+  try {
+    const raw = localStorage.getItem(cartStorageKey(accountId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, CartStoreEntry> = {};
+    for (const [hallId, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const e = entry as { hallName?: unknown; productIds?: unknown; qtyBySku?: unknown };
+      const productIds = Array.isArray(e.productIds) ? e.productIds.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+      if (!productIds.length) continue;
+      const qtyBySku: Record<string, number> = {};
+      if (e.qtyBySku && typeof e.qtyBySku === 'object') {
+        for (const [sid, q] of Object.entries(e.qtyBySku as Record<string, unknown>)) {
+          if (typeof q === 'number' && Number.isInteger(q) && q > 0) qtyBySku[sid] = q;
+        }
+      }
+      out[hallId] = { hallName: String(e.hallName ?? ''), productIds, qtyBySku };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveCart(accountId: string, cart: DispatchCartState) {
+  try {
+    localStorage.setItem(cartStorageKey(accountId), JSON.stringify(cart));
+  } catch {
+    /* ignore storage quota */
+  }
+}
+
+function fmtMoney(v: number | null | undefined): string {
+  if (v === null || v === undefined) return '—';
+  return Number.isInteger(v) ? `¥${v}` : `¥${v.toFixed(1)}`;
+}
+
+export function DispatchReferencePage(p: {
+  readonly accountId: string;
+  readonly canWriteTransfer: boolean;
+  readonly scope: ReadScope;
+  readonly client: DispatchReferenceHttpClient;
+  readonly newRequestKey: () => string;
+  readonly onWritingChange?: (writing: boolean) => void;
+  readonly openTransferEdit: (transferId: string) => void;
+  readonly notify: (msg: string) => void;
+  readonly denied: (err: HttpQueryError) => void;
+}) {
+  const [meta, setMeta] = useState<DispatchReferenceMetaDto | null>(null);
+  const [hallId, setHallId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'good' | 'bad' | 'existing' | 'unpushed'>('good');
+  const [keyword, setKeyword] = useState('');
+  const [appliedKeyword, setAppliedKeyword] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [days, setDays] = useState<DispatchDays>(90);
+  const [inStockOnly, setInStockOnly] = useState(true);
+  const [sortBy, setSortBy] = useState<DispatchSortKey>('score');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<20 | 50 | 100>(50);
+
+  const [listData, setListData] = useState<DispatchReferenceListDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  // 28家门店下拉搜索框
+  const [storeOpen, setStoreOpen] = useState(false);
+  const [storeSearch, setStoreSearch] = useState('');
+  const comboRef = useRef<HTMLDivElement>(null);
+
+  // 配货车
+  const [cart, setCart] = useState<DispatchCartState>(() => loadCart(p.accountId));
+  const [cartOpen, setCartOpen] = useState(false);
+  const [activeCartHallId, setActiveCartHallId] = useState<string | null>(null);
+  const [skuMatrix, setSkuMatrix] = useState<DispatchSkuMatrixResultDto | null>(null);
+  const [skuLoading, setSkuLoading] = useState(false);
+  const [skuError, setSkuError] = useState('');
+  const [submittingHall, setSubmittingHall] = useState<string | null>(null);
+
+  // 28店排行抽屉
+  const [drawerProductId, setDrawerProductId] = useState<string | null>(null);
+  const [drawerData, setDrawerData] = useState<DispatchProductHallsDto | null>(null);
+  const [drawerLoading, setDrawerLoading] = useState(false);
+  const [drawerSort, setDrawerSort] = useState<'sold' | 'stock' | 'price'>('sold');
+
+  // 持久化配货车
+  useEffect(() => { saveCart(p.accountId, cart); }, [p.accountId, cart]);
+
+  // 点击外部关闭门店下拉
+  useEffect(() => {
+    if (!storeOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (comboRef.current && !comboRef.current.contains(e.target as Node)) setStoreOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [storeOpen]);
+
+  // 读取元数据
+  useEffect(() => {
+    const ac = new AbortController();
+    const signal = AbortSignal.any([p.scope.signal, ac.signal]);
+    void p.client.getMeta(signal).then(
+      res => { if (!signal.aborted) setMeta(res); },
+      err => {
+        if (signal.aborted) return;
+        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+        else setError(err instanceof Error ? err.message : '基础资料读取失败');
+      },
+    );
+    return () => ac.abort();
+  }, [p.client, p.scope]);
+
+  // 关键字防抖
+  useEffect(() => {
+    const t = window.setTimeout(() => { setAppliedKeyword(keyword.trim()); setPage(1); }, 250);
+    return () => window.clearTimeout(t);
+  }, [keyword]);
+
+  // 读取主列表
+  useEffect(() => {
+    const ac = new AbortController();
+    const signal = AbortSignal.any([p.scope.signal, ac.signal]);
+    setLoading(true);
+    setError('');
+    void p.client.queryList({
+      hallId,
+      tab,
+      keyword: appliedKeyword || null,
+      categoryId: categoryId || null,
+      days,
+      inStockOnly,
+      sortBy,
+      page,
+      pageSize,
+    }, signal).then(
+      res => { if (!signal.aborted) { setListData(res); setLoading(false); } },
+      err => {
+        if (signal.aborted) return;
+        setLoading(false);
+        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+        else setError(err instanceof Error ? err.message : '配货参考读取失败');
+      },
+    );
+    return () => ac.abort();
+  }, [p.client, p.scope, hallId, tab, appliedKeyword, categoryId, days, inStockOnly, sortBy, page, pageSize]);
+
+  // 读取 28 店排行抽屉
+  useEffect(() => {
+    if (!drawerProductId) { setDrawerData(null); return; }
+    const ac = new AbortController();
+    const signal = AbortSignal.any([p.scope.signal, ac.signal]);
+    setDrawerLoading(true);
+    void p.client.getProductHalls(drawerProductId, days, signal).then(
+      res => { if (!signal.aborted) { setDrawerData(res); setDrawerLoading(false); } },
+      err => {
+        if (signal.aborted) return;
+        setDrawerLoading(false);
+        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+        else p.notify(err instanceof Error ? err.message : '门店排行读取失败');
+      },
+    );
+    return () => ac.abort();
+  }, [p.client, p.scope, drawerProductId, days]);
+
+  const cartHalls = useMemo(() => Object.keys(cart).filter(hid => (cart[hid]?.productIds.length ?? 0) > 0), [cart]);
+  const cartSummary = useMemo(() => {
+    let styles = 0;
+    let pieces = 0;
+    for (const hid of cartHalls) {
+      const entry = cart[hid]!;
+      styles += entry.productIds.length;
+      for (const q of Object.values(entry.qtyBySku)) pieces += q;
+    }
+    return { halls: cartHalls.length, styles, pieces };
+  }, [cart, cartHalls]);
+
+  // 同步当前配货车选中的门店
+  useEffect(() => {
+    if (!cartOpen) return;
+    if (!cartHalls.length) {
+      setActiveCartHallId(null);
+      setSkuMatrix(null);
+      return;
+    }
+    if (!activeCartHallId || !cartHalls.includes(activeCartHallId)) {
+      setActiveCartHallId(cartHalls[0]!);
+    }
+  }, [cartOpen, cartHalls, activeCartHallId]);
+
+  const activeCartProductIdsKey = activeCartHallId && cart[activeCartHallId]
+    ? cart[activeCartHallId]!.productIds.join(',')
+    : '';
+
+  // 打开配货车时按当前门店加载 SKU 矩阵
+  useEffect(() => {
+    if (!cartOpen || !activeCartHallId || !activeCartProductIdsKey) {
+      setSkuMatrix(null);
+      return;
+    }
+    const productIds = activeCartProductIdsKey.split(',').filter(Boolean);
+    const ac = new AbortController();
+    const signal = AbortSignal.any([p.scope.signal, ac.signal]);
+    setSkuLoading(true);
+    setSkuError('');
+    void p.client.getSkuMatrix(activeCartHallId, productIds, signal).then(
+      res => { if (!signal.aborted) { setSkuMatrix(res); setSkuLoading(false); } },
+      err => {
+        if (signal.aborted) return;
+        setSkuLoading(false);
+        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+        else setSkuError(err instanceof Error ? err.message : 'SKU 配码库存读取失败');
+      },
+    );
+    return () => ac.abort();
+  }, [p.client, p.scope, cartOpen, activeCartHallId, activeCartProductIdsKey]);
+
+  const isInCart = (targetHallId: string, productId: string) =>
+    Boolean(cart[targetHallId]?.productIds.includes(productId));
+
+  const toggleCartProduct = (targetHallId: string, targetHallName: string, productId: string, productCode: string) => {
+    setCart(prev => {
+      const cur = prev[targetHallId];
+      if (cur?.productIds.includes(productId)) {
+        const nextIds = cur.productIds.filter(id => id !== productId);
+        const next = { ...prev };
+        if (nextIds.length === 0) delete next[targetHallId];
+        else next[targetHallId] = { ...cur, productIds: nextIds };
+        p.notify(`已从「${targetHallName}」配货车移除 ${productCode}`);
+        return next;
+      }
+      const nextIds = [...(cur?.productIds ?? []), productId];
+      p.notify(`已加入「${targetHallName}」配货车（${productCode}）`);
+      return {
+        ...prev,
+        [targetHallId]: {
+          hallName: targetHallName,
+          productIds: nextIds,
+          qtyBySku: cur?.qtyBySku ?? {},
+        },
+      };
+    });
+  };
+
+  const removeStoreFromCart = (targetHallId: string) => {
+    const name = cart[targetHallId]?.hallName ?? '';
+    setCart(prev => {
+      const next = { ...prev };
+      delete next[targetHallId];
+      return next;
+    });
+    p.notify(`已移除「${name}」整组配货`);
+  };
+
+  const removeProductFromCart = (targetHallId: string, productId: string, skuIdsToClean: readonly string[]) => {
+    setCart(prev => {
+      const cur = prev[targetHallId];
+      if (!cur) return prev;
+      const nextIds = cur.productIds.filter(id => id !== productId);
+      const nextQty = { ...cur.qtyBySku };
+      for (const sid of skuIdsToClean) delete nextQty[sid];
+      const next = { ...prev };
+      if (nextIds.length === 0) delete next[targetHallId];
+      else next[targetHallId] = { ...cur, productIds: nextIds, qtyBySku: nextQty };
+      return next;
+    });
+  };
+
+  const setSkuQty = (targetHallId: string, skuId: string, raw: string, maxWh: number) => {
+    const cleaned = raw.replace(/[^\d]/g, '');
+    const n = cleaned === '' ? 0 : Math.min(maxWh, Math.max(0, Number.parseInt(cleaned, 10) || 0));
+    setCart(prev => {
+      const cur = prev[targetHallId];
+      if (!cur) return prev;
+      const nextQty = { ...cur.qtyBySku };
+      if (n <= 0) delete nextQty[skuId];
+      else nextQty[skuId] = n;
+      return { ...prev, [targetHallId]: { ...cur, qtyBySku: nextQty } };
+    });
+  };
+
+  const clearCart = () => {
+    setCart({});
+    p.notify('已清空配货车');
+  };
+
+  const handleCreateTransferForHall = async (targetHallId: string) => {
+    if (!p.canWriteTransfer || submittingHall) return;
+    const entry = cart[targetHallId];
+    if (!entry) return;
+    const lines = Object.entries(entry.qtyBySku)
+      .filter(([, q]) => Number.isInteger(q) && q > 0)
+      .map(([skuId, quantity]) => ({ skuId, quantity }));
+    if (!lines.length) {
+      p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件配货数量`);
+      return;
+    }
+    setSubmittingHall(targetHallId);
+    p.onWritingChange?.(true);
+    try {
+      const res = await p.client.createTransfer({
+        hallId: targetHallId,
+        lines,
+        requestKey: p.newRequestKey(),
+        note: `配货参考合单（发往${entry.hallName}）`,
+      }, p.scope.signal);
+      setCart(prev => {
+        const next = { ...prev };
+        delete next[targetHallId];
+        return next;
+      });
+      p.onWritingChange?.(false);
+      setSubmittingHall(null);
+      setCartOpen(false);
+      p.notify(`已生成「${res.hallName}」调拨单草稿（${res.lineCount} 条规格明细）`);
+      p.openTransferEdit(res.transferId);
+    } catch (err) {
+      p.onWritingChange?.(false);
+      setSubmittingHall(null);
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      else p.notify(err instanceof Error ? err.message : '生成调拨单草稿失败');
+    }
+  };
+
+  const handleSelectStore = (nextHallId: string | null) => {
+    setHallId(nextHallId);
+    setTab(nextHallId ? 'existing' : 'good');
+    setSortBy(nextHallId ? 'sold' : 'score');
+    setPage(1);
+    setStoreOpen(false);
+  };
+
+  const handleSwitchTab = (nextTab: 'good' | 'bad' | 'existing' | 'unpushed') => {
+    setTab(nextTab);
+    setPage(1);
+    if (!hallId) setSortBy(nextTab === 'bad' ? 'pressStock' : 'score');
+    else setSortBy(nextTab === 'unpushed' ? 'score' : 'sold');
+  };
+
+  const handleReset = () => {
+    setKeyword('');
+    setAppliedKeyword('');
+    setCategoryId('');
+    setDays(90);
+    setInStockOnly(true);
+    handleSelectStore(null);
+  };
+
+  const selectedStoreName = useMemo(() => {
+    if (!hallId) return null;
+    return meta?.stores.find(s => s.hallId === hallId)?.hallName ?? listData?.hallName ?? '选定门店';
+  }, [hallId, meta, listData]);
+
+  const filteredStores = useMemo(() => {
+    const q = storeSearch.trim().toLowerCase();
+    return (meta?.stores ?? []).filter(s => !q || s.hallName.toLowerCase().includes(q));
+  }, [meta, storeSearch]);
+
+  const sortedDrawerStores = useMemo(() => {
+    if (!drawerData) return [];
+    return [...drawerData.stores].sort((a, b) => {
+      if (drawerSort === 'price') return (b.avgPrice ?? -1) - (a.avgPrice ?? -1) || b.sold - a.sold;
+      if (drawerSort === 'stock') return b.stock - a.stock || a.sold - b.sold;
+      return b.sold - a.sold || b.stock - a.stock;
+    });
+  }, [drawerData, drawerSort]);
+
+  // 按尺码组把配货车当前门店的 SKU 矩阵合并成连续的调拨单风格表格
+  const skuSections = useMemo(() => {
+    if (!skuMatrix) return [];
+    const byGroup = new Map<string, {
+      sizeGroupId: string;
+      sizeNames: string[];
+      rows: {
+        productId: string;
+        productCode: string;
+        productName: string;
+        colorName: string;
+        fitName: string | null;
+        allProductSkuIds: string[];
+        cellBySize: Map<string, { skuId: string; whStock: number; storeStock: number }>;
+      }[];
+    }>();
+    for (const prod of skuMatrix.products) {
+      let sec = byGroup.get(prod.sizeGroupId);
+      if (!sec) {
+        sec = { sizeGroupId: prod.sizeGroupId, sizeNames: [...prod.sizeNames], rows: [] };
+        byGroup.set(prod.sizeGroupId, sec);
+      } else {
+        for (const sz of prod.sizeNames) if (!sec.sizeNames.includes(sz)) sec.sizeNames.push(sz);
+      }
+      const allProductSkuIds = prod.rows.flatMap(r => r.sizes.map(s => s.skuId));
+      for (const r of prod.rows) {
+        const cellBySize = new Map<string, { skuId: string; whStock: number; storeStock: number }>();
+        for (const s of r.sizes) cellBySize.set(s.sizeName, { skuId: s.skuId, whStock: s.whStock, storeStock: s.storeStock });
+        sec.rows.push({
+          productId: prod.productId,
+          productCode: prod.productCode,
+          productName: prod.productName,
+          colorName: r.colorName,
+          fitName: r.fitName,
+          allProductSkuIds,
+          cellBySize,
+        });
+      }
+    }
+    return [...byGroup.values()];
+  }, [skuMatrix]);
+
+  const sortBtn = (label: string, key: DispatchSortKey) => {
+    const active = sortBy === key;
+    return (
+      <button type="button" className={'dr-th-sort' + (active ? ' active' : '')} onClick={() => { setSortBy(key); setPage(1); }}>
+        {label}<span>{active ? '↓' : '↕'}</span>
+      </button>
+    );
+  };
+
+  const activeCartEntry = activeCartHallId ? cart[activeCartHallId] ?? null : null;
+  const activeCartPieces = activeCartEntry ? Object.values(activeCartEntry.qtyBySku).reduce((a, b) => a + b, 0) : 0;
+
+  return (
+    <section className="dr-page">
+      <div className="page-head">
+        <h1>配货参考</h1>
+        <div className="actions">
+          {p.canWriteTransfer && (
+            <button type="button" className="btn primary" onClick={() => setCartOpen(true)}>
+              配货车（SKU配码）
+              <span className="dr-cart-badge">
+                {cartSummary.styles > 0 ? `${cartSummary.halls}店 · ${cartSummary.styles}款 ${cartSummary.pieces}件` : '0'}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 唯一一行紧凑筛选条 */}
+      <div className="dr-toolbar">
+        <div className="dr-store-combo" ref={comboRef}>
+          <button
+            type="button"
+            className={'dr-store-btn' + (hallId ? ' has-store' : '')}
+            onClick={() => { setStoreOpen(v => !v); setStoreSearch(''); }}
+          >
+            <span>{selectedStoreName ?? `全部门店（${meta?.stores.length ?? '…'} 家）`}</span>
+            <span className="dr-store-arrow">▼</span>
+          </button>
+          {storeOpen && (
+            <div className="dr-store-dropdown" role="listbox" aria-label="选择目标门店">
+              <input
+                type="search"
+                style={{ width: '100%' }}
+                placeholder="搜门店，如：舟山 / 金华 / 丁桥"
+                value={storeSearch}
+                onChange={e => setStoreSearch(e.target.value)}
+                autoFocus
+              />
+              <div className="dr-store-list">
+                <button type="button" className={'dr-store-opt' + (!hallId ? ' active' : '')} onClick={() => handleSelectStore(null)}>
+                  <span>全部门店</span>
+                  <span className="muted">{meta?.stores.length ?? 0} 家</span>
+                </button>
+                {filteredStores.map(s => {
+                  const cnt = cart[s.hallId]?.productIds.length ?? 0;
+                  return (
+                    <button key={s.hallId} type="button" className={'dr-store-opt' + (hallId === s.hallId ? ' active' : '')} onClick={() => handleSelectStore(s.hallId)}>
+                      <span>{s.hallName}</span>
+                      {cnt > 0 && <span className="dr-success" style={{ fontSize: 11 }}>车内{cnt}款</span>}
+                    </button>
+                  );
+                })}
+                {!filteredStores.length && <div className="muted" style={{ padding: '12px 8px', textAlign: 'center' }}>无匹配门店</div>}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {hallId && <button type="button" className="btn" onClick={() => handleSelectStore(null)}>回全部门店</button>}
+
+        <input
+          type="search"
+          style={{ width: 190 }}
+          placeholder="搜款号 / 品名"
+          value={keyword}
+          onChange={e => setKeyword(e.target.value)}
+        />
+        <select value={categoryId} onChange={e => { setCategoryId(e.target.value); setPage(1); }}>
+          <option value="">全部商品分类</option>
+          {(meta?.categories ?? []).map(c => <option key={c.categoryId} value={c.categoryId}>{c.categoryName}</option>)}
+        </select>
+        <select value={days} onChange={e => { setDays(Number(e.target.value) as DispatchDays); setPage(1); }}>
+          <option value={90}>近 90 天</option>
+          <option value={30}>近 30 天</option>
+          <option value={180}>近 180 天</option>
+        </select>
+        <label className="check">
+          <input type="checkbox" checked={inStockOnly} onChange={e => { setInStockOnly(e.target.checked); setPage(1); }} />
+          仅看总仓有货
+        </label>
+        <button type="button" className="btn" onClick={handleReset}>重置</button>
+      </div>
+
+      <div className="panel">
+        <div className="dr-tabs-bar">
+          <div className="dr-tabs">
+            {!hallId ? (
+              <>
+                <button type="button" className={'dr-tab' + (tab === 'good' ? ' active' : '')} onClick={() => handleSwitchTab('good')}>
+                  好货 <span className="dr-tab-cnt">{listData?.primaryCount ?? '—'}</span>
+                </button>
+                <button type="button" className={'dr-tab' + (tab === 'bad' ? ' active' : '')} onClick={() => handleSwitchTab('bad')}>
+                  差货（压货） <span className="dr-tab-cnt">{listData?.secondaryCount ?? '—'}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className={'dr-tab' + (tab === 'existing' ? ' active' : '')} onClick={() => handleSwitchTab('existing')}>
+                  本店已有实绩 <span className="dr-tab-cnt">{listData?.primaryCount ?? '—'}</span>
+                </button>
+                <button type="button" className={'dr-tab' + (tab === 'unpushed' ? ' active' : '')} onClick={() => handleSwitchTab('unpushed')}>
+                  本店未铺的好货 <span className="dr-tab-cnt">{listData?.secondaryCount ?? '—'}</span>
+                </button>
+              </>
+            )}
+          </div>
+          <div className="dr-tip">
+            {!hallId
+              ? (tab === 'good'
+                ? `选款只到款号（${meta?.sourceWarehouseName ?? '总仓'}现货），加进配货车后按 SKU 色码配货`
+                : '仅列出最近铺货超 30 天仍压货卖不动的款，避免误杀新款')
+              : (tab === 'existing'
+                ? '点表头切销量 / 平均售价 / 现存排序；加进配货车后按 SKU 填配码件数'
+                : `${selectedStoreName} 当前 0 库存、总仓有现货的热销款，加进配货车后按 SKU 配码`)}
+          </div>
+        </div>
+
+        <div className="table-scroll" aria-busy={loading}>
+          {error && (
+            <div className="empty" role="alert">
+              {error} <button type="button" className="btn" onClick={() => setPage(p0 => p0)}>重试</button>
+            </div>
+          )}
+          {!error && (
+            <table>
+              <thead>
+                {!hallId && tab === 'good' && (
+                  <tr>
+                    <th style={{ width: 48 }}>名次</th>
+                    <th>款号 / 品名</th>
+                    <th className="num">库存（总仓 / 门店）</th>
+                    <th className="num">{sortBtn(`近${days}天销量`, 'sold')}</th>
+                    <th className="num">进价</th>
+                    <th className="num">{sortBtn('平均售价', 'avgPrice')}</th>
+                    <th>卖得最多的店</th>
+                    <th>卖价最高的店</th>
+                    <th style={{ width: 92 }}>操作</th>
+                  </tr>
+                )}
+                {!hallId && tab === 'bad' && (
+                  <tr>
+                    <th style={{ width: 48 }}>名次</th>
+                    <th>款号 / 品名</th>
+                    <th className="num">库存（总仓 / 门店压货）</th>
+                    <th className="num">近{days}天仅卖</th>
+                    <th className="num">进价</th>
+                    <th>最近铺货日期</th>
+                    <th>压货最重的店</th>
+                    <th style={{ width: 92 }}>操作</th>
+                  </tr>
+                )}
+                {hallId && tab === 'existing' && (
+                  <tr>
+                    <th>款号 / 品名</th>
+                    <th className="num">{sortBtn(`库存（总仓 / ${selectedStoreName}）`, 'storeStock')}</th>
+                    <th className="num">{sortBtn(`${selectedStoreName}销量`, 'sold')}</th>
+                    <th className="num">进价</th>
+                    <th className="num">{sortBtn(`${selectedStoreName}平均售价`, 'priceDiff')}</th>
+                    <th className="num">比全盘均价</th>
+                    <th style={{ width: p.canWriteTransfer ? 156 : 92 }}>操作</th>
+                  </tr>
+                )}
+                {hallId && tab === 'unpushed' && (
+                  <tr>
+                    <th>款号 / 品名</th>
+                    <th className="num">库存（总仓 / {selectedStoreName}）</th>
+                    <th className="num">{sortBtn(`他店近${days}天销量`, 'sold')}</th>
+                    <th className="num">进价</th>
+                    <th className="num">全盘平均售价</th>
+                    <th style={{ width: p.canWriteTransfer ? 156 : 92 }}>操作</th>
+                  </tr>
+                )}
+              </thead>
+              <tbody>
+                {loading && !listData && (
+                  <tr><td colSpan={9} className="empty">正在读取配货参考数据…</td></tr>
+                )}
+                {!loading && listData && listData.items.length === 0 && (
+                  <tr><td colSpan={9} className="empty">当前筛选条件下暂无符合的款号</td></tr>
+                )}
+                {listData?.items.map((item, idx) => {
+                  const rank = (listData.page - 1) * listData.pageSize + idx + 1;
+                  if (!hallId && tab === 'good') {
+                    return (
+                      <tr key={item.productId}>
+                        <td><span className={'dr-rank' + (rank <= 3 ? ' top' : '')}>{rank}</span></td>
+                        <td>
+                          <button type="button" className="link" onClick={() => setDrawerProductId(item.productId)}>{item.productCode}</button>
+                          <div className="dr-sub">{item.productName}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
+                        </td>
+                        <td className="num">
+                          <div>总仓 <strong>{item.whStock}</strong> 件</div>
+                          <div className="dr-sub">门店共 {item.allStoreStock} 件</div>
+                        </td>
+                        <td className="num">
+                          <div><strong>{item.sold}</strong> 件</div>
+                          <div className="dr-sub">{item.soldHalls} 店出单</div>
+                        </td>
+                        <td className="num muted">{fmtMoney(item.purchasePrice)}</td>
+                        <td className="num"><strong>{fmtMoney(item.avgPrice)}</strong></td>
+                        <td>
+                          {item.topSoldStores.length ? item.topSoldStores.map(s => (
+                            <div key={s.hallId}>
+                              <strong>{s.hallName}</strong> 卖{s.sold}·{s.stock === 0 ? <span className="dr-danger">断货</span> : `剩${s.stock}`}
+                            </div>
+                          )) : <span className="muted">—</span>}
+                        </td>
+                        <td>
+                          {item.topPriceStores.length ? item.topPriceStores.map(s => (
+                            <div key={s.hallId}>
+                              <strong>{s.hallName}</strong> {fmtMoney(s.avgPrice)} <span className="muted">(卖{s.sold})</span>
+                            </div>
+                          )) : <span className="muted">—</span>}
+                        </td>
+                        <td>
+                          <button type="button" className="btn ghost" style={{ color: 'var(--ca-primary-ink)' }} onClick={() => setDrawerProductId(item.productId)}>28店排行</button>
+                        </td>
+                      </tr>
+                    );
+                  }
+                  if (!hallId && tab === 'bad') {
+                    return (
+                      <tr key={item.productId}>
+                        <td><span className="dr-rank warn">{rank}</span></td>
+                        <td>
+                          <button type="button" className="link" onClick={() => setDrawerProductId(item.productId)}>{item.productCode}</button>
+                          <div className="dr-sub">{item.productName}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
+                        </td>
+                        <td className="num">
+                          <div>总仓 {item.whStock} 件</div>
+                          <div className="dr-danger">门店压 {item.allStoreStock} 件</div>
+                        </td>
+                        <td className="num"><strong>{item.sold}</strong> 件</td>
+                        <td className="num muted">{fmtMoney(item.purchasePrice)}</td>
+                        <td>
+                          {item.lastShipDate
+                            ? <>{item.lastShipDate} {item.daysSinceShip !== null && <span className="badge error">{item.daysSinceShip}天前</span>}</>
+                            : <span className="muted">历史结存</span>}
+                        </td>
+                        <td>
+                          {item.topPressStores.length ? item.topPressStores.map(s => (
+                            <div key={s.hallId}><strong>{s.hallName}</strong> 压{s.stock}件（卖{s.sold}）</div>
+                          )) : <span className="muted">—</span>}
+                        </td>
+                        <td>
+                          <button type="button" className="btn ghost" style={{ color: 'var(--ca-primary-ink)' }} onClick={() => setDrawerProductId(item.productId)}>28店排行</button>
+                        </td>
+                      </tr>
+                    );
+                  }
+                  if (hallId && tab === 'existing') {
+                    const added = isInCart(hallId, item.productId);
+                    const stStock = item.storeStock ?? 0;
+                    const stSold = item.storeSold ?? 0;
+                    const diff = item.priceDiff;
+                    return (
+                      <tr key={item.productId}>
+                        <td>
+                          <button type="button" className="link" onClick={() => setDrawerProductId(item.productId)}>{item.productCode}</button>
+                          <div className="dr-sub">{item.productName}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
+                        </td>
+                        <td className="num">
+                          <div>总仓 <strong>{item.whStock}</strong> 件</div>
+                          <div className={'dr-sub' + (stStock === 0 && stSold > 0 ? ' dr-danger' : '')}>
+                            {selectedStoreName} {stStock} 件{stStock === 0 && stSold > 0 ? '（断货）' : ''}
+                          </div>
+                        </td>
+                        <td className="num"><strong>{stSold}</strong> 件</td>
+                        <td className="num muted">{fmtMoney(item.purchasePrice)}</td>
+                        <td className="num">
+                          {item.storeAvgPrice !== null ? <strong>{fmtMoney(item.storeAvgPrice)}</strong> : <span className="muted">未售出</span>}
+                        </td>
+                        <td className="num">
+                          {diff === null ? <span className="muted">—</span>
+                            : diff >= 15 ? <span className="dr-success">+¥{Math.round(diff)}</span>
+                            : diff <= -15 ? <span className="dr-danger">-¥{Math.round(Math.abs(diff))}</span>
+                            : <span className="muted">持平</span>}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            {p.canWriteTransfer && (
+                              <button
+                                type="button"
+                                className={'btn' + (added ? ' dr-btn-added' : '')}
+                                disabled={item.whStock <= 0 && !added}
+                                onClick={() => toggleCartProduct(hallId, selectedStoreName ?? '', item.productId, item.productCode)}
+                              >
+                                {added ? '已加入 ✓' : '+ 配货车'}
+                              </button>
+                            )}
+                            <button type="button" className="btn ghost" style={{ color: 'var(--ca-primary-ink)' }} onClick={() => setDrawerProductId(item.productId)}>28店</button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
+                  // hallId && tab === 'unpushed'
+                  const added = hallId ? isInCart(hallId, item.productId) : false;
+                  return (
+                    <tr key={item.productId}>
+                      <td>
+                        <button type="button" className="link" onClick={() => setDrawerProductId(item.productId)}>{item.productCode}</button>
+                        <div className="dr-sub">{item.productName}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
+                      </td>
+                      <td className="num">
+                        <div>总仓 <strong>{item.whStock}</strong> 件</div>
+                        <div className="dr-sub">{selectedStoreName} 0 件</div>
+                      </td>
+                      <td className="num">
+                        <div><strong>{item.sold}</strong> 件</div>
+                        <div className="dr-sub">{item.soldHalls} 店出单</div>
+                      </td>
+                      <td className="num muted">{fmtMoney(item.purchasePrice)}</td>
+                      <td className="num"><strong>{fmtMoney(item.avgPrice)}</strong></td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          {p.canWriteTransfer && hallId && (
+                            <button
+                              type="button"
+                              className={'btn' + (added ? ' dr-btn-added' : '')}
+                              disabled={item.whStock <= 0 && !added}
+                              onClick={() => toggleCartProduct(hallId, selectedStoreName ?? '', item.productId, item.productCode)}
+                            >
+                              {added ? '已加入 ✓' : '+ 配货车'}
+                            </button>
+                          )}
+                          <button type="button" className="btn ghost" style={{ color: 'var(--ca-primary-ink)' }} onClick={() => setDrawerProductId(item.productId)}>28店</button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {listData && (
+          <div style={{ padding: '4px 12px', borderTop: '1px solid var(--ca-line)' }}>
+            <Pagination
+              documentNavigation
+              documentNavigationLabel="配货参考分页"
+              unit="款"
+              pageSizes={[20, 50, 100]}
+              selectLabel="每页款号数"
+              page={listData.page}
+              size={listData.pageSize}
+              total={BigInt(listData.total)}
+              busy={loading}
+              change={nextPage => setPage(nextPage)}
+              sizeChange={nextSize => { setPageSize(nextSize as 20 | 50 | 100); setPage(1); }}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* 抽屉 1：单款 28 家门店实绩排行 */}
+      {drawerProductId && (
+        <div className="dr-drawer-backdrop" onClick={e => { if (e.target === e.currentTarget) setDrawerProductId(null); }}>
+          <div className="dr-drawer" role="dialog" aria-label="28店实绩排行">
+            <div className="dr-drawer-head">
+              <h2>{drawerData ? `${drawerData.productCode} ${drawerData.productName} · 门店排行` : '正在读取门店排行…'}</h2>
+              <div className="actions">
+                {p.canWriteTransfer && (
+                  <button type="button" className="btn primary" style={{ height: 28, minHeight: 28 }} onClick={() => { setDrawerProductId(null); setCartOpen(true); }}>
+                    去配货车配码 ({cartSummary.styles})
+                  </button>
+                )}
+                <button type="button" className="btn" style={{ height: 28, minHeight: 28 }} onClick={() => setDrawerProductId(null)}>关闭</button>
+              </div>
+            </div>
+            <div className="dr-drawer-body">
+              {drawerLoading && !drawerData && <div className="empty">正在读取各门店销量与平均售价…</div>}
+              {drawerData && (
+                <>
+                  <div className="dr-kpi-grid">
+                    <div className="dr-kpi-box"><div className="k">总仓剩 / 门店共剩</div><div className="v">{drawerData.whStock} / {drawerData.allStoreStock} 件</div></div>
+                    <div className="dr-kpi-box"><div className="k">近{days}天销量（出单店数）</div><div className="v">{drawerData.sold} 件（{drawerData.soldHalls}店）</div></div>
+                    <div className="dr-kpi-box"><div className="k">进价 / 全盘平均售价</div><div className="v">{fmtMoney(drawerData.purchasePrice)} → {fmtMoney(drawerData.avgPrice)}</div></div>
+                  </div>
+                  <div className="muted" style={{ fontSize: 12 }}>点击表头「销量 / 现存 / 平均售价」排序；点「+ 配货车」加入后进配货车按 SKU 色码填件数</div>
+                  <div className="table-scroll" style={{ border: '1px solid var(--ca-line)', borderRadius: 4 }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th style={{ width: 42 }}>名次</th>
+                          <th>门店</th>
+                          <th className="num">
+                            <button type="button" className={'dr-th-sort' + (drawerSort === 'sold' ? ' active' : '')} onClick={() => setDrawerSort('sold')}>销量 {drawerSort === 'sold' ? '↓' : '↕'}</button>
+                          </th>
+                          <th className="num">
+                            <button type="button" className={'dr-th-sort' + (drawerSort === 'stock' ? ' active' : '')} onClick={() => setDrawerSort('stock')}>现存 {drawerSort === 'stock' ? '↓' : '↕'}</button>
+                          </th>
+                          <th className="num">
+                            <button type="button" className={'dr-th-sort' + (drawerSort === 'price' ? ' active' : '')} onClick={() => setDrawerSort('price')}>平均售价 {drawerSort === 'price' ? '↓' : '↕'}</button>
+                          </th>
+                          {p.canWriteTransfer && <th style={{ width: 94 }}>配货车</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sortedDrawerStores.map((s, i) => {
+                          const added = isInCart(s.hallId, drawerData.productId);
+                          return (
+                            <tr key={s.hallId}>
+                              <td><span className={'dr-rank' + (i < 3 ? ' top' : '')}>{i + 1}</span></td>
+                              <td>
+                                <strong>{s.hallName}</strong>
+                                {s.stock === 0 && s.sold > 0 && <span className="dr-danger" style={{ marginLeft: 4 }}>断货</span>}
+                              </td>
+                              <td className="num"><strong>{s.sold}</strong> 件</td>
+                              <td className={'num' + (s.stock >= 15 && s.sold === 0 ? ' dr-danger' : '')}>{s.stock} 件</td>
+                              <td className="num">{s.avgPrice !== null ? <strong>{fmtMoney(s.avgPrice)}</strong> : <span className="muted">—</span>}</td>
+                              {p.canWriteTransfer && (
+                                <td>
+                                  <button
+                                    type="button"
+                                    className={'btn' + (added ? ' dr-btn-added' : '')}
+                                    disabled={drawerData.whStock <= 0 && !added}
+                                    onClick={() => toggleCartProduct(s.hallId, s.hallName, drawerData.productId, drawerData.productCode)}
+                                  >
+                                    {added ? '已加入 ✓' : '+ 配货车'}
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                        {!sortedDrawerStores.length && <tr><td colSpan={6} className="empty">近 {days} 天暂无门店销量或库存记录</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="dr-drawer-foot">
+              <span className="muted" style={{ fontSize: 12 }}>可连续把同一款加入多家门店的配货车</span>
+              <button type="button" className="btn" onClick={() => setDrawerProductId(null)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 抽屉 2：配货车（顶部门店标签 + 1:1 调拨单连续 SKU 配码矩阵） */}
+      {cartOpen && (
+        <div className="dr-drawer-backdrop" onClick={e => { if (e.target === e.currentTarget && !submittingHall) setCartOpen(false); }}>
+          <div className="dr-drawer wide" role="dialog" aria-label="配货车">
+            <div className="dr-drawer-head">
+              <h2>配货车（按门店合单 · SKU 配码）</h2>
+              <div className="actions">
+                {cartHalls.length > 0 && <button type="button" className="btn ghost" disabled={!!submittingHall} onClick={clearCart}>清空</button>}
+                <button type="button" className="btn" disabled={!!submittingHall} onClick={() => setCartOpen(false)}>关闭</button>
+              </div>
+            </div>
+
+            {cartHalls.length > 0 && (
+              <div className="dr-cart-tabs">
+                {cartHalls.map(hid => {
+                  const e = cart[hid]!;
+                  const pcs = Object.values(e.qtyBySku).reduce((a, b) => a + b, 0);
+                  return (
+                    <button
+                      key={hid}
+                      type="button"
+                      className={'dr-cart-stab' + (hid === activeCartHallId ? ' active' : '')}
+                      onClick={() => setActiveCartHallId(hid)}
+                    >
+                      <span>{e.hallName}</span>
+                      <span className="muted" style={{ fontSize: 11 }}>{e.productIds.length}款·{pcs}件</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="dr-drawer-body">
+              {!cartHalls.length && (
+                <div className="empty" style={{ padding: '60px 16px' }}>
+                  配货车还是空的。<br />在「28店排行」或选定具体门店后，点「+ 配货车」即可在这里按 SKU 色码填写配货件数并合单。
+                </div>
+              )}
+
+              {activeCartHallId && activeCartEntry && (
+                <>
+                  <div className="dr-cart-bar">
+                    <div>
+                      <strong style={{ fontSize: 14 }}>调入：{activeCartEntry.hallName}</strong>
+                      <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>{activeCartEntry.productIds.length}款 {activeCartPieces}件</span>
+                    </div>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        style={{ color: 'var(--ca-critical)' }}
+                        disabled={!!submittingHall}
+                        onClick={() => removeStoreFromCart(activeCartHallId)}
+                      >
+                        移除此店
+                      </button>
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={!!submittingHall || activeCartPieces <= 0}
+                        onClick={() => void handleCreateTransferForHall(activeCartHallId)}
+                      >
+                        {submittingHall === activeCartHallId ? '正在生成…' : '生成此店调拨单'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {skuLoading && <div className="empty">正在读取总仓与该店 SKU 色码库存…</div>}
+                  {skuError && <div className="empty" role="alert">{skuError}</div>}
+
+                  {!skuLoading && !skuError && skuSections.map(sec => (
+                    <div key={sec.sizeGroupId} className="dr-tc-box">
+                      <table className="dr-tc-table">
+                        <thead>
+                          <tr>
+                            <th className="left" style={{ minWidth: 168 }}>款号／商品名称</th>
+                            <th className="left" style={{ width: 66 }}>颜色</th>
+                            <th className="left" style={{ width: 62 }}>版型</th>
+                            {sec.sizeNames.map(sz => <th key={sz}>{sz}</th>)}
+                            <th style={{ width: 52 }}>小计</th>
+                            <th style={{ width: 56 }}>操作</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sec.rows.map(r => {
+                            let rSum = 0;
+                            for (const sz of sec.sizeNames) {
+                              const cell = r.cellBySize.get(sz);
+                              if (cell) rSum += activeCartEntry.qtyBySku[cell.skuId] ?? 0;
+                            }
+                            return (
+                              <tr key={`${r.productId}-${r.colorName}-${r.fitName ?? ''}`}>
+                                <td className="left">
+                                  <strong>{r.productCode}</strong>
+                                  <div className="dr-sub">{r.productName}</div>
+                                </td>
+                                <td className="left">{r.colorName}</td>
+                                <td className="left muted">{r.fitName ?? '—'}</td>
+                                {sec.sizeNames.map(sz => {
+                                  const cell = r.cellBySize.get(sz);
+                                  if (!cell) return <td key={sz} className="sz-cell muted">—</td>;
+                                  const val = activeCartEntry.qtyBySku[cell.skuId] ?? 0;
+                                  return (
+                                    <td key={sz} className="sz-cell">
+                                      <div className="dr-micro">仓{cell.whStock}/店{cell.storeStock}</div>
+                                      <input
+                                        className="dr-tc-qty"
+                                        inputMode="numeric"
+                                        value={val > 0 ? String(val) : ''}
+                                        placeholder={cell.whStock <= 0 ? '—' : ''}
+                                        disabled={cell.whStock <= 0 || !!submittingHall}
+                                        aria-label={`${r.productCode} ${r.colorName} ${sz} 配货件数`}
+                                        onChange={e => setSkuQty(activeCartHallId, cell.skuId, e.target.value, cell.whStock)}
+                                      />
+                                    </td>
+                                  );
+                                })}
+                                <td className="sub-cell">{rSum > 0 ? rSum : ''}</td>
+                                <td className="act-cell">
+                                  <button
+                                    type="button"
+                                    className="btn ghost"
+                                    style={{ height: 24, minHeight: 24, padding: '0 4px', fontSize: 12 }}
+                                    disabled={!!submittingHall}
+                                    onClick={() => removeProductFromCart(activeCartHallId, r.productId, r.allProductSkuIds)}
+                                  >
+                                    删除
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                      <div className="dr-tc-foot">
+                        <span>单元格上方小字为「总仓现存 / 本店现存」，留空即不发</span>
+                        <strong style={{ color: 'var(--ca-ink)' }}>{activeCartEntry.productIds.length}款 {activeCartPieces}件</strong>
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+
+            <div className="dr-drawer-foot">
+              <span className="muted" style={{ fontSize: 12 }}>
+                {cartSummary.styles > 0 ? `配货车共 ${cartSummary.halls} 家店 · ${cartSummary.styles} 款 · ${cartSummary.pieces} 件` : '配货车为空'}
+              </span>
+              <button type="button" className="btn" disabled={!!submittingHall} onClick={() => setCartOpen(false)}>继续挑货</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

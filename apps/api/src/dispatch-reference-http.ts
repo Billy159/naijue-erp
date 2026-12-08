@@ -1,0 +1,214 @@
+import { randomUUID } from "node:crypto";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import {
+  DispatchReferenceError,
+  type DispatchDays,
+  type DispatchGlobalTab,
+  type DispatchReferenceStorePort,
+  type DispatchSortKey,
+  type DispatchStoreTab,
+} from "../../../packages/application/src/dispatch-reference-contracts.ts";
+import type { TransferActor, TransferCommand, TransferResult } from "../../../packages/application/src/transfer-ports.ts";
+import { DomainError } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole, type RoleSubject } from "../../../packages/domain/src/roles.ts";
+import { entityId } from "../../../packages/domain/src/values.ts";
+import { resolveSessionPrincipal, type AuthenticationHttpOptions } from "./authentication.ts";
+
+export interface DispatchReferenceHttpOptions {
+  readonly authentication: AuthenticationHttpOptions;
+  readonly store: DispatchReferenceStorePort;
+  readonly now: () => string;
+  readonly executeTransferCommand?: (command: TransferCommand) => Promise<TransferResult>;
+}
+
+const beijingDate = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
+
+function parseDays(raw: unknown): DispatchDays {
+  const n = Number(raw);
+  return n === 30 || n === 180 ? n : 90;
+}
+
+function parseSort(raw: unknown): DispatchSortKey {
+  const s = String(raw ?? "");
+  if (s === "sold" || s === "avgPrice" || s === "storeStock" || s === "priceDiff" || s === "pressStock") return s;
+  return "score";
+}
+
+function parseTab(raw: unknown, hasHall: boolean): DispatchGlobalTab | DispatchStoreTab {
+  const s = String(raw ?? "");
+  if (hasHall) return s === "unpushed" ? "unpushed" : "existing";
+  return s === "bad" ? "bad" : "good";
+}
+
+export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttpOptions): FastifyPluginAsync {
+  const { authentication, store, now } = options;
+  const trustedOrigin = new URL(authentication.trustedOrigin).origin;
+  const boundService = Object.freeze({ resolve: authentication.service.resolve.bind(authentication.service) });
+
+  async function requireReadPrincipal(req: FastifyRequest, reply: FastifyReply) {
+    const principal = await resolveSessionPrincipal(boundService, trustedOrigin, {
+      headers: req.headers,
+      method: req.method,
+      url: req.url,
+    });
+    if (!principal) {
+      await reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "请先登录系统" } });
+      return null;
+    }
+    const subject: RoleSubject = { role: principal.role, ...(principal.roles ? { roles: principal.roles } : {}) };
+    if (!hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE", "FINANCE")) {
+      await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权访问配货参考" } });
+      return null;
+    }
+    return { principal, subject };
+  }
+
+  async function requireWriteActor(req: FastifyRequest, reply: FastifyReply): Promise<TransferActor | null> {
+    const auth = await requireReadPrincipal(req, reply);
+    if (!auth) return null;
+    if (!hasAnyStaffRole(auth.subject, "ADMIN", "WAREHOUSE")) {
+      await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权生成调拨单草稿" } });
+      return null;
+    }
+    const role = hasAnyStaffRole(auth.subject, "ADMIN") ? "ADMIN" : "WAREHOUSE";
+    return Object.freeze({
+      accountId: entityId("account", auth.principal.accountId),
+      hallId: auth.principal.hallId === null ? null : entityId("hall", auth.principal.hallId),
+      role,
+    });
+  }
+
+  return async function dispatchReferenceHttp(app) {
+    app.addHook("onRequest", async (_req, reply) => {
+      reply.header("Cache-Control", "no-store").header("Pragma", "no-cache");
+    });
+
+    app.setErrorHandler((err, _req, reply) => {
+      if (err instanceof DispatchReferenceError) {
+        return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
+      }
+      if (err instanceof DomainError) {
+        const sc = err.code === "FORBIDDEN" || err.code === "DESTINATION_SCOPE_FORBIDDEN" ? 403
+          : err.code === "DOCUMENT_NOT_FOUND" || err.code === "PRODUCT_NOT_FOUND" ? 404
+          : err.code === "SAME_WAREHOUSE" || err.code === "EMPTY_DOCUMENT" || err.code === "INVALID_TRANSFER_LINE" || err.code === "INVALID_LINES" ? 422
+          : 409;
+        return reply.code(sc).send({ error: { code: err.code, message: err.message } });
+      }
+      const sc = typeof (err as { statusCode?: unknown }).statusCode === "number" ? (err as { statusCode: number }).statusCode : 500;
+      if (sc >= 400 && sc < 500) {
+        return reply.code(sc).send({ error: { code: "INVALID_REQUEST", message: "请求参数格式有误，请检查后重试" } });
+      }
+      return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "配货参考请求处理失败，请稍后重试" } });
+    });
+
+    app.get("/dispatch-reference/meta", async (req, reply) => {
+      if (!(await requireReadPrincipal(req, reply))) return;
+      return store.getMeta();
+    });
+
+    app.get("/dispatch-reference/list", async (req, reply) => {
+      if (!(await requireReadPrincipal(req, reply))) return;
+      const q = (req.query ?? {}) as Record<string, string | undefined>;
+      const hallId = q.hallId?.trim() || null;
+      const rawPs = Number(q.pageSize ?? 50);
+      const pageSize = rawPs === 20 || rawPs === 100 ? rawPs : 50;
+      return store.queryList({
+        hallId,
+        tab: parseTab(q.tab, Boolean(hallId)),
+        keyword: q.keyword?.trim() || null,
+        categoryId: q.categoryId?.trim() || null,
+        days: parseDays(q.days),
+        inStockOnly: q.inStockOnly !== "false",
+        sortBy: parseSort(q.sortBy),
+        page: Math.max(1, Number(q.page ?? 1) || 1),
+        pageSize,
+      });
+    });
+
+    app.get("/dispatch-reference/product/:productId/halls", async (req, reply) => {
+      if (!(await requireReadPrincipal(req, reply))) return;
+      const productId = String((req.params as { productId?: string }).productId ?? "").trim();
+      const days = parseDays((req.query as { days?: string } | undefined)?.days);
+      const data = await store.getProductHalls(productId, days);
+      if (!data) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "商品不存在" } });
+      return data;
+    });
+
+    app.post("/dispatch-reference/sku-matrix", async (req, reply) => {
+      if (!(await requireReadPrincipal(req, reply))) return;
+      const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const hallId = String(b.hallId ?? "").trim();
+      const productIds = Array.isArray(b.productIds) ? b.productIds.map(String) : [];
+      if (!hallId) throw new DispatchReferenceError("INVALID_HALL", "缺少目标门店");
+      const data = await store.getSkuMatrix(hallId, productIds);
+      if (!data) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "目标门店不存在或已停用" } });
+      return data;
+    });
+
+    app.post("/dispatch-reference/replenishment-hints", async (req, reply) => {
+      if (!(await requireReadPrincipal(req, reply))) return;
+      const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const hallId = String(b.hallId ?? "").trim();
+      const productIds = Array.isArray(b.productIds) ? b.productIds.map(String) : [];
+      const days = parseDays(b.days);
+      if (!hallId || !productIds.length) return { hints: [] };
+      return { hints: await store.getReplenishmentHints(hallId, productIds, days) };
+    });
+
+    app.post("/dispatch-reference/create-transfer", async (req, reply) => {
+      const actor = await requireWriteActor(req, reply);
+      if (!actor) return;
+      if (!options.executeTransferCommand) {
+        throw new DispatchReferenceError("TRANSFER_UNAVAILABLE", "当前环境未启用调拨单写入服务", 503);
+      }
+      const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const hallId = String(b.hallId ?? "").trim();
+      const rawLines = Array.isArray(b.lines) ? b.lines : [];
+      const lines = rawLines.map(item => {
+        const o = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
+        const skuId = o ? String(o.skuId ?? "").trim() : "";
+        const qty = o ? Number(o.quantity) : 0;
+        if (!skuId || !Number.isInteger(qty) || qty <= 0 || qty > 9999) {
+          throw new DispatchReferenceError("INVALID_QUANTITY", "配货数量须为 1 至 9999 的正整数");
+        }
+        return { skuId, quantity: qty };
+      });
+      if (!hallId) throw new DispatchReferenceError("INVALID_HALL", "缺少目标门店");
+      if (!lines.length) throw new DispatchReferenceError("EMPTY_LINES", "请至少填写一件配货数量");
+      if (lines.length > 500) throw new DispatchReferenceError("TOO_MANY_LINES", "单张调拨单最多包含 500 条规格明细");
+
+      const wh = await store.resolveTransferWarehouses(hallId);
+      if (!wh) throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
+      if (wh.fromWarehouseId === wh.toWarehouseId) {
+        throw new DispatchReferenceError("SAME_WAREHOUSE", "调出仓库与调入仓库不能相同", 422);
+      }
+
+      const requestKey = typeof b.requestKey === "string" && b.requestKey.trim()
+        ? b.requestKey.trim().slice(0, 80)
+        : `dispatch-ref:${randomUUID()}`;
+      const note = typeof b.note === "string" && b.note.trim()
+        ? b.note.trim().slice(0, 200)
+        : `配货参考合单（发往${wh.hallName}）`;
+
+      const res = await options.executeTransferCommand({
+        actor,
+        action: "SAVE",
+        requestKey,
+        expectedVersion: null,
+        proposal: {
+          transferId: null,
+          businessDate: beijingDate(now()),
+          fromWarehouseId: entityId("warehouse", wh.fromWarehouseId),
+          toWarehouseId: entityId("warehouse", wh.toWarehouseId),
+          note,
+          lines: lines.map(l => ({
+            existingLineId: null,
+            skuId: entityId("sku", l.skuId),
+            quantity: String(l.quantity),
+          })),
+        },
+      });
+      return { transferId: String(res.transferId), hallId, hallName: wh.hallName, lineCount: lines.length };
+    });
+  };
+}

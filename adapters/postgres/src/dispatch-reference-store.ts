@@ -1,0 +1,757 @@
+import type { PgPool } from "./pg-transactions.ts";
+import {
+  DispatchReferenceError,
+  type DispatchCategoryOption,
+  type DispatchDays,
+  type DispatchProductHallsDto,
+  type DispatchProductSkuMatrixDto,
+  type DispatchReferenceItemDto,
+  type DispatchReferenceListDto,
+  type DispatchReferenceListFilter,
+  type DispatchReferenceMetaDto,
+  type DispatchReferenceStorePort,
+  type DispatchReplenishmentHintDto,
+  type DispatchSkuColorRowDto,
+  type DispatchSkuMatrixResultDto,
+  type DispatchStoreOption,
+  type DispatchTopStoreDto,
+} from "../../../packages/application/src/dispatch-reference-contracts.ts";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function num(v: unknown): number {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function nullableNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function dateStr(v: unknown): string | null {
+  if (!v) return null;
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  const s = String(v).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+interface SourceWarehouseInfo {
+  readonly warehouseId: string | null;
+  readonly warehouseName: string;
+  readonly hallId: string | null;
+}
+
+export class PostgresDispatchReferenceStore implements DispatchReferenceStorePort {
+  private readonly pool: PgPool;
+
+  constructor(pool: PgPool) {
+    this.pool = pool;
+  }
+
+  private async query(sql: string, params?: readonly unknown[]): Promise<{ readonly rows: readonly Record<string, unknown>[] }> {
+    const client = await this.pool.connect();
+    try {
+      const res = await client.query(sql, params ? [...params] : undefined);
+      return { rows: res.rows as readonly Record<string, unknown>[] };
+    } finally {
+      client.release();
+    }
+  }
+
+  private async resolveSourceWarehouse(): Promise<SourceWarehouseInfo> {
+    try {
+      const cfg = await this.query(
+        `SELECT w.id, w.name, w.hall_id
+         FROM naijue_erp.replenishment_config c
+         JOIN naijue_erp.warehouse w ON w.id = c.source_warehouse_id AND w.enabled = true
+         WHERE c.id = 1
+         LIMIT 1`,
+      );
+      if (cfg.rows[0]) {
+        return {
+          warehouseId: String(cfg.rows[0].id),
+          warehouseName: String(cfg.rows[0].name),
+          hallId: String(cfg.rows[0].hall_id),
+        };
+      }
+    } catch {
+      // Fallback if replenishment_config is absent in minimal test schemas.
+    }
+    const wh = await this.query(
+      `SELECT id, name, hall_id
+       FROM naijue_erp.warehouse
+       WHERE enabled = true AND name LIKE '%多立方%'
+       ORDER BY name ASC
+       LIMIT 1`,
+    );
+    if (wh.rows[0]) {
+      return {
+        warehouseId: String(wh.rows[0].id),
+        warehouseName: String(wh.rows[0].name),
+        hallId: String(wh.rows[0].hall_id),
+      };
+    }
+    return { warehouseId: null, warehouseName: "总仓", hallId: null };
+  }
+
+  async getMeta(): Promise<DispatchReferenceMetaDto> {
+    const src = await this.resolveSourceWarehouse();
+    const [storesRes, catsRes] = await Promise.all([
+      this.query(
+        `SELECT h.id AS hall_id, h.name AS hall_name,
+                COALESCE(h.default_sales_warehouse_id, (
+                  SELECT w.id FROM naijue_erp.warehouse w
+                  WHERE w.hall_id = h.id AND w.enabled = true
+                  ORDER BY w.name ASC LIMIT 1
+                )) AS default_warehouse_id
+         FROM naijue_erp.hall h
+         WHERE h.enabled = true
+           AND ($1::uuid IS NULL OR h.id <> $1::uuid)
+         ORDER BY h.name ASC`,
+        [src.hallId],
+      ),
+      this.query(
+        `SELECT id AS category_id, name AS category_name
+         FROM naijue_erp.product_category
+         WHERE deleted_at IS NULL
+         ORDER BY display_order ASC, name ASC`,
+      ),
+    ]);
+
+    const stores: DispatchStoreOption[] = storesRes.rows.map(r => ({
+      hallId: String(r.hall_id),
+      hallName: String(r.hall_name),
+      defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
+    }));
+    const categories: DispatchCategoryOption[] = catsRes.rows.map(r => ({
+      categoryId: String(r.category_id),
+      categoryName: String(r.category_name),
+    }));
+
+    return {
+      sourceWarehouseId: src.warehouseId,
+      sourceWarehouseName: src.warehouseName,
+      stores,
+      categories,
+    };
+  }
+
+  async resolveTransferWarehouses(hallId: string): Promise<{ readonly fromWarehouseId: string; readonly toWarehouseId: string; readonly hallName: string } | null> {
+    if (!UUID_RE.test(hallId)) return null;
+    const src = await this.resolveSourceWarehouse();
+    if (!src.warehouseId) return null;
+    const res = await this.query(
+      `SELECT h.name AS hall_name,
+              COALESCE(h.default_sales_warehouse_id, (
+                SELECT w.id FROM naijue_erp.warehouse w
+                WHERE w.hall_id = h.id AND w.enabled = true
+                ORDER BY w.name ASC LIMIT 1
+              )) AS target_warehouse_id
+       FROM naijue_erp.hall h
+       WHERE h.id = $1::uuid AND h.enabled = true`,
+      [hallId],
+    );
+    const row = res.rows[0];
+    if (!row || !row.target_warehouse_id) return null;
+    return {
+      fromWarehouseId: src.warehouseId,
+      toWarehouseId: String(row.target_warehouse_id),
+      hallName: String(row.hall_name),
+    };
+  }
+
+  async queryList(filter: DispatchReferenceListFilter): Promise<DispatchReferenceListDto> {
+    const src = await this.resolveSourceWarehouse();
+    const targetHallId = filter.hallId && UUID_RE.test(filter.hallId) ? filter.hallId : null;
+    const catId = filter.categoryId && UUID_RE.test(filter.categoryId) ? filter.categoryId : null;
+    const kw = (filter.keyword ?? "").trim();
+    const days = filter.days;
+    const page = Math.max(1, Math.trunc(filter.page || 1));
+    const pageSize = filter.pageSize === 20 || filter.pageSize === 100 ? filter.pageSize : 50;
+
+    let targetHallName: string | null = null;
+    if (targetHallId) {
+      const hr = await this.query(`SELECT name FROM naijue_erp.hall WHERE id = $1::uuid AND enabled = true`, [targetHallId]);
+      if (!hr.rows[0]) throw new DispatchReferenceError("INVALID_HALL", "所选门店不存在或已停用", 404);
+      targetHallName = String(hr.rows[0].name);
+    }
+
+    const aggRes = await this.query(
+      `WITH retail_halls AS (
+         SELECT id, name FROM naijue_erp.hall
+         WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
+       ),
+       wh_stock AS (
+         SELECT s.product_id, SUM(ib.quantity)::bigint AS qty
+         FROM naijue_erp.inventory_balance ib
+         JOIN naijue_erp.sku s ON s.id = ib.sku_id
+         WHERE $2::uuid IS NOT NULL AND ib.warehouse_id = $2::uuid
+         GROUP BY s.product_id
+       ),
+       store_stock_by_hall AS (
+         SELECT s.product_id, w.hall_id, SUM(ib.quantity)::bigint AS qty
+         FROM naijue_erp.inventory_balance ib
+         JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
+         JOIN retail_halls rh ON rh.id = w.hall_id
+         JOIN naijue_erp.sku s ON s.id = ib.sku_id
+         GROUP BY s.product_id, w.hall_id
+       ),
+       store_sales_by_hall AS (
+         SELECT s.product_id, sh.hall_id,
+                SUM(sl.quantity)::bigint AS sold,
+                SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+         FROM naijue_erp.sales_header sh
+         JOIN retail_halls rh ON rh.id = sh.hall_id
+         JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
+         JOIN naijue_erp.sku s ON s.id = sl.sku_id
+         WHERE sh.status = 'APPROVED'
+           AND sh.business_date >= CURRENT_DATE - make_interval(days => $3::int)
+           AND COALESCE(sl.is_gift, false) = false
+         GROUP BY s.product_id, sh.hall_id
+       ),
+       last_ship AS (
+         SELECT s.product_id, MAX(th.business_date) AS last_ship_date
+         FROM naijue_erp.transfer_header th
+         JOIN naijue_erp.transfer_line tl ON tl.transfer_id = th.id AND tl.is_current = true
+         JOIN naijue_erp.sku s ON s.id = tl.sku_id
+         WHERE th.status = 'APPROVED'
+           AND ($2::uuid IS NULL OR th.from_warehouse_id = $2::uuid)
+           AND tl.quantity > 0
+         GROUP BY s.product_id
+       ),
+       prod_base AS (
+         SELECT p.id AS product_id, p.product_code, p.name AS product_name,
+                pc.name AS category_name, p.purchase_price,
+                COALESCE(ws.qty, 0)::bigint AS wh_stock,
+                COALESCE(ss_all.all_store_stock, 0)::bigint AS all_store_stock,
+                COALESCE(sl_all.sold, 0)::bigint AS sold,
+                COALESCE(sl_all.sold_halls, 0)::int AS sold_halls,
+                CASE WHEN COALESCE(sl_all.sold, 0) > 0
+                     THEN ROUND(sl_all.net_amt / sl_all.sold, 1)
+                     ELSE NULL END AS avg_price,
+                COALESCE(sl_all.net_amt, 0)::numeric(18,2) AS net_amt,
+                ls.last_ship_date,
+                CASE WHEN ls.last_ship_date IS NOT NULL
+                     THEN (CURRENT_DATE - ls.last_ship_date)::int
+                     ELSE NULL END AS days_since_ship,
+                CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(ss_one.qty, 0)::bigint ELSE NULL END AS store_stock,
+                CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::bigint ELSE NULL END AS store_sold,
+                CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
+                     THEN ROUND(sl_one.net_amt / sl_one.sold, 1)
+                     ELSE NULL END AS store_avg_price
+         FROM naijue_erp.product p
+         LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
+         LEFT JOIN wh_stock ws ON ws.product_id = p.id
+         LEFT JOIN (
+           SELECT product_id, SUM(qty)::bigint AS all_store_stock
+           FROM store_stock_by_hall GROUP BY product_id
+         ) ss_all ON ss_all.product_id = p.id
+         LEFT JOIN (
+           SELECT product_id, SUM(sold)::bigint AS sold, SUM(net_amt)::numeric(18,2) AS net_amt,
+                  COUNT(*) FILTER (WHERE sold > 0)::int AS sold_halls
+           FROM store_sales_by_hall GROUP BY product_id
+         ) sl_all ON sl_all.product_id = p.id
+         LEFT JOIN last_ship ls ON ls.product_id = p.id
+         LEFT JOIN store_stock_by_hall ss_one ON $6::uuid IS NOT NULL AND ss_one.product_id = p.id AND ss_one.hall_id = $6::uuid
+         LEFT JOIN store_sales_by_hall sl_one ON $6::uuid IS NOT NULL AND sl_one.product_id = p.id AND sl_one.hall_id = $6::uuid
+         WHERE p.enabled = true AND p.deleted_at IS NULL
+           AND ($4::uuid IS NULL OR p.category_id = $4::uuid)
+           AND ($5::text = '' OR p.product_code ILIKE '%' || $5::text || '%' OR p.name ILIKE '%' || $5::text || '%')
+           AND ($7::boolean = false OR COALESCE(ws.qty, 0) > 0)
+       )
+       SELECT * FROM prod_base`,
+      [src.hallId, src.warehouseId, days, catId, kw, targetHallId, filter.inStockOnly],
+    );
+
+    const allRows = aggRes.rows;
+
+    const isGood = (r: Record<string, unknown>) => num(r.sold) >= 1;
+    const isBad = (r: Record<string, unknown>) => {
+      const press = num(r.all_store_stock);
+      const sold = num(r.sold);
+      const dss = nullableNum(r.days_since_ship);
+      return press >= 15 && sold <= 3 && (dss === null || dss >= 30);
+    };
+    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || num(r.store_stock) > 0;
+    const isStoreUnpushed = (r: Record<string, unknown>) => num(r.store_stock) === 0 && num(r.sold) >= 5;
+
+    let primaryCount = 0;
+    let secondaryCount = 0;
+    let filtered: Record<string, unknown>[];
+
+    if (!targetHallId) {
+      const goodRows = allRows.filter(isGood);
+      const badRows = allRows.filter(isBad);
+      primaryCount = goodRows.length;
+      secondaryCount = badRows.length;
+      filtered = filter.tab === "bad" ? badRows : goodRows;
+    } else {
+      const existingRows = allRows.filter(isStoreExisting);
+      const unpushedRows = allRows.filter(isStoreUnpushed);
+      primaryCount = existingRows.length;
+      secondaryCount = unpushedRows.length;
+      filtered = filter.tab === "unpushed" ? unpushedRows : existingRows;
+    }
+
+    // 排序
+    filtered.sort((a, b) => {
+      if (!targetHallId && filter.tab === "bad") {
+        return num(b.all_store_stock) - num(a.all_store_stock) || num(a.sold) - num(b.sold);
+      }
+      if (targetHallId && filter.tab === "existing") {
+        if (filter.sortBy === "storeStock") return num(b.store_stock) - num(a.store_stock) || num(b.store_sold) - num(a.store_sold);
+        if (filter.sortBy === "priceDiff") {
+          const da = nullableNum(a.store_avg_price) !== null && nullableNum(a.avg_price) !== null ? num(a.store_avg_price) - num(a.avg_price) : -999999;
+          const db = nullableNum(b.store_avg_price) !== null && nullableNum(b.avg_price) !== null ? num(b.store_avg_price) - num(b.avg_price) : -999999;
+          return db - da || num(b.store_sold) - num(a.store_sold);
+        }
+        if (filter.sortBy === "avgPrice") return (nullableNum(b.store_avg_price) ?? -1) - (nullableNum(a.store_avg_price) ?? -1);
+        return num(b.store_sold) - num(a.store_sold) || num(b.store_stock) - num(a.store_stock);
+      }
+      if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || num(b.net_amt) - num(a.net_amt);
+      if (filter.sortBy === "avgPrice") return (nullableNum(b.avg_price) ?? -1) - (nullableNum(a.avg_price) ?? -1) || num(b.sold) - num(a.sold);
+      return num(b.net_amt) - num(a.net_amt) || num(b.sold) - num(a.sold);
+    });
+
+    const total = filtered.length;
+    const offset = (page - 1) * pageSize;
+    const pageRows = filtered.slice(offset, offset + pageSize);
+
+    // 仅为当前页商品批量补查各店排行（避免全量 2000+ 款扫描聚合）
+    const pageProductIds = pageRows.map(r => String(r.product_id));
+    const topByProduct = new Map<string, {
+      topSold: DispatchTopStoreDto[];
+      topPrice: DispatchTopStoreDto[];
+      topPress: DispatchTopStoreDto[];
+    }>();
+
+    if (!targetHallId && pageProductIds.length > 0) {
+      const detailRes = await this.query(
+        `WITH retail_halls AS (
+           SELECT id, name FROM naijue_erp.hall
+           WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
+         ),
+         st_stock AS (
+           SELECT s.product_id, w.hall_id, SUM(ib.quantity)::bigint AS qty
+           FROM naijue_erp.inventory_balance ib
+           JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
+           JOIN retail_halls rh ON rh.id = w.hall_id
+           JOIN naijue_erp.sku s ON s.id = ib.sku_id
+           WHERE s.product_id = ANY($2::uuid[])
+           GROUP BY s.product_id, w.hall_id
+         ),
+         st_sales AS (
+           SELECT s.product_id, sh.hall_id,
+                  SUM(sl.quantity)::bigint AS sold,
+                  SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+           FROM naijue_erp.sales_header sh
+           JOIN retail_halls rh ON rh.id = sh.hall_id
+           JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
+           JOIN naijue_erp.sku s ON s.id = sl.sku_id
+           WHERE sh.status = 'APPROVED'
+             AND sh.business_date >= CURRENT_DATE - make_interval(days => $3::int)
+             AND COALESCE(sl.is_gift, false) = false
+             AND s.product_id = ANY($2::uuid[])
+           GROUP BY s.product_id, sh.hall_id
+         ),
+         pairs AS (
+           SELECT product_id, hall_id FROM st_stock
+           UNION
+           SELECT product_id, hall_id FROM st_sales
+         )
+         SELECT pr.product_id,
+                rh.id AS hall_id, rh.name AS hall_name,
+                COALESCE(sl.sold, 0)::bigint AS sold,
+                COALESCE(ss.qty, 0)::bigint AS stock,
+                CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price
+         FROM pairs pr
+         JOIN retail_halls rh ON rh.id = pr.hall_id
+         LEFT JOIN st_stock ss ON ss.product_id = pr.product_id AND ss.hall_id = pr.hall_id
+         LEFT JOIN st_sales sl ON sl.product_id = pr.product_id AND sl.hall_id = pr.hall_id
+         WHERE COALESCE(sl.sold, 0) > 0 OR COALESCE(ss.qty, 0) > 0`,
+        [src.hallId, pageProductIds, days],
+      );
+
+      // 由于 FULL OUTER JOIN 可能在 rh 未匹配时缺失 hall_name，直接改为显式 CROSS/UNION 更安全
+      const byP = new Map<string, DispatchTopStoreDto[]>();
+      for (const r of detailRes.rows) {
+        if (!r.hall_id || !r.hall_name) continue;
+        const pid = String(r.product_id);
+        let arr = byP.get(pid);
+        if (!arr) { arr = []; byP.set(pid, arr); }
+        arr.push({
+          hallId: String(r.hall_id),
+          hallName: String(r.hall_name),
+          sold: num(r.sold),
+          stock: num(r.stock),
+          avgPrice: nullableNum(r.avg_price),
+        });
+      }
+
+      for (const pid of pageProductIds) {
+        const list = byP.get(pid) ?? [];
+        const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || a.stock - b.stock).slice(0, 2);
+        const topPrice = [...list].filter(s => s.sold >= 2 && s.avgPrice !== null).sort((a, b) => (b.avgPrice ?? 0) - (a.avgPrice ?? 0) || b.sold - a.sold).slice(0, 2);
+        const topPress = [...list].filter(s => s.stock > 0).sort((a, b) => b.stock - a.stock || a.sold - b.sold).slice(0, 2);
+        topByProduct.set(pid, { topSold, topPrice, topPress });
+      }
+    }
+
+    const items: DispatchReferenceItemDto[] = pageRows.map(r => {
+      const pid = String(r.product_id);
+      const top = topByProduct.get(pid);
+      const avgP = nullableNum(r.avg_price);
+      const stAvgP = nullableNum(r.store_avg_price);
+      const priceDiff = avgP !== null && stAvgP !== null ? Math.round((stAvgP - avgP) * 10) / 10 : null;
+      return {
+        productId: pid,
+        productCode: String(r.product_code),
+        productName: String(r.product_name),
+        categoryName: r.category_name ? String(r.category_name) : null,
+        whStock: num(r.wh_stock),
+        allStoreStock: num(r.all_store_stock),
+        sold: num(r.sold),
+        soldHalls: num(r.sold_halls),
+        purchasePrice: nullableNum(r.purchase_price),
+        avgPrice: avgP,
+        lastShipDate: dateStr(r.last_ship_date),
+        daysSinceShip: nullableNum(r.days_since_ship),
+        topSoldStores: top?.topSold ?? [],
+        topPriceStores: top?.topPrice ?? [],
+        topPressStores: top?.topPress ?? [],
+        storeStock: nullableNum(r.store_stock),
+        storeSold: nullableNum(r.store_sold),
+        storeAvgPrice: stAvgP,
+        priceDiff,
+      };
+    });
+
+    return {
+      mode: targetHallId ? "STORE" : "ALL",
+      hallId: targetHallId,
+      hallName: targetHallName,
+      tab: filter.tab,
+      days,
+      primaryCount,
+      secondaryCount,
+      total,
+      page,
+      pageSize,
+      items,
+    };
+  }
+
+  async getProductHalls(productId: string, days: DispatchDays): Promise<DispatchProductHallsDto | null> {
+    if (!UUID_RE.test(productId)) return null;
+    const src = await this.resolveSourceWarehouse();
+    const pRes = await this.query(
+      `SELECT p.id, p.product_code, p.name, pc.name AS category_name, p.purchase_price,
+              COALESCE((
+                SELECT SUM(ib.quantity)::bigint
+                FROM naijue_erp.inventory_balance ib
+                JOIN naijue_erp.sku s ON s.id = ib.sku_id
+                WHERE s.product_id = p.id AND $2::uuid IS NOT NULL AND ib.warehouse_id = $2::uuid
+              ), 0) AS wh_stock
+       FROM naijue_erp.product p
+       LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
+       WHERE p.id = $1::uuid AND p.deleted_at IS NULL`,
+      [productId, src.warehouseId],
+    );
+    const p = pRes.rows[0];
+    if (!p) return null;
+
+    const hRes = await this.query(
+      `WITH retail_halls AS (
+         SELECT h.id, h.name,
+                COALESCE(h.default_sales_warehouse_id, (
+                  SELECT w.id FROM naijue_erp.warehouse w
+                  WHERE w.hall_id = h.id AND w.enabled = true
+                  ORDER BY w.name ASC LIMIT 1
+                )) AS default_warehouse_id
+         FROM naijue_erp.hall h
+         WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid)
+       ),
+       st_stock AS (
+         SELECT w.hall_id, SUM(ib.quantity)::bigint AS qty
+         FROM naijue_erp.inventory_balance ib
+         JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
+         JOIN retail_halls rh ON rh.id = w.hall_id
+         JOIN naijue_erp.sku s ON s.id = ib.sku_id
+         WHERE s.product_id = $2::uuid
+         GROUP BY w.hall_id
+       ),
+       st_sales AS (
+         SELECT sh.hall_id,
+                SUM(sl.quantity)::bigint AS sold,
+                SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+         FROM naijue_erp.sales_header sh
+         JOIN retail_halls rh ON rh.id = sh.hall_id
+         JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
+         JOIN naijue_erp.sku s ON s.id = sl.sku_id
+         WHERE sh.status = 'APPROVED'
+           AND sh.business_date >= CURRENT_DATE - make_interval(days => $3::int)
+           AND COALESCE(sl.is_gift, false) = false
+           AND s.product_id = $2::uuid
+         GROUP BY sh.hall_id
+       )
+       SELECT rh.id AS hall_id, rh.name AS hall_name, rh.default_warehouse_id,
+              COALESCE(sl.sold, 0)::bigint AS sold,
+              COALESCE(ss.qty, 0)::bigint AS stock,
+              COALESCE(sl.net_amt, 0)::numeric(18,2) AS net_amt,
+              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price
+       FROM retail_halls rh
+       LEFT JOIN st_stock ss ON ss.hall_id = rh.id
+       LEFT JOIN st_sales sl ON sl.hall_id = rh.id
+       WHERE COALESCE(sl.sold, 0) <> 0 OR COALESCE(ss.qty, 0) > 0
+       ORDER BY COALESCE(sl.sold, 0) DESC, COALESCE(ss.qty, 0) DESC, rh.name ASC`,
+      [src.hallId, productId, days],
+    );
+
+    let totalSold = 0;
+    let totalAmt = 0;
+    let totalStock = 0;
+    let soldHalls = 0;
+    const stores = hRes.rows.map(r => {
+      const sold = num(r.sold);
+      const stock = num(r.stock);
+      const amt = num(r.net_amt);
+      totalSold += sold;
+      totalAmt += amt;
+      totalStock += stock;
+      if (sold > 0) soldHalls++;
+      return {
+        hallId: String(r.hall_id),
+        hallName: String(r.hall_name),
+        defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
+        sold,
+        stock,
+        avgPrice: nullableNum(r.avg_price),
+      };
+    });
+
+    return {
+      productId: String(p.id),
+      productCode: String(p.product_code),
+      productName: String(p.name),
+      categoryName: p.category_name ? String(p.category_name) : null,
+      whStock: num(p.wh_stock),
+      allStoreStock: totalStock,
+      sold: totalSold,
+      soldHalls,
+      purchasePrice: nullableNum(p.purchase_price),
+      avgPrice: totalSold > 0 ? Math.round((totalAmt / totalSold) * 10) / 10 : null,
+      stores,
+    };
+  }
+
+  async getSkuMatrix(hallId: string, productIds: readonly string[]): Promise<DispatchSkuMatrixResultDto | null> {
+    if (!UUID_RE.test(hallId)) return null;
+    const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 50);
+    const src = await this.resolveSourceWarehouse();
+    const hallRes = await this.query(
+      `SELECT h.id, h.name,
+              COALESCE(h.default_sales_warehouse_id, (
+                SELECT w.id FROM naijue_erp.warehouse w
+                WHERE w.hall_id = h.id AND w.enabled = true
+                ORDER BY w.name ASC LIMIT 1
+              )) AS target_warehouse_id
+       FROM naijue_erp.hall h
+       WHERE h.id = $1::uuid AND h.enabled = true`,
+      [hallId],
+    );
+    const hRow = hallRes.rows[0];
+    if (!hRow) return null;
+    const targetWarehouseId = hRow.target_warehouse_id ? String(hRow.target_warehouse_id) : null;
+
+    if (validIds.length === 0) {
+      return {
+        hallId,
+        hallName: String(hRow.name),
+        targetWarehouseId,
+        sourceWarehouseId: src.warehouseId,
+        sourceWarehouseName: src.warehouseName,
+        products: [],
+      };
+    }
+
+    const res = await this.query(
+      `SELECT p.id AS product_id, p.product_code, p.name AS product_name, p.size_group_id,
+              s.id AS sku_id, col.name AS color_name, fit.name AS fit_name,
+              sz.id AS size_id, sz.name AS size_name,
+              COALESCE(sgm.display_order, 999)::int AS display_order,
+              COALESCE(ib_wh.quantity, 0)::bigint AS wh_stock,
+              COALESCE(ib_st.quantity, 0)::bigint AS store_stock
+       FROM naijue_erp.sku s
+       JOIN naijue_erp.product p ON p.id = s.product_id
+       JOIN naijue_erp.color col ON col.id = s.color_id
+       LEFT JOIN naijue_erp.fit fit ON fit.id = s.fit_id
+       JOIN naijue_erp.size sz ON sz.id = s.size_id
+       LEFT JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id = p.size_group_id AND sgm.size_id = s.size_id
+       LEFT JOIN naijue_erp.inventory_balance ib_wh ON $2::uuid IS NOT NULL AND ib_wh.warehouse_id = $2::uuid AND ib_wh.sku_id = s.id
+       LEFT JOIN naijue_erp.inventory_balance ib_st ON $3::uuid IS NOT NULL AND ib_st.warehouse_id = $3::uuid AND ib_st.sku_id = s.id
+       WHERE s.product_id = ANY($1::uuid[])
+         AND s.enabled = true AND p.enabled = true AND p.deleted_at IS NULL
+       ORDER BY p.product_code ASC, col.name ASC, fit.name ASC NULLS FIRST, display_order ASC, sz.name ASC`,
+      [validIds, src.warehouseId, targetWarehouseId],
+    );
+
+    const byProd = new Map<string, {
+      productId: string;
+      productCode: string;
+      productName: string;
+      sizeGroupId: string;
+      sizeOrder: Map<string, number>;
+      rows: Map<string, { colorName: string; fitName: string | null; sizes: { skuId: string; sizeId: string; sizeName: string; displayOrder: number; whStock: number; storeStock: number }[] }>;
+    }>();
+
+    for (const r of res.rows) {
+      const pid = String(r.product_id);
+      let entry = byProd.get(pid);
+      if (!entry) {
+        entry = {
+          productId: pid,
+          productCode: String(r.product_code),
+          productName: String(r.product_name),
+          sizeGroupId: String(r.size_group_id),
+          sizeOrder: new Map(),
+          rows: new Map(),
+        };
+        byProd.set(pid, entry);
+      }
+      const szName = String(r.size_name);
+      const ord = num(r.display_order);
+      if (!entry.sizeOrder.has(szName) || ord < entry.sizeOrder.get(szName)!) {
+        entry.sizeOrder.set(szName, ord);
+      }
+      const cn = String(r.color_name);
+      const fn = r.fit_name ? String(r.fit_name) : null;
+      const rk = `${cn}||${fn ?? ""}`;
+      let row = entry.rows.get(rk);
+      if (!row) {
+        row = { colorName: cn, fitName: fn, sizes: [] };
+        entry.rows.set(rk, row);
+      }
+      row.sizes.push({
+        skuId: String(r.sku_id),
+        sizeId: String(r.size_id),
+        sizeName: szName,
+        displayOrder: ord,
+        whStock: num(r.wh_stock),
+        storeStock: num(r.store_stock),
+      });
+    }
+
+    const products: DispatchProductSkuMatrixDto[] = validIds
+      .map(id => byProd.get(id))
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .map(entry => {
+        const sizeNames = [...entry.sizeOrder.entries()]
+          .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
+          .map(([name]) => name);
+        const rows: DispatchSkuColorRowDto[] = [...entry.rows.values()];
+        return {
+          productId: entry.productId,
+          productCode: entry.productCode,
+          productName: entry.productName,
+          sizeGroupId: entry.sizeGroupId,
+          sizeNames,
+          rows,
+        };
+      });
+
+    return {
+      hallId,
+      hallName: String(hRow.name),
+      targetWarehouseId,
+      sourceWarehouseId: src.warehouseId,
+      sourceWarehouseName: src.warehouseName,
+      products,
+    };
+  }
+
+  async getReplenishmentHints(hallId: string, productIds: readonly string[], days: DispatchDays): Promise<readonly DispatchReplenishmentHintDto[]> {
+    if (!UUID_RE.test(hallId)) return [];
+    const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 100);
+    if (!validIds.length) return [];
+    const src = await this.resolveSourceWarehouse();
+
+    const res = await this.query(
+      `WITH retail_halls AS (
+         SELECT id FROM naijue_erp.hall
+         WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
+       ),
+       st_stock AS (
+         SELECT s.product_id, SUM(ib.quantity)::bigint AS qty
+         FROM naijue_erp.inventory_balance ib
+         JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true AND w.hall_id = $2::uuid
+         JOIN naijue_erp.sku s ON s.id = ib.sku_id
+         WHERE s.product_id = ANY($3::uuid[])
+         GROUP BY s.product_id
+       ),
+       st_sales AS (
+         SELECT s.product_id,
+                SUM(sl.quantity)::bigint AS sold,
+                SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+         FROM naijue_erp.sales_header sh
+         JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
+         JOIN naijue_erp.sku s ON s.id = sl.sku_id
+         WHERE sh.status = 'APPROVED'
+           AND sh.hall_id = $2::uuid
+           AND sh.business_date >= CURRENT_DATE - make_interval(days => $4::int)
+           AND COALESCE(sl.is_gift, false) = false
+           AND s.product_id = ANY($3::uuid[])
+         GROUP BY s.product_id
+       ),
+       all_sales AS (
+         SELECT s.product_id,
+                SUM(sl.quantity)::bigint AS sold,
+                SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+         FROM naijue_erp.sales_header sh
+         JOIN retail_halls rh ON rh.id = sh.hall_id
+         JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
+         JOIN naijue_erp.sku s ON s.id = sl.sku_id
+         WHERE sh.status = 'APPROVED'
+           AND sh.business_date >= CURRENT_DATE - make_interval(days => $4::int)
+           AND COALESCE(sl.is_gift, false) = false
+           AND s.product_id = ANY($3::uuid[])
+         GROUP BY s.product_id
+       ),
+       last_ship AS (
+         SELECT s.product_id, MAX(th.business_date) AS last_ship_date
+         FROM naijue_erp.transfer_header th
+         JOIN naijue_erp.warehouse tw ON tw.id = th.to_warehouse_id AND tw.hall_id = $2::uuid
+         JOIN naijue_erp.transfer_line tl ON tl.transfer_id = th.id AND tl.is_current = true
+         JOIN naijue_erp.sku s ON s.id = tl.sku_id
+         WHERE th.status = 'APPROVED'
+           AND tl.quantity > 0
+           AND s.product_id = ANY($3::uuid[])
+         GROUP BY s.product_id
+       )
+       SELECT pid AS product_id,
+              COALESCE(sl.sold, 0)::bigint AS store_sold,
+              COALESCE(ss.qty, 0)::bigint AS store_stock,
+              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS store_avg_price,
+              CASE WHEN COALESCE(asl.sold, 0) > 0 THEN ROUND(asl.net_amt / asl.sold, 1) ELSE NULL END AS all_avg_price,
+              ls.last_ship_date,
+              CASE WHEN ls.last_ship_date IS NOT NULL THEN (CURRENT_DATE - ls.last_ship_date)::int ELSE NULL END AS days_since_ship
+       FROM unnest($3::uuid[]) AS pid
+       LEFT JOIN st_stock ss ON ss.product_id = pid
+       LEFT JOIN st_sales sl ON sl.product_id = pid
+       LEFT JOIN all_sales asl ON asl.product_id = pid
+       LEFT JOIN last_ship ls ON ls.product_id = pid`,
+      [src.hallId, hallId, validIds, days],
+    );
+
+    return res.rows.map(r => ({
+      productId: String(r.product_id),
+      storeSold: num(r.store_sold),
+      storeStock: num(r.store_stock),
+      storeAvgPrice: nullableNum(r.store_avg_price),
+      allAvgPrice: nullableNum(r.all_avg_price),
+      lastShipDate: dateStr(r.last_ship_date),
+      daysSinceShip: nullableNum(r.days_since_ship),
+    }));
+  }
+}

@@ -13,6 +13,8 @@ import { FinderMatch } from './product-finder-presentation.tsx';
 import { ProposalTrigger } from './proposal-picker.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentShipModal, ReplenishmentTransferModal } from './replenishment-modals.tsx';
 import { SourceSingle } from './source-controls.tsx';
+import type { DispatchReplenishmentHintDto } from '../../../../../../packages/application/src/dispatch-reference-contracts.ts';
+import { createDispatchReferenceHttpClient } from '../dispatch/api.ts';
 
 interface PendingTransferDraftReq { ownerAccountId: string; sig: string; key: string; lines: readonly { readonly skuId: string; readonly quantity: number }[] }
 const transferReqStorageKey = (accountId: string, orderId: string) => `naijue.replenish.transfer.req.${accountId}.${orderId}`;
@@ -32,6 +34,7 @@ function saveTransferReqKey(accountId: string, orderId: string, val: PendingTran
 export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; scope: ReadScope; httpOptions: HttpQueryOptions; client: ReplenishmentHttpClient; viewProduct?: (product: { id: string; label: string }) => void; newRequestKey: () => string; onWritingChange?: (writing: boolean) => void; onWithdrawFailed?: (item: { id: string; number: string }) => void; onWithdrawSucceeded?: (id: string) => void; back: () => void; openTransferEdit: (transferId: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
   const isSales = p.role === 'SALESPERSON';
   const [order, setOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [error, setError] = useState(''), [tick, setTick] = useState(0);
+  const [hintsByProduct, setHintsByProduct] = useState<Readonly<Record<string, DispatchReplenishmentHintDto>>>({});
   const [shipOpen, setShipOpen] = useState(false), [printOpen, setPrintOpen] = useState(false), [logisticsOpen, setLogisticsOpen] = useState(false), [transferOpen, setTransferOpen] = useState(false);
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransferDraftReq | null>(() => loadTransferReqKey(p.accountId, p.id));
   const transferKeyRef = useRef<PendingTransferDraftReq | null>(pendingTransfer);
@@ -49,6 +52,23 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
     const waitMs = new Date(order.printReadyAt).getTime() - Date.now() + 800; if (waitMs <= 0) return;
     const t = window.setTimeout(() => setTick(v => v + 1), Math.min(waitMs, 3_600_000)); return () => window.clearTimeout(t);
   }, [order?.id, order?.printStatus, order?.printReadyAt, tick]);
+  useEffect(() => {
+    if (isSales || !order || !order.lines.length) { setHintsByProduct({}); return; }
+    const pids = [...new Set(order.lines.map(l => l.productId))];
+    const ac = new AbortController();
+    const signal = AbortSignal.any([p.scope.signal, ac.signal]);
+    const dispatchClient = createDispatchReferenceHttpClient(p.httpOptions);
+    void dispatchClient.getReplenishmentHints(order.hallId, pids, 90, signal).then(
+      r => {
+        if (signal.aborted) return;
+        const map: Record<string, DispatchReplenishmentHintDto> = {};
+        for (const h of r.hints) map[h.productId] = h;
+        setHintsByProduct(map);
+      },
+      () => { /* 审单提醒降级静默失败，不影响补货单主流程 */ },
+    );
+    return () => ac.abort();
+  }, [isSales, order?.id, order?.hallId, p.httpOptions, p.scope]);
 
   if (error) return <div className="iw-state" role="alert">{error} <button type="button" className="btn" onClick={() => setTick(v => v + 1)}>重试</button></div>;
   if (!order) return <PageLoadingSkeleton variant="form" title="查看补货单" label="正在读取补货单…" backAction={<DocumentDetailBack onBack={p.back} />} />;
@@ -113,7 +133,19 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
                 <thead><tr><th className="mx-product">款号／商品名称</th><th className="tc-color mx-color">颜色</th><th className="mx-fit-col">版型</th>{g.sizes.map(sz => <th key={sz} data-size-id={sz} style={{ textAlign: 'center' }}>{sz}</th>)}<th className="tc-subtotal">小计</th>{p.viewProduct && <th className="ui-action-cell">操作</th>}</tr></thead>
                 <tbody>{g.rows.map(r => (
                   <tr key={`${r.productId}-${r.colorName}-${r.fitName ?? ''}`}>
-                    <td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td>
+                    <td className="mx-product">
+                      <span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span>
+                      {!isSales && hintsByProduct[r.productId] && (() => {
+                        const h = hintsByProduct[r.productId]!;
+                        const isPress = h.storeStock >= 10 && h.storeSold === 0 && (h.daysSinceShip === null || h.daysSinceShip >= 30);
+                        const isOut = h.storeStock === 0 && h.storeSold > 0;
+                        const priceText = h.storeAvgPrice !== null ? ` · 均价 ¥${Number.isInteger(h.storeAvgPrice) ? h.storeAvgPrice : h.storeAvgPrice.toFixed(1)}` : '';
+                        const text = isPress
+                          ? `提醒：本店现压 ${h.storeStock} 件${h.daysSinceShip !== null ? `（${h.daysSinceShip}天前铺货）` : ''}，近90天卖 0 件`
+                          : `近90天本店卖 ${h.storeSold} 件${priceText} · 现存 ${h.storeStock} 件${isOut ? '（断货）' : ''}`;
+                        return <div style={{ fontSize: 11, marginTop: 2, color: isPress ? 'var(--ca-critical)' : isOut ? 'var(--ca-success)' : 'var(--ca-ink-3)' }}>{text}</div>;
+                      })()}
+                    </td>
                     <td className="tc-color mx-color">{r.colorName}</td><td className="mx-fit-col">{r.fitName || '—'}</td>
                     {g.sizes.map(sz => <td key={sz} style={{ textAlign: 'center', fontWeight: r.qtyBySize[sz] ? 600 : 400 }}>{r.qtyDisplayBySize[sz] || ''}</td>)}
                     <td className="tc-subtotal" style={{ fontWeight: 600 }}>{r.totalQuantity}</td>
