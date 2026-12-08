@@ -65,7 +65,16 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
       return;
     }
-    try { sessionStorage.setItem(storageKeyRef.current, JSON.stringify({ id, counts, attempted: Object.fromEntries(attemptedJobsRef.current.entries()) })); } catch { /* ignore */ }
+    try {
+      const existingRaw = sessionStorage.getItem(storageKeyRef.current);
+      if (existingRaw) {
+        const parsed = JSON.parse(existingRaw) as { id?: string };
+        if (parsed.id && parsed.id !== id) {
+          storageKeyRef.current = `${storageKeyRef.current}:${id}`;
+        }
+      }
+      sessionStorage.setItem(storageKeyRef.current, JSON.stringify({ id, counts, attempted: Object.fromEntries(attemptedJobsRef.current.entries()) }));
+    } catch { /* ignore */ }
   };
   const [uncertainSkuIds, setUncertainSkuIds] = useState<readonly string[]>([]);
   const [uncertainConfirmed, setUncertainConfirmed] = useState<Record<string, string>>({});
@@ -275,19 +284,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     const ctrl = new AbortController(); printAbortRef.current = ctrl;
     let sentThisRun = 0;
     try {
-      let activeSessionId = batchSessionId;
-      let baseCounts: Readonly<Record<string, number>> = printedCounts;
-      if (!hasAnyPrintProgress) {
-        const existing = loadSavedSessionForKey(storageKeyRef.current);
-        if (Object.values(existing.counts).some(v => v > 0) || Object.keys(existing.attempted).length > 0) {
-          activeSessionId = existing.id;
-          baseCounts = existing.counts;
-          setBatchSessionId(existing.id);
-          setPrintedCounts(existing.counts);
-          attemptedJobsRef.current = new Map(Object.entries(existing.attempted));
-        }
-      }
-      const confirmedCounts = await reconcileAttemptedJobs(ctrl.signal, baseCounts, activeSessionId);
+      const confirmedCounts = await reconcileAttemptedJobs(ctrl.signal, printedCounts, batchSessionId);
       const pending = visibleItems.filter(it => remQtyFor(it.skuId, it.quantity, confirmedCounts) > 0);
       if (pending.length === 0) { setSuccessMsg('经小助手核对，当前列表规格均已打印完成，无需重复出标'); return; }
       savePreferredLabelPrinter(batch.labelKind, printerName);
@@ -313,15 +310,15 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         const sizeText = formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName);
         const bcVal = isPrice ? it.mainBarcode : null;
         const printedBefore = Math.max(0, runningCounts[it.skuId] ?? 0);
-        const jobKey = `${activeSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${printedBefore}:${needQty}`;
+        const jobKey = `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${printedBefore}:${needQty}`;
         const prevKeys = attemptedJobsRef.current.get(it.skuId) ?? [];
-        if (!prevKeys.includes(jobKey)) { attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]); persistSession(activeSessionId, runningCounts); }
+        if (!prevKeys.includes(jobKey)) { attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]); persistSession(batchSessionId, runningCounts); }
         try {
           const res = await printLabelsViaBridge({ jobKey, printerName, labelKind: curBatch.labelKind, items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: needQty }] }, ctrl.signal);
           sentThisRun += res.printedCount;
           runningCounts[it.skuId] = Math.min(it.quantity, (runningCounts[it.skuId] ?? 0) + needQty);
           attemptedJobsRef.current.delete(it.skuId);
-          if (!ctrl.signal.aborted) { const snap = { ...runningCounts }; setPrintedCounts(snap); persistSession(activeSessionId, snap); }
+          if (!ctrl.signal.aborted) { const snap = { ...runningCounts }; setPrintedCounts(snap); persistSession(batchSessionId, snap); }
         } catch (printErr) {
           const pm = printErr instanceof Error ? printErr.message : '';
           if (pm.includes('阻止自动重打') || pm.includes('超时')) {
