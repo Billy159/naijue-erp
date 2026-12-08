@@ -199,6 +199,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           hallId: String(cfg.rows[0].hall_id),
         };
       }
+      return { warehouseId: null, warehouseName: "总仓", hallId: null };
     }
     const wh = await q(
       `SELECT id, name, hall_id
@@ -265,14 +266,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const src = await this.resolveSourceWarehouse();
     if (!src.warehouseId) return null;
     const res = await this.query(
-      `SELECT h.name AS hall_name,
-              COALESCE(dw.id, (
-                SELECT w.id FROM naijue_erp.warehouse w
-                WHERE w.hall_id = h.id AND w.enabled = true
-                ORDER BY w.name ASC LIMIT 1
-              )) AS target_warehouse_id
+      `SELECT h.name AS hall_name, dw.id AS target_warehouse_id
        FROM naijue_erp.hall h
-       LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true
+       LEFT JOIN naijue_erp.warehouse dw
+         ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true AND dw.hall_id = h.id
        WHERE h.id = $1::uuid AND h.enabled = true`,
       [hallId],
     );
@@ -298,8 +295,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     // 严格按 replenishment_config -> warehouse(ORDER BY id) -> hall 顺序仅加 FOR SHARE 锁：
     // 与仓库维护(warehouse FOR UPDATE -> hall FOR SHARE)同序，与营业厅维护(hall FOR UPDATE -> warehouse FOR SHARE)在 warehouse 上共享兼容，绝不死锁
     const reg = await client.query(`SELECT to_regclass('naijue_erp.replenishment_config') IS NOT NULL AS exists`);
+    const hasCfgTable = Boolean(reg.rows[0]?.exists);
     let cfgSourceId: string | null = null;
-    if (reg.rows[0]?.exists) {
+    if (hasCfgTable) {
       const cfg = await client.query(
         `SELECT source_warehouse_id FROM naijue_erp.replenishment_config WHERE id = 1 FOR SHARE`,
       );
@@ -310,10 +308,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        FROM naijue_erp.warehouse
        WHERE id IN ($1::uuid, $2::uuid)
           OR ($3::uuid IS NOT NULL AND id = $3::uuid)
-          OR hall_id = $4::uuid
        ORDER BY id ASC
        FOR SHARE`,
-      [fromWarehouseId, toWarehouseId, cfgSourceId, hallId],
+      [fromWarehouseId, toWarehouseId, cfgSourceId],
     );
     const whById = new Map<string, { readonly id: string; readonly name: string; readonly hallId: string; readonly enabled: boolean }>();
     for (const r of lockedWhRes.rows) {
@@ -326,9 +323,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
     const fromWh = whById.get(fromWarehouseId);
     const toWh = whById.get(toWarehouseId);
-    const activeCfgSourceId = cfgSourceId && whById.get(cfgSourceId)?.enabled ? cfgSourceId : null;
-    const fromValid = activeCfgSourceId
-      ? activeCfgSourceId === fromWarehouseId
+    const fromValid = hasCfgTable
+      ? cfgSourceId === fromWarehouseId && Boolean(fromWh?.enabled)
       : Boolean(fromWh?.enabled && fromWh.name.includes("多立方"));
 
     const hRes = await client.query(
@@ -349,16 +345,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       );
     }
     const defId = hRow.default_sales_warehouse_id ? String(hRow.default_sales_warehouse_id) : null;
-    const activeDefId = defId && whById.get(defId)?.enabled && whById.get(defId)?.hallId === hallId ? defId : null;
-    let expectedToId = activeDefId;
-    if (!expectedToId) {
-      const fbTo = await client.query(
-        `SELECT id FROM naijue_erp.warehouse WHERE hall_id = $1::uuid AND enabled = true ORDER BY name ASC LIMIT 1`,
-        [hallId],
-      );
-      expectedToId = fbTo.rows[0] ? String(fbTo.rows[0].id) : null;
-    }
-    const toValid = expectedToId === toWarehouseId && toWh.hallId === hallId;
+    const toValid = defId === toWarehouseId && toWh.hallId === hallId;
     if (!fromValid || !toValid) {
       throw new DispatchReferenceError(
         isRetry ? "WAREHOUSE_CONFIG_CHANGED_RETRY" : "WAREHOUSE_CONFIG_CHANGED",
@@ -1063,14 +1050,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 200);
     const src = await this.resolveSourceWarehouse();
     const hallRes = await this.query(
-      `SELECT h.id, h.name,
-              COALESCE(dw.id, (
-                SELECT w.id FROM naijue_erp.warehouse w
-                WHERE w.hall_id = h.id AND w.enabled = true
-                ORDER BY w.name ASC LIMIT 1
-              )) AS target_warehouse_id
+      `SELECT h.id, h.name, dw.id AS target_warehouse_id
        FROM naijue_erp.hall h
-       LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true
+       LEFT JOIN naijue_erp.warehouse dw
+         ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true AND dw.hall_id = h.id
        WHERE h.id = $1::uuid AND h.enabled = true`,
       [hallId],
     );
