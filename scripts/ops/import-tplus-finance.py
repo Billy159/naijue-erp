@@ -434,16 +434,20 @@ def match_max_bipartite(doc_ids: list[str], adj: dict[str, list[str]]) -> dict[s
     return {doc_id: cand_id for cand_id, doc_id in match_to_doc.items()}
 
 
-MIRROR_TS_WINDOW_DAYS = 10.0 / 86400.0  # 10 seconds in Excel serial days (parse_excel_ts unit)
+# 10 seconds + 1ms tolerance in Excel serial days (avoids float64 subtraction overshoot at exact 10s intervals)
+MIRROR_TS_WINDOW_DAYS = (10.0 + 1e-3) / 86400.0
 
 
-def find_infeasible_cap_item(
+def analyze_cap_flow(
     cap_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]],
     cap_remaining: dict[str, Decimal],
-) -> tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]], Decimal] | None:
-    """Verify via exact Edmonds-Karp max-flow whether all items fit within source-doc remaining capacities."""
+) -> tuple[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]], Decimal] | None, set[str]]:
+    """Verify via exact Edmonds-Karp max-flow whether all items fit within source-doc remaining capacities.
+
+    Returns (witness_infeasible_item_or_None, bottleneck_cand_ids_in_min_cut).
+    """
     if not cap_items:
-        return None
+        return (None, set())
     items = sorted(cap_items, key=lambda x: x[0]["num"])
     all_decs: list[Decimal] = [item[3] for item in items] + list(cap_remaining.values())
     scale_exp = max(
@@ -482,15 +486,15 @@ def find_infeasible_cap_item(
         doc_node = 1 + i
         doc_edges.append(add_edge(source, doc_node, need_u))
         for cand in matched_cands:
-            c_u = to_units(cap_remaining[cand["id"]])
-            if c_u > 0:
-                add_edge(doc_node, 1 + m + cand_idx[cand["id"]], min(need_u, c_u))
+            if need_u > 0:
+                add_edge(doc_node, 1 + m + cand_idx[cand["id"]], need_u)
     for cid, idx in cand_idx.items():
         c_u = to_units(cap_remaining[cid])
         if c_u > 0:
             add_edge(1 + m + idx, sink, c_u)
 
     flow = 0
+    last_parent_node = [-1] * (sink + 1)
     while flow < total_need:
         parent_node = [-1] * (sink + 1)
         parent_edge = [-1] * (sink + 1)
@@ -503,6 +507,7 @@ def find_infeasible_cap_item(
                     parent_node[v] = u
                     parent_edge[v] = ei
                     q.append(v)
+        last_parent_node = parent_node
         if parent_node[sink] < 0:
             break
         push = total_need - flow
@@ -523,13 +528,23 @@ def find_infeasible_cap_item(
         flow += push
 
     if flow == total_need:
-        return None
+        return (None, set())
+    bottleneck_cands: set[str] = {
+        cid for cid, idx in cand_idx.items() if last_parent_node[1 + m + idx] >= 0
+    }
     for i, item in enumerate(items):
         if doc_edges[i][1] > 0:
             avail = sum((cap_remaining[c["id"]] for c in item[4]), Decimal("0.00"))
-            return (*item, avail)
+            return ((*item, avail), bottleneck_cands)
     avail = sum((cap_remaining[c["id"]] for c in items[0][4]), Decimal("0.00"))
-    return (*items[0], avail)
+    return ((*items[0], avail), bottleneck_cands)
+
+
+def find_infeasible_cap_item(
+    cap_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]],
+    cap_remaining: dict[str, Decimal],
+) -> tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]], Decimal] | None:
+    return analyze_cap_flow(cap_items, cap_remaining)[0]
 
 
 class FinanceImporter:
@@ -2050,10 +2065,11 @@ class FinanceImporter:
             ],
             key=lambda d: (d["created_ts"], d["num"]),
         )
-        # Pre-compute same-day explicit-ref demand per source candidate so <=50% partial-cash
-        # follow-up payments (e.g. 100/50 PO + single 50 follow-up) are not mistaken for mirrors,
-        # while true mirrors (>total, excess combined payments, or tight T+ auto-gen timestamp) still dedup.
-        pay_cand_ref_totals: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
+        # Pre-compute bottleneck source candidates via exact max-flow so <=50% partial-cash
+        # follow-up payments (including repeated source numbers) are never mistaken for mirrors
+        # when all follow-ups fit within combined remaining capacity.
+        pay_pre_remaining: dict[str, Decimal] = {}
+        pay_pre_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
         for doc in parsed_docs:
             if doc["btype"] != "普通付款" or len(doc["explicit_refs"]) != 1 or doc["explicit_refs"][0][0] not in (None, "PO", "FY"):
                 continue
@@ -2076,18 +2092,30 @@ class FinanceImporter:
                 cands = self.expense_cash_docs_by_num.get(ref_num, [])
             else:
                 cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
-            for cand in cands:
-                if (
-                    _pay_dept_matches(doc, cand)
-                    and cand["bdate"] == doc["bdate"]
-                    and cand["party_kind"] == doc["party"][0]
-                    and cand["party_id"] == doc["party"][1]
-                    and (
-                        (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
-                        or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
-                    )
-                ):
-                    pay_cand_ref_totals[cand["id"]] += need_amt
+            matched_pre = [
+                cand for cand in cands
+                if _pay_dept_matches(doc, cand)
+                and cand["bdate"] == doc["bdate"]
+                and cand["party_kind"] == doc["party"][0]
+                and cand["party_id"] == doc["party"][1]
+                and (
+                    (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
+                    or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
+                )
+            ]
+            if not matched_pre or any(c.get("doc_total") is None for c in matched_pre):
+                continue
+            for cand in matched_pre:
+                cid = cand["id"]
+                if cid not in pay_pre_remaining:
+                    c_tot = cand["doc_total"]
+                    c_cash = cand["cash_total"]
+                    if (c_tot > 0 and c_cash > 0) or (c_tot < 0 and c_cash < 0):
+                        pay_pre_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
+                    else:
+                        pay_pre_remaining[cid] = Decimal("0.00")
+            pay_pre_items.append((doc, ref_num, dir_amt, need_amt, matched_pre))
+        pay_excess_cand_ids = analyze_cap_flow(pay_pre_items, pay_pre_remaining)[1]
 
         def _pay_can_dedup_cand(doc: dict[str, Any], cand: dict[str, Any], *, is_pass1: bool) -> bool:
             if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - 0.0001:
@@ -2098,7 +2126,7 @@ class FinanceImporter:
             if c_tot is None or abs(c_cash) + abs(fk_cash) > abs(c_tot):
                 return True
             # Partial cash <= 50% of doc_total: require T+ auto-mirror signal (same note + valid btype_code)
-            # AND either tight auto-gen timestamp (<=10s) or combined explicit-ref demand exceeding doc_total.
+            # AND either tight auto-gen timestamp (<=10s) or max-flow bottleneck excess on this candidate.
             if doc["fk_note"] != cand["note"]:
                 return False
             if doc["btype_code"] and doc["btype_code"] != "35":
@@ -2109,7 +2137,7 @@ class FinanceImporter:
                 and -0.0001 <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
             ):
                 return True
-            if is_pass1 and abs(c_cash) + pay_cand_ref_totals.get(cand["id"], Decimal("0.00")) > abs(c_tot):
+            if is_pass1 and cand["id"] in pay_excess_cand_ids:
                 return True
             return False
 
@@ -2447,7 +2475,8 @@ class FinanceImporter:
             ],
             key=lambda d: (d["created_ts"], d["num"]),
         )
-        rcpt_cand_ref_totals: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
+        rcpt_pre_remaining: dict[str, Decimal] = {}
+        rcpt_pre_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
         for doc in parsed_docs:
             if (
                 doc["btype"] != "普通收款"
@@ -2469,18 +2498,30 @@ class FinanceImporter:
                 dir_amt = doc["disc_raw"]
                 need_amt = abs(doc["disc_raw"])
             _ref_kind, ref_num = doc["explicit_refs"][0]
-            for cand in self.sales_docs_by_number.get(ref_num, []):
-                if (
-                    not (doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"])
-                    and not (doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"])
-                    and cand["business_date"] == doc["bdate"]
-                    and cand["customer_id"] == doc["party"][1]
-                    and (
-                        (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
-                        or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
-                    )
-                ):
-                    rcpt_cand_ref_totals[cand["id"]] += need_amt
+            matched_pre = [
+                cand for cand in self.sales_docs_by_number.get(ref_num, [])
+                if not (doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"])
+                and not (doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"])
+                and cand["business_date"] == doc["bdate"]
+                and cand["customer_id"] == doc["party"][1]
+                and (
+                    (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
+                    or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
+                )
+            ]
+            if not matched_pre or any(c.get("doc_total") is None for c in matched_pre):
+                continue
+            for cand in matched_pre:
+                cid = cand["id"]
+                if cid not in rcpt_pre_remaining:
+                    c_tot = cand["doc_total"]
+                    c_cash = cand["cash_total"]
+                    if (c_tot > 0 and c_cash > 0) or (c_tot < 0 and c_cash < 0):
+                        rcpt_pre_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
+                    else:
+                        rcpt_pre_remaining[cid] = Decimal("0.00")
+            rcpt_pre_items.append((doc, ref_num, dir_amt, need_amt, matched_pre))
+        rcpt_excess_cand_ids = analyze_cap_flow(rcpt_pre_items, rcpt_pre_remaining)[1]
 
         def _rcpt_can_dedup_cand(doc: dict[str, Any], cand: dict[str, Any], *, is_pass1: bool) -> bool:
             if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - 0.0001:
@@ -2500,7 +2541,7 @@ class FinanceImporter:
                 and -0.0001 <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
             ):
                 return True
-            if is_pass1 and abs(c_cash) + rcpt_cand_ref_totals.get(cand["id"], Decimal("0.00")) > abs(c_tot):
+            if is_pass1 and cand["id"] in rcpt_excess_cand_ids:
                 return True
             return False
 
