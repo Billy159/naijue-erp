@@ -79,8 +79,10 @@ function signedAmount(raw: string | null | undefined): bigint {
   const abs = amount(neg ? trimmed.slice(1) : trimmed);
   return neg ? -abs : abs;
 }
-export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailPrice'>): string | null {
-  return product.retailPrice;
+// Business rule: reference column & discount basis always use retailPrice ("参考零售价"),
+// falling back to customerPrice only when a product has no retailPrice at all.
+export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice'>): string | null {
+  return product.retailPrice !== null ? product.retailPrice : (product.customerPrice ?? null);
 }
 export function effectiveLineEditProduct(edit: NonNullable<SalesProposalSnapshot['lineEdit']>): CurrentFormProduct {
   return edit.original.sourceLine && edit.sku?.id === edit.original.sourceLine.skuId ? edit.original.product : edit.product;
