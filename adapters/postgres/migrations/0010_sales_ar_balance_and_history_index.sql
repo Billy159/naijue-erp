@@ -88,4 +88,31 @@ END;
 $$;
 ALTER FUNCTION naijue_erp.lock_customer_credit_on_status_change() OWNER TO erp35_owner_20261110_r3;
 
+-- Serialize customer-facing finance_document status transitions with sales_header credit checks
+-- using the exact same per-customer advisory lock key.
+CREATE OR REPLACE FUNCTION naijue_erp.lock_customer_credit_on_finance_change() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
+    AS $$
+BEGIN
+  IF NEW.party_kind = 'CUSTOMER'
+    AND NEW.party_id IS NOT NULL
+    AND NEW.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')
+    AND (
+      (TG_OP = 'INSERT' AND NEW.status = 'APPROVED')
+      OR (TG_OP = 'UPDATE' AND (OLD.status = 'APPROVED' OR NEW.status = 'APPROVED') AND OLD.status IS DISTINCT FROM NEW.status)
+    ) THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('naijue:customer-credit:' || NEW.party_id::text, 0));
+  END IF;
+  RETURN NEW;
+END;
+$$;
+ALTER FUNCTION naijue_erp.lock_customer_credit_on_finance_change() OWNER TO erp35_owner_20261110_r3;
+
+DROP TRIGGER IF EXISTS trg_finance_document_customer_credit_lock ON naijue_erp.finance_document;
+CREATE TRIGGER trg_finance_document_customer_credit_lock
+  BEFORE INSERT OR UPDATE ON naijue_erp.finance_document
+  FOR EACH ROW
+  EXECUTE FUNCTION naijue_erp.lock_customer_credit_on_finance_change();
+
 COMMIT;
