@@ -106,21 +106,27 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       return store.getMeta();
     });
 
+    const singleQueryStr = (v: unknown, field: string): string => {
+      if (v === undefined || v === null) return "";
+      if (typeof v !== "string") throw new DispatchReferenceError("INVALID_QUERY", `查询参数 ${field} 不支持重复传参`);
+      return v.trim();
+    };
+
     app.get("/dispatch-reference/list", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
-      const q = (req.query ?? {}) as Record<string, string | undefined>;
-      const hallId = q.hallId?.trim() || null;
-      const rawPs = Number(q.pageSize ?? 50);
+      const q = (req.query ?? {}) as Record<string, unknown>;
+      const hallId = singleQueryStr(q.hallId, "hallId") || null;
+      const rawPs = Number(singleQueryStr(q.pageSize, "pageSize") || "50");
       const pageSize = rawPs === 20 || rawPs === 100 ? rawPs : 50;
       return store.queryList({
         hallId,
-        tab: parseTab(q.tab, Boolean(hallId)),
-        keyword: q.keyword?.trim() || null,
-        categoryId: q.categoryId?.trim() || null,
-        days: parseDays(q.days),
-        inStockOnly: q.inStockOnly !== "false",
-        sortBy: parseSort(q.sortBy),
-        page: Math.max(1, Number(q.page ?? 1) || 1),
+        tab: parseTab(singleQueryStr(q.tab, "tab") || undefined, Boolean(hallId)),
+        keyword: singleQueryStr(q.keyword, "keyword") || null,
+        categoryId: singleQueryStr(q.categoryId, "categoryId") || null,
+        days: parseDays(singleQueryStr(q.days, "days") || undefined),
+        inStockOnly: singleQueryStr(q.inStockOnly, "inStockOnly") !== "false",
+        sortBy: parseSort(singleQueryStr(q.sortBy, "sortBy") || undefined),
+        page: Math.max(1, Number(singleQueryStr(q.page, "page") || "1") || 1),
         pageSize,
       });
     });
@@ -128,7 +134,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
     app.get("/dispatch-reference/product/:productId/halls", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
       const productId = String((req.params as { productId?: string }).productId ?? "").trim();
-      const days = parseDays((req.query as { days?: string } | undefined)?.days);
+      const q = (req.query ?? {}) as Record<string, unknown>;
+      const days = parseDays(singleQueryStr(q.days, "days") || undefined);
       const data = await store.getProductHalls(productId, days);
       if (!data) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "商品不存在" } });
       return data;

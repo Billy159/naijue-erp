@@ -760,7 +760,7 @@ export function DispatchReferencePage(p: {
     if (!drawerData) return [];
     const effStock = (s: { readonly stock: number | null; readonly knownStock?: number }) => s.stock ?? s.knownStock ?? -1;
     return [...drawerData.stores].sort((a, b) => {
-      if (drawerSort === 'price') return (b.rawAvgPrice ?? b.avgPrice ?? -1) - (a.rawAvgPrice ?? a.avgPrice ?? -1) || b.sold - a.sold;
+      if (drawerSort === 'price') return (b.rawAvgPrice ?? b.avgPrice ?? Number.NEGATIVE_INFINITY) - (a.rawAvgPrice ?? a.avgPrice ?? Number.NEGATIVE_INFINITY) || b.sold - a.sold;
       if (drawerSort === 'stock') return effStock(b) - effStock(a) || a.sold - b.sold;
       return b.sold - a.sold || effStock(b) - effStock(a);
     });
