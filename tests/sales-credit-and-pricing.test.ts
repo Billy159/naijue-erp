@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PostgresSalesQueryReader } from "../adapters/postgres/src/sales-query-reader.ts";
 import { currentCustomerRecommendationWire, currentProductPricingWire } from "../apps/api/src/current-form-http.ts";
-import { defaultDealPriceForProduct, isNonRetailCustomer, salesProposalBelowMinimumLines, salesProposalCreditStatus } from "../apps/web/src/current-form/sales-proposal.ts";
+import { defaultDealPriceForProduct, isNonRetailCustomer, productReferencePrice, salesProposalBelowMinimumLines, salesProposalCreditStatus } from "../apps/web/src/current-form/sales-proposal.ts";
 import { parseCustomerCreditLimit, parseCustomerPriceTier, customerPriceTierShortLabel } from "../packages/application/src/customer-pricing.ts";
 import { createNativeTransactionSalesBusinessRules, type NativeSalesReferenceFacts } from "../packages/application/src/sales-native-facts.ts";
 import { createSalesService } from "../packages/application/src/sales-service.ts";
@@ -157,6 +157,8 @@ test("retail vs non-retail balance visibility, default deal price priority, mini
   assert.equal(salesProposalCreditStatus({ customer: wholesaleNoTier, businessType: "SALE" }, null).showBalance, true);
 
   const prod = { retailPrice: "998.00", customerPrice: "235.00", priceFallbackToRetail: false, lastDealPrice: "200.00" };
+  assert.equal(productReferencePrice(prod), "998.00");
+  assert.equal(productReferencePrice({ retailPrice: null, customerPrice: "235.00" }), "235.00");
   assert.equal(defaultDealPriceForProduct(prod, retailCust, false), "");
   assert.equal(defaultDealPriceForProduct(prod, wholesaleTier, true), "");
   assert.equal(defaultDealPriceForProduct(prod, wholesaleNoTier, false), "200.00");

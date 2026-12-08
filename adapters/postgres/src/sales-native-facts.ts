@@ -188,12 +188,14 @@ export class PostgresNativeSalesFacts {
     // Real verifier must query persisted creation/import evidence here, on this
     // original transaction. Schema version or nullable values alone are not proof.
     await this.verifier(Object.freeze({ productIds: Object.freeze([...productIds]), query: this.query })); this.checkScope(h.id);
+    // Business rule: sales reference_price (and discount basis) always uses retail_price
+    // so the UI column stays "参考零售价" for all customers; fall back to tier price only if retail_price is absent.
     const effectiveTier = this.getActorRole?.() === "SALESPERSON" ? DEFAULT_CUSTOMER_PRICE_TIER : customerTier;
     const productFacts = [...products].map(([productId, row]) => {
       for (const field of CATALOGUE_PRICE_KEYS) amount(row[field]);
+      const retailPrice = amount(row.retail_price);
       const tierPrice = effectiveTier !== "retail_price" ? amount(row[effectiveTier]) : null;
-      const referencePrice = tierPrice !== null ? tierPrice : amount(row.retail_price);
-      return Object.freeze({ id: productId, enabled: booleanValue(row.enabled), referencePrice, minimumPrice: amount(row.minimum_price) });
+      return Object.freeze({ id: productId, enabled: booleanValue(row.enabled), referencePrice: retailPrice ?? tierPrice, minimumPrice: amount(row.minimum_price) });
     });
     const rawCodes = unique(current.flatMap(line => line.snapshot.barcode === null ? [] : [stringValue(line.snapshot.barcode)]));
     const barcodes: NativeSalesReferenceFacts["barcodes"][number][] = [];
