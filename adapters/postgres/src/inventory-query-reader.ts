@@ -332,7 +332,7 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
     [pageIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;
     bounded(skus, INVENTORY_READ_MAX_PAGE_SKUS); skuIds = skus.map(row => id("sku", row.id));
     if (includeOutputMeta && skuIds.length) {
-      for (const row of (await query(`/* inventory:main-barcodes */ SELECT b.sku_id, b.barcode FROM naijue_erp.sku_barcode b WHERE b.sku_id = ANY($1::uuid[]) AND b.enabled = true AND b.barcode_kind = 'MAIN' ORDER BY b.sku_id`, [skuIds])).rows) {
+      for (const row of (await query(`/* inventory:main-barcodes */ SELECT DISTINCT ON (b.sku_id) b.sku_id, b.barcode FROM naijue_erp.sku_barcode b WHERE b.sku_id = ANY($1::uuid[]) AND b.enabled = true AND b.barcode_kind IN ('MAIN', 'CONFIRMED_OLD') ORDER BY b.sku_id, CASE WHEN b.barcode_kind = 'MAIN' THEN 0 ELSE 1 END, b.barcode COLLATE "C", b.id`, [skuIds])).rows) {
         const skuId = id("sku", row.sku_id); integrity(!mainBarcodes.has(skuId), "Duplicate enabled main barcode for one SKU"); mainBarcodes.set(skuId, inlineMeta(row.barcode, INVENTORY_BARCODE_MAX_CHARS, false));
       }
     }
@@ -431,7 +431,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         let countProducts = 0, sum = 0n, unknown = 0, lastGroupRank: number | null = null, lastCode: string | null = null, lastId: string | null = null;
         for (let offset = 0; offset < exactTotal; offset += 100) {
           const batchRows = productRows.slice(offset, offset + 100), batchIds = productIds.slice(offset, offset + 100);
-          const skuRows = (await query(`/* inventory:output-skus */ SELECT s.id, s.product_id, s.color_id, s.fit_id, s.size_id, c.name AS color_name, f.name AS fit_name, sb.barcode AS main_barcode
+          const skuRows = (await query(`/* inventory:output-skus */ SELECT s.id, s.product_id, s.color_id, s.fit_id, s.size_id, c.name AS color_name, f.name AS fit_name, COALESCE(sb.barcode, (SELECT sb2.barcode FROM naijue_erp.sku_barcode sb2 WHERE sb2.sku_id = s.id AND sb2.enabled = true AND sb2.barcode_kind = 'CONFIRMED_OLD' ORDER BY sb2.barcode COLLATE "C", sb2.id LIMIT 1)) AS main_barcode
             FROM naijue_erp.sku s JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id JOIN naijue_erp.product p ON p.id = s.product_id
             LEFT JOIN naijue_erp.size_group_member m ON m.size_group_id = p.size_group_id AND m.size_id = s.size_id LEFT JOIN naijue_erp.sku_barcode sb ON sb.sku_id = s.id AND sb.enabled = true AND sb.barcode_kind = 'MAIN'
             WHERE s.product_id = ANY($1::uuid[]) AND (cardinality($2::uuid[]) = 0 OR s.fit_id = ANY($2::uuid[])) ORDER BY p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id LIMIT $3`, [batchIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;

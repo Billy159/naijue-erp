@@ -1015,10 +1015,8 @@ test("explicit existing-SKU main barcode rejects mixing, stale/invalid identity,
     await assert.rejects(f.service.executeV2(actor, input), { code: "PRODUCT_SCHEME_REQUIRED" });
     f.seed({ ...before, skus: [{ ...before.skus[0]!, enabled: false }] });
     await assert.rejects(f.service.executeV2(actor, input), { code: "PRODUCT_BARCODE_SKU_NOT_AVAILABLE" });
-    for (const enabled of [true, false]) {
-        f.seed({ ...before, barcodes: [{ ...before.barcodes[0]!, kind: "MAIN", enabled }] });
-        await assert.rejects(f.service.executeV2(actor, input), { code: "PRODUCT_BARCODE_MAIN_EXISTS" });
-    }
+    f.seed({ ...before, barcodes: [{ ...before.barcodes[0]!, kind: "MAIN", enabled: true }] });
+    await assert.rejects(f.service.executeV2(actor, input), { code: "PRODUCT_BARCODE_MAIN_EXISTS" });
     f.seed(before);
     f.setGlobalBarcodes([entry.barcode]);
     await assert.rejects(f.service.executeV2(actor, input), { code: "BARCODE_CONFLICT" });
@@ -1056,4 +1054,14 @@ test("legacy schemes skip auto-generating mixed-blood MAIN barcodes when enabled
         values: c.values, skus: [], barcodes: [], generateBarcodeSkuIds: original.skus.map(s => s.id),
     });
     assert.deepEqual(f.state()!.barcodes, [oldHangtag]);
+});
+test("explicit existing-SKU main barcode succeeds when previous MAIN barcode is disabled", async () => {
+    const { f, before, input } = await explicitMainFixture();
+    const disabledMain = { ...before.barcodes[0]!, kind: "MAIN" as const, enabled: false };
+    f.seed({ ...before, barcodes: [disabledMain] });
+    const result = await f.service.executeV2(actor, input);
+    assert.equal(result.version, 2);
+    const activeMains = f.state()!.barcodes.filter(b => b.kind === "MAIN" && b.enabled);
+    assert.equal(activeMains.length, 1);
+    assert.equal(activeMains[0]!.barcode, input.mainBarcodeAdditions[0]!.barcode);
 });
