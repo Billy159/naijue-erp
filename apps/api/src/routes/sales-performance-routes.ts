@@ -28,5 +28,6 @@ export function registerSalesPerformanceRoutes(app: FastifyInstance, input: Sale
   };
   const timer = setInterval(() => { void tick(); }, 60_000);
   timer.unref();
+  app.addHook("onReady", async () => { void tick(); });
   app.addHook("onClose", async () => { clearInterval(timer); });
 }
