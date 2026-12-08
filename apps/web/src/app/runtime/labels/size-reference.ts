@@ -141,7 +141,8 @@ export function lookupExcelStandardSize(
       return { offlineModel: MEN_PANTS_NUMERIC[tok.num]!, offlineSpec: tok.num };
     }
     if (tok.height) {
-      const table = grade === 'C' || grade === 'D' ? MEN_BOTTOM_BY_HEIGHT_C : grade === 'B' ? MEN_BOTTOM_BY_HEIGHT_B : MEN_BOTTOM_BY_HEIGHT_A;
+      if (grade === 'D') return null;
+      const table = grade === 'C' ? MEN_BOTTOM_BY_HEIGHT_C : grade === 'B' ? MEN_BOTTOM_BY_HEIGHT_B : MEN_BOTTOM_BY_HEIGHT_A;
       const hit = table[tok.height];
       if (hit) return { offlineModel: hit[0], offlineSpec: hit[1] };
     }

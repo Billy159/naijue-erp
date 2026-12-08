@@ -26,5 +26,6 @@ test('lookupExcelStandardSize maps men pants numeric and women top/bottom scopes
   assert.equal(lookupExcelStandardSize('童装尺码', 'A版', 'ALL', '160/XS'), null);
   assert.equal(lookupExcelStandardSize('女童装尺码', 'A版', 'TOP', '160/XS'), null);
   assert.equal(lookupExcelStandardSize('女装尺码组', 'D版', 'TOP', '160/M'), null);
+  assert.equal(lookupExcelStandardSize('男装裤子尺码', 'D版', 'BOTTOM', '175/L'), null);
   assert.equal(lookupExcelStandardSize('女装裤子尺码', 'A版', 'TOP', '160/M'), null);
 });
