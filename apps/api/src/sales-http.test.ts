@@ -165,12 +165,11 @@ test("SYNTHETIC HTTP: key content conflicts and stale versions return 409 withou
   const stale = await f.command("APPROVE", 2); assert.equal(stale.statusCode, 409); assert.equal(stale.json().error.code, "VERSION_CONFLICT");
   assert.deepEqual(f.store.snapshot(), before);
 });
-test("SYNTHETIC HTTP: approval requires exact settlement equality, not debt or overpayment", async t => {
-  for (const amount of ["249", "251"]) {
+test("SYNTHETIC HTTP: runtime approval allows partial payment, zero credit, and overpayment/prepay", async t => {
+  for (const amount of ["249", "251", "0"]) {
     const f = await setup(t); const value = draft(); value.settlements[0]!.amount = amount;
-    assert.equal((await f.post(save(value))).statusCode, 200); const before = f.store.snapshot();
-    const response = await f.command("APPROVE", 1); assert.equal(response.statusCode, 422); assert.equal(response.json().error.code, "SETTLEMENT_MISMATCH");
-    assert.deepEqual(f.store.snapshot(), before);
+    assert.equal((await f.post(save(value))).statusCode, 200);
+    const response = await f.command("APPROVE", 1); assert.equal(response.statusCode, 200); assert.equal(response.json().status, "APPROVED");
   }
 });
 test("SYNTHETIC HTTP: proposed reference scope is checked by injected server authorization", async t => {
@@ -377,14 +376,12 @@ test('SIGNED settlement diagnostics preserve exact difference and definitive his
   }
 });
 
-test('SIGNED settlement real service mismatch returns exact minor amounts', async t => {
+test('SIGNED settlement runtime underpayment approves without settlement mismatch', async t => {
   const f = await setup(t); const value = draft(); value.settlements[0]!.amount = '1';
   assert.equal((await f.post(save(value))).statusCode, 200);
   const response = await f.command('APPROVE', 1);
-  assert.equal(response.statusCode, 422);
-  const due = f.document().header.netDue;
-  assert.deepEqual(response.json().error.settlement, { netDue: String(due), settled: '1', difference: String(due - 1n) });
-  assert.equal(f.document().header.status, 'DRAFT'); assert.equal(f.balance(), 0n);
+  assert.equal(response.statusCode, 200);
+  assert.equal(f.document().header.status, 'APPROVED'); assert.equal(f.balance(), -2n);
 });
 
 test('SIGNED settlement generic provider messages cannot masquerade as typed financial diagnostics', async t => {

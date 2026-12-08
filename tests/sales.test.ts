@@ -70,13 +70,12 @@ test("SYNTHETIC: saved draft void changes no inventory, retains detail, becomes 
   assert.equal(f.document().header.status, "VOID"); assert.deepEqual(f.document().settlements, draft.settlements); assert.equal(f.store.snapshot().ledger.length, 0);
   await assert.rejects(f.service.execute({ action: "SAVE", actor, requestKey: "edit", expectedVersion: version(2), draft }), { code: "INVALID_STATE" });
 });
-test("SYNTHETIC: exact settlement mismatch including underpayment blocks approval atomically", async () => {
+test("SYNTHETIC: runtime approval allows underpayment, zero credit, and overpayment/prepay", async () => {
   for (const amount of ["249", "251", "0"]) {
     const f = fixture(); const draft = syntheticDraft();
     await f.service.execute({ action: "SAVE", actor, requestKey: "s", expectedVersion: null, draft: { ...draft, settlements: draft.settlements.map(row => ({ ...row, amount: minorAmount(amount) })) } });
-    const before = f.store.snapshot();
-    await assert.rejects(f.service.execute({ action: "APPROVE", actor, requestKey: "a", expectedVersion: version(1), salesId: ids.sales }), { code: "SETTLEMENT_MISMATCH" });
-    assert.deepEqual(f.store.snapshot(), before);
+    const approved = await f.service.execute({ action: "APPROVE", actor, requestKey: "a", expectedVersion: version(1), salesId: ids.sales });
+    assert.equal(approved.status, "APPROVED");
   }
 });
 test("SYNTHETIC: refund uses direction plus nonnegative actual amount, never negative payment/account balance", async () => {

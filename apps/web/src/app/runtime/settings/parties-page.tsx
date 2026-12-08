@@ -1,3 +1,4 @@
+import { customerPriceTierLabel } from '../../../../../../packages/application/src/customer-pricing.ts';
 import { SettingsDialog } from './settings-dialog.tsx';
 import { ModalLoadingSkeleton } from '../common/loading-states.tsx';
 import { useRuntimeTabs, SettingsTabPanel, type RuntimeTabs } from '../common/tabs.tsx';
@@ -80,7 +81,12 @@ function PartyPage(props: PartyRuntimeProps & { controller: PartyMaintenanceCont
     {props.readOnly && <p className="runtime-settings-note" role="status">当前为只读权限，维护保存未开放。</p>}
     {query.phase === 'error' && <div className="runtime-settings-note" role="alert">{readError}{current && ' 仍显示上一次查询结果。'}<Button type="text" onClick={() => { void controller.queryList(query.request?.parameters ?? controller.executedQuery); }}>重试</Button></div>}
     <div ref={table} className="bs-table-wrap iw-arco-table" onScroll={event => { controller.tableScroll.top=event.currentTarget.scrollTop;controller.tableScroll.left=event.currentTarget.scrollLeft; }}><Table<PartyRecord> rowKey="id" size="small" data={[...(data?.items ?? [])]} loading={busy} pagination={false} noDataElement={<Empty description={query.phase==='error'?'资料尚未读取':'暂无符合条件的数据'}/>} columns={[
-      {title:'名称',dataIndex:'name'}, {title:'编码',dataIndex:'code'}, {title:'状态',width:100,render:(_,row)=><Tag className={`iw-status ${row.enabled?'normal':'off'}`}>{row.enabled?'正常':'已停用'}</Tag>}, {title:'操作',width:76,render:(_,row)=><div className="bs-row-actions"><Button type="text" size="small" disabled={blocked||busy} onClick={()=>activate(()=>{void controller.openExisting(row.id,'EDIT');})}>编辑</Button></div>}
+      {title:'名称',dataIndex:'name'}, {title:'编码',dataIndex:'code'},
+      ...(controller.kind==='CUSTOMER'?[
+        {title:'客户价格等级',render:(_:unknown,row:PartyRecord)=>customerPriceTierLabel(row.priceTier)},
+        {title:'销售信用额度',align:'right' as const,render:(_:unknown,row:PartyRecord)=>{if(row.creditLimit==null)return <span className="sale-muted">不限</span>;const [whole='0',frac='00']=row.creditLimit.split('.');return `¥${whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')}.${frac.padEnd(2,'0').slice(0,2)}`;}}
+      ]:[]),
+      {title:'状态',width:100,render:(_,row)=><Tag className={`iw-status ${row.enabled?'normal':'off'}`}>{row.enabled?'正常':'已停用'}</Tag>}, {title:'操作',width:76,render:(_,row)=><div className="bs-row-actions"><Button type="text" size="small" disabled={blocked||busy} onClick={()=>activate(()=>{void controller.openExisting(row.id,'EDIT');})}>编辑</Button></div>}
     ]}/></div>
     <Pager total={data?.total??0} page={applied.page} size={applied.pageSize} disabled={busy} onPage={page=>{void controller.queryList({...applied,page});}} onSize={pageSize=>{void controller.queryList({...applied,page:1,pageSize});}}/>
     {state.write.phase!=='committed' && state.editor && (!props.readOnly || controller.hasUnresolvedWrite) && (formModule ? <formModule.default controller={controller}/> : <SettingsDialog visible className="bs-modal iw-arco-modal iw-arco-controls" title={`${state.editor.action==='CREATE'?'新增':'编辑'}${label}`} autoFocus={false} onCancel={()=>{controller.discardEditor();}} footer={<Button onClick={()=>{controller.discardEditor();}}>取消</Button>}>

@@ -59,7 +59,10 @@ export function parseCurrentTransferWarehouseQuery(value: unknown): CurrentTrans
   return Object.freeze({ ...search(row), direction: row.direction });
 }
 export function parseCurrentFormProductQuery(value: unknown): CurrentFormProductQuery {
-  const row = record(value, ["context", "search", "page", "pageSize"]); return Object.freeze({ ...search(row), context: lineContext(row.context) });
+  const hasCustomer = value !== null && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, "customerId");
+  const row = record(value, hasCustomer ? ["context", "search", "page", "pageSize", "customerId"] : ["context", "search", "page", "pageSize"]);
+  const customerId = hasCustomer && row.customerId !== null && row.customerId !== undefined ? id("customer", row.customerId) : undefined;
+  return Object.freeze({ ...search(row), context: lineContext(row.context), ...(customerId !== undefined ? { customerId } : {}) });
 }
 export function parseCurrentFormProductSkuQuery(value: unknown): CurrentFormProductSkuQuery {
   const row = record(value, ["context", "productId", "page", "pageSize"]);

@@ -703,7 +703,7 @@ test("current product code search uses admitted native SKU/main/old contains mat
         }), page([row], (values, sql) => {
             assert.deepEqual(values, ["000123", 20, 0]);
             assert.equal(sql.split("FROM naijue_erp.product p")[1]!.split("\n      ORDER BY")[0], counted);
-            assert.match(sql, /ORDER BY p.product_code COLLATE "C", p.id LIMIT \$2 OFFSET \$3/);
+            assert.match(sql, /ORDER BY \(lower\(p\.product_code\) = lower\(\$1::text\)\) DESC, p\.product_code COLLATE "C", p\.id LIMIT \$2 OFFSET \$3/);
         }), commit()]);
     const result = await reader(client).readProducts(actor, { ...search, search: "000123", context }, signal());
     assert.equal(result.exactTotal, 1n);
@@ -761,7 +761,7 @@ test("exact27 current form products and saved edits use published ordinary rows 
             }), page([productRow], (values, sql) => {
                 assert.deepEqual(values, [longSearch ? "SYNTHETIC" : "a", 20, 20]);
                 assert.doesNotMatch(sql, /import_source_row|import_batch/);
-                assert.match(sql, /ORDER BY p.product_code COLLATE "C", p.id/);
+                assert.match(sql, /ORDER BY \(lower\(p\.product_code\) = lower\(\$1::text\)\) DESC, p\.product_code COLLATE "C", p\.id/);
             }), commit()]);
         const cap = { profile: "EXACT27" as const, contract: "UNIFIED_ORDINARY_RUNTIME27_V1" as const, async assertReady(c: object, purpose: "ORDINARY_DOCUMENT_READ") { assert.equal(c, client); assert.equal(purpose, "ORDINARY_DOCUMENT_READ"); assert.equal(client.calls.at(-1)!.sql, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); proofs++; } };
         const r = new PostgresCurrentFormReader({ async connect() { return client; } }, allow, { runtime27Ordinary: cap });

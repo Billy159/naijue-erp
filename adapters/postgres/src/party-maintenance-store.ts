@@ -1,3 +1,4 @@
+import { DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier } from "../../../packages/application/src/customer-pricing.ts";
 import { historicalCustomerExclusionEnabled, EXACT_HISTORICAL_CUSTOMER_EXCLUSION, type HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
 import type { Pool } from "pg";
 import type { CustomerRecord, PartyAudit, PartyKind, PartyPage, PartyReceipt, PartyRecord, PartyResult, PartySearch, PartyTransaction, PartyUnitOfWork, SupplierRecord } from "../../../packages/application/src/party-maintenance-ports.ts";
@@ -12,12 +13,18 @@ import { auditJson, booleanValue, jsonObject, nullableString, stringValue, versi
 type PgPoolCompatibility = Pool extends PgSalesPool ? true : never;
 const compatible: PgPoolCompatibility = true; void compatible;
 const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-const columns = `id, code, name, enabled, version, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at`;
+const columnsFor = (kind: PartyKind): string => kind === "CUSTOMER"
+  ? `id, code, name, enabled, version, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at, price_tier, credit_limit::text AS credit_limit`
+  : `id, code, name, enabled, version, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at`;
 const table = (kind: PartyKind): "customer" | "supplier" => kind === "CUSTOMER" ? "customer" : "supplier";
 function record(kind: PartyKind, row: Record<string, unknown>): PartyRecord {
   const values = { code: stringValue(row.code), name: stringValue(row.name),
     enabled: booleanValue(row.enabled), version: versionFromSql(row.version), createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at) };
-  return kind === "CUSTOMER" ? { id: entityId("customer", stringValue(row.id)), ...values } : { id: entityId("supplier", stringValue(row.id)), ...values };
+  if (kind !== "CUSTOMER") return { id: entityId("supplier", stringValue(row.id)), ...values };
+  const priceTier = row.price_tier === undefined ? DEFAULT_CUSTOMER_PRICE_TIER : row.price_tier;
+  requireDomain(isCustomerPriceTier(priceTier), "INVALID_DATABASE_VALUE", "Invalid customer price_tier");
+  const creditLimit = row.credit_limit === undefined || row.credit_limit === null ? null : stringValue(row.credit_limit);
+  return { id: entityId("customer", stringValue(row.id)), ...values, priceTier, creditLimit };
 }
 function result(input: unknown, kind: PartyKind, targetId: string, operationId: string): PartyResult {
   const row = jsonObject(input); assertAllocatedPartyCode(row.code);
@@ -75,7 +82,7 @@ class PostgresPartyTransaction implements PartyTransaction {
   private async get(kind: PartyKind, id: string): Promise<PartyRecord | undefined> {
     requireDomain(this.loaded === undefined, "TRANSACTION_SCOPE", "Load one customer OR one supplier per command transaction");
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:${table(kind)}:${id}`]);
-    const row = (await this.query(`SELECT ${columns} FROM naijue_erp.${table(kind)} WHERE id = $1${this.excludeHistorical && kind === "CUSTOMER" ? ` AND ${EXACT_HISTORICAL_CUSTOMER_EXCLUSION}` : ""} FOR UPDATE`, [id])).rows[0];
+    const row = (await this.query(`SELECT ${columnsFor(kind)} FROM naijue_erp.${table(kind)} WHERE id = $1${this.excludeHistorical && kind === "CUSTOMER" ? ` AND ${EXACT_HISTORICAL_CUSTOMER_EXCLUSION}` : ""} FOR UPDATE`, [id])).rows[0];
     const previous = row ? record(kind, row) : undefined; this.loaded = { kind, id, previous: structuredClone(previous) }; return previous;
   }
   getCustomer(id: EntityId<"customer">): Promise<CustomerRecord | undefined> { entityId("customer", id); return this.get("CUSTOMER", id) as Promise<CustomerRecord | undefined>; }
@@ -115,9 +122,18 @@ class PostgresPartyTransaction implements PartyTransaction {
     const parameters: unknown[] = [row.id, row.code, row.name, row.enabled, versionToSql(row.version), row.createdAt, row.updatedAt];
     let written: PgSalesResult;
     try {
-      written = previous ? await this.query(`UPDATE naijue_erp.${table(kind)} SET name = $3, enabled = $4, version = $5, updated_at = $7
-        WHERE id = $1 AND version = $8 AND code = $2 AND created_at IS NOT DISTINCT FROM $6::timestamptz`, [...parameters, versionToSql(previous.version)])
-        : await this.query(`INSERT INTO naijue_erp.${table(kind)} (id, code, name, enabled, version, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, parameters);
+      if (kind === "CUSTOMER") {
+        const customer = row as CustomerRecord;
+        const priceTier = customer.priceTier ?? DEFAULT_CUSTOMER_PRICE_TIER;
+        const creditLimit = customer.creditLimit ?? null;
+        written = previous ? await this.query(`UPDATE naijue_erp.customer SET name = $3, enabled = $4, version = $5, updated_at = $7, price_tier = $9, credit_limit = $10::numeric
+          WHERE id = $1 AND version = $8 AND code = $2 AND created_at IS NOT DISTINCT FROM $6::timestamptz`, [...parameters, versionToSql(previous.version), priceTier, creditLimit])
+          : await this.query(`INSERT INTO naijue_erp.customer (id, code, name, enabled, version, created_at, updated_at, price_tier, credit_limit) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::numeric)`, [...parameters, priceTier, creditLimit]);
+      } else {
+        written = previous ? await this.query(`UPDATE naijue_erp.supplier SET name = $3, enabled = $4, version = $5, updated_at = $7
+          WHERE id = $1 AND version = $8 AND code = $2 AND created_at IS NOT DISTINCT FROM $6::timestamptz`, [...parameters, versionToSql(previous.version)])
+          : await this.query(`INSERT INTO naijue_erp.supplier (id, code, name, enabled, version, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, parameters);
+      }
     } catch (error) {
       const pg = error as { code?: string; constraint?: string };
       if (pg.code === "23505" && pg.constraint === `${table(kind)}_code_key`) requireDomain(false, "PARTY_CODE_CONFLICT", "Allocated code already exists in this table");
@@ -137,7 +153,7 @@ class PostgresPartyTransaction implements PartyTransaction {
   private async search(kind: PartyKind, query: PartySearch): Promise<PartyPage<PartyRecord>> {
     const filter = "($1::text = '' OR strpos(code, $1) > 0 OR strpos(name, $1) > 0) AND ($2::boolean IS NULL OR enabled = $2)" + (this.excludeHistorical && kind === "CUSTOMER" ? ` AND ${EXACT_HISTORICAL_CUSTOMER_EXCLUSION}` : "");
     const rows = (await this.query(`SELECT page.*, totals.total::text FROM (SELECT COUNT(*) AS total FROM naijue_erp.${table(kind)} WHERE ${filter}) totals
-      LEFT JOIN LATERAL (SELECT ${columns} FROM naijue_erp.${table(kind)} WHERE ${filter} ORDER BY name COLLATE "C", id LIMIT $3 OFFSET $4) page ON true`,
+      LEFT JOIN LATERAL (SELECT ${columnsFor(kind)} FROM naijue_erp.${table(kind)} WHERE ${filter} ORDER BY name COLLATE "C", id LIMIT $3 OFFSET $4) page ON true`,
       [query.search, query.enabled === "ALL" ? null : query.enabled === "ENABLED", query.pageSize, (query.page - 1) * query.pageSize])).rows;
     const totalText = rows[0]?.total;
     requireDomain(typeof totalText === "string" && /^(0|[1-9]\d*)$/.test(totalText) && Number.isSafeInteger(Number(totalText)), "PARTY_READ_TOO_LARGE", "Invalid or excessive count");

@@ -22,7 +22,15 @@ function family(kind: PartyKind): '/customers' | '/suppliers' {
 }
 
 export function createPartyHttpClient(options: HttpQueryOptions): PartyClient {
-  const { checked, request } = createCommandHttpTransport(options, {
+  const fetchWithPricingHeader: typeof options.fetch = (input, init) => {
+    const isCustomerRecordRead = init?.method === 'GET' && /\/customers(?:\?|\/[^/?]+$)/.test(input) && !input.includes('/customers/candidates') && !input.includes('/customers/receipts/');
+    if (!isCustomerRecordRead) return options.fetch(input, init);
+    const headers = init?.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)
+      ? { ...init.headers, 'x-naijue-party-pricing': 'customer-pricing-v1' }
+      : (() => { const h = new Headers(init?.headers); h.set('x-naijue-party-pricing', 'customer-pricing-v1'); return h; })();
+    return options.fetch(input, { ...init, headers });
+  };
+  const { checked, request } = createCommandHttpTransport({ ...options, fetch: fetchWithPricingHeader }, {
     label: 'party',
     defaultMaxResponseBytes: 8 * 1024 * 1024,
     maxMaxResponseBytes: 32 * 1024 * 1024,

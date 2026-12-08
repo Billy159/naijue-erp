@@ -306,10 +306,14 @@ test("pg protocol: known sealed cutoff provenance lets unchanged draft APPROVE w
   assert.deepEqual(client.releases, [undefined]);
   client.done();
 });
-test("pg protocol: settlement mismatch still blocks APPROVE before any mutation", async () => {
+test("pg protocol: runtime zero-settlement credit sales approve cleanly", async () => {
   const draft = syntheticDraft(); const document = storedDocument({ ...draft, settlements: [] }); const command = approve();
-  const client = new ProtocolClient([begin(), ...receiptRead(command), ...salesRead(document), ...identityRead(), rollback()]);
-  await assert.rejects(() => service(client).execute(command), { code: "SETTLEMENT_MISMATCH" }); client.done();
+  const next = storedDocument({ ...draft, settlements: [] }, "APPROVED", 2);
+  const client = new ProtocolClient([begin(), ...receiptRead(command), ...salesRead(document), ...identityRead(),
+    { sql: /FROM naijue_erp.inventory_ledger l JOIN naijue_erp.sales_line sl/, rows: [] }, ...balanceLocks(document),
+    { sql: /^INSERT INTO naijue_erp.inventory_ledger/ }, { sql: /^UPDATE naijue_erp.inventory_balance/ },
+    { sql: /^UPDATE naijue_erp.sales_header/ }, ...finalWrites("APPROVE"), commit()]);
+  const result = await service(client).execute(command); assert.equal(result.status, "APPROVED"); client.done();
 });
 for (const point of ["ledger", "balance", "header", "audit", "receipt"] as const) {
   test(`pg protocol: ${point} write failure requests ROLLBACK, not COMMIT (not durability evidence)`, async () => {

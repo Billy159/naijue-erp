@@ -1,6 +1,7 @@
 import { historicalHallFields, validateHistoricalHall } from './historical-hall.ts';
 import { businessDate, entityId, quantity } from '../../../../packages/domain/src/values.ts';
 import type { EntityKind } from '../../../../packages/domain/src/values.ts';
+import { isCustomerPriceTier } from '../../../../packages/application/src/customer-pricing.ts';
 import type { SalesDetailDto, SalesDetailQuery, SalesListDto, SalesListQuery, SalesReferencePage, SalesReferenceParameters } from './contracts.ts';
 
 function invalid(): never { throw new TypeError('Invalid sales read response.'); }
@@ -61,7 +62,16 @@ export function salesListResponse(value: unknown, parameters: Readonly<SalesList
 export function salesDetailResponse(value: unknown, parameters: Readonly<SalesDetailQuery>): SalesDetailDto {
   const extended = !!value && typeof value === 'object' && (Object.hasOwn(value, 'categorySummary') || Object.hasOwn(value, 'productSummary'));
   const hasOrigin = !!value && typeof value === 'object' && Object.hasOwn(value, 'historicalSaleOrigin');
-  const result = record(value, ['document', 'stockBasis', 'referenceNames', 'settlementNames', ...(hasOrigin ? ['historicalSaleOrigin'] : []), ...historicalHallFields(value), ...(extended ? ['productSummary', 'categorySummary'] : [])]); choice(result.stockBasis, ['RUNTIME_LEDGER', 'CUTOFF_HISTORY']);
+  const hasCustomerPricing = !!value && typeof value === 'object' && Object.hasOwn(value, 'customerPricing');
+  const result = record(value, ['document', 'stockBasis', 'referenceNames', 'settlementNames', ...(hasOrigin ? ['historicalSaleOrigin'] : []), ...(hasCustomerPricing ? ['customerPricing'] : []), ...historicalHallFields(value), ...(extended ? ['productSummary', 'categorySummary'] : [])]); choice(result.stockBasis, ['RUNTIME_LEDGER', 'CUTOFF_HISTORY']);
+  if (hasCustomerPricing) {
+    const hasScoped = !!result.customerPricing && typeof result.customerPricing === 'object' && Object.hasOwn(result.customerPricing, 'balanceScoped');
+    const cp = record(result.customerPricing, ['priceTier', 'creditLimit', 'balance', ...(hasScoped ? ['balanceScoped'] : [])]);
+    if (!isCustomerPriceTier(cp.priceTier)) invalid();
+    if (cp.creditLimit !== null && (typeof cp.creditLimit !== 'string' || !/^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(cp.creditLimit))) invalid();
+    if (typeof cp.balance !== 'string' || !/^-?(?:0|[1-9]\d*)\.\d{2}$/.test(cp.balance)) invalid();
+    if (hasScoped && typeof cp.balanceScoped !== 'boolean') invalid();
+  }
   const document = record(result.document, ['header', 'lines', 'settlements']);
   const optionalStaffFields = ['createdByStaffId', 'approvedByStaffId'].filter(key => document.header && typeof document.header === 'object' && Object.hasOwn(document.header, key));
   const h = record(document.header, [...summaryFields, 'note', 'createdByAccountId', 'createdHallId', 'createdAt', 'updatedAt', 'approvedByAccountId', 'approvedAt', ...optionalStaffFields]); header(h, result.stockBasis === 'CUTOFF_HISTORY');

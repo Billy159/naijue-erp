@@ -1,3 +1,4 @@
+import { isCustomerPriceTier, type CustomerPriceTier } from '../../../../packages/application/src/customer-pricing.ts';
 import { parseCatalogueSettingsListQuery, validateCatalogueSettingsPage } from '../../../../packages/application/src/catalogue-settings-read-validation.ts';
 import type { CatalogueSettingsListQuery } from '../../../../packages/application/src/catalogue-settings-read-ports.ts';
 import type { DictionaryListQuery } from '../../../../packages/application/src/dictionary-read-ports.ts';
@@ -45,8 +46,11 @@ function page<T extends { readonly id: string }>(value: unknown, parameters: { r
   return Object.freeze({ page: parameters.page, pageSize: 20, exactTotal: total, items: Object.freeze(items),
     ...(hasHint ? { recommendationAvailability: row.recommendationAvailability as 'AVAILABLE' | 'UNAVAILABLE' } : {}) });
 }
+function signedPrice(value: unknown): string {
+  if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d*)\.\d{2}$/.test(value)) invalid(); return value;
+}
 function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, recommendation?: 'AVAILABLE' | 'UNAVAILABLE'): CurrentSalesReferenceItem {
-  const row = object(value, ['id', 'name', 'code', 'hallId', 'hallName', 'paymentMethodId', 'paymentMethodName'], ['isRecommended']);
+  const row = object(value, ['id', 'name', 'code', 'hallId', 'hallName', 'paymentMethodId', 'paymentMethodName'], ['isRecommended', 'priceTier', 'creditLimit', 'balance', 'balanceScoped']);
   const kind = ({ hall: 'hall', customer: 'customer', salesperson: 'staff', warehouse: 'warehouse', paymentMethod: 'paymentMethod', paymentAccount: 'paymentAccount' } as const)[parameters.kind];
   const nativeId = id(kind, row.id), hallId = row.hallId === null ? null : id('hall', row.hallId), hallName = nullableText(row.hallName);
   const paymentMethodId = row.paymentMethodId === null ? null : id('paymentMethod', row.paymentMethodId), paymentMethodName = nullableText(row.paymentMethodName);
@@ -56,7 +60,20 @@ function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, 
   if (parameters.kind === 'customer' ? row.code === null : parameters.kind !== 'paymentAccount' && row.code !== null) invalid();
   if (Object.hasOwn(row, 'isRecommended') && (parameters.kind !== 'paymentAccount' && parameters.kind !== 'customer' && parameters.kind !== 'warehouse' || recommendation !== 'AVAILABLE' || typeof row.isRecommended !== 'boolean')) invalid();
   if (parameters.kind === 'warehouse' && recommendation === 'AVAILABLE' && !Object.hasOwn(row, 'isRecommended')) invalid();
-  return Object.freeze({ ...(Object.hasOwn(row, 'isRecommended') ? { isRecommended: boolean(row.isRecommended) } : {}), id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName });
+  const hasCustomerFields = Object.hasOwn(row, 'priceTier') || Object.hasOwn(row, 'creditLimit') || Object.hasOwn(row, 'balance');
+  if (hasCustomerFields && parameters.kind !== 'customer') invalid();
+  if (Object.hasOwn(row, 'priceTier') && !isCustomerPriceTier(row.priceTier)) invalid();
+  const creditLimit = Object.hasOwn(row, 'creditLimit') ? price(row.creditLimit) : undefined;
+  const balance = Object.hasOwn(row, 'balance') ? signedPrice(row.balance) : undefined;
+  const balanceScoped = Object.hasOwn(row, 'balanceScoped') ? boolean(row.balanceScoped) : undefined;
+  return Object.freeze({
+    ...(Object.hasOwn(row, 'isRecommended') ? { isRecommended: boolean(row.isRecommended) } : {}),
+    ...(Object.hasOwn(row, 'priceTier') ? { priceTier: row.priceTier as CustomerPriceTier } : {}),
+    ...(creditLimit !== undefined ? { creditLimit } : {}),
+    ...(balance !== undefined ? { balance } : {}),
+    ...(balanceScoped !== undefined ? { balanceScoped } : {}),
+    id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName
+  });
 }
 function warehouse(value: unknown, _parameters: CurrentTransferWarehouseQuery): CurrentTransferWarehouse {
   const row = object(value, ['id', 'name', 'hallId', 'hallName', 'enabled', 'hallEnabled', 'hasNonzeroInventory']);
@@ -66,11 +83,13 @@ function warehouse(value: unknown, _parameters: CurrentTransferWarehouseQuery): 
     enabled, hallEnabled: boolean(row.hallEnabled), hasNonzeroInventory });
 }
 function product(value: unknown): CurrentFormProduct {
-  const row = object(value, ['id', 'code', 'name', 'retailPrice', 'minimumPriceAvailability'], ['category', 'sizeGroupId']);
+  const row = object(value, ['id', 'code', 'name', 'retailPrice', 'minimumPriceAvailability'], ['category', 'sizeGroupId', 'customerPrice', 'priceFallbackToRetail']);
   if (row.minimumPriceAvailability !== 'UNAVAILABLE') invalid();
   const category = Object.hasOwn(row, 'category') ? object(row.category, ['id', 'label']) : null;
   const sizeGroupId = Object.hasOwn(row, 'sizeGroupId') ? id('sizeGroup', row.sizeGroupId) : undefined;
-  return Object.freeze({ id: id('product', row.id), code: text(row.code), name: text(row.name), retailPrice: price(row.retailPrice), minimumPriceAvailability: 'UNAVAILABLE', ...(sizeGroupId !== undefined ? { sizeGroupId } : {}), ...(category ? { category: Object.freeze({ id: id('category', category.id), label: nullableText(category.label) }) } : {}) });
+  const customerPrice = Object.hasOwn(row, 'customerPrice') ? price(row.customerPrice) : undefined;
+  const priceFallbackToRetail = Object.hasOwn(row, 'priceFallbackToRetail') ? boolean(row.priceFallbackToRetail) : undefined;
+  return Object.freeze({ id: id('product', row.id), code: text(row.code), name: text(row.name), retailPrice: price(row.retailPrice), minimumPriceAvailability: 'UNAVAILABLE', ...(sizeGroupId !== undefined ? { sizeGroupId } : {}), ...(customerPrice !== undefined ? { customerPrice } : {}), ...(priceFallbackToRetail !== undefined ? { priceFallbackToRetail } : {}), ...(category ? { category: Object.freeze({ id: id('category', category.id), label: nullableText(category.label) }) } : {}) });
 }
 function sku(value: unknown): CurrentFormSku {
   const row = object(value, ['id', 'skuCode', 'productId', 'productCode', 'productName', 'colorId', 'colorName', 'fitId', 'fitName', 'sizeId', 'sizeName', 'sizeGroupId', 'barcodeAvailability']);
@@ -81,7 +100,7 @@ function sku(value: unknown): CurrentFormSku {
 }
 export function createCurrentFormHttpReader(options: HttpQueryOptions) {
   const http = createHttpJsonQuery(options);
-  const customerHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','customer-v1');return options.fetch(input,{...init,headers});}});
+  const customerHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','customer-v2');return options.fetch(input,{...init,headers});}});
   const selfSalespersonHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-salesperson','self-v1');return options.fetch(input,{...init,headers});}});
   const warehouseHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','warehouse-v1');return options.fetch(input,{...init,headers});}});
   return Object.freeze({

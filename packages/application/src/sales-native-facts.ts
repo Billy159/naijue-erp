@@ -1,7 +1,10 @@
+import { SalesCreditLimitExceededError } from "../../domain/src/sales-settlement-error.ts";
+import { addMoney, minorAmount, negateMoney } from "../../domain/src/values.ts";
 import { hasUnchangedHistoricalSettlement, isHistoricalReceiveAmountCorrection, provesHistoricalReceiveAmountSave, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
-import type { EntityId } from "../../domain/src/values.ts";
+import type { EntityId, MinorAmount } from "../../domain/src/values.ts";
+import type { CustomerPriceTier } from "./customer-pricing.ts";
 import type { SalesBusinessRules, SalesTransaction } from "./ports.ts";
 import { sameSalesLine, sameSalesSettlement, sameSalesSettlementFacts } from "./sales-change-evidence.ts";
 import { createCandidateSalesBusinessRules } from "./sales-business-rules.ts";
@@ -14,7 +17,7 @@ export interface NativeSalesReferenceFacts {
   readonly salesId: EntityId<"sales">;
   readonly hall: { readonly id: EntityId<"hall">; readonly enabled: boolean } | null;
   readonly warehouse: { readonly id: EntityId<"warehouse">; readonly hallId: EntityId<"hall">; readonly enabled: boolean };
-  readonly customer: { readonly id: EntityId<"customer">; readonly enabled: boolean };
+  readonly customer: { readonly id: EntityId<"customer">; readonly enabled: boolean; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: MinorAmount | null; readonly existingBalance?: MinorAmount };
   readonly salesperson: { readonly id: EntityId<"staff">; readonly employmentStatus: string } | null;
   readonly paymentAccounts: readonly { readonly id: EntityId<"paymentAccount">; readonly enabled: boolean;
     readonly methodId: EntityId<"paymentMethod">; readonly methodEnabled: boolean }[];
@@ -126,6 +129,14 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
       const hallProof=await historicalHallProof(previous,document,current,tx,stockBasis);
       const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&priorApproved!==undefined&&isHistoricalReceiveAmountCorrection(priorApproved,document);
       await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof,retainedReceiveAmount,priorApproved)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
+      if (stockBasis !== 'CUTOFF_HISTORY' && current.customer.creditLimit !== undefined && current.customer.creditLimit !== null) {
+        const settled = document.settlements.reduce((sum, row) => addMoney(sum, row.direction === "RECEIVE" ? row.amount : negateMoney(row.amount)), minorAmount("0"));
+        const thisUnpaid = document.header.netDue - settled;
+        const existingBalance = current.customer.existingBalance ?? minorAmount("0");
+        if (thisUnpaid > 0n && existingBalance + thisUnpaid > current.customer.creditLimit) {
+          throw new SalesCreditLimitExceededError(existingBalance, thisUnpaid, current.customer.creditLimit);
+        }
+      }
     }
   });
 }

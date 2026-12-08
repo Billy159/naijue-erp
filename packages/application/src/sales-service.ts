@@ -1,4 +1,4 @@
-import { SalesSettlementMismatchError } from '../../domain/src/sales-settlement-error.ts';
+import { SalesCreditLimitExceededError, SalesSettlementMismatchError } from '../../domain/src/sales-settlement-error.ts';
 import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot, SALES_RETAINED_APPROVAL_MAX_HISTORY, type SalesRetainedApprovalHistory } from './sales-retained-approval.ts';
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
@@ -183,9 +183,11 @@ export function createSalesService(dependencies: SalesDependencies): {
             }
             const priorApproved = retained ? retainedSalesApprovalSnapshot(retained, previous, tx) : undefined;
             validateDraft({ header: previous.header, lines: previous.lines.filter(line => line.isCurrent), settlements: previous.settlements }, priorApproved ?? previous, retained !== undefined || isHistoricalSignedSale(previous,stored?.stockBasis,tx), stored?.stockBasis === 'CUTOFF_HISTORY');
-            if (stored?.stockBasis === 'CUTOFF_HISTORY' && previous.settlements.length === 0) {
-              requireDomain(retained !== undefined, 'HISTORICAL_SETTLEMENT_FACTS_MISSING', 'Historical settlement records are missing; restoring unchanged approval requires original approval evidence, economic edits require actual receive/refund facts');
-            } else validateSettlement(previous);
+            if (stored?.stockBasis === 'CUTOFF_HISTORY') {
+              if (previous.settlements.length === 0) {
+                requireDomain(retained !== undefined, 'HISTORICAL_SETTLEMENT_FACTS_MISSING', 'Historical settlement records are missing; restoring unchanged approval requires original approval evidence, economic edits require actual receive/refund facts');
+              } else validateSettlement(previous);
+            }
             await rules.assertReferencesAndEconomics(previous, tx, retained, stored?.stockBasis);
             next = { ...previous, header: { ...previous.header, status: "APPROVED", version: nextDocumentVersion, updatedAt: timestamp, approvedByAccountId: command.actor.accountId, approvedByStaffId: actionStaffId, approvedAt: timestamp } };
           } else if (command.action === "UNAPPROVE") {

@@ -10,6 +10,7 @@ export interface PartyReadReader {
   detail(read: PartyScopedRead): Promise<PartyRecord | undefined>;
 }
 export interface PartyReadDependencies { readonly authorization: PartyReadAuthorization; readonly reader: PartyReadReader }
+import { isCustomerPriceTier } from "./customer-pricing.ts";
 import { checkedPartyActor, parsePartySearch, partyKind } from "./party-maintenance-validation.ts";
 import { entityId, version } from "../../domain/src/values.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
@@ -43,13 +44,22 @@ export function checkedPartyReadScope(read: PartyScopedRead): PartyScopedRead {
   return Object.freeze({ actor, intent, grant: Object.freeze({ kind: grant.kind, operation: grant.operation, targetId: grant.targetId }), signal: read.signal });
 }
 export function checkedPartyReadRecord(row: PartyRecord, kind: PartyKind): PartyRecord {
-  if (!bag(row, ["id", "code", "name", "enabled", "version", "createdAt", "updatedAt"])) throw Error("Invalid trusted party record");
+  const baseKeys = ["id", "code", "name", "enabled", "version", "createdAt", "updatedAt"];
+  const allowedKeys = kind === "CUSTOMER"
+    ? [...baseKeys, ...(Object.hasOwn(row, "priceTier") ? ["priceTier"] : []), ...(Object.hasOwn(row, "creditLimit") ? ["creditLimit"] : [])]
+    : baseKeys;
+  if (!bag(row, allowedKeys)) throw Error("Invalid trusted party record");
   try { entityId(kind === "CUSTOMER" ? "customer" : "supplier", row.id); version(row.version); }
   catch { throw Error("Invalid trusted party record identity/version"); }
   if (row.version > 2147483647 || typeof row.code !== "string" || !row.code.trim() || row.code.includes("\0")
     || typeof row.name !== "string" || !row.name.trim() || row.name.includes("\0") || typeof row.enabled !== "boolean"
     || [row.createdAt, row.updatedAt].some(t => t !== null && (typeof t !== "string" || !Number.isFinite(Date.parse(t)))))
     throw Error("Invalid trusted party record fields");
+  if (kind === "CUSTOMER") {
+    const c = row as import("./party-maintenance-ports.ts").CustomerRecord;
+    if (c.priceTier !== undefined && !isCustomerPriceTier(c.priceTier)) throw Error("Invalid trusted customer price tier");
+    if (c.creditLimit !== undefined && c.creditLimit !== null && (typeof c.creditLimit !== "string" || !/^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(c.creditLimit))) throw Error("Invalid trusted customer credit limit");
+  }
   return Object.freeze({ ...row });
 }
 export function createPartyReadService(dependencies: PartyReadDependencies) {

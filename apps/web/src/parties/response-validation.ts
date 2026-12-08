@@ -1,3 +1,4 @@
+import { isCustomerPriceTier } from '../../../../packages/application/src/customer-pricing.ts';
 import type { PartyCandidate, PartyCandidateSearch, PartyCommand, PartyKind, PartyPage, PartyRecord, PartyReceipt, PartyResult, PartySearch } from './contracts.ts';
 
 function reject(): never { throw new TypeError('Invalid independent party contract.'); }
@@ -15,13 +16,28 @@ function code(value: unknown): value is string { return typeof value === 'string
 function timestamp(value: unknown): value is string { return typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value)); }
 function nullableTimestamp(value: unknown): value is string | null { return value === null || timestamp(value); }
 export function validateKind(kind: unknown): asserts kind is PartyKind { if (kind !== 'CUSTOMER' && kind !== 'SUPPLIER') reject(); }
+export function validCreditLimitInput(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && (value === '' || (value.length <= 19 && /^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(value))));
+}
+function validCreditLimit(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && value.length <= 19 && /^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(value));
+}
 export function validateCommand(command: PartyCommand): PartyCommand {
   const action = command?.action;
-  const row = object(command, action === 'CREATE' ? ['action', 'requestKey', 'name'] : action === 'EDIT' ? ['action', 'requestKey', 'id', 'expectedVersion', 'name', 'enabled'] : ['action', 'requestKey', 'id', 'expectedVersion']);
+  const raw = command as unknown as Record<string, unknown>;
+  const baseKeys = action === 'CREATE' ? ['action', 'requestKey', 'name'] : action === 'EDIT' ? ['action', 'requestKey', 'id', 'expectedVersion', 'name', 'enabled'] : ['action', 'requestKey', 'id', 'expectedVersion'];
+  const extraKeys: string[] = [];
+  if (raw && typeof raw === 'object' && (action === 'CREATE' || action === 'EDIT')) {
+    if (Object.hasOwn(raw, 'priceTier')) extraKeys.push('priceTier');
+    if (Object.hasOwn(raw, 'creditLimit')) extraKeys.push('creditLimit');
+  }
+  const row = object(command, [...baseKeys, ...extraKeys]);
   if (!['CREATE', 'EDIT', 'DISABLE', 'RESTORE'].includes(action) || !validKey(row.requestKey)) reject();
   if (action !== 'CREATE' && (!validId(row.id) || !version(row.expectedVersion))) reject();
   if ((action === 'CREATE' || action === 'EDIT') && !validName(row.name)) reject();
   if (action === 'EDIT' && typeof row.enabled !== 'boolean') reject();
+  if (Object.hasOwn(row, 'priceTier') && !isCustomerPriceTier(row.priceTier)) reject();
+  if (Object.hasOwn(row, 'creditLimit') && !validCreditLimit(row.creditLimit)) reject();
   return Object.freeze({ ...command });
 }
 function searchBase(row: Record<string, unknown>): void {
@@ -36,9 +52,21 @@ export function validateCandidateSearch(query: PartyCandidateSearch): PartyCandi
   searchBase(object(query, ['search', 'page', 'pageSize'])); return Object.freeze({ ...query });
 }
 function record(value: unknown): PartyRecord {
-  const row = object(value, ['id', 'code', 'name', 'enabled', 'version', 'createdAt', 'updatedAt']);
+  const raw = value as Record<string, unknown>;
+  const keys = ['id', 'code', 'name', 'enabled', 'version', 'createdAt', 'updatedAt'];
+  if (raw && typeof raw === 'object') {
+    if (Object.hasOwn(raw, 'priceTier')) keys.push('priceTier');
+    if (Object.hasOwn(raw, 'creditLimit')) keys.push('creditLimit');
+  }
+  const row = object(value, keys);
   if (!validId(row.id) || !code(row.code) || !validName(row.name) || typeof row.enabled !== 'boolean' || !version(row.version) || !nullableTimestamp(row.createdAt) || !nullableTimestamp(row.updatedAt)) reject();
-  return Object.freeze({ id: row.id, code: row.code, name: row.name, enabled: row.enabled, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt });
+  if (Object.hasOwn(row, 'priceTier') && !isCustomerPriceTier(row.priceTier)) reject();
+  if (Object.hasOwn(row, 'creditLimit') && !validCreditLimit(row.creditLimit)) reject();
+  return Object.freeze({
+    id: row.id, code: row.code, name: row.name, enabled: row.enabled, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt,
+    ...(Object.hasOwn(row, 'priceTier') ? { priceTier: row.priceTier as NonNullable<PartyRecord['priceTier']> } : {}),
+    ...(Object.hasOwn(row, 'creditLimit') ? { creditLimit: row.creditLimit as string | null } : {}),
+  });
 }
 export function validateDetail(value: unknown, id: string): PartyRecord { const result = record(value); if (result.id !== id) reject(); return result; }
 function page<T>(value: unknown, query: PartyCandidateSearch, decode: (value: unknown) => T & { readonly id: string }): PartyPage<T> {

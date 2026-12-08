@@ -1,11 +1,14 @@
+import { DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier } from '../../../../packages/application/src/customer-pricing.ts';
 import { LatestQuery } from '../loading/latest-query.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
-import { PartyClientError, type PartyAction, type PartyClient, type PartyCommand, type PartyKind, type PartyRecord, type PartyResult, type PartySearch } from './contracts.ts';
-import { validId, validKey, validName, validateCommand, validateDetail, validateKind, validateList, validateReceipt, validateResult, validateSearch } from './response-validation.ts';
+import { PartyClientError, type CustomerPriceTier, type PartyAction, type PartyClient, type PartyCommand, type PartyKind, type PartyRecord, type PartyResult, type PartySearch } from './contracts.ts';
+import { validCreditLimitInput, validId, validKey, validName, validateCommand, validateDetail, validateKind, validateList, validateReceipt, validateResult, validateSearch } from './response-validation.ts';
 
 export interface PartyEditor {
   readonly action: PartyAction; readonly id: string | null; readonly phase: 'loading' | 'ready' | 'error';
-  readonly record: PartyRecord | null; readonly draftName: string; readonly draftEnabled: boolean; readonly readError: PartyClientError | null;
+  readonly record: PartyRecord | null; readonly draftName: string; readonly draftEnabled: boolean;
+  readonly draftPriceTier: CustomerPriceTier; readonly draftCreditLimit: string;
+  readonly readError: PartyClientError | null;
   readonly closePrompt: boolean; readonly current: PartyRecord | null;
 }
 export interface PartyWriteState {
@@ -62,7 +65,17 @@ export class PartyMaintenanceController {
   get hasDirtyDraft(): boolean {
     const editor = this.#state.editor;
     if (this.#state.write.phase === 'committed') return false;
-    return !!editor && (editor.action === 'CREATE' ? editor.draftName.length > 0 : editor.action === 'EDIT' && editor.record !== null && (editor.draftName !== editor.record.name || editor.draftEnabled !== editor.record.enabled));
+    if (!editor) return false;
+    if (editor.action === 'CREATE') {
+      return editor.draftName.length > 0 || (this.kind === 'CUSTOMER' && (editor.draftPriceTier !== DEFAULT_CUSTOMER_PRICE_TIER || editor.draftCreditLimit.trim().length > 0));
+    }
+    if (editor.action === 'EDIT' && editor.record !== null) {
+      const recTier = editor.record.priceTier ?? DEFAULT_CUSTOMER_PRICE_TIER;
+      const recCredit = editor.record.creditLimit ?? '';
+      return editor.draftName !== editor.record.name || editor.draftEnabled !== editor.record.enabled
+        || (this.kind === 'CUSTOMER' && (editor.draftPriceTier !== recTier || editor.draftCreditLimit.trim() !== recCredit));
+    }
+    return false;
   }
   canLeave(): boolean { return !this.hasUnresolvedWrite && !this.hasDirtyDraft; }
   setFilterDraft(draft: PartyFilterDraft): void {
@@ -87,11 +100,11 @@ export class PartyMaintenanceController {
   refreshList(): void { const query = this.list.getSnapshot().success?.parameters; if (query) void this.queryList(query); }
   openCreate(): boolean {
     if (!this.#replaceEditor()) return false;
-    this.#publish({ ...this.#state, editor: Object.freeze({ action: 'CREATE', id: null, phase: 'ready', record: null, draftName: '', draftEnabled: true, readError: null, closePrompt: false, current: null }), write: idleWrite(), notice: null }); return true;
+    this.#publish({ ...this.#state, editor: Object.freeze({ action: 'CREATE', id: null, phase: 'ready', record: null, draftName: '', draftEnabled: true, draftPriceTier: DEFAULT_CUSTOMER_PRICE_TIER, draftCreditLimit: '', readError: null, closePrompt: false, current: null }), write: idleWrite(), notice: null }); return true;
   }
   async openExisting(id: string, action: Exclude<PartyAction, 'CREATE'>): Promise<boolean> {
     if (!validId(id) || !['EDIT', 'DISABLE', 'RESTORE'].includes(action) || !this.#replaceEditor()) return false;
-    this.#publish({ ...this.#state, editor: Object.freeze({ action, id, phase: 'loading', record: null, draftName: '', draftEnabled: true, readError: null, closePrompt: false, current: null }), write: idleWrite(), notice: null });
+    this.#publish({ ...this.#state, editor: Object.freeze({ action, id, phase: 'loading', record: null, draftName: '', draftEnabled: true, draftPriceTier: DEFAULT_CUSTOMER_PRICE_TIER, draftCreditLimit: '', readError: null, closePrompt: false, current: null }), write: idleWrite(), notice: null });
     return this.#loadDetail(false);
   }
   editName(name: string): void {
@@ -103,6 +116,16 @@ export class PartyMaintenanceController {
     const editor = this.#state.editor;
     if (!editor || editor.action !== 'EDIT' || editor.phase !== 'ready' || typeof enabled !== 'boolean' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || this.#state.disposed) return;
     this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draftEnabled: enabled, closePrompt: false }) });
+  }
+  editPriceTier(priceTier: CustomerPriceTier): void {
+    const editor = this.#state.editor;
+    if (this.kind !== 'CUSTOMER' || !editor || editor.phase !== 'ready' || !['CREATE', 'EDIT'].includes(editor.action) || !isCustomerPriceTier(priceTier) || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || this.#state.disposed) return;
+    this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draftPriceTier: priceTier, closePrompt: false }) });
+  }
+  editCreditLimit(creditLimit: string): void {
+    const editor = this.#state.editor;
+    if (this.kind !== 'CUSTOMER' || !editor || editor.phase !== 'ready' || !['CREATE', 'EDIT'].includes(editor.action) || typeof creditLimit !== 'string' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || this.#state.disposed) return;
+    this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draftCreditLimit: creditLimit, closePrompt: false }) });
   }
   requestClose(): boolean {
     if (this.hasUnresolvedWrite) { this.#publish({ ...this.#state, notice: '操作结果尚未确认，请先查询回执或重放原请求。关闭请求不代表服务端取消。' }); return false; }
@@ -129,13 +152,25 @@ export class PartyMaintenanceController {
     const editor = this.#state.editor;
     if (!this.scope.active || this.#state.disposed || !editor || editor.phase !== 'ready' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || editor.current) return false;
     if ((editor.action === 'CREATE' || editor.action === 'EDIT') && !validName(editor.draftName)) { this.#publish({ ...this.#state, notice: '名称必填，最多 2048 个字符，不能包含空字符。' }); return false; }
+    const trimmedCredit = editor.draftCreditLimit.trim();
+    if (this.kind === 'CUSTOMER' && (editor.action === 'CREATE' || editor.action === 'EDIT') && !validCreditLimitInput(trimmedCredit)) {
+      this.#publish({ ...this.#state, notice: '销售信用额度请留空（不限）或填写非负数字，最多两位小数。' }); return false;
+    }
     if (editor.action !== 'CREATE' && (!editor.record || editor.record.version >= 2147483647)) return false;
-    if (editor.action === 'EDIT' && editor.record?.name === editor.draftName && editor.record.enabled === editor.draftEnabled || editor.action === 'DISABLE' && !editor.record?.enabled || editor.action === 'RESTORE' && editor.record?.enabled) return false;
+    const recTier = editor.record?.priceTier ?? DEFAULT_CUSTOMER_PRICE_TIER;
+    const recCredit = editor.record?.creditLimit ?? '';
+    const customerUnchanged = this.kind !== 'CUSTOMER' || (editor.draftPriceTier === recTier && trimmedCredit === recCredit);
+    if (editor.action === 'EDIT' && editor.record?.name === editor.draftName && editor.record.enabled === editor.draftEnabled && customerUnchanged || editor.action === 'DISABLE' && !editor.record?.enabled || editor.action === 'RESTORE' && editor.record?.enabled) return false;
     let command: PartyCommand;
     try {
       const requestKey = this.#options.newRequestKey(); if (!validKey(requestKey) || requestKey === this.#state.write.command?.requestKey) throw new Error();
-      command = validateCommand(editor.action === 'CREATE' ? { action: 'CREATE', requestKey, name: editor.draftName }
-        : editor.action === 'EDIT' ? { action: 'EDIT', requestKey, id: editor.record!.id, expectedVersion: editor.record!.version, name: editor.draftName, enabled: editor.draftEnabled }
+      const customerExtras = this.kind === 'CUSTOMER' && (editor.action === 'CREATE' || editor.action === 'EDIT') ? {
+        ...(editor.action === 'CREATE'
+          ? { ...(editor.draftPriceTier !== DEFAULT_CUSTOMER_PRICE_TIER ? { priceTier: editor.draftPriceTier } : {}), ...(trimmedCredit !== '' ? { creditLimit: trimmedCredit } : {}) }
+          : { ...(editor.draftPriceTier !== recTier ? { priceTier: editor.draftPriceTier } : {}), ...(trimmedCredit !== recCredit ? { creditLimit: trimmedCredit === '' ? null : trimmedCredit } : {}) })
+      } : {};
+      command = validateCommand(editor.action === 'CREATE' ? { action: 'CREATE', requestKey, name: editor.draftName, ...customerExtras }
+        : editor.action === 'EDIT' ? { action: 'EDIT', requestKey, id: editor.record!.id, expectedVersion: editor.record!.version, name: editor.draftName, enabled: editor.draftEnabled, ...customerExtras }
           : { action: editor.action, requestKey, id: editor.record!.id, expectedVersion: editor.record!.version });
     } catch { this.#publish({ ...this.#state, notice: '无法准备新的操作身份，未发送请求。' }); return false; }
     return this.#send(command, false);
@@ -191,6 +226,8 @@ export class PartyMaintenanceController {
       if (!this.#current(generation, request, 'read')) return false;
       if (editor.record && record.version < editor.record.version || this.#state.write.result?.partyId === record.id && record.version < this.#state.write.result.version) throw new PartyClientError('malformed-response', 'REGRESSING_VERSION', 'read');
       this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, phase: 'ready', record: preserveDraft ? editor.record : record, draftName: preserveDraft ? editor.draftName : record.name, draftEnabled: preserveDraft ? editor.draftEnabled : record.enabled,
+        draftPriceTier: preserveDraft ? editor.draftPriceTier : (record.priceTier ?? DEFAULT_CUSTOMER_PRICE_TIER),
+        draftCreditLimit: preserveDraft ? editor.draftCreditLimit : (record.creditLimit ?? ''),
         current: preserveDraft ? record : null, readError: null }) }); return true;
     } catch (error) {
       if (!this.#current(generation, request, 'read')) return false;

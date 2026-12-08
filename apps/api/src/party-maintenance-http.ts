@@ -4,6 +4,7 @@ import { createPartyMaintenanceService } from "../../../packages/application/src
 import { checkedPartyActor, parsePartyCommand, parsePartySearch } from "../../../packages/application/src/party-maintenance-validation.ts";
 import { assertNoQuery } from "./input.ts";
 import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { partyPricingWire } from "./party-read-http.ts";
 
 export type PartyAuthenticationInput = HttpAuthenticationInput;
 export interface PartyHttpOptions {
@@ -35,12 +36,12 @@ export function createPartyMaintenanceHttpPlugin(options: PartyHttpOptions): Fas
         return service.execute(parsePartyCommand(request.body, getActor(request), kind));
       });
       if (includeReadRoutes) {
-        app.get(`/${path}`, async request => service.search(getActor(request), kind, parsePartySearch(request.query, false, true)));
+        app.get(`/${path}`, async request => partyPricingWire(await service.search(getActor(request), kind, parsePartySearch(request.query, false, true)), kind, request.headers["x-naijue-party-pricing"]));
         app.get(`/${path}/candidates`, async request => {
           const { enabled: _enabled, ...query } = parsePartySearch(request.query, true, true);
           return service.search(getActor(request), kind, query, true);
         });
-        app.get<{ Params: { id: string } }>(`/${path}/:id`, async request => { assertNoQuery(request.query); return service.detail(getActor(request), kind, request.params.id); });
+        app.get<{ Params: { id: string } }>(`/${path}/:id`, async request => { assertNoQuery(request.query); return partyPricingWire(await service.detail(getActor(request), kind, request.params.id), kind, request.headers["x-naijue-party-pricing"]); });
       }
       app.get<{ Params: { requestKey: string } }>(`/${path}/receipts/:requestKey`, async request => { assertNoQuery(request.query); return service.receipt(getActor(request), kind, request.params.requestKey); });
     }

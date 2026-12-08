@@ -1,4 +1,4 @@
-import { SalesSettlementMismatchError } from "../../../packages/domain/src/sales-settlement-error.ts";
+import { SalesCreditLimitExceededError, SalesSettlementMismatchError } from "../../../packages/domain/src/sales-settlement-error.ts";
 import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_COMMAND_MAX_REQUEST_BYTES, documentPreparedDraftFitsSaveBudget } from "../../../packages/application/src/document-payload-budget.ts";
 import type { NativeSalesCreateProposal, NativeSalesExistingProposal, NativeSalesExistingPrepared } from "../../../packages/application/src/native-sales-preparation.ts";
 import type { SalesDraft } from "../../../packages/domain/src/documents.ts";
@@ -32,7 +32,7 @@ const statuses: Readonly<Record<string, number>> = {
   SETTLEMENT_METHOD_MISMATCH: 409, IMMUTABLE_SETTLEMENT_METHOD: 409,
   HISTORICAL_POSTING_NOT_IMPLEMENTED: 409, INVENTORY_NOT_READY: 409, MISSING_POSTING_PROVENANCE: 409, UNKNOWN_SNAPSHOT_FACTS: 409, BASELINE_COVERAGE_UNKNOWN: 409,
   INVALID_NUMBER: 422, INVALID_BUSINESS_TYPE: 422, INVALID_DISCOUNT: 422, INVALID_LINES: 422, INVALID_LINE: 422, INVALID_PRICE: 422, SETTLEMENT_LIMIT: 422, INVALID_SETTLEMENT: 422,
-  SETTLEMENT_MISMATCH: 422, INVALID_STOCK_EFFECT: 422, UNKNOWN_PRICING_FACTS: 409, PRODUCT_PRICING_UNAVAILABLE: 409, SKU_UNAVAILABLE: 409, INVALID_SALES_QUANTITY: 422,
+  SETTLEMENT_MISMATCH: 422, CREDIT_LIMIT_EXCEEDED: 422, INVALID_STOCK_EFFECT: 422, UNKNOWN_PRICING_FACTS: 409, PRODUCT_PRICING_UNAVAILABLE: 409, SKU_UNAVAILABLE: 409, INVALID_SALES_QUANTITY: 422,
   INVALID_LINE_DISCOUNT: 422, INVALID_ORDER_DISCOUNT: 422, DISCOUNT_PRICE_MISMATCH: 422, INVALID_GIFT_PRICE: 422, ZERO_PRICE_NOT_CONFIRMED: 422, BELOW_MINIMUM_PRICE: 422,
   LINE_AMOUNT_MISMATCH: 422, INVALID_ALLOCATION_ORDER: 422, INDEPENDENT_RETURN_DISCOUNT: 422, MIXED_SALES_ORDER_DISCOUNT: 422, DISCOUNT_ALLOCATION_MISMATCH: 422, DOCUMENT_AMOUNT_MISMATCH: 422,
 };
@@ -66,7 +66,11 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       authFailureMessage: "Trusted authentication failed",
       missingContextMessage: "Missing trusted actor",
       domainErrorMessage: (_code, status) => status === 403 ? "Access denied" : "Sales request rejected",
-      domainErrorExtra: error => error instanceof SalesSettlementMismatchError ? { settlement: { netDue: error.netDue.toString(), settled: error.settled.toString(), difference: error.difference.toString() } } : undefined,
+      domainErrorExtra: error => error instanceof SalesSettlementMismatchError
+        ? { settlement: { netDue: error.netDue.toString(), settled: error.settled.toString(), difference: error.difference.toString() } }
+        : error instanceof SalesCreditLimitExceededError
+          ? { creditLimit: { creditLimit: error.creditLimit.toString() } }
+          : undefined,
       internalErrorMessage: "The request could not be completed",
     });
     if (prepare) app.post("/sales/prepare-create", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {
