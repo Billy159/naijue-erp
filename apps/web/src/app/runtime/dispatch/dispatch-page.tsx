@@ -1024,7 +1024,7 @@ export function DispatchReferencePage(p: {
                   本店已有实绩 <span className="dr-tab-cnt">{listData?.primaryCount ?? '—'}</span>
                 </button>
                 <button type="button" className={'dr-tab' + (tab === 'unpushed' ? ' active' : '')} onClick={() => handleSwitchTab('unpushed')}>
-                  本店未铺的好货 <span className="dr-tab-cnt">{listData?.secondaryCount ?? '—'}</span>
+                  本店无货无销好货 <span className="dr-tab-cnt">{listData?.secondaryCount ?? '—'}</span>
                 </button>
               </>
             )}

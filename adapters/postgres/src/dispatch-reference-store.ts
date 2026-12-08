@@ -715,6 +715,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const dss = nullableNum(r.days_since_ship);
       return press >= 15 && sold <= 3 && (dss === null || dss >= 30);
     };
+    // 「本店已有实绩」与「本店无货无销好货」仅依赖不可变的销货门店归属（sales_header.hall_id）与当前库存，不依赖可改隶的仓库历史调拨
     const isStoreExisting = (r: Record<string, unknown>) =>
       num(r.store_sold) > 0
       || num(r.store_known_stock) > 0
