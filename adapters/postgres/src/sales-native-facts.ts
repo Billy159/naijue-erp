@@ -118,7 +118,7 @@ export class PostgresNativeSalesFacts {
             SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
             FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
           ), 0)) FROM naijue_erp.sales_header sh
-          WHERE sh.customer_id = $1::uuid AND sh.id <> $2::uuid AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER'), 0)
+          WHERE sh.customer_id = $1::uuid AND sh.id <> $2::uuid AND sh.status = 'APPROVED'), 0)
         + COALESCE((SELECT SUM(
             CASE d.doc_kind
               WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount)

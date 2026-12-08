@@ -1083,13 +1083,26 @@ export class SalesProposalSession {
       ? Object.freeze({ id: nextCustomer.hallId, name: nextCustomer.hallName, code: null, hallId: nextCustomer.hallId, hallName: nextCustomer.hallName, paymentMethodId: null, paymentMethodName: null })
       : null;
     if (autoHall) this.#touchedDefaults.add('hall');
+    const customerChanged = (draft.customer?.id ?? null) !== nextCustomer.id;
+    const hasProducts = draft.lines.some(row => !row.sourceLine)
+      || Object.values(this.#state.entries).flat().some(e => !!e.product)
+      || !!this.#state.lineEdit;
+    const hasStaleCustomerPricing = customerChanged && hasProducts && (
+      (isNonRetailCustomer(nextCustomer) && this.#scope.identity.role !== 'SALESPERSON')
+      || draft.lines.some(row => row.product.lastDealPrice != null || (row.product.wholesalePrices?.length ?? 0) > 0)
+      || Object.values(this.#state.entries).flat().some(e => !!e.product && (e.product.lastDealPrice != null || (e.product.wholesalePrices?.length ?? 0) > 0))
+      || (!!this.#state.lineEdit && (this.#state.lineEdit.product.lastDealPrice != null || (this.#state.lineEdit.product.wholesalePrices?.length ?? 0) > 0))
+    );
     const tierChanged = oldTier !== nextTier || (draft.customer === null && nextTier !== 'retail_price');
-    if (!recalculatePrices && !tierChanged) {
+    if (!recalculatePrices && !tierChanged && !hasStaleCustomerPricing) {
       const settlements = pruneUntouchedAutoForNonRetail(draft.settlements);
+      const nextLines = customerChanged
+        ? draft.lines.map(row => row.product.lastDealPrice != null || row.product.lastDealDate != null ? { ...row, product: { ...row.product, lastDealPrice: null, lastDealDate: null } } : row)
+        : draft.lines;
       this.#lastCustomerTier = nextTier;
       this.#revision++;
       const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(draft.businessType));
-      const synced = this.#syncAutoSettlements({ ...draft, ...(autoHall ? { hall: autoHall } : {}), businessType, customer: nextCustomer, settlements }, this.#state.entries, this.#state.lineEdit);
+      const synced = this.#syncAutoSettlements({ ...draft, ...(autoHall ? { hall: autoHall } : {}), businessType, customer: nextCustomer, lines: nextLines, settlements }, this.#state.entries, this.#state.lineEdit);
       this.#publish({ draft: synced, dirty: true, errors: [], notice: null, totals: null, customerRefreshing: false });
       return true;
     }
@@ -1150,7 +1163,11 @@ export class SalesProposalSession {
       };
       const lineMap = new Map<string, SalesProposalLine>();
       const nextLines = this.#state.draft.lines.map(row => {
-        const nextRow = row.sourceLine ? row : keepPriceWithNewRef(row);
+        const nextRow = row.sourceLine
+          ? (customerChanged && (row.product.lastDealPrice != null || row.product.lastDealDate != null)
+            ? { ...row, product: { ...row.product, lastDealPrice: null, lastDealDate: null } }
+            : row)
+          : keepPriceWithNewRef(row);
         lineMap.set(row.key, nextRow);
         return nextRow;
       });

@@ -1257,3 +1257,38 @@ test('stale in-flight customer price recalculation cannot overwrite a later cust
     assert.equal(session.getSnapshot().draft.lines[0]!.dealPrice, '70.00');
     session.dispose();
 });
+test('switching between same-tier non-retail customers refreshes lastDealPrice/lastDealDate without leaking previous customer history', async () => {
+    const wholesaleA = ref(21, { priceTier: 'wholesale5_price', isHallDefaultCustomer: false });
+    const wholesaleB = ref(22, { priceTier: 'wholesale5_price', isHallDefaultCustomer: false });
+    const { session } = setup({
+        async readSalesReferences(query) {
+            if (query.kind === 'hall') return page([hall]);
+            if (query.kind === 'warehouse') return page([ref(10, { hallId, hallName: 'TEST hall' })]);
+            if (query.kind === 'customer') return page([wholesaleA, wholesaleB]);
+            return page([ref(11)]);
+        },
+        async readProducts(query) {
+            if (query.customerId === wholesaleA.id) {
+                return page([{ ...product, retailPrice: '100.00', customerPrice: '80.00', lastDealPrice: '75.00', lastDealDate: '2026-11-01' }]);
+            }
+            if (query.customerId === wholesaleB.id) {
+                return page([{ ...product, retailPrice: '100.00', customerPrice: '80.00', lastDealPrice: '82.00', lastDealDate: '2026-11-15' }]);
+            }
+            return page([{ ...product, retailPrice: '100.00', customerPrice: '100.00' }]);
+        },
+    }, '100.00');
+    await session.openPicker('hall');
+    await session.select(hall.id);
+    await session.openPicker('customer');
+    await session.select(wholesaleA.id);
+    await session.openEntryPicker('OUT', 'product');
+    await session.selectProductWithAutoSpecs(product.id);
+    assert.equal(session.getSnapshot().entries.OUT[0]!.product?.lastDealPrice, '75.00');
+    assert.equal(session.getSnapshot().entries.OUT[0]!.product?.lastDealDate, '2026-11-01');
+    await session.openPicker('customer');
+    assert.equal(await session.applyCustomerSelection(wholesaleB.id, false), true);
+    assert.equal(session.getSnapshot().draft.customer?.id, wholesaleB.id);
+    assert.equal(session.getSnapshot().entries.OUT[0]!.product?.lastDealPrice, '82.00');
+    assert.equal(session.getSnapshot().entries.OUT[0]!.product?.lastDealDate, '2026-11-15');
+    session.dispose();
+});

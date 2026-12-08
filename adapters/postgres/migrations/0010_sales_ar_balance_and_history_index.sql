@@ -1,6 +1,7 @@
 -- Idempotent migration:
 -- 1. Align lock_customer_credit_on_status_change() customer balance calculation with
---    finance_opening_party + APPROVED RUNTIME_LEDGER sales_header + APPROVED finance_document.
+--    finance_opening_party + APPROVED sales_header + APPROVED finance_document
+--    (matching finance-query-reader PARTY_MOVEMENTS_CTE).
 -- 2. Add index on sales_header(customer_id, status, business_date DESC) for fast
 --    per-customer historical product deal-price lookups.
 
@@ -49,7 +50,6 @@ BEGIN
             WHERE sh.customer_id = NEW.customer_id
               AND sh.id <> NEW.id
               AND sh.status = 'APPROVED'
-              AND sh.stock_basis = 'RUNTIME_LEDGER'
           ), 0)
           + COALESCE((
             SELECT SUM(
