@@ -49,4 +49,16 @@ ALTER FUNCTION naijue_erp.assert_unified_current_actor(account uuid, at_time tim
 REVOKE ALL ON FUNCTION naijue_erp.assert_unified_current_actor(account uuid, at_time timestamp with time zone, kind text, target uuid, command text) FROM PUBLIC;
 GRANT ALL ON FUNCTION naijue_erp.assert_unified_current_actor(account uuid, at_time timestamp with time zone, kind text, target uuid, command text) TO erp_unified27_runtime_2393dbc6db9581c2;
 
+DO $$
+DECLARE
+  fn_def text;
+  next_def text;
+BEGIN
+  SELECT pg_get_functiondef('naijue_erp.validate_document_specification_commit()'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('parent_hall IS DISTINCT FROM current_actor.hall_id' IN fn_def) > 0 THEN
+    next_def := replace(fn_def, 'parent_hall IS DISTINCT FROM current_actor.hall_id', 'parent_hall IS NULL');
+    EXECUTE next_def;
+  END IF;
+END $$;
+
 COMMIT;
