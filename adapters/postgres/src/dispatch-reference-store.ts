@@ -346,7 +346,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 CASE WHEN COALESCE(sl_all.sold, 0) > 0
                      THEN ROUND(sl_all.net_amt / sl_all.sold, 1)
                      ELSE NULL END AS avg_price,
-                COALESCE(sl_all.net_amt, 0) AS net_amt,
+                ROUND(COALESCE(sl_all.net_amt, 0), 2) AS net_amt_rank,
                 ls.last_ship_date,
                 CASE WHEN ls.last_ship_date IS NOT NULL
                      THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int
@@ -444,23 +444,44 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         if (filter.sortBy === "avgPrice") return (nullableNum(b.store_avg_price) ?? -1) - (nullableNum(a.store_avg_price) ?? -1) || tie;
         return num(b.store_sold) - num(a.store_sold) || num(b.store_known_stock) - num(a.store_known_stock) || tie;
       }
-      if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || compareDecimalDesc(a.net_amt, b.net_amt) || tie;
+      if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || tie;
       if (filter.sortBy === "avgPrice") return (nullableNum(b.avg_price) ?? -1) - (nullableNum(a.avg_price) ?? -1) || num(b.sold) - num(a.sold) || tie;
-      return compareDecimalDesc(a.net_amt, b.net_amt) || num(b.sold) - num(a.sold) || tie;
+      return compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || num(b.sold) - num(a.sold) || tie;
     });
 
     const total = filtered.length;
     const offset = (page - 1) * pageSize;
     const pageRows = filtered.slice(offset, offset + pageSize);
 
-    // 仅为当前页商品批量补查各店排行（避免全量 2000+ 款扫描聚合）
+    // 仅为当前页商品批量补查总仓覆盖完整性及各店排行（避免全量 2000+ 款扫描聚合）
     const pageProductIds = pageRows.map(r => String(r.product_id));
+    const whUnknownByPid = new Set<string>();
+    if (pageProductIds.length > 0) {
+      const whCovRes = await this.query(
+        `SELECT pid AS product_id,
+                (
+                  $2::uuid IS NULL
+                  OR EXISTS (
+                    SELECT 1
+                    FROM naijue_erp.sku s2
+                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = $2::uuid AND ib2.sku_id = s2.id
+                    WHERE s2.product_id = pid AND s2.enabled = true AND ib2.sku_id IS NULL
+                      AND naijue_erp.standard_inventory_key_proof($2::uuid, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                  )
+                ) AS wh_has_unknown
+         FROM unnest($1::uuid[]) AS pid`,
+        [pageProductIds, src.warehouseId],
+      );
+      for (const r of whCovRes.rows) {
+        if (r.wh_has_unknown) whUnknownByPid.add(String(r.product_id));
+      }
+    }
+
     const topByProduct = new Map<string, {
       topSold: DispatchTopStoreDto[];
       topPrice: DispatchTopStoreDto[];
       topPress: DispatchTopStoreDto[];
       hasUnknownStoreStock: boolean;
-      hasUnknownWhStock: boolean;
     }>();
 
     if (!targetHallId && pageProductIds.length > 0) {
@@ -539,7 +560,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         });
       }
 
-      // 对当前页商品独立检查总仓与全部启用门店的库存覆盖完整性（包含无销量且无余额记录的门店）
+      // 对当前页商品独立检查全部启用门店的库存覆盖完整性（包含无销量且无余额记录的门店）
       const covRes = await this.query(
         `WITH retail_halls AS (
            SELECT id FROM naijue_erp.hall
@@ -560,25 +581,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                     WHERE ib2.sku_id IS NULL
                       AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
                   )
-                ) AS has_unknown,
-                (
-                  $3::uuid IS NULL
-                  OR EXISTS (
-                    SELECT 1
-                    FROM naijue_erp.sku s2
-                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = $3::uuid AND ib2.sku_id = s2.id
-                    WHERE s2.product_id = pid AND s2.enabled = true AND ib2.sku_id IS NULL
-                      AND naijue_erp.standard_inventory_key_proof($3::uuid, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
-                  )
-                ) AS wh_has_unknown
+                ) AS has_unknown
          FROM unnest($2::uuid[]) AS pid`,
-        [src.hallId, pageProductIds, src.warehouseId],
+        [src.hallId, pageProductIds],
       );
       const unknownByPid = new Set<string>();
-      const whUnknownByPid = new Set<string>();
       for (const r of covRes.rows) {
         if (r.has_unknown) unknownByPid.add(String(r.product_id));
-        if (r.wh_has_unknown) whUnknownByPid.add(String(r.product_id));
       }
 
       for (const pid of pageProductIds) {
@@ -588,8 +597,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         const topPrice = [...list].filter(s => s.sold >= 2 && s.avgPrice !== null).sort((a, b) => (b.avgPrice ?? 0) - (a.avgPrice ?? 0) || b.sold - a.sold).slice(0, 2).map(strip);
         const topPress = [...list].filter(s => s._knownStock > 0).sort((a, b) => b._knownStock - a._knownStock || a.sold - b.sold).slice(0, 2).map(strip);
         const hasUnknownStoreStock = unknownByPid.has(pid) || list.some(s => s.stock === null);
-        const hasUnknownWhStock = whUnknownByPid.has(pid);
-        topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock, hasUnknownWhStock });
+        topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock });
       }
     }
 
@@ -605,7 +613,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         productName: String(r.product_name),
         categoryName: r.category_name ? String(r.category_name) : null,
         whStock: num(r.wh_stock),
-        ...(top?.hasUnknownWhStock ? { whStockPartial: true } : {}),
+        ...(whUnknownByPid.has(pid) ? { whStockPartial: true } : {}),
         allStoreStock: num(r.all_store_stock),
         ...(top?.hasUnknownStoreStock ? { allStoreStockPartial: true } : {}),
         sold: num(r.sold),

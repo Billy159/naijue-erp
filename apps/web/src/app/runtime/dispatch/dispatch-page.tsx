@@ -1139,7 +1139,7 @@ export function DispatchReferencePage(p: {
                         <div className="dr-sub">{item.productName}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
                       </td>
                       <td className="num">
-                        <div>总仓 <strong>{item.whStock}</strong> 件</div>
+                        <div>{item.whStockPartial ? <>总仓已知 <strong>{item.whStock}</strong> 件+</> : <>总仓 <strong>{item.whStock}</strong> 件</>}</div>
                         <div className="dr-sub">{selectedStoreName} 0 件</div>
                       </td>
                       <td className="num">
