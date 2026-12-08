@@ -41,6 +41,9 @@ test('lookupExcelStandardSize maps men pants numeric and women top/bottom scopes
   assert.equal(lookupExcelStandardSize('男装上装', 'A版', 'BOTTOM', '175/L'), null);
   assert.equal(lookupExcelStandardSize('女装上衣尺码', 'A版', 'BOTTOM', '160/M'), null);
   assert.equal(lookupExcelStandardSize('男装下装', 'A版', 'TOP', '175/L'), null);
+  assert.equal(lookupExcelStandardSize('男装针织裤', 'A版', 'TOP', '175/L'), null);
+  assert.equal(lookupExcelStandardSize('男装西服裤', 'A版', 'TOP', '175/L'), null);
+  assert.deepEqual(lookupExcelStandardSize('男装针织裤', 'A版', 'BOTTOM', '175/L'), { offlineModel: '175/82A', offlineSpec: '48' });
   assert.equal(lookupExcelStandardSize('男装尺码', 'A版', 'ALL', '175/L'), null);
   assert.deepEqual(lookupExcelStandardSize('男装尺码', 'A版', 'TOP', '175/L'), { offlineModel: '175/92A', offlineSpec: '50' });
   assert.deepEqual(lookupExcelStandardSize('男装尺码', 'A版', 'BOTTOM', '175/L'), { offlineModel: '175/82A', offlineSpec: '48' });
