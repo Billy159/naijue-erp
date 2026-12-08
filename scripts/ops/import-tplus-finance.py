@@ -617,6 +617,7 @@ class FinanceImporter:
         self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, int, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_totals: dict[tuple[str, str], Decimal] = {}
         self.all_po_keys: set[tuple[str, str]] = set()
+        self.reassigned_po_old_keys: set[tuple[str, str]] = set()
         self.imported_expense_nums: set[str] = set()
         self.imported_po_nums: set[str] = set()
         self.db_po_cash_nums: set[str] = set()
@@ -896,6 +897,22 @@ class FinanceImporter:
                 self.all_po_keys.add(key)
                 if st == "APPROVED":
                     self.live_po_totals[key] = to_dec(tot)
+
+            cur.execute(
+                """
+                SELECT DISTINCT ph.number,
+                       COALESCE(ac.before_values->>'supplierId', ac.before_values->'header'->>'supplierId') AS prior_sup
+                FROM naijue_erp.purchase_header ph
+                JOIN naijue_erp.audit_change ac
+                  ON ac.object_type = 'PURCHASE' AND ac.object_id = ph.id
+                WHERE COALESCE(ac.before_values->>'supplierId', ac.before_values->'header'->>'supplierId') IS NOT NULL
+                  AND COALESCE(ac.before_values->>'supplierId', ac.before_values->'header'->>'supplierId') <> ph.supplier_id::text
+                """
+            )
+            for pnum, prior_sup in cur.fetchall():
+                pn, ps = clean_str(pnum), clean_str(prior_sup)
+                if pn and ps:
+                    self.reassigned_po_old_keys.add((pn, ps))
 
             cur.execute("SELECT DISTINCT number FROM naijue_erp.finance_purchase_ap_bridge WHERE cash_paid_amount <> 0")
             for (pnum,) in cur.fetchall():
@@ -1419,7 +1436,14 @@ class FinanceImporter:
                     )
                 self.stats["deleted_stale_opening_party"] += cur.rowcount
 
-    def reconcile_legacy_companions(self, base_keys: tuple[str, ...], *, supplier_id: str | None = None, po_num: str | None = None) -> None:
+    def reconcile_legacy_companions(
+        self,
+        base_keys: tuple[str, ...],
+        *,
+        supplier_id: str | None = None,
+        po_num: str | None = None,
+        wb_suppliers_for_num: set[str] | None = None,
+    ) -> None:
         companions: list[tuple[str, str, bool]] = []
         seen_ids: set[str] = set()
         for bk in base_keys:
@@ -1433,7 +1457,10 @@ class FinanceImporter:
         other_supplier_po_exists = (
             po_num is not None
             and supplier_id is not None
-            and any(pnum == po_num and psup != supplier_id for pnum, psup in self.all_po_keys)
+            and (
+                any(pnum == po_num and psup != supplier_id for pnum, psup in self.all_po_keys)
+                or any(s != supplier_id for s in (wb_suppliers_for_num or ()))
+            )
         )
         retired_ids: set[str] = set()
         with self.conn.cursor() as cur:
@@ -1448,7 +1475,7 @@ class FinanceImporter:
                     if supplier_id is None:
                         continue
                     if pid is not None and pkind == "SUPPLIER" and pid != supplier_id:
-                        if (po_num, pid) in self.all_po_keys:
+                        if (po_num, pid) in self.all_po_keys or (wb_suppliers_for_num and pid in wb_suppliers_for_num):
                             continue
                         if str(st) != "VOID":
                             raise ValueError(
@@ -1493,7 +1520,12 @@ class FinanceImporter:
     ) -> None:
         if supplier_id is None:
             return
-        self.reconcile_legacy_companions((f"PS:{po_num}", f"PO:{po_num}", f"PO_CASH:{po_num}", f"CG:{po_num}"), supplier_id=supplier_id, po_num=po_num)
+        self.reconcile_legacy_companions(
+            (f"PS:{po_num}", f"PO:{po_num}", f"PO_CASH:{po_num}", f"CG:{po_num}"),
+            supplier_id=supplier_id,
+            po_num=po_num,
+            wb_suppliers_for_num=wb_suppliers_for_num,
+        )
         legacy_cash_docs = self.legacy_po_cash_by_num.get(po_num, [])
         if not legacy_cash_docs:
             return
@@ -3132,7 +3164,10 @@ class FinanceImporter:
                         )
                     reassigned_live_po = (
                         (num, supplier_id) not in self.all_po_keys
-                        and any(s not in allowed_other_sups and (num, s) in self.all_po_keys for s in bridge_other_sups)
+                        and (
+                            (num, supplier_id) in getattr(self, "reassigned_po_old_keys", set())
+                            or any(s not in allowed_other_sups and (num, s) in self.all_po_keys for s in bridge_other_sups)
+                        )
                     )
             if reassigned_live_po:
                 # Live ERP purchase_header already moved this PO number to another supplier (and trigger moved its bridge row).
