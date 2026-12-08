@@ -20,8 +20,11 @@ type SectionPadding = readonly [before: number, after: number];
 const paddingCell=(tag:'th'|'td',width:number)=>width>0?(tag==='th'?<th aria-hidden data-inventory-spacing style={{width,minWidth:0,padding:0}}/>:<td aria-hidden data-inventory-spacing style={{width,minWidth:0,padding:0}}/>):null;
 const paddingColumn=(width:number)=>width>0?<col style={{width}}/>:null;
 function Identity({product:p,settings:s,meta,fit}:{product:InventoryProduct;settings:DisplaySettings;meta:boolean;fit?:string}){
- const fields=[['category','分类',p.categoryLabel],['supplier','供应商',p.supplierLabel],['fit','版型',fit],['sizeGroup','尺码组',p.sizeGroup.label],['season','季节',p.seasonLabel]] as const;
- return <><div className="mx-product-identity"><strong title={p.code}>{p.code}</strong><span title={p.name}>{p.name}</span></div>{meta&&<div className="mx-meta">{fields.filter(([key,,value])=>s[key]&&value!==undefined).map(([key,label,value])=><span key={key}><em>{label}</em> {value||'未设置'}</span>)}</div>}</>;
+ const showCategory=meta&&s.category;
+ const categoryText=p.categoryLabel||'未设置';
+ const extraFields=[['season','季','季节',p.seasonLabel],['fit','版','版型',fit],['sizeGroup','码','尺码组',p.sizeGroup.label],['supplier','供','供应商',p.supplierLabel]] as const;
+ const visibleExtras=meta?extraFields.filter(([key,,,value])=>s[key]&&value!==undefined):[];
+ return <><div className="mx-product-identity"><div className="mx-product-head"><strong title={p.code}>{p.code}</strong>{showCategory&&<><span className="mx-product-slash" aria-hidden="true">/</span><span className="mx-product-cat" title={`分类：${categoryText}`}>{categoryText}</span></>}</div><div className="mx-product-name" title={p.name}>{p.name}</div></div>{visibleExtras.length>0&&<div className="mx-meta">{visibleExtras.map(([key,shortLabel,fullLabel,value])=>{const text=value||'未设置';return <span key={key} title={`${fullLabel}：${text}`}><em>{shortLabel}</em>{text}</span>;})}</div>}</>;
 }
 function Fold(p:{expanded:boolean;label:string;click:()=>void;focusKey:string}){return <button data-runtime-fold={p.focusKey} type="button" className="mx-fold" aria-label={(p.expanded?'折叠':'展开')+p.label} aria-expanded={p.expanded} onClick={p.click}><ExpandCaret direction={p.expanded ? 'down' : 'right'} /></button>;}
 export function InventoryMatrix(p:Props){
