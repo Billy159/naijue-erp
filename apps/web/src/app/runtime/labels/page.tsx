@@ -636,7 +636,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
               <div className="lp-foot">
                 <div className="lp-foot-left">
                   <span className="lp-total">合计：<strong>{totalSelectedQty}</strong> 张</span>
-                  <button type="button" className="btn" onClick={handleBumpAllPlus2} disabled={resolvingBatch || workspace.rows.length === 0}>全尺码 +2</button>
+                  <button type="button" className="btn" onClick={handleBumpAllPlus2} disabled={resolvingBatch || hasInvalidQty || workspace.rows.length === 0}>全尺码 +2</button>
                   <button type="button" className="btn" onClick={() => setQtyMap({})} disabled={resolvingBatch || Object.values(qtyMap).every(v => v.trim() === '')}>清空</button>
                   {hasInvalidQty && <span style={{ color: '#cb2634', fontSize: 12 }}>存在无效或超限数量（需为 0~1,000,000 整数）</span>}
                   {exceedsBatchLimit && <span style={{ color: '#cb2634', fontSize: 12 }}>单次最多打印 {MAX_PRINT_BATCH_SKUS} 个规格（当前 {selectedSkuCount} 个），请分批填数</span>}
@@ -669,7 +669,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
             <div className="gold-head iw-head pc-page-head">
               <h1>{detailBaseWs ? `${detailBaseWs.productCode} · ${detailBaseWs.productName}` : '模板与号型配置'}</h1>
               <div className="actions iw-head-actions">
-                <button type="button" className="btn" onClick={() => setView('print')}>返回打标</button>
+                <button type="button" className="btn" disabled={savingDetail || uploadingKind !== null} onClick={() => setView('print')}>返回打标</button>
                 {p.canManageTemplates && detailBaseWs && detailFitId && (
                   <button type="button" className="btn primary" disabled={savingDetail || detailLoading} onClick={() => void handleSaveDetailOverrides()}>{savingDetail ? '保存中…' : '保存号型'}</button>
                 )}
@@ -787,7 +787,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
             <div className="gold-head iw-head pc-page-head">
               <h1>尺码组默认号型</h1>
               <div className="actions iw-head-actions">
-                <button type="button" className="btn" onClick={() => setView('print')}>返回打标</button>
+                <button type="button" className="btn" disabled={savingDetail || uploadingKind !== null} onClick={() => setView('print')}>返回打标</button>
                 {p.canManageTemplates && activeGroup && <button type="button" className="btn" onClick={handleFillExcelReference}>填入国标参考</button>}
                 {p.canManageTemplates && activeGroup && <button type="button" className="btn primary" disabled={savingDefaults} onClick={() => void handleSaveDefaults()}>{savingDefaults ? '保存中…' : '保存'}</button>}
               </div>
