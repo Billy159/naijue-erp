@@ -3,10 +3,19 @@ import dayjs from 'dayjs';
 import { beijingTodayIso as todayIso, formatExactMoney as formatMoney, type PerformancePeriodMode, type SalesPerformanceHallDetail, type SalesPerformanceReport, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { StandardOverlay } from '../../../components/standard-overlay.tsx';
 import { SourceMulti } from '../documents/source-controls.tsx';
-import { downloadFinanceWorkbook } from '../../../finance/client.ts';
 import { SalesPerformanceHttpError, type SalesPerformanceHttpClient } from '../../../sales-performance/client.ts';
 
-type CreateWorkbookFn = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
+export type PerformanceWorkbookCell = string | { readonly num: string; readonly money?: boolean };
+type CreateWorkbookFn = (rows: readonly (readonly PerformanceWorkbookCell[])[], title: string) => Promise<Uint8Array<ArrayBuffer>>;
+const moneyCell = (num: string): PerformanceWorkbookCell => ({ num, money: true });
+const intCell = (num: string): PerformanceWorkbookCell => ({ num });
+async function downloadPerformanceWorkbook(createWorkbook: CreateWorkbookFn, rows: readonly (readonly PerformanceWorkbookCell[])[], title: string, filename: string): Promise<void> {
+  const bytes = await createWorkbook(rows, title);
+  const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 export interface SalesPerformancePageProps {
   readonly client: SalesPerformanceHttpClient; readonly isAdmin: boolean; readonly initialMode: PerformancePeriodMode; readonly initialDate: string;
   readonly createWorkbook: CreateWorkbookFn; readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void; readonly onNavigate: (route: string) => void; readonly notify: (message: string) => void;
@@ -103,8 +112,8 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
     if (!report || loading) return;
     try {
       const reportTitle = MODE_LABELS[report.period.mode];
-      const rows: string[][] = [['营业厅', '销售额', '件数', '退货件数', '退货金额', '净销售额', '净件数'], ...visibleRows.map(r => [r.hallName + (!r.enabled && r.hallId !== null ? '（已撤柜）' : ''), r.salesAmount, String(r.salesQty), String(r.returnQty), r.returnAmount, r.netSalesAmount, String(r.netQty)]), [selectedHalls.length > 0 ? '所选营业厅合计' : '全公司合计', filteredSummary.salesAmount, String(filteredSummary.salesQty), String(filteredSummary.returnQty), filteredSummary.returnAmount, filteredSummary.netSalesAmount, String(filteredSummary.netQty)]];
-      await downloadFinanceWorkbook(createWorkbook, rows, reportTitle, `${reportTitle}_${report.period.periodKey}.xlsx`);
+      const rows: PerformanceWorkbookCell[][] = [['营业厅', '销售额', '件数', '退货件数', '退货金额', '净销售额', '净件数'], ...visibleRows.map(r => [r.hallName + (!r.enabled && r.hallId !== null ? '（已撤柜）' : ''), moneyCell(r.salesAmount), intCell(String(r.salesQty)), intCell(String(r.returnQty)), moneyCell(r.returnAmount), moneyCell(r.netSalesAmount), intCell(String(r.netQty))]), [selectedHalls.length > 0 ? '所选营业厅合计' : '全公司合计', moneyCell(filteredSummary.salesAmount), intCell(String(filteredSummary.salesQty)), intCell(String(filteredSummary.returnQty)), moneyCell(filteredSummary.returnAmount), moneyCell(filteredSummary.netSalesAmount), intCell(String(filteredSummary.netQty))]];
+      await downloadPerformanceWorkbook(createWorkbook, rows, reportTitle, `${reportTitle}_${report.period.periodKey}.xlsx`);
     } catch (err) {
       notify(err instanceof Error && err.message ? `导出失败：${err.message}` : '导出失败，请缩小筛选范围后重试');
     }
@@ -113,11 +122,11 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
     if (!detail) return;
     try {
       const safeHall = detail.hallName.replace(/[\\/:*?"<>|]/g, '_');
-      if (detailView === 'style') await downloadFinanceWorkbook(createWorkbook, [['款号', '品名', '颜色', '尺码', '销件', '退件', '净件数', '净销售额'], ...filteredStyles.map(s => [s.productCode, s.productName, s.colorName, s.sizeName, String(s.salesQty), String(s.returnQty), String(s.netQty), s.netAmount])], '款式汇总', `${safeHall}_款式汇总_${detail.period.periodKey}.xlsx`);
+      if (detailView === 'style') await downloadPerformanceWorkbook(createWorkbook, [['款号', '品名', '颜色', '尺码', '销件', '退件', '净件数', '净销售额'], ...filteredStyles.map(s => [s.productCode, s.productName, s.colorName, s.sizeName, intCell(String(s.salesQty)), intCell(String(s.returnQty)), intCell(String(s.netQty)), moneyCell(s.netAmount)])], '款式汇总', `${safeHall}_款式汇总_${detail.period.periodKey}.xlsx`);
       else {
-        const docRows: string[][] = [['日期', '销货单号', '类型', '款号', '品名', '颜色', '尺码', '件数', '单价', '净额'], ...filteredLines.map(l => [l.businessDate, l.documentNumber, l.kind === 'RETURN' ? '退货' : '销售', l.productCode, l.productName, l.colorName, l.sizeName, String(l.quantity), l.dealPrice, l.netAmount])];
+        const docRows: PerformanceWorkbookCell[][] = [['日期', '销货单号', '类型', '款号', '品名', '颜色', '尺码', '件数', '单价', '净额'], ...filteredLines.map(l => [l.businessDate, l.documentNumber, l.kind === 'RETURN' ? '退货' : '销售', l.productCode, l.productName, l.colorName, l.sizeName, intCell(String(l.quantity)), moneyCell(l.dealPrice), moneyCell(l.netAmount)])];
         if (detail.truncated) docRows.push([`注：本期共 ${detail.totalLines} 条单据明细，当前导出为最近 1000 条；完整汇总请导出「按款式汇总」`, '', '', '', '', '', '', '', '', '']);
-        await downloadFinanceWorkbook(createWorkbook, docRows, '单据明细', `${safeHall}_单据明细_${detail.period.periodKey}${detail.truncated ? '_前1000条' : ''}.xlsx`);
+        await downloadPerformanceWorkbook(createWorkbook, docRows, '单据明细', `${safeHall}_单据明细_${detail.period.periodKey}${detail.truncated ? '_前1000条' : ''}.xlsx`);
       }
     } catch (err) {
       notify(err instanceof Error && err.message ? `导出失败：${err.message}` : '导出失败，请缩小筛选范围后重试');
