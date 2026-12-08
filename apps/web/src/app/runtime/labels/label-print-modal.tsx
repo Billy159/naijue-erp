@@ -57,7 +57,10 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const remQtyFor = (skuId: string, total: number, counts: Readonly<Record<string, number>> = printedCounts) => Math.max(0, total - Math.max(0, counts[skuId] ?? 0));
   const persistSession = (id: string, counts: Readonly<Record<string, number>>, reqItems: readonly { readonly skuId: string; readonly quantity: number }[] = requestedItemsState) => {
     const hasProgress = Object.values(counts).some(v => v > 0) || attemptedJobsRef.current.size > 0;
-    if (!hasProgress) return;
+    if (!hasProgress) {
+      try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
+      return;
+    }
     if (reqItems.length > 0 && reqItems.every(it => remQtyFor(it.skuId, it.quantity, counts) === 0)) {
       try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
       return;

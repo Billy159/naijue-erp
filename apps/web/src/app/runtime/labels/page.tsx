@@ -371,7 +371,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       if (selectedProductIdRef.current === pid) {
         setDetailDraft({});
         await loadProductDetail(pid, detailFitId);
-        void loadWorkspace(pid, labelKindRef.current, false);
+        if (selectedProductIdRef.current === pid) void loadWorkspace(pid, labelKindRef.current, false);
       }
     } catch (err) { notify(err instanceof Error ? err.message : '恢复默认失败'); }
     finally { setSavingDetail(false); }
