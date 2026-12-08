@@ -16,13 +16,36 @@ import type { DispatchReferenceHttpClient } from './api.ts';
 interface CartStoreEntry {
   readonly hallName: string;
   readonly productIds: readonly string[];
-  readonly qtyBySku: Readonly<Record<string, number>>;
+  readonly qtyByProduct: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  readonly pendingTransfer?: { readonly sig: string; readonly requestKey: string } | null;
 }
 
 type DispatchCartState = Readonly<Record<string, CartStoreEntry>>;
 
+const MAX_CART_PRODUCTS_PER_STORE = 200;
+
 function cartStorageKey(accountId: string) {
-  return `naijue:dispatch-cart:v1:${accountId}`;
+  return `naijue:dispatch-cart:v2:${accountId}`;
+}
+
+function canonicalLinesSig(lines: readonly { readonly skuId: string; readonly quantity: number }[]): string {
+  return [...lines].map(l => `${l.skuId.toLowerCase()}:${l.quantity}`).sort().join(',');
+}
+
+function collectEntryLines(entry: CartStoreEntry): { readonly skuId: string; readonly quantity: number }[] {
+  const out: { skuId: string; quantity: number }[] = [];
+  for (const pid of entry.productIds) {
+    const skuMap = entry.qtyByProduct[pid];
+    if (!skuMap) continue;
+    for (const [skuId, quantity] of Object.entries(skuMap)) {
+      if (Number.isInteger(quantity) && quantity > 0) out.push({ skuId, quantity });
+    }
+  }
+  return out;
+}
+
+function entryTotalPieces(entry: CartStoreEntry): number {
+  return collectEntryLines(entry).reduce((sum, l) => sum + l.quantity, 0);
 }
 
 function loadCart(accountId: string): DispatchCartState {
@@ -34,16 +57,26 @@ function loadCart(accountId: string): DispatchCartState {
     const out: Record<string, CartStoreEntry> = {};
     for (const [hallId, entry] of Object.entries(parsed as Record<string, unknown>)) {
       if (!entry || typeof entry !== 'object') continue;
-      const e = entry as { hallName?: unknown; productIds?: unknown; qtyBySku?: unknown };
-      const productIds = Array.isArray(e.productIds) ? e.productIds.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+      const e = entry as { hallName?: unknown; productIds?: unknown; qtyByProduct?: unknown; pendingTransfer?: unknown };
+      const productIds = Array.isArray(e.productIds) ? [...new Set(e.productIds.filter((x): x is string => typeof x === 'string' && x.length > 0))].slice(0, MAX_CART_PRODUCTS_PER_STORE) : [];
       if (!productIds.length) continue;
-      const qtyBySku: Record<string, number> = {};
-      if (e.qtyBySku && typeof e.qtyBySku === 'object') {
-        for (const [sid, q] of Object.entries(e.qtyBySku as Record<string, unknown>)) {
-          if (typeof q === 'number' && Number.isInteger(q) && q > 0) qtyBySku[sid] = q;
+      const pidSet = new Set(productIds);
+      const qtyByProduct: Record<string, Record<string, number>> = {};
+      if (e.qtyByProduct && typeof e.qtyByProduct === 'object') {
+        for (const [pid, sm] of Object.entries(e.qtyByProduct as Record<string, unknown>)) {
+          if (!pidSet.has(pid) || !sm || typeof sm !== 'object') continue;
+          const cleanMap: Record<string, number> = {};
+          for (const [sid, q] of Object.entries(sm as Record<string, unknown>)) {
+            if (typeof q === 'number' && Number.isInteger(q) && q > 0) cleanMap[sid] = q;
+          }
+          if (Object.keys(cleanMap).length) qtyByProduct[pid] = cleanMap;
         }
       }
-      out[hallId] = { hallName: String(e.hallName ?? ''), productIds, qtyBySku };
+      const pt = e.pendingTransfer && typeof e.pendingTransfer === 'object' ? (e.pendingTransfer as { sig?: unknown; requestKey?: unknown }) : null;
+      const pendingTransfer = pt && typeof pt.sig === 'string' && typeof pt.requestKey === 'string' && pt.requestKey
+        ? { sig: pt.sig, requestKey: pt.requestKey }
+        : null;
+      out[hallId] = { hallName: String(e.hallName ?? ''), productIds, qtyByProduct, ...(pendingTransfer ? { pendingTransfer } : {}) };
     }
     return out;
   } catch {
@@ -90,6 +123,7 @@ export function DispatchReferencePage(p: {
   const [listData, setListData] = useState<DispatchReferenceListDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
 
   // 28家门店下拉搜索框
   const [storeOpen, setStoreOpen] = useState(false);
@@ -171,7 +205,7 @@ export function DispatchReferencePage(p: {
       },
     );
     return () => ac.abort();
-  }, [p.client, p.scope, hallId, tab, appliedKeyword, categoryId, days, inStockOnly, sortBy, page, pageSize]);
+  }, [p.client, p.scope, hallId, tab, appliedKeyword, categoryId, days, inStockOnly, sortBy, page, pageSize, reloadTick]);
 
   // 读取 28 店排行抽屉
   useEffect(() => {
@@ -198,7 +232,7 @@ export function DispatchReferencePage(p: {
     for (const hid of cartHalls) {
       const entry = cart[hid]!;
       styles += entry.productIds.length;
-      for (const q of Object.values(entry.qtyBySku)) pieces += q;
+      pieces += entryTotalPieces(entry);
     }
     return { halls: cartHalls.length, styles, pieces };
   }, [cart, cartHalls]);
@@ -251,11 +285,17 @@ export function DispatchReferencePage(p: {
       const cur = prev[targetHallId];
       if (cur?.productIds.includes(productId)) {
         const nextIds = cur.productIds.filter(id => id !== productId);
+        const nextQty = { ...cur.qtyByProduct };
+        delete nextQty[productId];
         const next = { ...prev };
         if (nextIds.length === 0) delete next[targetHallId];
-        else next[targetHallId] = { ...cur, productIds: nextIds };
+        else next[targetHallId] = { ...cur, productIds: nextIds, qtyByProduct: nextQty, pendingTransfer: null };
         p.notify(`已从「${targetHallName}」配货车移除 ${productCode}`);
         return next;
+      }
+      if ((cur?.productIds.length ?? 0) >= MAX_CART_PRODUCTS_PER_STORE) {
+        p.notify(`单家门店配货车最多添加 ${MAX_CART_PRODUCTS_PER_STORE} 款，请先生成调拨单后再继续添加`);
+        return prev;
       }
       const nextIds = [...(cur?.productIds ?? []), productId];
       p.notify(`已加入「${targetHallName}」配货车（${productCode}）`);
@@ -264,7 +304,8 @@ export function DispatchReferencePage(p: {
         [targetHallId]: {
           hallName: targetHallName,
           productIds: nextIds,
-          qtyBySku: cur?.qtyBySku ?? {},
+          qtyByProduct: cur?.qtyByProduct ?? {},
+          pendingTransfer: null,
         },
       };
     });
@@ -280,30 +321,33 @@ export function DispatchReferencePage(p: {
     p.notify(`已移除「${name}」整组配货`);
   };
 
-  const removeProductFromCart = (targetHallId: string, productId: string, skuIdsToClean: readonly string[]) => {
+  const removeProductFromCart = (targetHallId: string, productId: string) => {
     setCart(prev => {
       const cur = prev[targetHallId];
       if (!cur) return prev;
       const nextIds = cur.productIds.filter(id => id !== productId);
-      const nextQty = { ...cur.qtyBySku };
-      for (const sid of skuIdsToClean) delete nextQty[sid];
+      const nextQty = { ...cur.qtyByProduct };
+      delete nextQty[productId];
       const next = { ...prev };
       if (nextIds.length === 0) delete next[targetHallId];
-      else next[targetHallId] = { ...cur, productIds: nextIds, qtyBySku: nextQty };
+      else next[targetHallId] = { ...cur, productIds: nextIds, qtyByProduct: nextQty, pendingTransfer: null };
       return next;
     });
   };
 
-  const setSkuQty = (targetHallId: string, skuId: string, raw: string, maxWh: number) => {
+  const setSkuQty = (targetHallId: string, productId: string, skuId: string, raw: string, maxWh: number) => {
     const cleaned = raw.replace(/[^\d]/g, '');
     const n = cleaned === '' ? 0 : Math.min(maxWh, Math.max(0, Number.parseInt(cleaned, 10) || 0));
     setCart(prev => {
       const cur = prev[targetHallId];
-      if (!cur) return prev;
-      const nextQty = { ...cur.qtyBySku };
-      if (n <= 0) delete nextQty[skuId];
-      else nextQty[skuId] = n;
-      return { ...prev, [targetHallId]: { ...cur, qtyBySku: nextQty } };
+      if (!cur || !cur.productIds.includes(productId)) return prev;
+      const nextProdMap = { ...(cur.qtyByProduct[productId] ?? {}) };
+      if (n <= 0) delete nextProdMap[skuId];
+      else nextProdMap[skuId] = n;
+      const nextQty = { ...cur.qtyByProduct };
+      if (Object.keys(nextProdMap).length === 0) delete nextQty[productId];
+      else nextQty[productId] = nextProdMap;
+      return { ...prev, [targetHallId]: { ...cur, qtyByProduct: nextQty, pendingTransfer: null } };
     });
   };
 
@@ -316,12 +360,19 @@ export function DispatchReferencePage(p: {
     if (!p.canWriteTransfer || submittingHall) return;
     const entry = cart[targetHallId];
     if (!entry) return;
-    const lines = Object.entries(entry.qtyBySku)
-      .filter(([, q]) => Number.isInteger(q) && q > 0)
-      .map(([skuId, quantity]) => ({ skuId, quantity }));
+    const lines = collectEntryLines(entry);
     if (!lines.length) {
       p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件配货数量`);
       return;
+    }
+    const sig = canonicalLinesSig(lines);
+    const requestKey = entry.pendingTransfer?.sig === sig ? entry.pendingTransfer.requestKey : p.newRequestKey();
+    if (entry.pendingTransfer?.sig !== sig) {
+      setCart(prev => {
+        const cur = prev[targetHallId];
+        if (!cur) return prev;
+        return { ...prev, [targetHallId]: { ...cur, pendingTransfer: { sig, requestKey } } };
+      });
     }
     setSubmittingHall(targetHallId);
     p.onWritingChange?.(true);
@@ -329,7 +380,7 @@ export function DispatchReferencePage(p: {
       const res = await p.client.createTransfer({
         hallId: targetHallId,
         lines,
-        requestKey: p.newRequestKey(),
+        requestKey,
         note: `配货参考合单（发往${entry.hallName}）`,
       }, p.scope.signal);
       setCart(prev => {
@@ -346,7 +397,7 @@ export function DispatchReferencePage(p: {
       p.onWritingChange?.(false);
       setSubmittingHall(null);
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else p.notify(err instanceof Error ? err.message : '生成调拨单草稿失败');
+      else p.notify(err instanceof Error ? err.message : '生成调拨单草稿失败，请直接重试（不会重复建单）');
     }
   };
 
@@ -445,7 +496,7 @@ export function DispatchReferencePage(p: {
   };
 
   const activeCartEntry = activeCartHallId ? cart[activeCartHallId] ?? null : null;
-  const activeCartPieces = activeCartEntry ? Object.values(activeCartEntry.qtyBySku).reduce((a, b) => a + b, 0) : 0;
+  const activeCartPieces = activeCartEntry ? entryTotalPieces(activeCartEntry) : 0;
 
   return (
     <section className="dr-page">
@@ -566,7 +617,7 @@ export function DispatchReferencePage(p: {
         <div className="table-scroll" aria-busy={loading}>
           {error && (
             <div className="empty" role="alert">
-              {error} <button type="button" className="btn" onClick={() => setPage(p0 => p0)}>重试</button>
+              {error} <button type="button" className="btn" onClick={() => setReloadTick(t => t + 1)}>重试</button>
             </div>
           )}
           {!error && (
@@ -904,7 +955,7 @@ export function DispatchReferencePage(p: {
               <div className="dr-cart-tabs">
                 {cartHalls.map(hid => {
                   const e = cart[hid]!;
-                  const pcs = Object.values(e.qtyBySku).reduce((a, b) => a + b, 0);
+                  const pcs = entryTotalPieces(e);
                   return (
                     <button
                       key={hid}
@@ -973,10 +1024,11 @@ export function DispatchReferencePage(p: {
                         </thead>
                         <tbody>
                           {sec.rows.map(r => {
+                            const prodQtyMap = activeCartEntry.qtyByProduct[r.productId] ?? {};
                             let rSum = 0;
                             for (const sz of sec.sizeNames) {
                               const cell = r.cellBySize.get(sz);
-                              if (cell) rSum += activeCartEntry.qtyBySku[cell.skuId] ?? 0;
+                              if (cell) rSum += prodQtyMap[cell.skuId] ?? 0;
                             }
                             return (
                               <tr key={`${r.productId}-${r.colorName}-${r.fitName ?? ''}`}>
@@ -989,7 +1041,7 @@ export function DispatchReferencePage(p: {
                                 {sec.sizeNames.map(sz => {
                                   const cell = r.cellBySize.get(sz);
                                   if (!cell) return <td key={sz} className="sz-cell muted">—</td>;
-                                  const val = activeCartEntry.qtyBySku[cell.skuId] ?? 0;
+                                  const val = prodQtyMap[cell.skuId] ?? 0;
                                   return (
                                     <td key={sz} className="sz-cell">
                                       <div className="dr-micro">仓{cell.whStock}/店{cell.storeStock}</div>
@@ -1000,7 +1052,7 @@ export function DispatchReferencePage(p: {
                                         placeholder={cell.whStock <= 0 ? '—' : ''}
                                         disabled={cell.whStock <= 0 || !!submittingHall}
                                         aria-label={`${r.productCode} ${r.colorName} ${sz} 配货件数`}
-                                        onChange={e => setSkuQty(activeCartHallId, cell.skuId, e.target.value, cell.whStock)}
+                                        onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value, cell.whStock)}
                                       />
                                     </td>
                                   );
@@ -1012,7 +1064,7 @@ export function DispatchReferencePage(p: {
                                     className="btn ghost"
                                     style={{ height: 24, minHeight: 24, padding: '0 4px', fontSize: 12 }}
                                     disabled={!!submittingHall}
-                                    onClick={() => removeProductFromCart(activeCartHallId, r.productId, r.allProductSkuIds)}
+                                    onClick={() => removeProductFromCart(activeCartHallId, r.productId)}
                                   >
                                     删除
                                   </button>

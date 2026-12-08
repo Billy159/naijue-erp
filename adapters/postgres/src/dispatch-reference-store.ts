@@ -275,7 +275,12 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       return press >= 15 && sold <= 3 && (dss === null || dss >= 30);
     };
     const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || num(r.store_stock) > 0;
-    const isStoreUnpushed = (r: Record<string, unknown>) => num(r.store_stock) === 0 && num(r.sold) >= 5;
+    const isStoreUnpushed = (r: Record<string, unknown>) => {
+      const stStock = num(r.store_stock);
+      const stSold = num(r.store_sold);
+      const otherSold = num(r.sold) - stSold;
+      return stStock === 0 && stSold === 0 && otherSold >= 5;
+    };
 
     let primaryCount = 0;
     let secondaryCount = 0;
@@ -504,7 +509,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        FROM retail_halls rh
        LEFT JOIN st_stock ss ON ss.hall_id = rh.id
        LEFT JOIN st_sales sl ON sl.hall_id = rh.id
-       WHERE COALESCE(sl.sold, 0) <> 0 OR COALESCE(ss.qty, 0) > 0
+       WHERE COALESCE(sl.sold, 0) <> 0 OR COALESCE(ss.qty, 0) <> 0
        ORDER BY COALESCE(sl.sold, 0) DESC, COALESCE(ss.qty, 0) DESC, rh.name ASC`,
       [src.hallId, productId, days],
     );
@@ -548,7 +553,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   async getSkuMatrix(hallId: string, productIds: readonly string[]): Promise<DispatchSkuMatrixResultDto | null> {
     if (!UUID_RE.test(hallId)) return null;
-    const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 50);
+    const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 200);
     const src = await this.resolveSourceWarehouse();
     const hallRes = await this.query(
       `SELECT h.id, h.name,
@@ -673,7 +678,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   async getReplenishmentHints(hallId: string, productIds: readonly string[], days: DispatchDays): Promise<readonly DispatchReplenishmentHintDto[]> {
     if (!UUID_RE.test(hallId)) return [];
-    const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 100);
+    const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 200);
     if (!validIds.length) return [];
     const src = await this.resolveSourceWarehouse();
 
