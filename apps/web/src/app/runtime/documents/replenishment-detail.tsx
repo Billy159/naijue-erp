@@ -57,6 +57,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
     const pids = [...new Set(order.lines.map(l => l.productId))];
     const ac = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ac.signal]);
+    setHintsByProduct({});
     const dispatchClient = createDispatchReferenceHttpClient(p.httpOptions);
     void (async () => {
       try {
@@ -69,7 +70,8 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
         }
         if (!signal.aborted) setHintsByProduct(map);
       } catch {
-        /* 审单提醒降级静默失败，不影响补货单主流程 */
+        /* 审单提醒降级静默失败，清空旧提醒避免展示过期库存 */
+        if (!signal.aborted) setHintsByProduct({});
       }
     })();
     return () => ac.abort();

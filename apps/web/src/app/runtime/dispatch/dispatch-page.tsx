@@ -1179,7 +1179,7 @@ export function DispatchReferencePage(p: {
                               <button
                                 type="button"
                                 className={'btn' + (added ? ' dr-btn-added' : '')}
-                                disabled={item.whStock <= 0 && !added}
+                                disabled={!(item.whCanDispatch ?? item.whStock > 0) && !added}
                                 onClick={() => toggleCartProduct(hallId, selectedStoreName ?? '', item.productId, item.productCode)}
                               >
                                 {added ? '已加入 ✓' : '+ 配货车'}
@@ -1215,7 +1215,7 @@ export function DispatchReferencePage(p: {
                             <button
                               type="button"
                               className={'btn' + (added ? ' dr-btn-added' : '')}
-                              disabled={item.whStock <= 0 && !added}
+                              disabled={!(item.whCanDispatch ?? item.whStock > 0) && !added}
                               onClick={() => toggleCartProduct(hallId, selectedStoreName ?? '', item.productId, item.productCode)}
                             >
                               {added ? '已加入 ✓' : '+ 配货车'}
@@ -1312,7 +1312,7 @@ export function DispatchReferencePage(p: {
                                   <button
                                     type="button"
                                     className={'btn' + (added ? ' dr-btn-added' : '')}
-                                    disabled={drawerData.whStock <= 0 && !added}
+                                    disabled={!(drawerData.whCanDispatch ?? drawerData.whStock > 0) && !added}
                                     onClick={() => toggleCartProduct(s.hallId, s.hallName, drawerData.productId, drawerData.productCode)}
                                   >
                                     {added ? '已加入 ✓' : '+ 配货车'}

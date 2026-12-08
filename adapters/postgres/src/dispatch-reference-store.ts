@@ -314,9 +314,22 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
        ),
        wh_stock AS (
-         SELECT s.product_id, SUM(ib.quantity)::bigint AS qty
+         SELECT s.product_id,
+                SUM(ib.quantity)::bigint AS qty,
+                BOOL_OR(
+                  ib.quantity > 0
+                  AND col.enabled = true
+                  AND fit.enabled = true
+                  AND EXISTS (
+                    SELECT 1 FROM naijue_erp.size_group_member sgm
+                    WHERE sgm.size_group_id = p2.size_group_id AND sgm.size_id = s.size_id
+                  )
+                ) AS has_dispatchable_sku
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
+         JOIN naijue_erp.product p2 ON p2.id = s.product_id
+         JOIN naijue_erp.color col ON col.id = s.color_id
+         JOIN naijue_erp.fit fit ON fit.id = s.fit_id
          WHERE $2::uuid IS NOT NULL AND ib.warehouse_id = $2::uuid
          GROUP BY s.product_id
        ),
@@ -375,6 +388,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          SELECT p.id AS product_id, p.product_code, p.name AS product_name,
                 pc.name AS category_name, p.purchase_price,
                 COALESCE(ws.qty, 0)::bigint AS wh_stock,
+                COALESCE(ws.has_dispatchable_sku, false) AS wh_can_dispatch,
                 COALESCE(ss_all.all_store_stock, 0)::bigint AS all_store_stock,
                 COALESCE(sl_all.sold, 0)::bigint AS sold,
                 COALESCE(sl_all.sold_halls, 0)::int AS sold_halls,
@@ -439,7 +453,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE p.enabled = true AND p.deleted_at IS NULL
            AND ($4::uuid IS NULL OR p.category_id = $4::uuid)
            AND ($5::text = '' OR p.product_code ILIKE '%' || $5::text || '%' OR p.name ILIKE '%' || $5::text || '%')
-           AND ($7::boolean = false OR COALESCE(ws.qty, 0) > 0)
+           AND ($7::boolean = false OR COALESCE(ws.has_dispatchable_sku, false) = true)
        )
        SELECT * FROM prod_base`,
       [src.hallId, src.warehouseId, days, catId, kw, targetHallId, filter.inStockOnly],
@@ -671,6 +685,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         categoryName: r.category_name ? String(r.category_name) : null,
         whStock: num(r.wh_stock),
         ...(whUnknownByPid.has(pid) ? { whStockPartial: true } : {}),
+        whCanDispatch: Boolean(r.wh_can_dispatch),
         allStoreStock: num(r.all_store_stock),
         ...(top?.hasUnknownStoreStock ? { allStoreStockPartial: true } : {}),
         sold: num(r.sold),
@@ -715,6 +730,21 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
                 WHERE s.product_id = p.id AND $2::uuid IS NOT NULL AND ib.warehouse_id = $2::uuid
               ), 0) AS wh_stock,
+              EXISTS (
+                SELECT 1
+                FROM naijue_erp.inventory_balance ib
+                JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
+                JOIN naijue_erp.color col ON col.id = s.color_id AND col.enabled = true
+                JOIN naijue_erp.fit fit ON fit.id = s.fit_id AND fit.enabled = true
+                WHERE s.product_id = p.id
+                  AND $2::uuid IS NOT NULL
+                  AND ib.warehouse_id = $2::uuid
+                  AND ib.quantity > 0
+                  AND EXISTS (
+                    SELECT 1 FROM naijue_erp.size_group_member sgm
+                    WHERE sgm.size_group_id = p.size_group_id AND sgm.size_id = s.size_id
+                  )
+              ) AS wh_can_dispatch,
               (
                 $2::uuid IS NULL
                 OR EXISTS (
@@ -858,6 +888,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       categoryName: p.category_name ? String(p.category_name) : null,
       whStock: num(p.wh_stock),
       ...(p.wh_has_unknown ? { whStockPartial: true } : {}),
+      whCanDispatch: Boolean(p.wh_can_dispatch),
       allStoreStock: totalStock,
       ...(hasUnknownStock ? { allStoreStockPartial: true } : {}),
       sold: totalSold,
