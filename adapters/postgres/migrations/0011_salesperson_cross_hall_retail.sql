@@ -1,6 +1,6 @@
--- Idempotent migration: Allow SALESPERSON to save/approve/void cross-hall sales
--- documents created by their own account, while enforcing that SAVE and APPROVE
--- use the selected hall's configured default retail customer.
+-- Idempotent, backward-compatible migration: Allow SALESPERSON to save/approve/void
+-- cross-hall sales documents created by their own account (default retail customer
+-- enforcement is handled in the application transaction under hall/customer FOR SHARE locks).
 
 BEGIN ISOLATION LEVEL READ COMMITTED;
 
@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION naijue_erp.assert_unified_current_actor(account uuid,
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
     AS $$
-DECLARE actor record; h jsonb; target_hall uuid; target_default_customer uuid; target_from_hall uuid; target_to_hall uuid;
+DECLARE actor record; h jsonb; target_hall uuid; target_from_hall uuid; target_to_hall uuid;
 BEGIN
  SELECT a.id,s.id AS staff_id,s.role,s.hall_id INTO STRICT actor FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id=a.staff_id
   LEFT JOIN naijue_erp.hall hall ON hall.id=s.hall_id
@@ -21,12 +21,6 @@ BEGIN
   IF actor.role NOT IN ('ADMIN','WAREHOUSE','SALESPERSON') OR (actor.role='SALESPERSON' AND (actor.hall_id IS NULL OR target_hall IS NULL OR command='UNAPPROVE'
       OR h->>'created_by_account_id' IS DISTINCT FROM account::text)) THEN
    RAISE EXCEPTION 'ordinary sales actor role/hall/unapprove scope denied' USING ERRCODE='42501'; END IF;
-  IF actor.role='SALESPERSON' AND command IN ('SAVE','APPROVE') THEN
-   SELECT default_customer_id INTO target_default_customer FROM naijue_erp.hall WHERE id=target_hall AND enabled;
-   IF target_default_customer IS NULL OR (h->>'customer_id')::uuid IS DISTINCT FROM target_default_customer THEN
-    RAISE EXCEPTION 'salesperson sales must use the selected hall default retail customer' USING ERRCODE='42501';
-   END IF;
-  END IF;
  ELSIF kind='TRANSFER' THEN
   SELECT to_jsonb(x),f.hall_id,t.hall_id INTO STRICT h,target_from_hall,target_to_hall
     FROM naijue_erp.transfer_header x JOIN naijue_erp.warehouse f ON f.id=x.from_warehouse_id JOIN naijue_erp.warehouse t ON t.id=x.to_warehouse_id WHERE x.id=target;
