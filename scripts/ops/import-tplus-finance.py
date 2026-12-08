@@ -844,7 +844,13 @@ class FinanceImporter:
                             sa_ok = False
                             break
                         sa_settlements.append((sacc, samt))
-                    if sa_ok and (sa_settlements or to_dec(xraw.get("header_cash")) == 0):
+                    if sa_ok:
+                        header_sa_cash = xraw.get("header_cash")
+                        sa_cash_sum = sum((s[1] for s in sa_settlements), Decimal("0.00"))
+                        if header_sa_cash is not None and clean_str(header_sa_cash) != "" and sa_cash_sum != to_dec(header_sa_cash):
+                            raise ValueError(
+                                f"销货单 {entry['number']} 主表现结金额 ({to_dec(header_sa_cash)}) 与现结页合计 ({sa_cash_sum}) 不一致，疑似现结页残缺，拒绝入账"
+                            )
                         sa_bdate = parse_date(xraw["raw_date"])
                         if sa_bdate:
                             entry["business_date"] = sa_bdate
@@ -2169,8 +2175,6 @@ class FinanceImporter:
                 if not all_refs_bounded or not matched_by_id:
                     continue
                 matched_cands = list(matched_by_id.values())
-                if not any(c.get("cash_total", Decimal("0.00")) != 0 for c in matched_cands):
-                    continue
                 for cand in matched_cands:
                     cid = cand["id"]
                     if cid not in cap_rem:
@@ -2188,7 +2192,7 @@ class FinanceImporter:
             fk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
             c_tot = cand.get("doc_total")
             c_cash = cand.get("cash_total", Decimal("0.00"))
-            if c_tot is None or abs(c_cash) + abs(fk_cash) > abs(c_tot):
+            if is_pass1 and (c_tot is None or abs(c_cash) + abs(fk_cash) > abs(c_tot)):
                 return True
             if doc["fk_note"] != cand["note"]:
                 return False
@@ -2523,8 +2527,6 @@ class FinanceImporter:
                 if not all_refs_bounded or not matched_by_id:
                     continue
                 matched_cands = list(matched_by_id.values())
-                if not any(c.get("cash_total", Decimal("0.00")) != 0 for c in matched_cands):
-                    continue
                 for cand in matched_cands:
                     cid = cand["id"]
                     if cid not in cap_rem:
@@ -2542,7 +2544,7 @@ class FinanceImporter:
             sk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
             c_tot = cand.get("doc_total")
             c_cash = cand.get("cash_total", Decimal("0.00"))
-            if c_tot is None or abs(c_cash) + abs(sk_cash) > abs(c_tot):
+            if is_pass1 and (c_tot is None or abs(c_cash) + abs(sk_cash) > abs(c_tot)):
                 return True
             if doc["sk_note"] != cand["note"]:
                 return False
