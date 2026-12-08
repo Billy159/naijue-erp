@@ -169,6 +169,13 @@ export interface DispatchReferenceStorePort {
   hasOperationReceipt?(actorAccountId: string, requestKey: string): Promise<boolean>;
   findTransferReceipt?(actorAccountId: string, requestKey: string): Promise<string | null>;
   getWarehouseSkuStocks?(warehouseId: string, skuIds: readonly string[]): Promise<Readonly<Record<string, number | null>>>;
+  withTransferWarehouseLock?<T>(
+    hallId: string,
+    fromWarehouseId: string,
+    toWarehouseId: string,
+    isRetry: boolean,
+    work: () => Promise<T>,
+  ): Promise<T>;
 }
 
 export class DispatchReferenceError extends Error {

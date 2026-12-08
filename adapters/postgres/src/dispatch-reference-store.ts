@@ -285,6 +285,93 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     };
   }
 
+  async withTransferWarehouseLock<T>(
+    hallId: string,
+    fromWarehouseId: string,
+    toWarehouseId: string,
+    isRetry: boolean,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    if (!UUID_RE.test(hallId) || !UUID_RE.test(fromWarehouseId) || !UUID_RE.test(toWarehouseId)) {
+      throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
+    }
+    const client = await this.pool.connect();
+    let inTx = false;
+    try {
+      await client.query("BEGIN");
+      inTx = true;
+      // 持有总仓配置与目标门店的 FOR SHARE 行锁，阻断并发修改默认仓，直至调拨草稿写入完成
+      const reg = await client.query(`SELECT to_regclass('naijue_erp.replenishment_config') IS NOT NULL AS exists`);
+      let currentFromId: string | null = null;
+      if (reg.rows[0]?.exists) {
+        const cfg = await client.query(
+          `SELECT w.id
+           FROM naijue_erp.replenishment_config c
+           JOIN naijue_erp.warehouse w ON w.id = c.source_warehouse_id AND w.enabled = true
+           WHERE c.id = 1
+           LIMIT 1
+           FOR SHARE OF c, w`,
+        );
+        if (cfg.rows[0]) currentFromId = String(cfg.rows[0].id);
+      }
+      if (!currentFromId) {
+        const fb = await client.query(
+          `SELECT id FROM naijue_erp.warehouse
+           WHERE enabled = true AND name LIKE '%多立方%'
+           ORDER BY name ASC LIMIT 1 FOR SHARE`,
+        );
+        if (fb.rows[0]) currentFromId = String(fb.rows[0].id);
+      }
+      const hRes = await client.query(
+        `SELECT h.default_sales_warehouse_id, w.enabled AS wh_enabled
+         FROM naijue_erp.hall h
+         LEFT JOIN naijue_erp.warehouse w ON w.id = h.default_sales_warehouse_id
+         WHERE h.id = $1::uuid AND h.enabled = true
+         FOR SHARE OF h`,
+        [hallId],
+      );
+      const hRow = hRes.rows[0];
+      let currentToId: string | null =
+        hRow?.default_sales_warehouse_id && hRow.wh_enabled ? String(hRow.default_sales_warehouse_id) : null;
+      if (!currentToId && hRow) {
+        const fw = await client.query(
+          `SELECT id FROM naijue_erp.warehouse WHERE hall_id = $1::uuid AND enabled = true ORDER BY name ASC LIMIT 1 FOR SHARE`,
+          [hallId],
+        );
+        if (fw.rows[0]) currentToId = String(fw.rows[0].id);
+      }
+      if (!currentFromId || !currentToId) {
+        throw new DispatchReferenceError(
+          isRetry ? "WAREHOUSE_UNAVAILABLE_RETRY" : "WAREHOUSE_UNAVAILABLE",
+          isRetry
+            ? "当前总仓或目标门店仓库暂不可用，请稍后重试或点击「核对并解锁」重新配货"
+            : "未找到可用的总仓或目标门店仓库",
+          isRetry ? 409 : 422,
+        );
+      }
+      if (currentFromId !== fromWarehouseId || currentToId !== toWarehouseId) {
+        throw new DispatchReferenceError(
+          isRetry ? "WAREHOUSE_CONFIG_CHANGED_RETRY" : "WAREHOUSE_CONFIG_CHANGED",
+          isRetry
+            ? "配货总仓或目标门店默认仓配置已变更，请点击「核对并解锁」重新核对库存后再提交"
+            : "配货总仓或目标门店默认仓配置已变更，请重新打开配货车核对库存后再提交",
+          isRetry ? 409 : 422,
+        );
+      }
+      const result = await work();
+      await client.query("COMMIT");
+      inTx = false;
+      return result;
+    } catch (err) {
+      if (inTx) {
+        try { await client.query("ROLLBACK"); } catch { /* ignore */ }
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   async hasOperationReceipt(actorAccountId: string, requestKey: string): Promise<boolean> {
     return (await this.findTransferReceipt(actorAccountId, requestKey)) !== null;
   }

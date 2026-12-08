@@ -324,7 +324,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
           ? rawNote.slice(0, 200)
           : `配货参考合单（发往${hallName}）`;
 
-        const res = await options.executeTransferCommand({
+        const runSave = () => options.executeTransferCommand!({
           actor,
           action: "SAVE",
           requestKey,
@@ -342,6 +342,9 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
             })),
           },
         });
+        const res = !hasExistingReceipt && store.withTransferWarehouseLock
+          ? await store.withTransferWarehouseLock(hallId, fromWarehouseId, toWarehouseId, isRetry, runSave)
+          : await runSave();
         return { transferId: String(res.transferId), hallId, hallName, lineCount: lines.length };
       } finally {
         if (inFlightByKey.get(flightKey) === flightPromise) inFlightByKey.delete(flightKey);
