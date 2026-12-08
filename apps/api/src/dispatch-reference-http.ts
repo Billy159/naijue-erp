@@ -175,11 +175,17 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       });
       if (!hallId) throw new DispatchReferenceError("INVALID_HALL", "缺少目标门店");
       if (!lines.length) throw new DispatchReferenceError("EMPTY_LINES", "请至少填写一件配货数量");
-      if (lines.length > 500) throw new DispatchReferenceError("TOO_MANY_LINES", "单张调拨单最多包含 500 条规格明细");
+      if (lines.length > 200) throw new DispatchReferenceError("TOO_MANY_LINES", "单张调拨单最多包含 200 条规格明细");
 
       const wh = await store.resolveTransferWarehouses(hallId);
-      if (!wh) throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
-      if (wh.fromWarehouseId === wh.toWarehouseId) {
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const reqFromWh = typeof b.fromWarehouseId === "string" && uuidRe.test(b.fromWarehouseId.trim()) ? b.fromWarehouseId.trim() : null;
+      const reqToWh = typeof b.toWarehouseId === "string" && uuidRe.test(b.toWarehouseId.trim()) ? b.toWarehouseId.trim() : null;
+      const fromWarehouseId = reqFromWh ?? wh?.fromWarehouseId ?? null;
+      const toWarehouseId = reqToWh ?? wh?.toWarehouseId ?? null;
+      const hallName = wh?.hallName ?? "选定门店";
+      if (!fromWarehouseId || !toWarehouseId) throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
+      if (fromWarehouseId === toWarehouseId) {
         throw new DispatchReferenceError("SAME_WAREHOUSE", "调出仓库与调入仓库不能相同", 422);
       }
 
@@ -190,7 +196,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) ? rawBizDate : beijingDate(now());
       const note = typeof b.note === "string" && b.note.trim()
         ? b.note.trim().slice(0, 200)
-        : `配货参考合单（发往${wh.hallName}）`;
+        : `配货参考合单（发往${hallName}）`;
 
       const res = await options.executeTransferCommand({
         actor,
@@ -200,8 +206,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         proposal: {
           transferId: null,
           businessDate,
-          fromWarehouseId: entityId("warehouse", wh.fromWarehouseId),
-          toWarehouseId: entityId("warehouse", wh.toWarehouseId),
+          fromWarehouseId: entityId("warehouse", fromWarehouseId),
+          toWarehouseId: entityId("warehouse", toWarehouseId),
           note,
           lines: lines.map(l => ({
             existingLineId: null,
@@ -210,7 +216,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
           })),
         },
       });
-      return { transferId: String(res.transferId), hallId, hallName: wh.hallName, lineCount: lines.length };
+      return { transferId: String(res.transferId), hallId, hallName, lineCount: lines.length };
     });
   };
 }

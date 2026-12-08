@@ -586,12 +586,18 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
 
     const res = await this.query(
-      `SELECT p.id AS product_id, p.product_code, p.name AS product_name, p.size_group_id,
+      `WITH st_sku_stock AS (
+         SELECT ib.sku_id, SUM(ib.quantity)::bigint AS qty
+         FROM naijue_erp.inventory_balance ib
+         JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true AND w.hall_id = $3::uuid
+         GROUP BY ib.sku_id
+       )
+       SELECT p.id AS product_id, p.product_code, p.name AS product_name, p.size_group_id,
               s.id AS sku_id, col.name AS color_name, fit.name AS fit_name,
               sz.id AS size_id, sz.name AS size_name,
               COALESCE(sgm.display_order, 999)::int AS display_order,
               COALESCE(ib_wh.quantity, 0)::bigint AS wh_stock,
-              COALESCE(ib_st.quantity, 0)::bigint AS store_stock
+              COALESCE(st.qty, 0)::bigint AS store_stock
        FROM naijue_erp.sku s
        JOIN naijue_erp.product p ON p.id = s.product_id
        JOIN naijue_erp.color col ON col.id = s.color_id
@@ -599,11 +605,11 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        JOIN naijue_erp.size sz ON sz.id = s.size_id
        LEFT JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id = p.size_group_id AND sgm.size_id = s.size_id
        LEFT JOIN naijue_erp.inventory_balance ib_wh ON $2::uuid IS NOT NULL AND ib_wh.warehouse_id = $2::uuid AND ib_wh.sku_id = s.id
-       LEFT JOIN naijue_erp.inventory_balance ib_st ON $3::uuid IS NOT NULL AND ib_st.warehouse_id = $3::uuid AND ib_st.sku_id = s.id
+       LEFT JOIN st_sku_stock st ON st.sku_id = s.id
        WHERE s.product_id = ANY($1::uuid[])
          AND s.enabled = true AND p.enabled = true AND p.deleted_at IS NULL
        ORDER BY p.product_code ASC, col.name ASC, fit.name ASC NULLS FIRST, display_order ASC, sz.name ASC`,
-      [validIds, src.warehouseId, targetWarehouseId],
+      [validIds, src.warehouseId, hallId],
     );
 
     const byProd = new Map<string, {

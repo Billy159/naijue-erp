@@ -17,7 +17,13 @@ interface CartStoreEntry {
   readonly hallName: string;
   readonly productIds: readonly string[];
   readonly qtyByProduct: Readonly<Record<string, Readonly<Record<string, number>>>>;
-  readonly pendingTransfer?: { readonly sig: string; readonly requestKey: string; readonly businessDate: string } | null;
+  readonly pendingTransfer?: {
+    readonly sig: string;
+    readonly requestKey: string;
+    readonly businessDate: string;
+    readonly fromWarehouseId: string | null;
+    readonly toWarehouseId: string | null;
+  } | null;
 }
 
 type DispatchCartState = Readonly<Record<string, CartStoreEntry>>;
@@ -76,9 +82,15 @@ function loadCart(accountId: string): DispatchCartState {
           if (Object.keys(cleanMap).length) qtyByProduct[pid] = cleanMap;
         }
       }
-      const pt = e.pendingTransfer && typeof e.pendingTransfer === 'object' ? (e.pendingTransfer as { sig?: unknown; requestKey?: unknown; businessDate?: unknown }) : null;
+      const pt = e.pendingTransfer && typeof e.pendingTransfer === 'object' ? (e.pendingTransfer as { sig?: unknown; requestKey?: unknown; businessDate?: unknown; fromWarehouseId?: unknown; toWarehouseId?: unknown }) : null;
       const pendingTransfer = pt && typeof pt.sig === 'string' && typeof pt.requestKey === 'string' && pt.requestKey && typeof pt.businessDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(pt.businessDate)
-        ? { sig: pt.sig, requestKey: pt.requestKey, businessDate: pt.businessDate }
+        ? {
+          sig: pt.sig,
+          requestKey: pt.requestKey,
+          businessDate: pt.businessDate,
+          fromWarehouseId: typeof pt.fromWarehouseId === 'string' && pt.fromWarehouseId ? pt.fromWarehouseId : null,
+          toWarehouseId: typeof pt.toWarehouseId === 'string' && pt.toWarehouseId ? pt.toWarehouseId : null,
+        }
         : null;
       out[hallId] = { hallName: String(e.hallName ?? ''), productIds, qtyByProduct, ...(pendingTransfer ? { pendingTransfer } : {}) };
     }
@@ -270,7 +282,43 @@ export function DispatchReferencePage(p: {
     setSkuLoading(true);
     setSkuError('');
     void p.client.getSkuMatrix(activeCartHallId, productIds, signal).then(
-      res => { if (!signal.aborted) { setSkuMatrix(res); setSkuLoading(false); } },
+      res => {
+        if (signal.aborted) return;
+        setSkuMatrix(res);
+        setSkuLoading(false);
+        // 同步清理已停用或超过当前总仓库存的旧配货数量
+        const validStockByProd = new Map<string, Map<string, number>>();
+        for (const prod of res.products) {
+          const sm = new Map<string, number>();
+          for (const row of prod.rows) {
+            for (const sz of row.sizes) sm.set(sz.skuId, sz.whStock);
+          }
+          validStockByProd.set(prod.productId, sm);
+        }
+        setCart(prev => {
+          const cur = prev[activeCartHallId];
+          if (!cur) return prev;
+          let changed = false;
+          const nextQtyByProduct: Record<string, Record<string, number>> = {};
+          for (const pid of cur.productIds) {
+            const curMap = cur.qtyByProduct[pid];
+            if (!curMap) continue;
+            const liveMap = validStockByProd.get(pid);
+            const cleaned: Record<string, number> = {};
+            for (const [sid, qty] of Object.entries(curMap)) {
+              const wh = liveMap?.get(sid) ?? 0;
+              if (wh <= 0) { changed = true; continue; }
+              const clamped = Math.min(qty, wh);
+              if (clamped !== qty) changed = true;
+              if (clamped > 0) cleaned[sid] = clamped;
+            }
+            if (Object.keys(cleaned).length > 0) nextQtyByProduct[pid] = cleaned;
+            else if (Object.keys(curMap).length > 0) changed = true;
+          }
+          if (!changed) return prev;
+          return { ...prev, [activeCartHallId]: { ...cur, qtyByProduct: nextQtyByProduct } };
+        });
+      },
       err => {
         if (signal.aborted) return;
         setSkuLoading(false);
@@ -293,7 +341,7 @@ export function DispatchReferencePage(p: {
         delete nextQty[productId];
         const next = { ...prev };
         if (nextIds.length === 0) delete next[targetHallId];
-        else next[targetHallId] = { ...cur, productIds: nextIds, qtyByProduct: nextQty, pendingTransfer: null };
+        else next[targetHallId] = { ...cur, productIds: nextIds, qtyByProduct: nextQty };
         p.notify(`已从「${targetHallName}」配货车移除 ${productCode}`);
         return next;
       }
@@ -309,7 +357,7 @@ export function DispatchReferencePage(p: {
           hallName: targetHallName,
           productIds: nextIds,
           qtyByProduct: cur?.qtyByProduct ?? {},
-          pendingTransfer: null,
+          ...(cur?.pendingTransfer ? { pendingTransfer: cur.pendingTransfer } : {}),
         },
       };
     });
@@ -334,7 +382,7 @@ export function DispatchReferencePage(p: {
       delete nextQty[productId];
       const next = { ...prev };
       if (nextIds.length === 0) delete next[targetHallId];
-      else next[targetHallId] = { ...cur, productIds: nextIds, qtyByProduct: nextQty, pendingTransfer: null };
+      else next[targetHallId] = { ...cur, productIds: nextIds, qtyByProduct: nextQty };
       return next;
     });
   };
@@ -352,7 +400,7 @@ export function DispatchReferencePage(p: {
       const nextQty = { ...cur.qtyByProduct };
       if (Object.keys(nextProdMap).length === 0) delete nextQty[productId];
       else nextQty[productId] = nextProdMap;
-      return { ...prev, [targetHallId]: { ...cur, qtyByProduct: nextQty, pendingTransfer: null } };
+      return { ...prev, [targetHallId]: { ...cur, qtyByProduct: nextQty } };
     });
   };
 
@@ -365,19 +413,37 @@ export function DispatchReferencePage(p: {
     if (!p.canWriteTransfer || submittingHall) return;
     const entry = cart[targetHallId];
     if (!entry) return;
-    const lines = collectEntryLines(entry);
+    if (!skuMatrix || skuMatrix.hallId !== targetHallId || skuLoading) {
+      p.notify('正在核对最新 SKU 库存，请稍候再点生成');
+      return;
+    }
+    const liveStockBySku = new Map<string, number>();
+    for (const prod of skuMatrix.products) {
+      for (const row of prod.rows) {
+        for (const sz of row.sizes) liveStockBySku.set(sz.skuId, sz.whStock);
+      }
+    }
+    const lines = collectEntryLines(entry)
+      .map(l => ({ skuId: l.skuId, quantity: Math.min(l.quantity, liveStockBySku.get(l.skuId) ?? 0) }))
+      .filter(l => l.quantity > 0);
     if (!lines.length) {
-      p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件配货数量`);
+      p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件有效配货数量`);
+      return;
+    }
+    if (lines.length > 200) {
+      p.notify(`当前共填写 ${lines.length} 条规格明细，单张调拨单最多支持 200 条，请分批生成`);
       return;
     }
     const sig = canonicalLinesSig(lines);
     const reusePending = entry.pendingTransfer?.sig === sig ? entry.pendingTransfer : null;
     const requestKey = reusePending ? reusePending.requestKey : p.newRequestKey();
     const businessDate = reusePending ? reusePending.businessDate : todayBeijingDate();
+    const fromWarehouseId = reusePending ? reusePending.fromWarehouseId : skuMatrix.sourceWarehouseId;
+    const toWarehouseId = reusePending ? reusePending.toWarehouseId : skuMatrix.targetWarehouseId;
     if (!reusePending) {
       const withPending: DispatchCartState = {
         ...cart,
-        [targetHallId]: { ...entry, pendingTransfer: { sig, requestKey, businessDate } },
+        [targetHallId]: { ...entry, pendingTransfer: { sig, requestKey, businessDate, fromWarehouseId, toWarehouseId } },
       };
       saveCart(p.accountId, withPending);
       setCart(withPending);
@@ -390,6 +456,8 @@ export function DispatchReferencePage(p: {
         lines,
         requestKey,
         businessDate,
+        ...(fromWarehouseId ? { fromWarehouseId } : {}),
+        ...(toWarehouseId ? { toWarehouseId } : {}),
         note: `配货参考合单（发往${entry.hallName}）`,
       }, p.scope.signal);
       const nextCart: Record<string, CartStoreEntry> = { ...cart };
