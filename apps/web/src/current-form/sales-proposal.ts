@@ -872,9 +872,11 @@ export class SalesProposalSession {
           // Exact lookup supplies identity/names only. No retail/transaction price
           // is inferred; the new row waits for an explicit price and native prepare.
           const product: CurrentFormProduct = { id: result.sku.productId, code: result.sku.productCode, name: result.sku.productName, retailPrice: null, minimumPriceAvailability: 'UNAVAILABLE' };
+          const lineKey = `local-line-${++this.#nextLine}`;
           const ok = this.#edit({ ...draft, lines: existing ? draft.lines.map(row => row === existing ? { ...row, quantity: next } : row)
-            : [...draft.lines, { key: `local-line-${++this.#nextLine}`, sku: result.sku, product, quantity: next, dealPrice: '', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }] });
+            : [...draft.lines, { key: lineKey, sku: result.sku, product, quantity: next, dealPrice: '', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }] });
           if (ok && inlineEntryKey) this.clearEntry(direction, inlineEntryKey);
+          if (ok && !existing) void this.#hydrateScannedProduct(lineKey, result.sku.productId, result.sku.productCode);
           return { ok, message: ok ? `已录入 ${result.sku.skuCode}，数量 ${next}。${existing ? '' : '请填写成交价。'}` : '当前草稿已关闭，未录入。' };
         } catch { return { ok: false, message: '原行数量尚未有效或已达上限，请先修正原行；未覆盖输入。' }; }
       },
@@ -884,6 +886,34 @@ export class SalesProposalSession {
       else this.#loadingScanners.delete(controller);
     });
     return controller;
+  }
+  async #hydrateScannedProduct(lineKey: string, productId: string, productCode: string): Promise<void> {
+    if (this.#state.disposed || !this.#scope.active) return;
+    const expectedCustomerId = this.#state.draft.customer?.id ?? null;
+    const customerId = expectedCustomerId ? entityId('customer', expectedCustomerId) : undefined;
+    const context = this.#catalogueContext();
+    try {
+      const res = await this.#reader.readProducts({ context, search: productCode, page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, this.#scope.signal);
+      if (this.#state.disposed || !this.#scope.active || (this.#state.draft.customer?.id ?? null) !== expectedCustomerId) return;
+      const found = res.items.find(item => item.id === productId);
+      if (!found) return;
+      const currentLine = this.#state.draft.lines.find(row => row.key === lineKey);
+      if (!currentLine || currentLine.product.id !== productId) return;
+      const merged: CurrentFormProduct = {
+        ...currentLine.product,
+        ...(found.minimumPrice !== undefined ? { minimumPrice: found.minimumPrice } : {}),
+        ...(found.retailPrice !== null ? { retailPrice: found.retailPrice } : {}),
+        ...(found.customerPrice !== undefined ? { customerPrice: found.customerPrice } : {}),
+        ...(found.priceFallbackToRetail !== undefined ? { priceFallbackToRetail: found.priceFallbackToRetail } : {}),
+        ...(found.wholesalePrices !== undefined ? { wholesalePrices: found.wholesalePrices } : {}),
+        ...(found.lastDealPrice !== undefined ? { lastDealPrice: found.lastDealPrice } : {}),
+        ...(found.lastDealDate !== undefined ? { lastDealDate: found.lastDealDate } : {}),
+      };
+      const nextLines = this.#state.draft.lines.map(row => row.key === lineKey ? { ...row, product: merged } : row);
+      this.#publish({ draft: { ...this.#state.draft, lines: nextLines } });
+    } catch {
+      // Non-fatal: server-side minimum price enforcement remains authoritative on APPROVE.
+    }
   }
   #scanReadyToSave(): boolean {
     if (!this.#loadingScanners.size) return true;
@@ -1157,7 +1187,7 @@ export class SalesProposalSession {
     }
     if (!recalculatePrices) {
       const keepPriceWithNewRef = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
-        const frozen = freezeDiscountToUnitPrice(row);
+        const frozen = tierChanged ? freezeDiscountToUnitPrice(row) : row;
         const updated = refreshed.get(row.product.id);
         return updated ? { ...frozen, product: updated } : frozen;
       };

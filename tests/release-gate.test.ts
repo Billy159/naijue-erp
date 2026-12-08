@@ -61,6 +61,10 @@ function createFixture(): Fixture {
   fs.writeFileSync(path.join(migrationsDir, "0001_main.sql"), "SELECT 1;\n");
   fs.writeFileSync(path.join(migrationsDir, "0003_finance_schema.sql"), "BEGIN;\nSELECT 3;\nCOMMIT;\n");
   fs.writeFileSync(
+    path.join(migrationsDir, "0010_sales_ar_balance_and_history_index.sql"),
+    "BEGIN;\nSELECT 10;\nCOMMIT;\n",
+  );
+  fs.writeFileSync(
     path.join(migrationsDir, "0011_salesperson_cross_hall_retail.sql"),
     "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 11;\nCOMMIT;\n",
   );
