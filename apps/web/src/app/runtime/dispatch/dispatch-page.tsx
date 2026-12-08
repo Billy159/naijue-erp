@@ -178,6 +178,19 @@ export function DispatchReferencePage(p: {
   // 持久化配货车
   useEffect(() => { saveCart(p.accountId, cart); }, [p.accountId, cart]);
 
+  // 跨标签页同步配货车与待回执锁，防止同一账号双标签页重复建单
+  useEffect(() => {
+    const key = cartStorageKey(p.accountId);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== key) return;
+      const synced = loadCart(p.accountId);
+      cartRef.current = synced;
+      setCart(synced);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [p.accountId]);
+
   // 点击外部关闭门店下拉
   useEffect(() => {
     if (!storeOpen) return;
@@ -460,8 +473,17 @@ export function DispatchReferencePage(p: {
 
   const handleCreateTransferForHall = async (targetHallId: string) => {
     if (!p.canWriteTransfer || submittingHall) return;
-    const entry = cart[targetHallId];
-    if (!entry) return;
+    // 提交前先与本地存储对齐，防止同账号另一标签页已提交或已生成草稿导致重复建单
+    const diskCart = loadCart(p.accountId);
+    const diskEntry = diskCart[targetHallId];
+    if (!diskEntry) {
+      cartRef.current = diskCart;
+      setCart(diskCart);
+      p.notify('该门店配货车已在其他标签页生成调拨单或已清空');
+      return;
+    }
+    const entry = diskEntry.pendingTransfer ? diskEntry : (cartRef.current[targetHallId] ?? diskEntry);
+    const isRetry = Boolean(entry.pendingTransfer);
 
     let lines: readonly { readonly skuId: string; readonly quantity: number }[];
     let requestKey: string;
@@ -471,6 +493,10 @@ export function DispatchReferencePage(p: {
 
     if (entry.pendingTransfer) {
       // 存在未收到回执的提交时，严格按原载荷与原 requestKey 重试，防止生成第二张草稿
+      if (diskEntry.pendingTransfer) {
+        cartRef.current = diskCart;
+        setCart(diskCart);
+      }
       lines = entry.pendingTransfer.lines;
       requestKey = entry.pendingTransfer.requestKey;
       businessDate = entry.pendingTransfer.businessDate;
@@ -504,7 +530,7 @@ export function DispatchReferencePage(p: {
       fromWarehouseId = skuMatrix.sourceWarehouseId;
       toWarehouseId = skuMatrix.targetWarehouseId;
       const withPending: DispatchCartState = {
-        ...cartRef.current,
+        ...diskCart,
         [targetHallId]: { ...entry, pendingTransfer: { sig, requestKey, businessDate, fromWarehouseId, toWarehouseId, lines } },
       };
       cartRef.current = withPending;
@@ -519,11 +545,12 @@ export function DispatchReferencePage(p: {
         lines,
         requestKey,
         businessDate,
+        isRetry,
         ...(fromWarehouseId ? { fromWarehouseId } : {}),
         ...(toWarehouseId ? { toWarehouseId } : {}),
         note: `配货参考合单（发往${entry.hallName}）`,
       }, p.scope.signal);
-      const nextCart: Record<string, CartStoreEntry> = { ...cartRef.current };
+      const nextCart: Record<string, CartStoreEntry> = { ...loadCart(p.accountId) };
       delete nextCart[targetHallId];
       cartRef.current = nextCart;
       saveCart(p.accountId, nextCart);

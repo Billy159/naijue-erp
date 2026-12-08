@@ -181,8 +181,22 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const reqFromWh = typeof b.fromWarehouseId === "string" && uuidRe.test(b.fromWarehouseId.trim()) ? b.fromWarehouseId.trim() : null;
       const reqToWh = typeof b.toWarehouseId === "string" && uuidRe.test(b.toWarehouseId.trim()) ? b.toWarehouseId.trim() : null;
-      const fromWarehouseId = reqFromWh ?? wh?.fromWarehouseId ?? null;
-      const toWarehouseId = reqToWh ?? wh?.toWarehouseId ?? null;
+      const isRetry = b.isRetry === true;
+      let fromWarehouseId: string | null;
+      let toWarehouseId: string | null;
+      if (isRetry) {
+        fromWarehouseId = reqFromWh ?? wh?.fromWarehouseId ?? null;
+        toWarehouseId = reqToWh ?? wh?.toWarehouseId ?? null;
+      } else {
+        if (!wh?.fromWarehouseId || !wh?.toWarehouseId) {
+          throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
+        }
+        if ((reqFromWh && reqFromWh !== wh.fromWarehouseId) || (reqToWh && reqToWh !== wh.toWarehouseId)) {
+          throw new DispatchReferenceError("WAREHOUSE_CONFIG_CHANGED", "配货总仓或目标门店默认仓配置已变更，请重新打开配货车核对库存后再提交", 422);
+        }
+        fromWarehouseId = wh.fromWarehouseId;
+        toWarehouseId = wh.toWarehouseId;
+      }
       const hallName = wh?.hallName ?? "选定门店";
       if (!fromWarehouseId || !toWarehouseId) throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
       if (fromWarehouseId === toWarehouseId) {
