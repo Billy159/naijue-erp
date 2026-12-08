@@ -295,45 +295,61 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     if (!UUID_RE.test(hallId) || !UUID_RE.test(fromWarehouseId) || !UUID_RE.test(toWarehouseId)) {
       throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
     }
-    // 在同一个调拨写事务内持有总仓配置与目标门店的 FOR SHARE 行锁，阻断并发修改默认仓且不额外占用连接池连接
+    // 严格按 replenishment_config -> warehouse(ORDER BY id) -> hall 顺序仅加 FOR SHARE 锁：
+    // 与仓库维护(warehouse FOR UPDATE -> hall FOR SHARE)同序，与营业厅维护(hall FOR UPDATE -> warehouse FOR SHARE)在 warehouse 上共享兼容，绝不死锁
     const reg = await client.query(`SELECT to_regclass('naijue_erp.replenishment_config') IS NOT NULL AS exists`);
-    let currentFromId: string | null = null;
+    let cfgSourceId: string | null = null;
     if (reg.rows[0]?.exists) {
       const cfg = await client.query(
-        `SELECT w.id
-         FROM naijue_erp.replenishment_config c
-         JOIN naijue_erp.warehouse w ON w.id = c.source_warehouse_id AND w.enabled = true
-         WHERE c.id = 1
-         LIMIT 1
-         FOR SHARE OF c, w`,
+        `SELECT source_warehouse_id FROM naijue_erp.replenishment_config WHERE id = 1 FOR SHARE`,
       );
-      if (cfg.rows[0]) currentFromId = String(cfg.rows[0].id);
+      if (cfg.rows[0]?.source_warehouse_id) cfgSourceId = String(cfg.rows[0].source_warehouse_id);
     }
-    if (!currentFromId) {
-      const fb = await client.query(
-        `SELECT id FROM naijue_erp.warehouse
-         WHERE enabled = true AND name LIKE '%多立方%'
-         ORDER BY name ASC LIMIT 1 FOR SHARE`,
-      );
-      if (fb.rows[0]) currentFromId = String(fb.rows[0].id);
+    const lockedWhRes = await client.query(
+      `SELECT id, name, hall_id, enabled
+       FROM naijue_erp.warehouse
+       WHERE id IN ($1::uuid, $2::uuid)
+          OR ($3::uuid IS NOT NULL AND id = $3::uuid)
+          OR hall_id = $4::uuid
+          OR (enabled = true AND name LIKE '%多立方%')
+       ORDER BY id ASC
+       FOR SHARE`,
+      [fromWarehouseId, toWarehouseId, cfgSourceId, hallId],
+    );
+    const whById = new Map<string, { readonly id: string; readonly name: string; readonly hallId: string; readonly enabled: boolean }>();
+    for (const r of lockedWhRes.rows) {
+      whById.set(String(r.id), {
+        id: String(r.id),
+        name: String(r.name),
+        hallId: String(r.hall_id),
+        enabled: Boolean(r.enabled),
+      });
+    }
+    let currentFromId: string | null = null;
+    if (cfgSourceId && whById.get(cfgSourceId)?.enabled) {
+      currentFromId = cfgSourceId;
+    } else {
+      const fallbackFrom = [...whById.values()]
+        .filter(w => w.enabled && w.name.includes("多立方"))
+        .sort((a, b) => a.name.localeCompare(b.name))[0];
+      if (fallbackFrom) currentFromId = fallbackFrom.id;
     }
     const hRes = await client.query(
-      `SELECT h.default_sales_warehouse_id, w.enabled AS wh_enabled
-       FROM naijue_erp.hall h
-       LEFT JOIN naijue_erp.warehouse w ON w.id = h.default_sales_warehouse_id
-       WHERE h.id = $1::uuid AND h.enabled = true
-       FOR UPDATE OF h`,
+      `SELECT default_sales_warehouse_id
+       FROM naijue_erp.hall
+       WHERE id = $1::uuid AND enabled = true
+       FOR SHARE`,
       [hallId],
     );
     const hRow = hRes.rows[0];
-    let currentToId: string | null =
-      hRow?.default_sales_warehouse_id && hRow.wh_enabled ? String(hRow.default_sales_warehouse_id) : null;
+    const defId = hRow?.default_sales_warehouse_id ? String(hRow.default_sales_warehouse_id) : null;
+    const defWh = defId ? whById.get(defId) : undefined;
+    let currentToId: string | null = defWh && defWh.enabled && defWh.hallId === hallId ? defWh.id : null;
     if (!currentToId && hRow) {
-      const fw = await client.query(
-        `SELECT id FROM naijue_erp.warehouse WHERE hall_id = $1::uuid AND enabled = true ORDER BY name ASC LIMIT 1`,
-        [hallId],
-      );
-      if (fw.rows[0]) currentToId = String(fw.rows[0].id);
+      const fallbackTo = [...whById.values()]
+        .filter(w => w.enabled && w.hallId === hallId)
+        .sort((a, b) => a.name.localeCompare(b.name))[0];
+      if (fallbackTo) currentToId = fallbackTo.id;
     }
     if (!currentFromId || !currentToId) {
       throw new DispatchReferenceError(
