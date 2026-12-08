@@ -31,6 +31,7 @@ DECLARE
     prefix text;
     pattern text;
     current_seq bigint;
+    seeded_num numeric;
     seeded_seq bigint;
     counter_exists boolean;
     candidate text;
@@ -55,7 +56,7 @@ BEGIN
 
     effective_date := COALESCE(p_business_date, (transaction_timestamp() AT TIME ZONE 'Asia/Shanghai')::date);
     ym := to_char(effective_date, 'YYYY-MM');
-    pattern := '^' || prefix || '-' || ym || '-([0-9]{1,19})$';
+    pattern := '^' || prefix || '-' || ym || '-([0-9]+)$';
 
     IF p_kind IN ('SALES', 'TRANSFER') THEN
         PERFORM pg_advisory_xact_lock_shared(hashtextextended('naijue:inventory-cutoff', 0));
@@ -70,30 +71,35 @@ BEGIN
 
     IF p_kind = 'SALES' THEN
         SELECT GREATEST(
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.sales_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
-        ) INTO seeded_seq;
+            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.sales_header WHERE number ~ pattern), 0),
+            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern), 0)
+        ) INTO seeded_num;
     ELSIF p_kind = 'TRANSFER' THEN
         SELECT GREATEST(
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.transfer_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
-        ) INTO seeded_seq;
+            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.transfer_header WHERE number ~ pattern), 0),
+            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern), 0)
+        ) INTO seeded_num;
     ELSIF p_kind = 'PURCHASE' THEN
         SELECT GREATEST(
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.purchase_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
-        ) INTO seeded_seq;
+            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.purchase_header WHERE number ~ pattern), 0),
+            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern), 0)
+        ) INTO seeded_num;
     ELSIF p_kind = 'STOCKTAKE' THEN
-        SELECT COALESCE(MAX(substring(number FROM pattern)::bigint), 0)
-          INTO seeded_seq
+        SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0)
+          INTO seeded_num
           FROM naijue_erp.stocktake_header
-         WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807;
+         WHERE number ~ pattern;
     ELSE
-        SELECT COALESCE(MAX(substring(number FROM pattern)::bigint), 0)
-          INTO seeded_seq
+        SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0)
+          INTO seeded_num
           FROM naijue_erp.replenishment_order
-         WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807;
+         WHERE number ~ pattern;
     END IF;
+
+    IF COALESCE(seeded_num, 0) >= 9223372036854775807 THEN
+        RAISE EXCEPTION 'Monthly document number sequence exhausted for % %', p_kind, ym USING ERRCODE = '23514';
+    END IF;
+    seeded_seq := COALESCE(seeded_num, 0)::bigint;
 
     IF NOT counter_exists THEN
         current_seq := COALESCE(seeded_seq, 0);
