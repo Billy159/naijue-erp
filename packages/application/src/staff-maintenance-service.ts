@@ -56,9 +56,11 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
         if (command.action === "CREATE") staff = { ...command.values, id, employmentStatus: "在职", version: 1 };
         else if (command.action === "EDIT") {
           const preservedMulti = !command.values.explicitRoles && previous!.staff.roles.length > 1 && command.values.role === previous!.staff.role;
+          const finalRoles = preservedMulti ? previous!.staff.roles : command.values.roles;
+          requireDomain(!requiresHallForRoles(finalRoles) || command.values.hallId !== null, "INVALID_STAFF_COMMAND", "Salesperson role requires a hall");
           staff = { ...previous!.staff, name: command.values.name, hallId: command.values.hallId, contact: command.values.contact,
             role: preservedMulti ? previous!.staff.role : command.values.role,
-            roles: preservedMulti ? previous!.staff.roles : command.values.roles,
+            roles: finalRoles,
             version: previous!.staff.version + 1 };
         }
         else { requireDomain(previous!.staff.employmentStatus === (command.action === "LEAVE" ? "在职" : "离职"), "INVALID_STAFF_STATE", "Employment state already applied or unknown"); staff = { ...previous!.staff, employmentStatus: command.action === "LEAVE" ? "离职" : "在职", version: previous!.staff.version + 1 }; }
