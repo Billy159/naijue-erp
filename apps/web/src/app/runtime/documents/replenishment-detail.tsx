@@ -728,7 +728,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         {pendingProd && (
           <div className="mx-actions">
             {p.viewProduct && <button type="button" className="btn" data-t="detail" data-document-product disabled={formLocked} onClick={() => p.viewProduct?.({ id: pendingProd.productId, label: `${pendingProd.productCode} ${pendingProd.productName}` })}>查看</button>}
-            <button type="button" className="btn" disabled={formLocked} onClick={() => { clearPending(); focusProduct(); }}>删除</button>
+            <button type="button" className="btn" disabled={formLocked} onMouseDown={e => e.preventDefault()} onClick={() => { clearPending(); focusProduct(); }}>删除</button>
           </div>
         )}
       </td>
@@ -803,7 +803,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         <td className="ui-action-cell">
           <div className="mx-actions">
             {p.viewProduct && <button type="button" className="btn" data-t="detail" data-document-product disabled={formLocked} onClick={() => p.viewProduct?.({ id: r.productId, label: `${r.productCode} ${r.productName}` })}>查看</button>}
-            <button disabled={formLocked} type="button" className="btn" data-replenish-row-delete="true" onClick={() => { const remaining = rows.filter((_, i) => i !== ri), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId))), sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) if (!keepSkus.has(id)) delete n[id]; return n; }); setRows(remaining); }}>删除</button>
+            <button disabled={formLocked} type="button" className="btn" data-replenish-row-delete="true" onMouseDown={e => e.preventDefault()} onClick={() => { const remaining = rows.filter((_, i) => i !== ri), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId))), sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) if (!keepSkus.has(id)) delete n[id]; return n; }); setRows(remaining); }}>删除</button>
           </div>
         </td>
       </tr>
