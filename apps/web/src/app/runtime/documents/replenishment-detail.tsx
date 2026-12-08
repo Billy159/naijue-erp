@@ -73,7 +73,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
       }
     })();
     return () => ac.abort();
-  }, [isSales, order?.id, order?.hallId, p.httpOptions, p.scope]);
+  }, [isSales, order?.id, order?.hallId, order?.updatedAt, tick, p.httpOptions, p.scope]);
 
   if (error) return <div className="iw-state" role="alert">{error} <button type="button" className="btn" onClick={() => setTick(v => v + 1)}>重试</button></div>;
   if (!order) return <PageLoadingSkeleton variant="form" title="查看补货单" label="正在读取补货单…" backAction={<DocumentDetailBack onBack={p.back} />} />;
