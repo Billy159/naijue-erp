@@ -448,6 +448,26 @@ def match_max_bipartite(doc_ids: list[str], adj: dict[str, list[str]]) -> dict[s
 
 # 10 seconds + 1ms tolerance in Excel serial days (avoids float64 subtraction overshoot at exact 10s intervals)
 MIRROR_TS_WINDOW_DAYS = (10.0 + 1e-3) / 86400.0
+# 1ms backward tolerance in Excel serial days (absorbs float64 subtraction noise without matching earlier docs)
+MIRROR_TS_BACKWARD_TOL_DAYS = 1e-3 / 86400.0
+
+
+def _cand_matches_dir(cand: dict[str, Any], dir_amt: Decimal) -> bool:
+    c_cash = cand.get("cash_total", Decimal("0.00"))
+    if c_cash != 0:
+        return (dir_amt > 0 and c_cash > 0) or (dir_amt < 0 and c_cash < 0)
+    c_tot = cand.get("doc_total")
+    return c_tot is not None and ((dir_amt > 0 and c_tot > 0) or (dir_amt < 0 and c_tot < 0))
+
+
+def _cand_remaining_cap(cand: dict[str, Any]) -> Decimal:
+    c_tot = cand["doc_total"]
+    c_cash = cand.get("cash_total", Decimal("0.00"))
+    if c_cash == 0:
+        return abs(c_tot)
+    if (c_tot > 0 and c_cash > 0) or (c_tot < 0 and c_cash < 0):
+        return max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
+    return Decimal("0.00")
 
 
 def analyze_cap_flow(
@@ -767,7 +787,7 @@ class FinanceImporter:
                         if unsealed_nums
                         else (False, {})
                     )
-                    seen_in_file: set[str] = set()
+                    file_rows_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
                     for srec in read_sheet_rows(sf_path, required_col_groups=(("单据编号",),)):
                         snum = clean_str(pick(srec, "单据编号"))
                         if not snum:
@@ -776,20 +796,32 @@ class FinanceImporter:
                             sts = parse_excel_ts(pick(srec, "创建时间"))
                             if sts is not None:
                                 sales_ts_by_num[snum] = sts
-                        if has_sa_cash and snum in unsealed_nums and snum not in seen_in_file:
-                            seen_in_file.add(snum)
-                            if snum in raw_sales_xlsx_by_num:
-                                ambiguous_xlsx_sales_nums.add(snum)
-                            else:
-                                raw_sales_xlsx_by_num[snum] = {
-                                    "raw_date": pick(srec, "单据日期"),
-                                    "raw_code": pick(srec, "结算客户编码", "客户编码"),
-                                    "raw_name": pick(srec, "结算客户", "客户"),
-                                    "raw_dept": pick(srec, "部门", "业务部门", "营业厅"),
-                                    "raw_note": clean_str(pick(srec, "备注", "表头备注")),
-                                    "header_cash": pick(srec, "现结金额", "实收金额", "收款金额"),
-                                    "cash_rows": sa_cash_by_num.get(snum, []),
-                                }
+                        if has_sa_cash and snum in unsealed_nums:
+                            file_rows_by_num[snum].append(srec)
+                    for snum, srows in file_rows_by_num.items():
+                        if snum in raw_sales_xlsx_by_num:
+                            ambiguous_xlsx_sales_nums.add(snum)
+                            continue
+                        shead = srows[0]
+                        raw_hdr_tot = pick(shead, "应结金额", "应收金额", "总金额", "含税总金额", "价税合计")
+                        if raw_hdr_tot is not None and clean_str(raw_hdr_tot) != "":
+                            orig_doc_total: Decimal | None = to_dec(raw_hdr_tot)
+                        elif any(any(k in r for k in ("含税金额", "折后金额", "金额")) for r in srows):
+                            line_total = sum((to_dec(pick(r, "含税金额", "折后金额", "金额")) for r in srows), Decimal("0.00"))
+                            order_disc = to_dec(pick(shead, "抹零", "抹零金额", "整单优惠", "优惠金额"))
+                            orig_doc_total = line_total - order_disc
+                        else:
+                            orig_doc_total = None
+                        raw_sales_xlsx_by_num[snum] = {
+                            "raw_date": pick(shead, "单据日期"),
+                            "raw_code": pick(shead, "结算客户编码", "客户编码"),
+                            "raw_name": pick(shead, "结算客户", "客户"),
+                            "raw_dept": pick(shead, "部门", "业务部门", "营业厅"),
+                            "raw_note": clean_str(pick(shead, "备注", "表头备注")),
+                            "header_cash": pick(shead, "现结金额", "实收金额", "收款金额"),
+                            "raw_doc_total": orig_doc_total,
+                            "cash_rows": sa_cash_by_num.get(snum, []),
+                        }
 
             for entry in sales_grouped.values():
                 if sales_num_counts[entry["number"]] == 1 and entry["number"] in sales_ts_by_num:
@@ -812,7 +844,7 @@ class FinanceImporter:
                             sa_ok = False
                             break
                         sa_settlements.append((sacc, samt))
-                    if sa_ok and sa_settlements:
+                    if sa_ok and (sa_settlements or to_dec(xraw.get("header_cash")) == 0):
                         sa_bdate = parse_date(xraw["raw_date"])
                         if sa_bdate:
                             entry["business_date"] = sa_bdate
@@ -829,16 +861,17 @@ class FinanceImporter:
                         if sa_scope[0] == "HALL" and sa_scope[1]:
                             entry["hall_id"] = sa_scope[1]
                         entry["note"] = xraw["raw_note"]
+                        if xraw.get("raw_doc_total") is not None:
+                            entry["doc_total"] = xraw["raw_doc_total"]
                         entry["settlements"] = sa_settlements
-                    elif sa_ok and not sa_settlements and to_dec(xraw.get("header_cash")) == 0:
-                        entry["settlements"] = []
                 sig = settlement_signature(entry["settlements"])
-                if not sig:
-                    continue
                 entry["sig"] = sig
                 entry["cash_total"] = sum((s[1] for s in entry["settlements"]), Decimal("0.00"))
-                self.sales_docs_by_number[entry["number"]].append(entry)
-                self.sales_docs_by_sig[(entry["business_date"], entry["customer_id"], sig)].append(entry)
+                if sig:
+                    self.sales_docs_by_number[entry["number"]].append(entry)
+                    self.sales_docs_by_sig[(entry["business_date"], entry["customer_id"], sig)].append(entry)
+                elif entry["doc_total"] is not None and entry["doc_total"] != 0:
+                    self.sales_docs_by_number[entry["number"]].append(entry)
 
             cur.execute("SELECT number, supplier_id, status, total_amount FROM naijue_erp.purchase_header")
             for num, sup_id, st, tot in cur.fetchall():
@@ -1852,12 +1885,12 @@ class FinanceImporter:
             )
             exp_btype = clean_str(pick(head, "业务类型"))
             has_erp_doc = did_write or (src_key in self.existing_by_source or f"BE:{num}" in self.existing_by_source)
-            if exp_btype == "往来费用" and has_erp_doc and party and settlements:
+            if exp_btype == "往来费用" and has_erp_doc and party:
                 dept_val = clean_str(pick(head, "部门", "业务部门", "营业厅"))
                 has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
                 created_ts = parse_excel_ts(pick(head, "创建时间"))
                 sig = settlement_signature(settlements)
-                if sig:
+                if sig or total != 0:
                     entry = {
                         "id": f"FY:{num}", "number": num, "bdate": bdate,
                         "party_kind": party[0], "party_id": party[1], "sig": sig,
@@ -1866,7 +1899,8 @@ class FinanceImporter:
                         "doc_total": total, "cash_total": paid_sum,
                     }
                     self.expense_cash_docs_by_num[num].append(entry)
-                    self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
+                    if sig:
+                        self.expense_cash_docs_by_sig[(bdate, party[0], party[1], sig)].append(entry)
         if has_cash_sheet:
             orphans = [
                 n for n, xj_rows in cash_by_num.items()
@@ -2084,68 +2118,78 @@ class FinanceImporter:
             ],
             key=lambda d: (d["created_ts"], d["num"]),
         )
-        # Pre-compute bottleneck source candidates via exact max-flow so <=50% partial-cash
-        # follow-up payments (including repeated source numbers) are never mistaken for mirrors
-        # when all follow-ups fit within combined remaining capacity.
-        pay_pre_remaining: dict[str, Decimal] = {}
-        pay_pre_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
-        for doc in parsed_docs:
-            if doc["btype"] != "普通付款" or len(doc["explicit_refs"]) != 1 or doc["explicit_refs"][0][0] not in (None, "PO", "FY"):
-                continue
-            fk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
-            if doc["settlements"]:
-                if fk_cash == 0 or (abs(fk_cash) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier):
+        def _collect_pay_cap_items(
+            excluded_nums: set[str],
+        ) -> tuple[list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]], dict[str, Decimal]]:
+            cap_rem: dict[str, Decimal] = {}
+            cap_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
+            for doc in parsed_docs:
+                if (
+                    doc["num"] in excluded_nums
+                    or doc["btype"] != "普通付款"
+                    or not doc["explicit_refs"]
+                    or any(rk not in (None, "PO", "FY") for rk, _ in doc["explicit_refs"])
+                ):
                     continue
-                dir_amt = fk_cash
-                eff = fk_cash + doc["disc_raw"]
-                need_amt = max(abs(fk_cash), abs(eff)) if ((fk_cash > 0 and eff > 0) or (fk_cash < 0 and eff < 0)) else abs(fk_cash)
-            else:
-                if doc["disc_raw"] == 0:
-                    continue
-                dir_amt = doc["disc_raw"]
-                need_amt = abs(doc["disc_raw"])
-            ref_kind, ref_num = doc["explicit_refs"][0]
-            if ref_kind == "PO":
-                cands = self.purchase_cash_docs_by_num.get(ref_num, [])
-            elif ref_kind == "FY":
-                cands = self.expense_cash_docs_by_num.get(ref_num, [])
-            else:
-                cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
-            matched_pre = [
-                cand for cand in cands
-                if _pay_dept_matches(doc, cand)
-                and cand["bdate"] == doc["bdate"]
-                and cand["party_kind"] == doc["party"][0]
-                and cand["party_id"] == doc["party"][1]
-                and (
-                    (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
-                    or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
-                )
-            ]
-            if not matched_pre or any(c.get("doc_total") is None for c in matched_pre):
-                continue
-            for cand in matched_pre:
-                cid = cand["id"]
-                if cid not in pay_pre_remaining:
-                    c_tot = cand["doc_total"]
-                    c_cash = cand["cash_total"]
-                    if (c_tot > 0 and c_cash > 0) or (c_tot < 0 and c_cash < 0):
-                        pay_pre_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
+                fk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
+                disc_raw = doc["disc_raw"]
+                if doc["settlements"]:
+                    if fk_cash == 0 or (abs(fk_cash) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier):
+                        continue
+                    dir_amt = fk_cash
+                    eff = fk_cash + disc_raw
+                    need_amt = max(abs(fk_cash), abs(eff)) if ((fk_cash > 0 and eff > 0) or (fk_cash < 0 and eff < 0)) else abs(fk_cash)
+                else:
+                    if disc_raw == 0:
+                        continue
+                    dir_amt = disc_raw
+                    need_amt = abs(disc_raw)
+                matched_by_id: dict[str, dict[str, Any]] = {}
+                all_refs_bounded = True
+                for ref_kind, ref_num in doc["explicit_refs"]:
+                    if ref_kind == "PO":
+                        ref_cands = self.purchase_cash_docs_by_num.get(ref_num, [])
+                    elif ref_kind == "FY":
+                        ref_cands = self.expense_cash_docs_by_num.get(ref_num, [])
                     else:
-                        pay_pre_remaining[cid] = Decimal("0.00")
-            pay_pre_items.append((doc, ref_num, dir_amt, need_amt, matched_pre))
+                        ref_cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
+                    ref_matched = [
+                        cand for cand in ref_cands
+                        if _pay_dept_matches(doc, cand)
+                        and cand["bdate"] == doc["bdate"]
+                        and cand["party_kind"] == doc["party"][0]
+                        and cand["party_id"] == doc["party"][1]
+                        and _cand_matches_dir(cand, dir_amt)
+                    ]
+                    if not ref_matched or any(c.get("doc_total") is None for c in ref_matched):
+                        all_refs_bounded = False
+                        break
+                    for cand in ref_matched:
+                        matched_by_id[cand["id"]] = cand
+                if not all_refs_bounded or not matched_by_id:
+                    continue
+                matched_cands = list(matched_by_id.values())
+                if not any(c.get("cash_total", Decimal("0.00")) != 0 for c in matched_cands):
+                    continue
+                for cand in matched_cands:
+                    cid = cand["id"]
+                    if cid not in cap_rem:
+                        cap_rem[cid] = _cand_remaining_cap(cand)
+                ref_label = ",".join(rn for _, rn in doc["explicit_refs"])
+                cap_items.append((doc, ref_label, dir_amt, need_amt, matched_cands))
+            return cap_items, cap_rem
+
+        pay_pre_items, pay_pre_remaining = _collect_pay_cap_items(set())
         pay_excess_cand_ids = analyze_cap_flow(pay_pre_items, pay_pre_remaining)[1]
 
         def _pay_can_dedup_cand(doc: dict[str, Any], cand: dict[str, Any], *, is_pass1: bool) -> bool:
-            if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - 0.0001:
+            if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_DAYS:
                 return False
             fk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
             c_tot = cand.get("doc_total")
             c_cash = cand.get("cash_total", Decimal("0.00"))
             if c_tot is None or abs(c_cash) + abs(fk_cash) > abs(c_tot):
                 return True
-            # Partial cash <= 50% of doc_total: require T+ auto-mirror signal (same note + valid btype_code)
-            # AND either tight auto-gen timestamp (<=10s) or max-flow bottleneck excess on this candidate.
             if doc["fk_note"] != cand["note"]:
                 return False
             if doc["btype_code"] and doc["btype_code"] != "35":
@@ -2153,7 +2197,7 @@ class FinanceImporter:
             if (
                 cand["created_ts"] is not None
                 and doc["created_ts"] is not None
-                and -0.0001 <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
+                and -MIRROR_TS_BACKWARD_TOL_DAYS <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
             ):
                 return True
             if is_pass1 and cand["id"] in pay_excess_cand_ids:
@@ -2201,7 +2245,7 @@ class FinanceImporter:
             sig_key = (doc["bdate"], doc["party"][0], doc["party"][1], sig)
             eligible = []
             for cand in (*self.expense_cash_docs_by_sig.get(sig_key, []), *self.purchase_cash_docs_by_sig.get(sig_key, [])):
-                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
+                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_DAYS:
                     continue
                 if doc["fk_note"] != cand["note"]:
                     continue
@@ -2216,68 +2260,7 @@ class FinanceImporter:
         deduped_nums: set[str] = set(
             match_max_bipartite([d["num"] for d in (*pass1_pay_docs, *pass2_pay_docs)], pay_adj).keys()
         )
-        pay_cap_remaining: dict[str, Decimal] = {}
-        pay_cap_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
-        for doc in parsed_docs:
-            if (
-                doc["num"] in deduped_nums
-                or doc["btype"] != "普通付款"
-                or not doc["explicit_refs"]
-                or any(rk not in (None, "PO", "FY") for rk, _ in doc["explicit_refs"])
-            ):
-                continue
-            fk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
-            disc_raw = doc["disc_raw"]
-            if doc["settlements"]:
-                if fk_cash == 0 or (abs(fk_cash) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier):
-                    continue
-                dir_amt = fk_cash
-                eff = fk_cash + disc_raw
-                need_amt = max(abs(fk_cash), abs(eff)) if ((fk_cash > 0 and eff > 0) or (fk_cash < 0 and eff < 0)) else abs(fk_cash)
-            else:
-                if disc_raw == 0:
-                    continue
-                dir_amt = disc_raw
-                need_amt = abs(disc_raw)
-            matched_by_id: dict[str, dict[str, Any]] = {}
-            all_refs_bounded = True
-            for ref_kind, ref_num in doc["explicit_refs"]:
-                if ref_kind == "PO":
-                    ref_cands = self.purchase_cash_docs_by_num.get(ref_num, [])
-                elif ref_kind == "FY":
-                    ref_cands = self.expense_cash_docs_by_num.get(ref_num, [])
-                else:
-                    ref_cands = [*self.expense_cash_docs_by_num.get(ref_num, []), *self.purchase_cash_docs_by_num.get(ref_num, [])]
-                ref_matched = [
-                    cand for cand in ref_cands
-                    if _pay_dept_matches(doc, cand)
-                    and cand["bdate"] == doc["bdate"]
-                    and cand["party_kind"] == doc["party"][0]
-                    and cand["party_id"] == doc["party"][1]
-                    and (
-                        (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
-                        or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
-                    )
-                ]
-                if not ref_matched or any(c.get("doc_total") is None for c in ref_matched):
-                    all_refs_bounded = False
-                    break
-                for cand in ref_matched:
-                    matched_by_id[cand["id"]] = cand
-            if not all_refs_bounded or not matched_by_id:
-                continue
-            matched_cands = list(matched_by_id.values())
-            for cand in matched_cands:
-                cid = cand["id"]
-                if cid not in pay_cap_remaining:
-                    c_tot = cand["doc_total"]
-                    c_cash = cand["cash_total"]
-                    if (c_tot > 0 and c_cash > 0) or (c_tot < 0 and c_cash < 0):
-                        pay_cap_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
-                    else:
-                        pay_cap_remaining[cid] = Decimal("0.00")
-            ref_label = ",".join(rn for _, rn in doc["explicit_refs"])
-            pay_cap_items.append((doc, ref_label, dir_amt, need_amt, matched_cands))
+        pay_cap_items, pay_cap_remaining = _collect_pay_cap_items(deduped_nums)
         infeasible_pay = find_infeasible_cap_item(pay_cap_items, pay_cap_remaining)
         if infeasible_pay is not None:
             doc, ref_num, dir_amt, need_amt, matched_cands, avail = infeasible_pay
@@ -2494,56 +2477,67 @@ class FinanceImporter:
             ],
             key=lambda d: (d["created_ts"], d["num"]),
         )
-        rcpt_pre_remaining: dict[str, Decimal] = {}
-        rcpt_pre_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
-        for doc in parsed_docs:
-            if (
-                doc["btype"] != "普通收款"
-                or doc["party"][0] != "CUSTOMER"
-                or len(doc["explicit_refs"]) != 1
-                or doc["explicit_refs"][0][0] not in (None, "SA")
-            ):
-                continue
-            sk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
-            if doc["settlements"]:
-                if sk_cash == 0:
+        def _collect_rcpt_cap_items(
+            excluded_nums: set[str],
+        ) -> tuple[list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]], dict[str, Decimal]]:
+            cap_rem: dict[str, Decimal] = {}
+            cap_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
+            for doc in parsed_docs:
+                if (
+                    doc["num"] in excluded_nums
+                    or doc["btype"] != "普通收款"
+                    or doc["party"][0] != "CUSTOMER"
+                    or not doc["explicit_refs"]
+                    or any(rk not in (None, "SA") for rk, _ in doc["explicit_refs"])
+                ):
                     continue
-                dir_amt = sk_cash
-                eff = sk_cash + doc["disc_raw"]
-                need_amt = max(abs(sk_cash), abs(eff)) if ((sk_cash > 0 and eff > 0) or (sk_cash < 0 and eff < 0)) else abs(sk_cash)
-            else:
-                if doc["disc_raw"] == 0:
+                sk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
+                disc_raw = doc["disc_raw"]
+                if doc["settlements"]:
+                    if sk_cash == 0:
+                        continue
+                    dir_amt = sk_cash
+                    eff = sk_cash + disc_raw
+                    need_amt = max(abs(sk_cash), abs(eff)) if ((sk_cash > 0 and eff > 0) or (sk_cash < 0 and eff < 0)) else abs(sk_cash)
+                else:
+                    if disc_raw == 0:
+                        continue
+                    dir_amt = disc_raw
+                    need_amt = abs(disc_raw)
+                matched_by_id: dict[str, dict[str, Any]] = {}
+                all_refs_bounded = True
+                for _ref_kind, ref_num in doc["explicit_refs"]:
+                    ref_matched = [
+                        cand for cand in self.sales_docs_by_number.get(ref_num, [])
+                        if not (doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"])
+                        and not (doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"])
+                        and cand["business_date"] == doc["bdate"]
+                        and cand["customer_id"] == doc["party"][1]
+                        and _cand_matches_dir(cand, dir_amt)
+                    ]
+                    if not ref_matched or any(c.get("doc_total") is None for c in ref_matched):
+                        all_refs_bounded = False
+                        break
+                    for cand in ref_matched:
+                        matched_by_id[cand["id"]] = cand
+                if not all_refs_bounded or not matched_by_id:
                     continue
-                dir_amt = doc["disc_raw"]
-                need_amt = abs(doc["disc_raw"])
-            _ref_kind, ref_num = doc["explicit_refs"][0]
-            matched_pre = [
-                cand for cand in self.sales_docs_by_number.get(ref_num, [])
-                if not (doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"])
-                and not (doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"])
-                and cand["business_date"] == doc["bdate"]
-                and cand["customer_id"] == doc["party"][1]
-                and (
-                    (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
-                    or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
-                )
-            ]
-            if not matched_pre or any(c.get("doc_total") is None for c in matched_pre):
-                continue
-            for cand in matched_pre:
-                cid = cand["id"]
-                if cid not in rcpt_pre_remaining:
-                    c_tot = cand["doc_total"]
-                    c_cash = cand["cash_total"]
-                    if (c_tot > 0 and c_cash > 0) or (c_tot < 0 and c_cash < 0):
-                        rcpt_pre_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
-                    else:
-                        rcpt_pre_remaining[cid] = Decimal("0.00")
-            rcpt_pre_items.append((doc, ref_num, dir_amt, need_amt, matched_pre))
+                matched_cands = list(matched_by_id.values())
+                if not any(c.get("cash_total", Decimal("0.00")) != 0 for c in matched_cands):
+                    continue
+                for cand in matched_cands:
+                    cid = cand["id"]
+                    if cid not in cap_rem:
+                        cap_rem[cid] = _cand_remaining_cap(cand)
+                ref_label = ",".join(rn for _, rn in doc["explicit_refs"])
+                cap_items.append((doc, ref_label, dir_amt, need_amt, matched_cands))
+            return cap_items, cap_rem
+
+        rcpt_pre_items, rcpt_pre_remaining = _collect_rcpt_cap_items(set())
         rcpt_excess_cand_ids = analyze_cap_flow(rcpt_pre_items, rcpt_pre_remaining)[1]
 
         def _rcpt_can_dedup_cand(doc: dict[str, Any], cand: dict[str, Any], *, is_pass1: bool) -> bool:
-            if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - 0.0001:
+            if doc["created_ts"] is not None and cand["created_ts"] is not None and doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_DAYS:
                 return False
             sk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
             c_tot = cand.get("doc_total")
@@ -2557,7 +2551,7 @@ class FinanceImporter:
             if (
                 cand["created_ts"] is not None
                 and doc["created_ts"] is not None
-                and -0.0001 <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
+                and -MIRROR_TS_BACKWARD_TOL_DAYS <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
             ):
                 return True
             if is_pass1 and cand["id"] in rcpt_excess_cand_ids:
@@ -2589,7 +2583,7 @@ class FinanceImporter:
             sig = settlement_signature(doc["settlements"])
             eligible = []
             for cand in self.sales_docs_by_sig.get((doc["bdate"], doc["party"][1], sig), []):
-                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - 0.0001:
+                if cand["created_ts"] is None or doc["created_ts"] < cand["created_ts"] - MIRROR_TS_BACKWARD_TOL_DAYS:
                     continue
                 if doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"]:
                     continue
@@ -2606,63 +2600,7 @@ class FinanceImporter:
         deduped_nums: set[str] = set(
             match_max_bipartite([d["num"] for d in (*pass1_rcpt_docs, *pass2_rcpt_docs)], rcpt_adj).keys()
         )
-        rcpt_cap_remaining: dict[str, Decimal] = {}
-        rcpt_cap_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]] = []
-        for doc in parsed_docs:
-            if (
-                doc["num"] in deduped_nums
-                or doc["btype"] != "普通收款"
-                or doc["party"][0] != "CUSTOMER"
-                or not doc["explicit_refs"]
-                or any(rk not in (None, "SA") for rk, _ in doc["explicit_refs"])
-            ):
-                continue
-            sk_cash = sum((s[1] for s in doc["settlements"]), Decimal("0.00"))
-            disc_raw = doc["disc_raw"]
-            if doc["settlements"]:
-                if sk_cash == 0:
-                    continue
-                dir_amt = sk_cash
-                eff = sk_cash + disc_raw
-                need_amt = max(abs(sk_cash), abs(eff)) if ((sk_cash > 0 and eff > 0) or (sk_cash < 0 and eff < 0)) else abs(sk_cash)
-            else:
-                if disc_raw == 0:
-                    continue
-                dir_amt = disc_raw
-                need_amt = abs(disc_raw)
-            matched_by_id: dict[str, dict[str, Any]] = {}
-            all_refs_bounded = True
-            for _ref_kind, ref_num in doc["explicit_refs"]:
-                ref_matched = [
-                    cand for cand in self.sales_docs_by_number.get(ref_num, [])
-                    if not (doc["sk_hall_id"] is not None and cand["hall_id"] != doc["sk_hall_id"])
-                    and not (doc["sk_hall_id"] is None and cand["hall_id"] is not None and doc["has_dept_col"])
-                    and cand["business_date"] == doc["bdate"]
-                    and cand["customer_id"] == doc["party"][1]
-                    and (
-                        (dir_amt > 0 and cand.get("cash_total", Decimal("0.00")) > 0)
-                        or (dir_amt < 0 and cand.get("cash_total", Decimal("0.00")) < 0)
-                    )
-                ]
-                if not ref_matched or any(c.get("doc_total") is None for c in ref_matched):
-                    all_refs_bounded = False
-                    break
-                for cand in ref_matched:
-                    matched_by_id[cand["id"]] = cand
-            if not all_refs_bounded or not matched_by_id:
-                continue
-            matched_cands = list(matched_by_id.values())
-            for cand in matched_cands:
-                cid = cand["id"]
-                if cid not in rcpt_cap_remaining:
-                    c_tot = cand["doc_total"]
-                    c_cash = cand["cash_total"]
-                    if (c_tot > 0 and c_cash > 0) or (c_tot < 0 and c_cash < 0):
-                        rcpt_cap_remaining[cid] = max(Decimal("0.00"), abs(c_tot) - abs(c_cash))
-                    else:
-                        rcpt_cap_remaining[cid] = Decimal("0.00")
-            ref_label = ",".join(rn for _, rn in doc["explicit_refs"])
-            rcpt_cap_items.append((doc, ref_label, dir_amt, need_amt, matched_cands))
+        rcpt_cap_items, rcpt_cap_remaining = _collect_rcpt_cap_items(deduped_nums)
         infeasible_rcpt = find_infeasible_cap_item(rcpt_cap_items, rcpt_cap_remaining)
         if infeasible_rcpt is not None:
             doc, ref_num, dir_amt, need_amt, matched_cands, avail = infeasible_rcpt
@@ -3176,6 +3114,17 @@ class FinanceImporter:
                 self.retire_legacy_po_cash(num, supplier_id)
                 with self.conn.cursor() as cur:
                     cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
+                live_tot = self.live_po_totals[po_key]
+                if bdate and supplier_id and live_tot != 0:
+                    po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
+                    po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
+                    self.purchase_cash_docs_by_num[num].append({
+                        "id": f"PO:{num}:{supplier_id}", "number": num, "bdate": bdate,
+                        "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": (),
+                        "dept": po_dept, "has_dept_col": po_has_dept_col, "note": clean_str(pick(head, "备注")) or "",
+                        "created_ts": parse_excel_ts(pick(head, "创建时间")),
+                        "doc_total": live_tot, "cash_total": Decimal("0.00"),
+                    })
                 continue
             if po_key is not None and po_key in self.live_po_totals and payable == 0:
                 payable = self.live_po_totals[po_key]
@@ -3218,19 +3167,19 @@ class FinanceImporter:
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, po_note,
                     ),
                 )
-            if cash_paid != 0 and acc_id:
-                po_sig = settlement_signature(po_cash_legs)
+            po_sig = settlement_signature(po_cash_legs) if (cash_paid != 0 and acc_id) else ()
+            if po_sig or payable != 0:
+                po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
+                po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
+                entry = {
+                    "id": f"PO:{num}:{supplier_id}", "number": num, "bdate": bdate,
+                    "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": po_sig,
+                    "dept": po_dept, "has_dept_col": po_has_dept_col, "note": po_note or "",
+                    "created_ts": parse_excel_ts(pick(head, "创建时间")),
+                    "doc_total": payable, "cash_total": cash_paid,
+                }
+                self.purchase_cash_docs_by_num[num].append(entry)
                 if po_sig:
-                    po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
-                    po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
-                    entry = {
-                        "id": f"PO:{num}:{supplier_id}", "number": num, "bdate": bdate,
-                        "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": po_sig,
-                        "dept": po_dept, "has_dept_col": po_has_dept_col, "note": po_note or "",
-                        "created_ts": parse_excel_ts(pick(head, "创建时间")),
-                        "doc_total": payable, "cash_total": cash_paid,
-                    }
-                    self.purchase_cash_docs_by_num[num].append(entry)
                     self.purchase_cash_docs_by_sig[(bdate, "SUPPLIER", supplier_id, po_sig)].append(entry)
             self.stats["purchase_bridge"] += 1
         if has_cash_sheet:
