@@ -466,11 +466,23 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       : pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
     if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) { setEditSpec(null); return; }
     const qtyBySizeName = new Map<string, number>();
-    for (const s of r.sizes) { const q = qtyBySku[s.skuId] ?? 0; if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q); }
+    const srcSizeCounts = new Map<string, number>(), tgtSizeCounts = new Map<string, number>();
+    for (const s of r.sizes) {
+      srcSizeCounts.set(s.sizeName, (srcSizeCounts.get(s.sizeName) ?? 0) + 1);
+      const q = qtyBySku[s.skuId] ?? 0;
+      if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q);
+    }
+    for (const ns of targetCol.sizes) tgtSizeCounts.set(ns.sizeName, (tgtSizeCounts.get(ns.sizeName) ?? 0) + 1);
     const targetSizeNames = new Set(targetCol.sizes.map(ns => ns.sizeName));
     const missingSizes = [...qtyBySizeName.keys()].filter(sz => !targetSizeNames.has(sz));
     if (missingSizes.length) {
       p.notify(`目标规格缺少尺码 ${missingSizes.join('、')}，无法直接切换，请先调整数量或删行重选`);
+      setEditSpec(null);
+      return;
+    }
+    const ambiguousSizes = [...qtyBySizeName.keys()].filter(sz => (srcSizeCounts.get(sz) ?? 0) > 1 || (tgtSizeCounts.get(sz) ?? 0) > 1);
+    if (ambiguousSizes.length) {
+      p.notify(`尺码 ${ambiguousSizes.join('、')} 对应多个规格，无法自动映射，请先删行后重新选择`);
       setEditSpec(null);
       return;
     }
