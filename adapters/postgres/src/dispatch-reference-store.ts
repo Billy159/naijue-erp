@@ -75,7 +75,8 @@ function salesNetLinesCte(daysParam: string): string {
   return `sales_order_totals AS (
     SELECT sh.id AS sales_id, sh.hall_id,
            GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0))) AS unalloc_discount,
-           SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) AS unalloc_pos_sum
+           SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) AS unalloc_pos_sum,
+           SUM(CASE WHEN sl.allocated_discount IS NULL THEN ABS(sl.line_amount) ELSE 0 END) AS unalloc_abs_sum
     FROM naijue_erp.sales_header sh
     JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
     WHERE sh.status = 'APPROVED'
@@ -91,12 +92,14 @@ function salesNetLinesCte(daysParam: string): string {
            - CASE
                WHEN ot.unalloc_discount > 0 AND ot.unalloc_pos_sum > 0
                THEN (SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) * ot.unalloc_discount) / ot.unalloc_pos_sum
+               WHEN ot.unalloc_discount > 0 AND ot.unalloc_abs_sum > 0
+               THEN (SUM(CASE WHEN sl.allocated_discount IS NULL THEN ABS(sl.line_amount) ELSE 0 END) * ot.unalloc_discount) / ot.unalloc_abs_sum
                ELSE 0
              END AS net_line_amt
     FROM sales_order_totals ot
     JOIN naijue_erp.sales_line sl ON sl.sales_id = ot.sales_id AND sl.is_current = true
     JOIN naijue_erp.sku s ON s.id = sl.sku_id
-    GROUP BY ot.sales_id, ot.hall_id, ot.unalloc_discount, ot.unalloc_pos_sum, s.product_id
+    GROUP BY ot.sales_id, ot.hall_id, ot.unalloc_discount, ot.unalloc_pos_sum, ot.unalloc_abs_sum, s.product_id
   )`;
 }
 
