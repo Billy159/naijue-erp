@@ -616,7 +616,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
             {opts.map(v => {
               const label = v ?? '默认', selected = kind === 'color' ? v === currentVal : v === pendingFit;
               return (
-                <button key={label} type="button" role="option" aria-selected={selected} onClick={() => {
+                <button key={label} type="button" role="option" aria-selected={selected} onMouseDown={e => e.preventDefault()} onClick={() => {
                   if (kind === 'color') {
                     const cn = String(v);
                     if (cn !== pendingColor) {
@@ -732,7 +732,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
                     <span style={{ fontSize: 10, color: '#a9aeb8', lineHeight: '11px' }}>余{sz.stock === null ? '—' : sz.stock}</span>
                     <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-pending="true" data-replenish-sku={sz.skuId} aria-label={`${pendingProd?.productCode ?? ''} ${pendingColor} ${pendingFit ?? ''} ${szName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, true)} onBlur={e => {
                       const next = e.relatedTarget as HTMLElement | null;
-                      if (next?.id === 'mx-transfer-search' || next?.closest('.mx-draft-row') || next?.closest('[data-replenish-spec]') || next?.closest('[data-replenish-row-delete]')) return;
+                      if (next?.id === 'mx-transfer-search' || next?.closest('.mx-draft-row') || next?.closest('[data-replenish-spec]') || next?.closest('.mx-spec-menu') || next?.closest('[data-replenish-row-delete]')) return;
                       if (Object.values(pendingQty).some(q => q > 0)) commitPending();
                     }} onChange={e => {
                       const raw = e.target.value.trim();
