@@ -23,7 +23,11 @@ CREATE OR REPLACE FUNCTION naijue_erp.sync_staff_roles_before_write() RETURNS tr
     LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp' AS $$
 DECLARE canonical text[];
 BEGIN
-  canonical := naijue_erp.canonical_staff_roles(CASE WHEN NEW.roles IS NULL THEN ARRAY[NEW.role] ELSE NEW.roles END);
+  IF TG_OP = 'UPDATE' AND NEW.roles IS NOT DISTINCT FROM OLD.roles AND NEW.role IS DISTINCT FROM OLD.role THEN
+    canonical := naijue_erp.canonical_staff_roles(ARRAY[NEW.role]);
+  ELSE
+    canonical := naijue_erp.canonical_staff_roles(CASE WHEN NEW.roles IS NULL THEN ARRAY[NEW.role] ELSE NEW.roles END);
+  END IF;
   IF canonical IS NULL OR cardinality(canonical) = 0 THEN RAISE EXCEPTION 'Invalid staff roles' USING ERRCODE = '23514'; END IF;
   NEW.roles := canonical; NEW.role := canonical[1]; RETURN NEW;
 END $$;
@@ -83,8 +87,11 @@ BEGIN
   END IF;
 
   SELECT pg_catalog.pg_get_functiondef('naijue_erp.validate_maintenance_root_commit()'::regprocedure) INTO fn_def;
-  IF fn_def IS NOT NULL AND position('s.role<>''SALESPERSON''' IN fn_def) > 0 THEN
+  IF fn_def IS NOT NULL AND (position('s.role<>''SALESPERSON''' IN fn_def) > 0 OR position('NOT (after_root ? ''roles'')' IN fn_def) = 0) THEN
     next_def := replace(fn_def, '(s.role<>''SALESPERSON'' OR s.hall_id IS NOT NULL)', '(NOT (''SALESPERSON'' = ANY(s.roles)) OR s.hall_id IS NOT NULL)');
+    IF position('NOT (after_root ? ''roles'')' IN next_def) = 0 THEN
+      next_def := replace(next_def, 'after_root:=after_root-ARRAY[''accounts'',''account_credentials'']; before_root:=before_root-''accounts'';', 'after_root:=after_root-ARRAY[''accounts'',''account_credentials'']; before_root:=before_root-''accounts''; IF NOT (after_root ? ''roles'') AND NOT (coalesce(before_root,''{}''::jsonb) ? ''roles'') THEN new_root:=new_root-''roles''; IF old_root IS NOT NULL THEN old_root:=old_root-''roles''; END IF; END IF;');
+    END IF;
     EXECUTE next_def;
   END IF;
 
