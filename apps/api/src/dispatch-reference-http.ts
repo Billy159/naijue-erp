@@ -24,8 +24,28 @@ export interface DispatchReferenceHttpOptions {
 const beijingDate = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 
 function parseDays(raw: unknown): DispatchDays {
+  if (raw === undefined || raw === null || raw === "") return 90;
+  if (typeof raw !== "number" && typeof raw !== "string") {
+    throw new DispatchReferenceError("INVALID_DAYS", "天数参数格式无效", 400);
+  }
   const n = Number(raw);
   return n === 30 || n === 180 ? n : 90;
+}
+
+function parseBodyStr(raw: unknown, fieldName: string): string {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw !== "string") {
+    throw new DispatchReferenceError("INVALID_PARAM", `参数 ${fieldName} 格式无效`, 400);
+  }
+  return raw.trim();
+}
+
+function parseBodyStringList(raw: unknown, fieldName: string): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.some(item => typeof item !== "string")) {
+    throw new DispatchReferenceError("INVALID_PARAM", `参数 ${fieldName} 须为字符串数组`, 400);
+  }
+  return (raw as string[]).map(s => s.trim());
 }
 
 function parseSort(raw: unknown): DispatchSortKey {
@@ -144,8 +164,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
     app.post("/dispatch-reference/sku-matrix", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
       const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
-      const hallId = String(b.hallId ?? "").trim();
-      const productIds = Array.isArray(b.productIds) ? b.productIds.map(String) : [];
+      const hallId = parseBodyStr(b.hallId, "hallId");
+      const productIds = parseBodyStringList(b.productIds, "productIds");
       if (!hallId) throw new DispatchReferenceError("INVALID_HALL", "缺少目标门店");
       const data = await store.getSkuMatrix(hallId, productIds);
       if (!data) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "目标门店不存在或已停用" } });
@@ -155,8 +175,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
     app.post("/dispatch-reference/replenishment-hints", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
       const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
-      const hallId = String(b.hallId ?? "").trim();
-      const productIds = Array.isArray(b.productIds) ? b.productIds.map(String) : [];
+      const hallId = parseBodyStr(b.hallId, "hallId");
+      const productIds = parseBodyStringList(b.productIds, "productIds");
       const days = parseDays(b.days);
       if (!hallId || !productIds.length) return { hints: [] };
       return { hints: await store.getReplenishmentHints(hallId, productIds, days) };
@@ -197,7 +217,10 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         throw new DispatchReferenceError("TRANSFER_UNAVAILABLE", "当前环境未启用调拨单写入服务", 503);
       }
       const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
-      const hallId = String(b.hallId ?? "").trim();
+      const hallId = parseBodyStr(b.hallId, "hallId");
+      if (b.lines !== undefined && !Array.isArray(b.lines)) {
+        throw new DispatchReferenceError("INVALID_LINES", "配货明细格式无效", 400);
+      }
       const rawLines = Array.isArray(b.lines) ? b.lines : [];
       const lines = rawLines.map(item => {
         const o = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
