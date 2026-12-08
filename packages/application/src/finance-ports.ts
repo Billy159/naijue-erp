@@ -419,6 +419,7 @@ export interface ProfitReportRow {
   readonly unitName: string;
   readonly enabled: boolean;
   readonly netSales: string;
+  readonly salesCount: number;
   readonly refCost: string;
   readonly grossProfit: string;
   readonly grossMarginPct: string | null;

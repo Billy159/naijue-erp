@@ -476,8 +476,8 @@ test("finance query reader: profit report excludes non-operating expenses and re
           if (sql.includes("FROM naijue_erp.sales_header h")) {
             return {
               rows: [
-                { hall_id: ID_HALL, net_sales: "1000.00" },
-                { hall_id: "00000000-0000-4000-8000-000000000099", net_sales: "0.00" },
+                { hall_id: ID_HALL, net_sales: "1000.00", sales_count: 5 },
+                { hall_id: "00000000-0000-4000-8000-000000000099", net_sales: "0.00", sales_count: 2 },
               ],
             };
           }
@@ -521,6 +521,8 @@ test("finance query reader: profit report excludes non-operating expenses and re
   assert.equal(report.rows[0]!.missingCostLines, 2);
   assert.equal(report.rows[0]!.expenseLines, 2);
   assert.equal(report.rows[0]!.totalExpenseLines, 3);
+  assert.equal(report.rows[0]!.salesCount, 5);
+  assert.equal(report.rows[1]!.salesCount, 2);
   assert.equal(report.rows[1]!.unitName, "退换抵消店");
   assert.equal(report.rows[1]!.missingCostLines, 2);
   assert.equal(report.rows[1]!.expenseLines, 2);

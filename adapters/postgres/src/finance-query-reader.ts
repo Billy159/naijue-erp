@@ -1144,7 +1144,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
       const salesRes = await query(`
           SELECT h.hall_id,
-                 COALESCE(SUM(h.net_due), 0)::text AS net_sales
+                 COALESCE(SUM(h.net_due), 0)::text AS net_sales,
+                 COUNT(*)::int AS sales_count
           FROM naijue_erp.sales_header h
           WHERE h.status = 'APPROVED'
             AND ($1::date IS NULL OR h.business_date >= $1::date)
@@ -1197,6 +1198,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         unitName: string;
         enabled: boolean;
         netSales: bigint;
+        salesCount: number;
         refCost: bigint;
         operatingExpense: bigint;
         expenseLines: number;
@@ -1215,6 +1217,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             unitName: scopeKind === "HALL" ? (hall?.name ?? "未命名营业厅") : scopeKind === "WAREHOUSE" ? "多立方总仓" : "总部公摊",
             enabled: scopeKind === "HALL" ? (hall?.enabled ?? false) : true,
             netSales: 0n,
+            salesCount: 0,
             refCost: 0n,
             operatingExpense: 0n,
             expenseLines: 0,
@@ -1230,6 +1233,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const hallId = r.hall_id ? String(r.hall_id) : null;
         const u = getUnit(hallId ? "HALL" : "HQ", hallId);
         u.netSales += toMinor(r.net_sales);
+        u.salesCount += Number(r.sales_count ?? 0);
       }
 
       let totalSalesLines = 0;
@@ -1268,7 +1272,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       });
 
       for (const [unitKey, u] of sortedEntries) {
-        if (u.netSales === 0n && u.refCost === 0n && u.operatingExpense === 0n && u.expenseLines === 0 && u.missingCostLines === 0) continue;
+        if (u.netSales === 0n && u.salesCount === 0 && u.refCost === 0n && u.operatingExpense === 0n && u.expenseLines === 0 && u.missingCostLines === 0) continue;
         if (needle && !u.unitName.toLowerCase().includes(needle)) continue;
         const grossProfit = u.netSales - u.refCost;
         const netContribution = grossProfit - u.operatingExpense;
@@ -1288,6 +1292,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           unitName: u.unitName,
           enabled: u.enabled,
           netSales: formatMinorMoney(u.netSales),
+          salesCount: u.salesCount,
           refCost: formatMinorMoney(u.refCost),
           grossProfit: formatMinorMoney(grossProfit),
           grossMarginPct,
