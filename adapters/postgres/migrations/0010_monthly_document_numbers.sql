@@ -2,6 +2,7 @@
 -- (SA/AL/PS/PD/BH-YYYY-MM-NNNN) with automatic continuation after imported numbers
 -- and monthly reset from 0001.
 
+-- Transaction 1: DDL, RLS policies, grants, and import-sync guard trigger.
 BEGIN ISOLATION LEVEL READ COMMITTED;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.document_number_monthly_counter (
@@ -19,6 +20,136 @@ ALTER TABLE naijue_erp.document_number_monthly_counter OWNER TO erp35_owner_2026
 
 ALTER TABLE naijue_erp.runtime_document_number_allocation
     ADD COLUMN IF NOT EXISTS business_date date;
+
+CREATE OR REPLACE FUNCTION naijue_erp.guard_runtime_document_number() RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
+    AS $$
+DECLARE
+  kind text;
+  prefix text;
+  matched text[];
+  imported_ym text;
+  imported_num numeric;
+  imported_seq bigint;
+BEGIN
+  IF TG_OP='UPDATE' THEN
+    IF NEW.number IS DISTINCT FROM OLD.number THEN
+      RAISE EXCEPTION 'A saved document number is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  kind:=CASE TG_TABLE_NAME WHEN 'sales_header' THEN 'SALES' WHEN 'transfer_header' THEN 'TRANSFER' WHEN 'purchase_header' THEN 'PURCHASE' END;
+  IF NEW.stock_basis<>'RUNTIME_LEDGER' THEN
+    IF kind IS NOT NULL THEN
+      prefix:=CASE kind WHEN 'SALES' THEN 'SA' WHEN 'TRANSFER' THEN 'AL' ELSE 'PS' END;
+      matched:=regexp_match(NEW.number, '^' || prefix || '-([0-9]{4}-(?:0[1-9]|1[0-2]))-([0-9]+)$');
+      IF matched IS NOT NULL THEN
+        imported_ym:=matched[1];
+        imported_num:=matched[2]::numeric;
+        imported_seq:=CASE WHEN imported_num >= 9223372036854775807 THEN 9223372036854775807 ELSE imported_num::bigint END;
+        PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || kind || ':' || imported_ym, 0));
+      END IF;
+    END IF;
+    IF kind IS NOT NULL AND (
+      EXISTS(SELECT 1 FROM naijue_erp.runtime_document_number_allocation a WHERE a.document_kind=kind AND a.number=NEW.number)
+      OR (kind='SALES' AND EXISTS(SELECT 1 FROM naijue_erp.sales_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
+      OR (kind='TRANSFER' AND EXISTS(SELECT 1 FROM naijue_erp.transfer_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
+      OR (kind='PURCHASE' AND EXISTS(SELECT 1 FROM naijue_erp.purchase_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
+    ) THEN
+      RAISE EXCEPTION 'Imported document number conflicts with an allocated runtime document' USING ERRCODE='23505';
+    END IF;
+    IF kind IS NOT NULL AND matched IS NOT NULL THEN
+      UPDATE naijue_erp.document_number_monthly_counter
+         SET last_seq = GREATEST(last_seq, imported_seq)
+       WHERE document_kind = kind AND year_month = imported_ym;
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF kind IS NULL OR NOT EXISTS(SELECT 1 FROM naijue_erp.runtime_document_number_allocation a
+    WHERE a.document_kind=kind AND a.document_id=NEW.id AND a.number=NEW.number AND a.actor_account_id=NEW.created_by_account_id
+      AND (a.business_date IS NULL OR to_char(a.business_date, 'YYYY-MM') = to_char(NEW.business_date, 'YYYY-MM'))) THEN
+    RAISE EXCEPTION 'New runtime document requires its original database allocation' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $$;
+ALTER FUNCTION naijue_erp.guard_runtime_document_number() OWNER TO erp35_owner_20261110_r3;
+
+ALTER TABLE naijue_erp.document_number_monthly_counter ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.document_number_monthly_counter;
+CREATE POLICY standard_published_runtime ON naijue_erp.document_number_monthly_counter
+    TO erp_unified27_runtime_2393dbc6db9581c2
+    USING ((SELECT naijue_erp.standard_business_ready() AS standard_business_ready))
+    WITH CHECK (naijue_erp.standard_business_ready());
+
+REVOKE ALL ON TABLE naijue_erp.document_number_monthly_counter FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON TABLE naijue_erp.document_number_monthly_counter TO erp_unified27_runtime_2393dbc6db9581c2;
+GRANT SELECT ON TABLE naijue_erp.stocktake_header, naijue_erp.replenishment_order TO erp35_owner_20261110_r3;
+DROP POLICY IF EXISTS monthly_number_owner_read ON naijue_erp.stocktake_header;
+CREATE POLICY monthly_number_owner_read ON naijue_erp.stocktake_header FOR SELECT TO erp35_owner_20261110_r3 USING (true);
+DROP POLICY IF EXISTS monthly_number_owner_read ON naijue_erp.replenishment_order;
+CREATE POLICY monthly_number_owner_read ON naijue_erp.replenishment_order FOR SELECT TO erp35_owner_20261110_r3 USING (true);
+
+COMMIT;
+
+-- Transaction 2: Reconcile any existing counters without holding DDL table locks,
+-- then atomically publish the O(1) allocator and assignment trigger in the same transaction.
+BEGIN ISOLATION LEVEL READ COMMITTED;
+
+DO $$
+DECLARE
+    rec record;
+    prefix text;
+    pattern text;
+    max_num numeric;
+    max_seq bigint;
+BEGIN
+    FOR rec IN
+        SELECT document_kind, year_month
+          FROM naijue_erp.document_number_monthly_counter
+         ORDER BY document_kind, year_month
+    LOOP
+        prefix := CASE rec.document_kind
+            WHEN 'SALES' THEN 'SA'
+            WHEN 'TRANSFER' THEN 'AL'
+            WHEN 'PURCHASE' THEN 'PS'
+            WHEN 'STOCKTAKE' THEN 'PD'
+            ELSE 'BH'
+        END;
+        pattern := '^' || prefix || '-' || rec.year_month || '-([0-9]+)$';
+        IF rec.document_kind IN ('SALES', 'TRANSFER') THEN
+            PERFORM pg_advisory_xact_lock_shared(hashtextextended('naijue:inventory-cutoff', 0));
+        END IF;
+        PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || rec.document_kind || ':' || rec.year_month, 0));
+        IF rec.document_kind = 'SALES' THEN
+            SELECT GREATEST(
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.sales_header WHERE number ~ pattern), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern), 0)
+            ) INTO max_num;
+        ELSIF rec.document_kind = 'TRANSFER' THEN
+            SELECT GREATEST(
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.transfer_header WHERE number ~ pattern), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern), 0)
+            ) INTO max_num;
+        ELSIF rec.document_kind = 'PURCHASE' THEN
+            SELECT GREATEST(
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.purchase_header WHERE number ~ pattern), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern), 0)
+            ) INTO max_num;
+        ELSIF rec.document_kind = 'STOCKTAKE' THEN
+            SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0) INTO max_num
+              FROM naijue_erp.stocktake_header WHERE number ~ pattern;
+        ELSE
+            SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0) INTO max_num
+              FROM naijue_erp.replenishment_order WHERE number ~ pattern;
+        END IF;
+        max_seq := CASE WHEN COALESCE(max_num, 0) >= 9223372036854775807 THEN 9223372036854775807 ELSE COALESCE(max_num, 0)::bigint END;
+        UPDATE naijue_erp.document_number_monthly_counter
+           SET last_seq = GREATEST(last_seq, max_seq)
+         WHERE document_kind = rec.document_kind AND year_month = rec.year_month;
+    END LOOP;
+END $$;
 
 CREATE OR REPLACE FUNCTION naijue_erp.next_monthly_document_number(p_kind text, p_business_date date) RETURNS text
     LANGUAGE plpgsql
@@ -134,6 +265,8 @@ BEGIN
     RETURN candidate;
 END $$;
 ALTER FUNCTION naijue_erp.next_monthly_document_number(text, date) OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.next_monthly_document_number(text, date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION naijue_erp.next_monthly_document_number(text, date) TO erp_unified27_runtime_2393dbc6db9581c2;
 
 CREATE OR REPLACE FUNCTION naijue_erp.assign_runtime_document_number() RETURNS trigger
     LANGUAGE plpgsql
@@ -172,137 +305,5 @@ BEGIN
     RETURN NEW;
 END $$;
 ALTER FUNCTION naijue_erp.assign_runtime_document_number() OWNER TO erp35_owner_20261110_r3;
-
-CREATE OR REPLACE FUNCTION naijue_erp.guard_runtime_document_number() RETURNS trigger
-    LANGUAGE plpgsql
-    SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
-    AS $$
-DECLARE
-  kind text;
-  prefix text;
-  matched text[];
-  imported_ym text;
-  imported_num numeric;
-  imported_seq bigint;
-BEGIN
-  IF TG_OP='UPDATE' THEN
-    IF NEW.number IS DISTINCT FROM OLD.number THEN
-      RAISE EXCEPTION 'A saved document number is immutable' USING ERRCODE='23514';
-    END IF;
-    RETURN NEW;
-  END IF;
-  kind:=CASE TG_TABLE_NAME WHEN 'sales_header' THEN 'SALES' WHEN 'transfer_header' THEN 'TRANSFER' WHEN 'purchase_header' THEN 'PURCHASE' END;
-  IF NEW.stock_basis<>'RUNTIME_LEDGER' THEN
-    IF kind IS NOT NULL THEN
-      prefix:=CASE kind WHEN 'SALES' THEN 'SA' WHEN 'TRANSFER' THEN 'AL' ELSE 'PS' END;
-      matched:=regexp_match(NEW.number, '^' || prefix || '-([0-9]{4}-(?:0[1-9]|1[0-2]))-([0-9]+)$');
-      IF matched IS NOT NULL THEN
-        imported_ym:=matched[1];
-        imported_num:=matched[2]::numeric;
-        imported_seq:=CASE WHEN imported_num >= 9223372036854775807 THEN 9223372036854775807 ELSE imported_num::bigint END;
-        PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || kind || ':' || imported_ym, 0));
-      END IF;
-    END IF;
-    IF kind IS NOT NULL AND (
-      EXISTS(SELECT 1 FROM naijue_erp.runtime_document_number_allocation a WHERE a.document_kind=kind AND a.number=NEW.number)
-      OR (kind='SALES' AND EXISTS(SELECT 1 FROM naijue_erp.sales_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
-      OR (kind='TRANSFER' AND EXISTS(SELECT 1 FROM naijue_erp.transfer_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
-      OR (kind='PURCHASE' AND EXISTS(SELECT 1 FROM naijue_erp.purchase_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
-    ) THEN
-      RAISE EXCEPTION 'Imported document number conflicts with an allocated runtime document' USING ERRCODE='23505';
-    END IF;
-    IF kind IS NOT NULL AND matched IS NOT NULL THEN
-      UPDATE naijue_erp.document_number_monthly_counter
-         SET last_seq = GREATEST(last_seq, imported_seq)
-       WHERE document_kind = kind AND year_month = imported_ym;
-    END IF;
-    RETURN NEW;
-  END IF;
-  IF kind IS NULL OR NOT EXISTS(SELECT 1 FROM naijue_erp.runtime_document_number_allocation a
-    WHERE a.document_kind=kind AND a.document_id=NEW.id AND a.number=NEW.number AND a.actor_account_id=NEW.created_by_account_id
-      AND (a.business_date IS NULL OR to_char(a.business_date, 'YYYY-MM') = to_char(NEW.business_date, 'YYYY-MM'))) THEN
-    RAISE EXCEPTION 'New runtime document requires its original database allocation' USING ERRCODE='23514';
-  END IF;
-  RETURN NEW;
-END $$;
-ALTER FUNCTION naijue_erp.guard_runtime_document_number() OWNER TO erp35_owner_20261110_r3;
-
-ALTER TABLE naijue_erp.document_number_monthly_counter ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.document_number_monthly_counter;
-CREATE POLICY standard_published_runtime ON naijue_erp.document_number_monthly_counter
-    TO erp_unified27_runtime_2393dbc6db9581c2
-    USING ((SELECT naijue_erp.standard_business_ready() AS standard_business_ready))
-    WITH CHECK (naijue_erp.standard_business_ready());
-
-REVOKE ALL ON TABLE naijue_erp.document_number_monthly_counter FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON TABLE naijue_erp.document_number_monthly_counter TO erp_unified27_runtime_2393dbc6db9581c2;
-GRANT SELECT ON TABLE naijue_erp.stocktake_header, naijue_erp.replenishment_order TO erp35_owner_20261110_r3;
-DROP POLICY IF EXISTS monthly_number_owner_read ON naijue_erp.stocktake_header;
-CREATE POLICY monthly_number_owner_read ON naijue_erp.stocktake_header FOR SELECT TO erp35_owner_20261110_r3 USING (true);
-DROP POLICY IF EXISTS monthly_number_owner_read ON naijue_erp.replenishment_order;
-CREATE POLICY monthly_number_owner_read ON naijue_erp.replenishment_order FOR SELECT TO erp35_owner_20261110_r3 USING (true);
-REVOKE ALL ON FUNCTION naijue_erp.next_monthly_document_number(text, date) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION naijue_erp.next_monthly_document_number(text, date) TO erp_unified27_runtime_2393dbc6db9581c2;
-
-COMMIT;
-
--- Run one-time idempotent reconciliation in a separate transaction so no DDL table lock
--- is held before acquiring the shared inventory-cutoff lock and monthly advisory locks.
-BEGIN ISOLATION LEVEL READ COMMITTED;
-
-DO $$
-DECLARE
-    rec record;
-    prefix text;
-    pattern text;
-    max_num numeric;
-    max_seq bigint;
-BEGIN
-    FOR rec IN
-        SELECT document_kind, year_month
-          FROM naijue_erp.document_number_monthly_counter
-         ORDER BY document_kind, year_month
-    LOOP
-        prefix := CASE rec.document_kind
-            WHEN 'SALES' THEN 'SA'
-            WHEN 'TRANSFER' THEN 'AL'
-            WHEN 'PURCHASE' THEN 'PS'
-            WHEN 'STOCKTAKE' THEN 'PD'
-            ELSE 'BH'
-        END;
-        pattern := '^' || prefix || '-' || rec.year_month || '-([0-9]+)$';
-        IF rec.document_kind IN ('SALES', 'TRANSFER') THEN
-            PERFORM pg_advisory_xact_lock_shared(hashtextextended('naijue:inventory-cutoff', 0));
-        END IF;
-        PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || rec.document_kind || ':' || rec.year_month, 0));
-        IF rec.document_kind = 'SALES' THEN
-            SELECT GREATEST(
-                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.sales_header WHERE number ~ pattern), 0),
-                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern), 0)
-            ) INTO max_num;
-        ELSIF rec.document_kind = 'TRANSFER' THEN
-            SELECT GREATEST(
-                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.transfer_header WHERE number ~ pattern), 0),
-                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern), 0)
-            ) INTO max_num;
-        ELSIF rec.document_kind = 'PURCHASE' THEN
-            SELECT GREATEST(
-                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.purchase_header WHERE number ~ pattern), 0),
-                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern), 0)
-            ) INTO max_num;
-        ELSIF rec.document_kind = 'STOCKTAKE' THEN
-            SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0) INTO max_num
-              FROM naijue_erp.stocktake_header WHERE number ~ pattern;
-        ELSE
-            SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0) INTO max_num
-              FROM naijue_erp.replenishment_order WHERE number ~ pattern;
-        END IF;
-        max_seq := CASE WHEN COALESCE(max_num, 0) >= 9223372036854775807 THEN 9223372036854775807 ELSE COALESCE(max_num, 0)::bigint END;
-        UPDATE naijue_erp.document_number_monthly_counter
-           SET last_seq = GREATEST(last_seq, max_seq)
-         WHERE document_kind = rec.document_kind AND year_month = rec.year_month;
-    END LOOP;
-END $$;
 
 COMMIT;
