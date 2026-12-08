@@ -32,7 +32,7 @@ BEGIN
         FROM naijue_erp.sales_settlement ss
         WHERE ss.sales_id = NEW.id;
       v_this_unpaid := NEW.net_due - v_this_settled;
-      IF (NEW.status = 'APPROVED' AND v_this_unpaid > 0)
+      IF (NEW.stock_basis = 'RUNTIME_LEDGER' AND NEW.status = 'APPROVED' AND v_this_unpaid > 0)
         OR (OLD.status = 'APPROVED' AND NEW.status <> 'APPROVED' AND v_this_unpaid < 0) THEN
         SELECT
           COALESCE((
