@@ -560,8 +560,8 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     const selector = isPendingCell ? 'input[data-replenish-pending="true"]:not([disabled])' : 'input[data-replenish-qty="true"]:not([data-replenish-pending]):not([disabled])';
     const inputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>(selector) ?? []);
     const next = inputs[inputs.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
-    if (isPendingCell && event.currentTarget.value !== '' && event.currentTarget.value !== '0') {
-      commitPending(next?.dataset.replenishSku ?? event.currentTarget.dataset.replenishSku);
+    if (isPendingCell && (event.key === 'Enter' || !next) && Object.values(pendingQty).some(q => q > 0)) {
+      commitPending();
       return;
     }
     (next ?? productInputRef.current)?.focus();
