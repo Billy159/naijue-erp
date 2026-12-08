@@ -323,7 +323,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const [search, setSearch] = useState(''), [loadedQuery, setLoadedQuery] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [searchLoading, setSearchLoading] = useState(false), [previewId, setPreviewId] = useState<string | null>(null);
   const [anchor, setAnchor] = useState<'PRODUCT' | 'color' | 'fit' | null>(null);
   const [pendingProd, setPendingProd] = useState<ReplenishmentProductStockDto | null>(null), [pendingColor, setPendingColor] = useState(''), [pendingFit, setPendingFit] = useState<string | null>(null), [pendingQty, setPendingQty] = useState<Record<string, number>>({});
-  const [editSpec, setEditSpec] = useState<{ rowIndex: number; kind: 'color' | 'fit' } | null>(null);
+  const [editSpec, setEditSpec] = useState<{ rowKey: string; kind: 'color' | 'fit' } | null>(null);
   const [cacheTick, setCacheTick] = useState(0);
   const [rows, setRows] = useState<EditorRow[]>(() => savedPending?.rows ?? []), [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
   const timer = useRef<number | undefined>(undefined), searchSeq = useRef(0), submitKey = useRef(savedPending?.key ?? `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
@@ -376,6 +376,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
           .filter(row => row.sizes.length > 0);
         return [...activeRebuilt, ...extra];
       });
+      setEditSpec(null);
       setCacheTick(t => t + 1);
     });
     return () => { cancelled = true; };
@@ -464,12 +465,12 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     return true;
   };
 
-  const openRowSpec = (rowIndex: number, kind: 'color' | 'fit') => {
+  const openRowSpec = (rowKey: string, kind: 'color' | 'fit') => {
     if (formLocked) return;
     setAnchor(null);
-    const r = rows[rowIndex];
+    const r = rows.find(row => `${row.productId}|${row.colorName}|${row.fitName ?? ''}` === rowKey);
     if (!r) return;
-    setEditSpec(cur => (cur?.rowIndex === rowIndex && cur.kind === kind ? null : { rowIndex, kind }));
+    setEditSpec(cur => (cur?.rowKey === rowKey && cur.kind === kind ? null : { rowKey, kind }));
     if (!productCacheRef.current.has(r.productId)) {
       void p.client.searchProductStock(r.productCode, p.scope.signal).then(res => {
         if (p.scope.signal.aborted) return;
@@ -478,8 +479,9 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       }, () => {});
     }
   };
-  const applyRowSpecChange = (rowIndex: number, kind: 'color' | 'fit', nextVal: string | null) => {
-    const r = rows[rowIndex], pr = r ? productCacheRef.current.get(r.productId) : undefined;
+  const applyRowSpecChange = (rowKey: string, kind: 'color' | 'fit', nextVal: string | null) => {
+    const rowIndex = rows.findIndex(row => `${row.productId}|${row.colorName}|${row.fitName ?? ''}` === rowKey);
+    const r = rowIndex >= 0 ? rows[rowIndex] : undefined, pr = r ? productCacheRef.current.get(r.productId) : undefined;
     if (!r || !pr) { setEditSpec(null); return; }
     const targetCol = kind === 'color'
       ? (pr.colors.find(c => c.colorName === nextVal && c.fitName === r.fitName) ?? pr.colors.find(c => c.colorName === nextVal))
@@ -771,35 +773,35 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       <tr key={rowKey} data-mx-row={rowKey}>
         <td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td>
         <td className="tc-color mx-color">
-          <ProposalTrigger spec visible={editSpec?.rowIndex === ri && editSpec.kind === 'color'} close={() => setEditSpec(null)} popup={() => (
+          <ProposalTrigger spec visible={editSpec?.rowKey === rowKey && editSpec.kind === 'color'} close={() => setEditSpec(null)} popup={() => (
             <div className="mx-spec-menu" style={{ position: 'relative', width: '100%' }} aria-label="选择颜色">
               <div className="mx-spec-menu-head">选择颜色<span>{colorChoices.length} 项</span></div>
               <div className="mx-spec-menu-options" role="listbox">
                 {colorChoices.map(cn => (
-                  <button key={cn} type="button" role="option" aria-selected={cn === r.colorName} onClick={() => applyRowSpecChange(ri, 'color', cn)}>{cn}</button>
+                  <button key={cn} type="button" role="option" aria-selected={cn === r.colorName} onClick={() => applyRowSpecChange(rowKey, 'color', cn)}>{cn}</button>
                 ))}
               </div>
             </div>
           )}>
-            <button type="button" className="mx-spec-edit" disabled={formLocked} onClick={() => openRowSpec(ri, 'color')}>
+            <button type="button" className="mx-spec-edit" disabled={formLocked} onClick={() => openRowSpec(rowKey, 'color')}>
               <span className="mx-spec-edit-value">{r.colorName}</span>
               <span className="mx-spec-edit-mark" aria-hidden>改</span>
             </button>
           </ProposalTrigger>
         </td>
         <td className="mx-fit-col">
-          <ProposalTrigger spec visible={editSpec?.rowIndex === ri && editSpec.kind === 'fit'} close={() => setEditSpec(null)} popup={() => (
+          <ProposalTrigger spec visible={editSpec?.rowKey === rowKey && editSpec.kind === 'fit'} close={() => setEditSpec(null)} popup={() => (
             <div className="mx-spec-menu" style={{ position: 'relative', width: '100%' }} aria-label="选择版型">
               <div className="mx-spec-menu-head">选择版型<span>{fitChoices.length} 项</span></div>
               <div className="mx-spec-menu-options" role="listbox">
                 {fitChoices.map(fn => {
                   const lbl = fn ?? '默认';
-                  return <button key={lbl} type="button" role="option" aria-selected={fn === r.fitName} onClick={() => applyRowSpecChange(ri, 'fit', fn)}>{lbl}</button>;
+                  return <button key={lbl} type="button" role="option" aria-selected={fn === r.fitName} onClick={() => applyRowSpecChange(rowKey, 'fit', fn)}>{lbl}</button>;
                 })}
               </div>
             </div>
           )}>
-            <button type="button" className="mx-spec-edit" disabled={formLocked} onClick={() => openRowSpec(ri, 'fit')}>
+            <button type="button" className="mx-spec-edit" disabled={formLocked} onClick={() => openRowSpec(rowKey, 'fit')}>
               <span className="mx-spec-edit-value">{r.fitName || '默认'}</span>
               <span className="mx-spec-edit-mark" aria-hidden>改</span>
             </button>
