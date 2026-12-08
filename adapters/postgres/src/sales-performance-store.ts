@@ -50,13 +50,27 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   #snapshot<T>(signal: AbortSignal | undefined, work: (query: PgQuery) => Promise<T>): Promise<T> {
     return runRepeatableReadSnapshot(this.#pool, { assertActive: () => { if (signal?.aborted) throw new DomainError("PERFORMANCE_READ_ABORTED", "业绩查询已取消"); } }, work);
   }
+  #beijingHhmm(date: Date): string {
+    const bj = new Date(date.getTime() + 8 * 3600 * 1000);
+    return `${String(bj.getUTCHours()).padStart(2, "0")}:${String(bj.getUTCMinutes()).padStart(2, "0")}`;
+  }
+  async #assertBusinessReadyAndSnapshotAt(query: PgQuery): Promise<Date> {
+    const res = await query(`/* sales_performance:ready */ SELECT naijue_erp.standard_business_ready() AS ready, transaction_timestamp() AS snapshot_at`);
+    if (res.rows[0]?.ready !== true) throw new DomainError("PERFORMANCE_UNAVAILABLE", "业务数据尚未就绪，暂不可查询业绩报告");
+    const raw = res.rows[0]?.snapshot_at;
+    if (raw instanceof Date && Number.isFinite(raw.getTime())) return raw;
+    if (typeof raw === "string") { const parsed = new Date(raw); if (Number.isFinite(parsed.getTime())) return parsed; }
+    return this.#now();
+  }
   async queryReport(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown }, signal?: AbortSignal): Promise<SalesPerformanceReport> {
     const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now());
-    return this.#snapshot(signal, async query => { await assertPerformanceActor(query, actor, false); return this.#computeReport(query, period, signal); });
+    return this.#snapshot(signal, async query => { await assertPerformanceActor(query, actor, false); return (await this.#computeReportWithSnapshot(query, period, signal)).report; });
   }
-  async queryReportSystem(period: PerformancePeriodResolved): Promise<SalesPerformanceReport> { return this.#snapshot(undefined, query => this.#computeReport(query, period)); }
-  async #computeReport(query: PgQuery, period: PerformancePeriodResolved, signal?: AbortSignal): Promise<SalesPerformanceReport> {
+  async queryReportSystem(period: PerformancePeriodResolved): Promise<SalesPerformanceReport> { return (await this.#queryReportSystemWithSnapshot(period)).report; }
+  async #queryReportSystemWithSnapshot(period: PerformancePeriodResolved): Promise<{ readonly report: SalesPerformanceReport; readonly snapshotAt: Date }> { return this.#snapshot(undefined, query => this.#computeReportWithSnapshot(query, period)); }
+  async #computeReportWithSnapshot(query: PgQuery, period: PerformancePeriodResolved, signal?: AbortSignal, readyChecked = false): Promise<{ readonly report: SalesPerformanceReport; readonly snapshotAt: Date }> {
     if (signal?.aborted) throw new DomainError("PERFORMANCE_READ_ABORTED", "业绩查询已取消");
+    const snapshotAt = readyChecked ? this.#now() : await this.#assertBusinessReadyAndSnapshotAt(query);
     const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
     const linesRes = await query(
       `WITH per_doc AS (SELECT h.id, h.hall_id, h.business_type, h.net_due,
@@ -93,7 +107,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     });
     let totalSalesMinor = 0n, totalReturnMinor = 0n, totalSalesQty = 0n, totalReturnQty = 0n, zeroHallCount = 0;
     for (const r of rows) { const sM = toMinor(r.salesAmount), rM = toMinor(r.returnAmount), sQ = BigInt(r.salesQty), rQ = BigInt(r.returnQty); totalSalesMinor += sM; totalReturnMinor += rM; totalSalesQty += sQ; totalReturnQty += rQ; if (sQ === 0n && rQ === 0n && sM === 0n && rM === 0n) zeroHallCount++; }
-    return { period, rows, summary: { salesAmount: formatMinorToMoney(totalSalesMinor), salesQty: totalSalesQty.toString(), returnQty: totalReturnQty.toString(), returnAmount: formatMinorToMoney(totalReturnMinor), netSalesAmount: formatMinorToMoney(totalSalesMinor - totalReturnMinor), netQty: (totalSalesQty - totalReturnQty).toString(), hallCount: rows.length, zeroHallCount } };
+    return { report: { period, rows, summary: { salesAmount: formatMinorToMoney(totalSalesMinor), salesQty: totalSalesQty.toString(), returnQty: totalReturnQty.toString(), returnAmount: formatMinorToMoney(totalReturnMinor), netSalesAmount: formatMinorToMoney(totalSalesMinor - totalReturnMinor), netQty: (totalSalesQty - totalReturnQty).toString(), hallCount: rows.length, zeroHallCount } }, snapshotAt };
   }
   async queryHallDetail(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown; readonly hallKey?: unknown }, signal?: AbortSignal): Promise<SalesPerformanceHallDetail> {
     const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now());
@@ -102,13 +116,14 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const hallKey = rawHallKey === "UNASSIGNED" ? "UNASSIGNED" : rawHallKey.toLowerCase();
     return this.#snapshot(signal, async query => {
       await assertPerformanceActor(query, actor, false);
+      await this.#assertBusinessReadyAndSnapshotAt(query);
       let hallName = "未指定营业厅", enabled = false; const hallId = hallKey === "UNASSIGNED" ? null : hallKey;
       if (hallId) { const hallRes = await query(`SELECT name, enabled FROM naijue_erp.hall WHERE id = $1::uuid LIMIT 1`, [hallId]); if (hallRes.rows.length > 0) { hallName = String(hallRes.rows[0]!.name); enabled = Boolean(hallRes.rows[0]!.enabled); } else hallName = "历史营业厅"; }
       const hallPredicate = hallId ? `h.hall_id = $3::uuid` : `h.hall_id IS NULL`, params = hallId ? [period.dateFrom, period.dateTo, hallId] : [period.dateFrom, period.dateTo];
       const styleRes = await query(`SELECT COALESCE(MAX(NULLIF(p.product_code, '')), MAX(NULLIF(sl.product_code_snapshot, '')), '') AS product_code, COALESCE(MAX(NULLIF(p.name, '')), MAX(NULLIF(sl.product_name_snapshot, '')), '未命名商品') AS product_name, COALESCE(MAX(NULLIF(c.name, '')), MAX(NULLIF(sl.color_name_snapshot, '')), '') AS color_name, COALESCE(NULLIF(CONCAT_WS(' / ', COALESCE(MAX(NULLIF(ft.name, '')), MAX(NULLIF(sl.fit_name_snapshot, ''))), COALESCE(MAX(NULLIF(sz.name, '')), MAX(NULLIF(sl.size_name_snapshot, '')))), ''), '') AS size_name, COALESCE(SUM(CASE WHEN sl.quantity > 0 THEN sl.quantity::numeric ELSE 0 END), 0)::text AS sales_qty, COALESCE(SUM(CASE WHEN sl.quantity < 0 THEN ABS(sl.quantity::numeric) ELSE 0 END), 0)::text AS return_qty, COALESCE(SUM(sl.quantity::numeric), 0)::text AS net_qty, COALESCE(SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)), 0)::text AS net_amount FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.color c ON c.id = sk.color_id LEFT JOIN naijue_erp.fit ft ON ft.id = sk.fit_id LEFT JOIN naijue_erp.size sz ON sz.id = sk.size_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate} GROUP BY sl.sku_id ORDER BY SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)) DESC, 1, 3, 4`, params);
       const totalLines = Number((await query(`SELECT COUNT(*)::int AS total_lines FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate}`, params)).rows[0]?.total_lines ?? 0);
       const linesRes = await query(`SELECT sl.id AS line_id, h.id AS sales_id, h.number AS document_number, h.business_date, COALESCE(NULLIF(sl.product_code_snapshot, ''), p.product_code, '') AS product_code, COALESCE(NULLIF(sl.product_name_snapshot, ''), p.name, '未命名商品') AS product_name, COALESCE(NULLIF(sl.color_name_snapshot, ''), c.name, '') AS color_name, COALESCE(NULLIF(CONCAT_WS(' / ', COALESCE(NULLIF(sl.fit_name_snapshot, ''), ft.name), COALESCE(NULLIF(sl.size_name_snapshot, ''), sz.name)), ''), '') AS size_name, sl.quantity::text AS quantity, sl.deal_price::text AS deal_price, (sl.line_amount - COALESCE(sl.allocated_discount, 0))::text AS net_amount FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.color c ON c.id = sk.color_id LEFT JOIN naijue_erp.fit ft ON ft.id = sk.fit_id LEFT JOIN naijue_erp.size sz ON sz.id = sk.size_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate} ORDER BY h.business_date DESC, h.number DESC, sl.line_no ASC LIMIT ${DETAIL_LINE_LIMIT}`, params);
-      const hallRow = (await this.#computeReport(query, period, signal)).rows.find(r => r.hallKey === hallKey);
+      const hallRow = (await this.#computeReportWithSnapshot(query, period, signal, true)).report.rows.find(r => r.hallKey === hallKey);
       const toQtyStr = (v: unknown): string => { const s = String(v ?? "0").trim(); return s ? BigInt(s).toString() : "0"; };
       const byStyle: SalesPerformanceStyleItem[] = styleRes.rows.map((r, idx) => ({ styleKey: `${r.product_code}|${r.product_name}|${r.color_name}|${r.size_name}|${idx}`, productCode: String(r.product_code), productName: String(r.product_name), colorName: String(r.color_name), sizeName: String(r.size_name), salesQty: toQtyStr(r.sales_qty), returnQty: toQtyStr(r.return_qty), netQty: toQtyStr(r.net_qty), netAmount: formatMinorToMoney(toMinor(r.net_amount)) }));
       const styleSumMinor = byStyle.reduce((acc, item) => acc + toMinor(item.netAmount), 0n);
@@ -162,13 +177,13 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   async pushManual(actor: ActorContext, rawInput: unknown): Promise<PushWecomPerformanceResult> {
     requireDomain(rawInput !== null && typeof rawInput === "object", "INVALID_PERFORMANCE_INPUT", "推送参数不能为空");
     const input = rawInput as Partial<PushWecomPerformanceInput>, period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now()), triggerKind = input.triggerKind === "TEST" ? "TEST" : "MANUAL";
-    const { report, accountId } = await this.#snapshot(undefined, async query => { const verified = await assertPerformanceActor(query, actor, true), cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); return { report: await this.#computeReport(query, period), accountId: verified.accountId }; });
+    const { report, snapshotAt, accountId } = await this.#snapshot(undefined, async query => { const verified = await assertPerformanceActor(query, actor, true), cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period); return { report: computed.report, snapshotAt: computed.snapshotAt, accountId: verified.accountId }; });
     const latestCfg = await this.#snapshot(undefined, query => this.#readRawWecomConfig(query));
     requireDomain(Boolean(latestCfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "企业微信群机器人地址已清空，请重新配置后再推送");
-    const now = this.#now(), bj = new Date(now.getTime() + 8 * 3600 * 1000), hhmm = `${String(bj.getUTCHours()).padStart(2, "0")}:${String(bj.getUTCMinutes()).padStart(2, "0")}`;
-    const sendRes = await this.#sender(latestCfg.webhookUrl!, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
+    const hhmm = this.#beijingHhmm(snapshotAt), sendRes = await this.#sender(latestCfg.webhookUrl!, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
+    const sentAt = this.#now().toISOString();
     await runTx(this.#pool, async query => { await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::uuid, now())`, [randomUUID(), triggerKind, period.mode, period.periodKey, status, sendRes.errorMessage, accountId]); });
-    return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt: now.toISOString() };
+    return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt };
   }
   async getRawConfigForScheduler(): Promise<WecomRawConfig> { return this.#snapshot(undefined, query => this.#readRawWecomConfig(query)); }
   async runScheduledPushIfDue(period: PerformancePeriodResolved, _webhookUrl: string, expectedPushTime: string): Promise<boolean> {
@@ -179,9 +194,11 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       return claimedRes.rows.length === 0;
     });
     if (!readyAndUnclaimed) return false;
-    const report = await this.queryReportSystem(period);
-    const now = this.#now(), bj = new Date(now.getTime() + 8 * 3600 * 1000), actualHhmm = `${String(bj.getUTCHours()).padStart(2, "0")}:${String(bj.getUTCMinutes()).padStart(2, "0")}`;
-    const markdown = buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `定时推送 · 截至 ${actualHhmm} 已审核数据` });
+    let computed: { readonly report: SalesPerformanceReport; readonly snapshotAt: Date };
+    try { computed = await this.#queryReportSystemWithSnapshot(period); }
+    catch (err) { if (err instanceof DomainError && err.code === "PERFORMANCE_UNAVAILABLE") return false; throw err; }
+    const actualHhmm = this.#beijingHhmm(computed.snapshotAt);
+    const markdown = buildWecomMarkdownMessage(computed.report, { appOrigin: this.#appOrigin, cutoffNote: `定时推送 · 截至 ${actualHhmm} 已审核数据` });
     const claim = await runTx(this.#pool, async query => {
       const cfg = await this.#readRawWecomConfig(query, true);
       const stillEnabled = period.mode === "DAY" ? cfg.dailyEnabled : period.mode === "WEEK" ? cfg.weeklyEnabled : cfg.monthlyEnabled;

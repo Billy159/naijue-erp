@@ -8,7 +8,7 @@ export interface SalesPerformanceHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly store: SalesPerformanceStorePort;
 }
-const statuses: Readonly<Record<string, number>> = { INVALID_PERFORMANCE_INPUT: 400, FORBIDDEN: 403, PERFORMANCE_READ_ABORTED: 408 };
+const statuses: Readonly<Record<string, number>> = { INVALID_PERFORMANCE_INPUT: 400, FORBIDDEN: 403, PERFORMANCE_READ_ABORTED: 408, PERFORMANCE_UNAVAILABLE: 503 };
 
 export function createSalesPerformanceHttpPlugin(options: SalesPerformanceHttpOptions): FastifyPluginAsync {
   if (typeof options?.authenticate !== "function") throw new TypeError("Sales performance HTTP requires explicit authentication");

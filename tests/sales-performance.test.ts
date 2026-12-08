@@ -129,11 +129,14 @@ test("PostgresSalesPerformanceStore honors multi-role staff (FINANCE+SALESPERSON
   const { PostgresSalesPerformanceStore } = await import("../adapters/postgres/src/sales-performance-store.ts");
   const { entityId } = await import("../packages/domain/src/values.ts");
   const accountId = entityId("account", "11111111-1111-4111-8111-111111111111");
-  const makePool = (row: { role: string; roles: string[] }) => ({
+  const makePool = (row: { role: string; roles: string[] }, ready = true) => ({
     connect: async () => ({
       query: async (sql: string) => {
         if (sql.includes("sales_performance:identity")) {
           return { rows: [{ account_id: accountId, login_enabled: true, role: row.role, roles: row.roles, employment_status: "在职", hall_id: null, hall_enabled: null }] };
+        }
+        if (sql.includes("sales_performance:ready")) {
+          return { rows: [{ ready, snapshot_at: new Date("2026-12-08T14:00:00.000Z") }] };
         }
         return { rows: [] };
       },
@@ -143,6 +146,9 @@ test("PostgresSalesPerformanceStore honors multi-role staff (FINANCE+SALESPERSON
   const finSalesStore = new PostgresSalesPerformanceStore(makePool({ role: "FINANCE", roles: ["FINANCE", "SALESPERSON"] }) as never);
   const report = await finSalesStore.queryReport({ accountId, hallId: null }, { mode: "DAY", date: "2026-12-08" });
   assert.equal(report.period.periodKey, "2026-12-08");
+
+  const notReadyStore = new PostgresSalesPerformanceStore(makePool({ role: "ADMIN", roles: ["ADMIN"] }, false) as never);
+  await assert.rejects(() => notReadyStore.queryReport({ accountId, hallId: null }, { mode: "DAY", date: "2026-12-08" }), { code: "PERFORMANCE_UNAVAILABLE" });
 
   const pureSalesStore = new PostgresSalesPerformanceStore(makePool({ role: "SALESPERSON", roles: ["SALESPERSON"] }) as never);
   await assert.rejects(() => pureSalesStore.queryReport({ accountId, hallId: null }, { mode: "DAY", date: "2026-12-08" }), { code: "FORBIDDEN" });
