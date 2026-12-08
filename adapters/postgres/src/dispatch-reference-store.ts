@@ -278,7 +278,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   async resolveTransferWarehouses(hallId: string): Promise<{ readonly fromWarehouseId: string; readonly toWarehouseId: string; readonly hallName: string } | null> {
     if (!UUID_RE.test(hallId)) return null;
     const src = await this.resolveSourceWarehouse();
-    if (!src.warehouseId) return null;
+    if (!src.warehouseId || (src.hallId && hallId === src.hallId)) return null;
     const res = await this.query(
       `SELECT h.name AS hall_name, dw.id AS target_warehouse_id
        FROM naijue_erp.hall h
@@ -359,7 +359,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       );
     }
     const defId = hRow.default_sales_warehouse_id ? String(hRow.default_sales_warehouse_id) : null;
-    const toValid = defId === toWarehouseId && toWh.hallId === hallId;
+    const toValid = defId === toWarehouseId && toWh.hallId === hallId && fromWh.hallId !== hallId;
     if (!fromValid || !toValid) {
       throw new DispatchReferenceError(
         isRetry ? "WAREHOUSE_CONFIG_CHANGED_RETRY" : "WAREHOUSE_CONFIG_CHANGED",
@@ -433,6 +433,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const src = await this.resolveSourceWarehouse(q);
     let targetHallName: string | null = null;
     if (targetHallId) {
+      if (src.hallId && targetHallId === src.hallId) {
+        throw new DispatchReferenceError("INVALID_HALL", "总仓所属营业厅不支持作为零售门店查询", 400);
+      }
       const hr = await q(`SELECT name FROM naijue_erp.hall WHERE id = $1::uuid AND enabled = true`, [targetHallId]);
       if (!hr.rows[0]) throw new DispatchReferenceError("INVALID_HALL", "所选门店不存在或已停用", 404);
       targetHallName = String(hr.rows[0].name);
@@ -1063,6 +1066,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     if (!UUID_RE.test(hallId)) return null;
     const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 200);
     const src = await this.resolveSourceWarehouse();
+    if (src.hallId && hallId === src.hallId) return null;
     const hallRes = await this.query(
       `SELECT h.id, h.name, dw.id AS target_warehouse_id
        FROM naijue_erp.hall h
