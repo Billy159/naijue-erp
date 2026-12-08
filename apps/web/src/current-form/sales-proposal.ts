@@ -3,6 +3,7 @@ import type { DictionarySizeGroup } from '../../../../packages/application/src/d
 import type { SalesDraftDto } from '../sales/commands/contracts.ts';
 import type { CurrentFormLineContext, CurrentFormPage, CurrentFormProduct, CurrentFormSku, CurrentSalesReferenceItem, CurrentSalesReferenceQuery } from '../../../../packages/application/src/current-form-ports.ts';
 import { businessDate, entityId, minorAmount, quantity } from '../../../../packages/domain/src/values.ts';
+import { effectiveOperationalRole } from '../../../../packages/domain/src/roles.ts';
 import { allocateSalesDiscount, discountUnitPrice } from '../../../../packages/domain/src/sales-money.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
 import { HttpQueryError } from '../transport/http-query.ts';
@@ -901,7 +902,7 @@ export class SalesProposalSession {
           const sameCustomer = !!hydrated && hydrated.customerId === (draft.customer?.id ?? null);
           const product: CurrentFormProduct = { id: result.sku.productId, code: result.sku.productCode, name: result.sku.productName, retailPrice: hydrated?.product.retailPrice ?? null, minimumPriceAvailability: 'UNAVAILABLE', ...(hydrated?.product.minimumPrice !== undefined ? { minimumPrice: hydrated.product.minimumPrice } : {}), ...(sameCustomer && hydrated.product.customerPrice !== undefined ? { customerPrice: hydrated.product.customerPrice } : {}), ...(sameCustomer && hydrated.product.priceFallbackToRetail !== undefined ? { priceFallbackToRetail: hydrated.product.priceFallbackToRetail } : {}), ...(sameCustomer && hydrated.product.wholesalePrices !== undefined ? { wholesalePrices: hydrated.product.wholesalePrices } : {}), ...(sameCustomer && hydrated.product.lastDealPrice !== undefined ? { lastDealPrice: hydrated.product.lastDealPrice } : {}), ...(sameCustomer && hydrated.product.lastDealDate !== undefined ? { lastDealDate: hydrated.product.lastDealDate } : {}) };
           const lineKey = `local-line-${++this.#nextLine}`;
-          const autoDealPrice = defaultDealPriceForProduct(product, draft.customer, this.#scope.identity.role === 'SALESPERSON');
+          const autoDealPrice = defaultDealPriceForProduct(product, draft.customer, this.#isOperationalSalesperson());
           const ok = this.#edit({ ...draft, lines: existing ? draft.lines.map(row => row === existing ? { ...row, quantity: next } : row)
             : [...draft.lines, { key: lineKey, sku: result.sku, product, quantity: next, dealPrice: autoDealPrice, pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }] });
           if (ok && inlineEntryKey) this.clearEntry(direction, inlineEntryKey);
@@ -914,6 +915,10 @@ export class SalesProposalSession {
       else this.#loadingScanners.delete(controller);
     });
     return controller;
+  }
+  #isOperationalSalesperson(): boolean {
+    const id = this.#scope.identity;
+    return id.role !== undefined && effectiveOperationalRole({ role: id.role, roles: id.roles }) === 'SALESPERSON';
   }
   #scanReadyToSave(): boolean {
     if (!this.#loadingScanners.size) return true;
@@ -1118,7 +1123,7 @@ export class SalesProposalSession {
       || Object.values(this.#state.entries).flat().some(e => !!e.product)
       || !!this.#state.lineEdit;
     const hasStaleCustomerPricing = customerChanged && hasProducts && (
-      (isNonRetailCustomer(nextCustomer) && this.#scope.identity.role !== 'SALESPERSON')
+      (isNonRetailCustomer(nextCustomer) && !this.#isOperationalSalesperson())
       || draft.lines.some(row => row.product.lastDealPrice != null || (row.product.wholesalePrices?.length ?? 0) > 0)
       || Object.values(this.#state.entries).flat().some(e => !!e.product && (e.product.lastDealPrice != null || (e.product.wholesalePrices?.length ?? 0) > 0))
       || (!!this.#state.lineEdit && (this.#state.lineEdit.product.lastDealPrice != null || (this.#state.lineEdit.product.wholesalePrices?.length ?? 0) > 0))
@@ -1246,7 +1251,7 @@ export class SalesProposalSession {
       this.#publish({ draft: synced, entries: nextEntries, lineEdit: nextLineEdit, dirty: true, errors: [], notice: null, totals: null });
       return true;
     }
-    const isSp = this.#scope.identity.role === 'SALESPERSON';
+    const isSp = this.#isOperationalSalesperson();
     const recalcDealPriceForProduct = (updated: CurrentFormProduct): string =>
       defaultDealPriceForProduct(updated, nextCustomer, isSp)
       || (!isNonRetailCustomer(nextCustomer) ? (updated.retailPrice ?? '') : '');
@@ -1316,7 +1321,7 @@ export class SalesProposalSession {
     const item = p.result?.items.find(row => row.id === id); if (!item) return false;
     if (p.kind === 'product' && (this.#entryTarget || this.#state.lineEdit)) {
       const product = item as CurrentFormProduct, target = this.#entryTarget;
-      const autoDealPrice = defaultDealPriceForProduct(product, this.#state.draft.customer, this.#scope.identity.role === 'SALESPERSON');
+      const autoDealPrice = defaultDealPriceForProduct(product, this.#state.draft.customer, this.#isOperationalSalesperson());
       if (this.#state.lineEdit) {
         const sameProduct = product.id === this.#state.lineEdit.product.id;
         this.#publish({ lineEdit: { ...this.#state.lineEdit, product, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, ...(sameProduct ? {} : { dealPrice: this.#state.lineEdit.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '', zeroConfirmed: false }) } });

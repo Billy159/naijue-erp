@@ -1,4 +1,5 @@
 import type { ReadScope } from '../../../loading/read-scope.ts';
+import { hasStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { CatalogueCommandSession } from './session.ts';
 import type { CatalogueMaintenanceCommand } from '../../../product-settings/catalogue-maintenance-http-client.ts';
 import { snapshotQueryParameters } from '../../../loading/query-parameters.ts';
@@ -8,7 +9,7 @@ export function createCatalogueFeature(options:ReadyPageOptions){
   const access=(kind:'unauthenticated'|'forbidden')=>session.onAccessFailure({kind});
   const enabled = (flag: boolean | undefined, admin = false) => () => {
     const auth = session.auth.getSnapshot();
-    return flag === true && auth.phase === 'authenticated' && (auth.principal?.role === 'ADMIN' || !admin && auth.principal?.role === 'WAREHOUSE');
+    return flag === true && auth.phase === 'authenticated' && (hasStaffRole(auth.principal, 'ADMIN') || !admin && hasStaffRole(auth.principal, 'WAREHOUSE'));
   };
   let catalogue:CatalogueCommandSession|undefined;
   const catalogueRecovery=new Map<string,{identity:ReadScope['identity'];kind:'CATEGORY'|'COLOR'|'FIT';command:CatalogueMaintenanceCommand}>();
