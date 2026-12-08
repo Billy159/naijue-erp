@@ -520,10 +520,10 @@ test("current forms: salesperson customer query with selected hall binds contigu
             assert.match(sql, /selected_hall\.default_customer_id = r\.id/);
         }),
         page([item({ id: customerId, name: "零售客户", code: "C001", hall_id: null, hall_name: null, is_recommended: true })], (values, sql) => {
-            assert.deepEqual(values, ["", hall, hall, 20, 0]);
+            assert.deepEqual(values, ["", hall, hall, actor.accountId, 20, 0]);
             assert.match(sql, /selected_hall\.id=\$2::uuid/);
-            assert.match(sql, /sh\.hall_id = \$3::uuid/);
-            assert.match(sql, /LIMIT \$4 OFFSET \$5/);
+            assert.match(sql, /\(sh\.hall_id = \$3::uuid OR sh\.created_by_account_id = \$4::uuid\)/);
+            assert.match(sql, /LIMIT \$5 OFFSET \$6/);
         }),
         commit(),
     ]);

@@ -269,7 +269,13 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           let balanceScope = "TRUE";
           if (grant.kind !== "all") { orderValues.push(grant.hallIds); balanceScope = `sh.hall_id = ANY($${values.length + orderValues.length}::uuid[])`; }
           let balanceNative = "TRUE";
-          if (isSalesperson && identity.hallId !== null) { orderValues.push(identity.hallId); balanceNative = `sh.hall_id = $${values.length + orderValues.length}::uuid`; }
+          if (isSalesperson && identity.hallId !== null) {
+            orderValues.push(identity.hallId);
+            const hallParam = values.length + orderValues.length;
+            orderValues.push(identity.accountId);
+            const accountParam = values.length + orderValues.length;
+            balanceNative = `(sh.hall_id = $${hallParam}::uuid OR sh.created_by_account_id = $${accountParam}::uuid)`;
+          }
           const balanceSql = `ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`;
           columns = `${baseColumns}, ${balanceSql}`;
           break;
