@@ -441,17 +441,17 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const renderLedgerView = () => {
     if (!selectedParty) return null;
     const isSup = selectedParty.partyKind === 'SUPPLIER';
-    const openDisplay = statement ? (isSup ? -Number(statement.openingNetReceivable) : Number(statement.openingNetReceivable)) : 0;
-    const closeDisplay = statement ? (isSup ? -Number(statement.closingNetReceivable) : Number(statement.closingNetReceivable)) : 0;
-    const dueTotal = Number(statement?.periodDueTotal ?? 0), paidTotal = Number(statement?.periodPaidTotal ?? 0), discTotal = Number(statement?.periodDiscountTotal ?? 0);
+    const openMinor = statement ? (isSup ? -toMinorBig(statement.openingNetReceivable) : toMinorBig(statement.openingNetReceivable)) : 0n;
+    const closeMinor = statement ? (isSup ? -toMinorBig(statement.closingNetReceivable) : toMinorBig(statement.closingNetReceivable)) : 0n;
+    const dueTotal = toMinorBig(statement?.periodDueTotal), paidTotal = toMinorBig(statement?.periodPaidTotal), discTotal = toMinorBig(statement?.periodDiscountTotal);
     const totalEntries = statement?.totalEntries ?? statement?.entries.length ?? 0;
     const closeTag = statement ? formatSignedBalance(statement.closingNetReceivable) : null;
     const displayedPage = statement?.page ?? 1, displayedPageSize = (statement?.pageSize ?? stmtPageSize) as 50 | 100 | 200;
     const rowOffset = (displayedPage - 1) * displayedPageSize;
-    const renderBalCell = (val: number) => (
-      <td className={`fin-num ${val < -0.005 ? 'fin-neg' : ''}`}>
-        {val < -0.005 && <span className={`fin-dir-pill ${isSup ? 'recv' : 'owe'}`}>{isSup ? '对方欠我' : '我欠对方'}</span>}
-        {formatPlainSigned(val)}
+    const renderBalCell = (val: bigint) => (
+      <td className={`fin-num ${val < 0n ? 'fin-neg' : ''}`}>
+        {val < 0n && <span className={`fin-dir-pill ${isSup ? 'recv' : 'owe'}`}>{isSup ? '对方欠我' : '我欠对方'}</span>}
+        {formatExactMoney(val)}
       </td>
     );
 
@@ -491,11 +491,11 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
               {stmtLoading && !statement ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>正在加载对账明细…</td></tr>
                 : !statement ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>对账明细加载失败，请重试</td></tr>
                 : <>
-                  {displayedPage === 1 && <tr className="fin-opening-row"><td className="fin-center fin-muted">—</td><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初余额结转</td><td className="fin-num" /><td className="fin-num" />{renderBalCell(openDisplay)}</tr>}
+                  {displayedPage === 1 && <tr className="fin-opening-row"><td className="fin-center fin-muted">—</td><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初余额结转</td><td className="fin-num" /><td className="fin-num" />{renderBalCell(openMinor)}</tr>}
                   {statement.entries.length === 0 ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无符合条件的往来明细</td></tr>
                     : statement.entries.map((entry, idx) => {
-                      const dueNum = Number(entry.dueDelta ?? 0), paidNum = Number(entry.paidDelta ?? 0), discNum = Number(entry.discountAmount ?? 0);
-                      const balNum = isSup ? -Number(entry.runningNetReceivable) : Number(entry.runningNetReceivable);
+                      const dueMinor = toMinorBig(entry.dueDelta), paidMinor = toMinorBig(entry.paidDelta), discMinor = toMinorBig(entry.discountAmount);
+                      const balMinor = isSup ? -toMinorBig(entry.runningNetReceivable) : toMinorBig(entry.runningNetReceivable);
                       const canOpen = Boolean(entry.documentId && entry.hasDetailPage !== false);
                       return (
                         <tr key={`${entry.businessDate}-${entry.number}-${idx}`}>
@@ -510,20 +510,20 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                               : <span className="fin-muted">{entry.number}</span>}
                           </td>
                           <td className="fin-wrap fin-muted">{entry.summary}</td>
-                          <td className={`fin-num ${dueNum < -0.005 ? 'fin-neg' : ''}`}>{Math.abs(dueNum) >= 0.005 ? formatPlainSigned(dueNum) : ''}</td>
-                          <td className={`fin-num ${paidNum > 0.005 ? 'fin-pos' : paidNum < -0.005 ? 'fin-neg' : ''}`}>
-                            {Math.abs(paidNum) >= 0.005 ? formatPlainSigned(paidNum) : ''}
-                            {Math.abs(discNum) >= 0.005 && <span className="fin-sub-note">含抹零 {formatPlainSigned(discNum)}</span>}
+                          <td className={`fin-num ${dueMinor < 0n ? 'fin-neg' : ''}`}>{dueMinor !== 0n ? formatExactMoney(dueMinor) : ''}</td>
+                          <td className={`fin-num ${paidMinor > 0n ? 'fin-pos' : paidMinor < 0n ? 'fin-neg' : ''}`}>
+                            {paidMinor !== 0n ? formatExactMoney(paidMinor) : ''}
+                            {discMinor !== 0n && <span className="fin-sub-note">含抹零 {formatExactMoney(discMinor)}</span>}
                           </td>
-                          {renderBalCell(balNum)}
+                          {renderBalCell(balMinor)}
                         </tr>
                       );
                     })}
                   <tr className="fin-total-row">
                     <td className="fin-center">合计</td><td /><td /><td /><td>期间共 {totalEntries} 笔业务</td>
-                    <td className="fin-num">{formatPlainSigned(dueTotal)}</td>
-                    <td className="fin-num">{formatPlainSigned(paidTotal)}{Math.abs(discTotal) >= 0.005 && <span className="fin-sub-note">抹零 {formatPlainSigned(discTotal)}</span>}</td>
-                    <td className="fin-num">{formatPlainSigned(closeDisplay)}</td>
+                    <td className="fin-num">{formatExactMoney(dueTotal)}</td>
+                    <td className="fin-num">{formatExactMoney(paidTotal)}{discTotal !== 0n && <span className="fin-sub-note">抹零 {formatExactMoney(discTotal)}</span>}</td>
+                    <td className="fin-num">{formatExactMoney(closeMinor)}</td>
                   </tr>
                 </>}
             </tbody>
@@ -531,7 +531,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
         </div>
         {statement && (
           <div className="fin-foot">
-            <div className="fin-totals"><span>共 <strong>{totalEntries}</strong> 条</span><span>期初 <strong>{formatPlainSigned(openDisplay)}</strong> + {isSup ? '应付' : '应收'} <strong>{formatPlainSigned(dueTotal)}</strong> − {isSup ? '已付' : '已收'} <strong>{formatPlainSigned(paidTotal)}</strong>{Math.abs(discTotal) >= 0.005 ? <> − 抹零 <strong>{formatPlainSigned(discTotal)}</strong></> : null} = 期末 <strong>{formatPlainSigned(closeDisplay)}</strong></span></div>
+            <div className="fin-totals"><span>共 <strong>{totalEntries}</strong> 条</span><span>期初 <strong>{formatExactMoney(openMinor)}</strong> + {isSup ? '应付' : '应收'} <strong>{formatExactMoney(dueTotal)}</strong> − {isSup ? '已付' : '已收'} <strong>{formatExactMoney(paidTotal)}</strong>{discTotal !== 0n ? <> − 抹零 <strong>{formatExactMoney(discTotal)}</strong></> : null} = 期末 <strong>{formatExactMoney(closeMinor)}</strong></span></div>
             <Pagination page={displayedPage} size={displayedPageSize} total={totalEntries} busy={stmtLoading} unit="条" pageSizes={[50, 100, 200]} selectLabel="每页明细条数" change={p => { void loadStatement(selectedParty, { page: p }); }} sizeChange={s => { void loadStatement(selectedParty, { page: 1, pageSize: s as 50 | 100 | 200 }); }} />
           </div>
         )}
@@ -803,10 +803,12 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
               {ledgerLoading && !ledger ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>正在加载账户流水…</td></tr>
                 : !ledger ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>账户流水加载失败，请重试</td></tr>
                 : <>
-                  {displayedPage === 1 && <tr className="fin-opening-row"><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初资金结转</td><td className="fin-num" /><td className="fin-num" /><td className="fin-num" style={{ fontWeight: 600 }}>{formatMoney(ledger.openingBalance)}</td></tr>}
+                  {displayedPage === 1 && <tr className="fin-opening-row"><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初资金结转</td><td className="fin-num" /><td className="fin-num" /><td className="fin-num" style={{ fontWeight: 600 }}>{formatExactMoney(toMinorBig(ledger.openingBalance))}</td></tr>}
                   {ledger.entries.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无账户流水</td></tr>
                     : ledger.entries.map((entry, idx) => {
-                      const d = Number(entry.delta), inVal = entry.inflow !== undefined ? Number(entry.inflow) : Math.max(d, 0), outVal = entry.outflow !== undefined ? Number(entry.outflow) : Math.max(-d, 0);
+                      const dMinor = toMinorBig(entry.delta);
+                      const inMinor = entry.inflow !== undefined ? toMinorBig(entry.inflow) : (dMinor > 0n ? dMinor : 0n);
+                      const outMinor = entry.outflow !== undefined ? toMinorBig(entry.outflow) : (dMinor < 0n ? -dMinor : 0n);
                       const dayExpanded = entry.sourceKind === 'SALES_DAILY' ? expandedDays[entry.businessDate] : undefined;
                       return (
                         <Fragment key={`${entry.businessDate}-${entry.number}-${idx}`}>
@@ -820,26 +822,28 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
                                 : <span className="fin-muted">{entry.number}</span>}
                             </td>
                             <td className="fin-wrap fin-muted">{entry.counterpartyOrSummary}</td>
-                            <td className="fin-num fin-pos">{inVal > 0.005 ? formatMoney(inVal) : ''}</td>
-                            <td className="fin-num fin-neg">{outVal > 0.005 ? formatMoney(outVal) : ''}</td>
-                            <td className="fin-num">{formatMoney(entry.runningBalance)}</td>
+                            <td className="fin-num fin-pos">{inMinor > 0n ? formatExactMoney(inMinor) : ''}</td>
+                            <td className="fin-num fin-neg">{outMinor > 0n ? formatExactMoney(outMinor) : ''}</td>
+                            <td className="fin-num">{formatExactMoney(toMinorBig(entry.runningBalance))}</td>
                           </tr>
                           {dayExpanded === 'loading' && <tr className="fin-sub-row"><td colSpan={7} style={{ paddingLeft: 24 }}>正在展开 {entry.businessDate} 销货明细…</td></tr>}
                           {Array.isArray(dayExpanded) && dayExpanded.map(item => {
-                            const sd = Number(item.delta), sIn = item.inflow !== undefined ? Number(item.inflow) : Math.max(sd, 0), sOut = item.outflow !== undefined ? Number(item.outflow) : Math.max(-sd, 0);
-                            return <tr key={item.salesId} className="fin-sub-row"><td style={{ paddingLeft: 22 }}>↳ {item.businessTime || '当日'}</td><td>销货单</td><td><button type="button" className="fin-link-btn" onClick={() => onNavigate(`sales/view/${encodeURIComponent(item.salesId)}`)}>{item.number}</button></td><td className="fin-wrap">{item.customerName}{item.splitSummary ? `（${item.splitSummary}）` : ''}</td><td className="fin-num fin-pos">{sIn > 0.005 ? formatMoney(sIn) : ''}</td><td className="fin-num fin-neg">{sOut > 0.005 ? formatMoney(sOut) : ''}</td><td className="fin-num fin-muted">—</td></tr>;
+                            const sdMinor = toMinorBig(item.delta);
+                            const sInMinor = item.inflow !== undefined ? toMinorBig(item.inflow) : (sdMinor > 0n ? sdMinor : 0n);
+                            const sOutMinor = item.outflow !== undefined ? toMinorBig(item.outflow) : (sdMinor < 0n ? -sdMinor : 0n);
+                            return <tr key={item.salesId} className="fin-sub-row"><td style={{ paddingLeft: 22 }}>↳ {item.businessTime || '当日'}</td><td>销货单</td><td><button type="button" className="fin-link-btn" onClick={() => onNavigate(`sales/view/${encodeURIComponent(item.salesId)}`)}>{item.number}</button></td><td className="fin-wrap">{item.customerName}{item.splitSummary ? `（${item.splitSummary}）` : ''}</td><td className="fin-num fin-pos">{sInMinor > 0n ? formatExactMoney(sInMinor) : ''}</td><td className="fin-num fin-neg">{sOutMinor > 0n ? formatExactMoney(sOutMinor) : ''}</td><td className="fin-num fin-muted">—</td></tr>;
                           })}
                         </Fragment>
                       );
                     })}
-                  <tr className="fin-total-row"><td>合计</td><td /><td /><td>期间共 {totalEntries} 条主流水</td><td className="fin-num fin-pos">{formatMoney(ledger.periodInflow)}</td><td className="fin-num fin-neg">{formatMoney(ledger.periodOutflow)}</td><td className="fin-num">{formatMoney(ledger.closingBalance)}</td></tr>
+                  <tr className="fin-total-row"><td>合计</td><td /><td /><td>期间共 {totalEntries} 条主流水</td><td className="fin-num fin-pos">{formatExactMoney(toMinorBig(ledger.periodInflow))}</td><td className="fin-num fin-neg">{formatExactMoney(toMinorBig(ledger.periodOutflow))}</td><td className="fin-num">{formatExactMoney(toMinorBig(ledger.closingBalance))}</td></tr>
                 </>}
             </tbody>
           </table>
         </div>
         {ledger && (
           <div className="fin-foot">
-            <div className="fin-totals"><span>期初 <strong>{formatMoney(ledger.openingBalance)}</strong> + 本期收入 <strong>{formatMoney(ledger.periodInflow)}</strong> − 本期支出 <strong>{formatMoney(ledger.periodOutflow)}</strong> = 期末 <strong>{formatMoney(ledger.closingBalance)}</strong></span></div>
+            <div className="fin-totals"><span>期初 <strong>{formatExactMoney(toMinorBig(ledger.openingBalance))}</strong> + 本期收入 <strong>{formatExactMoney(toMinorBig(ledger.periodInflow))}</strong> − 本期支出 <strong>{formatExactMoney(toMinorBig(ledger.periodOutflow))}</strong> = 期末 <strong>{formatExactMoney(toMinorBig(ledger.closingBalance))}</strong></span></div>
             <Pagination page={displayedPage} size={displayedPageSize} total={totalEntries} busy={ledgerLoading} unit="条" pageSizes={[50, 100, 200]} selectLabel="每页流水条数" change={p => { void loadLedger(selectedAccountId, { page: p }); }} sizeChange={s => { void loadLedger(selectedAccountId, { page: 1, pageSize: s as 50 | 100 | 200 }); }} />
           </div>
         )}

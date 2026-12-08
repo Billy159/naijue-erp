@@ -63,7 +63,7 @@ test("finance UI guards: retry lock hygiene, role-gated purchase links, confirme
   assert.ok(reportSrc.includes("busy={ledgerLoading}"), "Account ledger Pagination must pass busy={ledgerLoading}");
   assert.ok(reportSrc.includes("selectedPartyRef.current"), "Statement reload after debt mutation must read latest selectedPartyRef to prevent cross-party overwrite");
   assert.ok(reportSrc.includes("stmtReqSeqRef.current === stmtSeqAtCommit"), "Debt save/delete refresh must not overwrite newer user statement queries");
-  assert.ok(reportSrc.includes("formatPlainSigned(discNum)") && reportSrc.includes("formatPlainSigned(discTotal)"), "Statement 抹零 badges and totals must preserve sign");
+  assert.ok(reportSrc.includes("formatExactMoney(discMinor)") && reportSrc.includes("formatExactMoney(discTotal)"), "Statement 抹零 badges and totals must preserve sign in exact minor units");
   assert.ok(reportSrc.includes("selectedAccountIdRef.current === accId"), "Account ledger reload must guard against stale account switch");
 
   for (const [label, src] of [["finance-document-page.tsx", docSrc], ["finance-reports-page.tsx", reportSrc], ["finance-service.ts", serviceSrc]] as const) {
