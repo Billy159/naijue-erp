@@ -815,11 +815,11 @@ class FinanceImporter:
                             ambiguous_xlsx_sales_nums.add(snum)
                             continue
                         shead = srows[0]
-                        raw_hdr_tot = pick(shead, "应结金额", "应收金额", "总金额", "含税总金额", "价税合计")
+                        raw_hdr_tot = pick(shead, "应结金额", "应收金额", "总金额", "含税总金额")
                         if raw_hdr_tot is not None and clean_str(raw_hdr_tot) != "":
                             orig_doc_total: Decimal | None = to_dec(raw_hdr_tot)
-                        elif any(any(k in r for k in ("含税金额", "折后金额", "金额")) for r in srows):
-                            line_total = sum((to_dec(pick(r, "含税金额", "折后金额", "金额")) for r in srows), Decimal("0.00"))
+                        elif any(any(k in r for k in ("含税金额", "价税合计", "折后金额", "金额")) for r in srows):
+                            line_total = sum((to_dec(pick(r, "含税金额", "价税合计", "折后金额", "金额")) for r in srows), Decimal("0.00"))
                             order_disc = to_dec(pick(shead, "抹零", "抹零金额", "整单优惠", "优惠金额"))
                             orig_doc_total = line_total - order_disc
                         else:
