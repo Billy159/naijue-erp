@@ -364,7 +364,9 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         const hit = skuCatalog.get(l.skuId);
         if (hit) {
           const k = `${hit.pr.productId}|${hit.col.colorName}|${hit.col.fitName ?? ''}`;
-          if (!rebuilt.has(k)) rebuilt.set(k, { productId: hit.pr.productId, productCode: hit.pr.productCode, productName: hit.pr.productName, colorName: hit.col.colorName, fitName: hit.col.fitName, sizes: hit.col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock })) });
+          const prev = rebuilt.get(k), nextSizes = prev ? [...prev.sizes] : [];
+          for (const s of hit.col.sizes) if (!nextSizes.some(x => x.skuId === s.skuId)) nextSizes.push({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock });
+          rebuilt.set(k, { productId: hit.pr.productId, productCode: hit.pr.productCode, productName: hit.pr.productName, colorName: hit.col.colorName, fitName: hit.col.fitName, sizes: nextSizes });
         } else {
           const k = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
           if (!rebuilt.has(k)) rebuilt.set(k, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, sizes: [] });
