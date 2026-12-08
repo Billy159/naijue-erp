@@ -322,7 +322,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        FROM naijue_erp.hall h
        LEFT JOIN naijue_erp.warehouse w ON w.id = h.default_sales_warehouse_id
        WHERE h.id = $1::uuid AND h.enabled = true
-       FOR SHARE OF h`,
+       FOR UPDATE OF h`,
       [hallId],
     );
     const hRow = hRes.rows[0];
@@ -330,7 +330,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       hRow?.default_sales_warehouse_id && hRow.wh_enabled ? String(hRow.default_sales_warehouse_id) : null;
     if (!currentToId && hRow) {
       const fw = await client.query(
-        `SELECT id FROM naijue_erp.warehouse WHERE hall_id = $1::uuid AND enabled = true ORDER BY name ASC LIMIT 1 FOR SHARE`,
+        `SELECT id FROM naijue_erp.warehouse WHERE hall_id = $1::uuid AND enabled = true ORDER BY name ASC LIMIT 1`,
         [hallId],
       );
       if (fw.rows[0]) currentToId = String(fw.rows[0].id);
