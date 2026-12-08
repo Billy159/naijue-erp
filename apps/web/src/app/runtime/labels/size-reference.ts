@@ -119,14 +119,19 @@ export function lookupExcelStandardSize(
   const grp = sizeGroupName.trim();
   if (grp.includes('鞋') || grp.includes('童') || grp.includes('配饰')) return null;
   if (grp.includes('裤') && garmentScope === 'TOP') return null;
+  const isWomenGroup = grp.includes('女');
+  const isMenPantsGroup = !isWomenGroup && grp.includes('裤');
+  const isMenTopGroup = !isWomenGroup && !isMenPantsGroup && (grp.includes('男') || grp.includes('上衣') || grp.includes('西服') || grp.includes('衬衫') || grp.includes('通用'));
+  if (!isWomenGroup && !isMenPantsGroup && !isMenTopGroup) return null;
+
   const grade = detectFitGrade(fitName);
   const tok = normalizeSizeToken(sizeName);
   if (!tok.height && !tok.alpha && !tok.num) return null;
 
   // 1. 女装（上装胸围与下装腰围不同，仅支持 A/B/C 版且需明确选择上装或下装）
-  if (grp.includes('女')) {
-    if (garmentScope === 'ALL' || grade === 'D') return null;
-    const row = WOMEN_SIZES.find(([h, a]) => (tok.height && h === tok.height) || (tok.alpha && a === tok.alpha));
+  if (isWomenGroup) {
+    if (garmentScope === 'ALL' || grade === 'D' || tok.num) return null;
+    const row = WOMEN_SIZES.find(([h, a]) => (!tok.height || h === tok.height) && (!tok.alpha || a === tok.alpha));
     if (!row) return null;
     const [h, a, topBase, bottomBase] = row;
     const step = grade === 'C' ? 4 : grade === 'B' ? 2 : 0;
@@ -134,14 +139,15 @@ export function lookupExcelStandardSize(
     return { offlineModel: `${h}/${base + step}${grade}`, offlineSpec: a };
   }
 
-  // 2. 男装裤子（29–40 / 42 数字码）与按身高档下装（旧西裤 801–830）；裤装未命中或选仅上装时不回退
-  if (grp.includes('裤') || garmentScope === 'BOTTOM') {
-    if (garmentScope === 'TOP') return null;
-    if (tok.num && MEN_PANTS_NUMERIC[tok.num]) {
+  // 2. 男装裤子（29–40 / 42 数字码）与按身高档下装（旧西裤 801–830）
+  if (isMenPantsGroup || garmentScope === 'BOTTOM') {
+    if (tok.num && !tok.height && !tok.alpha && MEN_PANTS_NUMERIC[tok.num]) {
       return { offlineModel: MEN_PANTS_NUMERIC[tok.num]!, offlineSpec: tok.num };
     }
-    if (tok.height) {
+    if (tok.height && !tok.num) {
       if (grade === 'D') return null;
+      const topRow = MEN_TOP_HEIGHTS.find(([h, a]) => h === tok.height && (!tok.alpha || a === tok.alpha));
+      if (!topRow) return null;
       const table = grade === 'C' ? MEN_BOTTOM_BY_HEIGHT_C : grade === 'B' ? MEN_BOTTOM_BY_HEIGHT_B : MEN_BOTTOM_BY_HEIGHT_A;
       const hit = table[tok.height];
       if (hit) return { offlineModel: hit[0], offlineSpec: hit[1] };
@@ -149,10 +155,10 @@ export function lookupExcelStandardSize(
     return null;
   }
 
-  // 3. 男装上衣（仅限男装/上衣/西服/衬衫/通用尺码组，绝不误填鞋码、童装、配饰等）
-  const isMenTopGroup = (grp.includes('男') || grp.includes('上衣') || grp.includes('西服') || grp.includes('衬衫') || grp.includes('通用')) && !grp.includes('鞋') && !grp.includes('童') && !grp.includes('配饰');
-  if (!isMenTopGroup) return null;
-  const row = MEN_TOP_HEIGHTS.find(([h, a, eu]) => (tok.height && h === tok.height) || (tok.alpha && a === tok.alpha) || (tok.num && eu === tok.num));
+  // 3. 男装上衣（160/XS–205/6XL 或 44–62，按 A/B/C/D 版型胸围 +4cm 递增；多段尺码需一致）
+  const row = MEN_TOP_HEIGHTS.find(([h, a, eu]) =>
+    (!tok.height || h === tok.height) && (!tok.alpha || a === tok.alpha) && (!tok.num || eu === tok.num),
+  );
   if (row) {
     const [h, , eu, chestA] = row;
     const offset = grade === 'D' ? 12 : grade === 'C' ? 8 : grade === 'B' ? 4 : 0;
