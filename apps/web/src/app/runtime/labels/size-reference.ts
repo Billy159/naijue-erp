@@ -131,14 +131,14 @@ export function lookupExcelStandardSize(
   const hasMen = grp.includes('男');
   const hasWomen = grp.includes('女');
   if (hasMen === hasWomen) return null;
-  const hasBottom = /(裤|下装|裙)/.test(grp);
-  const hasTop = /(上衣|上装|西服|衬衫|外套|夹克|大衣|毛衣|针织衫|T恤|卫衣|马甲)/.test(grp);
-  if (hasTop && hasBottom) return null;
-  if (hasBottom && garmentScope === 'TOP') return null;
-  if (hasTop && garmentScope === 'BOTTOM') return null;
-  if (!hasTop && !hasBottom && garmentScope === 'ALL') return null;
+  const normalizedGrp = grp.replace(/西服裤|西装裤|针织裤/g, '裤');
+  const hasBottom = /(裤|下装|裙)/.test(normalizedGrp);
+  const hasTop = /(上衣|上装|西服|衬衫|外套|夹克|大衣|毛衣|针织衫|T恤|卫衣|马甲)/.test(normalizedGrp);
+  if (hasBottom && !hasTop && garmentScope === 'TOP') return null;
+  if (hasTop && !hasBottom && garmentScope === 'BOTTOM') return null;
+  if (hasTop === hasBottom && garmentScope === 'ALL') return null;
   const isWomenGroup = hasWomen;
-  const isMenPantsGroup = hasMen && hasBottom;
+  const isMenPantsGroup = hasMen && hasBottom && !hasTop;
 
   const grade = detectFitGrade(fitName);
   const tok = normalizeSizeToken(sizeName);
