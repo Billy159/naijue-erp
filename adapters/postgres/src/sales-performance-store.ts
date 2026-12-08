@@ -15,7 +15,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 interface PerformanceActor { readonly accountId: string; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE"; }
 
 async function assertPerformanceActor(query: PgQuery, actor: ActorContext, adminOnly = false, lockIdentity = false): Promise<PerformanceActor> {
-  const rows = (await query(`/* sales_performance:identity */ SELECT a.id AS account_id, a.login_enabled, s.role, s.roles, s.employment_status, s.hall_id, h.enabled AS hall_enabled FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid LIMIT 2${lockIdentity ? " FOR KEY SHARE OF a, s" : ""}`, [actor.accountId])).rows;
+  const rows = (await query(`/* sales_performance:identity */ SELECT a.id AS account_id, a.login_enabled, s.role, s.roles, s.employment_status, s.hall_id, h.enabled AS hall_enabled FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid${lockIdentity ? " FOR SHARE OF a, s" : " LIMIT 2"}`, [actor.accountId])).rows;
   if (rows.length !== 1) throw new DomainError("FORBIDDEN", "当前账号无权访问业绩报告");
   const row = rows[0]!;
   let resolvedRoles: readonly ("ADMIN" | "WAREHOUSE" | "FINANCE" | "SALESPERSON")[];
