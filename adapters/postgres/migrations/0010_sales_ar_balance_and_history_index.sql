@@ -22,8 +22,7 @@ DECLARE
   v_this_unpaid numeric;
   v_projected_debt numeric;
 BEGIN
-  IF NEW.stock_basis = 'RUNTIME_LEDGER'
-    AND (OLD.status = 'APPROVED' OR NEW.status = 'APPROVED')
+  IF (OLD.status = 'APPROVED' OR NEW.status = 'APPROVED')
     AND OLD.status IS DISTINCT FROM NEW.status THEN
     PERFORM pg_advisory_xact_lock(hashtextextended('naijue:customer-credit:' || NEW.customer_id::text, 0));
     SELECT c.credit_limit INTO v_credit_limit FROM naijue_erp.customer c WHERE c.id = NEW.customer_id;

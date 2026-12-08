@@ -166,6 +166,22 @@ export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScop
    if(attempt===warehouseRead.current)setHallSyncNotice('当前营业厅未配置默认零售客户，请联系管理员在「营业厅与仓库」中设置。');
   }
  };
+ const spCustSyncedHall=useRef<string|null>(null);
+ useEffect(()=>{
+  if(!p.hideWholesalePrices||!d.hall||d.customer||p.busy||!p.scope.active||state.picker){
+   if(d.customer||!d.hall)spCustSyncedHall.current=null;
+   return;
+  }
+  if(spCustSyncedHall.current===d.hall.id)return;
+  const hallIdForSync=d.hall.id;
+  const timer=window.setTimeout(()=>{
+   const snap=session.getSnapshot();
+   if(!p.scope.active||snap.disposed||snap.picker||snap.draft.customer||snap.draft.hall?.id!==hallIdForSync)return;
+   spCustSyncedHall.current=hallIdForSync;
+   void syncSalespersonCustomer(++warehouseRead.current);
+  },250);
+  return()=>window.clearTimeout(timer);
+ },[p.hideWholesalePrices,d.hall?.id,d.customer?.id,p.busy,p.scope.active,state.picker,session]);
  const pick=(key:string,kind:'hall'|'salesperson'|'customer'|'warehouse')=><ProposalReference session={session} picker={state.picker} active={reference===key&&!p.busy&&p.scope.active} label={{hall:'营业厅',salesperson:'营业员',customer:'客户',warehouse:'出库仓'}[kind]} selected={d[kind]} disabled={p.busy||!p.scope.active} {...((kind==='warehouse'||kind==='customer')&&!d.hall?{optionLabel:row=>row.hallName?`${row.name}（${row.hallName}）`:row.name}:{})} {...(kind==='customer'&&p.hideWholesalePrices&&d.hall?{notFoundContent:'当前营业厅未配置默认零售客户，请联系管理员设置'}:{})} clear={()=>{warehouseRead.current++;setHallSyncNotice('');if(kind==='salesperson')p.onSalespersonIntent?.();session.clearReference(kind);}} {...(kind==='salesperson'&&p.currentEmployeeId?{recommendedId:p.currentEmployeeId}:{})} {...(kind==='hall'?{select:async(id:string)=>{const prevHall=session.getSnapshot().draft.hall,hadPreviousHall=!!prevHall&&prevHall.id!==id;const hadWarehouse=!!session.getSnapshot().draft.warehouse;setHallSyncNotice('');const ok=await session.select(id);if(ok){setReference('');if(prevHall?.id!==id&&p.hideWholesalePrices&&session.getSnapshot().draft.customer)session.clearReference('customer');const clearedWarehouse=hadPreviousHall&&hadWarehouse&&!session.getSnapshot().draft.warehouse;const attempt=++warehouseRead.current;void (async()=>{await linkWarehouse(clearedWarehouse,attempt);if(attempt===warehouseRead.current&&p.hideWholesalePrices)await syncSalespersonCustomer(attempt);})();}return ok;}}:{})} {...(kind==='warehouse'?{select:async(id:string)=>{const hadHall=!!session.getSnapshot().draft.hall;setHallSyncNotice('');const ok=await session.select(id);if(ok){setReference('');if(!hadHall&&p.hideWholesalePrices){if(session.getSnapshot().draft.customer)session.clearReference('customer');void syncSalespersonCustomer(++warehouseRead.current);}}return ok;}}:{})} {...(kind==='customer'?{select:async(id:string)=>{const hadHall=!!session.getSnapshot().draft.hall;setHallSyncNotice('');const after=async(ok:boolean)=>{if(ok&&!hadHall&&session.getSnapshot().draft.hall&&!session.getSnapshot().draft.warehouse)void linkWarehouse(false,++warehouseRead.current);};if(p.hideWholesalePrices||!session.customerTierChangeRequiresPrompt(id)){const ok=await session.select(id);await after(ok);return ok;}const apply=session.prepareCustomerChange(id);if(!apply)return false;setReference('');setConfirm({title:'按新客户价格等级重算单价吗？',text:'新客户的默认价格等级与原客户不同。选择「按新客户重算」会更新已录入商品的参考价与成交单价；选择「保留原价」则维持当前单价不变；取消则不切换客户。',confirmLabel:'按新客户重算',secondaryLabel:'保留原价',apply:()=>{void apply(true).then(after);},onSecondary:()=>{void apply(false).then(after);}});return false;}}:{})} open={()=>{warehouseRead.current++;setHallSyncNotice('');if(kind==='salesperson')p.onSalespersonIntent?.();setReference(key);setTarget(null);void session.openPicker(kind);}} close={close}/>;
  const focusDealPrice=(rowKey:string)=>{
   requestAnimationFrame(()=>{

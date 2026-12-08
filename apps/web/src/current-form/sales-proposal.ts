@@ -1200,8 +1200,21 @@ export class SalesProposalSession {
     }
     if (!recalculatePrices) {
       const keepPriceWithNewRef = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
-        const frozen = tierChanged ? freezeDiscountToUnitPrice(row) : row;
         const updated = refreshed.get(row.product.id);
+        if (!tierChanged) {
+          if (!updated) return row;
+          return {
+            ...row,
+            product: {
+              ...row.product,
+              ...(updated.minimumPrice !== undefined ? { minimumPrice: updated.minimumPrice } : {}),
+              ...(updated.wholesalePrices !== undefined ? { wholesalePrices: updated.wholesalePrices } : {}),
+              lastDealPrice: updated.lastDealPrice ?? null,
+              lastDealDate: updated.lastDealDate ?? null,
+            },
+          };
+        }
+        const frozen = freezeDiscountToUnitPrice(row);
         return updated ? { ...frozen, product: updated } : frozen;
       };
       const lineMap = new Map<string, SalesProposalLine>();
