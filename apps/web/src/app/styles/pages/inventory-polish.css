@@ -1,16 +1,19 @@
-/* The stock matrix stays the focus; quiet shared baseline + full-box gridlines without altering surface colors. */
-main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools .iw-stats{color:var(--ca-ink-2);font-variant-numeric:tabular-nums}
-main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools .iw-stats strong{color:var(--ca-ink)}
-main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools .iw-result-actions{gap:4px}
-main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools :is(.iw-scope-link,.iw-plain-action){height:28px;min-height:28px}
-body.inventory-workbench .mx-section h3{border-bottom:1px solid var(--ca-line)}
-body.inventory-workbench .mx-table{border-collapse:separate;border-spacing:0}
-body.inventory-workbench .mx-table :is(th,td){border-right:1px solid var(--ca-line);border-bottom:1px solid var(--ca-line)}
-body.inventory-workbench .mx-table :is(th:last-child,td:last-child,[data-inventory-spacing]){border-right:0}
-body.inventory-workbench .mx-table thead th{border-bottom:1px solid var(--ca-line-strong);box-shadow:inset 0 -1px 0 var(--ca-line-strong)}
-body.inventory-workbench .mx-table :is(th,td).mx-warehouse{border-right:1px solid var(--ca-line-strong);box-shadow:inset -1px 0 0 var(--ca-line-strong)}
-body.inventory-workbench .mx-table thead th.mx-warehouse{box-shadow:inset -1px 0 0 var(--ca-line-strong),inset 0 -1px 0 var(--ca-line-strong)}
-body.inventory-workbench .mx-table :is(th,td).mx-total-cell{border-right:1px solid var(--ca-line);box-shadow:-1px 0 0 var(--ca-line-strong),inset 1px 0 0 var(--ca-line-strong)}
-body.inventory-workbench .mx-table thead th.mx-total-cell{box-shadow:-1px 0 0 var(--ca-line-strong),inset 1px 0 0 var(--ca-line-strong),inset 0 -1px 0 var(--ca-line-strong)}
-body.inventory-workbench .mx-table .ui-action-cell{border-left:0}
-body.inventory-workbench .mx-table tbody tr.mx-total:not(.mx-folded) td{border-bottom:2px solid var(--ca-line-strong)}
+/* The stock matrix stays the focus; put facts and secondary commands on a
+ * quiet shared baseline without changing the matrix or filter structure. */
+main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools .iw-stats {
+  color: var(--ca-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools .iw-stats strong {
+  color: var(--ca-ink);
+}
+
+main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools .iw-result-actions {
+  gap: 4px;
+}
+
+main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools :is(.iw-scope-link, .iw-plain-action) {
+  height: 28px;
+  min-height: 28px;
+}
