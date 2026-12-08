@@ -35,7 +35,7 @@ test("finance UI guards: retry lock hygiene, role-gated purchase links, confirme
   const reportSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-reports-page.tsx"), "utf8");
   const serviceSrc = fs.readFileSync(path.join(ROOT, "packages/application/src/finance-service.ts"), "utf8");
 
-  assert.ok(featureSrc.includes("canViewPurchase: principal.role === 'ADMIN'"), "feature.tsx must pass canViewPurchase for ADMIN only");
+  assert.ok(featureSrc.includes("canViewPurchase: hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE')"), "feature.tsx must derive canViewPurchase from multi-role ADMIN/WAREHOUSE capability");
   assert.ok(reportSrc.includes("canViewPurchase && canOpen && entry.sourceKind === 'PURCHASE'"), "PURCHASE drill-down link must be gated by canViewPurchase");
 
   const transferIdx = docSrc.indexOf("fin-transfer-strip");
