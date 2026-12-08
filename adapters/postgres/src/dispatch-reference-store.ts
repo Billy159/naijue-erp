@@ -323,7 +323,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        store_sales_by_hall AS (
          SELECT sn.product_id, sn.hall_id,
                 SUM(sn.quantity)::bigint AS sold,
-                SUM(sn.net_line_amt) AS net_amt
+                SUM(sn.net_line_amt) AS net_amt,
+                COUNT(*)::int AS sales_events
          FROM sales_net_lines sn
          JOIN retail_halls rh ON rh.id = sn.hall_id
          WHERE COALESCE(sn.is_gift, false) = false
@@ -375,6 +376,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   ELSE COALESCE(ss_one.qty, 0)::bigint
                 END AS store_stock,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::bigint ELSE NULL END AS store_sold,
+                CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sales_events, 0)::int ELSE NULL END AS store_sales_events,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
                      THEN ROUND(ROUND(sl_one.net_amt, 12) / sl_one.sold, 1)
                      ELSE NULL END AS store_avg_price,
@@ -414,12 +416,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const dss = nullableNum(r.days_since_ship);
       return press >= 15 && sold <= 3 && (dss === null || dss >= 30);
     };
-    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || num(r.store_known_stock) > 0;
+    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || num(r.store_known_stock) > 0 || num(r.store_sales_events) > 0;
     const isStoreUnpushed = (r: Record<string, unknown>) => {
       const stStock = nullableNum(r.store_stock);
       const stSold = num(r.store_sold);
+      const stEvents = num(r.store_sales_events);
       const otherSold = num(r.sold) - stSold;
-      return stStock === 0 && stSold === 0 && otherSold >= 5;
+      return stStock === 0 && stSold === 0 && stEvents === 0 && otherSold >= 5;
     };
 
     let primaryCount = 0;
@@ -778,7 +781,6 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        FROM retail_halls rh
        LEFT JOIN st_stock ss ON ss.hall_id = rh.id
        LEFT JOIN st_sales sl ON sl.hall_id = rh.id
-       WHERE COALESCE(sl.sold, 0) <> 0 OR COALESCE(ss.qty, 0) <> 0 OR COALESCE(sl.net_amt, 0) <> 0
        ORDER BY COALESCE(sl.sold, 0) DESC, COALESCE(ss.qty, 0) DESC, rh.name ASC`,
       [src.hallId, productId, days],
     );
@@ -797,18 +799,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       totalSold += sold;
       totalStock += knownStock;
       if (sold > 0) soldHalls++;
-      if (sold !== 0 || knownStock !== 0) {
-        stores.push({
-          hallId: String(r.hall_id),
-          hallName: String(r.hall_name),
-          defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
-          sold,
-          stock,
-          ...(stock === null && knownStock > 0 ? { knownStock } : {}),
-          avgPrice: nullableNum(r.avg_price),
-          rawAvgPrice: nullableNum(r.raw_avg_price),
-        });
-      }
+      stores.push({
+        hallId: String(r.hall_id),
+        hallName: String(r.hall_name),
+        defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
+        sold,
+        stock,
+        ...(stock === null && knownStock > 0 ? { knownStock } : {}),
+        avgPrice: nullableNum(r.avg_price),
+        rawAvgPrice: nullableNum(r.raw_avg_price),
+      });
     }
 
     return {
