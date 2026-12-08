@@ -1488,14 +1488,18 @@ class FinanceImporter:
                     else:
                         del self.legacy_companions_by_base[bk]
 
-    def retire_legacy_po_cash(self, po_num: str, supplier_id: str | None = None) -> None:
+    def retire_legacy_po_cash(
+        self, po_num: str, supplier_id: str | None = None, wb_suppliers_for_num: set[str] | None = None
+    ) -> None:
         if supplier_id is None:
             return
         self.reconcile_legacy_companions((f"PS:{po_num}", f"PO:{po_num}", f"PO_CASH:{po_num}", f"CG:{po_num}"), supplier_id=supplier_id, po_num=po_num)
         legacy_cash_docs = self.legacy_po_cash_by_num.get(po_num, [])
         if not legacy_cash_docs:
             return
-        other_supplier_po_exists = any(pnum == po_num and psup != supplier_id for pnum, psup in self.all_po_keys)
+        other_supplier_po_exists = any(
+            pnum == po_num and psup != supplier_id for pnum, psup in self.all_po_keys
+        ) or any(s != supplier_id for s in (wb_suppliers_for_num or ()))
         ids = [ldid for ldid, _lnum, _lmanual in legacy_cash_docs]
         retired_ids: set[str] = set()
         with self.conn.cursor() as cur:
@@ -1507,7 +1511,7 @@ class FinanceImporter:
             scoped = []
             for ldid, lnum, lver, limp_ver, lst, pkind, pid in locked:
                 if pid is not None and pkind == "SUPPLIER" and pid != supplier_id:
-                    if (po_num, pid) in self.all_po_keys:
+                    if (po_num, pid) in self.all_po_keys or (wb_suppliers_for_num and pid in wb_suppliers_for_num):
                         continue
                     if str(lst) != "VOID":
                         raise ValueError(
@@ -3110,26 +3114,26 @@ class FinanceImporter:
 
             # Guard against conflicting bridge rows under another supplier (or unattributed zero-reset) BEFORE any zero/live/outlier skip or delete
             allowed_other_sups = suppliers_for_num_in_wb.get(num, set())
-            reassigned_live_po = (
-                bool(supplier_id)
-                and (num, supplier_id) not in self.all_po_keys
-                and any(n == num and s != supplier_id and s not in allowed_other_sups for (n, s) in self.all_po_keys)
-            )
+            reassigned_live_po = False
             with self.conn.cursor() as cur:
                 if supplier_id:
                     cur.execute(
                         "SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id <> %s::uuid",
                         (num, supplier_id),
                     )
+                    bridge_other_sups = [str(r[0]) for r in cur.fetchall()]
                     other_sups = [
-                        str(r[0])
-                        for r in cur.fetchall()
-                        if str(r[0]) not in allowed_other_sups and (num, str(r[0])) not in self.all_po_keys
+                        s for s in bridge_other_sups
+                        if s not in allowed_other_sups and (num, s) not in self.all_po_keys
                     ]
                     if other_sups:
                         raise ValueError(
                             f"进货单 {num} 在采购桥接表中已关联到其他历史供应商 ({other_sups[0]})，与当前供应商 ({supplier_id}) 冲突；请先人工核查并清理旧桥接记录后再重导"
                         )
+                    reassigned_live_po = (
+                        (num, supplier_id) not in self.all_po_keys
+                        and any(s not in allowed_other_sups and (num, s) in self.all_po_keys for s in bridge_other_sups)
+                    )
             if reassigned_live_po:
                 # Live ERP purchase_header already moved this PO number to another supplier (and trigger moved its bridge row).
                 # Keep the live ERP reassignment untouched while still indexing the original workbook row for mirror dedup.
@@ -3181,7 +3185,7 @@ class FinanceImporter:
             # if it HAS T+ cash_paid != 0, keep the bridge row so cash outflow & net AP remain exact!
             po_key = (num, supplier_id) if supplier_id else None
             if po_key is not None and po_key in self.live_po_totals and cash_paid == 0:
-                self.retire_legacy_po_cash(num, supplier_id)
+                self.retire_legacy_po_cash(num, supplier_id, allowed_other_sups)
                 with self.conn.cursor() as cur:
                     cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
                 orig_po_tot = payable if payable != 0 else self.live_po_totals[po_key]
@@ -3200,7 +3204,7 @@ class FinanceImporter:
                 payable = self.live_po_totals[po_key]
 
             if payable == 0 and cash_paid == 0:
-                self.retire_legacy_po_cash(num, supplier_id)
+                self.retire_legacy_po_cash(num, supplier_id, allowed_other_sups)
                 if supplier_id:
                     with self.conn.cursor() as cur:
                         cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
@@ -3211,13 +3215,13 @@ class FinanceImporter:
             if not supplier_id:
                 raise ValueError(f"进货单 {num} 供应商无法匹配到供应商档案 (code={raw_sup_code!r}, name={raw_sup_name!r}, payable={payable}, cash={cash_paid})")
             if abs(payable) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier:
-                self.retire_legacy_po_cash(num, supplier_id)
+                self.retire_legacy_po_cash(num, supplier_id, allowed_other_sups)
                 with self.conn.cursor() as cur:
                     cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
                 self.warnings.append(f"Skipped outlier purchase {num} payable={payable}")
                 continue
             po_note = clean_str(pick(head, "备注")) or None
-            self.retire_legacy_po_cash(num, supplier_id)
+            self.retire_legacy_po_cash(num, supplier_id, allowed_other_sups)
             with self.conn.cursor() as cur:
                 cur.execute(
                     """INSERT INTO naijue_erp.finance_purchase_ap_bridge (
@@ -3233,7 +3237,7 @@ class FinanceImporter:
                          warehouse_name = EXCLUDED.warehouse_name,
                          note = EXCLUDED.note""",
                     (
-                        det_uuid("po_bridge", f"{num}:{supplier_id}"), num, bdate, btype, supplier_id, payable,
+                        str(uuid.uuid4()), num, bdate, btype, supplier_id, payable,
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, po_note,
                     ),
                 )
