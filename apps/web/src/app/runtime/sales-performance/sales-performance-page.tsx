@@ -395,7 +395,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
         <h1>业绩报告</h1>
         <div className="fin-actions">
           {isAdmin && (
-            <UIButton onClick={openWecomModal}>
+            <UIButton disabled={!wecomSettings} onClick={openWecomModal}>
               企微推送设置
             </UIButton>
           )}
@@ -604,7 +604,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
           )}
         </div>
         {isAdmin && (
-          <button type="button" className="fin-link-btn" onClick={openWecomModal}>
+          <button type="button" className="fin-link-btn" disabled={!wecomSettings} onClick={openWecomModal}>
             预览群消息 / 手动补发 ›
           </button>
         )}
@@ -884,10 +884,10 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                 </div>
                 <div className="sp-preview-total">
                   <div>
-                    <strong>全公司合计</strong>：净销 <strong className="fin-blue">¥{formatMoney(filteredSummary.netSalesAmount)}</strong>（{filteredSummary.netQty}件）
+                    <strong>全公司合计</strong>：净销 <strong className="fin-blue">¥{formatMoney(report?.summary.netSalesAmount ?? '0.00')}</strong>（{report?.summary.netQty ?? 0}件）
                   </div>
                   <div className="fin-muted">
-                    销 ¥{formatMoney(filteredSummary.salesAmount)}（{filteredSummary.salesQty}件）｜退 ¥{formatMoney(filteredSummary.returnAmount)}（{filteredSummary.returnQty}件）
+                    销 ¥{formatMoney(report?.summary.salesAmount ?? '0.00')}（{report?.summary.salesQty ?? 0}件）｜退 ¥{formatMoney(report?.summary.returnAmount ?? '0.00')}（{report?.summary.returnQty ?? 0}件）
                   </div>
                 </div>
                 <div className="sp-preview-halls">

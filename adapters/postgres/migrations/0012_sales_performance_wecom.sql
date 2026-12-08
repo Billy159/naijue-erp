@@ -32,7 +32,7 @@ ALTER TABLE naijue_erp.sales_performance_wecom_log OWNER TO erp35_owner_20261110
 DROP INDEX IF EXISTS naijue_erp.sales_performance_wecom_scheduled_uniq;
 CREATE UNIQUE INDEX IF NOT EXISTS sales_performance_wecom_scheduled_uniq
   ON naijue_erp.sales_performance_wecom_log (period_kind, period_key)
-  WHERE trigger_kind = 'SCHEDULED' AND status IN ('SENDING', 'SENT');
+  WHERE trigger_kind = 'SCHEDULED';
 
 CREATE INDEX IF NOT EXISTS sales_performance_wecom_log_created_idx
   ON naijue_erp.sales_performance_wecom_log (created_at DESC);

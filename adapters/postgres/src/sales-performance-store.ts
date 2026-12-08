@@ -183,30 +183,45 @@ export class PostgresSalesPerformanceStore {
     );
 
     const linesRes = await query(
-      `SELECT h.hall_id,
-              COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN sl.quantity ELSE 0 END), 0)::bigint AS sales_qty,
-              COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN (sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0)::text AS sales_amount,
-              COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.quantity) ELSE 0 END), 0)::bigint AS return_qty,
-              COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0)::text AS return_amount
-       FROM naijue_erp.sales_line sl
-       JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
-       WHERE h.status = 'APPROVED'
-         AND sl.is_current = true
-         AND h.business_date >= $1::date
-         AND h.business_date <= $2::date
-       GROUP BY h.hall_id`,
-      [period.dateFrom, period.dateTo],
-    );
-
-    // Header net_due reconciliation (handles any historical unallocated header order_discount)
-    const headerRes = await query(
-      `SELECT h.hall_id,
-              COALESCE(SUM(h.net_due), 0)::text AS net_due
-       FROM naijue_erp.sales_header h
-       WHERE h.status = 'APPROVED'
-         AND h.business_date >= $1::date
-         AND h.business_date <= $2::date
-       GROUP BY h.hall_id`,
+      `WITH per_doc AS (
+         SELECT h.id,
+                h.hall_id,
+                h.business_type,
+                h.net_due,
+                COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN sl.quantity ELSE 0 END), 0)::bigint AS doc_sales_qty,
+                COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN (sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) AS doc_sales_amt,
+                COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.quantity) ELSE 0 END), 0)::bigint AS doc_return_qty,
+                COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) AS doc_return_amt
+         FROM naijue_erp.sales_header h
+         LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
+         WHERE h.status = 'APPROVED'
+           AND h.business_date >= $1::date
+           AND h.business_date <= $2::date
+         GROUP BY h.id, h.hall_id, h.business_type, h.net_due
+       ),
+       adjusted AS (
+         SELECT hall_id,
+                doc_sales_qty,
+                doc_return_qty,
+                CASE
+                  WHEN business_type = 'RETURN' OR (doc_sales_amt = 0 AND (net_due - (doc_sales_amt - doc_return_amt)) < 0)
+                    THEN doc_sales_amt
+                  ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt))
+                END AS adj_sales_amt,
+                CASE
+                  WHEN business_type = 'RETURN' OR (doc_sales_amt = 0 AND (net_due - (doc_sales_amt - doc_return_amt)) < 0)
+                    THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt))
+                  ELSE doc_return_amt
+                END AS adj_return_amt
+         FROM per_doc
+       )
+       SELECT hall_id,
+              COALESCE(SUM(doc_sales_qty), 0)::bigint AS sales_qty,
+              COALESCE(SUM(adj_sales_amt), 0)::text AS sales_amount,
+              COALESCE(SUM(doc_return_qty), 0)::bigint AS return_qty,
+              COALESCE(SUM(adj_return_amt), 0)::text AS return_amount
+       FROM adjusted
+       GROUP BY hall_id`,
       [period.dateFrom, period.dateTo],
     );
 
@@ -226,34 +241,16 @@ export class PostgresSalesPerformanceStore {
       });
     }
 
-    const headerMap = new Map<string, bigint>();
-    for (const r of headerRes.rows) {
-      const key = r.hall_id ? String(r.hall_id) : "UNASSIGNED";
-      headerMap.set(key, toMinor(r.net_due));
-    }
-
     const rows: SalesPerformanceHallRow[] = [];
     const seenKeys = new Set<string>();
 
     const buildRow = (hallKey: string, hallId: string | null, hallName: string, enabled: boolean): SalesPerformanceHallRow | null => {
       const stats = lineMap.get(hallKey);
-      const headerNet = headerMap.get(hallKey);
-      const hasActivity = Boolean(stats && (stats.salesQty !== 0 || stats.returnQty !== 0 || stats.salesMinor !== 0n || stats.returnMinor !== 0n))
-        || (headerNet !== undefined && headerNet !== 0n);
+      const hasActivity = Boolean(stats && (stats.salesQty !== 0 || stats.returnQty !== 0 || stats.salesMinor !== 0n || stats.returnMinor !== 0n));
       if (!enabled && !hasActivity) return null;
 
-      let salesMinor = stats?.salesMinor ?? 0n;
-      let returnMinor = stats?.returnMinor ?? 0n;
-      const targetNet = headerNet ?? (salesMinor - returnMinor);
-      const lineNet = salesMinor - returnMinor;
-      const delta = targetNet - lineNet;
-      if (delta !== 0n) {
-        if (delta < 0n && ((stats?.salesQty ?? 0) === 0 && salesMinor === 0n || salesMinor + delta < 0n)) {
-          returnMinor -= delta;
-        } else {
-          salesMinor += delta;
-        }
-      }
+      const salesMinor = stats?.salesMinor ?? 0n;
+      const returnMinor = stats?.returnMinor ?? 0n;
       const salesQty = stats?.salesQty ?? 0;
       const returnQty = stats?.returnQty ?? 0;
       const netMinor = salesMinor - returnMinor;
@@ -280,12 +277,12 @@ export class PostgresSalesPerformanceStore {
       if (row) rows.push(row);
     }
 
-    if (lineMap.has("UNASSIGNED") || headerMap.has("UNASSIGNED")) {
+    if (lineMap.has("UNASSIGNED")) {
       const row = buildRow("UNASSIGNED", null, "未指定营业厅", false);
       if (row) rows.push(row);
     }
 
-    for (const key of new Set([...lineMap.keys(), ...headerMap.keys()])) {
+    for (const key of lineMap.keys()) {
       if (key === "UNASSIGNED" || seenKeys.has(key)) continue;
       const row = buildRow(key, key, "历史营业厅", false);
       if (row) rows.push(row);
@@ -649,7 +646,7 @@ export class PostgresSalesPerformanceStore {
         `INSERT INTO naijue_erp.sales_performance_wecom_log
           (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at)
          VALUES ($1::uuid, 'SCHEDULED', $2, $3, 'SENDING', NULL, NULL, now())
-         ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' AND status IN ('SENDING', 'SENT') DO NOTHING
+         ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' DO NOTHING
          RETURNING id`,
         [randomUUID(), period.mode, period.periodKey],
       );
