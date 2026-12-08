@@ -197,7 +197,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
          JOIN retail_halls rh ON rh.id = w.hall_id
-         JOIN naijue_erp.sku s ON s.id = ib.sku_id
+         JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
          GROUP BY s.product_id, w.hall_id
        ),
        store_sales_by_hall AS (
@@ -210,6 +210,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          JOIN naijue_erp.sku s ON s.id = sl.sku_id
          WHERE sh.status = 'APPROVED'
            AND sh.business_date >= CURRENT_DATE - make_interval(days => $3::int)
+           AND sh.business_date <= CURRENT_DATE
            AND COALESCE(sl.is_gift, false) = false
          GROUP BY s.product_id, sh.hall_id
        ),
@@ -345,7 +346,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
            FROM naijue_erp.inventory_balance ib
            JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
            JOIN retail_halls rh ON rh.id = w.hall_id
-           JOIN naijue_erp.sku s ON s.id = ib.sku_id
+           JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
            WHERE s.product_id = ANY($2::uuid[])
            GROUP BY s.product_id, w.hall_id
          ),
@@ -359,6 +360,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
            JOIN naijue_erp.sku s ON s.id = sl.sku_id
            WHERE sh.status = 'APPROVED'
              AND sh.business_date >= CURRENT_DATE - make_interval(days => $3::int)
+             AND sh.business_date <= CURRENT_DATE
              AND COALESCE(sl.is_gift, false) = false
              AND s.product_id = ANY($2::uuid[])
            GROUP BY s.product_id, sh.hall_id
@@ -486,7 +488,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
          JOIN retail_halls rh ON rh.id = w.hall_id
-         JOIN naijue_erp.sku s ON s.id = ib.sku_id
+         JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
          WHERE s.product_id = $2::uuid
          GROUP BY w.hall_id
        ),
@@ -500,6 +502,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          JOIN naijue_erp.sku s ON s.id = sl.sku_id
          WHERE sh.status = 'APPROVED'
            AND sh.business_date >= CURRENT_DATE - make_interval(days => $3::int)
+           AND sh.business_date <= CURRENT_DATE
            AND COALESCE(sl.is_gift, false) = false
            AND s.product_id = $2::uuid
          GROUP BY sh.hall_id
@@ -701,7 +704,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          SELECT s.product_id, SUM(ib.quantity)::bigint AS qty
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true AND w.hall_id = $2::uuid
-         JOIN naijue_erp.sku s ON s.id = ib.sku_id
+         JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
          WHERE s.product_id = ANY($3::uuid[])
          GROUP BY s.product_id
        ),
@@ -715,6 +718,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE sh.status = 'APPROVED'
            AND sh.hall_id = $2::uuid
            AND sh.business_date >= CURRENT_DATE - make_interval(days => $4::int)
+           AND sh.business_date <= CURRENT_DATE
            AND COALESCE(sl.is_gift, false) = false
            AND s.product_id = ANY($3::uuid[])
          GROUP BY s.product_id
@@ -729,6 +733,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          JOIN naijue_erp.sku s ON s.id = sl.sku_id
          WHERE sh.status = 'APPROVED'
            AND sh.business_date >= CURRENT_DATE - make_interval(days => $4::int)
+           AND sh.business_date <= CURRENT_DATE
            AND COALESCE(sl.is_gift, false) = false
            AND s.product_id = ANY($3::uuid[])
          GROUP BY s.product_id

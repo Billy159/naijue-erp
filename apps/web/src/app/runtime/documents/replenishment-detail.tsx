@@ -58,15 +58,20 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
     const ac = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ac.signal]);
     const dispatchClient = createDispatchReferenceHttpClient(p.httpOptions);
-    void dispatchClient.getReplenishmentHints(order.hallId, pids, 90, signal).then(
-      r => {
-        if (signal.aborted) return;
+    void (async () => {
+      try {
         const map: Record<string, DispatchReplenishmentHintDto> = {};
-        for (const h of r.hints) map[h.productId] = h;
-        setHintsByProduct(map);
-      },
-      () => { /* 审单提醒降级静默失败，不影响补货单主流程 */ },
-    );
+        for (let i = 0; i < pids.length; i += 200) {
+          const chunk = pids.slice(i, i + 200);
+          const r = await dispatchClient.getReplenishmentHints(order.hallId, chunk, 90, signal);
+          if (signal.aborted) return;
+          for (const h of r.hints) map[h.productId] = h;
+        }
+        if (!signal.aborted) setHintsByProduct(map);
+      } catch {
+        /* 审单提醒降级静默失败，不影响补货单主流程 */
+      }
+    })();
     return () => ac.abort();
   }, [isSales, order?.id, order?.hallId, p.httpOptions, p.scope]);
 

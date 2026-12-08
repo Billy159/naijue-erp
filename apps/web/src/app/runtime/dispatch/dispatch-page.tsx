@@ -1169,7 +1169,7 @@ export function DispatchReferencePage(p: {
                                         inputMode="numeric"
                                         value={val > 0 ? String(val) : ''}
                                         placeholder={cell.whStock <= 0 ? '—' : ''}
-                                        disabled={cell.whStock <= 0 || !!submittingHall}
+                                        disabled={cell.whStock <= 0 || !!submittingHall || !!activeCartEntry.pendingTransfer}
                                         aria-label={`${r.productCode} ${r.colorName} ${sz} 配货件数`}
                                         onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value, cell.whStock)}
                                       />
@@ -1182,7 +1182,7 @@ export function DispatchReferencePage(p: {
                                     type="button"
                                     className="btn ghost"
                                     style={{ height: 24, minHeight: 24, padding: '0 4px', fontSize: 12 }}
-                                    disabled={!!submittingHall}
+                                    disabled={!!submittingHall || !!activeCartEntry.pendingTransfer}
                                     onClick={() => removeProductFromCart(activeCartHallId, r.productId)}
                                   >
                                     删除
