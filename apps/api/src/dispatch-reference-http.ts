@@ -204,7 +204,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
           }
           throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
         }
-        if ((reqFromWh && reqFromWh !== wh.fromWarehouseId) || (reqToWh && reqToWh !== wh.toWarehouseId)) {
+        const partialWarehouse = (reqFromWh !== null) !== (reqToWh !== null);
+        if (partialWarehouse || (reqFromWh && reqFromWh !== wh.fromWarehouseId) || (reqToWh && reqToWh !== wh.toWarehouseId)) {
           // 若为重试且尚未查到回执，原请求可能仍在事务中，返回 409 避免客户端自动解锁导致重复建单
           if (isRetry) {
             throw new DispatchReferenceError(

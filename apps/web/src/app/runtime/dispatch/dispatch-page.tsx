@@ -454,7 +454,8 @@ export function DispatchReferencePage(p: {
           for (const pid of nextProductIds) {
             const curMap = cur.qtyByProduct[pid];
             if (!curMap) continue;
-            if (!queriedSet.has(pid)) {
+            // 未查到总仓时不按 0 库存清空已填数量，避免总仓暂不可用导致用户配货数丢失
+            if (!queriedSet.has(pid) || !res.sourceWarehouseId) {
               nextQtyByProduct[pid] = curMap;
               continue;
             }
@@ -634,6 +635,10 @@ export function DispatchReferencePage(p: {
       } else {
         if (!skuMatrix || skuMatrix.hallId !== targetHallId || skuLoading || skuError) {
           p.notify(skuError ? '当前 SKU 库存读取失败，请先关闭重开后再试' : '正在核对最新 SKU 库存，请稍候再点生成');
+          return;
+        }
+        if (!skuMatrix.sourceWarehouseId || !skuMatrix.targetWarehouseId) {
+          p.notify('当前总仓或目标门店暂无可用仓库，请先检查仓库配置后再生成调拨单');
           return;
         }
         const matrixProdIds = new Set(skuMatrix.products.map(pr => pr.productId));

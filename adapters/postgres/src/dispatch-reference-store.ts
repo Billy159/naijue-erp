@@ -236,6 +236,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          FROM naijue_erp.transfer_header th
          JOIN naijue_erp.warehouse tw ON tw.id = th.to_warehouse_id
          JOIN retail_halls rh ON rh.id = tw.hall_id
+         JOIN naijue_erp.warehouse fw ON fw.id = th.from_warehouse_id AND fw.hall_id <> tw.hall_id
          JOIN naijue_erp.transfer_line tl ON tl.transfer_id = th.id AND tl.is_current = true
          JOIN naijue_erp.sku s ON s.id = tl.sku_id
          WHERE th.status = 'APPROVED'
