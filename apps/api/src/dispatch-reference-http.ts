@@ -231,7 +231,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const rawLines = Array.isArray(b.lines) ? b.lines : [];
       const lines = rawLines.map(item => {
         const o = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
-        const skuId = o && typeof o.skuId === "string" ? o.skuId.trim() : "";
+        const skuId = o && typeof o.skuId === "string" ? o.skuId.trim().toLowerCase() : "";
         const qty = o && typeof o.quantity === "number" ? o.quantity : Number.NaN;
         if (!skuId || !Number.isInteger(qty) || qty <= 0 || qty > 9999) {
           throw new DispatchReferenceError("INVALID_QUANTITY", "配货数量须为 1 至 9999 的正整数");
@@ -258,8 +258,15 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       try {
         const wh = await store.resolveTransferWarehouses(hallId);
         const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        const reqFromWh = typeof b.fromWarehouseId === "string" && uuidRe.test(b.fromWarehouseId.trim()) ? b.fromWarehouseId.trim().toLowerCase() : null;
-        const reqToWh = typeof b.toWarehouseId === "string" && uuidRe.test(b.toWarehouseId.trim()) ? b.toWarehouseId.trim().toLowerCase() : null;
+        const parseOptionalWh = (raw: unknown, field: string): string | null => {
+          if (raw === undefined || raw === null || raw === "") return null;
+          if (typeof raw !== "string" || !uuidRe.test(raw.trim())) {
+            throw new DispatchReferenceError("INVALID_WAREHOUSE", `参数 ${field} 须为有效仓库 ID`, 400);
+          }
+          return raw.trim().toLowerCase();
+        };
+        const reqFromWh = parseOptionalWh(b.fromWarehouseId, "fromWarehouseId");
+        const reqToWh = parseOptionalWh(b.toWarehouseId, "toWarehouseId");
         const isRetry = b.isRetry === true;
         const hasExistingReceipt = Boolean(
           isRetry && rawReqKey && store.hasOperationReceipt && (await store.hasOperationReceipt(String(actor.accountId), rawReqKey)),
