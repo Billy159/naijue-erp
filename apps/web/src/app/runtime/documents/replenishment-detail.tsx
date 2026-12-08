@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import type { ReplenishmentOrderDetailDto, ReplenishmentProductStockDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import type { ReplenishmentOrderDetailDto, ReplenishmentProductStockColorDto, ReplenishmentProductStockDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
+import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
 import { buildReplenishmentMatrixGroups, formatBeijingTime } from '../../../replenishment/print-a4.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
+import { ProductCandidatePreview } from '../products/preview.tsx';
 import { DocumentDetailBack } from './document-detail-back.tsx';
 import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-footer.tsx';
-import { SourceSingle } from './source-controls.tsx';
+import { FinderMatch } from './product-finder-presentation.tsx';
+import { ProposalTrigger } from './proposal-picker.tsx';
 import { ReplenishmentLogisticsModal, ReplenishmentPrintModal, ReplenishmentShipModal, ReplenishmentTransferModal } from './replenishment-modals.tsx';
+import { SourceSingle } from './source-controls.tsx';
 
 interface PendingTransferDraftReq { ownerAccountId: string; sig: string; key: string; lines: readonly { readonly skuId: string; readonly quantity: number }[] }
 const transferReqStorageKey = (accountId: string, orderId: string) => `naijue.replenish.transfer.req.${accountId}.${orderId}`;
@@ -32,7 +36,7 @@ function saveTransferReqKey(accountId: string, orderId: string, val: PendingTran
   } catch {}
 }
 
-export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; scope: ReadScope; httpOptions: HttpQueryOptions; client: ReplenishmentHttpClient; newRequestKey: () => string; onWritingChange?: (writing: boolean) => void; onWithdrawFailed?: (item: { id: string; number: string }) => void; onWithdrawSucceeded?: (id: string) => void; back: () => void; openTransferEdit: (transferId: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
+export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; scope: ReadScope; httpOptions: HttpQueryOptions; client: ReplenishmentHttpClient; viewProduct?: (product: { id: string; label: string }) => void; newRequestKey: () => string; onWritingChange?: (writing: boolean) => void; onWithdrawFailed?: (item: { id: string; number: string }) => void; onWithdrawSucceeded?: (id: string) => void; back: () => void; openTransferEdit: (transferId: string) => void; onWithdrawnToEdit: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
   const isSales = p.role === 'SALESPERSON';
   const [order, setOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [error, setError] = useState(''), [tick, setTick] = useState(0);
   const [shipOpen, setShipOpen] = useState(false), [printOpen, setPrintOpen] = useState(false), [logisticsOpen, setLogisticsOpen] = useState(false), [transferOpen, setTransferOpen] = useState(false);
@@ -176,29 +180,41 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
             {!groups.length ? (
               <div style={{ padding: 28, textAlign: 'center', color: '#86909c', fontSize: 13 }}>本单无具体款号明细，请查看上方备注需求</div>
             ) : groups.map(g => (
-              <section key={g.groupKey} className="mx-section" style={{ '--mx-table-width': `${440 + g.sizes.length * 56}px` } as CSSProperties}>
+              <section key={g.groupKey} className="mx-section" style={{ '--mx-table-width': `${(p.viewProduct ? 564 : 496) + g.sizes.length * 56}px` } as CSSProperties}>
                 <table className="mx-table">
                   <colgroup>
                     <col style={{ width: 280 }} />
-                    <col style={{ width: 96 }} />
+                    <col style={{ width: 76 }} />
+                    <col style={{ width: 88 }} />
                     {g.sizes.map(sz => <col key={sz} style={{ width: 56 }} />)}
-                    <col style={{ width: 64 }} />
+                    <col style={{ width: 52 }} />
+                    {p.viewProduct && <col style={{ width: 68 }} />}
                   </colgroup>
                   <thead>
                     <tr>
                       <th className="mx-product">款号／商品名称</th>
                       <th className="tc-color mx-color">颜色</th>
+                      <th className="mx-fit-col">版型</th>
                       {g.sizes.map(sz => <th key={sz} data-size-id={sz} style={{ textAlign: 'center' }}>{sz}</th>)}
-                      <th className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', width: 72, minWidth: 72, maxWidth: 72 }}>小计</th>
+                      <th className="tc-subtotal">小计</th>
+                      {p.viewProduct && <th className="ui-action-cell">操作</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {g.rows.map(r => (
-                      <tr key={`${r.productId}-${r.colorLabel}`}>
+                      <tr key={`${r.productId}-${r.colorName}-${r.fitName ?? ''}`}>
                         <td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td>
-                        <td className="tc-color mx-color">{r.colorLabel}</td>
+                        <td className="tc-color mx-color">{r.colorName}</td>
+                        <td className="mx-fit-col">{r.fitName || '—'}</td>
                         {g.sizes.map(sz => <td key={sz} style={{ textAlign: 'center', fontWeight: r.qtyBySize[sz] ? 600 : 400 }}>{r.qtyDisplayBySize[sz] || ''}</td>)}
-                        <td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', width: 72, minWidth: 72, maxWidth: 72, fontWeight: 600 }}>{r.totalQuantity}</td>
+                        <td className="tc-subtotal" style={{ fontWeight: 600 }}>{r.totalQuantity}</td>
+                        {p.viewProduct && (
+                          <td className="ui-action-cell">
+                            <div className="mx-actions">
+                              <button type="button" className="btn" data-t="detail" data-document-product onClick={() => p.viewProduct?.({ id: r.productId, label: `${r.productCode} ${r.productName}` })}>查看</button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -224,6 +240,7 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
 
 interface EditorRow { readonly productId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string | null; readonly sizes: readonly { readonly skuId: string; readonly sizeName: string; readonly stock: string | null }[] }
 
+const DEFAULT_EMPTY_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL'];
 const TOP_ORDER = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL', '无尺码'];
 const sizeRank = (name: string): number => {
   const idx = TOP_ORDER.indexOf(name);
@@ -232,18 +249,21 @@ const sizeRank = (name: string): number => {
   if (Number.isFinite(num)) return 100 + num;
   return 1000;
 };
-function groupEditorRows(rows: readonly EditorRow[]): readonly { readonly key: string; readonly sizeNames: readonly string[]; readonly items: readonly { readonly row: EditorRow; readonly index: number }[] }[] {
-  const buckets = new Map<string, { sizes: Set<string>; items: { row: EditorRow; index: number }[] }>();
+const sizeBucketKey = (sizes: readonly { readonly sizeName: string }[]): 'tops' | 'numeric' | 'other' => {
+  const isNum = sizes.length > 0 && sizes.every(s => /^\d{2}$/.test(s.sizeName));
+  if (isNum) return 'numeric';
+  return sizes.some(s => TOP_ORDER.includes(s.sizeName)) ? 'tops' : 'other';
+};
+function groupEditorRows(rows: readonly EditorRow[]): readonly { readonly key: 'tops' | 'numeric' | 'other'; readonly sizeNames: readonly string[]; readonly items: readonly { readonly row: EditorRow; readonly index: number }[] }[] {
+  const buckets = new Map<'tops' | 'numeric' | 'other', { sizes: Set<string>; items: { row: EditorRow; index: number }[] }>();
   rows.forEach((row, index) => {
-    const isNum = row.sizes.length > 0 && row.sizes.every(s => /^\d{2}$/.test(s.sizeName));
-    const isTop = !isNum && row.sizes.some(s => TOP_ORDER.includes(s.sizeName));
-    const key = isTop ? 'tops' : isNum ? 'numeric' : 'other';
+    const key = sizeBucketKey(row.sizes);
     if (!buckets.has(key)) buckets.set(key, { sizes: new Set(), items: [] });
     const b = buckets.get(key)!;
     for (const s of row.sizes) b.sizes.add(s.sizeName);
     b.items.push({ row, index });
   });
-  return ['tops', 'numeric', 'other'].filter(k => buckets.has(k)).map(k => {
+  return (['tops', 'numeric', 'other'] as const).filter(k => buckets.has(k)).map(k => {
     const b = buckets.get(k)!;
     return { key: k, sizeNames: [...b.sizes].sort((a, z) => sizeRank(a) - sizeRank(z) || a.localeCompare(z)), items: b.items };
   });
@@ -274,16 +294,41 @@ function removeErpPendingCreate(accountId: string, key: string) {
   try { window.localStorage.removeItem(`${erpPendingCreatePrefix(accountId)}${key}`); } catch {}
 }
 
-export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
+function mergeColorRow(baseRows: readonly EditorRow[], baseQty: Readonly<Record<string, number>>, pr: ReplenishmentProductStockDto, col: ReplenishmentProductStockColorDto, addQty: Readonly<Record<string, number>>): { rows: EditorRow[]; qtyBySku: Record<string, number> } {
+  const nextRows = [...baseRows], nextQty: Record<string, number> = { ...baseQty };
+  const colSkus = new Set(col.sizes.map(s => s.skuId));
+  const idx = nextRows.findIndex(r => (r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName) || r.sizes.some(s => colSkus.has(s.skuId)));
+  const fresh = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
+  if (idx >= 0) {
+    const prev = nextRows[idx]!, merged = [...fresh];
+    for (const ps of prev.sizes) if (!merged.some(s => s.skuId === ps.skuId)) merged.push(ps);
+    nextRows[idx] = { productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: merged };
+  } else {
+    nextRows.push({ productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: fresh });
+  }
+  for (const [skuId, q] of Object.entries(addQty)) {
+    if (q > 0) nextQty[skuId] = Math.min(9999, (nextQty[skuId] ?? 0) + q);
+  }
+  return { rows: nextRows, qtyBySku: nextQty };
+}
+
+export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; productReader: ProductReadOnlyReader; viewProduct?: (product: { id: string; label: string }) => void; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
   const isSales = p.role === 'SALESPERSON';
   const savedPending = useRef(p.initialPrefill ? null : loadErpPendingCreate(p.accountId)).current;
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [hallId, setHallId] = useState(savedPending?.hallId ?? p.initialPrefill?.hallId ?? p.defaultHallId ?? '');
   const [authorName, setAuthorName] = useState(savedPending?.authorName ?? p.initialPrefill?.authorName ?? p.defaultAuthorName), [note, setNote] = useState(savedPending?.note ?? p.initialPrefill?.note ?? '');
-  const [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [rows, setRows] = useState<EditorRow[]>(() => savedPending?.rows ?? []), [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
-  const timer = useRef<number | undefined>(undefined), submitKey = useRef(savedPending?.key ?? `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [searchLoading, setSearchLoading] = useState(false), [previewId, setPreviewId] = useState<string | null>(null);
+  const [anchor, setAnchor] = useState<'PRODUCT' | 'color' | 'fit' | null>(null);
+  const [pendingProd, setPendingProd] = useState<ReplenishmentProductStockDto | null>(null), [pendingColor, setPendingColor] = useState(''), [pendingFit, setPendingFit] = useState<string | null>(null), [pendingQty, setPendingQty] = useState<Record<string, number>>({});
+  const [editSpec, setEditSpec] = useState<{ rowIndex: number; kind: 'color' | 'fit' } | null>(null);
+  const [cacheTick, setCacheTick] = useState(0);
+  const [rows, setRows] = useState<EditorRow[]>(() => savedPending?.rows ?? []), [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
+  const timer = useRef<number | undefined>(undefined), searchSeq = useRef(0), submitKey = useRef(savedPending?.key ?? `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const rootRef = useRef<HTMLElement>(null), productInputRef = useRef<HTMLInputElement>(null);
+  const productCacheRef = useRef<Map<string, ReplenishmentProductStockDto>>(new Map());
 
   useEffect(() => { p.onWritingChange?.(submitting || pendingSubmit); }, [submitting, pendingSubmit]);
-  useEffect(() => { if (!pendingSubmit) submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingSubmit]);
+  useEffect(() => { if (!pendingSubmit) submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingQty, pendingSubmit]);
   useEffect(() => { void p.client.listStores(p.scope.signal).then(r => { if (!p.scope.signal.aborted) { setStores(r.stores); if (!hallId && r.stores[0]) setHallId(r.stores[0].hallId); } }, () => {}); }, [p.scope]);
   useEffect(() => {
     if (!p.initialPrefill?.lines.length) return;
@@ -300,32 +345,170 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     void Promise.allSettled(codes.map(c => p.client.searchProductStock(c, p.scope.signal))).then(rs => {
       if (p.scope.signal.aborted) return;
       const merged = new Map(baseMap);
-      for (const r of rs) if (r.status === 'fulfilled') for (const pr of r.value.items) if (codes.includes(pr.productCode)) for (const col of pr.colors) {
-        const k = `${pr.productId}|${col.colorName}|${col.fitName ?? ''}`, prev = merged.get(k);
-        if (!prev) continue;
-        const sizes = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
-        for (const ps of prev.sizes) if (!sizes.some(s => s.skuId === ps.skuId)) sizes.push(ps);
-        merged.set(k, { ...prev, sizes });
+      for (const r of rs) if (r.status === 'fulfilled') for (const pr of r.value.items) {
+        productCacheRef.current.set(pr.productId, pr);
+        if (codes.includes(pr.productCode)) for (const col of pr.colors) {
+          const k = `${pr.productId}|${col.colorName}|${col.fitName ?? ''}`, prev = merged.get(k);
+          if (!prev) continue;
+          const sizes = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
+          for (const ps of prev.sizes) if (!sizes.some(s => s.skuId === ps.skuId)) sizes.push(ps);
+          merged.set(k, { ...prev, sizes });
+        }
       }
       setRows(cur => cur.map(row => merged.get(`${row.productId}|${row.colorName}|${row.fitName ?? ''}`) ?? row));
+      setCacheTick(t => t + 1);
     });
   }, [p.initialPrefill]);
 
   const formLocked = submitting || pendingSubmit;
-  const onSearch = (v: string) => { if (formLocked) return; setSearch(v); window.clearTimeout(timer.current); const q = v.trim(); if (!q) { setSuggestions([]); return; } timer.current = window.setTimeout(() => { void p.client.searchProductStock(q, p.scope.signal).then(r => setSuggestions(r.items), () => {}); }, 180); };
-  const addProd = (pr: ReplenishmentProductStockDto) => { if (formLocked) return; setSuggestions([]); setSearch(''); setRows(old => { const next = [...old]; for (const col of pr.colors) { const colSkus = new Set(col.sizes.map(s => s.skuId)); const idx = next.findIndex(r => (r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName) || r.sizes.some(s => colSkus.has(s.skuId))); const fresh = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock })); if (idx >= 0) { const prev = next[idx]!; const merged = [...fresh]; for (const ps of prev.sizes) if (!merged.some(s => s.skuId === ps.skuId)) merged.push(ps); next[idx] = { productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: merged }; } else { next.push({ productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: fresh }); } } return next; }); };
-  const visibleSkus = new Set(rows.flatMap(r => r.sizes.map(s => s.skuId)));
-  const storeName = stores.find(s => s.hallId === hallId)?.hallName ?? '';
-  const totalQty = Object.entries(qtyBySku).reduce((a, [id, q]) => a + (visibleSkus.has(id) ? q : 0), 0);
-  const styleCount = new Set(rows.filter(r => r.sizes.some(s => (qtyBySku[s.skuId] ?? 0) > 0)).map(r => r.productId)).size;
+  const focusProduct = () => requestAnimationFrame(() => { productInputRef.current?.focus({ preventScroll: true }); productInputRef.current?.select(); });
+  const runSearch = (q: string) => {
+    window.clearTimeout(timer.current);
+    const trimmed = q.trim();
+    if (!trimmed) { setSuggestions([]); setSearchLoading(false); return; }
+    const seq = ++searchSeq.current;
+    setSearchLoading(true);
+    timer.current = window.setTimeout(() => {
+      void p.client.searchProductStock(trimmed, p.scope.signal).then(r => {
+        if (p.scope.signal.aborted || seq !== searchSeq.current) return;
+        for (const pr of r.items) productCacheRef.current.set(pr.productId, pr);
+        setSuggestions(r.items);
+        setPreviewId(cur => (cur && r.items.some(i => i.productId === cur) ? cur : (r.items[0]?.productId ?? null)));
+        setSearchLoading(false);
+      }, () => { if (!p.scope.signal.aborted && seq === searchSeq.current) setSearchLoading(false); });
+    }, 160);
+  };
+  const onSearchChange = (v: string) => {
+    if (formLocked) return;
+    setSearch(v);
+    if (pendingProd) { setPendingProd(null); setPendingColor(''); setPendingFit(null); setPendingQty({}); }
+    setEditSpec(null);
+    if (v.trim()) { setAnchor('PRODUCT'); runSearch(v); } else { setAnchor(null); setSuggestions([]); setSearchLoading(false); }
+  };
+  const chooseProduct = (pr: ReplenishmentProductStockDto) => {
+    if (formLocked) return;
+    productCacheRef.current.set(pr.productId, pr);
+    const first = pr.colors[0];
+    setPendingProd(pr);
+    setPendingColor(first?.colorName ?? '');
+    setPendingFit(first?.fitName ?? null);
+    setPendingQty({});
+    setSearch(pr.productCode);
+    setAnchor(null);
+    requestAnimationFrame(() => {
+      const target = rootRef.current?.querySelector<HTMLElement>('[data-replenish-pending="true"]') ?? rootRef.current?.querySelector<HTMLElement>('[data-replenish-spec="color"]');
+      target?.focus({ preventScroll: true });
+    });
+  };
+  const clearPending = () => { setPendingProd(null); setPendingColor(''); setPendingFit(null); setPendingQty({}); setSearch(''); setAnchor(null); };
+
+  const activePendingCol: ReplenishmentProductStockColorDto | null = pendingProd
+    ? (pendingProd.colors.find(c => c.colorName === pendingColor && c.fitName === pendingFit) ?? pendingProd.colors.find(c => c.colorName === pendingColor) ?? pendingProd.colors[0] ?? null)
+    : null;
+  const commitPending = (nextFocusSize?: string) => {
+    if (!pendingProd || !activePendingCol) return false;
+    const hasPositive = Object.values(pendingQty).some(q => q > 0);
+    if (!hasPositive) return false;
+    const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
+    const rowKey = `${pendingProd.productId}|${activePendingCol.colorName}|${activePendingCol.fitName ?? ''}`;
+    setRows(merged.rows);
+    setQtyBySku(merged.qtyBySku);
+    clearPending();
+    requestAnimationFrame(() => {
+      if (nextFocusSize) {
+        const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-replenish-row][data-replenish-size]') ?? []).find(i => i.dataset.replenishRow === rowKey && i.dataset.replenishSize === nextFocusSize);
+        if (el) { el.focus({ preventScroll: true }); el.select(); return; }
+      }
+      focusProduct();
+    });
+    return true;
+  };
+
+  const openRowSpec = (rowIndex: number, kind: 'color' | 'fit') => {
+    if (formLocked) return;
+    setAnchor(null);
+    const r = rows[rowIndex];
+    if (!r) return;
+    setEditSpec(cur => (cur?.rowIndex === rowIndex && cur.kind === kind ? null : { rowIndex, kind }));
+    if (!productCacheRef.current.has(r.productId)) {
+      void p.client.searchProductStock(r.productCode, p.scope.signal).then(res => {
+        if (p.scope.signal.aborted) return;
+        for (const pr of res.items) productCacheRef.current.set(pr.productId, pr);
+        setCacheTick(t => t + 1);
+      }, () => {});
+    }
+  };
+  const applyRowSpecChange = (rowIndex: number, kind: 'color' | 'fit', nextVal: string | null) => {
+    const r = rows[rowIndex], pr = r ? productCacheRef.current.get(r.productId) : undefined;
+    if (!r || !pr) { setEditSpec(null); return; }
+    const targetCol = kind === 'color'
+      ? (pr.colors.find(c => c.colorName === nextVal && c.fitName === r.fitName) ?? pr.colors.find(c => c.colorName === nextVal))
+      : pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
+    if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) { setEditSpec(null); return; }
+    const qtyBySizeName = new Map<string, number>();
+    for (const s of r.sizes) { const q = qtyBySku[s.skuId] ?? 0; if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q); }
+    const oldSkus = new Set(r.sizes.map(s => s.skuId));
+    const remaining = rows.filter((_, i) => i !== rowIndex);
+    const keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId)));
+    const cleanedQty: Record<string, number> = { ...qtyBySku };
+    for (const sid of oldSkus) if (!keepSkus.has(sid)) delete cleanedQty[sid];
+    const mappedAdd: Record<string, number> = {};
+    for (const ns of targetCol.sizes) {
+      const q = qtyBySizeName.get(ns.sizeName) ?? 0;
+      if (q > 0 && mappedAdd[ns.skuId] === undefined) { mappedAdd[ns.skuId] = q; qtyBySizeName.delete(ns.sizeName); }
+    }
+    const merged = mergeColorRow(remaining, cleanedQty, pr, targetCol, mappedAdd);
+    setRows(merged.rows);
+    setQtyBySku(merged.qtyBySku);
+    setEditSpec(null);
+  };
+
+  const handleQtyKey = (event: KeyboardEvent<HTMLInputElement>, isPendingCell: boolean) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (!['Enter', 'Tab'].includes(event.key)) return;
+    event.preventDefault();
+    const selector = isPendingCell ? 'input[data-replenish-pending="true"]:not([disabled])' : 'input[data-replenish-qty="true"]:not([data-replenish-pending]):not([disabled])';
+    const inputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>(selector) ?? []);
+    const next = inputs[inputs.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
+    if (isPendingCell && event.currentTarget.value !== '' && event.currentTarget.value !== '0') {
+      commitPending(next?.dataset.replenishSize ?? event.currentTarget.dataset.replenishSize);
+      return;
+    }
+    (next ?? productInputRef.current)?.focus();
+    next?.select();
+  };
+
   const sections = groupEditorRows(rows);
+  const pendingBucket = activePendingCol ? sizeBucketKey(activePendingCol.sizes) : null;
+  const lastSec = sections.at(-1);
+  const dockInLast = !pendingProd || (lastSec !== undefined && pendingBucket === lastSec.key);
+  const pendingSizeNames = activePendingCol ? [...new Set(activePendingCol.sizes.map(s => s.sizeName))].sort((a, z) => sizeRank(a) - sizeRank(z) || a.localeCompare(z)) : DEFAULT_EMPTY_SIZES;
+  const dockSizes = !rows.length && !pendingProd ? DEFAULT_EMPTY_SIZES : (dockInLast && lastSec ? [...new Set([...lastSec.sizeNames, ...(activePendingCol ? activePendingCol.sizes.map(s => s.sizeName) : [])])].sort((a, z) => sizeRank(a) - sizeRank(z) || a.localeCompare(z)) : pendingSizeNames);
+  const visibleSkus = new Set([...rows.flatMap(r => r.sizes.map(s => s.skuId)), ...(activePendingCol ? activePendingCol.sizes.map(s => s.skuId) : [])]);
+  const storeName = stores.find(s => s.hallId === hallId)?.hallName ?? '';
+  const pendingTotal = activePendingCol ? activePendingCol.sizes.reduce((a, s) => a + (pendingQty[s.skuId] ?? 0), 0) : 0;
+  const totalQty = Object.entries(qtyBySku).reduce((a, [id, q]) => a + (visibleSkus.has(id) ? q : 0), 0) + pendingTotal;
+  const styleIds = new Set(rows.filter(r => r.sizes.some(s => (qtyBySku[s.skuId] ?? 0) > 0)).map(r => r.productId));
+  if (pendingProd && pendingTotal > 0) styleIds.add(pendingProd.productId);
+  const styleCount = styleIds.size;
+
   const submit = async () => {
-    const items = Object.entries(qtyBySku).filter(([id, q]) => visibleSkus.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity }));
+    let finalRows = rows, finalQty = qtyBySku;
+    if (pendingProd && activePendingCol && Object.values(pendingQty).some(q => q > 0)) {
+      const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
+      finalRows = merged.rows;
+      finalQty = merged.qtyBySku;
+      setRows(finalRows);
+      setQtyBySku(finalQty);
+      clearPending();
+    }
+    const finalVisible = new Set(finalRows.flatMap(r => r.sizes.map(s => s.skuId)));
+    const items = Object.entries(finalQty).filter(([id, q]) => finalVisible.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity }));
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
     setSubmitting(true); setPendingSubmit(true); p.onWritingChange?.(true);
     const reqKey = submitKey.current;
-    saveErpPendingCreate(p.accountId, { key: reqKey, hallId, authorName, note, rows, qtyBySku });
+    saveErpPendingCreate(p.accountId, { key: reqKey, hallId, authorName, note, rows: finalRows, qtyBySku: finalQty });
     let stillPending = true;
     try {
       const r = await p.client.createOrder({ hallId, authorName, note, clientRequestKey: reqKey, items });
@@ -336,30 +519,282 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       p.notify(r.order.status === 'WITHDRAWN' ? `原补货单 ${r.order.number} 已创建并已撤回` : `已提交补货单 ${r.order.number}`); p.onWritingChange?.(false); p.onCreated(r.order);
     } catch (e) {
       if (e instanceof HttpQueryError && e.kind === 'unauthenticated') {
-        stillPending = false;
-        setPendingSubmit(false);
-        p.onWritingChange?.(false);
-        p.denied(e);
-        return;
+        stillPending = false; setPendingSubmit(false); p.onWritingChange?.(false); p.denied(e); return;
       }
       const definitiveReject = (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429)
         || (e instanceof HttpQueryError && e.kind === 'forbidden');
       if (definitiveReject) {
-        stillPending = false;
-        removeErpPendingCreate(p.accountId, reqKey);
-        setPendingSubmit(false);
+        stillPending = false; removeErpPendingCreate(p.accountId, reqKey); setPendingSubmit(false);
       }
       p.notify(e instanceof Error ? e.message : '提交补货单失败');
     } finally { setSubmitting(false); if (!stillPending) p.onWritingChange?.(false); }
   };
 
+  const activePreview = suggestions.find(s => s.productId === previewId) ?? suggestions[0] ?? null;
+  const anchorWidth = productInputRef.current?.getBoundingClientRect().width ?? 280;
+  const finderWidth = Math.min(Math.max(anchorWidth + 390, 660), (typeof window !== 'undefined' ? window.innerWidth : 1280) - 16);
+  const pendingColorOptions = pendingProd ? [...new Set(pendingProd.colors.map(c => c.colorName))] : [];
+  const pendingFitOptions = pendingProd ? [...new Set(pendingProd.colors.filter(c => c.colorName === pendingColor).map(c => c.fitName))] : [];
+
+  const renderSpecPicker = (kind: 'color' | 'fit') => {
+    const opts = kind === 'color' ? pendingColorOptions : pendingFitOptions;
+    const currentVal = kind === 'color' ? pendingColor : (pendingFit ?? '');
+    const displayVal = kind === 'color' ? (pendingColor || '颜色') : (pendingProd ? (pendingFit || '默认') : '版型');
+    return (
+      <ProposalTrigger spec visible={anchor === kind} close={() => setAnchor(null)} popup={() => (
+        <div className="mx-spec-menu" style={{ position: 'relative', width: '100%' }} aria-label={`选择${kind === 'color' ? '颜色' : '版型'}`}>
+          <div className="mx-spec-menu-head">选择{kind === 'color' ? '颜色' : '版型'}<span>{opts.length} 项</span></div>
+          <div className="mx-spec-menu-options" role="listbox" aria-label={`可选${kind === 'color' ? '颜色' : '版型'}`}>
+            {opts.map(v => {
+              const label = v ?? '默认', selected = kind === 'color' ? v === currentVal : v === pendingFit;
+              return (
+                <button key={label} type="button" role="option" aria-selected={selected} onClick={() => {
+                  if (kind === 'color') {
+                    const cn = String(v);
+                    setPendingColor(cn);
+                    const firstFit = pendingProd?.colors.find(c => c.colorName === cn)?.fitName ?? null;
+                    setPendingFit(firstFit);
+                    setPendingQty({});
+                  } else {
+                    setPendingFit(v);
+                    setPendingQty({});
+                  }
+                  setAnchor(null);
+                  requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(kind === 'color' ? '[data-replenish-spec="fit"]' : '[data-replenish-pending="true"]')?.focus());
+                }}>{label}</button>
+              );
+            })}
+            {!opts.length && <p>本组暂无可用规格</p>}
+          </div>
+        </div>
+      )}>
+        <button type="button" className={'mx-spec-picker' + (pendingProd ? ' has-value' : '')} data-replenish-spec={kind} aria-label={`选择${kind === 'color' ? '颜色' : '版型'}`} aria-haspopup="listbox" aria-expanded={anchor === kind} disabled={formLocked || !pendingProd} onClick={() => { setEditSpec(null); setAnchor(cur => (cur === kind ? null : kind)); }}>
+          <span>{displayVal}</span>
+          <svg viewBox="0 0 12 12" aria-hidden><path d="m2 4 4 4 4-4" /></svg>
+        </button>
+      </ProposalTrigger>
+    );
+  };
+
+  const renderDraftRow = (sizeCols: readonly string[]) => (
+    <tr key="pending" className="mx-draft-row">
+      <td className="mx-product">
+        <ProposalTrigger width={finderWidth} visible={anchor === 'PRODUCT' && !formLocked} close={() => setAnchor(null)} popup={() => (
+          <div id="transfer-product-finder" className="product-finder pf-inventory-style" style={{ position: 'relative', width: '100%', '--pf-list-width': `${Math.min(anchorWidth, finderWidth - 220)}px` } as CSSProperties} role="dialog" aria-label="商品候选" onKeyDown={ev => {
+            if (ev.nativeEvent.isComposing) return;
+            if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); setAnchor(null); focusProduct(); }
+            if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+              const btns = Array.from(ev.currentTarget.querySelectorAll<HTMLButtonElement>('[data-transfer-candidate]'));
+              const idx = btns.indexOf(ev.target as HTMLButtonElement);
+              if (btns.length) { ev.preventDefault(); btns[(idx + (ev.key === 'ArrowDown' ? 1 : btns.length - 1) + btns.length) % btns.length]?.focus(); }
+            }
+          }}>
+            {!suggestions.length && searchLoading ? (
+              <div className="pf-list" style={{ padding: '12px 14px', fontSize: 12, color: '#86909c' }} role="status">正在查找…</div>
+            ) : (
+              <div className="pf-layout">
+                <div className="pf-results">
+                  <div className="pf-list" role="listbox">
+                    {suggestions.length > 0 && <div className="pf-heading"><span>商品款号</span><span>商品名称</span></div>}
+                    {suggestions.map((item, idx) => (
+                      <button key={item.productId} type="button" data-finder-option={idx} data-inline-option={idx} data-transfer-candidate role="option" aria-selected={activePreview?.productId === item.productId} onMouseDown={e => e.preventDefault()} onMouseEnter={() => setPreviewId(item.productId)} onFocus={() => setPreviewId(item.productId)} onClick={() => chooseProduct(item)}>
+                        <strong title={item.productCode}><FinderMatch text={item.productCode} search={search} /></strong>
+                        <span title={item.productName}>{item.productName}</span>
+                      </button>
+                    ))}
+                    {!suggestions.length && <p style={{ padding: '12px 14px', margin: 0, fontSize: 12, color: '#86909c' }}>没有匹配结果，请继续输入</p>}
+                  </div>
+                  <div style={{ padding: '4px 12px', fontSize: 11, color: '#86909c', background: '#fafafa', borderTop: '1px solid #f2f3f5' }}>
+                    {searchLoading ? '正在查找…' : `已加载 ${suggestions.length} 条`}
+                  </div>
+                </div>
+                {activePreview && (
+                  <aside className="pf-preview">
+                    <ProductCandidatePreview key={activePreview.productId} productId={activePreview.productId} reader={p.productReader} scope={p.scope} portal={document.body} onAccessFailure={p.denied} />
+                    <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e5e6eb', fontSize: 12, display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                      <small style={{ color: '#86909c', fontSize: 11, flexShrink: 0 }}>多立方余量</small>
+                      <strong style={{ color: '#165dff', fontWeight: 600 }}>共 {activePreview.totalStock === null ? '—' : activePreview.totalStock} 件</strong>
+                      {activePreview.colors.length > 0 && (
+                        <span style={{ color: '#4e5969', fontSize: 11 }}>
+                          （{activePreview.colors.map(c => {
+                            const cSum = c.sizes.every(s => s.stock !== null) ? c.sizes.reduce((acc, s) => acc + BigInt(s.stock!), 0n).toString() : '—';
+                            const fl = c.fitName && c.fitName !== '均码' && c.fitName !== '标准' ? `/${c.fitName}` : '';
+                            return `${c.colorName}${fl} ${cSum}`;
+                          }).join(' / ')}）
+                        </span>
+                      )}
+                    </div>
+                  </aside>
+                )}
+              </div>
+            )}
+          </div>
+        )}>
+          <div className={'mx-entry-identity' + (pendingProd ? ' has-product' : '')}>
+            <input ref={productInputRef} id="mx-transfer-search" className="tc-matrix-product-input" type="text" autoComplete="off" spellCheck={false} role="combobox" aria-expanded={anchor === 'PRODUCT'} aria-label="商品款号 / 名称 / 条码" placeholder="商品款号 / 名称 / 条码" disabled={formLocked} value={search} onChange={e => onSearchChange(e.target.value)} onFocus={() => { if (!pendingProd && search.trim()) { setAnchor('PRODUCT'); if (!suggestions.length) runSearch(search); } }} onKeyDown={ev => {
+              if (ev.nativeEvent.isComposing || ev.keyCode === 229) return;
+              if (ev.key === 'Enter' || ev.key === 'ArrowDown') {
+                ev.preventDefault();
+                if (anchor === 'PRODUCT') {
+                  const opts = rootRef.current?.ownerDocument.querySelectorAll<HTMLButtonElement>('[data-transfer-candidate]');
+                  if (ev.key === 'Enter' && opts?.length === 1) opts[0]?.click();
+                  else opts?.[0]?.focus();
+                } else if (ev.key === 'Enter' && search.trim()) { setAnchor('PRODUCT'); runSearch(search); }
+              } else if (ev.key === 'Escape') { ev.preventDefault(); setAnchor(null); }
+            }} />
+            {pendingProd && <span className="mx-inline-name" title={pendingProd.productName}>{pendingProd.productName}</span>}
+          </div>
+        </ProposalTrigger>
+      </td>
+      <td className="tc-color mx-color">{renderSpecPicker('color')}</td>
+      <td className="mx-fit-col">{renderSpecPicker('fit')}</td>
+      {sizeCols.map(szName => {
+        const matched = activePendingCol ? activePendingCol.sizes.filter(s => s.sizeName === szName) : [];
+        if (!matched.length) return <td key={szName} className="mx-size-gap" />;
+        return (
+          <td key={szName} style={{ textAlign: 'center', verticalAlign: 'bottom', paddingTop: 3, paddingBottom: 3 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>
+              {matched.map(sz => {
+                const v = pendingQty[sz.skuId] ?? 0, over = sz.stock !== null && BigInt(v) > BigInt(sz.stock);
+                return (
+                  <div key={sz.skuId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+                    <span style={{ fontSize: 10, color: '#a9aeb8', lineHeight: '11px' }}>余{sz.stock === null ? '—' : sz.stock}</span>
+                    <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-pending="true" data-replenish-size={szName} aria-label={`${pendingProd?.productCode ?? ''} ${pendingColor} ${pendingFit ?? ''} ${szName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, true)} onBlur={e => {
+                      const next = e.relatedTarget as HTMLElement | null;
+                      if (next?.id === 'mx-transfer-search' || next?.closest('.mx-draft-row') || next?.closest('[data-replenish-spec]')) return;
+                      if (Object.values(pendingQty).some(q => q > 0)) commitPending();
+                    }} onChange={e => {
+                      const raw = e.target.value.trim();
+                      if (raw === '') setPendingQty(o => ({ ...o, [sz.skuId]: 0 }));
+                      else if (/^\d{1,4}$/.test(raw)) setPendingQty(o => ({ ...o, [sz.skuId]: Number(raw) }));
+                    }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} />
+                  </div>
+                );
+              })}
+            </div>
+          </td>
+        );
+      })}
+      <td className="tc-subtotal">{pendingTotal || ''}</td>
+      <td className="ui-action-cell">
+        {pendingProd && (
+          <div className="mx-actions">
+            {p.viewProduct && <button type="button" className="btn" data-t="detail" data-document-product disabled={formLocked} onClick={() => p.viewProduct?.({ id: pendingProd.productId, label: `${pendingProd.productCode} ${pendingProd.productName}` })}>查看</button>}
+            <button type="button" className="btn" disabled={formLocked} onClick={() => { clearPending(); focusProduct(); }}>删除</button>
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+
+  const renderCommittedRow = (r: EditorRow, ri: number, sizeCols: readonly string[]) => {
+    void cacheTick;
+    const rt = r.sizes.reduce((a, s) => a + (qtyBySku[s.skuId] ?? 0), 0);
+    const rowKey = `${r.productId}|${r.colorName}|${r.fitName ?? ''}`;
+    const cachedProd = productCacheRef.current.get(r.productId);
+    const colorChoices = cachedProd ? [...new Set(cachedProd.colors.map(c => c.colorName))] : [r.colorName];
+    const fitChoices = cachedProd ? [...new Set(cachedProd.colors.filter(c => c.colorName === r.colorName).map(c => c.fitName))] : [r.fitName];
+    return (
+      <tr key={rowKey} data-mx-row={rowKey}>
+        <td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td>
+        <td className="tc-color mx-color">
+          <ProposalTrigger spec visible={editSpec?.rowIndex === ri && editSpec.kind === 'color'} close={() => setEditSpec(null)} popup={() => (
+            <div className="mx-spec-menu" style={{ position: 'relative', width: '100%' }} aria-label="选择颜色">
+              <div className="mx-spec-menu-head">选择颜色<span>{colorChoices.length} 项</span></div>
+              <div className="mx-spec-menu-options" role="listbox">
+                {colorChoices.map(cn => (
+                  <button key={cn} type="button" role="option" aria-selected={cn === r.colorName} onClick={() => applyRowSpecChange(ri, 'color', cn)}>{cn}</button>
+                ))}
+              </div>
+            </div>
+          )}>
+            <button type="button" className="mx-spec-edit" disabled={formLocked} onClick={() => openRowSpec(ri, 'color')}>
+              <span className="mx-spec-edit-value">{r.colorName}</span>
+              <span className="mx-spec-edit-mark" aria-hidden>改</span>
+            </button>
+          </ProposalTrigger>
+        </td>
+        <td className="mx-fit-col">
+          <ProposalTrigger spec visible={editSpec?.rowIndex === ri && editSpec.kind === 'fit'} close={() => setEditSpec(null)} popup={() => (
+            <div className="mx-spec-menu" style={{ position: 'relative', width: '100%' }} aria-label="选择版型">
+              <div className="mx-spec-menu-head">选择版型<span>{fitChoices.length} 项</span></div>
+              <div className="mx-spec-menu-options" role="listbox">
+                {fitChoices.map(fn => {
+                  const lbl = fn ?? '默认';
+                  return <button key={lbl} type="button" role="option" aria-selected={fn === r.fitName} onClick={() => applyRowSpecChange(ri, 'fit', fn)}>{lbl}</button>;
+                })}
+              </div>
+            </div>
+          )}>
+            <button type="button" className="mx-spec-edit" disabled={formLocked} onClick={() => openRowSpec(ri, 'fit')}>
+              <span className="mx-spec-edit-value">{r.fitName || '默认'}</span>
+              <span className="mx-spec-edit-mark" aria-hidden>改</span>
+            </button>
+          </ProposalTrigger>
+        </td>
+        {sizeCols.map(szName => {
+          const matched = r.sizes.filter(s => s.sizeName === szName);
+          if (!matched.length) return <td key={szName} className="mx-size-gap" />;
+          return (
+            <td key={szName} style={{ textAlign: 'center', verticalAlign: 'bottom', paddingTop: 3, paddingBottom: 3 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>
+                {matched.map(sz => {
+                  const v = qtyBySku[sz.skuId] ?? 0, over = sz.stock !== null && BigInt(v) > BigInt(sz.stock);
+                  return (
+                    <div key={sz.skuId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+                      <span style={{ fontSize: 10, color: '#a9aeb8', lineHeight: '11px' }}>余{sz.stock === null ? '—' : sz.stock}</span>
+                      <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-row={rowKey} data-replenish-size={szName} aria-label={`${r.productCode} ${r.colorName} ${r.fitName ?? ''} ${sz.sizeName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, false)} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} />
+                    </div>
+                  );
+                })}
+              </div>
+            </td>
+          );
+        })}
+        <td className="tc-subtotal">{rt || ''}</td>
+        <td className="ui-action-cell">
+          <div className="mx-actions">
+            {p.viewProduct && <button type="button" className="btn" data-t="detail" data-document-product disabled={formLocked} onClick={() => p.viewProduct?.({ id: r.productId, label: `${r.productCode} ${r.productName}` })}>查看</button>}
+            <button disabled={formLocked} type="button" className="btn" onClick={() => { const remaining = rows.filter((_, i) => i !== ri), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId))), sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) if (!keepSkus.has(id)) delete n[id]; return n; }); setRows(remaining); }}>删除</button>
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
+  const renderMatrixTable = (sizeCols: readonly string[], body: ReactNode, key: string, dock = false) => (
+    <section key={key} className={'mx-section' + (dock ? ' mx-draft-dock' : '')} style={{ '--mx-table-width': `${592 + sizeCols.length * 56}px` } as CSSProperties}>
+      <table className="mx-table">
+        <colgroup>
+          <col style={{ width: 280 }} />
+          <col style={{ width: 76 }} />
+          <col style={{ width: 88 }} />
+          {sizeCols.map(sz => <col key={sz} style={{ width: 56 }} />)}
+          <col style={{ width: 52 }} />
+          <col style={{ width: 96 }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th className="mx-product">款号／商品名称</th>
+            <th className="tc-color mx-color">颜色</th>
+            <th className="mx-fit-col">版型</th>
+            {sizeCols.map(sz => <th key={sz} data-size-id={sz} style={{ textAlign: 'center' }}>{sz}</th>)}
+            <th className="tc-subtotal">小计</th>
+            <th className="ui-action-cell">操作</th>
+          </tr>
+        </thead>
+        <tbody>{body}</tbody>
+      </table>
+    </section>
+  );
+
   return (
-    <section className="tc-workbench tc-editor transfer-editor transfer-proposal-editor">
+    <section ref={rootRef} className="tc-workbench tc-editor transfer-editor transfer-proposal-editor">
       <div className="tc-head">
         <DocumentDetailBack onBack={p.back} disabled={formLocked} />
         <h1>新增补货单</h1>
         <span className="tc-status" data-document-status="pending">待处理</span>
-        <span id="tc-save-state">· {submitting ? '正在提交' : pendingSubmit ? '待确认提交结果' : rows.length > 0 || note.trim() ? '有未提交内容' : '未提交'}</span>
+        <span id="tc-save-state">· {submitting ? '正在提交' : pendingSubmit ? '待确认提交结果' : rows.length > 0 || pendingTotal > 0 || note.trim() ? '有未提交内容' : '未提交'}</span>
         <div className="actions">
           <button type="button" className="btn" disabled={formLocked} onClick={p.back}>取消</button>
           <button type="button" className="btn primary" disabled={submitting} onClick={() => void submit()}>{submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>
@@ -397,91 +832,26 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         <div className="tc-main">
           <div className="tc-section-head">
             <strong>补货明细</strong>
-            <span id="tc-lines-hint">输入货号添加款号，按尺码查看多立方余量并填写补货件数</span>
+            <span id="tc-lines-hint" />
           </div>
           <div id="tc-lines" className="mx-results" tabIndex={0} aria-label="补货数量矩阵，可横向与纵向滚动">
-            {sections.map(sec => (
-              <section key={sec.key} className="mx-section" style={{ '--mx-table-width': `${496 + sec.sizeNames.length * 60}px` } as CSSProperties}>
-                <table className="mx-table">
-                  <colgroup>
-                    <col style={{ width: 260 }} />
-                    <col style={{ width: 92 }} />
-                    {sec.sizeNames.map(sz => <col key={sz} style={{ width: 60 }} />)}
-                    <col style={{ width: 56 }} />
-                    <col style={{ width: 64 }} />
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      <th className="mx-product">款号／商品名称</th>
-                      <th className="tc-color mx-color">颜色</th>
-                      {sec.sizeNames.map(sz => <th key={sz} data-size-id={sz} style={{ textAlign: 'center' }}>{sz}</th>)}
-                      <th className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center' }}>小计</th>
-                      <th className="ui-action-cell">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sec.items.map(({ row: r, index: ri }) => {
-                      const rt = r.sizes.reduce((a, s) => a + (qtyBySku[s.skuId] ?? 0), 0);
-                      const cl = r.fitName && r.fitName !== '均码' && r.fitName !== '标准' ? `${r.colorName}/${r.fitName}` : r.colorName;
-                      return (
-                        <tr key={`${r.productId}-${r.colorName}-${r.fitName ?? ''}`}>
-                          <td className="mx-product"><span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span></td>
-                          <td className="tc-color mx-color">{cl}</td>
-                          {sec.sizeNames.map(szName => {
-                            const matched = r.sizes.filter(s => s.sizeName === szName);
-                            if (!matched.length) return <td key={szName} className="mx-size-gap" />;
-                            return (
-                              <td key={szName} style={{ textAlign: 'center', verticalAlign: 'bottom', paddingTop: 4, paddingBottom: 4 }}>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
-                                  {matched.map(sz => {
-                                    const v = qtyBySku[sz.skuId] ?? 0, over = sz.stock !== null && BigInt(v) > BigInt(sz.stock);
-                                    return (
-                                      <div key={sz.skuId}>
-                                        <div style={{ fontSize: 11, color: '#86909c', lineHeight: 1.2, marginBottom: 2 }}>余{sz.stock === null ? '—' : sz.stock}</div>
-                                        <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" aria-label={`${r.productCode} ${cl} ${sz.sizeName} 补货数量`} value={v || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} />
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </td>
-                            );
-                          })}
-                          <td className="tc-subtotal" style={{ position: 'static', right: 'auto', boxShadow: 'none', textAlign: 'center', fontWeight: 600 }}>{rt || ''}</td>
-                          <td className="ui-action-cell">
-                            <div className="mx-actions">
-                              <button disabled={formLocked} type="button" className="btn" onClick={() => { const remaining = rows.filter((_, i) => i !== ri), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId))), sids = new Set(r.sizes.map(s => s.skuId)); setQtyBySku(o => { const n = { ...o }; for (const id of sids) if (!keepSkus.has(id)) delete n[id]; return n; }); setRows(remaining); }}>删除</button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </section>
-            ))}
-
-            <section className="mx-section mx-draft-dock" style={{ overflow: 'visible' }}>
-              <div style={{ padding: '8px 12px', display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div style={{ position: 'relative', width: 340, maxWidth: '100%' }}>
-                  <input className="tc-matrix-product-input" type="text" disabled={formLocked} value={search} onChange={e => onSearch(e.target.value)} placeholder="商品款号 / 名称 / 条码（实时查多立方余量）" aria-label="商品款号 / 名称 / 条码" style={{ width: '100%', paddingRight: 26 }} />
-                  {search && <button type="button" onClick={() => { setSearch(''); setSuggestions([]); }} style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 0, background: 'transparent', cursor: 'pointer', color: '#86909c' }}>×</button>}
-                  {suggestions.length > 0 && (
-                    <div style={{ position: 'absolute', left: 0, right: 0, ...(rows.length > 0 ? { bottom: '100%', marginBottom: 4 } : { top: '100%', marginTop: 4 }), zIndex: 40, background: '#fff', border: '1px solid #e5e6eb', borderRadius: 6, boxShadow: '0 8px 24px rgba(0,0,0,0.12)', maxHeight: 260, overflowY: 'auto' }}>
-                      {suggestions.map(pr => (
-                        <button key={pr.productId} type="button" onMouseDown={e => { e.preventDefault(); addProd(pr); }} style={{ width: '100%', textAlign: 'left', padding: '8px 12px', border: 0, borderBottom: '1px solid #f2f3f5', background: '#fff', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                          <span><strong style={{ fontFamily: 'monospace' }}>{pr.productCode}</strong> <span style={{ color: '#86909c', marginLeft: 6 }}>{pr.productName}</span></span>
-                          <span style={{ color: '#86909c' }}>多立方余 {pr.totalStock === null ? '—' : pr.totalStock}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                {!rows.length && <span style={{ fontSize: 12, color: '#86909c' }}>输入货号或品名添加款号后，在上方尺码格直接填写补货件数</span>}
-              </div>
-            </section>
+            {sections.map((sec, si) => {
+              const isLast = si === sections.length - 1;
+              const cols = isLast && dockInLast ? dockSizes : sec.sizeNames;
+              return renderMatrixTable(
+                cols,
+                <>
+                  {sec.items.map(({ row, index }) => renderCommittedRow(row, index, cols))}
+                  {isLast && dockInLast && renderDraftRow(cols)}
+                </>,
+                sec.key,
+                isLast && dockInLast,
+              );
+            })}
+            {(!sections.length || !dockInLast) && renderMatrixTable(dockSizes, renderDraftRow(dockSizes), 'pending-dock', true)}
           </div>
           <div id="tc-totals" className="tc-foot tc-gold-footer">
-            <strong>{styleCount}款 {totalQty}件</strong>
+            <strong>{styleCount}款 {totalQty > 0 ? `${totalQty}件` : ''}</strong>
           </div>
         </div>
       </div>
