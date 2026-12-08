@@ -161,7 +161,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const openProductDetail = () => {
     if (!selectedProductId) return;
     setView('detail');
-    void loadProductDetail(selectedProductId);
+    void loadProductDetail(selectedProductId, undefined, false, true);
   };
 
   const switchDetailFit = (fitId: string) => {
