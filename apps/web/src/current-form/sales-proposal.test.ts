@@ -1307,7 +1307,6 @@ test('barcode scan hydrates minimumPrice so salesperson below-minimum check catc
     });
     const scanner = session.createScanner('OUT');
     assert.equal(await scanner.scan('0000123'), true);
-    await new Promise(resolve => setTimeout(resolve, 10));
     const scannedLine = session.getSnapshot().draft.lines[0]!;
     assert.equal(scannedLine.product.minimumPrice, '380.00');
     session.updateLine(scannedLine.key, { dealPrice: '300.00' });

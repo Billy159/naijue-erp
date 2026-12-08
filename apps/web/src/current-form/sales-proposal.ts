@@ -854,13 +854,27 @@ export class SalesProposalSession {
   get canScan(): boolean { return !this.#state.disposed && !!this.#reader.readBarcode; }
   readonly #loadingScanners = new Set<DocumentScanController>();
   createScanner(direction: 'IN' | 'OUT', inlineEntryKey?: string): DocumentScanController {
+    const scannedProducts = new WeakMap<object, { readonly product: CurrentFormProduct; readonly customerId: string | null }>();
     const controller = new DocumentScanController({ timeoutMs: 3_000, scope: this.#scope, ...(this.#onAccessFailure ? { onAccessFailure: this.#onAccessFailure } : {}),
       target: () => {
         const { hall, warehouse, businessType } = this.#state.draft;
         return this.canScan && !this.#state.lineEdit && !(direction === 'IN' && businessType === 'SALE' && !this.#savedSignedSale) && !(direction === 'OUT' && businessType === 'RETURN')
           ? { key: `${this.#revision}:${direction}`, context: hall && warehouse ? { kind: 'SALES', hallId: entityId('hall', hall.id), warehouseId: entityId('warehouse', warehouse.id) } : { kind: 'SALES_DRAFT' } } : null;
       },
-      resolve: (query, signal) => this.#reader.readBarcode!(query, signal),
+      resolve: async (query, signal) => {
+        const result = await this.#reader.readBarcode!(query, signal);
+        if (result.state !== 'FOUND' || signal.aborted) return result;
+        const expectedCustomerId = this.#state.draft.customer?.id ?? null;
+        const customerId = expectedCustomerId ? entityId('customer', expectedCustomerId) : undefined;
+        try {
+          const res = await this.#reader.readProducts({ context: this.#catalogueContext(), search: result.sku.productCode, page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, signal);
+          const found = res.items.find(item => item.id === result.sku.productId);
+          if (found) scannedProducts.set(result, { product: found, customerId: expectedCustomerId });
+        } catch {
+          // Non-fatal: server-side minimum price enforcement remains authoritative on APPROVE.
+        }
+        return result;
+      },
       apply: result => {
         const draft = this.#state.draft, matches = draft.lines.filter(row => row.sku?.id === result.sku.id && row.quantity.startsWith('-') === (direction === 'IN'));
         if (matches.length > 1) return { ok: false, message: '同规格有多条明细，请在原行明确修改数量；未选择或合并价格行。' };
@@ -869,14 +883,28 @@ export class SalesProposalSession {
         try {
           if (existing && !/^-?[1-9]\d{0,18}$/.test(existing.quantity)) throw Error();
           const next = existing ? (quantity(existing.quantity) + (direction === 'IN' ? -1n : 1n)).toString() : direction === 'IN' ? '-1' : '1'; quantity(next);
-          // Exact lookup supplies identity/names only. No retail/transaction price
-          // is inferred; the new row waits for an explicit price and native prepare.
-          const product: CurrentFormProduct = { id: result.sku.productId, code: result.sku.productCode, name: result.sku.productName, retailPrice: null, minimumPriceAvailability: 'UNAVAILABLE' };
+          // Exact lookup supplies identity/names; synchronous product metadata lookup
+          // hydrates minimumPrice (and reference/wholesale pricing for the same customer)
+          // before inserting the row so no background draft mutation can interrupt save/lineEdit.
+          const hydrated = scannedProducts.get(result);
+          const sameCustomer = !!hydrated && hydrated.customerId === (draft.customer?.id ?? null);
+          const product: CurrentFormProduct = {
+            id: result.sku.productId,
+            code: result.sku.productCode,
+            name: result.sku.productName,
+            retailPrice: hydrated?.product.retailPrice ?? null,
+            minimumPriceAvailability: 'UNAVAILABLE',
+            ...(hydrated?.product.minimumPrice !== undefined ? { minimumPrice: hydrated.product.minimumPrice } : {}),
+            ...(sameCustomer && hydrated.product.customerPrice !== undefined ? { customerPrice: hydrated.product.customerPrice } : {}),
+            ...(sameCustomer && hydrated.product.priceFallbackToRetail !== undefined ? { priceFallbackToRetail: hydrated.product.priceFallbackToRetail } : {}),
+            ...(sameCustomer && hydrated.product.wholesalePrices !== undefined ? { wholesalePrices: hydrated.product.wholesalePrices } : {}),
+            ...(sameCustomer && hydrated.product.lastDealPrice !== undefined ? { lastDealPrice: hydrated.product.lastDealPrice } : {}),
+            ...(sameCustomer && hydrated.product.lastDealDate !== undefined ? { lastDealDate: hydrated.product.lastDealDate } : {}),
+          };
           const lineKey = `local-line-${++this.#nextLine}`;
           const ok = this.#edit({ ...draft, lines: existing ? draft.lines.map(row => row === existing ? { ...row, quantity: next } : row)
             : [...draft.lines, { key: lineKey, sku: result.sku, product, quantity: next, dealPrice: '', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }] });
           if (ok && inlineEntryKey) this.clearEntry(direction, inlineEntryKey);
-          if (ok && !existing) void this.#hydrateScannedProduct(lineKey, result.sku.productId, result.sku.productCode);
           return { ok, message: ok ? `已录入 ${result.sku.skuCode}，数量 ${next}。${existing ? '' : '请填写成交价。'}` : '当前草稿已关闭，未录入。' };
         } catch { return { ok: false, message: '原行数量尚未有效或已达上限，请先修正原行；未覆盖输入。' }; }
       },
@@ -886,34 +914,6 @@ export class SalesProposalSession {
       else this.#loadingScanners.delete(controller);
     });
     return controller;
-  }
-  async #hydrateScannedProduct(lineKey: string, productId: string, productCode: string): Promise<void> {
-    if (this.#state.disposed || !this.#scope.active) return;
-    const expectedCustomerId = this.#state.draft.customer?.id ?? null;
-    const customerId = expectedCustomerId ? entityId('customer', expectedCustomerId) : undefined;
-    const context = this.#catalogueContext();
-    try {
-      const res = await this.#reader.readProducts({ context, search: productCode, page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, this.#scope.signal);
-      if (this.#state.disposed || !this.#scope.active || (this.#state.draft.customer?.id ?? null) !== expectedCustomerId) return;
-      const found = res.items.find(item => item.id === productId);
-      if (!found) return;
-      const currentLine = this.#state.draft.lines.find(row => row.key === lineKey);
-      if (!currentLine || currentLine.product.id !== productId) return;
-      const merged: CurrentFormProduct = {
-        ...currentLine.product,
-        ...(found.minimumPrice !== undefined ? { minimumPrice: found.minimumPrice } : {}),
-        ...(found.retailPrice !== null ? { retailPrice: found.retailPrice } : {}),
-        ...(found.customerPrice !== undefined ? { customerPrice: found.customerPrice } : {}),
-        ...(found.priceFallbackToRetail !== undefined ? { priceFallbackToRetail: found.priceFallbackToRetail } : {}),
-        ...(found.wholesalePrices !== undefined ? { wholesalePrices: found.wholesalePrices } : {}),
-        ...(found.lastDealPrice !== undefined ? { lastDealPrice: found.lastDealPrice } : {}),
-        ...(found.lastDealDate !== undefined ? { lastDealDate: found.lastDealDate } : {}),
-      };
-      const nextLines = this.#state.draft.lines.map(row => row.key === lineKey ? { ...row, product: merged } : row);
-      this.#publish({ draft: { ...this.#state.draft, lines: nextLines } });
-    } catch {
-      // Non-fatal: server-side minimum price enforcement remains authoritative on APPROVE.
-    }
   }
   #scanReadyToSave(): boolean {
     if (!this.#loadingScanners.size) return true;
