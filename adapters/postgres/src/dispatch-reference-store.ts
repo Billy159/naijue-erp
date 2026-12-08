@@ -32,7 +32,13 @@ function nullableNum(v: unknown): number | null {
 
 function dateStr(v: unknown): string | null {
   if (!v) return null;
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (v instanceof Date) {
+    if (Number.isNaN(v.getTime())) return null;
+    const y = v.getFullYear();
+    const m = String(v.getMonth() + 1).padStart(2, "0");
+    const d = String(v.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
   const s = String(v).trim();
   return s ? s.slice(0, 10) : null;
 }

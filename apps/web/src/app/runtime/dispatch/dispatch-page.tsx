@@ -149,7 +149,9 @@ export function DispatchReferencePage(p: {
   const [listData, setListData] = useState<DispatchReferenceListDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [metaError, setMetaError] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
+  const metaLoadedRef = useRef(false);
 
   // 28家门店下拉搜索框
   const [storeOpen, setStoreOpen] = useState(false);
@@ -158,6 +160,8 @@ export function DispatchReferencePage(p: {
 
   // 配货车
   const [cart, setCart] = useState<DispatchCartState>(() => loadCart(p.accountId));
+  const cartRef = useRef<DispatchCartState>(cart);
+  cartRef.current = cart;
   const [cartOpen, setCartOpen] = useState(false);
   const [activeCartHallId, setActiveCartHallId] = useState<string | null>(null);
   const [skuMatrix, setSkuMatrix] = useState<DispatchSkuMatrixResultDto | null>(null);
@@ -184,20 +188,28 @@ export function DispatchReferencePage(p: {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [storeOpen]);
 
-  // 读取元数据
+  // 读取元数据（失败点重试时若尚未加载成功也一并重拉）
   useEffect(() => {
+    if (metaLoadedRef.current) return;
     const ac = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ac.signal]);
+    setMetaError('');
     void p.client.getMeta(signal).then(
-      res => { if (!signal.aborted) setMeta(res); },
+      res => {
+        if (!signal.aborted) {
+          metaLoadedRef.current = true;
+          setMeta(res);
+          setMetaError('');
+        }
+      },
       err => {
         if (signal.aborted) return;
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-        else setError(err instanceof Error ? err.message : '基础资料读取失败');
+        else setMetaError(err instanceof Error ? err.message : '基础资料读取失败');
       },
     );
     return () => ac.abort();
-  }, [p.client, p.scope]);
+  }, [p.client, p.scope, reloadTick]);
 
   // 关键字防抖
   useEffect(() => {
@@ -492,9 +504,10 @@ export function DispatchReferencePage(p: {
       fromWarehouseId = skuMatrix.sourceWarehouseId;
       toWarehouseId = skuMatrix.targetWarehouseId;
       const withPending: DispatchCartState = {
-        ...cart,
+        ...cartRef.current,
         [targetHallId]: { ...entry, pendingTransfer: { sig, requestKey, businessDate, fromWarehouseId, toWarehouseId, lines } },
       };
+      cartRef.current = withPending;
       saveCart(p.accountId, withPending);
       setCart(withPending);
     }
@@ -510,8 +523,9 @@ export function DispatchReferencePage(p: {
         ...(toWarehouseId ? { toWarehouseId } : {}),
         note: `配货参考合单（发往${entry.hallName}）`,
       }, p.scope.signal);
-      const nextCart: Record<string, CartStoreEntry> = { ...cart };
+      const nextCart: Record<string, CartStoreEntry> = { ...cartRef.current };
       delete nextCart[targetHallId];
+      cartRef.current = nextCart;
       saveCart(p.accountId, nextCart);
       setCart(nextCart);
       p.onWritingChange?.(false);
@@ -528,6 +542,7 @@ export function DispatchReferencePage(p: {
           const cur = prev[targetHallId];
           if (!cur) return prev;
           const next: DispatchCartState = { ...prev, [targetHallId]: { ...cur, pendingTransfer: null } };
+          cartRef.current = next;
           saveCart(p.accountId, next);
           return next;
         });
@@ -764,12 +779,12 @@ export function DispatchReferencePage(p: {
         </div>
 
         <div className="table-scroll" aria-busy={loading}>
-          {error && (
+          {(error || metaError) && (
             <div className="empty" role="alert">
-              {error} <button type="button" className="btn" onClick={() => setReloadTick(t => t + 1)}>重试</button>
+              {error || metaError} <button type="button" className="btn" onClick={() => setReloadTick(t => t + 1)}>重试</button>
             </div>
           )}
-          {!error && (
+          {!(error || metaError) && (
             <table>
               <thead>
                 {!hallId && tab === 'good' && (
