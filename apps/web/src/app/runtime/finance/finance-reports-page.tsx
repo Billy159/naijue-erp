@@ -44,6 +44,11 @@ const formatExactMoney = (minor: bigint): string => {
   const intPart = (abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return `${neg ? '-' : ''}${intPart}.${String(abs % 100n).padStart(2, '0')}`;
 };
+const formatYuanExact = (val: string | undefined | null, plusZero = false): string => {
+  const m = toMinorBig(val);
+  if (m < 0n) return `-¥${formatExactMoney(-m)}`;
+  return plusZero ? `+¥${formatExactMoney(m)}` : `¥${formatExactMoney(m)}`;
+};
 
 /* 1. 经营利润表 */
 export function FinanceProfitPage(props: FinanceReportCommonProps) {
@@ -114,9 +119,9 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
         <div className="fin-kpi-strip cols-5">
           <div className="fin-kpi-cell"><span className="fin-kpi-label">销售净额</span><span className="fin-kpi-val">¥{formatMoney(report.summary.netSales)}</span><span className="fin-kpi-sub">已审销货单净额</span></div>
           <div className="fin-kpi-cell"><span className="fin-kpi-label">参考毛利</span><span className="fin-kpi-val">¥{formatMoney(report.summary.grossProfit)}</span><span className="fin-kpi-sub">{report.summary.grossMarginPct ? `毛利率 ${report.summary.grossMarginPct}` : '按标准进价估算'}</span></div>
-          <div className="fin-kpi-cell"><span className="fin-kpi-label">总支出</span><span className={`fin-kpi-val ${Number(report.summary.operatingExpense) < 0 ? 'pos' : Number(report.summary.operatingExpense) > 0 ? 'neg' : ''}`}>{Number(report.summary.operatingExpense) < 0 ? `+¥${formatMoney(Math.abs(Number(report.summary.operatingExpense)))}` : Number(report.summary.operatingExpense) === 0 ? '¥0.00' : `-¥${formatMoney(report.summary.operatingExpense)}`}</span><span className="fin-kpi-sub">已排除设为不计利润的费用项</span></div>
-          <div className="fin-kpi-cell"><span className="fin-kpi-label">其他经营收入</span><span className={`fin-kpi-val ${Number(report.otherIncomeTotal) >= 0 ? 'pos' : 'neg'}`}>{Number(report.otherIncomeTotal) >= 0 ? `+¥${formatMoney(report.otherIncomeTotal)}` : `-¥${formatMoney(Math.abs(Number(report.otherIncomeTotal)))}`}</span><span className="fin-kpi-sub">公司级利息、租金收入</span></div>
-          <div className="fin-kpi-cell"><span className="fin-kpi-label">参考经营净利</span><span className={`fin-kpi-val ${netProfitNum >= 0 ? 'pos' : 'neg'}`}>{netProfitNum >= 0 ? `+¥${formatMoney(netProfitNum)}` : `-¥${formatMoney(Math.abs(netProfitNum))}`}</span><span className="fin-kpi-sub">{netMarginPct ? `净利率 ${netMarginPct}` : '按单据日期实时计算'}</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">总支出</span><span className={`fin-kpi-val ${toMinorBig(report.summary.operatingExpense) < 0n ? 'pos' : toMinorBig(report.summary.operatingExpense) > 0n ? 'neg' : ''}`}>{toMinorBig(report.summary.operatingExpense) === 0n ? '¥0.00' : formatYuanExact(negateDecimal(report.summary.operatingExpense), true)}</span><span className="fin-kpi-sub">已排除设为不计利润的费用项</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">其他经营收入</span><span className={`fin-kpi-val ${toMinorBig(report.otherIncomeTotal) >= 0n ? 'pos' : 'neg'}`}>{formatYuanExact(report.otherIncomeTotal, true)}</span><span className="fin-kpi-sub">公司级利息、租金收入</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">参考经营净利</span><span className={`fin-kpi-val ${toMinorBig(report.summary.netProfit) >= 0n ? 'pos' : 'neg'}`}>{formatYuanExact(report.summary.netProfit, true)}</span><span className="fin-kpi-sub">{netMarginPct ? `净利率 ${netMarginPct}` : '按单据日期实时计算'}</span></div>
         </div>
       )}
       <div className="fin-query-note"><span>货品成本按商品标准进价估算{coveragePct ? <>（覆盖 <strong>{coveragePct}%</strong>）</> : ''}，已排除贷款与存单本金及设为「不计利润」的费用项；点击蓝色「门店支出」或绿色「其他经营收入」可穿透查看底层单据明细。</span></div>
@@ -139,22 +144,22 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                       <td className="fin-num">{Number(row.netSales) !== 0 || Number(row.grossProfit) !== 0 ? `¥${formatMoney(row.grossProfit)}` : <span className="fin-muted">—</span>}</td>
                       <td className="fin-num">{row.grossMarginPct ?? <span className="fin-muted">—</span>}</td>
                       <td className="fin-num">{exp !== 0 || row.expenseLines > 0 ? <button type="button" className="fin-link-btn" onClick={() => setDrillUnitKey(row.unitKey)}>¥{formatMoney(row.operatingExpense)}</button> : <span className="fin-muted">—</span>}</td>
-                      <td className={`fin-num ${hasSalesNoExpense ? 'fin-muted' : contrib >= 0 ? 'fin-pos' : 'fin-neg'}`}>{hasSalesNoExpense && <span className="fin-cell-badge gray" title="本期暂无该门店支出记录，利润暂等于毛利">未录支出</span>}{contrib >= 0 ? `+¥${formatMoney(contrib)}` : `-¥${formatMoney(Math.abs(contrib))}`}</td>
-                      <td className={`fin-num ${!row.netMarginPct ? 'fin-muted' : hasSalesNoExpense ? 'fin-muted' : contrib >= 0 ? 'fin-pos' : 'fin-neg'}`}>{row.netMarginPct ?? '—'}</td>
+                      <td className={`fin-num ${hasSalesNoExpense ? 'fin-muted' : toMinorBig(row.netContribution) >= 0n ? 'fin-pos' : 'fin-neg'}`}>{hasSalesNoExpense && <span className="fin-cell-badge gray" title="本期暂无该门店支出记录，利润暂等于毛利">未录支出</span>}{formatYuanExact(row.netContribution, true)}</td>
+                      <td className={`fin-num ${!row.netMarginPct ? 'fin-muted' : hasSalesNoExpense ? 'fin-muted' : toMinorBig(row.netContribution) >= 0n ? 'fin-pos' : 'fin-neg'}`}>{row.netMarginPct ?? '—'}</td>
                     </tr>
                   );
                 })}
-                {Number(report.otherIncomeTotal) !== 0 && (
+                {toMinorBig(report.otherIncomeTotal) !== 0n && (
                   <tr className={drillUnitKey === 'OTHER_INCOME' ? 'fin-selected-row' : 'fin-opening-row'}>
                     <td><strong>其他经营收入（利息 / 租金）</strong></td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td>
-                    <td className="fin-num"><button type="button" className="fin-link-btn" style={{ color: 'var(--ca-success)', fontWeight: 600 }} onClick={() => setDrillUnitKey('OTHER_INCOME')}>{Number(report.otherIncomeTotal) >= 0 ? `+¥${formatMoney(report.otherIncomeTotal)}` : `-¥${formatMoney(Math.abs(Number(report.otherIncomeTotal)))}`}</button></td>
+                    <td className="fin-num"><button type="button" className="fin-link-btn" style={{ color: 'var(--ca-success)', fontWeight: 600 }} onClick={() => setDrillUnitKey('OTHER_INCOME')}>{formatYuanExact(report.otherIncomeTotal, true)}</button></td>
                     <td className="fin-num fin-muted">—</td>
                   </tr>
                 )}
                 <tr className="fin-total-row">
                   <td>全公司合计</td><td className="fin-num">¥{formatMoney(report.summary.netSales)}</td><td className="fin-num">¥{formatMoney(report.summary.refCost)}</td><td className="fin-num">¥{formatMoney(report.summary.grossProfit)}</td><td className="fin-num">{report.summary.grossMarginPct ?? '—'}</td><td className="fin-num">¥{formatMoney(report.summary.operatingExpense)}</td>
-                  <td className={`fin-num ${netProfitNum >= 0 ? 'fin-pos' : 'fin-neg'}`}>{netProfitNum >= 0 ? `+¥${formatMoney(netProfitNum)}` : `-¥${formatMoney(Math.abs(netProfitNum))}`}</td>
-                  <td className={`fin-num ${!netMarginPct ? 'fin-muted' : netProfitNum >= 0 ? 'fin-pos' : 'fin-neg'}`}>{netMarginPct ?? '—'}</td>
+                  <td className={`fin-num ${toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}`}>{formatYuanExact(report.summary.netProfit, true)}</td>
+                  <td className={`fin-num ${!netMarginPct ? 'fin-muted' : toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}`}>{netMarginPct ?? '—'}</td>
                 </tr>
               </>}
           </tbody>
@@ -162,7 +167,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
       </div>
       {report && (
         <div className="fin-foot">
-          <div className="fin-totals"><span>销售净额 <strong>¥{formatMoney(report.summary.netSales)}</strong></span><span>货品成本 <strong>¥{formatMoney(report.summary.refCost)}</strong></span><span>参考毛利 <strong>¥{formatMoney(report.summary.grossProfit)}</strong>{report.summary.grossMarginPct ? `（${report.summary.grossMarginPct}）` : ''}</span><span>总支出 <strong>¥{formatMoney(report.summary.operatingExpense)}</strong></span><span>参考经营净利 <strong className={netProfitNum >= 0 ? 'fin-pos' : 'fin-neg'}>{netProfitNum >= 0 ? `+¥${formatMoney(netProfitNum)}` : `-¥${formatMoney(Math.abs(netProfitNum))}`}</strong>{netMarginPct ? `（${netMarginPct}）` : ''}</span></div>
+          <div className="fin-totals"><span>销售净额 <strong>¥{formatMoney(report.summary.netSales)}</strong></span><span>货品成本 <strong>¥{formatMoney(report.summary.refCost)}</strong></span><span>参考毛利 <strong>¥{formatMoney(report.summary.grossProfit)}</strong>{report.summary.grossMarginPct ? `（${report.summary.grossMarginPct}）` : ''}</span><span>总支出 <strong>¥{formatMoney(report.summary.operatingExpense)}</strong></span><span>参考经营净利 <strong className={toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.summary.netProfit, true)}</strong>{netMarginPct ? `（${netMarginPct}）` : ''}</span></div>
           <span className="fin-muted">按单据日期实时计算</span>
         </div>
       )}
@@ -175,7 +180,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
               <div className="fin-table-wrap" style={{ border: '1px solid var(--ca-line)', borderRadius: 4 }}>
                 <table className="fin-table">
                   <thead><tr><th>日期</th><th>单据编号</th><th>项目</th><th>用途说明</th><th className="fin-num">金额</th></tr></thead>
-                  <tbody>{report.drilldown.items.map((item, idx) => <tr key={`${item.documentId}-${idx}`}><td>{item.businessDate}</td><td><button type="button" className="fin-link-btn" onClick={() => onNavigate(`finance/bookkeeping/doc/${encodeURIComponent(item.documentId)}`)}>{item.number}</button></td><td>{item.categoryName}</td><td className="fin-wrap fin-muted">{item.purpose ?? '—'}</td><td className={`fin-num ${Number(item.amount) < 0 ? 'fin-neg' : ''}`}>{Number(item.amount) < 0 ? `-¥${formatMoney(Math.abs(Number(item.amount)))}` : `¥${formatMoney(item.amount)}`}</td></tr>)}</tbody>
+                  <tbody>{report.drilldown.items.map((item, idx) => <tr key={`${item.documentId}-${idx}`}><td>{item.businessDate}</td><td><button type="button" className="fin-link-btn" onClick={() => onNavigate(`finance/bookkeeping/doc/${encodeURIComponent(item.documentId)}`)}>{item.number}</button></td><td>{item.categoryName}</td><td className="fin-wrap fin-muted">{item.purpose ?? '—'}</td><td className={`fin-num ${toMinorBig(item.amount) < 0n ? 'fin-neg' : ''}`}>{formatYuanExact(item.amount)}</td></tr>)}</tbody>
                 </table>
               </div>
               {report.drilldown.truncated && <div className="fin-muted" style={{ fontSize: 12 }}>仅展示最近 500 条明细，请缩小日期区间查看全部。</div>}
@@ -333,7 +338,11 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   }), [refs]);
 
   const handleSelectPartyKey = (key: string) => {
-    if (!key) { exitPartyLedger(); return; }
+    if (!key) {
+      if (selectedPartyRef.current) exitPartyLedger();
+      else { setSummarySearch(''); setApplied(prev => (prev.search ? { ...prev, search: '' } : prev)); }
+      return;
+    }
     const [pk, pid] = key.split(':'), found = refs?.parties.find(p => p.kind === pk && p.id === pid);
     if (found) openPartyLedger({ partyKind: found.kind, partyId: found.id, code: found.code, name: found.name, isRetail: found.isRetail });
   };
@@ -888,7 +897,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
                   <td className="fin-num">¥{formatMoney(row.openingBalance)}</td>
                   <td className="fin-num fin-pos">{Number(row.periodInflow) > 0 ? `¥${formatMoney(row.periodInflow)}` : <span className="fin-muted">—</span>}</td>
                   <td className="fin-num fin-neg">{Number(row.periodOutflow) > 0 ? `¥${formatMoney(row.periodOutflow)}` : <span className="fin-muted">—</span>}</td>
-                  <td className={`fin-num ${Number(row.closingBalance) < 0 ? 'fin-neg' : ''}`}><strong>{Number(row.closingBalance) < 0 ? `-¥${formatMoney(Math.abs(Number(row.closingBalance)))}` : `¥${formatMoney(row.closingBalance)}`}</strong></td>
+                  <td className={`fin-num ${toMinorBig(row.closingBalance) < 0n ? 'fin-neg' : ''}`}><strong>{formatYuanExact(row.closingBalance)}</strong></td>
                   <td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => openAccountLedger(row.accountId)}>查看流水</button></td>
                 </tr>
               ))}

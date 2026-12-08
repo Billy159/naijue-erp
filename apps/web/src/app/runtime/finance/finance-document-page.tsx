@@ -141,6 +141,8 @@ export function FinanceBookkeepingPage(props: {
     } catch (err) { if (reqSeq === listReqSeqRef.current) handleErr(err); }
     finally { if (reqSeq === listReqSeqRef.current) setLoading(false); }
   }, [client, queryKinds, applied, page, pageSize, handleErr]);
+  const latestLoadListRef = useRef(loadList);
+  latestLoadListRef.current = loadList;
 
   useEffect(() => {
     void (async () => {
@@ -283,7 +285,7 @@ export function FinanceBookkeepingPage(props: {
           settlements: [{ key: nextKey(), paymentMethodId: preservedAcc?.paymentMethodId ?? '', paymentAccountId: preservedAcc?.id ?? '', amount: '' }],
         });
       } else setEditor(null);
-      await loadRefs(); await loadList();
+      await loadRefs(); await latestLoadListRef.current();
     } catch (err) {
       const isClientReject = err instanceof FinanceHttpError && err.code !== 'IDEMPOTENCY_CONFLICT' && ['invalid', 'conflict', 'not-found', 'unauthenticated', 'forbidden'].includes(err.kind);
       if (isClientReject) { pendingWriteKeys.delete(keySlot); setUncertainAction(null); settled = true; }
@@ -315,7 +317,7 @@ export function FinanceBookkeepingPage(props: {
       pendingWriteKeys.delete(keySlot); setUncertainTransfer(false); settled = true;
       notify(`已保存转账 ${res.number}`); setTrEditing(null); setTrAmount(''); setTrNote('');
       if (keepNext) { setTrFromId(''); setTimeout(() => trFromInputRef.current?.focus(), 40); } else { setTrFromId(''); setTrToId(''); }
-      await loadRefs(); await loadList();
+      await loadRefs(); await latestLoadListRef.current();
     } catch (err) {
       const isClientReject = err instanceof FinanceHttpError && err.code !== 'IDEMPOTENCY_CONFLICT' && ['invalid', 'conflict', 'not-found', 'unauthenticated', 'forbidden'].includes(err.kind);
       if (isClientReject) { pendingWriteKeys.delete(keySlot); setUncertainTransfer(false); settled = true; } else setUncertainTransfer(true);
@@ -333,7 +335,7 @@ export function FinanceBookkeepingPage(props: {
     setSaving(true); setError(null);
     try {
       await client.executeDocumentCommand({ action: 'VOID', requestKey: newRequestKey(), id, expectedVersion: version });
-      notify(`已删除单据 ${number ?? ''}`); setConfirmVoid(null); setEditor(null); resetTransferForm(); await loadRefs(); await loadList();
+      notify(`已删除单据 ${number ?? ''}`); setConfirmVoid(null); setEditor(null); resetTransferForm(); await loadRefs(); await latestLoadListRef.current();
     } catch (err) { handleErr(err); }
     finally { setSaving(false); }
   };
@@ -690,7 +692,7 @@ export function FinanceBookkeepingPage(props: {
                     <td><button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>{item.number}</button>{item.status === 'DRAFT' && <span className="fin-tag amber" style={{ marginLeft: 6 }}>草稿</span>}</td>
                     <td><span className={`fin-tag ${item.docKind === 'RECEIPT' ? 'green' : 'blue'}`}>{DOC_KIND_LABELS[item.docKind]}</span></td>
                     <td>{scopeDisplay(item)}</td><td>{item.accountSummary}</td>
-                    <td className={`fin-num ${neg ? 'fin-neg' : 'fin-pos'}`}>{neg ? `-¥${formatMoney(Math.abs(settledNum))}` : `¥${formatMoney(item.settledAmount)}`}{hasDiffTotal && <span className="fin-sub-note">总额 {formatMoney(item.totalAmount)}</span>}{hasDiscount && <span className="fin-sub-note">抹零 {formatMoney(item.discountAmount)}</span>}</td>
+                    <td className={`fin-num ${neg ? 'fin-neg' : 'fin-pos'}`}>{item.settledAmount.trim().startsWith('-') ? `-¥${formatMoney(item.settledAmount.trim().slice(1))}` : `¥${formatMoney(item.settledAmount)}`}{hasDiffTotal && <span className="fin-sub-note">总额 {formatMoney(item.totalAmount)}</span>}{hasDiscount && <span className="fin-sub-note">抹零 {formatMoney(item.discountAmount)}</span>}</td>
                     <td className="fin-wrap fin-muted">{item.note ?? '—'}</td>
                     <td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>编辑</button></td>
                   </tr>
@@ -703,7 +705,7 @@ export function FinanceBookkeepingPage(props: {
                     <td>{scopeDisplay(item)}</td>
                     <td className="fin-wrap">{item.docKind === 'EXPENSE' ? (item.categorySummary || item.note || '—') : (item.note || '—')}</td>
                     <td>{item.accountSummary}</td>
-                    <td className={`fin-num ${neg ? 'fin-neg' : ''}`}><strong>{neg ? `-¥${formatMoney(Math.abs(settledNum))}` : `¥${formatMoney(item.settledAmount)}`}</strong>{hasDiffTotal && <span className="fin-sub-note">{!applied.paymentMethodId && !applied.accountId && settledNum === 0 ? `挂账 ${formatMoney(item.totalAmount)}` : `总额 ${formatMoney(item.totalAmount)}`}</span>}{hasDiscount && <span className="fin-sub-note">抹零 {formatMoney(item.discountAmount)}</span>}</td>
+                    <td className={`fin-num ${neg ? 'fin-neg' : ''}`}><strong>{item.settledAmount.trim().startsWith('-') ? `-¥${formatMoney(item.settledAmount.trim().slice(1))}` : `¥${formatMoney(item.settledAmount)}`}</strong>{hasDiffTotal && <span className="fin-sub-note">{!applied.paymentMethodId && !applied.accountId && settledNum === 0 ? `挂账 ${formatMoney(item.totalAmount)}` : `总额 ${formatMoney(item.totalAmount)}`}</span>}{hasDiscount && <span className="fin-sub-note">抹零 {formatMoney(item.discountAmount)}</span>}</td>
                     <td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>编辑</button></td>
                   </tr>
                 );
