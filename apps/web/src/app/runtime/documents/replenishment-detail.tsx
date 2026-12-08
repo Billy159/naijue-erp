@@ -424,7 +424,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     });
   };
   const clearPending = () => { setPendingProd(null); setPendingColor(''); setPendingFit(null); setPendingQty({}); setSearch(''); setAnchor(null); };
-  const commitPending = (nextFocusSize?: string) => {
+  const commitPending = (nextFocusSkuId?: string) => {
     if (!pendingProd || !activePendingCol) return false;
     const hasPositive = Object.values(pendingQty).some(q => q > 0);
     if (!hasPositive) return false;
@@ -435,8 +435,8 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     setQtyBySku(merged.qtyBySku);
     clearPending();
     requestAnimationFrame(() => {
-      if (nextFocusSize) {
-        const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-replenish-row][data-replenish-size]') ?? []).find(i => i.dataset.replenishRow === rowKey && i.dataset.replenishSize === nextFocusSize);
+      if (nextFocusSkuId) {
+        const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-replenish-row][data-replenish-sku]') ?? []).find(i => i.dataset.replenishRow === rowKey && i.dataset.replenishSku === nextFocusSkuId);
         if (el) { el.focus({ preventScroll: true }); el.select(); return; }
       }
       focusProduct();
@@ -503,7 +503,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     const inputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>(selector) ?? []);
     const next = inputs[inputs.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
     if (isPendingCell && event.currentTarget.value !== '' && event.currentTarget.value !== '0') {
-      commitPending(next?.dataset.replenishSize ?? event.currentTarget.dataset.replenishSize);
+      commitPending(next?.dataset.replenishSku ?? event.currentTarget.dataset.replenishSku);
       return;
     }
     (next ?? productInputRef.current)?.focus();
@@ -695,7 +695,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
                 return (
                   <div key={sz.skuId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
                     <span style={{ fontSize: 10, color: '#a9aeb8', lineHeight: '11px' }}>余{sz.stock === null ? '—' : sz.stock}</span>
-                    <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-pending="true" data-replenish-size={szName} aria-label={`${pendingProd?.productCode ?? ''} ${pendingColor} ${pendingFit ?? ''} ${szName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, true)} onBlur={e => {
+                    <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-pending="true" data-replenish-sku={sz.skuId} aria-label={`${pendingProd?.productCode ?? ''} ${pendingColor} ${pendingFit ?? ''} ${szName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, true)} onBlur={e => {
                       const next = e.relatedTarget as HTMLElement | null;
                       if (next?.id === 'mx-transfer-search' || next?.closest('.mx-draft-row') || next?.closest('[data-replenish-spec]')) return;
                       if (Object.values(pendingQty).some(q => q > 0)) commitPending();
@@ -779,7 +779,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
                   return (
                     <div key={sz.skuId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
                       <span style={{ fontSize: 10, color: '#a9aeb8', lineHeight: '11px' }}>余{sz.stock === null ? '—' : sz.stock}</span>
-                      <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-row={rowKey} data-replenish-size={szName} aria-label={`${r.productCode} ${r.colorName} ${r.fitName ?? ''} ${sz.sizeName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, false)} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} />
+                      <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-row={rowKey} data-replenish-sku={sz.skuId} aria-label={`${r.productCode} ${r.colorName} ${r.fitName ?? ''} ${sz.sizeName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, false)} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} />
                     </div>
                   );
                 })}
