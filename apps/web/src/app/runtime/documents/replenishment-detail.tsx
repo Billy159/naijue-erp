@@ -442,7 +442,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     });
   };
   const clearPending = () => { setPendingProd(null); setPendingColor(''); setPendingFit(null); setPendingQty({}); setSearch(''); setAnchor(null); };
-  const commitPending = (nextFocusSkuId?: string) => {
+  const commitPending = (nextFocusSkuId?: string, restoreFocus = true) => {
     if (!pendingProd || !activePendingCol) return false;
     const hasPositive = Object.values(pendingQty).some(q => q > 0);
     if (!hasPositive) return false;
@@ -452,13 +452,15 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     setRows(merged.rows);
     setQtyBySku(merged.qtyBySku);
     clearPending();
-    requestAnimationFrame(() => {
-      if (nextFocusSkuId) {
-        const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-replenish-row][data-replenish-sku]') ?? []).find(i => i.dataset.replenishRow === rowKey && i.dataset.replenishSku === nextFocusSkuId);
-        if (el) { el.focus({ preventScroll: true }); el.select(); return; }
-      }
-      focusProduct();
-    });
+    if (restoreFocus) {
+      requestAnimationFrame(() => {
+        if (nextFocusSkuId) {
+          const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-replenish-row][data-replenish-sku]') ?? []).find(i => i.dataset.replenishRow === rowKey && i.dataset.replenishSku === nextFocusSkuId);
+          if (el) { el.focus({ preventScroll: true }); el.select(); return; }
+        }
+        focusProduct();
+      });
+    }
     return true;
   };
 
@@ -733,7 +735,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
                     <input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-pending="true" data-replenish-sku={sz.skuId} aria-label={`${pendingProd?.productCode ?? ''} ${pendingColor} ${pendingFit ?? ''} ${szName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, true)} onBlur={e => {
                       const next = e.relatedTarget as HTMLElement | null;
                       if (next?.id === 'mx-transfer-search' || next?.closest('.mx-draft-row') || next?.closest('[data-replenish-spec]') || next?.closest('.mx-spec-menu') || next?.closest('[data-replenish-row-delete]')) return;
-                      if (Object.values(pendingQty).some(q => q > 0)) commitPending();
+                      if (Object.values(pendingQty).some(q => q > 0)) commitPending(undefined, false);
                     }} onChange={e => {
                       const raw = e.target.value.trim();
                       if (raw === '') setPendingQty(o => ({ ...o, [sz.skuId]: 0 }));
