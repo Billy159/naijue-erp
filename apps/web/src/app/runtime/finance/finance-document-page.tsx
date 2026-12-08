@@ -99,6 +99,39 @@ function inferHallScopeFromAccount(accountId: string, refs: FinanceReferencesRes
   return hits.length === 1 ? `HALL:${hits[0]!.id}` : null;
 }
 
+function inferHallScopeFromSettlements(
+  settlements: readonly SettlementDraft[],
+  refs: FinanceReferencesResult | null,
+): string | null {
+  if (!refs) return null;
+  const matched = new Set<string>();
+  for (const s of settlements) {
+    const scope = inferHallScopeFromAccount(s.paymentAccountId, refs);
+    if (scope) matched.add(scope);
+  }
+  return matched.size === 1 ? [...matched][0]! : null;
+}
+
+function syncAutoScopeForSettlements(
+  prev: EditorState,
+  nextSettlements: readonly SettlementDraft[],
+  nextUnpaidCredit: boolean,
+  refs: FinanceReferencesResult | null,
+): { scopeValue: string; scopeAutoInferred: boolean } {
+  if (prev.docKind !== 'EXPENSE' || (prev.scopeValue && !prev.scopeAutoInferred)) {
+    return { scopeValue: prev.scopeValue, scopeAutoInferred: prev.scopeAutoInferred };
+  }
+  if (nextUnpaidCredit) {
+    return prev.scopeAutoInferred
+      ? { scopeValue: '', scopeAutoInferred: false }
+      : { scopeValue: prev.scopeValue, scopeAutoInferred: false };
+  }
+  const inferred = inferHallScopeFromSettlements(nextSettlements, refs);
+  if (inferred) return { scopeValue: inferred, scopeAutoInferred: true };
+  if (prev.scopeAutoInferred) return { scopeValue: '', scopeAutoInferred: false };
+  return { scopeValue: prev.scopeValue, scopeAutoInferred: false };
+}
+
 function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME', refs: FinanceReferencesResult | null): EditorState {
   const firstAccount = refs?.accounts.find(a => a.enabled)?.id ?? '';
   const firstExpCat = refs?.recentExpenseCategoryIds[0] ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '';
@@ -1016,7 +1049,18 @@ export function FinanceBookkeepingPage(props: {
               <div className="fin-actions">
                 {editor.docKind === 'EXPENSE' && (
                   <label className="fin-check-label">
-                    <input type="checkbox" checked={editor.unpaidCredit} onChange={e => setEditor({ ...editor, unpaidCredit: e.target.checked })} />
+                    <input
+                      type="checkbox"
+                      checked={editor.unpaidCredit}
+                      onChange={e => {
+                        const checked = e.target.checked;
+                        setEditor(prev => {
+                          if (!prev) return prev;
+                          const synced = syncAutoScopeForSettlements(prev, prev.settlements, checked, refs);
+                          return { ...prev, unpaidCredit: checked, ...synced };
+                        });
+                      }}
+                    />
                     暂不付款（挂往来账）
                   </label>
                 )}
@@ -1060,23 +1104,12 @@ export function FinanceBookkeepingPage(props: {
                               const nextAccId = e.target.value;
                               setEditor(prev => {
                                 if (!prev) return prev;
-                                let nextScope = prev.scopeValue;
-                                let nextAuto = prev.scopeAutoInferred;
-                                if (prev.docKind === 'EXPENSE' && (!prev.scopeValue || prev.scopeAutoInferred)) {
-                                  const inferredScope = inferHallScopeFromAccount(nextAccId, refs);
-                                  if (inferredScope) {
-                                    nextScope = inferredScope;
-                                    nextAuto = true;
-                                  } else if (prev.scopeAutoInferred) {
-                                    nextScope = '';
-                                    nextAuto = false;
-                                  }
-                                }
+                                const nextSettlements = prev.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: nextAccId } : x);
+                                const synced = syncAutoScopeForSettlements(prev, nextSettlements, prev.unpaidCredit, refs);
                                 return {
                                   ...prev,
-                                  scopeValue: nextScope,
-                                  scopeAutoInferred: nextAuto,
-                                  settlements: prev.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: nextAccId } : x),
+                                  ...synced,
+                                  settlements: nextSettlements,
                                 };
                               });
                             }}
@@ -1089,7 +1122,20 @@ export function FinanceBookkeepingPage(props: {
                           <input className={`fin-input fin-num ${sNeg ? 'neg-input' : ''}`} value={s.amount} onChange={e => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: e.target.value } : x) })} placeholder="0.00" />
                         </td>
                         <td>
-                          {editor.settlements.length > 1 && <button type="button" className="fin-link-btn danger" onClick={() => setEditor({ ...editor, settlements: editor.settlements.filter(x => x.key !== s.key) })}>删</button>}
+                          {editor.settlements.length > 1 && (
+                            <button
+                              type="button"
+                              className="fin-link-btn danger"
+                              onClick={() => setEditor(prev => {
+                                if (!prev) return prev;
+                                const nextSettlements = prev.settlements.filter(x => x.key !== s.key);
+                                const synced = syncAutoScopeForSettlements(prev, nextSettlements, prev.unpaidCredit, refs);
+                                return { ...prev, ...synced, settlements: nextSettlements };
+                              })}
+                            >
+                              删
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );

@@ -230,7 +230,16 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
           </div>
           <div className="fin-kpi-cell">
             <span className="fin-kpi-label">总支出</span>
-            <span className="fin-kpi-val fin-neg">{Number(report.summary.operatingExpense) > 0 ? `-¥${formatMoney(report.summary.operatingExpense)}` : `¥${formatMoney(report.summary.operatingExpense)}`}</span>
+            {(() => {
+              const expVal = Number(report.summary.operatingExpense);
+              const expCls = expVal > 0 ? 'fin-neg' : expVal < 0 ? 'fin-pos' : '';
+              const expText = expVal > 0
+                ? `-¥${formatMoney(expVal)}`
+                : expVal < 0
+                  ? `+¥${formatMoney(Math.abs(expVal))}`
+                  : `¥${formatMoney(0)}`;
+              return <span className={`fin-kpi-val ${expCls}`}>{expText}</span>;
+            })()}
             <span className="fin-kpi-sub">已排除贷款、存单与非经营项</span>
           </div>
           <div className="fin-kpi-cell">
