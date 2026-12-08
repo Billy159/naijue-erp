@@ -387,10 +387,18 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   };
   const onSearchChange = (v: string) => {
     if (formLocked) return;
+    if (pendingProd) {
+      if (activePendingCol && Object.values(pendingQty).some(q => q > 0)) {
+        const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
+        if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再试'); return; }
+        setRows(merged.rows);
+        setQtyBySku(merged.qtyBySku);
+      }
+      setPendingProd(null); setPendingColor(''); setPendingFit(null); setPendingQty({});
+    }
     setSearch(v);
-    if (pendingProd) { setPendingProd(null); setPendingColor(''); setPendingFit(null); setPendingQty({}); }
     setEditSpec(null);
-    if (v.trim()) { setAnchor('PRODUCT'); runSearch(v); } else { setAnchor(null); setSuggestions([]); setSearchLoading(false); }
+    if (v.trim()) { setAnchor('PRODUCT'); runSearch(v); } else { setAnchor(null); setSuggestions([]); setLoadedQuery(''); setSearchLoading(false); }
   };
   const chooseProduct = (pr: ReplenishmentProductStockDto) => {
     if (formLocked) return;
@@ -572,11 +580,13 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
                 <button key={label} type="button" role="option" aria-selected={selected} onClick={() => {
                   if (kind === 'color') {
                     const cn = String(v);
-                    setPendingColor(cn);
-                    const firstFit = pendingProd?.colors.find(c => c.colorName === cn)?.fitName ?? null;
-                    setPendingFit(firstFit);
-                    setPendingQty({});
-                  } else {
+                    if (cn !== pendingColor) {
+                      setPendingColor(cn);
+                      const firstFit = pendingProd?.colors.find(c => c.colorName === cn)?.fitName ?? null;
+                      setPendingFit(firstFit);
+                      setPendingQty({});
+                    }
+                  } else if (v !== pendingFit) {
                     setPendingFit(v);
                     setPendingQty({});
                   }
