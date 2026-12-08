@@ -188,6 +188,8 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const [rows, setRows] = useState<EditorRow[]>(() => savedPending?.rows ?? []), [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
   const timer = useRef<number | undefined>(undefined), searchSeq = useRef(0), submitKey = useRef(savedPending?.key ?? `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const rootRef = useRef<HTMLElement>(null), productInputRef = useRef<HTMLInputElement>(null), productCacheRef = useRef<Map<string, ReplenishmentProductStockDto>>(new Map());
+  const specSwitchSeq = useRef(0), rowsRef = useRef(rows), qtyBySkuRef = useRef(qtyBySku), formLockedRef = useRef(false);
+  rowsRef.current = rows; qtyBySkuRef.current = qtyBySku; formLockedRef.current = submitting || pendingSubmit;
 
   useEffect(() => { p.onWritingChange?.(submitting || pendingSubmit); }, [submitting, pendingSubmit]);
   useEffect(() => { if (!pendingSubmit) submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingQty, pendingSubmit]);
@@ -290,39 +292,52 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const openRowSpec = (rowKey: string, kind: 'color' | 'fit') => {
     if (formLocked || prefillLoading) return;
     setAnchor(null); const r = rows.find(row => rowIdentity(row) === rowKey); if (!r) return;
-    setEditSpec(cur => (cur?.rowKey === rowKey && cur.kind === kind ? null : { rowKey, kind }));
-    if (!productCacheRef.current.has(r.productId)) void p.client.searchProductStock(r.productCode, p.scope.signal).then(res => { if (p.scope.signal.aborted) return; for (const pr of res.items) productCacheRef.current.set(pr.productId, pr); setCacheTick(t => t + 1); }, () => {});
+    const opening = !(editSpec?.rowKey === rowKey && editSpec.kind === kind);
+    setEditSpec(opening ? { rowKey, kind } : null);
+    if (opening) void p.client.searchProductStock(r.productCode, p.scope.signal).then(res => { if (p.scope.signal.aborted) return; for (const pr of res.items) productCacheRef.current.set(pr.productId, pr); if (!res.items.some(pr => pr.productId === r.productId)) productCacheRef.current.delete(r.productId); setCacheTick(t => t + 1); }, () => {});
   };
   const applyRowSpecChange = (rowKey: string, kind: 'color' | 'fit', nextVal: string | null) => {
-    const rowIndex = rows.findIndex(row => rowIdentity(row) === rowKey), r = rowIndex >= 0 ? rows[rowIndex] : undefined, pr = r ? productCacheRef.current.get(r.productId) : undefined;
-    if (!r || !pr) { setEditSpec(null); return; }
-    let targetCol: ReplenishmentProductStockColorDto | undefined;
-    if (kind === 'color') {
-      targetCol = pr.colors.find(c => c.colorName === nextVal && c.fitName === r.fitName);
-      if (!targetCol) { const sameColor = pr.colors.filter(c => c.colorName === nextVal); if (sameColor.length === 1) targetCol = sameColor[0]; else if (sameColor.length > 1) { p.notify(`颜色「${String(nextVal)}」不含原版型且有多个版型，请先删行后重新选择目标颜色与版型`); setEditSpec(null); return; } }
-    } else targetCol = pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
-    if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) { setEditSpec(null); return; }
-    const liveSizeBySku = new Map<string, string>(); for (const c of pr.colors) for (const ls of c.sizes) liveSizeBySku.set(ls.skuId, ls.sizeName);
-    const qtyBySizeName = new Map<string, number>(), srcSizeCounts = new Map<string, number>(), tgtSizeCounts = new Map<string, number>();
-    for (const s of r.sizes) {
-      const liveSz = liveSizeBySku.get(s.skuId), q = qtyBySku[s.skuId] ?? 0;
-      if (q > 0 && liveSz !== s.sizeName) { p.notify('该行包含已停用或尺码已变更的商品规格，请先删行后重新选择'); setEditSpec(null); return; }
-      srcSizeCounts.set(s.sizeName, (srcSizeCounts.get(s.sizeName) ?? 0) + 1);
-      if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q);
-    }
-    for (const ns of targetCol.sizes) tgtSizeCounts.set(ns.sizeName, (tgtSizeCounts.get(ns.sizeName) ?? 0) + 1);
-    const targetSizeNames = new Set(targetCol.sizes.map(ns => ns.sizeName)), missingSizes = [...qtyBySizeName.keys()].filter(sz => !targetSizeNames.has(sz));
-    if (missingSizes.length) { p.notify(`目标规格缺少尺码 ${missingSizes.join('、')}，无法直接切换，请先调整数量或删行重选`); setEditSpec(null); return; }
-    const ambiguousSizes = [...qtyBySizeName.keys()].filter(sz => (srcSizeCounts.get(sz) ?? 0) > 1 || (tgtSizeCounts.get(sz) ?? 0) > 1);
-    if (ambiguousSizes.length) { p.notify(`尺码 ${ambiguousSizes.join('、')} 对应多个规格，无法自动映射，请先删行后重新选择`); setEditSpec(null); return; }
-    const oldSkus = new Set(r.sizes.map(s => s.skuId)), remaining = rows.filter((_, i) => i !== rowIndex), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId)));
-    if (r.sizes.some(s => (qtyBySku[s.skuId] ?? 0) > 0 && keepSkus.has(s.skuId))) { p.notify('该行包含与其他行重复的商品规格，无法直接切换，请先删行后重新选择'); setEditSpec(null); return; }
-    const cleanedQty: Record<string, number> = { ...qtyBySku }; for (const sid of oldSkus) if (!keepSkus.has(sid)) delete cleanedQty[sid];
-    const mappedAdd: Record<string, number> = {};
-    for (const ns of targetCol.sizes) { const q = qtyBySizeName.get(ns.sizeName) ?? 0; if (q > 0 && mappedAdd[ns.skuId] === undefined) { mappedAdd[ns.skuId] = q; qtyBySizeName.delete(ns.sizeName); } }
-    const merged = mergeColorRow(remaining, cleanedQty, pr, targetCol, mappedAdd);
-    if (merged.overflow) { p.notify('合并后单规格补货总数超过 9999 件，请先调整数量再切换规格'); setEditSpec(null); return; }
-    setRows(merged.rows); setQtyBySku(merged.qtyBySku); setEditSpec(null);
+    const r0 = rowsRef.current.find(row => rowIdentity(row) === rowKey);
+    setEditSpec(null);
+    if (!r0 || formLockedRef.current) return;
+    const seq = ++specSwitchSeq.current;
+    void p.client.searchProductStock(r0.productCode, p.scope.signal).then(res => {
+      if (p.scope.signal.aborted || seq !== specSwitchSeq.current || formLockedRef.current) return;
+      for (const item of res.items) productCacheRef.current.set(item.productId, item);
+      const pr = res.items.find(item => item.productId === r0.productId);
+      if (!pr) { productCacheRef.current.delete(r0.productId); setCacheTick(t => t + 1); p.notify('该商品已停用或规格已变更，请先删行后重新选择'); return; }
+      setCacheTick(t => t + 1);
+      const curRows = rowsRef.current, curQty = qtyBySkuRef.current;
+      const rowIndex = curRows.findIndex(row => rowIdentity(row) === rowKey), r = rowIndex >= 0 ? curRows[rowIndex] : undefined;
+      if (!r) return;
+      let targetCol: ReplenishmentProductStockColorDto | undefined;
+      if (kind === 'color') {
+        targetCol = pr.colors.find(c => c.colorName === nextVal && c.fitName === r.fitName);
+        if (!targetCol) { const sameColor = pr.colors.filter(c => c.colorName === nextVal); if (sameColor.length === 1) targetCol = sameColor[0]; else if (sameColor.length > 1) { p.notify(`颜色「${String(nextVal)}」不含原版型且有多个版型，请先删行后重新选择目标颜色与版型`); return; } }
+      } else targetCol = pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
+      if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) return;
+      const liveSizeBySku = new Map<string, string>(); for (const c of pr.colors) for (const ls of c.sizes) liveSizeBySku.set(ls.skuId, ls.sizeName);
+      const qtyBySizeName = new Map<string, number>(), srcSizeCounts = new Map<string, number>(), tgtSizeCounts = new Map<string, number>();
+      for (const s of r.sizes) {
+        const liveSz = liveSizeBySku.get(s.skuId), q = curQty[s.skuId] ?? 0;
+        if (q > 0 && liveSz !== s.sizeName) { p.notify('该行包含已停用或尺码已变更的商品规格，请先删行后重新选择'); return; }
+        srcSizeCounts.set(s.sizeName, (srcSizeCounts.get(s.sizeName) ?? 0) + 1);
+        if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q);
+      }
+      for (const ns of targetCol.sizes) tgtSizeCounts.set(ns.sizeName, (tgtSizeCounts.get(ns.sizeName) ?? 0) + 1);
+      const targetSizeNames = new Set(targetCol.sizes.map(ns => ns.sizeName)), missingSizes = [...qtyBySizeName.keys()].filter(sz => !targetSizeNames.has(sz));
+      if (missingSizes.length) { p.notify(`目标规格缺少尺码 ${missingSizes.join('、')}，无法直接切换，请先调整数量或删行重选`); return; }
+      const ambiguousSizes = [...qtyBySizeName.keys()].filter(sz => (srcSizeCounts.get(sz) ?? 0) > 1 || (tgtSizeCounts.get(sz) ?? 0) > 1);
+      if (ambiguousSizes.length) { p.notify(`尺码 ${ambiguousSizes.join('、')} 对应多个规格，无法自动映射，请先删行后重新选择`); return; }
+      const oldSkus = new Set(r.sizes.map(s => s.skuId)), remaining = curRows.filter((_, i) => i !== rowIndex), keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId)));
+      if (r.sizes.some(s => (curQty[s.skuId] ?? 0) > 0 && keepSkus.has(s.skuId))) { p.notify('该行包含与其他行重复的商品规格，无法直接切换，请先删行后重新选择'); return; }
+      const cleanedQty: Record<string, number> = { ...curQty }; for (const sid of oldSkus) if (!keepSkus.has(sid)) delete cleanedQty[sid];
+      const mappedAdd: Record<string, number> = {};
+      for (const ns of targetCol.sizes) { const q = qtyBySizeName.get(ns.sizeName) ?? 0; if (q > 0 && mappedAdd[ns.skuId] === undefined) { mappedAdd[ns.skuId] = q; qtyBySizeName.delete(ns.sizeName); } }
+      const merged = mergeColorRow(remaining, cleanedQty, pr, targetCol, mappedAdd);
+      if (merged.overflow) { p.notify('合并后单规格补货总数超过 9999 件，请先调整数量再切换规格'); return; }
+      setRows(merged.rows); setQtyBySku(merged.qtyBySku);
+    }, () => { if (!p.scope.signal.aborted && seq === specSwitchSeq.current) p.notify('刷新商品最新规格失败，请重试'); });
   };
 
   const handleQtyKey = (event: KeyboardEvent<HTMLInputElement>, isPendingCell: boolean) => {
