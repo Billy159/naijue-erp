@@ -245,4 +245,59 @@ CREATE POLICY monthly_number_owner_read ON naijue_erp.replenishment_order FOR SE
 REVOKE ALL ON FUNCTION naijue_erp.next_monthly_document_number(text, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.next_monthly_document_number(text, date) TO erp_unified27_runtime_2393dbc6db9581c2;
 
+-- One-time idempotent reconciliation for any existing counter rows created before trigger-based sync.
+DO $$
+DECLARE
+    rec record;
+    prefix text;
+    pattern text;
+    max_num numeric;
+    max_seq bigint;
+BEGIN
+    FOR rec IN
+        SELECT document_kind, year_month
+          FROM naijue_erp.document_number_monthly_counter
+         ORDER BY document_kind, year_month
+    LOOP
+        prefix := CASE rec.document_kind
+            WHEN 'SALES' THEN 'SA'
+            WHEN 'TRANSFER' THEN 'AL'
+            WHEN 'PURCHASE' THEN 'PS'
+            WHEN 'STOCKTAKE' THEN 'PD'
+            ELSE 'BH'
+        END;
+        pattern := '^' || prefix || '-' || rec.year_month || '-([0-9]+)$';
+        IF rec.document_kind IN ('SALES', 'TRANSFER') THEN
+            PERFORM pg_advisory_xact_lock_shared(hashtextextended('naijue:inventory-cutoff', 0));
+        END IF;
+        PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || rec.document_kind || ':' || rec.year_month, 0));
+        IF rec.document_kind = 'SALES' THEN
+            SELECT GREATEST(
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.sales_header WHERE number ~ pattern), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern), 0)
+            ) INTO max_num;
+        ELSIF rec.document_kind = 'TRANSFER' THEN
+            SELECT GREATEST(
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.transfer_header WHERE number ~ pattern), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern), 0)
+            ) INTO max_num;
+        ELSIF rec.document_kind = 'PURCHASE' THEN
+            SELECT GREATEST(
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.purchase_header WHERE number ~ pattern), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern), 0)
+            ) INTO max_num;
+        ELSIF rec.document_kind = 'STOCKTAKE' THEN
+            SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0) INTO max_num
+              FROM naijue_erp.stocktake_header WHERE number ~ pattern;
+        ELSE
+            SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0) INTO max_num
+              FROM naijue_erp.replenishment_order WHERE number ~ pattern;
+        END IF;
+        max_seq := CASE WHEN COALESCE(max_num, 0) >= 9223372036854775807 THEN 9223372036854775807 ELSE COALESCE(max_num, 0)::bigint END;
+        UPDATE naijue_erp.document_number_monthly_counter
+           SET last_seq = GREATEST(last_seq, max_seq)
+         WHERE document_kind = rec.document_kind AND year_month = rec.year_month;
+    END LOOP;
+END $$;
+
 COMMIT;
