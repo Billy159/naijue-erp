@@ -43,6 +43,9 @@ BEGIN
   kind:=CASE TG_TABLE_NAME WHEN 'sales_header' THEN 'SALES' WHEN 'transfer_header' THEN 'TRANSFER' WHEN 'purchase_header' THEN 'PURCHASE' END;
   IF NEW.stock_basis<>'RUNTIME_LEDGER' THEN
     IF kind IS NOT NULL THEN
+      IF kind = 'PURCHASE' THEN
+        PERFORM pg_advisory_xact_lock_shared(hashtextextended('naijue:inventory-cutoff', 0));
+      END IF;
       prefix:=CASE kind WHEN 'SALES' THEN 'SA' WHEN 'TRANSFER' THEN 'AL' ELSE 'PS' END;
       matched:=regexp_match(NEW.number, '^' || prefix || '-([0-9]{4}-(?:0[1-9]|1[0-2]))-([0-9]+)$');
       IF matched IS NOT NULL THEN
@@ -105,6 +108,7 @@ DECLARE
     max_num numeric;
     max_seq bigint;
 BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('naijue:inventory-cutoff', 0));
     FOR rec IN
         SELECT document_kind, year_month
           FROM naijue_erp.document_number_monthly_counter
@@ -118,9 +122,6 @@ BEGIN
             ELSE 'BH'
         END;
         pattern := '^' || prefix || '-' || rec.year_month || '-([0-9]+)$';
-        IF rec.document_kind IN ('SALES', 'TRANSFER') THEN
-            PERFORM pg_advisory_xact_lock_shared(hashtextextended('naijue:inventory-cutoff', 0));
-        END IF;
         PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || rec.document_kind || ':' || rec.year_month, 0));
         IF rec.document_kind = 'SALES' THEN
             SELECT GREATEST(
@@ -187,7 +188,7 @@ BEGIN
     ym := to_char(effective_date, 'YYYY-MM');
     pattern := '^' || prefix || '-' || ym || '-([0-9]+)$';
 
-    IF p_kind IN ('SALES', 'TRANSFER') THEN
+    IF p_kind IN ('SALES', 'TRANSFER', 'PURCHASE') THEN
         PERFORM pg_advisory_xact_lock_shared(hashtextextended('naijue:inventory-cutoff', 0));
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || p_kind || ':' || ym, 0));
