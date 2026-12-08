@@ -9,9 +9,22 @@ import { exactJson } from "./sales-http.ts";
 import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export function currentCustomerRecommendationWire(value: unknown, kind: unknown, version: unknown): unknown {
-  if ((kind !== "customer" && kind !== "warehouse") || version === (kind === "customer" ? "customer-v1" : "warehouse-v1") || !value || typeof value !== "object" || Array.isArray(value)) return value;
-  const { recommendationAvailability: _availability, items, ...legacy } = value as Record<string, unknown>;
-  return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, ...legacyItem } = item; return legacyItem; }) : items };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  if (kind === "warehouse") {
+    if (version === "warehouse-v1") return value;
+    const { recommendationAvailability: _availability, items, ...legacy } = value as Record<string, unknown>;
+    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, ...legacyItem } = item; return legacyItem; }) : items };
+  }
+  if (kind === "customer") {
+    if (version === "customer-v2") return value;
+    if (version === "customer-v1") {
+      const { items, ...rest } = value as Record<string, unknown>;
+      return { ...rest, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { priceTier: _pt, creditLimit: _cl, balance: _b, balanceScoped: _bs, ...v1Item } = item; return v1Item; }) : items };
+    }
+    const { recommendationAvailability: _availability, items, ...legacy } = value as Record<string, unknown>;
+    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, priceTier: _pt, creditLimit: _cl, balance: _b, balanceScoped: _bs, ...legacyItem } = item; return legacyItem; }) : items };
+  }
+  return value;
 }
 
 export type CurrentFormAuthenticationInput = HttpAuthenticationInput;

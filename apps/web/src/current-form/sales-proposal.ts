@@ -42,7 +42,7 @@ const emptyEntry = (direction: 'IN' | 'OUT', key: string): SalesProposalEntry =>
 const emptyEntries = () => ({ IN: [emptyEntry('IN', 'entry-IN-0')], OUT: [emptyEntry('OUT', 'entry-OUT-0')] });
 export interface SalesProposal {
   readonly responsible?: { readonly id: string; readonly name: string } | null;
-  readonly settlementFactsMissing?: boolean;
+  readonly settlementFactsMissing?: boolean; readonly isCutoffHistory?: boolean;
   readonly historicalSaleOrigin?: { readonly kind: 'SIGNED_SALE'; readonly originalOrderDiscount: string };
   readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE'; readonly businessDate: string; readonly note: string; readonly orderDiscount: string;
   readonly hall: CurrentSalesReferenceItem | null; readonly customer: CurrentSalesReferenceItem | null;
@@ -57,6 +57,7 @@ export interface SalesProposalSnapshot {
   readonly entries: Readonly<Record<'IN' | 'OUT', readonly SalesProposalEntry[]>>;
   readonly lineEdit: Pick<SalesProposalLine, 'quantity' | 'dealPrice' | 'pricingRule' | 'discount' | 'isGift' | 'zeroConfirmed'> & { readonly key: string; readonly original: SalesProposalLine; readonly product: CurrentFormProduct; readonly sku: CurrentFormSku | null; readonly color: SalesSpecChoice | null; readonly fit: SalesSpecChoice | null; readonly size: SalesSpecChoice | null; readonly sizeGroup: SalesSpecChoice | null; readonly skuPage: number } | null;
   readonly sizeGroups: { readonly phase: 'unavailable' | 'ready'; readonly groups: readonly DictionarySizeGroup[] };
+  readonly customerRefreshing?: boolean;
   readonly picker: { readonly kind: SalesProposalPicker; readonly search: string; readonly page: number;
     readonly product: CurrentFormProduct | null; readonly method: CurrentSalesReferenceItem | null;
     readonly phase: 'loading' | 'ready' | 'error'; readonly result: CurrentFormPage<Candidate> | null; readonly specSkus?: readonly CurrentFormSku[]; readonly appendingCandidates?: true } | null;
@@ -70,6 +71,52 @@ function amount(raw: string): bigint {
   const value = raw.trim(); if (value.length > 102 || !/^\d+(?:\.\d{1,2})?$/.test(value)) throw Error();
   const [whole, fraction = ''] = value.split('.'); const result = BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0'));
   if (result.toString().length > 100) throw Error(); return result;
+}
+function signedAmount(raw: string | null | undefined): bigint {
+  if (!raw) return 0n;
+  const trimmed = raw.trim();
+  const neg = trimmed.startsWith('-');
+  const abs = amount(neg ? trimmed.slice(1) : trimmed);
+  return neg ? -abs : abs;
+}
+export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice'>): string | null {
+  return product.customerPrice !== undefined && product.customerPrice !== null ? product.customerPrice : product.retailPrice;
+}
+export function effectiveLineEditProduct(edit: NonNullable<SalesProposalSnapshot['lineEdit']>): CurrentFormProduct {
+  return edit.original.sourceLine && edit.sku?.id === edit.original.sourceLine.skuId ? edit.original.product : edit.product;
+}
+export function isNonRetailCustomer(customer: CurrentSalesReferenceItem | null | undefined): boolean {
+  return !!customer?.priceTier && customer.priceTier !== 'retail_price';
+}
+export function isExplicitZeroSettlementRow(row: { readonly amount: string }): boolean {
+  if (row.amount.trim() === '') return false;
+  try { return amount(row.amount) === 0n; } catch { return false; }
+}
+export function salesProposalCreditStatus(
+  draft: Pick<SalesProposal, 'customer' | 'businessType' | 'isCutoffHistory'>,
+  money: ReturnType<typeof salesProposalMoney>
+): {
+  readonly showBalance: boolean;
+  readonly balanceMinor: bigint;
+  readonly creditLimitMinor: bigint | null;
+  readonly thisUnpaidMinor: bigint;
+  readonly projectedDebtMinor: bigint;
+  readonly overLimit: boolean;
+  readonly shortfallMinor: bigint;
+} {
+  const customer = draft.customer;
+  const balanceMinor = signedAmount(customer?.balance);
+  const showBalance = !!customer && (isNonRetailCustomer(customer) || balanceMinor !== 0n);
+  const creditLimitMinor = customer?.creditLimit != null ? amount(customer.creditLimit) : null;
+  const thisUnpaidMinor = money?.differenceMinor != null
+    ? BigInt(money.differenceMinor)
+    : money?.netDueMinor != null
+      ? BigInt(money.netDueMinor)
+      : 0n;
+  const projectedDebtMinor = balanceMinor + thisUnpaidMinor;
+  const overLimit = !draft.isCutoffHistory && !customer?.balanceScoped && creditLimitMinor !== null && thisUnpaidMinor > 0n && projectedDebtMinor > creditLimitMinor;
+  const shortfallMinor = overLimit ? projectedDebtMinor - creditLimitMinor : 0n;
+  return { showBalance, balanceMinor, creditLimitMinor, thisUnpaidMinor, projectedDebtMinor, overLimit, shortfallMinor };
 }
 export function salesProposalMoneyInputDisplay(raw:string):string {
  try {const value=amount(raw);return `${value/100n}.${(value%100n).toString().padStart(2,'0')}`;}catch{return raw;}
@@ -100,9 +147,10 @@ export function salesProposalMoney(draft: Omit<SalesProposal, 'lines'> & { reado
       if (!row.isGift) {
         if (row.pricingRule === 'UNIT_PRICE' || row.pricingRule === null) price = amount(row.dealPrice);
         else {
-          if (row.product.retailPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim())) throw Error();
+          const refPrice = productReferencePrice(row.product);
+          if (refPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim())) throw Error();
           const [whole, fraction = '0'] = row.discount.trim().split('.');
-          price = discountUnitPrice(minorAmount(amount(row.product.retailPrice).toString()), Number(whole) * 10 + Number(fraction));
+          price = discountUnitPrice(minorAmount(amount(refPrice).toString()), Number(whole) * 10 + Number(fraction));
         }
       }
       return BigInt(row.quantity) * price;
@@ -116,6 +164,8 @@ export function salesProposalMoney(draft: Omit<SalesProposal, 'lines'> & { reado
     try { settled = draft.settlements.reduce((sum, row) => {
       // A wholly unused UI row is not a payment or an assumed zero.
       if (!row.method && !row.account && row.amount.trim() === '' && row.direction === 'RECEIVE') return sum;
+      // Explicit 0 without account/method represents credit/unpaid sales.
+      if (isExplicitZeroSettlementRow(row)) return sum;
       if (!row.method || !row.account || row.account.paymentMethodId !== row.method.id || row.direction !== 'RECEIVE' && row.direction !== 'REFUND') throw Error();
       return sum + (row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount);
     }, 0n); if (draft.settlementFactsMissing && !draft.settlements.length) settled = null; } catch { settled = null; }
@@ -130,13 +180,14 @@ export function salesProposalPriceDisplay(row:SalesProposalPricingLine):{dealPri
  const yuan=(v:bigint)=>`${v/100n}.${String(v%100n).padStart(2,'0')}`;
  if(row.pricingRule==='DISCOUNT'){
   try{
-   if(row.product.retailPrice===null||!/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim()))throw Error();
+   const refPrice=productReferencePrice(row.product);
+   if(refPrice===null||!/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim()))throw Error();
    const [whole,fraction='0']=row.discount.trim().split('.'),tenths=Number(whole)*10+Number(fraction);
-   return {dealPrice:yuan(discountUnitPrice(minorAmount(amount(row.product.retailPrice).toString()),tenths)),discount:row.discount};
+   return {dealPrice:yuan(discountUnitPrice(minorAmount(amount(refPrice).toString()),tenths)),discount:row.discount};
   }catch{return {dealPrice:'',discount:row.discount};}
  }
  let discount='';
- try{const reference=row.product.retailPrice===null?0n:amount(row.product.retailPrice);if(reference>0n){const tenths=(amount(row.dealPrice)*100n+reference/2n)/reference;discount=tenths%10n===0n?String(tenths/10n):`${tenths/10n}.${tenths%10n}`;}}catch{/* Unknown input stays blank. */}
+ try{const refPrice=productReferencePrice(row.product);const reference=refPrice===null?0n:amount(refPrice);if(reference>0n){const tenths=(amount(row.dealPrice)*100n+reference/2n)/reference;discount=tenths%10n===0n?String(tenths/10n):`${tenths/10n}.${tenths%10n}`;}}catch{/* Unknown input stays blank. */}
  return {dealPrice:row.dealPrice,discount};
 }
 /** Confirmation affordance only; minimum-price and SAVE authority stay unchanged. */
@@ -165,6 +216,12 @@ export class SalesProposalSession {
   #savedWarehouse: { readonly hallId: string; readonly warehouseId: string } | null = null;
   readonly #savedLines = new Map<string, { readonly skuId: string; readonly snapshot: SalesDraftDto['lines'][number]['snapshot']; readonly product: CurrentFormProduct }>();
   readonly #manualSettlementKeys = new Set<string>();
+  readonly #savedSettlementKeys = new Set<string>();
+  readonly #manualPriceEntryProducts = new Map<string, string | null>();
+  #defaultAutoSettlementKey: string | null = null;
+  #customerRefreshSeq = 0;
+  #customerRefreshing = false;
+  #lastCustomerTier: string | null = null;
   #request: AbortController | null = null; #sequence = 0; #nextSettlement = 0; #nextLine = 0; #settlementTarget: string | null = null; #revision = 0; #entryTarget: { readonly direction: 'IN' | 'OUT'; readonly key: string } | null = null; #nextEntry = 0; #nextEntryOrder = 0; #inlineSettlement = false;
   #state: SalesProposalSnapshot = freeze({ draft: empty(), dirty: false, disposed: false, errors: [], notice: null, totals: null, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries() });
   constructor(scope: ReadScope, reader: SalesProposalReader, onAccessFailure?: (error: HttpQueryError) => void) { this.#scope = scope; this.#reader = reader; this.#onAccessFailure = onAccessFailure; scope.signal.addEventListener('abort', this.dispose, { once: true }); if (!scope.active) this.dispose(); }
@@ -191,6 +248,12 @@ export class SalesProposalSession {
   }
   applyDefaultReference(kind: 'hall' | 'customer' | 'warehouse', candidate: CurrentSalesReferenceItem, expectedDraft: SalesProposal): boolean {
     if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#touchedDefaults.has(kind) || this.#state.draft !== expectedDraft || this.#state.draft[kind] !== null) return false;
+    if (kind === 'customer') {
+      const hasPricedProducts = this.#state.draft.lines.length > 0 || !!this.#state.lineEdit || Object.values(this.#state.entries).flat().some(e => !!e.product);
+      if (hasPricedProducts && isNonRetailCustomer(candidate)) return false;
+      this.#lastCustomerTier = candidate.priceTier ?? 'retail_price';
+      if (this.#state.picker?.kind === 'product') this.closePicker();
+    }
     this.#publish({ draft: { ...this.#state.draft, [kind]: structuredClone(candidate) }, errors: [], notice: null, totals: null });
     return true;
   }
@@ -198,6 +261,7 @@ export class SalesProposalSession {
     if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#touchedDefaults.has('settlement') || this.#state.draft !== expectedDraft
       || this.#state.draft.settlements.length > 0 || account.paymentMethodId !== method.id) return false;
     const key = `local-settlement-${++this.#nextSettlement}`;
+    this.#defaultAutoSettlementKey = key;
     const baseDraft: SalesProposal = {
       ...this.#state.draft,
       settlements: [{ key, method: structuredClone(method), account: structuredClone(account), direction: 'RECEIVE', amount: '0.00' }],
@@ -224,7 +288,15 @@ export class SalesProposalSession {
     this.#savedDiscount = this.#savedSignedSale ? draft.orderDiscount : null;
     this.#seeded = true; this.#savedWarehouse = draft.hall && draft.warehouse ? { hallId: draft.hall.id, warehouseId: draft.warehouse.id } : null; this.#revision++;
     this.#manualSettlementKeys.clear();
-    const singleBalancedSaved = draft.settlements.length === 1 && !draft.settlementFactsMissing && !this.#savedSignedSale && (() => {
+    this.#savedSettlementKeys.clear();
+    this.#defaultAutoSettlementKey = null;
+    this.#customerRefreshSeq++;
+    this.#customerRefreshing = false;
+    this.#lastCustomerTier = draft.customer?.priceTier ?? null;
+    for (const row of draft.settlements) {
+      if (row.key !== 'local-settlement-saved-zero') this.#savedSettlementKeys.add(row.key);
+    }
+    const singleBalancedSaved = draft.settlements.length === 1 && !draft.settlementFactsMissing && !this.#savedSignedSale && !isNonRetailCustomer(draft.customer) && !draft.customer?.balanceScoped && (() => {
       try {
         const netDue = this.#computeNetDue(draft, emptyEntries(), null);
         if (netDue === null) return false;
@@ -249,7 +321,7 @@ export class SalesProposalSession {
     return `${abs / 100n}.${(abs % 100n).toString().padStart(2, '0')}`;
   }
   #computeNetDue(draft: SalesProposal, entries: SalesProposalSnapshot['entries'], lineEdit: SalesProposalSnapshot['lineEdit']): bigint | null {
-    const lines: SalesProposalPricingLine[] = draft.lines.map(row => lineEdit?.key === row.key ? lineEdit : row);
+    const lines: SalesProposalPricingLine[] = draft.lines.map(row => lineEdit?.key === row.key ? { ...lineEdit, product: effectiveLineEditProduct(lineEdit) } : row);
     for (const entry of Object.values(entries).flat().filter(row => row.product).sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
       lines.push({ ...entry, product: entry.product! });
     }
@@ -258,6 +330,7 @@ export class SalesProposalSession {
   }
   #syncAutoSettlements(draft: SalesProposal, entries: SalesProposalSnapshot['entries'], lineEdit: SalesProposalSnapshot['lineEdit']): SalesProposal {
     if (!draft.settlements.length) return draft;
+    if (isNonRetailCustomer(draft.customer) || (draft.customer === null && this.#lastCustomerTier !== null && this.#lastCustomerTier !== 'retail_price')) return draft;
     const autoRows = draft.settlements.filter(row => !this.#manualSettlementKeys.has(row.key));
     if (autoRows.length !== 1) return draft;
     const autoRow = autoRows[0]!;
@@ -334,9 +407,9 @@ export class SalesProposalSession {
       for (const key of ['IN', 'OUT'] as const) entries[key] = [emptyEntry(key, `entry-${key}-${++this.#nextEntry}`)];
       entries[direction] = [...selected, ...entries[direction]];
     }
-    this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#manualSettlementKeys.clear(); this.#revision++;
+    this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#revision++;
     this.#publish({ draft: { ...this.#state.draft, businessType: salesBusinessType(mode), lines, orderDiscount: '0.00', settlements: [] },
-      entries, picker: null, dirty: true, errors: [], notice: null, totals: null });
+      entries, picker: null, dirty: true, errors: [], notice: null, totals: null, customerRefreshing: false });
     return true;
   }
   #lineKey(keyOrUniqueSku: string): string | null {
@@ -384,14 +457,14 @@ export class SalesProposalSession {
     const changed = this.#edit({ ...draft, lines: draft.lines.map(row => {
       if (row.key !== edit.key) return row;
       const { sourceSnapshot, sourceLine, sku: _oldSku, specification: _oldSpecification, ...retained } = row, original = this.#savedLines.get(row.key), restored = !!identity.sku && original?.skuId === identity.sku.id;
-      const { category: _currentCategory, ...currentProduct } = edit.product;
+      const { category: _currentCategory, customerPrice: _currentCustomerPrice, priceFallbackToRetail: _currentFallback, ...currentProduct } = edit.product;
       // A stored reference belongs to the original SKU. A size-only change has
       // no current price read; do not relabel the old reference as a new fact.
       const product = restored ? { ...currentProduct, retailPrice: original.product.retailPrice, ...(original.product.category ? { category: original.product.category } : {}) }
         : sourceSnapshot && edit.product === row.product ? { ...edit.product, retailPrice: null } : edit.product;
       return { ...retained, quantity: edit.quantity, dealPrice: edit.dealPrice, pricingRule: edit.pricingRule, discount: edit.discount, isGift: edit.isGift, zeroConfirmed: edit.zeroConfirmed, ...(restored ? { sourceSnapshot: original!.snapshot, ...(sourceLine ? { sourceLine } : {}) } : {}), product, ...identity };
     }) });
-    if (changed) this.#publish({ lineEdit: null, ...(this.#state.draft.lines.find(row => row.key === edit.key)?.product.retailPrice === null ? { notice: '新规格参考价尚未读到。可重新选择商品核对参考价，或明确填写成交单价；未确认价格不会保存。' } : {}) });
+    if (changed) { const updatedRow = this.#state.draft.lines.find(row => row.key === edit.key); this.#publish({ lineEdit: null, ...(updatedRow && productReferencePrice(updatedRow.product) === null ? { notice: '新规格参考价尚未读到。可重新选择商品核对参考价，或明确填写成交单价；未确认价格不会保存。' } : {}) }); }
     return changed;
   }
   updateLineEdit(patch: Partial<Pick<SalesProposalLine, 'quantity' | 'dealPrice' | 'pricingRule' | 'discount' | 'isGift' | 'zeroConfirmed'>>): boolean {
@@ -429,11 +502,13 @@ export class SalesProposalSession {
   }
   updateEntry(direction: 'IN' | 'OUT', patch: Partial<Pick<SalesProposalEntry, 'query' | 'quantity' | 'dealPrice' | 'pricingRule' | 'discount' | 'isGift' | 'zeroConfirmed'>>, key?: string): void {
     const entry = this.#entry(direction, key); if (this.#state.disposed || !entry || direction === 'OUT' && this.#state.draft.businessType === 'RETURN') return;
+    if (patch.dealPrice !== undefined || patch.discount !== undefined || patch.pricingRule !== undefined) this.#manualPriceEntryProducts.set(entry.key, entry.product?.id ?? null);
     if (patch.quantity !== undefined && this.#state.draft.businessType === 'RETURN') patch = { ...patch, quantity: returnQuantity(patch.quantity) };
     this.#replaceEntry(direction, { ...entry, ...patch, ...(patch.query !== undefined && patch.query !== entry.product?.code ? { product: null, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1 } : {}) });
   }
   clearEntry(direction: 'IN' | 'OUT', key?: string): void {
     const entry = this.#entry(direction, key); if (this.#state.disposed || !entry) return;
+    this.#manualPriceEntryProducts.delete(entry.key);
     this.closePicker(); const rows = this.#state.entries[direction].filter(row => row !== entry);
     if (!rows.some(row => !row.product && !row.query.trim())) rows.push(emptyEntry(direction, `entry-${direction}-${++this.#nextEntry}`));
     this.#revision++;
@@ -673,8 +748,15 @@ export class SalesProposalSession {
       return this.#edit({ ...this.#state.draft, settlements: [{ key: nextKey, method: null, account: null,
         direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: raw.startsWith('-') ? raw.slice(1) : raw }] });
     }
-    if (key === null) { if (!this.addSettlement()) return false; key = this.#state.draft.settlements.at(-1)!.key; }
-    return this.updateSettlement(key, { direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: raw.startsWith('-') ? raw.slice(1) : raw });
+    if (key === null) {
+      const nextKey = `local-settlement-${++this.#nextSettlement}`;
+      this.#manualSettlementKeys.add(nextKey);
+      const val = raw.startsWith('-') ? raw.slice(1) : raw;
+      return this.#edit({ ...this.#state.draft, settlements: [...this.#state.draft.settlements, { key: nextKey, method: null, account: null,
+        direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: val }] });
+    }
+    const val = raw.startsWith('-') ? raw.slice(1) : raw;
+    return this.updateSettlement(key, { direction: raw.startsWith('-') ? 'REFUND' : 'RECEIVE', amount: val });
   }
   updateSettlement(key: string, patch: { readonly amount?: string; readonly direction?: 'RECEIVE' | 'REFUND' }): boolean {
     if (!this.#state.draft.settlements.some(row => row.key === key)) return false;
@@ -692,9 +774,10 @@ export class SalesProposalSession {
     this.closePicker();
     const draft = this.#state.draft;
     if (kind === 'salesperson') this.#salespersonDefaultClosed = true;
-    if (kind === 'paymentMethod' || kind === 'paymentAccount') { this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, settlements: draft.settlements.map(row => row.key === paymentKey ? { ...row, account: null, ...(kind === 'paymentMethod' ? { method: null } : {}) } : row) }); }
-    if (kind === 'hall') { this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, hall: null, salesperson: null, customer: null, warehouse: null, settlements: draft.settlements.map(row => ({ ...row, method: null, account: null })) }); }
-    if (kind === 'customer' || kind === 'warehouse') this.#touchedDefaults.add(kind);
+    if (kind === 'paymentMethod' || kind === 'paymentAccount') { if (paymentKey && paymentKey === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null; this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, settlements: draft.settlements.map(row => row.key === paymentKey ? { ...row, account: null, ...(kind === 'paymentMethod' ? { method: null } : {}) } : row) }); }
+    if (kind === 'hall') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); this.#publish({ customerRefreshing: false }); return this.#edit({ ...draft, hall: null, salesperson: null, customer: null, warehouse: null, settlements: draft.settlements.map(row => ({ ...row, method: null, account: null })) }); }
+    if (kind === 'customer') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('customer'); this.#publish({ customerRefreshing: false }); }
+    if (kind === 'warehouse') this.#touchedDefaults.add(kind);
     return this.#edit({ ...draft, [kind]: null });
   }
   clearSalesperson(): boolean { return this.clearReference('salesperson'); }
@@ -793,7 +876,10 @@ export class SalesProposalSession {
     try {
       const hallId = hall ? entityId('hall', hall.id) : null;
       let result: CurrentFormPage<Candidate>;
-      if (kind === 'product') result = await this.#reader.readProducts({ context: this.#catalogueContext(), search, page, pageSize: 20 }, signal);
+      if (kind === 'product') {
+        const customerId = this.#state.draft.customer ? entityId('customer', this.#state.draft.customer.id) : undefined;
+        result = await this.#reader.readProducts({ context: this.#catalogueContext(), search, page, pageSize: 20, ...(customerId ? { customerId } : {}) }, signal);
+      }
       else if (kind === 'sku') {
         const query = { context: this.#catalogueContext(), productId: product!.id, page, pageSize: 20 as const };
         this.#specSkus.clear();
@@ -859,21 +945,227 @@ export class SalesProposalSession {
       if (consumed || this.#state.disposed || !this.#scope.active || this.#state.draft !== draft || this.#state.entries !== entries || this.#state.lineEdit !== lineEdit || this.#state.picker !== null) return false;
       consumed = true;
       this.#cancelRead(); this.#savedLines.clear(); this.#specSkus.clear(); this.#savedWarehouse = null;
-      this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#salespersonDefaultClosed = true; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); this.#manualSettlementKeys.clear(); this.#revision++;
-      this.#publish({ draft: { ...draft, hall, customer: null, salesperson: null, warehouse: null, lines: [], settlements: [], orderDiscount: '0.00' }, entries: emptyEntries(), lineEdit: null, picker: null, dirty: true, errors: [], notice: null, totals: null });
+      this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#salespersonDefaultClosed = true; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#manualPriceEntryProducts.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = null; this.#revision++;
+      this.#publish({ draft: { ...draft, hall, customer: null, salesperson: null, warehouse: null, lines: [], settlements: [], orderDiscount: '0.00' }, entries: emptyEntries(), lineEdit: null, picker: null, dirty: true, errors: [], notice: null, totals: null, customerRefreshing: false });
       return true;
     };
+  }
+  customerTierChangeRequiresPrompt(id: string): boolean {
+    const { picker, draft, entries, lineEdit } = this.#state;
+    if (picker?.kind !== 'customer') return false;
+    const nextCustomer = picker.result?.items.find(row => row.id === id) as CurrentSalesReferenceItem | undefined;
+    if (!nextCustomer || (draft.customer && nextCustomer.id === draft.customer.id)) return false;
+    const oldTier = draft.customer?.priceTier ?? this.#lastCustomerTier ?? 'retail_price';
+    const nextTier = nextCustomer.priceTier ?? 'retail_price';
+    if (oldTier === nextTier && !(draft.customer === null && nextTier !== 'retail_price')) return false;
+    return draft.lines.length > 0 || !!lineEdit || Object.values(entries).flat().some(entry => !!entry.product);
+  }
+  prepareCustomerChange(id: string): ((recalculatePrices: boolean) => Promise<boolean>) | null {
+    const p = this.#state.picker;
+    if (this.#state.disposed || !this.#scope.active || p?.kind !== 'customer' || (p.phase !== 'ready' && !p.appendingCandidates)) return null;
+    const nextCustomer = p.result?.items.find(row => row.id === id) as CurrentSalesReferenceItem | undefined;
+    if (!nextCustomer) return null;
+    const expectedHallId = this.#state.draft.hall?.id ?? null;
+    this.closePicker();
+    let consumed = false;
+    return (recalculatePrices: boolean) => {
+      if (consumed || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return Promise.resolve(false);
+      consumed = true;
+      return this.#applyCustomerCandidate(nextCustomer, recalculatePrices);
+    };
+  }
+  async applyCustomerSelection(id: string, recalculatePrices: boolean): Promise<boolean> {
+    const p = this.#state.picker;
+    if (this.#state.disposed || p?.kind !== 'customer' || (p.phase !== 'ready' && !p.appendingCandidates)) return false;
+    const nextCustomer = p.result?.items.find(row => row.id === id) as CurrentSalesReferenceItem | undefined;
+    if (!nextCustomer) return false;
+    this.closePicker();
+    return this.#applyCustomerCandidate(nextCustomer, recalculatePrices);
+  }
+  async #applyCustomerCandidate(nextCustomer: CurrentSalesReferenceItem, recalculatePrices: boolean): Promise<boolean> {
+    if (this.#state.disposed || !this.#scope.active) return false;
+    const refreshSeq = ++this.#customerRefreshSeq;
+    this.#customerRefreshing = false;
+    this.#touchedDefaults.add('customer');
+    let draft = this.#state.draft;
+    const expectedHallId = draft.hall?.id ?? null;
+    const oldTier = draft.customer?.priceTier ?? this.#lastCustomerTier ?? 'retail_price';
+    const nextTier = nextCustomer.priceTier ?? 'retail_price';
+    const pruneUntouchedAutoForNonRetail = (rows: SalesProposal['settlements']): SalesProposal['settlements'] => {
+      if (!isNonRetailCustomer(nextCustomer)) return rows;
+      const onlyUntouchedAuto = rows.length === 1
+        && rows[0]!.key === this.#defaultAutoSettlementKey
+        && !this.#manualSettlementKeys.has(rows[0]!.key)
+        && !this.#savedSettlementKeys.has(rows[0]!.key);
+      if (onlyUntouchedAuto) { this.#defaultAutoSettlementKey = null; return []; }
+      return rows;
+    };
+    const freezeDiscountToUnitPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
+      if (row.isGift === true || row.pricingRule !== 'DISCOUNT') return row;
+      const refPrice = row.product.customerPrice ?? row.product.retailPrice;
+      const rawDiscount = row.discount.trim();
+      if (refPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(rawDiscount)) return row;
+      try {
+        const [whole, fraction = '0'] = rawDiscount.split('.');
+        const tenths = Number(whole) * 10 + Number(fraction);
+        if (tenths > 100) return row;
+        const unit = discountUnitPrice(minorAmount(amount(refPrice).toString()), tenths);
+        return { ...row, pricingRule: 'UNIT_PRICE', dealPrice: this.#formatMinor(unit), discount: '' };
+      } catch {
+        return row;
+      }
+    };
+    const tierChanged = oldTier !== nextTier || (draft.customer === null && nextTier !== 'retail_price');
+    if (!recalculatePrices && !tierChanged) {
+      const settlements = pruneUntouchedAutoForNonRetail(draft.settlements);
+      this.#lastCustomerTier = nextTier;
+      this.#revision++;
+      const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(draft.businessType));
+      const synced = this.#syncAutoSettlements({ ...draft, businessType, customer: nextCustomer, settlements }, this.#state.entries, this.#state.lineEdit);
+      this.#publish({ draft: synced, dirty: true, errors: [], notice: null, totals: null, customerRefreshing: false });
+      return true;
+    }
+    const customerId = entityId('customer', nextCustomer.id);
+    const context = this.#catalogueContext();
+    const collectTargetProducts = (): Map<string, CurrentFormProduct> => {
+      const map = new Map<string, CurrentFormProduct>();
+      for (const line of this.#state.draft.lines) {
+        if (recalculatePrices || !line.sourceLine) map.set(line.product.id, line.product);
+      }
+      for (const entry of Object.values(this.#state.entries).flat()) {
+        if (entry.product) map.set(entry.product.id, entry.product);
+      }
+      if (this.#state.lineEdit && (recalculatePrices || !this.#state.lineEdit.original.sourceLine || this.#state.lineEdit.sku?.id !== this.#state.lineEdit.original.sourceLine.skuId)) {
+        map.set(this.#state.lineEdit.product.id, this.#state.lineEdit.product);
+      }
+      return map;
+    };
+    const refreshed = new Map<string, CurrentFormProduct>();
+    this.#customerRefreshing = true;
+    this.#publish({ customerRefreshing: true });
+    try {
+      for (let pass = 0; pass < 3; pass++) {
+        const targets = collectTargetProducts();
+        const missing = [...targets.entries()].filter(([pid]) => !refreshed.has(pid));
+        if (missing.length === 0) break;
+        for (const [pid, prod] of missing) {
+          try {
+            for (let page = 1; page <= 50; page++) {
+              const res = await this.#reader.readProducts({ context, search: prod.code, page, pageSize: 20, customerId }, this.#scope.signal);
+              if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
+              const found = res.items.find(item => item.id === pid);
+              if (found) { refreshed.set(pid, found); break; }
+              if (res.items.length < 20 || BigInt(page * 20) >= res.exactTotal) break;
+            }
+          } catch { /* Handled below when any target product is missing from refreshed */ }
+        }
+        if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
+      }
+    } finally {
+      if (refreshSeq === this.#customerRefreshSeq) {
+        this.#customerRefreshing = false;
+        if (!this.#state.disposed) this.#publish({ customerRefreshing: false });
+      }
+    }
+    const finalTargets = collectTargetProducts();
+    for (const pid of finalTargets.keys()) {
+      if (!refreshed.has(pid)) {
+        this.#publish({ notice: '部分商品的新客户价格读取失败，已取消客户切换，原价格已保留，请重试。' });
+        return false;
+      }
+    }
+    if (!recalculatePrices) {
+      const keepPriceWithNewRef = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
+        const frozen = freezeDiscountToUnitPrice(row);
+        const updated = refreshed.get(row.product.id);
+        return updated ? { ...frozen, product: updated } : frozen;
+      };
+      const lineMap = new Map<string, SalesProposalLine>();
+      const nextLines = this.#state.draft.lines.map(row => {
+        const nextRow = row.sourceLine ? row : keepPriceWithNewRef(row);
+        lineMap.set(row.key, nextRow);
+        return nextRow;
+      });
+      const nextEntries = {
+        IN: this.#state.entries.IN.map(e => { if (e.product) { this.#manualPriceEntryProducts.set(e.key, e.product.id); return keepPriceWithNewRef({ ...e, product: e.product }); } return e; }),
+        OUT: this.#state.entries.OUT.map(e => { if (e.product) { this.#manualPriceEntryProducts.set(e.key, e.product.id); return keepPriceWithNewRef({ ...e, product: e.product }); } return e; }),
+      };
+      const currentEdit = this.#state.lineEdit;
+      const keepEditBase = currentEdit && (!currentEdit.original.sourceLine || currentEdit.sku?.id !== currentEdit.original.sourceLine.skuId) ? keepPriceWithNewRef(currentEdit) : currentEdit;
+      const keepMappedOriginal = keepEditBase ? lineMap.get(keepEditBase.key) : undefined;
+      const nextLineEdit = keepEditBase && keepMappedOriginal
+        ? { ...keepEditBase, key: keepMappedOriginal.key, original: keepMappedOriginal }
+        : keepEditBase;
+      this.closePicker();
+      this.#lastCustomerTier = nextTier;
+      this.#revision++;
+      const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
+      const latestSettlements = pruneUntouchedAutoForNonRetail(this.#state.draft.settlements);
+      const synced = this.#syncAutoSettlements({ ...this.#state.draft, businessType, customer: nextCustomer, lines: nextLines, settlements: latestSettlements }, nextEntries, nextLineEdit);
+      this.#publish({ draft: synced, entries: nextEntries, lineEdit: nextLineEdit, dirty: true, errors: [], notice: null, totals: null });
+      return true;
+    }
+    const updateProductPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
+      const updated = refreshed.get(row.product.id);
+      if (!updated) return row;
+      if (row.isGift === true) return { ...row, product: updated };
+      const autoDeal = updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? '');
+      return { ...row, product: updated, dealPrice: autoDeal, pricingRule: 'UNIT_PRICE', discount: '' };
+    };
+    const lineMap = new Map<string, SalesProposalLine>();
+    const nextLines = this.#state.draft.lines.map(row => {
+      const updated = refreshed.get(row.product.id);
+      if (!updated) { lineMap.set(row.key, row); return row; }
+      const retainHistoricalIdentity = this.#savedSignedSale && !!row.sourceLine;
+      const { sourceLine: _oldSource, ...rest } = row;
+      const base = retainHistoricalIdentity ? row : { ...rest, key: `local-line-${++this.#nextLine}` };
+      const nextProduct = retainHistoricalIdentity ? row.product : updated;
+      const nextRow = row.isGift === true
+        ? { ...base, product: nextProduct }
+        : { ...base, product: nextProduct, dealPrice: updated.priceFallbackToRetail ? '' : (updated.customerPrice ?? updated.retailPrice ?? ''), pricingRule: 'UNIT_PRICE' as const, discount: '' };
+      lineMap.set(row.key, nextRow);
+      return nextRow;
+    });
+    const nextEntries = {
+      IN: this.#state.entries.IN.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
+      OUT: this.#state.entries.OUT.map(e => e.product ? updateProductPrice({ ...e, product: e.product }) : e),
+    };
+    const currentEdit = this.#state.lineEdit;
+    const retainEditHistorical = !!currentEdit && this.#savedSignedSale && !!currentEdit.original.sourceLine && currentEdit.sku?.id === currentEdit.original.sourceLine.skuId;
+    const recalcEditUpdated = currentEdit ? updateProductPrice(currentEdit) : null;
+    const recalcEditBase = recalcEditUpdated && retainEditHistorical ? { ...recalcEditUpdated, product: currentEdit!.original.product } : recalcEditUpdated;
+    const recalcMappedOriginal = recalcEditBase ? lineMap.get(recalcEditBase.key) : undefined;
+    const nextLineEdit = recalcEditBase && recalcMappedOriginal
+      ? { ...recalcEditBase, key: recalcMappedOriginal.key, original: recalcMappedOriginal }
+      : recalcEditBase;
+    this.closePicker();
+    this.#lastCustomerTier = nextTier;
+    this.#revision++;
+    const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
+    const latestSettlements = pruneUntouchedAutoForNonRetail(this.#state.draft.settlements);
+    const synced = this.#syncAutoSettlements({ ...this.#state.draft, businessType, customer: nextCustomer, lines: nextLines, settlements: latestSettlements }, nextEntries, nextLineEdit);
+    this.#publish({ draft: synced, entries: nextEntries, lineEdit: nextLineEdit, dirty: true, errors: [], notice: null, totals: null });
+    return true;
   }
   async select(id: string, initialQuantity: '1' | '-1' = '1'): Promise<boolean> {
     const p = this.#state.picker; if (this.#state.disposed || !p || (p.phase !== 'ready' && !p.appendingCandidates)) return false;
     const item = p.result?.items.find(row => row.id === id); if (!item) return false;
     if (p.kind === 'product' && (this.#entryTarget || this.#state.lineEdit)) {
       const product = item as CurrentFormProduct, target = this.#entryTarget;
-      if (this.#state.lineEdit) this.#publish({ lineEdit: { ...this.#state.lineEdit, product, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1 } });
+      const autoDealPrice = product.priceFallbackToRetail ? '' : (product.customerPrice ?? product.retailPrice ?? '');
+      if (this.#state.lineEdit) {
+        const sameProduct = product.id === this.#state.lineEdit.product.id;
+        this.#publish({ lineEdit: { ...this.#state.lineEdit, product, sku: null, color: null, fit: null, size: null, sizeGroup: null, skuPage: 1, ...(sameProduct ? {} : { dealPrice: this.#state.lineEdit.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '', zeroConfirmed: false }) } });
+      }
       else if (target) {
         const entry = this.#entry(target.direction, target.key); if (!entry) return false;
         if (this.#state.draft.lines.length + Object.values(this.#state.entries).flat().filter(row => row.product || row.query.trim()).length > 200) { this.#publish({ notice: '已达 200 行上限。请修改现有行。' }); return false; }
-        this.#replaceEntry(target.direction, { ...entry, product, query: product.code, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1 });
+        const hasManualEntry = this.#manualPriceEntryProducts.has(entry.key);
+        const manualProductId = this.#manualPriceEntryProducts.get(entry.key);
+        const keepManualPrice = hasManualEntry && (manualProductId === null || manualProductId === product.id);
+        if (keepManualPrice) this.#manualPriceEntryProducts.set(entry.key, product.id);
+        else this.#manualPriceEntryProducts.delete(entry.key);
+        this.#replaceEntry(target.direction, { ...entry, product, query: product.code, sku: null, color: null, fit: null, defaultFit: null, size: null, sizeGroup: null, skuPage: 1, ...(keepManualPrice ? {} : { dealPrice: entry.isGift ? '0.00' : autoDealPrice, pricingRule: 'UNIT_PRICE' as const, discount: '', zeroConfirmed: false }) });
       }
       this.closePicker();
       return true;
@@ -883,6 +1175,7 @@ export class SalesProposalSession {
       if (target === null && draft.settlements.length >= 3) return false;
       const row = draft.settlements.find(row => row.key === target);
       if (target !== null && !row) return false;
+      if (row && row.key === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null;
       this.closePicker();
       return this.#edit({ ...draft, settlements: row ? draft.settlements.map(value => value === row ? { ...value, method: item as CurrentSalesReferenceItem, account: null } : value)
         : [...draft.settlements, { key: `local-settlement-${++this.#nextSettlement}`, method: item as CurrentSalesReferenceItem, account: null, direction: 'RECEIVE', amount: '' }] });
@@ -907,6 +1200,7 @@ export class SalesProposalSession {
       const target = this.#settlementTarget;
       if (target !== null) {
         if (!draft.settlements.some(row => row.key === target)) { this.closePicker(); return false; }
+        if (target === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null;
         this.closePicker();
         return this.#edit({ ...draft, settlements: draft.settlements.map(row => row.key === target ? { ...row, method: p.method!, account: item as CurrentSalesReferenceItem } : row) });
       }
@@ -916,8 +1210,11 @@ export class SalesProposalSession {
     if (p.kind === 'hall' && this.hallChangeRequiresReset(id)) {
       this.#publish({ notice: '切换营业厅会改变候选范围。请先确认重置草稿，再选择新厅。' }); return false;
     }
+    if (p.kind === 'customer') {
+      return this.applyCustomerSelection(id, false);
+    }
     if (p.kind === 'salesperson') this.#salespersonDefaultClosed = true;
-    if (p.kind === 'hall' || p.kind === 'customer' || p.kind === 'warehouse') this.#touchedDefaults.add(p.kind);
+    if (p.kind === 'hall' || p.kind === 'warehouse') this.#touchedDefaults.add(p.kind);
     this.closePicker(); return this.#edit({ ...draft, [p.kind]: item });
   }
   get hasSpecificationInputs(): boolean {
@@ -927,7 +1224,7 @@ export class SalesProposalSession {
   get pricingLines(): readonly SalesProposalPricingLine[] | null {
     const { draft, lineEdit, entries } = this.#state;
     if (lineEdit && !draft.lines.includes(lineEdit.original)) return null;
-    const lines: SalesProposalPricingLine[] = draft.lines.map(row => lineEdit?.key === row.key ? lineEdit : row);
+    const lines: SalesProposalPricingLine[] = draft.lines.map(row => lineEdit?.key === row.key ? { ...lineEdit, product: effectiveLineEditProduct(lineEdit) } : row);
     for (const entry of Object.values(entries).flat().filter(entry => entry.product || entry.query.trim()).sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
       if (!entry.product) return null;
       lines.push({ ...entry, product: entry.product });
@@ -935,7 +1232,12 @@ export class SalesProposalSession {
     return lines;
   }
   #settlementErrors(allowRetainedMethod: ReadonlySet<string> = new Set()): string[] {
-    return this.#state.draft.settlements.flatMap((row, index) => {
+    const settlements = this.#state.draft.settlements;
+    if (!this.#state.draft.settlementFactsMissing && isNonRetailCustomer(this.#state.draft.customer) && (settlements.length === 0 || settlements.every(row => row.amount.trim() === ''))) {
+      return ['请填写收款金额；若本单挂账请填 0。'];
+    }
+    return settlements.flatMap((row, index) => {
+      if (!this.#state.draft.isCutoffHistory && isExplicitZeroSettlementRow(row)) return [];
       const direction = row.direction === 'REFUND' ? '退款' : row.direction === 'RECEIVE' ? '收款' : '收退款';
       const label = `第 ${index + 1} 笔${direction}`;
       const missingMethod = !row.method && !allowRetainedMethod.has(row.key);
@@ -950,6 +1252,7 @@ export class SalesProposalSession {
   saveProposal(salesId: string | null, originalLines: ReadonlySet<string> = new Set(), originalSettlements: ReadonlySet<string> = new Set()): NativeSalesSaveProposal | null {
     const { draft, lineEdit, entries } = this.#state;
     if (this.#state.disposed || !this.#scope.active || !this.#scanReadyToSave()) return null;
+    if (this.#customerRefreshing) { this.#publish({ notice: '正在更新新客户价格，请稍候片刻后再保存。' }); return null; }
     try {
       const headers = [!draft.hall && '营业厅', !draft.salesperson && !this.#seeded && '在职营业员', !draft.customer && '客户', !draft.warehouse && '出库仓'].filter(Boolean);
       const saveErrors = headers.length ? [`请选择${headers.join('、')}。`] : this.#settlementErrors(originalSettlements);
@@ -974,7 +1277,8 @@ export class SalesProposalSession {
           return { quantity: row.quantity, dealPrice: `${value / 100n}.${(value % 100n).toString().padStart(2, '0')}`, pricingRule: row.pricingRule,
             discountTenths: row.pricingRule === 'DISCOUNT' ? tenths(row.discount) : null, isGift: row.isGift, zeroConfirmed: row.zeroConfirmed };
         }
-        const value = row.isGift ? 0n : row.pricingRule === 'UNIT_PRICE' ? amount(row.dealPrice) : row.product.retailPrice === null ? null : discountUnitPrice(minorAmount(amount(row.product.retailPrice).toString()), tenths(row.discount));
+        const refPrice = productReferencePrice(row.product);
+        const value = row.isGift ? 0n : row.pricingRule === 'UNIT_PRICE' ? amount(row.dealPrice) : refPrice === null ? null : discountUnitPrice(minorAmount(amount(refPrice).toString()), tenths(row.discount));
         if (value === null || value === 0n && !row.isGift && !row.zeroConfirmed) throw Error();
         return { quantity: row.quantity, dealPrice: row.isGift ? row.pricingRule === 'DISCOUNT' ? null : '0.00' : `${value / 100n}.${(value % 100n).toString().padStart(2, '0')}`, pricingRule: row.pricingRule,
           discountTenths: row.pricingRule === 'DISCOUNT' ? tenths(row.discount) : null, isGift: row.isGift, zeroConfirmed: row.zeroConfirmed };
@@ -982,7 +1286,8 @@ export class SalesProposalSession {
       const lines: NativeSalesSaveProposal['lines'][number][] = draft.lines.map(row => {
         const edited = lineEdit?.key === row.key ? lineEdit : null;
         if (edited && edited.original !== row) throw Error();
-        return { existingLineId: originalLines.has(row.key) ? row.key : null, ...(edited ? selection(edited) : row.sku ? { skuId: row.sku.id } : selection({ product: row.product, sku: null, ...row.specification })), ...price(edited ?? row) };
+        const editedForPrice = edited && row.sourceLine && edited.sku?.id === row.sourceLine.skuId ? { ...edited, product: row.product } : edited;
+        return { existingLineId: originalLines.has(row.key) ? row.key : null, ...(edited ? selection(edited) : row.sku ? { skuId: row.sku.id } : selection({ product: row.product, sku: null, ...row.specification })), ...price(editedForPrice ?? row) };
       });
       for (const direction of ['IN', 'OUT'] as const) for (const entry of entries[direction]) if (entry.product || entry.query.trim()) {
         if (!entry.product || entry.query !== entry.product.code || draft.businessType !== 'SALE' && entry.quantity.startsWith('-') !== (direction === 'IN')) throw Error();
@@ -994,13 +1299,14 @@ export class SalesProposalSession {
       if (!salesProposalMoney({ ...draft, businessType, lines: pricing })) throw Error();
       const proposal = parseNativeSalesSaveProposal({ ...(draft.responsible ? { responsibleStaffId: draft.responsible.id } : draft.responsible === null ? { responsibleStaffId: null } : {}), salesId, businessType, businessDate: draft.businessDate, note: draft.note === '' ? null : draft.note,
         hallId: draft.hall.id, customerId: draft.customer.id, salespersonId: draft.salesperson?.id ?? null, warehouseId: draft.warehouse.id, orderDiscount: yuan(draft.orderDiscount), lines,
-        settlements: draft.settlements.map(row => { if (!row.account || (!row.method && !originalSettlements.has(row.key)) || row.account.paymentMethodId !== (row.method?.id ?? null)) throw Error(); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null,
+        settlements: draft.settlements.filter(row => (originalSettlements.has(row.key) && !!row.account) || (draft.isCutoffHistory && !!row.method && !!row.account) || !isExplicitZeroSettlementRow(row)).map(row => { if (!row.account || (!row.method && !originalSettlements.has(row.key)) || row.account.paymentMethodId !== (row.method?.id ?? null)) throw Error(); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null,
           paymentAccountId: row.account.id, paymentMethodId: row.method?.id ?? null, direction: row.direction, amount: yuan(row.amount) }; }) });
       this.#publish({ errors: [], notice: null }); return freeze(proposal);
     } catch { this.#publish({ errors: ['请完成当前商品组内的规格、数量、价格及收退款资料；普通零价须确认。'], notice: '保存资料未通过校验，原输入已保留，未发送保存。' }); return null; }
   }
   validate(): SalesProposal | null {
     if (this.#state.disposed || !this.#scanReadyToSave()) return null;
+    if (this.#customerRefreshing) { this.#publish({ notice: '正在更新新客户价格，请稍候片刻后再保存。' }); return null; }
     if (!this.flushEntries()) return null;
     if (this.#state.lineEdit) { this.#publish({ errors: ['请先确认或取消当前行的改选。'] }); return null; }
     const draft = this.#state.draft, errors: string[] = [], gross: bigint[] = [];
@@ -1017,9 +1323,10 @@ export class SalesProposalSession {
         if (row.isGift) price = 0n;
         else if (row.pricingRule === 'UNIT_PRICE') price = amount(row.dealPrice);
         else {
-          if (row.pricingRule !== 'DISCOUNT' || row.product.retailPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim())) throw Error();
+          const refPrice = productReferencePrice(row.product);
+          if (row.pricingRule !== 'DISCOUNT' || refPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(row.discount.trim())) throw Error();
           const [whole, fraction = '0'] = row.discount.trim().split('.');
-          price = discountUnitPrice(minorAmount(amount(row.product.retailPrice).toString()), Number(whole) * 10 + Number(fraction));
+          price = discountUnitPrice(minorAmount(amount(refPrice).toString()), Number(whole) * 10 + Number(fraction));
         }
         if (price === 0n && !row.isGift && !row.zeroConfirmed) throw Error(); gross.push(q * price);
       } catch { errors.push(`${row.sku?.skuCode ?? row.product.code}：请核对非零带符号整数数量、非负两位单价或有明确参考价的 0～10 折；普通零价须确认。`); }
@@ -1032,7 +1339,10 @@ export class SalesProposalSession {
     catch { errors.push(mixed && !this.#savedSignedSale ? mixedSalesDiscountNotice : draft.businessType === 'SALE' ? '整单优惠须为非负两位金额，且不超过商品金额。' : '独立退货／换货整单优惠必须为零。'); }
     const settlementErrors = this.#settlementErrors();
     errors.push(...settlementErrors);
-    if (!settlementErrors.length) for (const row of draft.settlements) settled += (row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount);
+    if (!settlementErrors.length) for (const row of draft.settlements) {
+      if (isExplicitZeroSettlementRow(row)) continue;
+      settled += (row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount);
+    }
     const total = gross.reduce((sum, value) => sum + value, 0n), net = total - discount;
     this.#publish({ errors, totals: errors.length ? null : { grossMinor: total.toString(), netDueMinor: net.toString(), settledMinor: settled.toString(), balanced: net === settled },
       notice: errors.length ? '请先修正标红提示后再保存。' : null });
@@ -1042,9 +1352,9 @@ export class SalesProposalSession {
     if (this.#state.disposed || this.#state.dirty && !discardConfirmed) return false;
     this.#salespersonDefaultClosed = false;
     this.#touchedDefaults.clear();
-    this.#manualSettlementKeys.clear();
+    this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#manualPriceEntryProducts.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = null;
     this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear(); this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#revision++; this.#publish({ draft: empty(), dirty: false, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); return true;
   }
   cancel(discardConfirmed = false): boolean { if (!this.reset(discardConfirmed)) return false; this.dispose(); return true; }
-  readonly dispose = (): void => { if (this.#state.disposed) return; this.#manualSettlementKeys.clear(); this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear();  this.#savedWarehouse = null; this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#scope.signal.removeEventListener('abort', this.dispose); this.#publish({ draft: empty(), dirty: false, disposed: true, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); this.#listeners.clear(); };
+  readonly dispose = (): void => { if (this.#state.disposed) return; this.#manualSettlementKeys.clear(); this.#savedSettlementKeys.clear(); this.#manualPriceEntryProducts.clear(); this.#defaultAutoSettlementKey = null; this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = null; this.#savedLines.clear(); this.#specSkus.clear(); this.#dictionaryGroups.clear();  this.#savedWarehouse = null; this.#cancelRead(); this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false; this.#scope.signal.removeEventListener('abort', this.dispose); this.#publish({ draft: empty(), dirty: false, disposed: true, sizeGroups: { phase: 'unavailable', groups: [] }, picker: null, lineEdit: null, entries: emptyEntries(), errors: [], notice: null, totals: null }); this.#listeners.clear(); };
 }

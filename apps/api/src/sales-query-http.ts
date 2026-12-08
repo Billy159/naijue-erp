@@ -46,7 +46,7 @@ export function createSalesQueryHttpPlugin(options: SalesQueryHttpOptions): Fast
         return reply.type("application/json").send(exactJson(
           url === "/sales/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"], request.headers["x-naijue-sales-return-display"], request.headers["x-naijue-sales-list-categories"])
           : url === "/sales/totals/query" ? ordinaryDocumentTotalsWire(result)
-          : url === "/sales/detail/query" ? salesDetailWire(result, request.headers["x-naijue-document-summary"]) : result));
+          : url === "/sales/detail/query" ? salesDetailWire(result, request.headers["x-naijue-document-summary"], request.headers["x-naijue-sales-detail-pricing"]) : result));
       });
     }
   };

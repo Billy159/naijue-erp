@@ -103,7 +103,7 @@ export class SalesCommandWorkspace {
       if (action === 'APPROVE') {
         let persisted: SalesDraftDto; try { persisted = draftFromSalesDetail(detail!, !this.ordinaryDocuments); } catch { this.#notice('已保存单据缺少明确价格事实或原付款方式编号，无法审核。'); return false; }
         const historicalMissing = this.ordinaryDocuments && detail!.stockBasis === 'CUTOFF_HISTORY' && persisted.settlements.length === 0;
-        if (!historicalMissing && !settlementBalanced(persisted)) {
+        if (detail!.stockBasis === 'CUTOFF_HISTORY' && !historicalMissing && !settlementBalanced(persisted)) {
           const settled = persisted.settlements.reduce((sum, row) => sum + (row.direction === 'RECEIVE' ? BigInt(row.amount) : -BigInt(row.amount)), 0n);
           this.#notice(settlementNotice(new SalesCommandError('invalid-request', 'SETTLEMENT_MISMATCH', 'not-sent', null,
             { netDue: persisted.header.netDue, settled: settled.toString(), difference: (BigInt(persisted.header.netDue) - settled).toString() })));
@@ -237,6 +237,7 @@ export class SalesCommandWorkspace {
             : safe.code === 'HISTORICAL_DISCOUNT_CHANGED' ? '历史销货单不能更改原优惠金额。'
             : safe.code === 'MIXED_SALES_ORDER_DISCOUNT' ? '同时含正负数量的单据不能填整单优惠，请清零后重试。'
             : safe.code === 'SETTLEMENT_MISMATCH' ? settlementNotice(safe)
+            : safe.code === 'CREDIT_LIMIT_EXCEEDED' ? creditLimitNotice(safe)
             : safe.code === 'IMMUTABLE_SETTLEMENT_METHOD' ? '该笔历史收退款的支付方式不可直接替换，请删除重录或保留原方式。' : '本次操作未能完成，请检查单据信息（如单价、收款、状态）后重试。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
@@ -267,4 +268,10 @@ function settlementNotice(error: SalesCommandError): string {
   if (!facts) return '实际收款减退款与应结净额不一致，不能审核。草稿已保留，请核实真实收退款。';
   const money = (value: string): string => { const amount = BigInt(value); const abs = amount < 0n ? -amount : amount; return `${amount < 0n ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`; };
   return `应结净额 ${money(facts.netDue)} 元，实际收款减退款 ${money(facts.settled)} 元，差额（应结减实收）${money(facts.difference)} 元，尚未配平，不能审核。草稿已保留，请核实输入或补录真实收退款，不会自动生成收退款。`;
+}
+function creditLimitNotice(error: SalesCommandError): string {
+  const facts = error.creditLimit;
+  if (!facts) return '预计总欠款超出客户销售信用额度，请先收款或调高信用额度后再审核。';
+  const money = (value: string): string => { const amount = BigInt(value); const abs = amount < 0n ? -amount : amount; return `${amount < 0n ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`; };
+  return `本单审核后将超出客户销售信用额度（¥${money(facts.creditLimit)}），请先收款或联系管理员调高信用额度后再审核。`;
 }

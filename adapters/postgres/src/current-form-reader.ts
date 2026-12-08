@@ -1,3 +1,4 @@
+import { DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier, type CustomerPriceTier } from "../../../packages/application/src/customer-pricing.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from './ordinary-document-list-reader.ts';
 import { historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
 import type { HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
@@ -32,9 +33,27 @@ function price(value: unknown): string | null {
     "INVALID_DATABASE_VALUE", "Expected nullable exact nonnegative decimal(18,2) product price");
   return value;
 }
-function product(row: Record<string, unknown>): CurrentFormProduct {
+function signedPrice(value: unknown): string {
+  requireDomain(typeof value === "string" && /^-?(?:0|[1-9]\d*)\.\d{2}$/.test(value),
+    "INVALID_DATABASE_VALUE", "Expected signed exact decimal(18,2) customer balance");
+  return value;
+}
+function product(row: Record<string, unknown>, tier?: CustomerPriceTier): CurrentFormProduct {
   requireDomain(row.enabled === true, "INVALID_DATABASE_VALUE", "Ineligible current product");
-  return Object.freeze({ id: id("product", row.id), code: text(row.product_code), name: text(row.name), retailPrice: price(row.retail_price), minimumPriceAvailability: "UNAVAILABLE", sizeGroupId: id("sizeGroup", row.size_group_id),
+  const retailPrice = price(row.retail_price);
+  let pricingExtras: { readonly customerPrice?: string | null; readonly priceFallbackToRetail?: boolean } = {};
+  if (tier !== undefined) {
+    if (tier === "retail_price") {
+      pricingExtras = { customerPrice: retailPrice, priceFallbackToRetail: false };
+    } else {
+      const tierPrice = price(row.tier_price);
+      pricingExtras = tierPrice !== null
+        ? { customerPrice: tierPrice, priceFallbackToRetail: false }
+        : { customerPrice: null, priceFallbackToRetail: true };
+    }
+  }
+  return Object.freeze({ id: id("product", row.id), code: text(row.product_code), name: text(row.name), retailPrice, minimumPriceAvailability: "UNAVAILABLE", sizeGroupId: id("sizeGroup", row.size_group_id),
+    ...pricingExtras,
     category: Object.freeze({ id: id("category", row.category_id), label: nullableText(row.category_name) }) });
 }
 function count(rows: readonly Record<string, unknown>[]): bigint {
@@ -216,10 +235,15 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           where = `r.enabled AND ${scope} AND ${native} AND ${match("r.name")}`;
           columns = `r.id, r.name, NULL::text AS code, r.id AS hall_id, r.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name`; break;
         }
-        case "customer":
+        case "customer": {
           values.push(parameters.hallId); from = "FROM naijue_erp.customer r JOIN naijue_erp.hall selected_hall ON selected_hall.id=$2::uuid AND selected_hall.enabled"; order = `is_recommended DESC, ${order}`; where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})`
             + (this.excludeHistoricalCustomers ? " AND NOT naijue_erp.is_exact_historical_customer_only(r.id)" : "");
-          columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended`; break;
+          let balanceScope = "TRUE";
+          if (grant.kind !== "all") { orderValues.push(grant.hallIds); balanceScope = `sh.hall_id = ANY($${values.length + orderValues.length}::uuid[])`; }
+          let balanceNative = "TRUE";
+          if (identity.role === "SALESPERSON") { orderValues.push(identity.hallId); balanceNative = `sh.hall_id = $${values.length + orderValues.length}::uuid`; }
+          columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit, ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`; break;
+        }
         case "salesperson":
           from = "FROM naijue_erp.staff r LEFT JOIN naijue_erp.hall h ON h.id = r.hall_id";
           // Native staff has no enabled column: exact current employment status is
@@ -262,7 +286,17 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         requireDomain((paymentMethodId === null) === (paymentMethodName === null)
           && (parameters.kind === "paymentAccount" ? paymentMethodId === parameters.paymentMethodId : paymentMethodId === null), "INVALID_DATABASE_VALUE", "Native payment method identity/label mismatch");
         requireDomain(parameters.kind === "customer" ? row.code !== null : row.code === null, "INVALID_DATABASE_VALUE", "Unexpected native reference code shape");
-        return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...((parameters.kind==="customer"||parameters.kind==="warehouse")?{isRecommended:booleanValue(row.is_recommended)}:{}) });
+        let customerExtras: { readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null; readonly balance?: string; readonly balanceScoped?: boolean } = {};
+        if (parameters.kind === "customer") {
+          const tier = row.price_tier === undefined ? DEFAULT_CUSTOMER_PRICE_TIER : row.price_tier;
+          requireDomain(isCustomerPriceTier(tier), "INVALID_DATABASE_VALUE", "Invalid customer price_tier");
+          const creditLimit = row.credit_limit === undefined || row.credit_limit === null ? null : price(row.credit_limit);
+          const balance = row.customer_balance === undefined ? "0.00" : signedPrice(row.customer_balance);
+          const balanceScoped = grant.kind !== "all" || identity.role === "SALESPERSON";
+          const visibleTier = identity.role === "SALESPERSON" ? DEFAULT_CUSTOMER_PRICE_TIER : tier;
+          customerExtras = { priceTier: visibleTier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}) };
+        }
+        return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...((parameters.kind==="customer"||parameters.kind==="warehouse")?{isRecommended:booleanValue(row.is_recommended)}:{}), ...customerExtras });
       };
       if (self) {
         // One primary-key lookup, using only the staff ID resolved on this
@@ -318,12 +352,19 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
               ${this.runtime27Ordinary ? '' : `AND NOT EXISTS (SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
                 WHERE ib.status<>'IMPORTED' AND src.entity_type='BARCODE'
                   AND src.field_provenance->>'native_sku_id'=s.id::text AND src.field_provenance->>'native_barcode'=b.barcode)`})))`;
+      let customerTier: CustomerPriceTier | undefined;
+      if (parameters.customerId && parameters.context.kind === "SALES" && identity.role !== "SALESPERSON") {
+        const cRows = (await query("/* current-form:customer-tier */ SELECT price_tier FROM naijue_erp.customer WHERE id = $1::uuid AND enabled LIMIT 1", [parameters.customerId])).rows;
+        const rawTier = cRows[0]?.price_tier;
+        customerTier = isCustomerPriceTier(rawTier) ? rawTier : DEFAULT_CUSTOMER_PRICE_TIER;
+      }
+      const tierColSql = customerTier && customerTier !== "retail_price" ? `, p.${customerTier}::text AS tier_price` : "";
       return this.page(query, parameters, "FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id", `p.enabled AND
         ${this.runtime27Ordinary ? `${PRODUCT_RETAINED27} AND` : ""}
         ${this.runtime27Ordinary ? 'TRUE' : `NOT EXISTS (SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
           WHERE ib.status<>'IMPORTED' AND src.entity_type='PRODUCT' AND src.field_provenance->>'native_product_id'=p.id::text)`} AND
         (strpos(lower(p.product_code), lower($1::text)) > 0 OR strpos(lower(p.name), lower($1::text)) > 0${codes})`,
-        "p.id, p.product_code, p.name, p.retail_price::text, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name", `p.product_code COLLATE "C", p.id`, [parameters.search], product);
+        `p.id, p.product_code, p.name, p.retail_price::text${tierColSql}, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name`, `(lower(p.product_code) = lower($1::text)) DESC, p.product_code COLLATE "C", p.id`, [parameters.search], row => product(row, customerTier));
     });
   }
   readProductSkus(actor: ActorContext, input: CurrentFormProductSkuQuery, signal: AbortSignal, includeStandardFit = false): Promise<CurrentFormPage<CurrentFormSku>> {

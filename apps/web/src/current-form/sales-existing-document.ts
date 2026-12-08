@@ -31,7 +31,7 @@ export class SalesExistingDocumentSession {
   }
   readonly getSnapshot = (): SalesExistingDocumentSnapshot => this.#state;
   readonly subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; };
-  get hasDirtyDraft(): boolean { return !this.#state.disposed && this.owner.getSnapshot().command.write.phase !== 'committed' && !!this.#state.proposal && (this.#state.proposal.getSnapshot().dirty || !!this.#state.proposal.getSnapshot().lineEdit || Object.values(this.#state.proposal.getSnapshot().entries).flat().some(entry => !!entry.product || !!entry.query.trim())); }
+  get hasDirtyDraft(): boolean { return !this.#state.disposed && this.owner.getSnapshot().command.write.phase !== 'committed' && !!this.#state.proposal && (this.#state.proposal.getSnapshot().dirty || !!this.#state.proposal.getSnapshot().customerRefreshing || !!this.#state.proposal.getSnapshot().lineEdit || Object.values(this.#state.proposal.getSnapshot().entries).flat().some(entry => !!entry.product || !!entry.query.trim())); }
   canLeave(): boolean { return this.owner.getSnapshot().command.write.phase === 'committed' || !this.#state.preparing && !this.hasDirtyDraft; }
   async initialize(): Promise<void> {
     if (this.#state.disposed || this.#state.phase !== 'idle') return;
@@ -52,8 +52,9 @@ export class SalesExistingDocumentSession {
       if (this.owner.getSnapshot().input !== this.#inputReference) { this.#unavailable(); return; }
 
       const reference = (id: string, name: string | null, patch: Partial<CurrentSalesReferenceItem> = {}): CurrentSalesReferenceItem => ({ id, name: name ?? '未提供', code: null, hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null, ...patch });
-      const draft: SalesProposal = { ...(this.#original.historicalSaleOrigin ? { historicalSaleOrigin: this.#original.historicalSaleOrigin } : {}), settlementFactsMissing: this.#original.stockBasis === 'CUTOFF_HISTORY' && document.settlements.length === 0, businessType: h.businessType, businessDate: input.businessDate, note: input.note, orderDiscount: input.orderDiscount,
-        hall: reference(document.header.hallId, names.hallName, { hallId: document.header.hallId, hallName: names.hallName }), customer: reference(h.customerId, names.customerName), salesperson: h.salespersonId ? reference(h.salespersonId, names.salespersonName) : null, warehouse: reference(h.warehouseId, names.warehouseName),
+      const cp = this.#original.customerPricing;
+      const draft: SalesProposal = { ...(this.#original.historicalSaleOrigin ? { historicalSaleOrigin: this.#original.historicalSaleOrigin } : {}), settlementFactsMissing: this.#original.stockBasis === 'CUTOFF_HISTORY' && document.settlements.length === 0, isCutoffHistory: this.#original.stockBasis === 'CUTOFF_HISTORY', businessType: h.businessType, businessDate: input.businessDate, note: input.note, orderDiscount: input.orderDiscount,
+        hall: reference(document.header.hallId, names.hallName, { hallId: document.header.hallId, hallName: names.hallName }), customer: reference(h.customerId, names.customerName, cp ? { priceTier: cp.priceTier, creditLimit: cp.creditLimit, balance: cp.balance, ...(cp.balanceScoped ? { balanceScoped: true } : {}) } : {}), salesperson: h.salespersonId ? reference(h.salespersonId, names.salespersonName) : null, warehouse: reference(h.warehouseId, names.warehouseName),
         lines: input.lines.map(raw => {
           const original = originals.get(raw.id)!, sku = byId.get(original.skuId); if (!sku) throw new TypeError('Missing actual saved SKU.');
           if (original.isCurrent !== true) throw new TypeError('Only current original rows can enter the saved editor.');
@@ -61,7 +62,11 @@ export class SalesExistingDocumentSession {
           const product: CurrentFormProduct = { ...(sizeGroupId ? { sizeGroupId } : {}), id: sku.productId, code: sku.productCode, name: sku.productName, retailPrice: original.referencePrice === null ? null : salesInputMoney(original.referencePrice), minimumPriceAvailability: 'UNAVAILABLE' };
           return { key: raw.id, sku, product, sourceLine: { ...original, isCurrent: true as const }, sourceSnapshot: original.snapshot, quantity: raw.quantity, dealPrice: raw.dealPrice, pricingRule: raw.pricingRule, discount: raw.discount, isGift: raw.isGift, zeroConfirmed: raw.zeroConfirmed };
         }),
-        settlements: input.settlements.map(raw => { const original = settlements.get(raw.id)!, names = this.#original!.settlementNames.find(row => row.settlementId === original.id), methodId = original.paymentMethodId === null ? null : entityId('paymentMethod', original.paymentMethodId); return { key: raw.id, method: methodId === null ? null : reference(methodId, names?.methodNameSnapshot ?? names?.currentMethodName ?? null), account: reference(original.paymentAccountId, names?.accountNameSnapshot ?? names?.currentAccountName ?? null, { paymentMethodId: methodId, paymentMethodName: names?.methodNameSnapshot ?? names?.currentMethodName ?? null }), direction: raw.direction, amount: raw.amount }; }) };
+        settlements: input.settlements.length > 0
+          ? input.settlements.map(raw => { const original = settlements.get(raw.id)!, names = this.#original!.settlementNames.find(row => row.settlementId === original.id), methodId = original.paymentMethodId === null ? null : entityId('paymentMethod', original.paymentMethodId); return { key: raw.id, method: methodId === null ? null : reference(methodId, names?.methodNameSnapshot ?? names?.currentMethodName ?? null), account: reference(original.paymentAccountId, names?.accountNameSnapshot ?? names?.currentAccountName ?? null, { paymentMethodId: methodId, paymentMethodName: names?.methodNameSnapshot ?? names?.currentMethodName ?? null }), direction: raw.direction, amount: raw.amount }; })
+          : this.#original.stockBasis === 'RUNTIME_LEDGER' && cp && cp.priceTier !== 'retail_price'
+            ? [{ key: 'local-settlement-saved-zero', method: null, account: null, direction: 'RECEIVE' as const, amount: '0' }]
+            : [] };
       const proposal = new SalesProposalSession(this.#scope, this.#reader, error => { if (error.kind === 'unauthenticated') this.owner.expireExistingIdentity(); });
       if (!proposal.initializeFromSaved(draft, this.#initialDirty)) throw new TypeError('Saved proposal initialization failed.');
       let previous = proposal.getSnapshot();
@@ -98,7 +103,7 @@ export class SalesExistingDocumentSession {
         businessType: value.businessType, businessDate: value.businessDate, hallId: value.hall.id, customerId: value.customer.id, salespersonId: value.salesperson?.id ?? null, warehouseId: value.warehouse.id, orderDiscount: toYuan(value.orderDiscount),
         note: value.note === (this.#original!.document.header.note ?? '') ? this.#original!.document.header.note : value.note,
         lines: value.lines.map(line => { if (!line.sku) throw new TypeError('Local specifications must use SAVE proposal.'); return ({ existingLineId: originalLines.has(line.key) ? line.key : null, skuId: line.sku.id, quantity: line.quantity, dealPrice: line.pricingRule === 'DISCOUNT' ? null : line.isGift ? '0.00' : toYuan(line.dealPrice), pricingRule: line.pricingRule, discountTenths: line.pricingRule === 'DISCOUNT' ? tenths(line.discount) : null, isGift: line.isGift, zeroConfirmed: line.zeroConfirmed }); }),
-        settlements: value.settlements.map(row => { if (!row.account || !row.method || row.account.paymentMethodId !== row.method.id) throw new TypeError('Incomplete actual settlement.'); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null, paymentAccountId: row.account.id, paymentMethodId: row.method.id, direction: row.direction, amount: toYuan(row.amount) }; }) });
+        settlements: value.settlements.filter(row => (originalSettlements.has(row.key) && !!row.account) || (value.isCutoffHistory && !!row.method && !!row.account) || !(row.amount.trim() !== '' && yuanMinor(row.amount) === '0')).map(row => { if (!row.account || !row.method || row.account.paymentMethodId !== row.method.id) throw new TypeError('Incomplete actual settlement.'); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null, paymentAccountId: row.account.id, paymentMethodId: row.method.id, direction: row.direction, amount: toYuan(row.amount) }; }) });
     } catch { this.#publish({ notice: '请完成原单的实际规格、价格及收退款资料；输入已保留，未发送保存。' }); return false; }
     const request = new AbortController(), sequence = ++this.#sequence; this.#request = request; const captured = proposal.getSnapshot(), ownerInput = this.owner.getSnapshot().input;
     this.#publish({ preparing: true, notice: '正在核实旧单资料，尚未发送保存。' });
@@ -129,7 +134,7 @@ export class SalesExistingDocumentSession {
     if (!totals || draft.header.grossAmount !== totals.grossMinor || draft.header.orderDiscount !== totals.orderDiscountMinor || draft.header.netDue !== totals.netDueMinor) throw new DisplayedPriceChanged();
     const originals = new Map<string, SalesDetailDto['document']['lines'][number]>(this.#original!.document.lines.map(row => [row.id, row]));
     proposal.lines.forEach((row, index) => {
-      const prepared = draft.lines[index]!, reference = row.product.retailPrice === null ? null : yuanMinor(row.product.retailPrice);
+      const prepared = draft.lines[index]!, refPrice = row.product.customerPrice ?? row.product.retailPrice, reference = refPrice === null ? null : yuanMinor(refPrice);
       const [whole, fraction = '0'] = row.discount.trim().split('.');
       const price = row.isGift ? '0' : row.pricingRule === 'UNIT_PRICE' ? yuanMinor(row.dealPrice) : reference === null ? null : discountUnitPrice(minorAmount(reference), Number(whole) * 10 + Number(fraction)).toString();
       if (!row.sku || price === null || prepared.dealPrice !== price || prepared.lineAmount !== (BigInt(row.quantity) * BigInt(price)).toString()

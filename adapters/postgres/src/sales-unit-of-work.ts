@@ -1,3 +1,5 @@
+import { SalesCreditLimitExceededError } from '../../../packages/domain/src/sales-settlement-error.ts';
+import { minorAmount as parseMinorAmount } from '../../../packages/domain/src/values.ts';
 import { readPublishedDocumentInventoryAnchor, type PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
 import { readSalesRetainedApprovalEvidence } from './sales-retained-approval-reader.ts';
 import { isHistoricalReceiveAmountCorrection, type SalesRetainedApprovalHistory } from '../../../packages/application/src/sales-retained-approval.ts';
@@ -113,6 +115,15 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
           throw new AggregateError([error, rollbackError], "PostgreSQL transaction and rollback failed; connection discarded");
         }
       }
+      const pgError = error as { readonly code?: string; readonly message?: string; readonly detail?: string } | null;
+      if (pgError?.code === "23514" && pgError.message === "SALES_CREDIT_LIMIT_EXCEEDED") {
+        const detailMatch = /^existing=(-?\d+),unpaid=(-?\d+),limit=(-?\d+)$/.exec(pgError.detail ?? "");
+        throw new SalesCreditLimitExceededError(
+          parseMinorAmount(detailMatch?.[1] ?? "0"),
+          parseMinorAmount(detailMatch?.[2] ?? "0"),
+          parseMinorAmount(detailMatch?.[3] ?? "0"),
+        );
+      }
       throw error;
     } finally { client.release(discard); }
   }
@@ -170,11 +181,11 @@ class PostgresSalesTransaction implements SalesTransaction {
     this.nativeFacts = new PostgresNativeSalesFacts(this.standardCatalogue?.query ?? ((sql, values) => this.query(sql, values)), salesId => {
       requireDomain(this.active && this.receiptActor !== undefined && this.sales?.id === salesId,
         "TRANSACTION_SCOPE", "Native facts require the original bound sales actor and target in an active transaction");
-    }, () => [...this.previousLines.values()].filter(line => line.isCurrent).map(line => ({ id: line.id, skuId: line.skuId, snapshot: line.snapshot })), this.standardCatalogue?.verifier ?? verifier, historicalCustomers);
+    }, () => [...this.previousLines.values()].filter(line => line.isCurrent).map(line => ({ id: line.id, skuId: line.skuId, snapshot: line.snapshot })), this.standardCatalogue?.verifier ?? verifier, historicalCustomers, () => this.identity?.role ?? null);
     this.specificationNativeFacts = this.standardCatalogue ? new PostgresNativeSalesFacts(this.standardCatalogue.query, salesId => {
       requireDomain(this.active && this.specificationResolved && this.receiptActor !== undefined && this.sales?.id === salesId,
         'TRANSACTION_SCOPE', 'Native proposal facts require the original resolved SAVE target');
-    }, () => [...this.previousLines.values()].filter(l => l.isCurrent).map(l => ({ id: l.id, skuId: l.skuId, snapshot: l.snapshot })), this.standardCatalogue.verifier, historicalCustomers) : undefined;
+    }, () => [...this.previousLines.values()].filter(l => l.isCurrent).map(l => ({ id: l.id, skuId: l.skuId, snapshot: l.snapshot })), this.standardCatalogue.verifier, historicalCustomers, () => this.identity?.role ?? null) : undefined;
   }
   async resolveDocumentSkus(input: DocumentSpecificationResolution): Promise<readonly EntityId<'sku'>[]> {
     await this.assertOrdinaryOrigin();

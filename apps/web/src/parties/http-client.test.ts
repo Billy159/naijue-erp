@@ -58,10 +58,11 @@ test('party construction is inert and each read uses its exact native GET route 
     `${origin}/api/suppliers/${id}`, `${origin}/api/customers/candidates?search=%E5%8E%9F%E5%A7%8B+%26%2B&page=1&pageSize=20`,
     `${origin}/api/suppliers/receipts/synthetic%3Akey.1`,
   ]);
-  for (const { init } of calls) {
+  for (const { url, init } of calls) {
     assert.equal(init.method, 'GET'); assert.equal(init.mode, 'same-origin'); assert.equal(init.credentials, 'same-origin');
     assert.equal(init.cache, 'no-store'); assert.equal(init.redirect, 'error'); assert.equal(init.body, undefined);
-    assert.deepEqual(init.headers, { Accept: 'application/json' }); assert.ok(init.signal instanceof AbortSignal);
+    const expectsPricing = url.includes('/customers?') || /\/customers\/[^/?]+$/.test(url);
+    assert.deepEqual(init.headers, expectsPricing ? { Accept: 'application/json', 'x-naijue-party-pricing': 'customer-pricing-v1' } : { Accept: 'application/json' }); assert.ok(init.signal instanceof AbortSignal);
   }
 });
 

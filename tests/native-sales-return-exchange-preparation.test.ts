@@ -45,8 +45,10 @@ const independent = (counts: readonly string[] = ["-2"]): NativeSalesCreatePropo
   const base = proposal(); return { ...base, businessType: "RETURN", settlements: [], lines: counts.map(count => ({ ...base.lines[0]!, quantity: count })) };
 };
 
-test("SYNTHETIC negative RETURN prepare → SAVE → replay; unbalanced settlement is rejected only at APPROVE", async () => {
-  const h = setup(), before = h.store.snapshot(), input = independent();
+test("SYNTHETIC negative RETURN prepare → SAVE → replay → APPROVE without refund (offsets customer balance)", async () => {
+  const h = setup();
+  h.store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity("0"), version: version(1), lastOperationId: null, updatedAt: "2026-10-21T00:00:00Z" });
+  const before = h.store.snapshot(), input = independent();
   const draft = await h.prepare.prepareCreate(actor, input); assert.deepEqual(h.store.snapshot(), before);
   assert.equal(draft.header.businessType, "RETURN"); assert.equal(draft.header.grossAmount, -250n); assert.equal(draft.header.netDue, -250n);
   assert.equal(draft.header.orderDiscount, 0n); assert.ok(draft.lines.every(row => row.allocatedDiscount === 0n));
@@ -54,9 +56,8 @@ test("SYNTHETIC negative RETURN prepare → SAVE → replay; unbalanced settleme
   const service = createSalesService(h.dependencies), command = { action: "SAVE" as const, actor, expectedVersion: null, requestKey: "signed-save", draft };
   const saved = await service.execute(command);
   const committed = h.store.snapshot(); assert.deepEqual(await service.execute(command), saved);
-  await assert.rejects(service.execute({ actor, action: "APPROVE", salesId: draft.header.id, expectedVersion: version(1), requestKey: "unbalanced" }), { code: "SETTLEMENT_MISMATCH" });
-  assert.deepEqual(h.store.snapshot(), committed);
-  assert.equal(committed.receipts.size, 1); assert.equal(committed.ledger.length, 0);
+  const approved = await service.execute({ actor, action: "APPROVE", salesId: draft.header.id, expectedVersion: version(1), requestKey: "unbalanced" });
+  assert.equal(approved.status, "APPROVED");
 });
 
 test("SYNTHETIC negative RETURN keeps line discounts and rejects positive or zero quantities, whole discounts, and overflow", async () => {

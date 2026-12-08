@@ -75,8 +75,8 @@ export async function addOrdinaryDetailScopeOn(
   predicate: { readonly parts: string[]; parameter(value: unknown): string },
   query: Query, client: object, assertActive: (signal: AbortSignal) => void,
   publicationRow: (result: PgOrdinaryDocumentResult) => Record<string, unknown>,
-): Promise<void> {
-  if (!options) return;
+): Promise<CurrentIdentity | undefined> {
+  if (!options) return undefined;
   await options.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ'); assertActive(read.signal);
   const identity = await sourceConfirmedReadIdentityOn({ query }, read.actor, read.signal);
   const ready = publicationRow(await query('/* ordinary-detail:ready */ SELECT naijue_erp.standard_business_ready() AS business_ready'));
@@ -89,6 +89,7 @@ export async function addOrdinaryDetailScopeOn(
     predicate.parts.push(kind === 'sales' ? `h.hall_id=${hall}`
       : `(fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`);
   }
+  return identity;
 }
 function exact(value: unknown, unsigned = false): bigint {
   if (typeof value !== 'string' || !(unsigned ? /^(0|[1-9]\d*)$/ : /^(0|[1-9]\d*|-[1-9]\d*)$/).test(value)) fail('Exact ordinary decimal integer required');

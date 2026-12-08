@@ -28,9 +28,12 @@ export function transferDetailWire(value:unknown,version:unknown):unknown {
  const {categorySummary:_,...legacy}=value;return legacy;
 }
 
-export function salesDetailWire(value:unknown,version:unknown):unknown {
- if(version==='category-v2'||!value||typeof value!=='object')return value;
- const {productSummary:_,categorySummary:__,...legacy}=value as Record<string,unknown>;return legacy;
+export function salesDetailWire(value:unknown,version:unknown,customerPricingVersion?:unknown):unknown {
+ if(!value||typeof value!=='object')return value;
+ const raw=value as Record<string,unknown>;
+ const withoutSummaries=version==='category-v2'?raw:(()=>{const {productSummary:_,categorySummary:__,...legacy}=raw;return legacy;})();
+ if(customerPricingVersion==='customer-pricing-v1'||!('customerPricing'in withoutSummaries))return withoutSummaries;
+ const {customerPricing:___,...withoutPricing}=withoutSummaries;return withoutPricing;
 }
 
 function revision(value:unknown):boolean { return typeof value==='string'&&/^[a-f0-9]{64}$/.test(value); }
