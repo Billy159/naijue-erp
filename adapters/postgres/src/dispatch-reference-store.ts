@@ -1,4 +1,4 @@
-import type { PgPool } from "./pg-transactions.ts";
+import { runRepeatableReadSnapshot, type PgPool } from "./pg-transactions.ts";
 import {
   DispatchReferenceError,
   type DispatchCategoryOption,
@@ -343,14 +343,15 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const page = Math.max(1, Math.trunc(filter.page || 1));
     const pageSize = filter.pageSize === 20 || filter.pageSize === 100 ? filter.pageSize : 50;
 
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "DispatchReferenceList" }, async (q) => {
     let targetHallName: string | null = null;
     if (targetHallId) {
-      const hr = await this.query(`SELECT name FROM naijue_erp.hall WHERE id = $1::uuid AND enabled = true`, [targetHallId]);
+      const hr = await q(`SELECT name FROM naijue_erp.hall WHERE id = $1::uuid AND enabled = true`, [targetHallId]);
       if (!hr.rows[0]) throw new DispatchReferenceError("INVALID_HALL", "所选门店不存在或已停用", 404);
       targetHallName = String(hr.rows[0].name);
     }
 
-    const aggRes = await this.query(
+    const aggRes = await q(
       `WITH retail_halls AS (
          SELECT id, name FROM naijue_erp.hall
          WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
@@ -575,7 +576,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const pageProductIds = pageRows.map(r => String(r.product_id));
     const whUnknownByPid = new Set<string>();
     if (pageProductIds.length > 0) {
-      const whCovRes = await this.query(
+      const whCovRes = await q(
         `SELECT pid AS product_id,
                 (
                   $2::uuid IS NULL
@@ -603,7 +604,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }>();
 
     if (!targetHallId && pageProductIds.length > 0) {
-      const detailRes = await this.query(
+      const detailRes = await q(
         `WITH retail_halls AS (
            SELECT id, name FROM naijue_erp.hall
            WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
@@ -681,7 +682,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       }
 
       // 对当前页商品独立检查全部启用门店的库存覆盖完整性（包含无销量且无余额记录的门店）
-      const covRes = await this.query(
+      const covRes = await q(
         `WITH retail_halls AS (
            SELECT id FROM naijue_erp.hall
            WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
@@ -766,12 +767,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       pageSize,
       items,
     };
+    });
   }
 
   async getProductHalls(productId: string, days: DispatchDays): Promise<DispatchProductHallsDto | null> {
     if (!UUID_RE.test(productId)) return null;
     const src = await this.resolveSourceWarehouse();
-    const pRes = await this.query(
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "DispatchProductHalls" }, async (q) => {
+    const pRes = await q(
       `SELECT p.id, p.product_code, p.name, pc.name AS category_name, p.purchase_price,
               COALESCE((
                 SELECT SUM(ib.quantity)::bigint
@@ -829,7 +832,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const p = pRes.rows[0];
     if (!p) return null;
 
-    const hRes = await this.query(
+    const hRes = await q(
       `WITH retail_halls AS (
          SELECT h.id, h.name,
                 COALESCE(dw.id, (
@@ -964,6 +967,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       avgPrice: allAvgPrice,
       stores: rankedStores,
     };
+    });
   }
 
   async getSkuMatrix(hallId: string, productIds: readonly string[]): Promise<DispatchSkuMatrixResultDto | null> {

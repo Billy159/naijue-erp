@@ -242,13 +242,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         try { await inFlightByKey.get(flightKey); } catch { /* ignore */ }
       }
       if (cancelledKeys.has(flightKey)) {
-        const existingId = store.findTransferReceipt
-          ? await store.findTransferReceipt(String(actor.accountId), requestKey)
-          : null;
-        if (existingId) {
-          const wh0 = await store.resolveTransferWarehouses(hallId);
-          return { transferId: existingId, hallId, hallName: wh0?.hallName ?? "选定门店", lineCount: lines.length };
-        }
         throw new DispatchReferenceError("REQUEST_CANCELLED", "原提交已被解锁取消，请重新核对后提交", 409);
       }
 
