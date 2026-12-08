@@ -39,7 +39,7 @@ test("foreign actor, missing rows and wrong returned allocation fail closed with
   }, input), { code: "FORBIDDEN" }); assert.equal(inserts, 0);
   for (const rows of [[], [{ number, actor_account_id: "OTHER_ACCOUNT" }], [{ number: "SA-2026-10-0002", actor_account_id: input.actorAccountId }]])
     await assert.rejects(assertRuntimeDocumentNumber(async () => ({ rows, rowCount: rows.length }), { ...input, number }), { code: "DOCUMENT_NUMBER_MISMATCH" });
-  await assert.rejects(reserveRuntimeDocumentNumber(async sql => ({ rows: sql.includes(":reserve") ? [{ number: "SA-2026-10-001", actor_account_id: input.actorAccountId }] : [], rowCount: 1 }), input), { code: "INVALID_DOCUMENT_NUMBER" });
+  await assert.rejects(reserveRuntimeDocumentNumber(async sql => ({ rows: sql.includes(":reserve") ? [{ number: "  ", actor_account_id: input.actorAccountId }] : [], rowCount: 1 }), input), { code: "INVALID_DOCUMENT_NUMBER" });
 });
 test("SAVE mapping read binds exact family, UUID, actor and full number on caller's transaction", async () => {
   let reads = 0;

@@ -20,7 +20,7 @@ export async function reserveRuntimeDocumentNumber(query: RuntimeDocumentNumberQ
   requireDomain(rows.length <= 1, "INVALID_DOCUMENT_NUMBER", "Unique persisted document allocation required");
   if (rows.length === 1) {
     requireDomain(rows[0]!.actor_account_id === value.actorAccountId, "FORBIDDEN", "Document allocation belongs to another account");
-    const existing = checkedAllocatedDocumentNumber(value.kind, rows[0]!.number, { allowLegacyV2: true });
+    const existing = checkedAllocatedDocumentNumber(value.kind, rows[0]!.number);
     assertMonthlyBusinessDateMatch(existing, value.businessDate);
     return existing;
   }
@@ -36,7 +36,7 @@ export async function reserveRuntimeDocumentNumber(query: RuntimeDocumentNumberQ
 /** For a NEW SAVE. Existing saved rows retain their original number and are not
  * adopted/backfilled. A caller must pass their trusted creation account. */
 export async function assertRuntimeDocumentNumber(query: RuntimeDocumentNumberQuery, input: RuntimeDocumentNumberInput & { readonly number: string }): Promise<void> {
-  const value = checkedRuntimeDocumentNumberInput(input), number = checkedAllocatedDocumentNumber(value.kind, input.number, { allowLegacyV2: true });
+  const value = checkedRuntimeDocumentNumberInput(input), number = checkedAllocatedDocumentNumber(value.kind, input.number);
   assertMonthlyBusinessDateMatch(number, value.businessDate);
   const rows = (await query(`/* document-number:validate */ SELECT number,actor_account_id FROM naijue_erp.runtime_document_number_allocation
     WHERE document_kind=$1 AND document_id=$2::uuid FOR SHARE`, [value.kind, value.documentId])).rows;

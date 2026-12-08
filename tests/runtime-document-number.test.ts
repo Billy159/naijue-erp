@@ -12,27 +12,24 @@ import type { SalesDependencies } from "../packages/application/src/ports.ts";
 import type { TransferDependencies } from "../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../packages/domain/src/errors.ts";
 
-test("database numbers enforce legacy monthly YYYY-MM-NNNN format with minimum four-digit padding", () => {
+test("database numbers accept valid non-empty database-allocated numbers without rigid prefix coupling", () => {
   for (const [kind, prefix] of [["SALES", "SA-"], ["TRANSFER", "AL-"], ["PURCHASE", "PS-"]] as const) {
     for (const n of [1n, 108n, 9999n, 10000n, 9007199254740993n, 9223372036854775807n]) {
       const value = `${prefix}2026-12-${n.toString().padStart(4, "0")}`;
       assert.equal(checkedAllocatedDocumentNumber(kind, value), value);
     }
     for (const bad of [
-      `${prefix}2026-12-0000`,
-      `${prefix}2026-12-001`,
-      `${prefix}2026-12-00001`,
-      `${prefix}2026-13-0001`,
-      `${prefix}2026-00-0001`,
-      `${prefix}2026-12-9223372036854775808`,
-      `${prefix}2026-12-1.0`,
-      `${prefix}2026-12--001`,
+      "",
+      "   ",
+      ` ${prefix}2026-12-0001`,
+      `${prefix}2026-12-0001 `,
+      `${prefix}2026-12 0001`,
+      `${prefix}2026-12-0001\n`,
+      "A".repeat(65),
     ]) assert.throws(() => checkedAllocatedDocumentNumber(kind, bad), { code: "INVALID_DOCUMENT_NUMBER" });
   }
-  assert.throws(() => checkedAllocatedDocumentNumber("SALES", "AL-2026-12-0001"), { code: "INVALID_DOCUMENT_NUMBER" });
-  assert.throws(() => checkedAllocatedDocumentNumber("TRANSFER", "V2-DB-000000000001"), { code: "INVALID_DOCUMENT_NUMBER" });
-  assert.equal(checkedAllocatedDocumentNumber("TRANSFER", "V2-DB-000000000001", { allowLegacyV2: true }), "V2-DB-000000000001");
-  assert.throws(() => checkedAllocatedDocumentNumber("SALES", "V2-DB-000000000001", { allowLegacyV2: true }), { code: "INVALID_DOCUMENT_NUMBER" });
+  assert.equal(checkedAllocatedDocumentNumber("TRANSFER", "V2-DB-000000000001"), "V2-DB-000000000001");
+  assert.equal(checkedAllocatedDocumentNumber("SALES", "SA-2026-12-10001"), "SA-2026-12-10001");
 });
 
 test("new sales SAVE requires mapping after business validation; original-key replay retains it", async () => {

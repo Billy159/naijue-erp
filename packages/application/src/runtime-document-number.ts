@@ -19,28 +19,14 @@ export function checkedRuntimeDocumentNumberInput(input: RuntimeDocumentNumberIn
     actorAccountId: entityId("account", input.actorAccountId),
     ...(input.businessDate !== undefined ? { businessDate: businessDate(input.businessDate) } : {}) });
 }
-export function checkedAllocatedDocumentNumber(kind: RuntimeDocumentKind, value: unknown, options?: { readonly allowLegacyV2?: boolean }): string {
+export function checkedAllocatedDocumentNumber(kind: RuntimeDocumentKind, value: unknown): string {
   requireDomain(kind === "SALES" || kind === "TRANSFER" || kind === "PURCHASE", "INVALID_DOCUMENT_NUMBER", "Known document number family required");
-  const prefix = kind === "SALES" ? "SA-" : kind === "TRANSFER" ? "AL-" : "PS-";
-  if (typeof value === "string" && value.startsWith(prefix)) {
-    const rest = value.slice(prefix.length);
-    const match = /^(\d{4})-(0[1-9]|1[0-2])-(\d{4,19})$/.exec(rest);
-    requireDomain(match !== null, "INVALID_DOCUMENT_NUMBER", "Expected monthly YYYY-MM-NNNN document number format");
-    const digits = match[3]!;
-    requireDomain(BigInt(digits) > 0n && BigInt(digits) <= 9223372036854775807n
-      && digits === BigInt(digits).toString().padStart(4, "0"), "INVALID_DOCUMENT_NUMBER", "Positive sequence suffix with minimum four digits required");
-    return value;
-  }
-  if (options?.allowLegacyV2) {
-    const legacyPrefix = kind === "SALES" ? "V2-XS-" : kind === "TRANSFER" ? "V2-DB-" : "V2-JH-";
-    if (typeof value === "string" && value.startsWith(legacyPrefix)) {
-      const digits = value.slice(legacyPrefix.length);
-      requireDomain(/^\d{12,19}$/.test(digits) && BigInt(digits) > 0n && BigInt(digits) <= 9223372036854775807n
-        && digits === BigInt(digits).toString().padStart(12, "0"), "INVALID_DOCUMENT_NUMBER", "Full positive bigint suffix with minimum twelve digits required");
-      return value;
-    }
-  }
-  requireDomain(false, "INVALID_DOCUMENT_NUMBER", "Expected database document number prefix");
+  requireDomain(
+    typeof value === "string" && value.length >= 1 && value.length <= 64 && value === value.trim() && !/[\x00-\x1f\x7f\s]/.test(value),
+    "INVALID_DOCUMENT_NUMBER",
+    "Non-empty database document number without whitespace or control characters required"
+  );
+  return value;
 }
 
 export function sourceConfirmedCreateDocumentNumber(

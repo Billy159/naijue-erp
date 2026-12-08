@@ -32,8 +32,6 @@ DECLARE
     pattern text;
     current_seq bigint;
     seeded_num numeric;
-    seeded_seq bigint;
-    counter_exists boolean;
     candidate text;
     taken boolean;
 BEGIN
@@ -67,46 +65,41 @@ BEGIN
       FROM naijue_erp.document_number_monthly_counter
      WHERE document_kind = p_kind AND year_month = ym
      FOR UPDATE;
-    counter_exists := FOUND;
 
-    IF p_kind = 'SALES' THEN
-        SELECT GREATEST(
-            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.sales_header WHERE number ~ pattern), 0),
-            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern), 0)
-        ) INTO seeded_num;
-    ELSIF p_kind = 'TRANSFER' THEN
-        SELECT GREATEST(
-            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.transfer_header WHERE number ~ pattern), 0),
-            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern), 0)
-        ) INTO seeded_num;
-    ELSIF p_kind = 'PURCHASE' THEN
-        SELECT GREATEST(
-            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.purchase_header WHERE number ~ pattern), 0),
-            COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern), 0)
-        ) INTO seeded_num;
-    ELSIF p_kind = 'STOCKTAKE' THEN
-        SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0)
-          INTO seeded_num
-          FROM naijue_erp.stocktake_header
-         WHERE number ~ pattern;
-    ELSE
-        SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0)
-          INTO seeded_num
-          FROM naijue_erp.replenishment_order
-         WHERE number ~ pattern;
-    END IF;
+    IF NOT FOUND THEN
+        IF p_kind = 'SALES' THEN
+            SELECT GREATEST(
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.sales_header WHERE number ~ pattern), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern), 0)
+            ) INTO seeded_num;
+        ELSIF p_kind = 'TRANSFER' THEN
+            SELECT GREATEST(
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.transfer_header WHERE number ~ pattern), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern), 0)
+            ) INTO seeded_num;
+        ELSIF p_kind = 'PURCHASE' THEN
+            SELECT GREATEST(
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.purchase_header WHERE number ~ pattern), 0),
+                COALESCE((SELECT MAX(substring(number FROM pattern)::numeric) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern), 0)
+            ) INTO seeded_num;
+        ELSIF p_kind = 'STOCKTAKE' THEN
+            SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0)
+              INTO seeded_num
+              FROM naijue_erp.stocktake_header
+             WHERE number ~ pattern;
+        ELSE
+            SELECT COALESCE(MAX(substring(number FROM pattern)::numeric), 0)
+              INTO seeded_num
+              FROM naijue_erp.replenishment_order
+             WHERE number ~ pattern;
+        END IF;
 
-    IF COALESCE(seeded_num, 0) >= 9223372036854775807 THEN
-        RAISE EXCEPTION 'Monthly document number sequence exhausted for % %', p_kind, ym USING ERRCODE = '23514';
-    END IF;
-    seeded_seq := COALESCE(seeded_num, 0)::bigint;
-
-    IF NOT counter_exists THEN
-        current_seq := COALESCE(seeded_seq, 0);
+        IF COALESCE(seeded_num, 0) >= 9223372036854775807 THEN
+            RAISE EXCEPTION 'Monthly document number sequence exhausted for % %', p_kind, ym USING ERRCODE = '23514';
+        END IF;
+        current_seq := COALESCE(seeded_num, 0)::bigint;
         INSERT INTO naijue_erp.document_number_monthly_counter (document_kind, year_month, last_seq)
         VALUES (p_kind, ym, current_seq);
-    ELSE
-        current_seq := GREATEST(COALESCE(current_seq, 0), COALESCE(seeded_seq, 0));
     END IF;
 
     LOOP
@@ -185,7 +178,13 @@ CREATE OR REPLACE FUNCTION naijue_erp.guard_runtime_document_number() RETURNS tr
     SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
     AS $$
-DECLARE kind text;
+DECLARE
+  kind text;
+  prefix text;
+  matched text[];
+  imported_ym text;
+  imported_num numeric;
+  imported_seq bigint;
 BEGIN
   IF TG_OP='UPDATE' THEN
     IF NEW.number IS DISTINCT FROM OLD.number THEN
@@ -202,6 +201,19 @@ BEGIN
       OR (kind='PURCHASE' AND EXISTS(SELECT 1 FROM naijue_erp.purchase_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
     ) THEN
       RAISE EXCEPTION 'Imported document number conflicts with an allocated runtime document' USING ERRCODE='23505';
+    END IF;
+    IF kind IS NOT NULL THEN
+      prefix:=CASE kind WHEN 'SALES' THEN 'SA' WHEN 'TRANSFER' THEN 'AL' ELSE 'PS' END;
+      matched:=regexp_match(NEW.number, '^' || prefix || '-([0-9]{4}-(?:0[1-9]|1[0-2]))-([0-9]+)$');
+      IF matched IS NOT NULL THEN
+        imported_ym:=matched[1];
+        imported_num:=matched[2]::numeric;
+        imported_seq:=CASE WHEN imported_num >= 9223372036854775807 THEN 9223372036854775807 ELSE imported_num::bigint END;
+        PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || kind || ':' || imported_ym, 0));
+        UPDATE naijue_erp.document_number_monthly_counter
+           SET last_seq = GREATEST(last_seq, imported_seq)
+         WHERE document_kind = kind AND year_month = imported_ym;
+      END IF;
     END IF;
     RETURN NEW;
   END IF;
