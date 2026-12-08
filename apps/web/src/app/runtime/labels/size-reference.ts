@@ -117,6 +117,7 @@ export function lookupExcelStandardSize(
   sizeName: string,
 ): SizeReferenceEntry | null {
   const grp = sizeGroupName.trim();
+  if (grp.includes('鞋') || grp.includes('童') || grp.includes('配饰')) return null;
   const grade = detectFitGrade(fitName);
   const tok = normalizeSizeToken(sizeName);
   if (!tok.height && !tok.alpha && !tok.num) return null;
