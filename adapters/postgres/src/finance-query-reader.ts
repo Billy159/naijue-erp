@@ -86,7 +86,7 @@ function assertActive(signal: AbortSignal): void {
 const PARTY_MOVEMENTS_CTE = `
   party_movements AS (
     SELECT op.party_kind, op.party_id, op.opening_date AS business_date, 'OPENING'::text AS source_kind,
-      NULL::uuid AS document_id, '期初结转'::text AS number,
+      NULL::uuid AS document_id, false AS has_detail_page, '期初结转'::text AS number,
       COALESCE(op.note, '期初往来结余') AS summary,
       ABS(op.net_receivable)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
       0::numeric(18,2) AS settled_amount,
@@ -95,9 +95,9 @@ const PARTY_MOVEMENTS_CTE = `
 
     UNION ALL
     SELECT 'SUPPLIER'::text AS party_kind, b.supplier_id AS party_id, b.business_date, 'PURCHASE'::text AS source_kind,
-      b.id AS document_id, b.number,
+      b.id AS document_id, false AS has_detail_page, b.number,
       CASE WHEN b.business_type = 'PURCHASE_RETURN' THEN '采购退货' ELSE '采购进货' END
-        || COALESCE(' · ' || b.warehouse_name, '') AS summary,
+        || COALESCE(' · ' || b.warehouse_name, '') || '（历史桥接）' AS summary,
       b.payable_amount::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
       b.cash_paid_amount::numeric(18,2) AS settled_amount,
       (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta, 1 AS sort_rank
@@ -107,7 +107,7 @@ const PARTY_MOVEMENTS_CTE = `
 
     UNION ALL
     SELECT 'SUPPLIER'::text AS party_kind, ph.supplier_id AS party_id, ph.business_date, 'PURCHASE'::text AS source_kind,
-      ph.id AS document_id, ph.number,
+      ph.id AS document_id, true AS has_detail_page, ph.number,
       CASE ph.business_type WHEN 'RETURN' THEN '采购退货' ELSE '采购进货' END
         || COALESCE(' · ' || w.name, '') AS summary,
       ABS(ph.total_amount)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
@@ -129,12 +129,19 @@ const PARTY_MOVEMENTS_CTE = `
 
     UNION ALL
     SELECT 'CUSTOMER'::text AS party_kind, h.customer_id AS party_id, h.business_date, 'SALES'::text AS source_kind,
-      h.id AS document_id, h.number,
-      CASE
+      h.id AS document_id, true AS has_detail_page, h.number,
+      COALESCE(hl.name, CASE
         WHEN h.business_type = 'RETURN' AND h.net_due < 0 THEN '销售退货'
         WHEN h.business_type IN ('RETURN', 'EXCHANGE') THEN '销售换货'
         ELSE '销货单'
-      END AS summary,
+      END)
+        || COALESCE(' · ' || sp.name, '')
+        || CASE
+          WHEN h.business_type = 'RETURN' AND h.net_due < 0 THEN '（退货）'
+          WHEN h.business_type IN ('RETURN', 'EXCHANGE') THEN '（换货）'
+          ELSE ''
+        END
+        || COALESCE(' · ' || NULLIF(BTRIM(h.note), ''), '') AS summary,
       ABS(h.net_due)::numeric(18,2) AS amount,
       0::numeric(18,2) AS discount_amount,
       COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)
@@ -144,12 +151,14 @@ const PARTY_MOVEMENTS_CTE = `
                     FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0))::numeric(18,2) AS net_delta,
       2 AS sort_rank
     FROM naijue_erp.sales_header h
+    LEFT JOIN naijue_erp.hall hl ON hl.id = h.hall_id
+    LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id
     WHERE h.status = 'APPROVED'
       AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
 
     UNION ALL
     SELECT d.party_kind, d.party_id, d.business_date, d.doc_kind AS source_kind,
-      d.id AS document_id, d.number,
+      d.id AS document_id, true AS has_detail_page, d.number,
       COALESCE(NULLIF(d.note, ''), CASE d.doc_kind
         WHEN 'PAYMENT' THEN CASE WHEN d.total_amount < 0 THEN '往来退款' ELSE '往来付款' END
         WHEN 'RECEIPT' THEN CASE WHEN d.total_amount < 0 THEN '退回客户款' ELSE '往来回款' END
@@ -194,14 +203,16 @@ const FUND_MOVEMENTS_CTE = `
     SELECT f.payment_account_id AS account_id, f.opening_date AS business_date, 'OPENING'::text AS source_kind,
       NULL::uuid AS document_id, '期初结转'::text AS number,
       COALESCE(f.note, '期初资金余额') AS summary,
-      f.amount::numeric(18,2) AS delta, 0 AS sort_rank
+      f.amount::numeric(18,2) AS delta, 0 AS sort_rank,
+      '0:' || f.payment_account_id::text AS tie_key
     FROM naijue_erp.finance_opening_fund f
 
     UNION ALL
     SELECT ss.payment_account_id AS account_id, h.business_date, 'SALES'::text AS source_kind,
       h.id AS document_id, h.number,
       COALESCE(hl.name, c.name, '零售') || CASE WHEN ss.direction = 'REFUND' THEN ' · 销售退款' ELSE ' · 销售收银' END AS summary,
-      CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END::numeric(18,2) AS delta, 1 AS sort_rank
+      CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END::numeric(18,2) AS delta, 1 AS sort_rank,
+      '1:' || LPAD(ss.line_no::text, 6, '0') || ':' || ss.id::text AS tie_key
     FROM naijue_erp.sales_settlement ss
     JOIN naijue_erp.sales_header h ON h.id = ss.sales_id
     LEFT JOIN naijue_erp.hall hl ON hl.id = h.hall_id
@@ -212,7 +223,8 @@ const FUND_MOVEMENTS_CTE = `
     SELECT b.payment_account_id AS account_id, b.business_date, 'PURCHASE'::text AS source_kind,
       b.id AS document_id, b.number,
       COALESCE(sup.name, '供应商') || ' · 采购现付' AS summary,
-      (-b.cash_paid_amount)::numeric(18,2) AS delta, 2 AS sort_rank
+      (-b.cash_paid_amount)::numeric(18,2) AS delta, 2 AS sort_rank,
+      '2:' || b.id::text AS tie_key
     FROM naijue_erp.finance_purchase_ap_bridge b
     LEFT JOIN naijue_erp.supplier sup ON sup.id = b.supplier_id
     WHERE b.status = 'APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount <> 0
@@ -243,7 +255,8 @@ const FUND_MOVEMENTS_CTE = `
         d.doc_kind
       ) || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
       CASE WHEN d.doc_kind IN ('RECEIPT', 'OTHER_INCOME') THEN fs.amount ELSE -fs.amount END::numeric(18,2) AS delta,
-      3 AS sort_rank
+      3 AS sort_rank,
+      '3:' || LPAD(fs.line_no::text, 6, '0') || ':' || fs.id::text AS tie_key
     FROM naijue_erp.finance_document_settlement fs
     JOIN naijue_erp.finance_document d ON d.id = fs.document_id
     LEFT JOIN naijue_erp.hall hl ON hl.id = d.hall_id
@@ -255,7 +268,8 @@ const FUND_MOVEMENTS_CTE = `
     SELECT d.from_account_id AS account_id, d.business_date, 'ACCOUNT_TRANSFER'::text AS source_kind,
       d.id AS document_id, d.number,
       '转出至 ' || COALESCE(to_acc.name, '目标账户') || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
-      (-d.total_amount)::numeric(18,2) AS delta, 4 AS sort_rank
+      (-d.total_amount)::numeric(18,2) AS delta, 4 AS sort_rank,
+      '4:' || d.id::text || ':out' AS tie_key
     FROM naijue_erp.finance_document d
     LEFT JOIN naijue_erp.payment_account to_acc ON to_acc.id = d.to_account_id
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'ACCOUNT_TRANSFER'
@@ -264,7 +278,8 @@ const FUND_MOVEMENTS_CTE = `
     SELECT d.to_account_id AS account_id, d.business_date, 'ACCOUNT_TRANSFER'::text AS source_kind,
       d.id AS document_id, d.number,
       '自 ' || COALESCE(from_acc.name, '来源账户') || ' 转入' || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
-      d.total_amount::numeric(18,2) AS delta, 4 AS sort_rank
+      d.total_amount::numeric(18,2) AS delta, 4 AS sort_rank,
+      '4:' || d.id::text || ':in' AS tie_key
     FROM naijue_erp.finance_document d
     LEFT JOIN naijue_erp.payment_account from_acc ON from_acc.id = d.from_account_id
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'ACCOUNT_TRANSFER'
@@ -291,9 +306,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
   async readReferences(actor: ActorContext, signal: AbortSignal): Promise<FinanceReferencesResult> {
     return this.snapshot(actor, signal, async query => {
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
+      const methodsRes = await query(`SELECT id, name, enabled FROM naijue_erp.payment_method ORDER BY enabled DESC, name COLLATE "C"`);
       const accountsRes = await query(`
           WITH ${FUND_MOVEMENTS_CTE},
-          bal AS (SELECT account_id, COALESCE(SUM(delta), 0)::numeric(18,2) AS bal FROM fund_movements GROUP BY account_id)
+          bal AS (SELECT account_id, COALESCE(SUM(delta), 0)::numeric AS bal FROM fund_movements GROUP BY account_id)
           SELECT pa.id, pa.name, pa.enabled, pa.payment_method_id, pm.name AS payment_method_name,
                  COALESCE(bal.bal, 0)::text AS current_balance
           FROM naijue_erp.payment_account pa
@@ -320,14 +336,21 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         `);
       const partiesRes = await query(`
           WITH ${PARTY_MOVEMENTS_CTE},
-          bal AS (SELECT party_kind, party_id, COALESCE(SUM(net_delta), 0)::numeric(18,2) AS net_receivable FROM party_movements GROUP BY party_kind, party_id),
+          bal AS (
+            SELECT party_kind, party_id,
+                   COALESCE(SUM(net_delta), 0)::numeric AS net_receivable,
+                   COUNT(*)::int AS tx_count
+            FROM party_movements
+            GROUP BY party_kind, party_id
+          ),
           all_parties AS (
             SELECT 'SUPPLIER'::text AS kind, id, code, name, enabled FROM naijue_erp.supplier
             UNION ALL
             SELECT 'CUSTOMER'::text AS kind, id, code, name, enabled FROM naijue_erp.customer
           )
           SELECT ap.kind, ap.id, ap.code, ap.name, ap.enabled,
-                 COALESCE(bal.net_receivable, 0)::text AS net_receivable
+                 COALESCE(bal.net_receivable, 0)::text AS net_receivable,
+                 COALESCE(bal.tx_count, 0)::int AS tx_count
           FROM all_parties ap
           LEFT JOIN bal ON bal.party_kind = ap.kind AND bal.party_id = ap.id
           ORDER BY ap.kind DESC, ap.enabled DESC, ap.name COLLATE "C"
@@ -335,6 +358,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       return {
         halls: hallsRes.rows.map(r => ({ id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled) })),
+        paymentMethods: methodsRes.rows.map(r => ({ id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled) })),
         accounts: accountsRes.rows.map(r => ({
           id: String(r.id),
           name: String(r.name),
@@ -359,14 +383,22 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           version: Number(r.version),
         })),
         recentExpenseCategoryIds: recentRes.rows.map(r => String(r.category_id)),
-        parties: partiesRes.rows.map(r => ({
-          kind: String(r.kind) as FinancePartyKind,
-          id: String(r.id),
-          code: String(r.code),
-          name: String(r.name),
-          enabled: Boolean(r.enabled),
-          netReceivable: formatMinorMoney(toMinor(r.net_receivable)),
-        })),
+        parties: partiesRes.rows.map(r => {
+          const kind = String(r.kind) as FinancePartyKind;
+          const code = String(r.code);
+          const name = String(r.name);
+          const isRetail = kind === "CUSTOMER" && (code.startsWith("AC-05-") || name.includes("零售"));
+          return {
+            kind,
+            id: String(r.id),
+            code,
+            name,
+            enabled: Boolean(r.enabled),
+            netReceivable: formatMinorMoney(toMinor(r.net_receivable)),
+            isRetail,
+            txCount: Number(r.tx_count ?? 0),
+          };
+        }),
       };
     });
   }
@@ -390,9 +422,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       if (q.scopeKind) conds.push(`d.scope_kind = ${add(q.scopeKind)}`);
       if (q.hallId) conds.push(`d.hall_id = ${add(q.hallId)}::uuid`);
       let accountParam: string | null = null;
+      let methodParam: string | null = null;
       if (q.accountId) {
         accountParam = add(q.accountId);
         conds.push(`(d.from_account_id = ${accountParam}::uuid OR d.to_account_id = ${accountParam}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id AND fs.payment_account_id = ${accountParam}::uuid))`);
+      } else if (q.paymentMethodId) {
+        methodParam = add(q.paymentMethodId);
+        conds.push(`(fa.payment_method_id = ${methodParam}::uuid OR ta.payment_method_id = ${methodParam}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa_f ON pa_f.id = fs.payment_account_id WHERE fs.document_id = d.id AND pa_f.payment_method_id = ${methodParam}::uuid))`);
       }
       if (q.search) {
         const p = add(`%${q.search}%`);
@@ -418,9 +454,16 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         LEFT JOIN naijue_erp.staff cs ON cs.id = d.created_by_staff_id
       `;
 
+      const settlementScopeCond = accountParam
+        ? ` AND fs.payment_account_id = ${accountParam}::uuid`
+        : methodParam
+          ? ` AND pa.payment_method_id = ${methodParam}::uuid`
+          : "";
       const settledExpr = accountParam
         ? `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id AND fs.payment_account_id = ${accountParam}::uuid), 0) END`
-        : `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0) END`;
+        : methodParam
+          ? `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa_f ON pa_f.id = fs.payment_account_id WHERE fs.document_id = d.id AND pa_f.payment_method_id = ${methodParam}::uuid), 0) END`
+          : `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0) END`;
 
       const summaryRes = await query(`
           SELECT
@@ -459,13 +502,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                  WHEN d.doc_kind = 'PARTY_ADJUST' THEN '不动资金'
                  ELSE COALESCE((
                    SELECT CASE
-                     WHEN COUNT(*) = 0 THEN '挂往来账'
-                     WHEN COUNT(*) = 1 THEN MAX(pa.name)
-                     ELSE MIN(pa.name) || ' 等' || COUNT(*)::text || '户'
+                     WHEN COUNT(DISTINCT pa.id) = 0 THEN '挂往来账'
+                     WHEN COUNT(DISTINCT pa.id) = 1 THEN MAX(pa.name)
+                     ELSE MIN(pa.name) || ' 等' || COUNT(DISTINCT pa.id)::text || '户'
                    END
                    FROM naijue_erp.finance_document_settlement fs
                    JOIN naijue_erp.payment_account pa ON pa.id = fs.payment_account_id
-                   WHERE fs.document_id = d.id
+                   WHERE fs.document_id = d.id${settlementScopeCond}
                  ), '')
                END AS account_summary,
                COALESCE((
@@ -725,7 +768,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       const rows: PartyReconciliationRow[] = [];
       let totalSupplierPayable = 0n;
+      let totalSupplierReceivable = 0n;
       let totalCustomerReceivable = 0n;
+      let totalCustomerPayable = 0n;
       let activePartyCount = 0;
 
       for (const r of res.rows) {
@@ -738,7 +783,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         if (closing !== 0n) activePartyCount++;
         const kind = String(r.party_kind) as FinancePartyKind;
         if (kind === "SUPPLIER" && closing < 0n) totalSupplierPayable += -closing;
+        if (kind === "SUPPLIER" && closing > 0n) totalSupplierReceivable += closing;
         if (kind === "CUSTOMER" && closing > 0n) totalCustomerReceivable += closing;
+        if (kind === "CUSTOMER" && closing < 0n) totalCustomerPayable += -closing;
         rows.push({
           partyKind: kind,
           partyId: String(r.party_id),
@@ -755,7 +802,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         rows,
         summary: {
           totalSupplierPayable: formatMinorMoney(totalSupplierPayable),
+          totalSupplierReceivable: formatMinorMoney(totalSupplierReceivable),
           totalCustomerReceivable: formatMinorMoney(totalCustomerReceivable),
+          totalCustomerPayable: formatMinorMoney(totalCustomerPayable),
           activePartyCount,
           debtAdjustCount: Number(adjustCntRes.rows[0]?.cnt ?? 0),
         },
@@ -772,11 +821,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       const res = await query(`
         WITH ${PARTY_MOVEMENTS_CTE}
-        SELECT business_date, source_kind, document_id, number, summary,
+        SELECT business_date, source_kind, document_id, has_detail_page, number, summary,
                amount::text, discount_amount::text, settled_amount::text, net_delta::text, sort_rank
         FROM party_movements
         WHERE party_kind = $1 AND party_id = $2::uuid
-        ORDER BY business_date ASC, sort_rank ASC, number ASC
+        ORDER BY business_date ASC, sort_rank ASC, number ASC, document_id ASC NULLS FIRST
       `, [q.partyKind, q.partyId]);
 
       let earliestNonOpeningDate: string | null = null;
@@ -791,12 +840,16 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       let running = 0n;
       let periodIncreaseDebt = 0n;
       let periodSettled = 0n;
-      const entries: PartyStatementEntry[] = [];
+      let periodDueTotal = 0n;
+      let periodPaidTotal = 0n;
+      let periodDiscountTotal = 0n;
+      const allEntries: PartyStatementEntry[] = [];
 
       for (const r of res.rows) {
         const d = isoDate(r.business_date);
         const delta = toMinor(r.net_delta);
         const amt = toMinor(r.amount);
+        const disc = toMinor(r.discount_amount);
         const settledAmt = r.settled_amount !== undefined && r.settled_amount !== null ? toMinor(r.settled_amount) : 0n;
         const sk = String(r.source_kind) as PartyStatementEntry["sourceKind"];
         if (q.dateTo && d > q.dateTo) continue;
@@ -809,49 +862,92 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           continue;
         }
         running += delta;
-        if (sk !== "OPENING") {
-          if (q.partyKind === "CUSTOMER") {
-            if (sk === "SALES") {
-              const gross = delta + settledAmt;
-              if (gross > 0n) periodIncreaseDebt += gross;
-              periodSettled += settledAmt;
-            } else if (sk === "EXPENSE") {
-              const gross = delta - settledAmt;
-              if (gross > 0n) periodIncreaseDebt += gross;
-              periodSettled -= settledAmt;
-            } else if (sk === "PARTY_ADJUST" && delta > 0n) {
-              periodIncreaseDebt += delta;
-            } else if (sk === "RECEIPT") {
-              periodSettled += amt;
-            } else if (sk === "PAYMENT") {
-              periodSettled -= amt;
-            }
-          } else {
-            if (sk === "PURCHASE" || sk === "EXPENSE") {
-              const gross = -(delta - settledAmt);
-              if (gross > 0n) periodIncreaseDebt += gross;
-              periodSettled += settledAmt;
-            } else if (sk === "PARTY_ADJUST" && delta < 0n) {
-              periodIncreaseDebt += -delta;
-            } else if (sk === "PAYMENT") {
-              periodSettled += amt;
-            } else if (sk === "RECEIPT") {
-              periodSettled -= amt;
-            }
+        let dueDelta = 0n;
+        let paidDelta = 0n;
+        let signedDisc = 0n;
+        if (sk === "OPENING") {
+          dueDelta = q.partyKind === "SUPPLIER" ? -delta : delta;
+        } else if (q.partyKind === "CUSTOMER") {
+          if (sk === "SALES") {
+            const gross = delta + settledAmt;
+            if (gross > 0n) periodIncreaseDebt += gross;
+            periodSettled += settledAmt;
+            dueDelta = gross;
+            paidDelta = settledAmt;
+          } else if (sk === "EXPENSE") {
+            const gross = delta - settledAmt;
+            if (gross > 0n) periodIncreaseDebt += gross;
+            periodSettled -= settledAmt;
+            dueDelta = -(amt);
+            paidDelta = -settledAmt;
+          } else if (sk === "PARTY_ADJUST") {
+            if (delta > 0n) periodIncreaseDebt += delta;
+            dueDelta = delta;
+          } else if (sk === "RECEIPT") {
+            periodSettled += amt;
+            paidDelta = amt;
+            signedDisc = disc;
+          } else if (sk === "PAYMENT") {
+            periodSettled -= amt;
+            paidDelta = -amt;
+            signedDisc = -disc;
+          }
+        } else {
+          if (sk === "PURCHASE" || sk === "EXPENSE") {
+            const gross = -(delta - settledAmt);
+            if (gross > 0n) periodIncreaseDebt += gross;
+            periodSettled += settledAmt;
+            dueDelta = gross;
+            paidDelta = settledAmt;
+          } else if (sk === "PARTY_ADJUST") {
+            if (delta < 0n) periodIncreaseDebt += -delta;
+            dueDelta = -delta;
+          } else if (sk === "PAYMENT") {
+            periodSettled += amt;
+            paidDelta = amt;
+            signedDisc = disc;
+          } else if (sk === "RECEIPT") {
+            periodSettled -= amt;
+            paidDelta = -amt;
+            signedDisc = -disc;
           }
         }
-        entries.push({
+
+        const isCashOnlyZeroDelta = sk !== "OPENING" && delta === 0n && settledAmt !== 0n;
+        if (q.hideCashSettled && isCashOnlyZeroDelta) continue;
+
+        periodDueTotal += dueDelta;
+        periodPaidTotal += paidDelta;
+        periodDiscountTotal += signedDisc;
+
+        const hasDetailPage = r.has_detail_page !== undefined
+          ? Boolean(r.has_detail_page)
+          : (r.document_id !== null && r.document_id !== undefined && sk !== "OPENING");
+
+        allEntries.push({
           businessDate: d,
           sourceKind: sk,
           documentId: r.document_id ? String(r.document_id) : null,
+          hasDetailPage,
           number: String(r.number),
           summary: String(r.summary),
           amount: formatMinorMoney(amt),
-          discountAmount: formatMinorMoney(toMinor(r.discount_amount)),
+          settledAmount: formatMinorMoney(settledAmt),
+          dueDelta: formatMinorMoney(dueDelta),
+          paidDelta: formatMinorMoney(paidDelta),
+          discountAmount: formatMinorMoney(signedDisc),
           netDelta: formatMinorMoney(delta),
           runningNetReceivable: formatMinorMoney(running),
         });
       }
+
+      const pageSize = q.pageSize ?? 200;
+      const requestedPage = q.page ?? 1;
+      const maxPage = pageSize === 0 ? 1 : Math.max(1, Math.ceil(allEntries.length / pageSize));
+      const page = pageSize === 0 ? 1 : Math.min(requestedPage, maxPage);
+      const entries = pageSize === 0
+        ? allEntries
+        : allEntries.slice((page - 1) * pageSize, page * pageSize);
 
       return {
         partyKind: q.partyKind,
@@ -861,8 +957,14 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         openingNetReceivable: formatMinorMoney(opening),
         periodIncreaseDebt: formatMinorMoney(periodIncreaseDebt),
         periodSettled: formatMinorMoney(periodSettled),
+        periodDueTotal: formatMinorMoney(periodDueTotal),
+        periodPaidTotal: formatMinorMoney(periodPaidTotal),
+        periodDiscountTotal: formatMinorMoney(periodDiscountTotal),
         periodNetDelta: formatMinorMoney(running - opening),
         closingNetReceivable: formatMinorMoney(running),
+        totalEntries: allEntries.length,
+        page,
+        pageSize,
         entries,
       };
     });
@@ -979,7 +1081,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const res = await query(`
         WITH ${FUND_MOVEMENTS_CTE},
         scoped AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank
+          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, tie_key
           FROM fund_movements
           WHERE account_id = $1::uuid
         ),
@@ -1005,7 +1107,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           WHERE is_opening
         ),
         in_range AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank
+          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, tie_key
           FROM classified
           WHERE NOT is_opening
             AND ($2::date IS NULL OR business_date >= $2::date)
@@ -1017,7 +1119,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           FROM in_range
         ),
         collapsed AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, 1::int AS sales_count
+          SELECT business_date, source_kind, document_id, number, summary, delta::numeric AS delta,
+                 GREATEST(delta, 0)::numeric AS inflow,
+                 GREATEST(-delta, 0)::numeric AS outflow,
+                 sort_rank, tie_key, 1::int AS sales_count
           FROM in_range
           WHERE NOT $4::boolean OR source_kind <> 'SALES'
           UNION ALL
@@ -1028,7 +1133,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                      THEN COALESCE(NULLIF(SPLIT_PART(MIN(summary), ' · ', 1), ''), '门店') || ' · 当日零售收银'
                    ELSE '多门店 · 当日零售收银'
                  END AS summary,
-                 SUM(delta)::numeric(18,2) AS delta, 1 AS sort_rank, COUNT(DISTINCT document_id)::int AS sales_count
+                 SUM(delta)::numeric AS delta,
+                 SUM(GREATEST(delta, 0))::numeric AS inflow,
+                 SUM(GREATEST(-delta, 0))::numeric AS outflow,
+                 1 AS sort_rank, '1:daily:' || business_date::text AS tie_key, COUNT(DISTINCT document_id)::int AS sales_count
           FROM in_range
           WHERE $4::boolean AND source_kind = 'SALES'
           GROUP BY business_date
@@ -1036,9 +1144,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         SELECT (SELECT opening_bal FROM opening_agg) AS opening_bal,
                (SELECT period_inflow FROM period_totals) AS period_inflow,
                (SELECT period_outflow FROM period_totals) AS period_outflow,
-               business_date, source_kind, document_id, number, summary, delta::text, sort_rank, sales_count
+               business_date, source_kind, document_id, number, summary, delta::text, inflow::text, outflow::text, sort_rank, sales_count
         FROM collapsed
-        ORDER BY business_date ASC, sort_rank ASC, number ASC
+        ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC
       `, [q.accountId, q.dateFrom, q.dateTo, q.collapseDailySales]);
 
       let opening = 0n;
@@ -1072,6 +1180,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       for (const r of res.rows) {
         const delta = toMinor(r.delta);
+        const inflow = r.inflow !== undefined && r.inflow !== null ? toMinor(r.inflow) : (delta > 0n ? delta : 0n);
+        const outflow = r.outflow !== undefined && r.outflow !== null ? toMinor(r.outflow) : (delta < 0n ? -delta : 0n);
         running += delta;
         const sk = String(r.source_kind) as FundAccountLedgerEntry["sourceKind"];
         entries.push({
@@ -1081,10 +1191,20 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           number: String(r.number),
           counterpartyOrSummary: String(r.summary),
           delta: formatMinorMoney(delta),
+          inflow: formatMinorMoney(inflow),
+          outflow: formatMinorMoney(outflow),
           runningBalance: formatMinorMoney(running),
           ...(sk === "SALES_DAILY" ? { salesCount: Number(r.sales_count) } : {}),
         });
       }
+
+      const pageSize = q.pageSize ?? 200;
+      const requestedPage = q.page ?? 1;
+      const maxPage = pageSize === 0 ? 1 : Math.max(1, Math.ceil(entries.length / pageSize));
+      const page = pageSize === 0 ? 1 : Math.min(requestedPage, maxPage);
+      const pagedEntries = pageSize === 0
+        ? entries
+        : entries.slice((page - 1) * pageSize, page * pageSize);
 
       return {
         accountId: q.accountId,
@@ -1094,7 +1214,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         periodInflow: formatMinorMoney(periodInflow),
         periodOutflow: formatMinorMoney(periodOutflow),
         closingBalance: formatMinorMoney(running),
-        entries,
+        totalEntries: entries.length,
+        page,
+        pageSize,
+        entries: pagedEntries,
       };
     });
   }
@@ -1105,6 +1228,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         SELECT h.id AS sales_id, h.number, COALESCE(h.approved_at, h.created_at) AS ts,
                COALESCE(c.name, '零售') AS customer_name,
                SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)::text AS delta,
+               SUM(CASE WHEN ss.direction = 'REFUND' THEN 0 ELSE ss.amount END)::text AS inflow,
+               SUM(CASE WHEN ss.direction = 'REFUND' THEN ss.amount ELSE 0 END)::text AS outflow,
                (
                  SELECT CASE WHEN COUNT(DISTINCT ss2.payment_account_id) > 1 THEN
                    '拆单：' || string_agg(
@@ -1128,14 +1253,21 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         ORDER BY COALESCE(h.approved_at, h.created_at) DESC, h.number DESC
       `, [q.accountId, q.businessDate]);
 
-      return res.rows.map(r => ({
-        salesId: String(r.sales_id),
-        number: String(r.number),
-        businessTime: hhmm(r.ts),
-        customerName: String(r.customer_name),
-        delta: formatMinorMoney(toMinor(r.delta)),
-        splitSummary: r.split_summary ? String(r.split_summary) : null,
-      }));
+      return res.rows.map(r => {
+        const delta = toMinor(r.delta);
+        const inflow = r.inflow !== undefined && r.inflow !== null ? toMinor(r.inflow) : (delta > 0n ? delta : 0n);
+        const outflow = r.outflow !== undefined && r.outflow !== null ? toMinor(r.outflow) : (delta < 0n ? -delta : 0n);
+        return {
+          salesId: String(r.sales_id),
+          number: String(r.number),
+          businessTime: hhmm(r.ts),
+          customerName: String(r.customer_name),
+          delta: formatMinorMoney(delta),
+          inflow: formatMinorMoney(inflow),
+          outflow: formatMinorMoney(outflow),
+          splitSummary: r.split_summary ? String(r.split_summary) : null,
+        };
+      });
     });
   }
 

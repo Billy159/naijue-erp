@@ -163,7 +163,7 @@ test("finance validation: supports signed lines, WAREHOUSE scope, unpaid credit 
     totalAmount: "-500.00",
     discountAmount: "50.00",
     settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "-500.00" }],
-  }), /不能填写抹零折让/);
+  }), /不能填写抹零/);
 
   // Reject SAVE_DRAFT on ACCOUNT_TRANSFER and PARTY_ADJUST
   assert.throws(() => parseFinanceDocumentCommand({
@@ -440,6 +440,74 @@ test("finance query reader: supplier statement counts EXPENSE and PURCHASE cash 
   assert.equal(stmt.periodIncreaseDebt, "400.00");
   assert.equal(stmt.periodSettled, "190.00");
   assert.equal(stmt.closingNetReceivable, "-210.00");
+  assert.equal(stmt.periodDueTotal, "400.00");
+  assert.equal(stmt.periodPaidTotal, "190.00");
+  assert.equal(stmt.totalEntries, 3);
+
+  // hideCashSettled skips zero-delta cash-settled PO-2 while preserving closing balance and due-paid identity
+  const filtered = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31", hideCashSettled: true, page: 1, pageSize: 50 },
+    new AbortController().signal,
+  );
+  assert.equal(filtered.totalEntries, 2);
+  assert.equal(filtered.entries.length, 2);
+  assert.equal(filtered.periodDueTotal, "300.00");
+  assert.equal(filtered.periodPaidTotal, "90.00");
+  assert.equal(filtered.closingNetReceivable, "-210.00");
+
+  // Out-of-bounds page (e.g. after deleting the last entry on page 2) clamps back to last non-empty page
+  const clamped = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31", hideCashSettled: true, page: 3, pageSize: 50 },
+    new AbortController().signal,
+  );
+  assert.equal(clamped.page, 1);
+  assert.equal(clamped.entries.length, 2);
+});
+
+test("finance query reader: fund account ledger clamps out-of-range page and orders deterministically by tie_key", async () => {
+  let capturedSql = "";
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.payment_account WHERE id")) {
+            return { rows: [{ id: ID_PARTY, name: "30101工行奈爵对公6385" }] };
+          }
+          if (sql.includes("FROM collapsed")) {
+            capturedSql = sql;
+            return {
+              rows: [
+                { opening_bal: "100.00", period_inflow: "100.00", period_outflow: "30.00", business_date: "2026-12-01", source_kind: "SALES_DAILY", document_id: null, number: "销货日合计", summary: "大西洋银泰 · 当日零售收银", delta: "70.00", inflow: "100.00", outflow: "30.00", sort_rank: 1, sales_count: 3 },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const ledger = await reader.queryFundAccountLedger(
+    { accountId: ID_ACTOR, hallId: null },
+    { accountId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31", collapseDailySales: true, page: 2, pageSize: 50 },
+    new AbortController().signal,
+  );
+  assert.equal(ledger.page, 1);
+  assert.equal(ledger.totalEntries, 1);
+  assert.equal(ledger.entries.length, 1);
+  assert.equal(ledger.entries[0]?.inflow, "100.00");
+  assert.equal(ledger.entries[0]?.outflow, "30.00");
+  assert.equal(ledger.entries[0]?.runningBalance, "170.00");
+  assert.ok(capturedSql.includes("ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC"), "fund ledger query must include tie_key in ORDER BY");
+  assert.ok(capturedSql.includes("SUM(GREATEST(delta, 0))::numeric AS inflow"), "SALES_DAILY must preserve gross inflow separately from outflow");
 });
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {

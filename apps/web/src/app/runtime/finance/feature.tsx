@@ -93,6 +93,7 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
         client,
         createWorkbook: workbook,
         newRequestKey: options.newRequestKey,
+        canViewPurchase: hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'),
         onAccessFailure: access,
         onNavigate: (next: string) => void navigate(next),
         notify,
