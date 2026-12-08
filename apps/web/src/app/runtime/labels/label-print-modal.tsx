@@ -1,16 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { checkLabelBridgeCompletedJobs, downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
+import { checkLabelBridgeCompletedJobs, downloadLocalPrintHelper, openLabelInBarTender, openLocalPrinterPreferences, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
 import { base64ToUint8, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, setLabelPrintActive, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
 
 export interface LabelPrintModalProps {
   readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly requestedItems?: readonly { readonly skuId: string; readonly quantity: number }[]; readonly title?: string; readonly sessionScope?: string;
   readonly canManageTemplates?: boolean; readonly onClose: () => void;
   readonly onPrinted?: (printedCount: number) => void; readonly onTemplateSynced?: () => void; readonly onPrintingChange?: (printing: boolean) => void;
+  readonly onQuantityChange?: (skuId: string, quantity: number) => void;
 }
 
 export function LabelPrintModal(p: LabelPrintModalProps) {
-  const { api, batch, onClose, onPrinted, onTemplateSynced } = p;
+  const { api, batch, onClose, onPrinted, onTemplateSynced, onQuantityChange } = p;
   const [curBatch, setCurBatch] = useState<LabelPrintBatchResult>(batch);
+  const [requestedItemsState, setRequestedItemsState] = useState<readonly { readonly skuId: string; readonly quantity: number }[]>(() =>
+    p.requestedItems && p.requestedItems.length > 0 ? p.requestedItems : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity })),
+  );
+  const [qtyInputs, setQtyInputs] = useState<Readonly<Record<string, string>>>(() => {
+    const init: Record<string, string> = {};
+    for (const it of batch.readyItems) init[it.skuId] = String(it.quantity);
+    return init;
+  });
   const isPrice = curBatch.labelKind === 'PRICE_TAG', kindLabel = isPrice ? '价格牌' : '洗水唛';
   const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
   const [probing, setProbing] = useState(true);
@@ -20,9 +29,13 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewPng, setPreviewPng] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const initialRequestedItems = useMemo(() => (p.requestedItems && p.requestedItems.length > 0 ? p.requestedItems : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity }))), [p.requestedItems, batch]);
-  const routeScope = typeof window !== 'undefined' ? window.location.hash : '';
-  const batchStorageKey = `naijue_lbl_batch:${routeScope}:${p.sessionScope ?? ''}:${curBatch.labelKind}:${p.title ?? 'manual'}:${initialRequestedItems.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
+  const [openingPrefs, setOpeningPrefs] = useState(false);
+
+  const [batchStorageKey] = useState(() => {
+    const routeScope = typeof window !== 'undefined' ? window.location.hash : '';
+    const initItems = p.requestedItems && p.requestedItems.length > 0 ? p.requestedItems : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity }));
+    return `naijue_lbl_batch:${routeScope}:${p.sessionScope ?? ''}:${batch.labelKind}:${p.title ?? 'manual'}:${initItems.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
+  });
   const loadSavedSession = () => {
     try {
       const raw = sessionStorage.getItem(batchStorageKey);
@@ -44,8 +57,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [printProgress, setPrintProgress] = useState<string | null>(null);
   const [printedCounts, setPrintedCounts] = useState<Readonly<Record<string, number>>>(() => savedInit.counts);
   const remQtyFor = (skuId: string, total: number, counts: Readonly<Record<string, number>> = printedCounts) => Math.max(0, total - Math.max(0, counts[skuId] ?? 0));
-  const persistSession = (id: string, counts: Readonly<Record<string, number>>) => {
-    if (initialRequestedItems.length > 0 && initialRequestedItems.every(it => remQtyFor(it.skuId, it.quantity, counts) === 0)) {
+  const persistSession = (id: string, counts: Readonly<Record<string, number>>, reqItems: readonly { readonly skuId: string; readonly quantity: number }[] = requestedItemsState) => {
+    if (reqItems.length > 0 && reqItems.every(it => remQtyFor(it.skuId, it.quantity, counts) === 0)) {
       try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
       return;
     }
@@ -56,7 +69,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const resolveUncertainSession = () => {
     const nextCounts: Record<string, number> = { ...printedCounts };
     for (const skuId of uncertainSkuIds) {
-      const target = initialRequestedItems.find(x => x.skuId === skuId)?.quantity ?? 0;
+      const target = requestedItemsState.find(x => x.skuId === skuId)?.quantity ?? 0;
       const maxAdd = remQtyFor(skuId, target, nextCounts);
       const raw = (uncertainConfirmed[skuId] ?? '0').trim();
       if (!/^[0-9]+$/.test(raw) || Number(raw) > maxAdd) { setErrorMsg(`请输入 0 ~ ${maxAdd} 之间的整数已出张数`); return; }
@@ -91,6 +104,25 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const selectedItem = visibleItems[selectedIdx] ?? visibleItems[0] ?? null;
   const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
 
+  const isValidRowQty = (skuId: string, raw: string) => {
+    const t = raw.trim();
+    if (!/^[0-9]+$/.test(t)) return false;
+    const n = Number(t);
+    const min = Math.max(0, printedCounts[skuId] ?? 0);
+    return Number.isSafeInteger(n) && n >= min && n <= 1_000_000;
+  };
+  const hasInvalidModalQty = useMemo(() => effectiveItems.some(it => !isValidRowQty(it.skuId, qtyInputs[it.skuId] ?? String(it.quantity))), [effectiveItems, qtyInputs, printedCounts]);
+
+  const handleRowQtyInput = (skuId: string, raw: string) => {
+    setQtyInputs(prev => ({ ...prev, [skuId]: raw }));
+    setErrorMsg(null);
+    if (!isValidRowQty(skuId, raw)) return;
+    const nextQty = Number(raw.trim());
+    setCurBatch(prev => ({ ...prev, readyItems: prev.readyItems.map(it => it.skuId === skuId ? { ...it, quantity: nextQty } : it) }));
+    setRequestedItemsState(prev => prev.some(it => it.skuId === skuId) ? prev.map(it => it.skuId === skuId ? { ...it, quantity: nextQty } : it) : [...prev, { skuId, quantity: nextQty }]);
+    onQuantityChange?.(skuId, nextQty);
+  };
+
   const refreshBridge = async () => {
     setProbing(true);
     try {
@@ -117,7 +149,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       finally { if (!cancelled) setPreviewLoading(false); }
     })();
     return () => { cancelled = true; ctrl.abort(); };
-  }, [api, selectedItem, bridgeReady, printerName]);
+  }, [api, selectedItem?.skuId, selectedItem?.template.sha256, selectedItem?.offlineModel, selectedItem?.offlineSpec, selectedItem?.mainBarcode, bridgeReady, printerName]);
 
   useEffect(() => {
     if (!editSession || editSession.changed) return;
@@ -130,6 +162,22 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     }, 2500);
     return () => window.clearInterval(timer);
   }, [editSession]);
+
+  const handleOpenPrinterPreferences = async () => {
+    if (!printerName || openingPrefs) return;
+    setErrorMsg(null); setSuccessMsg(null);
+    if ((bridge.version ?? 0) < 10) {
+      setErrorMsg(`当前本机小助手为 v${bridge.version ?? 0}，请先下载升级新版 Windows 打印小助手以支持一键打开打印深度/首选项`);
+      return;
+    }
+    setOpeningPrefs(true);
+    try {
+      await openLocalPrinterPreferences(printerName);
+      setSuccessMsg(`已在 Windows 中打开「${printerName}」的打印首选项，调完打印深度并确定后可直接打印`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '打开打印机首选项失败');
+    } finally { setOpeningPrefs(false); }
+  };
 
   const handleOpenInBarTender = async () => {
     if (!selectedItem) return;
@@ -160,9 +208,9 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     finally { setSyncingEdit(false); }
   };
 
-  const hasRemainingRequested = initialRequestedItems.some(it => remQtyFor(it.skuId, it.quantity) > 0);
+  const hasRemainingRequested = requestedItemsState.some(it => remQtyFor(it.skuId, it.quantity) > 0);
   const reconcileAttemptedJobs = async (signal?: AbortSignal): Promise<Readonly<Record<string, number>>> => {
-    const entries = [...attemptedJobsRef.current.entries()].filter(([skuId, keys]) => { const req = initialRequestedItems.find(x => x.skuId === skuId); return req && remQtyFor(skuId, req.quantity) > 0 && keys.length > 0; });
+    const entries = [...attemptedJobsRef.current.entries()].filter(([skuId, keys]) => { const req = requestedItemsState.find(x => x.skuId === skuId); return req && remQtyFor(skuId, req.quantity) > 0 && keys.length > 0; });
     if (entries.length === 0) return printedCounts;
     const status = await checkLabelBridgeCompletedJobs(entries.flatMap(([, keys]) => keys), signal);
     const done = new Set(status.completed), unc = new Set(status.uncertain);
@@ -178,7 +226,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       const doneKey = keys.find(k => done.has(k));
       if (doneKey) {
         const tail = Number(doneKey.split(':').at(-1) ?? 0);
-        const target = initialRequestedItems.find(x => x.skuId === skuId)?.quantity ?? 0;
+        const target = requestedItemsState.find(x => x.skuId === skuId)?.quantity ?? 0;
         const add = Number.isSafeInteger(tail) && tail > 0 ? tail : target;
         next[skuId] = Math.min(target, (next[skuId] ?? 0) + add);
         attemptedJobsRef.current.delete(skuId);
@@ -192,11 +240,13 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     setRefreshingStale(true); setErrorMsg(null);
     try {
       const confirmedCounts = await reconcileAttemptedJobs();
-      const unprinted = initialRequestedItems.map(it => ({ skuId: it.skuId, quantity: remQtyFor(it.skuId, it.quantity, confirmedCounts) })).filter(it => it.quantity > 0);
+      const unprinted = requestedItemsState.map(it => ({ skuId: it.skuId, quantity: remQtyFor(it.skuId, it.quantity, confirmedCounts) })).filter(it => it.quantity > 0);
       if (unprinted.length === 0) { setStaleDetected(false); setSuccessMsg('经小助手核对，本批剩余规格均已打印完成，无需重打'); return; }
       const fresh = await api.resolvePrintBatch({ labelKind: curBatch.labelKind, items: unprinted });
-      const origBySku = new Map(initialRequestedItems.map(it => [it.skuId, it.quantity]));
-      setCurBatch(prev => ({ ...prev, readyItems: [...prev.readyItems.filter(it => remQtyFor(it.skuId, it.quantity, confirmedCounts) === 0), ...fresh.readyItems.map(r => ({ ...r, quantity: origBySku.get(r.skuId) ?? r.quantity }))], missingTemplates: fresh.missingTemplates, missingBarcodes: fresh.missingBarcodes }));
+      const origBySku = new Map(requestedItemsState.map(it => [it.skuId, it.quantity]));
+      const nextReady = [...curBatch.readyItems.filter(it => remQtyFor(it.skuId, it.quantity, confirmedCounts) === 0), ...fresh.readyItems.map(r => ({ ...r, quantity: origBySku.get(r.skuId) ?? r.quantity }))];
+      setCurBatch(prev => ({ ...prev, readyItems: nextReady, missingTemplates: fresh.missingTemplates, missingBarcodes: fresh.missingBarcodes }));
+      setQtyInputs(prev => { const next = { ...prev }; for (const r of nextReady) next[r.skuId] = String(r.quantity); return next; });
       setStaleDetected(false);
       setSuccessMsg('已刷新剩余未打印规格的最新状态（已核对小助手回执，已打印张数不会重复打印）');
     } catch (err) {
@@ -206,7 +256,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   };
 
   const handlePrint = async () => {
-    if (syncingEdit || refreshingStale) return;
+    if (syncingEdit || refreshingStale || hasInvalidModalQty) return;
     if (!bridgeReady) { setErrorMsg('本机打印小助手未连接或未检测到 BarTender 10.1，请先安装/启动最新版 Windows 小助手'); return; }
     if (!printerName) { setErrorMsg('请先选择标签打印机'); return; }
     setPrinting(true); setErrorMsg(null); setSuccessMsg(null); setStaleDetected(false);
@@ -257,7 +307,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         }
       }
       if (!ctrl.signal.aborted) {
-        if (initialRequestedItems.length > 0 && initialRequestedItems.every(it => remQtyFor(it.skuId, it.quantity, runningCounts) === 0)) {
+        if (requestedItemsState.length > 0 && requestedItemsState.every(it => remQtyFor(it.skuId, it.quantity, runningCounts) === 0)) {
           try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
         }
         setSuccessMsg(`已发送 ${sentThisRun} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(sentThisRun);
@@ -268,44 +318,69 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     } finally { if (printAbortRef.current === ctrl) printAbortRef.current = null; if (!ctrl.signal.aborted) { setPrinting(false); setPrintProgress(null); } }
   };
 
+  const qtyEditLocked = printing || syncingEdit || refreshingStale || uncertainSkuIds.length > 0;
+
   return (
     <div className="lp-modal-backdrop" role="dialog" aria-modal="true" aria-label={p.title ?? `${kindLabel}打印确认`}>
       <div className="lp-modal-card">
         <div className="lp-modal-head">
           <div>
             <h3 className="lp-modal-title">{p.title ?? `${kindLabel}打印预览与确认`}</h3>
-            <div className="lp-modal-sub">就绪 <strong>{visibleItems.length}</strong> 个规格，共 <strong>{totalQty}</strong> 张{curBatch.missingTemplates.length > 0 && <span className="lp-tag-warn">待补模板 {curBatch.missingTemplates.length} 款</span>}{curBatch.missingBarcodes.length > 0 && <span className="lp-tag-danger">缺主条码 {curBatch.missingBarcodes.length} 项</span>}</div>
+            <div className="lp-modal-sub">就绪 <strong>{remainingItems.length}</strong> 个规格，共 <strong>{totalQty}</strong> 张{curBatch.missingTemplates.length > 0 && <span className="lp-tag-warn">待补模板 {curBatch.missingTemplates.length} 款</span>}{curBatch.missingBarcodes.length > 0 && <span className="lp-tag-danger">缺主条码 {curBatch.missingBarcodes.length} 项</span>}</div>
           </div>
           <button type="button" className="btn" onClick={onClose} disabled={printing}>关闭</button>
         </div>
         <div className="lp-bridge-bar">
           <div className="lp-bridge-status"><span className={`lp-dot ${bridgeReady ? 'ok' : 'warn'}`} />{probing ? '正在检测本机打印小助手…' : bridgeReady ? `本机小助手 v${bridge.version} 已就绪（BarTender 10.1 可用）` : bridge.connected ? '检测到旧版或非 BarTender 环境的小助手，请升级 Windows 打印小助手' : '未连接到本机打印小助手（127.0.0.1:19877）'}</div>
           <div className="lp-bridge-actions">
-            {bridgeReady && <label className="lp-printer-pick"><span>打印机：</span><select value={printerName} onChange={e => setPrinterName(e.target.value)} disabled={printing}>{bridge.printers.map(pr => <option key={pr.name} value={pr.name}>{pr.name}{pr.isDefault ? '（默认）' : ''}</option>)}</select></label>}
-            {!bridgeReady && <button type="button" className="btn" onClick={() => downloadLocalPrintHelper('windows')}>下载 Windows 小助手</button>}
+            {bridgeReady && (
+              <>
+                <label className="lp-printer-pick"><span>打印机：</span><select className="lp-inline-select" value={printerName} onChange={e => setPrinterName(e.target.value)} disabled={printing}>{bridge.printers.map(pr => <option key={pr.name} value={pr.name}>{pr.name}{pr.isDefault ? '（默认）' : ''}</option>)}</select></label>
+                <button type="button" className="btn" onClick={() => void handleOpenPrinterPreferences()} disabled={!printerName || printing || openingPrefs}>{openingPrefs ? '打开中…' : '打印深度/首选项'}</button>
+              </>
+            )}
+            {(!bridgeReady || (bridge.version ?? 0) < 10) && <button type="button" className="btn" onClick={() => downloadLocalPrintHelper('windows')}>下载 Windows 小助手</button>}
             <button type="button" className="btn" onClick={() => void refreshBridge()} disabled={probing || printing}>重新检测</button>
           </div>
         </div>
-        {curBatch.missingTemplates.length > 0 && <div className="lp-alert lp-alert-warn" role="status"><strong>待补模板/失效规格（以下 {curBatch.missingTemplates.length} 项未参与本次打印）：</strong><span>{curBatch.missingTemplates.map(m => `${m.productCode} ${m.productName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
-        {curBatch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert"><strong>缺少有效主条码（以下 {curBatch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{curBatch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
+        {curBatch.missingTemplates.length > 0 && <div className="lp-alert lp-alert-warn" role="status" style={{ margin: '8px 16px 0' }}><strong>待补模板/失效规格（以下 {curBatch.missingTemplates.length} 项未参与本次打印）：</strong><span>{curBatch.missingTemplates.map(m => `${m.productCode} ${m.productName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
+        {curBatch.missingBarcodes.length > 0 && <div className="lp-alert lp-alert-danger" role="alert" style={{ margin: '8px 16px 0' }}><strong>缺少有效主条码（以下 {curBatch.missingBarcodes.length} 个规格已阻断打印，请先在商品管理维护主条码）：</strong><span>{curBatch.missingBarcodes.map(m => `${m.productCode} ${m.colorName}/${m.fitName}/${m.sizeName}`).join('、')}</span>{hasRemainingRequested && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}</div>}
         {!isPrice && widthGroups.length > 1 && <div className="lp-width-bar"><span>检测到多种洗水唛宽度，请逐组换带打印：</span>{widthGroups.map(g => <button key={g.width} type="button" disabled={printing} className={`lp-chip ${selectedWidthGroup === g.width ? 'active' : ''}`} onClick={() => setActiveWidthGroup(g.width)}>{g.width}（{g.qty} 张）</button>)}</div>}
-        {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok"><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit || printing}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
-        {errorMsg && <div className="lp-alert lp-alert-danger" role="alert"><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}{uncertainSkuIds.length > 0 && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>{uncertainSkuIds.map(id => { const it = curBatch.readyItems.find(x => x.skuId === id); const max = remQtyFor(id, initialRequestedItems.find(x => x.skuId === id)?.quantity ?? 0); return <label key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><span>{it ? `${it.productCode} ${it.sizeName}` : id} 已出(0~{max})：</span><input type="text" inputMode="numeric" className="lp-qty-input" style={{ width: 64 }} value={uncertainConfirmed[id] ?? '0'} onChange={e => setUncertainConfirmed(prev => ({ ...prev, [id]: e.target.value }))} /></label>; })}<button type="button" className="btn" onClick={resolveUncertainSession} disabled={printing}>确认已出张数并续打剩余</button></span>}</div>}
-        {successMsg && <div className="lp-alert lp-alert-ok" role="status">{successMsg}</div>}
+        {editSession?.changed && p.canManageTemplates !== false && <div className="lp-alert lp-alert-ok" style={{ margin: '8px 16px 0' }}><span>检测到你在 BarTender 保存了「{editSession.fileName}」的修改。</span><button type="button" className="btn primary" onClick={() => void handleSyncEditedTemplate()} disabled={syncingEdit || printing}>{syncingEdit ? '同步中…' : '一键同步回 ERP 模板库'}</button></div>}
+        {hasInvalidModalQty && <div className="lp-alert lp-alert-danger" role="alert" style={{ margin: '8px 16px 0' }}>张数需为整数（不小于已出纸张数且不超过 1,000,000），请修正后再打印。</div>}
+        {errorMsg && <div className="lp-alert lp-alert-danger" role="alert" style={{ margin: '8px 16px 0' }}><span>{errorMsg}</span>{staleDetected && <button type="button" className="btn" onClick={() => void handleRefreshRemaining()} disabled={refreshingStale || printing}>{refreshingStale ? '刷新中…' : '刷新剩余规格'}</button>}{uncertainSkuIds.length > 0 && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>{uncertainSkuIds.map(id => { const it = curBatch.readyItems.find(x => x.skuId === id); const max = remQtyFor(id, requestedItemsState.find(x => x.skuId === id)?.quantity ?? 0); return <label key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><span>{it ? `${it.productCode} ${it.sizeName}` : id} 已出(0~{max})：</span><input type="text" inputMode="numeric" className="lp-qty-input" style={{ width: 64 }} value={uncertainConfirmed[id] ?? '0'} onChange={e => setUncertainConfirmed(prev => ({ ...prev, [id]: e.target.value }))} /></label>; })}<button type="button" className="btn" onClick={resolveUncertainSession} disabled={printing}>确认已出张数并续打剩余</button></span>}</div>}
+        {successMsg && <div className="lp-alert lp-alert-ok" role="status" style={{ margin: '8px 16px 0' }}>{successMsg}</div>}
         <div className="lp-modal-body">
           <div className="lp-pane-left">
-            {visibleItems.length === 0 ? <div className="lp-empty">没有可打印的就绪明细，请先补齐模板或主条码。</div> : (
+            {visibleItems.length === 0 ? <div className="lp-empty" style={{ border: 0 }}>没有可打印的就绪明细，请先补齐模板或主条码。</div> : (
               <table className="lp-table">
-                <thead><tr><th>款号 / 商品</th><th>颜色 / 版型</th><th>尺码</th><th>线下号型</th>{isPrice ? <th>主条码</th> : <th>宽度</th>}<th className="num">张数</th></tr></thead>
-                <tbody>{visibleItems.map((it, idx) => (
-                  <tr key={`${it.skuId}-${idx}`} className={idx === selectedIdx ? 'selected' : ''} onClick={() => setSelectedIdx(idx)}>
-                    <td><div className="lp-code">{it.productCode}</div><div className="lp-muted">{it.productName}</div></td>
-                    <td>{it.colorName} / {it.fitName}</td><td><strong>{it.sizeName}</strong></td>
-                    <td>{formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName)}</td>
-                    {isPrice ? <td className="lp-mono">{it.mainBarcode}</td> : <td>{it.template.careWidth || '—'}</td>}
-                    <td className="num"><strong>{it.quantity}</strong></td>
-                  </tr>
-                ))}</tbody>
+                <thead><tr><th>款号 / 商品</th><th>颜色 / 版型</th><th>尺码</th><th>线下号型</th>{isPrice ? <th>主条码</th> : <th>宽度</th>}<th className="num">张数（可改）</th></tr></thead>
+                <tbody>{visibleItems.map((it, idx) => {
+                  const rawVal = qtyInputs[it.skuId] ?? String(it.quantity);
+                  const valid = isValidRowQty(it.skuId, rawVal);
+                  const doneCnt = printedCounts[it.skuId] ?? 0;
+                  return (
+                    <tr key={`${it.skuId}-${idx}`} className={idx === selectedIdx ? 'selected' : ''} onClick={() => setSelectedIdx(idx)}>
+                      <td><div className="lp-code">{it.productCode}</div><div className="lp-muted">{it.productName}</div></td>
+                      <td>{it.colorName} / {it.fitName}</td><td><strong>{it.sizeName}</strong></td>
+                      <td>{formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName)}</td>
+                      {isPrice ? <td className="lp-mono">{it.mainBarcode}</td> : <td>{it.template.careWidth || '—'}</td>}
+                      <td className="num" onClick={e => e.stopPropagation()}>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`${it.productCode} ${it.colorName} ${it.sizeName} 张数`}
+                          className={`lp-qty-input ${valid && Number(rawVal.trim()) > 0 ? 'has-qty' : ''}`}
+                          style={{ width: 56, height: 26, ...(!valid ? { borderColor: '#f53f3f', color: '#cb2634' } : {}) }}
+                          disabled={qtyEditLocked}
+                          value={rawVal}
+                          title={doneCnt > 0 ? `已出纸 ${doneCnt} 张，张数不能小于 ${doneCnt}` : '修改张数将同步回主页面'}
+                          onChange={e => handleRowQtyInput(it.skuId, e.target.value)}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}</tbody>
               </table>
             )}
           </div>
@@ -318,20 +393,20 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
                   {!previewLoading && previewPng && <img src={previewPng} alt="BarTender 实景样张" className="lp-preview-img" />}
                   {!previewLoading && !previewPng && (
                     <div className="lp-preview-fallback">
-                      <div className="lp-muted">{previewError ?? '连接本机 Windows 小助手后可显示 BarTender 真实 PNG 样张'}</div>
+                      <div className="lp-muted">{previewError ?? '连接本机 Windows 小助手后将直接渲染 .btw 文件的真实 PNG 样张'}</div>
                       <dl className="lp-kv"><dt>模板文件</dt><dd>{selectedItem.template.fileName} (v{selectedItem.template.version})</dd><dt>款号</dt><dd>{selectedItem.productCode}</dd><dt>颜色 / 版型</dt><dd>{selectedItem.colorName} / {selectedItem.fitName}</dd><dt>线下号型</dt><dd>{formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName)}</dd>{isPrice && <><dt>主条码</dt><dd className="lp-mono">{selectedItem.mainBarcode}</dd></>}</dl>
                     </div>
                   )}
                 </div>
-                <div className="lp-preview-foot">点击左侧任意一行可切换核对；打印浓度以 Windows 打印机首选项为准，价格严格沿用 .btw 原模板。</div>
+                <div className="lp-preview-foot">点击左侧任意一行可切换核对；左侧改张数同步回主页面；打印深度可点上方「打印深度/首选项」调起驱动设置，价格严格沿用 .btw 原模板。</div>
               </>
-            ) : <div className="lp-empty">暂无可预览的规格</div>}
+            ) : <div className="lp-empty" style={{ border: 0 }}>暂无可预览的规格</div>}
           </div>
         </div>
         <div className="lp-modal-foot">
           {printProgress && <span className="lp-muted" style={{ marginRight: 'auto' }}>{printProgress}</span>}
           <button type="button" className="btn" onClick={onClose} disabled={printing}>关闭</button>
-          <button type="button" className="btn primary" onClick={() => void handlePrint()} disabled={printing || syncingEdit || refreshingStale || remainingItems.length === 0 || !bridgeReady}>{printing ? '正在打印…' : remainingItems.length === 0 ? '全部已发送打印' : `确认打印 ${totalQty} 张${kindLabel}`}</button>
+          <button type="button" className="btn primary" onClick={() => void handlePrint()} disabled={printing || syncingEdit || refreshingStale || hasInvalidModalQty || remainingItems.length === 0 || !bridgeReady}>{printing ? '正在打印…' : remainingItems.length === 0 ? '全部已发送打印' : `确认打印 ${totalQty} 张${kindLabel}`}</button>
         </div>
       </div>
     </div>
