@@ -41,6 +41,45 @@ function canonicalLinesSig(lines: readonly { readonly skuId: string; readonly qu
   return [...lines].map(l => `${l.skuId.toLowerCase()}:${l.quantity}`).sort().join(',');
 }
 
+function pruneSubmittedCartLines(
+  accountId: string,
+  hallId: string,
+  submittedLines: readonly { readonly skuId: string; readonly quantity: number }[],
+): { readonly saved: boolean; readonly remainingLineCount: number } {
+  const curHall = loadCart(accountId)[hallId];
+  const submittedSkus = new Set(submittedLines.map(l => l.skuId));
+  let remainingLineCount = 0;
+  let nextHall: CartStoreEntry | null = null;
+  if (curHall) {
+    const nextQtyByProduct: Record<string, Record<string, number>> = {};
+    const nextProductIds: string[] = [];
+    for (const pid of curHall.productIds) {
+      const skuMap = curHall.qtyByProduct[pid];
+      if (!skuMap) continue;
+      const rem: Record<string, number> = {};
+      for (const [skuId, qty] of Object.entries(skuMap)) {
+        if (!submittedSkus.has(skuId) && Number.isInteger(qty) && qty > 0) {
+          rem[skuId] = qty;
+          remainingLineCount += 1;
+        }
+      }
+      if (Object.keys(rem).length > 0) {
+        nextProductIds.push(pid);
+        nextQtyByProduct[pid] = rem;
+      }
+    }
+    if (nextProductIds.length > 0) {
+      nextHall = {
+        hallName: curHall.hallName,
+        productIds: nextProductIds,
+        qtyByProduct: nextQtyByProduct,
+      };
+    }
+  }
+  const saved = saveCartHall(accountId, hallId, nextHall);
+  return { saved, remainingLineCount };
+}
+
 function collectEntryLines(entry: CartStoreEntry): { readonly skuId: string; readonly quantity: number }[] {
   const out: { skuId: string; quantity: number }[] = [];
   for (const pid of entry.productIds) {
@@ -567,12 +606,12 @@ export function DispatchReferencePage(p: {
           // 服务端先标记取消并等待同 requestKey 在途请求结束，再经咨询锁核查回执，杜绝重复建单
           const receipt = await p.client.cancelPending(expectedRequestKey, p.scope.signal);
           if (receipt.transferId) {
-            saveCartHall(p.accountId, targetHallId, null);
-            savePendingTransfer(p.accountId, targetHallId, null);
+            const { saved, remainingLineCount } = pruneSubmittedCartLines(p.accountId, targetHallId, curPending.lines);
+            if (saved) savePendingTransfer(p.accountId, targetHallId, null);
             const synced = loadCart(p.accountId);
             cartRef.current = synced;
             setCart(synced);
-            return { kind: 'exists' as const, transferId: receipt.transferId };
+            return { kind: 'exists' as const, transferId: receipt.transferId, remainingLineCount };
           }
           savePendingTransfer(p.accountId, targetHallId, null);
           const synced = loadCart(p.accountId);
@@ -587,7 +626,11 @@ export function DispatchReferencePage(p: {
       if (res === 'busy') p.notify('该门店正在提交调拨单，请等待当前请求返回后再操作');
       else if (res.kind === 'exists') {
         setCartOpen(false);
-        p.notify('检测到原提交已成功生成调拨单草稿，正在为您打开');
+        p.notify(
+          res.remainingLineCount > 0
+            ? `检测到原批次已成功生成调拨单草稿（剩余 ${res.remainingLineCount} 条明细已保留在配货车），正在为您打开`
+            : '检测到原提交已成功生成调拨单草稿，正在为您打开',
+        );
         p.openTransferEdit(res.transferId);
       } else if (res.kind === 'unlocked') p.notify('已核实服务端未建单并解锁，请重新核对库存与数量后提交');
       else if (res.kind === 'network_error') p.notify('网络异常，暂无法核实原提交状态，请稍后重试');
@@ -694,38 +737,9 @@ export function DispatchReferencePage(p: {
         // 仅清理本次已提交的规格明细，超出 200 条的剩余明细保留在配货车中继续分批建单
         let remainingLineCount = 0;
         if (loadPendingTransfer(p.accountId, targetHallId)?.requestKey === requestKey) {
-          const curHall = loadCart(p.accountId)[targetHallId];
-          const submittedSkus = new Set(lines.map(l => l.skuId));
-          let nextHall: CartStoreEntry | null = null;
-          if (curHall) {
-            const nextQtyByProduct: Record<string, Record<string, number>> = {};
-            const nextProductIds: string[] = [];
-            for (const pid of curHall.productIds) {
-              const skuMap = curHall.qtyByProduct[pid];
-              if (!skuMap) continue;
-              const rem: Record<string, number> = {};
-              for (const [skuId, qty] of Object.entries(skuMap)) {
-                if (!submittedSkus.has(skuId) && Number.isInteger(qty) && qty > 0) {
-                  rem[skuId] = qty;
-                  remainingLineCount += 1;
-                }
-              }
-              if (Object.keys(rem).length > 0) {
-                nextProductIds.push(pid);
-                nextQtyByProduct[pid] = rem;
-              }
-            }
-            if (nextProductIds.length > 0) {
-              nextHall = {
-                hallName: curHall.hallName,
-                productIds: nextProductIds,
-                qtyByProduct: nextQtyByProduct,
-              };
-            }
-          }
-          if (saveCartHall(p.accountId, targetHallId, nextHall)) {
-            savePendingTransfer(p.accountId, targetHallId, null);
-          }
+          const pruned = pruneSubmittedCartLines(p.accountId, targetHallId, lines);
+          remainingLineCount = pruned.remainingLineCount;
+          if (pruned.saved) savePendingTransfer(p.accountId, targetHallId, null);
         }
         const latestCart = loadCart(p.accountId);
         cartRef.current = latestCart;
