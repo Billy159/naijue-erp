@@ -719,7 +719,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const dss = nullableNum(r.days_since_ship);
       return press >= 15 && sold <= 3 && (dss === null || dss >= 30);
     };
-    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || num(r.store_known_stock) > 0 || Boolean(r.store_has_pos_sku) || num(r.store_sales_events) > 0;
+    const isStoreExisting = (r: Record<string, unknown>) =>
+      num(r.store_sold) > 0
+      || num(r.store_known_stock) > 0
+      || Boolean(r.store_has_pos_sku)
+      || num(r.store_sales_events) > 0
+      || Boolean(r.store_ever_sold)
+      || Boolean(r.store_has_shipped);
     const isStoreUnpushed = (r: Record<string, unknown>) => {
       const stStock = nullableNum(r.store_stock);
       const stSold = num(r.store_sold);
