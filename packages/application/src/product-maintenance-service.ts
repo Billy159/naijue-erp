@@ -35,7 +35,6 @@ async function generateNewSkuMainBarcodes(tx: ProductMaintenanceTransaction, pro
   for (const sku of targets) {
     const fit = fits.get(sku.fitId) ?? null;
     const sizeCode = sizes.get(sku.sizeId) ?? null;
-    if (selectedScheme !== BARCODE_SCHEMES.y2026 && sizeCode === "900") continue;
     try {
       const raw = generateSkuBarcode({ schemeId: selectedScheme, productSegment: product.systemItemCode, fitCode: fit, colorCode: colors.get(sku.colorId) ?? null, sizeCode });
       pending.push({ sku, raw });
@@ -263,11 +262,11 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
         const product = previous!.product;
         const schemeId = product.defaultBarcodeSchemeId;
         requireDomain(schemeId !== null, "PRODUCT_SCHEME_REQUIRED", "The product needs an existing default barcode scheme");
-        const originalMain = new Set([...barcodes.values()].filter(b => b.kind === "MAIN").map(b => b.skuId));
+        const activeMain = new Set([...barcodes.values()].filter(b => b.kind === "MAIN" && b.enabled).map(b => b.skuId));
         const retainedCodes = new Set([...barcodes.values()].map(b => b.barcode));
         for (const addition of command.mainBarcodeAdditions) {
           requireDomain(skus.get(addition.skuId)?.enabled === true, "PRODUCT_BARCODE_SKU_NOT_AVAILABLE", "An existing enabled SKU of the locked product is required");
-          requireDomain(!originalMain.has(addition.skuId), "PRODUCT_BARCODE_MAIN_EXISTS", "The SKU already has a retained main barcode");
+          requireDomain(!activeMain.has(addition.skuId), "PRODUCT_BARCODE_MAIN_EXISTS", "The SKU already has an enabled main barcode");
           requireDomain(addition.schemeId === schemeId, "PRODUCT_BARCODE_SCHEME_NOT_READY", "The barcode scheme must match the locked product default");
           requireDomain(!retainedCodes.has(addition.barcode), "BARCODE_CONFLICT", "The exact barcode already exists");
         }
