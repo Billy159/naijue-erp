@@ -171,21 +171,26 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   }
 
   async hasOperationReceipt(actorAccountId: string, requestKey: string): Promise<boolean> {
+    return (await this.findTransferReceipt(actorAccountId, requestKey)) !== null;
+  }
+
+  async findTransferReceipt(actorAccountId: string, requestKey: string): Promise<string | null> {
     const key = requestKey.trim();
-    if (!UUID_RE.test(actorAccountId) || !key) return false;
+    if (!UUID_RE.test(actorAccountId) || !key) return null;
     const lockKey = `naijue:receipt:${JSON.stringify([actorAccountId, key])}`;
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lockKey]);
       const res = await client.query(
-        `SELECT 1 FROM naijue_erp.operation_receipt
+        `SELECT target_id FROM naijue_erp.operation_receipt
          WHERE actor_account_id = $1::uuid AND request_key = $2
          LIMIT 1`,
         [actorAccountId, key],
       );
       await client.query("COMMIT");
-      return res.rows.length > 0;
+      const tid = (res.rows[0] as Record<string, unknown> | undefined)?.target_id;
+      return tid ? String(tid) : null;
     } catch (err) {
       try { await client.query("ROLLBACK"); } catch { /* ignore */ }
       throw err;

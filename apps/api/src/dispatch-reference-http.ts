@@ -155,6 +155,35 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       return { hints: await store.getReplenishmentHints(hallId, productIds, days) };
     });
 
+    // 跟踪在途提交与已主动取消的 requestKey，防止断线重连或在途请求尚未拿锁时被误解锁导致重复建单
+    const inFlightByKey = new Map<string, Promise<void>>();
+    const cancelledKeys = new Set<string>();
+    const markCancelled = (k: string) => {
+      cancelledKeys.add(k);
+      if (cancelledKeys.size > 5000) {
+        const oldest = cancelledKeys.values().next().value;
+        if (oldest !== undefined) cancelledKeys.delete(oldest);
+      }
+    };
+
+    app.post("/dispatch-reference/cancel-pending", async (req, reply) => {
+      const actor = await requireWriteActor(req, reply);
+      if (!actor) return;
+      const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const requestKey = typeof b.requestKey === "string" ? b.requestKey.trim().slice(0, 80) : "";
+      if (!requestKey) throw new DispatchReferenceError("INVALID_REQUEST_KEY", "缺少 requestKey 参数");
+      const k = `${String(actor.accountId)}:${requestKey}`;
+      markCancelled(k);
+      const pending = inFlightByKey.get(k);
+      if (pending) {
+        try { await pending; } catch { /* ignore */ }
+      }
+      const transferId = store.findTransferReceipt
+        ? await store.findTransferReceipt(String(actor.accountId), requestKey)
+        : null;
+      return { transferId };
+    });
+
     app.post("/dispatch-reference/create-transfer", async (req, reply) => {
       const actor = await requireWriteActor(req, reply);
       if (!actor) return;
@@ -177,91 +206,120 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!lines.length) throw new DispatchReferenceError("EMPTY_LINES", "请至少填写一件配货数量");
       if (lines.length > 200) throw new DispatchReferenceError("TOO_MANY_LINES", "单张调拨单最多包含 200 条规格明细");
 
-      const wh = await store.resolveTransferWarehouses(hallId);
-      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const reqFromWh = typeof b.fromWarehouseId === "string" && uuidRe.test(b.fromWarehouseId.trim()) ? b.fromWarehouseId.trim() : null;
-      const reqToWh = typeof b.toWarehouseId === "string" && uuidRe.test(b.toWarehouseId.trim()) ? b.toWarehouseId.trim() : null;
       const rawReqKey = typeof b.requestKey === "string" && b.requestKey.trim() ? b.requestKey.trim().slice(0, 80) : "";
-      const isRetry = b.isRetry === true;
-      const hasExistingReceipt = Boolean(
-        isRetry && rawReqKey && store.hasOperationReceipt && (await store.hasOperationReceipt(String(actor.accountId), rawReqKey)),
-      );
-      let fromWarehouseId: string | null;
-      let toWarehouseId: string | null;
-      if (hasExistingReceipt) {
-        // 已落库回执的重放必须保持原仓库，以命中 transferService 的 requestKey 幂等校验
-        fromWarehouseId = reqFromWh ?? wh?.fromWarehouseId ?? null;
-        toWarehouseId = reqToWh ?? wh?.toWarehouseId ?? null;
-      } else {
-        // 首次提交或首次请求未送达服务端时，一律按当前最新有效仓库配置核对
-        if (!wh?.fromWarehouseId || !wh?.toWarehouseId) {
-          if (isRetry) {
-            throw new DispatchReferenceError(
-              "WAREHOUSE_UNAVAILABLE_RETRY",
-              "当前总仓或目标门店仓库暂不可用，请稍后重试或确认未生成草稿后再点击「放弃原提交」",
-              409,
-            );
-          }
-          throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
-        }
-        const partialWarehouse = (reqFromWh !== null) !== (reqToWh !== null);
-        if (partialWarehouse || (reqFromWh && reqFromWh !== wh.fromWarehouseId) || (reqToWh && reqToWh !== wh.toWarehouseId)) {
-          // 若为重试且尚未查到回执，原请求可能仍在事务中，返回 409 避免客户端自动解锁导致重复建单
-          if (isRetry) {
-            throw new DispatchReferenceError(
-              "WAREHOUSE_CONFIG_CHANGED_RETRY",
-              "配货总仓或目标门店默认仓配置已变更，请稍后重试或确认未生成草稿后再点击「放弃原提交」",
-              409,
-            );
-          }
-          throw new DispatchReferenceError("WAREHOUSE_CONFIG_CHANGED", "配货总仓或目标门店默认仓配置已变更，请重新打开配货车核对库存后再提交", 422);
-        }
-        fromWarehouseId = wh.fromWarehouseId;
-        toWarehouseId = wh.toWarehouseId;
-      }
-      const hallName = wh?.hallName ?? "选定门店";
-      if (!fromWarehouseId || !toWarehouseId) throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
-      if (fromWarehouseId === toWarehouseId) {
-        throw new DispatchReferenceError("SAME_WAREHOUSE", "调出仓库与调入仓库不能相同", 422);
-      }
-      if (!hasExistingReceipt && store.getWarehouseSkuStocks) {
-        const liveStocks = await store.getWarehouseSkuStocks(fromWarehouseId, lines.map(l => l.skuId));
-        const qtyBySku = new Map<string, number>();
-        for (const l of lines) qtyBySku.set(l.skuId, (qtyBySku.get(l.skuId) ?? 0) + l.quantity);
-        for (const [skuId, totalQty] of qtyBySku.entries()) {
-          const avail = liveStocks[skuId] ?? 0;
-          if (totalQty > avail) {
-            throw new DispatchReferenceError("INSUFFICIENT_STOCK", "部分规格总仓现存不足，请重新打开配货车核对最新库存后再提交", 422);
-          }
-        }
-      }
-
       const requestKey = rawReqKey || `dispatch-ref:${randomUUID()}`;
-      const rawBizDate = typeof b.businessDate === "string" ? b.businessDate.trim() : "";
-      const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) ? rawBizDate : beijingDate(now());
-      const note = typeof b.note === "string" && b.note.trim()
-        ? b.note.trim().slice(0, 200)
-        : `配货参考合单（发往${hallName}）`;
+      const flightKey = `${String(actor.accountId)}:${requestKey}`;
+      const prevFlight = inFlightByKey.get(flightKey);
+      if (prevFlight) {
+        try { await prevFlight; } catch { /* ignore */ }
+      }
+      if (cancelledKeys.has(flightKey)) {
+        const existingId = store.findTransferReceipt
+          ? await store.findTransferReceipt(String(actor.accountId), requestKey)
+          : null;
+        if (existingId) {
+          const wh0 = await store.resolveTransferWarehouses(hallId);
+          return { transferId: existingId, hallId, hallName: wh0?.hallName ?? "选定门店", lineCount: lines.length };
+        }
+        throw new DispatchReferenceError("REQUEST_CANCELLED", "原提交已被解锁取消，请重新核对后提交", 409);
+      }
 
-      const res = await options.executeTransferCommand({
-        actor,
-        action: "SAVE",
-        requestKey,
-        expectedVersion: null,
-        proposal: {
-          transferId: null,
-          businessDate,
-          fromWarehouseId: entityId("warehouse", fromWarehouseId),
-          toWarehouseId: entityId("warehouse", toWarehouseId),
-          note,
-          lines: lines.map(l => ({
-            existingLineId: null,
-            skuId: entityId("sku", l.skuId),
-            quantity: String(l.quantity),
-          })),
-        },
-      });
-      return { transferId: String(res.transferId), hallId, hallName, lineCount: lines.length };
+      let releaseFlight!: () => void;
+      const flightPromise = new Promise<void>(resolve => { releaseFlight = resolve; });
+      inFlightByKey.set(flightKey, flightPromise);
+      try {
+        const wh = await store.resolveTransferWarehouses(hallId);
+        const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const reqFromWh = typeof b.fromWarehouseId === "string" && uuidRe.test(b.fromWarehouseId.trim()) ? b.fromWarehouseId.trim() : null;
+        const reqToWh = typeof b.toWarehouseId === "string" && uuidRe.test(b.toWarehouseId.trim()) ? b.toWarehouseId.trim() : null;
+        const isRetry = b.isRetry === true;
+        const hasExistingReceipt = Boolean(
+          isRetry && rawReqKey && store.hasOperationReceipt && (await store.hasOperationReceipt(String(actor.accountId), rawReqKey)),
+        );
+        let fromWarehouseId: string | null;
+        let toWarehouseId: string | null;
+        if (hasExistingReceipt) {
+          // 已落库回执的重放必须保持原仓库，以命中 transferService 的 requestKey 幂等校验
+          fromWarehouseId = reqFromWh ?? wh?.fromWarehouseId ?? null;
+          toWarehouseId = reqToWh ?? wh?.toWarehouseId ?? null;
+        } else {
+          // 首次提交或首次请求未送达服务端时，一律按当前最新有效仓库配置核对
+          if (!wh?.fromWarehouseId || !wh?.toWarehouseId) {
+            if (isRetry) {
+              throw new DispatchReferenceError(
+                "WAREHOUSE_UNAVAILABLE_RETRY",
+                "当前总仓或目标门店仓库暂不可用，请稍后重试或点击「核对并解锁」重新配货",
+                409,
+              );
+            }
+            throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
+          }
+          const partialWarehouse = (reqFromWh !== null) !== (reqToWh !== null);
+          if (partialWarehouse || (reqFromWh && reqFromWh !== wh.fromWarehouseId) || (reqToWh && reqToWh !== wh.toWarehouseId)) {
+            if (isRetry) {
+              throw new DispatchReferenceError(
+                "WAREHOUSE_CONFIG_CHANGED_RETRY",
+                "配货总仓或目标门店默认仓配置已变更，请点击「核对并解锁」重新核对库存后再提交",
+                409,
+              );
+            }
+            throw new DispatchReferenceError("WAREHOUSE_CONFIG_CHANGED", "配货总仓或目标门店默认仓配置已变更，请重新打开配货车核对库存后再提交", 422);
+          }
+          fromWarehouseId = wh.fromWarehouseId;
+          toWarehouseId = wh.toWarehouseId;
+        }
+        const hallName = wh?.hallName ?? "选定门店";
+        if (!fromWarehouseId || !toWarehouseId) throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
+        if (fromWarehouseId === toWarehouseId) {
+          throw new DispatchReferenceError("SAME_WAREHOUSE", "调出仓库与调入仓库不能相同", 422);
+        }
+        if (!hasExistingReceipt && store.getWarehouseSkuStocks) {
+          const liveStocks = await store.getWarehouseSkuStocks(fromWarehouseId, lines.map(l => l.skuId));
+          const qtyBySku = new Map<string, number>();
+          for (const l of lines) qtyBySku.set(l.skuId, (qtyBySku.get(l.skuId) ?? 0) + l.quantity);
+          for (const [skuId, totalQty] of qtyBySku.entries()) {
+            const avail = liveStocks[skuId] ?? 0;
+            if (totalQty > avail) {
+              if (isRetry) {
+                throw new DispatchReferenceError("INSUFFICIENT_STOCK_RETRY", "部分规格总仓现存已不足，请点击「核对并解锁」调整数量后再提交", 409);
+              }
+              throw new DispatchReferenceError("INSUFFICIENT_STOCK", "部分规格总仓现存不足，请重新打开配货车核对最新库存后再提交", 422);
+            }
+          }
+        }
+        if (cancelledKeys.has(flightKey)) {
+          throw new DispatchReferenceError("REQUEST_CANCELLED", "原提交已被解锁取消，请重新核对后提交", 409);
+        }
+
+        const rawBizDate = typeof b.businessDate === "string" ? b.businessDate.trim() : "";
+        const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) ? rawBizDate : beijingDate(now());
+        const note = typeof b.note === "string" && b.note.trim()
+          ? b.note.trim().slice(0, 200)
+          : `配货参考合单（发往${hallName}）`;
+
+        const res = await options.executeTransferCommand({
+          actor,
+          action: "SAVE",
+          requestKey,
+          expectedVersion: null,
+          proposal: {
+            transferId: null,
+            businessDate,
+            fromWarehouseId: entityId("warehouse", fromWarehouseId),
+            toWarehouseId: entityId("warehouse", toWarehouseId),
+            note,
+            lines: lines.map(l => ({
+              existingLineId: null,
+              skuId: entityId("sku", l.skuId),
+              quantity: String(l.quantity),
+            })),
+          },
+        });
+        return { transferId: String(res.transferId), hallId, hallName, lineCount: lines.length };
+      } finally {
+        if (inFlightByKey.get(flightKey) === flightPromise) inFlightByKey.delete(flightKey);
+        releaseFlight();
+      }
     });
   };
 }

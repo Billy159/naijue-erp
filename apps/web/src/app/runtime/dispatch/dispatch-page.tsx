@@ -547,6 +547,48 @@ export function DispatchReferencePage(p: {
     })();
   };
 
+  const unlockPendingTransfer = (targetHallId: string, expectedRequestKey: string) => {
+    void (async () => {
+      const res = await runWithCartLock(targetHallId, async () => {
+        const curPending = loadPendingTransfer(p.accountId, targetHallId);
+        if (curPending?.requestKey !== expectedRequestKey) {
+          const synced = loadCart(p.accountId);
+          cartRef.current = synced;
+          setCart(synced);
+          return { kind: 'stale' as const };
+        }
+        try {
+          // 服务端先标记取消并等待同 requestKey 在途请求结束，再经咨询锁核查回执，杜绝重复建单
+          const receipt = await p.client.cancelPending(expectedRequestKey, p.scope.signal);
+          if (receipt.transferId) {
+            saveCartHall(p.accountId, targetHallId, null);
+            savePendingTransfer(p.accountId, targetHallId, null);
+            const synced = loadCart(p.accountId);
+            cartRef.current = synced;
+            setCart(synced);
+            return { kind: 'exists' as const, transferId: receipt.transferId };
+          }
+          savePendingTransfer(p.accountId, targetHallId, null);
+          const synced = loadCart(p.accountId);
+          cartRef.current = synced;
+          setCart(synced);
+          return { kind: 'unlocked' as const };
+        } catch (err) {
+          if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+          return { kind: 'network_error' as const };
+        }
+      }, true);
+      if (res === 'busy') p.notify('该门店正在提交调拨单，请等待当前请求返回后再操作');
+      else if (res.kind === 'exists') {
+        setCartOpen(false);
+        p.notify('检测到原提交已成功生成调拨单草稿，正在为您打开');
+        p.openTransferEdit(res.transferId);
+      } else if (res.kind === 'unlocked') p.notify('已核实服务端未建单并解锁，请重新核对库存与数量后提交');
+      else if (res.kind === 'network_error') p.notify('网络异常，暂无法核实原提交状态，请稍后重试');
+      else p.notify('原提交状态已更新，已同步最新配货车状态');
+    })();
+  };
+
   const handleCreateTransferForHall = async (targetHallId: string) => {
     if (!p.canWriteTransfer || submittingHall) return;
     // 在整个建单生命周期持有门店级 Web Lock，防止其他标签页并发提交、放弃锁或清空正在提交中的门店
@@ -1300,6 +1342,7 @@ export function DispatchReferencePage(p: {
                   {activeCartEntry.pendingTransfer && (
                     <div className="notice warning" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 0 }}>
                       <span>上次提交尚未收到回执，点击「重试原提交」可按原明细（{activeCartEntry.pendingTransfer.lines.length} 条规格）安全找回草稿，不会重复建单。</span>
+                      <button type="button" className="btn" style={{ height: 26, minHeight: 26, flexShrink: 0 }} disabled={!!submittingHall} onClick={() => activeCartEntry.pendingTransfer && unlockPendingTransfer(activeCartHallId, activeCartEntry.pendingTransfer.requestKey)}>核对并解锁</button>
                     </div>
                   )}
 
@@ -1410,6 +1453,7 @@ export function DispatchReferencePage(p: {
                           disabled={!!submittingHall || !!activeCartEntry.pendingTransfer}
                           onClick={() => {
                             const dropProd = new Set(missingIds);
+                            const queriedSet = new Set(skuMatrixQueriedIds);
                             mutateCartHall(activeCartHallId, cur => {
                               if (!cur || cur.pendingTransfer) return cur;
                               const nextIds = cur.productIds.filter(pid => !dropProd.has(pid));
@@ -1417,6 +1461,11 @@ export function DispatchReferencePage(p: {
                               for (const pid of nextIds) {
                                 const sm = cur.qtyByProduct[pid];
                                 if (!sm) continue;
+                                // 仅清理当前矩阵已覆盖的款号，避免误删其他标签页并发新增款的有效数量
+                                if (!queriedSet.has(pid)) {
+                                  nextQty[pid] = sm;
+                                  continue;
+                                }
                                 const cleaned: Record<string, number> = {};
                                 for (const [sid, q] of Object.entries(sm)) {
                                   if (liveSkuSet.has(sid) && q > 0) cleaned[sid] = q;
