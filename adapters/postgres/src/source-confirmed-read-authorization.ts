@@ -15,6 +15,7 @@ import type { DictionaryReadAuthorization } from "../../../packages/application/
 import type { PartyReadAuthorization } from "../../../packages/application/src/party-read-service.ts";
 import type { ProductDetailsQueryAuthorization } from "../../../packages/application/src/product-details-query-ports.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { primaryStaffRole, requiresHallForRoles, tryNormalizeStaffRoles, type StaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 
@@ -28,8 +29,8 @@ export interface SourceConfirmedPostgresReadAuthorization {
   readonly products: ProductQueryAuthorization;
 }
 export const NATIVE_READ_MAX_AUTHORIZED_WAREHOUSES = 1000;
-type Role = "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
-export interface CurrentIdentity { readonly accountId: EntityId<"account">; readonly role: Role; readonly hallId: EntityId<"hall"> | null }
+type Role = StaffRole;
+export interface CurrentIdentity { readonly accountId: EntityId<"account">; readonly role: Role; readonly roles: readonly Role[]; readonly hallId: EntityId<"hall"> | null }
 type Query = (sql: string, values?: unknown[]) => Promise<PgReadAuthorizationResult>;
 
 function denied(): never { throw new DomainError("FORBIDDEN", "Current account is not authorized for business reads"); }
@@ -43,25 +44,26 @@ function nativeId<K extends "account" | "staff" | "hall" | "warehouse">(kind: K,
 
 export async function readActiveAccountIdentity(query: PgQuery, actor: ActorContext, tag = "read-authorization:identity"): Promise<CurrentIdentity> {
   const rows = (await query(`/* ${tag} */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
-    s.role, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
+    s.role, s.roles, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
     FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
     LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid LIMIT 2`, [actor.accountId])).rows;
   if (rows.length !== 1) denied();
   const row = rows[0]!;
+  const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
   if (nativeId("account", row.account_id) !== actor.accountId || row.login_enabled !== true || row.employment_status !== "在职"
-    || (row.role !== "ADMIN" && row.role !== "FINANCE" && row.role !== "WAREHOUSE" && row.role !== "SALESPERSON")) denied();
+    || !roles) denied();
   nativeId("staff", row.staff_id);
   const hallId = row.hall_id === null ? null : nativeId("hall", row.hall_id);
-  if (hallId !== actor.hallId || (row.role === "SALESPERSON" && hallId === null)
+  if (hallId !== actor.hallId || (requiresHallForRoles(roles) && hallId === null)
     || (hallId === null && (row.native_hall_id !== null || row.hall_enabled !== null))
     || (hallId !== null && (nativeId("hall", row.native_hall_id) !== hallId || row.hall_enabled !== true))) denied();
-  return Object.freeze({ accountId: nativeId("account", row.account_id), role: row.role, hallId });
+  return Object.freeze({ accountId: nativeId("account", row.account_id), role: primaryStaffRole(roles), roles, hallId });
 }
 
 export async function sourceConfirmedReadIdentityOn(client: Pick<PgReadAuthorizationClient, "query">, actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
   if (signal.aborted) denied();
   const identity = await readActiveAccountIdentity((sql, values) => client.query(sql, values), checkedInventoryActor(actor));
-  if (signal.aborted || ("role" in actor && actor.role !== identity.role)) denied();
+  if (signal.aborted || ("role" in actor && actor.role !== identity.role && !identity.roles.includes(actor.role as Role))) denied();
   return identity;
 }
 
@@ -147,7 +149,7 @@ export function createSourceConfirmedApplicationReadAuthorization(pool: PgReadAu
         "application-read:identity",
       );
       allowed(!signal.aborted);
-      if ("role" in actor) allowed(actor.role === identity.role);
+      if ("role" in actor) allowed(actor.role === identity.role || identity.roles.includes(actor.role as Role));
       return identity.role;
     } finally { release(); }
   }

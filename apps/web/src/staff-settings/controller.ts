@@ -3,6 +3,7 @@ import { HttpQueryError } from '../transport/http-query.ts';
 import type { SettingsErrors, SettingsReference } from '../settings/stores/maintenance-contracts.ts';
 import { initialStaffSettingsQuery, StaffClientError, type StaffCommand, type StaffCommandClient, type StaffCommandResult, type StaffReceiptIdentity,
   type StaffRoleOption, type StaffSettingsDraft, type StaffSettingsReader, type StaffSettingsRecord, type StaffSettingsQuery } from './contracts.ts';
+import { primaryStaffRole, tryNormalizeStaffRoles } from '../../../../packages/domain/src/roles.ts';
 import { safeStaffEditorRecord, staffReceiptIdentity, validateStaffCommand, validateStaffReadback, validateStaffReceipt, validateStaffResult, validateStaffSettingsDraft } from './response-validation.ts';
 
 export type StaffEditorIntent = 'edit' | 'LEAVE' | 'REINSTATE';
@@ -40,7 +41,8 @@ export class StaffSettingsController {
   constructor(scope: ReadScope, record: StaffSettingsRecord | null, roles: readonly StaffRoleOption[], options?: StaffEditorOptions, intent: StaffEditorIntent = 'edit') {
     if (intent !== 'edit' && !record) throw new TypeError('Employment action requires a current staff detail');
     this.scope = scope; this.intent = intent; this.#record = record ? immutable(safeStaffEditorRecord(record)) : null; this.#roles = immutable(roles); this.#options = options;
-    this.#baseline = immutable({ name: record?.name ?? '', role: record?.role ?? '', hall: record?.hall ?? null,
+    const initialRoles = record ? (tryNormalizeStaffRoles(record.roles) ?? tryNormalizeStaffRoles([record.role]) ?? (record.role ? [record.role] : [])) : [];
+    this.#baseline = immutable({ name: record?.name ?? '', role: initialRoles[0] ?? record?.role ?? '', roles: [...initialRoles], hall: record?.hall ?? null,
       contact: record?.contact ?? '', loginName: record?.account?.loginName ?? '', loginEnabled: record ? record.account?.loginEnabled ?? false : true });
     this.#snapshot = Object.freeze({ draft: this.#baseline, errors: Object.freeze({}), dirty: false, closePrompt: false, disposed: false, needsPasswordReentry: false, passwordIntent: false, write: Object.freeze(emptyWrite()), readback: Object.freeze(emptyReadback()) });
     scope.signal.addEventListener('abort', this.#abort, { once: true }); if (!scope.active) this.dispose();
@@ -55,7 +57,18 @@ export class StaffSettingsController {
     if (!this.scope.active || this.#snapshot.disposed || !this.#snapshot.draft || this.locked || this.intent !== 'edit') return;
     const old = this.#snapshot.draft;
     const hall = patch.hall === undefined ? old.hall : patch.hall;
-    const draft = immutable({ name: patch.name ?? old.name, role: patch.role ?? old.role,
+    let nextRoles: readonly string[] = old.roles;
+    let nextRole = old.role;
+    if (patch.roles !== undefined) {
+      const normalized = tryNormalizeStaffRoles(patch.roles);
+      nextRoles = normalized ? [...normalized] : [...new Set(patch.roles.filter(item => typeof item === 'string' && item.length > 0))];
+      nextRole = normalized ? primaryStaffRole(normalized) : (nextRoles[0] ?? '');
+    } else if (patch.role !== undefined) {
+      nextRole = patch.role;
+      const normalized = tryNormalizeStaffRoles([patch.role]);
+      nextRoles = normalized ? [...normalized] : (patch.role ? [patch.role] : []);
+    }
+    const draft = immutable({ name: patch.name ?? old.name, role: nextRole, roles: [...nextRoles],
       hall: hall ? { id: hall.id, name: hall.name } : null, contact: patch.contact ?? old.contact,
       loginName: patch.loginName ?? old.loginName, loginEnabled: patch.loginEnabled ?? old.loginEnabled });
     const optOut = !this.record?.account && patch.loginEnabled === false;
@@ -114,7 +127,10 @@ export class StaffSettingsController {
     if (this.intent !== 'edit') return validateStaffCommand({ action: this.intent, requestKey, id: record?.id, expectedVersion: record?.version });
     const accountChanged = record?.account ? draft.loginName !== record.account.loginName || draft.loginEnabled !== record.account.loginEnabled || password !== '' : draft.loginEnabled;
     const account = accountChanged ? { id: record?.account?.id ?? null, expectedVersion: record?.account?.version ?? null, loginName: draft.loginName, loginEnabled: draft.loginEnabled, password: password || null } : null;
-    const values = { name: draft.name, role: draft.role, hallId: draft.hall?.id ?? null,
+    const normalized = tryNormalizeStaffRoles(draft.roles) ?? tryNormalizeStaffRoles([draft.role]);
+    const includeRoles = !!normalized && (normalized.length > 1 || (record?.roles?.length ?? 0) > 1);
+    const values = { name: draft.name, role: normalized ? primaryStaffRole(normalized) : draft.role,
+      ...(includeRoles ? { roles: [...normalized] } : {}), hallId: draft.hall?.id ?? null,
       contact: record && draft.contact === this.#baseline?.contact ? record.contact : draft.contact === '' ? null : draft.contact };
     return validateStaffCommand(record ? { action: 'EDIT', requestKey, id: record.id, expectedVersion: record.version, values, account } : { action: 'CREATE', requestKey, values, account });
   }

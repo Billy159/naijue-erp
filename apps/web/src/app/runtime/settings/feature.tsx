@@ -1,5 +1,6 @@
 import { createRoot, type Root } from 'react-dom/client';
 import type { ReactNode } from 'react';
+import { hasAnyStaffRole, hasStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { StoreMaintenanceWorkspace } from '../../../settings/stores/maintenance-controller.ts';
 import type { PartyWorkspace } from '../../../parties/controller.ts';
@@ -21,8 +22,8 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
   const access=(kind:'unauthenticated'|'forbidden')=>session.onAccessFailure({kind});
   const enabled = (flag: boolean | undefined, admin = false, allowFinance = false) => () => {
     const auth = session.auth.getSnapshot();
-    const r = auth.principal?.role;
-    return flag === true && auth.phase === 'authenticated' && (r === 'ADMIN' || (!admin && r === 'WAREHOUSE') || (allowFinance && r === 'FINANCE'));
+    const p = auth.principal;
+    return flag === true && auth.phase === 'authenticated' && !!p && (hasStaffRole(p, 'ADMIN') || (!admin && hasStaffRole(p, 'WAREHOUSE')) || (allowFinance && hasStaffRole(p, 'FINANCE')));
   };
   let owner:ReadScope|null=null;
   let stores: StoreMaintenanceWorkspace | undefined, parties: PartyWorkspace | undefined;
@@ -36,8 +37,9 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
     return owner;
   };
   const audit = () => {
-    const role = session.auth.getSnapshot().principal?.role;
-    const allowedModules = role === 'ADMIN' || role === 'WAREHOUSE' || role === 'FINANCE' ? settingsAuditModulesFor(role, { ...blankAuditDraft, page: 1, pageSize: 20 }) : [];
+    const p = session.auth.getSnapshot().principal;
+    const role = hasStaffRole(p, 'ADMIN') ? 'ADMIN' : hasStaffRole(p, 'WAREHOUSE') ? 'WAREHOUSE' : hasStaffRole(p, 'FINANCE') ? 'FINANCE' : undefined;
+    const allowedModules = role ? settingsAuditModulesFor(role, { ...blankAuditDraft, page: 1, pageSize: 20 }) : [];
     return { reader: createSettingsAuditHttpReader(session.http), allowedModules, hasUnresolvedWrite: allUnresolved };
   };
   async function mount(host: HTMLElement, route: string, scope: ReadScope): Promise<MountedReplicaPage> {
@@ -67,7 +69,7 @@ export function createSettingsFeature(options:ReadyPageOptions,allUnresolved:()=
         return { dispose: () => release(), canLeave: () => workspace.canLeave() && !module.hasPendingPartyReadback(workspace) };
       }
       if ((route === 'settings/staff' || route === 'settings/accounts') && config.staffSettings) {
-        if (principal.role !== 'ADMIN') throw new Error('当前账号无权打开此页面。');
+        if (!hasStaffRole(principal, 'ADMIN')) throw new Error('当前账号无权打开此页面。');
         const module = await import('./personnel-entry.ts');
         const directoryModule = await import('../../../settings/stores/maintenance-http-client.ts');
         if (!scope.active) { release(); return { dispose: () => {}, canLeave: () => true }; }

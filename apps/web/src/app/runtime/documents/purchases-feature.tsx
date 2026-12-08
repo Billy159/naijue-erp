@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { hasAnyStaffRole, hasStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { DocumentResponsibleStaffCapability } from '../../../application/contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { PurchaseDetailDto } from '../../../purchases/contracts.ts';
@@ -31,10 +32,10 @@ function createPurchaseResponsibleCapability(
           || read.identity.sessionRevision !== parent.identity.sessionRevision
           || read.identity.permissionRevision !== parent.identity.permissionRevision
           || auth.principal.accountId !== parent.identity.accountId
-          || !['ADMIN', 'WAREHOUSE'].includes(auth.principal.role)) {
+          || !hasAnyStaffRole(auth.principal, 'ADMIN', 'WAREHOUSE')) {
           throw new HttpQueryError('forbidden', 'FORBIDDEN');
         }
-        return auth.principal.role;
+        return hasStaffRole(auth.principal, 'ADMIN') ? 'ADMIN' : 'WAREHOUSE';
       };
       const before = checkRole();
       const res = await client.readResponsibleStaff(read.parameters.search, read.parameters.page, 20, read.signal);
@@ -138,7 +139,7 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
   async function mount(host: HTMLElement, route: string, scope: ReadScope): Promise<MountedReplicaPage> {
     const principal = session.auth.getSnapshot().principal;
     if (!principal || principal.accountId !== scope.identity.accountId || !scope.active) throw new Error('当前登录身份尚未确认。');
-    if (principal.role === 'SALESPERSON') throw new Error('当前账号无权访问进货单。');
+    if (!hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE')) throw new Error('当前账号无权访问进货单。');
     if (!options.routes.transfers) throw new Error('此页面尚未接入当前版本。');
 
     if (!listView) listView = newPurchaseListViewState();

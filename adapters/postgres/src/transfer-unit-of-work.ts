@@ -13,6 +13,7 @@ import type { TransferAuditRow, TransferDocument, TransferReceiptRow, TransferRe
 import type { TransferLineRow } from "../../../packages/domain/src/documents.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { effectiveOperationalRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
@@ -176,7 +177,7 @@ class PostgresTransferTransaction implements TransferTransaction {
     if (this.identityLoaded) return this.identity;
     // Match sales ordering: receipt key, document, account/staff, then hall.
     const rows = (await this.query(`/* transfer-authorization:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
-      s.role, s.employment_status, s.hall_id
+      s.role, s.roles, s.employment_status, s.hall_id
       FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
       WHERE a.id = $1::uuid FOR SHARE OF a, s`, [accountId])).rows;
     check();
@@ -194,8 +195,10 @@ class PostgresTransferTransaction implements TransferTransaction {
     requireDomain(halls.length <= 1, "FORBIDDEN", "Current transfer hall is ambiguous");
     const hall = halls[0];
     const hallEnabled = hallId === null ? null : !!hall && id("hall", hall.id) === hallId && booleanValue(hall.enabled);
+    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
+    const effectiveRole = effectiveOperationalRole({ role: stringValue(row.role), roles: roles ?? undefined }) ?? stringValue(row.role);
     this.identity = Object.freeze({ accountId: nativeAccountId, staffId: id("staff", row.staff_id), loginEnabled: booleanValue(row.login_enabled),
-      role: stringValue(row.role), employmentStatus: stringValue(row.employment_status), hallId, hallEnabled });
+      role: effectiveRole, employmentStatus: stringValue(row.employment_status), hallId, hallEnabled });
     this.identityLoaded = true;
     return this.identity;
   }

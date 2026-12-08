@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { ReplenishmentOrderDetailDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { createReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
@@ -16,7 +17,9 @@ export function createReplenishmentFeature(options: ReadyPageOptions, navigate: 
     if (!principal || principal.accountId !== scope.identity.accountId || !scope.active) throw new Error('当前登录身份尚未确认。');
     if (!listView || listView.accountId !== principal.accountId) listView = newReplenishmentListViewState(principal.accountId);
     writing = false;
-    const client = createReplenishmentHttpClient(session.http), role = principal.role as 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON';
+    const client = createReplenishmentHttpClient(session.http), opRole = effectiveOperationalRole(principal);
+    if (opRole !== 'ADMIN' && opRole !== 'WAREHOUSE' && opRole !== 'SALESPERSON') throw new Error('当前账号无权访问补货表。');
+    const role = opRole;
     const productReader = createProductHttpReader(session.http);
     const config = options.routes;
     const activation = config.products && config.productFullPage ? createDocumentProductActivation(session, host, scope) : null;

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { effectiveOperationalRole } from '../../../packages/domain/src/roles.ts';
 import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from './pg-transactions.ts';
 import type { ActorContext } from '../../../packages/application/src/ports.ts';
 import type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query.ts';
@@ -83,7 +84,9 @@ export async function addOrdinaryDetailScopeOn(
   requireDomain(typeof ready.business_ready === 'boolean', 'INVALID_DATABASE_VALUE', 'Explicit ordinary publication state required');
   requireDomain(ready.business_ready, 'ORDINARY_DOCUMENTS_NOT_READY', 'Ordinary documents are not published');
   predicate.parts.push(options.profile === 'source-confirmed-unified-native-v1' ? STATEMENT_PUBLICATION_READY_SQL : ORDINARY_DOCUMENT_PUBLICATION_SQL);
-  if (identity.role === 'SALESPERSON') {
+  const opRole = effectiveOperationalRole(identity);
+  if (kind !== 'sales') requireDomain(opRole === 'ADMIN' || opRole === 'WAREHOUSE' || opRole === 'SALESPERSON', 'FORBIDDEN', 'Current account cannot read transfers');
+  if (kind === 'sales' ? identity.role === 'SALESPERSON' : opRole === 'SALESPERSON') {
     requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
     const hall = `${predicate.parameter(identity.hallId)}::uuid`;
     predicate.parts.push(kind === 'sales' ? `(h.hall_id=${hall} OR h.created_by_account_id=${predicate.parameter(identity.accountId)}::uuid)`
@@ -209,7 +212,9 @@ class Predicate {
     const columns: Readonly<Record<string, string>> = kind === 'sales' ? { hallId: 'h.hall_id', warehouseId: 'h.warehouse_id', salespersonId: 'h.salesperson_id', createdByAccountId: 'h.created_by_account_id', createdHallId: 'h.created_hall_id' }
       : { fromHallId: 'fw.hall_id', toHallId: 'tw.hall_id', fromWarehouseId: 'h.from_warehouse_id', toWarehouseId: 'h.to_warehouse_id', createdByAccountId: 'h.created_by_account_id', createdHallId: 'h.created_hall_id', createdRole: 'h.created_role' };
     if (scope.kind === 'restricted') this.parts.push(`(${scope.clauses.map(clause => `(${Object.entries(clause).map(([key, value]) => `${columns[key]}=${this.bind(value)}::${key === 'createdRole' ? 'text' : 'uuid'}`).join(' AND ')})`).join(' OR ')})`);
-    if (identity.role === 'SALESPERSON') {
+    const opRole = effectiveOperationalRole(identity);
+    if (kind !== 'sales') requireDomain(opRole === 'ADMIN' || opRole === 'WAREHOUSE' || opRole === 'SALESPERSON', 'FORBIDDEN', 'Current account cannot read transfers');
+    if (kind === 'sales' ? identity.role === 'SALESPERSON' : opRole === 'SALESPERSON') {
       requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); const hall = `${this.bind(identity.hallId)}::uuid`;
       this.parts.push(kind === 'sales' ? `(h.hall_id=${hall} OR h.created_by_account_id=${this.bind(identity.accountId)}::uuid)` : `(fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`);
     }

@@ -6,6 +6,7 @@ import type { TransferLineRow } from "../../../packages/domain/src/documents.ts"
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { effectiveOperationalRole } from "../../../packages/domain/src/roles.ts";
 import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
 import type { RuntimeTransferHeader } from "../../../packages/application/src/transfer-ports.ts";
 import type { TransferCatalogSku, TransferDetail, TransferDetailCatalog, TransferDetailQuery, TransferHistoryPage, TransferHistoryQuery, TransferListPage, TransferListQuery, TransferReadScope, TransferReferenceNames, TransferScopedRead, TransferSummary, TransferWarehousePage, TransferWarehouseQuery, TrustedTransferSnapshotReader } from "../../../packages/application/src/transfer-query-ports.ts";
@@ -220,7 +221,9 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
       if (this.ordinaryDetail?.profile === 'source-confirmed-unified-native-v1') {
         await this.ordinaryDetail.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ');
         const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
-        if (identity.role === 'SALESPERSON') {
+        const opRole = effectiveOperationalRole(identity);
+        requireDomain(opRole === 'ADMIN' || opRole === 'WAREHOUSE' || opRole === 'SALESPERSON', 'FORBIDDEN', 'Current account cannot read transfers');
+        if (opRole === 'SALESPERSON') {
           requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
           const hall=`${p.parameter(identity.hallId)}::uuid`;
           restrictions[0]=`(${restrictions[0]}) AND EXISTS (SELECT 1 ${RELATIONS} WHERE (h.from_warehouse_id=w.id OR h.to_warehouse_id=w.id) AND (fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))) `;
