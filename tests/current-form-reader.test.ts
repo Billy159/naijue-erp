@@ -508,6 +508,30 @@ test("current forms: driver-returned out-of-scope references and inconsistent ac
     await assert.rejects(() => reader(client, { async authorize() { return { kind: "halls", hallIds: [hall] }; } }).readTransferWarehouses(actor, { ...search, direction: "TO" }, signal()), { code: "INVALID_DATABASE_VALUE" });
     client.done();
 });
+test("current forms: salesperson customer query with selected hall binds contiguous SQL parameters without gaps", async () => {
+    const customerId = sid("customer", 2201);
+    const client = new Client([
+        begin(),
+        identity(),
+        selectedHall(),
+        total("1", (values, sql) => {
+            assert.deepEqual(values, ["", hall]);
+            assert.match(sql, /selected_hall\.id=\$2::uuid/);
+            assert.match(sql, /selected_hall\.default_customer_id = r\.id/);
+        }),
+        page([item({ id: customerId, name: "零售客户", code: "C001", hall_id: null, hall_name: null, is_recommended: true })], (values, sql) => {
+            assert.deepEqual(values, ["", hall, hall, 20, 0]);
+            assert.match(sql, /selected_hall\.id=\$2::uuid/);
+            assert.match(sql, /sh\.hall_id = \$3::uuid/);
+            assert.match(sql, /LIMIT \$4 OFFSET \$5/);
+        }),
+        commit(),
+    ]);
+    const res = await reader(client).readSalesReferences(actor, reference("customer"), signal());
+    assert.equal(res.items.length, 1);
+    assert.equal(res.items[0]!.id, customerId);
+    client.done();
+});
 test("current forms: caller mutations after authorizer await cannot change captured hall/target batch or grant", async () => {
     let unblock!: () => void;
     const blocked = new Promise<void>(resolve => { unblock = resolve; });

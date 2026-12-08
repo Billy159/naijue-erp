@@ -246,12 +246,8 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         }
         case "customer": {
           const isSalesperson = identity.role === "SALESPERSON";
-          let balanceScope = "TRUE";
-          if (grant.kind !== "all") { orderValues.push(grant.hallIds); balanceScope = `sh.hall_id = ANY($${values.length + orderValues.length}::uuid[])`; }
-          let balanceNative = "TRUE";
-          if (isSalesperson && identity.hallId !== null) { orderValues.push(identity.hallId); balanceNative = `sh.hall_id = $${values.length + orderValues.length}::uuid`; }
-          const balanceSql = `ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`;
           const historicalFilter = this.excludeHistoricalCustomers ? " AND NOT naijue_erp.is_exact_historical_customer_only(r.id)" : "";
+          let baseColumns: string;
           if (parameters.hallId !== null) {
             values.push(parameters.hallId);
             from = isSalesperson
@@ -259,17 +255,23 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
               : "FROM naijue_erp.customer r JOIN naijue_erp.hall selected_hall ON selected_hall.id=$2::uuid AND selected_hall.enabled";
             order = `is_recommended DESC, ${order}`;
             where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})${historicalFilter}`;
-            columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit, ${balanceSql}`;
+            baseColumns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit`;
           } else if (isSalesperson) {
             const scope = hallPredicate("h.id", grant, values);
             from = `FROM naijue_erp.customer r JOIN LATERAL (SELECT h.id, h.name, COUNT(*) OVER () AS hall_count FROM naijue_erp.hall h WHERE h.enabled AND ${scope} AND h.default_customer_id = r.id ORDER BY h.name COLLATE "C", h.id LIMIT 1) h ON TRUE`;
             where = `r.enabled AND (${match("r.name")} OR ${match("r.code")} OR ${match("h.name")})${historicalFilter}`;
-            columns = `r.id, r.name, r.code, CASE WHEN h.hall_count = 1 THEN h.id ELSE NULL::uuid END AS hall_id, CASE WHEN h.hall_count = 1 THEN h.name ELSE NULL::text END AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit, ${balanceSql}`;
+            baseColumns = `r.id, r.name, r.code, CASE WHEN h.hall_count = 1 THEN h.id ELSE NULL::uuid END AS hall_id, CASE WHEN h.hall_count = 1 THEN h.name ELSE NULL::text END AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit`;
           } else {
             from = "FROM naijue_erp.customer r";
             where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})${historicalFilter}`;
-            columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit, ${balanceSql}`;
+            baseColumns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit`;
           }
+          let balanceScope = "TRUE";
+          if (grant.kind !== "all") { orderValues.push(grant.hallIds); balanceScope = `sh.hall_id = ANY($${values.length + orderValues.length}::uuid[])`; }
+          let balanceNative = "TRUE";
+          if (isSalesperson && identity.hallId !== null) { orderValues.push(identity.hallId); balanceNative = `sh.hall_id = $${values.length + orderValues.length}::uuid`; }
+          const balanceSql = `ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`;
+          columns = `${baseColumns}, ${balanceSql}`;
           break;
         }
         case "salesperson":
