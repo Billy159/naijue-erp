@@ -677,6 +677,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [expandedDays, setExpandedDays] = useState<Record<string, readonly FundAccountSalesDayItem[] | 'loading'>>({});
   const ledgerReqSeqRef = useRef(0), loadReqSeqRef = useRef(0);
+  const dayToggleSeqRef = useRef<Record<string, number>>({});
   const lastLedgerQueryRef = useRef<{ dateFrom: string; dateTo: string; collapse: boolean } | null>(null);
 
   const handleErr = useCallback((err: unknown) => {
@@ -717,6 +718,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
       });
       if (reqSeq === ledgerReqSeqRef.current && selectedAccountIdRef.current === accId) {
         setLedger(res);
+        dayToggleSeqRef.current = {};
         setExpandedDays({});
         setLedgerPage(res.page ?? reqPage);
         setLedgerPageSize((res.pageSize ?? reqPageSize) as 50 | 100 | 200);
@@ -732,19 +734,27 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
     finally { if (reqSeq === ledgerReqSeqRef.current) setLedgerLoading(false); }
   }, [client, collapseDailySales, applied.dateFrom, applied.dateTo, ledgerPage, ledgerPageSize, handleErr]);
 
-  const openAccountLedger = (accId: string) => { selectedAccountIdRef.current = accId; lastLedgerQueryRef.current = null; setSelectedAccountId(accId); setLedgerPage(1); setLedger(null); setExpandedDays({}); void loadLedger(accId, { page: 1 }); };
-  const exitAccountLedger = () => { ++ledgerReqSeqRef.current; selectedAccountIdRef.current = null; lastLedgerQueryRef.current = null; setSelectedAccountId(null); setLedger(null); setExpandedDays({}); };
+  const openAccountLedger = (accId: string) => { selectedAccountIdRef.current = accId; lastLedgerQueryRef.current = null; dayToggleSeqRef.current = {}; setSelectedAccountId(accId); setLedgerPage(1); setLedger(null); setExpandedDays({}); void loadLedger(accId, { page: 1 }); };
+  const exitAccountLedger = () => { ++ledgerReqSeqRef.current; selectedAccountIdRef.current = null; lastLedgerQueryRef.current = null; dayToggleSeqRef.current = {}; setSelectedAccountId(null); setLedger(null); setExpandedDays({}); };
 
   const toggleDay = async (day: string) => {
-    if (!selectedAccountId) return;
-    const reqSeq = ledgerReqSeqRef.current;
-    if (expandedDays[day]) { setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; }); return; }
+    const accId = selectedAccountIdRef.current;
+    if (!accId) return;
+    if (expandedDays[day]) {
+      dayToggleSeqRef.current[day] = (dayToggleSeqRef.current[day] ?? 0) + 1;
+      setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; });
+      return;
+    }
+    const daySeq = (dayToggleSeqRef.current[day] = (dayToggleSeqRef.current[day] ?? 0) + 1);
     setExpandedDays(prev => ({ ...prev, [day]: 'loading' }));
     try {
-      const items = await client.queryFundAccountSalesDay({ accountId: selectedAccountId, businessDate: day });
-      if (reqSeq === ledgerReqSeqRef.current) setExpandedDays(prev => ({ ...prev, [day]: items }));
+      const items = await client.queryFundAccountSalesDay({ accountId: accId, businessDate: day });
+      if (selectedAccountIdRef.current === accId && dayToggleSeqRef.current[day] === daySeq) setExpandedDays(prev => ({ ...prev, [day]: items }));
     } catch (err) {
-      if (reqSeq === ledgerReqSeqRef.current) { setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; }); handleErr(err); }
+      if (selectedAccountIdRef.current === accId && dayToggleSeqRef.current[day] === daySeq) {
+        setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; });
+        handleErr(err);
+      }
     }
   };
 
