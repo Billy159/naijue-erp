@@ -161,11 +161,17 @@ BEGIN
     END IF;
   END LOOP;
 
-  SELECT pg_catalog.pg_get_functiondef('naijue_erp.standard_admin_provision_proof_v1(boolean)'::regprocedure) INTO fn_def;
-  IF fn_def IS NOT NULL AND position('s-''roles''' IN fn_def) = 0 THEN
-    next_def := replace(fn_def, 'a.after_values-ARRAY[''accounts'',''account_credentials''] IS DISTINCT FROM s', 'a.after_values-ARRAY[''accounts'',''account_credentials'',''roles''] IS DISTINCT FROM (s-''roles'')');
-    EXECUTE next_def;
-  END IF;
+  FOR proc_oid IN
+    SELECT p.oid FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'naijue_erp' AND p.proname = 'standard_admin_provision_proof_v1'
+  LOOP
+    SELECT pg_catalog.pg_get_functiondef(proc_oid) INTO fn_def;
+    IF fn_def IS NOT NULL AND position('s-''roles''' IN fn_def) = 0 THEN
+      next_def := replace(fn_def, 'a.after_values-ARRAY[''accounts'',''account_credentials''] IS DISTINCT FROM s', 'a.after_values-ARRAY[''accounts'',''account_credentials'',''roles''] IS DISTINCT FROM (s-''roles'')');
+      EXECUTE next_def;
+    END IF;
+  END LOOP;
 END $$;
 
 COMMIT;
