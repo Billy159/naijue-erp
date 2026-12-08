@@ -31,14 +31,14 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [openingPrefs, setOpeningPrefs] = useState(false);
 
-  const computeStorageKey = (items: readonly { readonly skuId: string; readonly quantity: number }[]) => {
+  const [batchStorageKey] = useState(() => {
     const routeScope = typeof window !== 'undefined' ? window.location.hash : '';
-    return `naijue_lbl_batch:${routeScope}:${p.sessionScope ?? ''}:${batch.labelKind}:${p.title ?? 'manual'}:${items.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
-  };
-  const storageKeyRef = useRef<string>(computeStorageKey(requestedItemsState));
-  const loadSavedSessionForKey = (key: string) => {
+    const productIds = [...new Set(batch.readyItems.map(it => it.productId))].sort().join(',');
+    return `naijue_lbl_batch:${routeScope}:${p.sessionScope ?? ''}:${batch.labelKind}:${p.title ?? 'manual'}:${productIds}`;
+  });
+  const loadSavedSession = () => {
     try {
-      const raw = sessionStorage.getItem(key);
+      const raw = sessionStorage.getItem(batchStorageKey);
       if (raw) {
         const parsed = JSON.parse(raw) as { id?: string; counts?: Record<string, number>; attempted?: Record<string, string[]> };
         if (typeof parsed.id === 'string' && parsed.id) return { id: parsed.id, counts: parsed.counts && typeof parsed.counts === 'object' ? parsed.counts : {}, attempted: parsed.attempted && typeof parsed.attempted === 'object' ? parsed.attempted : {} };
@@ -46,7 +46,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     } catch { /* ignore */ }
     return { id: `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, counts: {} as Record<string, number>, attempted: {} as Record<string, string[]> };
   };
-  const [savedInit] = useState(() => loadSavedSessionForKey(storageKeyRef.current));
+  const [savedInit] = useState(loadSavedSession);
   const [batchSessionId, setBatchSessionId] = useState(savedInit.id);
   const [printing, setPrinting] = useState(false), printAbortRef = useRef<AbortController | null>(null);
   useEffect(() => () => { printAbortRef.current?.abort(); p.onPrintingChange?.(false); }, []);
@@ -58,23 +58,14 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const persistSession = (id: string, counts: Readonly<Record<string, number>>, reqItems: readonly { readonly skuId: string; readonly quantity: number }[] = requestedItemsState) => {
     const hasProgress = Object.values(counts).some(v => v > 0) || attemptedJobsRef.current.size > 0;
     if (!hasProgress) {
-      try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
+      try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
       return;
     }
     if (reqItems.length > 0 && reqItems.every(it => remQtyFor(it.skuId, it.quantity, counts) === 0)) {
-      try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
+      try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
       return;
     }
-    try {
-      const existingRaw = sessionStorage.getItem(storageKeyRef.current);
-      if (existingRaw) {
-        const parsed = JSON.parse(existingRaw) as { id?: string };
-        if (parsed.id && parsed.id !== id) {
-          storageKeyRef.current = `${storageKeyRef.current}:${id}`;
-        }
-      }
-      sessionStorage.setItem(storageKeyRef.current, JSON.stringify({ id, counts, attempted: Object.fromEntries(attemptedJobsRef.current.entries()) }));
-    } catch { /* ignore */ }
+    try { sessionStorage.setItem(batchStorageKey, JSON.stringify({ id, counts, attempted: Object.fromEntries(attemptedJobsRef.current.entries()) })); } catch { /* ignore */ }
   };
   const [uncertainSkuIds, setUncertainSkuIds] = useState<readonly string[]>([]);
   const [uncertainConfirmed, setUncertainConfirmed] = useState<Record<string, string>>({});
@@ -139,8 +130,6 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       : [...requestedItemsState, { skuId, quantity: nextQty }];
     setCurBatch(prev => ({ ...prev, readyItems: prev.readyItems.map(it => it.skuId === skuId ? { ...it, quantity: nextQty } : it) }));
     setRequestedItemsState(nextReq);
-    const activeItems = nextReq.filter(it => it.quantity > 0);
-    storageKeyRef.current = computeStorageKey(activeItems.length > 0 ? activeItems : nextReq);
     onQuantityChange?.(skuId, nextQty);
   };
 
@@ -330,7 +319,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       }
       if (!ctrl.signal.aborted) {
         if (requestedItemsState.length > 0 && requestedItemsState.every(it => remQtyFor(it.skuId, it.quantity, runningCounts) === 0)) {
-          try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
+          try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
         }
         setSuccessMsg(`已发送 ${sentThisRun} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(sentThisRun);
       }
