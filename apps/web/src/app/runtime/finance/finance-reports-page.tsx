@@ -8,6 +8,7 @@ import { FinanceDateInput, FinanceSingleSelect, buildAccountOptions, type Financ
 type CreateWorkbookFn = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
 interface FinanceReportCommonProps {
   readonly client: FinanceHttpClient; readonly createWorkbook: CreateWorkbookFn; readonly newRequestKey: () => string;
+  readonly canViewPurchase?: boolean;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void; readonly onNavigate: (route: string) => void;
   readonly notify: (message: string) => void;
 }
@@ -196,7 +197,7 @@ interface SelectedPartyTarget { readonly partyKind: FinancePartyKind; readonly p
 
 /* 2. 往来对账表（汇总 + 单选搜索直达 8 列务实 T+ 全屏明细账 + 后端分页 + 隐藏现结） */
 export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
-  const { client, createWorkbook, newRequestKey, onAccessFailure, onNavigate, notify } = props;
+  const { client, createWorkbook, newRequestKey, canViewPurchase = false, onAccessFailure, onNavigate, notify } = props;
   const [partyKind, setPartyKind] = useState<FinancePartyKind | 'ALL'>('ALL');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -255,14 +256,19 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
 
   const loadStatement = useCallback(async (target: SelectedPartyTarget, opts?: { dateFrom?: string; dateTo?: string; hideCashSettled?: boolean; page?: number; pageSize?: 50 | 100 | 200 }) => {
     const reqSeq = ++stmtReqSeqRef.current;
+    const reqPage = opts?.page ?? stmtPage, reqPageSize = opts?.pageSize ?? stmtPageSize;
     setStmtLoading(true); setError(null);
     try {
       const res = await client.queryPartyStatement({
         partyKind: target.partyKind, partyId: target.partyId,
         dateFrom: (opts?.dateFrom ?? applied.dateFrom) || null, dateTo: (opts?.dateTo ?? applied.dateTo) || null,
-        hideCashSettled: opts?.hideCashSettled ?? hideCashSettled, page: opts?.page ?? stmtPage, pageSize: opts?.pageSize ?? stmtPageSize,
+        hideCashSettled: opts?.hideCashSettled ?? hideCashSettled, page: reqPage, pageSize: reqPageSize,
       });
-      if (reqSeq === stmtReqSeqRef.current) setStatement(res);
+      if (reqSeq === stmtReqSeqRef.current) {
+        setStatement(res);
+        setStmtPage(res.page ?? reqPage);
+        setStmtPageSize((res.pageSize ?? reqPageSize) as 50 | 100 | 200);
+      }
     } catch (err) { if (reqSeq === stmtReqSeqRef.current) handleErr(err); }
     finally { if (reqSeq === stmtReqSeqRef.current) setStmtLoading(false); }
   }, [client, applied.dateFrom, applied.dateTo, hideCashSettled, stmtPage, stmtPageSize, handleErr]);
@@ -393,7 +399,8 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const dueTotal = Number(statement?.periodDueTotal ?? 0), paidTotal = Number(statement?.periodPaidTotal ?? 0), discTotal = Number(statement?.periodDiscountTotal ?? 0);
     const totalEntries = statement?.totalEntries ?? statement?.entries.length ?? 0;
     const closeTag = statement ? formatSignedBalance(statement.closingNetReceivable) : null;
-    const rowOffset = (stmtPage - 1) * stmtPageSize;
+    const displayedPage = statement?.page ?? 1, displayedPageSize = (statement?.pageSize ?? stmtPageSize) as 50 | 100 | 200;
+    const rowOffset = (displayedPage - 1) * displayedPageSize;
     const renderBalCell = (val: number) => (
       <td className={`fin-num ${val < -0.005 ? 'fin-neg' : ''}`}>
         {val < -0.005 && <span className={`fin-dir-pill ${isSup ? 'recv' : 'owe'}`}>{isSup ? '对方欠我' : '我欠对方'}</span>}
@@ -422,10 +429,10 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           <FinanceSingleSelect options={partyOptions} value={`${selectedParty.partyKind}:${selectedParty.partyId}`} onChange={handleSelectPartyKey} allLabel="全部往来单位" allRowLabel="全部往来单位（返回汇总）" searchPlaceholder="切换其他往来单位…" toolbarHint={`共 ${partyOptions.length} 户（点选切换明细，点 × 返回汇总）`} width={360} popupMinWidth={440} ariaLabel="切换往来单位" />
           <FinanceDateInput label="开始日期" value={dateFrom} onChange={setDateFrom} width={130} />
           <FinanceDateInput label="结束日期" value={dateTo} onChange={setDateTo} width={130} />
-          <label className="fin-check-label"><input type="checkbox" checked={hideCashSettled} onChange={e => { const next = e.target.checked; setHideCashSettled(next); setStmtPage(1); void loadStatement(selectedParty, { hideCashSettled: next, page: 1 }); }} />隐藏当场现结单</label>
+          <label className="fin-check-label"><input type="checkbox" checked={hideCashSettled} onChange={e => { const next = e.target.checked; setHideCashSettled(next); void loadStatement(selectedParty, { hideCashSettled: next, page: 1 }); }} />隐藏当场现结单</label>
           <div className="fin-filter-actions">
-            <button type="button" className="btn primary" onClick={() => { setApplied(prev => ({ ...prev, dateFrom, dateTo })); setStmtPage(1); void loadStatement(selectedParty, { dateFrom, dateTo, page: 1 }); }}>查询</button>
-            <button type="button" className="btn" onClick={() => { setDateFrom(''); setDateTo(''); setApplied(prev => ({ ...prev, dateFrom: '', dateTo: '' })); setStmtPage(1); void loadStatement(selectedParty, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</button>
+            <button type="button" className="btn primary" onClick={() => { setApplied(prev => ({ ...prev, dateFrom, dateTo })); void loadStatement(selectedParty, { dateFrom, dateTo, page: 1 }); }}>查询</button>
+            <button type="button" className="btn" onClick={() => { setDateFrom(''); setDateTo(''); setApplied(prev => ({ ...prev, dateFrom: '', dateTo: '' })); void loadStatement(selectedParty, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</button>
           </div>
         </div>
         <div className="fin-query-note"><span>{isSup ? '红字表示退货或退款；有抹零的付款同行注明「含抹零」确保每行算式严丝合缝；蓝色单号可穿透查看原单。' : '正数余额为对方欠我，负数自动标「我欠对方」防看反；勾选「隐藏当场现结单」可过滤零售大户现结流水。'}</span></div>
@@ -437,7 +444,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
               {stmtLoading && !statement ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>正在加载对账明细…</td></tr>
                 : !statement ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>对账明细加载失败，请重试</td></tr>
                 : <>
-                  {stmtPage === 1 && <tr className="fin-opening-row"><td className="fin-center fin-muted">—</td><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初余额结转</td><td className="fin-num" /><td className="fin-num" />{renderBalCell(openDisplay)}</tr>}
+                  {displayedPage === 1 && <tr className="fin-opening-row"><td className="fin-center fin-muted">—</td><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初余额结转</td><td className="fin-num" /><td className="fin-num" />{renderBalCell(openDisplay)}</tr>}
                   {statement.entries.length === 0 ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无符合条件的往来明细</td></tr>
                     : statement.entries.map((entry, idx) => {
                       const dueNum = Number(entry.dueDelta ?? 0), paidNum = Number(entry.paidDelta ?? 0), discNum = Number(entry.discountAmount ?? 0);
@@ -452,7 +459,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                             {canOpen && entry.sourceKind === 'PARTY_ADJUST' ? <button type="button" className="fin-link-btn" onClick={() => void openEditDebt(entry.documentId!)}>{entry.number}</button>
                               : canOpen && ['PAYMENT', 'RECEIPT', 'EXPENSE'].includes(entry.sourceKind) ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`finance/bookkeeping/doc/${encodeURIComponent(entry.documentId!)}`)}>{entry.number}</button>
                               : canOpen && entry.sourceKind === 'SALES' ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`sales/view/${encodeURIComponent(entry.documentId!)}`)}>{entry.number}</button>
-                              : canOpen && entry.sourceKind === 'PURCHASE' ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`purchase/view/${encodeURIComponent(entry.documentId!)}`)}>{entry.number}</button>
+                              : canViewPurchase && canOpen && entry.sourceKind === 'PURCHASE' ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`purchase/view/${encodeURIComponent(entry.documentId!)}`)}>{entry.number}</button>
                               : <span className="fin-muted">{entry.number}</span>}
                           </td>
                           <td className="fin-wrap fin-muted">{entry.summary}</td>
@@ -478,7 +485,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
         {statement && (
           <div className="fin-foot">
             <div className="fin-totals"><span>共 <strong>{totalEntries}</strong> 条</span><span>期初 <strong>{formatPlainSigned(openDisplay)}</strong> + {isSup ? '应付' : '应收'} <strong>{formatPlainSigned(dueTotal)}</strong> − {isSup ? '已付' : '已收'} <strong>{formatPlainSigned(paidTotal)}</strong>{Math.abs(discTotal) >= 0.005 ? <> − 抹零 <strong>{formatPlainSigned(discTotal)}</strong></> : null} = 期末 <strong>{formatPlainSigned(closeDisplay)}</strong></span></div>
-            <Pagination page={stmtPage} size={stmtPageSize} total={totalEntries} unit="条" pageSizes={[50, 100, 200]} selectLabel="每页明细条数" change={p => { setStmtPage(p); void loadStatement(selectedParty, { page: p }); }} sizeChange={s => { const sz = s as 50 | 100 | 200; setStmtPageSize(sz); setStmtPage(1); void loadStatement(selectedParty, { page: 1, pageSize: sz }); }} />
+            <Pagination page={displayedPage} size={displayedPageSize} total={totalEntries} busy={stmtLoading} unit="条" pageSizes={[50, 100, 200]} selectLabel="每页明细条数" change={p => { void loadStatement(selectedParty, { page: p }); }} sizeChange={s => { void loadStatement(selectedParty, { page: 1, pageSize: s as 50 | 100 | 200 }); }} />
           </div>
         )}
       </>
@@ -638,13 +645,18 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
 
   const loadLedger = useCallback(async (accId: string, opts?: { collapse?: boolean; dateFrom?: string; dateTo?: string; page?: number; pageSize?: 50 | 100 | 200 }) => {
     const reqSeq = ++ledgerReqSeqRef.current;
+    const reqPage = opts?.page ?? ledgerPage, reqPageSize = opts?.pageSize ?? ledgerPageSize;
     setSelectedAccountId(accId); setLedgerLoading(true); setExpandedDays({}); setError(null);
     try {
       const res = await client.queryFundAccountLedger({
         accountId: accId, dateFrom: (opts?.dateFrom ?? applied.dateFrom) || null, dateTo: (opts?.dateTo ?? applied.dateTo) || null,
-        collapseDailySales: opts?.collapse ?? collapseDailySales, page: opts?.page ?? ledgerPage, pageSize: opts?.pageSize ?? ledgerPageSize,
+        collapseDailySales: opts?.collapse ?? collapseDailySales, page: reqPage, pageSize: reqPageSize,
       });
-      if (reqSeq === ledgerReqSeqRef.current) setLedger(res);
+      if (reqSeq === ledgerReqSeqRef.current) {
+        setLedger(res);
+        setLedgerPage(res.page ?? reqPage);
+        setLedgerPageSize((res.pageSize ?? reqPageSize) as 50 | 100 | 200);
+      }
     } catch (err) { if (reqSeq === ledgerReqSeqRef.current) handleErr(err); }
     finally { if (reqSeq === ledgerReqSeqRef.current) setLedgerLoading(false); }
   }, [client, collapseDailySales, applied.dateFrom, applied.dateTo, ledgerPage, ledgerPageSize, handleErr]);
@@ -687,6 +699,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
 
   if (selectedAccountId) {
     const totalEntries = ledger?.totalEntries ?? ledger?.entries.length ?? 0;
+    const displayedPage = ledger?.page ?? 1, displayedPageSize = (ledger?.pageSize ?? ledgerPageSize) as 50 | 100 | 200;
     const accGroup = ledger?.group ?? refs?.accounts.find(a => a.id === selectedAccountId)?.group ?? 'BANK_PUBLIC';
     const accName = ledger?.accountName ?? refs?.accounts.find(a => a.id === selectedAccountId)?.name ?? '资金账户';
 
@@ -708,12 +721,12 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
           <FinanceDateInput label="开始日期" value={dateFrom} onChange={setDateFrom} width={130} />
           <FinanceDateInput label="结束日期" value={dateTo} onChange={setDateTo} width={130} />
           <div className="fin-seg">
-            <button type="button" className={`fin-seg-btn ${collapseDailySales ? 'active' : ''}`} onClick={() => { setCollapseDailySales(true); setLedgerPage(1); void loadLedger(selectedAccountId, { collapse: true, page: 1 }); }}>按日汇总销货</button>
-            <button type="button" className={`fin-seg-btn ${!collapseDailySales ? 'active' : ''}`} onClick={() => { setCollapseDailySales(false); setLedgerPage(1); void loadLedger(selectedAccountId, { collapse: false, page: 1 }); }}>逐笔明细</button>
+            <button type="button" className={`fin-seg-btn ${collapseDailySales ? 'active' : ''}`} onClick={() => { setCollapseDailySales(true); void loadLedger(selectedAccountId, { collapse: true, page: 1 }); }}>按日汇总销货</button>
+            <button type="button" className={`fin-seg-btn ${!collapseDailySales ? 'active' : ''}`} onClick={() => { setCollapseDailySales(false); void loadLedger(selectedAccountId, { collapse: false, page: 1 }); }}>逐笔明细</button>
           </div>
           <div className="fin-filter-actions">
-            <button type="button" className="btn primary" onClick={() => { setApplied({ dateFrom, dateTo }); setLedgerPage(1); void loadLedger(selectedAccountId, { dateFrom, dateTo, page: 1 }); }}>查询</button>
-            <button type="button" className="btn" onClick={() => { setDateFrom(''); setDateTo(''); setApplied({ dateFrom: '', dateTo: '' }); setLedgerPage(1); void loadLedger(selectedAccountId, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</button>
+            <button type="button" className="btn primary" onClick={() => { setApplied({ dateFrom, dateTo }); void loadLedger(selectedAccountId, { dateFrom, dateTo, page: 1 }); }}>查询</button>
+            <button type="button" className="btn" onClick={() => { setDateFrom(''); setDateTo(''); setApplied({ dateFrom: '', dateTo: '' }); void loadLedger(selectedAccountId, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</button>
           </div>
         </div>
         <div className="fin-query-note"><span>零售销货默认按日折叠方便对商场结算单，点击「▸ 展开」可直接穿透当日每笔销货单。</span></div>
@@ -725,7 +738,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
               {ledgerLoading && !ledger ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>正在加载账户流水…</td></tr>
                 : !ledger ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>账户流水加载失败，请重试</td></tr>
                 : <>
-                  {ledgerPage === 1 && <tr className="fin-opening-row"><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初资金结转</td><td className="fin-num" /><td className="fin-num" /><td className="fin-num" style={{ fontWeight: 600 }}>{formatMoney(ledger.openingBalance)}</td></tr>}
+                  {displayedPage === 1 && <tr className="fin-opening-row"><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初资金结转</td><td className="fin-num" /><td className="fin-num" /><td className="fin-num" style={{ fontWeight: 600 }}>{formatMoney(ledger.openingBalance)}</td></tr>}
                   {ledger.entries.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无账户流水</td></tr>
                     : ledger.entries.map((entry, idx) => {
                       const d = Number(entry.delta), dayExpanded = entry.sourceKind === 'SALES_DAILY' ? expandedDays[entry.businessDate] : undefined;
@@ -761,7 +774,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
         {ledger && (
           <div className="fin-foot">
             <div className="fin-totals"><span>期初 <strong>{formatMoney(ledger.openingBalance)}</strong> + 本期收入 <strong>{formatMoney(ledger.periodInflow)}</strong> − 本期支出 <strong>{formatMoney(ledger.periodOutflow)}</strong> = 期末 <strong>{formatMoney(ledger.closingBalance)}</strong></span></div>
-            <Pagination page={ledgerPage} size={ledgerPageSize} total={totalEntries} unit="条" pageSizes={[50, 100, 200]} selectLabel="每页流水条数" change={p => { setLedgerPage(p); void loadLedger(selectedAccountId, { page: p }); }} sizeChange={s => { const sz = s as 50 | 100 | 200; setLedgerPageSize(sz); setLedgerPage(1); void loadLedger(selectedAccountId, { page: 1, pageSize: sz }); }} />
+            <Pagination page={displayedPage} size={displayedPageSize} total={totalEntries} busy={ledgerLoading} unit="条" pageSizes={[50, 100, 200]} selectLabel="每页流水条数" change={p => { void loadLedger(selectedAccountId, { page: p }); }} sizeChange={s => { void loadLedger(selectedAccountId, { page: 1, pageSize: s as 50 | 100 | 200 }); }} />
           </div>
         )}
       </section>
