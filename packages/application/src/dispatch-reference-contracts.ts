@@ -27,6 +27,7 @@ export interface DispatchTopStoreDto {
   readonly sold: number;
   readonly stock: number | null;
   readonly knownStock?: number;
+  readonly hasPosSku?: boolean;
   readonly avgPrice: number | null;
 }
 

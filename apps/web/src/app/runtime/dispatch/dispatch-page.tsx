@@ -1102,7 +1102,7 @@ export function DispatchReferencePage(p: {
                         <td>
                           {item.topSoldStores.length ? item.topSoldStores.map(s => (
                             <div key={s.hallId}>
-                              <strong>{s.hallName}</strong> 卖{s.sold}·{s.stock === null ? <span className="muted">未知</span> : s.stock === 0 ? <span className="dr-danger">断货</span> : `剩${s.stock}`}
+                              <strong>{s.hallName}</strong> 卖{s.sold}·{s.stock === null ? <span className="muted">未知</span> : s.stock === 0 && !s.hasPosSku ? <span className="dr-danger">断货</span> : `剩${s.stock}`}
                             </div>
                           )) : <span className="muted">—</span>}
                         </td>

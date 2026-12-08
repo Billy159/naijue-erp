@@ -811,13 +811,17 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
            WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
          ),
          st_stock AS (
-           SELECT s.product_id, w.hall_id, SUM(ib.quantity)::numeric AS qty
-           FROM naijue_erp.inventory_balance ib
-           JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
-           JOIN retail_halls rh ON rh.id = w.hall_id
-           JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
-           WHERE s.product_id = ANY($2::uuid[])
-           GROUP BY s.product_id, w.hall_id
+           SELECT product_id, hall_id, SUM(sku_qty)::numeric AS qty, BOOL_OR(sku_qty > 0) AS has_pos_sku
+           FROM (
+             SELECT s.product_id, w.hall_id, ib.sku_id, SUM(ib.quantity) AS sku_qty
+             FROM naijue_erp.inventory_balance ib
+             JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
+             JOIN retail_halls rh ON rh.id = w.hall_id
+             JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
+             WHERE s.product_id = ANY($2::uuid[])
+             GROUP BY s.product_id, w.hall_id, ib.sku_id
+           ) per_sku
+           GROUP BY product_id, hall_id
          ),
          ${salesNetLinesCte("$3")},
          st_sales AS (
@@ -851,6 +855,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   ) THEN NULL
                   ELSE COALESCE(ss.qty, 0)::numeric
                 END AS stock,
+                COALESCE(ss.has_pos_sku, false) AS has_pos_sku,
                 CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold::numeric, 1) ELSE NULL END AS avg_price,
                 sl.net_amt AS net_amt_exact
          FROM pairs pr
@@ -882,6 +887,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           sold: num(r.sold),
           stock,
           ...(stock === null && knownStock > 0 ? { knownStock } : {}),
+          ...(r.has_pos_sku ? { hasPosSku: true } : {}),
           avgPrice: nullableNum(r.avg_price),
           _knownStock: knownStock,
           _rawSold: r.sold,
