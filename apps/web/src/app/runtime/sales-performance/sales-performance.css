@@ -90,6 +90,64 @@
   display: grid;
   grid-template-columns: 1.05fr 0.95fr;
   gap: 16px;
+  align-items: start;
+}
+/* 修复弹窗与抽屉右上角关闭按钮贴齐最右侧 */
+.sp-wecom-modal .arco-modal-header,
+.sp-detail-drawer .arco-drawer-header {
+  padding-right: 16px;
+}
+.sp-wecom-modal .arco-modal-title,
+.sp-detail-drawer .arco-drawer-title {
+  width: 100%;
+  flex: 1;
+}
+.sp-wecom-modal .erp-overlay-title-row,
+.sp-detail-drawer .erp-overlay-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+/* 自包含标准滑动开关，避免 Arco Switch CSS 未打包导致扁平 */
+.sp-switch {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 22px;
+  flex: none;
+  cursor: pointer;
+}
+.sp-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+.sp-switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 99px;
+  background: var(--ca-line-strong, #c9ced6);
+  transition: background 0.16s ease;
+}
+.sp-switch-track::after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 2px;
+  top: 2px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.16s ease;
+}
+.sp-switch input:checked + .sp-switch-track {
+  background: var(--ca-primary-fill, #166ff2);
+}
+.sp-switch input:checked + .sp-switch-track::after {
+  transform: translateX(16px);
 }
 @media (max-width: 720px) {
   .sp-wecom-grid {
@@ -177,6 +235,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
 }
 .sp-preview-hall {
   padding-left: 8px;

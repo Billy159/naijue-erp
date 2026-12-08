@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Select, Switch } from '@arco-design/web-react';
 import dayjs from 'dayjs';
 import {
   formatExactMoney as formatMoney,
@@ -852,21 +851,30 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                       <div className="sp-switch-title">每日业绩报告</div>
                       <div className="sp-switch-desc">每天发送当天全公司及各营业厅业绩</div>
                     </div>
-                    <Switch checked={draftDaily} onChange={setDraftDaily} />
+                    <label className="sp-switch">
+                      <input type="checkbox" checked={draftDaily} onChange={e => setDraftDaily(e.target.checked)} />
+                      <span className="sp-switch-track" />
+                    </label>
                   </div>
                   <div className="sp-switch-row">
                     <div>
                       <div className="sp-switch-title">每周业绩报告</div>
                       <div className="sp-switch-desc">每周日加发一条（统计周一至周日）</div>
                     </div>
-                    <Switch checked={draftWeekly} onChange={setDraftWeekly} />
+                    <label className="sp-switch">
+                      <input type="checkbox" checked={draftWeekly} onChange={e => setDraftWeekly(e.target.checked)} />
+                      <span className="sp-switch-track" />
+                    </label>
                   </div>
                   <div className="sp-switch-row">
                     <div>
                       <div className="sp-switch-title">每月业绩报告</div>
                       <div className="sp-switch-desc">每月最后一天加发一条（1 号至月末）</div>
                     </div>
-                    <Switch checked={draftMonthly} onChange={setDraftMonthly} />
+                    <label className="sp-switch">
+                      <input type="checkbox" checked={draftMonthly} onChange={e => setDraftMonthly(e.target.checked)} />
+                      <span className="sp-switch-track" />
+                    </label>
                   </div>
                 </div>
               </div>
@@ -876,15 +884,16 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                   <div className="sp-switch-title">每日推送时间</div>
                   <div className="sp-switch-desc">日 / 周 / 月报统一按此时间发送</div>
                 </div>
-                <Select
+                <select
+                  className="fin-select"
                   value={draftPushTime}
                   style={{ width: 108 }}
-                  onChange={val => setDraftPushTime(String(val))}
+                  onChange={e => setDraftPushTime(e.target.value)}
                 >
                   {PUSH_TIME_OPTIONS.map(t => (
-                    <Select.Option key={t} value={t}>{t}</Select.Option>
+                    <option key={t} value={t}>{t}</option>
                   ))}
-                </Select>
+                </select>
               </div>
             </div>
 
@@ -906,7 +915,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                   </div>
                 </div>
                 <div className="sp-preview-halls">
-                  {(report?.rows ?? []).slice(0, 8).map(r => {
+                  {(report?.rows ?? []).slice(0, 5).map(r => {
                     const isZero = r.salesQty === 0 && r.returnQty === 0 && Number(r.salesAmount) === 0;
                     return (
                       <div key={r.hallKey} className={`sp-preview-hall ${isZero ? 'zero' : ''}`}>
@@ -919,8 +928,8 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                       </div>
                     );
                   })}
-                  {(report?.rows.length ?? 0) > 8 && (
-                    <div className="fin-muted">… 共 {report?.rows.length} 个营业厅</div>
+                  {(report?.rows.length ?? 0) > 5 && (
+                    <div className="fin-muted">… 其余 {(report?.rows.length ?? 0) - 5} 个营业厅（共 {report?.rows.length} 个）</div>
                   )}
                 </div>
                 <div className="fin-muted" style={{ fontSize: 11 }}>
