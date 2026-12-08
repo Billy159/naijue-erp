@@ -371,7 +371,9 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         const curSkus = new Set(cur.flatMap(row => row.sizes.map(s => s.skuId)));
         const activeRebuilt = [...rebuilt.values()].filter(row => row.sizes.some(s => curSkus.has(s.skuId)));
         const activeRebuiltSkus = new Set(activeRebuilt.flatMap(row => row.sizes.map(s => s.skuId)));
-        const extra = cur.filter(row => row.sizes.some(s => !activeRebuiltSkus.has(s.skuId) && !initialSkuSet.has(s.skuId)));
+        const extra = cur
+          .map(row => ({ ...row, sizes: row.sizes.filter(s => !activeRebuiltSkus.has(s.skuId) && !initialSkuSet.has(s.skuId)) }))
+          .filter(row => row.sizes.length > 0);
         return [...activeRebuilt, ...extra];
       });
       setCacheTick(t => t + 1);
@@ -636,7 +638,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
           </div>
         </div>
       )}>
-        <button type="button" className={'mx-spec-picker' + (pendingProd ? ' has-value' : '')} data-replenish-spec={kind} aria-label={`选择${kind === 'color' ? '颜色' : '版型'}`} aria-haspopup="listbox" aria-expanded={anchor === kind} disabled={formLocked || !pendingProd} onClick={() => { setEditSpec(null); setAnchor(cur => (cur === kind ? null : kind)); }}>
+        <button type="button" className={'mx-spec-picker' + (pendingProd ? ' has-value' : '')} data-replenish-spec={kind} aria-label={`选择${kind === 'color' ? '颜色' : '版型'}`} aria-haspopup="listbox" aria-expanded={anchor === kind} disabled={formLocked || !pendingProd} onMouseDown={e => e.preventDefault()} onClick={() => { setEditSpec(null); setAnchor(cur => (cur === kind ? null : kind)); }}>
           <span>{displayVal}</span>
           <svg viewBox="0 0 12 12" aria-hidden><path d="m2 4 4 4 4-4" /></svg>
         </button>
