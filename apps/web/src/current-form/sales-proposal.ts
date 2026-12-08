@@ -363,7 +363,7 @@ export class SalesProposalSession {
     for (const row of draft.settlements) {
       if (row.key !== 'local-settlement-saved-zero') this.#savedSettlementKeys.add(row.key);
     }
-    const singleBalancedSaved = draft.settlements.length === 1 && !draft.settlementFactsMissing && !this.#savedSignedSale && !isNonRetailCustomer(draft.customer) && !draft.customer?.balanceScoped && (() => {
+    const singleBalancedSaved = draft.settlements.length === 1 && !draft.settlementFactsMissing && !this.#savedSignedSale && !isNonRetailCustomer(draft.customer) && (!draft.customer?.balanceScoped || draft.customer?.isHallDefaultCustomer === true) && (() => {
       try {
         const netDue = this.#computeNetDue(draft, emptyEntries(), null);
         if (netDue === null) return false;
@@ -1191,11 +1191,22 @@ export class SalesProposalSession {
         if (!this.#state.disposed) this.#publish({ customerRefreshing: false });
       }
     }
-    const finalTargets = collectTargetProducts();
-    for (const pid of finalTargets.keys()) {
-      if (!refreshed.has(pid)) {
-        this.#publish({ notice: '部分商品的新客户价格读取失败，已取消客户切换，原价格已保留，请重试。' });
-        return false;
+    if (recalculatePrices || tierChanged) {
+      const requiredTargets = new Set<string>();
+      for (const line of this.#state.draft.lines) {
+        if (recalculatePrices || !line.sourceLine) requiredTargets.add(line.product.id);
+      }
+      for (const entry of Object.values(this.#state.entries).flat()) {
+        if (entry.product) requiredTargets.add(entry.product.id);
+      }
+      if (this.#state.lineEdit && (recalculatePrices || !this.#state.lineEdit.original.sourceLine || this.#state.lineEdit.sku?.id !== this.#state.lineEdit.original.sourceLine.skuId)) {
+        requiredTargets.add(this.#state.lineEdit.product.id);
+      }
+      for (const pid of requiredTargets) {
+        if (!refreshed.has(pid)) {
+          this.#publish({ notice: '部分商品的新客户价格读取失败，已取消客户切换，原价格已保留，请重试。' });
+          return false;
+        }
       }
     }
     if (!recalculatePrices) {
