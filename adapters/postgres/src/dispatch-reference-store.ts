@@ -188,7 +188,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        wh_stock AS (
          SELECT s.product_id, SUM(ib.quantity)::bigint AS qty
          FROM naijue_erp.inventory_balance ib
-         JOIN naijue_erp.sku s ON s.id = ib.sku_id
+         JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
          WHERE $2::uuid IS NOT NULL AND ib.warehouse_id = $2::uuid
          GROUP BY s.product_id
        ),
@@ -458,7 +458,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               COALESCE((
                 SELECT SUM(ib.quantity)::bigint
                 FROM naijue_erp.inventory_balance ib
-                JOIN naijue_erp.sku s ON s.id = ib.sku_id
+                JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
                 WHERE s.product_id = p.id AND $2::uuid IS NOT NULL AND ib.warehouse_id = $2::uuid
               ), 0) AS wh_stock
        FROM naijue_erp.product p
