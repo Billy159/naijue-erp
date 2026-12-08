@@ -198,6 +198,14 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
           throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
         }
         if ((reqFromWh && reqFromWh !== wh.fromWarehouseId) || (reqToWh && reqToWh !== wh.toWarehouseId)) {
+          // 若为重试且尚未查到回执，原请求可能仍在事务中，返回 409 避免客户端自动解锁导致重复建单
+          if (isRetry) {
+            throw new DispatchReferenceError(
+              "WAREHOUSE_CONFIG_CHANGED_RETRY",
+              "配货总仓或目标门店默认仓配置已变更，请稍后重试或确认未生成草稿后再点击「放弃原提交」",
+              409,
+            );
+          }
           throw new DispatchReferenceError("WAREHOUSE_CONFIG_CHANGED", "配货总仓或目标门店默认仓配置已变更，请重新打开配货车核对库存后再提交", 422);
         }
         fromWarehouseId = wh.fromWarehouseId;

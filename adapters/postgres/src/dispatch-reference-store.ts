@@ -530,7 +530,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               COALESCE(sl.sold, 0)::bigint AS sold,
               COALESCE(ss.qty, 0)::bigint AS stock,
               COALESCE(sl.net_amt, 0)::numeric(18,2) AS net_amt,
-              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price
+              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price,
+              CASE WHEN SUM(COALESCE(sl.sold, 0)) OVER () > 0
+                   THEN ROUND(SUM(COALESCE(sl.net_amt, 0)) OVER () / SUM(COALESCE(sl.sold, 0)) OVER (), 1)
+                   ELSE NULL END AS all_avg_price
        FROM retail_halls rh
        LEFT JOIN st_stock ss ON ss.hall_id = rh.id
        LEFT JOIN st_sales sl ON sl.hall_id = rh.id
@@ -540,16 +543,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     );
 
     let totalSold = 0;
-    let totalAmt = 0;
     let totalStock = 0;
     let soldHalls = 0;
+    const allAvgPrice = hRes.rows[0] ? nullableNum(hRes.rows[0].all_avg_price) : null;
     const stores: DispatchProductHallsDto["stores"][number][] = [];
     for (const r of hRes.rows) {
       const sold = num(r.sold);
       const stock = num(r.stock);
-      const amt = num(r.net_amt);
       totalSold += sold;
-      totalAmt += amt;
       totalStock += stock;
       if (sold > 0) soldHalls++;
       if (sold !== 0 || stock !== 0) {
@@ -574,7 +575,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       sold: totalSold,
       soldHalls,
       purchasePrice: nullableNum(p.purchase_price),
-      avgPrice: totalSold > 0 ? Math.round((totalAmt / totalSold) * 10) / 10 : null,
+      avgPrice: allAvgPrice,
       stores,
     };
   }

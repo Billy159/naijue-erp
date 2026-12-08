@@ -62,6 +62,57 @@ function entryTotalPieces(entry: CartStoreEntry): number {
   return collectEntryLines(entry).reduce((sum, l) => sum + l.quantity, 0);
 }
 
+function pendingStoragePrefix(accountId: string): string {
+  return `naijue:dispatch-pending:v1:${accountId}:`;
+}
+
+function pendingStorageKey(accountId: string, hallId: string): string {
+  return `${pendingStoragePrefix(accountId)}${hallId}`;
+}
+
+function parsePendingTransfer(rawVal: unknown): PendingTransferDraft | null {
+  const pt = rawVal && typeof rawVal === 'object'
+    ? (rawVal as { sig?: unknown; requestKey?: unknown; businessDate?: unknown; fromWarehouseId?: unknown; toWarehouseId?: unknown; lines?: unknown })
+    : null;
+  if (!pt) return null;
+  const ptLines = Array.isArray(pt.lines)
+    ? pt.lines
+      .filter((x): x is { skuId: string; quantity: number } => Boolean(x && typeof x === 'object' && typeof (x as { skuId?: unknown }).skuId === 'string' && typeof (x as { quantity?: unknown }).quantity === 'number' && Number.isInteger((x as { quantity: number }).quantity) && (x as { quantity: number }).quantity > 0))
+      .map(x => ({ skuId: x.skuId, quantity: x.quantity }))
+    : [];
+  if (typeof pt.sig === 'string' && typeof pt.requestKey === 'string' && pt.requestKey && typeof pt.businessDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(pt.businessDate) && ptLines.length > 0) {
+    return {
+      sig: pt.sig,
+      requestKey: pt.requestKey,
+      businessDate: pt.businessDate,
+      fromWarehouseId: typeof pt.fromWarehouseId === 'string' && pt.fromWarehouseId ? pt.fromWarehouseId : null,
+      toWarehouseId: typeof pt.toWarehouseId === 'string' && pt.toWarehouseId ? pt.toWarehouseId : null,
+      lines: ptLines,
+    };
+  }
+  return null;
+}
+
+function loadPendingTransfer(accountId: string, hallId: string): PendingTransferDraft | null {
+  try {
+    const raw = localStorage.getItem(pendingStorageKey(accountId, hallId));
+    if (!raw) return null;
+    return parsePendingTransfer(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function savePendingTransfer(accountId: string, hallId: string, pending: PendingTransferDraft | null) {
+  try {
+    const key = pendingStorageKey(accountId, hallId);
+    if (!pending) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(pending));
+  } catch {
+    /* ignore storage quota */
+  }
+}
+
 function loadCart(accountId: string): DispatchCartState {
   try {
     const raw = localStorage.getItem(cartStorageKey(accountId));
@@ -86,22 +137,7 @@ function loadCart(accountId: string): DispatchCartState {
           if (Object.keys(cleanMap).length) qtyByProduct[pid] = cleanMap;
         }
       }
-      const pt = e.pendingTransfer && typeof e.pendingTransfer === 'object' ? (e.pendingTransfer as { sig?: unknown; requestKey?: unknown; businessDate?: unknown; fromWarehouseId?: unknown; toWarehouseId?: unknown; lines?: unknown }) : null;
-      const ptLines = Array.isArray(pt?.lines)
-        ? pt.lines
-          .filter((x): x is { skuId: string; quantity: number } => Boolean(x && typeof x === 'object' && typeof (x as { skuId?: unknown }).skuId === 'string' && typeof (x as { quantity?: unknown }).quantity === 'number' && Number.isInteger((x as { quantity: number }).quantity) && (x as { quantity: number }).quantity > 0))
-          .map(x => ({ skuId: x.skuId, quantity: x.quantity }))
-        : [];
-      const pendingTransfer: PendingTransferDraft | null = pt && typeof pt.sig === 'string' && typeof pt.requestKey === 'string' && pt.requestKey && typeof pt.businessDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(pt.businessDate) && ptLines.length > 0
-        ? {
-          sig: pt.sig,
-          requestKey: pt.requestKey,
-          businessDate: pt.businessDate,
-          fromWarehouseId: typeof pt.fromWarehouseId === 'string' && pt.fromWarehouseId ? pt.fromWarehouseId : null,
-          toWarehouseId: typeof pt.toWarehouseId === 'string' && pt.toWarehouseId ? pt.toWarehouseId : null,
-          lines: ptLines,
-        }
-        : null;
+      const pendingTransfer = loadPendingTransfer(accountId, hallId) ?? parsePendingTransfer(e.pendingTransfer);
       out[hallId] = { hallName: String(e.hallName ?? ''), productIds, qtyByProduct, ...(pendingTransfer ? { pendingTransfer } : {}) };
     }
     return out;
@@ -112,7 +148,16 @@ function loadCart(accountId: string): DispatchCartState {
 
 function saveCart(accountId: string, cart: DispatchCartState) {
   try {
-    localStorage.setItem(cartStorageKey(accountId), JSON.stringify(cart));
+    // pendingTransfer 独立保存在按门店隔离的 key 中，编辑其他门店绝不覆写任何店的 pendingTransfer
+    const stripped: Record<string, { readonly hallName: string; readonly productIds: readonly string[]; readonly qtyByProduct: Readonly<Record<string, Readonly<Record<string, number>>>> }> = {};
+    for (const [hallId, entry] of Object.entries(cart)) {
+      stripped[hallId] = {
+        hallName: entry.hallName,
+        productIds: entry.productIds,
+        qtyByProduct: entry.qtyByProduct,
+      };
+    }
+    localStorage.setItem(cartStorageKey(accountId), JSON.stringify(stripped));
   } catch {
     /* ignore storage quota */
   }
@@ -196,8 +241,9 @@ export function DispatchReferencePage(p: {
   // 跨标签页同步配货车与待回执锁，防止同一账号双标签页重复建单
   useEffect(() => {
     const key = cartStorageKey(p.accountId);
+    const pendingPrefix = pendingStoragePrefix(p.accountId);
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== key) return;
+      if (e.key !== key && !(e.key && e.key.startsWith(pendingPrefix))) return;
       const synced = loadCart(p.accountId);
       cartRef.current = synced;
       setCart(synced);
@@ -475,9 +521,22 @@ export function DispatchReferencePage(p: {
     p.notify('已清空配货车');
   };
 
-  const discardPendingTransfer = (targetHallId: string) => {
-    mutateCartHall(targetHallId, cur => (cur ? { ...cur, pendingTransfer: null } : cur));
-    p.notify('已清除原提交锁，可重新核对数量后提交');
+  const discardPendingTransfer = (targetHallId: string, expectedRequestKey: string) => {
+    void runWithCartLock(targetHallId, () => {
+      const curPending = loadPendingTransfer(p.accountId, targetHallId);
+      if (curPending?.requestKey === expectedRequestKey) {
+        savePendingTransfer(p.accountId, targetHallId, null);
+        const synced = loadCart(p.accountId);
+        cartRef.current = synced;
+        setCart(synced);
+        p.notify('已清除原提交锁，可重新核对数量后提交');
+      } else {
+        const synced = loadCart(p.accountId);
+        cartRef.current = synced;
+        setCart(synced);
+        p.notify('原提交状态已更新，已同步最新配货车状态');
+      }
+    });
   };
 
   const runWithCartLock = async <T,>(targetHallId: string, fn: () => T | Promise<T>): Promise<T> => {
@@ -500,12 +559,10 @@ export function DispatchReferencePage(p: {
         setCart(diskCart);
         return { error: '该门店配货车已在其他标签页生成调拨单或已清空' } as const;
       }
-      const entry = diskEntry.pendingTransfer ? diskEntry : (cartRef.current[targetHallId] ?? diskEntry);
+      const entry = diskEntry;
       if (entry.pendingTransfer) {
-        if (diskEntry.pendingTransfer) {
-          cartRef.current = diskCart;
-          setCart(diskCart);
-        }
+        cartRef.current = diskCart;
+        setCart(diskCart);
         return {
           hallName: entry.hallName,
           isRetry: true,
@@ -539,12 +596,13 @@ export function DispatchReferencePage(p: {
       const businessDate = todayBeijingDate();
       const fromWarehouseId = skuMatrix.sourceWarehouseId;
       const toWarehouseId = skuMatrix.targetWarehouseId;
+      const pendingDraft: PendingTransferDraft = { sig, requestKey, businessDate, fromWarehouseId, toWarehouseId, lines };
+      savePendingTransfer(p.accountId, targetHallId, pendingDraft);
       const withPending: DispatchCartState = {
         ...diskCart,
-        [targetHallId]: { ...entry, pendingTransfer: { sig, requestKey, businessDate, fromWarehouseId, toWarehouseId, lines } },
+        [targetHallId]: { ...entry, pendingTransfer: pendingDraft },
       };
       cartRef.current = withPending;
-      saveCart(p.accountId, withPending);
       setCart(withPending);
       return {
         hallName: entry.hallName,
@@ -578,14 +636,16 @@ export function DispatchReferencePage(p: {
       }, p.scope.signal);
       // 仅当本地存储中该店仍挂着本次提交的 requestKey 时才清理，防止迟到回执误删新一轮配货
       await runWithCartLock(targetHallId, () => {
-        const latestCart = loadCart(p.accountId);
-        if (latestCart[targetHallId]?.pendingTransfer?.requestKey === requestKey) {
+        if (loadPendingTransfer(p.accountId, targetHallId)?.requestKey === requestKey) {
+          savePendingTransfer(p.accountId, targetHallId, null);
+          const latestCart = loadCart(p.accountId);
           const nextCart: Record<string, CartStoreEntry> = { ...latestCart };
           delete nextCart[targetHallId];
           cartRef.current = nextCart;
           saveCart(p.accountId, nextCart);
           setCart(nextCart);
         } else {
+          const latestCart = loadCart(p.accountId);
           cartRef.current = latestCart;
           setCart(latestCart);
         }
@@ -601,17 +661,12 @@ export function DispatchReferencePage(p: {
       if (err instanceof DispatchReferenceHttpError && (err.status === 400 || err.status === 404 || err.status === 422)) {
         // 明确的参数或业务校验失败，仅释放与本次 requestKey 匹配的待回执锁，防止迟到失败响应误清同店新提交
         await runWithCartLock(targetHallId, () => {
-          const latestCart = loadCart(p.accountId);
-          const cur = latestCart[targetHallId];
-          if (cur?.pendingTransfer?.requestKey === requestKey) {
-            const next: DispatchCartState = { ...latestCart, [targetHallId]: { ...cur, pendingTransfer: null } };
-            cartRef.current = next;
-            saveCart(p.accountId, next);
-            setCart(next);
-          } else {
-            cartRef.current = latestCart;
-            setCart(latestCart);
+          if (loadPendingTransfer(p.accountId, targetHallId)?.requestKey === requestKey) {
+            savePendingTransfer(p.accountId, targetHallId, null);
           }
+          const latestCart = loadCart(p.accountId);
+          cartRef.current = latestCart;
+          setCart(latestCart);
         });
       }
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -1240,7 +1295,7 @@ export function DispatchReferencePage(p: {
                   {activeCartEntry.pendingTransfer && (
                     <div className="notice warning" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 0 }}>
                       <span>上次提交尚未收到回执，点击「重试原提交」可按原明细（{activeCartEntry.pendingTransfer.lines.length} 条规格）安全找回草稿，不会重复建单。</span>
-                      <button type="button" className="btn" style={{ height: 26, minHeight: 26, flexShrink: 0 }} disabled={!!submittingHall} onClick={() => discardPendingTransfer(activeCartHallId)}>放弃原提交</button>
+                      <button type="button" className="btn" style={{ height: 26, minHeight: 26, flexShrink: 0 }} disabled={!!submittingHall} onClick={() => activeCartEntry.pendingTransfer && discardPendingTransfer(activeCartHallId, activeCartEntry.pendingTransfer.requestKey)}>放弃原提交</button>
                     </div>
                   )}
 
