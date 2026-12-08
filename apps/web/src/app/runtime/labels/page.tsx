@@ -342,6 +342,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       await api.deleteTemplate(productId, kind);
       notify('已删除模板');
       if (selectedProductIdRef.current === productId) {
+        if (kind === 'CARE_LABEL') setDetailCareWidth('');
         void loadWorkspace(productId, labelKindRef.current, false);
         if (viewRef.current === 'detail') void loadProductDetail(productId, detailFitIdRef.current, true, kind === 'CARE_LABEL');
       }
