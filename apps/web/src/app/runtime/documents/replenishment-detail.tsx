@@ -502,9 +502,21 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     const rowIndex = rows.findIndex(row => rowIdentity(row) === rowKey);
     const r = rowIndex >= 0 ? rows[rowIndex] : undefined, pr = r ? productCacheRef.current.get(r.productId) : undefined;
     if (!r || !pr) { setEditSpec(null); return; }
-    const targetCol = kind === 'color'
-      ? (pr.colors.find(c => c.colorName === nextVal && c.fitName === r.fitName) ?? pr.colors.find(c => c.colorName === nextVal))
-      : pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
+    let targetCol: ReplenishmentProductStockColorDto | undefined;
+    if (kind === 'color') {
+      targetCol = pr.colors.find(c => c.colorName === nextVal && c.fitName === r.fitName);
+      if (!targetCol) {
+        const sameColor = pr.colors.filter(c => c.colorName === nextVal);
+        if (sameColor.length === 1) targetCol = sameColor[0];
+        else if (sameColor.length > 1) {
+          p.notify(`颜色「${String(nextVal)}」不含原版型且有多个版型，请先删行后重新选择目标颜色与版型`);
+          setEditSpec(null);
+          return;
+        }
+      }
+    } else {
+      targetCol = pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
+    }
     if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) { setEditSpec(null); return; }
     const qtyBySizeName = new Map<string, number>();
     const srcSizeCounts = new Map<string, number>(), tgtSizeCounts = new Map<string, number>();
