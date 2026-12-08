@@ -127,14 +127,15 @@ export function lookupExcelStandardSize(
   sizeName: string,
 ): SizeReferenceEntry | null {
   const grp = sizeGroupName.trim();
-  if (/[鞋童配饰包帽袜带巾伞表镜套]/.test(grp)) return null;
-  const hasMen = grp.includes('男');
-  const hasWomen = grp.includes('女');
-  if (hasMen === hasWomen) return null;
+  const garmentToken = '(?:西服裤|西装裤|针织裤|牛仔裤|休闲裤|运动裤|长裤|短裤|裤子|裤装|裤|下装|半身裙|连衣裙|裙装|裙子|裙|上衣|上装|西服|西装|衬衫|外套|夹克|大衣|毛衣|针织衫|T恤|卫衣|马甲)';
+  const allowedGroupRe = new RegExp(`^(?:男装|女装|男士|女士|男|女)(?:${garmentToken}(?:[/、·\\-\\s]+${garmentToken})*)?(?:尺码组|尺码|码组|码|组)?$`);
+  if (!allowedGroupRe.test(grp)) return null;
+  const hasMen = grp.startsWith('男');
+  const hasWomen = grp.startsWith('女');
   const normalizedGrp = grp.replace(/西服裤|西装裤|针织裤/g, '裤');
   const hasBottom = /(裤|下装|裙)/.test(normalizedGrp);
-  const hasTop = /(上衣|上装|西服|衬衫|外套|夹克|大衣|毛衣|针织衫|T恤|卫衣|马甲)/.test(normalizedGrp);
-  if (!grp.includes('男装') && !grp.includes('女装') && !hasTop && !hasBottom) return null;
+  const hasTop = /(上衣|上装|西服|西装|衬衫|外套|夹克|大衣|毛衣|针织衫|T恤|卫衣|马甲)/.test(normalizedGrp);
+  if (!grp.startsWith('男装') && !grp.startsWith('女装') && !hasTop && !hasBottom) return null;
   if (hasBottom && !hasTop && garmentScope === 'TOP') return null;
   if (hasTop && !hasBottom && garmentScope === 'BOTTOM') return null;
   if (hasTop === hasBottom && garmentScope === 'ALL') return null;
