@@ -92,7 +92,7 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
 }
 
 export interface StaffWriteValues { readonly name: string; readonly role: StaffRole; readonly roles: readonly StaffRole[]; readonly hallId: string | null; readonly contact: string | null }
-export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly roles: readonly StaffRole[]; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly version: number }
+export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly roles: readonly string[]; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly version: number }
 export interface StaffMaintenanceAggregate { readonly staff: StaffMaintenanceRecord; readonly account: AccountMaintenanceRecord | null }
 export interface StaffAccountInput { readonly id: string | null; readonly expectedVersion: number | null; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string | null }
 export type StaffMaintenanceCommand = { readonly requestKey: string } & (

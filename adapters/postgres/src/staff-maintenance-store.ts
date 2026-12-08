@@ -1,6 +1,6 @@
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
-import { hasStaffRole, requiresHallForRoles, resolveStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { hasStaffRole, requiresHallForRoles, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import type { StaffMaintenanceAggregate, StaffMaintenanceRecord, StaffMaintenanceTransaction, StaffMaintenanceUnitOfWork } from "../../../packages/application/src/staff-maintenance-service.ts";
 import type { AccountMaintenanceRecord } from "../../../packages/application/src/account-maintenance-service.ts";
 import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
@@ -15,7 +15,9 @@ function accountRecord(r: Record<string, unknown>): AccountMaintenanceRecord {
 }
 function staffRecord(r: Record<string, unknown>): StaffMaintenanceRecord {
   const role = stringValue(r.role);
-  const roles = resolveStaffRoles(role, Array.isArray(r.roles) ? r.roles.map(stringValue) : undefined);
+  const rawRoles = Array.isArray(r.roles) ? r.roles.map(stringValue) : undefined;
+  const normalized = tryNormalizeStaffRoles(rawRoles ?? [role]);
+  const roles = normalized ?? (rawRoles && rawRoles.length === 1 && rawRoles[0] === role ? Object.freeze([role]) : Object.freeze([role]));
   return { id: uuid(r.id), name: stringValue(r.name), role: roles[0]!, roles, hallId: nullableId(r.hall_id), contact: nullableString(r.contact), employmentStatus: stringValue(r.employment_status), version: versionFromSql(r.version) };
 }
 export class PostgresStaffMaintenanceUnitOfWork implements StaffMaintenanceUnitOfWork {
@@ -54,7 +56,8 @@ class StaffSqlTransaction implements StaffMaintenanceTransaction {
     const hallSelectionChanged = previous === undefined || previous.staff.hallId !== next.staff.hallId;
     const reinstating = previous !== undefined && previous.staff.employmentStatus !== "在职" && next.staff.employmentStatus === "在职";
     requireDomain(!(hallSelectionChanged || reinstating) || enabled(next.staff.hallId), "STAFF_REFERENCE_UNAVAILABLE", "New or reinstated hall must be enabled");
-    const supportedRole = next.staff.roles.length > 0 && (!requiresHallForRoles(next.staff.roles) || next.staff.hallId !== null);
+    const normalizedNextRoles = tryNormalizeStaffRoles(next.staff.roles);
+    const supportedRole = normalizedNextRoles !== null && (!requiresHallForRoles(normalizedNextRoles) || next.staff.hallId !== null);
     requireDomain(!next.account?.loginEnabled || next.staff.employmentStatus === "在职" && supportedRole && enabled(next.staff.hallId), "STAFF_REFERENCE_UNAVAILABLE", "Login requires active staff and an actual supported enabled scope");
     const wasAdmin = previous !== undefined && hasStaffRole(previous.staff, "ADMIN") && previous.staff.employmentStatus === "在职" && previous.account?.loginEnabled === true && enabled(previous.staff.hallId);
     const remainsAdmin = hasStaffRole(next.staff, "ADMIN") && next.staff.employmentStatus === "在职" && next.account?.loginEnabled === true && enabled(next.staff.hallId);

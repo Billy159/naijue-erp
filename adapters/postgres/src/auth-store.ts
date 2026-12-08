@@ -3,7 +3,7 @@ import type { AuthenticationAccount, AuthenticationSession, AuthenticationLoginS
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { resolveStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import {PostgresCommitNotDispatched} from "./bounded-pool.ts";
 import { booleanValue, integerValue, nullableString, stringValue } from "./codec.ts";
 
@@ -29,7 +29,7 @@ function decodeIdentity(row: Record<string, unknown>): Omit<AuthenticationAccoun
   requireDomain(staffName === undefined || staffName.trim().length > 0 && !staffName.includes("\0"), "INVALID_DATABASE_VALUE", "Trusted employee display name must be nonblank text");
   const role = stringValue(row.role);
   const rawRoles = Array.isArray(row.roles) ? row.roles.map(stringValue) : undefined;
-  const roles = rawRoles ? resolveStaffRoles(role, rawRoles) : undefined;
+  const roles = rawRoles ? (tryNormalizeStaffRoles(rawRoles) ?? (rawRoles.length === 1 && rawRoles[0] === role ? Object.freeze([role]) : Object.freeze([...rawRoles]))) : undefined;
   return { accountId: entityId("account", stringValue(row.account_id)), staffId: entityId("staff", stringValue(row.staff_id)),
     loginName: stringValue(row.login_name), loginEnabled: booleanValue(row.login_enabled),
     authVersion: integerValue(row.auth_version), role, ...(roles ? { roles } : {}), employmentStatus: stringValue(row.employment_status),

@@ -79,7 +79,8 @@ export function projectOrganizationRecord(input: unknown, kind: OrganizationMain
       requireDomain(r.contact === null || typeof r.contact === "string", "INVALID_DATABASE_VALUE", "Invalid staff contact");
       const role = text(r.role);
       const hasRoles = Object.hasOwn(r, "roles");
-      const roles = hasRoles ? tryNormalizeStaffRoles(r.roles) : tryNormalizeStaffRoles([role]);
+      const rawRoles = hasRoles && Array.isArray(r.roles) && r.roles.every(v => typeof v === "string" && v.trim().length > 0) ? r.roles as string[] : null;
+      const roles = hasRoles ? (tryNormalizeStaffRoles(r.roles) ?? (rawRoles && rawRoles.length === 1 && rawRoles[0] === role ? Object.freeze([role]) : null)) : tryNormalizeStaffRoles([role]);
       requireDomain(!hasRoles || roles !== null, "INVALID_DATABASE_VALUE", "Invalid staff roles");
       return { ...base, kind, name: text(r.name), hall: r.hall === null ? null : ref(r.hall), role, ...(hasRoles && roles ? { roles } : {}), contact: r.contact as string | null, employmentStatus: text(r.employmentStatus), ...(Object.hasOwn(r,"departureDate") ? {departureDate: departureDate as string | null} : {}),
         account: a === null ? null : { id: uuid(a.id), loginName: text(a.loginName), loginEnabled: bool(a.loginEnabled), authVersion: version(a.authVersion), version: version(a.version) } };
@@ -88,7 +89,8 @@ export function projectOrganizationRecord(input: unknown, kind: OrganizationMain
       const s = bag(r.staff); requireDomain(base.createdAt !== null && base.updatedAt !== null, "INVALID_DATABASE_VALUE", "Actual account timestamps required");
       const role = text(s.role);
       const hasRoles = Object.hasOwn(s, "roles");
-      const roles = hasRoles ? tryNormalizeStaffRoles(s.roles) : tryNormalizeStaffRoles([role]);
+      const rawRoles = hasRoles && Array.isArray(s.roles) && s.roles.every(v => typeof v === "string" && v.trim().length > 0) ? s.roles as string[] : null;
+      const roles = hasRoles ? (tryNormalizeStaffRoles(s.roles) ?? (rawRoles && rawRoles.length === 1 && rawRoles[0] === role ? Object.freeze([role]) : null)) : tryNormalizeStaffRoles([role]);
       requireDomain(!hasRoles || roles !== null, "INVALID_DATABASE_VALUE", "Invalid account staff roles");
       return { ...base, kind, loginName: text(r.loginName), loginEnabled: bool(r.loginEnabled), authVersion: version(r.authVersion), staff: {
         id: uuid(s.id), name: text(s.name), role, ...(hasRoles && roles ? { roles } : {}), employmentStatus: text(s.employmentStatus), hallId: s.hallId === null ? null : uuid(s.hallId) } };
