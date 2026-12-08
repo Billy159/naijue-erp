@@ -55,10 +55,17 @@ function pruneSubmittedCartLines(
     const nextProductIds: string[] = [];
     for (const pid of curHall.productIds) {
       const skuMap = curHall.qtyByProduct[pid];
-      if (!skuMap) continue;
+      if (!skuMap) {
+        // 尚未配码的已选款保留在配货车中，不随其他款的分批建单被误删
+        nextProductIds.push(pid);
+        continue;
+      }
+      let hadSubmitted = false;
       const rem: Record<string, number> = {};
       for (const [skuId, qty] of Object.entries(skuMap)) {
-        if (!submittedSkus.has(skuId) && Number.isInteger(qty) && qty > 0) {
+        if (submittedSkus.has(skuId)) {
+          hadSubmitted = true;
+        } else if (Number.isInteger(qty) && qty > 0) {
           rem[skuId] = qty;
           remainingLineCount += 1;
         }
@@ -66,6 +73,9 @@ function pruneSubmittedCartLines(
       if (Object.keys(rem).length > 0) {
         nextProductIds.push(pid);
         nextQtyByProduct[pid] = rem;
+      } else if (!hadSubmitted) {
+        // 本批未涉及该款（尚未录入正数件数），保留在车中待后续配码
+        nextProductIds.push(pid);
       }
     }
     if (nextProductIds.length > 0) {

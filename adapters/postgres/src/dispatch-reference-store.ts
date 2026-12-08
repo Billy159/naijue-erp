@@ -437,7 +437,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                      THEN sl_one.net_amt
                      ELSE NULL END AS store_net_amt_exact,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0 AND COALESCE(sl_all.sold, 0) > 0
-                     THEN (sl_one.net_amt / sl_one.sold) - (sl_all.net_amt / sl_all.sold)
+                     THEN (sl_one.net_amt * sl_all.sold - sl_all.net_amt * sl_one.sold) / (sl_one.sold * sl_all.sold)
                      ELSE NULL END AS raw_price_diff
          FROM naijue_erp.product p
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
@@ -969,6 +969,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        LEFT JOIN st_sku_stock st ON st.sku_id = s.id
        WHERE s.product_id = ANY($1::uuid[])
          AND s.enabled = true AND p.enabled = true AND p.deleted_at IS NULL
+         AND col.enabled = true AND fit.enabled = true AND sgm.size_id IS NOT NULL
        ORDER BY p.product_code ASC, col.name ASC, s.color_id ASC, fit.name ASC NULLS FIRST, s.fit_id ASC NULLS FIRST, display_order ASC, sz.name ASC, sz.id ASC`,
       [validIds, src.warehouseId, hallId],
     );
