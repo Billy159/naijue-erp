@@ -1,4 +1,5 @@
 import type { ReplicaSession } from '../common/session.ts';
+import { hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import { createCatalogueMaintenanceHttpClient, type CatalogueMaintenanceAction, type CatalogueMaintenanceCommand } from '../../../product-settings/catalogue-maintenance-http-client.ts';
 import { CatalogueEditorController } from '../../../product-settings/catalogue-maintenance-state.ts';
@@ -9,7 +10,7 @@ type Kind = 'CATEGORY' | 'COLOR' | 'FIT';
 export function createCatalogueCommandSession(session: ReplicaSession, flags: ProductionHostConfiguration['routes']['maintenance'], newRequestKey: () => string,
   retain: (kind: Kind, command: CatalogueMaintenanceCommand) => void) {
   const auth = session.auth.getSnapshot();
-  if (auth.phase !== 'authenticated' || !auth.principal || !['ADMIN', 'WAREHOUSE'].includes(auth.principal.role)) throw new Error('当前账号未获资料维护能力。');
+  if (auth.phase !== 'authenticated' || !auth.principal || !hasAnyStaffRole(auth.principal, 'ADMIN', 'WAREHOUSE')) throw new Error('当前账号未获资料维护能力。');
   const scope = session.reads.createScope('replica-catalogue-commands');
   const maintenance: NonNullable<CatalogueRuntimeOptions['maintenance']> = {};
   const commandOwners: NonNullable<CatalogueRuntimeOptions['commandOwners']> = {};

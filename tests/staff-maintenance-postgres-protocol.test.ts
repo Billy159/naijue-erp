@@ -63,9 +63,9 @@ test("staff PG protocol: global/key/identity then account/staff locks; root, chi
     for (const index of order.slice(3))
         assert.match(f.calls[index]!.sql, /ORDER BY id FOR UPDATE/);
     const staff = f.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.staff"))!;
-    assert.match(staff.sql, /version=\$8/);
-    assert.equal(staff.values[5], "离职");
-    assert.equal(staff.values[7], 4);
+    assert.match(staff.sql, /version=\$9/);
+    assert.equal(staff.values[6], "离职");
+    assert.equal(staff.values[8], 4);
     const account = f.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.user_account"))!;
     assert.doesNotMatch(account.sql, /password_hash/);
     assert.match(account.sql, /auth_version=\$9 AND version=\$10/);

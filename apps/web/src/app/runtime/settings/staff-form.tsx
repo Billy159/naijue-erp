@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import type { LatestQuery } from '../../../loading/latest-query.ts';
 import type { StaffSettingsProps, StaffSettingsRecord } from '../../../staff-settings/contracts.ts';
 import { staffRejectionMessage, type StaffSettingsController, type StaffEditorIntent } from '../../../staff-settings/controller.ts';
-import { readMessage, ReferenceSelect, SmallSelect } from './controls.tsx';
+import { readMessage, ReferenceSelect } from './controls.tsx';
 interface Props extends StaffSettingsProps{editor:StaffSettingsController|null;detail:LatestQuery<{id:string},StaffSettingsRecord|null>|null;intent:StaffEditorIntent;onRecord:(record:StaffSettingsRecord)=>void;close:()=>void;}
 function Field(props:{title:string;required?:boolean;error?:string|undefined;children:ReactNode}){return <div className="bs-field iw-form-field" role="group" aria-label={props.title}><span>{props.title}{props.required&&<i> *</i>}</span>{props.children}{props.error&&<small className="bs-error" role="alert">{props.error}</small>}</div>;}
 export default function StaffForm(props:Props){return props.editor?<Editor {...props} editor={props.editor}/>:props.detail?<Detail {...props} detail={props.detail}/>:null;}
@@ -26,13 +26,17 @@ function Editor(props:Props&{editor:StaffSettingsController}){
   if(autoRecovered.current!==key){autoRecovered.current=key;void editor.recover();}
  },[state.write.phase,state.write.original?.requestKey,editor]);
  if(state.disposed||!state.draft)return null;
- const draft=state.draft,record=editor.record,editing=editor.intent==='edit',hadAccount=!!record?.account,locked=editor.locked,requiresHall=props.roles.find(role=>role.value===draft.role)?.requiresHall===true;
+ const draft=state.draft,record=editor.record,editing=editor.intent==='edit',hadAccount=!!record?.account,locked=editor.locked;
+ const selectedRoles=draft.roles.length>0?draft.roles:(draft.role?[draft.role]:[]);
+ const recordRoles=record?(record.roles&&record.roles.length>0?record.roles:(record.role?[record.role]:[])):[];
+ const requiresHall=selectedRoles.some(value=>props.roles.find(role=>role.value===value)?.requiresHall===true);
  const cancel=()=>{if(editor.requestClose())props.close();};
  const submit=()=>{const value=password.current?.querySelector('input')?.value??'';if(Object.keys(editor.validate(value.length>0)).length)return;void editor.submit(value);setPasswordKey(value=>value+1);};
- const roles=props.roles.map(role=>({value:role.value,label:role.label}));if(draft.role&&!roles.some(role=>role.value===draft.role))roles.unshift({value:draft.role,label:'原角色未配置'});
- const willForceRelogin=editing&&hadAccount&&(draft.role!==record?.role||(draft.hall?.id??null)!==(record?.hall?.id??null)||state.passwordIntent);
+ const roles=props.roles.map(role=>({value:role.value,label:role.label}));
+ for(const value of selectedRoles){if(!roles.some(role=>role.value===value))roles.unshift({value,label:'原角色未配置'});}
+ const willForceRelogin=editing&&hadAccount&&(JSON.stringify(selectedRoles)!==JSON.stringify(recordRoles)||(draft.hall?.id??null)!==(record?.hall?.id??null)||state.passwordIntent);
  return <><SettingsDialog visible className={`bs-modal iw-arco-modal iw-arco-controls runtime-settings${editing?' bs-modal-staff':''}`} title={editing?`${record?'编辑':'新增'}员工`:editor.intent==='LEAVE'?'要办理离职吗？':'要恢复在职吗？'} autoFocus={false} onCancel={cancel} onOk={submit} confirmLoading={['submitting','recovering'].includes(state.write.phase)} okText={editing?'保存':editor.intent==='LEAVE'?'确认离职':'确定'} okButtonProps={{...(editor.intent==='LEAVE'?{status:'danger' as const}:{}),disabled:!editor.writesEnabled||locked}}>
- {editing?<div className="bs-form-fields iw-form-fields bs-staff-fields"><Field title="姓名" required error={state.errors.name}><Input className="iw-arco-input" aria-label="姓名" value={draft.name} disabled={locked} onChange={name=>editor.update({name})} autoComplete="off"/></Field><Field title="角色" required error={state.errors.role}><SmallSelect label="角色" placeholder="请选择" value={draft.role} items={roles} disabled={locked} onChange={role=>editor.update({role})}/></Field>
+ {editing?<div className="bs-form-fields iw-form-fields bs-staff-fields"><Field title="姓名" required error={state.errors.name}><Input className="iw-arco-input" aria-label="姓名" value={draft.name} disabled={locked} onChange={name=>editor.update({name})} autoComplete="off"/></Field><Field title="角色（可多选）" required error={state.errors.role}><Checkbox.Group value={[...selectedRoles]} disabled={locked} onChange={values=>editor.update({roles:values.map(String)})} style={{display:'flex',flexWrap:'wrap',gap:'8px 16px',padding:'4px 0'}}>{roles.map(role=><Checkbox key={role.value} value={role.value}>{role.label}</Checkbox>)}</Checkbox.Group></Field>
  <Field title="所属营业厅" required={requiresHall} error={state.errors.hall}><ReferenceSelect scope={props.scope} reader={props.directory} kind="halls" label="所属营业厅" selected={draft.hall} required={requiresHall} disabled={locked} onChange={hall=>editor.update({hall})}/></Field><Field title="联系方式" error={state.errors.contact}><Input className="iw-arco-input" aria-label="联系方式" value={draft.contact} disabled={locked} onChange={contact=>editor.update({contact})}/></Field>
  {!record&&<div className="bs-wide"><Checkbox checked={draft.loginEnabled} disabled={locked} onChange={loginEnabled=>{editor.update({loginEnabled,...(!loginEnabled?{loginName:''}:{})});if(!loginEnabled)setPasswordKey(value=>value+1);}}>同步开通登录账号</Checkbox></div>}
  {record&&!hadAccount&&!draft.loginEnabled&&<Field title="登录账号"><div className="bs-readonly">未开通</div></Field>}
