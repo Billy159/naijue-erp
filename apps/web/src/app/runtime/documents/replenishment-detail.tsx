@@ -160,11 +160,12 @@ function loadErpPendingCreate(accountId: string): PendingErpCreate | null {
 const saveErpPendingCreate = (accountId: string, val: PendingErpCreate) => { try { window.localStorage.setItem(`${erpPendingCreatePrefix(accountId)}${val.key}`, JSON.stringify(val)); } catch {} };
 const removeErpPendingCreate = (accountId: string, key: string) => { try { window.localStorage.removeItem(`${erpPendingCreatePrefix(accountId)}${key}`); } catch {} };
 
-function mergeColorRow(baseRows: readonly EditorRow[], baseQty: Readonly<Record<string, number>>, pr: ReplenishmentProductStockDto, col: ReplenishmentProductStockColorDto, addQty: Readonly<Record<string, number>>): { rows: EditorRow[]; qtyBySku: Record<string, number>; overflow: boolean } {
+function mergeColorRow(baseRows: readonly EditorRow[], baseQty: Readonly<Record<string, number>>, pr: ReplenishmentProductStockDto, col: ReplenishmentProductStockColorDto, addQty: Readonly<Record<string, number>>): { rows: EditorRow[]; qtyBySku: Record<string, number>; overflow: boolean; staleSpec: boolean } {
   const nextRows = [...baseRows], nextQty: Record<string, number> = { ...baseQty };
-  for (const [skuId, q] of Object.entries(addQty)) if (q > 0 && (nextQty[skuId] ?? 0) + q > 9999) return { rows: nextRows, qtyBySku: nextQty, overflow: true };
+  for (const [skuId, q] of Object.entries(addQty)) if (q > 0 && (nextQty[skuId] ?? 0) + q > 9999) return { rows: nextRows, qtyBySku: nextQty, overflow: true, staleSpec: false };
   const idx = nextRows.findIndex(r => r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName);
-  const fresh = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
+  const fresh = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock })), freshBySku = new Map(fresh.map(s => [s.skuId, s.sizeName]));
+  for (const r of baseRows) for (const s of r.sizes) { const nextSz = freshBySku.get(s.skuId); if (nextSz !== undefined && (baseQty[s.skuId] ?? 0) > 0 && (r.productId !== pr.productId || r.colorName !== col.colorName || r.fitName !== col.fitName || s.sizeName !== nextSz)) return { rows: nextRows, qtyBySku: nextQty, overflow: false, staleSpec: true }; }
   let targetIdx = idx;
   if (idx >= 0) {
     const prev = nextRows[idx]!, merged = [...fresh];
@@ -174,7 +175,7 @@ function mergeColorRow(baseRows: readonly EditorRow[], baseQty: Readonly<Record<
   const ownedSkus = new Set(nextRows[targetIdx]!.sizes.map(s => s.skuId));
   const dedupedRows = nextRows.map((r, i) => (i === targetIdx ? r : { ...r, sizes: r.sizes.filter(s => !ownedSkus.has(s.skuId)) })).filter(r => r.sizes.length > 0);
   for (const [skuId, q] of Object.entries(addQty)) if (q > 0) nextQty[skuId] = (nextQty[skuId] ?? 0) + q;
-  return { rows: dedupedRows, qtyBySku: nextQty, overflow: false };
+  return { rows: dedupedRows, qtyBySku: nextQty, overflow: false, staleSpec: false };
 }
 
 export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; productReader: ProductReadOnlyReader; viewProduct?: (product: { id: string; label: string }) => void; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
@@ -262,6 +263,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (!pendingProd || !activePendingCol || !Object.values(pendingQty).some(q => q > 0)) return true;
     const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
     if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再试'); return false; }
+    if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return false; }
     setRows(merged.rows); setQtyBySku(merged.qtyBySku); setPendingQty({}); return true;
   };
   const onSearchChange = (v: string) => {
@@ -283,6 +285,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (!pendingProd || !activePendingCol || !Object.values(pendingQty).some(q => q > 0)) return false;
     const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
     if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再试'); return false; }
+    if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return false; }
     setRows(merged.rows); setQtyBySku(merged.qtyBySku); clearPending();
     if (restoreFocus) requestAnimationFrame(() => { if (nextFocusSkuId) { const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-replenish-row][data-replenish-sku]') ?? []).find(i => i.dataset.replenishSku === nextFocusSkuId); if (el) { el.focus({ preventScroll: true }); el.select(); return; } } focusProduct(); });
     return true;
@@ -318,12 +321,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) return;
       const liveSkuInfo = new Map<string, { sizeName: string; colorName: string; fitName: string | null }>(); for (const c of pr.colors) for (const ls of c.sizes) liveSkuInfo.set(ls.skuId, { sizeName: ls.sizeName, colorName: c.colorName, fitName: c.fitName });
       const qtyBySizeName = new Map<string, number>(), srcSizeCounts = new Map<string, number>(), tgtSizeCounts = new Map<string, number>();
-      for (const s of r.sizes) {
-        const live = liveSkuInfo.get(s.skuId), q = curQty[s.skuId] ?? 0;
-        if (q > 0 && (!live || live.sizeName !== s.sizeName || live.colorName !== r.colorName || live.fitName !== r.fitName)) { p.notify('该行包含已停用或规格已变更的商品，请先删行后重新选择'); return; }
-        srcSizeCounts.set(s.sizeName, (srcSizeCounts.get(s.sizeName) ?? 0) + 1);
-        if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q);
-      }
+      for (const s of r.sizes) { const live = liveSkuInfo.get(s.skuId), q = curQty[s.skuId] ?? 0; if (q > 0 && (!live || live.sizeName !== s.sizeName || live.colorName !== r.colorName || live.fitName !== r.fitName)) { p.notify('该行包含已停用或规格已变更的商品，请先删行后重新选择'); return; } srcSizeCounts.set(s.sizeName, (srcSizeCounts.get(s.sizeName) ?? 0) + 1); if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q); }
       for (const ns of targetCol.sizes) tgtSizeCounts.set(ns.sizeName, (tgtSizeCounts.get(ns.sizeName) ?? 0) + 1);
       const targetSizeNames = new Set(targetCol.sizes.map(ns => ns.sizeName)), missingSizes = [...qtyBySizeName.keys()].filter(sz => !targetSizeNames.has(sz));
       if (missingSizes.length) { p.notify(`目标规格缺少尺码 ${missingSizes.join('、')}，无法直接切换，请先调整数量或删行重选`); return; }
@@ -338,6 +336,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       for (const ns of targetCol.sizes) { const q = qtyBySizeName.get(ns.sizeName) ?? 0; if (q > 0 && mappedAdd[ns.skuId] === undefined) { mappedAdd[ns.skuId] = q; qtyBySizeName.delete(ns.sizeName); } }
       const merged = mergeColorRow(remaining, cleanedQty, pr, targetCol, mappedAdd);
       if (merged.overflow) { p.notify('合并后单规格补货总数超过 9999 件，请先调整数量再切换规格'); return; }
+      if (merged.staleSpec) { p.notify('目标规格行包含规格已变更的商品，请先删行后重新选择'); return; }
       setRows(merged.rows); setQtyBySku(merged.qtyBySku);
     }, () => { if (!p.scope.signal.aborted) p.notify('刷新商品最新规格失败，请重试'); }).finally(() => { specSwitchingRef.current = false; if (!p.scope.signal.aborted) setSpecSwitching(false); });
   };
@@ -367,6 +366,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (pendingProd && activePendingCol && Object.values(pendingQty).some(q => q > 0)) {
       const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
       if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再提交'); return; }
+      if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return; }
       finalRows = merged.rows; finalQty = merged.qtyBySku; hasDraftMerge = true;
     }
     const finalVisible = new Set(finalRows.flatMap(r => r.sizes.map(s => s.skuId))), items = Object.entries(finalQty).filter(([id, q]) => finalVisible.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity }));
@@ -376,19 +376,11 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (!pendingSubmit && items.length) {
       const activeIds = new Set(items.map(i => i.skuId)), codes = [...new Set(finalRows.filter(r => r.sizes.some(s => activeIds.has(s.skuId))).map(r => r.productCode))];
       try {
-        const rs = await Promise.all(codes.map(c => p.client.searchProductStock(c, p.scope.signal)));
-        if (p.scope.signal.aborted) return;
+        const rs = await Promise.all(codes.map(c => p.client.searchProductStock(c, p.scope.signal))); if (p.scope.signal.aborted) return;
         const liveMap = new Map<string, { productId: string; colorName: string; fitName: string | null; sizeName: string }>();
         for (const r of rs) for (const pr of r.items) { productCacheRef.current.set(pr.productId, pr); for (const c of pr.colors) for (const ls of c.sizes) liveMap.set(ls.skuId, { productId: pr.productId, colorName: c.colorName, fitName: c.fitName, sizeName: ls.sizeName }); }
-        for (const r of finalRows) for (const s of r.sizes) if (activeIds.has(s.skuId)) {
-          const l = liveMap.get(s.skuId);
-          if (!l || l.productId !== r.productId || l.colorName !== r.colorName || l.fitName !== r.fitName || l.sizeName !== s.sizeName) { p.notify(`商品 ${r.productCode}（${r.colorName}${r.fitName ? ` / ${r.fitName}` : ''} ${s.sizeName}）已停用或规格已变更，请删行重选后再提交`); setSubmitting(false); return; }
-        }
-      } catch (e) {
-        setSubmitting(false);
-        if (e instanceof HttpQueryError && e.kind === 'unauthenticated') { p.denied(e); return; }
-        p.notify('校验最新商品规格失败，请重试'); return;
-      }
+        for (const r of finalRows) for (const s of r.sizes) if (activeIds.has(s.skuId)) { const l = liveMap.get(s.skuId); if (!l || l.productId !== r.productId || l.colorName !== r.colorName || l.fitName !== r.fitName || l.sizeName !== s.sizeName) { p.notify(`商品 ${r.productCode}（${r.colorName}${r.fitName ? ` / ${r.fitName}` : ''} ${s.sizeName}）已停用或规格已变更，请删行重选后再提交`); setSubmitting(false); return; } }
+      } catch (e) { setSubmitting(false); if (e instanceof HttpQueryError && e.kind === 'unauthenticated') { p.denied(e); return; } p.notify('校验最新商品规格失败，请重试'); return; }
     }
     if (hasDraftMerge) { setRows(finalRows); setQtyBySku(finalQty); clearPending(); }
     setPendingSubmit(true); p.onWritingChange?.(true);
