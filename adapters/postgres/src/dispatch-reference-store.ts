@@ -203,9 +203,15 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       let excludedHallId = cfg.rows[0]?.hall_id ? String(cfg.rows[0].hall_id) : null;
       if (!excludedHallId) {
         const fbHall = await q(
-          `SELECT hall_id FROM naijue_erp.warehouse WHERE enabled = true AND name LIKE '%多立方%' ORDER BY name ASC LIMIT 1`,
+          `SELECT hall_id FROM naijue_erp.warehouse WHERE name LIKE '%多立方%' ORDER BY enabled DESC, name ASC LIMIT 1`,
         );
         if (fbHall.rows[0]?.hall_id) excludedHallId = String(fbHall.rows[0].hall_id);
+      }
+      if (!excludedHallId) {
+        const fbHallByName = await q(
+          `SELECT id FROM naijue_erp.hall WHERE name LIKE '%多立方%' ORDER BY enabled DESC, name ASC LIMIT 1`,
+        );
+        if (fbHallByName.rows[0]?.id) excludedHallId = String(fbHallByName.rows[0].id);
       }
       return { warehouseId: null, warehouseName: "总仓", hallId: excludedHallId };
     }
