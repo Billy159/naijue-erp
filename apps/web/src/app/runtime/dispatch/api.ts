@@ -80,7 +80,7 @@ export function createDispatchReferenceHttpClient(options: HttpQueryOptions) {
       post<DispatchSkuMatrixResultDto>('/dispatch-reference/sku-matrix', { hallId, productIds }, signal),
     getReplenishmentHints: (hallId: string, productIds: readonly string[], days: DispatchDays = 90, signal?: AbortSignal) =>
       post<{ readonly hints: readonly DispatchReplenishmentHintDto[] }>('/dispatch-reference/replenishment-hints', { hallId, productIds, days }, signal),
-    createTransfer: (body: { readonly hallId: string; readonly lines: readonly { readonly skuId: string; readonly quantity: number }[]; readonly requestKey?: string; readonly note?: string }, signal?: AbortSignal) =>
+    createTransfer: (body: { readonly hallId: string; readonly lines: readonly { readonly skuId: string; readonly quantity: number }[]; readonly requestKey?: string; readonly businessDate?: string; readonly note?: string }, signal?: AbortSignal) =>
       post<{ readonly transferId: string; readonly hallId: string; readonly hallName: string; readonly lineCount: number }>('/dispatch-reference/create-transfer', body, signal),
   });
 }

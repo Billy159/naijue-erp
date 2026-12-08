@@ -17,12 +17,16 @@ interface CartStoreEntry {
   readonly hallName: string;
   readonly productIds: readonly string[];
   readonly qtyByProduct: Readonly<Record<string, Readonly<Record<string, number>>>>;
-  readonly pendingTransfer?: { readonly sig: string; readonly requestKey: string } | null;
+  readonly pendingTransfer?: { readonly sig: string; readonly requestKey: string; readonly businessDate: string } | null;
 }
 
 type DispatchCartState = Readonly<Record<string, CartStoreEntry>>;
 
 const MAX_CART_PRODUCTS_PER_STORE = 200;
+
+function todayBeijingDate(): string {
+  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+}
 
 function cartStorageKey(accountId: string) {
   return `naijue:dispatch-cart:v2:${accountId}`;
@@ -72,9 +76,9 @@ function loadCart(accountId: string): DispatchCartState {
           if (Object.keys(cleanMap).length) qtyByProduct[pid] = cleanMap;
         }
       }
-      const pt = e.pendingTransfer && typeof e.pendingTransfer === 'object' ? (e.pendingTransfer as { sig?: unknown; requestKey?: unknown }) : null;
-      const pendingTransfer = pt && typeof pt.sig === 'string' && typeof pt.requestKey === 'string' && pt.requestKey
-        ? { sig: pt.sig, requestKey: pt.requestKey }
+      const pt = e.pendingTransfer && typeof e.pendingTransfer === 'object' ? (e.pendingTransfer as { sig?: unknown; requestKey?: unknown; businessDate?: unknown }) : null;
+      const pendingTransfer = pt && typeof pt.sig === 'string' && typeof pt.requestKey === 'string' && pt.requestKey && typeof pt.businessDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(pt.businessDate)
+        ? { sig: pt.sig, requestKey: pt.requestKey, businessDate: pt.businessDate }
         : null;
       out[hallId] = { hallName: String(e.hallName ?? ''), productIds, qtyByProduct, ...(pendingTransfer ? { pendingTransfer } : {}) };
     }
@@ -336,8 +340,9 @@ export function DispatchReferencePage(p: {
   };
 
   const setSkuQty = (targetHallId: string, productId: string, skuId: string, raw: string, maxWh: number) => {
-    const cleaned = raw.replace(/[^\d]/g, '');
-    const n = cleaned === '' ? 0 : Math.min(maxWh, Math.max(0, Number.parseInt(cleaned, 10) || 0));
+    const trimmed = raw.trim();
+    if (trimmed !== '' && !/^\d+$/.test(trimmed)) return;
+    const n = trimmed === '' ? 0 : Math.min(maxWh, Math.max(0, Number.parseInt(trimmed, 10) || 0));
     setCart(prev => {
       const cur = prev[targetHallId];
       if (!cur || !cur.productIds.includes(productId)) return prev;
@@ -366,13 +371,16 @@ export function DispatchReferencePage(p: {
       return;
     }
     const sig = canonicalLinesSig(lines);
-    const requestKey = entry.pendingTransfer?.sig === sig ? entry.pendingTransfer.requestKey : p.newRequestKey();
-    if (entry.pendingTransfer?.sig !== sig) {
-      setCart(prev => {
-        const cur = prev[targetHallId];
-        if (!cur) return prev;
-        return { ...prev, [targetHallId]: { ...cur, pendingTransfer: { sig, requestKey } } };
-      });
+    const reusePending = entry.pendingTransfer?.sig === sig ? entry.pendingTransfer : null;
+    const requestKey = reusePending ? reusePending.requestKey : p.newRequestKey();
+    const businessDate = reusePending ? reusePending.businessDate : todayBeijingDate();
+    if (!reusePending) {
+      const withPending: DispatchCartState = {
+        ...cart,
+        [targetHallId]: { ...entry, pendingTransfer: { sig, requestKey, businessDate } },
+      };
+      saveCart(p.accountId, withPending);
+      setCart(withPending);
     }
     setSubmittingHall(targetHallId);
     p.onWritingChange?.(true);
@@ -381,13 +389,13 @@ export function DispatchReferencePage(p: {
         hallId: targetHallId,
         lines,
         requestKey,
+        businessDate,
         note: `配货参考合单（发往${entry.hallName}）`,
       }, p.scope.signal);
-      setCart(prev => {
-        const next = { ...prev };
-        delete next[targetHallId];
-        return next;
-      });
+      const nextCart: Record<string, CartStoreEntry> = { ...cart };
+      delete nextCart[targetHallId];
+      saveCart(p.accountId, nextCart);
+      setCart(nextCart);
       p.onWritingChange?.(false);
       setSubmittingHall(null);
       setCartOpen(false);
@@ -654,8 +662,8 @@ export function DispatchReferencePage(p: {
                     <th className="num">{sortBtn(`库存（总仓 / ${selectedStoreName}）`, 'storeStock')}</th>
                     <th className="num">{sortBtn(`${selectedStoreName}销量`, 'sold')}</th>
                     <th className="num">进价</th>
-                    <th className="num">{sortBtn(`${selectedStoreName}平均售价`, 'priceDiff')}</th>
-                    <th className="num">比全盘均价</th>
+                    <th className="num">{sortBtn(`${selectedStoreName}平均售价`, 'avgPrice')}</th>
+                    <th className="num">{sortBtn('比全盘均价', 'priceDiff')}</th>
                     <th style={{ width: p.canWriteTransfer ? 156 : 92 }}>操作</th>
                   </tr>
                 )}

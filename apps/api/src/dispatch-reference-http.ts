@@ -186,6 +186,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const requestKey = typeof b.requestKey === "string" && b.requestKey.trim()
         ? b.requestKey.trim().slice(0, 80)
         : `dispatch-ref:${randomUUID()}`;
+      const rawBizDate = typeof b.businessDate === "string" ? b.businessDate.trim() : "";
+      const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) ? rawBizDate : beijingDate(now());
       const note = typeof b.note === "string" && b.note.trim()
         ? b.note.trim().slice(0, 200)
         : `配货参考合单（发往${wh.hallName}）`;
@@ -197,7 +199,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         expectedVersion: null,
         proposal: {
           transferId: null,
-          businessDate: beijingDate(now()),
+          businessDate,
           fromWarehouseId: entityId("warehouse", wh.fromWarehouseId),
           toWarehouseId: entityId("warehouse", wh.toWarehouseId),
           note,

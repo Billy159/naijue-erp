@@ -101,12 +101,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const [storesRes, catsRes] = await Promise.all([
       this.query(
         `SELECT h.id AS hall_id, h.name AS hall_name,
-                COALESCE(h.default_sales_warehouse_id, (
+                COALESCE(dw.id, (
                   SELECT w.id FROM naijue_erp.warehouse w
                   WHERE w.hall_id = h.id AND w.enabled = true
                   ORDER BY w.name ASC LIMIT 1
                 )) AS default_warehouse_id
          FROM naijue_erp.hall h
+         LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true
          WHERE h.enabled = true
            AND ($1::uuid IS NULL OR h.id <> $1::uuid)
          ORDER BY h.name ASC`,
@@ -144,12 +145,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     if (!src.warehouseId) return null;
     const res = await this.query(
       `SELECT h.name AS hall_name,
-              COALESCE(h.default_sales_warehouse_id, (
+              COALESCE(dw.id, (
                 SELECT w.id FROM naijue_erp.warehouse w
                 WHERE w.hall_id = h.id AND w.enabled = true
                 ORDER BY w.name ASC LIMIT 1
               )) AS target_warehouse_id
        FROM naijue_erp.hall h
+       LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true
        WHERE h.id = $1::uuid AND h.enabled = true`,
       [hallId],
     );
@@ -470,12 +472,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const hRes = await this.query(
       `WITH retail_halls AS (
          SELECT h.id, h.name,
-                COALESCE(h.default_sales_warehouse_id, (
+                COALESCE(dw.id, (
                   SELECT w.id FROM naijue_erp.warehouse w
                   WHERE w.hall_id = h.id AND w.enabled = true
                   ORDER BY w.name ASC LIMIT 1
                 )) AS default_warehouse_id
          FROM naijue_erp.hall h
+         LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true
          WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid)
        ),
        st_stock AS (
@@ -557,12 +560,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const src = await this.resolveSourceWarehouse();
     const hallRes = await this.query(
       `SELECT h.id, h.name,
-              COALESCE(h.default_sales_warehouse_id, (
+              COALESCE(dw.id, (
                 SELECT w.id FROM naijue_erp.warehouse w
                 WHERE w.hall_id = h.id AND w.enabled = true
                 ORDER BY w.name ASC LIMIT 1
               )) AS target_warehouse_id
        FROM naijue_erp.hall h
+       LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true
        WHERE h.id = $1::uuid AND h.enabled = true`,
       [hallId],
     );
