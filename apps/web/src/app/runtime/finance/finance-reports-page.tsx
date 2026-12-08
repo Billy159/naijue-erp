@@ -240,7 +240,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                   : `¥${formatMoney(0)}`;
               return <span className={`fin-kpi-val ${expCls}`}>{expText}</span>;
             })()}
-            <span className="fin-kpi-sub">已排除贷款、存单与非经营项</span>
+            <span className="fin-kpi-sub">已排除设为不计利润的费用项</span>
           </div>
           <div className="fin-kpi-cell">
             <span className="fin-kpi-label">其他经营收入</span>
@@ -261,7 +261,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
 
       <div className="fin-query-note">
         <span>
-          货品成本按商品标准进价估算{coveragePct ? <>（覆盖 <strong>{coveragePct}%</strong>）</> : ''}，已自动排除贷款、存单与非经营项；点击蓝色「门店支出」可右侧穿透明细。
+          货品成本按商品标准进价估算{coveragePct ? <>（覆盖 <strong>{coveragePct}%</strong>）</> : ''}，已排除贷款与存单本金及设为「不计利润」的费用项；点击蓝色「门店支出」可右侧穿透明细。
         </span>
       </div>
 
