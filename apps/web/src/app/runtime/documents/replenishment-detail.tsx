@@ -302,17 +302,23 @@ function mergeColorRow(baseRows: readonly EditorRow[], baseQty: Readonly<Record<
   const colSkus = new Set(col.sizes.map(s => s.skuId));
   const idx = nextRows.findIndex(r => (r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName) || r.sizes.some(s => colSkus.has(s.skuId)));
   const fresh = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
+  let targetIdx = idx;
   if (idx >= 0) {
     const prev = nextRows[idx]!, merged = [...fresh];
     for (const ps of prev.sizes) if (!merged.some(s => s.skuId === ps.skuId)) merged.push(ps);
     nextRows[idx] = { productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: merged };
   } else {
+    targetIdx = nextRows.length;
     nextRows.push({ productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: fresh });
   }
+  const ownedSkus = new Set(nextRows[targetIdx]!.sizes.map(s => s.skuId));
+  const dedupedRows = nextRows
+    .map((r, i) => (i === targetIdx ? r : { ...r, sizes: r.sizes.filter(s => !ownedSkus.has(s.skuId)) }))
+    .filter(r => r.sizes.length > 0);
   for (const [skuId, q] of Object.entries(addQty)) {
     if (q > 0) nextQty[skuId] = (nextQty[skuId] ?? 0) + q;
   }
-  return { rows: nextRows, qtyBySku: nextQty, overflow: false };
+  return { rows: dedupedRows, qtyBySku: nextQty, overflow: false };
 }
 
 export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; productReader: ProductReadOnlyReader; viewProduct?: (product: { id: string; label: string }) => void; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
